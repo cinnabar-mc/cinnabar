@@ -2262,6 +2262,7 @@ Flathub submission remain incomplete.
   soft-keyboard entry and keyboard overlap remain unverified. Chat requests the iOS software
   keyboard. Shader packs compile on a background thread on iOS, with cooperative heap and
   time checks; compiler faults can terminate the app. Device acceptance of this path remains open.
+  The game window attaches to a single UIKit scene to support iPhone Duo display changes.
   On-device first-run preparation,
   native crash capture, clipboard, link opening, local worlds and mods (no JIT) remain
   unavailable.

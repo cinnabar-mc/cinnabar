@@ -654,7 +654,7 @@ jobs:
   ios:
     name: iOS arm64 IPA
     needs: prepare
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 180
     env:
       CINNABAR_RELEASE_CHANNEL: ${{ needs.prepare.outputs.channel }}

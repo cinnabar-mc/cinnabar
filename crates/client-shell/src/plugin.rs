@@ -63,6 +63,8 @@ impl Plugin for ClientShellPlugin {
                     .in_set(ShellFrameSet::GameplayControls),
             );
         crate::mobile_input::configure(app);
+        #[cfg(target_os = "ios")]
+        crate::ios_scene::configure(app);
         crate::discord_presence::configure(app);
         fullscreen::recovery::configure(app);
     }
