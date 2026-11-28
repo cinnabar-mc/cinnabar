@@ -43,6 +43,8 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - name: Check the UIKit scene delegate registration
+        run: python3 -m unittest discover -s packaging/tests -p test_ios_scene.py
       - name: Install the pinned Rust toolchain and the iOS target
         run: |
           rustup toolchain install
