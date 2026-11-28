@@ -8,6 +8,7 @@ on:
   pull_request:
     paths:
       - packaging/ios/**
+      - crates/client-shell/src/ios_scene.rs
       - .github/workflows/ios.yml
   push:
     branches:

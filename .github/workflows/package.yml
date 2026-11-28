@@ -63,6 +63,7 @@ jobs:
       version: ${{ steps.release.outputs.version }}
       ref: ${{ steps.release.outputs.ref }}
       commit: ${{ steps.release.outputs.commit }}
+      ios_runner: ${{ steps.release.outputs.ios_runner }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -654,7 +655,7 @@ jobs:
   ios:
     name: iOS arm64 IPA
     needs: prepare
-    runs-on: xcode-27
+    runs-on: ${{ needs.prepare.outputs.ios_runner }}
     timeout-minutes: 180
     env:
       CINNABAR_RELEASE_CHANNEL: ${{ needs.prepare.outputs.channel }}
