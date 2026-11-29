@@ -790,7 +790,11 @@ pub(crate) fn drive_chat_keyboard_input(
                     continue;
                 }
                 let now_millis = u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX);
-                chat_modifiers::submit_line(&mut runtime, now_millis, cfg!(target_os = "ios"));
+                chat_modifiers::submit_line(
+                    &mut runtime,
+                    now_millis,
+                    cfg!(any(target_os = "android", target_os = "ios")),
+                );
             }
             key if is_chat_edit_shortcut(&held) && chat_modifiers::is_word_edit(key) => {
                 runtime

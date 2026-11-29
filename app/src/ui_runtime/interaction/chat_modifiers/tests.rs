@@ -13,13 +13,17 @@ mod search_field;
 
 /// UIKit supplies Return as text without a physical key; repeats must not submit it.
 #[test]
-fn uikit_return_sends_chat_once_and_ignores_repeats() {
-    let key = KeyCode::Unidentified(bevy::input::keyboard::NativeKeyCode::Unidentified);
-    for newline in ["\n", "\r"] {
+fn return_sends_chat_once_and_ignores_repeats() {
+    let unidentified = KeyCode::Unidentified(bevy::input::keyboard::NativeKeyCode::Unidentified);
+    for (key, newline) in [
+        (unidentified, "\n"),
+        (unidentified, "\r"),
+        (KeyCode::Enter, "\r"),
+    ] {
         let mut h = Harness::new();
         h.press(KeyCode::KeyT, None);
-        h.press(key, Some("Hello 世界"));
-        h.release(key);
+        h.press(unidentified, Some("Hello 世界"));
+        h.release(unidentified);
         assert_eq!(h.text(), "Hello 世界");
         h.app.world_mut().write_message(KeyboardInput {
             key_code: key,
@@ -37,7 +41,10 @@ fn uikit_return_sends_chat_once_and_ignores_repeats() {
         h.release(key);
         h.app.update();
         let runtime = h.app.world().resource::<UiRuntimeResource>();
-        assert_eq!(runtime.chat_focused(), cfg!(target_os = "ios"));
+        assert_eq!(
+            runtime.chat_focused(),
+            cfg!(any(target_os = "android", target_os = "ios"))
+        );
         assert_eq!(runtime.pending_chat_sends().len(), 1);
         assert_eq!(
             runtime.pending_chat_sends()[0].message.as_ref(),
@@ -47,7 +54,7 @@ fn uikit_return_sends_chat_once_and_ignores_repeats() {
 }
 
 #[test]
-fn chat_return_keeps_focus_for_consecutive_ios_messages() {
+fn chat_return_keeps_focus_for_consecutive_mobile_messages() {
     let mut player = player_state::PlayerState::new(1);
     let mut runtime = UiRuntime::new(1);
     runtime.open_chat(&mut player);

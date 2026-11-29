@@ -137,7 +137,8 @@ Import buttons for resource packs, mods, skins and capes open Android's document
 A skin PNG imports without its separate geometry JSON; import a skin pack to keep custom geometry.
 
 Launcher text fields, including server addresses and the People drawer, and the in-game chat
-request the on-screen keyboard; tap the chat draft to reopen it after dismissing it. People
+request the on-screen keyboard. Enter sends a chat message and keeps the draft focused for the
+next message. Tap the draft to reopen the keyboard after dismissing it. People
 search filters friends currently playing; it does not search Xbox users. The Back gesture or
 button closes chat, inventories and other game screens and goes back in menus, like a mouse's
 Back button.
