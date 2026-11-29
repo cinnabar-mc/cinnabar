@@ -207,9 +207,10 @@ fn route_press(
         if !runtime.inventory_open() {
             let chat = binding_mouse_button(menu, BindingId::Chat, button);
             if chat || binding_mouse_button(menu, BindingId::Command, button) {
-                runtime.open_chat(player_runtime);
-                if !chat {
-                    let _ = runtime.insert_chat_text("/");
+                if chat {
+                    runtime.open_chat(player_runtime);
+                } else {
+                    runtime.open_command_chat(player_runtime);
                 }
                 return (PressRoute::Binding, false);
             }
@@ -492,8 +493,7 @@ pub(crate) fn drive_chat_keyboard_input(
             && mouse_bindings
             && binding_mouse(menu.as_deref(), BindingId::Command, &mouse_buttons)
         {
-            runtime.open_chat(&mut player_runtime);
-            let _ = runtime.insert_chat_text("/");
+            runtime.open_command_chat(&mut player_runtime);
             consumed_gameplay = true;
         }
     }
@@ -691,8 +691,7 @@ pub(crate) fn drive_chat_keyboard_input(
                     runtime.open_chat(&mut player_runtime);
                 }
                 _ if chat_modifiers::command_key(menu.as_deref(), input) => {
-                    runtime.open_chat(&mut player_runtime);
-                    let _ = runtime.insert_chat_text("/");
+                    runtime.open_command_chat(&mut player_runtime);
                 }
                 _ => {}
             }
@@ -728,8 +727,7 @@ pub(crate) fn drive_chat_keyboard_input(
                     consumed_gameplay = true;
                 }
                 _ if chat_modifiers::command_key(menu.as_deref(), input) => {
-                    runtime.open_chat(&mut player_runtime);
-                    let _ = runtime.insert_chat_text("/");
+                    runtime.open_command_chat(&mut player_runtime);
                     consumed_gameplay = true;
                 }
                 _ => {}
