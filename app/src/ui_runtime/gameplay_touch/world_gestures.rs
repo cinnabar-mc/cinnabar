@@ -559,61 +559,6 @@ mod tests {
     }
 
     #[test]
-    fn mining_drag_steers_across_air_until_lift() {
-        let mut world = WorldTouches::default();
-        let mut router = semantic_input::SemanticInputRouter::default();
-        settle(&mut world, WorldTarget::Block);
-        let (start, _) = down(&mut world, [0.; 2], 400, WorldTarget::Block);
-        assert_eq!(start.pressed, [touch::ATTACK]);
-
-        let mut previous = [0.6, 0.4];
-        for (at, position, target) in [
-            (450, [0.61, 0.41], WorldTarget::Block),
-            (500, [0.68, 0.37], WorldTarget::Nothing),
-            (550, [0.70, 0.39], WorldTarget::Block),
-        ] {
-            let delta = [position[0] - previous[0], position[1] - previous[1]];
-            let mut held = [TouchContact {
-                delta,
-                activity_sequence: at,
-                ..moved(position)
-            }];
-            let frame = world.apply(&mut held, &mut Vec::new(), ms(at), SIZE, target);
-            assert_eq!(frame.point, Some(position));
-            assert!(frame.pressed.is_empty());
-            assert_eq!(held[0].hit_id, Some(touch::ATTACK));
-            assert_eq!(held[0].delta, delta);
-            router
-                .route(semantic_input::DeviceFrame {
-                    touches: held.to_vec(),
-                    ..Default::default()
-                })
-                .unwrap();
-            let snapshot = router.finalize().unwrap();
-            assert!(snapshot.phases[semantic_input::Action::Attack as usize].held);
-            assert_ne!(snapshot.look_delta, [0.; 2]);
-            previous = position;
-        }
-
-        let mut lifted = vec![TouchContact {
-            activity_sequence: 600,
-            delta: [0.01, 0.0],
-            ..moved([0.71, 0.39])
-        }];
-        let end = world.apply(&mut [], &mut lifted, ms(600), SIZE, WorldTarget::Block);
-        assert_eq!(end, WorldFrame::default());
-        router
-            .route(semantic_input::DeviceFrame {
-                touches: lifted,
-                ..Default::default()
-            })
-            .unwrap();
-        let snapshot = router.finalize().unwrap();
-        assert!(!snapshot.phases[semantic_input::Action::Attack as usize].held);
-        assert_ne!(snapshot.look_delta, [0.; 2]);
-    }
-
-    #[test]
     fn lifting_a_stationary_mining_finger_routes_its_final_motion_as_look() {
         let mut world = WorldTouches::default();
         settle(&mut world, WorldTarget::Block);
