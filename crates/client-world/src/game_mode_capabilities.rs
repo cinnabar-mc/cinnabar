@@ -18,6 +18,8 @@ pub mod ability_bit {
     pub const OPEN_CONTAINERS: u32 = 1 << 3;
     pub const ATTACK_PLAYERS: u32 = 1 << 4;
     pub const ATTACK_MOBS: u32 = 1 << 5;
+    /// With Creative, overrides allow and deny blocks and breaks the markers themselves.
+    pub const OPERATOR_COMMANDS: u32 = 1 << 6;
     pub const INVULNERABLE: u32 = 1 << 8;
     pub const FLYING: u32 = 1 << 9;
     pub const MAY_FLY: u32 = 1 << 10;
@@ -92,7 +94,7 @@ pub enum HeldEditItem {
 pub enum EditMarker {
     /// Non-builders may edit the column above this marker.
     Allow,
-    /// Only world builders may edit the column above this marker.
+    /// Only players with marker authority may edit the column above this marker.
     Deny,
 }
 
@@ -135,6 +137,8 @@ pub struct GameModeCapabilities {
     pub creative_reach: bool,
     /// The WorldBuilder ability; false when no layer defines it.
     pub world_builder: bool,
+    /// The OperatorCommands ability; false when no layer defines it.
+    pub operator_commands: bool,
     pub edit_permission: EditPermission,
 }
 
@@ -159,6 +163,7 @@ impl GameModeCapabilities {
                 attack_reach: SURVIVAL_ATTACK_REACH,
                 creative_reach: false,
                 world_builder: false,
+                operator_commands: false,
                 edit_permission: EditPermission::Granted,
             },
             PlayerGameMode::Creative => Self {
@@ -178,6 +183,7 @@ impl GameModeCapabilities {
                 attack_reach: CREATIVE_ATTACK_REACH,
                 creative_reach: true,
                 world_builder: false,
+                operator_commands: false,
                 edit_permission: EditPermission::Granted,
             },
             // Adventure interacts and attacks; building and mining wait for
@@ -199,6 +205,7 @@ impl GameModeCapabilities {
                 attack_reach: SURVIVAL_ATTACK_REACH,
                 creative_reach: false,
                 world_builder: false,
+                operator_commands: false,
                 edit_permission: EditPermission::Adventure {
                     privileged_builder: false,
                 },
@@ -220,6 +227,7 @@ impl GameModeCapabilities {
                 attack_reach: 0.0,
                 creative_reach: false,
                 world_builder: false,
+                operator_commands: false,
                 edit_permission: EditPermission::Granted,
             },
             // Vanilla gives any id but survival its base game-mode logic, which
@@ -242,15 +250,26 @@ impl GameModeCapabilities {
         }
     }
 
+    /// Whether this player's edits override allow and deny markers.
+    ///
+    /// WorldBuilder overrides them in every game mode. Bedrock also lets a Creative player
+    /// with the OperatorCommands ability do the same; a Survival operator does not, so the
+    /// game mode and the ability bit both matter. The ability bit, not the permission level,
+    /// carries this authority: custom permissions can keep operator commands without the
+    /// operator level. `instant_break` identifies the Creative game mode.
+    pub const fn overrides_markers(&self) -> bool {
+        self.world_builder || (self.instant_break && self.operator_commands)
+    }
+
     /// Whether these capabilities admit one edit after marker authority is read.
     ///
-    /// World builders bypass both the Adventure item-list rule and marker authority; the Build
-    /// and Mine grants still decide their edit. An allow marker otherwise waives the Adventure
-    /// item-list rule without granting Build or Mine. A deny marker refuses the edit. A marker
-    /// block itself governs its own cell; its hardness keeps it from making destroy progress
-    /// for anyone but world builders.
+    /// World builders and Creative operators bypass both the Adventure item-list rule and
+    /// marker authority; the Build and Mine grants still decide their edit. An allow marker
+    /// otherwise waives the Adventure item-list rule without granting Build or Mine. A deny
+    /// marker refuses the edit. A marker block itself governs its own cell; its hardness
+    /// keeps it from making destroy progress for anyone without marker authority.
     pub const fn permits_edit_in(&self, held: HeldEditItem, markers: EditMarkers) -> bool {
-        if self.world_builder {
+        if self.overrides_markers() {
             return true;
         }
         match markers.column {
@@ -262,11 +281,11 @@ impl GameModeCapabilities {
 
     /// Whether a marker target must use its native -1 hardness instead of the carrier's value.
     ///
-    /// The shared destroy carrier records the Education markers as breakable. Only world
-    /// builders may break the markers themselves, so every other admitted destroy must make
-    /// no progress even when marker authority admits it.
+    /// The shared destroy carrier records the Education markers as breakable. Only players
+    /// with marker authority may break the markers themselves, so every other admitted
+    /// destroy must make no progress even when marker authority admits it.
     pub const fn marker_target_is_indestructible(&self, markers: EditMarkers) -> bool {
-        markers.target_is_marker && !self.world_builder
+        markers.target_is_marker && !self.overrides_markers()
     }
 
     /// These capabilities for one block edit: Build and Mine stay granted only when
@@ -299,6 +318,7 @@ impl GameModeCapabilities {
         let resolved = |bit: u32| resolved_ability(abilities, bit);
         // `Actor::isWorldBuilder` reads only the layered ability; undefined is false.
         caps.world_builder = resolved(ability_bit::WORLD_BUILDER).unwrap_or(false);
+        caps.operator_commands = resolved(ability_bit::OPERATOR_COMMANDS).unwrap_or(false);
         for (bit, field) in [
             (ability_bit::BUILD, &mut caps.can_build),
             (ability_bit::MINE, &mut caps.can_mine),

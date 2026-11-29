@@ -1637,8 +1637,9 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   with a no-break item report their destroy request, start and abort. Both keep existing
   mining cancellation ahead of the refusal. The highest allow or deny marker at or
   below the edited cell governs its column: allow waives the Adventure list rule without
-  granting Build/Mine, deny admits only world builders, and the WorldBuilder ability also
-  edits the markers themselves. Server world changes are not gated. Immutable-world off,
+  granting Build/Mine, deny admits only marker authority, and the WorldBuilder ability or
+  Creative with the OperatorCommands ability also edits the markers themselves. Server world
+  changes are not gated. Immutable-world off,
   border blocks, the refusal effect at the block centre, the destroy check's pre-scan
   block bypass, scanning past unloaded cells and live mining acceptance remain incomplete.
   Server items whose `minecraft:shooter` draws start a held use that release ends;
