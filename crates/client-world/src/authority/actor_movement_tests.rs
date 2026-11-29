@@ -199,7 +199,47 @@ fn partial_forced_updates_measure_from_the_latest_decoded_target() {
             Some(3),
         )
         .unwrap();
-    assert_eq!(authority.actor(2).unwrap().position[0], 1.0);
+    // The target is already the latest decoded one, so nothing further to snap to.
+    assert_eq!(authority.actor(2).unwrap().position[0], 0.0);
+    authority.advance_actor_interpolation_ticks(1);
+    assert_eq!(authority.actor(2).unwrap().position[0], 1.0 / 3.0);
+    authority
+        .apply_ordered_event(
+            WorldEvent::Actor(ActorEvent::Move(movement(Some(2.0), true))),
+            Some(4),
+        )
+        .unwrap();
+    assert_eq!(
+        authority.actor(2).unwrap().position[0],
+        2.0,
+        "a flagged jump of half a block or more from the latest target snaps"
+    );
+}
+
+#[test]
+fn flagged_steps_of_a_steadily_moving_actor_never_snap() {
+    // A server that flags every scripted per-tick move must not make an actor jump ahead of its
+    // own glide: each step is under half a block from the previous target.
+    let mut authority = authority(false, true);
+    let mut previous = 0.0_f32;
+    for step in 1..=12_u64 {
+        let x = 0.28 * step as f32;
+        authority
+            .apply_ordered_event(
+                WorldEvent::Actor(ActorEvent::Move(movement(Some(x), true))),
+                Some(step + 1),
+            )
+            .unwrap();
+        authority.advance_actor_interpolation_ticks(1);
+        let actor = authority.actor(2).unwrap();
+        assert!(!actor.teleported, "step {step} snapped");
+        assert!(
+            actor.position[0] > previous && actor.position[0] < x,
+            "step {step}: {} should trail {x} and advance past {previous}",
+            actor.position[0]
+        );
+        previous = actor.position[0];
+    }
 }
 
 #[test]

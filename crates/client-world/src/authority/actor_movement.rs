@@ -2,7 +2,9 @@ use super::WorldAuthority;
 use protocol::{ActorMoveEvent, ActorPositionOrigin};
 use world::ChunkKey;
 
-/// Forced actor moves snap when their displacement reaches half a block.
+/// Forced actor moves snap when their displacement from the last received target reaches half a
+/// block. Measuring from the lagging interpolated pose instead made a steadily moving actor snap on
+/// every step longer than a sixth of a block. Provisional: not yet matched to native.
 const ACTOR_TELEPORT_DISTANCE_SQUARED: f32 = 0.25;
 
 impl WorldAuthority {
@@ -49,7 +51,7 @@ impl WorldAuthority {
                 *coordinate = value;
             }
         }
-        let current = actor.native_position();
+        let current = actor.last_received_native_position();
         let delta: [f32; 3] = std::array::from_fn(|axis| target[axis] - current[axis]);
         let distance_squared = delta[2] * delta[2] + delta[1] * delta[1] + delta[0] * delta[0];
         let column = ChunkKey::new(
