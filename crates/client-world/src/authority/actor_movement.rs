@@ -2,10 +2,12 @@ use super::WorldAuthority;
 use protocol::{ActorMoveEvent, ActorPositionOrigin};
 use world::ChunkKey;
 
-/// Forced actor moves snap when their displacement from the last received target reaches half a
-/// block. Measuring from the lagging interpolated pose instead made a steadily moving actor snap on
-/// every step longer than a sixth of a block. Provisional: not yet matched to native.
-const ACTOR_TELEPORT_DISTANCE_SQUARED: f32 = 0.25;
+/// Forced actor moves snap when their displacement from the last received target reaches two
+/// blocks. A script that flags every per-tick move of a replayed walker sends steps up to about
+/// 0.85 blocks (jumps and step-ups); those must keep gliding, and measuring from the lagging
+/// interpolated pose made nearly every step look like a teleport. Provisional: not yet matched to
+/// native.
+const ACTOR_TELEPORT_DISTANCE_SQUARED: f32 = 4.0;
 
 impl WorldAuthority {
     /// Checks the Normal MovePlayer target before the actor store chooses direct placement or lerp.
