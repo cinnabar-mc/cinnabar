@@ -397,8 +397,10 @@ mod keyboard_tests {
             (Started, 10.),
             (Canceled, 10.),
             (Started, 51.),
+            (Moved, 49.),
             (Ended, 49.),
             (Started, 49.),
+            (Moved, 51.),
             (Ended, 51.),
             (Started, 10.),
         ] {
