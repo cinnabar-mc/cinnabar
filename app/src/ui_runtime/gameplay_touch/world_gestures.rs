@@ -157,7 +157,7 @@ impl WorldTouches {
                 .holds
                 .iter_mut()
                 .find(|hold| hold.contact_id == sample.contact_id);
-            match hold {
+            let action = match hold {
                 Some(hold) if hold.action.is_none() => {
                     if frame.point.is_none() {
                         frame.point = Some(hold.aim);
@@ -169,20 +169,18 @@ impl WorldTouches {
                             frame.pressed.push(action);
                         }
                     }
+                    hold.action
                 }
-                _ => {
+                hold => {
+                    let action = hold.and_then(|hold| hold.action);
                     if frame.point.is_none() {
                         frame.point = Some(sample.position);
                         self.note_ray(sample.contact_id, sample.position);
                     }
+                    action
                 }
-            }
-            if let Some(action) = self
-                .holds
-                .iter()
-                .find(|hold| hold.contact_id == sample.contact_id)
-                .and_then(|hold| hold.action)
-            {
+            };
+            if let Some(action) = action {
                 sample.hit_id = Some(action);
             }
             if !turning && sample.hit_id != Some(touch::ATTACK) {
