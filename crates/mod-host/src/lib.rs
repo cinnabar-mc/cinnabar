@@ -46,6 +46,7 @@ mod screens;
 pub mod server;
 mod settings;
 mod terrain;
+mod terrain_columns;
 pub use settings::{SettingsSnapshot, settings_companion};
 
 pub use packet_mod::NativeFrame;
@@ -80,16 +81,27 @@ pub use runtime::cinnabar::extension::{
 };
 
 pub use runtime::cinnabar::extension::terrain::{
-    BlockState as TerrainBlockState, ChunkRevision as TerrainChunkRevision,
-    Geometry as TerrainGeometry, Physics as TerrainPhysics, PhysicsFlags as TerrainPhysicsFlags,
-    Position as TerrainPosition, ReadError as TerrainReadError, ReadResult as TerrainReadResult,
-    Region as TerrainRegion, RegionQuery as TerrainQuery, ResolvedShape as TerrainShape,
+    BlockEntity as TerrainBlockEntity, BlockState as TerrainBlockState,
+    ChunkRevision as TerrainChunkRevision, Column as TerrainColumn,
+    ColumnArea as TerrainColumnArea, ColumnBiomes as TerrainColumnBiomes,
+    ColumnList as TerrainColumnList, ColumnParts as TerrainColumnParts,
+    ColumnQuery as TerrainColumnQuery, ColumnResult as TerrainColumnResult,
+    ColumnSection as TerrainColumnSection, ColumnState as TerrainColumnState,
+    ColumnSummary as TerrainColumnSummary, Geometry as TerrainGeometry,
+    PackedStorage as TerrainPackedStorage, Physics as TerrainPhysics,
+    PhysicsFlags as TerrainPhysicsFlags, Position as TerrainPosition,
+    ReadError as TerrainReadError, ReadResult as TerrainReadResult, Region as TerrainRegion,
+    RegionQuery as TerrainQuery, ResolvedShape as TerrainShape,
     ShapeBinding as TerrainShapeBinding, ShapeOverride as TerrainShapeOverride,
     Stamp as TerrainStamp, SurfaceResponse as TerrainSurfaceResponse,
 };
 pub use terrain::{
     TerrainCheck, TerrainDescriptors, TerrainMetadata, TerrainRefresh, TerrainScheduler,
     TerrainSource, terrain_query_size, terrain_region_bytes,
+};
+pub use terrain_columns::{
+    ColumnAnswer, ColumnBudget, ColumnCheck, ColumnRequest, ColumnScheduler, ColumnSource,
+    ListedColumns, terrain_column_bytes,
 };
 
 /// Client facts the gameplay capabilities read, captured once per frame for every mod. Each

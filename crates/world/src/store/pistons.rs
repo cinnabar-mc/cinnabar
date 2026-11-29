@@ -95,7 +95,7 @@ impl ChunkStore {
         for &column in &columns {
             let chunk = self
                 .chunks
-                .edit(&mut self.content_revision)
+                .edit_column(&mut self.content, column)
                 .get_mut(&column)
                 .expect("listed columns are stored");
             for (&key, nbt) in Arc::make_mut(&mut chunk.block_entities) {
