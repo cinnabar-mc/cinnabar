@@ -54,7 +54,8 @@ fn tools_list_names_every_tool() {
             "screenshot",
             "record_start",
             "record_stop",
-            "quit"
+            "quit",
+            "look_at"
         ]
     );
     let info = handle(&mut server, &json!({ "id": 2, "method": "initialize" })).unwrap();
@@ -424,4 +425,164 @@ fn skin_import_resolves_paths_and_rejects_unknown_arguments() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn look_tool_schema_documents_bedrock_pitch_sign() {
+    let definitions = crate::definitions::definitions();
+    let tools = definitions.as_array().unwrap();
+    let input = tools.iter().find(|tool| tool["name"] == "input").unwrap();
+    let look = &input["inputSchema"]["properties"]["look"];
+    let yaw = look["properties"]["yaw"]["description"]
+        .as_str()
+        .unwrap_or_default();
+    let pitch = look["properties"]["pitch"]["description"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(yaw.contains("Bedrock") && yaw.contains("degrees"), "{yaw}");
+    assert!(pitch.contains("positive looks down"), "{pitch}");
+    assert!(pitch.contains("89.9"), "{pitch}");
+    assert!(
+        pitch.contains("view_tilt"),
+        "the raw look sign must not be confused with picture tilt: {pitch}"
+    );
+    let camera_path = tools
+        .iter()
+        .find(|tool| tool["name"] == "camera_path")
+        .unwrap();
+    let keyframe_pitch = camera_path["inputSchema"]["properties"]["keyframes"]["items"]["properties"]["pitch"]["description"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        keyframe_pitch.contains("positive looks down"),
+        "{keyframe_pitch}"
+    );
+    assert!(keyframe_pitch.contains("89.9"), "{keyframe_pitch}");
+}
+
+#[test]
+fn state_schema_separates_bedrock_aim_pitch_from_view_tilt_pitch() {
+    let definitions = crate::definitions::definitions();
+    let description = definitions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "state")
+        .unwrap()["description"]
+        .as_str()
+        .unwrap();
+    for alias in [
+        "view_angles_bedrock_degrees",
+        "tilt_pitch_up_degrees",
+        "aim_forward",
+        "angle-conventions",
+    ] {
+        assert!(
+            description.contains(alias),
+            "state schema omits {alias}: {description}"
+        );
+    }
+    assert!(
+        description.contains("down") && description.contains("up"),
+        "{description}"
+    );
+    assert!(description.contains("89.9"), "{description}");
+    assert!(
+        description.contains("additive") && description.contains("not"),
+        "view tilt must be described as additive, not aim: {description}"
+    );
+}
+
+#[test]
+fn look_at_arguments_become_a_command_without_angles() {
+    let repo = Path::new("/repo");
+    let control = repo.join(".local/developer-control");
+    let target = json!({ "unique_id": 42, "frames": 12 });
+    let (command, _) = commands::command("look_at", &target, repo, &control).unwrap();
+    let wire = serde_json::to_value(&command).unwrap();
+    assert_eq!(wire["cmd"], "look_at");
+    assert!(
+        wire.get("yaw").is_none() && wire.get("pitch").is_none(),
+        "{wire}"
+    );
+    assert_eq!(wire["unique_id"], 42);
+    assert_eq!(wire["frames"], 12);
+    let (command, _) =
+        commands::command("look_at", &json!({ "position": [1, 2, 3] }), repo, &control).unwrap();
+    assert_eq!(
+        serde_json::to_value(&command).unwrap()["position"],
+        json!([1.0, 2.0, 3.0])
+    );
+    for invalid in [
+        json!({}),
+        json!({ "unique_id": 1, "position": [1, 2, 3] }),
+        json!({ "position": [1, 2] }),
+        json!({ "position": [1, 2, 3], "pitch": 30 }),
+    ] {
+        assert!(
+            commands::command("look_at", &invalid, repo, &control).is_err(),
+            "{invalid}"
+        );
+    }
+}
+
+#[test]
+fn look_at_relays_target_and_returns_resolved_angles() {
+    let endpoint_path = scratch("look-at-relay").join("endpoint.json");
+    let control = ControlServer::start(&endpoint_path).unwrap();
+    let game_loop = std::thread::spawn(move || {
+        for _ in 0..2_000 {
+            let pending = control.drain().next();
+            if let Some(pending) = pending {
+                let wire = serde_json::to_value(&pending.command).unwrap();
+                assert_eq!(wire["cmd"], "look_at");
+                assert_eq!(wire["unique_id"], 77);
+                pending.reply.send(Ok(json!({
+                    "yaw": 215.0,
+                    "pitch": -30.0,
+                    "target": [1.0, 2.0, 3.0]
+                })));
+                return;
+            }
+            test_time::idle();
+        }
+        panic!("no look_at command arrived");
+    });
+    let mut server = Server::new(scratch("look-at-repo"));
+    server
+        .attach(&Endpoint::read(&endpoint_path).unwrap())
+        .unwrap();
+    let reply = server.call("look_at", &json!({ "unique_id": 77 }));
+    assert_eq!(reply["isError"], false, "{reply}");
+    let result = result_json(&reply);
+    assert_eq!(result["yaw"], 215.0);
+    assert_eq!(result["pitch"], -30.0);
+    assert_eq!(result["target"], json!([1.0, 2.0, 3.0]));
+    game_loop.join().unwrap();
+}
+
+#[test]
+fn agent_docs_point_to_the_single_angle_convention_page() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let agents = std::fs::read_to_string(root.join("docs/agents/client-mcp.md")).unwrap();
+    assert!(
+        agents.contains("docs/reference/angle-conventions.md"),
+        "agent docs must link the shared convention page"
+    );
+    assert!(
+        agents.contains("positive looks down"),
+        "agent docs omit the pitch sign"
+    );
+    assert!(
+        agents.contains("view_tilt.pitch_degrees"),
+        "agent docs omit the tilt distinction"
+    );
+    let conventions = std::fs::read_to_string(root.join("docs/reference/angle-conventions.md"))
+        .expect("the shared angle convention page must exist");
+    for phrase in ["positive looks down", "positive up", "89.9", "look_at"] {
+        assert!(
+            conventions.contains(phrase),
+            "convention page omits {phrase}"
+        );
+    }
 }

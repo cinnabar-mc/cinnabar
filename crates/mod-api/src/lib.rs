@@ -285,3 +285,23 @@ pub const MAX_MATERIAL_SHADER_BYTES: usize = MAX_SHADER_BYTES;
 pub const MAX_MATERIAL_SHADER_EXPRESSIONS: u32 = MAX_SHADER_EXPRESSIONS;
 /// Largest linear emission component delivered to the world HDR pipeline.
 pub const MAX_MATERIAL_EMISSION: f32 = 16.0;
+
+#[cfg(test)]
+mod angle_convention_tests {
+    use super::bedrock_view_angles;
+
+    #[test]
+    fn bedrock_view_angles_round_trip_both_pitch_conventions() {
+        for (yaw, pitch) in [(0.0, 0.0), (90.0, 60.0), (180.0, -60.0), (270.0, 89.9)] {
+            let [bedrock_yaw, bedrock_pitch] = bedrock_view_angles(yaw, pitch);
+            assert!((bedrock_yaw - (180.0 - yaw).rem_euclid(360.0)).abs() < 0.001);
+            assert!((bedrock_pitch + pitch).abs() < 0.001);
+            let [engine_yaw, engine_pitch] = bedrock_view_angles(bedrock_yaw, bedrock_pitch);
+            assert!((engine_yaw - yaw).abs() < 0.001, "{yaw} -> {engine_yaw}");
+            assert!(
+                (engine_pitch - pitch).abs() < 0.001,
+                "{pitch} -> {engine_pitch}"
+            );
+        }
+    }
+}
