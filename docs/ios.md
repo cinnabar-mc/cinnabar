@@ -73,7 +73,7 @@ resolution, so a heavy pack is GPU-bound on a phone; its lower quality profiles 
 The same on-screen touch controls as on Android: the stick moves, dragging elsewhere turns,
 and the buttons jump, sneak, sprint, attack, use, pause and open the inventory. Menu fields and chat
 use the space above the docked keyboard. Tap outside a field to dismiss the keyboard. In chat,
-Return sends the message and leaves the keyboard open for the next one. Tap the background to
+Return sends the message and closes chat. Tap the background to
 return to gameplay and keep the draft for the next time you open chat. The command shortcut
 resumes a command draft or starts a new command with `/`. A Bluetooth keyboard and mouse work
 only as far as winit's UIKit backend delivers their input.

@@ -78,13 +78,6 @@ pub(super) fn submit_key(input: &KeyboardInput) -> bool {
             && matches!(input.text.as_deref(), Some("\n" | "\r")))
 }
 
-/// Submits the draft and leaves the software keyboard focused for another line when requested.
-pub(super) fn submit_line(runtime: &mut UiRuntime, now_millis: u64, keep_open: bool) {
-    if runtime.queue_chat_send(now_millis).is_ok() && !keep_open {
-        runtime.close_chat();
-    }
-}
-
 /// Whether `key` edits chat by whole words when the word-edit modifier is held.
 pub(crate) fn is_word_edit(key: KeyCode) -> bool {
     matches!(
