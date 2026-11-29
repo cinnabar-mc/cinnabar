@@ -7,6 +7,7 @@ use ui::{ChatSendError, ChatSendRequest};
 
 use super::UiRuntime;
 
+/// Command detection and submission both skip leading ASCII space and `\t` through `\r`.
 pub(super) fn trim_chat_input_start(input: &str) -> &str {
     input.trim_start_matches(|c| matches!(c, '\t'..='\r' | ' '))
 }

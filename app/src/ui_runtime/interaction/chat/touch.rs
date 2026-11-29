@@ -41,10 +41,8 @@ impl ChatTouch {
             self.finger = Some((touch.id(), point, point));
             self.dragged = false;
             self.history = presentation.chat_history_contains(point);
-            self.background_start = dismiss_on_background
-                && !presentation.chat_settings_open()
-                && !presentation.chat_link_confirmation_open()
-                && presentation.hit_test_chat(point).is_none();
+            self.background_start =
+                dismiss_on_background && is_chat_background(presentation, point);
             self.slider = presentation.chat_slider_at(point);
             self.last_action = None;
         }
@@ -75,11 +73,7 @@ impl ChatTouch {
             None
         } else {
             let tap = (!self.dragged).then(|| {
-                if self.background_start
-                    && !presentation.chat_settings_open()
-                    && !presentation.chat_link_confirmation_open()
-                    && presentation.hit_test_chat(point).is_none()
-                {
+                if self.background_start && is_chat_background(presentation, point) {
                     ChatTouchAction::Dismiss
                 } else {
                     ChatTouchAction::Tap(start, point)
@@ -89,6 +83,13 @@ impl ChatTouch {
             tap
         }
     }
+}
+
+/// A point on the chat background can dismiss chat when no chat dialog is open.
+fn is_chat_background(presentation: &UiPresentationRuntime, point: UiPoint) -> bool {
+    !presentation.chat_settings_open()
+        && !presentation.chat_link_confirmation_open()
+        && presentation.hit_test_chat(point).is_none()
 }
 
 #[cfg(test)]
