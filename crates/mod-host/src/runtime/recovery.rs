@@ -83,6 +83,7 @@ impl State {
             hud,
             presentation,
             facts,
+            files,
             pending,
             writes,
             grants: _,
@@ -129,6 +130,7 @@ impl State {
         hud.rollback();
         presentation.begin();
         facts.begin();
+        files.begin();
         controls.rollback();
         environment.rollback();
         inventory.begin();

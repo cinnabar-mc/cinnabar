@@ -20,6 +20,7 @@ impl State {
             hud: self.hud.transaction(),
             presentation: self.presentation.transaction(),
             facts: self.facts.transaction(),
+            files: self.files.transaction(),
             pending: None,
             writes: 0,
             grants: self.grants.clone(),
@@ -84,6 +85,7 @@ impl State {
         state.touch.begin_callback();
         state.presentation.begin();
         state.facts.begin();
+        state.files.begin();
         let now = chrono::Local::now();
         state.clock = Some(cinnabar::extension::clock::LocalTime {
             unix_ms: u64::try_from(now.timestamp_millis()).unwrap_or(0),
@@ -110,6 +112,7 @@ impl State {
             hud,
             presentation,
             facts,
+            files,
             pending,
             writes: _,
             grants: _,
@@ -162,6 +165,7 @@ impl State {
             .accept(environment, self.exclusive.environment);
         self.player_state.accept_reads(player_state);
         self.facts.accept_reads(facts);
+        self.files.accept(files);
         // Drawing owns both tokens and staging, and must reconcile current actor lifetimes.
         self.render.accept(render);
         if !current_frame && let Some(screens) = &mut pending_screens {
@@ -240,6 +244,7 @@ fn commit_event_outputs(state: &mut State, drawing_committed: bool) {
     state.presentation.commit();
     state.controls.commit();
     state.touch.commit();
+    state.files.commit();
     state.inventory.commit();
     state.environment.commit();
     if let Some(text) = state.pending.take() {

@@ -84,7 +84,9 @@ pub(crate) fn flush_chat_network(
         runtime.decide_chat_sends(|request| {
             mods.as_deref_mut()
                 .and_then(crate::modding::ModRuntime::chat_handlers)
-                .is_none_or(|hosts| hosts.handle_chat_send(&request.message))
+                .is_none_or(|hosts| {
+                    hosts.handle_chat_send(&request.message, request.player_authored)
+                })
         });
     }
     let unsent = runtime.pending_chat_sends().len() > runtime.in_flight_chat_sends();

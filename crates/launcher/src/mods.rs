@@ -68,6 +68,8 @@ pub struct Permission {
     pub requested: Option<bool>,
     /// Includes every declared value, such as all requested command names.
     pub requested_allowed: bool,
+    /// The names a request is limited to, such as commands; empty when it has none.
+    pub requested_values: Vec<String>,
     pub sensitive: bool,
 }
 
@@ -446,6 +448,7 @@ mod tests {
                 enabled: index < 2,
                 requested: Some(requested),
                 requested_allowed: index < 2,
+                requested_values: Vec::new(),
                 sensitive: index == 1,
             })
             .collect();
@@ -471,6 +474,7 @@ mod tests {
                 enabled: allowed,
                 requested: Some(requested),
                 requested_allowed: requested && allowed,
+                requested_values: Vec::new(),
                 sensitive: false,
             }
         }
@@ -518,6 +522,7 @@ mod tests {
             enabled: false,
             requested: Some(false),
             requested_allowed: true,
+            requested_values: Vec::new(),
             sensitive: false,
         });
         let mut snapshot = Snapshot::default();

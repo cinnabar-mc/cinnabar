@@ -12,6 +12,7 @@ The pages below come from the WIT contract. Grants authorize calls; importing an
 - [Environment](environment.md)
 - [Events](events.md)
 - [Facts](facts.md)
+- [Files](files.md)
 - [Gameplay](gameplay.md)
 - [HUD](hud.md)
 - [Input](input.md)

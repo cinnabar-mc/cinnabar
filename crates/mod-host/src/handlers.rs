@@ -21,8 +21,13 @@ impl ModHost {
     pub fn handle_teleport(&mut self, ctx: TeleportContext) -> anyhow::Result<TeleportContext> {
         self.instance.handle_teleport(ctx)
     }
-    /// The line after this handler; failures leave the incoming context to the caller.
-    pub fn handle_chat_send(&mut self, ctx: ChatSendContext) -> anyhow::Result<ChatSendContext> {
-        self.instance.handle_chat_send(ctx)
+    /// The line after this handler; failures leave the incoming context to the caller. Only
+    /// a line the player wrote can name an output folder.
+    pub fn handle_chat_send(
+        &mut self,
+        ctx: ChatSendContext,
+        player_authored: bool,
+    ) -> anyhow::Result<ChatSendContext> {
+        self.instance.handle_chat_send(ctx, player_authored)
     }
 }

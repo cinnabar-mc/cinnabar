@@ -14,6 +14,8 @@ const HUD_ENV: &str = "CINNABAR_MOD_HUD";
 const MOVEMENT_ENV: &str = "CINNABAR_MOD_MOVEMENT";
 const INTERACTION_ENV: &str = "CINNABAR_MOD_INTERACTION";
 const SETTINGS_ENV: &str = "CINNABAR_MOD_SETTINGS";
+/// Comma-separated commands whose argument names an output folder.
+const FILES_ENV: &str = "CINNABAR_MOD_FILES";
 const RENDER_ENV: &str = "CINNABAR_MOD_RENDER";
 const RENDER_MATERIAL_ENV: &str = "CINNABAR_MOD_RENDER_MATERIAL";
 const BLOCK_HIGHLIGHTS_ENV: &str = "CINNABAR_MOD_BLOCK_HIGHLIGHTS";
@@ -45,6 +47,19 @@ pub fn environment_packet_mod() -> Option<PacketModSelection> {
     })
 }
 
+/// The comma-separated command names in `variable`; empty when it is unset.
+fn command_names(variable: &str) -> Vec<String> {
+    std::env::var(variable)
+        .map(|names| {
+            names
+                .split(',')
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// The grants a component or package selected on its own gets from the environment.
 pub fn environment_grants() -> ModGrants {
     ModGrants {
@@ -68,6 +83,7 @@ pub fn environment_grants() -> ModGrants {
         movement: std::env::var(MOVEMENT_ENV).is_ok_and(|value| value == "1"),
         interaction: std::env::var(INTERACTION_ENV).is_ok_and(|value| value == "1"),
         settings: std::env::var(SETTINGS_ENV).is_ok_and(|value| value == "1"),
+        files: command_names(FILES_ENV),
         render: std::env::var(RENDER_ENV).is_ok_and(|value| value == "1"),
         render_material: std::env::var(RENDER_MATERIAL_ENV).is_ok_and(|value| value == "1"),
         block_highlights: std::env::var(BLOCK_HIGHLIGHTS_ENV).is_ok_and(|value| value == "1"),
@@ -75,15 +91,7 @@ pub fn environment_grants() -> ModGrants {
         render_depth: std::env::var(RENDER_DEPTH_ENV).is_ok_and(|value| value == "1"),
         entities: std::env::var(ENTITIES_ENV).is_ok_and(|value| value == "1"),
         inventory: std::env::var(INVENTORY_ENV).is_ok_and(|value| value == "1"),
-        commands: std::env::var(COMMANDS_ENV)
-            .map(|names| {
-                names
-                    .split(',')
-                    .filter(|name| !name.is_empty())
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default(),
+        commands: command_names(COMMANDS_ENV),
         packet_delay: std::env::var(PACKET_DELAY_ENV).is_ok_and(|value| value == "1")
             || std::env::var(PACKET_DELAY_VISUAL_ENV).is_ok_and(|value| value == "1"),
         ..ModGrants::default()

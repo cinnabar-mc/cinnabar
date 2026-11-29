@@ -27,6 +27,8 @@ pub struct ChatSendRequest {
     pub session: u64,
     pub sequence: u64,
     pub message: Arc<str>,
+    /// Whether the player wrote the message. Server UI can attach its own text to a button.
+    pub player_authored: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -142,11 +144,28 @@ impl ChatSendQueue {
             session,
             sequence: self.next_sequence,
             message: Arc::from(message),
+            player_authored: true,
         };
         self.next_sequence = self.next_sequence.saturating_add(1);
         self.last_millis = Some(now_millis);
         self.accepted.push_back((request.sequence, now_millis));
         self.pending.push_back(request.clone());
+        Ok(request)
+    }
+
+    /// [`Self::push`] for a message whose words are not the player's, such as one server UI
+    /// supplied.
+    pub fn push_supplied(
+        &mut self,
+        session: u64,
+        message: &str,
+        now_millis: u64,
+    ) -> Result<ChatSendRequest, ChatSendError> {
+        let mut request = self.push(session, message, now_millis)?;
+        request.player_authored = false;
+        if let Some(queued) = self.pending.back_mut() {
+            queued.player_authored = false;
+        }
         Ok(request)
     }
 

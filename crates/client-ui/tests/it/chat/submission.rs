@@ -51,6 +51,30 @@ fn a_rejected_submission_is_never_sent_but_stays_in_history() {
     runtime.decide_chat_sends(|_| panic!("a retried send keeps its decision"));
 }
 
+/// Server UI's text never becomes the player's own, even recalled, retyped or sent in a later
+/// session, while changed text does.
+#[test]
+fn supplied_text_stays_supplied_when_it_is_sent_again() {
+    let mut runtime = UiRuntime::new(1);
+    let supplied = runtime
+        .queue_supplied_chat_message("/save elsewhere", 0)
+        .unwrap();
+    assert!(!supplied.player_authored);
+    assert!(runtime.show_older_chat_history());
+    assert_eq!(runtime.chat_editor().as_str(), "/save elsewhere");
+    assert!(!runtime.queue_chat_send(0).unwrap().player_authored);
+
+    runtime.begin_session(2);
+    for (text, authored) in [
+        ("/save elsewhere", false),
+        (" /save elsewhere ", false),
+        ("/save here", true),
+    ] {
+        let sent = runtime.queue_chat_message(text, 5_000).unwrap();
+        assert_eq!(sent.player_authored, authored, "{text:?}");
+    }
+}
+
 #[test]
 fn editor_submission_keeps_trailing_and_non_ascii_whitespace() {
     for (input, expected) in [

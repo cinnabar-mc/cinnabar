@@ -40,16 +40,13 @@ impl UiRuntime {
 
     /// Queues an editor submission after removing leading ASCII whitespace.
     pub fn queue_chat_send(&mut self, now_millis: u64) -> Result<ChatSendRequest, ChatSendError> {
-        let message = self
+        let message: Arc<str> = self
             .session
             .chat_editor
             .as_str()
-            .trim_start_matches(|c| matches!(c, '\t'..='\r' | ' '));
-        let request = self
-            .session
-            .chat_sends
-            .push(self.session.session_id, message, now_millis)?;
-        self.chat_history.push(Arc::clone(&request.message));
+            .trim_start_matches(|c| matches!(c, '\t'..='\r' | ' '))
+            .into();
+        let request = self.queue_line(&message, false, now_millis)?;
         self.session.chat_editor.clear();
         self.session.chat_autocomplete.clear();
         self.session.pending_chat_autocomplete_request = None;
@@ -62,11 +59,39 @@ impl UiRuntime {
         message: &str,
         now_millis: u64,
     ) -> Result<ChatSendRequest, ChatSendError> {
-        let request = self
-            .session
-            .chat_sends
-            .push(self.session.session_id, message, now_millis)?;
-        self.chat_history.push(Arc::clone(&request.message));
+        self.queue_line(message, false, now_millis)
+    }
+
+    /// Queues a command server UI attached to a control, leaving the editor's draft untouched.
+    pub fn queue_supplied_chat_message(
+        &mut self,
+        message: &str,
+        now_millis: u64,
+    ) -> Result<ChatSendRequest, ChatSendError> {
+        self.queue_line(message, true, now_millis)
+    }
+
+    /// Queues a line and adds it to the history. Text server UI supplied before stays
+    /// supplied when the player sends it again, such as from the history.
+    fn queue_line(
+        &mut self,
+        message: &str,
+        supplied: bool,
+        now_millis: u64,
+    ) -> Result<ChatSendRequest, ChatSendError> {
+        let session = self.session.session_id;
+        let queue = &mut self.session.chat_sends;
+        let request = if supplied || self.chat_history.is_supplied(message) {
+            queue.push_supplied(session, message, now_millis)?
+        } else {
+            queue.push(session, message, now_millis)?
+        };
+        let entry = Arc::clone(&request.message);
+        if supplied {
+            self.chat_history.push_supplied(entry);
+        } else {
+            self.chat_history.push(entry);
+        }
         Ok(request)
     }
 

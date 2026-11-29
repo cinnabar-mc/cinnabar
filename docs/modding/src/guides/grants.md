@@ -42,6 +42,7 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 | `chat` | Sent chat | Chat handlers, which read and can stop the messages and commands the player sends |
 | `packet_delay` | Packet delay | Bounded post-login packet delay and the relayed-position read |
 | `settings` | Settings file | The companion settings file in [Settings and storage](settings-and-storage.md) |
+| `files` | Output folders | Writing files in new folders the player names with the listed commands; the list is part of the grant. See [Settings and storage](settings-and-storage.md#output-folders) |
 | `render` | Rendering | Post-process passes and world primitives |
 | `render_depth` | Scene depth | Lets render passes read scene depth |
 | `world_draw` | World drawing | Retained world geometry |

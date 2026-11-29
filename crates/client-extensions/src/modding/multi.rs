@@ -451,8 +451,8 @@ impl ModHosts {
     /// Offers one submitted chat line to every chat handler in load order and returns whether
     /// it is still sent. Cancellation is sticky. A failing handler is quarantined and leaves
     /// the line as it received it; handlers are skipped once this line's shared allowance
-    /// cannot cover a full call.
-    pub fn handle_chat_send(&mut self, text: &str) -> bool {
+    /// cannot cover a full call. Only a line the player wrote can name an output folder.
+    pub fn handle_chat_send(&mut self, text: &str, player_authored: bool) -> bool {
         let mut remaining = mod_api::TOTAL_CHAT_HANDLER_FUEL;
         let mut line = mod_host::ChatSendContext {
             text: text.to_owned(),
@@ -465,7 +465,7 @@ impl ModHosts {
             if !host.has_chat_handler() {
                 continue;
             }
-            match host.handle_chat_send(line.clone()) {
+            match host.handle_chat_send(line.clone(), player_authored) {
                 Ok(handled) => line = handled,
                 Err(error) => bevy::log::warn!("Mod chat handler failed: {error:#}"),
             }

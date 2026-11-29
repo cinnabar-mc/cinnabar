@@ -307,6 +307,9 @@ fn next_word_boundary(value: &str, cursor: usize) -> usize {
 #[derive(Clone, Debug, Default)]
 pub struct ChatHistory {
     entries: VecDeque<Arc<str>>,
+    /// The latest entries server UI supplied, so sending one again is not taken for the
+    /// player's own words.
+    supplied: VecDeque<Arc<str>>,
     cursor: Option<usize>,
 }
 
@@ -328,6 +331,25 @@ impl ChatHistory {
         }
         self.entries.push_back(entry);
         true
+    }
+
+    /// [`Self::push`] for a message server UI supplied.
+    pub fn push_supplied(&mut self, entry: Arc<str>) -> bool {
+        let pushed = self.push(Arc::clone(&entry));
+        if pushed && !self.is_supplied(&entry) {
+            if self.supplied.len() >= MAX_CHAT_HISTORY {
+                self.supplied.pop_front();
+            }
+            self.supplied.push_back(entry);
+        }
+        pushed
+    }
+
+    /// Whether server UI supplied this text, apart from surrounding spaces.
+    #[must_use]
+    pub fn is_supplied(&self, text: &str) -> bool {
+        let text = text.trim();
+        self.supplied.iter().any(|supplied| supplied.trim() == text)
     }
 
     pub fn older(&mut self) -> Option<Arc<str>> {

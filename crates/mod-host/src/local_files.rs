@@ -7,8 +7,10 @@ use std::{
 };
 
 mod observation;
+mod output;
 pub use observation::{CONTENT_REVALIDATION_INTERVAL, ObservationCache, Snapshot};
 pub(crate) use observation::{ContentDeadline, Identity};
+pub(crate) use output::OutputDirectory;
 
 /// Reads a selected regular file with a byte ceiling and refuses a linked final entry.
 pub fn read(path: &Path, limit: usize) -> io::Result<Vec<u8>> {

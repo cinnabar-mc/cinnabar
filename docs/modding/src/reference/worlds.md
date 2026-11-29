@@ -60,6 +60,7 @@ Experimental developer contract; no WASI or ambient operating-system access.
 - [cinnabar:extension/environment@0.1.0](environment.md)
 - [cinnabar:extension/events@0.1.0](events.md)
 - [cinnabar:extension/settings@0.1.0](settings.md)
+- [cinnabar:extension/files@0.1.0](files.md)
 - [cinnabar:extension/budget@0.1.0](budget.md)
 - [cinnabar:extension/permissions@0.1.0](permissions.md)
 
@@ -122,6 +123,7 @@ Existing player-mod components remain supported and do not claim filter ownershi
 - [cinnabar:extension/environment@0.1.0](environment.md)
 - [cinnabar:extension/events@0.1.0](events.md)
 - [cinnabar:extension/settings@0.1.0](settings.md)
+- [cinnabar:extension/files@0.1.0](files.md)
 - [cinnabar:extension/budget@0.1.0](budget.md)
 - [cinnabar:extension/permissions@0.1.0](permissions.md)
 - [cinnabar:extension/action-filter@0.1.0](action-filter.md)
@@ -324,6 +326,7 @@ UI callbacks. A component needing fewer composes its own world from `player-mod`
 - [cinnabar:extension/environment@0.1.0](environment.md)
 - [cinnabar:extension/events@0.1.0](events.md)
 - [cinnabar:extension/settings@0.1.0](settings.md)
+- [cinnabar:extension/files@0.1.0](files.md)
 - [cinnabar:extension/budget@0.1.0](budget.md)
 - [cinnabar:extension/permissions@0.1.0](permissions.md)
 - [cinnabar:extension/action-filter@0.1.0](action-filter.md)
@@ -638,6 +641,7 @@ a built component keeps working. `init` and `frame` stay required.
 - [cinnabar:extension/environment@0.1.0](environment.md)
 - [cinnabar:extension/events@0.1.0](events.md)
 - [cinnabar:extension/settings@0.1.0](settings.md)
+- [cinnabar:extension/files@0.1.0](files.md)
 - [cinnabar:extension/budget@0.1.0](budget.md)
 - [cinnabar:extension/permissions@0.1.0](permissions.md)
 <a id="player-mod-type-data-source"></a>
