@@ -2258,9 +2258,10 @@ Flathub submission remain incomplete.
   renders with Metal, signs in and joins servers, including a Java shader pack; servers that
   send large packs need the increased-memory-limit capability. The 120 Hz display link and
   Game Mode have no device evidence yet. Safe-area insets are not applied, so the Dynamic Island
-  can cover HUD edges, and there is no render-scale option for the native 3× drawable. Touch,
-  soft-keyboard entry and keyboard overlap remain unverified. Chat requests the iOS software
-  keyboard. Shader packs compile on a background thread on iOS, with cooperative heap and
+  can cover HUD edges, and there is no render-scale option for the native 3× drawable.
+  Menu fields and chat use the existing software keyboard input path. The docked keyboard
+  reduces the UI viewport; a background tap dismisses the focused field or chat draft.
+  Shader packs compile on a background thread on iOS, with cooperative heap and
   time checks; compiler faults can terminate the app. Device acceptance of this path remains open.
   The game window attaches to a single UIKit scene to support iPhone Duo display changes.
   On-device first-run preparation,

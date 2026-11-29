@@ -71,8 +71,9 @@ resolution, so a heavy pack is GPU-bound on a phone; its lower quality profiles 
 ## Controls
 
 The same on-screen touch controls as on Android: the stick moves, dragging elsewhere turns,
-and the buttons jump, sneak, sprint, attack, use, pause and open the inventory. Menu text fields
-and chat ask iOS for its on-screen keyboard; nothing yet moves a field the keyboard covers. A Bluetooth
+and the buttons jump, sneak, sprint, attack, use, pause and open the inventory. Menu fields and chat request the on-screen keyboard, and the interface uses the space above it.
+Tap outside a field to dismiss the keyboard. In chat, Return sends the message and tapping
+the background returns to gameplay while keeping the unsent draft. A Bluetooth
 keyboard and mouse work only as far as winit's UIKit backend delivers their input.
 
 ## Not supported

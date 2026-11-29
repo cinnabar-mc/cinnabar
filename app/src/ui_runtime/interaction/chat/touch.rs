@@ -9,6 +9,7 @@ pub(crate) struct ChatTouch {
     finger: Option<(u64, UiPoint, UiPoint)>,
     dragged: bool,
     history: bool,
+    background_start: bool,
     slider: Option<u16>,
     last_action: Option<launcher::menu::MenuAction>,
 }
@@ -16,6 +17,7 @@ pub(crate) struct ChatTouch {
 /// A completed ordinary tap or one changed value from the finger's captured slider.
 pub(super) enum ChatTouchAction {
     Tap(UiPoint, UiPoint),
+    Dismiss,
     Slider(launcher::menu::MenuAction),
 }
 
@@ -30,6 +32,7 @@ impl ChatTouch {
         &mut self,
         touches: &Touches,
         presentation: &mut UiPresentationRuntime,
+        dismiss_on_background: bool,
     ) -> Option<ChatTouchAction> {
         if self.finger.is_none()
             && let Some(touch) = touches.iter_just_pressed().next()
@@ -38,6 +41,10 @@ impl ChatTouch {
             self.finger = Some((touch.id(), point, point));
             self.dragged = false;
             self.history = presentation.chat_history_contains(point);
+            self.background_start = dismiss_on_background
+                && !presentation.chat_settings_open()
+                && !presentation.chat_link_confirmation_open()
+                && presentation.hit_test_chat(point).is_none();
             self.slider = presentation.chat_slider_at(point);
             self.last_action = None;
         }
@@ -67,7 +74,17 @@ impl ChatTouch {
         if touches.get_pressed(id).is_some() {
             None
         } else {
-            let tap = (!self.dragged).then_some(ChatTouchAction::Tap(start, point));
+            let tap = (!self.dragged).then(|| {
+                if self.background_start
+                    && !presentation.chat_settings_open()
+                    && !presentation.chat_link_confirmation_open()
+                    && presentation.hit_test_chat(point).is_none()
+                {
+                    ChatTouchAction::Dismiss
+                } else {
+                    ChatTouchAction::Tap(start, point)
+                }
+            });
             self.cancel();
             tap
         }
@@ -87,6 +104,8 @@ mod tests {
         gesture: ChatTouch,
         presentation: UiPresentationRuntime,
         taps: Vec<(UiPoint, UiPoint)>,
+        dismiss_on_background: bool,
+        dismissals: usize,
     }
 
     /// Runs the production touch adapter after Bevy has collected this frame's touch changes.
@@ -95,9 +114,13 @@ mod tests {
             gesture,
             presentation,
             taps,
+            dismiss_on_background,
+            dismissals,
         } = &mut *fixture;
-        if let Some(ChatTouchAction::Tap(start, end)) = gesture.drive(&touches, presentation) {
-            taps.push((start, end));
+        match gesture.drive(&touches, presentation, *dismiss_on_background) {
+            Some(ChatTouchAction::Tap(start, end)) => taps.push((start, end)),
+            Some(ChatTouchAction::Dismiss) => *dismissals += 1,
+            _ => {}
         }
     }
 
@@ -121,6 +144,8 @@ mod tests {
             .insert_resource(Fixture {
                 gesture: ChatTouch::default(),
                 taps: Vec::new(),
+                dismiss_on_background: false,
+                dismissals: 0,
                 presentation: UiPresentationRuntime::new(ui_engine::test_support::fixture_font())
                     .unwrap(),
             })
@@ -138,5 +163,18 @@ mod tests {
         step(&mut app, 4, TouchPhase::Started, 30.0);
         step(&mut app, 4, TouchPhase::Ended, 30.0);
         assert_eq!(app.world().resource::<Fixture>().taps.len(), 1);
+        app.world_mut()
+            .resource_mut::<Fixture>()
+            .dismiss_on_background = true;
+        step(&mut app, 5, TouchPhase::Started, 30.0);
+        assert_eq!(app.world().resource::<Fixture>().dismissals, 0);
+        step(&mut app, 5, TouchPhase::Moved, 95.0);
+        step(&mut app, 5, TouchPhase::Ended, 95.0);
+        step(&mut app, 6, TouchPhase::Started, 30.0);
+        step(&mut app, 6, TouchPhase::Canceled, 30.0);
+        assert_eq!(app.world().resource::<Fixture>().dismissals, 0);
+        step(&mut app, 7, TouchPhase::Started, 30.0);
+        step(&mut app, 7, TouchPhase::Ended, 30.0);
+        assert_eq!(app.world().resource::<Fixture>().dismissals, 1);
     }
 }

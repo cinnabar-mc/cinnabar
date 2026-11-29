@@ -606,6 +606,9 @@ impl UiRuntime {
             .ledger_mut()
             .request_personal_close();
         self.session.inventory_open = false;
+        if !self.session.chat_focused && !self.session.chat_editor.as_str().is_empty() {
+            self.note_chat_editor_change();
+        }
         self.session.chat_focused = true;
         UiAuthorityTransition {
             consumes_text: true,
@@ -614,8 +617,13 @@ impl UiRuntime {
     }
 
     pub fn close_chat(&mut self) -> UiAuthorityTransition {
-        self.session.chat_focused = false;
         self.session.chat_editor.clear();
+        self.dismiss_chat()
+    }
+
+    /// Returns input to gameplay while retaining unsent text for the next chat activation.
+    pub fn dismiss_chat(&mut self) -> UiAuthorityTransition {
+        self.session.chat_focused = false;
         self.chat_history.clear_navigation();
         self.session.chat_autocomplete.clear();
         self.session.chat_usage_hint = None;

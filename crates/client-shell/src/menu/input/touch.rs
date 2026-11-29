@@ -47,6 +47,27 @@ pub(super) fn drive(
     scrolled: Option<u64>,
     now: f64,
 ) -> Option<(UiPoint, MenuField)> {
+    #[cfg(target_os = "ios")]
+    if let Some(id) = capture.menu_touch
+        && menu.field.is_some()
+        && released_outside_field(
+            &mut capture.outside_field_tap,
+            touches,
+            id,
+            menu.field_activation,
+            !server_list_owns_pointer && capture.preview_touch != Some(id) && scrolled != Some(id),
+            |p| {
+                UiPoint::new(p.x, p.y).ok().is_some_and(|point| {
+                    presentation
+                        .hit_test_menu(point)
+                        .and_then(|action| action.text_field())
+                        .is_none()
+                })
+            },
+        )
+    {
+        menu.field = None;
+    }
     let mut caret_press = None;
     let press = |menu: &mut MenuRuntime, action, sound: bool| {
         let action = if native_settings {
@@ -210,6 +231,31 @@ pub(super) fn drive(
     caret_press
 }
 
+/// Only a completed tap outside the same focused field dismisses its keyboard.
+#[cfg(any(target_os = "ios", test))]
+fn released_outside_field(
+    pending: &mut Option<(u64, u64)>,
+    touches: &Touches,
+    id: u64,
+    activation: u64,
+    available: bool,
+    outside: impl Fn(bevy::prelude::Vec2) -> bool,
+) -> bool {
+    let Some(touch) = touches.get_pressed(id).or_else(|| touches.get_released(id)) else {
+        *pending = None;
+        return false;
+    };
+    if touches.just_pressed(id) {
+        *pending = outside(touch.start_position()).then_some((id, activation));
+    }
+    if !available || touch.position().distance(touch.start_position()) > ui::TOUCH_DRAG_DISTANCE {
+        *pending = None;
+    }
+    touches.just_released(id)
+        && pending.take() == Some((id, activation))
+        && outside(touch.position())
+}
+
 /// Updates the slider that captured the finger even outside its original track.
 /// `gui_scale_track` is the GUI-scale track as laid out when the finger captured it.
 fn slider_drag(
@@ -302,5 +348,67 @@ mod tests {
         assert!(sound.rested(OREUI_TOUCH_SOUND_DELAY_SECONDS));
         assert!(!sound.rested(1.0));
         assert!(!sound.tapped());
+    }
+}
+
+#[cfg(test)]
+mod keyboard_tests {
+    use super::*;
+    use bevy::input::touch::{TouchInput, TouchPhase, touch_screen_input_system};
+    use bevy::prelude::*;
+
+    #[test]
+    fn outside_taps_dismiss_and_drags_field_switches_and_cancellation_do_not() {
+        #[derive(Resource, Default)]
+        struct Fixture {
+            pending: Option<(u64, u64)>,
+            activation: u64,
+            dismissed: usize,
+        }
+        let mut app = App::new();
+        app.add_message::<TouchInput>()
+            .init_resource::<Touches>()
+            .init_resource::<Fixture>()
+            .add_systems(PreUpdate, touch_screen_input_system)
+            .add_systems(Update, |touches: Res<Touches>, mut f: ResMut<Fixture>| {
+                let activation = f.activation;
+                if released_outside_field(&mut f.pending, &touches, 1, activation, true, |p| {
+                    p.x < 50.0
+                }) {
+                    f.dismissed += 1;
+                }
+            });
+        let window = app.world_mut().spawn_empty().id();
+        let step = |app: &mut App, phase, x| {
+            app.world_mut().write_message(TouchInput {
+                phase,
+                position: Vec2::new(x, 0.),
+                window,
+                force: None,
+                id: 1,
+            });
+            app.update();
+        };
+        use TouchPhase::{Canceled, Ended, Moved, Started};
+        for (phase, x) in [
+            (Started, 10.),
+            (Moved, 40.),
+            (Ended, 10.),
+            (Started, 10.),
+            (Canceled, 10.),
+            (Started, 51.),
+            (Ended, 49.),
+            (Started, 49.),
+            (Ended, 51.),
+            (Started, 10.),
+        ] {
+            step(&mut app, phase, x);
+        }
+        app.world_mut().resource_mut::<Fixture>().activation += 1;
+        step(&mut app, Ended, 10.);
+        assert_eq!(app.world().resource::<Fixture>().dismissed, 0);
+        step(&mut app, Started, 10.);
+        step(&mut app, Ended, 10.);
+        assert_eq!(app.world().resource::<Fixture>().dismissed, 1);
     }
 }

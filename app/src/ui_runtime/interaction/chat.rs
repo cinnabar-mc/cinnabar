@@ -113,7 +113,14 @@ pub(crate) fn drive_chat_ui_actions(
     {
         presses.push(position);
     }
-    match gesture.drive(&touches, &mut presentation) {
+    match gesture.drive(&touches, &mut presentation, cfg!(target_os = "ios")) {
+        Some(touch::ChatTouchAction::Dismiss) => {
+            runtime.dismiss_chat();
+            if let Some(focus) = focus.as_deref_mut() {
+                focus.authorize_screen_return();
+            }
+            return;
+        }
         Some(touch::ChatTouchAction::Tap(start, end))
             if presentation.hit_test_chat(start) == presentation.hit_test_chat(end) =>
         {
