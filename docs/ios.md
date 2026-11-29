@@ -72,8 +72,8 @@ resolution, so a heavy pack is GPU-bound on a phone; its lower quality profiles 
 
 The same on-screen touch controls as on Android: the stick moves, dragging elsewhere turns,
 and the buttons jump, sneak, sprint, attack, use, pause and open the inventory. Menu fields and chat request the on-screen keyboard, and the interface uses the space above it.
-Tap outside a field to dismiss the keyboard. In chat, Return sends the message and tapping
-the background returns to gameplay while keeping the unsent draft. A Bluetooth
+Tap outside a field to dismiss the keyboard. In chat, Return sends the message and leaves the keyboard open for the next one.
+Tapping the background returns to gameplay while keeping the unsent draft. A Bluetooth
 keyboard and mouse work only as far as winit's UIKit backend delivers their input.
 
 ## Not supported

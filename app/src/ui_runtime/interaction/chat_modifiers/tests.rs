@@ -37,13 +37,35 @@ fn uikit_return_sends_chat_once_and_ignores_repeats() {
         h.release(key);
         h.app.update();
         let runtime = h.app.world().resource::<UiRuntimeResource>();
-        assert!(!runtime.chat_focused());
+        assert_eq!(runtime.chat_focused(), cfg!(target_os = "ios"));
         assert_eq!(runtime.pending_chat_sends().len(), 1);
         assert_eq!(
             runtime.pending_chat_sends()[0].message.as_ref(),
             "Hello 世界"
         );
     }
+}
+
+#[test]
+fn chat_return_keeps_focus_for_consecutive_ios_messages() {
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = UiRuntime::new(1);
+    runtime.open_chat(&mut player);
+    for (now, message) in [(0, "first"), (1_000, "second")] {
+        runtime.insert_chat_text(message).unwrap();
+        submit_line(&mut runtime, now, true);
+        assert!(runtime.chat_focused());
+        assert!(runtime.text_entry_focused());
+        assert!(runtime.chat_editor().as_str().is_empty());
+    }
+    submit_line(&mut runtime, 2_000, true);
+    assert!(runtime.chat_focused());
+    let sent: Vec<_> = runtime
+        .pending_chat_sends()
+        .iter()
+        .map(|s| s.message.as_ref())
+        .collect();
+    assert_eq!(sent, ["first", "second"]);
 }
 
 #[test]
