@@ -448,6 +448,37 @@ impl ModHosts {
         self.hosts.iter().any(ModHost::has_teleport_handler)
     }
 
+    /// Offers one submitted chat line to every chat handler in load order and returns whether
+    /// it is still sent. Cancellation is sticky. A failing handler is quarantined and leaves
+    /// the line as it received it; handlers are skipped once this line's shared allowance
+    /// cannot cover a full call.
+    pub fn handle_chat_send(&mut self, text: &str) -> bool {
+        let mut remaining = mod_api::TOTAL_CHAT_HANDLER_FUEL;
+        let mut line = mod_host::ChatSendContext {
+            text: text.to_owned(),
+            cancelled: false,
+        };
+        for host in &mut self.hosts {
+            if remaining < mod_api::HANDLER_CALL_FUEL {
+                break;
+            }
+            if !host.has_chat_handler() {
+                continue;
+            }
+            match host.handle_chat_send(line.clone()) {
+                Ok(handled) => line = handled,
+                Err(error) => bevy::log::warn!("Mod chat handler failed: {error:#}"),
+            }
+            remaining = remaining.saturating_sub(host.last_fuel_used());
+        }
+        !line.cancelled
+    }
+
+    /// Avoids copying submitted lines when no active component handles chat.
+    pub fn has_chat_handlers(&self) -> bool {
+        self.hosts.iter().any(ModHost::has_chat_handler)
+    }
+
     /// Only the earliest active, granted, explicitly exporting component filters actions.
     pub fn action_filter_owner(&self) -> Option<usize> {
         (0..self.host_count()).find(|&i| self.host(i).action_filter_identity().is_some())

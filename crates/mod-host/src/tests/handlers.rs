@@ -206,3 +206,100 @@ fn teleport_handler_may_pass_through_an_out_of_range_server_rotation() {
     assert_eq!(host.handle_teleport(incoming).unwrap(), incoming);
     assert!(host.is_active());
 }
+
+/// A chat handler whose body runs first and that returns `length` bytes of the text and
+/// `cancelled` as computed.
+fn chat_handler(
+    body: &str,
+    length: &str,
+    cancelled: &str,
+    chat: bool,
+) -> (tempfile::TempDir, ModHost) {
+    load(
+        include_str!("chat.wat"),
+        &[
+            ("$BODY", body),
+            ("$LENGTH", length),
+            ("$CANCELLED", cancelled),
+        ],
+        ModGrants {
+            chat,
+            ..Default::default()
+        },
+    )
+}
+
+/// One submitted command with the given incoming cancellation.
+fn chat_line(cancelled: bool) -> ChatSendContext {
+    ChatSendContext {
+        text: "/fixture argument".into(),
+        cancelled,
+    }
+}
+
+#[test]
+fn chat_handler_requires_explicit_export_and_chat_grant() {
+    let (_dir, mut host) = chat_handler("", "local.get 1", "i32.const 1", false);
+    assert!(!host.has_chat_handler());
+    assert!(host.handle_chat_send(chat_line(false)).is_err());
+    assert!(host.is_active());
+    let (_dir, sound) = sound_handler("", "i32.const 1", true);
+    assert!(!sound.has_chat_handler());
+    // Neither Controls nor Commands, granted before handlers existed, covers sent chat.
+    let mut grants = ModGrants {
+        controls: true,
+        commands: vec!["fixture".into()],
+        ..Default::default()
+    };
+    for authorized in [false, true] {
+        grants.chat = authorized;
+        let substitutions = [
+            ("$BODY", ""),
+            ("$LENGTH", "local.get 1"),
+            ("$CANCELLED", "local.get 2"),
+        ];
+        let (_dir, host) = load(include_str!("chat.wat"), &substitutions, grants.clone());
+        assert_eq!(host.has_chat_handler(), authorized);
+    }
+}
+
+#[test]
+fn chat_handler_changes_only_sticky_cancellation() {
+    let (_dir, mut cancel) = chat_handler("", "i32.const 1", "i32.const 1", true);
+    assert!(cancel.has_chat_handler());
+    assert_eq!(
+        cancel.handle_chat_send(chat_line(false)).unwrap(),
+        chat_line(true)
+    );
+    let (_dir, mut restore) = chat_handler("", "local.get 1", "i32.const 0", true);
+    for cancelled in [false, true] {
+        assert_eq!(
+            restore.handle_chat_send(chat_line(cancelled)).unwrap(),
+            chat_line(cancelled)
+        );
+    }
+}
+
+#[test]
+fn chat_handler_quarantines_traps_imports_and_runaway_calls() {
+    for body in [
+        "unreachable",
+        "call $fuel drop",
+        "(loop $forever br $forever)",
+    ] {
+        let (_dir, mut host) = chat_handler(body, "local.get 1", "i32.const 1", true);
+        assert!(host.handle_chat_send(chat_line(false)).is_err());
+        assert!(!host.has_chat_handler());
+        assert!(!host.is_active());
+    }
+}
+
+/// Copying a returned context costs no guest fuel, so its size is bounded instead.
+#[test]
+fn oversized_handler_results_quarantine_before_the_host_copies_them() {
+    for (length, accepted) in [("i32.const 512", true), ("i32.const 20000", false)] {
+        let (_dir, mut host) = chat_handler("", length, "i32.const 1", true);
+        assert_eq!(host.handle_chat_send(chat_line(false)).is_ok(), accepted);
+        assert_eq!(host.is_active(), accepted);
+    }
+}

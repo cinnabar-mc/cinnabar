@@ -1,6 +1,10 @@
 //! Import-free event handlers: each call receives a context and returns it changed.
 use super::*;
-use crate::{SoundContext, TeleportContext, TeleportRotation};
+use crate::{ChatSendContext, SoundContext, TeleportContext, TeleportRotation};
+
+/// Bytes one handler call may copy back to the host, well above any context it receives.
+/// Copying them costs no guest fuel, so this bounds that work too.
+const HANDLER_RESULT_BYTES: usize = 4 * 1024;
 
 impl Instance {
     /// Only running, audio-authorized components exporting `handle-sound` receive sounds.
@@ -15,6 +19,13 @@ impl Instance {
         self.status == InstanceStatus::Running
             && self.store.data().grants.camera
             && self.exports.has_teleport_handler()
+    }
+
+    /// Only running, chat-authorized components exporting `handle-chat-send` receive lines.
+    pub(crate) fn has_chat_handler(&self) -> bool {
+        self.status == InstanceStatus::Running
+            && self.store.data().grants.chat
+            && self.exports.has_chat_handler()
     }
 
     /// Returns the incoming sound with only `cancelled` taken from the handler; once
@@ -57,6 +68,18 @@ impl Instance {
         })
     }
 
+    /// Returns the incoming line with only `cancelled` taken from the handler; once
+    /// cancelled, a line stays cancelled.
+    pub(crate) fn handle_chat_send(&mut self, ctx: ChatSendContext) -> Result<ChatSendContext> {
+        anyhow::ensure!(self.has_chat_handler(), "chat handler authority denied");
+        let returned =
+            self.run_handler(|exports, store| exports.handle_chat_send(store, ctx.clone()))?;
+        Ok(ChatSendContext {
+            cancelled: ctx.cancelled || returned.cancelled,
+            ..ctx
+        })
+    }
+
     /// Runs one handler call within `HANDLER_CALL_FUEL`, refusing host imports; a trap
     /// quarantines the component.
     fn run_handler<R>(
@@ -66,6 +89,7 @@ impl Instance {
         self.last_fuel = 0;
         let fuel = mod_api::HANDLER_CALL_FUEL;
         crate::execution::arm(&mut self.store, fuel, false)?;
+        self.store.set_hostcall_fuel(HANDLER_RESULT_BYTES);
         self.store.call_hook(|_, hook| {
             anyhow::ensure!(
                 !matches!(hook, wasmtime::CallHook::CallingHost),
@@ -92,3 +116,4 @@ fn valid_rotation(rotation: &TeleportRotation) -> bool {
 
 impl cinnabar::extension::sound_handling::Host for State {}
 impl cinnabar::extension::teleport_handling::Host for State {}
+impl cinnabar::extension::chat_handling::Host for State {}

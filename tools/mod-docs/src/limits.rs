@@ -21,7 +21,8 @@ pub(super) fn render() -> String {
         mod_api::TOTAL_SOUND_HANDLER_FUEL => "Guest fuel shared by all sound handlers per audio frame.",
         mod_api::MAX_HANDLED_SOUNDS => "New playback requests offered per audio frame; excess requests play unhandled.",
         mod_api::MAX_SOUND_NAME_BYTES => "Bytes in one offered sound-definition name.",
-        mod_api::TOTAL_TELEPORT_HANDLER_FUEL => "Guest fuel shared by all teleport handlers per frame."
+        mod_api::TOTAL_TELEPORT_HANDLER_FUEL => "Guest fuel shared by all teleport handlers per frame.",
+        mod_api::TOTAL_CHAT_HANDLER_FUEL => "Guest fuel shared by all chat handlers per submitted line."
     );
     section!("Execution and packages",
         mod_host::FRAME_FUEL => "Fuel for one personal-mod frame.",
