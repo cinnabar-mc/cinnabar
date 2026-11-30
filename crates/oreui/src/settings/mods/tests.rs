@@ -156,6 +156,7 @@ fn installed(id: u64, name: &str) -> InstalledMod {
             enabled: false,
             requested: Some(true),
             requested_allowed: false,
+            requested_values: Vec::new(),
             sensitive: true,
         }],
         metadata: Default::default(),
@@ -345,6 +346,37 @@ fn consent_offers_only_declared_requests_and_metadata_drives_warnings() {
             ..undeclared
         });
         assert!(!hits.contains(&command(Action::AllowRequested(1))));
+    }
+}
+
+/// Consent names what a request is limited to, without opening Customize, for a first request
+/// and for one an update adds.
+#[test]
+fn consent_names_what_a_request_is_limited_to() {
+    for earlier_consent in [false, true] {
+        let mut item = installed(1, "zoom");
+        item.permissions[0].enabled = earlier_consent;
+        item.permissions[0].requested_allowed = earlier_consent;
+        item.permissions[0].requested_values = vec!["allowed".into()];
+        let mut limited = installed(1, "zoom").permissions.remove(0);
+        limited.name = "Commands".into();
+        limited.requested_values = vec!["home".into(), "warp".into()];
+        item.permissions.push(limited);
+        let (_, labels) = render(Snapshot {
+            library: Library {
+                installed: vec![item],
+                active: vec![ActiveMod {
+                    id: 1,
+                    status: Status::Running,
+                }],
+                ..Default::default()
+            },
+            details_expanded: Some(1),
+            ..Default::default()
+        });
+        let named = |text: &str| labels.iter().any(|label| label == text);
+        assert!(named("Commands: home, warp"), "{labels:?}");
+        assert_eq!(named("camera: allowed"), !earlier_consent, "{labels:?}");
     }
 }
 

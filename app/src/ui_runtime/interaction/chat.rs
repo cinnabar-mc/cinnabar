@@ -189,7 +189,9 @@ pub(crate) fn drive_chat_ui_actions(
             }
             Some(ChatHit::SubmitCommand(index)) => {
                 if let Some(command) = presentation.chat_submission(index)
-                    && runtime.queue_chat_message(command, now_millis).is_ok()
+                    && runtime
+                        .queue_supplied_chat_message(command, now_millis)
+                        .is_ok()
                 {
                     runtime.close_chat();
                     if let Some(focus) = focus.as_deref_mut() {

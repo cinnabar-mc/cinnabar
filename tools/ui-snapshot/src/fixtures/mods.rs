@@ -122,6 +122,12 @@ pub(super) const STATES: &[State] = &[
         fixture: undeclared_permissions,
     },
     State {
+        name: "settings-mods-named-requests",
+        size: TALL_SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: named_requests,
+    },
+    State {
         name: "settings-mods-permissions-new-request",
         size: TALL_SIZE,
         gui_scale: GUI_SCALE,
@@ -180,6 +186,7 @@ fn marketplace_library(status: Option<Status>, message: String) -> Fixture {
                     enabled: false,
                     requested: Some(true),
                     requested_allowed: true,
+                    requested_values: Vec::new(),
                     sensitive: false,
                 }],
                 metadata: ModMetadata {
@@ -241,6 +248,7 @@ fn view(metadata: bool) -> Fixture {
             enabled: true,
             requested: Some(true),
             requested_allowed: true,
+            requested_values: Vec::new(),
             sensitive: false,
         }],
         metadata: if metadata {
@@ -410,6 +418,7 @@ fn permissions(customizing: bool, show_all: bool, consent: bool, declared: bool)
         enabled: requested && !consent,
         requested: declared.then_some(requested),
         requested_allowed: requested && !consent,
+        requested_values: Vec::new(),
         sensitive,
     })
     .collect();
@@ -464,6 +473,25 @@ pub fn new_request() -> Fixture {
         .find(|permission| permission.name == "Item use")
         .expect("fixture permission");
     added.requested = Some(true);
+    Fixture::Menu(view)
+}
+
+/// A first-enable card whose requests are limited to named commands.
+pub fn named_requests() -> Fixture {
+    let Fixture::Menu(mut view) = consent() else {
+        unreachable!()
+    };
+    let permissions = &mut Arc::make_mut(&mut view.mods).library.installed[0].permissions;
+    for (name, values) in [
+        ("Output folders", ["export"].as_slice()),
+        ("Commands", &["home", "warp"]),
+    ] {
+        let mut named = permissions[1].clone();
+        named.name = name.into();
+        named.sensitive = name == "Commands";
+        named.requested_values = values.iter().map(|value| (*value).into()).collect();
+        permissions.push(named);
+    }
     Fixture::Menu(view)
 }
 

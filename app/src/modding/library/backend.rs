@@ -33,6 +33,25 @@ impl Retirement for removal::Permit {
     }
 }
 
+/// A capability's description with the names `granted` limits it to and any different ones
+/// the mod now requests, so players see exactly what they allow.
+fn description(
+    capability: &mod_host::Capability,
+    requested: Option<&mod_host::ModGrants>,
+    granted: Option<&mod_host::ModGrants>,
+) -> String {
+    let [requested, granted] =
+        [requested, granted].map(|grants| grants.map_or(&[][..], capability.values));
+    let mut description = capability.description.trim().to_owned();
+    if !granted.is_empty() {
+        description += &format!(" Allowed: {}.", granted.join(", "));
+    }
+    if !requested.is_empty() && requested != granted {
+        description += &format!(" Requested: {}.", requested.join(", "));
+    }
+    description
+}
+
 impl Backend for AppBackend {
     type Registered = selection::Registered;
     type Declarations = (
@@ -87,11 +106,14 @@ impl Backend for AppBackend {
                 applicable: capability.applies_to(*packet)
                     && ceiling.as_ref().is_none_or(capability.enabled),
                 name: capability.label.into(),
-                description: capability.description.trim().into(),
+                description: description(capability, requested.as_ref(), grants),
                 enabled: grants.is_some_and(capability.enabled),
                 requested: requested.as_ref().map(capability.enabled),
                 requested_allowed: requested.as_ref().is_some_and(|requested| {
                     grants.is_some_and(|grants| (capability.requested_allowed)(grants, requested))
+                }),
+                requested_values: requested.as_ref().map_or_else(Vec::new, |requested| {
+                    (capability.values)(requested).to_vec()
                 }),
                 sensitive: capability.sensitive,
             })

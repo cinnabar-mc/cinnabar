@@ -464,6 +464,39 @@ interface settings {
     save: func(json: string) -> result<_, string>;
 }
 
+/// Output folders in the player's home folder. A mod only writes: it cannot read, list, rename
+/// or delete files. Requests run in order in the background once the callback succeeds, and
+/// queued ones may be lost if the client exits. Limits are the constants in `mod_api::files`.
+/// Paths use `/` and plain names that every desktop system accepts; hidden, parent and
+/// reserved names are refused, and links are never followed. A callback may make
+/// `MAX_FILE_CALLS` calls; one more traps it.
+/// Grants: `files`, which lists the commands that name folders, and `chat` for the chat handler.
+interface files {
+    /// Where an open folder stands. After a failure its writes are dropped until it is opened
+    /// again.
+    variant folder-state { opening, ready, failed(string) }
+    /// Bytes waiting for the disk and bytes written since the folder was first opened.
+    record folder-status { state: folder-state, pending-bytes: u64, written-bytes: u64 }
+    /// `create` keeps a file that already exists, and a new one appears only once it is
+    /// complete. `append` adds to a file's end. Both create a missing file and its folders.
+    /// Append to a file that another name also links to fails.
+    enum write-mode { create, append }
+    /// Opens a folder under the player's home folder, given with or without a leading `~/`.
+    /// The latest chat line this mod's `handle-chat-send` cancelled must be one of the slash
+    /// commands in its `files` grant, written by the player rather than supplied by server
+    /// UI, and the folder must be that command's whole argument.
+    /// The folder is created unless a mod created it before; any other existing folder is
+    /// refused. At most `MAX_OPEN_FOLDERS` folders that opened stay open until this instance
+    /// ends. Poll `read-folder`.
+    open-folder: func(folder: string) -> result<_, string>;
+    /// The live status of an open folder.
+    read-folder: func(folder: string) -> result<folder-status, string>;
+    /// Writes at most `MAX_FILE_WRITE_BYTES` to `file`, a path inside an open folder. Writing
+    /// before the folder is ready queues behind its opening. An error means nothing was queued; `MAX_PENDING_FILE_BYTES` and
+    /// `MAX_PENDING_FILE_REQUESTS` bound what may wait for the disk, so try again later.
+    write: func(folder: string, file: string, mode: write-mode, data: list<u8>) -> result<_, string>;
+}
+
 /// Local control edges, available only with explicit controls authority.
 /// Grants: `controls`, except demo-pressed, which needs no grant.
 interface input {
@@ -1137,6 +1170,7 @@ world extension {
     import events;
     import panel;
     import settings;
+    import files;
     import render;
     import budget;
     import permissions;

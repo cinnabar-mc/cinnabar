@@ -163,9 +163,9 @@ fn chat_handlers(bodies: &[(&str, &str)]) -> ModHosts {
 fn chat_cancellation_is_sticky_across_components() {
     let mut hosts = chat_handlers(&[("", "i32.const 1"), ("", "i32.const 0")]);
     assert!(hosts.has_chat_handlers());
-    assert!(!hosts.handle_chat_send("/fixture"));
+    assert!(!hosts.handle_chat_send("/fixture", true));
     let mut hosts = chat_handlers(&[("unreachable", "i32.const 1"), ("", "local.get 2")]);
-    assert!(hosts.handle_chat_send("/fixture"));
+    assert!(hosts.handle_chat_send("/fixture", true));
     assert!(!hosts.host(0).is_active());
 }
 
@@ -176,8 +176,8 @@ fn chat_handler_budget_is_renewed_for_each_line() {
     let mut bodies = vec![("(loop $forever br $forever)", "i32.const 1"); runaway_count];
     bodies.push(("", "i32.const 1"));
     let mut hosts = chat_handlers(&bodies);
-    assert!(hosts.handle_chat_send("first"));
+    assert!(hosts.handle_chat_send("first", true));
     assert!((0..runaway_count).all(|index| !hosts.host(index).is_active()));
     assert!(hosts.host(runaway_count).has_chat_handler());
-    assert!(!hosts.handle_chat_send("second"));
+    assert!(!hosts.handle_chat_send("second", true));
 }

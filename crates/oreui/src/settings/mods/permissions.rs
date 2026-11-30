@@ -101,7 +101,8 @@ fn consent(
 }
 
 /// Wraps the existing tags into rows without treating unrequested capabilities as requests.
-/// `waiting` limits them to requests the grants do not yet allow.
+/// Below them are the names that requests are limited to, so the player sees exactly what is
+/// asked. `waiting` limits both to requests the grants do not yet allow.
 fn chips(
     content: &mut Content<'_, '_>,
     item: &InstalledMod,
@@ -112,11 +113,9 @@ fn chips(
     let mut x = left;
     let mut any = false;
     let awaiting: Vec<_> = item.awaiting_approval().collect();
-    for index in item
-        .permission_order(false)
-        .into_iter()
-        .filter(|index| !waiting || awaiting.contains(index))
-    {
+    let mut shown = item.permission_order(false);
+    shown.retain(|index| !waiting || awaiting.contains(index));
+    for &index in &shown {
         let label = item.permissions[index].label();
         let width = content.canvas.measure(&label, theme::BODY)? + gap;
         if x > left && x + width > right {
@@ -131,6 +130,13 @@ fn chips(
         content.y += content.canvas.r(3.2);
     } else {
         caption(content, "No permissions requested.")?;
+    }
+    for &index in &shown {
+        let permission = &item.permissions[index];
+        if !permission.requested_values.is_empty() {
+            let names = permission.requested_values.join(", ");
+            caption(content, &format!("{}: {names}", permission.name))?;
+        }
     }
     Ok(())
 }

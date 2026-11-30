@@ -1,6 +1,6 @@
 # Settings and storage
 
-A personal mod has exactly one place to persist data: the `settings` interface, backed by a companion file that belongs to your component. There is no filesystem access, and no other storage.
+A personal mod has exactly one place to persist data it reads back: the `settings` interface, backed by a companion file that belongs to your component. For files meant for the player, such as exports and recordings, it can also write to an [output folder](#output-folders). There is no other filesystem access.
 
 ```rust
 use mod_api::bindings::cinnabar::extension::settings;
@@ -42,6 +42,21 @@ Treat the loaded string as untrusted input from an older version of your mod:
 | Quarantine | Instance stopped, outputs cleared | Last successful save stands |
 
 Load settings in `init`, keep the working copy in your own state, and save when something changes rather than every frame. Saving stages a write on a single coalescing persistence lane, so frequent saves are merged — but each one still has to fit the callback that stages it.
+
+## Output folders
+
+With the `files` grant, a mod can fill folders in the player's home folder with files. It can only write: there is no way to read, list, rename or delete anything.
+
+The player chooses each folder with a command. The `files` grant is a list of slash commands, such as `{"files":["mymod"],"chat":true}`, and the player sees their names before allowing it. When the player types `/mymod exports/today`, cancel the line in your [`handle-chat-send`](presentation.md#chat) and call `files::open_folder("exports/today")` in the next `frame`. The folder must be the command's whole argument, spaces included; the player may also type it with a leading `~/`. No other text names a folder, including a command that server UI supplies, and each line you cancel replaces the folder the last one named. Folders already open stay open until the instance ends, which includes every connection change.
+
+The host creates the folder. If it already exists, it opens only when a mod created it before, so a mod never touches the player's own files. Delete its `.cinnabar-mod-folder` file to stop mods writing there. Paths use `/` and at most `MAX_PATH_BYTES` bytes; hidden, parent, reserved and non-portable names are refused, and links are never followed.
+
+`files::write` names an open folder, a file inside it and a mode: `create` keeps an existing file, and a new one appears only once it is complete; `append` adds to a file's end. Requests are staged during the callback and queued when it succeeds, then run in order on a background thread. Poll `files::read_folder` for the state, the bytes still waiting and the bytes written:
+
+- One `write` carries at most `MAX_FILE_WRITE_BYTES`. A larger one fails, and one over 1 MiB traps. Split longer data over several appends.
+- At most `MAX_PENDING_FILE_BYTES` in `MAX_PENDING_FILE_REQUESTS` requests may wait for the disk. A request that would exceed either limit returns an error and queues nothing, so keep the data and try again in a later frame.
+- A failure, such as a full disk, sets `failed` with the reason and drops the folder's later writes. Opening the folder again retries it. Do not assume a write in the failed folder happened.
+- Queued writes can be lost if the client exits, so use a format that tolerates a missing end.
 
 ## Package files are read-only
 

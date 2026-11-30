@@ -232,6 +232,16 @@ fn rejected_messages_do_not_count_toward_the_rate_limit() {
 }
 
 #[test]
+fn messages_server_ui_supplies_are_not_player_authored() {
+    let mut queue = ChatSendQueue::new(4, ChatRateLimit::new(4, 1_000).unwrap()).unwrap();
+    assert!(queue.push(7, "typed", 0).unwrap().player_authored);
+    let supplied = queue.push_supplied(7, "supplied", 0).unwrap();
+    assert!(!supplied.player_authored);
+    let authored: Vec<_> = queue.pending().iter().map(|r| r.player_authored).collect();
+    assert_eq!(authored, [true, false]);
+}
+
+#[test]
 fn session_change_drops_old_unsent_messages_and_resets_sequence() {
     let mut queue = ChatSendQueue::new(4, ChatRateLimit::new(4, 1_000).unwrap()).unwrap();
     queue.push(1, "old-a", 0).unwrap();

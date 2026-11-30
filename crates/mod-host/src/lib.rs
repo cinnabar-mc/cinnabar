@@ -35,6 +35,7 @@ mod compiled;
 mod component_assets;
 mod exclusive;
 mod execution;
+mod file_output;
 mod load;
 pub mod local_files;
 pub mod module_observations;

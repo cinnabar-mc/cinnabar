@@ -233,6 +233,8 @@ pub use observations::{
 /// Limits of the `presentation` interface.
 pub mod presentation;
 
+pub mod files;
+
 /// Most `facts` reads one callback may make, separate from player-state reads. Enough to resolve
 /// every inventory, armour and offhand item and every status effect in one callback; one more
 /// read traps the callback.

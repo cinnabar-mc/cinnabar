@@ -241,7 +241,7 @@ fn chat_line(cancelled: bool) -> ChatSendContext {
 fn chat_handler_requires_explicit_export_and_chat_grant() {
     let (_dir, mut host) = chat_handler("", "local.get 1", "i32.const 1", false);
     assert!(!host.has_chat_handler());
-    assert!(host.handle_chat_send(chat_line(false)).is_err());
+    assert!(host.handle_chat_send(chat_line(false), true).is_err());
     assert!(host.is_active());
     let (_dir, sound) = sound_handler("", "i32.const 1", true);
     assert!(!sound.has_chat_handler());
@@ -268,13 +268,15 @@ fn chat_handler_changes_only_sticky_cancellation() {
     let (_dir, mut cancel) = chat_handler("", "i32.const 1", "i32.const 1", true);
     assert!(cancel.has_chat_handler());
     assert_eq!(
-        cancel.handle_chat_send(chat_line(false)).unwrap(),
+        cancel.handle_chat_send(chat_line(false), true).unwrap(),
         chat_line(true)
     );
     let (_dir, mut restore) = chat_handler("", "local.get 1", "i32.const 0", true);
     for cancelled in [false, true] {
         assert_eq!(
-            restore.handle_chat_send(chat_line(cancelled)).unwrap(),
+            restore
+                .handle_chat_send(chat_line(cancelled), true)
+                .unwrap(),
             chat_line(cancelled)
         );
     }
@@ -288,7 +290,7 @@ fn chat_handler_quarantines_traps_imports_and_runaway_calls() {
         "(loop $forever br $forever)",
     ] {
         let (_dir, mut host) = chat_handler(body, "local.get 1", "i32.const 1", true);
-        assert!(host.handle_chat_send(chat_line(false)).is_err());
+        assert!(host.handle_chat_send(chat_line(false), true).is_err());
         assert!(!host.has_chat_handler());
         assert!(!host.is_active());
     }
@@ -299,7 +301,40 @@ fn chat_handler_quarantines_traps_imports_and_runaway_calls() {
 fn oversized_handler_results_quarantine_before_the_host_copies_them() {
     for (length, accepted) in [("i32.const 512", true), ("i32.const 20000", false)] {
         let (_dir, mut host) = chat_handler("", length, "i32.const 1", true);
-        assert_eq!(host.handle_chat_send(chat_line(false)).is_ok(), accepted);
+        assert_eq!(
+            host.handle_chat_send(chat_line(false), true).is_ok(),
+            accepted
+        );
         assert_eq!(host.is_active(), accepted);
+    }
+}
+
+/// Reading a line, or leaving one another mod cancelled, never authorizes its folder. Neither
+/// does cancelling a line that no granted command starts or that server UI supplied.
+#[test]
+fn only_cancelling_the_players_own_granted_command_authorizes_its_folder() {
+    for (command, incoming, returned, authored, authorized) in [
+        ("fixture", false, "i32.const 1", true, true),
+        ("fixture", false, "i32.const 0", true, false),
+        ("fixture", true, "i32.const 1", true, false),
+        ("another", false, "i32.const 1", true, false),
+        ("fixture", false, "i32.const 1", false, false),
+    ] {
+        let (_dir, mut host) = load(
+            include_str!("chat.wat"),
+            &[
+                ("$BODY", ""),
+                ("$LENGTH", "local.get 1"),
+                ("$CANCELLED", returned),
+            ],
+            ModGrants {
+                chat: true,
+                files: vec![command.into()],
+                ..Default::default()
+            },
+        );
+        host.handle_chat_send(chat_line(incoming), authored)
+            .unwrap();
+        assert_eq!(host.instance.names_folder("argument"), authorized);
     }
 }

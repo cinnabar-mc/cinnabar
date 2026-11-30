@@ -14,6 +14,8 @@ pub struct Capability {
     /// Whether every requested value for this capability is already granted.
     pub requested_allowed: fn(&ModGrants, &ModGrants) -> bool,
     pub set: fn(&mut ModGrants, bool, Option<&ModGrants>),
+    /// The names a capability is limited to; empty for capabilities without a list.
+    pub values: fn(&ModGrants) -> &[String],
 }
 
 impl Capability {
@@ -34,6 +36,10 @@ trait GrantValue {
     fn set(&mut self, enabled: bool, requested: Option<&Self>);
     /// Removes authority the ceiling does not hold, keeping the rest unchanged.
     fn cap(&mut self, ceiling: &Self);
+    /// The names this value is limited to.
+    fn values(&self) -> &[String] {
+        &[]
+    }
 }
 impl GrantValue for bool {
     fn include(&mut self, other: &Self) {
@@ -76,6 +82,9 @@ impl GrantValue for Vec<String> {
     fn cap(&mut self, ceiling: &Self) {
         self.retain(|value| ceiling.contains(value));
     }
+    fn values(&self) -> &[String] {
+        self
+    }
 }
 
 macro_rules! grants {
@@ -109,6 +118,7 @@ macro_rules! grants {
                 enabled: |grants| GrantValue::enabled(&grants.$field),
                 requested_allowed: |grants, requested| GrantValue::covers(&grants.$field, &requested.$field),
                 set: |grants, enabled, requested| GrantValue::set(&mut grants.$field, enabled, requested.map(|grants| &grants.$field)),
+                values: |grants| GrantValue::values(&grants.$field),
             },)*];
         }
     };
@@ -151,6 +161,9 @@ grants! {
     /// Allows the selected component's bounded companion settings file.
     #[permission("Settings file", false)]
     pub settings: bool,
+    /// Slash commands whose argument names a new home-folder subfolder to write files in.
+    #[permission("Output folders", false)]
+    pub files: Vec<String>,
     /// Allows sandboxed post passes and bounded world primitives.
     #[permission("Rendering", false)]
     pub render: bool,
@@ -263,6 +276,7 @@ mod tests {
         let ceiling = ModGrants {
             hud: true,
             commands: vec!["help".into(), "list".into()],
+            files: vec!["export".into()],
             ..Default::default()
         };
         assert!(ModGrants::default().is_subset_of(&ceiling));
@@ -288,6 +302,23 @@ mod tests {
                 requested.is_subset_of(&ModGrants::default()),
                 !(capability.enabled)(&requested)
             );
+        }
+    }
+
+    #[test]
+    fn list_capabilities_expose_the_names_they_are_limited_to() {
+        let grants = ModGrants {
+            hud: true,
+            files: vec!["export".into()],
+            ..Default::default()
+        };
+        for capability in ModGrants::CAPABILITIES {
+            let expected: &[&str] = if capability.name == "files" {
+                &["export"]
+            } else {
+                &[]
+            };
+            assert_eq!((capability.values)(&grants), expected);
         }
     }
 
