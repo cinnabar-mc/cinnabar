@@ -440,6 +440,20 @@ fn parse_document(
 pub(crate) fn parse_raw_text_envelope(
     value: &str,
 ) -> Result<Option<Arc<RawTextDocument>>, UiPacketError> {
+    parse_text_envelope(value, parse_raw_text)
+}
+
+/// Form display text shares its resolution allowance instead of the standalone output cap.
+pub(crate) fn parse_form_raw_text_envelope(
+    value: &str,
+) -> Result<Option<Arc<RawTextDocument>>, UiPacketError> {
+    parse_text_envelope(value, parse_form_raw_text)
+}
+
+fn parse_text_envelope(
+    value: &str,
+    parse: fn(&str) -> Result<Arc<RawTextDocument>, UiPacketError>,
+) -> Result<Option<Arc<RawTextDocument>>, UiPacketError> {
     // Rawtext probing has its own input budget. Larger admitted Text messages stay literal
     // here instead of entering another semantic JSON pass.
     if value.len() > MAX_RAW_TEXT_INPUT_BYTES || !starts_with_json_object(value) {
@@ -459,7 +473,7 @@ pub(crate) fn parse_raw_text_envelope(
     if has_raw_text_intent {
         // Reparse with the strict schema so duplicate/unknown members, malformed values,
         // and all rawtext resource limits fail closed instead of becoming visible JSON.
-        return parse_raw_text(value).map(Some);
+        return parse(value).map(Some);
     }
 
     // Malformed JSON without a semantically decoded top-level `rawtext` member is still
