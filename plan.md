@@ -1453,7 +1453,8 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   Form display strings retain ordinary long literal and translated text separately
   from chat byte budgets. NPC dialogue display strings accept any component count
   that fits their bounded packet field, since Bedrock's NPC text component limit is
-  unverified. Structured text keeps its component/depth validation limits;
+  unverified; they keep the shared 16-level rawtext depth limit, whose Bedrock value
+  is also unverified. Structured text keeps its component/depth validation limits;
   extreme structured-text and live rendered-form acceptance remain open.
   The per-form expansion budget (`MAX_FORM_TEXT_EXPANSION_BYTES`), shared by all display strings
   and their nested arguments, is an unverified parity bound.
