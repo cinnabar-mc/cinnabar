@@ -99,6 +99,14 @@ fn snapshots_never_share_a_revision_with_their_source() {
         snapshot.content_revision(),
         store.collision_snapshot().content_revision()
     );
+    // A snapshot leaves out biomes, so its columns are other contents than its source's.
+    let column = key.chunk();
+    assert!(snapshot.column_revision(column).is_some());
+    assert_ne!(
+        snapshot.column_revision(column),
+        store.column_revision(column)
+    );
+    assert_eq!(snapshot.column_revision(ChunkKey::new(0, 9, 9)), None);
 }
 
 #[test]
@@ -133,4 +141,74 @@ fn held_indexes_match_shared_identity_until_an_edit() {
             .upgrade()
             .is_some_and(|held| Arc::ptr_eq(&held, &chunk.shared_sub_chunks()))
     );
+}
+
+/// Whether `change` retired `column`'s revision while leaving every other column's alone.
+fn changes_only(
+    store: &mut ChunkStore,
+    column: ChunkKey,
+    change: impl FnOnce(&mut ChunkStore),
+) -> bool {
+    let other = ChunkKey::new(column.dimension, column.x + 1, column.z);
+    let before = [column, other].map(|key| store.column_revision(key));
+    change(store);
+    assert_eq!(store.column_revision(other), before[1]);
+    store.column_revision(column) != before[0]
+}
+
+#[test]
+fn column_revisions_follow_blocks_biomes_entities_and_residency_of_that_column_only() {
+    let mut store = ChunkStore::new();
+    let key = SubChunkKey::new(0, 0, 0, 0);
+    let column = key.chunk();
+    let entity = BlockEntityKey::new(0, 0, 0, 0);
+    assert_eq!(store.column_revision(column), None);
+    store.mark_chunk_loaded(ChunkKey::new(0, 1, 0)).unwrap();
+    assert!(store.column_revision(ChunkKey::new(0, 1, 0)).is_some());
+
+    assert!(changes_only(&mut store, column, |store| {
+        store.mark_sub_chunk_loaded(key).unwrap();
+    }));
+    assert!(changes_only(&mut store, column, |store| {
+        store.mark_chunk_loaded(column).unwrap();
+    }));
+    assert!(changes_only(&mut store, column, |store| {
+        store
+            .update_block(key, BlockUpdate::new(1, 2, 3, 0, 7), 0)
+            .unwrap();
+    }));
+    assert!(!changes_only(&mut store, column, |store| {
+        store
+            .update_block(key, BlockUpdate::new(1, 2, 3, 0, 7), 0)
+            .unwrap();
+    }));
+    for text in ["a", "b"] {
+        assert!(changes_only(&mut store, column, |store| {
+            store
+                .commit_block_entity_update(entity, sign(text))
+                .unwrap();
+        }));
+    }
+    assert!(changes_only(&mut store, column, |store| {
+        store.commit_biome_column(
+            column,
+            DecodedBiomeColumn::decode(0, 1, &[1, 84], &RawBiomeIds { default_biome: 0 }),
+        );
+    }));
+
+    let held = store.column_revision(column);
+    store.evict_chunk(column);
+    assert_eq!(store.column_revision(column), None);
+    store.mark_chunk_loaded(column).unwrap();
+    assert_ne!(store.column_revision(column), held);
+}
+
+#[test]
+fn a_column_emptied_without_residency_has_no_revision() {
+    let mut store = ChunkStore::new();
+    let entity = BlockEntityKey::new(0, 0, 0, 0);
+    store.commit_block_entity_update(entity, sign("a")).unwrap();
+    assert!(store.column_revision(entity.chunk()).is_some());
+    store.remove_block_entity(entity).unwrap();
+    assert_eq!(store.column_revision(entity.chunk()), None);
 }

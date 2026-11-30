@@ -5,6 +5,7 @@ use wasmtime::component::ComponentType;
 
 use crate::{
     TerrainBlockState, TerrainQuery, TerrainReadError, TerrainRegion, TerrainShapeBinding,
+    terrain_columns::ColumnSubscriptions,
 };
 
 /// How the client refreshes one subscription this frame.
@@ -110,6 +111,7 @@ pub(crate) struct TerrainState {
     /// Block searches the last executed callback made, with their latest answers.
     pub searches: Vec<(crate::BlockSearch, crate::block_search::SearchSample)>,
     pub pending_searches: Vec<crate::BlockSearch>,
+    pub columns: ColumnSubscriptions,
     pub calls: usize,
     revision: u64,
 }
@@ -121,6 +123,10 @@ impl TerrainState {
             pending_queries: Vec::new(),
             searches: self.searches.clone(),
             pending_searches: Vec::new(),
+            columns: ColumnSubscriptions {
+                committed: self.columns.committed.clone(),
+                pending: Vec::new(),
+            },
             calls: 0,
             revision: 0,
         }
@@ -130,6 +136,7 @@ impl TerrainState {
     pub(crate) fn accept(&mut self, transaction: Self) {
         self.pending_queries = transaction.pending_queries;
         self.pending_searches = transaction.pending_searches;
+        self.columns.pending = transaction.columns.pending;
     }
 
     /// Discards world samples while keeping stamps unique for the surviving guest.
@@ -143,11 +150,13 @@ impl TerrainState {
     pub fn begin_frame(&mut self) {
         self.pending_queries.clear();
         self.pending_searches.clear();
+        self.columns.pending.clear();
         self.calls = 0;
     }
-    /// Whether this callback already subscribes the most region queries and searches.
+    /// Whether this callback already makes the most subscriptions of every kind together.
     pub fn subscriptions_full(&self) -> bool {
-        self.pending_queries.len() + self.pending_searches.len() >= mod_api::MAX_TERRAIN_QUERIES
+        self.pending_queries.len() + self.pending_searches.len() + self.columns.pending.len()
+            >= mod_api::MAX_TERRAIN_QUERIES
     }
     /// Replaces the subscriptions with this callback's reads, keeping their samples.
     pub fn commit(&mut self) {
@@ -167,6 +176,7 @@ impl TerrainState {
                 .and_then(|index| previous.swap_remove(index).1);
             self.searches.push((search, sample));
         }
+        self.columns.commit();
     }
     /// Refreshes subscription `index` through `refresh`.
     pub fn refresh(

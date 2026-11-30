@@ -219,3 +219,72 @@ fn unexpected_results_trap() {
     assert!(run(&mut host).is_err());
     assert!(!host.is_active());
 }
+
+/// A one-column world whose contents never change.
+struct OneColumn {
+    sampled: usize,
+}
+
+impl crate::ColumnSource for OneColumn {
+    fn check(
+        &mut self,
+        _: &crate::ColumnRequest,
+        retained: Option<&crate::ColumnAnswer>,
+    ) -> crate::ColumnCheck {
+        if retained.is_some() {
+            crate::ColumnCheck::Current
+        } else {
+            crate::ColumnCheck::Stale
+        }
+    }
+
+    fn sample(
+        &mut self,
+        _: &crate::ColumnRequest,
+    ) -> Result<crate::ColumnAnswer, crate::TerrainReadError> {
+        self.sampled += 1;
+        Ok(crate::ColumnAnswer::List(std::sync::Arc::new(
+            crate::ListedColumns {
+                content: 1,
+                list: crate::TerrainColumnList {
+                    session: 1,
+                    dimension: 0,
+                    columns: vec![crate::TerrainColumnSummary {
+                        x: 0,
+                        z: 0,
+                        revision: 1,
+                        complete: true,
+                    }],
+                },
+            },
+        )))
+    }
+}
+
+/// Lists cross the component boundary once sampled, the budget covers every mod, and the mod
+/// it turned away goes first next frame.
+#[test]
+fn column_lists_are_sampled_fairly_within_the_shared_budget() {
+    let mut hosts = [&[false, true, true][..], &[false, false, true]].map(|present| {
+        ModHost::load_snapshot_with_grants(
+            Path::new("columns.wasm"),
+            &terrain_guest::column_list_guest(present),
+            ModGrants {
+                terrain: true,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    });
+    let mut scheduler = crate::ColumnScheduler::default();
+    let mut world = OneColumn { sampled: 0 };
+    for sampled in [0, 1, 2] {
+        let mut borrowed: Vec<_> = hosts.iter_mut().collect();
+        let budget = crate::ColumnBudget { lists: 1, reads: 0 };
+        scheduler.refresh(&mut borrowed, budget, &mut world);
+        assert_eq!(world.sampled, sampled);
+        for host in &mut hosts {
+            run(host).unwrap();
+        }
+    }
+}

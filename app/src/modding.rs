@@ -54,6 +54,7 @@ pub(crate) mod registration;
 mod teleport_handler;
 pub(crate) use teleport_handler::handle_move_player_rotation;
 mod terrain;
+mod terrain_columns;
 
 /// Every loaded mod's presentation cues committed this frame, in load order.
 #[derive(Resource, Default)]

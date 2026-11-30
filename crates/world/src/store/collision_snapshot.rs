@@ -33,7 +33,7 @@ impl ChunkStore {
             collision_generation: next_content_revision(),
             collision_revision_allocator: Arc::clone(&self.collision_revision_allocator),
             collision_snapshot: Mutex::default(),
-            content_revision: next_content_revision(),
+            content: ContentRevisions::default(),
             simulation_tick: self.simulation_tick,
             moving_pistons: std::collections::BTreeSet::new(),
         });

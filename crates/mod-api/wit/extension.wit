@@ -1116,6 +1116,88 @@ interface terrain {
     /// loaded terrain is scanned. Searches and region queries share `MAX_TERRAIN_QUERIES` and
     /// the callback's terrain call budget. Requires terrain authority and a gameplay frame.
     find-blocks: func(identifiers: list<string>, range: f32, limit: u32) -> result<list<position>, read-error>;
+
+    /// Inclusive minimum and exclusive maximum column coordinates (block coordinates divided by
+    /// 16, rounded down) in the current dimension; each extent is 1 to
+    /// `MAX_TERRAIN_COLUMN_EXTENT` columns.
+    record column-area { min-x: s32, min-z: s32, max-x: s32, max-z: s32 }
+    /// One held column. `revision` is the stamp revision `read-column` reports for the same
+    /// contents and never repeats for others. `complete` is false while sections may still be
+    /// arriving from the server.
+    record column-summary { x: s32, z: s32, revision: u64, complete: bool }
+    /// The columns the client holds in one area, sorted by x then z.
+    record column-list { session: u64, dimension: s32, columns: list<column-summary> }
+    /// Lists held columns at any distance from the player. Like a region query, a list is a
+    /// subscription: it returns none while pending, so repeat the same call in each callback
+    /// until it returns a list, then stop until you need another. Lists, column reads,
+    /// searches and region queries share `MAX_TERRAIN_QUERIES` and the callback's terrain
+    /// call budget. Requires terrain authority and the world `player-state.read-world`
+    /// reports, as every terrain read does, but works while a screen is open.
+    list-columns: func(area: column-area) -> result<option<column-list>, read-error>;
+    /// Selects what a column read copies; an empty set copies only the stamp. `blocks` fills
+    /// the sections and `states` names the runtime IDs in them. Copying names costs guest fuel
+    /// for each one, so cache them per stamp registry and ask only for columns with new IDs.
+    flags column-parts { blocks, states, biomes, block-entities }
+    /// One column in the current dimension, in column coordinates. Sections, their states and
+    /// biomes are those from `min-section` up to but excluding `max-section`, in section
+    /// heights (block heights divided by 16, rounded down); the whole `s32` range selects
+    /// every one. States start at index `first-state` and stop before
+    /// `MAX_TERRAIN_STATE_BYTES` of names. Block entities start at index `first-block-entity`
+    /// and stop before `MAX_TERRAIN_BLOCK_ENTITY_BYTES` of NBT. Both always include the first one left. Answers belong together only while their
+    /// stamps are equal.
+    record column-query {
+        x: s32,
+        z: s32,
+        parts: column-parts,
+        min-section: s32,
+        max-section: s32,
+        first-state: u32,
+        first-block-entity: u32,
+    }
+    /// A palette index for each cell `((x * 16) + z) * 16 + y` of one 16-block cube. Each word
+    /// holds `32 / bits` indices, rounded down, from its low bits up. With zero `bits` there
+    /// are no words and every cell is the palette's only entry.
+    record packed-storage { bits: u8, words: list<u32>, palette: list<u32> }
+    /// Runtime IDs of one known section, whose lowest block is at `y * 16`; no layers is air.
+    record column-section { y: s32, layers: list<packed-storage> }
+    /// Numeric biome IDs of one section.
+    record column-biomes { y: s32, storage: packed-storage }
+    /// One block entity and how many bytes of the column's `block-entity-nbt` belong to it.
+    record block-entity { position: position, nbt-bytes: u32 }
+    /// The registry's name for a runtime ID; absent when the registry lacks it.
+    record column-state { runtime-id: u32, identifier: option<string>, canonical-state: option<string> }
+    /// The parts of one held column the query selected; the others are empty.
+    record column {
+        stamp: stamp,
+        x: s32,
+        z: s32,
+        /// As in `column-summary`.
+        complete: bool,
+        /// Known sections from the bottom up; an absent section is unknown, never air.
+        sections: list<column-section>,
+        /// How many distinct runtime IDs the selected sections have, including those not in
+        /// this answer.
+        state-count: u32,
+        /// Those runtime IDs in ascending order.
+        states: list<column-state>,
+        /// From the bottom of the dimension up.
+        biomes: list<column-biomes>,
+        /// How many block entities the column has, including those not in this answer.
+        block-entity-count: u32,
+        block-entities: list<block-entity>,
+        /// Each block entity as the client holds it, in order without separators: a named root
+        /// compound in Bedrock's network little-endian NBT. It is the server's data, or only
+        /// an ID and position for one the client placed and the server has not described.
+        block-entity-nbt: list<u8>,
+    }
+    /// A deferred sample, an unchanged stamp or a complete changed column.
+    variant column-result { pending, unchanged(stamp), changed(column) }
+    /// Copies one held column at any distance from the player. It is a subscription under the
+    /// rules of `list-columns`; `unavailable` means the client does not hold the column, and
+    /// `limit-exceeded` that the answer needs more than `MAX_TERRAIN_COLUMN_BYTES`, so ask
+    /// for fewer parts or sections. Pass the stamp last received for this query to skip
+    /// unchanged data.
+    read-column: func(query: column-query, after: option<stamp>) -> result<column-result, read-error>;
 }
 
 /// Mod-owned on-screen buttons drawn in the built-in touch control style while touch controls
