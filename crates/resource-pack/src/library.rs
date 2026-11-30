@@ -437,7 +437,12 @@ impl GlobalPackLibrary {
                 bytes,
                 None,
                 None,
-                Arc::clone(&reads),
+                crate::parser::AdmissionCaches {
+                    files: Arc::clone(&reads),
+                    containers: Arc::new(crate::read_cache::ReadCache::new(
+                        crate::read_cache::MAX_CACHED_CONTAINER_BYTES,
+                    )),
+                },
                 crate::manifest::IdentityPolicy::Manifest(Version(metadata.version)),
             )?;
             let next = ValidatedPackStack {

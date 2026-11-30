@@ -58,7 +58,7 @@ impl crate::ValidatedPack {
             part(&mut hash, path.as_bytes());
             hash.update((entry.archive_index as u64).to_le_bytes());
             hash.update([u8::from(entry.member.is_some())]);
-            if let Some(member) = entry.member {
+            if let Some(member) = &entry.member {
                 hash.update(member.offset.to_le_bytes());
             }
             hash.update(entry.uncompressed_size.to_le_bytes());

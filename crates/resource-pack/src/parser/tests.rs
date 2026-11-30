@@ -417,6 +417,75 @@ fn pack_optimizer_decrypts_archived_members_with_contents_keys() {
 }
 
 #[test]
+fn pack_optimizer_inflates_a_shared_container_once_for_all_members() {
+    let container = brarchive(&[("a.png", b"aaaa"), ("b.png", b"bbbb")]);
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    for (path, bytes, deflated) in [
+        ("manifest.json", manifest("").into_bytes(), false),
+        ("__brarchive/textures.brarchive", container, true),
+    ] {
+        let options = if deflated {
+            SimpleFileOptions::default().compression_method(CompressionMethod::Deflated)
+        } else {
+            SimpleFileOptions::default()
+        };
+        writer
+            .start_file(path, options)
+            .expect("start fixture file");
+        writer.write_all(&bytes).expect("write fixture file");
+    }
+    let archive = writer.finish().expect("finish fixture ZIP").into_inner();
+    let pack = validate_fixture(archive, "").unwrap();
+    let shared = pack
+        .entry("textures/a.png")
+        .and_then(|entry| entry.member.as_ref())
+        .map(|member| Arc::clone(&member.container.cached))
+        .expect("archived member");
+    let reads = || shared.reads.load(std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(reads(), 0);
+    assert_eq!(
+        pack.read_file("textures/a.png").unwrap().unwrap().as_ref(),
+        b"aaaa"
+    );
+    assert_eq!(reads(), 1);
+    assert_eq!(
+        pack.read_file("textures/b.png").unwrap().unwrap().as_ref(),
+        b"bbbb"
+    );
+    assert_eq!(reads(), 1);
+}
+
+#[test]
+fn pack_optimizer_skips_non_ascii_archive_like_names_without_panicking() {
+    let archive = zip_files(&[
+        ("manifest.json", manifest("").as_bytes()),
+        ("__brarchive/é123456789", b"loose"),
+    ]);
+    let pack = validate_fixture(archive, "").unwrap();
+    assert_eq!(
+        pack.read_file("__brarchive/é123456789")
+            .unwrap()
+            .unwrap()
+            .as_ref(),
+        b"loose"
+    );
+}
+
+#[test]
+fn pack_optimizer_skips_members_that_escape_their_container_directory() {
+    let escape = brarchive(&[("item.png", b"png")]);
+    let archive = zip_files(&[
+        ("manifest.json", manifest("").as_bytes()),
+        ("__brarchive/...brarchive", &escape),
+        ("__brarchive/foo/.brarchive", &escape),
+    ]);
+    let pack = validate_fixture(archive, "").unwrap();
+    assert!(!pack.contains("../item.png"));
+    assert!(!pack.contains("foo//item.png"));
+    assert!(pack.skipped_entries() >= 2);
+}
+
+#[test]
 fn rejects_zip64_sentinel_before_zip_parser_allocation() {
     let manifest = manifest("");
     let mut archive = zip_files(&[("manifest.json", manifest.as_bytes())]);

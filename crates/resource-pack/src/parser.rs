@@ -18,8 +18,11 @@ use crate::{
     AdmissionError, MAX_DECLARED_BYTES_PER_PACK, MAX_ENTRIES_PER_PACK, MAX_ENTRIES_PER_STACK,
     crypto::{ContentKey, contents_file_keys},
     manifest::{IdentityPolicy, Version, read_manifest_with_policy},
-    pack::{ArchiveBytes, EntryIndex, MemberRange, ValidatedPack, read_entry, read_zip_prefix},
-    read_cache::ReadCache,
+    pack::{
+        ArchiveBytes, ContainerEntry, EntryIndex, MemberRange, ValidatedPack, read_entry,
+        read_zip_prefix,
+    },
+    read_cache::{MAX_CACHED_CONTAINER_BYTES, ReadCache},
 };
 #[cfg(feature = "handoff")]
 use crate::{MAX_DECLARED_BYTES_PER_STACK, PackRejection, ValidatedPackStack};
@@ -39,6 +42,22 @@ pub fn validate_archive_bytes(bytes: &[u8]) -> Result<(), AdmissionError> {
     .map(|_| ())
 }
 
+/// Read caches shared by every pack admitted into one stack.
+#[derive(Clone)]
+pub(crate) struct AdmissionCaches {
+    pub(crate) files: Arc<ReadCache>,
+    pub(crate) containers: Arc<ReadCache>,
+}
+
+impl Default for AdmissionCaches {
+    fn default() -> Self {
+        Self {
+            files: Arc::new(ReadCache::default()),
+            containers: Arc::new(ReadCache::new(MAX_CACHED_CONTAINER_BYTES)),
+        }
+    }
+}
+
 /// Admits highest-priority-first server entries, then stores layers lowest priority first.
 /// Structural checks retain rejection indexes in the server order.
 #[cfg(feature = "handoff")]
@@ -50,13 +69,13 @@ pub(super) fn validate_stack(
     let mut rejections = Vec::new();
     let (mut entry_count, mut declared_bytes) = (0usize, 0u64);
     let mut seen = HashSet::with_capacity(archives.len());
-    let reads = Arc::new(ReadCache::default());
+    let caches = AdmissionCaches::default();
     for (stack_index, archive) in archives.into_iter().enumerate() {
         let admitted = admit_stack_entry(
             archive,
             &mut seen,
             memory,
-            Arc::clone(&reads),
+            caches.clone(),
             |pack, declared| {
                 let entries = entry_count.saturating_add(pack.entry_count());
                 let bytes = declared_bytes.saturating_add(declared);
@@ -95,7 +114,7 @@ fn admit_stack_entry<T>(
     archive: ResourcePackArchive,
     seen: &mut HashSet<(Uuid, Version)>,
     memory: Option<u32>,
-    reads: Arc<ReadCache>,
+    caches: AdmissionCaches,
     stack_bounds: impl FnOnce(&ValidatedPack, u64) -> Result<T, AdmissionError>,
 ) -> Result<(ValidatedPack, T), AdmissionError> {
     // The client keys stack entries by UUID and numeric version, so one pack may appear at
@@ -116,7 +135,7 @@ fn admit_stack_entry<T>(
         archive.archive,
         key,
         memory,
-        reads,
+        caches,
         IdentityPolicy::ServerAdvertisement(archive.version),
     )?;
     let bounds = stack_bounds(&pack, declared)?;
@@ -139,7 +158,7 @@ pub(crate) fn validate_archive_parts(
         archive_bytes,
         key,
         memory,
-        Arc::default(),
+        AdmissionCaches::default(),
         IdentityPolicy::Manifest(version),
     )
 }
@@ -152,7 +171,7 @@ pub(crate) fn validate_archive_parts_cached(
     mut archive_bytes: Vec<u8>,
     key: Option<ContentKey>,
     memory: Option<u32>,
-    reads: Arc<ReadCache>,
+    caches: AdmissionCaches,
     identity: IdentityPolicy,
 ) -> Result<(ValidatedPack, u64), AdmissionError> {
     let expected_entries = prepare_zip_bytes(&mut archive_bytes)?;
@@ -211,7 +230,7 @@ pub(crate) fn validate_archive_parts_cached(
                             member: None,
                             uncompressed_size: file.size(),
                             key: None,
-                            cached: reads.entry(),
+                            cached: caches.files.entry(),
                         };
                         physical.insert(path, entry);
                     }
@@ -229,7 +248,8 @@ pub(crate) fn validate_archive_parts_cached(
             &mut physical,
             &mut folded_paths,
             &mut skipped,
-            &reads,
+            &caches.files,
+            &caches.containers,
         )?);
     }
     let root = pack_root(&physical);
@@ -256,7 +276,8 @@ pub(crate) fn validate_archive_parts_cached(
         declared_bytes: declared,
         zip,
         content_hash: Arc::default(),
-        reads,
+        reads: caches.files,
+        containers: caches.containers,
         files: rooted,
         folded: HashMap::new(),
         file_order: Box::default(),
@@ -336,7 +357,8 @@ fn expand_brarchive(
     physical: &mut HashMap<Box<str>, EntryIndex>,
     folded: &mut HashMap<String, Box<str>>,
     skipped: &mut usize,
-    reads: &ReadCache,
+    file_reads: &ReadCache,
+    container_reads: &ReadCache,
 ) -> Result<usize, AdmissionError> {
     let header = match read_zip_prefix(zip, container.archive_index, BRARCHIVE_HEADER_BYTES as u64)
     {
@@ -373,6 +395,11 @@ fn expand_brarchive(
         }
     };
     let (prefix, directory) = brarchive_container(&container.path).expect("container path");
+    let shared = Arc::new(ContainerEntry {
+        archive_index: container.archive_index,
+        len: container.declared_size,
+        cached: container_reads.entry(),
+    });
     let mut members = 0usize;
     for index in 0..count {
         let start = BRARCHIVE_HEADER_BYTES + index * BRARCHIVE_DESCRIPTOR_BYTES;
@@ -407,7 +434,10 @@ fn expand_brarchive(
             *skipped += 1;
             continue;
         }
-        let logical: Box<str> = format!("{prefix}{directory}/{name}").into();
+        let Some(logical) = canonical_path(format!("{prefix}{directory}/{name}").as_bytes()) else {
+            *skipped += 1;
+            continue;
+        };
         if let Some(previous) = folded.insert(logical.to_ascii_lowercase(), logical.clone()) {
             physical.remove(previous.as_ref());
         }
@@ -417,10 +447,11 @@ fn expand_brarchive(
                 archive_index: container.archive_index,
                 member: Some(MemberRange {
                     offset: table_len as u64 + u64::from(offset),
+                    container: Arc::clone(&shared),
                 }),
                 uncompressed_size: u64::from(len),
                 key: None,
-                cached: reads.entry(),
+                cached: file_reads.entry(),
             },
         );
         members = members.saturating_add(1);
@@ -448,12 +479,14 @@ fn brarchive_container(path: &str) -> Option<(&str, &str)> {
         return None;
     }
     let rest = &path[after + 1..];
-    if rest.len() <= BRARCHIVE_EXTENSION.len()
-        || !rest[rest.len() - BRARCHIVE_EXTENSION.len()..].eq_ignore_ascii_case(BRARCHIVE_EXTENSION)
-    {
+    let extension_len = BRARCHIVE_EXTENSION.len();
+    let (directory, extension) = rest
+        .len()
+        .checked_sub(extension_len)
+        .and_then(|split| rest.split_at_checked(split))?;
+    if !extension.eq_ignore_ascii_case(BRARCHIVE_EXTENSION) {
         return None;
     }
-    let directory = &rest[..rest.len() - BRARCHIVE_EXTENSION.len()];
     (!directory.is_empty()).then_some((&path[..marker_start], directory))
 }
 

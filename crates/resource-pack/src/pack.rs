@@ -14,7 +14,7 @@ use pack_json::validate_jsonc;
 use crate::{
     AdmissionError,
     crypto::ContentKey,
-    read_cache::{CachedEntry, ReadCache},
+    read_cache::{CachedEntry, MAX_CACHED_CONTAINER_BYTES, ReadCache},
 };
 
 /// A parsed archive handle. Cloning shares the central directory (`Arc`) and
@@ -32,11 +32,29 @@ impl AsRef<[u8]> for ArchiveBytes {
     }
 }
 
-/// Byte offset of a logical file inside an inflated `__brarchive` container.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// One `__brarchive` container shared by all of its member entries.
+#[derive(Debug)]
+pub(crate) struct ContainerEntry {
+    pub(crate) archive_index: usize,
+    /// Inflated container length.
+    pub(crate) len: u64,
+    pub(crate) cached: Arc<CachedEntry>,
+}
+
+impl PartialEq for ContainerEntry {
+    fn eq(&self, other: &Self) -> bool {
+        self.archive_index == other.archive_index && self.len == other.len
+    }
+}
+
+impl Eq for ContainerEntry {}
+
+/// Byte range of a logical file inside an inflated `__brarchive` container.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct MemberRange {
     /// Offset from the start of the container's inflated bytes.
     pub(crate) offset: u64,
+    pub(crate) container: Arc<ContainerEntry>,
 }
 
 #[derive(Clone, Debug)]
@@ -62,6 +80,8 @@ pub struct ValidatedPack {
     pub(crate) zip: PackZip,
     pub(crate) content_hash: Arc<crate::fingerprint::ContentHash>,
     pub(crate) reads: Arc<ReadCache>,
+    /// Bounded inflated containers shared by their member entries.
+    pub(crate) containers: Arc<ReadCache>,
     pub(crate) files: HashMap<Box<str>, EntryIndex>,
     pub(crate) folded: HashMap<Box<str>, Box<str>>,
     pub(crate) file_order: Box<[Box<str>]>,
@@ -214,7 +234,31 @@ impl ValidatedPack {
         entry: &EntryIndex,
         limit: u64,
     ) -> Result<Box<[u8]>, AdmissionError> {
-        let raw = read_entry(&self.zip, entry, limit)?;
+        let raw = if let Some(member) = &entry.member
+            && member.container.len <= MAX_CACHED_CONTAINER_BYTES as u64
+        {
+            let container = self.containers.read(&member.container.cached, || {
+                read_zip_range(
+                    &self.zip,
+                    member.container.archive_index,
+                    0,
+                    member.container.len,
+                    false,
+                )
+            })?;
+            let start = usize::try_from(member.offset).map_err(|_| AdmissionError::FileTooLarge)?;
+            let len = usize::try_from(entry.uncompressed_size)
+                .map_err(|_| AdmissionError::FileTooLarge)?;
+            let end = start
+                .checked_add(len)
+                .ok_or(AdmissionError::InvalidFileData)?;
+            container
+                .get(start..end)
+                .ok_or(AdmissionError::InvalidFileData)?
+                .into()
+        } else {
+            read_entry(&self.zip, entry, limit)?
+        };
         let Some(key) = entry.key.map(|index| &self.keys[index]) else {
             return Ok(raw);
         };
@@ -251,7 +295,7 @@ pub(crate) fn read_entry(
     if entry.uncompressed_size > limit {
         return Err(AdmissionError::FileTooLarge);
     }
-    let offset = entry.member.map_or(0, |member| member.offset);
+    let offset = entry.member.as_ref().map_or(0, |member| member.offset);
     read_zip_range(
         zip,
         entry.archive_index,
