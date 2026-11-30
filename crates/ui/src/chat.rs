@@ -333,10 +333,13 @@ impl ChatHistory {
         true
     }
 
-    /// [`Self::push`] for a message server UI supplied.
+    /// [`Self::push`] for a message server UI supplied. Repeats renew the mark, so it lasts
+    /// at least as long as the entry.
     pub fn push_supplied(&mut self, entry: Arc<str>) -> bool {
         let pushed = self.push(Arc::clone(&entry));
-        if pushed && !self.is_supplied(&entry) {
+        if pushed {
+            let text = entry.trim();
+            self.supplied.retain(|supplied| supplied.trim() != text);
             if self.supplied.len() >= MAX_CHAT_HISTORY {
                 self.supplied.pop_front();
             }

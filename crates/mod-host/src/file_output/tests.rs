@@ -93,6 +93,8 @@ fn paths_are_visible_portable_names_below_their_root() {
         "con.txt",
         "a/Com1",
         "lpt9.log",
+        "COM¹.txt",
+        "lpt³",
         &long,
     ] {
         assert!(OutputPath::parse(invalid).is_none(), "{invalid:?}");
