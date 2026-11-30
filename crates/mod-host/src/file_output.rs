@@ -36,10 +36,12 @@ impl OutputPath {
 fn portable(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or_default().trim_end();
     let numbered = |prefix: &str| {
-        stem.len() == 4
-            && stem.is_char_boundary(3)
-            && stem[..3].eq_ignore_ascii_case(prefix)
-            && matches!(stem.as_bytes()[3], b'1'..=b'9')
+        stem.split_at_checked(3).is_some_and(|(name, number)| {
+            let mut digits = number.chars();
+            name.eq_ignore_ascii_case(prefix)
+                && matches!(digits.next(), Some('1'..='9' | '¹' | '²' | '³'))
+                && digits.next().is_none()
+        })
     };
     let reserved = ["con", "prn", "aux", "nul"]
         .iter()

@@ -81,7 +81,8 @@ impl UiRuntime {
     ) -> Result<ChatSendRequest, ChatSendError> {
         let session = self.session.session_id;
         let queue = &mut self.session.chat_sends;
-        let request = if supplied || self.chat_history.is_supplied(message) {
+        let supplied = supplied || self.chat_history.is_supplied(message);
+        let request = if supplied {
             queue.push_supplied(session, message, now_millis)?
         } else {
             queue.push(session, message, now_millis)?

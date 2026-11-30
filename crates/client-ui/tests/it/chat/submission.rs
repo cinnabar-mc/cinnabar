@@ -75,6 +75,30 @@ fn supplied_text_stays_supplied_when_it_is_sent_again() {
     }
 }
 
+/// Sending supplied text again renews its mark, which must outlast the new history entry.
+#[test]
+fn resent_supplied_text_stays_supplied_while_it_is_in_the_history() {
+    let mut runtime = UiRuntime::new(1);
+    let text = "/save elsewhere";
+    let others: Vec<_> = (1..=ui::MAX_CHAT_HISTORY).map(|n| n.to_string()).collect();
+    let (last, earlier) = others.split_last().unwrap();
+    let mut session = 1;
+    let mut supply = |runtime: &mut UiRuntime, text: &str| {
+        session += 1;
+        runtime.begin_session(session);
+        runtime.queue_supplied_chat_message(text, 0).unwrap();
+    };
+    supply(&mut runtime, text);
+    for other in earlier {
+        supply(&mut runtime, other);
+    }
+    runtime.begin_session(1_000);
+    assert!(!runtime.queue_chat_message(text, 0).unwrap().player_authored);
+    runtime.begin_session(1_001);
+    runtime.queue_supplied_chat_message(last, 0).unwrap();
+    assert!(!runtime.queue_chat_message(text, 0).unwrap().player_authored);
+}
+
 #[test]
 fn editor_submission_keeps_trailing_and_non_ascii_whitespace() {
     for (input, expected) in [
