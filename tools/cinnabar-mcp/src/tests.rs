@@ -493,6 +493,68 @@ fn state_schema_separates_bedrock_aim_pitch_from_view_tilt_pitch() {
     );
 }
 
+/// Evaluate the selector clause of the published `look_at` input schema the way a
+/// JSON Schema client evaluates `oneOf` / `anyOf` on `required` clauses.
+fn look_at_schema_accepts(arguments: &Value) -> bool {
+    let definitions = crate::definitions::definitions();
+    let schema = definitions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "look_at")
+        .unwrap()["inputSchema"]
+        .clone();
+    let (keyword, clauses) = if let Some(clauses) = schema.get("oneOf") {
+        ("oneOf", clauses)
+    } else {
+        (
+            "anyOf",
+            schema
+                .get("anyOf")
+                .expect("look_at schema has no selector constraint"),
+        )
+    };
+    let matches = clauses
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|clause| {
+            clause["required"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|field| arguments.get(field.as_str().unwrap()).is_some())
+        })
+        .count();
+    match keyword {
+        "oneOf" => matches == 1,
+        _ => matches >= 1,
+    }
+}
+
+#[test]
+fn look_at_schema_accepts_each_selector_alone() {
+    for arguments in [json!({ "unique_id": 42 }), json!({ "position": [1, 2, 3] })] {
+        assert!(
+            look_at_schema_accepts(&arguments),
+            "schema rejects a valid single selector: {arguments}"
+        );
+    }
+}
+
+#[test]
+fn look_at_schema_rejects_missing_selector() {
+    assert!(!look_at_schema_accepts(&json!({ "frames": 12 })));
+}
+
+#[test]
+fn look_at_schema_rejects_both_selectors() {
+    assert!(
+        !look_at_schema_accepts(&json!({ "unique_id": 42, "position": [1, 2, 3] })),
+        "schema must not advertise a request the handler rejects"
+    );
+}
+
 #[test]
 fn look_at_arguments_become_a_command_without_angles() {
     let repo = Path::new("/repo");

@@ -50,7 +50,7 @@ pub fn definitions() -> Value {
             "unique_id": { "type": "integer", "description": "Unique id of a tracked actor reported by state.actors" },
             "position": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3, "description": "Absolute world [x, y, z] target" },
             "frames": { "type": "integer", "description": "Turn over this many frames (0 snaps)" }
-        }, "anyOf": [{ "required": ["unique_id"] }, { "required": ["position"] }], "additionalProperties": false }
+        }, "oneOf": [{ "required": ["unique_id"] }, { "required": ["position"] }], "additionalProperties": false }
     });
     json!([
         {
