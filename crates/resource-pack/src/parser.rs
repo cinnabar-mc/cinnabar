@@ -203,18 +203,19 @@ pub(crate) fn validate_archive_parts_cached(
         match path {
             Some(path) if usable => {
                 let folded = path.to_ascii_lowercase();
-                if folded_paths.contains_key(&folded) {
-                    skipped += 1;
-                } else {
-                    folded_paths.insert(folded, path.clone());
-                    let entry = EntryIndex {
-                        archive_index,
-                        member: None,
-                        uncompressed_size: file.size(),
-                        key: None,
-                        cached: reads.entry(),
-                    };
-                    physical.insert(path, entry);
+                match folded_paths.entry(folded) {
+                    std::collections::hash_map::Entry::Vacant(slot) => {
+                        slot.insert(path.clone());
+                        let entry = EntryIndex {
+                            archive_index,
+                            member: None,
+                            uncompressed_size: file.size(),
+                            key: None,
+                            cached: reads.entry(),
+                        };
+                        physical.insert(path, entry);
+                    }
+                    std::collections::hash_map::Entry::Occupied(_) => skipped += 1,
                 }
             }
             _ => skipped += usize::from(!file.is_dir()),
