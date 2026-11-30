@@ -413,15 +413,39 @@ pub(crate) fn parse_form_raw_text(value: &str) -> Result<Arc<RawTextDocument>, U
     parse_document(value, usize::MAX)
 }
 
+/// Parses NPC display text, whose input is already bounded to one UI text field.
+/// Every component and node costs at least one JSON byte, so the field length
+/// bounds both counts and the form budget never rejects admitted dialogue text.
+pub(crate) fn parse_npc_raw_text(value: &str) -> Result<Arc<RawTextDocument>, UiPacketError> {
+    let limit = value.len().max(MAX_RAW_TEXT_NODES);
+    parse_document_with_limits(value, usize::MAX, limit, limit)
+}
+
 /// Shares component validation while keeping each document's display byte policy.
 fn parse_document(
     value: &str,
     max_output_bytes: usize,
 ) -> Result<Arc<RawTextDocument>, UiPacketError> {
+    parse_document_with_limits(
+        value,
+        max_output_bytes,
+        MAX_RAW_TEXT_NODES,
+        MAX_RAW_TEXT_COMPONENTS,
+    )
+}
+
+fn parse_document_with_limits(
+    value: &str,
+    max_output_bytes: usize,
+    max_nodes: usize,
+    max_components: usize,
+) -> Result<Arc<RawTextDocument>, UiPacketError> {
     let wire =
         serde_json::from_str::<WireDocument>(value).map_err(|_| UiPacketError::InvalidRawText)?;
     let mut budget = ParseBudget {
         max_output_bytes,
+        max_nodes,
+        max_components,
         ..Default::default()
     };
     let components = convert_document(wire, 1, true, true, &mut budget)?;
@@ -443,11 +467,11 @@ pub(crate) fn parse_raw_text_envelope(
     parse_text_envelope(value, parse_raw_text)
 }
 
-/// Form display text shares its resolution allowance instead of the standalone output cap.
-pub(crate) fn parse_form_raw_text_envelope(
+/// NPC display text scales its parse allowance to the field's bounded input.
+pub(crate) fn parse_npc_raw_text_envelope(
     value: &str,
 ) -> Result<Option<Arc<RawTextDocument>>, UiPacketError> {
-    parse_text_envelope(value, parse_form_raw_text)
+    parse_text_envelope(value, parse_npc_raw_text)
 }
 
 fn parse_text_envelope(
@@ -635,15 +659,18 @@ struct ParseBudget {
     output: String,
     has_unresolved_components: bool,
     max_output_bytes: usize,
+    max_nodes: usize,
+    max_components: usize,
 }
 
 impl ParseBudget {
     fn node(&mut self) -> Result<(), UiPacketError> {
         self.nodes = self.nodes.saturating_add(1);
-        if self.nodes > MAX_RAW_TEXT_NODES {
+        let max = self.max_nodes.max(MAX_RAW_TEXT_NODES);
+        if self.nodes > max {
             return Err(UiPacketError::RawTextNodeLimitExceeded {
                 count: self.nodes,
-                max: MAX_RAW_TEXT_NODES,
+                max,
             });
         }
         Ok(())
@@ -651,10 +678,11 @@ impl ParseBudget {
 
     fn component(&mut self) -> Result<(), UiPacketError> {
         self.components = self.components.saturating_add(1);
-        if self.components > MAX_RAW_TEXT_COMPONENTS {
+        let max = self.max_components.max(MAX_RAW_TEXT_COMPONENTS);
+        if self.components > max {
             return Err(UiPacketError::RawTextComponentLimitExceeded {
                 count: self.components,
-                max: MAX_RAW_TEXT_COMPONENTS,
+                max,
             });
         }
         Ok(())

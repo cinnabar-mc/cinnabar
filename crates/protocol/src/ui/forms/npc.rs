@@ -178,7 +178,7 @@ fn npc_text(value: &str) -> Result<FormText, UnsupportedForm> {
     if value.len() > MAX_UI_TEXT_BYTES {
         return Err(UnsupportedForm::Limit);
     }
-    match crate::raw_text::parse_form_raw_text_envelope(value) {
+    match crate::raw_text::parse_npc_raw_text_envelope(value) {
         Ok(Some(document)) => Ok(FormText::Raw(document)),
         Ok(None) => Ok(FormText::from(value)),
         Err(UiPacketError::InvalidRawText) => Ok(FormText::from("")),
@@ -456,5 +456,24 @@ mod tests {
         });
         let npc = npc(&form);
         assert_eq!(npc.dialogue, FormText::from(""));
+    }
+
+    #[test]
+    fn rawtext_beyond_the_form_component_budget_keeps_the_dialogue() {
+        // The 16 KiB field bound, not the form component budget, limits NPC text.
+        let parts = (0..400)
+            .map(|_| serde_json::json!({"text":"a"}))
+            .collect::<Vec<_>>();
+        let dialogue = serde_json::json!({"rawtext": parts}).to_string();
+        assert!(dialogue.len() < MAX_UI_TEXT_BYTES);
+        let form = opened(NpcDialogue {
+            dialogue: dialogue.into(),
+            ..NpcDialogue::default()
+        });
+        let npc = npc(&form);
+        let FormText::Raw(document) = &npc.dialogue else {
+            panic!("expected a rawtext document");
+        };
+        assert_eq!(document.literal_text(), "a".repeat(400));
     }
 }
