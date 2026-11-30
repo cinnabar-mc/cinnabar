@@ -32,9 +32,19 @@ impl AsRef<[u8]> for ArchiveBytes {
     }
 }
 
+/// Byte offset of a logical file inside an inflated `__brarchive` container.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct MemberRange {
+    /// Offset from the start of the container's inflated bytes.
+    pub(crate) offset: u64,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct EntryIndex {
     pub(crate) archive_index: usize,
+    /// `Some` when the file is stored inside an inflated `__brarchive` container.
+    /// `uncompressed_size` is then the member's content length.
+    pub(crate) member: Option<MemberRange>,
     pub(crate) uncompressed_size: u64,
     pub(crate) key: Option<usize>,
     pub(crate) cached: Arc<CachedEntry>,
@@ -56,7 +66,8 @@ pub struct ValidatedPack {
     pub(crate) folded: HashMap<Box<str>, Box<str>>,
     pub(crate) file_order: Box<[Box<str>]>,
     pub(crate) keys: Arc<[ContentKey]>,
-    pub(crate) physical_entry_count: usize,
+    /// ZIP entries plus logical files expanded from `__brarchive` containers.
+    pub(crate) admitted_entry_count: usize,
     pub(crate) skipped_entries: usize,
 }
 
@@ -65,7 +76,7 @@ impl std::fmt::Debug for ValidatedPack {
         formatter
             .debug_struct("ValidatedPack")
             .field("archive_bytes", &self.archive_bytes)
-            .field("entry_count", &self.physical_entry_count)
+            .field("entry_count", &self.admitted_entry_count)
             .field("encrypted", &!self.keys.is_empty())
             .finish_non_exhaustive()
     }
@@ -87,9 +98,10 @@ impl ValidatedPack {
         &self.sub_pack_name
     }
 
+    /// ZIP entries plus logical files expanded from `__brarchive` containers.
     #[must_use]
     pub fn entry_count(&self) -> usize {
-        self.physical_entry_count
+        self.admitted_entry_count
     }
 
     /// Entries dropped at admission (directories, unsafe or duplicate paths,
@@ -134,7 +146,7 @@ impl ValidatedPack {
             && self.sub_pack_name == other.sub_pack_name
             && self.archive_bytes == other.archive_bytes
             && self.declared_bytes == other.declared_bytes
-            && self.physical_entry_count == other.physical_entry_count
+            && self.admitted_entry_count == other.admitted_entry_count
             && self.skipped_entries == other.skipped_entries
             && self.file_order == other.file_order
             && self.folded == other.folded
@@ -142,6 +154,7 @@ impl ValidatedPack {
             && self.files.iter().all(|(path, entry)| {
                 other.files.get(path).is_some_and(|theirs| {
                     entry.archive_index == theirs.archive_index
+                        && entry.member == theirs.member
                         && entry.uncompressed_size == theirs.uncompressed_size
                         && match (key(self, entry), key(other, theirs)) {
                             (Some(ours), Some(theirs)) => ours.same_key(theirs),
@@ -238,10 +251,39 @@ pub(crate) fn read_entry(
     if entry.uncompressed_size > limit {
         return Err(AdmissionError::FileTooLarge);
     }
+    let offset = entry.member.map_or(0, |member| member.offset);
+    read_zip_range(
+        zip,
+        entry.archive_index,
+        offset,
+        entry.uncompressed_size,
+        entry.member.is_none(),
+    )
+}
+
+/// Reads the first `len` bytes of one ZIP entry, bounded by its declared size.
+pub(crate) fn read_zip_prefix(
+    zip: &PackZip,
+    archive_index: usize,
+    len: u64,
+) -> Result<Box<[u8]>, AdmissionError> {
+    read_zip_range(zip, archive_index, 0, len, false)
+}
+
+/// Reads `len` bytes at `offset` from one ZIP entry's inflated stream. `exact_entry`
+/// requires the entry's declared size to equal `len`; container members only require
+/// their range to fit.
+fn read_zip_range(
+    zip: &PackZip,
+    archive_index: usize,
+    offset: u64,
+    len: u64,
+    exact_entry: bool,
+) -> Result<Box<[u8]>, AdmissionError> {
     // Clone shares the parsed directory; only the cursor is copied.
     let mut zip = zip.clone();
     let raw = zip
-        .by_index_raw(entry.archive_index)
+        .by_index_raw(archive_index)
         .map_err(|_| AdmissionError::InvalidFileData)?;
     if !matches!(
         raw.compression(),
@@ -249,21 +291,39 @@ pub(crate) fn read_entry(
     ) {
         return Err(AdmissionError::UnsupportedCompression);
     }
+    let declared = raw.size();
     drop(raw);
-    let mut file = zip
-        .by_index(entry.archive_index)
-        .map_err(|_| AdmissionError::InvalidFileData)?;
-    if file.size() != entry.uncompressed_size {
+    let end = offset
+        .checked_add(len)
+        .ok_or(AdmissionError::InvalidFileData)?;
+    if end > declared || (exact_entry && declared != len) {
         return Err(AdmissionError::InvalidFileData);
     }
-    let capacity =
-        usize::try_from(entry.uncompressed_size).map_err(|_| AdmissionError::FileTooLarge)?;
+    let mut file = zip
+        .by_index(archive_index)
+        .map_err(|_| AdmissionError::InvalidFileData)?;
+    if file.size() != declared {
+        return Err(AdmissionError::InvalidFileData);
+    }
+    if offset != 0 {
+        let skipped = std::io::copy(&mut file.by_ref().take(offset), &mut std::io::sink())
+            .map_err(|_| AdmissionError::InvalidFileData)?;
+        if skipped != offset {
+            return Err(AdmissionError::InvalidFileData);
+        }
+    }
+    let capacity = usize::try_from(len).map_err(|_| AdmissionError::FileTooLarge)?;
     let mut bytes = Vec::new();
     bytes
         .try_reserve_exact(capacity)
         .map_err(|_| AdmissionError::FileTooLarge)?;
+    let take = if exact_entry {
+        len.saturating_add(1)
+    } else {
+        len
+    };
     file.by_ref()
-        .take(entry.uncompressed_size.saturating_add(1))
+        .take(take)
         .read_to_end(&mut bytes)
         .map_err(|_| AdmissionError::InvalidFileData)?;
     if bytes.len() != capacity {

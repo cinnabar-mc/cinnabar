@@ -49,7 +49,7 @@ impl crate::ValidatedPack {
         hash.update(self.content_hash.get(&self.archive_bytes()));
         hash.update((self.archive_bytes as u64).to_le_bytes());
         hash.update(self.declared_bytes.to_le_bytes());
-        hash.update((self.physical_entry_count as u64).to_le_bytes());
+        hash.update((self.admitted_entry_count as u64).to_le_bytes());
         hash.update((self.skipped_entries as u64).to_le_bytes());
         hash.update((self.files.len() as u64).to_le_bytes());
         let mut files: Vec<_> = self.files.iter().collect();
@@ -57,6 +57,10 @@ impl crate::ValidatedPack {
         for (path, entry) in files {
             part(&mut hash, path.as_bytes());
             hash.update((entry.archive_index as u64).to_le_bytes());
+            hash.update([u8::from(entry.member.is_some())]);
+            if let Some(member) = entry.member {
+                hash.update(member.offset.to_le_bytes());
+            }
             hash.update(entry.uncompressed_size.to_le_bytes());
             hash.update([u8::from(entry.key.is_some())]);
             if let Some(key) = entry.key {
