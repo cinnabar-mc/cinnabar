@@ -21,7 +21,7 @@ pub struct EntityGeometryTextureMesh {
         skip_serializing_if = "is_default_use_pixel_depth"
     )]
     pub use_pixel_depth: bool,
-    /// Local texture alias in the attachable's description.
+    /// Local texture alias in the attachable's description; empty draws with the selected image.
     pub texture: Box<str>,
 }
 
@@ -56,7 +56,11 @@ pub(super) fn validate(bone: &EntityGeometryBone) -> Result<(), AssetError> {
         validate_scalars(&mesh.position)?;
         validate_scalars(&mesh.rotation)?;
         validate_scalars(&mesh.scale)?;
-        validate_identifier(&mesh.texture)?;
+        // Raster meshes draw with the render controller's selected image, so an empty alias
+        // does not reference a missing texture and must not reject the pack.
+        if !mesh.texture.is_empty() {
+            validate_identifier(&mesh.texture)?;
+        }
     }
     Ok(())
 }
