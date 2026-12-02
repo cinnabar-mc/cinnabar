@@ -302,10 +302,7 @@ fn mesh_sub_chunk_core<
             );
         }
     }
-    let mut model_refs = Vec::new();
-    let mut model_lighting = Vec::new();
-    let mut model_draw_refs = Vec::new();
-    let mut transparent_model_draw_refs = Vec::new();
+    let model_streams = &mut scratch.models;
     for x in if facts.has_model_geometry() {
         0..SIDE
     } else {
@@ -482,9 +479,20 @@ fn mesh_sub_chunk_core<
                                         origin[2].wrapping_add(z as i32),
                                     ])
                                 });
-                            let Ok(lighting_base_index) = u32::try_from(
-                                model_lighting.len() + if random_offset.is_some() { 2 } else { 0 },
-                            ) else {
+                            let Ok(model_ref_index) = u32::try_from(model_streams.refs.len())
+                            else {
+                                continue;
+                            };
+                            let lighting_start = model_streams.lighting.len();
+                            if let Some(offset) = random_offset {
+                                model_streams
+                                    .lighting
+                                    .extend(PackedQuadLighting::offset_prefix(offset));
+                            }
+                            let Ok(lighting_base_index) =
+                                u32::try_from(model_streams.lighting.len())
+                            else {
+                                model_streams.lighting.truncate(lighting_start);
                                 continue;
                             };
                             let emission = visuals
@@ -501,6 +509,7 @@ fn mesh_sub_chunk_core<
                                     [x as i32, y as i32, z as i32],
                                     part_template,
                                     emission,
+                                    &mut model_streams.lighting,
                                 )
                             } else {
                                 crate::lighting::bake_template(
@@ -511,15 +520,14 @@ fn mesh_sub_chunk_core<
                                     entry.variant & 3,
                                     visible_quad_mask,
                                     emission > 0,
+                                    &mut model_streams.lighting,
                                 )
                             };
-                            let Some(template_lighting) = baked else {
+                            if !baked {
+                                model_streams.lighting.truncate(lighting_start);
                                 continue;
-                            };
-                            let Ok(model_ref_index) = u32::try_from(model_refs.len()) else {
-                                continue;
-                            };
-                            model_refs.push(PackedModelRef::new(
+                            }
+                            model_streams.refs.push(PackedModelRef::new(
                                 pack_model_transform(
                                     [x as u8, y as u8, z as u8],
                                     if entry.kind == VisualKind::Cross {
@@ -545,10 +553,6 @@ fn mesh_sub_chunk_core<
                                 lighting_base_index,
                                 visible_quad_mask,
                             ));
-                            if let Some(offset) = random_offset {
-                                model_lighting.extend(PackedQuadLighting::offset_prefix(offset));
-                            }
-                            model_lighting.extend(template_lighting);
                             let mut remaining = visible_quad_mask;
                             while remaining != 0 {
                                 let quad_index = remaining.trailing_zeros();
@@ -562,13 +566,13 @@ fn mesh_sub_chunk_core<
                                         != 0
                                 {
                                     crate::surface::push_draws(
-                                        &mut transparent_model_draw_refs,
+                                        &mut model_streams.transparent,
                                         draw_ref,
                                         surface_coverage[quad_index as usize],
                                     );
                                 } else {
                                     crate::surface::push_draws(
-                                        &mut model_draw_refs,
+                                        &mut model_streams.opaque,
                                         draw_ref,
                                         surface_coverage[quad_index as usize],
                                     );
@@ -587,10 +591,10 @@ fn mesh_sub_chunk_core<
         network_id_mode,
         &lighting,
         &mut crate::overlays::ModelOutput {
-            refs: &mut model_refs,
-            lighting: &mut model_lighting,
-            opaque: &mut model_draw_refs,
-            transparent: &mut transparent_model_draw_refs,
+            refs: &mut model_streams.refs,
+            lighting: &mut model_streams.lighting,
+            opaque: &mut model_streams.opaque,
+            transparent: &mut model_streams.transparent,
         },
     );
 
@@ -616,11 +620,11 @@ fn mesh_sub_chunk_core<
             layout,
             diagnostic_geometry: diagnostic_geometry.finish(),
         }),
-        model_refs: model_refs.into(),
-        model_lighting: model_lighting.into(),
+        model_refs: Arc::from(model_streams.refs.as_slice()),
+        model_lighting: Arc::from(model_streams.lighting.as_slice()),
         model_draw_refs: Box::new(ModelDrawRefs {
-            opaque: model_draw_refs.into(),
-            transparent: transparent_model_draw_refs.into(),
+            opaque: Arc::from(model_streams.opaque.as_slice()),
+            transparent: Arc::from(model_streams.transparent.as_slice()),
         }),
         liquid_quads: liquid_quads.into(),
         liquid_lighting: liquid_lighting.into(),
