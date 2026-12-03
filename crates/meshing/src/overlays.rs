@@ -115,7 +115,7 @@ pub(crate) fn mesh_overlays<I: LightingInputs + ?Sized>(
             if visible == 0 {
                 continue;
             }
-            let Some(baked) = crate::lighting::bake_template(
+            if !crate::lighting::bake_template(
                 lighting,
                 visuals,
                 local,
@@ -123,16 +123,16 @@ pub(crate) fn mesh_overlays<I: LightingInputs + ?Sized>(
                 turn,
                 visible,
                 emitting,
-            ) else {
+                output.lighting,
+            ) {
                 continue;
-            };
+            }
             output.refs.push(PackedModelRef::new(
                 pack_model_transform(overlay.local, turn),
                 part_template,
                 lighting_base_index,
                 visible,
             ));
-            output.lighting.extend(baked);
             let mut remaining = visible;
             while remaining != 0 {
                 let quad_index = remaining.trailing_zeros();

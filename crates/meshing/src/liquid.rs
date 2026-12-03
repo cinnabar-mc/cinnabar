@@ -76,7 +76,7 @@ impl LiquidLevel {
 }
 
 use assets::{
-    BlockFace, BlockFlags, MATERIAL_FLAG_ALPHA_BLEND, MATERIAL_FLAG_ALPHA_CUTOUT,
+    BlockFlags, MATERIAL_FLAG_ALPHA_BLEND, MATERIAL_FLAG_ALPHA_CUTOUT,
     MATERIAL_FLAG_LIQUID_DEPTH_WRITE, MATERIAL_FLAG_WATER_TINT,
     MODEL_TEMPLATE_FLAG_TRANSPARENT_CUBE, NetworkIdMode, RuntimeAssets, VisualKind,
 };
@@ -84,7 +84,7 @@ use world::MeshNeighbourhood;
 
 use crate::{
     BlockClassifier, ContributorResolver, Face, PackedLiquidQuad, PackedQuadLighting,
-    ResolvedContributors, SIDE,
+    ResolvedContributors, SIDE, contributors::PaletteFacts,
 };
 
 /// The complete face-material set also defines liquid compatibility.
@@ -192,24 +192,24 @@ fn fallback_cube_barrier(assets: &RuntimeAssets, kind: VisualKind, model_templat
 mod sampler;
 use sampler::Sampler;
 
-trait LiquidSampler {
+trait LiquidSampler<'chunk> {
     /// Liquid facts, or `None` when no source sub-chunk covers the cell.
     fn liquid_part(
         &mut self,
-        neighbourhood: &MeshNeighbourhood<'_>,
+        neighbourhood: &MeshNeighbourhood<'chunk>,
         coordinate: [i32; 3],
     ) -> Option<LiquidPart>;
 
     /// Occlusion facts, or `None` when no source sub-chunk covers the cell.
     fn occlusion_part(
         &mut self,
-        neighbourhood: &MeshNeighbourhood<'_>,
+        neighbourhood: &MeshNeighbourhood<'chunk>,
         coordinate: [i32; 3],
     ) -> Option<OcclusionPart>;
 
     fn liquid(
         &mut self,
-        neighbourhood: &MeshNeighbourhood<'_>,
+        neighbourhood: &MeshNeighbourhood<'chunk>,
         coordinate: [i32; 3],
     ) -> Option<LiquidCell> {
         self.liquid_part(neighbourhood, coordinate)?.cell
@@ -217,7 +217,7 @@ trait LiquidSampler {
 
     fn open(
         &mut self,
-        neighbourhood: &MeshNeighbourhood<'_>,
+        neighbourhood: &MeshNeighbourhood<'chunk>,
         coordinate: [i32; 3],
         contacting_faces: &[Face],
     ) -> bool {
@@ -236,7 +236,7 @@ trait LiquidSampler {
 
     fn solid(
         &mut self,
-        neighbourhood: &MeshNeighbourhood<'_>,
+        neighbourhood: &MeshNeighbourhood<'chunk>,
         coordinate: [i32; 3],
         contacting_face: Face,
     ) -> bool {
@@ -268,10 +268,10 @@ impl DirectSampler<'_> {
     }
 }
 
-impl LiquidSampler for DirectSampler<'_> {
+impl<'chunk> LiquidSampler<'chunk> for DirectSampler<'_> {
     fn liquid_part(
         &mut self,
-        neighbourhood: &MeshNeighbourhood<'_>,
+        neighbourhood: &MeshNeighbourhood<'chunk>,
         coordinate: [i32; 3],
     ) -> Option<LiquidPart> {
         self.contributors(neighbourhood, coordinate)
@@ -280,7 +280,7 @@ impl LiquidSampler for DirectSampler<'_> {
 
     fn occlusion_part(
         &mut self,
-        neighbourhood: &MeshNeighbourhood<'_>,
+        neighbourhood: &MeshNeighbourhood<'chunk>,
         coordinate: [i32; 3],
     ) -> Option<OcclusionPart> {
         self.contributors(neighbourhood, coordinate)
@@ -388,46 +388,81 @@ pub fn sample_camera_medium(
     }
 }
 
-/// Meshes the liquid faces of the centre sub-chunk. `water_filled` lists, sorted, the network
-/// values of blocks Java fills with water (seagrass, kelp, bubble columns): when not empty,
-/// as while a shader pack renders the world, water draws no face toward them, as Java
-/// draws none between two water-filled cells.
+/// Reusable liquid geometry, lighting, and halo memoization buffers owned by [`crate::MeshScratch`].
+#[derive(Default)]
+pub(crate) struct LiquidScratch {
+    quads: Vec<PackedLiquidQuad>,
+    depth_quads: Vec<PackedLiquidQuad>,
+    lighting: Vec<PackedQuadLighting>,
+    sampler: sampler::SamplerScratch,
+}
+
+impl LiquidScratch {
+    /// Counts temporary liquid and sampler capacities, excluding published `Arc` slices.
+    pub(crate) fn retained_bytes(&self) -> usize {
+        (self.quads.capacity() + self.depth_quads.capacity()) * size_of::<PackedLiquidQuad>()
+            + self.lighting.capacity() * size_of::<PackedQuadLighting>()
+            + self.sampler.retained_bytes()
+    }
+
+    /// Clears temporary buffers and drops exceptional capacities above ordinary section bounds.
+    pub(crate) fn reset(&mut self) {
+        use crate::scratch::{RETAIN_MULTIPLIER, reset_buffer};
+        let quad_limit = Face::ALL.len() * SIDE * SIDE * RETAIN_MULTIPLIER;
+        reset_buffer(&mut self.quads, quad_limit);
+        reset_buffer(&mut self.depth_quads, quad_limit);
+        reset_buffer(&mut self.lighting, quad_limit);
+        self.sampler.reset();
+    }
+
+    /// Finalized liquid quads produced by the current mesh job.
+    pub(crate) fn quads(&self) -> &[PackedLiquidQuad] {
+        &self.quads
+    }
+
+    /// Finalized liquid quad lighting records parallel to [`Self::quads`].
+    pub(crate) fn lighting(&self) -> &[PackedQuadLighting] {
+        &self.lighting
+    }
+}
+
+/// Meshes the liquid faces of the centre sub-chunk into reusable `scratch` buffers.
+/// `water_filled` lists, sorted, the network values of blocks Java fills with water
+/// (seagrass, kelp, bubble columns): when not empty, as while a shader pack renders the world,
+/// water draws no face toward them, as Java draws none between two water-filled cells.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal liquid mesher mirrors the mesh job's explicit context and reusable scratch"
+)]
 pub(crate) fn mesh_liquids<L: crate::lighting::LightingInputs + ?Sized>(
     classifier: BlockClassifier,
     assets: &RuntimeAssets,
     mode: NetworkIdMode,
     neighbourhood: &MeshNeighbourhood<'_>,
+    center_facts: &PaletteFacts<'_>,
     lighting_inputs: &L,
     water_filled: &[u32],
-) -> (Vec<PackedLiquidQuad>, Vec<PackedQuadLighting>) {
-    let center = neighbourhood
-        .sub_chunk([0, 0, 0])
-        .expect("MeshNeighbourhood always contains its center");
-    let contains_liquid = center.storages().iter().any(|storage| {
-        storage
-            .palette()
-            .values()
-            .iter()
-            .copied()
-            .any(|network_value| {
-                if classifier.is_air(network_value) {
-                    return false;
-                }
-                let block = assets.resolve(mode, network_value);
-                block.kind() == VisualKind::Liquid
-                    && supported_liquid_material_family(
-                        assets,
-                        BlockFace::ALL.map(|face| block.face(face).material_id()),
-                    )
-                    .is_some()
-            })
+    scratch: &mut LiquidScratch,
+) {
+    scratch.quads.clear();
+    scratch.depth_quads.clear();
+    scratch.lighting.clear();
+    let contains_liquid = center_facts.has_liquid_entry(|entry| {
+        entry.kind == VisualKind::Liquid
+            && supported_liquid_material_family(assets, entry.faces).is_some()
     });
     if !contains_liquid {
-        return (Vec::new(), Vec::new());
+        return;
     }
-    let mut sampler = Sampler::new(classifier, assets, mode, neighbourhood);
-    let mut transparent_quads = Vec::new();
-    let mut depth_quads = Vec::new();
+    let mut sampler = Sampler::new(
+        classifier,
+        assets,
+        mode,
+        Some(center_facts),
+        &mut scratch.sampler,
+    );
+    let transparent_quads = &mut scratch.quads;
+    let depth_quads = &mut scratch.depth_quads;
     let mut push_quad = |quad: PackedLiquidQuad| {
         if quad.is_depth_writing() {
             depth_quads.push(quad);
@@ -527,38 +562,19 @@ pub(crate) fn mesh_liquids<L: crate::lighting::LightingInputs + ?Sized>(
         }
     }
     transparent_quads.reserve(depth_quads.len());
-    transparent_quads.append(&mut depth_quads);
-    let mut addressed = Vec::with_capacity(transparent_quads.len());
-    let mut lighting = Vec::with_capacity(transparent_quads.len());
-    for quad in transparent_quads {
-        let index = lighting.len() as u32;
+    transparent_quads.append(depth_quads);
+    scratch.lighting.reserve(transparent_quads.len());
+    for quad in transparent_quads.iter_mut() {
+        let index = scratch.lighting.len() as u32;
         let block = quad.origin().map(i32::from);
-        lighting.push(crate::lighting::bake_liquid_quad(
+        scratch.lighting.push(crate::lighting::bake_liquid_quad(
             lighting_inputs,
             block,
             quad.face(),
             lighting_positions(quad.face(), quad.heights()),
         ));
-        addressed.push(
-            PackedLiquidQuad::try_pack(
-                quad.origin(),
-                quad.face(),
-                quad.heights(),
-                quad.material_id(),
-                index,
-                quad.flow_gradient(),
-                quad.is_falling(),
-            )
-            .map(|packed| {
-                packed
-                    .with_depth_write(quad.is_depth_writing())
-                    .with_top_height_inset(quad.has_top_height_inset())
-                    .with_two_sided(quad.is_two_sided())
-            })
-            .expect("previously checked liquid record"),
-        );
+        *quad = quad.with_lighting_index(index);
     }
-    (addressed, lighting)
 }
 
 /// Extra-layer air admits classic water contacts; primary air controls reverse winding.
@@ -597,9 +613,9 @@ fn pack(
     .expect("local liquid record is bounded")
 }
 
-fn flow_gradient<S: LiquidSampler + ?Sized>(
+fn flow_gradient<'chunk, S: LiquidSampler<'chunk> + ?Sized>(
     sampler: &mut S,
-    neighbourhood: &MeshNeighbourhood<'_>,
+    neighbourhood: &MeshNeighbourhood<'chunk>,
     block: [i32; 3],
     cell: LiquidCell,
 ) -> [i8; 2] {
@@ -630,9 +646,9 @@ fn flow_gradient<S: LiquidSampler + ?Sized>(
     [gradient[0] as i8, gradient[1] as i8]
 }
 
-fn corner_heights<S: LiquidSampler + ?Sized>(
+fn corner_heights<'chunk, S: LiquidSampler<'chunk> + ?Sized>(
     sampler: &mut S,
-    neighbourhood: &MeshNeighbourhood<'_>,
+    neighbourhood: &MeshNeighbourhood<'chunk>,
     block: [i32; 3],
     identity: LiquidIdentity,
 ) -> [u8; 4] {
@@ -691,9 +707,9 @@ fn corner_heights<S: LiquidSampler + ?Sized>(
     })
 }
 
-fn compatible<S: LiquidSampler + ?Sized>(
+fn compatible<'chunk, S: LiquidSampler<'chunk> + ?Sized>(
     sampler: &mut S,
-    neighbourhood: &MeshNeighbourhood<'_>,
+    neighbourhood: &MeshNeighbourhood<'chunk>,
     coordinate: [i32; 3],
     identity: LiquidIdentity,
 ) -> bool {

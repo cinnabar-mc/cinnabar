@@ -39,6 +39,12 @@ use super::SHADER;
 mod coverage;
 #[path = "gpu_upload.rs"]
 mod upload;
+#[path = "gpu_views.rs"]
+mod views;
+
+#[cfg(test)]
+use views::BindGroupKey;
+pub(super) use views::{FarTerrainView, prepare_far_terrain_views};
 
 const QUAD_BYTES: u64 = 8;
 const TILE_RECORD_BYTES: u64 = 16;
@@ -63,6 +69,33 @@ pub(super) struct FarDraw {
     pub(super) bounds: Aabb,
 }
 
+#[derive(Default)]
+struct FarTerrainScratch {
+    wanted: HashSet<TileKey>,
+    keys: Vec<TileKey>,
+    fallbacks: Vec<TileKey>,
+    order: Vec<(usize, (u8, usize))>,
+    priority: HashMap<TileKey, (u8, usize)>,
+    candidates: Vec<TileKey>,
+    ranges: super::ranges::QuadRanges,
+    mask_words: Vec<u32>,
+    protected: HashSet<ColumnPos>,
+}
+
+impl FarTerrainScratch {
+    fn clear(&mut self) {
+        self.wanted.clear();
+        self.keys.clear();
+        self.fallbacks.clear();
+        self.order.clear();
+        self.priority.clear();
+        self.candidates.clear();
+        self.ranges.clear();
+        self.mask_words.clear();
+        self.protected.clear();
+    }
+}
+
 #[derive(Resource)]
 pub(crate) struct FarTerrainGpu {
     quads: Buffer,
@@ -85,6 +118,7 @@ pub(crate) struct FarTerrainGpu {
     empty_far: HashSet<ColumnPos>,
     publication_revision: u64,
     pub(super) draws: Vec<FarDraw>,
+    scratch: FarTerrainScratch,
     layout: BindGroupLayoutDescriptor,
     pipelines: Vec<((TextureFormat, u32), CachedRenderPipelineId)>,
 }
@@ -157,6 +191,7 @@ impl FarTerrainGpu {
             empty_far: HashSet::new(),
             publication_revision: 0,
             draws: Vec::new(),
+            scratch: FarTerrainScratch::default(),
             layout,
             pipelines: Vec::new(),
         }
@@ -188,20 +223,23 @@ impl FarTerrainGpu {
         tiles: &[Arc<TileMesh>],
     ) -> bool {
         self.publication_revision = self.publication_revision.wrapping_add(1);
-        let wanted: HashMap<TileKey, &Arc<TileMesh>> =
-            tiles.iter().map(|mesh| (mesh.key, mesh)).collect();
-        let stale: Vec<TileKey> = self
-            .resident
-            .iter()
-            .filter(|(key, resident)| {
-                !wanted.contains_key(key)
-                    && (!resident.visible
-                        || (!self.protects(**key)
-                            && !tiles.iter().any(|mesh| mesh.key.overlaps(**key))))
-            })
-            .map(|(key, _)| *key)
-            .collect();
-        for key in stale {
+        self.scratch.wanted.clear();
+        self.scratch
+            .wanted
+            .extend(tiles.iter().map(|mesh| mesh.key));
+        self.scratch.keys.clear();
+        self.scratch.keys.extend(
+            self.resident
+                .iter()
+                .filter(|(key, resident)| {
+                    !self.scratch.wanted.contains(key)
+                        && (!resident.visible
+                            || (!coverage::protects_columns(&self.protected, **key)
+                                && !tiles.iter().any(|mesh| mesh.key.overlaps(**key))))
+                })
+                .map(|(key, _)| *key),
+        );
+        for key in self.scratch.keys.drain(..) {
             let resident = self.resident.remove(&key).expect("listed above");
             self.ranges.release(resident.quads);
             self.free_slots.push(resident.slot);
@@ -210,7 +248,7 @@ impl FarTerrainGpu {
         let fallbacks = self
             .resident
             .keys()
-            .filter(|key| !wanted.contains_key(key))
+            .filter(|key| !self.scratch.wanted.contains(key))
             .count();
         self.grow_slots(
             device,
@@ -223,7 +261,7 @@ impl FarTerrainGpu {
         let quad_count = self
             .resident
             .iter()
-            .filter(|(key, _)| !wanted.contains_key(key))
+            .filter(|(key, _)| !self.scratch.wanted.contains(key))
             .fold(quad_count, |count, (_, resident)| {
                 count.saturating_add(resident.quads.len() as u64)
             });
@@ -235,16 +273,20 @@ impl FarTerrainGpu {
         );
         // Finer tiles first, retained fallbacks included; when space runs out, coarser
         // residents make room, and only what nothing coarser can free is left out.
-        let order = upload_order(tiles.iter().map(|mesh| mesh.key));
-        let priority: HashMap<TileKey, (u8, usize)> = order
-            .iter()
-            .map(|&(index, rank)| (tiles[index].key, rank))
-            .collect();
+        upload_order_into(tiles.iter().map(|mesh| mesh.key), &mut self.scratch.order);
+        self.scratch.priority.clear();
+        self.scratch.priority.extend(
+            self.scratch
+                .order
+                .iter()
+                .map(|&(index, rank)| (tiles[index].key, rank)),
+        );
         let mut uploaded_tiles = 0;
         let mut uploaded_bytes = 0;
         let mut complete = true;
         let mut allocation_failed = false;
-        for (index, rank) in order {
+        for order_index in 0..self.scratch.order.len() {
+            let (index, rank) = self.scratch.order[order_index];
             let mesh = &tiles[index];
             if self.current(mesh) {
                 continue;
@@ -271,15 +313,13 @@ impl FarTerrainGpu {
                 complete = false;
                 break;
             }
-            let Some((slot, quads)) =
-                self.allocate_tile(device, queue, mesh, tiles, &priority, rank)
-            else {
+            let Some((slot, quads)) = self.allocate_tile(device, queue, mesh, tiles, rank) else {
                 allocation_failed = true;
                 // A later coarser replacement may free space without uncovering a fallback.
                 complete &= !self
                     .resident
                     .keys()
-                    .any(|key| !wanted.contains_key(key) || *key == mesh.key);
+                    .any(|key| !self.scratch.wanted.contains(key) || *key == mesh.key);
                 continue;
             };
             // Earlier misses need another pass after this allocation changes free
@@ -296,7 +336,7 @@ impl FarTerrainGpu {
             uploaded_tiles += 1;
             uploaded_bytes += bytes;
         }
-        self.update_coverage(tiles, &wanted);
+        self.update_coverage(tiles);
         complete
     }
 
@@ -307,7 +347,6 @@ impl FarTerrainGpu {
         queue: &RenderQueue,
         mesh: &TileMesh,
         tiles: &[Arc<TileMesh>],
-        priority: &HashMap<TileKey, (u8, usize)>,
         rank: (u8, usize),
     ) -> Option<(u32, Range<u32>)> {
         let count = mesh.quads.len() as u32;
@@ -332,36 +371,36 @@ impl FarTerrainGpu {
             }
             self.free_slots.push(slot);
         }
-        let mut candidates: Vec<_> = self
-            .resident
-            .keys()
-            .copied()
-            .filter(|key| {
-                *key == mesh.key
-                    || match priority.get(key) {
-                        Some(other) => {
-                            *other > rank
-                                && !self.protects(*key)
-                                && !self.resident.keys().any(|fallback| {
-                                    !priority.contains_key(fallback) && fallback.overlaps(*key)
-                                })
-                        }
-                        None => {
-                            // A completed fallback can free space anywhere in the batch,
-                            // including when this upload does not overlap its replacements.
-                            self.replaced(*key, tiles, Some(mesh.key))
-                        }
+        let mut candidates = std::mem::take(&mut self.scratch.candidates);
+        candidates.clear();
+        candidates.extend(self.resident.keys().copied().filter(|key| {
+            *key == mesh.key
+                || match self.scratch.priority.get(key) {
+                    Some(other) => {
+                        *other > rank
+                            && !self.protects(*key)
+                            && !self.resident.keys().any(|fallback| {
+                                !self.scratch.priority.contains_key(fallback)
+                                    && fallback.overlaps(*key)
+                            })
                     }
-            })
-            .collect();
+                    None => {
+                        // A completed fallback can free space anywhere in the batch,
+                        // including when this upload does not overlap its replacements.
+                        self.replaced(*key, tiles, Some(mesh.key))
+                    }
+                }
+        }));
         candidates.sort_unstable_by_key(|key| {
             (
                 u8::from(*key != mesh.key),
-                priority.contains_key(key),
-                std::cmp::Reverse(priority.get(key).copied()),
+                self.scratch.priority.contains_key(key),
+                std::cmp::Reverse(self.scratch.priority.get(key).copied()),
             )
         });
-        let mut ranges = self.ranges.clone();
+        let mut ranges = std::mem::take(&mut self.scratch.ranges);
+        ranges.clone_from(&self.ranges);
+        let mut allocated = None;
         for (index, key) in candidates.iter().enumerate() {
             ranges.release(self.resident[key].quads.clone());
             let quads = ranges.allocate(count);
@@ -376,10 +415,13 @@ impl FarTerrainGpu {
                 let old = self.resident.remove(key).expect("planned resident");
                 self.free_slots.push(old.slot);
             }
-            self.ranges = ranges;
-            return Some((self.free_slots.pop().expect("retired slot"), quads));
+            std::mem::swap(&mut self.ranges, &mut ranges);
+            allocated = Some((self.free_slots.pop().expect("retired slot"), quads));
+            break;
         }
-        None
+        self.scratch.candidates = candidates;
+        self.scratch.ranges = ranges;
+        allocated
     }
 
     /// Whether the requested revision has an uploaded range, even if a fallback still hides it.
@@ -390,39 +432,38 @@ impl FarTerrainGpu {
     }
 
     /// Keeps each fallback visible until every replacement over its area is uploaded.
-    fn update_coverage(
-        &mut self,
-        tiles: &[Arc<TileMesh>],
-        wanted: &HashMap<TileKey, &Arc<TileMesh>>,
-    ) {
-        let retired: Vec<_> = self
-            .resident
-            .keys()
-            .copied()
-            .filter(|key| !wanted.contains_key(key) && self.replaced(*key, tiles, None))
-            .collect();
-        for key in retired {
+    fn update_coverage(&mut self, tiles: &[Arc<TileMesh>]) {
+        let mut keys = std::mem::take(&mut self.scratch.keys);
+        keys.clear();
+        keys.extend(
+            self.resident.keys().copied().filter(|key| {
+                !self.scratch.wanted.contains(key) && self.replaced(*key, tiles, None)
+            }),
+        );
+        for key in keys.drain(..) {
             let old = self.resident.remove(&key).expect("covered fallback");
             self.ranges.release(old.quads);
             self.free_slots.push(old.slot);
             self.growth_blocked = false;
         }
-        let fallbacks: Vec<_> = self
-            .resident
-            .keys()
-            .copied()
-            .filter(|key| !wanted.contains_key(key))
-            .collect();
+        self.scratch.keys = keys;
+        self.scratch.fallbacks.clear();
+        self.scratch.fallbacks.extend(
+            self.resident
+                .keys()
+                .copied()
+                .filter(|key| !self.scratch.wanted.contains(key)),
+        );
         self.draws.clear();
         for resident in self.resident.values_mut() {
             resident.visible = false;
         }
-        for key in tiles
+        for (is_wanted, key) in tiles
             .iter()
-            .map(|mesh| mesh.key)
-            .chain(fallbacks.iter().copied())
+            .map(|mesh| (true, mesh.key))
+            .chain(self.scratch.fallbacks.iter().map(|&key| (false, key)))
         {
-            if wanted.contains_key(&key) && fallbacks.iter().any(|old| old.overlaps(key)) {
+            if is_wanted && self.scratch.fallbacks.iter().any(|old| old.overlaps(key)) {
                 continue;
             }
             let Some(resident) = self.resident.get_mut(&key) else {
@@ -445,9 +486,11 @@ impl FarTerrainGpu {
             self.growth_blocked = false;
         }
         self.resident.clear();
-        self.ranges = Default::default();
-        self.free_slots = (0..self.slots).rev().collect();
+        self.ranges.clear();
+        self.free_slots.clear();
+        self.free_slots.extend((0..self.slots).rev());
         self.draws.clear();
+        self.scratch.clear();
         self.applied_tiles = None;
         self.applied_mask = None;
         self.protected.clear();
@@ -462,11 +505,13 @@ impl FarTerrainGpu {
         }
         self.quads = storage_buffer(device, "far terrain quads", QUAD_BYTES);
         self.quad_capacity = 1;
-        self.ranges = Default::default();
+        self.ranges.clear();
         self.records = storage_buffer(device, "far terrain tiles", TILE_RECORD_BYTES);
         (self.colours, self.colours_view) = colour_texture(device, 1);
         self.slots = 1;
-        self.free_slots = vec![0];
+        self.free_slots.clear();
+        self.free_slots.push(0);
+        self.scratch = FarTerrainScratch::default();
         self.growth_blocked = false;
     }
 
@@ -647,12 +692,19 @@ impl crate::pipeline_warmup::PrewarmPipelines for FarTerrainGpu {
 
 /// Indices of `keys` in upload priority with their ranks: finer levels first, then the given
 /// order, so a fine retained fallback near the player outranks a farther coarse tile.
-fn upload_order(keys: impl Iterator<Item = TileKey>) -> Vec<(usize, (u8, usize))> {
-    let mut order: Vec<(usize, (u8, usize))> = keys
-        .enumerate()
-        .map(|(index, key)| (index, (key.level, index)))
-        .collect();
+fn upload_order_into(keys: impl Iterator<Item = TileKey>, order: &mut Vec<(usize, (u8, usize))>) {
+    order.clear();
+    order.extend(
+        keys.enumerate()
+            .map(|(index, key)| (index, (key.level, index))),
+    );
     order.sort_unstable_by_key(|&(_, rank)| rank);
+}
+
+#[cfg(test)]
+fn upload_order(keys: impl Iterator<Item = TileKey>) -> Vec<(usize, (u8, usize))> {
+    let mut order = Vec::new();
+    upload_order_into(keys, &mut order);
     order
 }
 
@@ -809,148 +861,6 @@ pub(super) fn prepare_far_terrain(
         && gpu.apply_mask(&device, &queue, &scene.near).is_ok()
     {
         gpu.applied_mask = Some(Arc::clone(&scene.near));
-    }
-}
-
-/// Per-view pipeline, frustum-culled draws and bind group, rebuilt only when inputs change.
-#[derive(Component)]
-pub(crate) struct FarTerrainView {
-    pub(super) pipeline: CachedRenderPipelineId,
-    pub(super) visible: Vec<FarDraw>,
-    pub(super) bind_group: Option<(BindGroupKey, BindGroup)>,
-}
-
-impl FarTerrainView {
-    /// Drops the draws and the bind group, which would otherwise keep released storage alive.
-    pub(super) fn release(&mut self) {
-        self.visible.clear();
-        self.bind_group = None;
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct BindGroupKey {
-    view_uniforms: BufferId,
-    quads: BufferId,
-    records: BufferId,
-    colours: TextureViewId,
-    mask: BufferId,
-}
-
-type FarViews<'w, 's> = Query<
-    'w,
-    's,
-    (
-        Entity,
-        &'static ExtractedView,
-        &'static Msaa,
-        &'static crate::scene_target::SceneTarget,
-        Option<&'static mut FarTerrainView>,
-    ),
-    With<Camera3d>,
->;
-
-/// Culls tiles to each view's frustum and keeps its pipeline and bind group current. Shader
-/// pack cameras whose pack draws terrain get no tiles: the pack shows its own sky and fog
-/// beyond its terrain.
-pub(super) fn prepare_far_terrain_views(
-    mut commands: Commands,
-    device: Res<RenderDevice>,
-    cache: Res<PipelineCache>,
-    view_uniforms: Res<ViewUniforms>,
-    mut gpu: ResMut<FarTerrainGpu>,
-    mut views: FarViews,
-    pack: render_scene::shaderpack::ShaderPackDrawnViews,
-) {
-    // With nothing to draw no pipeline is compiled and no bind group is made.
-    if gpu.draws.is_empty() {
-        for (.., state) in &mut views {
-            if let Some(mut state) = state {
-                state.release();
-            }
-        }
-        return;
-    }
-    let (Some(uniforms), Some(binding)) = (
-        view_uniforms.uniforms.buffer(),
-        view_uniforms.uniforms.binding(),
-    ) else {
-        return;
-    };
-    let key = BindGroupKey {
-        view_uniforms: uniforms.id(),
-        quads: gpu.quads.id(),
-        records: gpu.records.id(),
-        colours: gpu.colours_view.id(),
-        mask: gpu.mask.id(),
-    };
-    for (entity, view, msaa, scene, state) in &mut views {
-        let pipeline = gpu.pipeline(&cache, scene.format(), msaa.samples());
-        let mut state = match state {
-            Some(state) => state,
-            None => {
-                commands.entity(entity).insert(FarTerrainView {
-                    pipeline,
-                    visible: Vec::new(),
-                    bind_group: None,
-                });
-                continue;
-            }
-        };
-        state.pipeline = pipeline;
-        let clip_from_world = view
-            .clip_from_world
-            .unwrap_or_else(|| view.clip_from_view * view.world_from_view.to_matrix().inverse());
-        let frustum = Frustum(bevy::shape::ViewFrustum::from_clip_from_world(
-            &clip_from_world,
-        ));
-        state.visible.clear();
-        if pack.replaces(entity, |drawn| drawn.terrain) {
-            continue;
-        }
-        state.visible.extend(
-            gpu.draws
-                .iter()
-                .filter(|draw| {
-                    frustum.intersects_obb(&draw.bounds, &Affine3A::IDENTITY, true, false)
-                })
-                .cloned(),
-        );
-        if state.visible.is_empty()
-            || state
-                .bind_group
-                .as_ref()
-                .is_some_and(|(known, _)| *known == key)
-        {
-            continue;
-        }
-        let group = device.create_bind_group(
-            "far terrain bind group",
-            &cache.get_bind_group_layout(&gpu.layout),
-            &[
-                BindGroupEntry {
-                    binding: 0,
-                    resource: binding.clone(),
-                },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: gpu.quads.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 2,
-                    resource: gpu.records.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 3,
-                    resource: BindingResource::TextureView(&gpu.colours_view),
-                },
-                BindGroupEntry {
-                    binding: 4,
-                    resource: gpu.mask.as_entire_binding(),
-                },
-            ],
-        );
-        state.bind_group = Some((key, group));
     }
 }
 

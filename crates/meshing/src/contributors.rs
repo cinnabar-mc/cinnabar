@@ -234,6 +234,8 @@ struct DecodedVoxels {
     shelters: Vec<bool>,
     /// Whether [`PaletteFacts::model_entries_at`] holds a model-template contributor.
     model_candidates: Vec<bool>,
+    /// Cached [`PaletteFacts::model_entries_at`] answers per distinct voxel state.
+    model_entries: Vec<[Option<ResolvedPaletteEntry>; 2]>,
 }
 
 /// Largest table of layer-index combinations a section decodes into; larger palettes keep the
@@ -259,6 +261,7 @@ impl PaletteScratch {
             + self.decoded.entries.capacity() * size_of::<ResolvedPaletteEntry>()
             + self.decoded.shelters.capacity() * size_of::<bool>()
             + self.decoded.model_candidates.capacity() * size_of::<bool>()
+            + self.decoded.model_entries.capacity() * size_of::<[Option<ResolvedPaletteEntry>; 2]>()
             + self.indices.capacity() * size_of::<u16>()
             + self.answer_of.capacity() * size_of::<u16>()
     }
@@ -273,6 +276,7 @@ impl PaletteScratch {
         reset_buffer(&mut self.decoded.entries, palette);
         reset_buffer(&mut self.decoded.shelters, palette);
         reset_buffer(&mut self.decoded.model_candidates, palette);
+        reset_buffer(&mut self.decoded.model_entries, palette);
         reset_buffer(&mut self.indices, SIDE * SIDE * SIDE);
         reset_buffer(&mut self.answer_of, MAX_DECODED_COMBINATIONS);
     }
@@ -394,6 +398,7 @@ impl<'a> PaletteFacts<'a> {
         decoded.entries.clear();
         decoded.shelters.clear();
         decoded.model_candidates.clear();
+        decoded.model_entries.clear();
         let mut radix = 1_u16;
         for storage in storages.iter() {
             if !unpack_indices(storage, &mut self.scratch.indices) {
@@ -414,12 +419,11 @@ impl<'a> PaletteFacts<'a> {
                 self.scratch.answer_of[key] = decoded.entries.len() as u16;
                 decoded.entries.push(self.at(x, y, z));
                 decoded.shelters.push(self.seasonal_shelters_at(x, y, z));
-                decoded.model_candidates.push(
-                    self.model_entries_at(x, y, z)
-                        .into_iter()
-                        .flatten()
-                        .any(is_model_entry),
-                );
+                let model_entries = self.model_entries_at(x, y, z);
+                decoded
+                    .model_candidates
+                    .push(model_entries.into_iter().flatten().any(is_model_entry));
+                decoded.model_entries.push(model_entries);
             }
             *voxel = self.scratch.answer_of[key];
         }
@@ -509,7 +513,16 @@ impl<'a> PaletteFacts<'a> {
         }
     }
 
-    fn contributors_at(&self, x: usize, y: usize, z: usize) -> ResolvedContributors {
+    /// Whether any resolved palette entry satisfies `pred`.
+    pub(crate) fn has_liquid_entry(&self, pred: impl FnMut(ResolvedPaletteEntry) -> bool) -> bool {
+        match &self.source {
+            PaletteSource::Air => false,
+            PaletteSource::Uniform(contributors) => contributors.liquid_entry().is_some_and(pred),
+            PaletteSource::Mixed(_) => self.scratch.entries.iter().copied().any(pred),
+        }
+    }
+
+    pub(crate) fn contributors_at(&self, x: usize, y: usize, z: usize) -> ResolvedContributors {
         match &self.source {
             PaletteSource::Air => ResolvedContributors::default(),
             PaletteSource::Uniform(contributors) => *contributors,
@@ -540,6 +553,9 @@ impl<'a> PaletteFacts<'a> {
         y: usize,
         z: usize,
     ) -> [Option<ResolvedPaletteEntry>; 2] {
+        if let Some((decoded, slot)) = self.decoded_slot(x, y, z) {
+            return decoded.model_entries[slot];
+        }
         let contributors = self.contributors_at(x, y, z);
         [contributors.primary, contributors.extra_model]
     }
