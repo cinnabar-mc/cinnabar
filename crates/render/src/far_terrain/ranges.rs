@@ -10,6 +10,19 @@ pub(super) struct QuadRanges {
 }
 
 impl QuadRanges {
+    /// Copies `other` into `self` while reusing the existing free-list allocation.
+    pub(super) fn clone_from(&mut self, other: &Self) {
+        self.free.clear();
+        self.free.extend(other.free.iter().cloned());
+        self.end = other.end;
+    }
+
+    /// Clears all allocations while retaining the free-list capacity.
+    pub(super) fn clear(&mut self) {
+        self.free.clear();
+        self.end = 0;
+    }
+
     /// The first free range that fits, else fresh space past the end.
     pub(super) fn allocate(&mut self, count: u32) -> Range<u32> {
         if count == 0 {
@@ -97,5 +110,20 @@ mod tests {
             ranges.release(churn);
         }
         assert_eq!(ranges.end(), 30);
+    }
+
+    /// Scratch range cloning reuses the free-list allocation once warmed up.
+    #[test]
+    fn clone_from_reuses_free_list_capacity() {
+        let mut source = QuadRanges::default();
+        let blocks: Vec<_> = (0..32).map(|_| source.allocate(3)).collect();
+        for range in blocks.iter().step_by(2) {
+            source.release(range.clone());
+        }
+        let mut scratch = QuadRanges::default();
+        scratch.clone_from(&source);
+        let (_, allocations) = test_alloc::count(|| scratch.clone_from(&source));
+        assert_eq!(allocations, 0);
+        assert_eq!(scratch.end(), source.end());
     }
 }

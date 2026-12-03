@@ -394,7 +394,11 @@ impl InputPacer {
         inner: &mut dyn FnMut(&mut World, &mut World),
     ) {
         let ready = self.clock.now();
-        inner(main, render);
+        {
+            #[cfg(feature = "tracy")]
+            let _span = bevy::log::info_span!("render.extract_handoff_callback").entered();
+            inner(main, render);
+        }
         let handed = self.clock.now();
         self.prepare_wait(*main.resource::<FramePacing>());
         let (update_started, delay, handed_frame, cadence, precise, gpu_ready) = {
