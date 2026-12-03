@@ -13,6 +13,7 @@ fn enchantment_names_resolve_complete_keys_and_level_fallbacks() {
     let entries = [
         ("enchantment.damage.all", "Sharpness"),
         ("enchantment.fire", "Fire Aspect"),
+        ("enchantment.mending", "Mending"),
         ("enchantment.level.2", "II"),
     ]
     .map(|(key, value)| assets::LangEntry {
@@ -44,6 +45,20 @@ fn enchantment_names_resolve_complete_keys_and_level_fallbacks() {
         inventory_tooltip::enchantment_name(&runtime, -1, 2),
         "Enchantment -1 II",
     );
+    let mending = i16::from(protocol_ids::Enchantment::Mending.wire_value());
+    let sharpness = i16::from(protocol_ids::Enchantment::Sharpness.wire_value());
+    for (id, level, expected) in [
+        (mending, 1, "Mending"),
+        (sharpness, 1, "Sharpness 1"),
+        (mending, 2, "Mending II"),
+        (mending, 0, "Mending 0"),
+        (-1, 1, "Enchantment -1 1"),
+    ] {
+        assert_eq!(
+            inventory_tooltip::enchantment_name(&runtime, id, level),
+            expected
+        );
+    }
 }
 
 fn sword(name: Option<&str>) -> NetworkItemStack {
