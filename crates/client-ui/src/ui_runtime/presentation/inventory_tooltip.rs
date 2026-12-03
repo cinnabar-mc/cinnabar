@@ -82,12 +82,16 @@ fn level_text(runtime: &UiRuntime, level: u8) -> String {
         .map_or_else(|| level.to_string(), |text| text.to_string())
 }
 
-/// An enchantment's localized name and level numeral (`Sharpness II`).
+/// An enchantment's localized name and level, omitting level 1 for single-level enchantments.
 pub(super) fn enchantment_name(runtime: &UiRuntime, id: i16, level: u8) -> String {
-    let label = inventory::enchantments::enchantment(id)
+    let enchantment = inventory::enchantments::enchantment(id);
+    let label = enchantment
         .map(|enchantment| enchantment.lang_key)
         .and_then(|key| runtime.translation(key))
         .map_or_else(|| format!("Enchantment {id}"), |text| text.to_string());
+    if level == 1 && enchantment.is_some_and(|e| e.max_level == 1) {
+        return label;
+    }
     format!("{label} {}", level_text(runtime, level))
 }
 
