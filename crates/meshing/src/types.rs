@@ -499,6 +499,12 @@ impl PackedLiquidQuad {
     }
 
     #[must_use]
+    pub(crate) const fn with_lighting_index(mut self, lighting_index: u32) -> Self {
+        self.0[3] = lighting_index;
+        self
+    }
+
+    #[must_use]
     pub const fn flow_gradient(self) -> [i8; 2] {
         [(self.0[0] >> 16) as u8 as i8, (self.0[0] >> 24) as u8 as i8]
     }

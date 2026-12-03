@@ -598,18 +598,18 @@ fn mesh_sub_chunk_core<
         },
     );
 
-    let (liquid_quads, liquid_lighting) = if INCLUDE_LIQUIDS {
+    if INCLUDE_LIQUIDS {
         mesh_liquids(
             *classifier,
             visuals,
             network_id_mode,
             neighbourhood,
+            &facts,
             &lighting,
             options.water_filled,
-        )
-    } else {
-        (Vec::new(), Vec::new())
-    };
+            &mut scratch.liquids,
+        );
+    }
     let terrain_markers = crate::markers::collect(&facts, &lighting);
     let (quads, cube_lighting, layout) = cube_streams.finish();
     scratch.palette = facts.scratch;
@@ -626,8 +626,8 @@ fn mesh_sub_chunk_core<
             opaque: Arc::from(model_streams.opaque.as_slice()),
             transparent: Arc::from(model_streams.transparent.as_slice()),
         }),
-        liquid_quads: liquid_quads.into(),
-        liquid_lighting: liquid_lighting.into(),
+        liquid_quads: Arc::from(scratch.liquids.quads()),
+        liquid_lighting: Arc::from(scratch.liquids.lighting()),
         terrain_markers,
         connectivity,
     }

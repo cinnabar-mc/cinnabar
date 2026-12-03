@@ -2,7 +2,7 @@
 
 use crate::{
     Face, PackedModelDrawRef, PackedModelRef, PackedQuadLighting, SIDE,
-    chunk::opaque::CubeQuadStreams, contributors::PaletteScratch,
+    chunk::opaque::CubeQuadStreams, contributors::PaletteScratch, liquid::LiquidScratch,
 };
 
 /// Reusable model geometry buffers, copied into result-owned `Arc` slices on completion.
@@ -40,6 +40,7 @@ pub struct MeshScratch {
     pub(crate) palette: PaletteScratch,
     pub(crate) cubes: CubeQuadStreams,
     pub(crate) models: ModelStreams,
+    pub(crate) liquids: LiquidScratch,
 }
 
 /// Keep at most four ordinary sections' worth of any variable-size temporary buffer.
@@ -49,7 +50,10 @@ impl MeshScratch {
     /// Heap bytes held for later jobs, excluding allocator metadata and published results.
     #[must_use]
     pub fn retained_bytes(&self) -> usize {
-        self.palette.retained_bytes() + self.cubes.retained_bytes() + self.models.retained_bytes()
+        self.palette.retained_bytes()
+            + self.cubes.retained_bytes()
+            + self.models.retained_bytes()
+            + self.liquids.retained_bytes()
     }
 
     /// Clears temporary data and drops oversized allocations after a completed job.
@@ -57,6 +61,7 @@ impl MeshScratch {
         self.palette.reset();
         self.cubes.reset();
         self.models.reset();
+        self.liquids.reset();
     }
 }
 

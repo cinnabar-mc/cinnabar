@@ -560,6 +560,10 @@ pub fn bake_template_lighting_with_sampler<S: MeshLightSampler + ?Sized>(
     .then_some(lighting)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal helper extends template parameters with the caller's reusable output vector"
+)]
 pub(crate) fn bake_template<I: LightingInputs + ?Sized>(
     inputs: &I,
     assets: &RuntimeAssets,

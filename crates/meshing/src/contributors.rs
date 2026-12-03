@@ -513,7 +513,16 @@ impl<'a> PaletteFacts<'a> {
         }
     }
 
-    fn contributors_at(&self, x: usize, y: usize, z: usize) -> ResolvedContributors {
+    /// Whether any resolved palette entry satisfies `pred`.
+    pub(crate) fn has_liquid_entry(&self, pred: impl FnMut(ResolvedPaletteEntry) -> bool) -> bool {
+        match &self.source {
+            PaletteSource::Air => false,
+            PaletteSource::Uniform(contributors) => contributors.liquid_entry().is_some_and(pred),
+            PaletteSource::Mixed(_) => self.scratch.entries.iter().copied().any(pred),
+        }
+    }
+
+    pub(crate) fn contributors_at(&self, x: usize, y: usize, z: usize) -> ResolvedContributors {
         match &self.source {
             PaletteSource::Air => ResolvedContributors::default(),
             PaletteSource::Uniform(contributors) => *contributors,
