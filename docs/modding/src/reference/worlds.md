@@ -4,6 +4,33 @@
 
 A world names the host imports and guest exports of a component. Included worlds are expanded below. Each imported interface documents its own grants.
 
+<a id="chat-handler"></a>
+
+## chat-handler
+
+See `sound-handler` for the shared handler contract.
+
+### Imports
+
+- [cinnabar:extension/chat-handling@0.1.0](chat-handling.md)
+
+### Exports
+
+<a id="chat-handler-handle-chat-send"></a>
+
+### `handle-chat-send`
+
+```wit
+handle-chat-send: func(ctx: chat-send-context) -> chat-send-context;
+```
+
+One call per line the player submits, before anything reaches the server. Each line has
+its own `TOTAL_CHAT_HANDLER_FUEL`. Keep the text in guest memory and act on it in the
+next `frame`, where host imports are available.
+
+Types: [`chat-send-context`](chat-handling.md#type-chat-send-context).
+
+
 <a id="extension"></a>
 
 ## extension
@@ -302,6 +329,7 @@ UI callbacks. A component needing fewer composes its own world from `player-mod`
 - [cinnabar:extension/action-filter@0.1.0](action-filter.md)
 - [cinnabar:extension/sound-handling@0.1.0](sound-handling.md)
 - [cinnabar:extension/teleport-handling@0.1.0](teleport-handling.md)
+- [cinnabar:extension/chat-handling@0.1.0](chat-handling.md)
 <a id="handled-player-mod-type-data-source"></a>
 
 ### `data-source`
@@ -494,6 +522,20 @@ The server's rotation is reported as sent, even outside -90..90 pitch. Returning
 incoming `rotation` is always valid; a replacement must be finite with pitch in -90..90.
 
 Types: [`teleport-context`](teleport-handling.md#type-teleport-context).
+
+<a id="handled-player-mod-handle-chat-send"></a>
+
+### `handle-chat-send`
+
+```wit
+handle-chat-send: func(ctx: chat-send-context) -> chat-send-context;
+```
+
+One call per line the player submits, before anything reaches the server. Each line has
+its own `TOTAL_CHAT_HANDLER_FUEL`. Keep the text in guest memory and act on it in the
+next `frame`, where host imports are available.
+
+Types: [`chat-send-context`](chat-handling.md#type-chat-send-context).
 
 
 <a id="packet-mod"></a>

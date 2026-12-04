@@ -25,6 +25,7 @@
 - [Action filter](reference/action-filter.md)
 - [Budget](reference/budget.md)
 - [Camera](reference/camera.md)
+- [Chat handling](reference/chat-handling.md)
 - [Clock](reference/clock.md)
 - [Environment](reference/environment.md)
 - [Events](reference/events.md)

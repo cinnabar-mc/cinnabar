@@ -85,7 +85,7 @@ So a mod loaded later cannot restyle what an earlier mod owns, but its tooltip l
 Some host events can be changed or cancelled by an optional `handle-<event>` export.
 Each handler receives a context with the event's facts and its changeable values and
 returns it. The host applies only the changeable values. Include the handler worlds
-you implement (`sound-handler`, `teleport-handler`) in your component's world, or use
+you implement (`sound-handler`, `teleport-handler`, `chat-handler`) in your component's world, or use
 `handled-player-mod`, which also includes the action filter.
 
 Handlers run in load order, each receiving the previous handler's changes, and
@@ -114,3 +114,17 @@ MovePlayer with a finite rotation, before the rotation applies: the mode, the se
 rotation, the view's rotation just before the move, and the rotation about to apply.
 Change `rotation` to replace it, for example to `presented` to keep the current view.
 Position, physics and the teleport acknowledgment always follow the server.
+
+### Chat
+
+With the `chat` grant, `handle-chat-send` receives each line the player submits
+before anything reaches the server: typed chat, slash commands and command macros, but
+not mods' own `gameplay.request-command` requests. Set `cancelled` to drop the line
+instead of sending it; it stays in the player's chat history. This is how a mod adds its
+own command: match `/mymod` and its arguments, cancel the line, keep the text in guest
+memory and act on it in the next `frame`, answering with `hud.local-message`. Each line
+has its own `TOTAL_CHAT_HANDLER_FUEL`. Leave every line you do not recognise unchanged.
+
+In Rust, `mod_api::chat_handler` binds only this handler. Implement its `Guest` and call
+`export_chat_handler!` beside your world's own export macro; packing combines both worlds,
+so you do not take on the action filter that `handled-player-mod` claims.

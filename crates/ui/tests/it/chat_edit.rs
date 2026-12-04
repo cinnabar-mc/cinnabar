@@ -194,6 +194,44 @@ fn sends_preserve_fifo_rate_limit_and_backpressure() {
 }
 
 #[test]
+fn each_unsent_message_is_decided_once_and_rejected_ones_are_dropped() {
+    let mut queue = ChatSendQueue::new(4, ChatRateLimit::new(4, 1_000).unwrap()).unwrap();
+    for message in ["flying", "kept", "dropped"] {
+        queue.push(7, message, 0).unwrap();
+    }
+    assert_eq!(queue.undecided(1).unwrap().message.as_ref(), "kept");
+    queue.decide(1, true);
+    assert_eq!(queue.undecided(1).unwrap().message.as_ref(), "dropped");
+    queue.decide(2, false);
+    assert!(queue.undecided(1).is_none());
+    assert!(
+        queue.undecided(0).is_none(),
+        "a failed send is retried without another decision"
+    );
+    let pending: Vec<_> = queue.pending().iter().map(|r| r.sequence).collect();
+    assert_eq!(pending, [0, 1]);
+
+    queue.begin_session(8);
+    queue.push(8, "next session", 0).unwrap();
+    assert_eq!(queue.undecided(0).unwrap().sequence, 0);
+}
+
+/// Only messages that are sent use up the rate limit.
+#[test]
+fn rejected_messages_do_not_count_toward_the_rate_limit() {
+    let mut queue = ChatSendQueue::new(4, ChatRateLimit::new(2, 1_000).unwrap()).unwrap();
+    for now in 0..8 {
+        let local = queue.push(7, "/local", now).unwrap();
+        queue.decide(local.sequence, false);
+    }
+    for message in ["first", "second"] {
+        let sent = queue.push(7, message, 8).unwrap();
+        queue.decide(sent.sequence, true);
+    }
+    assert_eq!(queue.push(7, "third", 9), Err(ChatSendError::RateLimited));
+}
+
+#[test]
 fn session_change_drops_old_unsent_messages_and_resets_sequence() {
     let mut queue = ChatSendQueue::new(4, ChatRateLimit::new(4, 1_000).unwrap()).unwrap();
     queue.push(1, "old-a", 0).unwrap();

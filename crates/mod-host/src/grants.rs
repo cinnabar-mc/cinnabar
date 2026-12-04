@@ -181,6 +181,9 @@ grants! {
     /// Command names this instance may request; empty denies command requests.
     #[permission("Commands", true)]
     pub commands: Vec<String>,
+    /// Allows reading and stopping the chat messages and commands the player sends.
+    #[permission("Sent chat", true)]
+    pub chat: bool,
     /// Allows bounded post-login packet delay through the private core endpoint.
     #[permission("Packet delay", true)]
     pub packet_delay: bool,
@@ -328,6 +331,7 @@ mod tests {
             "controls",
             "movement",
             "commands",
+            "chat",
             "keys",
             "inventory",
         ] {
