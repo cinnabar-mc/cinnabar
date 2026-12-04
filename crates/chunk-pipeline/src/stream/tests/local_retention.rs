@@ -246,6 +246,29 @@ fn historical_server_moves_keep_the_current_grid() {
     }
 }
 
+/// A rotation-only move keeps the server anchor, so its stale position cannot resurface later.
+#[test]
+fn rotation_only_moves_keep_the_server_anchor() {
+    let mut stream = stream();
+    let anchor = stream.resolved_server_position();
+    stream
+        .submit(
+            2,
+            WorldEvent::MovePlayer(MovePlayerEvent {
+                runtime_id: 1,
+                position: [1600.5, 70.0, 0.5],
+                mode: MovePlayerMode::Rotation,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    assert_eq!(stream.resolved_server_position(), anchor);
+    assert!(matches!(
+        stream.take_committed_controls()[..],
+        [CommittedControlEvent::MovePlayer { resolved, .. }] if resolved == anchor
+    ));
+}
+
 #[test]
 fn server_position_retention_replaces_a_stale_local_grid() {
     let mut stream = stream();

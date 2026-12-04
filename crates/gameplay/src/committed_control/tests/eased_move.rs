@@ -180,6 +180,37 @@ fn a_normal_move_player_eases_the_sent_positions_over_three_ticks() {
     );
 }
 
+/// A Rotation-mode MovePlayer only turns the view: the stale position it carries moves
+/// nothing and keeps the player's velocity, as a later tick shows against an untouched twin.
+#[test]
+fn a_rotation_move_player_changes_no_movement() {
+    let walk = |physics: &mut LocalPhysicsController, ticks| {
+        let frame = physics.advance(
+            simulation_clock::TICK_DURATION * ticks,
+            sim::MovementInput {
+                forward: 1.0,
+                ..Default::default()
+            },
+            &Floor,
+        );
+        assert!(frame.blocked.is_none(), "{:?}", frame.blocked);
+        frame.samples
+    };
+    let (mut movement, mut physics, _, _) = owners();
+    let (_, mut twin, _, _) = owners();
+    let stale = physics.network_position().unwrap();
+    walk(&mut physics, 3);
+    walk(&mut twin, 3);
+    let mut control = normal_move(stale);
+    if let CommittedControlEvent::MovePlayer { movement, .. } = &mut control {
+        movement.mode = protocol::MovePlayerMode::Rotation;
+        movement.on_ground = false;
+    }
+    let disposition = apply(&mut movement, &mut physics, control);
+    assert_eq!(disposition, ControlDisposition::ViewRotation);
+    assert_eq!(walk(&mut physics, 2), walk(&mut twin, 2));
+}
+
 /// Rendering eases from where each tick started rather than jumping a third at a time.
 #[test]
 fn the_rendered_eye_slides_between_eased_ticks() {

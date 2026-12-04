@@ -263,7 +263,8 @@ impl WorldAuthority {
     }
     /// Applies an actor move before any local-player retention work.
     pub fn apply_player_move(&mut self, sequence: u64, movement: MovePlayerEvent) {
-        if movement.runtime_id == self.local_player_runtime_id {
+        if movement.runtime_id == self.local_player_runtime_id && !movement.mode.is_rotation_only()
+        {
             self.retain_local_actor_position(sequence, movement.position.map(Some));
         }
         let _ = self.actors.apply_player_move(
