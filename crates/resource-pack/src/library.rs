@@ -393,7 +393,7 @@ impl GlobalPackLibrary {
             return Err(AdmissionError::TooManyPacks.into());
         }
         let mut seen = std::collections::HashSet::new();
-        let reads = Arc::new(crate::read_cache::ReadCache::default());
+        let caches = crate::parser::AdmissionCaches::default();
         let mut stack = ValidatedPackStack {
             packs: Box::default(),
             rejections: Box::default(),
@@ -437,7 +437,7 @@ impl GlobalPackLibrary {
                 bytes,
                 None,
                 None,
-                Arc::clone(&reads),
+                caches.clone(),
                 crate::manifest::IdentityPolicy::Manifest(Version(metadata.version)),
             )?;
             let next = ValidatedPackStack {

@@ -56,6 +56,26 @@ fn deflated_zip_file(path: &str, bytes: &[u8]) -> Vec<u8> {
     writer.finish().expect("finish fixture ZIP").into_inner()
 }
 
+/// Builds a version-1 container whose members are packed sequentially.
+fn brarchive(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&super::BRARCHIVE_MAGIC.to_le_bytes());
+    bytes.extend_from_slice(&(files.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(&super::BRARCHIVE_VERSION.to_le_bytes());
+    let mut content = Vec::new();
+    for (name, payload) in files {
+        let mut descriptor = [0u8; super::BRARCHIVE_DESCRIPTOR_BYTES];
+        descriptor[0] = name.len() as u8;
+        descriptor[1..1 + name.len()].copy_from_slice(name.as_bytes());
+        descriptor[248..252].copy_from_slice(&(content.len() as u32).to_le_bytes());
+        descriptor[252..256].copy_from_slice(&(payload.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&descriptor);
+        content.extend_from_slice(payload);
+    }
+    bytes.extend_from_slice(&content);
+    bytes
+}
+
 fn validate_fixture(bytes: Vec<u8>, selected: &str) -> Result<ValidatedPack, AdmissionError> {
     validate_archive_parts(
         PACK_ID,
@@ -202,6 +222,267 @@ fn unwraps_a_single_top_level_folder_holding_the_manifest() {
         pack.files_under("").as_ref(),
         ["manifest.json", "texts/en_US.lang"]
     );
+}
+
+#[test]
+fn expands_pack_optimizer_archives_into_logical_files() {
+    let manifest = manifest("");
+    let item_texture = br#"{"texture_data":{"soulstudios_tat:guide_book":{"textures":"textures/soulstudios/tat/items/guide_book"}}}"#;
+    let texture = b"\x89PNG\r\n\x1a\nfixture";
+    let archive = zip_files(&[
+        ("manifest.json", manifest.as_bytes()),
+        (
+            "__brarchive/textures.brarchive",
+            &brarchive(&[("item_texture.json", item_texture)]),
+        ),
+        (
+            "__brarchive/textures/soulstudios/tat/items.brarchive",
+            &brarchive(&[("guide_book.png", texture)]),
+        ),
+    ]);
+    let pack = validate_fixture(archive, "").expect("optimized pack");
+    assert_eq!(
+        pack.read_file("textures/item_texture.json")
+            .unwrap()
+            .unwrap()
+            .as_ref(),
+        item_texture
+    );
+    assert_eq!(
+        pack.read_file("textures/soulstudios/tat/items/guide_book.png")
+            .unwrap()
+            .unwrap()
+            .as_ref(),
+        texture
+    );
+    assert_eq!(
+        pack.files_under("textures/").as_ref(),
+        [
+            "textures/item_texture.json",
+            "textures/soulstudios/tat/items/guide_book.png"
+        ]
+    );
+    assert!(!pack.contains("__brarchive/textures.brarchive"));
+    assert_eq!(pack.entry_count(), 5, "three ZIP entries plus two members");
+    assert!(matches!(
+        pack.read_file_with_limit("textures/soulstudios/tat/items/guide_book.png", 4),
+        Err(AdmissionError::FileTooLarge)
+    ));
+}
+
+#[test]
+fn pack_optimizer_archive_content_overrides_loose_files() {
+    let manifest = manifest("");
+    let archive = zip_files(&[
+        ("manifest.json", manifest.as_bytes()),
+        ("textures/item_texture.json", b"loose"),
+        (
+            "__brarchive/textures.brarchive",
+            &brarchive(&[("item_texture.json", b"archived")]),
+        ),
+    ]);
+    let pack = validate_fixture(archive, "").expect("optimized pack");
+    assert_eq!(
+        pack.read_file("textures/item_texture.json")
+            .unwrap()
+            .unwrap()
+            .as_ref(),
+        b"archived"
+    );
+    assert_eq!(
+        pack.files_under("textures/").as_ref(),
+        ["textures/item_texture.json"]
+    );
+}
+
+#[test]
+fn pack_optimizer_expands_wrapped_and_subpack_archives() {
+    let manifest =
+        manifest(r#", "subpacks": [{"folder_name":"high", "name":"High", "memory_tier":2}]"#);
+    let archive = zip_files(&[
+        ("wrapper/manifest.json", manifest.as_bytes()),
+        (
+            "wrapper/__brarchive/textures.brarchive",
+            &brarchive(&[("root.txt", b"root")]),
+        ),
+        (
+            "wrapper/subpacks/high/__brarchive/textures.brarchive",
+            &brarchive(&[("root.txt", b"high")]),
+        ),
+    ]);
+    let pack = validate_fixture(archive, "high").expect("wrapped optimized pack");
+    assert_eq!(
+        pack.read_file("textures/root.txt")
+            .unwrap()
+            .unwrap()
+            .as_ref(),
+        b"high"
+    );
+    assert_eq!(
+        pack.files_under("").as_ref(),
+        ["manifest.json", "textures/root.txt"]
+    );
+}
+
+#[test]
+fn pack_optimizer_skips_unsafe_out_of_bounds_and_malformed_containers() {
+    let manifest = manifest("");
+    let unsafe_members = brarchive(&[("../escape.txt", b"x"), ("ok.txt", b"ok")]);
+    let mut out_of_bounds = brarchive(&[("lost.txt", b"lost")]);
+    out_of_bounds[16 + 252..16 + 256].copy_from_slice(&u32::MAX.to_le_bytes());
+    let archive = zip_files(&[
+        ("manifest.json", manifest.as_bytes()),
+        ("__brarchive/textures.brarchive", &unsafe_members),
+        ("__brarchive/models.brarchive", &out_of_bounds),
+        ("__brarchive/sounds.brarchive", b"short"),
+    ]);
+    let pack = validate_fixture(archive, "").expect("pack survives odd containers");
+    assert_eq!(pack.skipped_entries(), 3);
+    assert!(pack.read_file("textures/escape.txt").unwrap().is_none());
+    assert_eq!(
+        pack.read_file("textures/ok.txt").unwrap().unwrap().as_ref(),
+        b"ok"
+    );
+    assert_eq!(pack.files_under("textures/").as_ref(), ["textures/ok.txt"]);
+}
+
+#[test]
+fn pack_optimizer_reads_deduplicated_member_ranges() {
+    let manifest = manifest("");
+    let mut container = Vec::new();
+    container.extend_from_slice(&super::BRARCHIVE_MAGIC.to_le_bytes());
+    container.extend_from_slice(&2u32.to_le_bytes());
+    container.extend_from_slice(&super::BRARCHIVE_VERSION.to_le_bytes());
+    for name in ["a.txt", "b.txt"] {
+        let mut descriptor = [0u8; super::BRARCHIVE_DESCRIPTOR_BYTES];
+        descriptor[0] = name.len() as u8;
+        descriptor[1..1 + name.len()].copy_from_slice(name.as_bytes());
+        descriptor[248..252].copy_from_slice(&0u32.to_le_bytes());
+        descriptor[252..256].copy_from_slice(&6u32.to_le_bytes());
+        container.extend_from_slice(&descriptor);
+    }
+    container.extend_from_slice(b"shared");
+    let archive = zip_files(&[
+        ("manifest.json", manifest.as_bytes()),
+        ("__brarchive/texts.brarchive", &container),
+    ]);
+    let pack = validate_fixture(archive, "").expect("deduplicated container");
+    assert_eq!(
+        pack.read_file("texts/a.txt").unwrap().unwrap().as_ref(),
+        b"shared"
+    );
+    assert_eq!(
+        pack.read_file("texts/b.txt").unwrap().unwrap().as_ref(),
+        b"shared"
+    );
+}
+
+#[test]
+fn pack_optimizer_decrypts_archived_members_with_contents_keys() {
+    const PACK_KEY: &[u8; 32] = b"0123456789abcdefghijklmnopqrstuv";
+    const FILE_KEY: &str = "abcdefghijklmnopqrstuvwxyz012345";
+    let index =
+        format!(r#"{{"content":[{{"path":"textures/item_texture.json","key":"{FILE_KEY}"}}]}}"#);
+    let mut contents = vec![0u8; 256];
+    let mut body = index.into_bytes();
+    crate::crypto::tests::encrypt(PACK_KEY, &mut body);
+    contents.extend_from_slice(&body);
+    let mut archived = b"{\"texture_data\":{}}".to_vec();
+    crate::crypto::tests::encrypt(FILE_KEY.as_bytes(), &mut archived);
+    let manifest = manifest("");
+    let archive = zip_files(&[
+        ("manifest.json", manifest.as_bytes()),
+        ("contents.json", &contents),
+        (
+            "__brarchive/textures.brarchive",
+            &brarchive(&[("item_texture.json", &archived)]),
+        ),
+    ]);
+    let (pack, _) = validate_archive_parts(
+        PACK_ID,
+        crate::manifest::Version([1, 2, 3]),
+        "",
+        archive,
+        ContentKey::new(PACK_KEY),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        pack.read_file("textures/item_texture.json")
+            .unwrap()
+            .unwrap()
+            .as_ref(),
+        b"{\"texture_data\":{}}"
+    );
+}
+
+#[test]
+fn pack_optimizer_inflates_a_shared_container_once_for_all_members() {
+    let container = brarchive(&[("a.png", b"aaaa"), ("b.png", b"bbbb")]);
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    for (path, bytes, deflated) in [
+        ("manifest.json", manifest("").into_bytes(), false),
+        ("__brarchive/textures.brarchive", container, true),
+    ] {
+        let options = if deflated {
+            SimpleFileOptions::default().compression_method(CompressionMethod::Deflated)
+        } else {
+            SimpleFileOptions::default()
+        };
+        writer
+            .start_file(path, options)
+            .expect("start fixture file");
+        writer.write_all(&bytes).expect("write fixture file");
+    }
+    let archive = writer.finish().expect("finish fixture ZIP").into_inner();
+    let pack = validate_fixture(archive, "").unwrap();
+    let shared = pack
+        .entry("textures/a.png")
+        .and_then(|entry| entry.member.as_ref())
+        .map(|member| Arc::clone(&member.container.cached))
+        .expect("archived member");
+    let reads = || shared.reads.load(std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(reads(), 0);
+    assert_eq!(
+        pack.read_file("textures/a.png").unwrap().unwrap().as_ref(),
+        b"aaaa"
+    );
+    assert_eq!(reads(), 1);
+    assert_eq!(
+        pack.read_file("textures/b.png").unwrap().unwrap().as_ref(),
+        b"bbbb"
+    );
+    assert_eq!(reads(), 1);
+}
+
+#[test]
+fn pack_optimizer_skips_non_ascii_archive_like_names_without_panicking() {
+    let archive = zip_files(&[
+        ("manifest.json", manifest("").as_bytes()),
+        ("__brarchive/é123456789", b"loose"),
+    ]);
+    let pack = validate_fixture(archive, "").unwrap();
+    assert_eq!(
+        pack.read_file("__brarchive/é123456789")
+            .unwrap()
+            .unwrap()
+            .as_ref(),
+        b"loose"
+    );
+}
+
+#[test]
+fn pack_optimizer_skips_members_that_escape_their_container_directory() {
+    let escape = brarchive(&[("item.png", b"png")]);
+    let archive = zip_files(&[
+        ("manifest.json", manifest("").as_bytes()),
+        ("__brarchive/...brarchive", &escape),
+        ("__brarchive/foo/.brarchive", &escape),
+    ]);
+    let pack = validate_fixture(archive, "").unwrap();
+    assert!(!pack.contains("../item.png"));
+    assert!(!pack.contains("foo//item.png"));
+    assert!(pack.skipped_entries() >= 2);
 }
 
 #[test]
