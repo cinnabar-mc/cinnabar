@@ -743,7 +743,7 @@ impl ActorStore {
     ) -> ActorApplyResult {
         // As in vanilla, Reset sets the position directly and
         // Rotation turns the player without any position request.
-        let rotation_only = movement.mode == protocol::MovePlayerMode::Rotation;
+        let rotation_only = movement.mode.is_rotation_only();
         self.apply(
             session_id,
             sequence,

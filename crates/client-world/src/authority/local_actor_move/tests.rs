@@ -151,4 +151,21 @@ fn dimension_and_move_player_boundaries_replace_the_partial_actor_target() {
     assert!(
         matches!(authority.take_committed_controls().as_slice(), [CommittedControlEvent::LocalActorMove { resolved, .. }] if resolved.position == [51.0,90.0,60.0])
     );
+    // A rotation-only move carries no position, so its coordinates never seed the target.
+    authority.apply_player_move(
+        7,
+        MovePlayerEvent {
+            runtime_id: 1,
+            position: [0.0, 32_000.0, 0.0],
+            mode: protocol::MovePlayerMode::Rotation,
+            ..Default::default()
+        },
+    );
+    movement.position = [None, Some(91.0), None];
+    authority
+        .apply_ordered_event(WorldEvent::Actor(ActorEvent::Move(movement)), Some(8))
+        .unwrap();
+    assert!(
+        matches!(authority.take_committed_controls().as_slice(), [CommittedControlEvent::LocalActorMove { resolved, .. }] if resolved.position == [51.0,91.0,60.0])
+    );
 }
