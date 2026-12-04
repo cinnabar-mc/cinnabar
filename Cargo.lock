@@ -2342,6 +2342,7 @@ dependencies = [
  "simulation-clock",
  "tempfile",
  "test-alloc",
+ "test-instructions",
  "test-time",
  "thiserror 2.0.18",
  "tokio",
@@ -2798,6 +2799,7 @@ dependencies = [
  "simulation-clock",
  "tempfile",
  "test-alloc",
+ "test-instructions",
  "test-time",
  "thiserror 2.0.18",
  "tracing",
@@ -3600,6 +3602,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "test-assembler",
+ "test-instructions",
  "test-time",
  "thiserror 2.0.18",
  "tokio",
@@ -5758,6 +5761,7 @@ dependencies = [
  "pack-compiler",
  "serde_json",
  "tempfile",
+ "test-instructions",
  "world",
 ]
 
@@ -7905,6 +7909,7 @@ dependencies = [
  "simulation-clock",
  "tempfile",
  "test-alloc",
+ "test-instructions",
  "tracing",
  "world",
 ]
@@ -8837,6 +8842,10 @@ checksum = "9a6da51de149453f5c43fa67d5e73cccd75b3c5727a38a2f18c5f3c47f2db582"
 dependencies = [
  "byteorder",
 ]
+
+[[package]]
+name = "test-instructions"
+version = "0.2.1"
 
 [[package]]
 name = "test-time"
