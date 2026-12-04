@@ -1,9 +1,51 @@
 use super::{State, cinnabar};
 use crate::terrain::Sample;
+use crate::terrain_columns::{ColumnSample, column_area_valid};
 use crate::{
-    TerrainPosition, TerrainQuery, TerrainReadError, TerrainReadResult, TerrainRegion, TerrainStamp,
+    ColumnAnswer, ColumnRequest, TerrainColumn, TerrainColumnArea, TerrainColumnList,
+    TerrainColumnQuery, TerrainColumnResult, TerrainPosition, TerrainQuery, TerrainReadError,
+    TerrainReadResult, TerrainRegion, TerrainStamp,
 };
 use anyhow::{Result, bail};
+
+impl State {
+    /// Spends one terrain call of this callback.
+    fn charge_terrain_call(&mut self) -> Result<()> {
+        self.terrain.calls += 1;
+        if self.terrain.calls > super::MAX_IMPORT_WRITES as usize {
+            bail!("terrain read budget exhausted");
+        }
+        Ok(())
+    }
+
+    /// Admits one column request, subscribes it and returns its latest sample with the
+    /// session and dimension it must belong to.
+    fn column_sample(
+        &mut self,
+        request: ColumnRequest,
+    ) -> Result<(&ColumnSample, (u64, i32)), TerrainReadError> {
+        if !self.grants.terrain {
+            return Err(TerrainReadError::Denied);
+        }
+        let world = self.player_state.world.as_ref();
+        let scope = world
+            .map(|world| (world.session, world.dimension))
+            .ok_or(TerrainReadError::Unavailable)?;
+        if let ColumnRequest::List(area) = &request
+            && !column_area_valid(area)
+        {
+            return Err(TerrainReadError::InvalidQuery);
+        }
+        if !self.terrain.columns.pending.contains(&request) {
+            if self.terrain.subscriptions_full() {
+                return Err(TerrainReadError::BudgetExhausted);
+            }
+            self.terrain.columns.pending.push(request);
+        }
+        let sample = self.terrain.columns.sample(&request)?;
+        Ok((sample, scope))
+    }
+}
 
 impl cinnabar::extension::terrain::Host for State {
     /// Admits bounded visual rules as part of the normal callback transaction.
@@ -57,10 +99,7 @@ impl cinnabar::extension::terrain::Host for State {
         query: TerrainQuery,
         after: Option<TerrainStamp>,
     ) -> Result<Result<TerrainReadResult, TerrainReadError>> {
-        self.terrain.calls += 1;
-        if self.terrain.calls > super::MAX_IMPORT_WRITES as usize {
-            bail!("terrain read budget exhausted");
-        }
+        self.charge_terrain_call()?;
         if !self.grants.terrain {
             return Ok(Err(TerrainReadError::Denied));
         }
@@ -108,10 +147,7 @@ impl cinnabar::extension::terrain::Host for State {
         range: f32,
         limit: u32,
     ) -> Result<Result<Vec<TerrainPosition>, TerrainReadError>> {
-        self.terrain.calls += 1;
-        if self.terrain.calls > super::MAX_IMPORT_WRITES as usize {
-            bail!("terrain read budget exhausted");
-        }
+        self.charge_terrain_call()?;
         if !self.grants.terrain {
             return Ok(Err(TerrainReadError::Denied));
         }
@@ -146,17 +182,62 @@ impl cinnabar::extension::terrain::Host for State {
             _ => Ok(Vec::new()),
         })
     }
+
+    /// Subscribes a column list and returns its latest sample in the current world.
+    fn list_columns(
+        &mut self,
+        area: TerrainColumnArea,
+    ) -> Result<Result<Option<TerrainColumnList>, TerrainReadError>> {
+        self.charge_terrain_call()?;
+        Ok(self
+            .column_sample(ColumnRequest::List(area))
+            .map(|(sample, scope)| match sample {
+                ColumnSample::Answered(ColumnAnswer::List(listed))
+                    if (listed.list.session, listed.list.dimension) == scope =>
+                {
+                    Some(listed.list.clone())
+                }
+                _ => None,
+            }))
+    }
+
+    /// Subscribes a column read and returns its latest sample in the current world.
+    fn read_column(
+        &mut self,
+        query: TerrainColumnQuery,
+        after: Option<TerrainStamp>,
+    ) -> Result<Result<TerrainColumnResult, TerrainReadError>> {
+        self.charge_terrain_call()?;
+        Ok(self
+            .column_sample(ColumnRequest::Read(query))
+            .map(|(sample, scope)| match sample {
+                ColumnSample::Answered(ColumnAnswer::Column(column))
+                    if (column.stamp.session, column.stamp.dimension) == scope =>
+                {
+                    if after == Some(column.stamp) {
+                        TerrainColumnResult::Unchanged(column.stamp)
+                    } else {
+                        TerrainColumnResult::Changed(TerrainColumn::clone(column))
+                    }
+                }
+                _ => TerrainColumnResult::Pending,
+            }))
+    }
 }
 
 #[cfg(test)]
-mod tests {
+#[path = "terrain_host_column_tests.rs"]
+mod column_tests;
+
+#[cfg(test)]
+pub(super) mod tests {
     use super::*;
     use crate::{
         GameplaySnapshot, GameplayVector3, ModGrants, TerrainGeometry, TerrainPosition,
         TerrainRefresh, TerrainRegion,
     };
     use cinnabar::extension::terrain::Host as _;
-    fn state(grants: ModGrants) -> State {
+    pub(super) fn state(grants: ModGrants) -> State {
         let mut value = State::new(grants, String::new(), Default::default());
         value.snapshot = Some(GameplaySnapshot {
             session: 1,
