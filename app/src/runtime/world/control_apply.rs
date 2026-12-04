@@ -29,8 +29,9 @@ pub(super) fn rotation_filter() -> impl FnMut(MovePlayerRotation) -> Option<[f32
 /// Applies one committed local-player control event to the view pose, camera
 /// authority, and pending spawn anchor.
 ///
-/// MovePlayer owns rotation, which `rotation_filter` may replace; position always follows
-/// the server. Prediction corrections only reconcile movement.
+/// MovePlayer owns rotation, which `rotation_filter` may replace; position follows the
+/// server except for rotation-only moves, which take [`apply_committed_view_rotation`].
+/// Prediction corrections only reconcile movement.
 pub(crate) fn apply_committed_control(
     control: CommittedControlEvent,
     view: &mut LocalViewPose,
@@ -116,6 +117,17 @@ pub(crate) fn apply_committed_aim(
         && let Some(applied) = filtered_move_player_rotation(&movement, view, rotation_filter)
     {
         physics.set_server_movement_lerp_rotation(applied);
+    }
+}
+
+/// Turns the view for a rotation-only MovePlayer, keeping the eye and camera history.
+pub(crate) fn apply_committed_view_rotation(
+    control: CommittedControlEvent,
+    view: &mut LocalViewPose,
+    rotation_filter: &mut dyn FnMut(MovePlayerRotation) -> Option<[f32; 2]>,
+) {
+    if let CommittedControlEvent::MovePlayer { movement, .. } = control {
+        apply_move_player_rotation(&movement, view, rotation_filter);
     }
 }
 
@@ -255,7 +267,7 @@ mod tests {
         let aim = Quat::from_euler(EulerRot::YXZ, 0.35, -0.2, 0.0);
         let server_aim = bedrock_camera_rotation(90.0, 15.0);
         for enabled in [false, true] {
-            for mode in [Normal, Reset, Teleport, Rotation, Unknown(9)] {
+            for mode in [Normal, Reset, Teleport, Unknown(9)] {
                 let mut view = LocalViewPose::new(Vec3::ZERO, aim);
                 let mut settings = CameraSettingsAuthority::default();
                 let mut offered = None;
@@ -297,6 +309,49 @@ mod tests {
                 };
                 assert!(view.rotation().abs_diff_eq(expected, 0.0001));
             }
+        }
+    }
+
+    #[test]
+    fn a_rotation_only_move_turns_the_filtered_view_without_moving_the_eye() {
+        for replacement in [None, Some([200.0, 45.0])] {
+            let eye = Vec3::new(1.0, 2.0, 3.0);
+            let mut view = LocalViewPose::new(eye, bedrock_camera_rotation(30.0, -10.0));
+            let previous_epoch = view.camera_reanchor_epoch();
+            let mut offered = None;
+            apply_committed_view_rotation(
+                CommittedControlEvent::MovePlayer {
+                    sequence: 1,
+                    riding_actor_resolved: false,
+                    source_cohort: None,
+                    movement: protocol::MovePlayerEvent {
+                        yaw: 90.0,
+                        pitch: 15.0,
+                        mode: protocol::MovePlayerMode::Rotation,
+                        ..Default::default()
+                    },
+                    resolved: client_world::ResolvedServerPosition {
+                        position: [40.0, 64.0, 40.0],
+                        surface_anchor: Some([40, 40]),
+                    },
+                },
+                &mut view,
+                &mut |rotation| {
+                    offered = Some((rotation.mode, rotation.server));
+                    replacement
+                },
+            );
+            assert_eq!(
+                offered,
+                Some((protocol::MovePlayerMode::Rotation, [90.0, 15.0]))
+            );
+            let [yaw, pitch] = replacement.unwrap_or([90.0, 15.0]);
+            assert!(
+                view.rotation()
+                    .abs_diff_eq(bedrock_camera_rotation(yaw, pitch), 0.0001)
+            );
+            assert_eq!(view.eye_translation(), eye);
+            assert_eq!(view.camera_reanchor_epoch(), previous_epoch);
         }
     }
 
