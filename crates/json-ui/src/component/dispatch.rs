@@ -558,6 +558,11 @@ impl Dispatcher {
                 deselect(region, components, out);
             } else if !selected && mapping.handle_select {
                 select(regions, region, components, out);
+            } else if selected
+                && mapping.handle_select
+                && input.point.is_some_and(|point| region.contains(point))
+            {
+                components.edit_activation = components.edit_activation.wrapping_add(1);
             }
         }
     }
@@ -906,6 +911,7 @@ fn select(
     };
     deselect_previous(regions, components, out);
     components.set_selected(Some(region.key.clone()));
+    components.edit_activation = components.edit_activation.wrapping_add(1);
     let text = components.edit_mut(&region.key, &meta.text).text.clone();
     write_text(region, &text, true, components);
     out.events.push(ScreenEvent::TextEditSelected {

@@ -647,6 +647,7 @@ impl UiRuntime {
         authority: Option<client_world::ui_read::InventoryUi<'_>>,
     ) -> UiAuthorityTransition {
         self.session.screen.container_close_armed = false;
+        self.session.screen.reset_field_keyboard();
         self.session.chat_focused = false;
         if player_runtime
             .inventory
@@ -705,6 +706,7 @@ impl UiRuntime {
         player_runtime: &mut player_state::PlayerState,
     ) -> UiAuthorityTransition {
         self.session.screen.container_close_armed = false;
+        self.session.screen.reset_field_keyboard();
         self.session.screen.inventory = None;
         self.session.screen.search_focused = false;
         self.session.screen.anvil_focused = false;

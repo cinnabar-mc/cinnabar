@@ -705,6 +705,46 @@ fn batched_tap(
     }
 }
 
+#[test]
+fn touch_recipe_search_requests_a_keyboard_until_tapping_outside() {
+    let mut player = client_state::PlayerRuntime(player_state::PlayerState::new(1));
+    let mut runtime = client_ui::test_support::inventory_session(&mut player);
+    player
+        .inventory
+        .set_inventory_options(protocol::InventoryOptions {
+            inventory_layout: protocol::InventoryLayout::RecipeBook,
+            ..Default::default()
+        });
+    runtime.toggle_inventory(&mut player, None);
+    let presentation = presentation_with_controls(
+        &player,
+        &runtime,
+        &[serde_json::json!({
+            "search": {"type":"edit_box", "size":[40,12], "offset":[35,0]}
+        })],
+    );
+    let search = control_point(&presentation, InventoryCellHit::CreativeSearch);
+    batched_tap(&mut player, &mut runtime, &presentation, (search, search));
+    let first = runtime
+        .screen_state()
+        .keyboard_activation()
+        .expect("search requests keyboard");
+    runtime.screen_state_mut().type_text("iron");
+    assert_eq!(runtime.screen_state().search, "iron");
+    batched_tap(&mut player, &mut runtime, &presentation, (search, search));
+    assert!(
+        runtime
+            .screen_state()
+            .keyboard_activation()
+            .is_some_and(|next| next != first)
+    );
+    let outside = Vec2::new(1.0, 1.0);
+    batched_tap(&mut player, &mut runtime, &presentation, (outside, outside));
+    assert_eq!(runtime.screen_state().keyboard_activation(), None);
+    assert!(runtime.inventory_open());
+    assert_eq!(runtime.screen_state().search, "iron");
+}
+
 /// A touch that lands off the close button and lifts over it in one batch never presses it,
 /// because each emulated edge is hit-tested where it happened.
 #[test]

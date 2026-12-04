@@ -302,6 +302,24 @@ pub(super) fn apply_inventory_pointer(
             })
     });
     runtime.screen_state_mut().hover = hit;
+    if primary_pressed {
+        // The book title, for example, is an edit box without a slot or button action.
+        let book_field = reader_mode.is_some_and(|(editable, _)| editable)
+            && !mod_owned
+            && gui.is_some_and(|gui| {
+                presentation.engine_container_frame().is_some_and(|frame| {
+                    json_ui::hit_test(&frame.hits, gui.map(f64::from))
+                        .is_some_and(|region| region.kind == json_ui::HitKind::EditBox)
+                })
+            });
+        let field = matches!(
+            hit,
+            Some(InventoryCellHit::CreativeSearch | InventoryCellHit::Widget(Widget::AnvilName))
+        );
+        runtime
+            .screen_state_mut()
+            .press_text_field(field || book_field);
+    }
     let scrollbar_owned = if let (Some(gui), Some(frame), false) =
         (gui, presentation.engine_container_frame(), mod_owned)
     {

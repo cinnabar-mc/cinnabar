@@ -188,9 +188,10 @@ impl TemplateScreen {
         self.pending_focus = Some(control.to_owned());
     }
 
-    /// Whether an edit box of the drawn screen is selected and takes typing.
-    pub(super) fn text_focused(&self) -> bool {
-        self.frame.is_some() && self.view.components.selected().is_some()
+    /// The selected edit box of the currently drawn template, including repeated activations.
+    pub(super) fn text_activation(&self) -> Option<u64> {
+        self.frame.as_ref()?;
+        self.view.components.edit_activation()
     }
 
     /// Drives the drawn screen's edit boxes as vanilla's `text_edit_box`: a primary press

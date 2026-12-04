@@ -84,6 +84,11 @@ impl ModUi {
             .is_some_and(|chrome| chrome.prompt && !chrome.failed && chrome.frame.is_some())
     }
 
+    /// Whether the consent prompt owns input, including before its first draw.
+    pub fn experience_prompt_requested(&self) -> bool {
+        self.experience.as_ref().is_some_and(|chrome| chrome.prompt)
+    }
+
     /// Approval stays disabled until the full disclosure can be reached and its last page was drawn.
     pub fn experience_approval_ready(&self) -> bool {
         self.experience_prompt_visible()

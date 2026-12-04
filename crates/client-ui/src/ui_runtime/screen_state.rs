@@ -60,6 +60,10 @@ pub struct ScreenState {
     pub storage_radios: std::collections::BTreeMap<u64, u16>,
     /// Caret and selection of the focused text field.
     field_editor: FieldEditor,
+    /// Explicit activation of an inventory editor, including retaps after keyboard dismissal.
+    keyboard_activation: u64,
+    /// A tap outside hides the keyboard while this editor retains hardware focus.
+    dismissed_field: Option<FieldKind>,
     window: Option<u64>,
     creative_filter: std::sync::Arc<std::sync::Mutex<Option<CreativeFilterCache>>>,
 }
@@ -113,6 +117,7 @@ impl ScreenState {
     pub fn observe_window(&mut self, generation: Option<u64>) {
         if self.window != generation {
             self.window = generation;
+            self.dismissed_field = None;
             self.pointer.reset();
             self.container_close_armed = false;
             self.beacon = (0, 0);
@@ -167,9 +172,28 @@ impl ScreenState {
 
     /// Whether a text field owns the keyboard.
     pub fn text_focused(&self) -> bool {
-        self.search_focused
-            || self.anvil_focused
-            || self.book.as_ref().is_some_and(|book| book.editable)
+        self.focused_field_kind().is_some()
+    }
+
+    /// A press outside an editor dismisses the software keyboard. Hardware focus is separate.
+    pub fn press_text_field(&mut self, on_field: bool) {
+        if on_field {
+            self.keyboard_activation = self.keyboard_activation.wrapping_add(1);
+            self.dismissed_field = None;
+        } else {
+            self.dismissed_field = self.focused_field_kind();
+        }
+    }
+
+    /// A focused editor requests the keyboard until the user dismisses it.
+    pub fn keyboard_activation(&self) -> Option<u64> {
+        let field = self.focused_field_kind()?;
+        (self.dismissed_field != Some(field)).then_some(self.keyboard_activation)
+    }
+
+    /// A new screen does not inherit the previous screen's keyboard dismissal.
+    pub(super) fn reset_field_keyboard(&mut self) {
+        self.dismissed_field = None;
     }
 
     /// Scrolls the loom pattern grid by whole rows.

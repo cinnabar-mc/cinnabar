@@ -173,9 +173,16 @@ impl ModUi {
 
     /// Whether one of the mod's edit boxes is selected and takes typing.
     pub fn mod_text_focused(&self) -> bool {
-        self.mod_screens
-            .as_ref()
-            .is_some_and(|screens| screens.view.text_focused() || screens.overlay.text_focused())
+        self.mod_text_activation().is_some()
+    }
+
+    /// The edit box taking text in the mod's drawn view or overlay.
+    pub fn mod_text_activation(&self) -> Option<u64> {
+        let screens = self.mod_screens.as_ref()?;
+        screens
+            .view
+            .text_activation()
+            .or_else(|| screens.overlay.text_activation())
     }
 
     /// Whether window-logical `point` is the mod's: anywhere while the view is shown, else on an
