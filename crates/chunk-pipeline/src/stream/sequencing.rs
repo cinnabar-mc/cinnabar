@@ -619,7 +619,11 @@ impl WorldStream {
                     self.capture_source_columns();
                     self.publisher.source_capture_sequence = None;
                 }
-                let resolved = self.authority.resolve_position(sequence, movement.position);
+                let resolved = if movement.mode.is_rotation_only() {
+                    self.authority.resolved_server_position()
+                } else {
+                    self.authority.resolve_position(sequence, movement.position)
+                };
                 // Unmarked moves reconcile like corrections against a past tick; only teleports recenter.
                 if movement.mode.is_teleport() {
                     self.local_player_chunk = None;

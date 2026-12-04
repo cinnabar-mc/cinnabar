@@ -293,7 +293,7 @@ impl CommittedGameplayState<'_> {
             return ControlDisposition::Handled;
         }
         if let CommittedControlEvent::MovePlayer { movement, .. } = control
-            && movement.mode == protocol::MovePlayerMode::Rotation
+            && movement.mode.is_rotation_only()
         {
             self.movement.note_unmarked_local_move_player();
             return ControlDisposition::ViewRotation;
