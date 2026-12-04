@@ -1,4 +1,4 @@
-//! Platform text input follows the visible menu's focused editor or the in-game chat.
+//! Platform text input follows the editor receiving input on the topmost screen.
 
 use crate::{
     menu::MenuRuntime,
@@ -9,41 +9,80 @@ use bevy::{
     prelude::{Local, Query, Res, ResMut, With},
     window::{Ime, PrimaryWindow, Window},
 };
+use client_ui::ui_runtime::{
+    UiRuntime,
+    forms::engine_input,
+    presentation::UiPresentationRuntime,
+    scene_stack::{Scene, SceneHost},
+};
 
 /// The editor that owns the window's platform text input this frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextOwner {
     Menu,
-    Chat,
+    Game(Scene, u64),
+    ModField(u64),
+    ExperienceField(u64),
 }
 
-/// Whether focused chat requests the platform keyboard. Android and iOS deliver keyboard
-/// text as key events; desktop chat leaves IME composition off and takes hardware key text.
-pub const CHAT_PLATFORM_KEYBOARD: bool = chat_platform_keyboard(std::env::consts::OS);
+/// Android and iOS deliver software keyboard text to in-game editors as key events.
+const GAME_PLATFORM_KEYBOARD: bool = game_platform_keyboard(std::env::consts::OS);
 
-/// Selects the platforms where chat needs the software keyboard.
-const fn chat_platform_keyboard(os: &str) -> bool {
+/// Selects the platforms where in-game editors need the software keyboard.
+const fn game_platform_keyboard(os: &str) -> bool {
     matches!(os.as_bytes(), b"android" | b"ios")
 }
 
-/// Picks the editor that owns platform text: a visible menu's focused field, else focused chat
-/// where chat requests the platform keyboard.
+/// Picks the visible editor that owns platform text.
 fn text_owner(
     available: bool,
     menu: &MenuRuntime,
-    chat_focused: bool,
-    chat_keyboard: bool,
+    scene: Scene,
+    runtime: Option<&UiRuntime>,
+    view: Option<&UiPresentationRuntime>,
+    mobile: bool,
 ) -> Option<TextOwner> {
     if !available {
-        None
-    } else if menu.is_visible() {
-        (!menu.is_connecting() && menu.field.is_some()).then_some(TextOwner::Menu)
-    } else {
-        (chat_keyboard && chat_focused).then_some(TextOwner::Chat)
+        return None;
     }
+    if let Scene::Menu(_) = scene {
+        return (!menu.is_connecting() && menu.field.is_some()).then_some(TextOwner::Menu);
+    }
+    if !mobile {
+        return None;
+    }
+    let runtime = runtime?;
+    let activation = match scene {
+        Scene::Container => runtime.screen_state().keyboard_activation()?,
+        Scene::Chat | Scene::SignEditor => 0,
+        Scene::CommandBlock => engine_input::keyboard_activation(
+            runtime.command_block().engine(),
+            view?.command_block_frame()?,
+        )?,
+        Scene::ServerForm | Scene::ServerSettingsForm => {
+            let form = runtime.server_forms();
+            if form.handoff_pending() {
+                return None;
+            }
+            let frame = view?.form_engine_frame(form.active()?.identity)?;
+            engine_input::keyboard_activation(form.engine(), frame)?
+        }
+        Scene::DataDriven => runtime.data_driven_text_activation()?,
+        Scene::Gameplay
+        | Scene::Crosshair
+        | Scene::Hud
+        | Scene::Bed
+        | Scene::Emote
+        | Scene::MobEffects
+        | Scene::Loading
+        | Scene::ResourcePackLoading
+        | Scene::Credits
+        | Scene::Menu(_) => return None,
+    };
+    Some(TextOwner::Game(scene, activation))
 }
 
-/// Requests the platform keyboard for menu fields and mobile chat, and delivers menu
+/// Requests the platform keyboard for menu fields and mobile in-game editors, and delivers menu
 /// composition once.
 #[allow(
     clippy::too_many_arguments,
@@ -54,6 +93,8 @@ pub fn drive_window_ime(
     mut windows: Query<(bevy::prelude::Entity, &mut Window), With<PrimaryWindow>>,
     presentation: Option<Res<UiPresentationResource>>,
     runtime: Option<Res<UiRuntimeResource>>,
+    player: Option<Res<client_state::PlayerRuntime>>,
+    touches: Option<Res<bevy::input::touch::Touches>>,
     focus: Option<Res<client_state::CursorFocus>>,
     consent: Option<Res<client_state::ConsentInput>>,
     messages: Option<Res<Messages<Ime>>>,
@@ -65,33 +106,35 @@ pub fn drive_window_ime(
     let Ok((entity, mut window)) = windows.single_mut() else {
         return;
     };
-    let mod_owned = presentation.as_ref().is_some_and(|presentation| {
-        presentation.mod_ui().mod_panel_open()
-            || presentation.mod_ui().mod_view_shown()
-            || presentation.mod_ui().experience_modal_shown()
-    });
-    let available = !mod_owned
-        && window.focused
-        && focus.as_ref().is_none_or(|focus| focus.available())
-        && !consent.as_ref().is_some_and(|consent| consent.0)
-        && !runtime.as_ref().is_some_and(|runtime| {
-            runtime.server_forms().owns_input()
-                || runtime.credits().owns_input()
-                || runtime.data_driven_ui().owns_input()
-        });
-    let owner = text_owner(
-        available,
-        &menu,
-        runtime
-            .as_ref()
-            .is_some_and(|runtime| runtime.chat_focused()),
-        CHAT_PLATFORM_KEYBOARD,
-    );
+    let view = presentation.as_ref().map(|view| &view.0);
+    let ui = runtime.as_ref().map(|ui| &ui.0);
+    let scene = match (player.as_deref(), ui) {
+        (Some(player), Some(ui)) => ui.input_scene(player, SceneHost::of(Some(&*menu), ui)),
+        _ => menu.scene().map_or(Scene::Gameplay, Scene::Menu),
+    };
+    let mods = view.map(UiPresentationRuntime::mod_ui);
+    let available = window.focused && focus.as_ref().is_none_or(|focus| focus.available());
+    let owner = if !available {
+        None
+    } else if let Some(mods) = mods.filter(|mods| mods.experience_modal_shown()) {
+        mods.experience_modal_text_activation()
+            .filter(|_| GAME_PLATFORM_KEYBOARD)
+            .map(TextOwner::ExperienceField)
+    } else if consent.as_ref().is_some_and(|consent| consent.0)
+        || mods.is_some_and(|mods| mods.mod_panel_open())
+    {
+        None
+    } else if let Some(mods) = mods.filter(|mods| mods.mod_view_shown() || mods.mod_text_focused())
+    {
+        mods.mod_text_activation()
+            .filter(|_| GAME_PLATFORM_KEYBOARD)
+            .map(TextOwner::ModField)
+    } else {
+        text_owner(available, &menu, scene, ui, view, GAME_PLATFORM_KEYBOARD)
+    };
     let enabled = owner.is_some();
-    let mod_editor = presentation.as_ref().is_some_and(|presentation| {
-        presentation.mod_ui().mod_panel_field_focused() || presentation.mod_ui().mod_text_focused()
-    });
-    if !mod_editor && (enabled || owned.is_some()) {
+    // Native mod panel fields drive composition and its position themselves.
+    if !mods.is_some_and(|mods| mods.mod_panel_field_focused()) && (enabled || owned.is_some()) {
         if window.ime_enabled != enabled {
             window.ime_enabled = enabled;
         }
@@ -108,7 +151,14 @@ pub fn drive_window_ime(
             }
         }
     }
-    let retapped = owner == Some(TextOwner::Menu) && *activation != menu.field_activation;
+    let retapped = match owner {
+        Some(TextOwner::Menu) => *activation != menu.field_activation,
+        // The sign itself is the editor for the lifetime of this screen.
+        Some(TextOwner::Game(Scene::SignEditor, _)) => {
+            touches.is_some_and(|t| t.any_just_released())
+        }
+        _ => false,
+    };
     if enabled
         && (*owned != owner || retapped)
         && let Some(requests) = requests.as_deref_mut()
@@ -135,10 +185,23 @@ mod tests {
     use bevy::prelude::*;
     use launcher::menu::{MenuAction, MenuField, MenuScreen};
 
+    fn owner(
+        available: bool,
+        menu: &MenuRuntime,
+        ui: &UiRuntime,
+        mobile: bool,
+    ) -> Option<TextOwner> {
+        let player = player_state::PlayerState::new(1);
+        let scene = ui.input_scene(&player, SceneHost::of(Some(menu), ui));
+        text_owner(available, menu, scene, Some(ui), None, mobile)
+    }
+
     /// Mobile chat claims platform input; desktop chat retains hardware key text.
     #[test]
     fn chat_keyboard_platform_support() {
         let menu = MenuRuntime::new(false, 2, "Player".into());
+        let mut runtime = client_ui::ui_runtime::UiRuntime::new(1);
+        runtime.open_chat(&mut player_state::PlayerState::new(1));
         for (os, expected) in [
             ("ios", true),
             ("android", true),
@@ -146,14 +209,66 @@ mod tests {
             ("macos", false),
             ("windows", false),
         ] {
-            let keyboard = chat_platform_keyboard(os);
+            let keyboard = game_platform_keyboard(os);
             assert_eq!(keyboard, expected, "{os}");
             assert_eq!(
-                text_owner(true, &menu, true, keyboard),
-                expected.then_some(TextOwner::Chat),
+                owner(true, &menu, &runtime, keyboard),
+                expected.then_some(TextOwner::Game(Scene::Chat, 0)),
                 "{os}"
             );
         }
+    }
+
+    #[test]
+    fn inventory_keyboard_follows_focus_retaps_and_dismissal() {
+        let mut player = player_state::PlayerState::new(1);
+        let mut runtime = client_ui::test_support::inventory_session(&mut player);
+        runtime.toggle_inventory(&mut player, None);
+        let menu = MenuRuntime::new(false, 2, "Player".into());
+        let owner = |ui: &UiRuntime, mobile| owner(true, &menu, ui, mobile);
+        runtime.screen_state_mut().search_focused = true;
+        assert!(
+            owner(&runtime, true).is_some(),
+            "focus alone opens the keyboard"
+        );
+        runtime.screen_state_mut().press_text_field(true);
+        let first = owner(&runtime, true);
+        assert!(matches!(first, Some(TextOwner::Game(Scene::Container, _))));
+        assert_eq!(owner(&runtime, false), None);
+        runtime.screen_state_mut().press_text_field(true);
+        assert_ne!(owner(&runtime, true), first, "a retap reopens the keyboard");
+        runtime.screen_state_mut().press_text_field(false);
+        assert_eq!(owner(&runtime, true), None);
+        runtime.screen_state_mut().press_text_field(true);
+        runtime.close_inventory(&mut player);
+        assert_eq!(owner(&runtime, true), None);
+    }
+
+    #[test]
+    fn a_sign_owns_text_above_inventory_and_releases_it_to_the_next_screen() {
+        let mut player = player_state::PlayerState::new(1);
+        let mut ui = client_ui::test_support::inventory_session(&mut player);
+        ui.toggle_inventory(&mut player, None);
+        ui.screen_state_mut().search_focused = true;
+        let mut menu = MenuRuntime::new(false, 2, "Player".into());
+        ui.sign_editor_mut()
+            .open(client_ui::ui_runtime::sign_editor::SignEdit::new(
+                [0, 64, 0],
+                true,
+                Default::default(),
+            ));
+        assert_eq!(
+            owner(true, &menu, &ui, true),
+            Some(TextOwner::Game(Scene::SignEditor, 0))
+        );
+        menu.show_home();
+        assert_eq!(owner(true, &menu, &ui, true), None);
+        ui.sign_editor_mut().close();
+        let menu = MenuRuntime::new(false, 2, "Player".into());
+        assert!(matches!(
+            owner(true, &menu, &ui, true),
+            Some(TextOwner::Game(Scene::Container, _))
+        ));
     }
 
     /// Back dismisses the OS keyboard without changing focus; a new field or retap requests it.
@@ -283,12 +398,17 @@ mod tests {
     #[test]
     fn chat_owns_platform_text_only_where_it_requests_the_keyboard() {
         let mut menu = MenuRuntime::new(false, 2, "Player".into());
-        assert_eq!(text_owner(true, &menu, true, true), Some(TextOwner::Chat));
-        assert_eq!(text_owner(true, &menu, true, false), None);
-        assert_eq!(text_owner(false, &menu, true, true), None);
-        assert_eq!(text_owner(true, &menu, false, true), None);
+        let mut runtime = client_ui::ui_runtime::UiRuntime::new(1);
+        assert_eq!(owner(true, &menu, &runtime, true), None);
+        runtime.open_chat(&mut player_state::PlayerState::new(1));
+        assert_eq!(
+            owner(true, &menu, &runtime, true),
+            Some(TextOwner::Game(Scene::Chat, 0))
+        );
+        assert_eq!(owner(true, &menu, &runtime, false), None);
+        assert_eq!(owner(false, &menu, &runtime, true), None);
         menu.show_home();
-        assert_eq!(text_owner(true, &menu, true, true), None);
+        assert_eq!(owner(true, &menu, &runtime, true), None);
     }
 
     /// Opening chat in game requests the platform keyboard where chat uses it, and closing chat
@@ -299,6 +419,9 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .init_resource::<crate::platform_text::KeyboardRequests>()
             .insert_resource(MenuRuntime::new(false, 2, "Player".into()))
+            .insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
+                7,
+            )))
             .insert_resource(UiRuntimeResource(client_ui::ui_runtime::UiRuntime::new(1)))
             .add_systems(Update, drive_window_ime);
         let window = app
@@ -320,13 +443,13 @@ mod tests {
         app.update();
         assert_eq!(
             app.world().get::<Window>(window).unwrap().ime_enabled,
-            CHAT_PLATFORM_KEYBOARD
+            GAME_PLATFORM_KEYBOARD
         );
         assert_eq!(
             app.world()
                 .resource::<crate::platform_text::KeyboardRequests>()
                 .requested(window),
-            CHAT_PLATFORM_KEYBOARD
+            GAME_PLATFORM_KEYBOARD
         );
         app.world_mut()
             .resource_mut::<UiRuntimeResource>()

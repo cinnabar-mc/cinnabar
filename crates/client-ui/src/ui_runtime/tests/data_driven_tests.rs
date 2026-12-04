@@ -400,6 +400,19 @@ fn typing_follows_the_focused_field_when_earlier_controls_hide() {
         .runtime
         .data_driven_action(DataDrivenAction::Activate(field));
     // The server hides the toggle above the field, moving the field up one item.
+    let activation = session
+        .runtime
+        .data_driven_text_activation()
+        .expect("active text field");
+    session
+        .runtime
+        .data_driven_action(DataDrivenAction::Activate(field));
+    assert!(
+        session
+            .runtime
+            .data_driven_text_activation()
+            .is_some_and(|next| next != activation)
+    );
     server_write(
         &mut session,
         "layout[3].visible",

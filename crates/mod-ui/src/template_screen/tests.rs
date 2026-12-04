@@ -212,17 +212,23 @@ fn a_deselected_box_selects_again_on_the_next_press() {
     let typed = |text: &str| vec![text.to_owned()];
 
     screen.edit(on_box, true, &[], false, 0.0);
-    assert!(screen.text_focused());
+    let activation = screen.text_activation().expect("pressed edit box");
     let first = screen.edit(on_box, false, &typed("iron"), false, 0.0);
     assert_eq!(first.edits, [("query".to_owned(), "iron".to_owned())]);
+    screen.edit(on_box, true, &[], false, 0.5);
+    assert!(
+        screen
+            .text_activation()
+            .is_some_and(|next| next != activation)
+    );
     // Pressing outside deselects, then the host clears the box (a secondary press on it).
     screen.edit(Some([5.0, 5.0]), true, &[], false, 1.0);
-    assert!(!screen.text_focused());
+    assert!(screen.text_activation().is_none());
     modal.set_text("query".into(), String::new());
     screen.follow(Some(&template), &modal);
     screen.apply_pending_texts();
 
     let second = screen.edit(on_box, true, &typed("stone"), false, 2.0);
-    assert!(screen.text_focused());
+    assert!(screen.text_activation().is_some());
     assert_eq!(second.edits, [("query".to_owned(), "stone".to_owned())]);
 }

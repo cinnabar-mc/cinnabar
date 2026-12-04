@@ -152,6 +152,8 @@ impl UiRuntime {
                     }
                     (TargetKind::TextField, DataDrivenAction::Activate(_)) => {
                         self.session.data_driven.focus = Some(Focus::Text(index));
+                        let activation = &mut self.session.data_driven.text_activation;
+                        *activation = activation.wrapping_add(1);
                     }
                     (TargetKind::Dropdown, DataDrivenAction::Activate(_)) => {
                         self.session.data_driven.focus = (focus != Some(Focus::Dropdown(index)))
@@ -171,6 +173,13 @@ impl UiRuntime {
                 }
             }
         }
+    }
+
+    /// Activation of the visible text field, including a retap after native keyboard dismissal.
+    pub fn data_driven_text_activation(&self) -> Option<u64> {
+        self.data_driven_focus_items()
+            .editing
+            .map(|_| self.session.data_driven.text_activation)
     }
 
     /// The keys of the focused control while it still shows: the edited text field and the

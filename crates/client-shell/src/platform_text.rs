@@ -42,6 +42,51 @@ pub(crate) fn show_keyboard_requests(
     }
 }
 
+/// Reads the keyboard guide from the rendered view on UIKit's main thread before UI layout.
+#[cfg(target_os = "ios")]
+pub(crate) fn update_ios_keyboard_inset(
+    windows: Query<(&Window, &bevy::window::RawHandleWrapper), With<bevy::window::PrimaryWindow>>,
+    presentation: Option<ResMut<crate::ui_resources::UiPresentationResource>>,
+    _main_thread: NonSendMarker,
+) {
+    use winit::raw_window_handle::RawWindowHandle;
+    let Some(mut presentation) = presentation else {
+        return;
+    };
+    let bottom = windows
+        .single()
+        .ok()
+        .and_then(|(window, handle)| {
+            let RawWindowHandle::UiKit(native) = handle.get_window_handle() else {
+                return None;
+            };
+            // SAFETY: the primary window owns this view, accessed on UIKit's main thread.
+            let view = unsafe { native.ui_view.cast::<objc2_ui_kit::UIView>().as_ref() };
+            let bounds = view.bounds();
+            if bounds.is_empty() || view.window().is_none() {
+                return None;
+            }
+            let guide = view.keyboardLayoutGuide();
+            if guide.usesBottomSafeArea() {
+                guide.setUsesBottomSafeArea(false);
+            }
+            let frame = guide.layoutFrame();
+            // A hidden guide can retain the home-indicator strip. A floating keyboard
+            // does not obstruct the entire bottom of the game.
+            let overlap = bounds.max().y - frame.min().y.max(bounds.min().y);
+            if frame.is_empty()
+                || frame.max().y < bounds.max().y - 1.0
+                || overlap <= view.safeAreaInsets().bottom
+            {
+                return None;
+            }
+            Some((overlap / bounds.size.height) as f32 * window.height())
+        })
+        .unwrap_or_default();
+    let safe = SafeArea::new(0.0, 0.0, 0.0, bottom).unwrap_or(SafeArea::ZERO);
+    crate::ui_resources::update(&mut presentation, |view| view.set_safe_area(safe));
+}
+
 /// Cutout and keyboard obstructions in logical pixels; desktop windows resize themselves.
 pub fn safe_area_insets(dpi: DpiScale) -> SafeArea {
     #[cfg(target_os = "android")]

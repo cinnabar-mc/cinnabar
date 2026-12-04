@@ -386,6 +386,12 @@ fn menu_cancel_as_escape(
     }
 }
 
+/// Activation of the drawn edit box that this engine would deliver typed text to.
+pub fn keyboard_activation(engine: &FormEngineState, frame: &EngineFrame) -> Option<u64> {
+    let activation = engine.view.components.edit_activation()?;
+    editing(engine, frame).then_some(activation)
+}
+
 /// Whether the selected component is an edit box taking typed text.
 fn editing(engine: &FormEngineState, frame: &EngineFrame) -> bool {
     engine

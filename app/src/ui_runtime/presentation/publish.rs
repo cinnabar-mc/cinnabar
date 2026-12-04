@@ -200,7 +200,7 @@ pub(crate) fn prepare_ui_runtime(
             return;
         }
     };
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
     client_shell::ui_resources::update(&mut presentation, |presentation| {
         presentation.set_safe_area(client_shell::platform_text::safe_area_insets(dpi_scale))
     });
