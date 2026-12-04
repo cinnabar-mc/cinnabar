@@ -83,9 +83,8 @@ pub(super) struct WorldFrame {
 }
 
 impl WorldTouches {
-    /// Classifies this frame's world fingers. A finger that is not turning stops looking, and a
-    /// holding finger's sample becomes its action. A tap acts once the pick has caught up with its
-    /// ray, keeping that ray aimed until then. `size` is the window in pixels.
+    /// Classifies this frame's world fingers. A mining finger can also turn the camera.
+    /// A tap keeps its ray aimed until the pick catches up. `size` is the window in pixels.
     pub(super) fn apply(
         &mut self,
         held: &mut [TouchContact],
@@ -107,8 +106,9 @@ impl WorldTouches {
                     ray_frames: self.ray_frames(sample.contact_id, sample.position),
                 });
             }
+            let mining_motion = sample.delta != [0.0; 2] && self.is_mining(sample.contact_id);
             self.forget_finger(sample.contact_id);
-            turning
+            turning || mining_motion
         });
         if let Some(tap) = self.pending.front_mut() {
             frame.point = Some(tap.sample.position);
@@ -130,9 +130,6 @@ impl WorldTouches {
             .filter(|sample| sample.hit_id == Some(touch::LOOK_SURFACE))
         {
             let (turning, gesture) = self.advance(sample, now, size);
-            if !turning {
-                sample.delta = [0.0; 2];
-            }
             match gesture {
                 Some(TouchGesture::HoldStarted) => self.holds.push(Hold {
                     contact_id: sample.contact_id,
@@ -141,8 +138,9 @@ impl WorldTouches {
                     ray_frames: self.ray_frames(sample.contact_id, sample.position),
                 }),
                 Some(TouchGesture::HoldEnded) => {
-                    self.holds
-                        .retain(|hold| hold.contact_id != sample.contact_id);
+                    self.holds.retain(|hold| {
+                        hold.contact_id != sample.contact_id || hold.action == Some(touch::ATTACK)
+                    });
                 }
                 _ => {}
             }
@@ -150,7 +148,7 @@ impl WorldTouches {
                 .holds
                 .iter_mut()
                 .find(|hold| hold.contact_id == sample.contact_id);
-            match hold {
+            let action = match hold {
                 Some(hold) if hold.action.is_none() => {
                     if frame.point.is_none() {
                         frame.point = Some(hold.aim);
@@ -162,21 +160,22 @@ impl WorldTouches {
                             frame.pressed.push(action);
                         }
                     }
+                    hold.action
                 }
-                _ => {
+                hold => {
+                    let action = hold.and_then(|hold| hold.action);
                     if frame.point.is_none() {
                         frame.point = Some(sample.position);
                         self.note_ray(sample.contact_id, sample.position);
                     }
+                    action
                 }
-            }
-            if let Some(action) = self
-                .holds
-                .iter()
-                .find(|hold| hold.contact_id == sample.contact_id)
-                .and_then(|hold| hold.action)
-            {
+            };
+            if let Some(action) = action {
                 sample.hit_id = Some(action);
+            }
+            if !turning && sample.hit_id != Some(touch::ATTACK) {
+                sample.delta = [0.0; 2];
             }
         }
         let is_held = |id: u64| held.iter().any(|sample| sample.contact_id == id);
@@ -184,6 +183,13 @@ impl WorldTouches {
         self.holds.retain(|hold| is_held(hold.contact_id));
         self.rays.retain(|ray| is_held(ray.contact_id));
         frame
+    }
+
+    /// Whether this finger has already started breaking a block.
+    fn is_mining(&self, contact_id: u64) -> bool {
+        self.holds
+            .iter()
+            .any(|hold| hold.contact_id == contact_id && hold.action == Some(touch::ATTACK))
     }
 
     /// Forgets a cancelled finger before its id can start a new press in the same frame.
@@ -526,7 +532,7 @@ mod tests {
     }
 
     #[test]
-    fn dragging_looks_only_after_the_threshold_and_ends_a_hold() {
+    fn dragging_looks_only_after_the_threshold_and_ends_a_use_hold() {
         let mut world = WorldTouches::default();
         let (_, sample) = down(&mut world, [0.02, 0.0], 0, WorldTarget::Block);
         assert_eq!(sample.delta, [0.0; 2], "below the threshold");
@@ -546,10 +552,26 @@ mod tests {
         );
 
         let mut world = WorldTouches::default();
-        settle(&mut world, WorldTarget::Block);
-        down(&mut world, [0.0; 2], 400, WorldTarget::Block);
-        let (_, sample) = down(&mut world, [0.06, 0.0], 500, WorldTarget::Block);
+        settle(&mut world, WorldTarget::Actor);
+        down(&mut world, [0.0; 2], 400, WorldTarget::Actor);
+        let (_, sample) = down(&mut world, [0.06, 0.0], 500, WorldTarget::Actor);
         assert_eq!(sample.hit_id, Some(touch::LOOK_SURFACE), "the hold ended");
+    }
+
+    #[test]
+    fn lifting_a_stationary_mining_finger_routes_its_final_motion_as_look() {
+        let mut world = WorldTouches::default();
+        settle(&mut world, WorldTarget::Block);
+        down(&mut world, [0.; 2], 400, WorldTarget::Block);
+        let mut lifted = vec![TouchContact {
+            delta: [0.01, 0.0],
+            ..moved([0.61, 0.4])
+        }];
+        let end = world.apply(&mut [], &mut lifted, ms(450), SIZE, WorldTarget::Block);
+        assert_eq!(end, WorldFrame::default());
+        assert_eq!(lifted.len(), 1);
+        assert_eq!(lifted[0].hit_id, Some(touch::LOOK_SURFACE));
+        assert_eq!(lifted[0].delta, [0.01, 0.0]);
     }
 
     /// Vertical travel counts in screen widths, so a tall screen does not turn sooner.

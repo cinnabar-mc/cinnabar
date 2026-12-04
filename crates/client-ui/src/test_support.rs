@@ -88,6 +88,25 @@ pub fn mini_engine_presentation() -> UiPresentationRuntime {
     presentation
 }
 
+/// Supplies a HUD scene while retaining the deterministic in-memory carrier.
+pub fn mini_hud_presentation() -> UiPresentationRuntime {
+    let mut presentation = mini_engine_presentation();
+    presentation.set_server_ui_pack(&crate::ui_runtime::presentation::ServerUiPack {
+        ui_layers: vec![vec![
+            (
+                "ui/_ui_defs.json".into(),
+                br#"{"ui_defs":["ui/hud_screen.json"]}"#.to_vec(),
+            ),
+            (
+                "ui/hud_screen.json".into(),
+                br#"{"namespace":"hud","hud_screen":{"type":"screen","controls":[]}}"#.to_vec(),
+            ),
+        ]],
+        ..Default::default()
+    });
+    presentation
+}
+
 /// A presentation with the fixture HUD carrier and the real UI carrier.
 pub fn engine_presentation() -> Option<UiPresentationRuntime> {
     engine_presentation_with(fixture_font())
