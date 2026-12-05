@@ -58,7 +58,14 @@ impl FrameSidecars {
         );
     }
 
-    pub(super) fn get(&self, key: &str) -> Option<Frames> {
+    pub(super) fn clear_loaded(&mut self) {
+        self.loaded.get_mut().clear();
+    }
+
+    pub(super) fn get(&self, key: &str, allow_pack: bool) -> Option<Frames> {
+        if !allow_pack {
+            return self.local(key);
+        }
         if let Some(frames) = self.inline.get(key) {
             return Some(Arc::clone(frames));
         }
@@ -113,10 +120,10 @@ mod tests {
             )],
             None,
         );
-        let first = frames.get("textures/ui/noise").unwrap();
+        let first = frames.get("textures/ui/noise", true).unwrap();
         assert!(Arc::ptr_eq(
             &first,
-            &frames.get("textures/ui/noise").unwrap()
+            &frames.get("textures/ui/noise", true).unwrap()
         ));
     }
 

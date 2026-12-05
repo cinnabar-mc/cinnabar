@@ -360,30 +360,43 @@ impl Catalog {
     }
 
     pub(crate) fn lists(&self, entry: &str) -> bool {
-        self.ui_defs.contains(entry)
+        let normalized = normalize_ui_def_path(entry);
+        self.ui_defs.contains(normalized.as_str())
+            || self
+                .ui_defs
+                .iter()
+                .any(|listed| listed.eq_ignore_ascii_case(&normalized))
     }
 
     /// Register paths from pack indexes before applying the stack's documents.
     /// A declaration can select a document from any layer.
     pub fn include_paths(&mut self, entries: impl IntoIterator<Item = String>) {
-        self.ui_defs.extend(entries);
+        self.ui_defs.extend(
+            entries
+                .into_iter()
+                .map(|entry| normalize_ui_def_path(&entry)),
+        );
     }
 
     pub(crate) fn file_namespace(&self, entry: &str) -> Option<&str> {
-        self.files.get(entry)?.namespace.as_deref()
+        let normalized = normalize_ui_def_path(entry).to_ascii_lowercase();
+        self.files.get(&normalized)?.namespace.as_deref()
     }
 
     /// Records a document's namespace so later pack layers can inherit it.
     pub(crate) fn remember_file_namespace(&mut self, entry: &str, namespace: &str) {
-        self.files.entry(entry.to_owned()).or_default().namespace = Some(namespace.to_owned());
+        let normalized = normalize_ui_def_path(entry).to_ascii_lowercase();
+        self.files.entry(normalized).or_default().namespace = Some(namespace.to_owned());
     }
 
     pub(crate) fn file_failed(&self, entry: &str) -> bool {
-        self.files.get(entry).is_some_and(|file| file.failed)
+        let normalized = normalize_ui_def_path(entry).to_ascii_lowercase();
+        self.files.get(&normalized).is_some_and(|file| file.failed)
     }
 
     pub(crate) fn has_file(&self, entry: &str) -> bool {
-        self.files.contains_key(entry)
+        let normalized = normalize_ui_def_path(entry).to_ascii_lowercase();
+        self.files.contains_key(&normalized)
     }
 
     /// The first resource keeps its partial value; a failed first read prevents
@@ -395,8 +408,9 @@ impl Catalog {
         let first = !self.has_file(entry);
         let (value, error) = json5::parse_partial(text);
         if first {
+            let normalized = normalize_ui_def_path(entry).to_ascii_lowercase();
             self.files.insert(
-                entry.to_owned(),
+                normalized,
                 FileRead {
                     namespace: None,
                     failed: error.is_some(),
@@ -452,11 +466,24 @@ pub(crate) fn parse_ui_defs(path: &Path, text: &str) -> Result<Vec<String>, Load
         })?;
     let mut paths: Vec<String> = entries
         .iter()
-        .filter_map(|item| item.as_str().map(str::to_owned))
+        .filter_map(|item| item.as_str().map(normalize_ui_def_path))
+        .filter(|path| !path.is_empty())
         .collect();
     paths.sort();
     paths.dedup();
     Ok(paths)
+}
+
+/// Normalizes Bedrock `_ui_defs.json` path entries (`\` -> `/`, stripping `./` and leading `/`).
+fn normalize_ui_def_path(entry: &str) -> String {
+    let mut normalized = entry.trim().replace('\\', "/");
+    while let Some(rest) = normalized
+        .strip_prefix("./")
+        .or_else(|| normalized.strip_prefix('/'))
+    {
+        normalized = rest.to_owned();
+    }
+    normalized
 }
 
 fn read(path: &Path) -> Result<String, LoadError> {

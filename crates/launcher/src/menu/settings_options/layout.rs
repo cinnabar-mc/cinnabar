@@ -18,7 +18,7 @@ macro_rules! panels {
 }
 
 panels! {
-AccessibilityGameplay,AccessibilityUi,VideoBackend,VideoGeneral,VideoPerformance,VideoGraphics,VideoClouds,VideoCustomization,VideoAccessibility,VideoAdvanced,Audio,Keyboard,Controller,Touch,General,GeneralPause,GeneralNetwork,Updates,ModUpdates,GeneralAdvanced,CreatorCoordinates,Chat,Discord,DiscordDetails
+AccessibilityGameplay,AccessibilityUi,VideoBackend,VideoGeneral,VideoPerformance,VideoGraphics,VideoClouds,VideoCustomization,VideoAccessibility,VideoAdvanced,Audio,Keyboard,Controller,Touch,General,GeneralPause,GeneralNetwork,GlobalResources,Updates,ModUpdates,GeneralAdvanced,CreatorCoordinates,Chat,Discord,DiscordDetails
 }
 
 /// Derives ordered rows once and rejects duplicate or missing row positions.
@@ -78,6 +78,7 @@ impl SettingPanel {
             Self::General | Self::GeneralPause | Self::GeneralNetwork | Self::GeneralAdvanced => {
                 SettingSection::General
             }
+            Self::GlobalResources => SettingSection::GlobalTexturePack,
             Self::Updates | Self::ModUpdates => SettingSection::Updates,
             Self::CreatorCoordinates => SettingSection::Creator,
             Self::Chat => SettingSection::Chat,

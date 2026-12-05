@@ -982,3 +982,59 @@ fn the_overlay_cache_does_not_keep_compiled_blocks_alive() {
     drop(applied);
     assert!(released.upgrade().is_none());
 }
+
+#[test]
+fn collect_server_ui_loads_mixed_case_ui_normalized_uidx_and_gui_sheet() {
+    let view = files_pack(&[
+        ("UI/_ui_defs.json", br#"{"ui_defs":["./custom\\pvp.uidx"]}"#),
+        (
+            "UI/hud_screen.json",
+            br#"{"namespace":"hud","hotbar_panel@pvp.bar":{}}"#,
+        ),
+        (
+            "custom/pvp.uidx",
+            br#"{"namespace":"pvp","bar":{"type":"panel","size":[182,22]}}"#,
+        ),
+        ("textures/gui/gui.png", b"png-placeholder"),
+    ]);
+    let pack = super::collect_server_ui(&view).expect("server ui pack collected");
+    assert_eq!(pack.ui_layers.len(), 1);
+    let mut catalog = json_ui::Catalog::from_files([
+        ("ui/_global_variables.json", b"{}".as_slice()),
+        (
+            "ui/_ui_defs.json",
+            br#"{"ui_defs":["ui/hud_screen.json"]}"#.as_slice(),
+        ),
+        (
+            "ui/hud_screen.json",
+            br#"{"namespace":"hud","hotbar_panel":{"type":"panel"}}"#.as_slice(),
+        ),
+    ])
+    .unwrap();
+    for layer in &pack.ui_layers {
+        catalog.apply_pack(
+            layer
+                .iter()
+                .map(|(path, bytes)| (path.as_str(), bytes.as_slice())),
+        );
+    }
+    assert_eq!(
+        catalog
+            .lookup("hud", "hotbar_panel")
+            .unwrap()
+            .base
+            .as_deref(),
+        Some("pvp.bar")
+    );
+    assert_eq!(
+        catalog.lookup("pvp", "bar").unwrap().props["size"],
+        serde_json::json!([182, 22])
+    );
+    assert!(
+        pack.view
+            .as_ref()
+            .unwrap()
+            .read("textures/gui/gui.png")
+            .is_some()
+    );
+}

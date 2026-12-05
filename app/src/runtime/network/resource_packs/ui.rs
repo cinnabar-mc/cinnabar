@@ -54,11 +54,14 @@ pub(super) fn collect_server_ui(view: &LayeredPackView) -> Option<Arc<ServerUiPa
         ..Default::default()
     };
     for layer in view.layers() {
-        let paths: BTreeSet<_> = layer
-            .files_under("ui/")
-            .iter()
-            .filter(|path| path.ends_with(".json"))
-            .map(|path| (*path).to_owned())
+        let paths: BTreeSet<_> = ["ui/", "UI/"]
+            .into_iter()
+            .flat_map(|prefix| layer.files_under(prefix).into_vec())
+            .filter(|path| {
+                path.rsplit_once('.')
+                    .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("json"))
+            })
+            .map(str::to_owned)
             .chain(declared.iter().cloned())
             .collect();
         let mut files = Vec::new();
