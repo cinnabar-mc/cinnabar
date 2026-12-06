@@ -50,6 +50,8 @@ pub struct TextureSet {
     full_res_sources: crate::atlas::OversizedTextures,
     /// A client part's screen: only portable `textures/` paths, never a URL.
     confined: bool,
+    /// Whether active resource packs may override vanilla hotbar textures.
+    custom_pack_hotbar: bool,
     /// Changes whenever the icons, full-resolution art or installed atlas change.
     revision: Revision,
 }
@@ -87,6 +89,7 @@ impl TextureSet {
             full_res: HashMap::new(),
             full_res_sources: Default::default(),
             confined: false,
+            custom_pack_hotbar: true,
             revision: Default::default(),
         }
     }
@@ -129,11 +132,12 @@ impl TextureSet {
     /// vanilla pack, packed into the `pages` dynamic pages from `page`. The server pack, remote
     /// URLs and paths that leave `textures/` are out of reach.
     pub fn confined(&self, files: &[(String, Vec<u8>)], page: u16, pages: usize) -> Self {
-        let atlas = ServerAtlas::new(files, None, pages)
+        let mut atlas = ServerAtlas::new(files, None, pages)
             .with_fallbacks(self.vanilla.clone(), None)
             .with_carrier(self.carrier.clone())
             .with_builtin_images(self.builtin)
             .with_image_work(self.work.clone());
+        atlas.set_skip_hotbar_pack_overrides(!self.custom_pack_hotbar);
         Self {
             masks: Default::default(),
             atlas: Mutex::new(atlas),
@@ -149,8 +153,31 @@ impl TextureSet {
             full_res: HashMap::new(),
             full_res_sources: Default::default(),
             confined: true,
+            custom_pack_hotbar: self.custom_pack_hotbar,
             revision: Default::default(),
         }
+    }
+
+    /// Whether active packs may override vanilla hotbar sprites.
+    #[must_use]
+    pub fn custom_pack_hotbar(&self) -> bool {
+        self.custom_pack_hotbar
+    }
+
+    /// Toggles pack overrides for vanilla hotbar sprites and invalidates cached paints/layouts.
+    pub fn set_custom_pack_hotbar(&mut self, enabled: bool) -> bool {
+        if self.custom_pack_hotbar == enabled {
+            return false;
+        }
+        self.custom_pack_hotbar = enabled;
+        *self
+            .masks
+            .get_mut()
+            .unwrap_or_else(|poison| poison.into_inner()) = Default::default();
+        self.metadata_base = self.metadata_revision().wrapping_add(1);
+        self.atlas_mut().set_skip_hotbar_pack_overrides(!enabled);
+        self.revision.bump();
+        true
     }
     /// Drawn textures too big for a server page, with their source bytes.
     pub fn oversized(&self) -> crate::atlas::OversizedTextures {
@@ -174,12 +201,13 @@ impl TextureSet {
             .get_mut()
             .unwrap_or_else(|poison| poison.into_inner()) = Default::default();
         self.metadata_base = self.metadata_revision().wrapping_add(1);
-        let atlas = atlas
+        let mut atlas = atlas
             .with_native_sheets(!self.confined)
             .with_fallbacks(self.vanilla.clone(), Some(self.remote.clone()))
             .with_carrier(self.carrier.clone())
             .with_builtin_images(self.builtin)
             .with_image_work(self.work.clone());
+        atlas.set_skip_hotbar_pack_overrides(!self.custom_pack_hotbar);
         if !self.full_res_sources.same(&atlas.oversized()) {
             self.full_res.clear();
             self.full_res_sources = Default::default();
@@ -250,6 +278,10 @@ impl<'a> Textures<'a> {
 
     /// The item icon at `key`, matched case-insensitively against the lowercased icon paths;
     /// only a key with uppercase letters is copied to lowercase it.
+    fn hotbar_pack_blocked(&self, key: &str) -> bool {
+        !self.set.custom_pack_hotbar && assets::HudTextureRole::is_hotbar_texture_key(key)
+    }
+
     fn icon(&self, key: &str) -> Option<IconRef> {
         let icons = &self.set.icons;
         if key.bytes().any(|byte| byte.is_ascii_uppercase()) {
@@ -315,7 +347,9 @@ impl<'a> Textures<'a> {
             let page = self.native_first_page()?.checked_add(offset)?;
             return Some((u16::try_from(page).ok()?, rect));
         }
-        if let Some(art) = self.set.full_res.get(key.as_ref()) {
+        if !self.hotbar_pack_blocked(key.as_ref())
+            && let Some(art) = self.set.full_res.get(key.as_ref())
+        {
             let [u0, v0, u1, v1] = art.uv.map(f32::from);
             return Some((art.page, [u0, v0, u1 - u0, v1 - v0]));
         }
@@ -341,7 +375,8 @@ impl<'a> Textures<'a> {
     /// Frame strips wait for artwork rather than a preview that merges adjacent frames.
     pub fn animation_sprite(&self, path: &str) -> Option<(u16, [f32; 4])> {
         let sprite = self.sprite(path)?;
-        if self.set.full_res.contains_key(texture_key(path)) {
+        let key = texture_key(path);
+        if !self.hotbar_pack_blocked(key) && self.set.full_res.contains_key(key) {
             return Some(sprite);
         }
         let pixels = self.texture(path)?.pixels;
@@ -508,6 +543,9 @@ fn test_carrier() -> Arc<RuntimeUiAssets> {
 #[cfg(test)]
 #[path = "textures/animation_tests.rs"]
 mod animation_tests;
+#[cfg(test)]
+#[path = "textures/hotbar_tests.rs"]
+mod hotbar_tests;
 
 #[cfg(test)]
 mod review_tests {

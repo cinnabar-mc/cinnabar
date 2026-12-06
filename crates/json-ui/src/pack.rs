@@ -80,21 +80,24 @@ impl Catalog {
     /// client does, only paths some `_ui_defs.json` lists load, in sorted order;
     /// first-file partial values are retained and invalid later files are skipped.
     pub fn apply_pack<'a>(&mut self, files: impl IntoIterator<Item = (&'a str, &'a [u8])>) {
-        let files: BTreeMap<&str, &[u8]> = files.into_iter().collect();
-        if let Some(bytes) = files.get(GLOBALS)
-            && let Err(error) =
-                self.load_globals_text(Path::new(GLOBALS), &pack_json::decode_text(bytes))
-        {
-            self.note(format!("pack {GLOBALS}: {error}"));
-        }
-        if let Some(bytes) = files.get(UI_DEFS) {
-            match Self::declared_paths(bytes) {
-                Ok(entries) => self.include_paths(entries),
-                Err(error) => self.note(format!("pack {UI_DEFS}: {error}")),
+        let files: Vec<(&'a str, &'a [u8])> = files.into_iter().collect();
+        for &(path, bytes) in &files {
+            if path.eq_ignore_ascii_case(GLOBALS)
+                && let Err(error) =
+                    self.load_globals_text(Path::new(GLOBALS), &pack_json::decode_text(bytes))
+            {
+                self.note(format!("pack {GLOBALS}: {error}"));
+            }
+            if path.eq_ignore_ascii_case(UI_DEFS) {
+                match Self::declared_paths(bytes) {
+                    Ok(entries) => self.include_paths(entries),
+                    Err(error) => self.note(format!("pack {UI_DEFS}: {error}")),
+                }
             }
         }
-        for (path, bytes) in files {
-            if path == GLOBALS || path == UI_DEFS {
+        let sorted: BTreeMap<&str, &[u8]> = files.into_iter().collect();
+        for (path, bytes) in sorted {
+            if path.eq_ignore_ascii_case(GLOBALS) || path.eq_ignore_ascii_case(UI_DEFS) {
                 continue;
             }
             if self.lists(path) {
@@ -143,14 +146,19 @@ impl Catalog {
         mut visit: impl FnMut(&str, &Map<String, Value>),
     ) {
         let files: BTreeMap<&str, &[u8]> = files.into_iter().collect();
-        let declared = files
-            .get(UI_DEFS)
-            .and_then(|bytes| Self::declared_paths(bytes).ok())
-            .unwrap_or_default();
+        let declared: Vec<String> = files
+            .iter()
+            .filter(|(path, _)| path.eq_ignore_ascii_case(UI_DEFS))
+            .filter_map(|(_, bytes)| Self::declared_paths(bytes).ok())
+            .flatten()
+            .collect();
         for (path, bytes) in files {
-            if !(self.lists(path) || declared.iter().any(|entry| entry == path))
-                || path == GLOBALS
-                || path == UI_DEFS
+            if !(self.lists(path)
+                || declared
+                    .iter()
+                    .any(|entry| entry.eq_ignore_ascii_case(path)))
+                || path.eq_ignore_ascii_case(GLOBALS)
+                || path.eq_ignore_ascii_case(UI_DEFS)
                 || self.file_failed(path)
             {
                 continue;

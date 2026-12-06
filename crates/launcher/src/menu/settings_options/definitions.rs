@@ -570,5 +570,7 @@ settings! {
         [(SettingPanel::Touch, 1)], [], None, None;
     NametagBackgroundOpacity => "nametag_background_opacity", slider("options.nametagBackgroundOpacity", 0, 100, 25),
         [(SettingPanel::VideoCustomization, 15)], [SettingsGroup::Video], None, None;
+    CustomPackHotbar => "custom_pack_hotbar", toggle("Resource Pack Hotbar", true),
+        [(SettingPanel::GlobalResources, 0)], [], None, None;
 
 }

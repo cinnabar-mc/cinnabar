@@ -156,7 +156,9 @@ impl UiPresentationRuntime {
             changed = true;
         }
         changed |= self.set_touch_control_mode(snapshot.0.touch_control_mode());
-        changed | self.screens.chat.settings.set_snapshot(snapshot)
+        let snapshot_changed = self.screens.chat.settings.set_snapshot(snapshot);
+        changed |= self.sync_hotbar_texture_setting();
+        changed | snapshot_changed
     }
 
     /// Borrows the persisted gameplay preferences even while the launcher menu is closed.
