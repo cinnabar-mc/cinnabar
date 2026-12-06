@@ -293,6 +293,7 @@ pub struct ServerAtlas {
     extra: RefCell<BTreeMap<String, Option<Source>>>,
     /// Hotbar pieces sliced lazily from the pack's `textures/gui/gui`.
     gui_sheet_crops: RefCell<BTreeMap<String, Option<Source>>>,
+    gui_sheet_slices: gui_sheet::GuiSheetSlices,
     local_reads: source_reads::SourceReads,
     /// Local vanilla sidecars inherit independently from the texture image.
     extra_sidecars: RefCell<BTreeMap<String, Option<TextureMeta>>>,
@@ -586,7 +587,8 @@ impl ServerAtlas {
             .pack
             .as_ref()
             .is_some_and(|pack| pack.collect_capped(|| self.source_read_limit()))
-            | self.collect_local_source();
+            | self.collect_local_source()
+            | self.collect_gui_sheet_slices();
         if ready {
             self.metadata_revision = self.metadata_revision.wrapping_add(1);
             self.metadata_dirty = true;

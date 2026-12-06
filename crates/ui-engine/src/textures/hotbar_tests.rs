@@ -464,3 +464,135 @@ fn gui_png_only_pack_slices_hotbar_at_hd_scale_and_follows_toggle() {
     assert_eq!(page, 10);
     assert_eq!(sample_page_pixel(&atlas, page, rect), [250, 210, 40, 255]);
 }
+
+#[test]
+fn gui_png_worker_slicing_handles_large_sheets_mixed_case_and_toggle_reenable() {
+    let carrier_page = assets::UiAtlasPage {
+        width: 32,
+        height: 32,
+        rgba8: [12, 34, 56, 255].repeat(32 * 32).into(),
+    };
+    let placements = [
+        assets::UiTexturePlacement {
+            path: "textures/ui/hotbar_0".into(),
+            page: 0,
+            x: 0,
+            y: 0,
+            width: 20,
+            height: 22,
+        },
+        assets::UiTexturePlacement {
+            path: "textures/ui/selected_hotbar_slot".into(),
+            page: 0,
+            x: 0,
+            y: 22,
+            width: 24,
+            height: 10,
+        },
+    ];
+    let bytes = assets::encode_ui_catalog([4; 32], &[carrier_page], &placements, &[], &[]).unwrap();
+    let assets = Arc::new(RuntimeUiAssets::decode(&bytes).unwrap());
+
+    // Build a valid 6x HD (1536x1536) gui.png larger than MAX_PACK_TEXTURE_BYTES (4 MiB).
+    let mut sheet = image::RgbaImage::new(1536, 1536);
+    let mut noise = 0x8a35_7d21u32;
+    for y in 400..1536u32 {
+        for x in 0..1536u32 {
+            let mut rgba = [0u8; 4];
+            for byte in &mut rgba {
+                noise ^= noise << 13;
+                noise ^= noise >> 17;
+                noise ^= noise << 5;
+                *byte = noise as u8;
+            }
+            sheet.put_pixel(x, y, image::Rgba(rgba));
+        }
+    }
+    for y in 0..132u32 {
+        for x in 6..126u32 {
+            sheet.put_pixel(x, y, image::Rgba([25, 195, 90, 255]));
+        }
+    }
+    for y in 132..276u32 {
+        for x in 0..144u32 {
+            sheet.put_pixel(x, y, image::Rgba([240, 180, 30, 255]));
+        }
+    }
+    let mut encoded = std::io::Cursor::new(Vec::new());
+    sheet
+        .write_to(&mut encoded, image::ImageFormat::Png)
+        .unwrap();
+    let encoded = encoded.into_inner();
+    assert!(encoded.len() as u64 > resource_pack::MAX_PACK_TEXTURE_BYTES);
+
+    let pack = resource_pack::test_support::pack_view(&[("textures/gui/gui.png".into(), encoded)]);
+    let mut set = TextureSet::new(1, Arc::new(NoDownloads), ImageWork::default());
+    set.set_atlas(ServerAtlas::new(&[], Some(pack), 4), 10);
+
+    // Non-blocking on initial image_size + require: no vanilla fallback leaks into resident cache.
+    crate::atlas::PACK_READS.with(|reads| reads.borrow_mut().clear());
+    {
+        let mut atlas = set.lock();
+        assert_eq!(atlas.image_size("textures/ui/hotbar_0"), None);
+        atlas.require(["textures/ui/hotbar_0", "textures/ui/selected_hotbar_slot"]);
+        assert!(atlas.placement("textures/ui/hotbar_0").is_none());
+    }
+    assert!(crate::atlas::PACK_READS.with(|reads| reads.borrow().is_empty()));
+
+    // Wait for worker read + background slice_sheet completion and metadata invalidation.
+    let initial_meta = set.metadata_revision();
+    test_time::eventually("large gui.png crops publish from worker", || {
+        let mut atlas = set.lock();
+        atlas.poll_native_images();
+        atlas.require(["textures/ui/hotbar_0", "textures/ui/selected_hotbar_slot"]);
+        atlas.placement("textures/ui/hotbar_0").is_some()
+            && atlas
+                .placement("textures/ui/selected_hotbar_slot")
+                .is_some()
+    });
+    assert!(set.metadata_revision() > initial_meta);
+    assert!(set.lock().take_metadata_changed());
+    {
+        let atlas = set.lock();
+        let view = Textures {
+            assets: &assets,
+            set: &set,
+            atlas: &atlas,
+            images: None,
+        };
+        assert_eq!(
+            atlas.image_size("textures/ui/hotbar_0"),
+            Some([120.0, 132.0])
+        );
+        assert_eq!(
+            atlas.image_size("textures/UI/hotbar_0"),
+            Some([120.0, 132.0])
+        );
+        assert_eq!(view.sprite("textures/ui/hotbar_0").unwrap().0, 10);
+    }
+
+    // Disabling CustomPackHotbar blocks mixed-case and lowercase hotbar keys cleanly.
+    assert!(set.set_custom_pack_hotbar(false));
+    {
+        let atlas = set.lock();
+        assert!(!atlas.has_image("textures/UI/hotbar_0"));
+        assert_eq!(atlas.image_size("textures/UI/hotbar_0"), None);
+        assert!(atlas.sidecar("textures/UI/hotbar_0").is_none());
+    }
+
+    // Re-enabling triggers fresh background slice, publishes readiness, and invalidates metadata.
+    assert!(set.set_custom_pack_hotbar(true));
+    let reenable_meta = set.metadata_revision();
+    assert_eq!(set.lock().image_size("textures/ui/hotbar_0"), None);
+    test_time::eventually(
+        "re-enabled toggle re-slices gui.png asynchronously and invalidates metadata",
+        || {
+            let mut atlas = set.lock();
+            atlas.poll_native_images();
+            atlas.require(["textures/ui/hotbar_0"]);
+            atlas.placement("textures/ui/hotbar_0").is_some()
+        },
+    );
+    assert!(set.metadata_revision() > reenable_meta);
+    assert!(set.lock().take_metadata_changed());
+}

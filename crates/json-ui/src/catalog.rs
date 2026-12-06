@@ -476,14 +476,16 @@ pub(crate) fn parse_ui_defs(path: &Path, text: &str) -> Result<Vec<String>, Load
 
 /// Normalizes Bedrock `_ui_defs.json` path entries (`\` -> `/`, stripping `./` and leading `/`).
 fn normalize_ui_def_path(entry: &str) -> String {
-    let mut normalized = entry.trim().replace('\\', "/");
-    while let Some(rest) = normalized
+    let mut rest = entry.trim();
+    while let Some(next) = rest
         .strip_prefix("./")
-        .or_else(|| normalized.strip_prefix('/'))
+        .or_else(|| rest.strip_prefix(".\\"))
+        .or_else(|| rest.strip_prefix('/'))
+        .or_else(|| rest.strip_prefix('\\'))
     {
-        normalized = rest.to_owned();
+        rest = next;
     }
-    normalized
+    rest.replace('\\', "/")
 }
 
 fn read(path: &Path) -> Result<String, LoadError> {

@@ -986,7 +986,10 @@ fn the_overlay_cache_does_not_keep_compiled_blocks_alive() {
 #[test]
 fn collect_server_ui_loads_mixed_case_ui_normalized_uidx_and_gui_sheet() {
     let view = files_pack(&[
-        ("UI/_ui_defs.json", br#"{"ui_defs":["./custom\\pvp.uidx"]}"#),
+        (
+            "UI/_ui_defs.json",
+            br#"{"ui_defs":["./custom\\pvp.uidx","ui/hud_screen.json"]}"#,
+        ),
         (
             "UI/hud_screen.json",
             br#"{"namespace":"hud","hotbar_panel@pvp.bar":{}}"#,
@@ -999,6 +1002,14 @@ fn collect_server_ui_loads_mixed_case_ui_normalized_uidx_and_gui_sheet() {
     ]);
     let pack = super::collect_server_ui(&view).expect("server ui pack collected");
     assert_eq!(pack.ui_layers.len(), 1);
+    assert_eq!(
+        pack.ui_layers[0]
+            .iter()
+            .filter(|(path, _)| path.eq_ignore_ascii_case("ui/hud_screen.json"))
+            .count(),
+        1,
+        "declared and stored paths differing only by case must be read and retained once"
+    );
     let mut catalog = json_ui::Catalog::from_files([
         ("ui/_global_variables.json", b"{}".as_slice()),
         (

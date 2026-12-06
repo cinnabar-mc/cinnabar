@@ -239,7 +239,9 @@ impl HudTextureRole {
     pub fn from_hotbar_texture_key(key: &str) -> Option<Self> {
         Self::HOTBAR_ROLES.into_iter().find(|role| {
             let path = role.source_path();
-            path.strip_suffix(".png").unwrap_or(path) == key
+            path.strip_suffix(".png")
+                .unwrap_or(path)
+                .eq_ignore_ascii_case(key)
         })
     }
 
@@ -734,6 +736,14 @@ mod tests {
             );
         }
         assert!(!HudTextureRole::is_hotbar_texture_key("textures/ui/heart"));
+        assert_eq!(
+            HudTextureRole::from_hotbar_texture_key("textures/UI/hotbar_0"),
+            Some(HudTextureRole::Hotbar0)
+        );
+        assert!(HudTextureRole::is_hotbar_texture_key(
+            "TEXTURES/UI/Selected_Hotbar_Slot"
+        ));
+        assert!(!HudTextureRole::is_hotbar_texture_key("textures/UI/heart"));
         assert_eq!(
             HudTextureRole::HotbarStartCap.gui_sheet_crop(),
             Some([0, 0, 1, 22])

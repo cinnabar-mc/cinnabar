@@ -27,6 +27,7 @@ impl ServerAtlas {
         self.frames.clear_loaded();
         self.extra.get_mut().clear();
         self.gui_sheet_crops.get_mut().clear();
+        self.gui_sheet_slices = Default::default();
         self.extra_sidecars.get_mut().clear();
         self.loading_remote.get_mut().clear();
         self.untracked_remote.set(false);

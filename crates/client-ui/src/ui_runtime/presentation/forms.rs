@@ -576,6 +576,7 @@ impl UiPresentationRuntime {
             return false;
         }
         self.screens.hud.invalidate_textures();
+        self.screens.containers.invalidate_textures();
         self.sync_server_ui_pages();
         true
     }

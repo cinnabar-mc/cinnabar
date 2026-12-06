@@ -122,7 +122,7 @@ fn declared_paths_accept_comments_and_sort_duplicates() {
     );
     assert_eq!(
         Catalog::declared_paths(
-            br#"{"ui_defs": ["./custom\\hud.uidx", "/ui/pvp.uidx", "./ui/pvp.uidx"]}"#
+            br#"{"ui_defs": ["/.\\./custom\\hud.uidx", "/ui/pvp.uidx", "./ui/pvp.uidx", "///ui/pvp.uidx"]}"#
         )
         .unwrap(),
         ["custom/hud.uidx", "ui/pvp.uidx"]
