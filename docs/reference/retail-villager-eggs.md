@@ -22,6 +22,19 @@ registered named egg or a reviewed legacy selector; unrelated custom actors do
 not gain invented item routes. The generated actor-selector facts cover every
 spawn-egg actor in the pinned protocol.
 
+Registered custom actor eggs also resolve at runtime when the pack omits
+`textures/item_texture.json`. The merged pack atlas wins per variant; otherwise
+the generated pinned `spawn_egg` array supplies legacy art, and
+`base_color`/`overlay_color` composite the shared mask. Higher pack layers
+replace whole declarations, and equal engine versions with different art draw
+nothing. Regenerate the pinned array facts from the existing item atlas with:
+
+```sh
+python3 tools/fixturegen/generate_spawn_egg_atlas.py /path/to/textures/item_texture.json --check
+```
+
+The generator reads the atlas in place and never copies it.
+
 Regressions cover current villager artwork even when a legacy definition is
 present, actor version selection, authored aliases and indices, and server-named
 NPC eggs through runtime icon rasterization. Optional installed-pack fixtures
