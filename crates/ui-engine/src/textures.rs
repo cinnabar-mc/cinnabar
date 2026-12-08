@@ -276,12 +276,13 @@ impl<'a> Textures<'a> {
             })
     }
 
-    /// The item icon at `key`, matched case-insensitively against the lowercased icon paths;
-    /// only a key with uppercase letters is copied to lowercase it.
+    /// Whether the custom pack hotbar setting keeps pack art off `key`.
     fn hotbar_pack_blocked(&self, key: &str) -> bool {
         !self.set.custom_pack_hotbar && assets::HudTextureRole::is_hotbar_texture_key(key)
     }
 
+    /// The item icon at `key`, matched case-insensitively against the lowercased icon paths;
+    /// only a key with uppercase letters is copied to lowercase it.
     fn icon(&self, key: &str) -> Option<IconRef> {
         let icons = &self.set.icons;
         if key.bytes().any(|byte| byte.is_ascii_uppercase()) {
@@ -496,17 +497,17 @@ impl TextureSource for Textures<'_> {
 }
 
 /// Ui json sometimes spells a texture with its file extension; sources key it
-/// without one. A URL keeps its whole spelling.
+/// without one. A mixed-case hotbar path takes its vanilla spelling, and a URL keeps its own.
 pub fn texture_key(path: &str) -> &str {
     if is_remote(path) {
         return path;
     }
     for extension in [".png", ".jpg", ".jpeg", ".tga"] {
         if let Some(stem) = path.strip_suffix(extension) {
-            return stem;
+            return crate::atlas::gui_sheet::canonical_key(stem);
         }
     }
-    path
+    crate::atlas::gui_sheet::canonical_key(path)
 }
 
 /// Downloads that never resolve.

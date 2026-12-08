@@ -176,24 +176,34 @@ fn slice_sheet(bytes: &[u8], cancelled: &AtomicBool) -> Option<BTreeMap<String, 
         let mut encoded = Vec::new();
         let encoder =
             PngEncoder::new_with_quality(&mut encoded, CompressionType::Fast, FilterType::NoFilter);
-        if region
-            .write_with_encoder(encoder)
-            .ok()
-            .and_then(|()| source(encoded.into()))
-            .is_some_and(|cropped| {
-                let path = role.source_path();
-                let stem = path.strip_suffix(".png").unwrap_or(path);
-                crops.insert(stem.to_owned(), cropped);
-                true
-            })
-        {}
+        if region.write_with_encoder(encoder).is_err() {
+            continue;
+        }
+        if let Some(cropped) = source(encoded.into()) {
+            crops.insert(role_stem(role).to_owned(), cropped);
+        }
     }
     Some(crops)
 }
 
+/// The extensionless texture key `role` draws from.
+fn role_stem(role: assets::HudTextureRole) -> &'static str {
+    let path = role.source_path();
+    path.strip_suffix(".png").unwrap_or(path)
+}
+
 fn canonical_hotbar_stem(key: &str) -> Option<&'static str> {
-    let path = assets::HudTextureRole::from_hotbar_texture_key(key)?.source_path();
-    Some(path.strip_suffix(".png").unwrap_or(path))
+    assets::HudTextureRole::from_hotbar_texture_key(key).map(role_stem)
+}
+
+/// Respells a mixed-case hotbar key as the vanilla one, so every layer finds it under one key;
+/// other keys stay as written.
+pub(crate) fn canonical_key(key: &str) -> &str {
+    if key.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        canonical_hotbar_stem(key).unwrap_or(key)
+    } else {
+        key
+    }
 }
 
 fn store_hotbar_crops(
@@ -201,8 +211,7 @@ fn store_hotbar_crops(
     decoded: Option<&BTreeMap<String, Source>>,
 ) {
     for role in assets::HudTextureRole::HOTBAR_ROLES {
-        let path = role.source_path();
-        let stem = path.strip_suffix(".png").unwrap_or(path);
+        let stem = role_stem(role);
         let value = decoded.and_then(|crops| crops.get(stem)).cloned();
         cache.insert(stem.to_owned(), value);
     }

@@ -596,3 +596,85 @@ fn gui_png_worker_slicing_handles_large_sheets_mixed_case_and_toggle_reenable() 
     assert!(set.metadata_revision() > reenable_meta);
     assert!(set.lock().take_metadata_changed());
 }
+
+#[test]
+fn mixed_case_hotbar_paths_draw_the_vanilla_sprite_or_the_packs_own_image() {
+    let png = |width, height, rgba| {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(width, height, image::Rgba(rgba))
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        bytes.into_inner()
+    };
+    let carrier_page = assets::UiAtlasPage {
+        width: 32,
+        height: 32,
+        rgba8: [12, 34, 56, 255].repeat(32 * 32).into(),
+    };
+    let placements = [assets::UiTexturePlacement {
+        path: "textures/ui/hotbar_0".into(),
+        page: 0,
+        x: 4,
+        y: 6,
+        width: 20,
+        height: 22,
+    }];
+    let bytes = assets::encode_ui_catalog([5; 32], &[carrier_page], &placements, &[], &[]).unwrap();
+    let assets = Arc::new(RuntimeUiAssets::decode(&bytes).unwrap());
+    let files = vec![
+        (
+            "textures/gui/gui.png".to_owned(),
+            png(256, 256, [1, 2, 3, 255]),
+        ),
+        (
+            "textures/UI/Hotbar_0.png".to_owned(),
+            png(40, 44, [200, 10, 10, 255]),
+        ),
+    ];
+    let view = resource_pack::test_support::pack_view(&files);
+    let mut set = TextureSet::new(1, Arc::new(NoDownloads), ImageWork::inline());
+
+    for atlas in [
+        ServerAtlas::new(&files, None, 2),
+        ServerAtlas::new(&[], Some(view), 2),
+    ] {
+        set.set_custom_pack_hotbar(true);
+        set.set_atlas(atlas, 10);
+        for (enabled, page, size) in [(true, 10, [40.0, 44.0]), (false, 1, [20.0, 22.0])] {
+            set.set_custom_pack_hotbar(enabled);
+            for path in [
+                "textures/ui/hotbar_0",
+                "textures/UI/hotbar_0",
+                "textures/UI/Hotbar_0.png",
+            ] {
+                let mut atlas = set.lock();
+                let keys: Vec<String> = Textures {
+                    assets: &assets,
+                    set: &set,
+                    atlas: &atlas,
+                    images: None,
+                }
+                .atlas_keys([path].into_iter())
+                .into_iter()
+                .map(|key| key.into_owned())
+                .collect();
+                atlas.require_current(keys.iter().map(String::as_str));
+                let textures = Textures {
+                    assets: &assets,
+                    set: &set,
+                    atlas: &atlas,
+                    images: None,
+                };
+                assert!(!textures.missing(path), "{path} enabled={enabled}");
+                let (drawn, rect) = textures.sprite(path).expect(path);
+                assert_eq!(drawn, page, "{path} enabled={enabled}");
+                assert_eq!([rect[2], rect[3]], size, "{path} enabled={enabled}");
+                assert_eq!(
+                    textures.texture(path).unwrap().pixels,
+                    size.map(f64::from),
+                    "{path} enabled={enabled}"
+                );
+            }
+        }
+    }
+}

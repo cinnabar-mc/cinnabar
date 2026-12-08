@@ -26,7 +26,7 @@ use crate::sources::{ImageWork, LocalPack, RemoteSource, is_remote};
 mod fallbacks;
 pub(crate) mod fitted;
 mod frame_sidecars;
-mod gui_sheet;
+pub(crate) mod gui_sheet;
 pub mod jobs;
 mod local_sources;
 mod outlines;
@@ -73,14 +73,14 @@ impl PackTextures {
         let paths = view.list("");
         for &path in &paths {
             if let Some(stem) = path.strip_suffix(".json") {
-                sidecars.insert(stem.to_owned(), path.to_owned());
+                sidecars.insert(gui_sheet::canonical_key(stem).to_owned(), path.to_owned());
             }
         }
         // `.png` wins over `.tga` and `.jpg`, so it inserts last.
         for extension in IMAGE_EXTENSIONS.iter().rev() {
             for &path in &paths {
                 if let Some(stem) = path.strip_suffix(extension) {
-                    images.insert(stem.to_owned(), path.to_owned());
+                    images.insert(gui_sheet::canonical_key(stem).to_owned(), path.to_owned());
                 }
             }
         }
@@ -438,7 +438,7 @@ impl ServerAtlas {
         let sidecars = files
             .iter()
             .filter_map(|(path, bytes)| {
-                let stem = path.strip_suffix(".json")?;
+                let stem = gui_sheet::canonical_key(path.strip_suffix(".json")?);
                 let value = pack_json::parse_jsonc(bytes).ok()?;
                 Some((stem.to_owned(), parse_texture_meta(&value)?))
             })
@@ -451,7 +451,10 @@ impl ServerAtlas {
                 .filter_map(move |(path, bytes)| Some((path.strip_suffix(extension)?, bytes)))
         });
         let sources = ranked
-            .filter_map(|(stem, bytes)| Some((stem.to_owned(), source(bytes.as_slice().into())?)))
+            .filter_map(|(stem, bytes)| {
+                let key = gui_sheet::canonical_key(stem).to_owned();
+                Some((key, source(bytes.as_slice().into())?))
+            })
             .collect::<BTreeMap<_, _>>();
         let frames = frame_sidecars::FrameSidecars::new(files, view.clone());
         let pack = view.map(PackTextures::index);

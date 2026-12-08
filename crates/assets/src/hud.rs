@@ -333,8 +333,8 @@ impl HudTextureRole {
         }
     }
 
-    /// The pinned `[x, y, width, height]` region within [`CLASSIC_GUI_SHEET`]
-    /// (`textures/gui/gui.png`) in 256x256 sheet coordinates for hotbar sprites.
+    /// The pinned `[x, y, width, height]` region within [`Self::GUI_SHEET`]
+    /// in 256x256 sheet coordinates for hotbar sprites.
     #[must_use]
     pub const fn gui_sheet_crop(self) -> Option<[u32; 4]> {
         match self {

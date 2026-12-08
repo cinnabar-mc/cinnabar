@@ -30,7 +30,8 @@ impl FrameSidecars {
             inline: files
                 .iter()
                 .filter_map(|(path, bytes)| {
-                    Some((path.strip_suffix(".json")?.to_owned(), parse(bytes)?))
+                    let key = super::gui_sheet::canonical_key(path.strip_suffix(".json")?);
+                    Some((key.to_owned(), parse(bytes)?))
                 })
                 .collect(),
             pack,
