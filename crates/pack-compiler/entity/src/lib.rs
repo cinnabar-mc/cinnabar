@@ -27,7 +27,7 @@ pub use entity::materials::list::{
     resolve_material_lists,
 };
 pub use entity::{
-    BlockMolang, BlockStateValue, CompileReferenceOutcome, EntityAssetCompilation,
+    BlockMolang, BlockStateValue, CompileReferenceOutcome, EngineVersion, EntityAssetCompilation,
     EntityPackCompilation, EntityPackSkips, EquipmentBindingDependencies, EquipmentRasterDrops,
     EquipmentRasterRefusal, FallbackReason, GenericSpawnEggSelector, ItemTagMolang,
     MAX_PACK_ENTITY_BYTES, MAX_PACK_ENTITY_SOURCES, RejectReason, compile_entity_assets,
@@ -38,7 +38,8 @@ pub use entity::{
     compile_item_attack_timings, compile_item_foods, compile_item_use_durations,
     compile_item_use_profiles, compile_molang_expression, compile_vanilla_entity_refs,
     decode_equipment_raster, generic_spawn_egg_selectors, has_entity_animation_roots,
-    load_vanilla_entity_definitions, missing_equipment_bindings, select_entity_geometry,
+    load_vanilla_entity_definitions, minimum_engine_version, missing_equipment_bindings,
+    select_entity_geometry, target_engine_version,
 };
 pub use icon::{
     CompiledIconCarrier, IconCompileReport, compile_icon_assets, compile_icon_assets_with_blocks,

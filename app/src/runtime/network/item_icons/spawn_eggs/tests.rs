@@ -450,7 +450,7 @@ fn ambiguous_layers_suppress_lower_art_until_a_later_definition_replaces_them() 
 /// Within one layer the highest supported engine version wins and a tie is ambiguous.
 #[test]
 fn engine_versions_select_one_definition_per_layer() {
-    let versioned = |path: &'static str, version: &str, index: u32| {
+    let versioned = |path: &'static str, version: serde_json::Value, index: u32| {
         (
             path,
             serde_json::to_vec(&json!({
@@ -475,23 +475,31 @@ fn engine_versions_select_one_definition_per_layer() {
         ("textures/items/pack_three.png", png(2, 2, [3, 0, 0, 255])),
         ("textures/items/pack_24.png", png(2, 2, [24, 0, 0, 255])),
     ];
-    let mut files = base.to_vec();
-    files.push(versioned("entity/a_low.json", "1.0.0", 3));
-    files.push(versioned("entity/b_high.json", "1.10.0", 24));
-    let icons = compile_session_icons(
-        &stack(&[&files]),
-        &[registered("test:actor")],
-        BlockIcons::default(),
-    )
-    .expect("icons");
-    assert_eq!(
-        icon(&icons, "test:actor_spawn_egg"),
-        [24, 0, 0, 255].repeat(4)
-    );
+    for (low, high) in [
+        (json!("1.8.0"), json!("1.10.0")),
+        (json!([1, 8, 0]), json!([1, 10, 0])),
+        (json!("1.8"), json!([1, 10, 0])),
+    ] {
+        let mut files = base.to_vec();
+        files.push(versioned("entity/a_low.json", low, 3));
+        files.push(versioned("entity/b_high.json", high.clone(), 24));
+        files.push(versioned("entity/c_new.json", json!([999, 0, 0]), 3));
+        let icons = compile_session_icons(
+            &stack(&[&files]),
+            &[registered("test:actor")],
+            BlockIcons::default(),
+        )
+        .expect("icons");
+        assert_eq!(
+            icon(&icons, "test:actor_spawn_egg"),
+            [24, 0, 0, 255].repeat(4),
+            "{high}"
+        );
+    }
 
     let mut files = base.to_vec();
-    files.push(versioned("entity/a.json", "1.10.0", 3));
-    files.push(versioned("entity/b.json", "1.10.0", 24));
+    files.push(versioned("entity/a.json", json!("1.10.0"), 3));
+    files.push(versioned("entity/b.json", json!("1.10.0"), 24));
     assert!(
         compile_session_icons(
             &stack(&[&files]),

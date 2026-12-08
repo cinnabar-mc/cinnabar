@@ -15,6 +15,7 @@ use std::{
 use assets::icon::{SpawnEggAtlas, spawn_egg_atlas};
 use assets::texture::policy::MAX_SUBSCRIBER_BYTES;
 use client_ui::ui_runtime::presentation::SessionIcon;
+use pack_entity_compiler::{EngineVersion, minimum_engine_version, target_engine_version};
 use pack_runtime::pack_textures::{DecodedTexture, parse_pack_json};
 use resource_pack::LayeredPackView;
 use serde_json::Value;
@@ -23,7 +24,7 @@ use super::{MAX_SESSION_ICONS, icon, images, vanilla};
 
 /// One actor's spawn egg declaration after layer and engine-version selection.
 struct ActorEgg {
-    minimum: [u32; 3],
+    minimum: Option<EngineVersion>,
     egg: Option<Value>,
 }
 
@@ -131,7 +132,9 @@ fn actors(
     registered: &HashSet<Arc<str>>,
     selectors: &[(u32, Box<str>)],
 ) -> BTreeMap<Box<str>, ActorEgg> {
-    let supported = supported_version();
+    let Ok(supported) = target_engine_version().map(Some) else {
+        return BTreeMap::new();
+    };
     let selector_actors = selectors
         .iter()
         .map(|(_, actor)| actor.as_ref())
@@ -162,9 +165,7 @@ fn actors(
             {
                 continue;
             }
-            let Some(minimum) = engine_version(description.get("min_engine_version")) else {
-                continue;
-            };
+            let minimum = minimum_engine_version(&document);
             if minimum > supported {
                 continue;
             }
@@ -205,27 +206,6 @@ fn actors(
         }
     }
     actors
-}
-
-/// Parses the client's pinned engine version, or `0.0.0` so unreadable pins draw no art.
-fn supported_version() -> [u32; 3] {
-    let text = assets::vanilla_source().tag.trim_start_matches('v');
-    parse_version(text).unwrap_or([0; 3])
-}
-
-/// Parses an actor's `min_engine_version`, which an absent field leaves at `0.0.0`.
-fn engine_version(value: Option<&Value>) -> Option<[u32; 3]> {
-    parse_version(value.and_then(Value::as_str).unwrap_or("0.0.0"))
-}
-
-/// Parses the first three dot-separated version components.
-fn parse_version(text: &str) -> Option<[u32; 3]> {
-    let mut components = text.split('.');
-    let mut version = [0; 3];
-    for component in &mut version {
-        *component = components.next()?.parse().ok()?;
-    }
-    Some(version)
 }
 
 /// Draws the egg: a valid colour pair composites the shared mask, otherwise `texture` and
