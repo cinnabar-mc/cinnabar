@@ -385,10 +385,10 @@ fn tip_controller_input_outlives_default_animation_until_explicit_clear() {
         .session
         .hud
         .set_tip(Arc::from("Persistent array list"), 1, 100);
-    fixture.frame.now_millis = 100;
+    fixture.now = 100;
     fixture.check(&mut cache);
     fixture.runtime.session.hud.expire(30_000);
-    fixture.frame.now_millis = 30_000;
+    fixture.now = 30_000;
     fixture.check(&mut cache);
     assert!(
         fixture.runtime.hud().tip().is_none(),
