@@ -39,6 +39,9 @@ pub(crate) struct MemberRange {
     /// Offset from the start of the container's inflated bytes.
     pub(crate) offset: u64,
     pub(crate) container: Arc<ContainerEntry>,
+    /// Archived path, which names the member's key, when it overrides a file spelled
+    /// differently.
+    pub(crate) respelled_from: Option<Box<str>>,
 }
 
 #[derive(Clone, Debug)]

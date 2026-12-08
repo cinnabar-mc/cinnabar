@@ -363,6 +363,46 @@ fn pack_optimizer_deduplicated_members_meet_the_declared_byte_limit() {
 }
 
 #[test]
+fn pack_optimizer_path_limit_ignores_the_zip_wrapper() {
+    let longest = "d".repeat(super::BRARCHIVE_MAX_PATH_BYTES - "/item.png".len());
+    for (directory, skipped) in [(longest.clone(), 0), (format!("{longest}d"), 1)] {
+        let container = format!("wrapper/__brarchive/{directory}");
+        let pack = admit_repeated_members(&container, "item.png", 1, b"png").unwrap();
+        assert_eq!(pack.skipped_entries(), skipped);
+    }
+}
+
+#[test]
+fn packs_over_the_stack_budget_are_rejected_before_inflating_containers() {
+    let container = format!("__brarchive/textures{}", super::BRARCHIVE_EXTENSION);
+    let archive = zip_files(&[
+        ("manifest.json", manifest("").as_bytes()),
+        (&container, b"container"),
+    ]);
+    let admit = |declared_left| {
+        let caches = AdmissionCaches {
+            declared_left,
+            ..AdmissionCaches::default()
+        };
+        let result = validate_archive_parts_cached(
+            PACK_ID,
+            "",
+            archive.clone(),
+            None,
+            None,
+            caches.clone(),
+            IdentityPolicy::Manifest(Version([1, 2, 3])),
+        );
+        (result.map(|_| ()), caches.containers.retained_bytes())
+    };
+    assert_eq!(
+        admit(1),
+        (Err(AdmissionError::StackDeclaredSizeTooLarge), 0)
+    );
+    assert_eq!(admit(MAX_DECLARED_BYTES_PER_STACK), (Ok(()), 9));
+}
+
+#[test]
 fn pack_optimizer_containers_outside_the_pack_root_never_replace_root_files() {
     for name in ["manifest.json", "MANIFEST.JSON", "contents.json"] {
         let pack = admit_repeated_members("__brarchive/wrapper", name, 1, b"replaced")
@@ -471,6 +511,7 @@ fn pack_optimizer_decrypts_archived_members_with_contents_keys() {
     let archive = zip_files(&[
         ("manifest.json", manifest.as_bytes()),
         ("contents.json", &contents),
+        ("textures/Item_Texture.json", b"loose"),
         (
             "__brarchive/textures.brarchive",
             &brarchive(&[("item_texture.json", &archived)]),
@@ -491,6 +532,11 @@ fn pack_optimizer_decrypts_archived_members_with_contents_keys() {
             .unwrap()
             .as_ref(),
         b"{\"texture_data\":{}}"
+    );
+    assert_eq!(
+        pack.files_under("textures/").as_ref(),
+        ["textures/Item_Texture.json"],
+        "an override keeps the listed path but uses the archived path's key"
     );
 }
 
