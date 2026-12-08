@@ -479,8 +479,8 @@ fn keyboard<C: ChatClipboard>(
 }
 
 /// What a key press types into a selected edit box, as vanilla's edit box takes it: Backspace
-/// and Enter (or a software keyboard's Return text) as their control characters, Ctrl+V the clipboard, anything else its text without
-/// control characters.
+/// and Enter (or a software keyboard's Return text) as their control characters, Ctrl+V the
+/// clipboard, anything else its text without control characters.
 pub fn typed_text(key: KeyboardKey, text: Option<&str>, control: bool) -> Option<String> {
     typed_text_from(key, text, control, MAX_PASTE_BYTES, &mut PlatformClipboard)
 }

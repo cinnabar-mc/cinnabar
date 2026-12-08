@@ -855,7 +855,7 @@ impl UiRuntime {
         screen.container_scroll_drag = None;
         screen.hover = None;
         screen.pointer.reset();
-        screen.release_text_field();
+        screen.cancel_text_field_press();
         if !open {
             screen.book = None;
         }

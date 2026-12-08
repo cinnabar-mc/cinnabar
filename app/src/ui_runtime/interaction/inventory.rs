@@ -227,7 +227,7 @@ pub(super) fn apply_inventory_pointer(
         runtime.screen_state_mut().container_close_armed = false;
         runtime.screen_state_mut().container_scroll_drag = None;
         runtime.screen_state_mut().pointer.reset();
-        runtime.screen_state_mut().release_text_field();
+        runtime.screen_state_mut().cancel_text_field_press();
         return;
     };
     let Ok(point) = UiPoint::new(position.x, position.y) else {
@@ -236,7 +236,7 @@ pub(super) fn apply_inventory_pointer(
         runtime.screen_state_mut().container_close_armed = false;
         runtime.screen_state_mut().container_scroll_drag = None;
         runtime.screen_state_mut().pointer.reset();
-        runtime.screen_state_mut().release_text_field();
+        runtime.screen_state_mut().cancel_text_field_press();
         return;
     };
     let physical_size = [window.physical_width(), window.physical_height()];

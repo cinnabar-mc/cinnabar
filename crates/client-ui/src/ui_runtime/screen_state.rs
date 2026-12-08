@@ -64,8 +64,8 @@ pub struct ScreenState {
     keyboard_activation: u64,
     /// A tap outside hides the keyboard while this editor retains hardware focus.
     dismissed_field: Option<FieldKind>,
-    /// The keyboard state a held press keeps, so the screen cannot move under a drag.
-    held_keyboard: Option<Option<u64>>,
+    /// The press whose keyboard change waits for its release.
+    held_press: Option<HeldPress>,
     window: Option<u64>,
     creative_filter: std::sync::Arc<std::sync::Mutex<Option<CreativeFilterCache>>>,
 }
@@ -107,6 +107,16 @@ impl CrafterView {
             _ => None,
         };
     }
+}
+
+/// A primary press on a container screen.
+#[derive(Debug, Clone)]
+struct HeldPress {
+    /// The keyboard activation when it started.
+    keyboard: Option<u64>,
+    on_field: bool,
+    /// The editor focused when it started.
+    focused: Option<FieldKind>,
 }
 
 impl ScreenState {
@@ -177,34 +187,46 @@ impl ScreenState {
         self.focused_field_kind().is_some()
     }
 
-    /// A press outside an editor dismisses the software keyboard. Hardware focus is separate.
-    /// The keyboard itself changes at [`Self::release_text_field`].
+    /// Starts a press on or outside an editor. The keyboard keeps its state until the release,
+    /// so the screen cannot move under a drag.
     pub fn press_text_field(&mut self, on_field: bool) {
-        self.held_keyboard = None;
-        self.held_keyboard = Some(self.keyboard_activation());
-        if on_field {
+        self.held_press = None;
+        self.held_press = Some(HeldPress {
+            keyboard: self.keyboard_activation(),
+            on_field,
+            focused: self.focused_field_kind(),
+        });
+    }
+
+    /// Completes the press: on an editor it requests the software keyboard, outside it
+    /// dismisses the keyboard. Hardware focus is separate.
+    pub fn release_text_field(&mut self) {
+        let Some(press) = self.held_press.take() else {
+            return;
+        };
+        if press.on_field {
             self.keyboard_activation = self.keyboard_activation.wrapping_add(1);
             self.dismissed_field = None;
         } else {
-            self.dismissed_field = self.focused_field_kind();
+            self.dismissed_field = press.focused;
         }
     }
 
-    /// Ends the press, letting the keyboard follow the focused editor again.
-    pub fn release_text_field(&mut self) {
-        self.held_keyboard = None;
+    /// Drops a cancelled press without changing the keyboard.
+    pub fn cancel_text_field_press(&mut self) {
+        self.held_press = None;
     }
 
     /// Whether a press still holds the keyboard state.
     pub(super) fn text_field_held(&self) -> bool {
-        self.held_keyboard.is_some()
+        self.held_press.is_some()
     }
 
     /// A focused editor requests the keyboard until the user dismisses it. Turning a book's
     /// page keeps the dismissal.
     pub fn keyboard_activation(&self) -> Option<u64> {
-        if let Some(held) = self.held_keyboard {
-            return held;
+        if let Some(press) = &self.held_press {
+            return press.keyboard;
         }
         let field = self.focused_field_kind()?;
         let dismissed = match (self.dismissed_field, field) {
@@ -216,7 +238,7 @@ impl ScreenState {
 
     /// A new screen does not inherit the previous screen's keyboard dismissal.
     pub(super) fn reset_field_keyboard(&mut self) {
-        self.held_keyboard = None;
+        self.held_press = None;
         self.dismissed_field = None;
     }
 
@@ -405,6 +427,23 @@ mod tests {
                 .keyboard_activation()
                 .is_some_and(|next| Some(next) != open)
         );
+    }
+
+    #[test]
+    fn a_cancelled_press_leaves_the_keyboard_as_it_was() {
+        let mut state = ScreenState {
+            search_focused: true,
+            ..ScreenState::default()
+        };
+        let open = state.keyboard_activation();
+        state.press_text_field(false);
+        state.cancel_text_field_press();
+        assert_eq!(state.keyboard_activation(), open);
+        state.press_text_field(false);
+        state.release_text_field();
+        state.press_text_field(true);
+        state.cancel_text_field_press();
+        assert_eq!(state.keyboard_activation(), None);
     }
 
     #[test]
