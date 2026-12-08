@@ -20,7 +20,6 @@ use bevy::{
             AccumulatedMouseMotion, AccumulatedMouseScroll, MouseButtonInput, MouseScrollUnit,
             MouseWheel,
         },
-        touch::Touches,
     },
     math::Vec2,
     prelude::{

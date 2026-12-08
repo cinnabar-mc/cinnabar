@@ -419,6 +419,11 @@ impl ChatScreen {
         self.pointer = None;
     }
 
+    /// Whether the last frame drew the open chat.
+    pub fn drawn(&self) -> bool {
+        self.open
+    }
+
     /// What a press at the window-logical `position` hits on the open chat.
     pub fn hit_test(&self, position: UiPoint) -> Option<ChatHit> {
         self.hits

@@ -52,7 +52,8 @@ impl ChatTouch {
         *self = Self::default();
     }
 
-    /// Returns a completed tap or moves the history, retaining the first finger's ownership.
+    /// Returns a completed tap or moves the history, retaining the first finger's ownership. Only
+    /// a finger that lands while `dismiss_on_background` can dismiss chat.
     pub(super) fn drive(
         &mut self,
         touches: &Touches,
@@ -188,6 +189,7 @@ mod tests {
             })
             .add_systems(PreUpdate, touch_screen_input_system)
             .add_systems(Update, drive);
+        assert!(!app.world().resource::<Fixture>().presentation.chat_drawn());
         step(&mut app, 1, TouchPhase::Started, 30.0);
         step(&mut app, 2, TouchPhase::Started, 60.0);
         step(&mut app, 2, TouchPhase::Ended, 60.0);
@@ -200,9 +202,12 @@ mod tests {
         step(&mut app, 4, TouchPhase::Started, 30.0);
         step(&mut app, 4, TouchPhase::Ended, 30.0);
         assert_eq!(app.world().resource::<Fixture>().taps.len(), 1);
+        step(&mut app, 9, TouchPhase::Started, 30.0);
         app.world_mut()
             .resource_mut::<Fixture>()
             .dismiss_on_background = true;
+        step(&mut app, 9, TouchPhase::Ended, 30.0);
+        assert_eq!(app.world().resource::<Fixture>().dismissals, 0);
         step(&mut app, 5, TouchPhase::Started, 30.0);
         assert_eq!(app.world().resource::<Fixture>().dismissals, 0);
         step(&mut app, 5, TouchPhase::Moved, 95.0);

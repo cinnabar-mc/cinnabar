@@ -114,11 +114,13 @@ pub(crate) fn drive_chat_ui_actions(
     {
         presses.push(position);
     }
+    // The tap that opens chat lands before chat draws, so it cannot dismiss it.
+    let dismissable = cfg!(target_os = "ios") && presentation.chat_drawn();
     match gesture.drive(
         &touch_input.touches,
         &touch_events,
         &mut presentation,
-        cfg!(target_os = "ios"),
+        dismissable,
     ) {
         Some(touch::ChatTouchAction::Dismiss) => {
             runtime.dismiss_chat();

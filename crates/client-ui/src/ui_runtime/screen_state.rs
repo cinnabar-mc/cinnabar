@@ -230,13 +230,24 @@ impl ScreenState {
         }
     }
 
-    /// Drops a press that was no tap. An editor it focused leaves a closed keyboard closed; one
-    /// it unfocused takes no text, so its keyboard closes.
+    /// Drops a press that was no tap. An editor it focused leaves a closed keyboard closed.
     pub fn cancel_text_field_press(&mut self) {
-        if let Some(press) = self.held_press.take()
-            && press.keyboard.is_none()
-        {
+        self.cancel_press(launcher::TOUCH_PRIMARY);
+    }
+
+    /// With a software keyboard, an anvil name the press unfocused also takes its focus back, so
+    /// dragging items leaves the keyboard open.
+    fn cancel_press(&mut self, software_keyboard: bool) {
+        let Some(press) = self.held_press.take() else {
+            return;
+        };
+        if press.keyboard.is_none() {
             self.dismissed_field = self.focused_field_kind();
+        } else if software_keyboard
+            && press.focused == Some(FieldKind::AnvilName)
+            && !self.text_focused()
+        {
+            self.anvil_focused = true;
         }
     }
 
@@ -450,6 +461,20 @@ mod tests {
                 .keyboard_activation()
                 .is_some_and(|next| Some(next) != open)
         );
+    }
+
+    #[test]
+    fn a_cancelled_press_refocuses_the_anvil_name_only_for_a_software_keyboard() {
+        for software_keyboard in [false, true] {
+            let mut state = ScreenState {
+                anvil_focused: true,
+                ..ScreenState::default()
+            };
+            state.press_text_field(false, [0.0; 2]);
+            state.anvil_focused = false;
+            state.cancel_press(software_keyboard);
+            assert_eq!(state.keyboard_activation().is_some(), software_keyboard);
+        }
     }
 
     #[test]
