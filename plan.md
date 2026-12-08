@@ -237,6 +237,10 @@ acceptance remain incomplete; see the [backend contract](crates/render/src/frame
   World walls preserve the central post outside postless straight pairs, merge those pairs
   to their lower connection height, and use outside-facing UVs. Complete wall material,
   lighting and gallery acceptance remain open.
+- [ ] Qualify weeping and twisting vine placement prediction. The held state is placed
+  locally under (weeping) or on (twisting) a full, non-leaf support or a vine of the same
+  kind. Slabs and other partial supports wait for the server, and full blocks that vanilla
+  rejects, such as invisible bedrock under twisting vines, are not yet excluded.
 - [ ] Predict bed placement. Door and bed items now report a local placement and start the
   repeat delay as native `DoorItem::_useOn` and `BedItem::_tryUseOn` do, but beds are drawn
   only from the server's update: native places both halves and colors them locally, and a
@@ -1381,6 +1385,9 @@ Action-bar controller inputs remain until explicit clear/reset so server control
 without fade animations retain their text. Authored fade animations remain in control
 of visibility, and a new factory creation clock revives a previously destroyed control.
 Each action-bar request starts fresh factory bindings, including when text and creation time repeat.
+Tip-text controller inputs likewise remain until explicit clear/reset, so server controls
+whose pack removes the native fade keep their text. Authored tip fade animations remain in
+control of visibility.
 Matched native controller timing and rendered server HUD qualification remain incomplete.
 Gameplay mouse capture resumes after focus or occlusion returns when it was active
 before switching away. Screen ownership and focus-loss input clearing remain in effect;
@@ -2262,6 +2269,7 @@ Flathub submission remain incomplete.
   soft-keyboard entry and keyboard overlap remain unverified. Chat requests the iOS software
   keyboard. Shader packs compile on a background thread on iOS, with cooperative heap and
   time checks; compiler faults can terminate the app. Device acceptance of this path remains open.
+  The game window attaches to a single UIKit scene to support iPhone Duo display changes.
   On-device first-run preparation,
   native crash capture, clipboard, link opening, local worlds and mods (no JIT) remain
   unavailable.

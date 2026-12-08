@@ -3,7 +3,7 @@
 # the app as a static archive. The app ships the shared resources only: no prep kit (iOS runs no
 # helper executables) and no game assets; add-assets.py injects a user's own compiled carriers.
 #
-# Needs macOS with the Xcode major runtime.json pins (an /Applications/Xcode_<major>*.app is
+# Needs macOS with the Xcode version runtime.json pins (/Applications/Xcode_<version>.app is
 # selected when present), the aarch64-apple-ios Rust target, Go, zip and librsvg or ImageMagick.
 # CINNABAR_IOS_PROFILE picks the Cargo profile (release). The IPA is signed ad hoc only:
 # sideloading tools sign it with the installer's identity.
@@ -30,16 +30,12 @@ product="$(sed -n '/macro_rules! product_name/,/^}/s/^[[:space:]]*"\([^"]*\)"$/\
 version="$(version_of)"
 [[ -n "$product" ]] || { echo 'cannot read the launcher product name' >&2; exit 1; }
 
-# The newest side-by-side install of the pinned Xcode major, as CI images name them.
-shopt -s nullglob
-installed=(/Applications/Xcode_"$xcode".app /Applications/Xcode_"$xcode".*.app)
-shopt -u nullglob
-if ((${#installed[@]})); then
-    DEVELOPER_DIR="$(printf '%s\n' "${installed[@]}" | sort -V | tail -n 1)/Contents/Developer"
-    export DEVELOPER_DIR
+# Honor an explicit toolchain, then look for the pinned install on GitHub's runner.
+if [[ -z "${DEVELOPER_DIR:-}" && -d "/Applications/Xcode_$xcode.app/Contents/Developer" ]]; then
+    export DEVELOPER_DIR="/Applications/Xcode_$xcode.app/Contents/Developer"
 fi
 sdk_version="$(xcrun --sdk iphoneos --show-sdk-version)"
-[[ "${sdk_version%%.*}" == "$xcode" ]] || {
+[[ "$sdk_version" == "$xcode" || "$sdk_version" == "$xcode".* ]] || {
     echo "the iPhoneOS SDK is $sdk_version; install Xcode $xcode or point DEVELOPER_DIR at it" >&2
     exit 1
 }
