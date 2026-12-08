@@ -75,7 +75,8 @@ def fixture(root: Path) -> None:
     contract = root / "crates/bridge/data/contract.json"
     contract.parent.mkdir(parents=True)
     contract.write_text(json.dumps({"constants": [{"go_name": "CinnabarAPIBaseURL", "value": "https://api.example.test"}]}))
-    (root / "packaging").mkdir()
+    (root / "packaging/ios").mkdir(parents=True)
+    shutil.copyfile(PACKAGING / "ios/runtime.json", root / "packaging/ios/runtime.json")
     for name in ["bump-version.py", "prepare-release.py", "release-assets.json"]:
         shutil.copyfile(PACKAGING / name, root / "packaging" / name)
 
@@ -268,7 +269,7 @@ else:
         before = self.refs()
         self.prepare(EVENT_NAME="push")
         self.assertEqual(self.outputs(), {"channel": "nightly", "track": "rolling", "tag": "nightly", "version": SOURCE_VERSION,
-                                         "ref": self.initial, "commit": self.initial})
+                                         "ref": self.initial, "commit": self.initial, "ios_runner": "xcode-27"})
         self.assertEqual(self.refs(), before)
         self.assertFalse(self.log.exists())
 
@@ -276,14 +277,14 @@ else:
         before = self.refs()
         self.prepare(EVENT_NAME="schedule")
         self.assertEqual(self.outputs(), {"channel": "nightly", "track": "rolling", "tag": "nightly", "version": SOURCE_VERSION,
-                                         "ref": self.initial, "commit": self.initial})
+                                         "ref": self.initial, "commit": self.initial, "ios_runner": "xcode-27"})
         self.assertEqual(self.refs(), before)
 
     def test_manual_nightly_is_read_only_and_limited_to_the_default_branch(self):
         before = self.refs()
         self.prepare(BUMP="nightly")
         self.assertEqual(self.outputs(), {"channel": "nightly", "track": "rolling", "tag": "nightly", "version": SOURCE_VERSION,
-                                         "ref": self.initial, "commit": self.initial})
+                                         "ref": self.initial, "commit": self.initial, "ios_runner": "xcode-27"})
         self.assertEqual(self.refs(), before)
         self.assertFalse(self.log.exists())
         self.git("checkout", "-b", "feature")
@@ -357,6 +358,30 @@ else:
         self.assertIn(self.initial + "\trefs/heads/main", self.refs())
         self.assertEqual(self.outputs()["version"], "1.3.0")
 
+    def test_release_uses_xcode_pin_from_selected_branch(self):
+        tooling = self.directory / "release-tools"
+        shutil.copytree(self.root / "packaging", tooling)
+        self.git("checkout", "-b", "release/legacy")
+        manifest = self.root / "packaging/ios/runtime.json"
+        manifest.write_text(json.dumps({"xcode": "26"}))
+        self.git("add", "packaging/ios/runtime.json")
+        self.git("commit", "-m", "Use the legacy iOS toolchain")
+        env = dict(self.env, TARGET_BRANCH="release/legacy")
+        run(sys.executable, str(tooling / "prepare-release.py"), cwd=self.root, env=env)
+        self.assertEqual(self.outputs()["ios_runner"], "macos-26")
+
+    def test_unknown_xcode_runner_fails_before_tagging(self):
+        manifest = self.root / "packaging/ios/runtime.json"
+        manifest.write_text(json.dumps({"xcode": "999"}))
+        self.git("add", "packaging/ios/runtime.json")
+        self.git("commit", "-m", "Use an unsupported iOS toolchain")
+        before = self.refs()
+        result = self.prepare(check=False)
+        self.assertIn("no iOS release runner configured", result.stderr)
+        self.assertEqual(self.git("tag"), "")
+        self.assertEqual(self.refs(), before)
+        self.assert_no_outputs()
+
     def test_control_tools_release_old_branch_without_packaging_scripts(self):
         tooling = self.directory / "release-tools"
         shutil.copytree(self.root / "packaging", tooling)
@@ -368,6 +393,7 @@ else:
         run(sys.executable, str(tooling / "prepare-release.py"), cwd=self.root, env=env)
         self.assertEqual(self.outputs()["version"], "4.5.6")
         self.assertFalse((self.root / "packaging").exists())
+        self.assertEqual(self.outputs()["ios_runner"], "macos-26")
         self.assertEqual(self.git("status", "--porcelain"), "")
         self.assertIn(self.initial + "\trefs/heads/main", self.refs())
 

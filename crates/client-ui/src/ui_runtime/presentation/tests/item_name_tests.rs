@@ -13,6 +13,7 @@ fn enchantment_names_resolve_complete_keys_and_level_fallbacks() {
     let entries = [
         ("enchantment.damage.all", "Sharpness"),
         ("enchantment.fire", "Fire Aspect"),
+        ("enchantment.mending", "Mending"),
         ("enchantment.level.2", "II"),
     ]
     .map(|(key, value)| assets::LangEntry {
@@ -44,6 +45,20 @@ fn enchantment_names_resolve_complete_keys_and_level_fallbacks() {
         inventory_tooltip::enchantment_name(&runtime, -1, 2),
         "Enchantment -1 II",
     );
+    let mending = i16::from(protocol_ids::Enchantment::Mending.wire_value());
+    let sharpness = i16::from(protocol_ids::Enchantment::Sharpness.wire_value());
+    for (id, level, expected) in [
+        (mending, 1, "Mending"),
+        (sharpness, 1, "Sharpness 1"),
+        (mending, 2, "Mending II"),
+        (mending, 0, "Mending 0"),
+        (-1, 1, "Enchantment -1 1"),
+    ] {
+        assert_eq!(
+            inventory_tooltip::enchantment_name(&runtime, id, level),
+            expected
+        );
+    }
 }
 
 fn sword(name: Option<&str>) -> NetworkItemStack {
@@ -133,7 +148,7 @@ fn selected_item_name_reads_nbt_and_restarts_for_same_kind_in_another_slot() {
             &mut runtime,
             &mut presentation,
             Some(stream.authority().inventory_ui()),
-            semantic_input::PerspectiveMode::FirstPerson,
+            true,
             now,
             Default::default(),
         );
@@ -152,7 +167,7 @@ fn selected_item_name_reads_nbt_and_restarts_for_same_kind_in_another_slot() {
             &mut runtime,
             &mut presentation,
             Some(stream.authority().inventory_ui()),
-            semantic_input::PerspectiveMode::FirstPerson,
+            true,
             now + 100,
             Default::default(),
         );
@@ -199,7 +214,7 @@ fn selected_item_name_keeps_empty_custom_names_and_localizes_only_defaults() {
             &mut runtime,
             &mut presentation,
             Some(stream.authority().inventory_ui()),
-            semantic_input::PerspectiveMode::FirstPerson,
+            true,
             1_000 + u64::from(slot),
             Default::default(),
         );
@@ -375,7 +390,7 @@ fn selected_item_name_names_the_held_potion() {
         &mut runtime,
         &mut presentation,
         Some(stream.authority().inventory_ui()),
-        semantic_input::PerspectiveMode::FirstPerson,
+        true,
         1_000,
         Default::default(),
     );
@@ -418,7 +433,7 @@ fn potion_component_names_take_precedence_in_tooltip_and_hud() {
             &mut runtime,
             &mut presentation,
             Some(stream.authority().inventory_ui()),
-            semantic_input::PerspectiveMode::FirstPerson,
+            true,
             1_000,
             Default::default(),
         );
