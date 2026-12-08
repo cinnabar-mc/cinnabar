@@ -4,7 +4,8 @@
 //! Vanilla reads the actor icon map in `textures/item_texture.json`. Server packs often omit
 //! that atlas, so `texture_index` is resolved through the merged pack atlas first and the
 //! pinned generated table second. A higher pack always wins an actor definition, and within a
-//! layer the highest `min_engine_version` the client supports wins.
+//! layer the highest `min_engine_version` the client supports wins. Art a session pack gives a
+//! reviewed actor also reaches the generic `minecraft:spawn_egg` auxiliaries that draw it.
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -39,13 +40,28 @@ pub(super) fn append(
     if registered.is_empty() {
         return;
     }
-    let actors = actors(view, registered);
+    let selectors = pack_entity_compiler::generic_spawn_egg_selectors().unwrap_or_default();
+    let actors = actors(view, registered, selectors);
+    let generic = Arc::<str>::from(assets::facts::SPAWN_EGG_IDENTIFIER);
+    let generic_rendered = registered.contains(&generic) && !block_rendered.contains(&generic);
+    // Each generic auxiliary draws the declaration of the actor it names, or its reviewed
+    // replacement when the pack defines that replacement.
+    let mut auxiliaries = HashMap::<&str, Vec<u32>>::new();
+    for (auxiliary, actor) in selectors {
+        let target = assets::facts::pack::rules()
+            .superseding_egg(actor)
+            .filter(|newer| actors.contains_key(*newer))
+            .unwrap_or(actor);
+        auxiliaries
+            .entry(target.as_ref())
+            .or_default()
+            .push(*auxiliary);
+    }
     let atlas = spawn_egg_atlas();
     let mut present = icons
         .iter()
         .map(|icon| (Arc::clone(&icon.identifier), icon.metadata))
         .collect::<HashSet<_>>();
-    let mut eggs = BTreeMap::<Arc<str>, &Value>::new();
     for (actor, definition) in &actors {
         if assets::facts::pack::rules()
             .superseding_egg(actor)
@@ -56,35 +72,74 @@ pub(super) fn append(
         let Some(egg) = &definition.egg else {
             continue;
         };
-        let identifier: Arc<str> = assets::facts::pack::rules().egg_identifier(actor).into();
-        if registered.contains(&identifier) && !block_rendered.contains(&identifier) {
-            eggs.entry(identifier).or_insert(egg);
-        }
-    }
-    for (identifier, egg) in eggs {
-        if icons.len() >= MAX_SESSION_ICONS || present.contains(&(Arc::clone(&identifier), 0)) {
-            continue;
-        }
         let Some(texture) = resolve(view, atlases, atlas, egg) else {
             continue;
         };
-        let replacement = icon(identifier, texture);
-        if replacement.rgba8.len() > MAX_SUBSCRIBER_BYTES.saturating_sub(*retained_bytes) {
-            continue;
+        let identifier: Arc<str> = assets::facts::pack::rules().egg_identifier(actor).into();
+        if registered.contains(&identifier) && !block_rendered.contains(&identifier) {
+            publish(
+                icons,
+                retained_bytes,
+                &mut present,
+                &identifier,
+                0,
+                texture.clone(),
+            );
         }
-        *retained_bytes += replacement.rgba8.len();
-        present.insert((Arc::clone(&replacement.identifier), replacement.metadata));
-        icons.push(replacement);
+        if generic_rendered {
+            for auxiliary in auxiliaries.get(actor.as_ref()).into_iter().flatten() {
+                publish(
+                    icons,
+                    retained_bytes,
+                    &mut present,
+                    &generic,
+                    *auxiliary,
+                    texture.clone(),
+                );
+            }
+        }
     }
 }
 
+/// Appends `texture` as `identifier`'s icon at `metadata` when it is new and both session
+/// budgets allow it.
+fn publish(
+    icons: &mut Vec<SessionIcon>,
+    retained_bytes: &mut usize,
+    present: &mut HashSet<(Arc<str>, u32)>,
+    identifier: &Arc<str>,
+    metadata: u32,
+    texture: DecodedTexture,
+) {
+    if icons.len() >= MAX_SESSION_ICONS || present.contains(&(Arc::clone(identifier), metadata)) {
+        return;
+    }
+    let mut replacement = icon(Arc::clone(identifier), texture);
+    if replacement.rgba8.len() > MAX_SUBSCRIBER_BYTES.saturating_sub(*retained_bytes) {
+        return;
+    }
+    replacement.metadata = metadata;
+    *retained_bytes += replacement.rgba8.len();
+    present.insert((Arc::clone(&replacement.identifier), metadata));
+    icons.push(replacement);
+}
+
 /// The winning spawn egg declaration of each actor, lowest pack layer first so a higher layer
-/// replaces the whole definition.
-fn actors(view: &LayeredPackView, registered: &HashSet<Arc<str>>) -> BTreeMap<Box<str>, ActorEgg> {
+/// replaces the whole definition. Actors a registered named egg or a reviewed generic selector
+/// names are the only ones admitted.
+fn actors(
+    view: &LayeredPackView,
+    registered: &HashSet<Arc<str>>,
+    selectors: &[(u32, Box<str>)],
+) -> BTreeMap<Box<str>, ActorEgg> {
     let supported = supported_version();
+    let selector_actors = selectors
+        .iter()
+        .map(|(_, actor)| actor.as_ref())
+        .collect::<HashSet<_>>();
     let mut actors = BTreeMap::new();
     for layer in view.layers() {
-        let mut selected = BTreeMap::<Box<str>, ActorEgg>::new();
+        let mut selected_actors = BTreeMap::<Box<str>, ActorEgg>::new();
         let mut ambiguous = HashSet::new();
         for path in layer.files_under("entity/") {
             if !path.ends_with(".json") {
@@ -103,7 +158,9 @@ fn actors(view: &LayeredPackView, registered: &HashSet<Arc<str>>) -> BTreeMap<Bo
                 continue;
             };
             let egg_identifier = assets::facts::pack::rules().egg_identifier(identifier);
-            if !registered.contains(egg_identifier.as_str()) {
+            if !registered.contains(egg_identifier.as_str())
+                && !selector_actors.contains(identifier)
+            {
                 continue;
             }
             let Some(minimum) = engine_version(description.get("min_engine_version")) else {
@@ -116,9 +173,9 @@ fn actors(view: &LayeredPackView, registered: &HashSet<Arc<str>>) -> BTreeMap<Bo
                 minimum,
                 egg: description.get("spawn_egg").cloned(),
             };
-            match selected.get_mut(identifier) {
+            match selected_actors.get_mut(identifier) {
                 None => {
-                    selected.insert(identifier.into(), candidate);
+                    selected_actors.insert(identifier.into(), candidate);
                 }
                 Some(existing) if candidate.minimum > existing.minimum => {
                     ambiguous.remove(identifier);
@@ -132,7 +189,7 @@ fn actors(view: &LayeredPackView, registered: &HashSet<Arc<str>>) -> BTreeMap<Bo
                 Some(_) => {}
             }
         }
-        for (identifier, definition) in selected {
+        for (identifier, definition) in selected_actors {
             // An ambiguous layer replaces lower art with nothing rather than keeping stale art.
             let egg = if ambiguous.contains(&identifier) {
                 None

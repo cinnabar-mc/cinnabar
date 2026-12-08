@@ -30,10 +30,11 @@ replace whole declarations, and equal engine versions with different art draw
 nothing. Regenerate the pinned array facts from the existing item atlas with:
 
 ```sh
-python3 tools/fixturegen/generate_spawn_egg_atlas.py /path/to/textures/item_texture.json --check
+python3 tools/fixturegen/generate_spawn_egg_atlas.py /path/to/textures/item_texture.json
 ```
 
-The generator reads the atlas in place and never copies it.
+Pass `--check` to verify the committed table instead of rewriting it. The
+generator reads the atlas in place and never copies it.
 
 Regressions cover current villager artwork even when a legacy definition is
 present, actor version selection, authored aliases and indices, and server-named

@@ -6,7 +6,9 @@ use super::*;
 use crate::runtime::network::item_icons::{BlockIcons, compile_session_icons, tests::stack};
 
 /// The pinned atlas index of the shared egg mask.
-const MASK: usize = 59;
+fn mask_index() -> usize {
+    spawn_egg_atlas().mask_index()
+}
 
 /// A flat RGBA8 PNG.
 fn png(width: u32, height: u32, colour: [u8; 4]) -> Vec<u8> {
@@ -38,7 +40,7 @@ fn entity(identifier: &str, spawn_egg: serde_json::Value) -> Vec<u8> {
 
 /// A session item atlas whose `spawn_egg` array carries `entries` by index.
 fn atlas(entries: &[(usize, &str)]) -> Vec<u8> {
-    let mut textures = vec!["textures/items/unused".to_owned(); 60];
+    let mut textures = vec!["textures/items/unused".to_owned(); spawn_egg_atlas().len()];
     for (index, path) in entries {
         textures[*index] = (*path).to_owned();
     }
@@ -74,7 +76,7 @@ fn view() -> LayeredPackView {
                 (24, "textures/items/pack_24"),
                 (52, "textures/items/pack_52"),
                 (57, "textures/items/pack_57"),
-                (MASK, "textures/items/pack_mask"),
+                (mask_index(), "textures/items/pack_mask"),
             ]),
         ),
         ("textures/items/pack_three.png", png(2, 2, [3, 0, 0, 255])),
@@ -135,11 +137,20 @@ fn view() -> LayeredPackView {
 }
 
 fn icon(icons: &client_ui::ui_runtime::presentation::SessionIcons, identifier: &str) -> Vec<u8> {
+    icon_at(icons, identifier, 0)
+}
+
+/// The icon published for `identifier` at `metadata`.
+fn icon_at(
+    icons: &client_ui::ui_runtime::presentation::SessionIcons,
+    identifier: &str,
+    metadata: u32,
+) -> Vec<u8> {
     icons
         .icons
         .iter()
-        .find(|icon| icon.identifier.as_ref() == identifier && icon.metadata == 0)
-        .unwrap_or_else(|| panic!("{identifier} icon"))
+        .find(|icon| icon.identifier.as_ref() == identifier && icon.metadata == metadata)
+        .unwrap_or_else(|| panic!("{identifier} icon at {metadata}"))
         .rgba8
         .to_vec()
 }
@@ -489,5 +500,46 @@ fn engine_versions_select_one_definition_per_layer() {
         )
         .is_none(),
         "equal versions with different art draw nothing"
+    );
+}
+
+/// A pack's art for a reviewed actor reaches the generic egg auxiliaries that draw it.
+#[test]
+fn reviewed_actor_art_reaches_the_generic_spawn_egg_auxiliary() {
+    let view = stack(&[&[
+        (
+            "textures/item_texture.json",
+            serde_json::to_vec(&json!({
+                "texture_data": { "custom_egg": { "textures": "textures/items/custom_egg" } }
+            }))
+            .unwrap(),
+        ),
+        ("textures/items/custom_egg.png", png(2, 2, [7, 0, 0, 255])),
+        (
+            "entity/villager.json",
+            entity(
+                "minecraft:villager",
+                json!({ "texture": "custom_egg", "texture_index": 0 }),
+            ),
+        ),
+    ]]);
+    let registry = [(
+        Arc::<str>::from("minecraft:spawn_egg"),
+        Arc::<str>::from("spawn_egg"),
+    )];
+    let icons = compile_session_icons(&view, &registry, BlockIcons::default()).expect("icons");
+    assert_eq!(
+        icon_at(&icons, "minecraft:spawn_egg", 15),
+        [7, 0, 0, 255].repeat(4),
+        "auxiliary 15 draws minecraft:villager"
+    );
+    assert_eq!(
+        icons
+            .icons
+            .iter()
+            .filter(|icon| icon.identifier.as_ref() == "minecraft:spawn_egg")
+            .count(),
+        1,
+        "only the reviewed selector's auxiliary is drawn"
     );
 }
