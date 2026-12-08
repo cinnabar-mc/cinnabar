@@ -692,3 +692,26 @@ fn disabled_pack_hotbar_keeps_a_confined_sets_own_hotbar_art() {
     confined.lock().require(["textures/ui/hotbar_0"]);
     assert!(confined.lock().placement("textures/ui/hotbar_0").is_some());
 }
+
+#[test]
+fn mixed_case_hotbar_prereads_serve_the_first_paint() {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(40, 44, image::Rgba([200, 10, 10, 255]))
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    let view = resource_pack::test_support::pack_view(&[
+        ("textures/UI/Hotbar_0.png".into(), bytes.into_inner()),
+        (
+            "textures/UI/Hotbar_0.json".into(),
+            br#"{"nineslice_size": 8, "base_size": [40, 44]}"#.to_vec(),
+        ),
+    ]);
+    let path = "textures/UI/Hotbar_0";
+    let preread = crate::atlas::preread::PrereadTextures::read(&view, &[path.to_owned()].into());
+    crate::atlas::PACK_READS.with(|reads| reads.borrow_mut().clear());
+    let atlas = ServerAtlas::new(&[], Some(view), 2).with_preread(Some(&preread));
+    let key = texture_key(path);
+    assert_eq!(atlas.image_size(key), Some([40.0, 44.0]));
+    assert_eq!(atlas.sidecar(key).unwrap().nineslice.unwrap().left, 8.0);
+    assert!(crate::atlas::PACK_READS.with(|reads| reads.borrow().is_empty()));
+}
