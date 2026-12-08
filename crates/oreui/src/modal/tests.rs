@@ -113,3 +113,54 @@ fn gamepad_picker_keeps_back_dismissal_but_hides_the_pointer_close_button() {
         assert!(focus.contains(&MenuAction::SettingsScale(0)));
     }
 }
+
+#[test]
+fn short_viewports_keep_at_least_one_whole_focused_row_and_fit_panel() {
+    let mut view = MenuView::new(true, "Player".into());
+    view.focused_action = Some(MenuAction::SwitchAccount(3));
+    let labels: Vec<String> = (0..8).map(|i| format!("Account {i}")).collect();
+    let items: Vec<MenuItem<'_>> = labels
+        .iter()
+        .enumerate()
+        .map(|(i, label)| MenuItem {
+            label: label.as_str(),
+            picture_slot: false,
+            picture: None,
+            selected: i == 0,
+            enabled: true,
+            action: Some(MenuAction::SwitchAccount(i)),
+        })
+        .collect();
+    let long = Modal {
+        title: "Accounts",
+        body: Cow::Borrowed(""),
+        body_color: TEXT,
+        items,
+        buttons: vec![(
+            "Add account".into(),
+            Variant::Primary,
+            Some(MenuAction::SettingsScale(0)),
+        )],
+        close: Some(MenuAction::DismissDialog),
+    };
+    let size = [480.0, 260.0];
+    let mut focused = None;
+    let (areas, hits, _) = paint(HashMap::new(), |canvas| {
+        focused = draw(canvas, &view, size, &long).unwrap();
+    });
+    let area = areas.first().expect("scrolling modal");
+    let focused = focused.expect("focused row bounds");
+    assert!(area.viewport.max().y() <= size[1]);
+    assert!(
+        area.viewport.height() + 0.01 >= focused.bounds[3] - focused.bounds[1],
+        "viewport height {} smaller than single row height {}",
+        area.viewport.height(),
+        focused.bounds[3] - focused.bounds[1],
+    );
+    let tray = hits
+        .iter()
+        .find(|(action, _)| *action == MenuAction::SettingsScale(0))
+        .expect("tray button hit")
+        .1;
+    assert!(tray.max().y() <= size[1], "tray overflowed: {tray:?}");
+}
