@@ -183,11 +183,14 @@ pub(crate) fn emulate_ui_pointer(
     let Ok((entity, mut window)) = windows.single_mut() else {
         return;
     };
-    // A personal mod panel, including one a mod button opened, is operated by pointer too.
+    // A personal mod panel, including one a mod button opened, and a server experience's modal
+    // are operated by pointer too.
     let pointer_screen = ui
         .zip(player)
         .is_some_and(|(ui, player)| takes_touch_pointer(&ui, &player, menu.as_deref()))
-        || presentation.is_some_and(|presentation| presentation.mod_ui().mod_panel_open());
+        || presentation.is_some_and(|presentation| {
+            presentation.mod_ui().mod_panel_open() || presentation.mod_ui().experience_modal_open()
+        });
     for input in touch_input.read() {
         // Every finger landing on the screen belongs to it, including secondary fingers.
         if pointer_screen && input.phase == TouchPhase::Started {
@@ -343,6 +346,47 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Experience modals over gameplay read only the pointer.
+    #[test]
+    fn a_touch_presses_while_an_experience_modal_is_open() {
+        use client_shell::ui_resources::UiPresentationResource;
+        let mut presentation = client_ui::ui_runtime::presentation::UiPresentationRuntime::new(
+            ui_engine::test_support::fixture_font(),
+        )
+        .unwrap();
+        let files = std::sync::Arc::new(server_experience::screen::Files::default());
+        let mut modal = server_experience::screen::Modal::default();
+        modal.open(Some("ui/fixture.json".into()));
+        presentation.set_experience_modal(Some(mod_ui::experience_modal::ExperienceModal {
+            bundle: "fixture",
+            files: &files,
+            modal: &modal,
+        }));
+        let mut app = App::new();
+        app.add_message::<TouchInput>()
+            .add_message::<MouseButtonInput>()
+            .init_resource::<UiTouchStarts>()
+            .init_resource::<UiTouchStep>()
+            .insert_resource(UiPresentationResource(presentation))
+            .add_systems(Update, emulate_ui_pointer);
+        let window = app
+            .world_mut()
+            .spawn((Window::default(), PrimaryWindow))
+            .id();
+        app.world_mut().write_message(TouchInput {
+            phase: TouchPhase::Started,
+            position: Vec2::ONE,
+            window,
+            force: None,
+            id: 1,
+        });
+        app.update();
+        assert_eq!(
+            app.world().resource::<UiTouchStep>().0,
+            Some((Some(Vec2::ONE), Some(PointerEdge::Press)))
+        );
     }
 
     /// Fingers that land outside a pointer screen, or a second finger, never press.
