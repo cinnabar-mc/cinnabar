@@ -548,3 +548,49 @@ fn reviewed_actor_art_reaches_the_generic_spawn_egg_auxiliary() {
         "both reviewed villager selectors are drawn"
     );
 }
+
+/// An icon key that supplies the generic egg's variant zero covers every auxiliary.
+#[test]
+fn explicit_generic_icons_cover_the_villager_auxiliaries() {
+    let view = stack(&[&[
+        (
+            "textures/item_texture.json",
+            serde_json::to_vec(&json!({
+                "texture_data": {
+                    "custom_egg": { "textures": "textures/items/custom_egg" },
+                    "generic_egg": { "textures": "textures/items/generic_egg" }
+                }
+            }))
+            .unwrap(),
+        ),
+        ("textures/items/custom_egg.png", png(2, 2, [7, 0, 0, 255])),
+        ("textures/items/generic_egg.png", png(2, 2, [9, 0, 0, 255])),
+        (
+            "entity/villager.json",
+            entity("minecraft:villager_v2", json!({ "texture": "custom_egg" })),
+        ),
+    ]]);
+    let registry = [
+        ("minecraft:spawn_egg", "generic_egg"),
+        ("minecraft:villager_spawn_egg", "villager_spawn_egg"),
+    ]
+    .map(|(identifier, key)| (Arc::<str>::from(identifier), Arc::<str>::from(key)));
+    let icons = compile_session_icons(&view, &registry, BlockIcons::default()).expect("icons");
+    assert_eq!(
+        icon(&icons, "minecraft:spawn_egg"),
+        [9, 0, 0, 255].repeat(4)
+    );
+    assert_eq!(
+        icon(&icons, "minecraft:villager_spawn_egg"),
+        [7, 0, 0, 255].repeat(4),
+        "the named egg still draws its actor's art"
+    );
+    for auxiliary in [15, 115] {
+        assert!(
+            !icons.icons.iter().any(|icon| {
+                icon.identifier.as_ref() == "minecraft:spawn_egg" && icon.metadata == auxiliary
+            }),
+            "auxiliary {auxiliary} falls back to the explicit icon"
+        );
+    }
+}

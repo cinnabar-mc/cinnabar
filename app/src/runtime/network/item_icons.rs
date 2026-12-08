@@ -139,6 +139,7 @@ pub(super) fn compile_session_icons(
         &registered,
         &paths,
         &block_rendered,
+        &keyed,
         &mut icons,
         &mut retained_bytes,
     );

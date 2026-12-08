@@ -28,12 +28,14 @@ struct ActorEgg {
 }
 
 /// Appends an icon for each registered spawn egg item whose actor declares art this client can
-/// draw, keeping icons a pack or registry key already resolved.
+/// draw, keeping icons a pack or registry key already resolved. A generic egg in `keyed` took
+/// variant zero from its icon key, which covers every auxiliary.
 pub(super) fn append(
     view: &LayeredPackView,
     registered: &HashSet<Arc<str>>,
     atlases: &HashMap<String, Vec<String>>,
     block_rendered: &HashSet<Arc<str>>,
+    keyed: &HashSet<Arc<str>>,
     icons: &mut Vec<SessionIcon>,
     retained_bytes: &mut usize,
 ) {
@@ -43,7 +45,10 @@ pub(super) fn append(
     let selectors = pack_entity_compiler::generic_spawn_egg_selectors().unwrap_or_default();
     let actors = actors(view, registered, selectors);
     let generic = Arc::<str>::from(assets::facts::SPAWN_EGG_IDENTIFIER);
-    let generic_rendered = registered.contains(&generic) && !block_rendered.contains(&generic);
+    let drawable = |identifier: &Arc<str>| {
+        registered.contains(identifier) && !block_rendered.contains(identifier)
+    };
+    let generic_drawable = drawable(&generic) && !keyed.contains(&generic);
     // Each generic auxiliary draws the declaration of the actor it names, or its reviewed
     // replacement when the pack defines that replacement.
     let mut auxiliaries = HashMap::<&str, Vec<u32>>::new();
@@ -63,6 +68,9 @@ pub(super) fn append(
         .map(|icon| (Arc::clone(&icon.identifier), icon.metadata))
         .collect::<HashSet<_>>();
     for (actor, definition) in &actors {
+        if icons.len() >= MAX_SESSION_ICONS {
+            break;
+        }
         if assets::facts::pack::rules()
             .superseding_egg(actor)
             .is_some_and(|newer| actors.contains_key(newer))
@@ -72,56 +80,47 @@ pub(super) fn append(
         let Some(egg) = &definition.egg else {
             continue;
         };
+        let named: Arc<str> = assets::facts::pack::rules().egg_identifier(actor).into();
+        let mut destinations = Vec::new();
+        if drawable(&named) {
+            destinations.push((named, 0));
+        }
+        if generic_drawable {
+            let auxiliaries = auxiliaries.get(actor.as_ref()).into_iter().flatten();
+            destinations.extend(auxiliaries.map(|auxiliary| (Arc::clone(&generic), *auxiliary)));
+        }
+        destinations.retain(|destination| !present.contains(destination));
+        if destinations.is_empty() {
+            continue;
+        }
         let Some(texture) = resolve(view, atlases, atlas, egg) else {
             continue;
         };
-        let identifier: Arc<str> = assets::facts::pack::rules().egg_identifier(actor).into();
-        if registered.contains(&identifier) && !block_rendered.contains(&identifier) {
-            publish(
-                icons,
-                retained_bytes,
-                &mut present,
-                &identifier,
-                0,
-                texture.clone(),
-            );
-        }
-        if generic_rendered {
-            for auxiliary in auxiliaries.get(actor.as_ref()).into_iter().flatten() {
-                publish(
-                    icons,
-                    retained_bytes,
-                    &mut present,
-                    &generic,
-                    *auxiliary,
-                    texture.clone(),
-                );
+        for destination in destinations {
+            if publish(icons, retained_bytes, &destination, &texture) {
+                present.insert(destination);
             }
         }
     }
 }
 
-/// Appends `texture` as `identifier`'s icon at `metadata` when it is new and both session
-/// budgets allow it.
+/// Appends `texture` as the `(identifier, metadata)` icon when both session budgets allow it.
 fn publish(
     icons: &mut Vec<SessionIcon>,
     retained_bytes: &mut usize,
-    present: &mut HashSet<(Arc<str>, u32)>,
-    identifier: &Arc<str>,
-    metadata: u32,
-    texture: DecodedTexture,
-) {
-    if icons.len() >= MAX_SESSION_ICONS || present.contains(&(Arc::clone(identifier), metadata)) {
-        return;
+    (identifier, metadata): &(Arc<str>, u32),
+    texture: &DecodedTexture,
+) -> bool {
+    if icons.len() >= MAX_SESSION_ICONS
+        || texture.rgba8.len() > MAX_SUBSCRIBER_BYTES.saturating_sub(*retained_bytes)
+    {
+        return false;
     }
-    let mut replacement = icon(Arc::clone(identifier), texture);
-    if replacement.rgba8.len() > MAX_SUBSCRIBER_BYTES.saturating_sub(*retained_bytes) {
-        return;
-    }
-    replacement.metadata = metadata;
+    let mut replacement = icon(Arc::clone(identifier), texture.clone());
+    replacement.metadata = *metadata;
     *retained_bytes += replacement.rgba8.len();
-    present.insert((Arc::clone(&replacement.identifier), metadata));
     icons.push(replacement);
+    true
 }
 
 /// The winning spawn egg declaration of each actor, lowest pack layer first so a higher layer

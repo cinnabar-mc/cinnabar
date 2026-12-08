@@ -27,14 +27,17 @@ Registered custom actor eggs also resolve at runtime when the pack omits
 the generated pinned `spawn_egg` array supplies legacy art, and
 `base_color`/`overlay_color` composite the shared mask. Higher pack layers
 replace whole declarations, and equal engine versions with different art draw
-nothing. Regenerate the pinned array facts from the existing item atlas with:
+nothing. An explicit icon for the generic egg covers all of its auxiliaries.
+Regenerate the pinned array facts with:
 
 ```sh
 python3 tools/fixturegen/generate_spawn_egg_atlas.py /path/to/textures/item_texture.json
 ```
 
-Pass `--check` to verify the committed table instead of rewriting it. The
-generator reads the atlas in place and never copies it.
+The input must be the item atlas of the release pinned in
+`assets/vanilla-source.json`; the client rejects a table made from another pack
+or version. Pass `--check` to verify the committed table instead of rewriting
+it. The generator reads the atlas in place and never copies it.
 
 Regressions cover current villager artwork even when a legacy definition is
 present, actor version selection, authored aliases and indices, and server-named
