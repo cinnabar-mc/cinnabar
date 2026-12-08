@@ -745,6 +745,44 @@ fn touch_recipe_search_requests_a_keyboard_until_tapping_outside() {
     assert_eq!(runtime.screen_state().search, "iron");
 }
 
+#[test]
+fn fallback_book_text_reopens_the_keyboard_after_tapping_outside() {
+    let mut player = client_state::PlayerRuntime(player_state::PlayerState::new(1));
+    let mut runtime = client_ui::test_support::inventory_session(&mut player);
+    runtime.open_book(BookState::new(
+        BookSource::Held(0),
+        vec!["page".into()],
+        true,
+        String::new(),
+        String::new(),
+    ));
+    let presentation = UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
+    assert!(presentation.engine_container_frame().is_none());
+    let center = Vec2::new(SIZE[0] as f32, SIZE[1] as f32) / 2.0;
+    let outside = Vec2::new(1.0, 1.0);
+    for signing in [false, true] {
+        runtime.screen_state_mut().book.as_mut().unwrap().signing = signing;
+        batched_tap(&mut player, &mut runtime, &presentation, (outside, outside));
+        assert_eq!(runtime.screen_state().keyboard_activation(), None);
+        let field = (0..SIZE[1])
+            .map(|y| Vec2::new(center.x, y as f32))
+            .find(|at| {
+                let window = window(*at);
+                let size = [window.physical_width(), window.physical_height()];
+                let point = UiPoint::new(at.x, at.y).unwrap();
+                let scale = window.scale_factor();
+                presentation
+                    .inventory_gui_point(point, size, scale)
+                    .is_some_and(|gui| {
+                        presentation.inventory_reader_text_hit(gui, size, scale, signing)
+                    })
+            })
+            .expect("the fallback draws a text field");
+        batched_tap(&mut player, &mut runtime, &presentation, (field, field));
+        assert!(runtime.screen_state().keyboard_activation().is_some());
+    }
+}
+
 /// A touch that lands off the close button and lifts over it in one batch never presses it,
 /// because each emulated edge is hit-tested where it happened.
 #[test]

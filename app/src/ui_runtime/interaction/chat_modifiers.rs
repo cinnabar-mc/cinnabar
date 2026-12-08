@@ -72,7 +72,7 @@ pub(crate) fn command_key(
 }
 
 /// Recognizes hardware Enter and UIKit's Return text without a physical key code.
-pub(super) fn submit_key(input: &KeyboardInput) -> bool {
+pub(crate) fn submit_key(input: &KeyboardInput) -> bool {
     matches!(input.key_code, KeyCode::Enter | KeyCode::NumpadEnter)
         || (matches!(input.key_code, KeyCode::Unidentified(_))
             && matches!(input.text.as_deref(), Some("\n" | "\r")))

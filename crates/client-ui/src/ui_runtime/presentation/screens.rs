@@ -11,7 +11,10 @@ mod creative;
 mod reader;
 mod window;
 
-pub use reader::{PAGE_TEXT_ORIGIN, PAGE_TEXT_WIDTH, READER_PANEL, reader_buttons, reader_hit};
+pub use reader::{
+    PAGE_TEXT_ORIGIN, PAGE_TEXT_WIDTH, READER_PANEL, SIGNING_NOTE_OFFSET, reader_buttons,
+    reader_hit, reader_text_field, reader_text_hit,
+};
 
 pub use book::{
     BOOK_CELL_SIZE, BOOK_CELLS, BOOK_PANEL, book_hit, book_origin, cell_origin as book_cell_origin,

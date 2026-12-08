@@ -304,14 +304,18 @@ pub(super) fn apply_inventory_pointer(
     runtime.screen_state_mut().hover = hit;
     if primary_pressed {
         // The book title, for example, is an edit box without a slot or button action.
-        let book_field = reader_mode.is_some_and(|(editable, _)| editable)
-            && !mod_owned
-            && gui.is_some_and(|gui| {
-                presentation.engine_container_frame().is_some_and(|frame| {
-                    json_ui::hit_test(&frame.hits, gui.map(f64::from))
-                        .is_some_and(|region| region.kind == json_ui::HitKind::EditBox)
-                })
-            });
+        let book_field = !mod_owned
+            && gui
+                .zip(reader_mode)
+                .is_some_and(|(gui, (editable, signing))| {
+                    editable
+                        && presentation.inventory_reader_text_hit(
+                            gui,
+                            physical_size,
+                            window.scale_factor(),
+                            signing,
+                        )
+                });
         let field = matches!(
             hit,
             Some(InventoryCellHit::CreativeSearch | InventoryCellHit::Widget(Widget::AnvilName))
