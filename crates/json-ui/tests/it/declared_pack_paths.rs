@@ -120,7 +120,41 @@ fn declared_paths_accept_comments_and_sort_duplicates() {
         .unwrap(),
         ["a.uidx", "z.uidx"]
     );
+    assert_eq!(
+        Catalog::declared_paths(
+            br#"{"ui_defs": ["/.\\./custom\\hud.uidx", "/ui/pvp.uidx", "./ui/pvp.uidx", "///ui/pvp.uidx"]}"#
+        )
+        .unwrap(),
+        ["custom/hud.uidx", "ui/pvp.uidx"]
+    );
     assert!(Catalog::declared_paths(br#"{"ui_defs":false}"#).is_err());
+}
+
+#[test]
+fn case_insensitive_index_and_normalized_uidx_paths_apply_overlays() {
+    let mut catalog = base();
+    let files = [
+        (
+            "UI/_ui_defs.json",
+            br#"{"ui_defs":["./Custom\\hotbar.uidx"]}"#.as_slice(),
+        ),
+        (
+            "custom/Hotbar.uidx",
+            br#"{"namespace":"pvp","bar":{"type":"panel","size":[182,22]}}"#.as_slice(),
+        ),
+        (
+            "ui/Inventory.json",
+            br#"{"screen@pvp.bar":{"font_size":"small"}}"#.as_slice(),
+        ),
+    ];
+    catalog.apply_pack(files);
+    assert_eq!(
+        catalog.lookup("pvp", "bar").unwrap().props["size"],
+        json!([182, 22])
+    );
+    let screen = catalog.lookup("crafting", "screen").unwrap();
+    assert_eq!(screen.base.as_deref(), Some("pvp.bar"));
+    assert_eq!(screen.props["font_size"], json!("small"));
 }
 
 #[test]

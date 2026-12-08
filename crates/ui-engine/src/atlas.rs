@@ -26,6 +26,7 @@ use crate::sources::{ImageWork, LocalPack, RemoteSource, is_remote};
 mod fallbacks;
 pub(crate) mod fitted;
 mod frame_sidecars;
+pub(crate) mod gui_sheet;
 pub mod jobs;
 mod local_sources;
 mod outlines;
@@ -72,14 +73,14 @@ impl PackTextures {
         let paths = view.list("");
         for &path in &paths {
             if let Some(stem) = path.strip_suffix(".json") {
-                sidecars.insert(stem.to_owned(), path.to_owned());
+                sidecars.insert(gui_sheet::canonical_key(stem).to_owned(), path.to_owned());
             }
         }
         // `.png` wins over `.tga` and `.jpg`, so it inserts last.
         for extension in IMAGE_EXTENSIONS.iter().rev() {
             for &path in &paths {
                 if let Some(stem) = path.strip_suffix(extension) {
-                    images.insert(stem.to_owned(), path.to_owned());
+                    images.insert(gui_sheet::canonical_key(stem).to_owned(), path.to_owned());
                 }
             }
         }
@@ -290,6 +291,9 @@ pub struct ServerAtlas {
     pack: Option<PackTextures>,
     /// Vanilla images and downloaded URLs, found on first use; `None` when absent.
     extra: RefCell<BTreeMap<String, Option<Source>>>,
+    /// Hotbar pieces sliced lazily from the pack's `textures/gui/gui`.
+    gui_sheet_crops: RefCell<BTreeMap<String, Option<Source>>>,
+    gui_sheet_slices: gui_sheet::GuiSheetSlices,
     local_reads: source_reads::SourceReads,
     /// Local vanilla sidecars inherit independently from the texture image.
     extra_sidecars: RefCell<BTreeMap<String, Option<TextureMeta>>>,
@@ -321,6 +325,8 @@ pub struct ServerAtlas {
     work: ImageWork,
     /// Changes whenever what a sprite lookup or residency check reads changes.
     revision: Revision,
+    /// When set, pack images and sidecars for vanilla hotbar sprites are ignored.
+    skip_hotbar_pack_overrides: bool,
 }
 
 /// Decode time a frame spends inline before spilling misses to workers or a later frame.
@@ -432,7 +438,7 @@ impl ServerAtlas {
         let sidecars = files
             .iter()
             .filter_map(|(path, bytes)| {
-                let stem = path.strip_suffix(".json")?;
+                let stem = gui_sheet::canonical_key(path.strip_suffix(".json")?);
                 let value = pack_json::parse_jsonc(bytes).ok()?;
                 Some((stem.to_owned(), parse_texture_meta(&value)?))
             })
@@ -445,7 +451,10 @@ impl ServerAtlas {
                 .filter_map(move |(path, bytes)| Some((path.strip_suffix(extension)?, bytes)))
         });
         let sources = ranked
-            .filter_map(|(stem, bytes)| Some((stem.to_owned(), source(bytes.as_slice().into())?)))
+            .filter_map(|(stem, bytes)| {
+                let key = gui_sheet::canonical_key(stem).to_owned();
+                Some((key, source(bytes.as_slice().into())?))
+            })
             .collect::<BTreeMap<_, _>>();
         let frames = frame_sidecars::FrameSidecars::new(files, view.clone());
         let pack = view.map(PackTextures::index);
@@ -581,7 +590,8 @@ impl ServerAtlas {
             .pack
             .as_ref()
             .is_some_and(|pack| pack.collect_capped(|| self.source_read_limit()))
-            | self.collect_local_source();
+            | self.collect_local_source()
+            | self.collect_gui_sheet_slices();
         if ready {
             self.metadata_revision = self.metadata_revision.wrapping_add(1);
             self.metadata_dirty = true;
@@ -614,24 +624,26 @@ impl ServerAtlas {
         self.native.pages()
     }
 
+    /// Whether pack overrides on `key` are disabled by the custom pack hotbar setting.
+    fn hotbar_pack_blocked(&self, key: &str) -> bool {
+        self.skip_hotbar_pack_overrides && assets::HudTextureRole::is_hotbar_texture_key(key)
+    }
+
     /// Whether the pack has an image at `key`, without reading it.
     pub fn has_image(&self, key: &str) -> bool {
-        self.sources.contains_key(key)
-            || self
-                .pack
-                .as_ref()
-                .is_some_and(|pack| pack.images.contains_key(key))
+        !self.hotbar_pack_blocked(key)
+            && (self.has_direct_image(key) || self.has_gui_hotbar_fallback(key))
     }
 
     /// The pack's image at `key`, read on first use.
     fn image(&self, key: &str) -> Option<Source> {
-        match self.sources.get(key) {
-            Some(source) => Some(source.clone()),
-            None => self
-                .pack
-                .as_ref()?
-                .image_capped(key, self.work.workers, || self.source_read_limit()),
+        if self.hotbar_pack_blocked(key) {
+            return None;
         }
+        if self.has_direct_image(key) {
+            return self.direct_image(key);
+        }
+        self.gui_hotbar_image(key)
     }
 
     /// A declared server source waits for its read instead of caching a lower layer under its key.
@@ -651,6 +663,9 @@ impl ServerAtlas {
     /// The pack's sidecar for `key`, which overrides a lower layer's whether or
     /// not the pack also replaces the image, as in vanilla.
     pub fn sidecar(&self, key: &str) -> Option<TextureMeta> {
+        if self.hotbar_pack_blocked(key) {
+            return None;
+        }
         self.sidecars
             .get(key)
             .copied()
@@ -658,7 +673,7 @@ impl ServerAtlas {
     }
 
     pub fn aseprite_frames(&self, key: &str) -> Option<Arc<[json_ui::AsepriteFrame]>> {
-        self.frames.get(key)
+        self.frames.get(key, !self.hotbar_pack_blocked(key))
     }
 
     /// Pixel size of a vanilla image or a downloaded URL, reading or requesting
@@ -805,6 +820,7 @@ impl ServerAtlas {
         } else {
             let source = match self.image(key) {
                 Some(source) => source,
+                None if self.gui_sheet_read_pending(key) => return None,
                 None => self.fallback(key)?,
             };
             let fitted = (source.packed != source.size).then(|| Arc::clone(&source.bytes));
