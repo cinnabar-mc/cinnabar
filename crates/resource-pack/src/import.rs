@@ -4,12 +4,12 @@
 use pack_json::parse_jsonc;
 
 use crate::{
-    AdmissionError, MAX_ARCHIVE_BYTES, MAX_DECLARED_BYTES_PER_PACK, MAX_FILE_BYTES,
-    MAX_MANIFEST_BYTES, MAX_PACKS,
+    AdmissionError, MAX_ARCHIVE_BYTES, MAX_DECLARED_BYTES_PER_PACK, MAX_MANIFEST_BYTES, MAX_PACKS,
     library::{ImportReport, InstalledPack, LibraryError},
     manifest::{Version, manifest_identity, read_manifest},
     parser::{
-        MANIFEST_NAMES, canonical_path, is_regular_file, prepare_zip_bytes, validate_archive_parts,
+        MANIFEST_NAMES, canonical_path, import_file_limit, is_regular_file, prepare_zip_bytes,
+        validate_archive_parts,
     },
 };
 use serde_json::Value;
@@ -228,7 +228,7 @@ fn index_archive(
         };
         if file.is_dir()
             || !is_regular_file(file.unix_mode())
-            || file.size() > MAX_FILE_BYTES
+            || file.size() > import_file_limit(&path)
             || !matches!(
                 file.compression(),
                 CompressionMethod::Stored | CompressionMethod::Deflated

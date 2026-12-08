@@ -398,11 +398,11 @@ fn pack_optimizer_containers_follow_the_first_path_rule() {
 
 #[test]
 fn pack_optimizer_colliding_members_keep_the_first() {
-    let outer = brarchive_path("textures");
+    let outer = brarchive_path("textures/ui");
     let nested = format!("textures/{}", brarchive_path("ui"));
     let archive = zip_files(&[
         ("manifest.json", manifest("").as_bytes()),
-        (&outer, &repeated_members("ui/a", 1, b"first")),
+        (&outer, &repeated_members("a", 1, b"first")),
         (&nested, &repeated_members("A", 1, b"second")),
     ]);
     let pack = validate_fixture(archive, "").unwrap();
@@ -412,6 +412,46 @@ fn pack_optimizer_colliding_members_keep_the_first() {
         b"first"
     );
     assert_eq!((pack.entry_count(), pack.skipped_entries()), (4, 1));
+}
+
+#[test]
+fn pack_optimizer_members_are_files_of_their_container_directory() {
+    let pack = admit_repeated_members("wrapper/__brarchive/textures", "ui/a", 1, b"x").unwrap();
+    assert_eq!(pack.files_under("").as_ref(), ["manifest.json"]);
+    assert_eq!(pack.skipped_entries(), 1);
+}
+
+#[test]
+fn pack_optimizer_empty_descriptors_do_not_count_as_entries() {
+    let members = MAX_ENTRIES_PER_STACK + 1;
+    let mut container = repeated_members("a", members, b"x");
+    let table = &mut container[super::BRARCHIVE_HEADER_BYTES..];
+    for descriptor in table
+        .as_chunks_mut::<{ super::BRARCHIVE_DESCRIPTOR_BYTES }>()
+        .0
+        .iter_mut()
+        .take(members - 1)
+    {
+        descriptor[super::BRARCHIVE_LENGTH_FIELD].fill(0);
+    }
+    let path = brarchive_path("textures");
+    let archive = zip_files(&[
+        ("manifest.json", manifest("").as_bytes()),
+        (&path, &container),
+    ]);
+    let pack = validate_fixture(archive, "").unwrap();
+    assert_eq!((pack.entry_count(), pack.skipped_entries()), (3, 0));
+    let last = format!("textures/a{}", members - 1);
+    assert_eq!(pack.read_file(&last).unwrap().unwrap().as_ref(), b"x");
+}
+
+#[test]
+fn import_size_limits_apply_to_files_rather_than_containers() {
+    assert_eq!(import_file_limit("textures/a.png"), crate::MAX_FILE_BYTES);
+    assert_eq!(
+        import_file_limit(&brarchive_path("textures")),
+        MAX_DECLARED_BYTES_PER_PACK
+    );
 }
 
 #[test]
@@ -492,11 +532,13 @@ fn pack_optimizer_never_decodes_unselected_subpacks() {
     let nested = format!("subpacks/high/{}", brarchive_path("textures"));
     let rooted = brarchive_path("subpacks/high/ui");
     let folder = brarchive_path("subpacks/high");
+    let hidden = brarchive_path("subpacks");
     let archive = zip_files(&[
         ("manifest.json", manifest.as_bytes()),
         (&nested, &members),
         (&rooted, &members),
         (&folder, &members),
+        (&hidden, &members),
     ]);
     for (selected, files, retained) in [("low", 1, 0), ("high", 4, 3 * members.len())] {
         let pack = validate_fixture(archive.clone(), selected).unwrap();

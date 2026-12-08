@@ -33,6 +33,7 @@ pub(crate) struct Retained {
 #[derive(Debug)]
 pub(crate) struct ReadCache {
     budget: usize,
+    fingerprints: bool,
     next_id: AtomicUsize,
     retained: Mutex<Retained>,
 }
@@ -65,9 +66,16 @@ impl ReadCache {
     pub(crate) fn new(budget: usize) -> Self {
         Self {
             budget,
+            fingerprints: true,
             next_id: AtomicUsize::new(0),
             retained: Mutex::default(),
         }
+    }
+
+    /// Skips hashing payloads whose fingerprints are never requested.
+    pub(crate) fn without_fingerprints(mut self) -> Self {
+        self.fingerprints = false;
+        self
     }
 
     /// Detaches every retained payload without freeing it; later reads inflate again.
@@ -138,7 +146,9 @@ impl ReadCache {
                 return Err(error);
             }
         };
-        fingerprint.get_or_insert_with(|| Ok(hash_bytes(bytes.as_ref())));
+        if self.fingerprints {
+            fingerprint.get_or_insert_with(|| Ok(hash_bytes(bytes.as_ref())));
+        }
         if bytes.len() <= self.budget && self.budget != 0 {
             let mut retained = self.retained.lock().unwrap_or_else(|e| e.into_inner());
             while retained.bytes + bytes.len() > self.budget {

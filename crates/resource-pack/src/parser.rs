@@ -88,7 +88,7 @@ impl Default for AdmissionCaches {
     fn default() -> Self {
         Self {
             files: Arc::new(ReadCache::default()),
-            containers: Arc::new(ReadCache::new(MAX_CACHED_CONTAINER_BYTES)),
+            containers: Arc::new(ReadCache::new(MAX_CACHED_CONTAINER_BYTES).without_fingerprints()),
             room: StackRoom {
                 entries: MAX_ENTRIES_PER_STACK,
                 declared: MAX_DECLARED_BYTES_PER_STACK,
@@ -323,7 +323,7 @@ pub(crate) fn validate_archive_parts_cached(
         brarchive_directory(&container.path, &root)
             .as_deref()
             .and_then(subpack_folder)
-            .is_none_or(|folder| folder == selected)
+            .is_none_or(|folder| !folder.is_empty() && folder == selected)
     });
     if !containers.is_empty() {
         expand_brarchives(&mut pack, &containers, &root, selected, room)?;
@@ -382,6 +382,8 @@ const BRARCHIVE_EXTENSION: &str = ".brarchive";
 /// keeps one long directory name from being copied into every member's path.
 const BRARCHIVE_MAX_PATH_BYTES: usize = 1024;
 
+/// Descriptor bytes copied at a time, so a large table is never held whole.
+const BRARCHIVE_TABLE_CHUNK_BYTES: usize = 4096 * BRARCHIVE_DESCRIPTOR_BYTES;
 /// Declared container bytes after which a parallel verification batch ends.
 const BRARCHIVE_BATCH_BYTES: u64 = 32 * 1024 * 1024;
 
@@ -400,18 +402,6 @@ struct VerifiedBrArchive {
     directory: String,
     /// Length of the descriptor table following the header.
     table_len: u64,
-}
-
-impl VerifiedBrArchive {
-    /// Reads the member descriptor table.
-    fn descriptors(
-        &self,
-        zip: &crate::pack::PackZip,
-        cache: &ReadCache,
-    ) -> Result<Box<[u8]>, AdmissionError> {
-        self.container
-            .read(zip, cache, BRARCHIVE_HEADER_BYTES as u64, self.table_len)
-    }
 }
 
 /// Checks one container's path, ZIP payload and header, or returns `None` so that the
@@ -445,8 +435,9 @@ fn verify_brarchive(
 }
 
 /// Expands every readable container into the rooted files of a pack whose loose metadata is
-/// already valid, where `selected` names the mounted subpack. Unreadable containers are skipped and counted. Containers are verified in
-/// parallel batches so a pack that outgrows `room` stops before the rest are decoded.
+/// already valid, where `selected` names the mounted subpack. Unreadable containers are skipped
+/// and counted. Containers are verified in parallel batches so a pack that outgrows `room`
+/// stops before the rest are decoded.
 fn expand_brarchives(
     pack: &mut ValidatedPack,
     mut containers: &[BrArchiveContainer],
@@ -476,14 +467,12 @@ fn expand_brarchives(
             .map(|container| verify_brarchive(&pack.zip, container, root, &pack.containers))
             .collect();
         for container in verified {
-            let Some((container, descriptors)) = container.and_then(|container| {
-                let descriptors = container.descriptors(&pack.zip, &pack.containers).ok()?;
-                Some((container, descriptors))
-            }) else {
-                pack.skipped_entries += 1;
-                continue;
-            };
-            index_brarchive(pack, &mut folded, &container, &descriptors, selected, room)?;
+            match container {
+                Some(container) => {
+                    index_brarchive(pack, &mut folded, &container, selected, room)?;
+                }
+                None => pack.skipped_entries += 1,
+            }
         }
     }
     Ok(())
@@ -498,7 +487,6 @@ fn brarchive_table_len(bytes: &[u8], declared_size: u64) -> Option<u64> {
     let table_len = u64::from(count) * BRARCHIVE_DESCRIPTOR_BYTES as u64;
     (magic == BRARCHIVE_MAGIC
         && version == BRARCHIVE_VERSION
-        && count as usize <= MAX_ENTRIES_PER_STACK
         && BRARCHIVE_HEADER_BYTES as u64 + table_len <= declared_size)
         .then_some(table_len)
 }
@@ -511,7 +499,6 @@ fn index_brarchive(
     pack: &mut ValidatedPack,
     folded: &mut HashMap<String, Box<str>>,
     archive: &VerifiedBrArchive,
-    descriptors: &[u8],
     selected: &str,
     room: StackRoom,
 ) -> Result<(), AdmissionError> {
@@ -526,9 +513,19 @@ fn index_brarchive(
         pack.skipped_entries += 1;
         return Ok(());
     }
-    let content_start = (BRARCHIVE_HEADER_BYTES + descriptors.len()) as u64;
+    let table_start = BRARCHIVE_HEADER_BYTES as u64;
+    let content_start = table_start + archive.table_len;
     let mut member_bytes = 0u64;
-    for descriptor in descriptors.as_chunks::<BRARCHIVE_DESCRIPTOR_BYTES>().0 {
+    let mut table = Box::<[u8]>::default();
+    for start in (table_start..content_start).step_by(BRARCHIVE_DESCRIPTOR_BYTES) {
+        let position = (start - table_start) as usize % BRARCHIVE_TABLE_CHUNK_BYTES;
+        if position == 0 {
+            let len = (content_start - start).min(BRARCHIVE_TABLE_CHUNK_BYTES as u64);
+            table = archive
+                .container
+                .read(&pack.zip, &pack.containers, start, len)?;
+        }
+        let descriptor = &table[position..position + BRARCHIVE_DESCRIPTOR_BYTES];
         let name_len = usize::from(descriptor[0]);
         if name_len > BRARCHIVE_MAX_NAME_BYTES {
             pack.skipped_entries += 1;
@@ -537,6 +534,8 @@ fn index_brarchive(
         let Some(name) = std::str::from_utf8(&descriptor[1..1 + name_len])
             .ok()
             .and_then(|name| canonical_path(name.as_bytes()))
+            // Bedrock looks members up by file name inside the container for their directory.
+            .filter(|name| !name.contains('/'))
         else {
             pack.skipped_entries += 1;
             continue;
@@ -601,6 +600,15 @@ fn index_brarchive(
 fn brarchive_directory(path: &str, root: &str) -> Option<String> {
     let (prefix, directory) = brarchive_container(path.strip_prefix(root)?)?;
     Some(format!("{prefix}{directory}"))
+}
+
+/// Largest declared size a local import accepts for `path`. Containers hold many files, so only
+/// the pack's own limit applies to them.
+pub(crate) fn import_file_limit(path: &str) -> u64 {
+    match brarchive_container(path) {
+        Some(_) => MAX_DECLARED_BYTES_PER_PACK,
+        None => crate::MAX_FILE_BYTES,
+    }
 }
 
 /// Splits a pack path at its last `__brarchive` component into the logical prefix and
@@ -708,11 +716,14 @@ fn is_physical_subpack_path(path: &str) -> bool {
         .is_some_and(|part| part.eq_ignore_ascii_case("subpacks"))
 }
 
-/// Names the subpack folder that contains `path`, or that `path` itself is.
+/// Names the subpack folder that contains the directory `path`. The name is empty for the
+/// `subpacks` directory itself and absent outside it.
 fn subpack_folder(path: &str) -> Option<&str> {
-    let (root, rest) = path.split_once('/')?;
-    root.eq_ignore_ascii_case("subpacks")
-        .then(|| rest.split('/').next())?
+    let mut parts = path.split('/');
+    parts
+        .next()?
+        .eq_ignore_ascii_case("subpacks")
+        .then(|| parts.next().unwrap_or_default())
 }
 
 /// Reports a manifest at the root of any subpack, which selecting that subpack rejects.
