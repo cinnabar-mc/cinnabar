@@ -330,7 +330,7 @@ fn admit_repeated_members(
         .copy_from_slice(&(payload.len() as u32).to_le_bytes());
     bytes.extend(descriptor.repeat(members));
     bytes.extend_from_slice(payload);
-    let path = format!("__brarchive/{container}{}", super::BRARCHIVE_EXTENSION);
+    let path = format!("{container}{}", super::BRARCHIVE_EXTENSION);
     let archive = zip_files(&[
         ("wrapper/manifest.json", manifest("").as_bytes()),
         (&path, &bytes),
@@ -341,7 +341,7 @@ fn admit_repeated_members(
 #[test]
 fn pack_optimizer_members_and_zip_entries_share_the_stack_entry_limit() {
     let admit = |members| {
-        admit_repeated_members("wrapper/textures", "a", members, b"x")
+        admit_repeated_members("wrapper/__brarchive/textures", "a", members, b"x")
             .map(|pack| pack.entry_count())
     };
     assert_eq!(admit(MAX_ENTRIES_PER_STACK - 2), Ok(MAX_ENTRIES_PER_STACK));
@@ -355,18 +355,21 @@ fn pack_optimizer_members_and_zip_entries_share_the_stack_entry_limit() {
 fn pack_optimizer_deduplicated_members_meet_the_declared_byte_limit() {
     let payload = vec![0; 1024 * 1024];
     let limit = (MAX_DECLARED_BYTES_PER_PACK / payload.len() as u64) as usize;
-    let admit =
-        |members| admit_repeated_members("wrapper/textures", "a", members, &payload).map(|_| ());
+    let admit = |members| {
+        admit_repeated_members("wrapper/__brarchive/textures", "a", members, &payload).map(|_| ())
+    };
     assert_eq!(admit(limit - 1), Ok(()));
     assert_eq!(admit(limit + 1), Err(AdmissionError::DeclaredSizeTooLarge));
 }
 
 #[test]
-fn pack_optimizer_overrides_keep_the_loose_spelling() {
-    let replacement = manifest("");
-    let pack = admit_repeated_members("wrapper", "MANIFEST.JSON", 1, replacement.as_bytes())
-        .expect("manifest stays reachable");
-    assert_eq!(pack.files_under("").as_ref(), ["manifest.json"]);
+fn pack_optimizer_containers_outside_the_pack_root_never_replace_root_files() {
+    for name in ["manifest.json", "MANIFEST.JSON", "contents.json"] {
+        let pack = admit_repeated_members("__brarchive/wrapper", name, 1, b"replaced")
+            .expect("loose manifest stays in place");
+        assert_eq!(pack.files_under("").as_ref(), ["manifest.json"]);
+        assert_eq!(pack.skipped_entries(), 1);
+    }
 }
 
 #[test]

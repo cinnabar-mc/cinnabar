@@ -240,27 +240,31 @@ pub(crate) fn validate_archive_parts_cached(
             _ => skipped += usize::from(!file.is_dir()),
         }
     }
+    let root = pack_root(&physical);
     let verified: Vec<_> = containers
         .par_iter()
-        .map(|container| verify_brarchive(&zip, container, &caches.containers))
+        .map(|container| verify_brarchive(&zip, container, &root, &caches.containers))
         .collect();
     let mut admitted = expected_entries;
     for container in verified {
-        let Some(container) = container else {
+        // Tables are read one at a time; together they could reach the declared-byte limit.
+        let Some((container, descriptors)) = container.and_then(|container| {
+            let descriptors = container.descriptors(&zip, &caches.containers).ok()?;
+            Some((container, descriptors))
+        }) else {
             skipped += 1;
             continue;
         };
         index_brarchive(
             &container,
+            &descriptors,
             &mut physical,
             &mut folded_paths,
             &mut skipped,
-            &mut admitted,
-            &mut declared,
+            (&mut admitted, &mut declared),
             &caches.files,
         )?;
     }
-    let root = pack_root(&physical);
     let mut rooted: HashMap<Box<str>, EntryIndex> = physical
         .into_iter()
         .filter_map(|(path, entry)| Some((path.strip_prefix(root.as_str())?.into(), entry)))
@@ -365,23 +369,41 @@ struct BrArchiveContainer {
     declared_size: u64,
 }
 
-/// A readable container with its directory path and member descriptors.
+/// A readable container and the logical directory it expands into.
 struct VerifiedBrArchive {
     archive_index: usize,
     container: Arc<ContainerEntry>,
     declared_size: u64,
     directory: String,
-    descriptors: Box<[u8]>,
+    /// Length of the descriptor table following the header.
+    table_len: u64,
 }
 
-/// Checks one container's path, ZIP payload and framing, or returns `None` so that the
-/// files it would override stay in place.
+impl VerifiedBrArchive {
+    /// Reads the member descriptor table.
+    fn descriptors(
+        &self,
+        zip: &crate::pack::PackZip,
+        cache: &ReadCache,
+    ) -> Result<Box<[u8]>, AdmissionError> {
+        self.container
+            .read(zip, cache, BRARCHIVE_HEADER_BYTES as u64, self.table_len)
+    }
+}
+
+/// Checks one container's path, ZIP payload and header, or returns `None` so that the
+/// files it would override stay in place. Containers outside the pack `root` are ignored, so
+/// the manifest and contents index always come from loose files.
 fn verify_brarchive(
     zip: &crate::pack::PackZip,
     archive: &BrArchiveContainer,
+    root: &str,
     cache: &ReadCache,
 ) -> Option<VerifiedBrArchive> {
     let (prefix, directory) = brarchive_container(&archive.path)?;
+    if !prefix.starts_with(root) {
+        return None;
+    }
     let directory = format!("{prefix}{directory}");
     // Removing the extension can leave an empty, `.` or `..` component.
     if canonical_path(directory.as_bytes()).as_deref() != Some(directory.as_str()) {
@@ -401,41 +423,33 @@ fn verify_brarchive(
     {
         return None;
     }
-    let table_len = u64::from(count) * BRARCHIVE_DESCRIPTOR_BYTES as u64;
-    let descriptors = container
-        .read(zip, cache, BRARCHIVE_HEADER_BYTES as u64, table_len)
-        .ok()?;
     Some(VerifiedBrArchive {
         archive_index: archive.archive_index,
         container: Arc::new(container),
         declared_size: archive.declared_size,
         directory,
-        descriptors,
+        table_len: u64::from(count) * BRARCHIVE_DESCRIPTOR_BYTES as u64,
     })
 }
 
 /// Indexes a container's members as logical files, skipping and counting malformed ones.
 ///
-/// `admitted` counts ZIP entries plus members. `declared` already includes the container, so
-/// it only grows when members share ranges and together outsize it; an optimized pack thus
-/// meets the same limits as its loose equivalent.
+/// The totals count admitted entries (ZIP entries plus members) and declared bytes. Declared
+/// bytes already include the container, so they only grow when members share ranges and
+/// together outsize it; an optimized pack thus meets the same limits as its loose equivalent.
 fn index_brarchive(
     archive: &VerifiedBrArchive,
+    descriptors: &[u8],
     physical: &mut HashMap<Box<str>, EntryIndex>,
     folded: &mut HashMap<String, Box<str>>,
     skipped: &mut usize,
-    admitted: &mut usize,
-    declared: &mut u64,
+    (admitted, declared): (&mut usize, &mut u64),
     files: &ReadCache,
 ) -> Result<(), AdmissionError> {
     let directory = &archive.directory;
-    let content_start = (BRARCHIVE_HEADER_BYTES + archive.descriptors.len()) as u64;
+    let content_start = (BRARCHIVE_HEADER_BYTES + descriptors.len()) as u64;
     let mut member_bytes = 0u64;
-    for descriptor in archive
-        .descriptors
-        .as_chunks::<BRARCHIVE_DESCRIPTOR_BYTES>()
-        .0
-    {
+    for descriptor in descriptors.as_chunks::<BRARCHIVE_DESCRIPTOR_BYTES>().0 {
         let name_len = usize::from(descriptor[0]);
         if name_len > BRARCHIVE_MAX_NAME_BYTES {
             *skipped += 1;
@@ -468,14 +482,12 @@ fn index_brarchive(
             return Err(AdmissionError::TooManyEntries);
         }
         member_bytes += len;
-        let logical = format!("{directory}/{name}");
-        // Keep an overridden file's spelling so exact lookups such as the manifest's still match.
-        let path = folded
-            .entry(logical.to_ascii_lowercase())
-            .or_insert_with(|| logical.into())
-            .clone();
+        let logical: Box<str> = format!("{directory}/{name}").into();
+        if let Some(previous) = folded.insert(logical.to_ascii_lowercase(), logical.clone()) {
+            physical.remove(previous.as_ref());
+        }
         physical.insert(
-            path,
+            logical,
             EntryIndex {
                 archive_index: archive.archive_index,
                 member: Some(MemberRange {
