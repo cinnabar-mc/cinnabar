@@ -620,4 +620,4 @@ pub fn package_catalog(vanilla: &Catalog, files: &screen::Files) -> Result<Arc<C
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

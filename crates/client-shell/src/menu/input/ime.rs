@@ -21,7 +21,7 @@ use client_ui::ui_runtime::{
 pub enum TextOwner {
     Menu,
     Game(Scene, u64),
-    ModField(u64),
+    ModField { overlay: bool, activation: u64 },
     ExperienceField(u64),
 }
 
@@ -128,7 +128,10 @@ pub fn drive_window_ime(
     {
         mods.mod_text_activation()
             .filter(|_| GAME_PLATFORM_KEYBOARD)
-            .map(TextOwner::ModField)
+            .map(|(overlay, activation)| TextOwner::ModField {
+                overlay,
+                activation,
+            })
     } else {
         text_owner(available, &menu, scene, ui, view, GAME_PLATFORM_KEYBOARD)
     };

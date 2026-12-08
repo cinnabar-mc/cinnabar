@@ -28,7 +28,7 @@ fn edit_frame(control: &str) -> EngineFrame {
 }
 
 /// An edit box with vanilla `text_edit_box`'s select and deselect mappings.
-fn selectable_edit_frame(control: &str) -> EngineFrame {
+pub(crate) fn selectable_edit_frame(control: &str) -> EngineFrame {
     edit_frame_with(
         control,
         serde_json::json!([
