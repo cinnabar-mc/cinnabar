@@ -2,6 +2,7 @@
 
 use super::mode::MenuInputMode;
 use super::*;
+use bevy::input::touch::TouchInput;
 
 /// How long a finger rests on an OreUI control before its press sounds.
 const OREUI_TOUCH_SOUND_DELAY_SECONDS: f64 = 0.15;
@@ -41,6 +42,7 @@ pub(super) fn drive(
     menu: &mut MenuRuntime,
     presentation: &UiPresentationRuntime,
     touches: &Touches,
+    #[cfg_attr(not(target_os = "ios"), allow(unused_variables))] touch_events: &[TouchInput],
     capture: &mut GuiScaleDrag,
     native_settings: bool,
     server_list_owns_pointer: bool,
@@ -53,6 +55,7 @@ pub(super) fn drive(
         && released_outside_field(
             &mut capture.outside_field_tap,
             touches,
+            touch_events,
             id,
             menu.field_activation,
             !server_list_owns_pointer && capture.preview_touch != Some(id) && scrolled != Some(id),
@@ -236,6 +239,7 @@ pub(super) fn drive(
 fn released_outside_field(
     pending: &mut Option<(u64, u64)>,
     touches: &Touches,
+    events: &[TouchInput],
     id: u64,
     activation: u64,
     available: bool,
@@ -248,7 +252,7 @@ fn released_outside_field(
     if touches.just_pressed(id) {
         *pending = outside(touch.start_position()).then_some((id, activation));
     }
-    if !available || touch.position().distance(touch.start_position()) > ui::TOUCH_DRAG_DISTANCE {
+    if !available || crate::touch_travel::left_tap(touch, events) {
         *pending = None;
     }
     touches.just_released(id)
@@ -354,7 +358,7 @@ mod tests {
 #[cfg(test)]
 mod keyboard_tests {
     use super::*;
-    use bevy::input::touch::{TouchInput, TouchPhase, touch_screen_input_system};
+    use bevy::input::touch::{TouchPhase, touch_screen_input_system};
     use bevy::prelude::*;
 
     #[test]
@@ -370,14 +374,26 @@ mod keyboard_tests {
             .init_resource::<Touches>()
             .init_resource::<Fixture>()
             .add_systems(PreUpdate, touch_screen_input_system)
-            .add_systems(Update, |touches: Res<Touches>, mut f: ResMut<Fixture>| {
-                let activation = f.activation;
-                if released_outside_field(&mut f.pending, &touches, 1, activation, true, |p| {
-                    p.x < 50.0
-                }) {
-                    f.dismissed += 1;
-                }
-            });
+            .add_systems(
+                Update,
+                |touches: Res<Touches>,
+                 mut events: MessageReader<TouchInput>,
+                 mut f: ResMut<Fixture>| {
+                    let events: Vec<_> = events.read().copied().collect();
+                    let activation = f.activation;
+                    if released_outside_field(
+                        &mut f.pending,
+                        &touches,
+                        &events,
+                        1,
+                        activation,
+                        true,
+                        |p| p.x < 50.0,
+                    ) {
+                        f.dismissed += 1;
+                    }
+                },
+            );
         let window = app.world_mut().spawn_empty().id();
         let step = |app: &mut App, phase, x| {
             app.world_mut().write_message(TouchInput {
@@ -407,6 +423,17 @@ mod keyboard_tests {
             step(&mut app, phase, x);
         }
         app.world_mut().resource_mut::<Fixture>().activation += 1;
+        step(&mut app, Ended, 10.);
+        assert_eq!(app.world().resource::<Fixture>().dismissed, 0);
+        for (phase, x) in [(Started, 10.), (Moved, 40.), (Moved, 10.)] {
+            app.world_mut().write_message(TouchInput {
+                phase,
+                position: Vec2::new(x, 0.),
+                window,
+                force: None,
+                id: 1,
+            });
+        }
         step(&mut app, Ended, 10.);
         assert_eq!(app.world().resource::<Fixture>().dismissed, 0);
         step(&mut app, Started, 10.);

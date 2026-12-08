@@ -27,6 +27,11 @@ use client_ui::ui_runtime::{UiRuntime, presentation::forms::scene_policy::MenuSc
 #[derive(Resource, Default)]
 pub(crate) struct UiPointerSource(pub(crate) bool);
 
+/// The button edge a touch delivered this frame, for screens that read ordered window events,
+/// which carry no emulated input.
+#[derive(Resource, Default)]
+pub(crate) struct UiTouchEdge(pub(crate) Option<PointerEdge>);
+
 /// Touch starts claimed by a pointer screen this frame, before its actions can close it.
 /// Gameplay skips these starts, so their later moves and release cannot capture a control.
 #[derive(Resource, Default)]
@@ -116,6 +121,11 @@ impl TouchPointer {
         (cursor, None)
     }
 
+    /// Whether a delivered press or a queued event is still outstanding.
+    fn busy(&self) -> bool {
+        self.held || !self.queue.is_empty()
+    }
+
     /// Drops undelivered events once the screen stops owning input, cancelling a held press.
     fn lose_screen(&mut self) -> Option<PointerEdge> {
         self.owner = None;
@@ -150,8 +160,13 @@ pub(crate) fn emulate_ui_pointer(
     menu: Option<Res<MenuRuntime>>,
     presentation: Option<Res<client_shell::ui_resources::UiPresentationResource>>,
     mut pointer: Local<TouchPointer>,
+    mut touch_edge: Option<ResMut<UiTouchEdge>>,
+    mut gesture: Option<ResMut<client_shell::platform_text::PointerGesture>>,
 ) {
     claimed.0.clear();
+    if let Some(touch_edge) = touch_edge.as_deref_mut() {
+        touch_edge.0 = None;
+    }
     if mouse_cursor.read(&buttons).next().is_some()
         && let Some(source) = source.as_deref_mut()
     {
@@ -178,6 +193,12 @@ pub(crate) fn emulate_ui_pointer(
         let edge = pointer.lose_screen();
         (edge.map(|_| None), edge)
     };
+    if let Some(touch_edge) = touch_edge.as_deref_mut() {
+        touch_edge.0 = edge;
+    }
+    if let Some(gesture) = gesture.as_deref_mut() {
+        gesture.0 = pointer.busy();
+    }
     if (cursor.is_some() || edge.is_some())
         && let Some(source) = source.as_deref_mut()
     {
@@ -258,6 +279,7 @@ mod tests {
             app.add_message::<TouchInput>()
                 .add_message::<MouseButtonInput>()
                 .init_resource::<UiTouchStarts>()
+                .init_resource::<client_shell::platform_text::PointerGesture>()
                 .insert_resource(UiRuntimeResource(form_runtime(settings)))
                 .insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
                     1,
@@ -280,7 +302,14 @@ mod tests {
             }
             // One button edge per frame: the press, then the release.
             app.update();
+            let busy = |app: &App| {
+                app.world()
+                    .resource::<client_shell::platform_text::PointerGesture>()
+                    .0
+            };
+            assert_eq!(busy(&app), expected, "the batched release is still queued");
             app.update();
+            assert!(!busy(&app));
             let mut cursor = MessageCursor::<MouseButtonInput>::default();
             let edges = cursor
                 .read(app.world().resource::<Messages<MouseButtonInput>>())

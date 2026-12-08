@@ -31,6 +31,7 @@ use crate::ui_runtime::input_owner::InputOwner;
 use crate::ui_runtime::interaction::input_capture::{
     restore_gameplay_input_after_chat, suppress_gameplay_input_for_chat,
 };
+use crate::ui_runtime::touch_pointer::{PointerEdge, UiTouchEdge};
 
 /// Publishes the host's menu screens, which screen requests arriving from UI events check for a
 /// showing menu, and frees the input a form held through the frame it closed in.
@@ -91,7 +92,11 @@ pub(crate) fn drive_data_driven_input(
     mut presentation: ResMut<UiPresentationResource>,
     mut runtime: ResMut<UiRuntimeResource>,
     mut gesture: Local<FormGesture>,
-    (consent, owner): (Option<Res<client_state::ConsentInput>>, InputOwner),
+    (consent, owner, touch_edge): (
+        Option<Res<client_state::ConsentInput>>,
+        InputOwner,
+        Option<Res<UiTouchEdge>>,
+    ),
 ) {
     let (window, mut cursor) = window.into_inner();
     let frame = owner.frame(&runtime, &player_runtime, menu.as_deref());
@@ -99,7 +104,7 @@ pub(crate) fn drive_data_driven_input(
         || (window.focused && focus.as_ref().is_none_or(|focus| focus.available()));
     // Keys and left-button edges in arrival order, so text typed after a click reaches the
     // field that click focused.
-    let inputs: Vec<FormInput> = window_events
+    let mut inputs: Vec<FormInput> = window_events
         .as_deref()
         .map(|events| {
             event_cursor
@@ -172,6 +177,11 @@ pub(crate) fn drive_data_driven_input(
         .cursor_position()
         .and_then(|point| ui::UiPoint::new(point.x, point.y).ok());
 
+    if let Some(edge) = touch_edge.and_then(|edge| edge.0) {
+        inputs.push(FormInput::Cursor(pointer));
+        inputs.push(FormInput::Pointer(edge == PointerEdge::Press));
+    }
+
     for event in wheel.read() {
         let lines = match event.unit {
             MouseScrollUnit::Line => event.y * WHEEL_LINE,
@@ -191,7 +201,7 @@ pub(crate) fn drive_data_driven_input(
             break;
         }
         match input {
-            FormInput::Cursor(point) => at = Some(point),
+            FormInput::Cursor(point) => at = point,
             FormInput::Key(key_code, text, repeat) => {
                 let cancel = menu_cancel_key(menu.as_deref(), key_code);
                 type_key(&mut runtime, key_code, text.as_deref(), repeat, cancel);
@@ -263,8 +273,8 @@ enum FormInput {
     Key(KeyCode, Option<String>, bool),
     /// A left-button edge; `true` when pressed.
     Pointer(bool),
-    /// The cursor moved here, in window-logical px.
-    Cursor(ui::UiPoint),
+    /// The cursor moved here, in window-logical px; a cancelled touch withdraws it.
+    Cursor(Option<ui::UiPoint>),
 }
 
 impl FormInput {
@@ -282,7 +292,7 @@ impl FormInput {
             }
             WindowEvent::CursorMoved(moved) => ui::UiPoint::new(moved.position.x, moved.position.y)
                 .ok()
-                .map(Self::Cursor),
+                .map(|point| Self::Cursor(Some(point))),
             _ => None,
         }
     }

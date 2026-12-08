@@ -1,6 +1,6 @@
 //! A captured chat finger scrolls history or completes one tap, including cancellation.
 
-use bevy::input::touch::Touches;
+use bevy::input::touch::{TouchInput, Touches};
 use client_ui::ui_runtime::presentation::UiPresentationRuntime;
 use ui::UiPoint;
 
@@ -31,6 +31,7 @@ impl ChatTouch {
     pub(super) fn drive(
         &mut self,
         touches: &Touches,
+        events: &[TouchInput],
         presentation: &mut UiPresentationRuntime,
         dismiss_on_background: bool,
     ) -> Option<ChatTouchAction> {
@@ -63,8 +64,8 @@ impl ChatTouch {
             }
             return changed.map(ChatTouchAction::Slider);
         }
-        let distance = (point.x() - start.x()).hypot(point.y() - start.y());
-        self.dragged |= distance > ui::TOUCH_DRAG_DISTANCE;
+        self.dragged |=
+            touch.is_some_and(|touch| client_shell::touch_travel::left_tap(touch, events));
         if self.dragged && self.history {
             presentation.scroll_chat(point.y() - last.y(), true);
         }
@@ -110,7 +111,12 @@ mod tests {
     }
 
     /// Runs the production touch adapter after Bevy has collected this frame's touch changes.
-    fn drive(touches: Res<Touches>, mut fixture: ResMut<Fixture>) {
+    fn drive(
+        touches: Res<Touches>,
+        mut events: MessageReader<TouchInput>,
+        mut fixture: ResMut<Fixture>,
+    ) {
+        let events: Vec<_> = events.read().copied().collect();
         let Fixture {
             gesture,
             presentation,
@@ -118,15 +124,15 @@ mod tests {
             dismiss_on_background,
             dismissals,
         } = &mut *fixture;
-        match gesture.drive(&touches, presentation, *dismiss_on_background) {
+        match gesture.drive(&touches, &events, presentation, *dismiss_on_background) {
             Some(ChatTouchAction::Tap(start, end)) => taps.push((start, end)),
             Some(ChatTouchAction::Dismiss) => *dismissals += 1,
             _ => {}
         }
     }
 
-    /// Sends one edge through the platform-independent touch collector.
-    fn step(app: &mut App, id: u64, phase: TouchPhase, y: f32) {
+    /// Queues one event for the next update.
+    fn queue(app: &mut App, id: u64, phase: TouchPhase, y: f32) {
         app.world_mut().write_message(TouchInput {
             window: Entity::PLACEHOLDER,
             id,
@@ -134,6 +140,11 @@ mod tests {
             position: Vec2::new(30.0, y),
             force: None,
         });
+    }
+
+    /// Sends one edge through the platform-independent touch collector.
+    fn step(app: &mut App, id: u64, phase: TouchPhase, y: f32) {
+        queue(app, id, phase, y);
         app.update();
     }
 
@@ -173,6 +184,11 @@ mod tests {
         step(&mut app, 5, TouchPhase::Ended, 95.0);
         step(&mut app, 6, TouchPhase::Started, 30.0);
         step(&mut app, 6, TouchPhase::Canceled, 30.0);
+        assert_eq!(app.world().resource::<Fixture>().dismissals, 0);
+        queue(&mut app, 8, TouchPhase::Started, 30.0);
+        queue(&mut app, 8, TouchPhase::Moved, 95.0);
+        queue(&mut app, 8, TouchPhase::Moved, 30.0);
+        step(&mut app, 8, TouchPhase::Ended, 30.0);
         assert_eq!(app.world().resource::<Fixture>().dismissals, 0);
         step(&mut app, 7, TouchPhase::Started, 30.0);
         step(&mut app, 7, TouchPhase::Ended, 30.0);

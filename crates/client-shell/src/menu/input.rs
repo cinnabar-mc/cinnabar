@@ -791,6 +791,7 @@ pub fn drive_menu_input(
         &mut menu,
         &presentation,
         &touches,
+        &touch_events,
         &mut gui_scale_drag,
         native_settings,
         server_list_owns_pointer,

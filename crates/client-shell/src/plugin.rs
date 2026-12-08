@@ -9,6 +9,7 @@ pub struct ClientShellPlugin;
 impl Plugin for ClientShellPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<crate::platform_text::KeyboardRequests>()
+            .init_resource::<crate::platform_text::PointerGesture>()
             .init_resource::<menu::MenuClipboard>()
             .init_resource::<client_state::ScreenFocus>()
             .init_resource::<client_state::GameplayScreenControls>()

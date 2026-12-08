@@ -24,6 +24,8 @@ pub mod presence_target;
 pub mod screen_policy;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod settings_runtime;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod touch_travel;
 pub mod ui_resources;
 #[cfg(not(target_arch = "wasm32"))]
 pub use plugin::ClientShellPlugin;

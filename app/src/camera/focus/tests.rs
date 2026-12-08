@@ -897,6 +897,51 @@ fn window_key(window: Entity, key_code: KeyCode, text: Option<&str>) -> WindowEv
     })
 }
 
+/// A touchscreen reaches the form only through the emulated pointer.
+#[test]
+fn tapping_a_data_driven_text_field_edits_it_unless_the_touch_is_elsewhere() {
+    use crate::ui_runtime::touch_pointer::{UiTouchEdge, UiTouchStarts, emulate_ui_pointer};
+    use bevy::input::{
+        mouse::MouseButtonInput,
+        touch::{TouchInput, TouchPhase},
+    };
+    let (mut app, window) = data_driven_app();
+    app.add_message::<TouchInput>()
+        .add_message::<MouseButtonInput>()
+        .init_resource::<UiTouchStarts>()
+        .init_resource::<UiTouchEdge>()
+        .add_systems(bevy::prelude::PreUpdate, emulate_ui_pointer);
+    app.update();
+    // Layout entry 6 is the fixture's text field.
+    let field = app
+        .world()
+        .resource::<UiPresentationResource>()
+        .data_driven_target(oreui::data_driven_screen::FormHit::Item(6))
+        .unwrap();
+    let inside = bevy::math::Vec2::new(
+        (field.min().x() + field.max().x()) * 0.5,
+        (field.min().y() + field.max().y()) * 0.5,
+    );
+    for (id, position, editing) in [(1, inside, Some(6)), (2, bevy::math::Vec2::ONE, None)] {
+        for phase in [TouchPhase::Started, TouchPhase::Ended] {
+            app.world_mut().write_message(TouchInput {
+                phase,
+                position,
+                window,
+                force: None,
+                id,
+            });
+        }
+        app.update();
+        app.update();
+        let focused = app
+            .world()
+            .resource::<UiRuntimeResource>()
+            .data_driven_focus_items();
+        assert_eq!(focused.editing, editing);
+    }
+}
+
 #[test]
 fn escaping_a_data_driven_form_returns_capture_after_focus_loss() {
     let (mut app, window) = data_driven_app();

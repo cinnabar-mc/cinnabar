@@ -1,6 +1,7 @@
 //! Mouse and gamepad input for the native chat screen and its settings popup.
 
 use super::*;
+use bevy::input::touch::TouchInput;
 use oreui::BedHit;
 use ui_screens::chat_screen::ChatHit;
 mod touch;
@@ -36,7 +37,11 @@ pub(crate) fn drive_chat_ui_actions(
     mut menu: Option<ResMut<client_shell::menu::MenuRuntime>>,
     mut mouse_buttons: ResMut<ButtonInput<MouseButton>>,
     wheel: Option<Res<AccumulatedMouseScroll>>,
-    touches: Res<Touches>,
+    (touches, touch_messages, mut touch_cursor): (
+        Res<Touches>,
+        Option<Res<Messages<TouchInput>>>,
+        Local<MessageCursor<TouchInput>>,
+    ),
     mut gesture: Local<touch::ChatTouch>,
     gamepads: Query<&Gamepad>,
     coordinates: super::chat_coordinates::ChatCoordinateContext,
@@ -48,6 +53,10 @@ pub(crate) fn drive_chat_ui_actions(
     owner: InputOwner,
 ) {
     let (window_entity, window) = *window;
+    let touch_events: Vec<TouchInput> = touch_messages
+        .as_deref()
+        .map(|messages| touch_cursor.read(messages).copied().collect())
+        .unwrap_or_default();
     let frame = owner.frame(&runtime, &player_runtime, menu.as_deref());
     if !frame.reads(|scene| matches!(scene, Scene::Bed | Scene::Chat | Scene::Loading)) {
         client_shell::ui_resources::update(&mut presentation, |presentation| {
@@ -113,7 +122,12 @@ pub(crate) fn drive_chat_ui_actions(
     {
         presses.push(position);
     }
-    match gesture.drive(&touches, &mut presentation, cfg!(target_os = "ios")) {
+    match gesture.drive(
+        &touches,
+        &touch_events,
+        &mut presentation,
+        cfg!(target_os = "ios"),
+    ) {
         Some(touch::ChatTouchAction::Dismiss) => {
             runtime.dismiss_chat();
             if let Some(focus) = focus.as_deref_mut() {

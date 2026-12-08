@@ -87,9 +87,18 @@ pub(crate) fn update_safe_area(
     crate::ui_resources::update(&mut presentation, |view| view.set_safe_area(safe));
 }
 
-/// Whether every finger is up: a keyboard moving the layout must not shift a held gesture.
-pub(crate) fn no_touch_held(touches: Option<Res<Touches>>) -> bool {
+/// Whether a touch driving the UI pointer still has a press or queued event to deliver, which can
+/// outlast the finger when a whole tap arrives in one batch.
+#[derive(Resource, Default)]
+pub struct PointerGesture(pub bool);
+
+/// Whether every touch gesture is over: a keyboard moving the layout must not shift one.
+pub(crate) fn no_touch_held(
+    touches: Option<Res<Touches>>,
+    pointer: Option<Res<PointerGesture>>,
+) -> bool {
     touches.is_none_or(|touches| touches.iter().next().is_none())
+        && pointer.is_none_or(|pointer| !pointer.0)
 }
 
 /// Publishes the window's obstructions before UI layout.

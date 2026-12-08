@@ -139,7 +139,9 @@ pub(super) fn form(
         && let Some([top, bottom]) = editing_extent(canvas, &form.items, inner, state.editing)?
     {
         let offset = canvas.offsets.get(scroll_key).copied().unwrap_or(0.0);
-        let offset = offset.max(bottom - (viewport[3] - viewport[1])).min(top);
+        let height = viewport[3] - viewport[1];
+        let pad = ((height - (bottom - top)) * 0.5).clamp(0.0, canvas.r(PAD));
+        let offset = offset.max(bottom + pad - height).min(top - pad).max(0.0);
         canvas.offsets.insert(scroll_key.to_owned(), offset);
     }
     let scroll = canvas.begin_scroll(scroll_key, viewport)?;
@@ -295,7 +297,7 @@ fn column_height(
     Ok(height)
 }
 
-/// The edited field's top and bottom within the column, with the column's padding around it.
+/// The edited field's top and bottom within the column.
 fn editing_extent(
     canvas: &mut Canvas<'_>,
     items: &[FormEntry],
@@ -305,9 +307,8 @@ fn editing_extent(
     let Some(index) = items.iter().position(|entry| Some(entry.key) == editing) else {
         return Ok(None);
     };
-    let bottom = column_height(canvas, &items[..=index], width)?;
-    let top = bottom - canvas.r(FIELD + PAD * 2.0);
-    Ok(Some([top.max(0.0), bottom]))
+    let bottom = column_height(canvas, &items[..=index], width)? - canvas.r(PAD);
+    Ok(Some([bottom - canvas.r(FIELD), bottom]))
 }
 
 /// A labelled control's caption block: label, then its description in the dimmer caption type.
@@ -610,8 +611,9 @@ mod tests {
                 .collect(),
         };
         let height = canvas.r(FIELD);
-        let size = [1280.0, canvas.r(MARGIN * 2.0 + HEADER + FIELD * 4.0)];
-        for editing in [11, 0, 6] {
+        let chrome = canvas.r(MARGIN) * 2.0 + canvas.r(HEADER) + canvas.r(EDGE) * 2.0;
+        for (room, editing) in [(4.0, 11), (4.0, 0), (4.0, 6), (1.0, 11), (1.0, 0)] {
+            let size = [1280.0, (chrome + height * room).ceil() + 1.0];
             let state = State {
                 hovered: None,
                 pressed: None,
