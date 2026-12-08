@@ -40,12 +40,11 @@ pub(crate) struct PickAttempt {
     world: sim::WorldCollisionIdentity,
 }
 
-/// Resolves a pick with the same binding, screen, range and actor competition as ordinary input.
+/// Resolves a pressed pick with the same binding, screen, range and actor competition as ordinary input.
 fn observe(
     player_runtime: &client_state::PlayerRuntime,
     context: &PickBlockContext,
     ui: &UiRuntimeResource,
-    pressed: bool,
     with_data: bool,
     mode: semantic_input::InputMode,
     identity: (
@@ -54,8 +53,7 @@ fn observe(
     ),
     origin: &InteractionOriginSnapshot,
 ) -> Option<PickAttempt> {
-    if !pressed
-        || context.focus.absorbs_input
+    if context.focus.absorbs_input
         || !context.windows.single().is_ok_and(|window| window.focused)
         || player_runtime
             .facts
@@ -138,15 +136,18 @@ pub(crate) fn produce_pick_block(
     let Some(snapshot) = context.input.snapshot() else {
         return;
     };
+    let pressed = context.controls.pick_block_pressed
+        || context
+            .input
+            .phase(semantic_input::Action::PickItem)
+            .pressed;
+    if !pressed {
+        return;
+    }
     if let Some(attempt) = observe(
         &player_runtime,
         &context,
         &ui,
-        context.controls.pick_block_pressed
-            || context
-                .input
-                .phase(semantic_input::Action::PickItem)
-                .pressed,
         context.controls.pick_block_with_data,
         snapshot.input_mode,
         (snapshot.authority_generation, snapshot.frame_sequence),
@@ -156,7 +157,7 @@ pub(crate) fn produce_pick_block(
     }
 }
 
-/// Attempts one ordered pick with the origin published after this frame's camera update.
+/// Attempts one ordered pick press with the origin published after this frame's camera update.
 pub(crate) fn ordered_pick(
     bevy::prelude::In(input): bevy::prelude::In<crate::ordered_interactions::InteractionInput>,
     player: bevy::prelude::Res<client_state::PlayerRuntime>,
@@ -167,7 +168,6 @@ pub(crate) fn ordered_pick(
         &player,
         &context,
         &ui,
-        input.edge.pressed,
         input.edge.buttons.modifiers().control,
         input.context.mode,
         input.context.identity,
