@@ -1,33 +1,8 @@
 //! A captured chat finger scrolls history or completes one tap, including cancellation.
 
-use bevy::{
-    ecs::{
-        message::{MessageCursor, Messages},
-        system::SystemParam,
-    },
-    input::touch::{TouchInput, Touches},
-    prelude::{Local, Res},
-};
+use bevy::input::touch::{TouchInput, Touches};
 use client_ui::ui_runtime::presentation::UiPresentationRuntime;
 use ui::UiPoint;
-
-/// Finger state and the ordered events behind it.
-#[derive(SystemParam)]
-pub(crate) struct ChatTouchInput<'w, 's> {
-    pub(super) touches: Res<'w, Touches>,
-    messages: Option<Res<'w, Messages<TouchInput>>>,
-    cursor: Local<'s, MessageCursor<TouchInput>>,
-}
-
-impl ChatTouchInput<'_, '_> {
-    /// Drains the events not yet read.
-    pub(super) fn events(&mut self) -> Vec<TouchInput> {
-        self.messages
-            .as_deref()
-            .map(|messages| self.cursor.read(messages).copied().collect())
-            .unwrap_or_default()
-    }
-}
 
 #[derive(Default)]
 pub(crate) struct ChatTouch {

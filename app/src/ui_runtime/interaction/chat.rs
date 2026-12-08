@@ -1,6 +1,7 @@
 //! Mouse and gamepad input for the native chat screen and its settings popup.
 
 use super::*;
+use bevy::input::touch::{TouchInput, Touches};
 use oreui::BedHit;
 use ui_screens::chat_screen::ChatHit;
 mod touch;
@@ -28,7 +29,7 @@ pub(super) fn handle_menu_cancel(
 }
 
 /// Routes chat pointer actions while a settings modal owns its underlying controls.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn drive_chat_ui_actions(
     mut player_runtime: bevy::prelude::ResMut<client_state::PlayerRuntime>,
     time: Res<Time<Real>>,
@@ -36,7 +37,11 @@ pub(crate) fn drive_chat_ui_actions(
     mut menu: Option<ResMut<client_shell::menu::MenuRuntime>>,
     mut mouse_buttons: ResMut<ButtonInput<MouseButton>>,
     wheel: Option<Res<AccumulatedMouseScroll>>,
-    mut touch_input: touch::ChatTouchInput,
+    (touches, touch_messages, mut touch_cursor): (
+        Res<Touches>,
+        Option<Res<Messages<TouchInput>>>,
+        Local<MessageCursor<TouchInput>>,
+    ),
     mut gesture: Local<touch::ChatTouch>,
     gamepads: Query<&Gamepad>,
     coordinates: super::chat_coordinates::ChatCoordinateContext,
@@ -48,7 +53,10 @@ pub(crate) fn drive_chat_ui_actions(
     owner: InputOwner,
 ) {
     let (window_entity, window) = *window;
-    let touch_events = touch_input.events();
+    let touch_events: Vec<TouchInput> = touch_messages
+        .as_deref()
+        .map(|messages| touch_cursor.read(messages).copied().collect())
+        .unwrap_or_default();
     let frame = owner.frame(&runtime, &player_runtime, menu.as_deref());
     if !frame.reads(|scene| matches!(scene, Scene::Bed | Scene::Chat | Scene::Loading)) {
         client_shell::ui_resources::update(&mut presentation, |presentation| {
@@ -116,12 +124,7 @@ pub(crate) fn drive_chat_ui_actions(
     }
     // The tap that opens chat lands before chat draws, so it cannot dismiss it.
     let dismissable = cfg!(target_os = "ios") && presentation.chat_drawn();
-    match gesture.drive(
-        &touch_input.touches,
-        &touch_events,
-        &mut presentation,
-        dismissable,
-    ) {
+    match gesture.drive(&touches, &touch_events, &mut presentation, dismissable) {
         Some(touch::ChatTouchAction::Dismiss) => {
             runtime.dismiss_chat();
             if let Some(focus) = focus.as_deref_mut() {
