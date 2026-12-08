@@ -182,12 +182,13 @@ impl MenuRuntime {
             return;
         }
         self.dialog = Some(MenuDialog::Accounts);
-        if self.layout.auth_cache().is_file()
-            && self.feeds.account_active_id.is_none()
-            && matches!(
-                self.auth_process.as_ref().map(|p| p.state()),
-                Some(AuthState::Authenticated)
-            )
+        if self.accounts.remember.is_some()
+            || (self.layout.auth_cache().is_file()
+                && self.feeds.account_active_id.is_none()
+                && matches!(
+                    self.current_auth().as_ref(),
+                    AuthState::Authenticated | AuthState::Checking
+                ))
         {
             self.feeds.account_error =
                 Some("Your Xbox profile is loading. Try again shortly.".into());
@@ -218,6 +219,11 @@ impl MenuRuntime {
         };
         if self.feeds.account_active_id.as_deref() == Some(&account.id) {
             self.dialog = None;
+            return;
+        }
+        if self.accounts.remember.is_some() {
+            self.feeds.account_error =
+                Some("Your Xbox profile is loading. Try again shortly.".into());
             return;
         }
         self.sign_in_cancelled = false;
@@ -375,14 +381,14 @@ impl MenuRuntime {
         self.control_auth = None;
         self.reload_accounts();
         if !signed_out {
-            if self.sign_in_cancelled && !self.layout.auth_cache().is_file() {
+            if !self.layout.auth_cache().is_file() {
                 self.auth_process = None;
+                self.sign_in_requested = false;
             } else {
                 let cancelled = self.sign_in_cancelled;
-                self.start_sign_in();
+                self.start_cached_sign_in();
                 if cancelled {
                     self.sign_in_cancelled = true;
-                    self.sign_in_requested = false;
                 }
             }
         }
@@ -560,5 +566,40 @@ mod tests {
         assert!(menu.dialog.is_none());
         assert!(!menu.feeds.account_adding);
         assert!(menu.accounts.operation.is_none());
+    }
+
+    #[test]
+    fn switching_accounts_validates_cached_credentials_without_opening_sign_in_prompt() {
+        let mut menu = MenuRuntime::new(true, 2, "First".into());
+        let dir = menu.layout.auth_cache().parent().unwrap().to_owned();
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = AccountStore::new(menu.layout.auth_cache());
+        std::fs::write(
+            menu.layout.auth_cache(),
+            r#"{"refresh_token":"second-refresh"}"#,
+        )
+        .unwrap();
+        assert_eq!(store.remember_current("2", "Second", None).unwrap().id, "2");
+
+        menu.open_accounts();
+        assert_eq!(menu.dialog, Some(MenuDialog::Accounts));
+        menu.finish_account_operation(true, false);
+        assert!(!menu.sign_in_requested);
+        assert!(!menu.view().sign_in_prompt_open());
+    }
+
+    #[test]
+    fn add_account_waits_while_checking_unsaved_active_cache() {
+        let mut menu = MenuRuntime::new(true, 2, "First".into());
+        let dir = menu.layout.auth_cache().parent().unwrap().to_owned();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(menu.layout.auth_cache(), r#"{"token":"first"}"#).unwrap();
+        menu.apply_control_auth(AuthState::Checking);
+        assert_eq!(menu.feeds.account_active_id, None);
+
+        menu.add_account();
+        assert!(!menu.feeds.account_adding);
+        assert!(menu.feeds.account_error.is_some());
+        assert!(menu.feeds.profile_refresh_requested);
     }
 }

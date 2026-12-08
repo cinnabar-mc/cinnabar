@@ -746,6 +746,20 @@ impl MenuView {
                     && matches!(self.auth_state, AuthState::Checking | AuthState::Failed(_))))
     }
 
+    /// Whether the launcher already knows at least one saved or ownership account.
+    pub fn has_saved_accounts(&self) -> bool {
+        !self.feeds.accounts.is_empty() || self.feeds.license_account
+    }
+
+    /// Opens the account picker when signed out with stored accounts; otherwise starts a direct sign-in.
+    pub fn sign_in_action(&self) -> MenuAction {
+        if self.has_saved_accounts() {
+            MenuAction::OpenAccounts
+        } else {
+            MenuAction::StartSignIn
+        }
+    }
+
     /// Whether the launcher is waiting for Microsoft sign-in or Xbox signup in a browser.
     pub fn auth_state_awaiting_browser(&self) -> bool {
         self.auth_state.awaiting_browser()
@@ -951,5 +965,22 @@ mod tests {
         view.sign_in_requested = false;
         view.auth_state = AuthState::SignedOut;
         assert_eq!(view.join_request_prompt(), Some("Placeholder friend"));
+    }
+
+    #[test]
+    fn sign_in_action_opens_account_picker_when_saved_accounts_exist() {
+        let mut view = MenuView::new(true, "Player".into());
+        assert_eq!(view.sign_in_action(), MenuAction::StartSignIn);
+
+        view.feeds.accounts.push(crate::accounts::AccountProfile {
+            id: "1".into(),
+            gamertag: "One".into(),
+            picture_path: None,
+        });
+        assert_eq!(view.sign_in_action(), MenuAction::OpenAccounts);
+
+        view.feeds.accounts.clear();
+        view.feeds.license_account = true;
+        assert_eq!(view.sign_in_action(), MenuAction::OpenAccounts);
     }
 }

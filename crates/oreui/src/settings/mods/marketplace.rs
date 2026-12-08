@@ -9,7 +9,7 @@ pub(super) fn draw(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
     let (message, action) = match &content.view.auth_state {
         AuthState::SignedOut => (
             "Use the same Xbox account as the website to sync mods.",
-            Some(("Sign in", MenuAction::StartSignIn)),
+            Some(("Sign in", content.view.sign_in_action())),
         ),
         AuthState::Checking => ("Checking your account…", None),
         AuthState::AwaitingCode { .. } | AuthState::AwaitingXboxSignup { .. } => (
@@ -18,7 +18,7 @@ pub(super) fn draw(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
         ),
         AuthState::Failed(_) => (
             "Sign in again to sync mods.",
-            Some(("Sign in again", MenuAction::StartSignIn)),
+            Some(("Sign in again", content.view.sign_in_action())),
         ),
         AuthState::Authenticated => (
             "Choose Add to Cinnabar on the website. Downloads appear in My mods.",

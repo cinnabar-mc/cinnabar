@@ -527,7 +527,7 @@ fn settings_context(context: Context) -> Context {
 pub fn action_for(view: &MenuView, region: &HitRegion) -> Option<MenuAction> {
     if view.screen == MenuScreen::Settings
         && let Some(action) = super::settings_language::action(region)
-            .or_else(|| super::settings_account::action(region))
+            .or_else(|| super::settings_account::action(view, region))
             .or_else(|| super::settings_storage::action(region))
             .or_else(|| super::settings_support::action(region))
             .or_else(|| super::settings_reset::action(view, region))
@@ -591,7 +591,7 @@ pub fn action_for(view: &MenuView, region: &HitRegion) -> Option<MenuAction> {
         "button.menu_play" => MenuAction::Navigate(MenuScreen::Play),
         "button.menu_realms" => MenuAction::Navigate(MenuScreen::Social),
         "button.menu_servers" => MenuAction::Navigate(MenuScreen::Servers),
-        "button.signin" => MenuAction::StartSignIn,
+        "button.signin" => view.sign_in_action(),
         "button.sign_out" => MenuAction::SignOut,
         "button.menu_profile" if view.screen == MenuScreen::Home => MenuAction::OpenAccounts,
         "button.to_profile_screen" => MenuAction::Navigate(MenuScreen::DressingRoom),
