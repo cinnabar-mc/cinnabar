@@ -49,6 +49,7 @@ pub(crate) struct AdmissionCaches {
     pub(crate) files: Arc<ReadCache>,
     pub(crate) containers: Arc<ReadCache>,
     room: StackRoom,
+    expand_containers: bool,
 }
 
 /// Entries and declared bytes a stack can still admit.
@@ -93,6 +94,7 @@ impl Default for AdmissionCaches {
                 entries: MAX_ENTRIES_PER_STACK,
                 declared: MAX_DECLARED_BYTES_PER_STACK,
             },
+            expand_containers: true,
         }
     }
 }
@@ -200,6 +202,22 @@ pub(crate) fn validate_archive_parts(
         AdmissionCaches::default(),
         IdentityPolicy::Manifest(version),
     )
+}
+
+/// Opens a local pack's root files without decoding its containers. They only hold files of
+/// named directories, so files directly in the pack root are always complete.
+pub(crate) fn validate_loose_files(
+    pack_id: Uuid,
+    version: Version,
+    archive_bytes: Vec<u8>,
+) -> Result<ValidatedPack, AdmissionError> {
+    let caches = AdmissionCaches {
+        expand_containers: false,
+        ..AdmissionCaches::default()
+    };
+    let identity = IdentityPolicy::Manifest(version);
+    validate_archive_parts_cached(pack_id, "", archive_bytes, None, None, caches, identity)
+        .map(|(pack, _)| pack)
 }
 
 /// Admits a pack whose plaintext storage shares the caller's byte budget; `identity`
@@ -330,7 +348,7 @@ pub(crate) fn validate_archive_parts_cached(
             .and_then(subpack_folder)
             .is_none_or(|folder| !folder.is_empty() && folder == selected)
     });
-    if !containers.is_empty() {
+    if caches.expand_containers && !containers.is_empty() {
         expand_brarchives(&mut pack, &containers, &root, selected, room)?;
         attach_file_keys(&mut pack.files, &file_keys);
     }

@@ -550,6 +550,21 @@ fn pack_optimizer_never_decodes_unselected_subpacks() {
 }
 
 #[test]
+fn loose_file_reads_never_decode_containers() {
+    let archive = zip_files(&[
+        ("manifest.json", manifest("").as_bytes()),
+        ("pack_icon.png", b"icon"),
+        (&brarchive_path("textures"), &repeated_members("a", 1, b"x")),
+    ]);
+    let pack = validate_loose_files(PACK_ID, Version([1, 2, 3]), archive).unwrap();
+    assert_eq!(
+        pack.read_file("pack_icon.png").unwrap().as_deref(),
+        Some(b"icon".as_slice())
+    );
+    assert_eq!(pack.containers.retained_bytes(), 0);
+}
+
+#[test]
 fn rejected_packs_stop_before_inflating_containers() {
     let container = repeated_members("a", 1, b"x");
     let path = brarchive_path("textures");
