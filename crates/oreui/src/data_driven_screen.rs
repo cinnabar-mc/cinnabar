@@ -95,8 +95,8 @@ pub struct DataDrivenScreen {
     open: Option<usize>,
     /// The key of the text field taking typed text.
     editing: Option<usize>,
-    /// The text field last scrolled into view and the screen height it was revealed at.
-    revealed: Option<(usize, f32)>,
+    /// The text field last scrolled into view and the screen size it was revealed at.
+    revealed: Option<(usize, [f32; 2])>,
     scroll: f32,
     max_scroll: f32,
     /// The open option list's scroll position and extent, and where it drew.
@@ -134,7 +134,7 @@ impl DataDrivenScreen {
         let hovered = self.pointer.and_then(|point| self.hit(point));
         // A newly focused field, or a keyboard resizing the screen, reveals the field once;
         // later scrolling stays free.
-        let revealed = self.editing.map(|key| (key, frame.content[1]));
+        let revealed = self.editing.map(|key| (key, frame.content));
         let reveal = self.revealed != revealed;
         self.revealed = revealed;
         let state = draw::State {

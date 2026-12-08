@@ -189,7 +189,7 @@ pub(crate) fn emulate_ui_pointer(
         .zip(player)
         .is_some_and(|(ui, player)| takes_touch_pointer(&ui, &player, menu.as_deref()))
         || presentation.is_some_and(|presentation| {
-            presentation.mod_ui().mod_panel_open() || presentation.mod_ui().experience_modal_open()
+            presentation.mod_ui().mod_panel_open() || presentation.mod_ui().experience_modal_shown()
         });
     for input in touch_input.read() {
         // Every finger landing on the screen belongs to it, including secondary fingers.
@@ -348,45 +348,64 @@ mod tests {
         }
     }
 
-    /// Experience modals over gameplay read only the pointer.
+    /// An experience modal reads only the pointer, while a menu covering it reads touches itself.
     #[test]
-    fn a_touch_presses_while_an_experience_modal_is_open() {
+    fn touches_press_only_while_an_experience_modal_is_drawn() {
         use client_shell::ui_resources::UiPresentationResource;
-        let mut presentation = client_ui::ui_runtime::presentation::UiPresentationRuntime::new(
-            ui_engine::test_support::fixture_font(),
-        )
-        .unwrap();
-        let files = std::sync::Arc::new(server_experience::screen::Files::default());
-        let mut modal = server_experience::screen::Modal::default();
-        modal.open(Some("ui/fixture.json".into()));
-        presentation.set_experience_modal(Some(mod_ui::experience_modal::ExperienceModal {
-            bundle: "fixture",
-            files: &files,
-            modal: &modal,
-        }));
-        let mut app = App::new();
-        app.add_message::<TouchInput>()
-            .add_message::<MouseButtonInput>()
-            .init_resource::<UiTouchStarts>()
-            .init_resource::<UiTouchStep>()
-            .insert_resource(UiPresentationResource(presentation))
-            .add_systems(Update, emulate_ui_pointer);
-        let window = app
-            .world_mut()
-            .spawn((Window::default(), PrimaryWindow))
-            .id();
-        app.world_mut().write_message(TouchInput {
-            phase: TouchPhase::Started,
-            position: Vec2::ONE,
-            window,
-            force: None,
-            id: 1,
+        let files = std::sync::Arc::new(server_experience::screen::Files {
+            namespace: "demo".into(),
+            templates: [(
+                "ui/demo.json".to_owned(),
+                br#"{"namespace": "demo", "demo": {"type": "panel", "size": ["100%", "100%"]}}"#
+                    .to_vec(),
+            )]
+            .into(),
+            textures: Vec::new(),
         });
-        app.update();
-        assert_eq!(
-            app.world().resource::<UiTouchStep>().0,
-            Some((Some(Vec2::ONE), Some(PointerEdge::Press)))
-        );
+        let mut modal = server_experience::screen::Modal::default();
+        modal.open(Some("ui/demo.json".into()));
+        for drawn in [false, true] {
+            let mut presentation = client_ui::test_support::mini_engine_presentation();
+            presentation.set_experience_modal(Some(mod_ui::experience_modal::ExperienceModal {
+                bundle: "demo",
+                files: &files,
+                modal: &modal,
+            }));
+            if drawn {
+                presentation
+                    .build(
+                        &player_state::PlayerState::new(1),
+                        &UiRuntime::new(1),
+                        0,
+                        [1280, 720],
+                        ui::DpiScale::new(1.0).unwrap(),
+                    )
+                    .unwrap();
+            }
+            let mut app = App::new();
+            app.add_message::<TouchInput>()
+                .add_message::<MouseButtonInput>()
+                .init_resource::<UiTouchStarts>()
+                .init_resource::<UiTouchStep>()
+                .insert_resource(UiPresentationResource(presentation))
+                .add_systems(Update, emulate_ui_pointer);
+            let window = app
+                .world_mut()
+                .spawn((Window::default(), PrimaryWindow))
+                .id();
+            app.world_mut().write_message(TouchInput {
+                phase: TouchPhase::Started,
+                position: Vec2::ONE,
+                window,
+                force: None,
+                id: 1,
+            });
+            app.update();
+            assert_eq!(
+                app.world().resource::<UiTouchStep>().0,
+                drawn.then_some((Some(Vec2::ONE), Some(PointerEdge::Press)))
+            );
+        }
     }
 
     /// Fingers that land outside a pointer screen, or a second finger, never press.
