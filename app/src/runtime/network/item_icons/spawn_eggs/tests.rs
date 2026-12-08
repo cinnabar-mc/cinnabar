@@ -518,7 +518,7 @@ fn reviewed_actor_art_reaches_the_generic_spawn_egg_auxiliary() {
         (
             "entity/villager.json",
             entity(
-                "minecraft:villager",
+                "minecraft:villager_v2",
                 json!({ "texture": "custom_egg", "texture_index": 0 }),
             ),
         ),
@@ -531,7 +531,12 @@ fn reviewed_actor_art_reaches_the_generic_spawn_egg_auxiliary() {
     assert_eq!(
         icon_at(&icons, "minecraft:spawn_egg", 15),
         [7, 0, 0, 255].repeat(4),
-        "auxiliary 15 draws minecraft:villager"
+        "legacy auxiliary 15 draws minecraft:villager_v2"
+    );
+    assert_eq!(
+        icon_at(&icons, "minecraft:spawn_egg", 115),
+        [7, 0, 0, 255].repeat(4),
+        "current auxiliary 115 draws minecraft:villager_v2"
     );
     assert_eq!(
         icons
@@ -539,7 +544,7 @@ fn reviewed_actor_art_reaches_the_generic_spawn_egg_auxiliary() {
             .iter()
             .filter(|icon| icon.identifier.as_ref() == "minecraft:spawn_egg")
             .count(),
-        1,
-        "only the reviewed selector's auxiliary is drawn"
+        2,
+        "both reviewed villager selectors are drawn"
     );
 }
