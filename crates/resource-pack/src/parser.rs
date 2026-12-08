@@ -309,10 +309,6 @@ pub(crate) fn validate_archive_parts_cached(
         .read_file(manifest_path)?
         .ok_or(AdmissionError::MissingManifest)?;
     let manifest = read_manifest_with_policy(&manifest_bytes, pack_id, &identity)?;
-    if !containers.is_empty() {
-        expand_brarchives(&mut pack, &containers, &root, room)?;
-        attach_file_keys(&mut pack.files, &file_keys);
-    }
     let selected = if let Some(memory) = memory {
         crate::subpacks::supported(&manifest.subpacks, sub_pack_name, memory)
     } else {
@@ -322,6 +318,17 @@ pub(crate) fn validate_archive_parts_cached(
             .find(|pack| pack.folder == sub_pack_name)
             .map_or("", |pack| pack.folder.as_str())
     };
+    containers.retain(|container| {
+        // Only the selected subpack is mounted, so the others are never decoded.
+        brarchive_directory(&container.path, &root)
+            .as_deref()
+            .and_then(subpack_folder)
+            .is_none_or(|folder| folder == selected)
+    });
+    if !containers.is_empty() {
+        expand_brarchives(&mut pack, &containers, &root, selected, room)?;
+        attach_file_keys(&mut pack.files, &file_keys);
+    }
     pack.files = logical_files(&pack.files, selected)?;
     if memory.is_some() {
         pack.sub_pack_name = selected.into();
@@ -416,8 +423,7 @@ fn verify_brarchive(
     root: &str,
     cache: &ReadCache,
 ) -> Option<VerifiedBrArchive> {
-    let (prefix, directory) = brarchive_container(archive.path.strip_prefix(root)?)?;
-    let directory = format!("{prefix}{directory}");
+    let directory = brarchive_directory(&archive.path, root)?;
     // Removing the extension can leave an empty, `.` or `..` component.
     if canonical_path(directory.as_bytes()).as_deref() != Some(directory.as_str()) {
         return None;
@@ -439,12 +445,13 @@ fn verify_brarchive(
 }
 
 /// Expands every readable container into the rooted files of a pack whose loose metadata is
-/// already valid. Unreadable containers are skipped and counted. Containers are verified in
+/// already valid, where `selected` names the mounted subpack. Unreadable containers are skipped and counted. Containers are verified in
 /// parallel batches so a pack that outgrows `room` stops before the rest are decoded.
 fn expand_brarchives(
     pack: &mut ValidatedPack,
     mut containers: &[BrArchiveContainer],
     root: &str,
+    selected: &str,
     room: StackRoom,
 ) -> Result<(), AdmissionError> {
     let mut folded = pack
@@ -476,7 +483,7 @@ fn expand_brarchives(
                 pack.skipped_entries += 1;
                 continue;
             };
-            index_brarchive(pack, &mut folded, &container, &descriptors, room)?;
+            index_brarchive(pack, &mut folded, &container, &descriptors, selected, room)?;
         }
     }
     Ok(())
@@ -505,9 +512,20 @@ fn index_brarchive(
     folded: &mut HashMap<String, Box<str>>,
     archive: &VerifiedBrArchive,
     descriptors: &[u8],
+    selected: &str,
     room: StackRoom,
 ) -> Result<(), AdmissionError> {
     let directory = &archive.directory;
+    // Lookups use the mounted path, without the selected subpack's folder. The folder is held
+    // to the same limit because every member's indexed path repeats it.
+    let folder = match subpack_folder(directory) {
+        Some(folder) if folder == selected => "subpacks//".len() + folder.len(),
+        _ => 0,
+    };
+    if folder > BRARCHIVE_MAX_PATH_BYTES {
+        pack.skipped_entries += 1;
+        return Ok(());
+    }
     let content_start = (BRARCHIVE_HEADER_BYTES + descriptors.len()) as u64;
     let mut member_bytes = 0u64;
     for descriptor in descriptors.as_chunks::<BRARCHIVE_DESCRIPTOR_BYTES>().0 {
@@ -533,7 +551,7 @@ fn index_brarchive(
             continue;
         }
         if offset + len > archive.declared_size
-            || directory.len() + 1 + name.len() > BRARCHIVE_MAX_PATH_BYTES
+            || directory.len() + 1 + name.len() - folder > BRARCHIVE_MAX_PATH_BYTES
         {
             pack.skipped_entries += 1;
             continue;
@@ -577,6 +595,12 @@ fn index_brarchive(
         .filter(|total| *total <= MAX_DECLARED_BYTES_PER_PACK)
         .ok_or(AdmissionError::DeclaredSizeTooLarge)?;
     room.check(pack.admitted_entry_count, pack.declared_bytes)
+}
+
+/// Returns the directory a container inside the pack `root` expands into.
+fn brarchive_directory(path: &str, root: &str) -> Option<String> {
+    let (prefix, directory) = brarchive_container(path.strip_prefix(root)?)?;
+    Some(format!("{prefix}{directory}"))
 }
 
 /// Splits a pack path at its last `__brarchive` component into the logical prefix and
@@ -682,6 +706,13 @@ fn is_physical_subpack_path(path: &str) -> bool {
     path.split('/')
         .next()
         .is_some_and(|part| part.eq_ignore_ascii_case("subpacks"))
+}
+
+/// Names the subpack folder that contains `path`, or that `path` itself is.
+fn subpack_folder(path: &str) -> Option<&str> {
+    let (root, rest) = path.split_once('/')?;
+    root.eq_ignore_ascii_case("subpacks")
+        .then(|| rest.split('/').next())?
 }
 
 /// Reports a manifest at the root of any subpack, which selecting that subpack rejects.

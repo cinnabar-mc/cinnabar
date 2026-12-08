@@ -455,12 +455,54 @@ fn pack_optimizer_stops_verifying_once_members_outgrow_the_stack() {
 }
 
 #[test]
-fn pack_optimizer_path_limit_ignores_the_zip_wrapper() {
+fn pack_optimizer_path_limit_applies_to_the_lookup_path() {
     let longest = "d".repeat(super::BRARCHIVE_MAX_PATH_BYTES - "/item.png".len());
+    let manifest =
+        manifest(r#", "subpacks": [{"folder_name":"high", "name":"High", "memory_tier":2}]"#);
     for (directory, skipped) in [(longest.clone(), 0), (format!("{longest}d"), 1)] {
-        let container = format!("wrapper/__brarchive/{directory}");
-        let pack = admit_repeated_members(&container, "item.png", 1, b"png").unwrap();
-        assert_eq!(pack.skipped_entries(), skipped);
+        for path in [
+            format!("wrapper/{}", brarchive_path(&directory)),
+            format!("wrapper/subpacks/high/{}", brarchive_path(&directory)),
+            format!(
+                "wrapper/{}",
+                brarchive_path(&format!("subpacks/high/{directory}"))
+            ),
+        ] {
+            let archive = zip_files(&[
+                ("wrapper/manifest.json", manifest.as_bytes()),
+                (&path, &repeated_members("item.png", 1, b"png")),
+            ]);
+            let pack = validate_fixture(archive, "high").unwrap();
+            assert_eq!(pack.skipped_entries(), skipped);
+            assert_eq!(
+                pack.contains(&format!("{directory}/item.png")),
+                skipped == 0
+            );
+        }
+    }
+}
+
+#[test]
+fn pack_optimizer_never_decodes_unselected_subpacks() {
+    let manifest = manifest(
+        r#", "subpacks": [{"folder_name":"low", "name":"Low", "memory_tier":1},
+            {"folder_name":"high", "name":"High", "memory_tier":2}]"#,
+    );
+    let members = repeated_members("a", 1, b"x");
+    let nested = format!("subpacks/high/{}", brarchive_path("textures"));
+    let rooted = brarchive_path("subpacks/high/ui");
+    let folder = brarchive_path("subpacks/high");
+    let archive = zip_files(&[
+        ("manifest.json", manifest.as_bytes()),
+        (&nested, &members),
+        (&rooted, &members),
+        (&folder, &members),
+    ]);
+    for (selected, files, retained) in [("low", 1, 0), ("high", 4, 3 * members.len())] {
+        let pack = validate_fixture(archive.clone(), selected).unwrap();
+        assert_eq!(pack.files_under("").len(), files);
+        assert_eq!(pack.containers.retained_bytes(), retained);
+        assert_eq!(pack.skipped_entries(), 0);
     }
 }
 
