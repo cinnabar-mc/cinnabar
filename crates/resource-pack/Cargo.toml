@@ -15,6 +15,7 @@ java-resource-pack = { path = "../java-resource-pack" }
 pack-json = { path = "../pack-json" }
 rayon.workspace = true
 aes = "0.9.3"
+crc32fast = "1"
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 protocol = { path = "../protocol", optional = true }
 serde = { version = "1", features = ["derive"] }

@@ -2,7 +2,7 @@
 
 use std::{
     ops::Range,
-    sync::{Arc, Mutex},
+    sync::{Arc, OnceLock},
 };
 
 use miniz_oxide::{
@@ -13,7 +13,7 @@ use zip::CompressionMethod;
 
 use crate::{
     AdmissionError,
-    pack::PackZip,
+    pack::{ArchiveBytes, PackZip},
     read_cache::{CachedEntry, ReadCache},
 };
 
@@ -23,15 +23,16 @@ const BLOCK_BYTES: usize = 1024 * 1024;
 
 /// One `__brarchive` container shared by all of its member entries.
 ///
-/// Blocks inflate independently once their starting decoder state is known, so a member
-/// read never repeats the inflation of everything stored before it.
+/// The first read checks the whole container against its ZIP checksum and records where
+/// each block starts, so later reads never repeat the inflation of earlier members.
 pub(crate) struct ContainerEntry {
     archive_index: usize,
     /// Inflated container length.
     len: usize,
     pub(crate) blocks: Box<[Arc<CachedEntry>]>,
-    /// Decoder states at the start of every reached block after the first.
-    checkpoints: Mutex<Vec<Cursor>>,
+    /// Decoder states at the start of every block after the first, once the checksum has
+    /// passed. Stored containers have none.
+    verified: OnceLock<Result<Box<[Cursor]>, AdmissionError>>,
     #[cfg(test)]
     inflated: std::sync::atomic::AtomicUsize,
 }
@@ -71,7 +72,7 @@ impl ContainerEntry {
             blocks: (0..len.div_ceil(BLOCK_BYTES))
                 .map(|_| cache.entry())
                 .collect(),
-            checkpoints: Mutex::default(),
+            verified: OnceLock::new(),
             #[cfg(test)]
             inflated: Default::default(),
         }
@@ -91,12 +92,25 @@ impl ContainerEntry {
             .checked_add(len)
             .filter(|end| *end <= self.len)
             .ok_or(AdmissionError::InvalidFileData)?;
+        let source = Source::open(zip, self.archive_index)?;
+        // Verification locks cached blocks, so it must run before this read holds one.
+        let checkpoints = self
+            .verified
+            .get_or_init(|| self.verify(&source, cache))
+            .as_deref()
+            .map_err(|error| *error)?;
         let mut bytes = Vec::new();
         bytes
             .try_reserve_exact(len)
             .map_err(|_| AdmissionError::FileTooLarge)?;
         for index in start / BLOCK_BYTES..end.div_ceil(BLOCK_BYTES) {
-            let block = cache.read(&self.blocks[index], || self.load_block(zip, index))?;
+            let block = cache.read(&self.blocks[index], || {
+                let mut cursor = match index.checked_sub(1).and_then(|i| checkpoints.get(i)) {
+                    Some(checkpoint) => checkpoint.clone(),
+                    None => Cursor::start(),
+                };
+                self.load_block(&source, &mut cursor, index)
+            })?;
             let Range { start: base, .. } = self.block_range(index);
             bytes.extend_from_slice(
                 &block[start.saturating_sub(base)..(end - base).min(block.len())],
@@ -111,53 +125,42 @@ impl ContainerEntry {
         start..(start + BLOCK_BYTES).min(self.len)
     }
 
-    /// Decodes one block from the archive without consulting the block cache.
-    fn load_block(&self, zip: &PackZip, index: usize) -> Result<Box<[u8]>, AdmissionError> {
-        let mut zip = zip.clone();
-        let (compression, data_start, compressed) = {
-            let raw = zip
-                .by_index_raw(self.archive_index)
-                .map_err(|_| AdmissionError::InvalidFileData)?;
-            (raw.compression(), raw.data_start(), raw.compressed_size())
-        };
-        let archive = zip.into_inner().into_inner();
-        let data = usize::try_from(data_start)
-            .ok()
-            .zip(usize::try_from(compressed).ok())
-            .and_then(|(start, len)| archive.as_ref().get(start..start.checked_add(len)?))
-            .ok_or(AdmissionError::InvalidFileData)?;
-        match compression {
+    /// Decodes every block once, checking the ZIP checksum and caching what fits.
+    fn verify(&self, source: &Source, cache: &ReadCache) -> Result<Box<[Cursor]>, AdmissionError> {
+        let mut checksum = crc32fast::Hasher::new();
+        let mut cursor = Cursor::start();
+        let mut checkpoints = Vec::new();
+        for (index, entry) in self.blocks.iter().enumerate() {
+            if index != 0 && source.compression == CompressionMethod::Deflated {
+                checkpoints.push(cursor.clone());
+            }
+            let block = self.load_block(source, &mut cursor, index)?;
+            checksum.update(&block);
+            cache.read(entry, || Ok(block))?;
+        }
+        if checksum.finalize() != source.crc32 {
+            return Err(AdmissionError::InvalidFileData);
+        }
+        Ok(checkpoints.into_boxed_slice())
+    }
+
+    /// Decodes one block without consulting the cache. Deflated blocks start at `cursor`,
+    /// which is left at the block's end.
+    fn load_block(
+        &self,
+        source: &Source,
+        cursor: &mut Cursor,
+        index: usize,
+    ) -> Result<Box<[u8]>, AdmissionError> {
+        let data = source.data()?;
+        match source.compression {
             CompressionMethod::Stored => data
                 .get(self.block_range(index))
                 .map(Into::into)
                 .ok_or(AdmissionError::InvalidFileData),
-            CompressionMethod::Deflated => self.inflate_block(data, index),
+            CompressionMethod::Deflated => self.advance(cursor, data, index),
             _ => Err(AdmissionError::UnsupportedCompression),
         }
-    }
-
-    /// Inflates one block, first recording any checkpoints missing before it.
-    fn inflate_block(&self, data: &[u8], index: usize) -> Result<Box<[u8]>, AdmissionError> {
-        let mut cursor = {
-            let mut checkpoints = self.checkpoints.lock().unwrap_or_else(|e| e.into_inner());
-            while checkpoints.len() < index {
-                let mut cursor = checkpoints.last().cloned().unwrap_or_else(Cursor::start);
-                self.advance(&mut cursor, data, checkpoints.len())?;
-                checkpoints.push(cursor);
-            }
-            match index.checked_sub(1) {
-                Some(previous) => checkpoints[previous].clone(),
-                None => Cursor::start(),
-            }
-        };
-        let block = self.advance(&mut cursor, data, index)?;
-        if index + 1 < self.blocks.len() {
-            let mut checkpoints = self.checkpoints.lock().unwrap_or_else(|e| e.into_inner());
-            if checkpoints.len() == index {
-                checkpoints.push(cursor);
-            }
-        }
-        Ok(block)
     }
 
     /// Inflates block `index` from a cursor at its start, leaving the cursor at its end.
@@ -189,6 +192,45 @@ impl ContainerEntry {
     }
 }
 
+/// The container's compressed bytes and the ZIP fields that describe them.
+struct Source {
+    archive: ArchiveBytes,
+    range: Option<Range<usize>>,
+    compression: CompressionMethod,
+    crc32: u32,
+}
+
+impl Source {
+    /// Locates one ZIP entry's data without inflating it.
+    fn open(zip: &PackZip, archive_index: usize) -> Result<Self, AdmissionError> {
+        let mut zip = zip.clone();
+        let raw = zip
+            .by_index_raw(archive_index)
+            .map_err(|_| AdmissionError::InvalidFileData)?;
+        let end = raw.data_start().checked_add(raw.compressed_size());
+        let range = usize::try_from(raw.data_start())
+            .ok()
+            .zip(end.and_then(|end| usize::try_from(end).ok()))
+            .map(|(start, end)| start..end);
+        let (compression, crc32) = (raw.compression(), raw.crc32());
+        drop(raw);
+        Ok(Self {
+            archive: zip.into_inner().into_inner(),
+            range,
+            compression,
+            crc32,
+        })
+    }
+
+    /// Borrows the compressed bytes, rejecting ranges outside the archive.
+    fn data(&self) -> Result<&[u8], AdmissionError> {
+        self.range
+            .clone()
+            .and_then(|range| self.archive.as_ref().get(range))
+            .ok_or(AdmissionError::InvalidFileData)
+    }
+}
+
 impl Cursor {
     /// Positions a fresh decoder at the beginning of the stream.
     fn start() -> Self {
@@ -206,7 +248,6 @@ mod tests {
     use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
     use super::*;
-    use crate::pack::ArchiveBytes;
 
     const MEMBER_BYTES: usize = 48 * 1024;
     const LEN: usize = 3 * BLOCK_BYTES + BLOCK_BYTES / 2;
@@ -261,7 +302,7 @@ mod tests {
             assert_eq!(bytes.as_ref(), &payload[offset..offset + len]);
             let work = inflated(&container) - before;
             if before == 0 {
-                assert!(work <= LEN, "the first read visits each block once");
+                assert!(work <= LEN + 2 * BLOCK_BYTES, "one pass plus the member");
             } else {
                 assert!(work <= 2 * BLOCK_BYTES, "offset {offset} inflated {work}");
             }
@@ -269,10 +310,10 @@ mod tests {
     }
 
     #[test]
-    fn ascending_member_reads_inflate_the_container_once() {
+    fn containers_that_fit_the_cache_inflate_once() {
         let payload = payload();
         let zip = archive(&payload, CompressionMethod::Deflated);
-        let cache = ReadCache::new(2 * BLOCK_BYTES);
+        let cache = ReadCache::new(LEN);
         let container = ContainerEntry::new(0, LEN, &cache);
         for offset in (0..LEN).step_by(MEMBER_BYTES) {
             let len = MEMBER_BYTES.min(LEN - offset);
@@ -296,20 +337,28 @@ mod tests {
     }
 
     #[test]
-    fn overstated_container_lengths_fail_without_losing_earlier_blocks() {
+    fn corrupt_containers_never_return_members() {
         let payload = payload();
         for compression in [CompressionMethod::Deflated, CompressionMethod::Stored] {
             let zip = archive(&payload, compression);
-            let cache = ReadCache::new(0);
-            let container = ContainerEntry::new(0, LEN + BLOCK_BYTES, &cache);
+            let cache = ReadCache::new(LEN);
+            let overstated = ContainerEntry::new(0, LEN + 1, &cache);
             assert_eq!(
-                container.read(&zip, &cache, LEN as u64, 1),
+                overstated.read(&zip, &cache, 0, 4),
                 Err(AdmissionError::InvalidFileData)
             );
-            assert_eq!(
-                container.read(&zip, &cache, 0, 4).unwrap().as_ref(),
-                &payload[..4]
-            );
+
+            let mut bytes = zip.into_inner().into_inner().0.as_ref().clone();
+            let middle = bytes.len() / 2;
+            bytes[middle] ^= 1;
+            let corrupt = ZipArchive::new(Cursor::new(ArchiveBytes(Arc::new(bytes)))).unwrap();
+            let container = ContainerEntry::new(0, LEN, &cache);
+            for _ in 0..2 {
+                assert_eq!(
+                    container.read(&corrupt, &cache, 0, 4),
+                    Err(AdmissionError::InvalidFileData)
+                );
+            }
         }
     }
 }

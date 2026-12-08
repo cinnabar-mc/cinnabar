@@ -484,17 +484,50 @@ fn pack_optimizer_skips_non_ascii_archive_like_names_without_panicking() {
 }
 
 #[test]
-fn pack_optimizer_skips_members_that_escape_their_container_directory() {
+fn pack_optimizer_skips_members_with_invalid_or_oversized_paths() {
     let escape = brarchive(&[("item.png", b"png")]);
+    let longest = "d".repeat(super::BRARCHIVE_MAX_PATH_BYTES - "/item.png".len());
     let archive = zip_files(&[
         ("manifest.json", manifest("").as_bytes()),
+        (
+            &format!("__brarchive/.{}", super::BRARCHIVE_EXTENSION),
+            &escape,
+        ),
+        (
+            &format!("__brarchive/{longest}{}", super::BRARCHIVE_EXTENSION),
+            &escape,
+        ),
+        (
+            &format!("__brarchive/{longest}d{}", super::BRARCHIVE_EXTENSION),
+            &escape,
+        ),
         ("__brarchive/...brarchive", &escape),
         ("__brarchive/foo/.brarchive", &escape),
     ]);
     let pack = validate_fixture(archive, "").unwrap();
     assert!(!pack.contains("../item.png"));
     assert!(!pack.contains("foo//item.png"));
-    assert!(pack.skipped_entries() >= 2);
+    assert_eq!(
+        pack.files_under("").as_ref(),
+        [format!("{longest}/item.png").as_str(), "manifest.json"]
+    );
+    assert_eq!(pack.skipped_entries(), 4);
+}
+
+#[test]
+fn zip_prefix_reads_stay_within_the_declared_entry_size() {
+    let mut bytes = deflated_zip_file("container", &[0; 4096]);
+    let directory = bytes
+        .windows(4)
+        .rposition(|window| window == b"PK\x01\x02")
+        .unwrap();
+    bytes[directory + 24..directory + 28].copy_from_slice(&16u32.to_le_bytes());
+    let zip = ZipArchive::new(Cursor::new(ArchiveBytes(Arc::new(bytes)))).unwrap();
+    assert!(read_zip_prefix(&zip, 0, 16).is_ok());
+    assert_eq!(
+        read_zip_prefix(&zip, 0, 17),
+        Err(AdmissionError::InvalidFileData)
+    );
 }
 
 #[test]

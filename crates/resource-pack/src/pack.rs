@@ -295,7 +295,7 @@ pub(crate) fn read_entry(
     Ok(bytes.into_boxed_slice())
 }
 
-/// Reads the first `len` inflated bytes of one ZIP entry.
+/// Reads the first `len` inflated bytes of one ZIP entry, which must declare at least that many.
 pub(crate) fn read_zip_prefix(
     zip: &PackZip,
     archive_index: usize,
@@ -305,6 +305,9 @@ pub(crate) fn read_zip_prefix(
     let file = zip
         .by_index(archive_index)
         .map_err(|_| AdmissionError::InvalidFileData)?;
+    if len > file.size() {
+        return Err(AdmissionError::InvalidFileData);
+    }
     let mut bytes = Vec::new();
     file.take(len)
         .read_to_end(&mut bytes)

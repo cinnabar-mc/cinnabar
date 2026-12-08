@@ -345,6 +345,9 @@ const BRARCHIVE_OFFSET_FIELD: Range<usize> =
 /// Name bytes between the leading length byte and the offset field.
 const BRARCHIVE_MAX_NAME_BYTES: usize = BRARCHIVE_OFFSET_FIELD.start - 1;
 const BRARCHIVE_EXTENSION: &str = ".brarchive";
+/// Bedrock looks archived files up through a path buffer of this size. Enforcing it also
+/// keeps one long directory name from being copied into every member's path.
+const BRARCHIVE_MAX_PATH_BYTES: usize = 1024;
 
 /// One pack-optimizer container found in the ZIP central directory.
 struct BrArchiveContainer {
@@ -365,6 +368,13 @@ fn expand_brarchive(
     file_reads: &ReadCache,
     container_reads: &ReadCache,
 ) -> Result<usize, AdmissionError> {
+    let (prefix, directory) = brarchive_container(&container.path).expect("container path");
+    let directory = format!("{prefix}{directory}");
+    // Removing the extension can leave an empty, `.` or `..` component.
+    if canonical_path(directory.as_bytes()).as_deref() != Some(directory.as_str()) {
+        *skipped += 1;
+        return Ok(0);
+    }
     let header = match read_zip_prefix(zip, container.archive_index, BRARCHIVE_HEADER_BYTES as u64)
     {
         Ok(header) => header,
@@ -399,7 +409,6 @@ fn expand_brarchive(
             return Ok(0);
         }
     };
-    let (prefix, directory) = brarchive_container(&container.path).expect("container path");
     let shared = Arc::new(ContainerEntry::new(
         container.archive_index,
         usize::try_from(container.declared_size)
@@ -442,10 +451,11 @@ fn expand_brarchive(
             *skipped += 1;
             continue;
         }
-        let Some(logical) = canonical_path(format!("{prefix}{directory}/{name}").as_bytes()) else {
+        if directory.len() + 1 + name.len() > BRARCHIVE_MAX_PATH_BYTES {
             *skipped += 1;
             continue;
-        };
+        }
+        let logical: Box<str> = format!("{directory}/{name}").into();
         if let Some(previous) = folded.insert(logical.to_ascii_lowercase(), logical.clone()) {
             physical.remove(previous.as_ref());
         }
