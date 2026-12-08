@@ -437,7 +437,14 @@ impl GlobalPackLibrary {
                 bytes,
                 None,
                 None,
-                caches.clone(),
+                caches.after(
+                    stack
+                        .packs
+                        .iter()
+                        .map(crate::ValidatedPack::entry_count)
+                        .sum(),
+                    stack.packs.iter().map(|pack| pack.declared_bytes).sum(),
+                ),
                 crate::manifest::IdentityPolicy::Manifest(Version(metadata.version)),
             )?;
             let next = ValidatedPackStack {

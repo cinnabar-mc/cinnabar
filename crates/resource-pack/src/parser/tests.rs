@@ -374,16 +374,16 @@ fn pack_optimizer_path_limit_ignores_the_zip_wrapper() {
 
 #[test]
 fn packs_over_the_stack_budget_are_rejected_before_inflating_containers() {
-    let container = format!("__brarchive/textures{}", super::BRARCHIVE_EXTENSION);
+    let mut container = super::BRARCHIVE_MAGIC.to_le_bytes().to_vec();
+    container.extend_from_slice(&0u32.to_le_bytes());
+    container.extend_from_slice(&super::BRARCHIVE_VERSION.to_le_bytes());
+    let path = format!("__brarchive/textures{}", super::BRARCHIVE_EXTENSION);
     let archive = zip_files(&[
         ("manifest.json", manifest("").as_bytes()),
-        (&container, b"container"),
+        (&path, &container),
     ]);
-    let admit = |declared_left| {
-        let caches = AdmissionCaches {
-            declared_left,
-            ..AdmissionCaches::default()
-        };
+    let admit = |entries, declared| {
+        let caches = AdmissionCaches::default().after(entries, declared);
         let result = validate_archive_parts_cached(
             PACK_ID,
             "",
@@ -396,10 +396,14 @@ fn packs_over_the_stack_budget_are_rejected_before_inflating_containers() {
         (result.map(|_| ()), caches.containers.retained_bytes())
     };
     assert_eq!(
-        admit(1),
+        admit(0, MAX_DECLARED_BYTES_PER_STACK - 1),
         (Err(AdmissionError::StackDeclaredSizeTooLarge), 0)
     );
-    assert_eq!(admit(MAX_DECLARED_BYTES_PER_STACK), (Ok(()), 9));
+    assert_eq!(
+        admit(MAX_ENTRIES_PER_STACK - 1, 0),
+        (Err(AdmissionError::TooManyStackEntries), 0)
+    );
+    assert_eq!(admit(0, 0), (Ok(()), container.len()));
 }
 
 #[test]

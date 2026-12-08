@@ -43,13 +43,25 @@ pub fn validate_archive_bytes(bytes: &[u8]) -> Result<(), AdmissionError> {
     .map(|_| ())
 }
 
-/// Read caches and declared-byte allowance shared by every pack admitted into one stack.
+/// Read caches shared by every pack admitted into one stack, and what it can still admit.
 #[derive(Clone)]
 pub(crate) struct AdmissionCaches {
     pub(crate) files: Arc<ReadCache>,
     pub(crate) containers: Arc<ReadCache>,
-    /// Declared bytes the stack can still admit, checked before inflating any container.
+    /// Entries and declared bytes left, checked before inflating any container.
+    entries_left: usize,
     declared_left: u64,
+}
+
+impl AdmissionCaches {
+    /// Shares these caches with the next pack of a stack already holding the given totals.
+    pub(crate) fn after(&self, entries: usize, declared: u64) -> Self {
+        Self {
+            entries_left: MAX_ENTRIES_PER_STACK.saturating_sub(entries),
+            declared_left: MAX_DECLARED_BYTES_PER_STACK.saturating_sub(declared),
+            ..self.clone()
+        }
+    }
 }
 
 impl Default for AdmissionCaches {
@@ -57,6 +69,7 @@ impl Default for AdmissionCaches {
         Self {
             files: Arc::new(ReadCache::default()),
             containers: Arc::new(ReadCache::new(MAX_CACHED_CONTAINER_BYTES)),
+            entries_left: MAX_ENTRIES_PER_STACK,
             declared_left: MAX_DECLARED_BYTES_PER_STACK,
         }
     }
@@ -79,10 +92,7 @@ pub(super) fn validate_stack(
             archive,
             &mut seen,
             memory,
-            AdmissionCaches {
-                declared_left: MAX_DECLARED_BYTES_PER_STACK - declared_bytes,
-                ..caches.clone()
-            },
+            caches.after(entry_count, declared_bytes),
             |pack, declared| {
                 let entries = entry_count.saturating_add(pack.entry_count());
                 let bytes = declared_bytes.saturating_add(declared);
@@ -239,6 +249,9 @@ pub(crate) fn validate_archive_parts_cached(
             }
             _ => skipped += usize::from(!file.is_dir()),
         }
+    }
+    if expected_entries > caches.entries_left {
+        return Err(AdmissionError::TooManyStackEntries);
     }
     if declared > caches.declared_left {
         return Err(AdmissionError::StackDeclaredSizeTooLarge);
@@ -414,26 +427,33 @@ fn verify_brarchive(
         return None;
     }
     let len = usize::try_from(archive.declared_size).ok()?;
-    let container = ContainerEntry::verify(zip, archive.archive_index, len, cache).ok()?;
-    let header = container
-        .read(zip, cache, 0, BRARCHIVE_HEADER_BYTES as u64)
-        .ok()?;
-    let magic = u64::from_le_bytes(header[0..8].try_into().expect("header length"));
-    let count = u32::from_le_bytes(header[8..12].try_into().expect("header length"));
-    let version = u32::from_le_bytes(header[12..16].try_into().expect("header length"));
-    if magic != BRARCHIVE_MAGIC
-        || version != BRARCHIVE_VERSION
-        || count as usize > MAX_ENTRIES_PER_STACK
-    {
-        return None;
-    }
+    let mut table_len = None;
+    let accept = |block: &[u8]| {
+        table_len = brarchive_table_len(block, archive.declared_size);
+        table_len.is_some()
+    };
+    let container = ContainerEntry::verify(zip, archive.archive_index, len, cache, accept).ok()?;
     Some(VerifiedBrArchive {
         archive_index: archive.archive_index,
         container: Arc::new(container),
         declared_size: archive.declared_size,
         directory,
-        table_len: u64::from(count) * BRARCHIVE_DESCRIPTOR_BYTES as u64,
+        table_len: table_len?,
     })
+}
+
+/// Validates a container header and returns the length of the descriptor table after it.
+fn brarchive_table_len(bytes: &[u8], declared_size: u64) -> Option<u64> {
+    let header = bytes.first_chunk::<BRARCHIVE_HEADER_BYTES>()?;
+    let magic = u64::from_le_bytes(header[0..8].try_into().expect("header length"));
+    let count = u32::from_le_bytes(header[8..12].try_into().expect("header length"));
+    let version = u32::from_le_bytes(header[12..16].try_into().expect("header length"));
+    let table_len = u64::from(count) * BRARCHIVE_DESCRIPTOR_BYTES as u64;
+    (magic == BRARCHIVE_MAGIC
+        && version == BRARCHIVE_VERSION
+        && count as usize <= MAX_ENTRIES_PER_STACK
+        && BRARCHIVE_HEADER_BYTES as u64 + table_len <= declared_size)
+        .then_some(table_len)
 }
 
 /// Indexes a container's members in the rooted pack files, skipping and counting malformed ones.
