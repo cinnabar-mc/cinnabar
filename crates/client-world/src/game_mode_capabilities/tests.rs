@@ -434,9 +434,9 @@ fn allow_marker_waives_the_adventure_list_without_granting_edit_abilities() {
     );
 }
 
-/// A deny marker blocks everyone except a world builder, whatever the game mode.
+/// A deny marker refuses everyone except WorldBuilder or a Creative operator.
 #[test]
-fn deny_marker_requires_world_builder_authority() {
+fn deny_marker_requires_marker_authority() {
     let deny = EditMarkers {
         column: Some(EditMarker::Deny),
         target_is_marker: false,
@@ -445,14 +445,43 @@ fn deny_marker_requires_world_builder_authority() {
         let caps = GameModeCapabilities::resolve(mode, None);
         assert!(
             !caps.permits_edit_in(HeldEditItem::EmptyHand, deny),
-            "{mode:?} without WorldBuilder"
+            "{mode:?} without marker authority"
         );
     }
+    // A permission level without the OperatorCommands ability is not authority.
     let operator = GameModeCapabilities::resolve(Creative, Some(&update_as(2, vec![])));
     assert!(
         !operator.permits_edit_in(HeldEditItem::EmptyHand, deny),
-        "operator status alone is not WorldBuilder"
+        "operator status alone is not marker authority"
     );
+    // The ability bit is not authority outside Creative.
+    let survival_operator = update_as(
+        1,
+        vec![layer(
+            ability_bit::OPERATOR_COMMANDS,
+            ability_bit::OPERATOR_COMMANDS,
+        )],
+    );
+    assert!(
+        !GameModeCapabilities::resolve(Survival, Some(&survival_operator))
+            .permits_edit_in(HeldEditItem::EmptyHand, deny)
+    );
+    // Creative with the ability bit is authority, whatever the permission level.
+    assert!(
+        GameModeCapabilities::resolve(Creative, Some(&survival_operator))
+            .permits_edit_in(HeldEditItem::EmptyHand, deny)
+    );
+    // Marker authority does not grant Build or Mine.
+    let no_grants = update_as(
+        1,
+        vec![layer(
+            ability_bit::OPERATOR_COMMANDS | ability_bit::BUILD | ability_bit::MINE,
+            ability_bit::OPERATOR_COMMANDS,
+        )],
+    );
+    let refused = GameModeCapabilities::resolve(Creative, Some(&no_grants))
+        .for_edit(HeldEditItem::EmptyHand, deny);
+    assert!(!refused.can_build && !refused.can_mine);
 
     let builder = update(vec![layer(
         ability_bit::WORLD_BUILDER,
@@ -565,9 +594,9 @@ fn marker_targets_govern_their_own_cell() {
     }
 }
 
-/// Only world builders may break a marker block; everyone else makes no destroy progress.
+/// Only players with marker authority may break a marker block; everyone else makes no progress.
 #[test]
-fn marker_targets_stay_indestructible_without_world_builder() {
+fn marker_targets_stay_indestructible_without_marker_authority() {
     let marker = EditMarkers {
         column: None,
         target_is_marker: true,
@@ -584,6 +613,21 @@ fn marker_targets_stay_indestructible_without_world_builder() {
     )]);
     assert!(
         !GameModeCapabilities::resolve(Adventure, Some(&builder))
+            .marker_target_is_indestructible(marker)
+    );
+    let creative_operator = update_as(
+        1,
+        vec![layer(
+            ability_bit::OPERATOR_COMMANDS,
+            ability_bit::OPERATOR_COMMANDS,
+        )],
+    );
+    assert!(
+        !GameModeCapabilities::resolve(Creative, Some(&creative_operator))
+            .marker_target_is_indestructible(marker)
+    );
+    assert!(
+        GameModeCapabilities::resolve(Survival, Some(&creative_operator))
             .marker_target_is_indestructible(marker)
     );
     assert!(
