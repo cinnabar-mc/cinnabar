@@ -27,6 +27,7 @@ const (
 // snapshot is the last good catalog, persisted as CacheFile.
 type snapshot struct {
 	Version  int                            `json:"version"`
+	Account  string                         `json:"account,omitempty"`
 	Featured feed[[]catalog.FeaturedServer] `json:"featured"`
 	Home     feed[catalog.Home]             `json:"home"`
 }
@@ -85,6 +86,26 @@ var homeFeed = feedSpec[catalog.Home]{
 	},
 }
 
+// currentAccount returns the active account XUID for cache isolation, or "" when unavailable.
+func (s *Service) currentAccount(ctx context.Context, src *authcache.Account) string {
+	if s.cfg.AccountXUID == nil || src == nil {
+		return ""
+	}
+	return s.cfg.AccountXUID(ctx, src)
+}
+
+// syncAccount drops any cached snapshot belonging to another account before reading or updating it.
+func (s *Service) syncAccount(ctx context.Context, src *authcache.Account) string {
+	account := s.currentAccount(ctx, src)
+	s.mu.Lock()
+	if s.snap.Account != account && (account != "" || s.snap.Account != "") {
+		s.snap = snapshot{Account: account}
+		s.attempted = [2]time.Time{}
+	}
+	s.mu.Unlock()
+	return account
+}
+
 // cached serves the feed's cached value, refreshing it in the background once it and the last
 // attempt are older than its TTL; with nothing cached it waits for a fetch and returns its error.
 func cached[T any](ctx context.Context, s *Service, spec feedSpec[T]) (T, error) {
@@ -93,6 +114,7 @@ func cached[T any](ctx context.Context, s *Service, spec feedSpec[T]) (T, error)
 	if err != nil {
 		return zero, err
 	}
+	s.syncAccount(ctx, src)
 	s.mu.Lock()
 	current, attempted := *spec.slot(&s.snap), s.attempted[spec.index]
 	s.mu.Unlock()
@@ -129,6 +151,7 @@ func refresh[T any](s *Service, src *authcache.Account, spec feedSpec[T]) *fligh
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), refreshTimeout)
 		defer cancel()
+		account := s.syncAccount(ctx, src)
 		s.mu.Lock()
 		var previous *T
 		if slot := spec.slot(&s.snap); !slot.Fetched.IsZero() {
@@ -142,6 +165,9 @@ func refresh[T any](s *Service, src *authcache.Account, spec feedSpec[T]) *fligh
 			err = control.ErrSignedOut
 		}
 		if err == nil {
+			if account != "" {
+				s.snap.Account = account
+			}
 			*spec.slot(&s.snap) = feed[T]{Fetched: time.Now(), Value: value}
 		}
 		s.mu.Unlock()
@@ -187,6 +213,14 @@ func (s *Service) load() {
 		s.logger.Warn("launcher catalog cache discarded", "version", snap.Version)
 		return
 	}
+	account := s.currentAccount(context.Background(), s.cfg.Account)
+	if snap.Account != account && (account != "" || snap.Account != "") {
+		s.logger.Info("launcher catalog cache discarded for another account")
+		if account != "" {
+			s.snap.Account = account
+		}
+		return
+	}
 	legacy := snap.Version == legacyCacheVersion
 	if legacy {
 		for i := range snap.Featured.Value {
@@ -213,6 +247,7 @@ func (s *Service) persist() {
 	if s.cfg.CacheFile == "" {
 		return
 	}
+	account := s.currentAccount(context.Background(), s.cfg.Account)
 	s.disk.Lock()
 	defer s.disk.Unlock()
 	s.mu.Lock()
@@ -221,6 +256,9 @@ func (s *Service) persist() {
 		return
 	}
 	s.snap.Version = cacheVersion
+	if account != "" {
+		s.snap.Account = account
+	}
 	data, err := json.Marshal(&s.snap)
 	s.mu.Unlock()
 	if err == nil {

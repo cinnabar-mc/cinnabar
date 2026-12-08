@@ -86,6 +86,20 @@ func TestServiceDeviceIDIsStablePerAccount(t *testing.T) {
 	if unknown := serviceDeviceID(t, ""); unknown != "" {
 		t.Fatalf("device ID without an XUID = %q, want the random fallback", unknown)
 	}
+
+	path := filepath.Join(derivedTestDir(t), "derived")
+	oauthToken := testOAuthToken("account-a")
+	writeDerivedState(t, path, oauthToken, time.Now().Add(time.Minute))
+	rewriteXUID(t, path, "2535400000000123")
+	account := NewAccount(context.Background(), path, oauth2.StaticTokenSource(oauthToken), nil)
+	if got := account.XUID(context.Background()); got != "2535400000000123" {
+		_ = account.Close()
+		t.Fatalf("XUID = %q, want %q", got, "2535400000000123")
+	}
+	_ = account.Close()
+	if got := account.XUID(context.Background()); got != "" {
+		t.Fatalf("closed account XUID = %q, want empty", got)
+	}
 }
 
 // A service token near expiry is replaced in the background and persisted for later processes.

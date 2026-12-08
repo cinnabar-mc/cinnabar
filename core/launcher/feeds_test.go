@@ -273,3 +273,51 @@ func TestStalledFeaturedFetchIsBounded(t *testing.T) {
 		}
 	})
 }
+
+func TestAccountSwitchDiscardsPreviousAccountsCatalogCache(t *testing.T) {
+	f := newFeedFixture(t)
+	firstSnap := snapshot{
+		Version:  cacheVersion,
+		Account:  "account-1",
+		Featured: feed[[]catalog.FeaturedServer]{Fetched: time.Now(), Value: []catalog.FeaturedServer{{Name: "FirstFeatured"}}},
+		Home:     feed[catalog.Home]{Fetched: time.Now(), Value: catalog.Home{RealmInvites: 9}},
+	}
+	data, err := json.Marshal(firstSnap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f.file, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	service := New(Config{
+		Account:     testAccount(),
+		ArtworkDir:  f.art,
+		CacheFile:   f.file,
+		AccountXUID: func(context.Context, *authcache.Account) string { return "account-2" },
+		Featured: func(context.Context, *authcache.Account) ([]catalog.FeaturedServer, error) {
+			return []catalog.FeaturedServer{{Name: "SecondFeatured"}}, nil
+		},
+		Home: func(context.Context, *authcache.Account, *catalog.MessagingSession, string) (catalog.Home, error) {
+			return catalog.Home{RealmInvites: 1}, nil
+		},
+	})
+	servers, err := service.FeaturedServers(context.Background())
+	if err != nil || len(servers) != 1 || servers[0].Name != "SecondFeatured" {
+		t.Fatalf("servers = %+v, err = %v; want fresh feed for second account", servers, err)
+	}
+	home, err := service.Home(context.Background())
+	if err != nil || home.RealmInvites != 1 {
+		t.Fatalf("home = %+v, err = %v; want fresh home for second account", home, err)
+	}
+	settle(service)
+
+	raw, err := os.ReadFile(f.file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved snapshot
+	if err := json.Unmarshal(raw, &saved); err != nil || saved.Account != "account-2" {
+		t.Fatalf("saved account = %q, err = %v", saved.Account, err)
+	}
+}
