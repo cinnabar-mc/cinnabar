@@ -304,7 +304,7 @@ pub(super) fn apply_inventory_pointer(
             })
     });
     runtime.screen_state_mut().hover = hit;
-    if primary_pressed {
+    if primary_pressed || primary_released {
         // The book title, for example, is an edit box without a slot or button action.
         let book_field = !mod_owned
             && gui
@@ -318,19 +318,26 @@ pub(super) fn apply_inventory_pointer(
                             signing,
                         )
                 });
-        let field = matches!(
-            hit,
-            Some(InventoryCellHit::CreativeSearch | InventoryCellHit::Widget(Widget::AnvilName))
-        );
+        let on_field = book_field
+            || matches!(
+                hit,
+                Some(
+                    InventoryCellHit::CreativeSearch | InventoryCellHit::Widget(Widget::AnvilName)
+                )
+            );
+        let at = [point.x(), point.y()];
+        let state = runtime.screen_state_mut();
+        if primary_pressed {
+            state.press_text_field(on_field, at);
+        }
+        state.move_text_field_press(at);
+        if primary_released {
+            state.release_text_field(on_field);
+        }
+    } else {
         runtime
             .screen_state_mut()
-            .press_text_field(field || book_field, [point.x(), point.y()]);
-    }
-    runtime
-        .screen_state_mut()
-        .move_text_field_press([point.x(), point.y()]);
-    if primary_released {
-        runtime.screen_state_mut().release_text_field();
+            .move_text_field_press([point.x(), point.y()]);
     }
     let scrollbar_owned = if let (Some(gui), Some(frame), false) =
         (gui, presentation.engine_container_frame(), mod_owned)

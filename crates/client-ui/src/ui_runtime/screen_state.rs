@@ -211,13 +211,18 @@ impl ScreenState {
         }
     }
 
-    /// Completes the press: a tap on an editor requests the software keyboard, one outside
-    /// dismisses it, and a drag does neither. Hardware focus is separate.
-    pub fn release_text_field(&mut self) {
-        let Some(press) = self.held_press.take().filter(|press| !press.dragged) else {
+    /// Completes the press, with `on_field` whether it lifted on an editor: a tap on an editor
+    /// requests the software keyboard, one outside dismisses it, and a drag does neither.
+    /// Hardware focus is separate.
+    pub fn release_text_field(&mut self, on_field: bool) {
+        let Some(press) = self
+            .held_press
+            .take_if(|press| !press.dragged && press.on_field == on_field)
+        else {
+            self.cancel_text_field_press();
             return;
         };
-        if press.on_field {
+        if on_field {
             self.keyboard_activation = self.keyboard_activation.wrapping_add(1);
             self.dismissed_field = None;
         } else {
@@ -225,9 +230,14 @@ impl ScreenState {
         }
     }
 
-    /// Drops a cancelled press without changing the keyboard.
+    /// Drops a press that was no tap. An editor it focused leaves a closed keyboard closed; one
+    /// it unfocused takes no text, so its keyboard closes.
     pub fn cancel_text_field_press(&mut self) {
-        self.held_press = None;
+        if let Some(press) = self.held_press.take()
+            && press.keyboard.is_none()
+        {
+            self.dismissed_field = self.focused_field_kind();
+        }
     }
 
     /// Whether a press still holds the keyboard state.
@@ -429,12 +439,12 @@ mod tests {
         // Clicking a slot also takes the anvil name's focus.
         state.anvil_focused = false;
         assert_eq!(state.keyboard_activation(), open);
-        state.release_text_field();
+        state.release_text_field(false);
         assert_eq!(state.keyboard_activation(), None);
 
         state.anvil_focused = true;
         state.press_text_field(true, [0.0; 2]);
-        state.release_text_field();
+        state.release_text_field(true);
         assert!(
             state
                 .keyboard_activation()
@@ -453,16 +463,35 @@ mod tests {
         // Returning to the start does not turn a drag back into a tap.
         state.move_text_field_press([0.0, ui::TOUCH_DRAG_DISTANCE + 1.0]);
         state.move_text_field_press([0.0; 2]);
-        state.release_text_field();
+        state.release_text_field(false);
         assert_eq!(state.keyboard_activation(), open);
         state.press_text_field(false, [0.0; 2]);
         state.cancel_text_field_press();
         assert_eq!(state.keyboard_activation(), open);
         state.press_text_field(false, [0.0; 2]);
-        state.release_text_field();
+        state.release_text_field(false);
         state.press_text_field(true, [0.0; 2]);
         state.cancel_text_field_press();
         assert_eq!(state.keyboard_activation(), None);
+    }
+
+    #[test]
+    fn a_drag_that_focuses_an_editor_or_crosses_its_edge_is_no_tap() {
+        let mut state = ScreenState::default();
+        state.press_text_field(true, [0.0; 2]);
+        state.search_focused = true;
+        state.cancel_text_field_press();
+        assert_eq!(state.keyboard_activation(), None);
+        state.press_text_field(true, [0.0; 2]);
+        state.release_text_field(false);
+        assert_eq!(state.keyboard_activation(), None);
+        state.press_text_field(true, [0.0; 2]);
+        state.release_text_field(true);
+        let open = state.keyboard_activation();
+        assert!(open.is_some());
+        state.press_text_field(false, [0.0; 2]);
+        state.release_text_field(true);
+        assert_eq!(state.keyboard_activation(), open);
     }
 
     #[test]
@@ -478,7 +507,7 @@ mod tests {
             ..ScreenState::default()
         };
         state.press_text_field(false, [0.0; 2]);
-        state.release_text_field();
+        state.release_text_field(false);
         assert!(state.book.as_mut().unwrap().turn(1));
         assert_eq!(state.keyboard_activation(), None);
         state.book.as_mut().unwrap().signing = true;

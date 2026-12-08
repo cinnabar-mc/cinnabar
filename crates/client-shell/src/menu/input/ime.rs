@@ -124,8 +124,9 @@ pub fn drive_window_ime(
         || mods.is_some_and(|mods| mods.mod_panel_open())
     {
         None
-    } else if let Some(mods) = mods.filter(|mods| mods.mod_view_shown() || mods.mod_text_focused())
-    {
+    } else if let Some(mods) = mods.filter(|mods| {
+        scene == Scene::Container && (mods.mod_view_shown() || mods.mod_text_focused())
+    }) {
         mods.mod_text_activation()
             .filter(|_| GAME_PLATFORM_KEYBOARD)
             .map(|(overlay, activation)| TextOwner::ModField {
@@ -157,9 +158,11 @@ pub fn drive_window_ime(
     let retapped = match owner {
         Some(TextOwner::Menu) => *activation != menu.field_activation,
         // The sign itself is the editor for the lifetime of this screen.
-        Some(TextOwner::Game(Scene::SignEditor, _)) => {
-            touches.is_some_and(|t| t.any_just_released())
-        }
+        Some(TextOwner::Game(Scene::SignEditor, _)) => touches.is_some_and(|touches| {
+            touches.iter_just_released().any(|touch| {
+                touch.position().distance(touch.start_position()) <= ui::TOUCH_DRAG_DISTANCE
+            })
+        }),
         _ => false,
     };
     if enabled
@@ -235,18 +238,18 @@ mod tests {
             "focus alone opens the keyboard"
         );
         runtime.screen_state_mut().press_text_field(true, [0.0; 2]);
-        runtime.screen_state_mut().release_text_field();
+        runtime.screen_state_mut().release_text_field(true);
         let first = owner(&runtime, true);
         assert!(matches!(first, Some(TextOwner::Game(Scene::Container, _))));
         assert_eq!(owner(&runtime, false), None);
         runtime.screen_state_mut().press_text_field(true, [0.0; 2]);
-        runtime.screen_state_mut().release_text_field();
+        runtime.screen_state_mut().release_text_field(true);
         assert_ne!(owner(&runtime, true), first, "a retap reopens the keyboard");
         runtime.screen_state_mut().press_text_field(false, [0.0; 2]);
-        runtime.screen_state_mut().release_text_field();
+        runtime.screen_state_mut().release_text_field(false);
         assert_eq!(owner(&runtime, true), None);
         runtime.screen_state_mut().press_text_field(true, [0.0; 2]);
-        runtime.screen_state_mut().release_text_field();
+        runtime.screen_state_mut().release_text_field(true);
         runtime.close_inventory(&mut player);
         assert_eq!(owner(&runtime, true), None);
     }
