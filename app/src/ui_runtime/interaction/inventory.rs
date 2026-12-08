@@ -324,8 +324,11 @@ pub(super) fn apply_inventory_pointer(
         );
         runtime
             .screen_state_mut()
-            .press_text_field(field || book_field);
+            .press_text_field(field || book_field, [point.x(), point.y()]);
     }
+    runtime
+        .screen_state_mut()
+        .move_text_field_press([point.x(), point.y()]);
     if primary_released {
         runtime.screen_state_mut().release_text_field();
     }

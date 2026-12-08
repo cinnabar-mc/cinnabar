@@ -66,9 +66,12 @@ impl Plugin for ClientShellPlugin {
         #[cfg(target_os = "ios")]
         {
             crate::ios_scene::configure(app);
+            // Input hit-tests the drawn frame, so a new inset waits for the next layout.
             app.add_systems(
-                bevy::prelude::PreUpdate,
-                crate::platform_text::update_ios_keyboard_inset,
+                Update,
+                crate::platform_text::update_ios_keyboard_inset
+                    .after(ClientFrameSet::Interaction)
+                    .before(ClientFrameSet::UiPreparation),
             );
         }
         crate::discord_presence::configure(app);
