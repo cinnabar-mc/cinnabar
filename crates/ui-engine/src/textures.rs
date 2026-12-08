@@ -130,14 +130,14 @@ impl TextureSet {
 
     /// A package screen's sources: its `files` over the carrier, the icon atlas and the local
     /// vanilla pack, packed into the `pages` dynamic pages from `page`. The server pack, remote
-    /// URLs and paths that leave `textures/` are out of reach.
+    /// URLs and paths that leave `textures/` are out of reach. The custom pack hotbar setting governs
+    /// resource packs, so it never hides these files.
     pub fn confined(&self, files: &[(String, Vec<u8>)], page: u16, pages: usize) -> Self {
-        let mut atlas = ServerAtlas::new(files, None, pages)
+        let atlas = ServerAtlas::new(files, None, pages)
             .with_fallbacks(self.vanilla.clone(), None)
             .with_carrier(self.carrier.clone())
             .with_builtin_images(self.builtin)
             .with_image_work(self.work.clone());
-        atlas.set_skip_hotbar_pack_overrides(!self.custom_pack_hotbar);
         Self {
             masks: Default::default(),
             atlas: Mutex::new(atlas),
@@ -153,7 +153,7 @@ impl TextureSet {
             full_res: HashMap::new(),
             full_res_sources: Default::default(),
             confined: true,
-            custom_pack_hotbar: self.custom_pack_hotbar,
+            custom_pack_hotbar: true,
             revision: Default::default(),
         }
     }

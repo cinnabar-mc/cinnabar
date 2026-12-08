@@ -678,3 +678,17 @@ fn mixed_case_hotbar_paths_draw_the_vanilla_sprite_or_the_packs_own_image() {
         }
     }
 }
+
+#[test]
+fn disabled_pack_hotbar_keeps_a_confined_sets_own_hotbar_art() {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(20, 22, image::Rgba([200, 10, 10, 255]))
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    let files = [("textures/ui/hotbar_0.png".to_owned(), bytes.into_inner())];
+    let mut set = TextureSet::new(1, Arc::new(NoDownloads), ImageWork::inline());
+    assert!(set.set_custom_pack_hotbar(false));
+    let confined = set.confined(&files, 10, 2);
+    confined.lock().require(["textures/ui/hotbar_0"]);
+    assert!(confined.lock().placement("textures/ui/hotbar_0").is_some());
+}
