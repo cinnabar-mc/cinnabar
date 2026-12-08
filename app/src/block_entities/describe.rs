@@ -18,10 +18,8 @@ use render_model::{
 };
 use world::NbtCompound;
 
-use super::{
-    sign_text::{HANGING_WRAP_PIXELS, STANDING_WRAP_PIXELS, SignTextSpec},
-    state::BlockState,
-};
+use super::{sign_text::SignTextSpec, state::BlockState};
+use client_ui::ui_runtime::sign_editor::{HANGING_WRAP_PIXELS, STANDING_WRAP_PIXELS};
 
 const DEFAULT_SIGN_COLOR: i32 = -0x1000000;
 

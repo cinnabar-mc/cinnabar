@@ -1,8 +1,9 @@
 //! Rasterizes sign text into the 96x48 canvas the renderer maps onto a board face.
 //!
 //! The canvas is in Mojang design pixels (two font texels each). Bedrock wraps each source
-//! line at its board's text width and draws the first four visual lines. Line pitch and the
-//! glow outline treatment still follow the Java Edition sign and need native measurement.
+//! line at its board's text width and draws the first four visual lines. The standing width,
+//! line pitch and glow outline treatment still follow the Java Edition sign and need native
+//! measurement.
 
 use assets::CompiledFontCatalog;
 use render_model::TEXT_CELL;
@@ -12,10 +13,6 @@ use ui::{TextLayoutCache, TextLayoutRequest, TextLineAlign, TextStyle, TextWrap,
 
 const LINES: usize = 4;
 const LINE_PITCH_PIXELS: i32 = 10;
-/// Widest line a standing sign holds before wrapping.
-pub(super) const STANDING_WRAP_PIXELS: u32 = 90;
-/// Widest line a hanging sign holds before wrapping; its board is narrower.
-pub(super) const HANGING_WRAP_PIXELS: u32 = 60;
 const TEXELS_PER_PIXEL: u32 = 2;
 /// Wrap width wide enough that a measured line never wraps.
 const WIDTH_PROBE_PIXELS: u32 = 4_096;
@@ -260,6 +257,7 @@ fn page_alpha(page: &assets::FontTexturePage, x: i32, y: i32) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use client_ui::ui_runtime::sign_editor::{HANGING_WRAP_PIXELS, STANDING_WRAP_PIXELS};
 
     fn spec(text: &str) -> SignTextSpec {
         SignTextSpec::new(text.into(), -0x1000000, false, false, STANDING_WRAP_PIXELS)

@@ -4,8 +4,11 @@
 use world::{NbtCompound, NbtValue};
 
 pub const SIGN_LINES: usize = 4;
-/// Widest a line may measure, in design pixels; longer input is refused.
-pub const MAX_LINE_DESIGN_PIXELS: f32 = 90.0;
+/// Widest line a standing or wall sign holds, in design pixels. The board wraps longer lines and
+/// the editor refuses them.
+pub const STANDING_WRAP_PIXELS: u32 = 90;
+/// Widest line a hanging sign holds; its board is narrower.
+pub const HANGING_WRAP_PIXELS: u32 = 60;
 
 /// One sign face being edited.
 #[derive(Clone, Debug, PartialEq)]
@@ -35,6 +38,15 @@ impl SignLook {
     pub fn of_block(name: Option<&str>) -> Self {
         let (texture, hanging) = assets::facts::presentation::sign_texture(name);
         Self { texture, hanging }
+    }
+
+    /// Widest line this sign's board holds, in design pixels.
+    pub const fn wrap_pixels(&self) -> u32 {
+        if self.hanging {
+            HANGING_WRAP_PIXELS
+        } else {
+            STANDING_WRAP_PIXELS
+        }
     }
 }
 

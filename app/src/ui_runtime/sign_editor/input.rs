@@ -15,10 +15,7 @@ use crate::ui_runtime::{
     input_owner::InputOwner, interaction::input_capture::restore_gameplay_input_after_chat,
 };
 use client_shell::ui_resources::{UiPresentationResource, UiRuntimeResource};
-use client_ui::ui_runtime::{
-    scene_stack::Scene,
-    sign_editor::{MAX_LINE_DESIGN_PIXELS, SignEdit},
-};
+use client_ui::ui_runtime::{scene_stack::Scene, sign_editor::SignEdit};
 use {
     crate::{
         block_entities::{BlockEntityFont, BlockEntityRuntime},
@@ -26,6 +23,9 @@ use {
     },
     client_shell::menu::MenuRuntime,
 };
+
+/// Design pixels each character is assumed to take when no font is loaded.
+const FALLBACK_ADVANCE_PIXELS: usize = 6;
 
 /// Applies desktop ownership before accepting sign-editor input.
 #[derive(bevy::ecs::system::SystemParam)]
@@ -150,14 +150,17 @@ pub(crate) fn drive_sign_editor(
                 KeyCode::Home => edit.home(),
                 KeyCode::End => edit.end(),
                 _ => {
+                    let wrap_pixels = edit.look().wrap_pixels();
                     for character in event.text.iter().flat_map(|text| text.chars()) {
                         edit.insert(character, |line| {
                             match (font.as_deref(), measure.as_deref_mut()) {
                                 (Some(font), Some(measure)) => measure
                                     .line_width_design_pixels(&font.0, line)
-                                    .is_some_and(|width| width <= MAX_LINE_DESIGN_PIXELS),
-                                // Without a font there is nothing to measure against.
-                                _ => line.chars().count() <= 15,
+                                    .is_some_and(|width| width <= wrap_pixels as f32),
+                                _ => {
+                                    line.chars().count() * FALLBACK_ADVANCE_PIXELS
+                                        <= wrap_pixels as usize
+                                }
                             }
                         });
                     }
