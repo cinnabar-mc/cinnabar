@@ -318,17 +318,24 @@ fn brarchive_path(directory: &str) -> String {
     format!("__brarchive/{directory}{}", super::BRARCHIVE_EXTENSION)
 }
 
-/// Builds a container whose `members` descriptors all name the same file and payload.
+/// Builds a container whose `members` descriptors share one payload. Names after the first get
+/// their index appended.
 fn repeated_members(name: &str, members: usize, payload: &[u8]) -> Vec<u8> {
     let mut bytes = super::BRARCHIVE_MAGIC.to_le_bytes().to_vec();
     bytes.extend_from_slice(&(members as u32).to_le_bytes());
     bytes.extend_from_slice(&super::BRARCHIVE_VERSION.to_le_bytes());
-    let mut descriptor = [0u8; super::BRARCHIVE_DESCRIPTOR_BYTES];
-    descriptor[0] = name.len() as u8;
-    descriptor[1..1 + name.len()].copy_from_slice(name.as_bytes());
-    descriptor[super::BRARCHIVE_LENGTH_FIELD]
-        .copy_from_slice(&(payload.len() as u32).to_le_bytes());
-    bytes.extend(descriptor.repeat(members));
+    for index in 0..members {
+        let name = match index {
+            0 => name.to_owned(),
+            _ => format!("{name}{index}"),
+        };
+        let mut descriptor = [0u8; super::BRARCHIVE_DESCRIPTOR_BYTES];
+        descriptor[0] = name.len() as u8;
+        descriptor[1..1 + name.len()].copy_from_slice(name.as_bytes());
+        descriptor[super::BRARCHIVE_LENGTH_FIELD]
+            .copy_from_slice(&(payload.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&descriptor);
+    }
     bytes.extend_from_slice(payload);
     bytes
 }
@@ -357,7 +364,7 @@ fn pack_optimizer_members_and_zip_entries_share_the_stack_entry_limit() {
     assert_eq!(admit(MAX_ENTRIES_PER_STACK - 2), Ok(MAX_ENTRIES_PER_STACK));
     assert_eq!(
         admit(MAX_ENTRIES_PER_STACK - 1),
-        Err(AdmissionError::TooManyEntries)
+        Err(AdmissionError::TooManyStackEntries)
     );
 }
 
@@ -387,6 +394,64 @@ fn pack_optimizer_containers_follow_the_first_path_rule() {
         b"first"
     );
     assert_eq!(pack.skipped_entries(), 1);
+}
+
+#[test]
+fn pack_optimizer_colliding_members_keep_the_first() {
+    let outer = brarchive_path("textures");
+    let nested = format!("textures/{}", brarchive_path("ui"));
+    let archive = zip_files(&[
+        ("manifest.json", manifest("").as_bytes()),
+        (&outer, &repeated_members("ui/a", 1, b"first")),
+        (&nested, &repeated_members("A", 1, b"second")),
+    ]);
+    let pack = validate_fixture(archive, "").unwrap();
+    assert_eq!(pack.files_under("textures/").as_ref(), ["textures/ui/a"]);
+    assert_eq!(
+        pack.read_file("textures/ui/a").unwrap().unwrap().as_ref(),
+        b"first"
+    );
+    assert_eq!((pack.entry_count(), pack.skipped_entries()), (4, 1));
+}
+
+#[test]
+fn pack_optimizer_skips_archived_subpack_manifests() {
+    let manifest =
+        manifest(r#", "subpacks": [{"folder_name":"high", "name":"High", "memory_tier":2}]"#);
+    let path = brarchive_path("subpacks/high");
+    let archive = zip_files(&[
+        ("manifest.json", manifest.as_bytes()),
+        (&path, &repeated_members("Manifest.json", 1, b"{}")),
+    ]);
+    let pack = validate_fixture(archive, "high").expect("loose manifest stays in place");
+    assert_eq!(pack.files_under("").as_ref(), ["manifest.json"]);
+    assert_eq!(pack.skipped_entries(), 1);
+}
+
+#[test]
+fn pack_optimizer_stops_verifying_once_members_outgrow_the_stack() {
+    let first = brarchive_path("a");
+    let rest = brarchive_path("b");
+    let padding = vec![0; super::BRARCHIVE_BATCH_BYTES as usize];
+    let archive = zip_files(&[
+        ("manifest.json", manifest("").as_bytes()),
+        (&first, &repeated_members("x", 2, &padding)),
+        (&rest, &repeated_members("x", 1, b"never verified")),
+    ]);
+    let caches = AdmissionCaches::default().after(MAX_ENTRIES_PER_STACK - 4, 0);
+    let result = validate_archive_parts_cached(
+        PACK_ID,
+        "",
+        archive,
+        None,
+        None,
+        caches.clone(),
+        IdentityPolicy::Manifest(Version([1, 2, 3])),
+    );
+    assert_eq!(result.map(|_| ()), Err(AdmissionError::TooManyStackEntries));
+    let small_blocks = caches.containers.retained_bytes() % (1024 * 1024);
+    let tail = repeated_members("x", 2, &padding).len() % (1024 * 1024);
+    assert_eq!(small_blocks, tail, "only the first container was decoded");
 }
 
 #[test]
