@@ -46,7 +46,14 @@ fn text_owner(
         return None;
     }
     if let Scene::Menu(_) = scene {
-        return (!menu.is_connecting() && menu.field.is_some()).then_some(TextOwner::Menu);
+        // A form the menu is about to refuse still blocks the menu's other input.
+        let blocked = runtime.is_some_and(|runtime| {
+            runtime.server_forms().owns_input()
+                || runtime.credits().owns_input()
+                || runtime.data_driven_ui().owns_input()
+        });
+        return (!blocked && !menu.is_connecting() && menu.field.is_some())
+            .then_some(TextOwner::Menu);
     }
     if !mobile {
         return None;
@@ -250,6 +257,41 @@ mod tests {
         runtime.screen_state_mut().release_text_field(true);
         runtime.close_inventory(&mut player);
         assert_eq!(owner(&runtime, true), None);
+    }
+
+    #[test]
+    fn a_server_form_awaiting_its_busy_reply_blocks_the_menu_field() {
+        let mut menu = MenuRuntime::new(true, 2, "Player".into());
+        menu.activate(MenuAction::Navigate(MenuScreen::AddServer));
+        menu.focus_field(MenuField::Name);
+        let mut runtime = UiRuntime::new(1);
+        assert_eq!(owner(true, &menu, &runtime, true), Some(TextOwner::Menu));
+        runtime
+            .apply(
+                &mut player_state::PlayerState::new(1),
+                client_ui::ui_runtime::SequencedUiEvent {
+                    session_id: 1,
+                    fifo_sequence: 1,
+                    local_millis: 0,
+                    server_tick: None,
+                    event: protocol::UiEvent::Form(protocol::FormRequestEvent {
+                        form_id: 7,
+                        kind: protocol::FormKind::Menu,
+                        title: None,
+                        json: "{}".into(),
+                        model: protocol::ServerFormModel::TextMenu(protocol::TextMenuForm {
+                            title: "Test".into(),
+                            content: String::new().into(),
+                            buttons: vec!["Choose".into()].into(),
+                            button_images: [].into(),
+                            omitted_images: 0,
+                        }),
+                    }),
+                },
+            )
+            .unwrap();
+        assert!(runtime.server_forms().owns_input());
+        assert_eq!(owner(true, &menu, &runtime, true), None);
     }
 
     #[test]

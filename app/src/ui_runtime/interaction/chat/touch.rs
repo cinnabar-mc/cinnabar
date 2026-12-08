@@ -112,7 +112,8 @@ impl ChatTouch {
     }
 }
 
-/// A point on the chat background can dismiss chat when no chat dialog is open.
+/// A point on the chat background can dismiss chat when no chat dialog is open. Plain message text
+/// deliberately counts: on a small phone the history fills most of the space above the keyboard.
 fn is_chat_background(presentation: &UiPresentationRuntime, point: UiPoint) -> bool {
     !presentation.chat_settings_open()
         && !presentation.chat_link_confirmation_open()
