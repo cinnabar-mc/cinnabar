@@ -283,7 +283,7 @@ fn pack_optimizer_archive_content_overrides_loose_files() {
             &brarchive(&[("item_texture.json", b"archived")]),
         ),
     ]);
-    let pack = validate_fixture(archive, "").expect("optimized pack");
+    let pack = validate_fixture(archive.clone(), "").expect("optimized pack");
     assert_eq!(
         pack.read_file("textures/item_texture.json")
             .unwrap()
@@ -294,6 +294,54 @@ fn pack_optimizer_archive_content_overrides_loose_files() {
     assert_eq!(
         pack.files_under("textures/").as_ref(),
         ["textures/item_texture.json"]
+    );
+
+    let mut corrupt = archive;
+    let content = corrupt
+        .windows(8)
+        .position(|window| window == b"archived")
+        .unwrap();
+    corrupt[content] ^= 1;
+    let pack = validate_fixture(corrupt, "").expect("corrupt container");
+    assert_eq!(
+        pack.read_file("textures/item_texture.json")
+            .unwrap()
+            .unwrap()
+            .as_ref(),
+        b"loose",
+        "an unreadable container falls back to the loose file"
+    );
+}
+
+#[test]
+fn pack_optimizer_members_and_zip_entries_share_the_stack_entry_limit() {
+    let container = |members: usize| {
+        let mut bytes = super::BRARCHIVE_MAGIC.to_le_bytes().to_vec();
+        bytes.extend_from_slice(&(members as u32).to_le_bytes());
+        bytes.extend_from_slice(&super::BRARCHIVE_VERSION.to_le_bytes());
+        let mut descriptor = [0u8; super::BRARCHIVE_DESCRIPTOR_BYTES];
+        descriptor[..2].copy_from_slice(b"\x01a");
+        descriptor[super::BRARCHIVE_LENGTH_FIELD].copy_from_slice(&1u32.to_le_bytes());
+        bytes.extend(descriptor.repeat(members));
+        bytes.push(0);
+        bytes
+    };
+    let admit = |members| {
+        let path = format!("__brarchive/textures{}", super::BRARCHIVE_EXTENSION);
+        let archive = zip_files(&[
+            ("manifest.json", manifest("").as_bytes()),
+            (&path, &container(members)),
+        ]);
+        validate_fixture(archive, "").map(|pack| pack.entry_count())
+    };
+    assert_eq!(
+        admit(MAX_ENTRIES_PER_STACK - 2),
+        Ok(MAX_ENTRIES_PER_STACK),
+        "two ZIP entries plus repeated members"
+    );
+    assert_eq!(
+        admit(MAX_ENTRIES_PER_STACK - 1),
+        Err(AdmissionError::TooManyEntries)
     );
 }
 

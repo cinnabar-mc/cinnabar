@@ -6,7 +6,7 @@ use std::{
 };
 
 use miniz_oxide::{
-    DataFormat, MZFlush,
+    DataFormat, MZFlush, MZStatus,
     inflate::stream::{InflateState, inflate},
 };
 use zip::CompressionMethod;
@@ -138,7 +138,12 @@ impl ContainerEntry {
             checksum.update(&block);
             cache.read(entry, || Ok(block))?;
         }
-        if checksum.finalize() != source.crc32 {
+        let data = source.data()?;
+        let complete = match source.compression {
+            CompressionMethod::Deflated => cursor.finished(data),
+            _ => data.len() == self.len,
+        };
+        if !complete || checksum.finalize() != source.crc32 {
             return Err(AdmissionError::InvalidFileData);
         }
         Ok(checkpoints.into_boxed_slice())
@@ -239,6 +244,26 @@ impl Cursor {
             consumed: 0,
         }
     }
+
+    /// Reports whether the stream ends here without producing more output.
+    fn finished(&mut self, data: &[u8]) -> bool {
+        loop {
+            let step = inflate(
+                &mut self.state,
+                &data[self.consumed..],
+                &mut [0],
+                MZFlush::None,
+            );
+            if step.bytes_written != 0 {
+                return false;
+            }
+            match step.status {
+                Ok(MZStatus::StreamEnd) => return true,
+                Ok(_) if step.bytes_consumed != 0 => self.consumed += step.bytes_consumed,
+                _ => return false,
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -334,6 +359,29 @@ mod tests {
         let bytes = container.read(&zip, &cache, 0, LEN as u64).unwrap();
         assert_eq!(bytes.as_ref(), payload);
         assert_eq!(inflated(&container), 0);
+    }
+
+    #[test]
+    fn containers_must_end_at_their_declared_length() {
+        let payload = payload();
+        let len = BLOCK_BYTES + 7;
+        for compression in [CompressionMethod::Deflated, CompressionMethod::Stored] {
+            let zip = archive(&payload, compression);
+            let mut bytes = zip.into_inner().into_inner().0.as_ref().clone();
+            let directory = bytes
+                .windows(4)
+                .rposition(|window| window == b"PK\x01\x02")
+                .unwrap();
+            let prefix_checksum = crc32fast::hash(&payload[..len]);
+            bytes[directory + 16..directory + 20].copy_from_slice(&prefix_checksum.to_le_bytes());
+            let zip = ZipArchive::new(Cursor::new(ArchiveBytes(Arc::new(bytes)))).unwrap();
+            let cache = ReadCache::new(LEN);
+            let container = ContainerEntry::new(0, len, &cache);
+            assert_eq!(
+                container.read(&zip, &cache, 0, 4),
+                Err(AdmissionError::InvalidFileData)
+            );
+        }
     }
 
     #[test]

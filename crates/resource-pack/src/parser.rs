@@ -239,17 +239,17 @@ pub(crate) fn validate_archive_parts_cached(
             _ => skipped += usize::from(!file.is_dir()),
         }
     }
-    let mut member_count = 0usize;
+    let mut admitted = expected_entries;
     for container in &containers {
-        member_count = member_count.saturating_add(expand_brarchive(
+        expand_brarchive(
             &zip,
             container,
             &mut physical,
             &mut folded_paths,
             &mut skipped,
-            &caches.files,
-            &caches.containers,
-        )?);
+            &mut admitted,
+            &caches,
+        )?;
     }
     let root = pack_root(&physical);
     let mut rooted: HashMap<Box<str>, EntryIndex> = physical
@@ -281,7 +281,7 @@ pub(crate) fn validate_archive_parts_cached(
         folded: HashMap::new(),
         file_order: Box::default(),
         keys: keys.into(),
-        admitted_entry_count: expected_entries.saturating_add(member_count),
+        admitted_entry_count: admitted,
         skipped_entries: skipped,
     };
     let manifest_bytes = pack
@@ -357,30 +357,30 @@ struct BrArchiveContainer {
 }
 
 /// Expands one `__brarchive` container into logical entries. Malformed containers and
-/// members are skipped and counted; a pack whose logical entries exceed the stack limit
-/// is rejected.
+/// members are skipped and counted. `admitted` counts ZIP entries plus expanded members;
+/// a pack exceeding the stack limit alone is rejected.
 fn expand_brarchive(
     zip: &crate::pack::PackZip,
     container: &BrArchiveContainer,
     physical: &mut HashMap<Box<str>, EntryIndex>,
     folded: &mut HashMap<String, Box<str>>,
     skipped: &mut usize,
-    file_reads: &ReadCache,
-    container_reads: &ReadCache,
-) -> Result<usize, AdmissionError> {
+    admitted: &mut usize,
+    caches: &AdmissionCaches,
+) -> Result<(), AdmissionError> {
     let (prefix, directory) = brarchive_container(&container.path).expect("container path");
     let directory = format!("{prefix}{directory}");
     // Removing the extension can leave an empty, `.` or `..` component.
     if canonical_path(directory.as_bytes()).as_deref() != Some(directory.as_str()) {
         *skipped += 1;
-        return Ok(0);
+        return Ok(());
     }
     let header = match read_zip_prefix(zip, container.archive_index, BRARCHIVE_HEADER_BYTES as u64)
     {
         Ok(header) => header,
         Err(_) => {
             *skipped += 1;
-            return Ok(0);
+            return Ok(());
         }
     };
     let magic = u64::from_le_bytes(header[0..8].try_into().expect("header length"));
@@ -388,15 +388,15 @@ fn expand_brarchive(
     let version = u32::from_le_bytes(header[12..16].try_into().expect("header length"));
     if magic != BRARCHIVE_MAGIC || version != BRARCHIVE_VERSION {
         *skipped += 1;
-        return Ok(0);
+        return Ok(());
     }
     let Ok(count) = usize::try_from(count) else {
         *skipped += 1;
-        return Ok(0);
+        return Ok(());
     };
     if count > MAX_ENTRIES_PER_STACK {
         *skipped += 1;
-        return Ok(0);
+        return Ok(());
     }
     let table_len = count
         .checked_mul(BRARCHIVE_DESCRIPTOR_BYTES)
@@ -406,16 +406,15 @@ fn expand_brarchive(
         Ok(table) => table,
         Err(_) => {
             *skipped += 1;
-            return Ok(0);
+            return Ok(());
         }
     };
     let shared = Arc::new(ContainerEntry::new(
         container.archive_index,
         usize::try_from(container.declared_size)
             .map_err(|_| AdmissionError::DeclaredSizeTooLarge)?,
-        container_reads,
+        &caches.containers,
     ));
-    let mut members = 0usize;
     for index in 0..count {
         let start = BRARCHIVE_HEADER_BYTES + index * BRARCHIVE_DESCRIPTOR_BYTES;
         let descriptor = &table[start..start + BRARCHIVE_DESCRIPTOR_BYTES];
@@ -456,9 +455,14 @@ fn expand_brarchive(
             continue;
         }
         let logical: Box<str> = format!("{directory}/{name}").into();
-        if let Some(previous) = folded.insert(logical.to_ascii_lowercase(), logical.clone()) {
-            physical.remove(previous.as_ref());
+        *admitted += 1;
+        if *admitted > MAX_ENTRIES_PER_STACK {
+            return Err(AdmissionError::TooManyEntries);
         }
+        let loose = folded
+            .insert(logical.to_ascii_lowercase(), logical.clone())
+            .and_then(|previous| physical.remove(previous.as_ref()))
+            .and_then(|previous| previous.loose());
         physical.insert(
             logical,
             EntryIndex {
@@ -466,18 +470,15 @@ fn expand_brarchive(
                 member: Some(MemberRange {
                     offset: table_len as u64 + u64::from(offset),
                     container: Arc::clone(&shared),
+                    loose,
                 }),
                 uncompressed_size: u64::from(len),
                 key: None,
-                cached: file_reads.entry(),
+                cached: caches.files.entry(),
             },
         );
-        members = members.saturating_add(1);
-        if physical.len() > MAX_ENTRIES_PER_STACK {
-            return Err(AdmissionError::TooManyEntries);
-        }
     }
-    Ok(members)
+    Ok(())
 }
 
 /// Splits a pack path at its last `__brarchive` component into the logical prefix and
