@@ -227,6 +227,7 @@ pub(super) fn apply_inventory_pointer(
         runtime.screen_state_mut().container_close_armed = false;
         runtime.screen_state_mut().container_scroll_drag = None;
         runtime.screen_state_mut().pointer.reset();
+        runtime.screen_state_mut().release_text_field();
         return;
     };
     let Ok(point) = UiPoint::new(position.x, position.y) else {
@@ -235,6 +236,7 @@ pub(super) fn apply_inventory_pointer(
         runtime.screen_state_mut().container_close_armed = false;
         runtime.screen_state_mut().container_scroll_drag = None;
         runtime.screen_state_mut().pointer.reset();
+        runtime.screen_state_mut().release_text_field();
         return;
     };
     let physical_size = [window.physical_width(), window.physical_height()];
@@ -323,6 +325,9 @@ pub(super) fn apply_inventory_pointer(
         runtime
             .screen_state_mut()
             .press_text_field(field || book_field);
+    }
+    if primary_released {
+        runtime.screen_state_mut().release_text_field();
     }
     let scrollbar_owned = if let (Some(gui), Some(frame), false) =
         (gui, presentation.engine_container_frame(), mod_owned)

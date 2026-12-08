@@ -78,6 +78,15 @@ pub(crate) fn submit_key(input: &KeyboardInput) -> bool {
             && matches!(input.text.as_deref(), Some("\n" | "\r")))
 }
 
+/// The key a text field acts on: UIKit's Return text counts as Enter.
+pub(crate) fn text_key(input: &KeyboardInput) -> KeyCode {
+    if matches!(input.key_code, KeyCode::Unidentified(_)) && submit_key(input) {
+        KeyCode::Enter
+    } else {
+        input.key_code
+    }
+}
+
 /// Whether `key` edits chat by whole words when the word-edit modifier is held.
 pub(crate) fn is_word_edit(key: KeyCode) -> bool {
     matches!(

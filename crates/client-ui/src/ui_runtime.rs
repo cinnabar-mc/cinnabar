@@ -844,6 +844,7 @@ impl UiRuntime {
             && self.session.inventory_pointer_gui.is_none()
             && screen.hover.is_none()
             && screen.pointer.is_idle()
+            && !screen.text_field_held()
             && (self.inventory_open() || screen.book.is_none())
         {
             return false;
@@ -854,6 +855,7 @@ impl UiRuntime {
         screen.container_scroll_drag = None;
         screen.hover = None;
         screen.pointer.reset();
+        screen.release_text_field();
         if !open {
             screen.book = None;
         }

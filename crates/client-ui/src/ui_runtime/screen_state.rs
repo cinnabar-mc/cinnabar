@@ -64,6 +64,8 @@ pub struct ScreenState {
     keyboard_activation: u64,
     /// A tap outside hides the keyboard while this editor retains hardware focus.
     dismissed_field: Option<FieldKind>,
+    /// The keyboard state a held press keeps, so the screen cannot move under a drag.
+    held_keyboard: Option<Option<u64>>,
     window: Option<u64>,
     creative_filter: std::sync::Arc<std::sync::Mutex<Option<CreativeFilterCache>>>,
 }
@@ -117,7 +119,7 @@ impl ScreenState {
     pub fn observe_window(&mut self, generation: Option<u64>) {
         if self.window != generation {
             self.window = generation;
-            self.dismissed_field = None;
+            self.reset_field_keyboard();
             self.pointer.reset();
             self.container_close_armed = false;
             self.beacon = (0, 0);
@@ -176,7 +178,10 @@ impl ScreenState {
     }
 
     /// A press outside an editor dismisses the software keyboard. Hardware focus is separate.
+    /// The keyboard itself changes at [`Self::release_text_field`].
     pub fn press_text_field(&mut self, on_field: bool) {
+        self.held_keyboard = None;
+        self.held_keyboard = Some(self.keyboard_activation());
         if on_field {
             self.keyboard_activation = self.keyboard_activation.wrapping_add(1);
             self.dismissed_field = None;
@@ -185,14 +190,33 @@ impl ScreenState {
         }
     }
 
-    /// A focused editor requests the keyboard until the user dismisses it.
+    /// Ends the press, letting the keyboard follow the focused editor again.
+    pub fn release_text_field(&mut self) {
+        self.held_keyboard = None;
+    }
+
+    /// Whether a press still holds the keyboard state.
+    pub(super) fn text_field_held(&self) -> bool {
+        self.held_keyboard.is_some()
+    }
+
+    /// A focused editor requests the keyboard until the user dismisses it. Turning a book's
+    /// page keeps the dismissal.
     pub fn keyboard_activation(&self) -> Option<u64> {
+        if let Some(held) = self.held_keyboard {
+            return held;
+        }
         let field = self.focused_field_kind()?;
-        (self.dismissed_field != Some(field)).then_some(self.keyboard_activation)
+        let dismissed = match (self.dismissed_field, field) {
+            (Some(FieldKind::BookPage(_)), FieldKind::BookPage(_)) => true,
+            (dismissed, field) => dismissed == Some(field),
+        };
+        (!dismissed).then_some(self.keyboard_activation)
     }
 
     /// A new screen does not inherit the previous screen's keyboard dismissal.
     pub(super) fn reset_field_keyboard(&mut self) {
+        self.held_keyboard = None;
         self.dismissed_field = None;
     }
 
@@ -356,6 +380,51 @@ mod tests {
         state.anvil_focused = false;
         assert!(!state.edit_text_key(KeyboardKey::Home, false, false));
         assert_eq!(state.field_caret(), None);
+    }
+
+    #[test]
+    fn a_held_press_keeps_the_keyboard_until_release() {
+        let mut state = ScreenState {
+            anvil_focused: true,
+            ..ScreenState::default()
+        };
+        let open = state.keyboard_activation();
+        assert!(open.is_some());
+        state.press_text_field(false);
+        // Clicking a slot also takes the anvil name's focus.
+        state.anvil_focused = false;
+        assert_eq!(state.keyboard_activation(), open);
+        state.release_text_field();
+        assert_eq!(state.keyboard_activation(), None);
+
+        state.anvil_focused = true;
+        state.press_text_field(true);
+        state.release_text_field();
+        assert!(
+            state
+                .keyboard_activation()
+                .is_some_and(|next| Some(next) != open)
+        );
+    }
+
+    #[test]
+    fn turning_a_book_page_keeps_the_keyboard_dismissed_until_the_title_prompt() {
+        let mut state = ScreenState {
+            book: Some(crate::ui_runtime::book_screen::BookState::new(
+                crate::ui_runtime::book_screen::BookSource::Held(0),
+                vec!["one".into(), "two".into()],
+                true,
+                String::new(),
+                String::new(),
+            )),
+            ..ScreenState::default()
+        };
+        state.press_text_field(false);
+        state.release_text_field();
+        assert!(state.book.as_mut().unwrap().turn(1));
+        assert_eq!(state.keyboard_activation(), None);
+        state.book.as_mut().unwrap().signing = true;
+        assert!(state.keyboard_activation().is_some());
     }
 
     #[test]

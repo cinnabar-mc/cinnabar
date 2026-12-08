@@ -235,14 +235,18 @@ mod tests {
             "focus alone opens the keyboard"
         );
         runtime.screen_state_mut().press_text_field(true);
+        runtime.screen_state_mut().release_text_field();
         let first = owner(&runtime, true);
         assert!(matches!(first, Some(TextOwner::Game(Scene::Container, _))));
         assert_eq!(owner(&runtime, false), None);
         runtime.screen_state_mut().press_text_field(true);
+        runtime.screen_state_mut().release_text_field();
         assert_ne!(owner(&runtime, true), first, "a retap reopens the keyboard");
         runtime.screen_state_mut().press_text_field(false);
+        runtime.screen_state_mut().release_text_field();
         assert_eq!(owner(&runtime, true), None);
         runtime.screen_state_mut().press_text_field(true);
+        runtime.screen_state_mut().release_text_field();
         runtime.close_inventory(&mut player);
         assert_eq!(owner(&runtime, true), None);
     }

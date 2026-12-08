@@ -620,7 +620,7 @@ pub(crate) fn drive_chat_keyboard_input(
             }
             if runtime.screen_state().text_focused() && !mod_view {
                 // A text field owns typed text, including `e`.
-                match input.key_code {
+                match chat_modifiers::text_key(input) {
                     KeyCode::Escape if !input.repeat => {
                         if runtime.commit_book(false) {
                             runtime.close_inventory(&mut player_runtime);

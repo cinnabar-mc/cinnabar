@@ -272,7 +272,7 @@ impl FormInput {
         match event {
             WindowEvent::KeyboardInput(input) if input.state == ButtonState::Pressed => {
                 Some(Self::Key(
-                    input.key_code,
+                    crate::ui_runtime::interaction::chat_modifiers::text_key(input),
                     input.text.as_ref().map(|text| text.to_string()),
                     input.repeat,
                 ))
@@ -424,6 +424,26 @@ fn slide(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// UIKit supplies Return as text without a physical key.
+    #[test]
+    fn software_return_reads_as_enter() {
+        use bevy::input::keyboard::{Key, KeyboardInput, NativeKeyCode};
+        for text in ["\n", "\r"] {
+            let event = WindowEvent::KeyboardInput(KeyboardInput {
+                key_code: KeyCode::Unidentified(NativeKeyCode::Unidentified),
+                logical_key: Key::Character(text.into()),
+                state: ButtonState::Pressed,
+                text: Some(text.into()),
+                repeat: false,
+                window: bevy::prelude::Entity::PLACEHOLDER,
+            });
+            assert!(matches!(
+                FormInput::of(&event),
+                Some(FormInput::Key(KeyCode::Enter, _, false))
+            ));
+        }
+    }
 
     #[test]
     fn a_held_escape_leaves_the_form_after_ending_text_entry() {
