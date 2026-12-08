@@ -3,8 +3,9 @@
 use std::collections::HashSet;
 
 use bevy::{ecs::system::NonSendMarker, prelude::*, winit::WINIT_WINDOWS};
-#[cfg(any(not(target_os = "ios"), test))]
+#[cfg(any(target_os = "android", test))]
 use ui::DpiScale;
+#[cfg(any(target_os = "android", target_os = "ios", test))]
 use ui::SafeArea;
 
 /// Explicit editor activations, including retaps after the OS dismissed its keyboard.
@@ -100,6 +101,7 @@ pub struct PointerGesture {
 }
 
 /// Whether every touch gesture is over: a keyboard moving the layout must not shift one.
+#[cfg(any(target_os = "android", target_os = "ios"))]
 pub(crate) fn no_touch_held(
     touches: Option<Res<Touches>>,
     pointer: Option<Res<PointerGesture>>,
@@ -108,8 +110,8 @@ pub(crate) fn no_touch_held(
         && pointer.is_none_or(|pointer| !pointer.busy)
 }
 
-/// Publishes the window's obstructions before UI layout.
-#[cfg(not(target_os = "ios"))]
+/// Publishes the window's cutouts and keyboard before UI layout.
+#[cfg(target_os = "android")]
 pub(crate) fn update_safe_area(
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     presentation: Option<ResMut<crate::ui_resources::UiPresentationResource>>,
@@ -118,27 +120,18 @@ pub(crate) fn update_safe_area(
         && let Ok(window) = windows.single()
         && let Ok(dpi) = DpiScale::new(window.scale_factor())
     {
-        let safe = safe_area_insets(dpi);
-        crate::ui_resources::update(&mut presentation, |view| view.set_safe_area(safe));
-    }
-}
-
-/// Cutout and keyboard obstructions in logical pixels; desktop windows resize themselves.
-#[cfg(not(target_os = "ios"))]
-fn safe_area_insets(dpi: DpiScale) -> SafeArea {
-    #[cfg(target_os = "android")]
-    {
         static WARNING: std::sync::Once = std::sync::Once::new();
-        insets_or_warn_once(android::safe_area_insets_pixels(), dpi, &WARNING, |error| {
-            warn!(
-                "CinnabarActivity.safeAreaInsetsPixels() failed; UI obstruction avoidance is unavailable: {error}"
-            );
-        })
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        let _ = dpi;
-        SafeArea::ZERO
+        let safe = insets_or_warn_once(
+            android::safe_area_insets_pixels(),
+            dpi,
+            &WARNING,
+            |error| {
+                warn!(
+                    "CinnabarActivity.safeAreaInsetsPixels() failed; UI obstruction avoidance is unavailable: {error}"
+                );
+            },
+        );
+        crate::ui_resources::update(&mut presentation, |view| view.set_safe_area(safe));
     }
 }
 

@@ -69,11 +69,10 @@ mod tests {
 
     #[test]
     fn a_keyboard_leaves_the_book_fields_on_screen() {
-        use crate::ui_runtime::presentation::{
-            inventory_pointer::InventoryScreen, screens::panel_origin,
-        };
+        use crate::ui_runtime::presentation::screens::panel_top;
         let height = 120.0;
-        let [_, top] = panel_origin(InventoryScreen::Book, [320.0, height]);
+        assert_eq!(panel_top(READER_PANEL[1], height, false), -36.0);
+        let top = panel_top(READER_PANEL[1], height, true);
         for signing in [false, true] {
             let field = top + reader_text_field(signing).0[1];
             assert!((0.0..height).contains(&field));

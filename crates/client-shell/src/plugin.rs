@@ -66,7 +66,9 @@ impl Plugin for ClientShellPlugin {
         crate::mobile_input::configure(app);
         #[cfg(target_os = "ios")]
         crate::ios_scene::configure(app);
-        // Input hit-tests the drawn frame, so a new inset waits for the next layout.
+        // Input hit-tests the drawn frame, so a new inset waits for the next layout. Desktop
+        // windows have no obstructions.
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         app.add_systems(
             Update,
             crate::platform_text::update_safe_area

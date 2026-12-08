@@ -56,14 +56,24 @@ pub fn panel_size(screen: InventoryScreen) -> [f32; 2] {
     }
 }
 
-/// The panel's top-left corner for a viewport of `gui` pixels. A viewport a keyboard made shorter
-/// than the panel keeps its top, where the text fields are.
+/// The panel's top-left corner for a viewport of `gui` pixels.
 pub fn panel_origin(screen: InventoryScreen, gui: [f32; 2]) -> [f32; 2] {
     let size = panel_size(screen);
     [
         ((gui[0] - size[0]) * 0.5).floor(),
-        ((gui[1] - size[1]) * 0.5).floor().max(0.0),
+        panel_top(size[1], gui[1], launcher::TOUCH_PRIMARY),
     ]
+}
+
+/// Centers a panel vertically. Where a software keyboard can cover the viewport, one too short for
+/// the panel shows its top, which holds the text fields.
+fn panel_top(panel: f32, viewport: f32, software_keyboard: bool) -> f32 {
+    let centered = ((viewport - panel) * 0.5).floor();
+    if software_keyboard {
+        centered.max(0.0)
+    } else {
+        centered
+    }
 }
 
 fn player_slots(x: f32, y: f32) -> impl Iterator<Item = PlacedSlot> {
