@@ -237,20 +237,50 @@ fn ordered_frame_boundary_held_mining_cannot_erase_a_pending_pick() {
     );
 }
 
-#[test]
-fn ordered_frame_boundary_ctrl_pick_requests_block_data() {
-    let (mut app, mut captured) = app_fixture(2);
-    remove_actor(app.world_mut());
-    app.world_mut()
-        .resource_mut::<client_state::GameplayScreenControls>()
-        .pick_block_with_data = true;
-    tap(app.world_mut(), MouseButton::Middle);
-    before_physics(&mut app);
-    after_physics(&mut app);
-    assert!(
-        captured
-            .drain()
-            .contains(&protocol::block_pick_request_packet([4, 2, 6], true)),
-        "ctrl pick must request the block's NBT"
+/// Appends one Ctrl transition to the backend batch without changing the frame-final key sample.
+fn control_key(world: &mut World, state: ButtonState) {
+    let window = world
+        .query_filtered::<Entity, With<PrimaryWindow>>()
+        .single(world)
+        .unwrap();
+    world.resource_mut::<Messages<WindowEvent>>().write(
+        bevy::input::keyboard::KeyboardInput {
+            key_code: KeyCode::ControlLeft,
+            logical_key: bevy::input::keyboard::Key::Control,
+            state,
+            text: None,
+            repeat: false,
+            window,
+        }
+        .into(),
     );
+}
+
+#[test]
+fn ordered_frame_boundary_pick_reads_ctrl_at_its_own_click() {
+    for actor in [false, true] {
+        let (mut app, mut captured) = app_fixture(16);
+        if !actor {
+            remove_actor(app.world_mut());
+        }
+        control_key(app.world_mut(), ButtonState::Pressed);
+        tap(app.world_mut(), MouseButton::Middle);
+        control_key(app.world_mut(), ButtonState::Released);
+        tap(app.world_mut(), MouseButton::Middle);
+        before_physics(&mut app);
+        after_physics(&mut app);
+        let requests = [true, false].map(|with_data| {
+            if actor {
+                protocol::actor_pick_request_packet(99, with_data)
+            } else {
+                protocol::block_pick_request_packet([4, 2, 6], with_data)
+            }
+        });
+        let picks: Vec<_> = captured
+            .drain()
+            .into_iter()
+            .filter(|packet| packet.kind() == requests[0].kind())
+            .collect();
+        assert_eq!(picks, requests, "actor={actor}");
+    }
 }

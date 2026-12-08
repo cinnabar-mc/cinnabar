@@ -363,6 +363,7 @@ fn project(raw: ActionButtons, held: [bool; 2]) -> ActionButtons {
         FilterAction::from_action(Action::ALL[i])
             .map_or_else(|| raw.held(Action::ALL[i]), |a| held[a.index()])
     }))
+    .with_modifiers(raw.modifiers())
 }
 /// Defines stable ordering for phase-only devices: coalesced edges alternate from the
 /// gesture's starting hold to its final hold, except that a hold kept throughout never

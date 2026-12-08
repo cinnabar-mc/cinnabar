@@ -62,7 +62,7 @@ pub struct ScreenFocus {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Resource)]
 pub struct GameplayScreenControls {
     pub pick_block_pressed: bool,
-    /// Ctrl is held, so block picks request the block's NBT data.
+    /// Ctrl is held, so picks without an ordered input edge request the target's data.
     pub pick_block_with_data: bool,
     pub spyglass_mouse_damping: f32,
     pub spyglass_gamepad_damping: f32,

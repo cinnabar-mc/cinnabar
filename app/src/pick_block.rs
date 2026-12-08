@@ -46,7 +46,7 @@ fn observe(
     context: &PickBlockContext,
     ui: &UiRuntimeResource,
     pressed: bool,
-    block_with_data: bool,
+    with_data: bool,
     mode: semantic_input::InputMode,
     identity: (
         semantic_input::identity::InputAuthorityGeneration,
@@ -105,7 +105,7 @@ fn observe(
         )
     {
         return Some(PickAttempt {
-            packet: protocol::actor_pick_request_packet(unique_id, false),
+            packet: protocol::actor_pick_request_packet(unique_id, with_data),
             lifetime: stream
                 .authority()
                 .remote_actors()
@@ -116,7 +116,7 @@ fn observe(
     }
     let hit = observed.value?;
     Some(PickAttempt {
-        packet: protocol::block_pick_request_packet(hit.target.position, block_with_data),
+        packet: protocol::block_pick_request_packet(hit.target.position, with_data),
         lifetime: None,
         world: observed.identity,
     })
@@ -168,7 +168,7 @@ pub(crate) fn ordered_pick(
         &context,
         &ui,
         input.edge.pressed,
-        context.controls.pick_block_with_data,
+        input.edge.buttons.modifiers().control,
         input.context.mode,
         input.context.identity,
         &input.context.origin,
