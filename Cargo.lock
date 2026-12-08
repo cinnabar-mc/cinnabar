@@ -7998,6 +7998,7 @@ dependencies = [
  "aes",
  "image",
  "java-resource-pack",
+ "miniz_oxide",
  "pack-json",
  "protocol",
  "rayon",

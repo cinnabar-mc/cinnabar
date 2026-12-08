@@ -67,8 +67,10 @@ fn brarchive(files: &[(&str, &[u8])]) -> Vec<u8> {
         let mut descriptor = [0u8; super::BRARCHIVE_DESCRIPTOR_BYTES];
         descriptor[0] = name.len() as u8;
         descriptor[1..1 + name.len()].copy_from_slice(name.as_bytes());
-        descriptor[248..252].copy_from_slice(&(content.len() as u32).to_le_bytes());
-        descriptor[252..256].copy_from_slice(&(payload.len() as u32).to_le_bytes());
+        descriptor[super::BRARCHIVE_OFFSET_FIELD]
+            .copy_from_slice(&(content.len() as u32).to_le_bytes());
+        descriptor[super::BRARCHIVE_LENGTH_FIELD]
+            .copy_from_slice(&(payload.len() as u32).to_le_bytes());
         bytes.extend_from_slice(&descriptor);
         content.extend_from_slice(payload);
     }
@@ -329,7 +331,8 @@ fn pack_optimizer_skips_unsafe_out_of_bounds_and_malformed_containers() {
     let manifest = manifest("");
     let unsafe_members = brarchive(&[("../escape.txt", b"x"), ("ok.txt", b"ok")]);
     let mut out_of_bounds = brarchive(&[("lost.txt", b"lost")]);
-    out_of_bounds[16 + 252..16 + 256].copy_from_slice(&u32::MAX.to_le_bytes());
+    out_of_bounds[super::BRARCHIVE_HEADER_BYTES..][super::BRARCHIVE_LENGTH_FIELD]
+        .copy_from_slice(&u32::MAX.to_le_bytes());
     let archive = zip_files(&[
         ("manifest.json", manifest.as_bytes()),
         ("__brarchive/textures.brarchive", &unsafe_members),
@@ -357,8 +360,8 @@ fn pack_optimizer_reads_deduplicated_member_ranges() {
         let mut descriptor = [0u8; super::BRARCHIVE_DESCRIPTOR_BYTES];
         descriptor[0] = name.len() as u8;
         descriptor[1..1 + name.len()].copy_from_slice(name.as_bytes());
-        descriptor[248..252].copy_from_slice(&0u32.to_le_bytes());
-        descriptor[252..256].copy_from_slice(&6u32.to_le_bytes());
+        descriptor[super::BRARCHIVE_OFFSET_FIELD].copy_from_slice(&0u32.to_le_bytes());
+        descriptor[super::BRARCHIVE_LENGTH_FIELD].copy_from_slice(&6u32.to_le_bytes());
         container.extend_from_slice(&descriptor);
     }
     container.extend_from_slice(b"shared");
@@ -439,7 +442,7 @@ fn pack_optimizer_inflates_a_shared_container_once_for_all_members() {
     let shared = pack
         .entry("textures/a.png")
         .and_then(|entry| entry.member.as_ref())
-        .map(|member| Arc::clone(&member.container.cached))
+        .map(|member| Arc::clone(&member.container.blocks[0]))
         .expect("archived member");
     let reads = || shared.reads.load(std::sync::atomic::Ordering::Relaxed);
     assert_eq!(reads(), 0);
@@ -453,6 +456,15 @@ fn pack_optimizer_inflates_a_shared_container_once_for_all_members() {
         b"bbbb"
     );
     assert_eq!(reads(), 1);
+    let containers = Arc::clone(&pack.containers);
+    assert_ne!(containers.retained_bytes(), 0);
+    let stack = crate::ValidatedPackStack {
+        packs: Box::new([pack]),
+        rejections: Box::default(),
+        fingerprint: Default::default(),
+    };
+    drop(stack.take_cached_reads());
+    assert_eq!(containers.retained_bytes(), 0);
 }
 
 #[test]

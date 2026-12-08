@@ -16,8 +16,8 @@ use crate::{AdmissionError, fingerprint::hash_bytes};
 /// returned file copies own their bytes separately from this retained-storage budget.
 pub(crate) const MAX_CACHED_READ_BYTES: usize = 64 * 1024 * 1024;
 
-/// Inflated `__brarchive` containers retained for member reads. Kept separate from the
-/// file budget so caching a member cannot evict the container it was sliced from.
+/// Inflated `__brarchive` container blocks retained for member reads. Kept separate from the
+/// file budget so caching a member cannot evict the block it was copied from.
 pub(crate) const MAX_CACHED_CONTAINER_BYTES: usize = 16 * 1024 * 1024;
 
 type Bytes = Arc<Box<[u8]>>;

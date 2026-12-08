@@ -6,6 +6,7 @@
 use std::{
     collections::{HashMap, HashSet},
     io::Cursor,
+    ops::Range,
     sync::Arc,
 };
 
@@ -16,12 +17,10 @@ use zip::{CompressionMethod, ZipArchive};
 
 use crate::{
     AdmissionError, MAX_DECLARED_BYTES_PER_PACK, MAX_ENTRIES_PER_PACK, MAX_ENTRIES_PER_STACK,
+    container::ContainerEntry,
     crypto::{ContentKey, contents_file_keys},
     manifest::{IdentityPolicy, Version, read_manifest_with_policy},
-    pack::{
-        ArchiveBytes, ContainerEntry, EntryIndex, MemberRange, ValidatedPack, read_entry,
-        read_zip_prefix,
-    },
+    pack::{ArchiveBytes, EntryIndex, MemberRange, ValidatedPack, read_entry, read_zip_prefix},
     read_cache::{MAX_CACHED_CONTAINER_BYTES, ReadCache},
 };
 #[cfg(feature = "handoff")]
@@ -260,7 +259,7 @@ pub(crate) fn validate_archive_parts_cached(
     let archive_bytes = bytes.len();
     let keys = match key {
         Some(pack_key) if contents_paths.contains(format!("{root}contents.json").as_str()) => {
-            attach_file_keys(&zip, &mut rooted, &pack_key)?
+            attach_file_keys(&zip, &caches.containers, &mut rooted, &pack_key)?
         }
         _ => Box::default(),
     };
@@ -337,8 +336,14 @@ const BRARCHIVE_MAGIC: u64 = 0x2670_52A0_B125_277D;
 const BRARCHIVE_VERSION: u32 = 1;
 const BRARCHIVE_HEADER_BYTES: usize = 16;
 const BRARCHIVE_DESCRIPTOR_BYTES: usize = 256;
-/// Name bytes before the descriptor's trailing `u32` offset and length fields.
-const BRARCHIVE_MAX_NAME_BYTES: usize = BRARCHIVE_DESCRIPTOR_BYTES - 9;
+/// Little-endian `u32` member length, the descriptor's last field.
+const BRARCHIVE_LENGTH_FIELD: Range<usize> =
+    BRARCHIVE_DESCRIPTOR_BYTES - 4..BRARCHIVE_DESCRIPTOR_BYTES;
+/// Little-endian `u32` member offset from the end of the descriptor table.
+const BRARCHIVE_OFFSET_FIELD: Range<usize> =
+    BRARCHIVE_LENGTH_FIELD.start - 4..BRARCHIVE_LENGTH_FIELD.start;
+/// Name bytes between the leading length byte and the offset field.
+const BRARCHIVE_MAX_NAME_BYTES: usize = BRARCHIVE_OFFSET_FIELD.start - 1;
 const BRARCHIVE_EXTENSION: &str = ".brarchive";
 
 /// One pack-optimizer container found in the ZIP central directory.
@@ -395,11 +400,12 @@ fn expand_brarchive(
         }
     };
     let (prefix, directory) = brarchive_container(&container.path).expect("container path");
-    let shared = Arc::new(ContainerEntry {
-        archive_index: container.archive_index,
-        len: container.declared_size,
-        cached: container_reads.entry(),
-    });
+    let shared = Arc::new(ContainerEntry::new(
+        container.archive_index,
+        usize::try_from(container.declared_size)
+            .map_err(|_| AdmissionError::DeclaredSizeTooLarge)?,
+        container_reads,
+    ));
     let mut members = 0usize;
     for index in 0..count {
         let start = BRARCHIVE_HEADER_BYTES + index * BRARCHIVE_DESCRIPTOR_BYTES;
@@ -416,9 +422,11 @@ fn expand_brarchive(
             *skipped += 1;
             continue;
         };
-        let offset =
-            u32::from_le_bytes(descriptor[248..252].try_into().expect("descriptor length"));
-        let len = u32::from_le_bytes(descriptor[252..256].try_into().expect("descriptor length"));
+        let field = |range: Range<usize>| {
+            u32::from_le_bytes(descriptor[range].try_into().expect("descriptor field"))
+        };
+        let offset = field(BRARCHIVE_OFFSET_FIELD);
+        let len = field(BRARCHIVE_LENGTH_FIELD);
         if len == 0 {
             // Manifest stubs list names without content; the loose tree supplies the file.
             continue;
@@ -493,13 +501,14 @@ fn brarchive_container(path: &str) -> Option<(&str, &str)> {
 /// Reads a present, bounded contents index and attaches keys only to listed files.
 fn attach_file_keys(
     zip: &crate::pack::PackZip,
+    containers: &ReadCache,
     rooted: &mut HashMap<Box<str>, EntryIndex>,
     pack_key: &ContentKey,
 ) -> Result<Box<[ContentKey]>, AdmissionError> {
     let contents = rooted
         .get("contents.json")
         .ok_or(AdmissionError::MissingContentsIndex)?;
-    let raw = read_entry(zip, contents, MAX_CONTENTS_INDEX_BYTES)
+    let raw = read_entry(zip, containers, contents, MAX_CONTENTS_INDEX_BYTES)
         .map_err(|_| AdmissionError::MalformedContentsIndex)?;
     let mut file_keys = contents_file_keys(&raw, pack_key)?;
     let mut keys = Vec::with_capacity(file_keys.len());
