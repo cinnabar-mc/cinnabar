@@ -55,6 +55,8 @@ pub(crate) struct TouchPointer {
     owner: Option<u64>,
     /// A delivered press still waits for its release.
     held: bool,
+    /// Where the delivered press landed, until the finger drags away from it.
+    tap: Option<Vec2>,
     queue: VecDeque<PointerEvent>,
 }
 
@@ -88,13 +90,25 @@ impl TouchPointer {
 
     /// This frame's cursor change (`Some(None)` withdraws it) and at most one button edge, so
     /// screens hit-test each edge where it happened even when a gesture arrives in one batch.
+    /// The move that turns a tap into a drag gets its own frame, so a batched return cannot
+    /// hide it.
     pub(crate) fn next_frame(&mut self) -> (Option<Option<Vec2>>, Option<PointerEdge>) {
         let mut cursor = None;
         while let Some(event) = self.queue.pop_front() {
             match event {
-                PointerEvent::Move(position) => cursor = Some(Some(position)),
+                PointerEvent::Move(position) => {
+                    cursor = Some(Some(position));
+                    if self
+                        .tap
+                        .take_if(|start| start.distance(position) > ui::TOUCH_DRAG_DISTANCE)
+                        .is_some()
+                    {
+                        return (cursor, None);
+                    }
+                }
                 PointerEvent::Edge(edge, at) => {
                     self.held = edge == PointerEdge::Press;
+                    self.tap = at.filter(|_| self.held);
                     return (Some(at), Some(edge));
                 }
             }
@@ -328,6 +342,25 @@ mod tests {
             (Some(Some(up)), Some(PointerEdge::Release))
         );
         assert_eq!(pointer.next_frame(), (None, None));
+    }
+
+    #[test]
+    fn a_batched_drag_delivers_its_travel_before_returning() {
+        let mut pointer = TouchPointer::default();
+        let (start, far) = (Vec2::ZERO, Vec2::new(ui::TOUCH_DRAG_DISTANCE + 1.0, 0.0));
+        pointer.queue(true, 1, TouchPhase::Started, start);
+        pointer.queue(true, 1, TouchPhase::Moved, far);
+        pointer.queue(true, 1, TouchPhase::Moved, start);
+        pointer.queue(true, 1, TouchPhase::Ended, start);
+        assert_eq!(
+            pointer.next_frame(),
+            (Some(Some(start)), Some(PointerEdge::Press))
+        );
+        assert_eq!(pointer.next_frame(), (Some(Some(far)), None));
+        assert_eq!(
+            pointer.next_frame(),
+            (Some(Some(start)), Some(PointerEdge::Release))
+        );
     }
 
     /// The bed screen's Leave Bed and Open Chat read only the pointer, so touch drives it.

@@ -44,7 +44,7 @@ pub(crate) fn show_keyboard_requests(
 
 /// Reads the keyboard guide from the rendered view on UIKit's main thread before UI layout.
 #[cfg(target_os = "ios")]
-pub(crate) fn update_ios_keyboard_inset(
+pub(crate) fn update_safe_area(
     windows: Query<(&Window, &bevy::window::RawHandleWrapper), With<bevy::window::PrimaryWindow>>,
     presentation: Option<ResMut<crate::ui_resources::UiPresentationResource>>,
     _main_thread: NonSendMarker,
@@ -87,8 +87,29 @@ pub(crate) fn update_ios_keyboard_inset(
     crate::ui_resources::update(&mut presentation, |view| view.set_safe_area(safe));
 }
 
+/// Whether every finger is up: a keyboard moving the layout must not shift a held gesture.
+pub(crate) fn no_touch_held(touches: Option<Res<Touches>>) -> bool {
+    touches.is_none_or(|touches| touches.iter().next().is_none())
+}
+
+/// Publishes the window's obstructions before UI layout.
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn update_safe_area(
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    presentation: Option<ResMut<crate::ui_resources::UiPresentationResource>>,
+) {
+    if let Some(mut presentation) = presentation
+        && let Ok(window) = windows.single()
+        && let Ok(dpi) = DpiScale::new(window.scale_factor())
+    {
+        let safe = safe_area_insets(dpi);
+        crate::ui_resources::update(&mut presentation, |view| view.set_safe_area(safe));
+    }
+}
+
 /// Cutout and keyboard obstructions in logical pixels; desktop windows resize themselves.
-pub fn safe_area_insets(dpi: DpiScale) -> SafeArea {
+#[cfg(not(target_os = "ios"))]
+fn safe_area_insets(dpi: DpiScale) -> SafeArea {
     #[cfg(target_os = "android")]
     {
         static WARNING: std::sync::Once = std::sync::Once::new();

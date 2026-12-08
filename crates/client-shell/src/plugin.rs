@@ -64,16 +64,15 @@ impl Plugin for ClientShellPlugin {
             );
         crate::mobile_input::configure(app);
         #[cfg(target_os = "ios")]
-        {
-            crate::ios_scene::configure(app);
-            // Input hit-tests the drawn frame, so a new inset waits for the next layout.
-            app.add_systems(
-                Update,
-                crate::platform_text::update_ios_keyboard_inset
-                    .after(ClientFrameSet::Interaction)
-                    .before(ClientFrameSet::UiPreparation),
-            );
-        }
+        crate::ios_scene::configure(app);
+        // Input hit-tests the drawn frame, so a new inset waits for the next layout.
+        app.add_systems(
+            Update,
+            crate::platform_text::update_safe_area
+                .run_if(crate::platform_text::no_touch_held)
+                .after(ClientFrameSet::Interaction)
+                .before(ClientFrameSet::UiPreparation),
+        );
         crate::discord_presence::configure(app);
         fullscreen::recovery::configure(app);
     }
