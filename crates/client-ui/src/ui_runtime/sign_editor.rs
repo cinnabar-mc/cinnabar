@@ -78,6 +78,9 @@ impl SignEdit {
             .and_then(|value| i32::try_from(value).ok())
             .unwrap_or(-0x0100_0000);
         let [_, red, green, blue] = argb.to_be_bytes();
+        let persist_formatting = source
+            .and_then(|source| source.boolean("PersistFormatting"))
+            .unwrap_or(false);
         let lines = split_lines(text);
         let line_count = text.split('\n').count().min(SIGN_LINES);
         Self {
@@ -90,9 +93,7 @@ impl SignEdit {
             column: 0,
             base,
             color: [red, green, blue, 255],
-            persist_formatting: source
-                .and_then(|source| source.boolean("PersistFormatting"))
-                .unwrap_or(false),
+            persist_formatting,
             look: SignLook::of_block(None),
         }
     }
