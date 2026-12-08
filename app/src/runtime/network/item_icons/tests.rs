@@ -211,7 +211,7 @@ fn pack_leather_icons_are_tinted_and_keep_an_untinted_source() {
     assert_eq!(pixels("minecraft:iron_helmet"), [237, 237, 237, 255]);
 }
 
-fn stack(packs: &[&[(&str, Vec<u8>)]]) -> LayeredPackView {
+pub(super) fn stack(packs: &[&[(&str, Vec<u8>)]]) -> LayeredPackView {
     let archives = packs
         .iter()
         .enumerate()

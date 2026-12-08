@@ -318,6 +318,7 @@ impl UiPresentationRuntime {
         self.screens.splash = std::sync::OnceLock::new();
         self.refresh_menu_title();
         self.refresh_screen_settings();
+        self.sync_hotbar_texture_setting();
         self.hud_frame.engine_containers = true;
         Ok(())
     }
@@ -557,6 +558,27 @@ impl UiPresentationRuntime {
             engine.animator().end_frame();
         }
         self.screens.oreui.transitions.end_frame();
+    }
+
+    /// Keeps `TextureSet`'s hotbar pack-override toggle matched to persisted settings.
+    pub(super) fn sync_hotbar_texture_setting(&mut self) -> bool {
+        let enabled = self
+            .screens
+            .chat
+            .settings
+            .options()
+            .value(launcher::menu::settings_options::SettingId::CustomPackHotbar)
+            != 0;
+        let Some(engine) = self.engine.as_deref_mut() else {
+            return false;
+        };
+        if !engine.textures.set_custom_pack_hotbar(enabled) {
+            return false;
+        }
+        self.screens.hud.invalidate_textures();
+        self.screens.containers.invalidate_textures();
+        self.sync_server_ui_pages();
+        true
     }
 
     /// Refreshes screen preferences before painting, including while the menu is hidden.

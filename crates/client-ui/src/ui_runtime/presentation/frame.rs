@@ -53,6 +53,7 @@ impl UiPresentationRuntime {
         dpi_scale: DpiScale,
     ) -> Result<UiRenderInput, UiPresentationError> {
         self.clock.restart(now_millis);
+        self.sync_hotbar_texture_setting();
         // A texture change while this frame paints, such as a decode a later request collects,
         // may leave an earlier paint drawn against the old textures: the next frame rebuilds.
         let textures = self.engine.as_deref_mut().map(|engine| {

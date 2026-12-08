@@ -356,7 +356,8 @@ fn selected_subpack_logical_path<'a>(path: &'a str, selected: &str) -> Option<&'
     let root = parts.next()?;
     let name = parts.next()?;
     let logical = parts.next()?;
-    (root.eq_ignore_ascii_case("subpacks") && name == selected).then_some(logical)
+    (root.eq_ignore_ascii_case("subpacks") && name.eq_ignore_ascii_case(selected))
+        .then_some(logical)
 }
 
 pub(crate) const MANIFEST_NAMES: [&str; 2] = ["manifest.json", "pack_manifest.json"];

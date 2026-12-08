@@ -14,9 +14,20 @@ pub(super) fn same_owner<T: ?Sized>(a: &Option<Arc<T>>, b: &Option<Arc<T>>) -> b
 }
 
 impl ServerAtlas {
+    /// Controls whether active pack overrides on vanilla hotbar keys are bypassed.
+    pub(crate) fn set_skip_hotbar_pack_overrides(&mut self, skip: bool) {
+        if self.skip_hotbar_pack_overrides != skip {
+            self.skip_hotbar_pack_overrides = skip;
+            self.reset_fallback_artwork();
+        }
+    }
+
     /// Drops derived artwork and pending fallback work; declared pack sources stay indexed.
     pub(super) fn reset_fallback_artwork(&mut self) {
+        self.frames.clear_loaded();
         self.extra.get_mut().clear();
+        self.gui_sheet_crops.get_mut().clear();
+        self.gui_sheet_slices = Default::default();
         self.extra_sidecars.get_mut().clear();
         self.loading_remote.get_mut().clear();
         self.untracked_remote.set(false);

@@ -284,3 +284,271 @@ fn live_hud_texture_and_definition_swap_reverts_without_session_change() {
         "old pack data is retired after the frame swap"
     );
 }
+
+fn colored_raster(width: u32, height: u32, rgba: [u8; 4]) -> Vec<u8> {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(width, height, image::Rgba(rgba))
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    bytes.into_inner()
+}
+
+#[test]
+fn custom_pack_hotbar_toggle_and_pack_reorder_refresh_hud_live() {
+    let Some(mut presentation) = pack_harness::engine_presentation() else {
+        eprintln!(
+            "skipping custom_pack_hotbar_toggle_and_pack_reorder_refresh_hud_live: fixture unavailable; requires installed local carriers (make assets)"
+        );
+        return;
+    };
+    let mut player_runtime = player_state::PlayerState::new(7);
+    player_runtime
+        .facts
+        .publish_player_game_mode(protocol::PlayerGameMode::Survival);
+    let mut runtime = UiRuntime::new(7);
+    let dpi = ui::DpiScale::new(1.0).unwrap();
+    let base_catalog = presentation.pack_catalog_base().unwrap();
+    let definition = br##"{"namespace":"hud","root_panel":{"modifications":[{"array_name":"controls","operation":"insert_back","value":[{"live_pack_marker":{"type":"image","texture":"textures/ui/cinnabar_live_marker","size":[48,16],"offset":[0,40],"anchor_from":"top_middle","anchor_to":"top_middle","layer":100}}]}]}}"##.to_vec();
+    let ui_layers = vec![vec![
+        (
+            "ui/_ui_defs.json".into(),
+            br#"{"ui_defs":["ui/live_reload.json"]}"#.to_vec(),
+        ),
+        ("ui/live_reload.json".into(), definition),
+    ]];
+    let marker_only = super::ServerUiPack {
+        ui_layers: ui_layers.clone(),
+        textures: vec![(
+            "textures/ui/cinnabar_live_marker.png".into(),
+            colored_raster(16, 16, [40, 180, 220, 255]),
+        )],
+        ..super::ServerUiPack::default()
+    }
+    .prepare_catalog(&base_catalog);
+    runtime.set_server_ui(Some(marker_only));
+    let vanilla_hotbar_with_marker = snapshot::rasterize(
+        &presentation
+            .build(&player_runtime, &runtime, 0, [1280, 720], dpi)
+            .unwrap(),
+    );
+
+    let make_hotbar_pack = |rgba: [u8; 4]| {
+        let mut textures = vec![(
+            "textures/ui/cinnabar_live_marker.png".into(),
+            colored_raster(16, 16, [40, 180, 220, 255]),
+        )];
+        for role in assets::HudTextureRole::HOTBAR_ROLES {
+            let [width, height] = role.expected_size();
+            textures.push((
+                role.source_path().to_owned(),
+                colored_raster(width, height, rgba),
+            ));
+        }
+        super::ServerUiPack {
+            ui_layers: ui_layers.clone(),
+            textures,
+            ..super::ServerUiPack::default()
+        }
+        .prepare_catalog(&base_catalog)
+    };
+
+    // Default (enabled): pack overrides hotbar sprites alongside the marker.
+    runtime.set_server_ui(Some(make_hotbar_pack([235, 110, 35, 255])));
+    let pack_a_enabled = snapshot::rasterize(
+        &presentation
+            .build(&player_runtime, &runtime, 1, [1280, 720], dpi)
+            .unwrap(),
+    );
+    assert_ne!(
+        pack_a_enabled, vanilla_hotbar_with_marker,
+        "enabled custom pack hotbar must override vanilla hotbar pixels"
+    );
+
+    // Toggling off reverts the hotbar to vanilla immediately while keeping non-hotbar pack HUD.
+    let mut settings = launcher::menu::settings_options::SettingsOptions::default();
+    let toggle_index = launcher::menu::settings_options::SettingId::CustomPackHotbar.index();
+    settings.set(toggle_index, 0);
+    assert!(presentation.set_chat_settings_snapshot((Arc::new(settings.clone()), None)));
+    let pack_a_disabled = snapshot::rasterize(
+        &presentation
+            .build(&player_runtime, &runtime, 2, [1280, 720], dpi)
+            .unwrap(),
+    );
+    assert_eq!(
+        pack_a_disabled, vanilla_hotbar_with_marker,
+        "disabling custom pack hotbar must restore vanilla hotbar while retaining other pack UI"
+    );
+
+    // Re-enabling and reordering to another pack updates the hotbar immediately without restart.
+    settings.set(toggle_index, 1);
+    assert!(presentation.set_chat_settings_snapshot((Arc::new(settings), None)));
+    runtime.set_server_ui(Some(make_hotbar_pack([35, 210, 120, 255])));
+    let pack_b_enabled = snapshot::rasterize(
+        &presentation
+            .build(&player_runtime, &runtime, 3, [1280, 720], dpi)
+            .unwrap(),
+    );
+    assert_ne!(pack_b_enabled, pack_a_disabled);
+    assert_ne!(
+        pack_b_enabled, pack_a_enabled,
+        "reordered/replaced pack hotbar must apply immediately"
+    );
+    assert_eq!(runtime.session_id(), 7);
+}
+
+#[test]
+fn gui_png_only_pack_themes_hud_hotbar_and_subpack_uidx_respects_toggle() {
+    let Some(mut presentation) = pack_harness::engine_presentation() else {
+        eprintln!(
+            "skipping gui_png_only_pack_themes_hud_hotbar_and_subpack_uidx_respects_toggle: fixture unavailable; requires installed local carriers (make assets)"
+        );
+        return;
+    };
+    let mut player_runtime = player_state::PlayerState::new(7);
+    player_runtime
+        .facts
+        .publish_player_game_mode(protocol::PlayerGameMode::Survival);
+    let mut runtime = UiRuntime::new(7);
+    let dpi = ui::DpiScale::new(1.0).unwrap();
+    let base_catalog = presentation.pack_catalog_base().unwrap();
+    let vanilla_image = snapshot::rasterize(
+        &presentation
+            .build(&player_runtime, &runtime, 0, [1280, 720], dpi)
+            .unwrap(),
+    );
+
+    // 2x HD gui.png (512x512) with distinct hotbar bar [0..182,0..22] and selector [0..24,22..46].
+    let mut sheet = image::RgbaImage::new(512, 512);
+    for y in 0..44u32 {
+        for x in 0..364u32 {
+            sheet.put_pixel(x, y, image::Rgba([220, 40, 140, 255]));
+        }
+    }
+    for y in 44..92u32 {
+        for x in 0..48u32 {
+            sheet.put_pixel(x, y, image::Rgba([40, 220, 240, 255]));
+        }
+    }
+    let mut sheet_bytes = std::io::Cursor::new(Vec::new());
+    sheet
+        .write_to(&mut sheet_bytes, image::ImageFormat::Png)
+        .unwrap();
+    let gui_png = sheet_bytes.into_inner();
+
+    // Pack with ONLY textures/gui/gui.png (no textures/ui/hotbar_*).
+    let gui_only_pack = super::ServerUiPack {
+        view: Some(resource_pack::test_support::pack_view(&[(
+            "textures/gui/gui.png".into(),
+            gui_png.clone(),
+        )])),
+        ..super::ServerUiPack::default()
+    }
+    .prepare_catalog(&base_catalog);
+
+    runtime.set_server_ui(Some(gui_only_pack));
+    let pack_enabled = snapshot::rasterize(
+        &presentation
+            .build(&player_runtime, &runtime, 1, [1280, 720], dpi)
+            .unwrap(),
+    );
+    assert_ne!(
+        pack_enabled, vanilla_image,
+        "textures/gui/gui.png must theme the in-game hotbar when CustomPackHotbar is enabled"
+    );
+
+    // Turning CustomPackHotbar OFF must restore the exact vanilla HUD live.
+    let mut settings = launcher::menu::settings_options::SettingsOptions::default();
+    let toggle_index = launcher::menu::settings_options::SettingId::CustomPackHotbar.index();
+    settings.set(toggle_index, 0);
+    assert!(presentation.set_chat_settings_snapshot((Arc::new(settings.clone()), None)));
+    let pack_disabled = snapshot::rasterize(
+        &presentation
+            .build(&player_runtime, &runtime, 2, [1280, 720], dpi)
+            .unwrap(),
+    );
+    assert_eq!(
+        pack_disabled, vanilla_image,
+        "turning CustomPackHotbar OFF must restore vanilla hotbar pixels even with gui.png active"
+    );
+
+    // Turning CustomPackHotbar back ON restores the gui.png hotbar without restarting.
+    settings.set(toggle_index, 1);
+    assert!(presentation.set_chat_settings_snapshot((Arc::new(settings), None)));
+    let pack_reenabled = snapshot::rasterize(
+        &presentation
+            .build(&player_runtime, &runtime, 3, [1280, 720], dpi)
+            .unwrap(),
+    );
+    assert_eq!(pack_reenabled, pack_enabled);
+
+    // Verify a subpack archive with ui/_ui_defs.json + .uidx + ui/hud_screen.json reaches HUD.
+    let id = "00000000-0000-0000-0000-000000000099";
+    let manifest = format!(
+        r#"{{"format_version":2,"header":{{"uuid":"{id}","version":[1,0,0]}},"modules":[{{"type":"resources"}}],"subpacks":[{{"folder_name":"pvp","name":"PvP","memory_tier":0}}]}}"#
+    );
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let defs = br#"{"ui_defs":["./custom\\pvp_hotbar.uidx"]}"#;
+    let uidx = br##"{"namespace":"pvp","marker":{"type":"image","texture":"textures/ui/cinnabar_live_marker","size":[32,16],"anchor_from":"top_middle","anchor_to":"top_middle","offset":[0,48],"layer":100}}"##;
+    let hud_screen = br#"{"namespace":"hud","root_panel":{"modifications":[{"array_name":"controls","operation":"insert_back","value":[{"pvp_subpack_marker@pvp.marker":{}}]}]}}"#;
+    let marker = colored_raster(16, 16, [255, 220, 40, 255]);
+    for (path, bytes) in [
+        ("manifest.json", manifest.as_bytes()),
+        ("subpacks/PvP/ui/_ui_defs.json", defs.as_slice()),
+        ("subpacks/PvP/custom/pvp_hotbar.uidx", uidx.as_slice()),
+        ("subpacks/PvP/ui/hud_screen.json", hud_screen.as_slice()),
+        ("subpacks/PvP/textures/gui/gui.png", gui_png.as_slice()),
+        (
+            "subpacks/PvP/textures/ui/cinnabar_live_marker.png",
+            marker.as_slice(),
+        ),
+    ] {
+        zip.start_file(path, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        std::io::Write::write_all(&mut zip, bytes).unwrap();
+    }
+    let archive_bytes = zip.finish().unwrap().into_inner();
+    let subpack_view = resource_pack::LayeredPackView::new(resource_pack::validate_handoff(
+        protocol::ResourcePackHandoff::from_archives(vec![
+            protocol::ResourcePackArchive::unencrypted(
+                id.parse().unwrap(),
+                "1.0.0".into(),
+                "pvp".into(),
+                archive_bytes,
+            ),
+        ]),
+    ));
+    let subpack_defs =
+        json_ui::Catalog::declared_paths(&subpack_view.read("ui/_ui_defs.json").unwrap()).unwrap();
+    let mut layer_files = vec![
+        (
+            "ui/_ui_defs.json".to_owned(),
+            subpack_view.read("ui/_ui_defs.json").unwrap().into_vec(),
+        ),
+        (
+            "ui/hud_screen.json".to_owned(),
+            subpack_view.read("ui/hud_screen.json").unwrap().into_vec(),
+        ),
+    ];
+    for path in subpack_defs {
+        let bytes = subpack_view.read(&path).unwrap().into_vec();
+        layer_files.push((path, bytes));
+    }
+    let subpack_pack = super::ServerUiPack {
+        ui_layers: vec![layer_files],
+        view: Some(subpack_view),
+        ..super::ServerUiPack::default()
+    }
+    .prepare_catalog(&base_catalog);
+
+    runtime.set_server_ui(Some(subpack_pack));
+    let _ = presentation
+        .build(&player_runtime, &runtime, 4, [1280, 720], dpi)
+        .unwrap();
+    assert!(
+        presentation
+            .hud_draw_nodes()
+            .iter()
+            .any(|node| node.name == "pvp_subpack_marker"),
+        "subpack .uidx + hud_screen.json patch must reach the HUD"
+    );
+}

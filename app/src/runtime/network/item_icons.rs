@@ -9,6 +9,7 @@ use std::{
 mod catalog;
 mod dials;
 mod images;
+mod spawn_eggs;
 mod tints;
 use images::{icon, resolve_key};
 pub(super) use tints::carried_grass_tint;
@@ -55,6 +56,10 @@ pub(super) fn compile_session_icons(
         )
         .collect::<HashSet<_>>();
     let paths = catalog::paths(view);
+    let registered = icon_keys
+        .iter()
+        .map(|(identifier, _)| Arc::clone(identifier))
+        .collect::<HashSet<_>>();
     let icon_keys = catalog::icon_keys(view, icon_keys);
     // Explicit icon components outrank short-name guesses when the icon cap bites.
     let short_name = |identifier: &str| {
@@ -129,6 +134,15 @@ pub(super) fn compile_session_icons(
     }
     append_block_icons(&mut icons, block_icons, &mut retained_bytes);
     dials::append(view, &mut icons, &mut retained_bytes);
+    spawn_eggs::append(
+        view,
+        &registered,
+        &paths,
+        &block_rendered,
+        &keyed,
+        &mut icons,
+        &mut retained_bytes,
+    );
     vanilla::append(view, &mut icons, &mut retained_bytes);
     tint_leather_icons(&mut icons, &mut retained_bytes);
     // Equipment staging admits block sheets after every icon under the same cap.

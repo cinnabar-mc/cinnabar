@@ -510,3 +510,34 @@ fn filtered_variants_preserve_the_declared_index_and_root_identity() {
             .any(|label| label == "Variant: Default textures")
     );
 }
+
+#[test]
+fn custom_pack_hotbar_toggle_renders_and_flips_persisted_option() {
+    let id = launcher::menu::settings_options::SettingId::CustomPackHotbar;
+    let mut view = view(Snapshot::default());
+    let (hits, nodes) = render(&view, 800.0);
+    let labels = labels(&nodes);
+    assert!(
+        labels.iter().any(|label| label == "Resource Pack Hotbar"),
+        "expected hotbar toggle label in {labels:?}"
+    );
+    assert!(
+        labels
+            .iter()
+            .any(|label| label.contains("active resource packs")),
+        "expected hotbar toggle description in {labels:?}"
+    );
+    assert!(
+        hits.iter()
+            .any(|(action, _)| *action == MenuAction::SettingsOption(id.index() as u16, 0)),
+        "expected toggle action to disable when enabled"
+    );
+
+    Arc::make_mut(&mut view.settings_options).set(id.index(), 0);
+    let (hits, _) = render(&view, 800.0);
+    assert!(
+        hits.iter()
+            .any(|(action, _)| *action == MenuAction::SettingsOption(id.index() as u16, 1)),
+        "expected toggle action to enable when disabled"
+    );
+}
