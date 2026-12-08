@@ -89,6 +89,8 @@ mod selection_tests;
 
 #[path = "published_tests/block_pick_reach.rs"]
 mod block_pick_reach_tests;
+#[path = "published_tests/pick_with_data.rs"]
+mod pick_with_data_tests;
 
 #[path = "published_tests/drop_inventory.rs"]
 mod drop_inventory_tests;
