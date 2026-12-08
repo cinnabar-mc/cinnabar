@@ -37,6 +37,34 @@ fn insertion_respects_the_width_predicate_and_cursor_moves_across_lines() {
 }
 
 #[test]
+fn the_width_predicate_sees_formatting_inherited_from_lines_above() {
+    for persist in [false, true] {
+        let mut face = NbtCompound::default();
+        face.insert("Text", NbtValue::String("§a\nbb".into()));
+        face.insert("PersistFormatting", NbtValue::Byte(persist.into()));
+        let mut root = NbtCompound::default();
+        root.insert("FrontText", NbtValue::Compound(face));
+        let mut edit = SignEdit::new([1, 2, 3], true, root);
+        let fits = |line: &str| !(line.contains("§l") && line.contains("bb"));
+        assert!(edit.insert('§', fits));
+        assert_eq!(edit.insert('l', fits), !persist);
+        if persist {
+            edit.backspace();
+        }
+        edit.down();
+        let mut seen = Vec::new();
+        edit.end();
+        edit.insert('c', |line| {
+            seen.push(line.to_owned());
+            true
+        });
+        assert_eq!(seen.len(), 1);
+        assert!(seen[0].ends_with("bbc"));
+        assert_eq!(seen[0].starts_with('§'), persist);
+    }
+}
+
+#[test]
 fn enter_advances_until_the_last_line_then_finishes() {
     let mut edit = sign("");
     assert!(!edit.newline() && !edit.newline() && !edit.newline());

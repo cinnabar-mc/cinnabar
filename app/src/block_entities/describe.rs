@@ -298,7 +298,8 @@ fn sign_face(face: &NbtCompound, wrap_width_pixels: u32) -> Option<SignTextSpec>
         face.boolean("IgnoreLighting").unwrap_or(false),
         face.boolean("HideGlowOutline").unwrap_or(false),
         wrap_width_pixels,
-    );
+    )
+    .persisting_formatting(face.boolean("PersistFormatting").unwrap_or(false));
     spec.is_visible().then_some(spec)
 }
 

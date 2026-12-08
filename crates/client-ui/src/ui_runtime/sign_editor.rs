@@ -23,6 +23,8 @@ pub struct SignEdit {
     column: usize,
     base: NbtCompound,
     color: [u8; 4],
+    /// Formatting codes stay active on the lines below.
+    persist_formatting: bool,
     look: SignLook,
 }
 
@@ -88,6 +90,9 @@ impl SignEdit {
             column: 0,
             base,
             color: [red, green, blue, 255],
+            persist_formatting: source
+                .and_then(|source| source.boolean("PersistFormatting"))
+                .unwrap_or(false),
             look: SignLook::of_block(None),
         }
     }
@@ -138,17 +143,36 @@ impl SignEdit {
         self.lines[self.line].chars().count()
     }
 
-    /// Inserts `value` at the cursor when the widened line still satisfies `fits`.
+    /// `lines` as the board formats them, each led by the codes it inherits.
+    fn formatted_lines(&self, lines: &[String; SIGN_LINES]) -> [String; SIGN_LINES] {
+        let mut inherited = String::new();
+        lines.each_ref().map(|line| {
+            let formatted = format!("{inherited}{line}");
+            if self.persist_formatting {
+                inherited = ui::active_formatting_codes(&formatted);
+            }
+            formatted
+        })
+    }
+
+    /// Inserts `value` at the cursor when every line it changes, including lines below that
+    /// inherit its formatting, still satisfies `fits`.
     pub fn insert(&mut self, value: char, mut fits: impl FnMut(&str) -> bool) -> bool {
         if value.is_control() {
             return false;
         }
-        let mut candidate = self.lines[self.line].clone();
-        candidate.insert(self.byte_index(self.column), value);
-        if !fits(&candidate) {
+        let mut candidate = self.lines.clone();
+        candidate[self.line].insert(self.byte_index(self.column), value);
+        let before = self.formatted_lines(&self.lines);
+        let after = self.formatted_lines(&candidate);
+        if before
+            .iter()
+            .zip(&after)
+            .any(|(before, after)| before != after && !fits(after))
+        {
             return false;
         }
-        self.lines[self.line] = candidate;
+        self.lines = candidate;
         self.line_count = self.line_count.max(self.line + 1);
         self.column += 1;
         true
