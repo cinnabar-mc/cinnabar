@@ -447,6 +447,20 @@ fn typing_follows_the_focused_field_when_earlier_controls_hide() {
         ]
     );
 
+    // A disabled field keeps its focus but not the software keyboard.
+    for (enabled, count) in [(false, 1), (true, 2)] {
+        server_write(
+            &mut session,
+            "layout[6].disabled",
+            DataPrimitive::Bool(!enabled),
+            count,
+        );
+        assert_eq!(
+            session.runtime.data_driven_text_activation().is_some(),
+            enabled
+        );
+    }
+
     // A field that stops showing takes no more text.
     server_write(
         &mut session,

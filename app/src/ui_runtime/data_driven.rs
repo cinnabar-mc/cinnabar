@@ -6,6 +6,7 @@ use bevy::{
     input::{
         ButtonState,
         mouse::{AccumulatedMouseMotion, MouseScrollUnit, MouseWheel},
+        touch::TouchPhase,
     },
     math::Vec2,
     prelude::{
@@ -121,7 +122,7 @@ pub(crate) fn drive_data_driven_input(
         || (window.focused && focus.as_ref().is_none_or(|focus| focus.available()));
     // Keys and left-button edges in arrival order, so text typed after a click reaches the
     // field that click focused.
-    let inputs: Vec<FormInput> = window_events
+    let mut inputs: Vec<FormInput> = window_events
         .as_deref()
         .map(|events| {
             event_cursor
@@ -205,6 +206,13 @@ pub(crate) fn drive_data_driven_input(
     if menu_cancel_mouse(menu.as_deref(), &mouse).is_some() {
         runtime.data_driven_action(DataDrivenAction::Dismiss);
     }
+    // A lifted finger acts at its place among the keys; one delivered late came before them all.
+    if let Some(step) = touch_step.and_then(|step| step.0) {
+        let lifted = inputs
+            .iter()
+            .position(|input| matches!(input, FormInput::TouchEnded));
+        inputs.insert(lifted.unwrap_or(0), FormInput::Touch(step));
+    }
     // Each button edge hits where the cursor was when it arrived.
     let mut at = gesture.cursor.or(pointer);
     gesture.cursor = pointer;
@@ -214,6 +222,14 @@ pub(crate) fn drive_data_driven_input(
         }
         match input {
             FormInput::Cursor(point) => at = Some(point),
+            FormInput::TouchEnded => {}
+            FormInput::Touch(step) => drive_touch(
+                &mut gesture.touch,
+                step,
+                &mut runtime,
+                &mut presentation,
+                form.as_ref().filter(|_| painted),
+            ),
             FormInput::Key(key_code, text, repeat) => {
                 let cancel = menu_cancel_key(menu.as_deref(), key_code);
                 type_key(&mut runtime, key_code, text.as_deref(), repeat, cancel);
@@ -245,17 +261,6 @@ pub(crate) fn drive_data_driven_input(
                 }
             }
         }
-    }
-    if let Some(step) = touch_step.and_then(|step| step.0)
-        && runtime.data_driven_ui().active().is_some()
-    {
-        drive_touch(
-            &mut gesture.touch,
-            step,
-            &mut runtime,
-            &mut presentation,
-            form.as_ref().filter(|_| painted),
-        );
     }
     if runtime.data_driven_ui().active().is_none() {
         // The player closed the form: the cursor may return to the game once the form's input
@@ -350,6 +355,10 @@ enum FormInput {
     Pointer(bool),
     /// The cursor moved here, in window-logical px.
     Cursor(ui::UiPoint),
+    /// A finger lifted here in the order; its effect arrives as a [`Self::Touch`] step.
+    TouchEnded,
+    /// The emulated pointer's step this frame.
+    Touch((Option<Vec2>, Option<PointerEdge>)),
 }
 
 impl FormInput {
@@ -364,6 +373,9 @@ impl FormInput {
             }
             WindowEvent::MouseButtonInput(input) if input.button == MouseButton::Left => {
                 Some(Self::Pointer(input.state == ButtonState::Pressed))
+            }
+            WindowEvent::TouchInput(touch) if touch.phase == TouchPhase::Ended => {
+                Some(Self::TouchEnded)
             }
             WindowEvent::CursorMoved(moved) => ui::UiPoint::new(moved.position.x, moved.position.y)
                 .ok()

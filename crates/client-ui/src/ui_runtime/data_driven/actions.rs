@@ -175,11 +175,13 @@ impl UiRuntime {
         }
     }
 
-    /// Activation of the visible text field, including a retap after native keyboard dismissal.
+    /// Activation of the text field while it shows and takes text, including a retap after native
+    /// keyboard dismissal.
     pub fn data_driven_text_activation(&self) -> Option<u64> {
-        self.data_driven_focus_items()
-            .editing
-            .map(|_| self.session.data_driven.text_activation)
+        let editing = self.data_driven_focus_items().editing?;
+        let projection = self.project_screen(self.session.data_driven.active.as_ref()?)?;
+        let (item, _) = projection.item(editing)?;
+        item_enabled(item).then_some(self.session.data_driven.text_activation)
     }
 
     /// The keys of the focused control while it still shows: the edited text field and the

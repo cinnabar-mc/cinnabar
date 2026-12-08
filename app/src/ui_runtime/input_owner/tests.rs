@@ -263,3 +263,26 @@ fn a_frame_is_read_only_by_what_owned_it_throughout() {
     assert!(frame(Scene::Container, Scene::ServerForm).covers(Scene::SignEditor));
     assert!(!frame(Scene::Container, Scene::Container).covers(Scene::SignEditor));
 }
+
+/// A tap that dismisses chat leaves that frame's keys, meant for the draft, out of gameplay.
+#[test]
+fn keys_of_the_frame_a_tap_dismisses_chat_open_nothing() {
+    for chat in [false, true] {
+        let (mut app, window) = if chat {
+            app_with(&[Screen::Chat])
+        } else {
+            app_with(&[])
+        };
+        app.add_systems(
+            Update,
+            (|mut runtime: ResMut<UiRuntimeResource>| {
+                runtime.dismiss_chat();
+            })
+            .after(decide_input_owner)
+            .before(drive_sign_editor),
+        );
+        press(&mut app, window, KeyCode::Slash, Some("/"));
+        app.update();
+        assert_eq!(is_open(&app, Screen::Chat), !chat);
+    }
+}

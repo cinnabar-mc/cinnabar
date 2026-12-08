@@ -84,6 +84,11 @@ impl InputFrame {
         serves(self.began) && serves(self.top)
     }
 
+    /// Whether `scene` began the frame and something earlier in it returned to gameplay.
+    pub(crate) fn left(self, scene: Scene) -> bool {
+        self.began == scene && self.top == Scene::Gameplay
+    }
+
     /// The scene on top now.
     pub(crate) const fn top(self) -> Scene {
         self.top
