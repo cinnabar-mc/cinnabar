@@ -12,7 +12,7 @@ use std::{
 
 #[cfg(feature = "handoff")]
 use protocol::ResourcePackArchive;
-use rayon::prelude::*;
+use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 use uuid::Uuid;
 use zip::{CompressionMethod, ZipArchive};
 
