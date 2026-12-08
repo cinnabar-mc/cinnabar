@@ -225,19 +225,16 @@ pub(crate) fn validate_archive_parts_cached(
                 file.compression(),
                 CompressionMethod::Stored | CompressionMethod::Deflated
             );
-        if usable
-            && let Some(path) = &path
-            && brarchive_container(path).is_some()
-        {
-            containers.push(BrArchiveContainer {
-                archive_index,
-                path: path.clone(),
-                declared_size: file.size(),
-            });
-            continue;
-        }
         match path {
             Some(path) if usable && folded_seen.insert(path.to_ascii_lowercase()) => {
+                if brarchive_container(&path).is_some() {
+                    containers.push(BrArchiveContainer {
+                        archive_index,
+                        path,
+                        declared_size: file.size(),
+                    });
+                    continue;
+                }
                 let entry = EntryIndex {
                     archive_index,
                     member: None,
@@ -265,41 +262,14 @@ pub(crate) fn validate_archive_parts_cached(
         .into_iter()
         .find(|path| rooted.contains_key(*path))
         .ok_or(AdmissionError::MissingManifest)?;
-    let mut folded_paths: HashMap<String, Box<str>> = rooted
-        .keys()
-        .map(|path| (path.to_ascii_lowercase(), path.clone()))
-        .collect();
-    let verified: Vec<_> = containers
-        .par_iter()
-        .map(|container| verify_brarchive(&zip, container, &root, &caches.containers))
-        .collect();
-    let mut admitted = expected_entries;
-    for container in verified {
-        // Tables are read one at a time; together they could reach the declared-byte limit.
-        let Some((container, descriptors)) = container.and_then(|container| {
-            let descriptors = container.descriptors(&zip, &caches.containers).ok()?;
-            Some((container, descriptors))
-        }) else {
-            skipped += 1;
-            continue;
-        };
-        index_brarchive(
-            &container,
-            &descriptors,
-            &mut rooted,
-            &mut folded_paths,
-            &mut skipped,
-            (&mut admitted, &mut declared),
-            &caches.files,
-        )?;
-    }
     let archive_bytes = bytes.len();
-    let keys = match key {
+    let (file_keys, keys) = match key {
         Some(pack_key) if contents_paths.contains(format!("{root}contents.json").as_str()) => {
-            attach_file_keys(&zip, &caches.containers, &mut rooted, &pack_key)?
+            read_file_keys(&zip, &caches.containers, &rooted, &pack_key)?
         }
-        _ => Box::default(),
+        _ => Default::default(),
     };
+    attach_file_keys(&mut rooted, &file_keys);
     let mut pack = ValidatedPack {
         pack_id,
         version: identity.version_text().into(),
@@ -314,13 +284,17 @@ pub(crate) fn validate_archive_parts_cached(
         folded: HashMap::new(),
         file_order: Box::default(),
         keys: keys.into(),
-        admitted_entry_count: admitted,
+        admitted_entry_count: expected_entries,
         skipped_entries: skipped,
     };
     let manifest_bytes = pack
         .read_file(manifest_path)?
         .ok_or(AdmissionError::MissingManifest)?;
     let manifest = read_manifest_with_policy(&manifest_bytes, pack_id, &identity)?;
+    if !containers.is_empty() {
+        expand_brarchives(&mut pack, &containers, &root)?;
+        attach_file_keys(&mut pack.files, &file_keys);
+    }
     let selected = if let Some(memory) = memory {
         crate::subpacks::supported(&manifest.subpacks, sub_pack_name, memory)
     } else {
@@ -342,6 +316,7 @@ pub(crate) fn validate_archive_parts_cached(
     let mut file_order = pack.files.keys().cloned().collect::<Vec<_>>();
     file_order.sort_unstable();
     pack.file_order = file_order.into_boxed_slice();
+    let declared = pack.declared_bytes;
     Ok((pack, declared))
 }
 
@@ -442,6 +417,36 @@ fn verify_brarchive(
     })
 }
 
+/// Expands every readable container into the rooted files of a pack whose loose metadata is
+/// already valid. Unreadable containers are skipped and counted.
+fn expand_brarchives(
+    pack: &mut ValidatedPack,
+    containers: &[BrArchiveContainer],
+    root: &str,
+) -> Result<(), AdmissionError> {
+    let verified: Vec<_> = containers
+        .par_iter()
+        .map(|container| verify_brarchive(&pack.zip, container, root, &pack.containers))
+        .collect();
+    let mut folded = pack
+        .files
+        .keys()
+        .map(|path| (path.to_ascii_lowercase(), path.clone()))
+        .collect();
+    for container in verified {
+        // Tables are read one at a time; together they could reach the declared-byte limit.
+        let Some((container, descriptors)) = container.and_then(|container| {
+            let descriptors = container.descriptors(&pack.zip, &pack.containers).ok()?;
+            Some((container, descriptors))
+        }) else {
+            pack.skipped_entries += 1;
+            continue;
+        };
+        index_brarchive(pack, &mut folded, &container, &descriptors)?;
+    }
+    Ok(())
+}
+
 /// Validates a container header and returns the length of the descriptor table after it.
 fn brarchive_table_len(bytes: &[u8], declared_size: u64) -> Option<u64> {
     let header = bytes.first_chunk::<BRARCHIVE_HEADER_BYTES>()?;
@@ -458,17 +463,13 @@ fn brarchive_table_len(bytes: &[u8], declared_size: u64) -> Option<u64> {
 
 /// Indexes a container's members in the rooted pack files, skipping and counting malformed ones.
 ///
-/// The totals count admitted entries (ZIP entries plus members) and declared bytes. Declared
-/// bytes already include the container, so they only grow when members share ranges and
-/// together outsize it; an optimized pack thus meets the same limits as its loose equivalent.
+/// Declared bytes already include the container, so they only grow when members share ranges
+/// and together outsize it; an optimized pack thus meets the same limits as its loose equivalent.
 fn index_brarchive(
+    pack: &mut ValidatedPack,
+    folded: &mut HashMap<String, Box<str>>,
     archive: &VerifiedBrArchive,
     descriptors: &[u8],
-    rooted: &mut HashMap<Box<str>, EntryIndex>,
-    folded: &mut HashMap<String, Box<str>>,
-    skipped: &mut usize,
-    (admitted, declared): (&mut usize, &mut u64),
-    files: &ReadCache,
 ) -> Result<(), AdmissionError> {
     let directory = &archive.directory;
     let content_start = (BRARCHIVE_HEADER_BYTES + descriptors.len()) as u64;
@@ -476,14 +477,14 @@ fn index_brarchive(
     for descriptor in descriptors.as_chunks::<BRARCHIVE_DESCRIPTOR_BYTES>().0 {
         let name_len = usize::from(descriptor[0]);
         if name_len > BRARCHIVE_MAX_NAME_BYTES {
-            *skipped += 1;
+            pack.skipped_entries += 1;
             continue;
         }
         let Some(name) = std::str::from_utf8(&descriptor[1..1 + name_len])
             .ok()
             .and_then(|name| canonical_path(name.as_bytes()))
         else {
-            *skipped += 1;
+            pack.skipped_entries += 1;
             continue;
         };
         let field = |range: Range<usize>| {
@@ -498,11 +499,11 @@ fn index_brarchive(
         if offset + len > archive.declared_size
             || directory.len() + 1 + name.len() > BRARCHIVE_MAX_PATH_BYTES
         {
-            *skipped += 1;
+            pack.skipped_entries += 1;
             continue;
         }
-        *admitted += 1;
-        if *admitted > MAX_ENTRIES_PER_STACK {
+        pack.admitted_entry_count += 1;
+        if pack.admitted_entry_count > MAX_ENTRIES_PER_STACK {
             return Err(AdmissionError::TooManyEntries);
         }
         member_bytes += len;
@@ -513,7 +514,7 @@ fn index_brarchive(
             .or_insert_with(|| logical.clone())
             .clone();
         let respelled_from = (path != logical).then_some(logical);
-        rooted.insert(
+        pack.files.insert(
             path,
             EntryIndex {
                 archive_index: archive.archive_index,
@@ -524,11 +525,12 @@ fn index_brarchive(
                 }),
                 uncompressed_size: len,
                 key: None,
-                cached: files.entry(),
+                cached: pack.reads.entry(),
             },
         );
     }
-    *declared = declared
+    pack.declared_bytes = pack
+        .declared_bytes
         .checked_add(member_bytes.saturating_sub(archive.declared_size))
         .filter(|total| *total <= MAX_DECLARED_BYTES_PER_PACK)
         .ok_or(AdmissionError::DeclaredSizeTooLarge)?;
@@ -563,32 +565,38 @@ fn brarchive_container(path: &str) -> Option<(&str, &str)> {
     (!directory.is_empty()).then_some((&path[..marker_start], directory))
 }
 
-/// Reads a present, bounded contents index and attaches keys only to listed files.
-fn attach_file_keys(
+/// Each listed path's position in the pack's content keys.
+type KeyPositions = HashMap<Box<str>, usize>;
+
+/// Reads a present, bounded contents index into its keys and their positions.
+fn read_file_keys(
     zip: &crate::pack::PackZip,
     containers: &ReadCache,
-    rooted: &mut HashMap<Box<str>, EntryIndex>,
+    rooted: &HashMap<Box<str>, EntryIndex>,
     pack_key: &ContentKey,
-) -> Result<Box<[ContentKey]>, AdmissionError> {
+) -> Result<(KeyPositions, Vec<ContentKey>), AdmissionError> {
     let contents = rooted
         .get("contents.json")
         .ok_or(AdmissionError::MissingContentsIndex)?;
     let raw = read_entry(zip, containers, contents, MAX_CONTENTS_INDEX_BYTES)
         .map_err(|_| AdmissionError::MalformedContentsIndex)?;
-    let mut file_keys = contents_file_keys(&raw, pack_key)?;
-    let mut keys = Vec::with_capacity(file_keys.len());
+    Ok(contents_file_keys(&raw, pack_key)?
+        .into_iter()
+        .enumerate()
+        .map(|(index, (path, key))| ((path, index), key))
+        .unzip())
+}
+
+/// Points every listed file at its key.
+fn attach_file_keys(rooted: &mut HashMap<Box<str>, EntryIndex>, file_keys: &KeyPositions) {
     for (path, entry) in rooted.iter_mut() {
         if path.as_ref() == "contents.json" {
             continue;
         }
         let archived = entry.member.as_ref();
         let listed = archived.and_then(|member| member.respelled_from.as_ref());
-        if let Some(key) = file_keys.remove(listed.unwrap_or(path).as_ref()) {
-            entry.key = Some(keys.len());
-            keys.push(key);
-        }
+        entry.key = file_keys.get(listed.unwrap_or(path)).copied();
     }
-    Ok(keys.into_boxed_slice())
 }
 
 /// Maps physical paths to logical ones: the selected subpack overlays the root

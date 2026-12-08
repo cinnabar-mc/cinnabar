@@ -313,13 +313,13 @@ fn pack_optimizer_archive_content_overrides_loose_files() {
     );
 }
 
-/// Admits an optimized pack whose `members` descriptors all name the same file and payload.
-fn admit_repeated_members(
-    container: &str,
-    name: &str,
-    members: usize,
-    payload: &[u8],
-) -> Result<ValidatedPack, AdmissionError> {
+/// Names the root container expanding into `directory`.
+fn brarchive_path(directory: &str) -> String {
+    format!("__brarchive/{directory}{}", super::BRARCHIVE_EXTENSION)
+}
+
+/// Builds a container whose `members` descriptors all name the same file and payload.
+fn repeated_members(name: &str, members: usize, payload: &[u8]) -> Vec<u8> {
     let mut bytes = super::BRARCHIVE_MAGIC.to_le_bytes().to_vec();
     bytes.extend_from_slice(&(members as u32).to_le_bytes());
     bytes.extend_from_slice(&super::BRARCHIVE_VERSION.to_le_bytes());
@@ -330,10 +330,20 @@ fn admit_repeated_members(
         .copy_from_slice(&(payload.len() as u32).to_le_bytes());
     bytes.extend(descriptor.repeat(members));
     bytes.extend_from_slice(payload);
+    bytes
+}
+
+/// Admits a wrapped pack holding one container of [`repeated_members`].
+fn admit_repeated_members(
+    container: &str,
+    name: &str,
+    members: usize,
+    payload: &[u8],
+) -> Result<ValidatedPack, AdmissionError> {
     let path = format!("{container}{}", super::BRARCHIVE_EXTENSION);
     let archive = zip_files(&[
         ("wrapper/manifest.json", manifest("").as_bytes()),
-        (&path, &bytes),
+        (&path, &repeated_members(name, members, payload)),
     ]);
     validate_fixture(archive, "")
 }
@@ -363,6 +373,23 @@ fn pack_optimizer_deduplicated_members_meet_the_declared_byte_limit() {
 }
 
 #[test]
+fn pack_optimizer_containers_follow_the_first_path_rule() {
+    let first = brarchive_path("textures");
+    let second = brarchive_path("Textures");
+    let archive = zip_files(&[
+        ("manifest.json", manifest("").as_bytes()),
+        (&first, &repeated_members("a", 1, b"first")),
+        (&second, &repeated_members("a", 1, b"second")),
+    ]);
+    let pack = validate_fixture(archive, "").unwrap();
+    assert_eq!(
+        pack.read_file("textures/a").unwrap().unwrap().as_ref(),
+        b"first"
+    );
+    assert_eq!(pack.skipped_entries(), 1);
+}
+
+#[test]
 fn pack_optimizer_path_limit_ignores_the_zip_wrapper() {
     let longest = "d".repeat(super::BRARCHIVE_MAX_PATH_BYTES - "/item.png".len());
     for (directory, skipped) in [(longest.clone(), 0), (format!("{longest}d"), 1)] {
@@ -373,19 +400,17 @@ fn pack_optimizer_path_limit_ignores_the_zip_wrapper() {
 }
 
 #[test]
-fn packs_over_the_stack_budget_are_rejected_before_inflating_containers() {
-    let mut container = super::BRARCHIVE_MAGIC.to_le_bytes().to_vec();
-    container.extend_from_slice(&0u32.to_le_bytes());
-    container.extend_from_slice(&super::BRARCHIVE_VERSION.to_le_bytes());
-    let path = format!("__brarchive/textures{}", super::BRARCHIVE_EXTENSION);
+fn rejected_packs_stop_before_inflating_containers() {
+    let container = repeated_members("a", 1, b"x");
+    let path = brarchive_path("textures");
     let archive = zip_files(&[
         ("manifest.json", manifest("").as_bytes()),
         (&path, &container),
     ]);
-    let admit = |entries, declared| {
+    let admit_as = |pack_id, entries, declared| {
         let caches = AdmissionCaches::default().after(entries, declared);
         let result = validate_archive_parts_cached(
-            PACK_ID,
+            pack_id,
             "",
             archive.clone(),
             None,
@@ -395,6 +420,10 @@ fn packs_over_the_stack_budget_are_rejected_before_inflating_containers() {
         );
         (result.map(|_| ()), caches.containers.retained_bytes())
     };
+    let admit = |entries, declared| admit_as(PACK_ID, entries, declared);
+    let (mismatched, retained) = admit_as(MODULE_ID, 0, 0);
+    assert!(mismatched.is_err());
+    assert_eq!(retained, 0);
     assert_eq!(
         admit(0, MAX_DECLARED_BYTES_PER_STACK - 1),
         (Err(AdmissionError::StackDeclaredSizeTooLarge), 0)
