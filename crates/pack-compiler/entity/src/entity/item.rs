@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 use super::{SourcePayloads, attachable::ItemTransforms, invalid, item_bindings, legacy_icons};
 
 mod armour;
-mod spawn_eggs;
+pub(super) mod spawn_eggs;
 
 pub(super) const BLOCK_ITEM_ROUTES: &[u8] =
     include_bytes!("../../../../assets/data/block-item-routes-v2225.json");

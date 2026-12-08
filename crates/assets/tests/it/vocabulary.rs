@@ -206,6 +206,9 @@ fn table_domain(file: &str) -> &'static str {
         | "block-family-routing.json"
         | "registry-policy.json" => "block",
         "beacon-tints.json" | "registry-schema.json" | "neutral-actor-materials-v1.json" => "block",
+        // Holds canonical atlas paths, checked by `assets::icon::spawn_egg_atlas` and its
+        // generator; it names no registry identity.
+        "spawn-egg-atlas-1.26.60.json" => "item_texture",
         _ => panic!("missing identifier policy for {file}"),
     }
 }
