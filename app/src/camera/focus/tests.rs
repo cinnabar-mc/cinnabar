@@ -917,12 +917,12 @@ fn touch_form(app: &mut App, window: Entity, path: &[(TouchPhase, Vec2)]) {
 
 /// [`data_driven_app`] with touches driving the pointer, painted `height` px tall.
 fn touch_form_app(height: u32) -> (App, Entity) {
-    use crate::ui_runtime::touch_pointer::{UiTouchEdge, UiTouchStarts, emulate_ui_pointer};
+    use crate::ui_runtime::touch_pointer::{UiTouchStarts, UiTouchStep, emulate_ui_pointer};
     let (mut app, window) = data_driven_app();
     app.add_message::<TouchInput>()
         .add_message::<bevy::input::mouse::MouseButtonInput>()
         .init_resource::<UiTouchStarts>()
-        .init_resource::<UiTouchEdge>()
+        .init_resource::<UiTouchStep>()
         .add_systems(bevy::prelude::PreUpdate, emulate_ui_pointer);
     app.update();
     paint_form(&mut app, height);
@@ -955,6 +955,12 @@ fn form_targets(app: &App) -> Vec<Option<ui::UiRect>> {
 #[test]
 fn only_a_completed_tap_edits_a_data_driven_text_field() {
     use TouchPhase::{Canceled, Ended, Moved, Started};
+    let editing = |app: &App| {
+        app.world()
+            .resource::<UiRuntimeResource>()
+            .data_driven_focus_items()
+            .editing
+    };
     let (mut app, window) = touch_form_app(720);
     // Layout entry 6 is the fixture's text field.
     let field = form_targets(&app)[6].unwrap();
@@ -963,7 +969,21 @@ fn only_a_completed_tap_edits_a_data_driven_text_field() {
         (field.min().y() + field.max().y()) * 0.5,
     );
     let away = inside + Vec2::X * (ui::TOUCH_DRAG_DISTANCE + 1.0);
-    for (path, editing) in [
+    touch_form(&mut app, window, &[(Started, inside)]);
+    // A mouse moving over the form does not turn the resting finger's tap into a drag.
+    app.world_mut()
+        .get_mut::<Window>(window)
+        .unwrap()
+        .set_cursor_position(Some(away));
+    app.update();
+    touch_form(&mut app, window, &[(Ended, inside)]);
+    assert_eq!(editing(&app), Some(6));
+    touch_form(
+        &mut app,
+        window,
+        &[(Started, Vec2::ONE), (Ended, Vec2::ONE)],
+    );
+    for (path, expected) in [
         (vec![(Started, inside)], None),
         (vec![(Canceled, inside)], None),
         (
@@ -979,11 +999,7 @@ fn only_a_completed_tap_edits_a_data_driven_text_field() {
         (vec![(Started, Vec2::ONE), (Ended, Vec2::ONE)], None),
     ] {
         touch_form(&mut app, window, &path);
-        let focused = app
-            .world()
-            .resource::<UiRuntimeResource>()
-            .data_driven_focus_items();
-        assert_eq!(focused.editing, editing, "{path:?}");
+        assert_eq!(editing(&app), expected, "{path:?}");
     }
 }
 

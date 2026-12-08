@@ -3,7 +3,9 @@
 use std::collections::HashSet;
 
 use bevy::{ecs::system::NonSendMarker, prelude::*, winit::WINIT_WINDOWS};
-use ui::{DpiScale, SafeArea};
+#[cfg(any(not(target_os = "ios"), test))]
+use ui::DpiScale;
+use ui::SafeArea;
 
 /// Explicit editor activations, including retaps after the OS dismissed its keyboard.
 #[derive(Resource, Default)]
@@ -87,10 +89,15 @@ pub(crate) fn update_safe_area(
     crate::ui_resources::update(&mut presentation, |view| view.set_safe_area(safe));
 }
 
-/// Whether a touch driving the UI pointer still has a press or queued event to deliver, which can
-/// outlast the finger when a whole tap arrives in one batch.
+/// The touch driving the UI pointer, as delivered to screens this frame.
 #[derive(Resource, Default)]
-pub struct PointerGesture(pub bool);
+pub struct PointerGesture {
+    /// A press or queued event is still to be delivered, which can outlast the finger when a whole
+    /// tap arrives in one batch.
+    pub busy: bool,
+    /// The finger lifted without ever leaving the tap radius.
+    pub tapped: bool,
+}
 
 /// Whether every touch gesture is over: a keyboard moving the layout must not shift one.
 pub(crate) fn no_touch_held(
@@ -98,7 +105,7 @@ pub(crate) fn no_touch_held(
     pointer: Option<Res<PointerGesture>>,
 ) -> bool {
     touches.is_none_or(|touches| touches.iter().next().is_none())
-        && pointer.is_none_or(|pointer| !pointer.0)
+        && pointer.is_none_or(|pointer| !pointer.busy)
 }
 
 /// Publishes the window's obstructions before UI layout.

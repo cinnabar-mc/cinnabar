@@ -7,6 +7,7 @@ use bevy::{
         ButtonState,
         mouse::{AccumulatedMouseMotion, MouseScrollUnit, MouseWheel},
     },
+    math::Vec2,
     prelude::{
         ButtonInput, KeyCode, Local, MessageReader, MouseButton, Res, ResMut, Single, Window, With,
     },
@@ -31,7 +32,7 @@ use crate::ui_runtime::input_owner::InputOwner;
 use crate::ui_runtime::interaction::input_capture::{
     restore_gameplay_input_after_chat, suppress_gameplay_input_for_chat,
 };
-use crate::ui_runtime::touch_pointer::{PointerEdge, UiTouchEdge};
+use crate::ui_runtime::touch_pointer::{PointerEdge, UiTouchStep};
 
 /// Publishes the host's menu screens, which screen requests arriving from UI events check for a
 /// showing menu, and frees the input a form held through the frame it closed in.
@@ -57,7 +58,7 @@ const WHEEL_LINE: f32 = 40.0;
 #[derive(Default)]
 pub(crate) struct FormGesture {
     held: Option<FormHit>,
-    /// The finger making the press, when a touch does.
+    /// The finger on the form, tracked apart from the mouse.
     touch: Option<FormTouch>,
     instance: Option<u64>,
     owned_last_frame: bool,
@@ -67,6 +68,7 @@ pub(crate) struct FormGesture {
 
 /// A finger on the form: a tap until it travels, then a scroll unless it holds a slider.
 struct FormTouch {
+    held: Option<FormHit>,
     start: ui::UiPoint,
     last: ui::UiPoint,
     dragged: bool,
@@ -107,10 +109,10 @@ pub(crate) fn drive_data_driven_input(
     mut presentation: ResMut<UiPresentationResource>,
     mut runtime: ResMut<UiRuntimeResource>,
     mut gesture: Local<FormGesture>,
-    (consent, owner, touch_edge): (
+    (consent, owner, touch_step): (
         Option<Res<client_state::ConsentInput>>,
         InputOwner,
-        Option<Res<UiTouchEdge>>,
+        Option<Res<UiTouchStep>>,
     ),
 ) {
     let (window, mut cursor) = window.into_inner();
@@ -244,14 +246,15 @@ pub(crate) fn drive_data_driven_input(
             }
         }
     }
-    if runtime.data_driven_ui().active().is_some() {
+    if let Some(step) = touch_step.and_then(|step| step.0)
+        && runtime.data_driven_ui().active().is_some()
+    {
         drive_touch(
-            &mut gesture,
-            touch_edge.and_then(|edge| edge.0),
+            &mut gesture.touch,
+            step,
             &mut runtime,
             &mut presentation,
             form.as_ref().filter(|_| painted),
-            pointer,
         );
     }
     if runtime.data_driven_ui().active().is_none() {
@@ -276,7 +279,8 @@ pub(crate) fn drive_data_driven_input(
     {
         slide(&mut runtime, &presentation, item, pointer);
     }
-    presentation.set_data_driven_pointer(pointer, gesture.held);
+    let touched = gesture.touch.as_ref().and_then(|touch| touch.held);
+    presentation.set_data_driven_pointer(pointer, gesture.held.or(touched));
     suppress_gameplay_input_for_chat(
         &player_runtime,
         &runtime,
@@ -287,53 +291,54 @@ pub(crate) fn drive_data_driven_input(
     );
 }
 
-/// Follows the finger on the painted `form`: a slider moves with it, a completed tap acts on the
-/// control both its ends hit, and any other drag scrolls what it started on.
+/// Applies one step of the finger on the painted `form`: a slider moves with it, a completed tap
+/// acts on the control both its ends hit, and any other drag scrolls what it started on.
 fn drive_touch(
-    gesture: &mut FormGesture,
-    edge: Option<PointerEdge>,
+    active: &mut Option<FormTouch>,
+    (position, edge): (Option<Vec2>, Option<PointerEdge>),
     runtime: &mut client_ui::ui_runtime::UiRuntime,
     presentation: &mut client_ui::ui_runtime::presentation::UiPresentationRuntime,
     form: Option<&oreui::data_driven_screen::DataDrivenForm>,
-    pointer: Option<ui::UiPoint>,
 ) {
-    let hit = pointer
-        .filter(|_| form.is_some())
-        .and_then(|point| presentation.hit_test_data_driven(point));
+    let Some(point) = position.and_then(|at| ui::UiPoint::new(at.x, at.y).ok()) else {
+        *active = None;
+        return;
+    };
+    let hit = form.and_then(|_| presentation.hit_test_data_driven(point));
     if edge == Some(PointerEdge::Press) {
-        gesture.held = hit;
-        gesture.touch = pointer.map(|point| FormTouch {
+        *active = Some(FormTouch {
+            held: hit,
             start: point,
             last: point,
             dragged: false,
         });
     }
-    let Some(touch) = &mut gesture.touch else {
+    let Some(touch) = active else {
         return;
     };
-    if let Some(FormHit::Item(key)) = gesture.held
+    if let Some(FormHit::Item(key)) = touch.held
         && is_slider(form, key)
     {
-        slide(runtime, presentation, key, pointer);
-    } else if let Some(point) = pointer {
+        slide(runtime, presentation, key, Some(point));
+    } else {
         let travel = (point.x() - touch.start.x()).hypot(point.y() - touch.start.y());
         touch.dragged |= travel > ui::TOUCH_DRAG_DISTANCE;
         if touch.dragged {
-            gesture.held = None;
+            touch.held = None;
             presentation.scroll_data_driven(Some(touch.start), touch.last.y() - point.y());
             touch.last = point;
-        } else if edge == Some(PointerEdge::Release) && gesture.held == hit {
+        } else if edge == Some(PointerEdge::Release) && touch.held == hit {
             if hit.is_some_and(|hit| clicks(form, hit)) {
                 client_ui::sound_requests::ui_click();
             }
-            press(runtime, presentation, form, hit, pointer);
+            press(runtime, presentation, form, hit, Some(point));
             if let Some(hit) = hit {
                 release(runtime, form, hit);
             }
         }
     }
-    if matches!(edge, Some(PointerEdge::Release | PointerEdge::Cancel)) {
-        gesture.drop_press();
+    if edge == Some(PointerEdge::Release) {
+        *active = None;
     }
 }
 

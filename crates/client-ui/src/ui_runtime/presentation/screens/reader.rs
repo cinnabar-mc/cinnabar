@@ -68,6 +68,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_keyboard_leaves_the_book_fields_on_screen() {
+        use crate::ui_runtime::presentation::{
+            inventory_pointer::InventoryScreen, screens::panel_origin,
+        };
+        let height = 120.0;
+        let [_, top] = panel_origin(InventoryScreen::Book, [320.0, height]);
+        for signing in [false, true] {
+            let field = top + reader_text_field(signing).0[1];
+            assert!((0.0..height).contains(&field));
+        }
+    }
+
+    #[test]
     fn buttons_follow_the_mode() {
         assert_eq!(
             reader_hit([44.0, 158.0], false, false),

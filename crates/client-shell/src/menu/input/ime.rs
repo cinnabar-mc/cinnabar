@@ -94,7 +94,7 @@ pub fn drive_window_ime(
     presentation: Option<Res<UiPresentationResource>>,
     runtime: Option<Res<UiRuntimeResource>>,
     player: Option<Res<client_state::PlayerRuntime>>,
-    touches: Option<Res<bevy::input::touch::Touches>>,
+    pointer: Option<Res<crate::platform_text::PointerGesture>>,
     focus: Option<Res<client_state::CursorFocus>>,
     consent: Option<Res<client_state::ConsentInput>>,
     messages: Option<Res<Messages<Ime>>>,
@@ -158,11 +158,9 @@ pub fn drive_window_ime(
     let retapped = match owner {
         Some(TextOwner::Menu) => *activation != menu.field_activation,
         // The sign itself is the editor for the lifetime of this screen.
-        Some(TextOwner::Game(Scene::SignEditor, _)) => touches.is_some_and(|touches| {
-            touches.iter_just_released().any(|touch| {
-                touch.position().distance(touch.start_position()) <= ui::TOUCH_DRAG_DISTANCE
-            })
-        }),
+        Some(TextOwner::Game(Scene::SignEditor, _)) => {
+            pointer.is_some_and(|pointer| pointer.tapped)
+        }
         _ => false,
     };
     if enabled

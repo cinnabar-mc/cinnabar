@@ -56,12 +56,13 @@ pub fn panel_size(screen: InventoryScreen) -> [f32; 2] {
     }
 }
 
-/// The panel's top-left corner for a viewport of `gui` pixels.
+/// The panel's top-left corner for a viewport of `gui` pixels. A viewport a keyboard made shorter
+/// than the panel keeps its top, where the text fields are.
 pub fn panel_origin(screen: InventoryScreen, gui: [f32; 2]) -> [f32; 2] {
     let size = panel_size(screen);
     [
         ((gui[0] - size[0]) * 0.5).floor(),
-        ((gui[1] - size[1]) * 0.5).floor(),
+        ((gui[1] - size[1]) * 0.5).floor().max(0.0),
     ]
 }
 
