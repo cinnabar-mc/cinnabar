@@ -73,7 +73,7 @@ pub struct ValidatedPack {
     pub(crate) folded: HashMap<Box<str>, Box<str>>,
     pub(crate) file_order: Box<[Box<str>]>,
     pub(crate) keys: Arc<[ContentKey]>,
-    /// ZIP entries plus logical files expanded from `__brarchive` containers.
+    /// ZIP entries plus logical files added by `__brarchive` containers.
     pub(crate) admitted_entry_count: usize,
     pub(crate) skipped_entries: usize,
 }
@@ -105,7 +105,7 @@ impl ValidatedPack {
         &self.sub_pack_name
     }
 
-    /// ZIP entries plus logical files expanded from `__brarchive` containers.
+    /// ZIP entries plus logical files added by `__brarchive` containers.
     #[must_use]
     pub fn entry_count(&self) -> usize {
         self.admitted_entry_count

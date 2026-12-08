@@ -582,6 +582,26 @@ fn rejected_packs_stop_before_inflating_containers() {
         (Err(AdmissionError::TooManyStackEntries), 0)
     );
     assert_eq!(admit(0, 0), (Ok(()), container.len()));
+
+    let subpack =
+        manifest(r#", "subpacks": [{"folder_name":"high", "name":"High", "memory_tier":2}]"#);
+    let archive = zip_files(&[
+        ("manifest.json", subpack.as_bytes()),
+        ("subpacks/high/manifest.json", b"{}"),
+        (&path, &container),
+    ]);
+    let caches = AdmissionCaches::default();
+    let result = validate_archive_parts_cached(
+        PACK_ID,
+        "high",
+        archive,
+        None,
+        None,
+        caches.clone(),
+        IdentityPolicy::Manifest(Version([1, 2, 3])),
+    );
+    assert_eq!(result.map(|_| ()), Err(AdmissionError::InvalidSubpack));
+    assert_eq!(caches.containers.retained_bytes(), 0);
 }
 
 #[test]
@@ -681,45 +701,47 @@ fn pack_optimizer_reads_deduplicated_member_ranges() {
 fn pack_optimizer_decrypts_archived_members_with_contents_keys() {
     const PACK_KEY: &[u8; 32] = b"0123456789abcdefghijklmnopqrstuv";
     const FILE_KEY: &str = "abcdefghijklmnopqrstuvwxyz012345";
-    let index =
-        format!(r#"{{"content":[{{"path":"textures/item_texture.json","key":"{FILE_KEY}"}}]}}"#);
-    let mut contents = vec![0u8; 256];
-    let mut body = index.into_bytes();
-    crate::crypto::tests::encrypt(PACK_KEY, &mut body);
-    contents.extend_from_slice(&body);
-    let mut archived = b"{\"texture_data\":{}}".to_vec();
-    crate::crypto::tests::encrypt(FILE_KEY.as_bytes(), &mut archived);
-    let manifest = manifest("");
-    let archive = zip_files(&[
-        ("manifest.json", manifest.as_bytes()),
-        ("contents.json", &contents),
-        ("textures/Item_Texture.json", b"loose"),
-        (
-            "__brarchive/textures.brarchive",
-            &brarchive(&[("item_texture.json", &archived)]),
-        ),
-    ]);
-    let (pack, _) = validate_archive_parts(
-        PACK_ID,
-        crate::manifest::Version([1, 2, 3]),
-        "",
-        archive,
-        ContentKey::new(PACK_KEY),
-        None,
-    )
-    .unwrap();
-    assert_eq!(
-        pack.read_file("textures/item_texture.json")
-            .unwrap()
-            .unwrap()
-            .as_ref(),
-        b"{\"texture_data\":{}}"
-    );
-    assert_eq!(
-        pack.files_under("textures/").as_ref(),
-        ["textures/Item_Texture.json"],
-        "an override keeps the listed path but uses the archived path's key"
-    );
+    for listed in ["textures/item_texture.json", "textures/Item_Texture.json"] {
+        let index = format!(r#"{{"content":[{{"path":"{listed}","key":"{FILE_KEY}"}}]}}"#);
+        let mut contents = vec![0u8; 256];
+        let mut body = index.into_bytes();
+        crate::crypto::tests::encrypt(PACK_KEY, &mut body);
+        contents.extend_from_slice(&body);
+        let mut archived = b"{\"texture_data\":{}}".to_vec();
+        crate::crypto::tests::encrypt(FILE_KEY.as_bytes(), &mut archived);
+        let manifest = manifest("");
+        let archive = zip_files(&[
+            ("manifest.json", manifest.as_bytes()),
+            ("contents.json", &contents),
+            ("textures/Item_Texture.json", b"loose"),
+            (
+                &brarchive_path("textures"),
+                &repeated_members("item_texture.json", 1, &archived),
+            ),
+        ]);
+        let (pack, _) = validate_archive_parts(
+            PACK_ID,
+            crate::manifest::Version([1, 2, 3]),
+            "",
+            archive,
+            ContentKey::new(PACK_KEY),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            pack.read_file("textures/item_texture.json")
+                .unwrap()
+                .unwrap()
+                .as_ref(),
+            b"{\"texture_data\":{}}"
+        );
+        assert_eq!(
+            pack.files_under("textures/").as_ref(),
+            ["textures/Item_Texture.json"],
+            "an override keeps the listed path but uses the archived path's key"
+        );
+        assert_eq!(pack.entry_count(), 4, "an override adds no entry");
+    }
 }
 
 #[test]

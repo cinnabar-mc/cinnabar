@@ -318,6 +318,11 @@ pub(crate) fn validate_archive_parts_cached(
             .find(|pack| pack.folder == sub_pack_name)
             .map_or("", |pack| pack.folder.as_str())
     };
+    if pack.files.keys().any(|path| {
+        is_subpack_manifest(path) && selected_subpack_logical_path(path, selected).is_some()
+    }) {
+        return Err(AdmissionError::InvalidSubpack);
+    }
     containers.retain(|container| {
         // Only the selected subpack is mounted, so the others are never decoded.
         brarchive_directory(&container.path, &root)
@@ -561,15 +566,13 @@ fn index_brarchive(
             .entry(logical.to_ascii_lowercase())
             .or_insert_with(|| logical.clone())
             .clone();
-        let taken = pack
-            .files
-            .get(&path)
-            .is_some_and(|entry| entry.member.is_some());
-        if taken || is_subpack_manifest(&path) {
+        let replaced = pack.files.get(&path);
+        if replaced.is_some_and(|entry| entry.member.is_some()) || is_subpack_manifest(&path) {
             pack.skipped_entries += 1;
             continue;
         }
-        pack.admitted_entry_count += 1;
+        // A replaced loose file already counts as a ZIP entry.
+        pack.admitted_entry_count += usize::from(replaced.is_none());
         room.check(pack.admitted_entry_count, pack.declared_bytes)?;
         member_bytes += len;
         let respelled_from = (path != logical).then_some(logical);
@@ -668,8 +671,10 @@ fn attach_file_keys(rooted: &mut HashMap<Box<str>, EntryIndex>, file_keys: &KeyP
             continue;
         }
         let archived = entry.member.as_ref();
-        let listed = archived.and_then(|member| member.respelled_from.as_ref());
-        entry.key = file_keys.get(listed.unwrap_or(path)).copied();
+        entry.key = archived
+            .and_then(|member| file_keys.get(member.respelled_from.as_ref()?))
+            .or_else(|| file_keys.get(path))
+            .copied();
     }
 }
 
