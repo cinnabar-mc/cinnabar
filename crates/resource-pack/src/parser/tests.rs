@@ -297,11 +297,11 @@ fn pack_optimizer_archive_content_overrides_loose_files() {
     );
 
     let mut corrupt = archive;
-    let content = corrupt
-        .windows(8)
-        .position(|window| window == b"archived")
+    let container_record = corrupt
+        .windows(4)
+        .rposition(|window| window == b"PK\x01\x02")
         .unwrap();
-    corrupt[content] ^= 1;
+    corrupt[container_record + 16] ^= 1;
     let pack = validate_fixture(corrupt, "").expect("corrupt container");
     assert_eq!(
         pack.read_file("textures/item_texture.json")
@@ -309,40 +309,64 @@ fn pack_optimizer_archive_content_overrides_loose_files() {
             .unwrap()
             .as_ref(),
         b"loose",
-        "an unreadable container falls back to the loose file"
+        "an unreadable container leaves the loose file in place"
     );
+}
+
+/// Admits an optimized pack whose `members` descriptors all name the same file and payload.
+fn admit_repeated_members(
+    container: &str,
+    name: &str,
+    members: usize,
+    payload: &[u8],
+) -> Result<ValidatedPack, AdmissionError> {
+    let mut bytes = super::BRARCHIVE_MAGIC.to_le_bytes().to_vec();
+    bytes.extend_from_slice(&(members as u32).to_le_bytes());
+    bytes.extend_from_slice(&super::BRARCHIVE_VERSION.to_le_bytes());
+    let mut descriptor = [0u8; super::BRARCHIVE_DESCRIPTOR_BYTES];
+    descriptor[0] = name.len() as u8;
+    descriptor[1..1 + name.len()].copy_from_slice(name.as_bytes());
+    descriptor[super::BRARCHIVE_LENGTH_FIELD]
+        .copy_from_slice(&(payload.len() as u32).to_le_bytes());
+    bytes.extend(descriptor.repeat(members));
+    bytes.extend_from_slice(payload);
+    let path = format!("__brarchive/{container}{}", super::BRARCHIVE_EXTENSION);
+    let archive = zip_files(&[
+        ("wrapper/manifest.json", manifest("").as_bytes()),
+        (&path, &bytes),
+    ]);
+    validate_fixture(archive, "")
 }
 
 #[test]
 fn pack_optimizer_members_and_zip_entries_share_the_stack_entry_limit() {
-    let container = |members: usize| {
-        let mut bytes = super::BRARCHIVE_MAGIC.to_le_bytes().to_vec();
-        bytes.extend_from_slice(&(members as u32).to_le_bytes());
-        bytes.extend_from_slice(&super::BRARCHIVE_VERSION.to_le_bytes());
-        let mut descriptor = [0u8; super::BRARCHIVE_DESCRIPTOR_BYTES];
-        descriptor[..2].copy_from_slice(b"\x01a");
-        descriptor[super::BRARCHIVE_LENGTH_FIELD].copy_from_slice(&1u32.to_le_bytes());
-        bytes.extend(descriptor.repeat(members));
-        bytes.push(0);
-        bytes
-    };
     let admit = |members| {
-        let path = format!("__brarchive/textures{}", super::BRARCHIVE_EXTENSION);
-        let archive = zip_files(&[
-            ("manifest.json", manifest("").as_bytes()),
-            (&path, &container(members)),
-        ]);
-        validate_fixture(archive, "").map(|pack| pack.entry_count())
+        admit_repeated_members("wrapper/textures", "a", members, b"x")
+            .map(|pack| pack.entry_count())
     };
-    assert_eq!(
-        admit(MAX_ENTRIES_PER_STACK - 2),
-        Ok(MAX_ENTRIES_PER_STACK),
-        "two ZIP entries plus repeated members"
-    );
+    assert_eq!(admit(MAX_ENTRIES_PER_STACK - 2), Ok(MAX_ENTRIES_PER_STACK));
     assert_eq!(
         admit(MAX_ENTRIES_PER_STACK - 1),
         Err(AdmissionError::TooManyEntries)
     );
+}
+
+#[test]
+fn pack_optimizer_deduplicated_members_meet_the_declared_byte_limit() {
+    let payload = vec![0; 1024 * 1024];
+    let limit = (MAX_DECLARED_BYTES_PER_PACK / payload.len() as u64) as usize;
+    let admit =
+        |members| admit_repeated_members("wrapper/textures", "a", members, &payload).map(|_| ());
+    assert_eq!(admit(limit - 1), Ok(()));
+    assert_eq!(admit(limit + 1), Err(AdmissionError::DeclaredSizeTooLarge));
+}
+
+#[test]
+fn pack_optimizer_overrides_keep_the_loose_spelling() {
+    let replacement = manifest("");
+    let pack = admit_repeated_members("wrapper", "MANIFEST.JSON", 1, replacement.as_bytes())
+        .expect("manifest stays reachable");
+    assert_eq!(pack.files_under("").as_ref(), ["manifest.json"]);
 }
 
 #[test]
@@ -493,7 +517,7 @@ fn pack_optimizer_inflates_a_shared_container_once_for_all_members() {
         .map(|member| Arc::clone(&member.container.blocks[0]))
         .expect("archived member");
     let reads = || shared.reads.load(std::sync::atomic::Ordering::Relaxed);
-    assert_eq!(reads(), 0);
+    assert_eq!(reads(), 1, "admission verifies the container");
     assert_eq!(
         pack.read_file("textures/a.png").unwrap().unwrap().as_ref(),
         b"aaaa"
@@ -560,22 +584,6 @@ fn pack_optimizer_skips_members_with_invalid_or_oversized_paths() {
         [format!("{longest}/item.png").as_str(), "manifest.json"]
     );
     assert_eq!(pack.skipped_entries(), 4);
-}
-
-#[test]
-fn zip_prefix_reads_stay_within_the_declared_entry_size() {
-    let mut bytes = deflated_zip_file("container", &[0; 4096]);
-    let directory = bytes
-        .windows(4)
-        .rposition(|window| window == b"PK\x01\x02")
-        .unwrap();
-    bytes[directory + 24..directory + 28].copy_from_slice(&16u32.to_le_bytes());
-    let zip = ZipArchive::new(Cursor::new(ArchiveBytes(Arc::new(bytes)))).unwrap();
-    assert!(read_zip_prefix(&zip, 0, 16).is_ok());
-    assert_eq!(
-        read_zip_prefix(&zip, 0, 17),
-        Err(AdmissionError::InvalidFileData)
-    );
 }
 
 #[test]

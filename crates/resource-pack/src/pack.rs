@@ -39,28 +39,6 @@ pub(crate) struct MemberRange {
     /// Offset from the start of the container's inflated bytes.
     pub(crate) offset: u64,
     pub(crate) container: Arc<ContainerEntry>,
-    /// The overridden loose file, read when the container is unreadable.
-    pub(crate) loose: Option<LooseEntry>,
-}
-
-/// A file stored directly as one ZIP entry.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct LooseEntry {
-    pub(crate) archive_index: usize,
-    pub(crate) uncompressed_size: u64,
-}
-
-impl EntryIndex {
-    /// The loose ZIP entry behind this file, looking past a container member overriding it.
-    pub(crate) fn loose(&self) -> Option<LooseEntry> {
-        match &self.member {
-            Some(member) => member.loose,
-            None => Some(LooseEntry {
-                archive_index: self.archive_index,
-                uncompressed_size: self.uncompressed_size,
-            }),
-        }
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -278,21 +256,11 @@ pub(crate) fn read_entry(
     if entry.uncompressed_size > limit {
         return Err(AdmissionError::FileTooLarge);
     }
-    let member = entry.member.as_ref().map(|member| {
-        member
+    if let Some(member) = &entry.member {
+        return member
             .container
-            .read(zip, containers, member.offset, entry.uncompressed_size)
-    });
-    match (member, entry.loose()) {
-        (Some(Ok(bytes)), _) => Ok(bytes),
-        (_, Some(loose)) if loose.uncompressed_size <= limit => read_loose(zip, loose),
-        (Some(Err(error)), _) => Err(error),
-        (None, _) => Err(AdmissionError::FileTooLarge),
+            .read(zip, containers, member.offset, entry.uncompressed_size);
     }
-}
-
-/// Inflates one complete ZIP entry and checks its declared size.
-fn read_loose(zip: &PackZip, entry: LooseEntry) -> Result<Box<[u8]>, AdmissionError> {
     // Clone shares the parsed directory; only the cursor is copied.
     let mut zip = zip.clone();
     let raw = zip
@@ -322,29 +290,6 @@ fn read_loose(zip: &PackZip, entry: LooseEntry) -> Result<Box<[u8]>, AdmissionEr
         .read_to_end(&mut bytes)
         .map_err(|_| AdmissionError::InvalidFileData)?;
     if bytes.len() != capacity {
-        return Err(AdmissionError::InvalidFileData);
-    }
-    Ok(bytes.into_boxed_slice())
-}
-
-/// Reads the first `len` inflated bytes of one ZIP entry, which must declare at least that many.
-pub(crate) fn read_zip_prefix(
-    zip: &PackZip,
-    archive_index: usize,
-    len: u64,
-) -> Result<Box<[u8]>, AdmissionError> {
-    let mut zip = zip.clone();
-    let file = zip
-        .by_index(archive_index)
-        .map_err(|_| AdmissionError::InvalidFileData)?;
-    if len > file.size() {
-        return Err(AdmissionError::InvalidFileData);
-    }
-    let mut bytes = Vec::new();
-    file.take(len)
-        .read_to_end(&mut bytes)
-        .map_err(|_| AdmissionError::InvalidFileData)?;
-    if bytes.len() as u64 != len {
         return Err(AdmissionError::InvalidFileData);
     }
     Ok(bytes.into_boxed_slice())

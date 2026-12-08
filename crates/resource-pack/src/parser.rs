@@ -12,6 +12,7 @@ use std::{
 
 #[cfg(feature = "handoff")]
 use protocol::ResourcePackArchive;
+use rayon::prelude::*;
 use uuid::Uuid;
 use zip::{CompressionMethod, ZipArchive};
 
@@ -20,7 +21,7 @@ use crate::{
     container::ContainerEntry,
     crypto::{ContentKey, contents_file_keys},
     manifest::{IdentityPolicy, Version, read_manifest_with_policy},
-    pack::{ArchiveBytes, EntryIndex, MemberRange, ValidatedPack, read_entry, read_zip_prefix},
+    pack::{ArchiveBytes, EntryIndex, MemberRange, ValidatedPack, read_entry},
     read_cache::{MAX_CACHED_CONTAINER_BYTES, ReadCache},
 };
 #[cfg(feature = "handoff")]
@@ -239,16 +240,24 @@ pub(crate) fn validate_archive_parts_cached(
             _ => skipped += usize::from(!file.is_dir()),
         }
     }
+    let verified: Vec<_> = containers
+        .par_iter()
+        .map(|container| verify_brarchive(&zip, container, &caches.containers))
+        .collect();
     let mut admitted = expected_entries;
-    for container in &containers {
-        expand_brarchive(
-            &zip,
-            container,
+    for container in verified {
+        let Some(container) = container else {
+            skipped += 1;
+            continue;
+        };
+        index_brarchive(
+            &container,
             &mut physical,
             &mut folded_paths,
             &mut skipped,
             &mut admitted,
-            &caches,
+            &mut declared,
+            &caches.files,
         )?;
     }
     let root = pack_root(&physical);
@@ -356,68 +365,77 @@ struct BrArchiveContainer {
     declared_size: u64,
 }
 
-/// Expands one `__brarchive` container into logical entries. Malformed containers and
-/// members are skipped and counted. `admitted` counts ZIP entries plus expanded members;
-/// a pack exceeding the stack limit alone is rejected.
-fn expand_brarchive(
+/// A readable container with its directory path and member descriptors.
+struct VerifiedBrArchive {
+    archive_index: usize,
+    container: Arc<ContainerEntry>,
+    declared_size: u64,
+    directory: String,
+    descriptors: Box<[u8]>,
+}
+
+/// Checks one container's path, ZIP payload and framing, or returns `None` so that the
+/// files it would override stay in place.
+fn verify_brarchive(
     zip: &crate::pack::PackZip,
-    container: &BrArchiveContainer,
+    archive: &BrArchiveContainer,
+    cache: &ReadCache,
+) -> Option<VerifiedBrArchive> {
+    let (prefix, directory) = brarchive_container(&archive.path)?;
+    let directory = format!("{prefix}{directory}");
+    // Removing the extension can leave an empty, `.` or `..` component.
+    if canonical_path(directory.as_bytes()).as_deref() != Some(directory.as_str()) {
+        return None;
+    }
+    let len = usize::try_from(archive.declared_size).ok()?;
+    let container = ContainerEntry::verify(zip, archive.archive_index, len, cache).ok()?;
+    let header = container
+        .read(zip, cache, 0, BRARCHIVE_HEADER_BYTES as u64)
+        .ok()?;
+    let magic = u64::from_le_bytes(header[0..8].try_into().expect("header length"));
+    let count = u32::from_le_bytes(header[8..12].try_into().expect("header length"));
+    let version = u32::from_le_bytes(header[12..16].try_into().expect("header length"));
+    if magic != BRARCHIVE_MAGIC
+        || version != BRARCHIVE_VERSION
+        || count as usize > MAX_ENTRIES_PER_STACK
+    {
+        return None;
+    }
+    let table_len = u64::from(count) * BRARCHIVE_DESCRIPTOR_BYTES as u64;
+    let descriptors = container
+        .read(zip, cache, BRARCHIVE_HEADER_BYTES as u64, table_len)
+        .ok()?;
+    Some(VerifiedBrArchive {
+        archive_index: archive.archive_index,
+        container: Arc::new(container),
+        declared_size: archive.declared_size,
+        directory,
+        descriptors,
+    })
+}
+
+/// Indexes a container's members as logical files, skipping and counting malformed ones.
+///
+/// `admitted` counts ZIP entries plus members. `declared` already includes the container, so
+/// it only grows when members share ranges and together outsize it; an optimized pack thus
+/// meets the same limits as its loose equivalent.
+fn index_brarchive(
+    archive: &VerifiedBrArchive,
     physical: &mut HashMap<Box<str>, EntryIndex>,
     folded: &mut HashMap<String, Box<str>>,
     skipped: &mut usize,
     admitted: &mut usize,
-    caches: &AdmissionCaches,
+    declared: &mut u64,
+    files: &ReadCache,
 ) -> Result<(), AdmissionError> {
-    let (prefix, directory) = brarchive_container(&container.path).expect("container path");
-    let directory = format!("{prefix}{directory}");
-    // Removing the extension can leave an empty, `.` or `..` component.
-    if canonical_path(directory.as_bytes()).as_deref() != Some(directory.as_str()) {
-        *skipped += 1;
-        return Ok(());
-    }
-    let header = match read_zip_prefix(zip, container.archive_index, BRARCHIVE_HEADER_BYTES as u64)
+    let directory = &archive.directory;
+    let content_start = (BRARCHIVE_HEADER_BYTES + archive.descriptors.len()) as u64;
+    let mut member_bytes = 0u64;
+    for descriptor in archive
+        .descriptors
+        .as_chunks::<BRARCHIVE_DESCRIPTOR_BYTES>()
+        .0
     {
-        Ok(header) => header,
-        Err(_) => {
-            *skipped += 1;
-            return Ok(());
-        }
-    };
-    let magic = u64::from_le_bytes(header[0..8].try_into().expect("header length"));
-    let count = u32::from_le_bytes(header[8..12].try_into().expect("header length"));
-    let version = u32::from_le_bytes(header[12..16].try_into().expect("header length"));
-    if magic != BRARCHIVE_MAGIC || version != BRARCHIVE_VERSION {
-        *skipped += 1;
-        return Ok(());
-    }
-    let Ok(count) = usize::try_from(count) else {
-        *skipped += 1;
-        return Ok(());
-    };
-    if count > MAX_ENTRIES_PER_STACK {
-        *skipped += 1;
-        return Ok(());
-    }
-    let table_len = count
-        .checked_mul(BRARCHIVE_DESCRIPTOR_BYTES)
-        .and_then(|bytes| bytes.checked_add(BRARCHIVE_HEADER_BYTES))
-        .ok_or(AdmissionError::TooManyEntries)?;
-    let table = match read_zip_prefix(zip, container.archive_index, table_len as u64) {
-        Ok(table) => table,
-        Err(_) => {
-            *skipped += 1;
-            return Ok(());
-        }
-    };
-    let shared = Arc::new(ContainerEntry::new(
-        container.archive_index,
-        usize::try_from(container.declared_size)
-            .map_err(|_| AdmissionError::DeclaredSizeTooLarge)?,
-        &caches.containers,
-    ));
-    for index in 0..count {
-        let start = BRARCHIVE_HEADER_BYTES + index * BRARCHIVE_DESCRIPTOR_BYTES;
-        let descriptor = &table[start..start + BRARCHIVE_DESCRIPTOR_BYTES];
         let name_len = usize::from(descriptor[0]);
         if name_len > BRARCHIVE_MAX_NAME_BYTES {
             *skipped += 1;
@@ -433,51 +451,47 @@ fn expand_brarchive(
         let field = |range: Range<usize>| {
             u32::from_le_bytes(descriptor[range].try_into().expect("descriptor field"))
         };
-        let offset = field(BRARCHIVE_OFFSET_FIELD);
-        let len = field(BRARCHIVE_LENGTH_FIELD);
+        let offset = content_start + u64::from(field(BRARCHIVE_OFFSET_FIELD));
+        let len = u64::from(field(BRARCHIVE_LENGTH_FIELD));
         if len == 0 {
             // Manifest stubs list names without content; the loose tree supplies the file.
             continue;
         }
-        let Some(end) = (table_len as u64)
-            .checked_add(u64::from(offset))
-            .and_then(|start| start.checked_add(u64::from(len)))
-        else {
-            *skipped += 1;
-            continue;
-        };
-        if end > container.declared_size {
+        if offset + len > archive.declared_size
+            || directory.len() + 1 + name.len() > BRARCHIVE_MAX_PATH_BYTES
+        {
             *skipped += 1;
             continue;
         }
-        if directory.len() + 1 + name.len() > BRARCHIVE_MAX_PATH_BYTES {
-            *skipped += 1;
-            continue;
-        }
-        let logical: Box<str> = format!("{directory}/{name}").into();
         *admitted += 1;
         if *admitted > MAX_ENTRIES_PER_STACK {
             return Err(AdmissionError::TooManyEntries);
         }
-        let loose = folded
-            .insert(logical.to_ascii_lowercase(), logical.clone())
-            .and_then(|previous| physical.remove(previous.as_ref()))
-            .and_then(|previous| previous.loose());
+        member_bytes += len;
+        let logical = format!("{directory}/{name}");
+        // Keep an overridden file's spelling so exact lookups such as the manifest's still match.
+        let path = folded
+            .entry(logical.to_ascii_lowercase())
+            .or_insert_with(|| logical.into())
+            .clone();
         physical.insert(
-            logical,
+            path,
             EntryIndex {
-                archive_index: container.archive_index,
+                archive_index: archive.archive_index,
                 member: Some(MemberRange {
-                    offset: table_len as u64 + u64::from(offset),
-                    container: Arc::clone(&shared),
-                    loose,
+                    offset,
+                    container: Arc::clone(&archive.container),
                 }),
-                uncompressed_size: u64::from(len),
+                uncompressed_size: len,
                 key: None,
-                cached: caches.files.entry(),
+                cached: files.entry(),
             },
         );
     }
+    *declared = declared
+        .checked_add(member_bytes.saturating_sub(archive.declared_size))
+        .filter(|total| *total <= MAX_DECLARED_BYTES_PER_PACK)
+        .ok_or(AdmissionError::DeclaredSizeTooLarge)?;
     Ok(())
 }
 
