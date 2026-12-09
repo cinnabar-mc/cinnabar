@@ -54,6 +54,7 @@ fn filled_map_offhand_compatibility_respects_component_and_version_boundaries() 
     let mut item = entry("minecraft:empty_map");
     item.identifier = identifier.into();
     item.network_id += 10_000;
+    let retail_id = pinned().network_id(identifier).unwrap();
     for (component_based, version, declared, permission, expected) in [
         (false, ItemRegistryVersion::None, false, None, Some(true)),
         (
@@ -87,7 +88,15 @@ fn filled_map_offhand_compatibility_respects_component_and_version_boundaries() 
             facts.get(item.network_id).offhand_provisional,
             expected == Some(true) && !declared
         );
-        assert_eq!(facts.retail_id(item.network_id), None);
+        let native = !component_based
+            && matches!(
+                version,
+                ItemRegistryVersion::None | ItemRegistryVersion::Legacy
+            );
+        assert_eq!(
+            facts.retail_id(item.network_id),
+            native.then_some(retail_id)
+        );
     }
 }
 

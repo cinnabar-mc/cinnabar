@@ -337,19 +337,24 @@ fn remote_palette_omits_unsupplied_vanilla_definitions() {
     let (_, remap) = registries
         .begin_session_custom_blocks(&protocol::CustomBlocks::default())
         .unwrap();
-    for (wire, name) in [
-        (17_713, "minecraft:air"),
-        (3_219, "minecraft:stone"),
-        (10_956, "minecraft:polished_blackstone_bricks"),
-        (21_464, "minecraft:brown_terracotta"),
-        (19_820, "minecraft:gray_concrete"),
+    let palette: Vec<_> = records
+        .iter()
+        .filter(|record| !palette_path::server_defined(record.sequential_id))
+        .collect();
+    for name in [
+        "minecraft:air",
+        "minecraft:stone",
+        "minecraft:polished_blackstone_bricks",
+        "minecraft:brown_terracotta",
+        "minecraft:gray_concrete",
     ] {
-        let resolved = records
+        let wire = palette
             .iter()
-            .find(|record| record.sequential_id == remap.to_internal(wire))
-            .unwrap();
-        assert_eq!(resolved.name.as_ref(), name, "wire block {wire}");
-        assert_eq!(remap.to_wire(resolved.sequential_id), wire);
+            .position(|record| record.name.as_ref() == name)
+            .unwrap() as u32;
+        let internal = palette[wire as usize].sequential_id;
+        assert_eq!(remap.to_internal(wire), internal, "{name}");
+        assert_eq!(remap.to_wire(internal), wire, "{name}");
     }
 }
 

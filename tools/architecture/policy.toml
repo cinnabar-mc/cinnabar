@@ -1938,11 +1938,6 @@ literal = "minecraft:vertical_half"
 reason = "Placement-state schema property names carried by the Experience wire contract."
 
 [[identifier_literal_exceptions]]
-path = "crates/inventory/src/inventory_ledger/item_roles.rs"
-literal = "filled_map"
-reason = "Legacy cartography map identities are absent from the pinned retail carrier; preserve the exact fallback until they can be admitted as item facts."
-
-[[identifier_literal_exceptions]]
 path = "crates/json-ui/src/anim.rs"
 literal = "color"
 reason = "JSON-UI animation property vocabulary."

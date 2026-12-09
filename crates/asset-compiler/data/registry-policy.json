@@ -5174,6 +5174,7 @@
           "minecraft:arrow",
           "minecraft:firework_rocket",
           "minecraft:empty_map",
+          "minecraft:filled_map",
           "minecraft:nautilus_shell"
         ]
       },
