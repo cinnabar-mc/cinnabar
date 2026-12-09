@@ -135,8 +135,7 @@ fn armour_pack() -> Vec<(Box<str>, Vec<u8>)> {
     let baby = pack_entity_compiler::missing_baby_armor_bindings(
         |path| files.iter().any(|(source, _)| source.as_ref() == path),
         documents.iter(),
-    )
-    .unwrap();
+    );
     assert_eq!(baby.len(), 1, "the stock helmet gains one baby branch");
     files.extend(
         baby.into_iter()

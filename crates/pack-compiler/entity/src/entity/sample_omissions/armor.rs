@@ -1,7 +1,41 @@
-//! Completes copper armour from the pack's standard armour definitions and artwork.
+//! Completes copper armour and baby armour branches from the pack's standard armour definitions
+//! and artwork.
 
 use super::*;
 use assets::{facts::ItemTier, item::armour::ItemArmourSlot};
+
+const ARMOUR_TEXTURES: &str = "textures/models/armor/";
+
+/// The wearers that draw dedicated baby armor: babies of mobs that publish
+/// `variable.use_dedicated_baby_armor`. The pinned zombie-family entities set it; the engine-side
+/// rule that turns it on is unverified, so this is the narrowest supported reading.
+const BABY_CONDITION: &str = "variable.use_dedicated_baby_armor && query.is_baby";
+
+/// The items an attachable definition draws: its owner-conditioned `item` keys, else its
+/// identifier.
+fn drawn_items(document: &Value) -> Vec<&str> {
+    let description = &document["minecraft:attachable"]["description"];
+    match description["item"].as_object() {
+        Some(items) => items.keys().map(String::as_str).collect(),
+        None => description["identifier"].as_str().into_iter().collect(),
+    }
+}
+
+/// Whether the pack holds the texture `path` with either raster extension.
+fn has_texture(has_source: &impl Fn(&str) -> bool, path: &str) -> bool {
+    ["png", "tga"]
+        .iter()
+        .any(|extension| has_source(&format!("{path}.{extension}")))
+}
+
+/// The generated source path of the attachable `identifier`.
+fn generated_source(identifier: &str) -> Box<str> {
+    format!(
+        "attachables/_cinnabar/{}.json",
+        identifier.replace(':', "/")
+    )
+    .into()
+}
 
 /// Reuses a standard definition for each missing copper piece, preserving authored overrides.
 pub(super) fn missing_bindings<'a>(
@@ -10,16 +44,7 @@ pub(super) fn missing_bindings<'a>(
 ) -> Result<Vec<(Box<str>, Value)>, AssetError> {
     let facts =
         assets::facts::ItemFacts::builtin().map_err(|_| invalid("item facts are unavailable"))?;
-    let claimed: BTreeSet<&str> = authored
-        .clone()
-        .flat_map(|document| {
-            let description = &document["minecraft:attachable"]["description"];
-            match description["item"].as_object() {
-                Some(items) => items.keys().map(String::as_str).collect::<Vec<_>>(),
-                None => description["identifier"].as_str().into_iter().collect(),
-            }
-        })
-        .collect();
+    let claimed: BTreeSet<&str> = authored.clone().flat_map(drawn_items).collect();
     let mut missing = Vec::new();
     for record in &facts.payload().records {
         if record.fact.tier != Some(ItemTier::Copper)
@@ -36,11 +61,8 @@ pub(super) fn missing_bindings<'a>(
             ItemArmourSlot::Legs => ("leggings", 2),
             ItemArmourSlot::Feet => ("boots", 1),
         };
-        let texture = format!("textures/models/armor/copper_{layer}");
-        if !["png", "tga"]
-            .iter()
-            .any(|extension| has_source(&format!("{texture}.{extension}")))
-        {
+        let texture = format!("{ARMOUR_TEXTURES}copper_{layer}");
+        if !has_texture(&has_source, &texture) {
             continue;
         }
         let Some(template) = authored.clone().find(|document| {
@@ -82,134 +104,72 @@ pub(super) fn missing_bindings<'a>(
                     .expect("the template owns this item");
                 items.insert(record.identifier.to_string(), condition);
             }
-            missing.push((
-                format!(
-                    "attachables/_cinnabar/{}.json",
-                    identifier.replace(':', "/")
-                )
-                .into(),
-                document,
-            ));
+            missing.push((generated_source(&identifier), document));
         }
     }
     Ok(missing)
 }
 
-/// The wearers that draw dedicated baby armor: babies of mobs that publish
-/// `variable.use_dedicated_baby_armor`. The pinned zombie-family entities set it; the engine-side
-/// rule that turns it on is unverified, so this is the narrowest supported reading.
-const BABY_CONDITION: &str = "variable.use_dedicated_baby_armor && query.is_baby";
-const ARMOUR_TEXTURES: &str = "textures/models/armor/";
-
-/// The armour piece a humanoid armour geometry identifier names.
-fn armour_piece(geometry: &str) -> Option<&str> {
-    ["geometry.player.armor.", "geometry.humanoid.armor."]
-        .iter()
-        .find_map(|family| geometry.strip_prefix(family))
-        .filter(|piece| !piece.is_empty() && !piece.contains('.'))
-}
-
-/// The pack texture holding `path` with either raster extension.
-fn has_texture(has_source: &impl Fn(&str) -> bool, path: &str) -> bool {
-    ["png", "tga"]
-        .iter()
-        .any(|extension| has_source(&format!("{path}.{extension}")))
-}
-
-/// Baby artwork beside an adult armour layer texture such as `textures/models/armor/iron_1`.
-/// Chainmail and turtle armor use different material names in the baby artwork.
-fn baby_texture(has_source: &impl Fn(&str) -> bool, adult: &str) -> Option<String> {
-    let (stem, layer) = adult.strip_prefix(ARMOUR_TEXTURES)?.rsplit_once('_')?;
-    if layer.is_empty() || !layer.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    let material = match stem {
-        "chain" => "chainmail",
-        "turtle" => "turtle_scute",
-        _ => stem,
-    };
-    let path = format!("{ARMOUR_TEXTURES}{material}_baby");
-    has_texture(has_source, &path).then_some(path)
-}
-
-/// Adds a baby branch beside each stock armour definition that lacks one, so a baby wearer of
-/// dedicated-armor mobs draws the pack's baby armor geometry and texture instead of the adult
-/// pieces. The branch is a separate owner-conditioned definition whose default geometry and
-/// texture are the baby ones, under the stock armor controller: the pack's `armor.v2` controller
-/// picks them with a runtime expression that compiles to a selection-only rig, so the choice is
-/// made here once the wearer is known to be a baby. Authored definitions and server packs keep
-/// precedence. Stock definitions are the plain ones whose armor controller has no baby aliases.
-pub(super) fn baby_variants<'a>(
+/// Adds a baby branch beside each stock armour definition, so a baby wearer of a dedicated-armor
+/// mob draws the pack's baby armor geometry and texture instead of the adult pieces. The branch
+/// is a separate owner-conditioned definition whose defaults are the baby resources, under the
+/// stock armor controller: the pack's `armor.v2` controller picks them with a runtime expression
+/// that compiles to a selection-only rig. Stock definitions are the plain ones under
+/// `controller.render.armor`; items an authored definition already gives baby resources keep it.
+/// Only the startup compile adds these: a session pack keeps its own armor definitions.
+pub fn missing_baby_armor_bindings<'a>(
     has_source: impl Fn(&str) -> bool,
     documents: impl Iterator<Item = &'a Value> + Clone,
-) -> Result<Vec<(Box<str>, Value)>, AssetError> {
-    let facts =
-        assets::facts::ItemFacts::builtin().map_err(|_| invalid("item facts are unavailable"))?;
-    let description_of = |document: &'a Value| &document["minecraft:attachable"]["description"];
-    // Items already handling babies, or already given a baby branch, keep their definitions.
-    let mut handled: BTreeSet<&str> = BTreeSet::new();
-    for document in documents.clone() {
-        let description = description_of(document);
-        let items: Vec<&str> = match description["item"].as_object() {
-            Some(items) => items.keys().map(String::as_str).collect(),
-            None => description["identifier"].as_str().into_iter().collect(),
-        };
-        let baby_aware = description["geometry"].get("baby").is_some()
-            || description["textures"].get("baby").is_some()
-            || description["identifier"]
-                .as_str()
-                .is_some_and(|identifier| identifier.ends_with(".baby"));
-        if baby_aware {
-            handled.extend(items);
-        }
-    }
-    let mut missing = Vec::new();
-    for template in documents {
-        let description = description_of(template);
-        let (Some(item), Some(geometry), Some(texture)) = (
-            description["identifier"].as_str(),
-            description["geometry"]["default"].as_str(),
-            description["textures"]["default"].as_str(),
-        ) else {
-            continue;
-        };
-        if description.get("item").is_some()
-            || handled.contains(item)
-            || description["render_controllers"] != serde_json::json!(["controller.render.armor"])
-            || facts
-                .by_identifier(item)
-                .is_none_or(|fact| fact.armour_slot.is_none())
-        {
-            continue;
-        }
-        let Some(piece) = armour_piece(geometry) else {
-            continue;
-        };
-        if !has_source(&format!("models/entity/baby_armor_{piece}.geo.json")) {
-            continue;
-        }
-        let Some(baby) = baby_texture(&has_source, texture) else {
-            continue;
-        };
-        handled.insert(item);
-        let identifier = format!("{item}.baby");
-        let mut document = template.clone();
-        let description = &mut document["minecraft:attachable"]["description"];
-        description["identifier"] = Value::String(identifier.clone());
-        description["item"] = serde_json::json!({(item): BABY_CONDITION});
-        description["geometry"]["default"] =
-            Value::String(format!("geometry.humanoid.baby.armor.{piece}"));
-        description["textures"]["default"] = Value::String(baby);
-        missing.push((
-            format!(
-                "attachables/_cinnabar/{}.json",
-                identifier.replace(':', "/")
-            )
-            .into(),
-            document,
-        ));
-    }
-    Ok(missing)
+) -> Vec<(Box<str>, Value)> {
+    let handled: BTreeSet<&str> = documents
+        .clone()
+        .filter(|document| {
+            let description = &document["minecraft:attachable"]["description"];
+            description["geometry"].get("baby").is_some()
+                || description["textures"].get("baby").is_some()
+        })
+        .flat_map(drawn_items)
+        .collect();
+    documents
+        .filter_map(|template| {
+            let description = &template["minecraft:attachable"]["description"];
+            let item = description["identifier"].as_str()?;
+            if description.get("item").is_some()
+                || handled.contains(item)
+                || description["render_controllers"]
+                    != serde_json::json!(["controller.render.armor"])
+            {
+                return None;
+            }
+            let geometry = description["geometry"]["default"].as_str()?;
+            let piece = ["geometry.player.armor.", "geometry.humanoid.armor."]
+                .iter()
+                .find_map(|family| geometry.strip_prefix(family))?;
+            if !has_source(&format!("models/entity/baby_armor_{piece}.geo.json")) {
+                return None;
+            }
+            let adult = description["textures"]["default"].as_str()?;
+            let (stem, _layer) = adult.strip_prefix(ARMOUR_TEXTURES)?.rsplit_once('_')?;
+            let material = match stem {
+                "chain" => "chainmail",
+                "turtle" => "turtle_scute",
+                stem => stem,
+            };
+            let texture = format!("{ARMOUR_TEXTURES}{material}_baby");
+            if !has_texture(&has_source, &texture) {
+                return None;
+            }
+            let identifier = format!("{item}.baby");
+            let mut document = template.clone();
+            let description = &mut document["minecraft:attachable"]["description"];
+            description["identifier"] = Value::String(identifier.clone());
+            description["item"] = serde_json::json!({(item): BABY_CONDITION});
+            description["geometry"]["default"] =
+                Value::String(format!("geometry.humanoid.baby.armor.{piece}"));
+            description["textures"]["default"] = Value::String(texture);
+            Some((generated_source(&identifier), document))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -370,7 +330,7 @@ mod tests {
         description["item"] = serde_json::json!({"minecraft:iron_helmet":"query.owner_identifier == 'minecraft:player'"});
         let documents = vec![helmet, leggings, turtle, chainmail, player];
         let has_source = |path: &str| BABY_SOURCES.contains(&path);
-        let generated = baby_variants(has_source, documents.iter()).unwrap();
+        let generated = missing_baby_armor_bindings(has_source, documents.iter());
         // Only the plain definitions branch; the player-conditioned one is left alone.
         assert_eq!(generated.len(), 4);
         for (path, document) in &generated {
@@ -398,7 +358,12 @@ mod tests {
                 .find(|original| original["identifier"] == item && original.get("item").is_none())
                 .unwrap();
             // The baby resources are the defaults, so the stock controller draws them directly.
-            let piece = armour_piece(original["geometry"]["default"].as_str().unwrap()).unwrap();
+            let piece = original["geometry"]["default"]
+                .as_str()
+                .unwrap()
+                .rsplit('.')
+                .next()
+                .unwrap();
             assert_eq!(
                 description["geometry"]["default"],
                 format!("geometry.humanoid.baby.armor.{piece}")
@@ -441,26 +406,19 @@ mod tests {
             baby_texture_of("minecraft:chainmail_helmet"),
             "textures/models/armor/chainmail_baby"
         );
-        // Their own output, an item that already handles babies, or any missing baby resource
-        // leaves nothing to add.
-        let mut handled = documents.clone();
-        handled.extend(generated.iter().map(|(_, document)| document.clone()));
-        assert!(
-            baby_variants(has_source, handled.iter())
-                .unwrap()
-                .is_empty()
-        );
+        // An item that already handles babies, or any missing baby resource, gains no branch.
         let mut authored_baby = documents.clone();
         authored_baby[0]["minecraft:attachable"]["description"]["textures"]["baby"] =
             "textures/authored_baby".into();
         assert_eq!(
-            baby_variants(has_source, authored_baby.iter())
-                .unwrap()
-                .len(),
+            missing_baby_armor_bindings(has_source, authored_baby.iter()).len(),
             3
         );
         let without = |missing: &'static str| {
-            baby_variants(|path| path != missing && has_source(path), documents.iter()).unwrap()
+            missing_baby_armor_bindings(
+                |path| path != missing && has_source(path),
+                documents.iter(),
+            )
         };
         assert_eq!(without("models/entity/baby_armor_helmet.geo.json").len(), 1);
         assert_eq!(without("textures/models/armor/iron_baby.png").len(), 2);
@@ -469,6 +427,6 @@ mod tests {
             document["minecraft:attachable"]["description"]["render_controllers"] =
                 serde_json::json!(["controller.render.custom"]);
         }
-        assert!(baby_variants(has_source, server.iter()).unwrap().is_empty());
+        assert!(missing_baby_armor_bindings(has_source, server.iter()).is_empty());
     }
 }
