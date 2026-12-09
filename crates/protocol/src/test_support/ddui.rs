@@ -119,7 +119,11 @@ pub fn custom_form_property() -> DataValue {
                 ),
                 control(
                     "textfield",
-                    vec![("label", text("A text field")), ("text", text("hello"))],
+                    vec![
+                        ("label", text("A text field")),
+                        ("text", text("hello")),
+                        ("disabled", DataValue::Bool(false)),
+                    ],
                 ),
                 control("spacer", vec![]),
                 control(
