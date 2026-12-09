@@ -89,6 +89,7 @@ pub(super) fn drive_mod(
     }
     if let Some(policy) = item_use.as_deref_mut() {
         policy.pulse = false;
+        policy.skip_use_delay = false;
     }
     let user_freelook = gameplay
         .input
@@ -277,45 +278,44 @@ pub(super) fn drive_mod(
         .iter()
         .map(|metadata| metadata.registration.clone())
         .collect();
-    let player_state = gameplay.player_state(
-        (0..extension.hosts.host_count()).any(|index| {
-            let host = extension.hosts.host(index);
-            host.is_active() && host.grants().player_state
-        }),
-        &player_runtime,
-        &ui,
-    );
+    let demand = presentation_facts::FrameDemand::from_hosts(&extension.hosts);
+    let player_state = gameplay
+        .player_state(demand.player_state_snapshot, &player_runtime, &ui)
+        .map(std::sync::Arc::new);
     extension.hosts.set_food_catalog(ui.food_catalog());
-    let world_observation = gameplay.world_observation(&ui);
-    let actor_reads = (0..extension.hosts.host_count()).any(|index| {
-        let host = extension.hosts.host(index);
-        host.is_active() && (host.grants().players || host.grants().entities)
-    });
-    let modules = module_observer.capture(
+    let world_observation = gameplay.world_observation(&ui).map(std::sync::Arc::new);
+    let session_id = world_observation
+        .as_deref()
+        .map(|observation| observation.session);
+    let modules = std::sync::Arc::new(module_observer.capture(
         &gameplay,
         &ui,
-        world_observation.as_ref(),
+        world_observation.as_deref(),
         &player_runtime,
         Some(&interaction),
-        actor_reads,
+        module_observations::ObservationMask {
+            actors: demand.actors,
+            actor_lives: demand.actor_lives,
+            combat: demand.combat,
+            vitals: demand.vitals,
+            motion: demand.motion,
+            ping: demand.ping,
+            world_time: demand.world_time,
+        },
+    ));
+    let chat = frame_rate.cache.chat(demand.chat, session_id, &ui);
+    let fps = demand
+        .fps
+        .then(|| frame_rate.sample(std::time::Instant::now()))
+        .flatten();
+    let sidebar = frame_rate
+        .cache
+        .sidebar(demand.sidebar, session_id, &ui, &mut presentation);
+    terrain.refresh(
+        &mut extension.hosts,
+        &gameplay,
+        world_observation.as_deref(),
     );
-    let chat = if world_observation.is_some() {
-        presentation_facts::chat_snapshot(&ui)
-    } else {
-        Vec::new()
-    };
-    let fps = frame_rate.sample(std::time::Instant::now());
-    let sidebar = world_observation
-        .as_ref()
-        .and_then(|_| presentation.sidebar_snapshot(&ui))
-        .map(|(title, rows)| mod_host::SidebarSnapshot {
-            title,
-            rows: rows
-                .into_iter()
-                .map(|(label, score)| mod_host::SidebarRow { label, score })
-                .collect(),
-        });
-    terrain.refresh(&mut extension.hosts, &gameplay, world_observation.as_ref());
     let (hud_viewport, hud_elements) = presentation.hud_elements();
     let label_metrics = presentation.label_metrics();
     extension
@@ -362,22 +362,23 @@ pub(super) fn drive_mod(
             }
         }
     }
-    multi::run_frame_callbacks(
+    multi::run_shared_frame_callbacks(
         &mut extension.hosts,
-        multi::FrameInput {
+        multi::SharedFrameInput {
             pressed,
             controls: &controls,
             native_editing,
             previous_cues: &previous_cues,
-            player_state: player_state.as_ref(),
-            world_observation: world_observation.as_ref(),
+            player_state,
+            world_observation: world_observation.clone(),
+            modules,
             fps,
-            modules: Some(&modules),
-            sidebar: sidebar.as_ref(),
-            chat: &chat,
+            sidebar,
+            chat,
             chat_events: &chat_events,
             gameplay_facts: gameplay.facts(
                 captured && !absorbed,
+                demand.block_target,
                 cameras.single().ok().map(|(camera, _)| camera),
                 world_observation
                     .as_ref()
@@ -385,6 +386,7 @@ pub(super) fn drive_mod(
                     .and_then(|relayed| relayed.position),
                 world_observation
                     .as_ref()
+                    .filter(|_| demand.damage_shake)
                     .and(damage_shake.as_deref())
                     .and_then(|shake| shake.0),
                 camera
@@ -531,6 +533,9 @@ pub(super) fn drive_mod(
         window.set_cursor_position(Some(point));
     }
     let merged = multi::collect_frame_outputs(&mut extension.hosts);
+    if let Some(policy) = item_use.as_deref_mut() {
+        policy.skip_use_delay = merged.skip_use_delay;
+    }
     if callback_failed || merged.jump_cancel {
         gameplay.synchronize_jump_scope(false, &ui);
     }
@@ -633,12 +638,12 @@ pub(super) fn drive_mod(
         }));
         let [fov_scale, look_scale] = merged.view_scale.unwrap_or([1.0, 1.0]);
         camera.set_view_scale(fov_scale, look_scale);
-        camera.set_view_tilt(
+        camera.set_view_tilt(native_camera::effective_view_tilt(
             merged
                 .view_tilt
-                .or_else(|| native_effects.and_then(|effects| effects.view_tilt))
-                .map(native_camera::view_tilt),
-        );
+                .or_else(|| native_effects.and_then(|effects| effects.view_tilt)),
+            merged.hurt_shake_suppressed,
+        ));
         native_camera.apply(
             &mut camera,
             gameplay.view.as_deref_mut(),

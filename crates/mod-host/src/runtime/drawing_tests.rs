@@ -405,14 +405,14 @@ fn dimension_rebind_invalidates_old_drawing_and_observations_before_callbacks() 
     let geometry = state.create_geometry(mesh(3)).unwrap().unwrap();
     state.render.commit();
     state.world.commands.push("old-world-command".into());
-    state.player_state.world = Some(crate::WorldObservation {
+    state.player_state.world = Some(std::sync::Arc::new(crate::WorldObservation {
         session: 1,
         world: "fixture".into(),
         dimension: 0,
         position: (0., 0., 0.),
         alive: true,
         runtime_id: 1,
-    });
+    }));
     assert!(!host.render().0.retained.is_empty());
     let identity = host.instance.filter_identity;
     host.bind_drawing_world(session, false);

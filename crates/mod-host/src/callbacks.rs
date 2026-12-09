@@ -84,6 +84,24 @@ impl ModHost {
         movement: Option<GameplayMovementSnapshot>,
         controls: ControlFrame,
     ) -> Result<()> {
+        self.frame_with_shared_movement(
+            pressed,
+            snapshot,
+            player_state.map(std::sync::Arc::new),
+            movement,
+            controls,
+        )
+    }
+
+    /// Adds local physics state using a pre-shared player-state handle to avoid multi-mod clones.
+    pub fn frame_with_shared_movement(
+        &mut self,
+        pressed: bool,
+        snapshot: Option<GameplaySnapshot>,
+        player_state: Option<std::sync::Arc<PlayerStateSnapshot>>,
+        movement: Option<GameplayMovementSnapshot>,
+        controls: ControlFrame,
+    ) -> Result<()> {
         self.begin_frame();
         self.instance.release_unrenewable_movement(&controls);
         let result = self.recover_frame_fuel().and_then(|recovered| {
@@ -136,12 +154,32 @@ impl ModHost {
             .observe_presentation(world, fps, sidebar, chat)
     }
 
+    /// Supplies pre-shared `Arc` presentation facts without cloning across loaded mods.
+    pub fn observe_shared_presentation(
+        &mut self,
+        world: Option<std::sync::Arc<WorldObservation>>,
+        fps: Option<f32>,
+        sidebar: Option<std::sync::Arc<SidebarSnapshot>>,
+        chat: std::sync::Arc<[ObservedChatMessage]>,
+    ) -> Result<()> {
+        self.instance
+            .observe_shared_presentation(world, fps, sidebar, chat)
+    }
+
     /// Supplies bounded, session-fenced cosmetic facts for the next callback only.
     pub fn observe_modules(
         &mut self,
         observations: module_observations::ModuleObservations,
     ) -> Result<()> {
         self.instance.observe_modules(observations)
+    }
+
+    /// Supplies pre-shared `Arc` cosmetic facts without cloning across loaded mods.
+    pub fn observe_shared_modules(
+        &mut self,
+        observations: std::sync::Arc<module_observations::ModuleObservations>,
+    ) -> Result<()> {
+        self.instance.observe_shared_modules(observations)
     }
 
     /// Supplies client facts for the next frame callback only; each import checks its grant.

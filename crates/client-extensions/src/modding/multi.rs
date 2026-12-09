@@ -673,6 +673,22 @@ pub struct FrameInput<'a> {
     pub gameplay_facts: mod_host::GameplayFacts,
 }
 
+/// Pre-shared `Arc` frame input avoiding per-mod cloning of snapshots and text vectors.
+pub struct SharedFrameInput<'a> {
+    pub pressed: bool,
+    pub controls: &'a ControlFrame,
+    pub native_editing: Option<usize>,
+    pub previous_cues: &'a [ModCue],
+    pub player_state: Option<std::sync::Arc<PlayerStateSnapshot>>,
+    pub world_observation: Option<std::sync::Arc<mod_host::WorldObservation>>,
+    pub modules: std::sync::Arc<mod_host::module_observations::ModuleObservations>,
+    pub fps: Option<f32>,
+    pub sidebar: Option<std::sync::Arc<mod_host::SidebarSnapshot>>,
+    pub chat: std::sync::Arc<[mod_host::ObservedChatMessage]>,
+    pub chat_events: &'a [ControlEvent],
+    pub gameplay_facts: mod_host::GameplayFacts,
+}
+
 /// Rotates callback execution fairly and merges committed output in load order.
 /// A failing mod is reported and quarantined by its host; the others still run.
 pub fn run_frame(
@@ -685,10 +701,45 @@ pub fn run_frame(
     collect_frame_outputs(runtime)
 }
 
+/// Executes one shared-input frame across active mods using zero-clone `Arc` observations.
+pub fn run_shared_frame(
+    runtime: &mut ModHosts,
+    input: SharedFrameInput<'_>,
+    world: impl FnMut(&ModGrants) -> (Option<GameplaySnapshot>, Option<GameplayMovementSnapshot>),
+    failed: impl FnMut(usize, String),
+) -> Merged {
+    run_shared_frame_callbacks(runtime, input, world, failed);
+    collect_frame_outputs(runtime)
+}
+
 /// Runs observations and guest frames before input filtering and output collection.
 pub fn run_frame_callbacks(
     runtime: &mut ModHosts,
     input: FrameInput<'_>,
+    world: impl FnMut(&ModGrants) -> (Option<GameplaySnapshot>, Option<GameplayMovementSnapshot>),
+    failed: impl FnMut(usize, String),
+) {
+    let shared = SharedFrameInput {
+        pressed: input.pressed,
+        controls: input.controls,
+        native_editing: input.native_editing,
+        previous_cues: input.previous_cues,
+        player_state: input.player_state.cloned().map(std::sync::Arc::new),
+        world_observation: input.world_observation.cloned().map(std::sync::Arc::new),
+        modules: std::sync::Arc::new(input.modules.cloned().unwrap_or_default()),
+        fps: input.fps,
+        sidebar: input.sidebar.cloned().map(std::sync::Arc::new),
+        chat: std::sync::Arc::from(input.chat),
+        chat_events: input.chat_events,
+        gameplay_facts: input.gameplay_facts,
+    };
+    run_shared_frame_callbacks(runtime, shared, world, failed);
+}
+
+/// Runs pre-shared observations and guest frames before input filtering and output collection.
+pub fn run_shared_frame_callbacks(
+    runtime: &mut ModHosts,
+    input: SharedFrameInput<'_>,
     mut world: impl FnMut(&ModGrants) -> (Option<GameplaySnapshot>, Option<GameplayMovementSnapshot>),
     mut failed: impl FnMut(usize, String),
 ) {
@@ -764,16 +815,16 @@ pub fn run_frame_callbacks(
         let player_state = host
             .grants()
             .player_state
-            .then(|| input.player_state.cloned())
+            .then(|| input.player_state.clone())
             .flatten();
-        let observed = host.observe_presentation(
-            input.world_observation.cloned(),
+        let observed = host.observe_shared_presentation(
+            input.world_observation.clone(),
             input.fps,
-            input.sidebar.cloned(),
-            input.chat.to_vec(),
+            input.sidebar.clone(),
+            std::sync::Arc::clone(&input.chat),
         );
         let observed = observed
-            .and_then(|()| host.observe_modules(input.modules.cloned().unwrap_or_default()))
+            .and_then(|()| host.observe_shared_modules(std::sync::Arc::clone(&input.modules)))
             .and_then(|()| host.observe_gameplay(input.gameplay_facts));
         if let Err(error) = observed {
             failed(index, format!("{error:#}"));
@@ -784,9 +835,13 @@ pub fn run_frame_callbacks(
             input.native_editing,
             controls.panel_open,
         ));
-        if let Err(error) =
-            host.frame_with_movement(input.pressed, snapshot, player_state, movement, controls)
-        {
+        if let Err(error) = host.frame_with_shared_movement(
+            input.pressed,
+            snapshot,
+            player_state,
+            movement,
+            controls,
+        ) {
             failed(index, format!("{error:#}"));
         }
         if let Some(error) = host.take_settings_error() {
@@ -824,6 +879,9 @@ pub struct Merged {
     pub perspective: Option<mod_api::native_camera::Perspective>,
     pub view_scale: Option<[f32; 2]>,
     pub view_tilt: Option<mod_api::native_camera::ViewTilt>,
+    pub preserve_view_on_teleport: bool,
+    pub hurt_shake_suppressed: bool,
+    pub skip_use_delay: bool,
     pub delta: Option<CameraDelta>,
     pub time_override: Option<u32>,
     pub weather_override: Option<[f32; 2]>,
@@ -887,6 +945,9 @@ impl Merged {
         self.perspective = self.perspective.or(host.camera_perspective());
         self.view_scale = self.view_scale.or(host.camera_view_scale());
         self.view_tilt = self.view_tilt.or(host.camera_view_tilt());
+        self.preserve_view_on_teleport |= host.preserves_view_on_teleport();
+        self.hurt_shake_suppressed |= host.hurt_shake_suppressed();
+        self.skip_use_delay |= host.skip_use_delay();
         self.time_override = self.time_override.or(host.time_override());
         self.weather_override = self.weather_override.or(host.weather_override());
         self.commands.extend(host.take_commands());

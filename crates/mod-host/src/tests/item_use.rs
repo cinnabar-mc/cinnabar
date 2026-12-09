@@ -122,3 +122,124 @@ fn item_use_import_budget_quarantines_excess_writes() {
     assert!(!host.is_active());
     assert!(!host.use_pulse_requested());
 }
+
+fn load_with_skip_delay(init: &str, frame: &str, item_use: bool) -> (tempfile::TempDir, ModHost) {
+    let package = include_str!("../../../mod-api/wit/extension.wit")
+        .lines()
+        .next()
+        .unwrap()
+        .trim_start_matches("package ")
+        .trim_end_matches(';');
+    let (name, version) = package.split_once('@').unwrap();
+    let item_use_iface = format!("{name}/item-use@{version}");
+    let wat = format!(
+        r#"(component
+  (import "{item_use_iface}" (instance $item-use
+    (export "pulse-use" (func (result (result (error string)))))
+    (export "set-skip-use-delay" (func (param "enabled" bool) (result (result (error string)))))))
+  (alias export $item-use "set-skip-use-delay" (func $set-skip))
+  (core module $memory-module
+    (memory (export "memory") 1)
+    (func (export "realloc") (param i32 i32 i32 i32) (result i32) i32.const 4096))
+  (core instance $mem (instantiate $memory-module))
+  (alias core export $mem "memory" (core memory $memory))
+  (alias core export $mem "realloc" (core func $realloc))
+  (core func $skip-lower (canon lower (func $set-skip) (memory $memory) (realloc $realloc)))
+  (core module $code
+    (import "host" "set-skip" (func $set-skip (param i32 i32)))
+    (import "host" "memory" (memory 1))
+    (global $count (mut i32) (i32.const 0))
+    (func (export "init") {init})
+    (func (export "frame")
+      global.get $count i32.const 1 i32.add global.set $count
+      {frame}))
+  (core instance $host
+    (export "set-skip" (func $skip-lower))
+    (export "memory" (memory $memory)))
+  (core instance $run (instantiate $code (with "host" (instance $host))))
+  (func (export "init") (canon lift (core func $run "init")))
+  (func (export "frame") (canon lift (core func $run "frame"))))"#
+    );
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("skip_delay.wat");
+    std::fs::write(&path, wat).unwrap();
+    let host = ModHost::load_with_grants(
+        &path,
+        ModGrants {
+            item_use,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    (directory, host)
+}
+
+/// Retained `set-skip-use-delay` requires `item_use`, stays active from `init` across frames,
+/// and clears cleanly when disabled, trapped, or reloaded; legacy components without the import
+/// keep loading seamlessly.
+#[test]
+fn skip_use_delay_retains_from_init_and_clears_on_disable_trap_or_reload() {
+    let (_legacy_dir, legacy) = load(CALL_ANY, true);
+    assert_eq!(legacy.observed_imports(), crate::ObservedImports::default());
+
+    let enable_init = "i32.const 1 i32.const 256 call $set-skip";
+    let (_dir, denied) = load_with_skip_delay(enable_init, "", false);
+    assert!(!denied.skip_use_delay());
+
+    let (dir, mut granted) = load_with_skip_delay(
+        enable_init,
+        "global.get $count i32.const 2 i32.eq if i32.const 0 i32.const 256 call $set-skip end",
+        true,
+    );
+    assert!(granted.skip_use_delay(), "enabled cleanly inside init");
+    granted
+        .frame_with_gameplay(false, Some(snapshot()))
+        .unwrap();
+    assert!(
+        granted.skip_use_delay(),
+        "retained without polling in frame"
+    );
+    granted
+        .frame_with_gameplay(false, Some(snapshot()))
+        .unwrap();
+    assert!(!granted.skip_use_delay(), "frame cleared skip_use_delay");
+
+    let (_dir, mut trapping) = load_with_skip_delay(enable_init, "unreachable", true);
+    assert!(trapping.skip_use_delay());
+    assert!(
+        trapping
+            .frame_with_gameplay(false, Some(snapshot()))
+            .is_err()
+    );
+    assert!(!trapping.skip_use_delay());
+
+    std::fs::write(dir.path().join("skip_delay.wat"), source("")).unwrap();
+    assert!(granted.reload_if_changed().unwrap());
+    assert!(!granted.skip_use_delay());
+}
+
+/// Static import inspection detects which optional streams a component actually requests.
+#[test]
+fn observed_imports_tracks_player_state_streams_accurately() {
+    let package = include_str!("../../../mod-api/wit/extension.wit")
+        .lines()
+        .next()
+        .unwrap()
+        .trim_start_matches("package ")
+        .trim_end_matches(';');
+    let (name, version) = package.split_once('@').unwrap();
+    let wat = include_str!("player_state.wat")
+        .replace("$PLAYER_STATE", &format!("{name}/player-state@{version}"))
+        .replace("$INIT", "")
+        .replace("$FRAME", "");
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("player_state.wat");
+    std::fs::write(&path, wat).unwrap();
+    let host = ModHost::load_with_grants(&path, ModGrants::default()).unwrap();
+    let imports = host.observed_imports();
+    assert!(imports.player_state_snapshot);
+    assert!(!imports.actors);
+    assert!(!imports.chat);
+    assert!(!imports.sidebar);
+    assert!(!imports.combat);
+}

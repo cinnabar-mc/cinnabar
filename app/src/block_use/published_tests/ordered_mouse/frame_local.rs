@@ -57,7 +57,10 @@ fn ordered_frame_local_new_use_forgets_the_previous_block_resolution() {
     assert!(world.resource::<BlockUseRuntime>().press_consumed());
     captured.drain();
     item_use_tests::hold_snowball(&mut world);
-    world.insert_resource(crate::item_use::ModItemUsePolicy { pulse: true });
+    world.insert_resource(crate::item_use::ModItemUsePolicy {
+        pulse: true,
+        ..Default::default()
+    });
     mouse_frame(&mut world, MouseButton::Left, &[ButtonState::Pressed]);
     captured.drain();
     tap(&mut world, MouseButton::Right);

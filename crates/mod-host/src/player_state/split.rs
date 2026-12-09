@@ -9,8 +9,8 @@ use std::sync::{
 
 #[derive(Default)]
 pub(super) struct SplitState {
-    pub equipment: Option<Equipment>,
-    pub effects: Option<Effects>,
+    pub equipment: Option<Arc<Equipment>>,
+    pub effects: Option<Arc<Effects>>,
     current: Option<Revisions>,
     observed: bool,
     sequence: Arc<AtomicU64>,
@@ -71,24 +71,24 @@ impl SplitState {
                 || e.offhand != s.offhand
         }) {
             self.equipment_revision = self.next_revision()?;
-            self.equipment = Some(Equipment {
+            self.equipment = Some(Arc::new(Equipment {
                 session: s.session,
                 dimension: s.dimension,
                 selected_slot: s.selected_slot,
                 inventory: s.inventory.clone(),
                 armor: s.armor.clone(),
                 offhand: s.offhand.clone(),
-            });
+            }));
         }
         if self.effects.as_ref().is_none_or(|e| {
             e.session != s.session || e.dimension != s.dimension || e.effects != s.effects
         }) {
             self.effects_revision = self.next_revision()?;
-            self.effects = Some(Effects {
+            self.effects = Some(Arc::new(Effects {
                 session: s.session,
                 dimension: s.dimension,
                 effects: s.effects.clone(),
-            });
+            }));
         }
         self.current = Some(Revisions {
             session: s.session,

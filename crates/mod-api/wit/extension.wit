@@ -965,6 +965,16 @@ interface camera {
     record damage-shake { roll: f32, pitch: f32 }
     /// Requires the camera grant.
     read-damage-shake: func() -> result<option<damage-shake>, string>;
+    /// Retained opt-in policy keeping the local camera yaw and pitch when the server sends a
+    /// `MovePlayer` rotation reset, without needing a synchronous `handle-teleport` export.
+    /// Requires the camera grant; stays active across frames until cleared, trap/quarantine,
+    /// or grant loss. Composes with `handle-teleport` by seeding its default rotation from the
+    /// presented view rather than the server rotation.
+    set-preserve-view-on-teleport: func(enabled: bool) -> result<_, string>;
+    /// Retained opt-in policy suppressing the native hurt camera tilt/shake across frames,
+    /// without polling `set-view-tilt` every frame. Requires the camera grant and non-exclusive
+    /// camera authority; stays active until cleared, trap/quarantine, or grant loss.
+    set-hurt-shake-suppressed: func(enabled: bool) -> result<_, string>;
 }
 
 /// Opt-in item-use policy; requires the explicit item-use grant.
@@ -976,6 +986,11 @@ interface item-use {
     /// one air use per tick from a hotbar slot, still apply. Requires a gameplay frame. An active
     /// action filter receives it as a repeat.
     pulse-use: func() -> result<_, string>;
+    /// Retained opt-in policy removing client-side item/block use delays (air-use rearm,
+    /// attack-to-use holdoff, and held block-use repeat timers) while `enabled` is true.
+    /// Physical input, item cooldowns, inventory validation, and tick admission (at most one
+    /// air use per tick) still apply. Stays active until cleared, trap/quarantine, or grant loss.
+    set-skip-use-delay: func(enabled: bool) -> result<_, string>;
 }
 
 /// Bounded local terrain reads. The queries a callback reads become its subscriptions, which the

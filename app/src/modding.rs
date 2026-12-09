@@ -97,6 +97,13 @@ impl ModRuntime {
         (!self.suspended && self.hosts.has_teleport_handlers()).then_some(&mut self.hosts)
     }
 
+    /// Whether any active, camera-granted mod opts to keep presented yaw/pitch across teleports.
+    pub(crate) fn preserves_view_on_teleport(&self) -> bool {
+        !self.suspended
+            && (0..self.hosts.host_count())
+                .any(|index| self.hosts.host(index).preserves_view_on_teleport())
+    }
+
     /// Starts a runtime with one host and its stable presentation metadata.
     fn new(host: ModHost, metadata: registration::HostMetadata) -> Self {
         Self {

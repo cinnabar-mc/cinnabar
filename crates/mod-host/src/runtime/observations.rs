@@ -11,6 +11,22 @@ impl Instance {
         sidebar: Option<crate::SidebarSnapshot>,
         chat: Vec<crate::ObservedChatMessage>,
     ) -> Result<()> {
+        self.observe_shared_presentation(
+            world.map(Arc::new),
+            fps,
+            sidebar.map(Arc::new),
+            Arc::from(chat),
+        )
+    }
+
+    /// Validates shared presentation observations once and stores shallow `Arc` handles.
+    pub(crate) fn observe_shared_presentation(
+        &mut self,
+        world: Option<Arc<crate::WorldObservation>>,
+        fps: Option<f32>,
+        sidebar: Option<Arc<crate::SidebarSnapshot>>,
+        chat: Arc<[crate::ObservedChatMessage]>,
+    ) -> Result<()> {
         anyhow::ensure!(
             world.as_ref().is_none_or(|w| w.session != 0
                 && !w.world.is_empty()
@@ -66,6 +82,14 @@ impl Instance {
     pub(crate) fn observe_modules(
         &mut self,
         observations: crate::module_observations::ModuleObservations,
+    ) -> Result<()> {
+        self.observe_shared_modules(Arc::new(observations))
+    }
+
+    /// Validates and shares native cosmetic facts via `Arc` across transactions and hosts.
+    pub(crate) fn observe_shared_modules(
+        &mut self,
+        observations: Arc<crate::module_observations::ModuleObservations>,
     ) -> Result<()> {
         crate::module_observations::validate(&observations)?;
         self.store.data_mut().player_state.observations = observations;

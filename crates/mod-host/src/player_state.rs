@@ -8,28 +8,30 @@ use mod_api::{
     PLAYER_STATE_INVENTORY_SLOTS,
 };
 
+use std::sync::Arc;
+
 #[path = "player_state/split.rs"]
 mod split;
 
 #[derive(Default)]
 pub(super) struct PlayerState {
-    pub snapshot: Option<PlayerStateSnapshot>,
-    comparison_snapshot: Option<PlayerStateSnapshot>,
+    pub snapshot: Option<Arc<PlayerStateSnapshot>>,
+    comparison_snapshot: Option<Arc<PlayerStateSnapshot>>,
     comparison_revision: u64,
     current_revision: Option<u64>,
     revision: u64,
     reads: u32,
     selected_slot_reads: u32,
     split: split::SplitState,
-    pub observations: crate::module_observations::ModuleObservations,
-    pub world: Option<crate::WorldObservation>,
+    pub observations: Arc<crate::module_observations::ModuleObservations>,
+    pub world: Option<Arc<crate::WorldObservation>>,
     pub fps: Option<f32>,
-    pub sidebar: Option<crate::SidebarSnapshot>,
-    pub chat: Vec<crate::ObservedChatMessage>,
+    pub sidebar: Option<Arc<crate::SidebarSnapshot>>,
+    pub chat: Arc<[crate::ObservedChatMessage]>,
 }
 
 impl PlayerState {
-    /// Freezes import reads and starts empty writes without copying committed output ownership.
+    /// Freezes import reads via shallow handle clones without copying snapshots or strings per mod.
     pub(super) fn transaction(&self) -> Self {
         Self {
             snapshot: self.snapshot.clone(),
@@ -40,11 +42,11 @@ impl PlayerState {
             reads: 0,
             selected_slot_reads: 0,
             split: self.split.transaction(),
-            observations: self.observations.clone(),
+            observations: Arc::clone(&self.observations),
             world: self.world.clone(),
             fps: self.fps,
             sidebar: self.sidebar.clone(),
-            chat: self.chat.clone(),
+            chat: Arc::clone(&self.chat),
         }
     }
 
@@ -73,7 +75,16 @@ impl PlayerState {
     }
 
     /// Compares validated callback facts with the last snapshot imported by the guest.
+    #[cfg(test)]
     pub fn set_snapshot(&mut self, snapshot: Option<PlayerStateSnapshot>) -> Result<()> {
+        self.set_shared_snapshot(snapshot.map(Arc::new))
+    }
+
+    /// Installs an already-shared snapshot across all active mods without extra cloning.
+    pub fn set_shared_snapshot(
+        &mut self,
+        snapshot: Option<Arc<PlayerStateSnapshot>>,
+    ) -> Result<()> {
         self.split.begin_frame();
         let Some(snapshot) = snapshot else {
             self.snapshot = None;
@@ -102,11 +113,11 @@ impl PlayerState {
 
     /// Removes callback-only presentation data after successful dispatch or revocation.
     pub fn clear_presentation(&mut self) {
-        self.observations = Default::default();
+        self.observations = Arc::default();
         self.world = None;
         self.fps = None;
         self.sidebar = None;
-        self.chat.clear();
+        self.chat = Arc::from([]);
     }
 
     /// Advances an instance-scoped content revision without wrapping the counter.
@@ -356,7 +367,7 @@ impl cinnabar::extension::player_state::Host for State {
         if !self.grants.player_state {
             return Ok(Err("player-state capability denied".into()));
         }
-        Ok(Ok(self.player_state.world.clone()))
+        Ok(Ok(self.player_state.world.as_deref().cloned()))
     }
     fn read_fps(&mut self) -> Result<Result<Option<f32>, String>> {
         self.player_state.read_budget()?;
@@ -370,7 +381,7 @@ impl cinnabar::extension::player_state::Host for State {
         if !self.grants.player_state {
             return Ok(Err("player-state capability denied".into()));
         }
-        Ok(Ok(self.player_state.sidebar.clone()))
+        Ok(Ok(self.player_state.sidebar.as_deref().cloned()))
     }
     fn read_snapshot(&mut self) -> Result<Result<Option<PlayerStateSnapshot>, String>> {
         self.player_state.read_budget()?;
@@ -379,14 +390,14 @@ impl cinnabar::extension::player_state::Host for State {
         }
         if let Some(snapshot) = self.player_state.snapshot.as_ref() {
             if self.player_state.comparison_snapshot.as_ref() != Some(snapshot) {
-                self.player_state.comparison_snapshot = Some(snapshot.clone());
+                self.player_state.comparison_snapshot = Some(Arc::clone(snapshot));
             }
             self.player_state.comparison_revision = self
                 .player_state
                 .current_revision
                 .expect("a current player-state snapshot has a revision");
         }
-        Ok(Ok(self.player_state.snapshot.clone()))
+        Ok(Ok(self.player_state.snapshot.as_deref().cloned()))
     }
 
     fn read_revisions(
@@ -399,7 +410,7 @@ impl cinnabar::extension::player_state::Host for State {
         Ok(Ok(self
             .player_state
             .split
-            .observe(self.player_state.snapshot.as_ref())?))
+            .observe(self.player_state.snapshot.as_deref())?))
     }
 
     fn read_equipment(
@@ -411,12 +422,13 @@ impl cinnabar::extension::player_state::Host for State {
         }
         self.player_state
             .split
-            .observe(self.player_state.snapshot.as_ref())?;
+            .observe(self.player_state.snapshot.as_deref())?;
         Ok(Ok(self
             .player_state
             .split
             .equipment
-            .clone()
+            .as_deref()
+            .cloned()
             .filter(|_| self.player_state.snapshot.is_some())))
     }
 
@@ -429,12 +441,13 @@ impl cinnabar::extension::player_state::Host for State {
         }
         self.player_state
             .split
-            .observe(self.player_state.snapshot.as_ref())?;
+            .observe(self.player_state.snapshot.as_deref())?;
         Ok(Ok(self
             .player_state
             .split
             .effects
-            .clone()
+            .as_deref()
+            .cloned()
             .filter(|_| self.player_state.snapshot.is_some())))
     }
 

@@ -111,7 +111,10 @@ fn attack_and_throw_fixture(enabled: bool) -> (World, client_session::CapturedPa
     ));
     world.insert_resource(input);
     if enabled {
-        world.insert_resource(crate::item_use::ModItemUsePolicy { pulse: true });
+        world.insert_resource(crate::item_use::ModItemUsePolicy {
+            pulse: true,
+            ..Default::default()
+        });
     }
     let press = PressContext {
         refused_destroy: None,
