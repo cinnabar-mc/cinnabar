@@ -53,9 +53,12 @@ impl UiPresentationRuntime {
                 }).collect(),
             ),
             ServerFormModel::NpcDialogue(npc) => (
-                npc.npc_name.to_string(),
-                npc.dialogue.to_string(),
-                npc.buttons.iter().map(|button| Arc::clone(&button.text)).collect(),
+                resolve(&npc.npc_name),
+                resolve(&npc.dialogue),
+                npc.buttons
+                    .iter()
+                    .map(|button| Arc::from(resolve(&button.text)))
+                    .collect(),
             ),
             ServerFormModel::Modal(modal) => (
                 resolve(&modal.title),

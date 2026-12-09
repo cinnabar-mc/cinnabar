@@ -900,7 +900,6 @@ fn resolve(
                 let spec = spec.as_ref()?;
                 let rect: AtlasRect = scene.text_rect(spec.cache_key(), || {
                     sign_text::rasterize(spec, context.font, &mut runtime.layouts)
-                        .unwrap_or_default()
                 })?;
                 Some(SignFace {
                     rect,

@@ -12,6 +12,7 @@ use protocol::ResourcePackHandoff;
 use thiserror::Error;
 
 mod added;
+mod container;
 mod crypto;
 mod dependencies;
 mod fingerprint;

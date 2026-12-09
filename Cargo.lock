@@ -7996,8 +7996,10 @@ name = "resource-pack"
 version = "0.2.1"
 dependencies = [
  "aes",
+ "crc32fast",
  "image",
  "java-resource-pack",
+ "miniz_oxide",
  "pack-json",
  "protocol",
  "rayon",
