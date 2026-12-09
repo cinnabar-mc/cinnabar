@@ -47,9 +47,11 @@ const TAB_LABELS: [&str; 4] = [
     "craftingScreen.tab.items",
 ];
 
-/// The translation key of the heading over the book's list. The search tab names creative's
-/// catalog as items and the survival book as recipes, and names only the craftable ones while
-/// the filter toggle is on, whatever the mode.
+/// The translation key of the heading over the book's list. As in vanilla, the search tab names
+/// creative's catalog as items and the survival book as recipes, and switches to its craftable
+/// key while the raw filter toggle is on, whatever the mode. Vanilla's craftable list also keeps
+/// recipes whose ingredients are only partly held, drawn disabled, so the heading names the
+/// filter rather than promising every row can be crafted.
 fn tab_label_key(tab: InventoryTab, creative: bool, filtering: bool) -> &'static str {
     match crate::container_actions::inventory_tab_ui(tab) {
         Some(SEARCH_TAB) => match (creative, filtering) {
