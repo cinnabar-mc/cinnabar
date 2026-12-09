@@ -33,10 +33,14 @@ func NewInstalled(dir string, next minecraft.ResourcePackCache) *Installed {
 
 // Load returns an installed archive with the key's UUID, version and size, or else defers to the
 // fallback cache. Only regular archives whose size equals the key's are parsed, so a miss costs one
-// directory listing. Unreadable or malformed installed archives are skipped.
+// directory listing. Unreadable or malformed installed archives are skipped, and the scan stops once ctx
+// is done.
 func (c *Installed) Load(ctx context.Context, key minecraft.ResourcePackCacheKey) (*resource.Pack, error) {
 	entries, _ := os.ReadDir(c.dir)
 	for _, entry := range entries {
+		if ctx.Err() != nil {
+			break
+		}
 		if !strings.EqualFold(filepath.Ext(entry.Name()), objectSuffix) {
 			continue
 		}

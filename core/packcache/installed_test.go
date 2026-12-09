@@ -102,6 +102,17 @@ func TestInstalledMissesOtherVersionOrSizeAndFallsBack(t *testing.T) {
 	}
 }
 
+func TestInstalledStopsScanningAfterCancellation(t *testing.T) {
+	dir := t.TempDir()
+	_, key, archive := storedPack(t, uuid.New(), "1.2.3", "installed")
+	writeInstalled(t, dir, "pack.mcpack", archive)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got, err := NewInstalled(dir, nil).Load(ctx, key); err != nil || got != nil {
+		t.Fatalf("cancelled Load = %v, %v; want miss without reading installed archives", got, err)
+	}
+}
+
 func TestInstalledToleratesMissingDirectoryAndFallback(t *testing.T) {
 	_, key, _ := testPack(t, uuid.New(), "1.0.0", "one")
 	installed := NewInstalled(filepath.Join(t.TempDir(), "missing"), nil)
