@@ -7,8 +7,8 @@ import struct
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE_COMMIT = '7e91146842837b2267a8e4d8bf8b8dab5e482970'
-SOURCE_BLOB = '8a6710ade1f60a85391bbb383e979a0bd0cdcf50'
+SOURCE_VERSION = '1.26.70.3'
+SOURCE_SHA256 = 'd1de984c718e1428e4f595d2b4722f3d2049e54e78c4d9dd705e803936c892e7'
 OUTPUT = ROOT / 'crates/pack-compiler/entity/data/spawn-egg-selectors-v2259.json'
 
 
@@ -64,9 +64,9 @@ class NbtReader:
 
 def generated(source):
     """Select spawnable actors and compatibility aliases from checked source facts."""
-    blob = hashlib.sha1(b'blob ' + str(len(source)).encode() + b'\0' + source).hexdigest()
-    if blob != SOURCE_BLOB:
-        raise ValueError('actor identifiers differ from the pinned source blob')
+    digest = hashlib.sha256(source).hexdigest()
+    if digest != SOURCE_SHA256:
+        raise ValueError('actor identifiers differ from the pinned packet payload')
     reader = NbtReader(source)
     if reader.take(1) != b'\x0a' or reader.string():
         raise ValueError('expected an unnamed actor identifier compound')
@@ -80,18 +80,19 @@ def generated(source):
     if len({row[0] for row in selectors}) != len(selectors):
         raise ValueError('ambiguous egg selector')
     target = json.loads((ROOT / 'assets/bedrock-target.json').read_text())
+    if target['server_version'] != SOURCE_VERSION:
+        raise ValueError('actor identifiers do not match the active server version')
     return json.dumps({
         'wire_protocol': target['wire_protocol'],
-        'source': {'repository': 'pmmp/BedrockData', 'commit': SOURCE_COMMIT,
-                   'path': 'entity_identifiers.nbt', 'git_blob': blob,
-                   'sha256': hashlib.sha256(source).hexdigest()},
+        'source': {'server_version': SOURCE_VERSION,
+                   'packet': 'AvailableActorIdentifiers', 'sha256': digest},
         'selectors': selectors,
     }, indent=2) + '\n'
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('source', type=Path, help='existing entity_identifiers.nbt; never copied')
+    parser.add_argument('source', type=Path, help='AvailableActorIdentifiers packet body')
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args()
     text = generated(args.source.read_bytes())

@@ -1,11 +1,9 @@
 {
-  "wire_protocol": 2225,
+  "wire_protocol": 2259,
   "source": {
-    "repository": "pmmp/BedrockData",
-    "commit": "7e91146842837b2267a8e4d8bf8b8dab5e482970",
-    "path": "entity_identifiers.nbt",
-    "git_blob": "8a6710ade1f60a85391bbb383e979a0bd0cdcf50",
-    "sha256": "0717aea8bcab326a3a507cfaa85d6d5e6d8c08b8fb730bd5f3fe6fbb5fd0a718"
+    "server_version": "1.26.70.3",
+    "packet": "AvailableActorIdentifiers",
+    "sha256": "d1de984c718e1428e4f595d2b4722f3d2049e54e78c4d9dd705e803936c892e7"
   },
   "selectors": [
     [
@@ -367,6 +365,10 @@
     [
       153,
       "minecraft:sulfur_cube"
+    ],
+    [
+      155,
+      "minecraft:frostbite"
     ],
     [
       157,
