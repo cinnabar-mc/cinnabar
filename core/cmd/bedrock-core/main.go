@@ -216,9 +216,10 @@ func installProcessDiagnostics(opts options, logger *slog.Logger) {
 	}
 }
 
-// ownedResourcePackCache is a resource-pack cache this process opened and must close.
-type ownedResourcePackCache = packcache.Opened
-
+type ownedResourcePackCache interface {
+	minecraft.ResourcePackCache
+	Close() error
+}
 type resourcePackCacheFactory func(string, ...packcache.Option) (ownedResourcePackCache, error)
 
 func execute(ctx context.Context, args []string, stdout, stderr io.Writer, source sourceFunc, serve serveFunc) int {
@@ -371,22 +372,17 @@ func runWithResourcePackCacheFactory(
 	var resourcePackCache minecraft.ResourcePackCache
 	var closeResourcePackCache func() error
 	if opts.resourcePackCacheDir != "" {
-		// Persistence is optional, and the cache root is leased to one process at a time: the
-		// previous client's core can still hold it when this one starts. The cache therefore keeps
-		// retrying on use instead of staying disabled, and a failed open never fails a join. The
-		// underlying error may contain private paths, so only whether the root was busy is logged.
-		cache := packcache.NewRetrying(func() (packcache.Opened, error) {
+		// The previous core can still hold the lease; never log the open error, which may contain private paths.
+		cache, cacheErr := packcache.NewRetrying(func() (packcache.Opened, error) {
 			return openCache(opts.resourcePackCacheDir, packcache.WithQuota(opts.resourcePackCacheQuota))
-		}, func(available bool, err error) {
-			switch {
-			case available:
-				logger.Info("resource pack cache available")
-			case errors.Is(err, packcache.ErrInUse):
-				logger.Warn("resource pack cache unavailable; continuing without persistent cache", "reason", "in_use")
-			default:
-				logger.Warn("resource pack cache unavailable; continuing without persistent cache", "reason", "error")
-			}
 		})
+		if cacheErr != nil {
+			reason := "error"
+			if errors.Is(cacheErr, packcache.ErrInUse) {
+				reason = "in_use"
+			}
+			logger.Warn("resource pack cache unavailable; continuing without persistent cache", "reason", reason)
+		}
 		resourcePackCache = cache
 		closeResourcePackCache = cache.Close
 	}

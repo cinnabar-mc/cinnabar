@@ -354,8 +354,8 @@ func TestRunUnavailableResourcePackCacheStillStartsProxy(t *testing.T) {
 				func(context.Context, authcache.Config) (oauth2.TokenSource, error) { return nil, nil },
 				func(_ context.Context, cfg proxy.Config) error {
 					serveCalls++
-					if _, err := cfg.ResourcePackCache.Load(context.Background(), minecraft.ResourcePackCacheKey{}); !errors.Is(err, packcache.ErrUnavailable) {
-						t.Fatalf("Load through an unavailable cache = %v, want ErrUnavailable", err)
+					if _, err := cfg.ResourcePackCache.Load(context.Background(), minecraft.ResourcePackCacheKey{}); err == nil {
+						t.Fatal("Load through an unavailable cache succeeded")
 					}
 					return nil
 				},
@@ -378,17 +378,16 @@ func TestRunUnavailableResourcePackCacheStillStartsProxy(t *testing.T) {
 // TestRunResourcePackCacheRecoversWhenTheRootFrees keeps the persistent cache usable after the
 // previous client's core, which held its lease at startup, exits.
 func TestRunResourcePackCacheRecoversWhenTheRootFrees(t *testing.T) {
-	var logs strings.Builder
 	cache := &recoveredResourcePackCacheStub{pack: new(resource.Pack)}
 	opens := 0
 	err := runWithResourcePackCacheFactory(context.Background(), []string{
 		"-socket-dir", "run", "-upstream", "localhost:19132", "-resource-pack-cache-dir", "cache",
-	}, io.Discard, &logs,
+	}, io.Discard, io.Discard,
 		func(context.Context, authcache.Config) (oauth2.TokenSource, error) { return nil, nil },
 		func(_ context.Context, cfg proxy.Config) error {
 			key := minecraft.ResourcePackCacheKey{}
-			if _, err := cfg.ResourcePackCache.Load(context.Background(), key); !errors.Is(err, packcache.ErrUnavailable) {
-				t.Fatalf("Load while the root is held = %v, want ErrUnavailable", err)
+			if _, err := cfg.ResourcePackCache.Load(context.Background(), key); !errors.Is(err, packcache.ErrInUse) {
+				t.Fatalf("Load while the root is held = %v, want ErrInUse", err)
 			}
 			opens = 2 // the previous core exits: later opens succeed
 			if got, err := cfg.ResourcePackCache.Load(context.Background(), key); err != nil || got != cache.pack {
@@ -405,8 +404,8 @@ func TestRunResourcePackCacheRecoversWhenTheRootFrees(t *testing.T) {
 	if err != nil {
 		t.Fatalf("run = %v", err)
 	}
-	if !cache.closed || !strings.Contains(logs.String(), "resource pack cache available") {
-		t.Fatalf("recovered cache closed = %v, logs = %q; want closed on exit and a recovery line", cache.closed, logs.String())
+	if !cache.closed {
+		t.Fatal("recovered cache was not closed on exit")
 	}
 }
 

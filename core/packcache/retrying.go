@@ -3,17 +3,12 @@ package packcache
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"sync"
 
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/resource"
 )
-
-// ErrUnavailable reports that the cache root could not be opened. The next
-// operation on a Retrying cache tries again.
-var ErrUnavailable = errors.New("packcache: cache unavailable")
 
 // Opened is a process-owned cache that must be closed.
 type Opened interface {
@@ -26,64 +21,43 @@ type archiveLender interface {
 	Reference(*resource.Pack) (path string, checksum [32]byte, release func(), err error)
 }
 
-// Retrying is a minecraft.ResourcePackCache that keeps trying to open its
-// cache. The cache root is leased to one process at a time, and a previous
-// client's core can outlive its client for a while, so a failed open must not
-// disable the cache for the rest of the process. While the cache is closed to
-// us, Load and Store report ErrUnavailable and downloads proceed uncached.
+// Retrying is a minecraft.ResourcePackCache that reopens its cache on use while another process holds the root lease.
 type Retrying struct {
-	open    func() (Opened, error)
-	changed func(available bool, err error)
+	open func() (Opened, error)
 
-	mu      sync.Mutex
-	cache   Opened
-	failing bool
-	closed  bool
+	mu     sync.Mutex
+	cache  Opened
+	closed bool // set by Close or by an open failure other than ErrInUse; nothing reopens the cache afterwards
 }
 
-// NewRetrying opens the cache once and returns a cache that retries on later use.
-// changed, which may be nil, runs when opening first fails (available is false, with
-// the cause) and when a later attempt succeeds (available is true). It never runs
-// for an open that succeeds without a preceding failure. It must not call the cache.
-func NewRetrying(open func() (Opened, error), changed func(available bool, err error)) *Retrying {
-	r := &Retrying{open: open, changed: changed}
-	_, _ = r.acquire()
-	return r
+// NewRetrying opens the cache once and returns a cache that, while the root lease is held
+// elsewhere, opens it again on later use. The error is the first open's failure, if any.
+func NewRetrying(open func() (Opened, error)) (*Retrying, error) {
+	r := &Retrying{open: open}
+	_, err := r.acquire()
+	return r, err
 }
 
 // acquire returns the open cache, opening it when it is not open yet.
 func (r *Retrying) acquire() (Opened, error) {
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.closed {
-		r.mu.Unlock()
 		return nil, ErrClosed
 	}
 	if r.cache != nil {
-		cache := r.cache
-		r.mu.Unlock()
-		return cache, nil
+		return r.cache, nil
 	}
 	cache, err := r.open()
 	if err != nil {
-		first := !r.failing
-		r.failing = true
-		r.mu.Unlock()
-		if first && r.changed != nil {
-			r.changed(false, err)
-		}
-		return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
+		r.closed = !errors.Is(err, ErrInUse)
+		return nil, err
 	}
 	r.cache = cache
-	recovered := r.failing
-	r.failing = false
-	r.mu.Unlock()
-	if recovered && r.changed != nil {
-		r.changed(true, nil)
-	}
 	return cache, nil
 }
 
-// Load returns the cached pack, a miss, or ErrUnavailable while the cache cannot be opened.
+// Load returns the cached pack, a miss, or the open error while the cache cannot be opened.
 func (r *Retrying) Load(ctx context.Context, key minecraft.ResourcePackCacheKey) (*resource.Pack, error) {
 	cache, err := r.acquire()
 	if err != nil {
@@ -92,7 +66,7 @@ func (r *Retrying) Load(ctx context.Context, key minecraft.ResourcePackCacheKey)
 	return cache.Load(ctx, key)
 }
 
-// Store persists pack, or returns ErrUnavailable while the cache cannot be opened.
+// Store persists pack, or returns the open error while the cache cannot be opened.
 func (r *Retrying) Store(ctx context.Context, key minecraft.ResourcePackCacheKey, pack *resource.Pack) error {
 	cache, err := r.acquire()
 	if err != nil {
