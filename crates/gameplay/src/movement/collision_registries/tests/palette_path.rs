@@ -199,7 +199,7 @@ fn palette_path(hashed: bool) {
 }
 
 /// Reports whether an internal state requires a server definition in the pinned registry.
-pub(super) fn server_defined(id: u32) -> bool {
+fn server_defined(id: u32) -> bool {
     assets::server_defined_blocks().iter().any(|block| {
         (block.first_internal_id..block.first_internal_id + block.state_count).contains(&id)
     })
