@@ -372,6 +372,18 @@ fn damage_component_keeps_only_whole_nonnegative_values() {
 }
 
 #[test]
+fn damage_falls_back_to_item_properties_below_the_component() {
+    let damage = |entries: &[Vec<u8>]| {
+        let payload = compound("", &[compound("components", entries)]);
+        parse_components(&payload).unwrap().damage
+    };
+    let properties = compound("item_properties", &[int("damage", 6)]);
+    let component = compound("minecraft:damage", &[int("value", 4)]);
+    assert_eq!(damage(std::slice::from_ref(&properties)), Some(6));
+    assert_eq!(damage(&[properties, component]), Some(4));
+}
+
+#[test]
 fn food_classification_uses_the_food_component() {
     let food = compound(
         "",

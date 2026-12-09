@@ -291,22 +291,13 @@ impl ArmourMaterial {
         }
     }
 
-    /// Armour toughness each piece of this material adds; the same for player and mount armour.
+    /// Toughness and tenths of full knockback resistance each piece of player or mount armour adds.
     #[must_use]
-    pub const fn toughness(self) -> u32 {
+    pub const fn toughness_and_knockback_resistance(self) -> (u32, u32) {
         match self {
-            Self::Diamond => 2,
-            Self::Netherite => 3,
-            Self::Leather | Self::Iron | Self::Gold | Self::Copper => 0,
-        }
-    }
-
-    /// Knockback resistance each piece adds, in percent of full resistance.
-    #[must_use]
-    pub const fn knockback_resistance_percent(self) -> u32 {
-        match self {
-            Self::Netherite => 10,
-            Self::Leather | Self::Iron | Self::Gold | Self::Diamond | Self::Copper => 0,
+            Self::Diamond => (2, 0),
+            Self::Netherite => (3, 1),
+            Self::Leather | Self::Iron | Self::Gold | Self::Copper => (0, 0),
         }
     }
 
@@ -422,6 +413,30 @@ impl ItemFact {
         } else {
             None
         }
+    }
+
+    /// Melee damage a vanilla weapon or tool adds to the player's base attack of 1, `None` for
+    /// other items and unknown materials.
+    pub fn attack_damage(&self) -> Option<u32> {
+        let wooden = match self.traits {
+            traits if traits.contains(ItemTraits::TRIDENT) => return Some(8),
+            traits if traits.contains(ItemTraits::MACE) => return Some(5),
+            traits if traits.contains(ItemTraits::SWORD) => 4,
+            traits if traits.contains(ItemTraits::AXE) => 3,
+            traits if traits.contains(ItemTraits::PICKAXE) => 2,
+            traits if traits.contains(ItemTraits::HOE) => 2,
+            traits if traits.contains(ItemTraits::SPEAR) => 1,
+            traits if traits.contains(ItemTraits::SHOVEL) => 1,
+            _ => return None,
+        };
+        let material = match self.tier? {
+            ItemTier::Wood | ItemTier::Gold => 0,
+            ItemTier::Stone | ItemTier::Copper => 1,
+            ItemTier::Iron => 2,
+            ItemTier::Diamond => 3,
+            ItemTier::Netherite => 4,
+        };
+        Some(wooden + material)
     }
 
     /// Armour points for player equipment and the horse and nautilus armour materials.
@@ -588,6 +603,49 @@ mod equipment_tests {
             .equipment_material()
     }
 
+    fn attack_damage(identifier: &str) -> Option<u32> {
+        super::super::ItemFacts::builtin()
+            .unwrap()
+            .by_identifier(identifier)?
+            .attack_damage()
+    }
+
+    /// Bedrock's per-material melee table, minus the player's base attack of 1.
+    #[test]
+    fn tools_and_weapons_add_their_bedrock_damage_by_material() {
+        let tiers = [
+            ("wooden", [4, 3, 1, 2, 1, 2]),
+            ("golden", [4, 3, 1, 2, 1, 2]),
+            ("stone", [5, 4, 2, 3, 2, 3]),
+            ("copper", [5, 4, 2, 3, 2, 3]),
+            ("iron", [6, 5, 3, 4, 3, 4]),
+            ("diamond", [7, 6, 4, 5, 4, 5]),
+            ("netherite", [8, 7, 5, 6, 5, 6]),
+        ];
+        let families = ["sword", "axe", "spear", "pickaxe", "shovel", "hoe"];
+        for (tier, expected) in tiers {
+            for (family, expected) in families.iter().zip(expected) {
+                let identifier = format!("minecraft:{tier}_{family}");
+                assert_eq!(attack_damage(&identifier), Some(expected), "{identifier}");
+            }
+        }
+        assert_eq!(attack_damage("minecraft:trident"), Some(8));
+        assert_eq!(attack_damage("minecraft:mace"), Some(5));
+    }
+
+    #[test]
+    fn other_items_add_no_attack_damage() {
+        for identifier in [
+            "minecraft:stick",
+            "minecraft:bow",
+            "minecraft:shears",
+            "minecraft:iron_helmet",
+            "minecraft:fishing_rod",
+        ] {
+            assert_eq!(attack_damage(identifier), None, "{identifier}");
+        }
+    }
+
     #[test]
     fn toughness_and_knockback_resistance_follow_the_material() {
         for (material, toughness, knockback) in [
@@ -596,12 +654,11 @@ mod equipment_tests {
             (ArmourMaterial::Gold, 0, 0),
             (ArmourMaterial::Copper, 0, 0),
             (ArmourMaterial::Diamond, 2, 0),
-            (ArmourMaterial::Netherite, 3, 10),
+            (ArmourMaterial::Netherite, 3, 1),
         ] {
-            assert_eq!(material.toughness(), toughness, "{material:?}");
             assert_eq!(
-                material.knockback_resistance_percent(),
-                knockback,
+                material.toughness_and_knockback_resistance(),
+                (toughness, knockback),
                 "{material:?}"
             );
         }

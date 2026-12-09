@@ -64,10 +64,15 @@ reservation are not claimed complete by this mouse-path fix.
 
 ## Equipment attributes
 
-Equipment tooltips use the pinned language pack's `attribute.modifier.plus.*` and
-`attribute.name.*` translations. Attack damage is the item's addition to the attack
-value. On Bedrock Dedicated Server 26.60.6, standing melee hits on an unequipped
-iron golem dealt one damage with an empty hand and five with a wooden sword.
+Equipment tooltips use the pinned language pack's `attribute.modifier.plus.0` and
+`attribute.name.generic.*` translations. Blue lines follow the enchantments in this
+order: armour, toughness, knockback resistance, tool efficiency, attack damage.
+Knockback resistance is a whole number of tenths, so netherite's 0.1 reads `+1`.
+Sharpness adds 1.25 attack damage per level, rounded down. Efficiency adds its level
+squared plus one to the material's destroy speed.
+
+Attack damage is the item's addition to the attack value. On Bedrock Dedicated
+Server 26.60.6, standing melee hits on an unequipped iron golem dealt one damage with an empty hand and five with a wooden sword.
 Wooden tools, wooden spear, trident and mace also matched the item damage plus
 that base point. Bedrock added armour and toughness tooltips in
 [1.21.111](https://www.minecraft.net/en-us/article/the-copper-age---minecraft--bedrock-edition-1-21-111-changelog)
