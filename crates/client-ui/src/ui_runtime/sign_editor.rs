@@ -156,46 +156,59 @@ impl SignEdit {
         })
     }
 
-    /// Inserts `value` at the cursor when every line it changes, including lines below that
-    /// inherit its formatting, still satisfies `fits`.
-    pub fn insert(&mut self, value: char, mut fits: impl FnMut(&str) -> bool) -> bool {
+    /// Replaces the current line unless that pushes a line past `fits`: the current line when
+    /// it grows, or any line that fitted before, since lines below can inherit its formatting.
+    fn replace_line(&mut self, line: String, mut fits: impl FnMut(&str) -> bool) -> bool {
+        let grows = line.len() > self.lines[self.line].len();
+        let mut lines = self.lines.clone();
+        lines[self.line] = line;
+        let before = self.formatted_lines(&self.lines);
+        let after = self.formatted_lines(&lines);
+        let refused = before
+            .iter()
+            .zip(&after)
+            .enumerate()
+            .any(|(index, (before, after))| {
+                before != after && !fits(after) && (grows && index == self.line || fits(before))
+            });
+        if !refused {
+            self.lines = lines;
+        }
+        !refused
+    }
+
+    /// Inserts `value` at the cursor; `false` when a line would no longer satisfy `fits`.
+    pub fn insert(&mut self, value: char, fits: impl FnMut(&str) -> bool) -> bool {
         if value.is_control() {
             return false;
         }
-        let mut candidate = self.lines.clone();
-        candidate[self.line].insert(self.byte_index(self.column), value);
-        let before = self.formatted_lines(&self.lines);
-        let after = self.formatted_lines(&candidate);
-        if before
-            .iter()
-            .zip(&after)
-            .any(|(before, after)| before != after && !fits(after))
-        {
+        let mut line = self.lines[self.line].clone();
+        line.insert(self.byte_index(self.column), value);
+        if !self.replace_line(line, fits) {
             return false;
         }
-        self.lines = candidate;
         self.line_count = self.line_count.max(self.line + 1);
         self.column += 1;
         true
     }
 
-    pub fn backspace(&mut self) {
-        if self.column == 0 {
-            return;
-        }
-        let end = self.byte_index(self.column);
-        let start = self.byte_index(self.column - 1);
-        self.lines[self.line].replace_range(start..end, "");
-        self.column -= 1;
+    /// Removes the character at `column`; `false` when a line would no longer satisfy `fits`.
+    fn remove(&mut self, column: usize, fits: impl FnMut(&str) -> bool) -> bool {
+        let mut line = self.lines[self.line].clone();
+        line.replace_range(self.byte_index(column)..self.byte_index(column + 1), "");
+        self.replace_line(line, fits)
     }
 
-    pub fn delete(&mut self) {
-        if self.column >= self.line_chars() {
-            return;
+    pub fn backspace(&mut self, fits: impl FnMut(&str) -> bool) {
+        if self.column > 0 && self.remove(self.column - 1, fits) {
+            self.column -= 1;
         }
-        let start = self.byte_index(self.column);
-        let end = self.byte_index(self.column + 1);
-        self.lines[self.line].replace_range(start..end, "");
+    }
+
+    pub fn delete(&mut self, fits: impl FnMut(&str) -> bool) {
+        if self.column < self.line_chars() {
+            self.remove(self.column, fits);
+        }
     }
 
     pub fn left(&mut self) {

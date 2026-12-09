@@ -29,9 +29,9 @@ fn insertion_respects_the_width_predicate_and_cursor_moves_across_lines() {
     assert_eq!(edit.cursor(), (1, 0));
     edit.left();
     assert_eq!(edit.cursor(), (0, 3));
-    edit.backspace();
+    edit.backspace(|_| true);
     edit.home();
-    edit.delete();
+    edit.delete(|_| true);
     assert_eq!(edit.lines()[0], "b");
     assert!(edit.changed());
 }
@@ -49,7 +49,7 @@ fn the_width_predicate_sees_formatting_inherited_from_lines_above() {
         assert!(edit.insert('§', fits));
         assert_eq!(edit.insert('l', fits), !persist);
         if persist {
-            edit.backspace();
+            edit.backspace(|_| true);
         }
         edit.down();
         let mut seen = Vec::new();
@@ -65,6 +65,31 @@ fn the_width_predicate_sees_formatting_inherited_from_lines_above() {
 }
 
 #[test]
+fn removing_a_reset_cannot_widen_a_fitting_line_below() {
+    let mut face = NbtCompound::default();
+    face.insert("Text", NbtValue::String("§lX§r\nfull\noverlong".into()));
+    face.insert("PersistFormatting", NbtValue::Byte(1));
+    let mut root = NbtCompound::default();
+    root.insert("FrontText", NbtValue::Compound(face));
+    let mut edit = SignEdit::new([1, 2, 3], true, root);
+    let fits =
+        |line: &str| !line.contains("overlong") && !(line.contains("§l") && line.contains("full"));
+    edit.end();
+    edit.backspace(fits);
+    assert_eq!(edit.lines()[0], "§lX§r");
+    assert_eq!(edit.cursor(), (0, 5));
+    edit.left();
+    edit.delete(fits);
+    assert_eq!(edit.lines()[0], "§lX§r");
+    edit.down();
+    edit.down();
+    edit.home();
+    assert!(!edit.insert('!', fits), "an overlong line cannot grow");
+    edit.delete(|_| false);
+    assert_eq!(edit.lines()[2], "verlong", "an overlong line can shrink");
+}
+
+#[test]
 fn enter_advances_until_the_last_line_then_finishes() {
     let mut edit = sign("");
     assert!(!edit.newline() && !edit.newline() && !edit.newline());
@@ -76,10 +101,10 @@ fn enter_advances_until_the_last_line_then_finishes() {
 fn multibyte_characters_edit_by_character() {
     let mut edit = sign("é§");
     edit.end();
-    edit.backspace();
+    edit.backspace(|_| true);
     assert_eq!(edit.lines()[0], "é");
     edit.left();
-    edit.delete();
+    edit.delete(|_| true);
     assert_eq!(edit.lines()[0], "");
 }
 
@@ -256,7 +281,7 @@ fn sign_text_distinguishes_cursor_padding_from_edited_lines() {
     assert!(!edit.changed());
     assert!(edit.insert('é', |_| true));
     assert_eq!(edit.text(), "\n\né");
-    edit.backspace();
+    edit.backspace(|_| true);
     assert_eq!(edit.text(), "\n\n");
     assert!(edit.changed());
 }

@@ -131,6 +131,13 @@ pub(crate) fn drive_sign_editor(
             let Some(edit) = runtime.sign_editor_mut().active_mut() else {
                 break;
             };
+            let wrap_pixels = edit.look().wrap_pixels();
+            let mut fits = |line: &str| match (font.as_deref(), measure.as_deref_mut()) {
+                (Some(font), Some(measure)) => measure
+                    .line_width_design_pixels(&font.0, line)
+                    .is_some_and(|width| width <= wrap_pixels as f32),
+                _ => line.chars().count() * FALLBACK_ADVANCE_PIXELS <= wrap_pixels as usize,
+            };
             match event.key_code {
                 KeyCode::Escape => {
                     finish = true;
@@ -141,8 +148,8 @@ pub(crate) fn drive_sign_editor(
                     finish |= last_line;
                     explicit_finish |= last_line;
                 }
-                KeyCode::Backspace => edit.backspace(),
-                KeyCode::Delete => edit.delete(),
+                KeyCode::Backspace => edit.backspace(fits),
+                KeyCode::Delete => edit.delete(fits),
                 KeyCode::ArrowLeft => edit.left(),
                 KeyCode::ArrowRight => edit.right(),
                 KeyCode::ArrowUp => edit.up(),
@@ -150,19 +157,8 @@ pub(crate) fn drive_sign_editor(
                 KeyCode::Home => edit.home(),
                 KeyCode::End => edit.end(),
                 _ => {
-                    let wrap_pixels = edit.look().wrap_pixels();
                     for character in event.text.iter().flat_map(|text| text.chars()) {
-                        edit.insert(character, |line| {
-                            match (font.as_deref(), measure.as_deref_mut()) {
-                                (Some(font), Some(measure)) => measure
-                                    .line_width_design_pixels(&font.0, line)
-                                    .is_some_and(|width| width <= wrap_pixels as f32),
-                                _ => {
-                                    line.chars().count() * FALLBACK_ADVANCE_PIXELS
-                                        <= wrap_pixels as usize
-                                }
-                            }
-                        });
+                        edit.insert(character, &mut fits);
                     }
                 }
             }
