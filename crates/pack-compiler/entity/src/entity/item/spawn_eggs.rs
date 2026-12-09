@@ -14,17 +14,20 @@ use super::*;
 
 type Definitions = BTreeMap<ItemVisualKey, (u32, ItemVisualDefinitionRoute)>;
 
+/// One generic `minecraft:spawn_egg` auxiliary and the actor whose declaration it draws.
+pub type GenericSpawnEggSelector = (u32, Box<str>);
+
 /// Generated from the pinned protocol actor identifiers, not texture atlas positions.
 const GENERIC_EGG_SOURCE: &[u8] = include_bytes!("../../../data/spawn-egg-selectors-v2225.json");
 
 #[derive(serde::Deserialize)]
 struct GenericEggActors {
     wire_protocol: u32,
-    selectors: Vec<(u32, Box<str>)>,
+    selectors: Vec<GenericSpawnEggSelector>,
 }
 
 /// Reads the generated selector facts for the active item protocol.
-fn generic_egg_actors() -> Result<Vec<(u32, Box<str>)>, AssetError> {
+fn generic_egg_actors() -> Result<Vec<GenericSpawnEggSelector>, AssetError> {
     let facts: GenericEggActors = serde_json::from_slice(GENERIC_EGG_SOURCE)
         .map_err(|_| invalid("invalid generated spawn egg selectors"))?;
     if facts.wire_protocol != assets::active_content_registry_protocol() {
@@ -33,6 +36,20 @@ fn generic_egg_actors() -> Result<Vec<(u32, Box<str>)>, AssetError> {
         ));
     }
     Ok(facts.selectors)
+}
+
+/// Every generic `minecraft:spawn_egg` auxiliary and the actor whose declaration it draws.
+///
+/// Session icons publish a pack's actor art under the same auxiliaries, so both readers share
+/// the one generated table.
+pub fn generic_spawn_egg_selectors() -> Result<&'static [GenericSpawnEggSelector], AssetError> {
+    static SELECTORS: std::sync::OnceLock<Box<[GenericSpawnEggSelector]>> =
+        std::sync::OnceLock::new();
+    if let Some(selectors) = SELECTORS.get() {
+        return Ok(selectors);
+    }
+    let facts = generic_egg_actors()?;
+    Ok(SELECTORS.get_or_init(|| facts.into()))
 }
 
 struct ActorEgg {
@@ -49,7 +66,7 @@ pub(super) fn compile(
     texture_data: &Map<String, Value>,
     definitions: &mut Definitions,
 ) -> Result<(), AssetError> {
-    let generic_actors = generic_egg_actors()?;
+    let generic_actors = generic_spawn_egg_selectors()?;
     let supported_version = version(assets::vanilla_source().tag.trim_start_matches('v'))?;
     let registry = assets::item::names::identifiers().collect::<BTreeSet<_>>();
     let mut actors = BTreeMap::<Box<str>, ActorEgg>::new();
@@ -133,7 +150,7 @@ pub(super) fn compile(
     // The retained generic item uses ActorType auxiliaries, not atlas positions.
     // Compatibility selectors use their declared replacement actor when available.
     // These reviewed selectors share the target guard in this module's tests.
-    for (auxiliary, identifier) in &generic_actors {
+    for (auxiliary, identifier) in generic_actors {
         let Some(actor) = assets::facts::pack::rules()
             .superseding_egg(identifier)
             .and_then(|current| actors.get(current))

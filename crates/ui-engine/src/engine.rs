@@ -51,7 +51,6 @@ pub mod screen_cache;
 mod server_form;
 mod sprites;
 pub mod text_paint;
-mod vector_icons;
 mod vector_paths;
 use crate::atlas::ServerAtlas;
 use crate::frame::EngineFrame;
@@ -60,6 +59,11 @@ use crate::textures::{TextureSet, Textures};
 use render::render_with;
 use screen::{CustomDraw, CustomRenderer, PaintError, PaintFrame, ScreenRegistry};
 use text_paint::TextPaint;
+
+/// A snapshot of [`FormEngine::texture_stamp`]; equal stamps mean paints resolve the same
+/// textures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextureStamp(crate::textures::TextureRevision);
 
 pub struct FormEngine {
     assets: Arc<RuntimeUiAssets>,
@@ -248,6 +252,30 @@ impl FormEngine {
         } else {
             ImageUpdate::None
         }
+    }
+
+    /// Starts a frame's texture requests; see
+    /// [`ServerAtlas::begin_frame`](crate::atlas::ServerAtlas::begin_frame).
+    pub fn begin_texture_frame(&mut self) {
+        self.textures.atlas_mut().begin_frame();
+    }
+
+    /// Everything paints resolve textures from, as a value that changes whenever any of it does:
+    /// residency, finished decodes, original sheets, outlines and the installed atlas.
+    pub fn texture_stamp(&self) -> TextureStamp {
+        TextureStamp(self.textures.revision(&self.textures.lock()))
+    }
+
+    /// Whether texture decodes the next paint would collect are waiting; see
+    /// [`ServerAtlas::completions_waiting`](crate::atlas::ServerAtlas::completions_waiting).
+    pub fn texture_completions_waiting(&self) -> bool {
+        self.textures.lock().completions_waiting()
+    }
+
+    /// See [`ServerAtlas::image_work_in_flight`](crate::atlas::ServerAtlas::image_work_in_flight).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn image_work_in_flight(&self) -> bool {
+        self.textures.lock().image_work_in_flight()
     }
 
     /// The atlas page images when they changed since the last call.
@@ -597,7 +625,7 @@ impl Canvas<'_> {
         Ok(id)
     }
 
-    /// Hands `node` to the frame's renderers, then to the engine's own: vector icons, rounded
+    /// Hands `node` to the frame's renderers, then to the engine's own: vector paths, rounded
     /// chrome, fills, messaging art, named profile images, name tags and banners. Others draw
     /// nothing.
     fn custom(
@@ -613,9 +641,6 @@ impl Canvas<'_> {
         let (data, dest) = (node.data, node.dest);
         let alpha = |color: [u8; 4]| node.alpha(color);
         let drawn = match node.renderer {
-            "cinnabar_vector_icon" => self
-                .vector_icon(data, dest, &alpha)
-                .map(|visual| (visual, dest)),
             json_ui::vector_path::RENDERER => self
                 .vector_path(data, dest, &alpha)
                 .map(|visual| (visual, dest)),

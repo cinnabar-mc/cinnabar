@@ -254,6 +254,63 @@ fn ui_index_loads_custom_paths_and_extensions() {
     assert!(catalog.lookup("custom", "inventory").is_some());
 }
 
+/// Indexed definition documents totalling `sizes` MiB of padding, named so they
+/// load in order, with each namespace's `card` control.
+fn padded_definitions(sizes: &[usize]) -> Vec<(String, String)> {
+    sizes
+        .iter()
+        .enumerate()
+        .map(|(i, mib)| {
+            (
+                format!("ui/doc_{i:02}.json"),
+                format!(
+                    r##"{{"namespace":"doc{i}","card":{{"type":"panel","property_bag":{{"#padding":"{}"}}}}}}"##,
+                    "x".repeat(mib * 1024 * 1024)
+                ),
+            )
+        })
+        .collect()
+}
+
+/// The namespaces of `docs` whose `card` reaches the catalog.
+fn loaded_namespaces(docs: &[(String, String)]) -> Vec<usize> {
+    let index = format!(
+        r#"{{"ui_defs":{}}}"#,
+        serde_json::to_string(&docs.iter().map(|(path, _)| path).collect::<Vec<_>>()).unwrap()
+    );
+    let mut files = vec![("ui/_ui_defs.json", index.as_bytes())];
+    files.extend(
+        docs.iter()
+            .map(|(path, text)| (path.as_str(), text.as_bytes())),
+    );
+    let pack = super::collect_server_ui(&files_pack(&files)).unwrap();
+    let mut catalog = json_ui::Catalog::default();
+    catalog.apply_pack(
+        pack.ui_layers[0]
+            .iter()
+            .map(|(name, bytes)| (name.as_str(), bytes.as_slice())),
+    );
+    (0..docs.len())
+        .filter(|i| catalog.lookup(&format!("doc{i}"), "card").is_some())
+        .collect()
+}
+
+/// Generated HUD packs ship more than 16 MiB of definitions, and all of it loads.
+#[test]
+fn ui_definitions_past_sixteen_mib_all_load() {
+    let docs = padded_definitions(&[9, 9, 0]);
+    assert_eq!(loaded_namespaces(&docs), [0, 1, 2]);
+}
+
+/// The stack's definitions stay bounded: a document past the allowance is skipped,
+/// and a later one that still fits loads.
+#[test]
+fn ui_definitions_stop_at_the_stack_allowance() {
+    let mib = super::ui::MAX_SERVER_UI_BYTES / (1024 * 1024);
+    let docs = padded_definitions(&[mib / 2, mib / 2, 0]);
+    assert_eq!(loaded_namespaces(&docs), [0, 2]);
+}
+
 #[test]
 fn ui_index_in_higher_pack_selects_lower_at_prefixed_document() {
     let path = "@behub/components/label.json";
@@ -924,4 +981,71 @@ fn the_overlay_cache_does_not_keep_compiled_blocks_alive() {
     let released = Arc::downgrade(&applied);
     drop(applied);
     assert!(released.upgrade().is_none());
+}
+
+#[test]
+fn collect_server_ui_loads_mixed_case_ui_normalized_uidx_and_gui_sheet() {
+    let view = files_pack(&[
+        (
+            "UI/_ui_defs.json",
+            br#"{"ui_defs":["./custom\\pvp.uidx","ui/hud_screen.json"]}"#,
+        ),
+        (
+            "UI/hud_screen.json",
+            br#"{"namespace":"hud","hotbar_panel@pvp.bar":{}}"#,
+        ),
+        (
+            "custom/pvp.uidx",
+            br#"{"namespace":"pvp","bar":{"type":"panel","size":[182,22]}}"#,
+        ),
+        ("textures/gui/gui.png", b"png-placeholder"),
+    ]);
+    let pack = super::collect_server_ui(&view).expect("server ui pack collected");
+    assert_eq!(pack.ui_layers.len(), 1);
+    assert_eq!(
+        pack.ui_layers[0]
+            .iter()
+            .filter(|(path, _)| path.eq_ignore_ascii_case("ui/hud_screen.json"))
+            .count(),
+        1,
+        "declared and stored paths differing only by case must be read and retained once"
+    );
+    let mut catalog = json_ui::Catalog::from_files([
+        ("ui/_global_variables.json", b"{}".as_slice()),
+        (
+            "ui/_ui_defs.json",
+            br#"{"ui_defs":["ui/hud_screen.json"]}"#.as_slice(),
+        ),
+        (
+            "ui/hud_screen.json",
+            br#"{"namespace":"hud","hotbar_panel":{"type":"panel"}}"#.as_slice(),
+        ),
+    ])
+    .unwrap();
+    for layer in &pack.ui_layers {
+        catalog.apply_pack(
+            layer
+                .iter()
+                .map(|(path, bytes)| (path.as_str(), bytes.as_slice())),
+        );
+    }
+    assert_eq!(
+        catalog
+            .lookup("hud", "hotbar_panel")
+            .unwrap()
+            .base
+            .as_deref(),
+        Some("pvp.bar")
+    );
+    assert_eq!(
+        catalog.lookup("pvp", "bar").unwrap().props["size"],
+        serde_json::json!([182, 22])
+    );
+    assert!(
+        pack.view
+            .as_ref()
+            .unwrap()
+            .read("textures/gui/gui.png")
+            .is_some()
+    );
 }

@@ -4,7 +4,7 @@ mod item;
 use item::{held_item, map_id};
 
 use assets::{
-    banner::{MAX_BANNER_LAYERS, color_linear as banner_color, pattern_texture},
+    banner::{MAX_BANNER_LAYERS, color_unit as banner_color, pattern_texture},
     block_entity_geometry::shulker_color_from_block_name,
     facts::{BlockEntityBacking, BlockEntityMount, BlockEntityRenderer, BlockProperty},
 };
@@ -19,6 +19,7 @@ use render_model::{
 use world::NbtCompound;
 
 use super::{sign_text::SignTextSpec, state::BlockState};
+use client_ui::ui_runtime::sign_editor::{HANGING_WRAP_PIXELS, STANDING_WRAP_PIXELS};
 
 const DEFAULT_SIGN_COLOR: i32 = -0x1000000;
 
@@ -93,7 +94,11 @@ pub(super) enum Template {
         active: bool,
         hunting: bool,
     },
-    Beacon,
+    /// A beacon draws its beam when active. A server that reports `Levels` decides that itself;
+    /// one that omits it (Bedrock Dedicated Server) leaves the client to read the pyramid.
+    Beacon {
+        levels_reported: bool,
+    },
     Chest(ChestModel),
     Shulker(ShulkerModel),
     /// A piston head, which moves from its reported extension toward its state's end.
@@ -283,8 +288,8 @@ pub(super) fn piston_arm(
     })
 }
 
-/// Keeps visible text and its retained appearance.
-fn sign_face(face: &NbtCompound) -> Option<SignTextSpec> {
+/// Keeps visible text and its retained appearance, wrapping at the board's text width.
+fn sign_face(face: &NbtCompound, wrap_width_pixels: u32) -> Option<SignTextSpec> {
     let spec = SignTextSpec::new(
         face.string("Text")?.to_owned(),
         face.integer("SignTextColor")
@@ -292,7 +297,9 @@ fn sign_face(face: &NbtCompound) -> Option<SignTextSpec> {
             .unwrap_or(DEFAULT_SIGN_COLOR),
         face.boolean("IgnoreLighting").unwrap_or(false),
         face.boolean("HideGlowOutline").unwrap_or(false),
-    );
+        wrap_width_pixels,
+    )
+    .persisting_formatting(face.boolean("PersistFormatting").unwrap_or(false));
     spec.is_visible().then_some(spec)
 }
 
@@ -303,13 +310,20 @@ fn sign(
     nbt: &NbtCompound,
 ) -> Option<Template> {
     let mount = sign_mount(backing, state)?;
+    let wrap_width_pixels = match mount {
+        SignMount::Hanging { .. } | SignMount::HangingWall(_) => HANGING_WRAP_PIXELS,
+        SignMount::Standing { .. } | SignMount::Wall(_) => STANDING_WRAP_PIXELS,
+    };
     let (front, back) = match (nbt.compound("FrontText"), nbt.compound("BackText")) {
         (None, None) => (
             // Pre-1.19.80 signs carry one face's text at the root.
-            sign_face(nbt),
+            sign_face(nbt, wrap_width_pixels),
             None,
         ),
-        (front, back) => (front.and_then(sign_face), back.and_then(sign_face)),
+        (front, back) => (
+            front.and_then(|face| sign_face(face, wrap_width_pixels)),
+            back.and_then(|face| sign_face(face, wrap_width_pixels)),
+        ),
     };
     (front.is_some() || back.is_some()).then_some(Template::Sign { mount, front, back })
 }
@@ -388,7 +402,12 @@ pub(super) fn describe(
                 .unwrap_or(0),
         }),
         BlockEntityRenderer::Beacon => {
-            (nbt.integer("Levels").unwrap_or(0) > 0).then_some(Template::Beacon)
+            let levels = nbt.integer("Levels");
+            levels
+                .is_none_or(|levels| levels > 0)
+                .then_some(Template::Beacon {
+                    levels_reported: levels.is_some(),
+                })
         }
         BlockEntityRenderer::ItemFrame | BlockEntityRenderer::GlowItemFrame => {
             let outward = u8::try_from(state.int("facing_direction")?).ok()?;

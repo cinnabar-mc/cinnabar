@@ -8,8 +8,7 @@ mod tests;
 struct Key {
     trim: render_api::ItemTrim,
     binding: usize,
-    slot: u8,
-    armor_material: Option<assets::facts::ArmourMaterial>,
+    item: TrimItem,
     source: usize,
     size: [u16; 2],
     dye: Option<u32>,
@@ -40,9 +39,72 @@ struct SourceCell {
 #[derive(Default)]
 pub(in crate::ui_runtime::presentation) struct TrimIcons {
     cache: Mutex<Cache>,
+    /// Compositions marked used while recording, in order, so a repeat can mark them again.
+    marks: Mutex<Option<Vec<Key>>>,
+    /// The session's server item components, which declare custom armor's trim support.
+    session_items: Option<Arc<crate::ui_runtime::item_facts::SessionItemComponents>>,
 }
 
+/// What selects one item's trim artwork beyond the stack's trim.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) enum TrimItem {
+    /// Vanilla trimmable armor, whose own armor material darkens a same-material trim.
+    Builtin {
+        slot: assets::ArmorSlot,
+        armor_material: Option<assets::facts::ArmourMaterial>,
+    },
+    /// Server armor tagged `minecraft:trimmable_armors`, worn in `slot`; `icon` says whether it
+    /// declares the icon component its trimmed icon is generated from.
+    Custom {
+        slot: assets::ArmorSlot,
+        art: Arc<protocol::CustomArmorTrim>,
+        icon: bool,
+    },
+}
+
+/// The trim compositions one recording marked used.
+#[derive(Default, PartialEq)]
+pub(in crate::ui_runtime::presentation) struct TrimMarks(Vec<Key>);
+
 impl TrimIcons {
+    /// Starts recording which compositions are marked used, reusing `into`'s storage.
+    pub(in crate::ui_runtime::presentation) fn record_marks(&self, into: TrimMarks) {
+        let mut keys = into.0;
+        keys.clear();
+        *self.marks.lock().unwrap_or_else(|e| e.into_inner()) = Some(keys);
+    }
+
+    /// Ends a recording [`Self::record_marks`] started.
+    pub(in crate::ui_runtime::presentation) fn take_marks(&self) -> TrimMarks {
+        TrimMarks(
+            self.marks
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+                .unwrap_or_default(),
+        )
+    }
+
+    /// Marks the recorded compositions used again, as the calls that marked them would; `false`
+    /// when one is gone, so those calls must run instead.
+    pub(in crate::ui_runtime::presentation) fn mark_again(&self, marks: &TrimMarks) -> bool {
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        if !marks.0.iter().all(|key| cache.images.contains_key(key)) {
+            return false;
+        }
+        for key in &marks.0 {
+            if let Some(image) = cache.images.get_mut(key) {
+                image.used = true;
+            }
+        }
+        true
+    }
+
+    /// Whether composed trim art waits to be repacked into its pages.
+    pub(in crate::ui_runtime::presentation) fn dirty(&self) -> bool {
+        self.cache.lock().unwrap_or_else(|e| e.into_inner()).dirty
+    }
+
     /// Retires unused stack appearances without doing pixel work for unchanged frames.
     pub(in crate::ui_runtime::presentation) fn begin_frame(&self) {
         let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
@@ -54,7 +116,41 @@ impl TrimIcons {
         }
     }
     pub(in crate::ui_runtime::presentation) fn clear(&mut self) {
-        *self = Self::default();
+        let session_items = self.session_items.take();
+        *self = Self {
+            session_items,
+            ..Self::default()
+        };
+    }
+
+    /// Adopts the session's item components; compositions keyed by older facts retire unused.
+    pub(in crate::ui_runtime::presentation) fn observe_session_items(
+        &mut self,
+        items: Option<&Arc<crate::ui_runtime::item_facts::SessionItemComponents>>,
+    ) {
+        self.session_items = items.cloned();
+    }
+
+    /// The armor slot the session's `minecraft:wearable` component names for `identifier`.
+    pub(super) fn wearable_slot(&self, identifier: &str) -> Option<assets::ArmorSlot> {
+        wearable_slot(self.session_items.as_deref()?.get(identifier)?)
+    }
+
+    /// The trim inputs of vanilla trimmable armor, then of the session's trimmable custom armor.
+    /// `None` for any other item.
+    pub(super) fn item(&self, identifier: &str) -> Option<TrimItem> {
+        if let Some(slot) = assets::item::trim::armor_slot(identifier) {
+            return Some(TrimItem::Builtin {
+                slot,
+                armor_material: armor_material(identifier)?,
+            });
+        }
+        let components = self.session_items.as_deref()?.get(identifier)?;
+        Some(TrimItem::Custom {
+            slot: wearable_slot(components)?,
+            art: Arc::clone(components.armor_trim.as_ref()?),
+            icon: components.icon.is_some(),
+        })
     }
     pub(in crate::ui_runtime::presentation) fn pages(&self) -> Vec<UiTexturePage> {
         self.cache
@@ -88,54 +184,54 @@ fn armor_material(identifier: &str) -> Option<Option<assets::facts::ArmourMateri
     )
 }
 
-/// Resolves one trim's masks and palettes from the active pack, then the startup carrier;
-/// `binding` supplies authored pattern and palette aliases. `None` for an item that is not
-/// trimmable armor or whose artwork is missing.
+/// Resolves one trim's masks and palettes from the active pack, then the startup carrier.
+/// Vanilla armor applies `binding`'s authored pattern and palette aliases; a custom armor icon
+/// applies its own icon textures, and its worn armor its attachable's aliases. `None` when
+/// artwork is missing or a custom item declares no icon to trim.
 pub(super) fn trim_layers<'a>(
     startup: &'a assets::RuntimeEquipmentCatalog,
     pack: Option<&'a assets::RuntimeEquipmentCatalog>,
     binding: Option<&'a assets::EquipmentBinding>,
-    material: &str,
-    pattern: &str,
-    identifier: &str,
+    trim: &render_api::ItemTrim,
+    item: &TrimItem,
     icon: bool,
 ) -> Option<assets::item::trim::TrimLayers<'a>> {
+    let texture = |path: &str| {
+        pack.and_then(|p| p.texture(path))
+            .or_else(|| startup.texture(path))
+    };
+    let (armor_material, slot) = match item {
+        TrimItem::Custom {
+            art,
+            icon: declared,
+            slot,
+        } if icon => {
+            if !declared {
+                return None;
+            }
+            return assets::item::trim::custom_icon(
+                &trim.material,
+                *slot,
+                art.icon_mask.is_some(),
+                art.icon_palette(assets::item::trim::short_name(&trim.material)),
+                texture,
+            );
+        }
+        TrimItem::Custom { slot, .. } => (None, *slot),
+        TrimItem::Builtin {
+            slot,
+            armor_material,
+        } => (*armor_material, *slot),
+    };
     assets::item::trim::layers(
-        armor_material(identifier)?,
-        material,
-        pattern,
-        assets::item::trim::armor_slot(identifier)?,
-        icon,
-        binding.map(|binding| &binding.resources),
-        |path| {
-            pack.and_then(|p| p.texture(path))
-                .or_else(|| startup.texture(path))
-        },
-    )
-}
-
-/// Composes one trim over `base` with the layers [`trim_layers`] resolves.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn compose_trim(
-    startup: &assets::RuntimeEquipmentCatalog,
-    pack: Option<&assets::RuntimeEquipmentCatalog>,
-    base: &assets::EquipmentTexture,
-    binding: Option<&assets::EquipmentBinding>,
-    trim: &render_api::ItemTrim,
-    identifier: &str,
-    icon: bool,
-    dye: Option<assets::item::trim::Dye>,
-) -> Option<assets::EquipmentTexture> {
-    trim_layers(
-        startup,
-        pack,
-        binding,
+        armor_material,
         &trim.material,
         &trim.pattern,
-        identifier,
+        slot,
         icon,
-    )?
-    .compose(base, dye)
+        binding.map(|binding| &binding.resources),
+        texture,
+    )
 }
 
 impl UiPresentationRuntime {
@@ -183,16 +279,23 @@ impl UiPresentationRuntime {
             Arc::clone(&cell.pixels)
         };
         let startup = self.equipment_catalog.as_deref()?;
-        let binding = startup.binding(identifier)?;
+        let binding = startup.binding(identifier);
+        // Vanilla armor keeps its startup definition; custom armor may have no attachable.
+        if binding.is_none() && assets::item::trim::armor_slot(identifier).is_some() {
+            return None;
+        }
         let trim_binding = self
             .gui_models
             .pack_equipment
             .source
             .as_deref()
             .and_then(|catalog| catalog.binding(identifier))
-            .or(Some(binding));
+            .or(binding);
         let base = assets::EquipmentTexture {
-            identifier: binding.texture.identifier.clone(),
+            identifier: binding.map_or_else(
+                || identifier.into(),
+                |binding| binding.texture.identifier.clone(),
+            ),
             width,
             height,
             rgba8: source,
@@ -249,13 +352,11 @@ impl UiPresentationRuntime {
     ) -> Option<(assets::EquipmentTexture, Option<IconRef>)> {
         let startup = self.equipment_catalog.as_deref()?;
         let pack = self.gui_models.pack_equipment.source.as_deref();
-        let slot = assets::item::trim::armor_slot(identifier)?;
-        let armor_material = armor_material(identifier)?;
+        let item = self.gui_models.trim_icons.item(identifier)?;
         let key = Key {
             trim: trim.clone(),
             binding: binding.map_or(0, |binding| binding as *const _ as usize),
-            slot: slot as u8,
-            armor_material,
+            item,
             source: base.rgba8.as_ptr() as usize,
             size: [base.width, base.height],
             dye,
@@ -268,14 +369,8 @@ impl UiPresentationRuntime {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         if !cache.images.contains_key(&key) {
-            let texture = compose_trim(
-                startup,
-                pack,
+            let texture = trim_layers(startup, pack, binding, trim, &key.item, icon)?.compose(
                 base,
-                binding,
-                trim,
-                identifier,
-                icon,
                 dye.map(|rgb| {
                     let [_, r, g, b] = rgb.to_be_bytes();
                     assets::item::trim::Dye {
@@ -294,6 +389,16 @@ impl UiPresentationRuntime {
                 },
             );
             cache.dirty = true;
+        }
+        if let Some(marks) = self
+            .gui_models
+            .trim_icons
+            .marks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut()
+        {
+            marks.push(key.clone());
         }
         let image = cache.images.get_mut(&key)?;
         image.used = true;
@@ -368,4 +473,12 @@ impl UiPresentationRuntime {
             self.rebuild_dynamic_textures();
         }
     }
+}
+
+/// The armor slot a server item's `minecraft:wearable` component names, if it is an armor slot.
+fn wearable_slot(components: &protocol::ItemComponents) -> Option<assets::ArmorSlot> {
+    components
+        .wearable_slot
+        .as_deref()
+        .and_then(assets::ArmorSlot::from_wearable_slot)
 }

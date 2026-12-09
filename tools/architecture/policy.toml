@@ -2128,11 +2128,6 @@ literal = "scaffolding"
 reason = "Behavior conformance scenario vocabulary selects checked physics fixtures, not runtime block identities."
 
 [[identifier_literal_exceptions]]
-path = "crates/ui-engine/src/engine/vector_icons.rs"
-literal = "sword"
-reason = "Product vector-icon schema token selecting original Cinnabar artwork."
-
-[[identifier_literal_exceptions]]
 path = "crates/ui-screens/src/container_data.rs"
 literal = "_button"
 reason = "JSON-UI crafter widget-name grammar encodes a numeric slot before the button suffix."
@@ -2341,6 +2336,11 @@ reason = "Material declaration grammar suffix for a skinning variant of the same
 path = "crates/protocol/src/item/components.rs"
 literal = "minecraft:digger"
 reason = "Item component key in a server registry entry; it shares its text with the native item tag but names the component, not tag membership."
+
+[[identifier_literal_exceptions]]
+path = "crates/protocol/src/item/armor_trim.rs"
+literal = "minecraft:trimmable_armors"
+reason = "Authored component tag that opts a server item into armor trims, parsed at the assets-free protocol boundary and checked against the pinned tag fixture."
 
 [[crates]]
 name = "cosmetics"

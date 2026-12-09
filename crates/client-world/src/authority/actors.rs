@@ -479,6 +479,22 @@ impl WorldAuthority {
     pub fn ropes_into(&self, partial_tick: f32, ropes: &mut Vec<crate::RopeView>) {
         self.actors.ropes_into(partial_tick, ropes);
     }
+    /// Identifies the actor's snapshot and its rig; see [`crate::ActorPresentationRevision`].
+    pub fn actor_presentation_revision(
+        &self,
+        runtime_id: u64,
+    ) -> Option<crate::ActorPresentationRevision> {
+        self.actors.presentation_revision(runtime_id)
+    }
+    /// Advances whenever the camera rotation or position that actor frame samples read changes.
+    pub fn actor_view_revision(&self) -> u64 {
+        self.actors.view_revision()
+    }
+    /// Whether the actor's sampled render visibility may differ between frames that share its
+    /// presentation revision, for instance with the frame fraction or camera.
+    pub fn actor_visibility_reads_frame(&self, runtime_id: u64) -> bool {
+        self.actors.visibility_reads_frame(runtime_id)
+    }
     /// Borrows one actor rig for presentation.
     pub fn actor_rig(&self, runtime_id: u64) -> Option<ActorRigSnapshot<'_>> {
         self.actors.actor_rig(runtime_id)
@@ -665,7 +681,8 @@ impl WorldAuthority {
             .filter(|actor| actor.runtime_id != self.local_player_runtime_id)
     }
 
-    /// Shares solid bounds for prediction, excluding the local actor and its current mount.
+    /// Shares solid bounds for prediction, excluding the local actor, its current mount and
+    /// its own riders.
     pub fn movement_actor_colliders(&self) -> std::sync::Arc<[crate::ActorCollisionBounds]> {
         self.actors
             .movement_collider_snapshot(self.local_player_runtime_id, self.local_player_unique_id)
@@ -677,6 +694,16 @@ impl WorldAuthority {
         self.actors
             .actors()
             .filter(move |actor| actor.runtime_id != local)
+    }
+    /// Actors the local player's rays may pick: every remote actor except its direct
+    /// passengers. Its own mount is excluded by id.
+    pub fn pick_candidates(&self) -> impl Iterator<Item = &ActorSnapshot> {
+        self.remote_actors()
+            .filter(|actor| !self.rides_local_player(actor.unique_id))
+    }
+    /// Whether the actor is a direct passenger of the local player.
+    pub fn rides_local_player(&self, unique_id: i64) -> bool {
+        self.actors.rides(unique_id, self.local_player_unique_id)
     }
     /// Interaction boxes at the completed simulation pose, before any pending actor ticks.
     pub fn pick_hit_boxes<'a>(&self, actor: &'a ActorSnapshot) -> crate::ActorHitBoxes<'a> {

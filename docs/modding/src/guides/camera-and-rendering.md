@@ -4,7 +4,7 @@ This guide covers the camera policies, the world-space drawing interfaces and th
 
 ## Camera reads and rotation
 
-`gameplay::read_frame` returns the current input-owned frame: session, dimension, eye position, yaw and pitch in actor YXZ radians (yaw left, pitch up), whether attack is held, frame seconds, and remote players' feet positions without names. It needs the `players` or `terrain` grant, and player rows need `players`. `gameplay::read_camera` returns the last rendered camera pose, including third-person and rig offsets. Both return none when gameplay does not own input — in a menu, for instance — so treat none as "not now", not as an error.
+`gameplay::read_frame` returns the current input-owned frame: session, dimension, eye position, yaw and pitch in actor YXZ radians (yaw left, pitch up), and frame seconds. It needs the `players` or `terrain` grant. Nearby players and other actors come from `player_state::read_actors`. `gameplay::read_camera` returns the last rendered camera pose, including third-person and rig offsets. Both return none when gameplay does not own input — in a menu, for instance — so treat none as "not now", not as an error.
 
 `gameplay::rotate(yaw_delta, pitch_delta)` turns the view, in radians. It needs the `camera` grant and a current frame, commits only after the frame returns, and the accumulated change per axis in one callback is capped at `MAX_CAMERA_DELTA_RADIANS` (0.25).
 
@@ -17,6 +17,7 @@ The `camera` interface is opt-in policy that expires unless renewed. All of it n
 | Function | Behaviour |
 | --- | --- |
 | `set_view_tilt` | Adds `roll` and `pitch`, each at most `MAX_VIEW_TILT_DEGREES` (90), to the first-person view where native damage shake applies; `suppress_hurt_shake` removes that shake. Positive pitch turns up. Current frame only, including while a menu owns input; none, omission, unload and failed callbacks restore the native view |
+| `read_perspective` | The player's own perspective, the one their perspective control cycles, before any mod's `set_perspective`, freelook, rig, scripted or death view. None without a streaming world or during a dimension transfer; readable while a menu owns input. A mod that overrides the perspective can watch it to notice the player cycling underneath |
 | `read_damage_shake` | The native damage shake of the last presented view at full strength, in the same degrees, before the player's damage-shake setting or any mod tilt — so a suppressing tilt can redraw it at another intensity |
 | `set_view_scale` | Current-frame FOV and look multipliers, bounded to 0.1..1 and 0.05..1 (`MIN_VIEW_FOV_SCALE`, `MIN_VIEW_LOOK_SCALE`). Renew only during focused, input-owned gameplay; omission restores both without touching saved settings |
 
