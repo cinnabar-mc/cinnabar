@@ -78,7 +78,7 @@ validating the complete private catalog.
 For these rules, a risky change touches network protocol or server-observable timing, authentication, the mod API or its grants, persisted or carrier formats, the updater, threading or GPU resource lifetimes, or a fork's exported API. The rules above on tests, review and merging apply where they say more.
 
 - The `gate` passed to `converge-pr` is `cargo check --tests -p <touched-crate>`, run through your setup's build limiter or remote host. The workspace gate runs once, at merge.
-- Leave out the "Built by" line: the PR body becomes the squash message, which names no agent.
+- Leave out the "Built by" line, overriding the block's last rule: the PR body becomes the squash message, which names no agent.
 - Contributors need no plugin. A maintainer runs the review on their PR.
 
 The block is a copy from [agent-workflows](https://github.com/HashimTheArab/agent-workflows). Edit the rules there, not here: `.github/workflows/agents-block-sync.yml` copies them daily and merges its own PR without a review.
