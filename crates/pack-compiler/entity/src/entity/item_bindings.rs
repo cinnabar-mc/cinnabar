@@ -18,7 +18,7 @@ pub(super) const SOURCE_BYTES: &[u8] =
 
 const RETAIL_SHA256: &str = "360ce4ceddea9cc33cfd5cd35c95e7ddd03a8779917c101b5eaade44a75be418";
 const ATLAS_SHA256: &str = "c67d0a8249c01576b7e575a009fb40d0356c2bc0ea1b39e6e76e2bf51b50de7d";
-const ROUTE_COUNT: usize = 46;
+const ROUTE_COUNT: usize = 47;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

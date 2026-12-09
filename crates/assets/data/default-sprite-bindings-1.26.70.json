@@ -150,6 +150,11 @@
       "atlas_variant": 0
     },
     {
+      "identifier": "minecraft:music_disc_flurry",
+      "default_alias": "record_flurry",
+      "atlas_variant": 0
+    },
+    {
       "identifier": "minecraft:netherite_spear",
       "default_alias": "netherite_spear",
       "atlas_variant": 0

@@ -2,7 +2,16 @@ use super::*;
 
 #[test]
 fn legacy_egg_actor_selectors_require_review_when_the_sample_pin_changes() {
-    assert_eq!(assets::active_content_registry_protocol(), 2259);
+    let target: Value = serde_json::from_str(include_str!(
+        "../../../../../../../assets/bedrock-target.json"
+    ))
+    .unwrap();
+    let selectors: Value = serde_json::from_slice(GENERIC_EGG_SOURCE).unwrap();
+    assert_eq!(selectors["wire_protocol"], target["wire_protocol"]);
+    assert_eq!(
+        selectors["source"]["server_version"],
+        target["server_version"]
+    );
     assert_eq!(
         assets::vanilla_source().commit.as_ref(),
         "8f675ac1018d3c170a8cc1027421275c7867ad2b"

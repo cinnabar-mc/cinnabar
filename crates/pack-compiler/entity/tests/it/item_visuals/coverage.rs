@@ -13,15 +13,9 @@ fn every_registry_item_has_a_presentation_disposition() {
             )
         })
         .collect::<Vec<_>>();
-    assert_eq!(
-        missing,
-        [
-            "minecraft:brittle_ice",
-            "minecraft:ice_ball",
-            "minecraft:ice_crystal",
-            "minecraft:icicle",
-        ],
-        "new item presentation remains unresolved until current pack routes are verified"
+    assert!(
+        missing.is_empty(),
+        "items without a presentation route: {missing:?}"
     );
 }
 
