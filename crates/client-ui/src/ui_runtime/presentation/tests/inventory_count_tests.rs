@@ -710,7 +710,7 @@ fn creative_boots_group_shows_only_its_heading_and_member_shows_stats() {
             &mut runtime,
             &mut presentation,
             Some(stream.authority().inventory_ui()),
-            semantic_input::PerspectiveMode::FirstPerson,
+            true,
             1,
             Default::default(),
         );
