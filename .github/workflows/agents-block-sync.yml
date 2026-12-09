@@ -1,0 +1,33 @@
+name: AGENTS block sync
+
+# Keeps the delivery rules block in AGENTS.md matched to agent-workflows main and merges the change.
+on:
+  schedule:
+    - cron: "17 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency: agents-block-sync
+
+jobs:
+  sync:
+    if: github.repository == 'cinnabar-mc/cinnabar' && github.ref_name == 'dev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: .github
+      - uses: HashimTheArab/agent-workflows/.github/actions/agents-block-sync@32bbe7fc42623c0d686aa4a00a30cf7abac527fc
+      # PRs opened with the workflow token don't start pr-label.yml, and an unlabelled one is announced as new.
+      - name: Label merged sync PRs internal
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh pr list --state merged --limit 30 --json number,headRefName,labels \
+            --jq '.[] | select((.headRefName | startswith("agents-block-sync/")) and .labels == []) | .number' |
+            xargs -rI{} gh pr edit {} --add-label internal
