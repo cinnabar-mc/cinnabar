@@ -15,7 +15,8 @@ const (
 	pingTimeout = 10 * time.Second
 )
 
-// init runs once, before the first request fixes the transport's HTTP/2 settings.
+// init must run before anything clones or wraps http.DefaultTransport; each new HTTP/2 connection
+// reads these settings when it is created.
 func init() {
 	http.DefaultTransport.(*http.Transport).HTTP2 = &http.HTTP2Config{
 		SendPingTimeout: quietBeforePing,
