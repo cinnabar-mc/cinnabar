@@ -64,8 +64,17 @@ impl PlayerInventoryLedger {
         if damages == [0, 0] || !plain_item(first) || !plain_item(second) {
             return None;
         }
+        let mut fresh = vec![0; 10];
+        if self
+            .negotiated_item_entry(first.network_id)?
+            .identifier
+            .as_ref()
+            == assets::facts::VanillaItem::Shield.identifier()
+        {
+            fresh.extend_from_slice(&0i64.to_le_bytes());
+        }
         let extra = protocol::edit_item_extra(
-            &first.extra_data,
+            &fresh,
             &protocol::ItemNbtEdit {
                 damage: Some(i32::try_from(merged_damage(max, damages[0], damages[1])).ok()?),
                 ..Default::default()

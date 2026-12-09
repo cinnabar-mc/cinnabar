@@ -130,6 +130,35 @@ fn two_damaged_copies_combine_into_one_with_merged_durability() {
 }
 
 #[test]
+fn the_repaired_copy_is_a_fresh_stack_holding_only_its_damage() {
+    let worked = ItemNbtEdit {
+        repair_cost: Some(3),
+        ..Default::default()
+    };
+    let session = session_with(
+        [
+            item(1, 101, Some(300), worked.clone()),
+            item(1, 102, Some(350), worked),
+            NetworkItemStack::empty(),
+            NetworkItemStack::empty(),
+        ],
+        true,
+    );
+    let CraftGridMatch::Repair(recipe) = session.crafting_match() else {
+        panic!("two damaged bows repair");
+    };
+    let expected = protocol::edit_item_extra(
+        &[0; 10],
+        &ItemNbtEdit {
+            damage: protocol::item_stack_damage(recipe.output()).map(|damage| damage as i32),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(recipe.output().extra_data, expected);
+}
+
+#[test]
 fn a_copy_without_a_damage_tag_counts_as_undamaged() {
     let session = session_with(bows(Some(100), None), true);
     let matched = session.crafting_match();
