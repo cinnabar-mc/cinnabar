@@ -32,44 +32,27 @@ func NewInstalled(dir string, next minecraft.ResourcePackCache) *Installed {
 }
 
 // Load returns an installed archive with the key's UUID, version and size, or else defers to the
-// fallback cache. Unreadable or malformed installed archives are skipped.
+// fallback cache. Only regular archives whose size equals the key's are parsed, so a miss costs one
+// directory listing. Unreadable or malformed installed archives are skipped.
 func (c *Installed) Load(ctx context.Context, key minecraft.ResourcePackCacheKey) (*resource.Pack, error) {
-	if pack := c.loadInstalled(ctx, key); pack != nil {
-		return pack, nil
+	entries, _ := os.ReadDir(c.dir)
+	for _, entry := range entries {
+		if !strings.EqualFold(filepath.Ext(entry.Name()), objectSuffix) {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || !regularNoLink(info) || uint64(info.Size()) != key.Size {
+			continue
+		}
+		pack, err := resource.ReadPath(filepath.Join(c.dir, entry.Name()))
+		if err == nil && key.Matches(pack) {
+			return pack, nil
+		}
 	}
 	if c.next == nil {
 		return nil, nil
 	}
 	return c.next.Load(ctx, key)
-}
-
-// loadInstalled scans the directory once per offered pack. Only regular archives whose size equals the
-// key's are parsed, so a miss costs one directory listing.
-func (c *Installed) loadInstalled(ctx context.Context, key minecraft.ResourcePackCacheKey) *resource.Pack {
-	if c.dir == "" {
-		return nil
-	}
-	entries, err := os.ReadDir(c.dir)
-	if err != nil {
-		return nil
-	}
-	for _, entry := range entries {
-		if ctx.Err() != nil {
-			return nil
-		}
-		if !strings.EqualFold(filepath.Ext(entry.Name()), objectSuffix) {
-			continue
-		}
-		info, err := entry.Info()
-		if err != nil || !regularNoLink(info) || info.Size() < 0 || uint64(info.Size()) != key.Size {
-			continue
-		}
-		pack, err := resource.ReadPath(filepath.Join(c.dir, entry.Name()))
-		if err == nil && key.Matches(pack) {
-			return pack
-		}
-	}
-	return nil
 }
 
 // Store saves downloaded packs in the fallback cache only.
