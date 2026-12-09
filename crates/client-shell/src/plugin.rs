@@ -9,6 +9,7 @@ pub struct ClientShellPlugin;
 impl Plugin for ClientShellPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<crate::platform_text::KeyboardRequests>()
+            .init_resource::<crate::platform_text::PointerGesture>()
             .init_resource::<menu::MenuClipboard>()
             .init_resource::<client_state::ScreenFocus>()
             .init_resource::<client_state::GameplayScreenControls>()
@@ -65,6 +66,16 @@ impl Plugin for ClientShellPlugin {
         crate::mobile_input::configure(app);
         #[cfg(target_os = "ios")]
         crate::ios_scene::configure(app);
+        // Input hit-tests the drawn frame, so a new inset waits for the next layout. Desktop
+        // windows have no obstructions.
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        app.add_systems(
+            Update,
+            crate::platform_text::update_safe_area
+                .run_if(crate::platform_text::no_touch_held)
+                .after(ClientFrameSet::Interaction)
+                .before(ClientFrameSet::UiPreparation),
+        );
         crate::discord_presence::configure(app);
         fullscreen::recovery::configure(app);
     }

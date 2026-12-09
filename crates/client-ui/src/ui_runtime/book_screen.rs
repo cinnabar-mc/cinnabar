@@ -235,6 +235,7 @@ impl UiRuntime {
     /// Shows a book screen over the world.
     pub fn open_book(&mut self, state: BookState) {
         self.session.screen.container_close_armed = false;
+        self.session.screen.reset_field_keyboard();
         // A new book never inherits the caret of the last one, even with identical text.
         self.session.screen.release_field_editor();
         self.session.screen.book = Some(state);

@@ -606,6 +606,9 @@ impl UiRuntime {
             .ledger_mut()
             .request_personal_close();
         self.session.inventory_open = false;
+        if !self.session.chat_focused && !self.session.chat_editor.as_str().is_empty() {
+            self.note_chat_editor_change();
+        }
         self.session.chat_focused = true;
         UiAuthorityTransition {
             consumes_text: true,
@@ -613,13 +616,24 @@ impl UiRuntime {
         }
     }
 
+    /// Opens the command shortcut with the retained command or a fresh slash.
+    pub fn open_command_chat(&mut self, player_runtime: &mut player_state::PlayerState) {
+        self.open_chat(player_runtime);
+        if !chat_send::trim_chat_input_start(self.chat_editor().as_str()).starts_with('/') {
+            self.replace_chat_editor("/");
+        }
+    }
+
     pub fn close_chat(&mut self) -> UiAuthorityTransition {
-        self.session.chat_focused = false;
         self.session.chat_editor.clear();
+        self.dismiss_chat()
+    }
+
+    /// Returns input to gameplay while retaining unsent text for the next chat activation.
+    pub fn dismiss_chat(&mut self) -> UiAuthorityTransition {
+        self.session.chat_focused = false;
         self.chat_history.clear_navigation();
-        self.session.chat_autocomplete.clear();
-        self.session.chat_usage_hint = None;
-        self.session.pending_chat_autocomplete_request = None;
+        self.clear_chat_completion();
         UiAuthorityTransition {
             consumes_text: false,
             requested_context: InputContext::Gameplay,
@@ -633,6 +647,7 @@ impl UiRuntime {
         authority: Option<client_world::ui_read::InventoryUi<'_>>,
     ) -> UiAuthorityTransition {
         self.session.screen.container_close_armed = false;
+        self.session.screen.reset_field_keyboard();
         self.session.chat_focused = false;
         if player_runtime
             .inventory
@@ -691,6 +706,7 @@ impl UiRuntime {
         player_runtime: &mut player_state::PlayerState,
     ) -> UiAuthorityTransition {
         self.session.screen.container_close_armed = false;
+        self.session.screen.reset_field_keyboard();
         self.session.screen.inventory = None;
         self.session.screen.search_focused = false;
         self.session.screen.anvil_focused = false;
@@ -828,6 +844,7 @@ impl UiRuntime {
             && self.session.inventory_pointer_gui.is_none()
             && screen.hover.is_none()
             && screen.pointer.is_idle()
+            && !screen.text_field_held()
             && (self.inventory_open() || screen.book.is_none())
         {
             return false;
@@ -838,6 +855,7 @@ impl UiRuntime {
         screen.container_scroll_drag = None;
         screen.hover = None;
         screen.pointer.reset();
+        screen.cancel_text_field_press();
         if !open {
             screen.book = None;
         }

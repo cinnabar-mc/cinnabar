@@ -68,6 +68,8 @@ pub struct GuiScaleDrag {
     server_list_touch: Option<u64>,
     scroll_touch: Option<u64>,
     menu_touch: Option<u64>,
+    #[cfg(target_os = "ios")]
+    outside_field_tap: Option<(u64, u64)>,
     editor_touch: Option<touch_editor::Capture>,
     editor_mode: bool,
 }
@@ -789,6 +791,7 @@ pub fn drive_menu_input(
         &mut menu,
         &presentation,
         &touches,
+        &touch_events,
         &mut gui_scale_drag,
         native_settings,
         server_list_owns_pointer,

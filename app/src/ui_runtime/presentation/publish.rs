@@ -200,10 +200,6 @@ pub(crate) fn prepare_ui_runtime(
             return;
         }
     };
-    #[cfg(not(target_arch = "wasm32"))]
-    client_shell::ui_resources::update(&mut presentation, |presentation| {
-        presentation.set_safe_area(client_shell::platform_text::safe_area_insets(dpi_scale))
-    });
     client_shell::ui_resources::update(&mut runtime, |runtime| runtime.expire_hud(now_millis));
     let restart = client_world.dimension_transfer.take_presentation_reset();
     // Startup readiness is not drawn: only the loading stage it settles reaches a frame.

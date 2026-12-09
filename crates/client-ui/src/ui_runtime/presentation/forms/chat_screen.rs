@@ -99,6 +99,11 @@ impl UiPresentationRuntime {
         self.screens.chat.close();
     }
 
+    /// Whether the last frame drew the open chat.
+    pub fn chat_drawn(&self) -> bool {
+        self.screens.chat.drawn()
+    }
+
     /// What a press at the window-logical `position` hits on the open chat.
     pub fn hit_test_chat(&self, position: UiPoint) -> Option<ChatHit> {
         self.screens.chat.hit_test(position)

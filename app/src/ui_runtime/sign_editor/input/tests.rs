@@ -201,3 +201,45 @@ fn the_editor_refuses_lines_the_board_would_wrap() {
         }
     }
 }
+
+/// UIKit supplies Return as text without a physical key.
+#[test]
+fn software_return_advances_the_sign_line() {
+    let unidentified = KeyCode::Unidentified(bevy::input::keyboard::NativeKeyCode::Unidentified);
+    let mut runtime = UiRuntime::new(1);
+    runtime
+        .sign_editor_mut()
+        .open(SignEdit::new([0, 64, 0], true, Default::default()));
+    let mut app = App::new();
+    app.add_message::<KeyboardInput>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<ButtonInput<MouseButton>>()
+        .init_resource::<AccumulatedMouseMotion>()
+        .init_resource::<crate::runtime::world::ClientWorld>()
+        .insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
+            1,
+        )))
+        .insert_resource(UiRuntimeResource(runtime))
+        .insert_resource(UiPresentationResource(
+            UiPresentationRuntime::new(fixture_font()).unwrap(),
+        ))
+        .add_systems(Update, drive_sign_editor);
+    let window = app
+        .world_mut()
+        .spawn((Window::default(), CursorOptions::default(), PrimaryWindow))
+        .id();
+    for text in ["a", "\n", "b", "\r", "c"] {
+        app.world_mut().write_message(KeyboardInput {
+            key_code: unidentified,
+            logical_key: Key::Character(text.into()),
+            state: ButtonState::Pressed,
+            text: Some(text.into()),
+            repeat: false,
+            window,
+        });
+    }
+    app.update();
+    let runtime = app.world().resource::<UiRuntimeResource>();
+    let sign = runtime.sign_editor().active().expect("the sign stays open");
+    assert_eq!(sign.text(), "a\nb\nc");
+}

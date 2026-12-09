@@ -12,7 +12,8 @@ use client_runtime::network::NetworkHandle;
 use client_shell::physical_input::set_cursor_capture;
 
 use crate::ui_runtime::{
-    input_owner::InputOwner, interaction::input_capture::restore_gameplay_input_after_chat,
+    input_owner::InputOwner,
+    interaction::{chat_modifiers::submit_key, input_capture::restore_gameplay_input_after_chat},
 };
 use client_shell::ui_resources::{UiPresentationResource, UiRuntimeResource};
 use client_ui::ui_runtime::{scene_stack::Scene, sign_editor::SignEdit};
@@ -151,7 +152,7 @@ pub(crate) fn drive_sign_editor(
                     finish = true;
                     explicit_finish = true;
                 }
-                KeyCode::Enter | KeyCode::NumpadEnter => {
+                _ if submit_key(event) => {
                     let last_line = edit.newline();
                     finish |= last_line;
                     explicit_finish |= last_line;

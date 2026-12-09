@@ -11,7 +11,10 @@ mod creative;
 mod reader;
 mod window;
 
-pub use reader::{PAGE_TEXT_ORIGIN, PAGE_TEXT_WIDTH, READER_PANEL, reader_buttons, reader_hit};
+pub use reader::{
+    PAGE_TEXT_ORIGIN, PAGE_TEXT_WIDTH, READER_PANEL, SIGNING_NOTE_OFFSET, reader_buttons,
+    reader_hit, reader_text_field, reader_text_hit,
+};
 
 pub use book::{
     BOOK_CELL_SIZE, BOOK_CELLS, BOOK_PANEL, book_hit, book_origin, cell_origin as book_cell_origin,
@@ -58,8 +61,19 @@ pub fn panel_origin(screen: InventoryScreen, gui: [f32; 2]) -> [f32; 2] {
     let size = panel_size(screen);
     [
         ((gui[0] - size[0]) * 0.5).floor(),
-        ((gui[1] - size[1]) * 0.5).floor(),
+        panel_top(size[1], gui[1], launcher::TOUCH_PRIMARY),
     ]
+}
+
+/// Centers a panel vertically. Where a software keyboard can cover the viewport, one too short for
+/// the panel shows its top, which holds the text fields.
+fn panel_top(panel: f32, viewport: f32, software_keyboard: bool) -> f32 {
+    let centered = ((viewport - panel) * 0.5).floor();
+    if software_keyboard {
+        centered.max(0.0)
+    } else {
+        centered
+    }
 }
 
 fn player_slots(x: f32, y: f32) -> impl Iterator<Item = PlacedSlot> {
