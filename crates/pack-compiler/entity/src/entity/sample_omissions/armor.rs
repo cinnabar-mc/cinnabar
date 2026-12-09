@@ -136,6 +136,7 @@ pub(super) fn missing_baby_bindings<'a>(
         })
         .flat_map(drawn_items)
         .collect();
+    let mut generated = BTreeSet::new();
     documents
         .filter_map(|template| {
             let description = &template["minecraft:attachable"]["description"];
@@ -176,6 +177,7 @@ pub(super) fn missing_baby_bindings<'a>(
             description["textures"]["default"] = Value::String(texture);
             Some((generated_source(&identifier), document))
         })
+        .filter(|(source, _)| generated.insert(source.clone()))
         .collect()
 }
 
@@ -446,5 +448,8 @@ mod tests {
                 serde_json::json!(["controller.render.custom"]);
         }
         assert!(missing_baby_bindings(has_source, server.iter()).is_empty());
+        let mut repeated = documents.clone();
+        repeated.push(documents[0].clone());
+        assert_eq!(missing_baby_bindings(has_source, repeated.iter()).len(), 4);
     }
 }
