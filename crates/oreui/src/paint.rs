@@ -783,18 +783,15 @@ impl<'a> Canvas<'a> {
     pub(super) fn end_scroll(&mut self, scroll: Scroll, content: f32) -> Result<(), PaintError> {
         self.clip = scroll.outer;
         let v = scroll.viewport;
-        let height = (v[3] - v[1]).max(0.0);
+        let height = v[3] - v[1];
         let max = (content - height).max(0.0);
         let offset = scroll.offset.min(max);
         let (mut track, mut thumb) = (None, None);
-        let width = self
-            .r(if self.settings_scrollbars { 1.2 } else { 0.6 })
-            .min((v[2] - v[0]).max(0.0));
-        if max > 0.0 && height > 0.0 && width > 0.0 {
+        if max > 0.0 {
+            let width = self.r(if self.settings_scrollbars { 1.2 } else { 0.6 });
             let side = (height * height / content).max(self.r(2.0)).min(height);
-            let travel = (height - side).max(0.0);
-            let top = v[1] + offset / max * travel;
-            let bar = [v[2] - width, top, v[2], (top + side).min(v[3])];
+            let top = v[1] + offset / max * (height - side);
+            let bar = [v[2] - width, top, v[2], top + side];
             if self.settings_scrollbars {
                 let x = v[2] - width * 0.5;
                 self.fill(
@@ -803,41 +800,35 @@ impl<'a> Canvas<'a> {
                 )?;
                 self.fill(bar, super::theme::BORDER)?;
                 let e = self.r(EDGE);
-                if bar[2] - bar[0] > e * 2.0 && bar[3] - bar[1] > e * 2.0 + self.r(0.4) {
-                    self.fill(
-                        [bar[0] + e, bar[1] + e, bar[2] - e, bar[3] - e],
-                        super::theme::NEUTRAL20.fill,
-                    )?;
-                    self.fill(
-                        [bar[0] + e, bar[3] - self.r(0.4) - e, bar[2] - e, bar[3] - e],
-                        [88, 88, 90, 255],
-                    )?;
-                }
+                self.fill(
+                    [bar[0] + e, bar[1] + e, bar[2] - e, bar[3] - e],
+                    super::theme::NEUTRAL20.fill,
+                )?;
+                self.fill(
+                    [bar[0] + e, bar[3] - self.r(0.4) - e, bar[2] - e, bar[3] - e],
+                    [88, 88, 90, 255],
+                )?;
             } else {
                 self.fill(
                     bar,
                     [TEXT_DIMMEST[0], TEXT_DIMMEST[1], TEXT_DIMMEST[2], 160],
                 )?;
             }
-            track = rect(v[2] - width, v[1], v[2], v[3]).ok();
-            if bar[3] > bar[1] {
-                thumb = rect(bar[0], bar[1], bar[2], bar[3]).ok();
-            }
+            track = Some(rect(v[2] - width, v[1], v[2], v[3])?);
+            thumb = Some(rect(bar[0], bar[1], bar[2], bar[3])?);
         }
-        if let Ok(viewport) = rect(v[0], v[1], v[2], v[3]) {
-            self.scrolls.push(ScrollArea {
-                key: scroll.key,
-                viewport,
-                scale: 1.0,
-                offset,
-                max,
-                speed: self.r(6.0),
-                track,
-                thumb,
-                engine: None,
-                draggable: true,
-            });
-        }
+        self.scrolls.push(ScrollArea {
+            key: scroll.key,
+            viewport: rect(v[0], v[1], v[2], v[3])?,
+            scale: 1.0,
+            offset,
+            max,
+            speed: self.r(6.0),
+            track,
+            thumb,
+            engine: None,
+            draggable: true,
+        });
         Ok(())
     }
 }
@@ -875,7 +866,7 @@ mod scroll_tests {
     use std::collections::HashMap;
 
     #[test]
-    fn end_scroll_clamps_thumb_on_tiny_viewports_and_skips_zero_height() {
+    fn end_scroll_keeps_thumb_inside_tiny_and_zero_height_viewports() {
         let (areas, _, _) = paint(HashMap::new(), |canvas| {
             let empty = canvas
                 .begin_scroll("empty", [10.0, 20.0, 200.0, 20.0])
@@ -895,11 +886,9 @@ mod scroll_tests {
         });
         assert_eq!(areas.len(), 3);
         assert_eq!(areas[0].key, "empty");
-        assert!(areas[0].track.is_none());
-        assert!(areas[0].thumb.is_none());
-        for area in &areas[1..] {
-            let thumb = area.thumb.expect("overflowing tiny viewport has a thumb");
-            let track = area.track.expect("overflowing tiny viewport has a track");
+        for area in &areas {
+            let thumb = area.thumb.expect("overflowing viewport has a thumb");
+            let track = area.track.expect("overflowing viewport has a track");
             assert!(thumb.min().y() >= area.viewport.min().y());
             assert!(thumb.max().y() <= area.viewport.max().y());
             assert_eq!(track.min().y(), area.viewport.min().y());

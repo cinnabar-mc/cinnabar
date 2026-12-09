@@ -406,6 +406,20 @@ pub struct LiveEventCard {
 }
 
 impl MenuFeeds {
+    /// Opens the account picker when signed out with stored accounts. Starts a direct sign-in over
+    /// a world, where the picker is unavailable, when the active account's check failed, so it can
+    /// be retried, and when no account is stored.
+    pub fn sign_in_action(&self, auth_state: &AuthState, over_world: bool) -> MenuAction {
+        let stored = !self.accounts.is_empty() || self.license_account;
+        let retry_active =
+            matches!(auth_state, AuthState::Failed(_)) && self.account_active_id.is_some();
+        if stored && !over_world && !retry_active {
+            MenuAction::OpenAccounts
+        } else {
+            MenuAction::StartSignIn
+        }
+    }
+
     /// Show another featured server; its panel opens collapsed.
     pub fn select(&mut self, index: usize) {
         if self.selected_featured != Some(index) {
@@ -746,22 +760,9 @@ impl MenuView {
                     && matches!(self.auth_state, AuthState::Checking | AuthState::Failed(_))))
     }
 
-    /// Whether the launcher already knows at least one saved or ownership account.
-    pub fn has_saved_accounts(&self) -> bool {
-        !self.feeds.accounts.is_empty() || self.feeds.license_account
-    }
-
-    /// Opens the account picker when signed out with stored accounts. Starts a direct sign-in over
-    /// a world, where the picker is unavailable, when the active account's check failed, so it can
-    /// be retried, and when no account is stored.
+    /// The sign-in entry's action for this view; see [`MenuFeeds::sign_in_action`].
     pub fn sign_in_action(&self) -> MenuAction {
-        let retry_active = matches!(self.auth_state, AuthState::Failed(_))
-            && self.feeds.account_active_id.is_some();
-        if self.has_saved_accounts() && !self.over_world && !retry_active {
-            MenuAction::OpenAccounts
-        } else {
-            MenuAction::StartSignIn
-        }
+        self.feeds.sign_in_action(&self.auth_state, self.over_world)
     }
 
     /// Whether the launcher is waiting for Microsoft sign-in or Xbox signup in a browser.

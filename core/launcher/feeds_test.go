@@ -358,24 +358,10 @@ func TestFailedAccountLookupKeepsCachedFeeds(t *testing.T) {
 	}
 }
 
-// A refresh that began before the active account was known cannot fill that account's snapshot.
-func TestRefreshStartedWithoutAccountIsDiscardedAfterAccountClaim(t *testing.T) {
-	f := newFeedFixture(t)
-	var xuid atomic.Value
-	xuid.Store("")
-	homeStarted, releaseHome := make(chan struct{}), make(chan struct{})
-	service := New(Config{
-		Account: testAccount(), ArtworkDir: f.art, CacheFile: f.file,
-		AccountXUID: func(context.Context, *authcache.Account) string { return xuid.Load().(string) },
-		Featured: func(context.Context, *authcache.Account) ([]catalog.FeaturedServer, error) {
-			return []catalog.FeaturedServer{{Name: "Owned"}}, nil
-		},
-		Home: func(context.Context, *authcache.Account, *catalog.MessagingSession, string) (catalog.Home, error) {
-			close(homeStarted)
-			<-releaseHome
-			return catalog.Home{RealmInvites: 7}, nil
-		},
-	})
+// claimDuringHomeRefresh starts a Home refresh while the XUID is unknown, lets a Featured read
+// claim the snapshot for account-1 while it runs, and returns the finished flight.
+func claimDuringHomeRefresh(t *testing.T, service *Service, xuid *atomic.Value, homeStarted, releaseHome chan struct{}) *flight {
+	t.Helper()
 	src, err := service.source()
 	if err != nil {
 		t.Fatal(err)
@@ -388,6 +374,52 @@ func TestRefreshStartedWithoutAccountIsDiscardedAfterAccountClaim(t *testing.T) 
 	}
 	close(releaseHome)
 	<-home.done
+	return home
+}
+
+func newClaimService(f *feedFixture, xuid *atomic.Value, homeStarted, releaseHome chan struct{}) *Service {
+	return New(Config{
+		Account: testAccount(), ArtworkDir: f.art, CacheFile: f.file,
+		AccountXUID: func(context.Context, *authcache.Account) string { return xuid.Load().(string) },
+		Featured: func(context.Context, *authcache.Account) ([]catalog.FeaturedServer, error) {
+			return []catalog.FeaturedServer{{Name: "Owned"}}, nil
+		},
+		Home: func(context.Context, *authcache.Account, *catalog.MessagingSession, string) (catalog.Home, error) {
+			close(homeStarted)
+			<-releaseHome
+			return catalog.Home{RealmInvites: 7}, nil
+		},
+	})
+}
+
+// The service's one account fetched a refresh that began before its XUID was known, so the
+// result fills the snapshot once that account claims it.
+func TestRefreshStartedWithoutAccountKeepsResultAfterAccountClaim(t *testing.T) {
+	f := newFeedFixture(t)
+	var xuid atomic.Value
+	xuid.Store("")
+	homeStarted, releaseHome := make(chan struct{}), make(chan struct{})
+	service := newClaimService(f, &xuid, homeStarted, releaseHome)
+	home := claimDuringHomeRefresh(t, service, &xuid, homeStarted, releaseHome)
+	if home.err != nil {
+		t.Fatalf("home refresh err = %v, want success", home.err)
+	}
+	service.mu.Lock()
+	defer service.mu.Unlock()
+	if service.snap.Account != "account-1" || service.snap.Home.Value.RealmInvites != 7 {
+		t.Fatalf("snapshot = %+v; want account-1 with the fetched home", service.snap)
+	}
+}
+
+// A refresh that refilled from an unowned cached snapshot cannot fill the claiming account's snapshot.
+func TestRefreshRefilledFromUnownedCacheIsDiscardedAfterAccountClaim(t *testing.T) {
+	f := newFeedFixture(t)
+	f.writeCache(t, "Unowned", "")
+	var xuid atomic.Value
+	xuid.Store("")
+	homeStarted, releaseHome := make(chan struct{}), make(chan struct{})
+	service := newClaimService(f, &xuid, homeStarted, releaseHome)
+	home := claimDuringHomeRefresh(t, service, &xuid, homeStarted, releaseHome)
 	if !errors.Is(home.err, errAccountChanged) {
 		t.Fatalf("home refresh err = %v, want errAccountChanged", home.err)
 	}

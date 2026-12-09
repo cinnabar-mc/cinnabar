@@ -42,7 +42,8 @@ func (snap *snapshot) images() []*catalog.Image {
 	return append(images, catalog.HomeImages(&snap.Home.Value)...)
 }
 
-// errAccountChanged discards a refresh whose snapshot was claimed by the active account while it ran.
+// errAccountChanged discards a refresh that refilled values from a snapshot the active account
+// replaced while it ran.
 var errAccountChanged = errors.New("launcher: catalog account changed during refresh")
 
 type flight struct {
@@ -89,18 +90,10 @@ var homeFeed = feedSpec[catalog.Home]{
 	},
 }
 
-// currentAccount returns the active account XUID for cache isolation, or "" when unavailable.
-func (s *Service) currentAccount(ctx context.Context, src *authcache.Account) string {
-	if s.cfg.AccountXUID == nil || src == nil {
-		return ""
-	}
-	return s.cfg.AccountXUID(ctx, src)
-}
-
 // syncAccount drops a cached snapshot owned by another account once the active XUID is known and
 // returns the snapshot's owner. A failed or unavailable lookup leaves the snapshot unchanged.
 func (s *Service) syncAccount(ctx context.Context, src *authcache.Account) string {
-	account := s.currentAccount(ctx, src)
+	account := s.cfg.AccountXUID(ctx, src)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if account != "" && s.snap.Account != account {
@@ -168,7 +161,7 @@ func refresh[T any](s *Service, src *authcache.Account, spec feedSpec[T]) *fligh
 		if err == nil && s.signedOut.Load() {
 			err = control.ErrSignedOut
 		}
-		if err == nil && s.snap.Account != account {
+		if err == nil && previous != nil && s.snap.Account != account {
 			err = errAccountChanged
 		}
 		if err == nil {
@@ -217,7 +210,7 @@ func (s *Service) load() {
 		s.logger.Warn("launcher catalog cache discarded", "version", snap.Version)
 		return
 	}
-	account := s.currentAccount(context.Background(), s.cfg.Account)
+	account := s.cfg.AccountXUID(context.Background(), s.cfg.Account)
 	if snap.Account != account && (account != "" || snap.Account != "") {
 		s.logger.Info("launcher catalog cache discarded for another account")
 		if account != "" {
