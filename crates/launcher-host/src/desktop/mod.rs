@@ -132,7 +132,7 @@ fn open_outcome(url: &str) -> OpenOutcome {
         false
     }));
     #[cfg(target_os = "ios")]
-    return handoff_result(ios::open_url(url));
+    return await_handoff(|completion| ios::request_open(url, completion));
     #[cfg(all(
         unix,
         not(any(target_os = "linux", target_os = "android", target_os = "ios"))
@@ -163,6 +163,15 @@ fn handoff_result(opened: bool) -> OpenOutcome {
     } else {
         OpenOutcome::Failed
     }
+}
+
+/// Starts an asynchronous handoff and blocks the calling worker until its completion reports
+/// whether a handler opened the target. A completion dropped without reporting counts as failed.
+#[cfg(any(target_os = "ios", test))]
+fn await_handoff(start: impl FnOnce(std::sync::mpsc::Sender<bool>)) -> OpenOutcome {
+    let (completion, result) = std::sync::mpsc::channel();
+    start(completion);
+    handoff_result(result.recv().unwrap_or(false))
 }
 
 /// The desktop's command-line opener for URLs and paths.
@@ -220,6 +229,24 @@ mod tests {
         };
         assert_eq!(command.get_program(), expected);
         assert_eq!(command.get_args().collect::<Vec<_>>(), [dir.as_os_str()]);
+    }
+
+    #[test]
+    fn asynchronous_handoff_reports_the_completion_from_another_thread() {
+        for opened in [true, false] {
+            let outcome = await_handoff(|completion| {
+                std::thread::spawn(move || completion.send(opened));
+            });
+            assert_eq!(outcome, handoff_result(opened));
+        }
+    }
+
+    #[test]
+    fn asynchronous_handoff_dropped_without_a_result_keeps_sign_in_recovery() {
+        let outcome = await_handoff(|completion| {
+            std::thread::spawn(move || drop(completion));
+        });
+        assert_eq!(outcome, OpenOutcome::Failed);
     }
 
     #[test]

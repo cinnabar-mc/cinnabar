@@ -11,21 +11,19 @@ use objc2::{
 use objc2_foundation::{NSDictionary, NSString, NSURL};
 use std::sync::mpsc;
 
-/// Asks UIKit to open `url` and blocks the calling worker until UIKit reports whether an app
-/// accepted it. Must not run on the main thread, which completes the request.
-pub(super) fn open_url(url: &str) -> bool {
-    let (sender, received) = mpsc::channel();
+/// Asks UIKit on the main queue to open `url` and sends whether an app accepted it to `sender`,
+/// dropping it unsent when UIKit cannot take the request. A caller waiting for that answer must
+/// not be on the main thread, which completes the request.
+pub(super) fn request_open(url: &str, sender: mpsc::Sender<bool>) {
     let url = url.to_owned();
     DispatchQueue::main().exec_async(move || {
         let Some(target) = NSURL::URLWithString(&NSString::from_str(&url)) else {
             tracing::warn!("UIKit rejected the URL {url}");
-            let _ = sender.send(false);
             return;
         };
         let app: Option<Retained<AnyObject>> =
             unsafe { msg_send![class!(UIApplication), sharedApplication] };
         let Some(app) = app else {
-            let _ = sender.send(false);
             return;
         };
         let options = NSDictionary::<NSString, AnyObject>::new();
@@ -42,5 +40,4 @@ pub(super) fn open_url(url: &str) -> bool {
             ];
         }
     });
-    received.recv().unwrap_or(false)
 }
