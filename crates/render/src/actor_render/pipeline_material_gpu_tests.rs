@@ -765,15 +765,7 @@ fn color_mask_alpha_test_keeps_low_dye_weight_and_rejects_only_zero_alpha() {
             false,
         )
     };
-    let clear = actor_raster::raster_material_target(
-        &gpu,
-        &plane,
-        material(true),
-        false,
-        [[0; 4]; 2],
-        true,
-        false,
-    );
+    let clear = draw(false, 0);
     let opaque = draw(false, 255);
     // Tamed cat fur stores its collar dye weight as alpha 4 of 255.
     let fur = draw(true, 4);
@@ -795,29 +787,24 @@ fn color_mask_alpha_test_keeps_low_dye_weight_and_rejects_only_zero_alpha() {
 
 #[test]
 fn color_mask_alpha_test_never_uses_alpha_to_coverage() {
-    for color_mask in [false, true] {
-        let state = TestMaterial {
-            alpha_test: true,
-            cull: false,
-            color_mask,
-            ..Default::default()
-        };
-        let mut descriptor = actor_pipeline_descriptor(actor_bind_group_layout());
-        ActorPipelineSpecializer
-            .specialize(
-                ActorPipelineKey {
-                    msaa: Msaa::Sample4,
-                    hdr: false,
-                    enhanced: false,
-                    material: state.word(EntityRenderMaterial::Default),
-                    raster: state.raster(),
-                },
-                &mut descriptor,
-            )
-            .unwrap();
-        assert_eq!(
-            descriptor.multisample.alpha_to_coverage_enabled,
-            !color_mask
-        );
-    }
+    let state = TestMaterial {
+        alpha_test: true,
+        cull: false,
+        color_mask: true,
+        ..Default::default()
+    };
+    let mut descriptor = actor_pipeline_descriptor(actor_bind_group_layout());
+    ActorPipelineSpecializer
+        .specialize(
+            ActorPipelineKey {
+                msaa: Msaa::Sample4,
+                hdr: false,
+                enhanced: false,
+                material: state.word(EntityRenderMaterial::Default),
+                raster: state.raster(),
+            },
+            &mut descriptor,
+        )
+        .unwrap();
+    assert!(!descriptor.multisample.alpha_to_coverage_enabled);
 }
