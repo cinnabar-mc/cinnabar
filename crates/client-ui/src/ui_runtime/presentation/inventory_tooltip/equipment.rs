@@ -28,13 +28,11 @@ const EFFICIENCY_LABELS: [(ItemTraits, &str, &str); 3] = [
 pub(super) fn lines(
     runtime: &UiRuntime,
     identifier: &str,
-    enchantments: &[(i16, u8)],
+    extra_data: &[u8],
 ) -> impl Iterator<Item = TooltipLine> {
     let level = |enchantment: Enchantment| {
-        enchantments
-            .iter()
-            .find(|(id, _)| *id == i16::from(enchantment.wire_value()))
-            .map_or(0, |(_, level)| u32::from(*level))
+        protocol::item_enchantment_level_value(extra_data, i16::from(enchantment.wire_value()))
+            .map_or(0, i32::from)
     };
     let components = runtime.item_components(identifier);
     let facts = ItemFacts::builtin()
@@ -42,7 +40,7 @@ pub(super) fn lines(
         .and_then(|facts| facts.by_identifier(identifier));
     let protection = components
         .and_then(|components| components.wearable_protection)
-        .or_else(|| facts.and_then(ItemFact::equipment_protection))
+        .or_else(|| facts.and_then(|facts| facts.equipment_protection(identifier)))
         .unwrap_or(0);
     let (toughness, knockback_resistance) = facts
         .and_then(ItemFact::equipment_material)
@@ -52,8 +50,8 @@ pub(super) fn lines(
             .into_iter()
             .find(|(family, ..)| facts.traits.contains(*family))?;
         let bonus = match level(Enchantment::Efficiency) {
-            0 => 0,
-            level => level * level + 1,
+            ..=0 => 0,
+            level => level.unsigned_abs().pow(2) + 1,
         };
         Some((key, fallback, facts.tier?.destroy_speed() + bonus))
     });
@@ -63,7 +61,7 @@ pub(super) fn lines(
         .or_else(|| facts.and_then(ItemFact::attack_damage))
         .or(components.map(|_| 0))
         .map_or(0, |damage| {
-            damage.saturating_add(level(Enchantment::Sharpness) * 5 / 4)
+            damage.saturating_add_signed((level(Enchantment::Sharpness) * 5).div_euclid(4))
         });
     [
         Some(("attribute.name.generic.armor", "Armor", protection)),

@@ -190,7 +190,7 @@ pub(super) fn tooltip_lines(
         });
     }
     if let Some(identifier) = identifier {
-        lines.extend(equipment::lines(runtime, identifier, &display.enchantments));
+        lines.extend(equipment::lines(runtime, identifier, &stack.extra_data));
         lines.extend(fireworks::lines(runtime, identifier, &stack.extra_data));
     }
     lines.extend(display.lore.iter().map(|line| TooltipLine {

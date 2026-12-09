@@ -69,7 +69,8 @@ Equipment tooltips use the pinned language pack's `attribute.modifier.plus.0` an
 order: armour, toughness, knockback resistance, tool efficiency, attack damage.
 Knockback resistance is a whole number of tenths, so netherite's 0.1 reads `+1`.
 Sharpness adds 1.25 attack damage per level, rounded down. Efficiency adds its level
-squared plus one to the material's destroy speed.
+squared plus one to the material's destroy speed. Both use the item's full signed level;
+a level of zero or less adds no Efficiency bonus.
 
 Attack damage is the item's addition to the attack value. On Bedrock Dedicated
 Server 26.60.6, standing melee hits on an unequipped iron golem dealt one damage with an empty hand and five with a wooden sword.
@@ -82,7 +83,8 @@ and extended them to animal armour in
 Horse and nautilus protection was derived from health deltas after one- and
 ten-point entity attacks against unequipped and armoured mobs on Bedrock Dedicated
 Server 26.60.6. The shared values are 3 leather, 4 copper, 5 iron, 7 gold, 11
-diamond and 19 netherite. Wolf armour absorbed the test hits instead.
+diamond and 19 netherite. Wolf armour absorbed the test hits instead; its tooltip shows
+11 armour with no toughness or knockback resistance.
 
 ## Verification
 

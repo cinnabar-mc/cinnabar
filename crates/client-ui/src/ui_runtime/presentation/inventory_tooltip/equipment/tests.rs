@@ -163,6 +163,30 @@ fn sharpness_and_efficiency_raise_the_stats_they_affect() {
             4,
             &["+6 Chop Efficiency", "+10 Attack Damage"],
         ),
+        (
+            "minecraft:diamond_sword",
+            Enchantment::Sharpness,
+            300,
+            &["+382 Attack Damage"],
+        ),
+        (
+            "minecraft:diamond_sword",
+            Enchantment::Sharpness,
+            -1,
+            &["+5 Attack Damage"],
+        ),
+        (
+            "minecraft:iron_pickaxe",
+            Enchantment::Efficiency,
+            300,
+            &["+90007 Mining Efficiency", "+4 Attack Damage"],
+        ),
+        (
+            "minecraft:iron_pickaxe",
+            Enchantment::Efficiency,
+            -1,
+            &["+6 Mining Efficiency", "+4 Attack Damage"],
+        ),
         ("minecraft:stick", Enchantment::Sharpness, 5, &[]),
     ] {
         assert_eq!(
@@ -275,6 +299,7 @@ fn mount_armour_shows_its_protection_and_material_modifiers() {
         stats(&runtime, "minecraft:leather_horse_armor"),
         [line("+3 Armor")]
     );
+    assert_eq!(stats(&runtime, "minecraft:wolf_armor"), [line("+11 Armor")]);
     for mount in ["horse", "nautilus"] {
         for (material, expected) in [
             ("copper", vec![line("+4 Armor")]),

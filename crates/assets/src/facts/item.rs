@@ -39,6 +39,9 @@ pub const ELYTRA_IDENTIFIER: &str = "minecraft:elytra";
 /// Read-only book identity retained outside the pinned retail census.
 pub(super) const WRITTEN_BOOK_IDENTIFIER: &str = "minecraft:written_book";
 
+/// Canonical wolf armour identity, the only animal armour without a material.
+const WOLF_ARMOR_IDENTIFIER: &str = "minecraft:wolf_armor";
+
 /// Native filled-map identity used for session admission outside the retail census.
 pub const FILLED_MAP_IDENTIFIER: &str = "minecraft:filled_map";
 /// Canonical empty bucket identity; legacy filled variants carry nonzero metadata.
@@ -439,8 +442,12 @@ impl ItemFact {
         Some(wooden + material)
     }
 
-    /// Armour points for player equipment and the horse and nautilus armour materials.
-    pub fn equipment_protection(&self) -> Option<u32> {
+    /// Armour points for player equipment and horse, nautilus and wolf armour.
+    /// `identifier` is this fact's own item; wolf armour has no material to look up.
+    pub fn equipment_protection(&self, identifier: &str) -> Option<u32> {
+        if identifier == WOLF_ARMOR_IDENTIFIER {
+            return Some(11);
+        }
         if self.armour_slot.is_none()
             && let Some(material) = self.armour_material
         {
