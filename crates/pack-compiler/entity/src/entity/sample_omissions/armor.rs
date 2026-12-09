@@ -115,11 +115,18 @@ pub(super) fn missing_bindings<'a>(
 /// is a separate owner-conditioned definition whose defaults are the baby resources, under the
 /// stock armor controller: the pack's `armor.v2` controller picks them with a runtime expression
 /// that compiles to a selection-only rig. Stock definitions are the plain ones under
-/// `controller.render.armor`; items an authored definition already gives baby resources keep it.
+/// `controller.render.armor`; items an authored definition already gives baby resources keep it,
+/// as does an item whose branch identifier a definition already uses.
 pub(super) fn missing_baby_bindings<'a>(
     has_source: impl Fn(&str) -> bool,
     documents: impl Iterator<Item = &'a Value> + Clone,
 ) -> Vec<(Box<str>, Value)> {
+    let identifiers: BTreeSet<&str> = documents
+        .clone()
+        .filter_map(|document| {
+            document["minecraft:attachable"]["description"]["identifier"].as_str()
+        })
+        .collect();
     let handled: BTreeSet<&str> = documents
         .clone()
         .filter(|document| {
@@ -133,8 +140,10 @@ pub(super) fn missing_baby_bindings<'a>(
         .filter_map(|template| {
             let description = &template["minecraft:attachable"]["description"];
             let item = description["identifier"].as_str()?;
+            let identifier = format!("{item}.baby");
             if description.get("item").is_some()
                 || handled.contains(item)
+                || identifiers.contains(identifier.as_str())
                 || description["render_controllers"]
                     != serde_json::json!(["controller.render.armor"])
             {
@@ -158,7 +167,6 @@ pub(super) fn missing_baby_bindings<'a>(
             if !has_texture(&has_source, &texture) {
                 return None;
             }
-            let identifier = format!("{item}.baby");
             let mut document = template.clone();
             let description = &mut document["minecraft:attachable"]["description"];
             description["identifier"] = Value::String(identifier.clone());
@@ -413,6 +421,20 @@ mod tests {
             missing_baby_bindings(has_source, authored_baby.iter()).len(),
             3
         );
+        let mut authored_branch = documents.clone();
+        let mut branch = authored_branch[0].clone();
+        let description = &mut branch["minecraft:attachable"]["description"];
+        description["identifier"] = "minecraft:iron_helmet.baby".into();
+        description["item"] = serde_json::json!({"minecraft:iron_helmet": BABY_CONDITION});
+        description["geometry"]["default"] = "geometry.humanoid.baby.armor.helmet".into();
+        description["textures"]["default"] = "textures/models/armor/iron_baby".into();
+        authored_branch.push(branch);
+        let completed = missing_baby_bindings(has_source, authored_branch.iter());
+        assert_eq!(completed.len(), 3);
+        assert!(completed.iter().all(|(_, document)| {
+            document["minecraft:attachable"]["description"]["identifier"]
+                != "minecraft:iron_helmet.baby"
+        }));
         let without = |missing: &'static str| {
             missing_baby_bindings(|path| path != missing && has_source(path), documents.iter())
         };
