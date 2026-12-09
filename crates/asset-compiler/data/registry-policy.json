@@ -3983,6 +3983,7 @@
       "fact": "render:FrostedIce",
       "status": "provisional",
       "members": [
+        "minecraft:brittle_ice",
         "minecraft:frosted_ice"
       ]
     },
@@ -7537,6 +7538,7 @@
       "sapling": "Sapling",
       "repeater_up": "Powered",
       "comparator_up": "Powered",
+      "brittle_ice": "FrostedIce",
       "frosted_ice": "FrostedIce",
       "wheat": "Wheat",
       "melon_stem": "Stem",

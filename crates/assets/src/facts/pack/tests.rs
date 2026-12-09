@@ -104,7 +104,7 @@ fn pack_rules_preserve_legacy_selector_membership_and_indices() {
             "red_flower" => Some(TextureSelector::Flower),
             "sapling" => Some(TextureSelector::Sapling),
             "repeater_up" | "comparator_up" => Some(TextureSelector::Powered),
-            "frosted_ice" => Some(TextureSelector::FrostedIce),
+            "brittle_ice" | "frosted_ice" => Some(TextureSelector::FrostedIce),
             "wheat" => Some(TextureSelector::Wheat),
             "melon_stem" | "pumpkin_stem" => Some(TextureSelector::Stem),
             "carrots" | "potatoes" | "beetroot" => Some(TextureSelector::CropStages),
