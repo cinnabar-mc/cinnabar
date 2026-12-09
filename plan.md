@@ -1269,8 +1269,9 @@ Actor art keeps its alpha when every material drawing it alpha-tests, or any ble
 lights by it; otherwise alpha rounds at 0.5. Generated declaration states cover the
 pinned entity material vocabulary except cushion. They preserve emissive body and
 invisible-eye alpha, culling, blending, depth comparison and target-channel writes.
-An alpha-tested colour mask (the `cat` material) rejects only zero alpha, so tamed cats
-keep their low-alpha fur, and such materials never use alpha to coverage; the collar dye
+A non-emissive alpha-tested colour mask (the `cat` material) rejects only zero alpha, so
+tamed cats keep their low-alpha fur, and such materials never use alpha to coverage;
+emissive masks keep the emissive alpha tests. The collar dye
 weights these masks carry remain unverified. These states are provisional (older
 declaration, current behaviour unverified);
 current shader and rendered-frame qualification remain open. Cushion retains
