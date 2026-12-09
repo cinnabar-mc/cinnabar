@@ -3,7 +3,7 @@
 use super::catalog::RecipeCatalog;
 use super::model::{Ingredient, RecipeHandle};
 use sha2::{Digest, Sha256};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 /// The output a recipe declares.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,13 +20,13 @@ impl RecipeOutput {
     /// The stack the recipe declares, carrying its item data and that data's digest.
     #[must_use]
     pub fn stack(&self) -> crate::NetworkItemStack {
-        let extra_data = self.user_data.bytes();
+        let (extra_data, nbt_digest) = self.user_data.bytes_and_digest();
         crate::NetworkItemStack {
             network_id: self.network_id,
             metadata: u32::from(self.aux),
             count: u16::from(self.count),
             block_runtime_id: i32::from_ne_bytes(self.block_runtime_id.to_ne_bytes()),
-            nbt_digest: Sha256::digest(&extra_data).into(),
+            nbt_digest,
             extra_data,
             ..crate::NetworkItemStack::empty()
         }
@@ -42,8 +42,9 @@ pub enum RecipeOutputData {
     Empty,
     /// The empty envelope followed by a shield's blocking timestamp.
     Shield { blocking_tick: i64 },
-    /// Any other complete item data, such as a server's custom name, lore or enchantments.
-    Tagged(Arc<[u8]>),
+    /// Any other complete item data, such as a server's custom name, lore or enchantments,
+    /// with its SHA-256 digest.
+    Tagged { bytes: Arc<[u8]>, digest: [u8; 32] },
 }
 
 impl RecipeOutputData {
@@ -61,7 +62,7 @@ impl RecipeOutputData {
                 Self::Empty
             });
         }
-        if let Some((envelope, tick)) = extra.split_at_checked(10)
+        if let Some((envelope, tick)) = extra.split_at_checked(super::EMPTY_ITEM_DATA_LEN)
             && super::canonical_empty_extra(envelope)
             && let Ok(tick) = tick.try_into()
         {
@@ -69,7 +70,10 @@ impl RecipeOutputData {
                 blocking_tick: i64::from_le_bytes(tick),
             });
         }
-        crate::item::item_user_data_complete(extra).then(|| Self::Tagged(Arc::from(extra)))
+        crate::item::item_user_data_complete(extra).then(|| Self::Tagged {
+            bytes: Arc::from(extra),
+            digest: Sha256::digest(extra).into(),
+        })
     }
 
     /// The item data that makes this result a distinct item, such as a custom name or lore.
@@ -77,22 +81,35 @@ impl RecipeOutputData {
     #[must_use]
     pub fn identity(&self) -> Option<Arc<[u8]>> {
         match self {
-            Self::Tagged(bytes) => Some(Arc::clone(bytes)),
+            Self::Tagged { bytes, .. } => Some(Arc::clone(bytes)),
             Self::Absent | Self::Empty | Self::Shield { .. } => None,
         }
     }
 
-    /// Recreates exactly the item data advertised by the recipe.
+    /// Recreates exactly the item data advertised by the recipe, sharing plain envelopes.
     pub fn bytes(&self) -> Arc<[u8]> {
+        self.bytes_and_digest().0
+    }
+
+    /// The advertised item data and its SHA-256 digest; only a shield result builds either anew.
+    fn bytes_and_digest(&self) -> (Arc<[u8]>, [u8; 32]) {
+        static PLAIN: LazyLock<(Arc<[u8]>, [u8; 32])> = LazyLock::new(|| {
+            let bytes: Arc<[u8]> = Arc::from([0; super::EMPTY_ITEM_DATA_LEN]);
+            let digest = Sha256::digest(&bytes).into();
+            (bytes, digest)
+        });
         match self {
-            Self::Absent => Arc::from([]),
-            Self::Empty => Arc::from([0; 10]),
-            Self::Shield { blocking_tick } => {
-                let mut bytes = [0; 18];
-                bytes[10..].copy_from_slice(&blocking_tick.to_le_bytes());
-                Arc::from(bytes)
+            Self::Absent => {
+                let empty = crate::NetworkItemStack::empty();
+                (empty.extra_data, empty.nbt_digest)
             }
-            Self::Tagged(bytes) => Arc::clone(bytes),
+            Self::Empty => (Arc::clone(&PLAIN.0), PLAIN.1),
+            Self::Shield { blocking_tick } => {
+                let mut bytes = [0; super::EMPTY_ITEM_DATA_LEN + 8];
+                bytes[super::EMPTY_ITEM_DATA_LEN..].copy_from_slice(&blocking_tick.to_le_bytes());
+                (Arc::from(bytes), Sha256::digest(bytes).into())
+            }
+            Self::Tagged { bytes, digest } => (Arc::clone(bytes), *digest),
         }
     }
 }

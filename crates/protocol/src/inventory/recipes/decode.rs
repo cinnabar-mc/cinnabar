@@ -91,7 +91,7 @@ pub(super) fn decode_with_credits(
             })
             .and_then(|n| n.checked_add(reader.string_bytes()))
             // Every result's item data, of which named results keep a copy.
-            .and_then(|n| n.checked_add(reader.opaque_bytes()))
+            .and_then(|n| n.checked_add(reader.opaque_copy_bytes()?))
             .and_then(|n| n.checked_add(512))
             .ok_or(Refusal::Policy)?;
         if charge > MAX_UPDATE_BYTES {
