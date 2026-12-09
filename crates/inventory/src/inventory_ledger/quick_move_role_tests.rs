@@ -184,7 +184,7 @@ fn component_based_arrow_admits_manual_and_quick_move_offhand_placement() {
     let mut entry = registered("minecraft:arrow");
     entry.component_based = true;
     entry.version = protocol::ItemRegistryVersion::DataDriven;
-    entry.components = Some(std::sync::Arc::new(protocol::ItemComponents::default()));
+    assert!(entry.components.is_none() && entry.canonical_empty_component_data);
     for quick_move in [false, true] {
         let mut ledger = equipment_ledger(&entry);
         ledger.apply(&content(

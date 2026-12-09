@@ -104,11 +104,14 @@ fn component_entries_keep_reviewed_offhand_admission_until_declared() {
     let mut item = entry("minecraft:arrow");
     item.component_based = true;
     item.version = ItemRegistryVersion::DataDriven;
-    item.components = Some(Arc::new(protocol::ItemComponents::default()));
-    let facts = SessionItemFacts::from_registry(pinned(), &event(vec![item.clone()])).unwrap();
-    let fact = facts.get(item.network_id);
-    assert_eq!(fact.allow_off_hand, Some(true));
-    assert!(fact.offhand_provisional);
+    assert!(item.components.is_none() && item.canonical_empty_component_data);
+    for components in [None, Some(Arc::new(protocol::ItemComponents::default()))] {
+        item.components = components;
+        let facts = SessionItemFacts::from_registry(pinned(), &event(vec![item.clone()])).unwrap();
+        let fact = facts.get(item.network_id);
+        assert_eq!(fact.allow_off_hand, Some(true));
+        assert!(fact.offhand_provisional);
+    }
 
     item.components = Some(Arc::new(protocol::ItemComponents {
         allow_off_hand_declared: true,
@@ -124,7 +127,6 @@ fn component_entries_keep_reviewed_offhand_admission_until_declared() {
     custom.identifier = Arc::from("example:arrow");
     custom.component_based = true;
     custom.version = ItemRegistryVersion::DataDriven;
-    custom.components = Some(Arc::new(protocol::ItemComponents::default()));
     let facts = SessionItemFacts::from_registry(pinned(), &event(vec![custom.clone()])).unwrap();
     assert_eq!(facts.get(custom.network_id).allow_off_hand, None);
 }
