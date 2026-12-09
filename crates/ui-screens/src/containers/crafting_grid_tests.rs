@@ -5,12 +5,9 @@ use std::collections::HashMap;
 use json_ui::Scalar;
 use protocol::NetworkItemStack;
 
-use super::{Cells, crafting_grid_cells, crafting_output_cell};
+use super::{Cells, PERSONAL_CRAFT_SLOT, crafting_grid_cells, crafting_output_cell};
 use crate::container_source::ContainerFrame;
 use crate::inventory_capture::CraftingFrame;
-
-/// The first UI slot of the personal 2x2 grid.
-const FIRST_SLOT: u8 = 28;
 
 /// Writes `stack` into UI slot `slot`, as the server does for a crafting input.
 fn put(player: &mut player_state::PlayerState, slot: u8, stack: NetworkItemStack) {
@@ -87,7 +84,11 @@ fn with_grid(bars: &[(u8, f32)], occupied: &[u8], check: impl FnOnce(&[json_ui::
         icons: &mut icons,
     };
     check(&crafting_grid_cells(
-        &mut cells, ledger, &frame, FIRST_SLOT, 2,
+        &mut cells,
+        ledger,
+        &frame,
+        PERSONAL_CRAFT_SLOT,
+        2,
     ));
 }
 
@@ -106,8 +107,8 @@ fn bar(cell: &json_ui::CollectionItem) -> (bool, f64) {
 #[test]
 fn damaged_tools_in_the_grid_show_their_durability_bars() {
     with_grid(
-        &[(FIRST_SLOT, 0.5), (FIRST_SLOT + 1, 0.25)],
-        &[FIRST_SLOT, FIRST_SLOT + 1],
+        &[(PERSONAL_CRAFT_SLOT, 0.5), (PERSONAL_CRAFT_SLOT + 1, 0.25)],
+        &[PERSONAL_CRAFT_SLOT, PERSONAL_CRAFT_SLOT + 1],
         |grid| {
             assert_eq!(bar(&grid[0]), (true, 500.0));
             assert_eq!(bar(&grid[1]), (true, 250.0));
@@ -118,7 +119,7 @@ fn damaged_tools_in_the_grid_show_their_durability_bars() {
 /// An undamaged tool and an empty cell draw no bar.
 #[test]
 fn undamaged_and_empty_grid_cells_show_no_bar() {
-    with_grid(&[], &[FIRST_SLOT], |grid| {
+    with_grid(&[], &[PERSONAL_CRAFT_SLOT], |grid| {
         assert!(!bar(&grid[0]).0);
         assert!(!bar(&grid[3]).0);
     });
@@ -128,8 +129,8 @@ fn undamaged_and_empty_grid_cells_show_no_bar() {
 #[test]
 fn each_grid_cell_reads_its_own_bar() {
     with_grid(
-        &[(FIRST_SLOT + 1, 0.75)],
-        &[FIRST_SLOT, FIRST_SLOT + 1],
+        &[(PERSONAL_CRAFT_SLOT + 1, 0.75)],
+        &[PERSONAL_CRAFT_SLOT, PERSONAL_CRAFT_SLOT + 1],
         |grid| {
             assert!(!bar(&grid[0]).0);
             assert_eq!(bar(&grid[1]), (true, 750.0));
