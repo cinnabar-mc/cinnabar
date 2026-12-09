@@ -120,6 +120,33 @@ fn multibyte_characters_edit_by_character() {
     assert_eq!(edit.lines()[0], "");
 }
 
+/// On a full line, half a code would show as text, so either key removes the whole code from
+/// either side of it.
+#[test]
+fn a_code_on_a_full_line_is_removed_whole() {
+    let fits = |line: &str| {
+        ui::parse_bedrock_text(line, line.len())
+            .is_ok_and(|spans| spans.plain_text().chars().count() <= 3)
+    };
+    let at = |column: usize| {
+        let mut edit = sign("ébc§a");
+        for _ in 0..column {
+            edit.right();
+        }
+        edit
+    };
+    for column in [4, 5] {
+        let mut edit = at(column);
+        edit.backspace(fits);
+        assert_eq!((edit.text().as_str(), edit.cursor()), ("ébc", (0, 3)));
+    }
+    for column in [3, 4] {
+        let mut edit = at(column);
+        edit.delete(fits);
+        assert_eq!((edit.text().as_str(), edit.cursor()), ("ébc", (0, 3)));
+    }
+}
+
 #[test]
 fn the_sent_compound_keeps_both_faces_and_identity() {
     let mut edit = sign("old");

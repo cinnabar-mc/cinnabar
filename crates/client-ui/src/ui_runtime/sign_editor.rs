@@ -206,16 +206,28 @@ impl SignEdit {
         true
     }
 
-    /// Removes the character at `column`; `false` when a line would no longer satisfy `fits`.
-    fn remove(&mut self, column: usize, fits: impl FnMut(&str) -> bool) -> bool {
-        let mut line = self.lines[self.line].clone();
-        line.replace_range(self.byte_index(column)..self.byte_index(column + 1), "");
-        self.replace_line(line, fits)
+    /// Removes the character at `column` and leaves the cursor there. When splitting a
+    /// formatting code would break `fits`, removes the whole code instead.
+    fn remove(&mut self, column: usize, mut fits: impl FnMut(&str) -> bool) {
+        let line = self.lines[self.line].clone();
+        let character = self.byte_index(column)..self.byte_index(column + 1);
+        let code_start = ui::formatting_code_boundary(&line, character.start);
+        let opens_code = code_start == character.start && line[code_start..].starts_with('§');
+        let code_end = self.byte_index(column + 1 + usize::from(opens_code));
+        for range in [character, code_start..code_end] {
+            let start = range.start;
+            let mut shortened = line.clone();
+            shortened.replace_range(range, "");
+            if self.replace_line(shortened, &mut fits) {
+                self.column = line[..start].chars().count();
+                return;
+            }
+        }
     }
 
     pub fn backspace(&mut self, fits: impl FnMut(&str) -> bool) {
-        if self.column > 0 && self.remove(self.column - 1, fits) {
-            self.column -= 1;
+        if self.column > 0 {
+            self.remove(self.column - 1, fits);
         }
     }
 
