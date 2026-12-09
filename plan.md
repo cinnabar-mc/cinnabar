@@ -2248,7 +2248,8 @@ Flathub submission remain incomplete.
   soft-keyboard entry and keyboard overlap remain unverified. Chat requests the iOS software
   keyboard. Shader packs compile on a background thread on iOS, with cooperative heap and
   time checks; compiler faults can terminate the app. Device acceptance of this path remains open.
-  On-device first-run preparation,
+  Links open through UIKit; opening the device-code page from Accounts → Sign in → Open link
+  has no device evidence yet. On-device first-run preparation,
   native crash capture, clipboard, local worlds and mods (no JIT) remain
   unavailable.
 - Local mods and server experiences still need runtime/input isolation, reload/reorder/
