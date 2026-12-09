@@ -5,10 +5,43 @@ use std::sync::Arc;
 
 const BLUE: [u8; 4] = BLUE_TEXT_COLOR;
 
-fn stack(identifier: &str) -> NetworkItemStack {
+/// A component item a server declares, and its item tags.
+type ComponentItem = (
+    &'static str,
+    protocol::ItemComponents,
+    &'static [&'static str],
+);
+
+/// A ledger holding the vanilla registry, where `items` replace or join the vanilla entries.
+fn ledger(items: impl IntoIterator<Item = ComponentItem>) -> PlayerInventoryLedger {
+    let mut entries = protocol::vanilla_item_registry().to_vec();
+    for (network_id, (identifier, components, tags)) in (10_001..).zip(items) {
+        entries.retain(|entry| entry.identifier.as_ref() != identifier);
+        entries.push(protocol::ItemRegistryEntry {
+            components: Some(Arc::new(components)),
+            identifier: identifier.into(),
+            network_id,
+            component_based: true,
+            version: protocol::ItemRegistryVersion::DataDriven,
+            component_digest: [0; 32],
+            negotiated_max_stack_size: None,
+            canonical_empty_component_data: false,
+            item_tags: tags.iter().map(|&tag| tag.into()).collect(),
+        });
+    }
+    let mut ledger = PlayerInventoryLedger::default();
+    ledger.apply_registry(&protocol::ItemRegistryEvent {
+        entries: entries.into(),
+    });
+    ledger
+}
+
+fn stack(ledger: &PlayerInventoryLedger, identifier: &str) -> NetworkItemStack {
     NetworkItemStack {
-        network_id: protocol::vanilla_item_registry()
-            .iter()
+        network_id: ledger
+            .negotiated_item_registry()
+            .unwrap()
+            .values()
             .find(|item| item.identifier.as_ref() == identifier)
             .unwrap()
             .network_id,
@@ -36,9 +69,19 @@ fn runtime_with_lang(input: &str) -> UiRuntime {
     runtime
 }
 
-/// The tooltip lines below the item's name.
+/// The tooltip lines below a vanilla item's name.
 fn stats(runtime: &UiRuntime, identifier: &str) -> Vec<(String, [u8; 4])> {
-    tooltip_lines(runtime, &stack(identifier), Some(identifier), None)
+    session_stats(runtime, &ledger([]), identifier)
+}
+
+/// The tooltip lines below the name of an item from `ledger`'s registry.
+fn session_stats(
+    runtime: &UiRuntime,
+    ledger: &PlayerInventoryLedger,
+    identifier: &str,
+) -> Vec<(String, [u8; 4])> {
+    let stack = stack(ledger, identifier);
+    tooltip_lines(runtime, ledger, &stack, Some(identifier), None)
         .into_iter()
         .skip(1)
         .map(|line| (line.text, line.color))
@@ -48,6 +91,7 @@ fn stats(runtime: &UiRuntime, identifier: &str) -> Vec<(String, [u8; 4])> {
 /// The blue stat lines of a stack carrying one enchantment.
 fn enchanted_stats(
     runtime: &UiRuntime,
+    ledger: &PlayerInventoryLedger,
     identifier: &str,
     enchantment: Enchantment,
     level: i16,
@@ -65,12 +109,10 @@ fn enchanted_stats(
     extra.extend_from_slice(&[0, 0]);
     extra.extend_from_slice(&[0; 8]);
     let stack = NetworkItemStack {
-        network_id: 10_001,
-        count: 1,
         extra_data: extra.into(),
-        ..NetworkItemStack::default()
+        ..stack(ledger, identifier)
     };
-    let lines = tooltip_lines(runtime, &stack, Some(identifier), None);
+    let lines = tooltip_lines(runtime, ledger, &stack, Some(identifier), None);
     assert_eq!(lines[1].color, super::super::ENCHANT_COLOR);
     lines
         .into_iter()
@@ -132,6 +174,7 @@ fn pickaxes_axes_and_shovels_show_their_efficiency_before_their_damage() {
 #[test]
 fn sharpness_and_efficiency_raise_the_stats_they_affect() {
     let runtime = runtime();
+    let ledger = ledger([]);
     for (identifier, enchantment, level, expected) in [
         (
             "minecraft:diamond_sword",
@@ -190,7 +233,7 @@ fn sharpness_and_efficiency_raise_the_stats_they_affect() {
         ("minecraft:stick", Enchantment::Sharpness, 5, &[]),
     ] {
         assert_eq!(
-            enchanted_stats(&runtime, identifier, enchantment, level),
+            enchanted_stats(&runtime, &ledger, identifier, enchantment, level),
             expected,
             "{identifier} {enchantment:?} {level}"
         );
@@ -199,26 +242,22 @@ fn sharpness_and_efficiency_raise_the_stats_they_affect() {
 
 #[test]
 fn sharpness_adds_to_component_items_with_or_without_declared_damage() {
-    let mut runtime = runtime();
-    runtime.set_session_items(Some(Arc::new(
-        crate::ui_runtime::item_facts::SessionItemComponents::from_iter(
-            [("fixture:blade", Some(10)), ("fixture:charm", None)].map(|(identifier, damage)| {
-                (
-                    Arc::from(identifier),
-                    protocol::ItemComponents {
-                        damage,
-                        ..Default::default()
-                    },
-                )
-            }),
-        ),
-    )));
+    let runtime = runtime();
+    let ledger = ledger([("fixture:blade", Some(10)), ("fixture:charm", None)].map(
+        |(identifier, damage)| {
+            let components = protocol::ItemComponents {
+                damage,
+                ..Default::default()
+            };
+            (identifier, components, &[][..])
+        },
+    ));
     for (identifier, expected) in [
         ("fixture:blade", "+16 Attack Damage"),
         ("fixture:charm", "+6 Attack Damage"),
     ] {
         assert_eq!(
-            enchanted_stats(&runtime, identifier, Enchantment::Sharpness, 5),
+            enchanted_stats(&runtime, &ledger, identifier, Enchantment::Sharpness, 5),
             [expected],
             "{identifier}"
         );
@@ -352,39 +391,61 @@ fn missing_translations_fall_back_to_english() {
 
 #[test]
 fn server_components_override_vanilla_stats() {
-    let mut runtime = runtime();
-    runtime.set_session_items(Some(Arc::new(
-        crate::ui_runtime::item_facts::SessionItemComponents::from_iter([
-            (
-                Arc::from("minecraft:wooden_sword"),
-                protocol::ItemComponents {
-                    damage: Some(12),
-                    ..Default::default()
-                },
-            ),
-            (
-                Arc::from("fixture:coat"),
-                protocol::ItemComponents {
-                    wearable_protection: Some(7),
-                    damage: Some(0),
-                    ..Default::default()
-                },
-            ),
-        ]),
-    )));
-    assert_eq!(
-        stats(&runtime, "minecraft:wooden_sword"),
-        [line("+12 Attack Damage")]
-    );
-    let coat = NetworkItemStack {
-        network_id: 10_001,
-        count: 1,
-        ..NetworkItemStack::default()
-    };
-    let lines: Vec<_> = tooltip_lines(&runtime, &coat, Some("fixture:coat"), None)
-        .into_iter()
-        .skip(1)
-        .map(|line| (line.text, line.color))
-        .collect();
-    assert_eq!(lines, [line("+7 Armor")]);
+    let runtime = runtime();
+    let ledger = ledger([
+        (
+            "minecraft:wooden_sword",
+            protocol::ItemComponents {
+                damage: Some(12),
+                ..Default::default()
+            },
+            &[][..],
+        ),
+        (
+            "fixture:coat",
+            protocol::ItemComponents {
+                wearable_protection: Some(7),
+                damage: Some(0),
+                ..Default::default()
+            },
+            &[][..],
+        ),
+    ]);
+    for (identifier, expected) in [
+        ("minecraft:wooden_sword", "+12 Attack Damage"),
+        ("fixture:coat", "+7 Armor"),
+    ] {
+        assert_eq!(
+            session_stats(&runtime, &ledger, identifier),
+            [line(expected)],
+            "{identifier}"
+        );
+    }
+}
+
+#[test]
+fn component_replacements_of_vanilla_items_show_no_undeclared_stats() {
+    let runtime = runtime();
+    let replacements: [(&str, &[&str]); 5] = [
+        ("minecraft:diamond_sword", &[]),
+        (
+            "minecraft:iron_sword",
+            &["minecraft:is_sword", "minecraft:iron_tier"],
+        ),
+        (
+            "minecraft:diamond_pickaxe",
+            &["minecraft:is_pickaxe", "minecraft:diamond_tier"],
+        ),
+        ("minecraft:netherite_chestplate", &["minecraft:is_armor"]),
+        ("minecraft:wolf_armor", &[]),
+    ];
+    let ledger =
+        ledger(replacements.map(|(identifier, tags)| (identifier, Default::default(), tags)));
+    for (identifier, _) in replacements {
+        assert_eq!(
+            session_stats(&runtime, &ledger, identifier),
+            [],
+            "{identifier}"
+        );
+    }
 }

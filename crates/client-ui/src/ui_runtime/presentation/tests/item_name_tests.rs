@@ -157,6 +157,7 @@ fn selected_item_name_reads_nbt_and_restarts_for_same_kind_in_another_slot() {
         assert_eq!(runtime.selected_item_changed_millis(), Some(now));
         let tooltip = inventory_tooltip::tooltip_lines(
             &runtime,
+            &Default::default(),
             &stacks[usize::from(slot)],
             Some("minecraft:diamond_sword"),
             None,
@@ -240,6 +241,7 @@ fn selected_item_name_shared_resolution_preserves_corrections_and_component_colo
     let stack = sword(Some("Old Name"));
     let lines = inventory_tooltip::tooltip_lines(
         &runtime,
+        &Default::default(),
         &stack,
         Some("minecraft:diamond_sword"),
         Some("§r§cResponse Name"),
@@ -271,6 +273,7 @@ fn component_tooltip_base_colours_agree_with_formatted_text() {
         )));
         let lines = inventory_tooltip::tooltip_lines(
             &runtime,
+            &Default::default(),
             &stack,
             Some("minecraft:diamond_sword"),
             None,
@@ -319,6 +322,7 @@ fn potion_lang_runtime() -> UiRuntime {
 fn tooltip(runtime: &UiRuntime, identifier: &str, metadata: u32) -> Vec<(String, [u8; 4])> {
     inventory_tooltip::tooltip_lines(
         runtime,
+        &Default::default(),
         &potion(identifier, metadata),
         Some(identifier),
         None,
@@ -437,7 +441,13 @@ fn potion_component_names_take_precedence_in_tooltip_and_hud() {
             1_000,
             Default::default(),
         );
-        let lines = inventory_tooltip::tooltip_lines(&runtime, &stack, Some(identifier), None);
+        let lines = inventory_tooltip::tooltip_lines(
+            &runtime,
+            &Default::default(),
+            &stack,
+            Some(identifier),
+            None,
+        );
         assert_eq!(lines[0].text, expected, "component: {component_name:?}");
         assert_eq!(
             presentation.hud_frame().selected_item_name.as_deref(),

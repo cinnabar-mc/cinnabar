@@ -170,6 +170,7 @@ fn capture_tooltip(
         let identifier = items.identifier(&stack);
         window_text.tooltip = presentation::inventory_tooltip::tooltip_lines(
             runtime,
+            runtime.inventory_ledger(player_runtime),
             &stack,
             identifier.as_deref(),
             name.as_deref(),

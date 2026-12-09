@@ -423,7 +423,8 @@ fn assert_ghost_tooltip(workbench: bool, output: bool) {
         .find(|entry| entry.network_id == expected.network_id)
         .unwrap()
         .identifier;
-    let tooltip = inventory_tooltip::tooltip_lines(&runtime, &expected, Some(identifier), None);
+    let tooltip =
+        inventory_tooltip::tooltip_lines(&runtime, ledger, &expected, Some(identifier), None);
     assert!(!tooltip.is_empty());
     let mut stream = chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
         local_player_unique_id: 1,

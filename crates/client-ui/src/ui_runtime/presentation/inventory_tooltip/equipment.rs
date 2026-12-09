@@ -1,6 +1,8 @@
 //! Armour, tool efficiency and attack damage lines that equipment adds below its enchantments.
 
-use assets::facts::{ArmourMaterial, ItemFact, ItemFacts, ItemTraits};
+use assets::facts::{ArmourMaterial, ItemFact, ItemTraits};
+use inventory::inventory_ledger::PlayerInventoryLedger;
+use protocol::NetworkItemStack;
 use protocol_ids::Enchantment;
 
 use super::{BLUE_TEXT_COLOR, TooltipLine, UiRuntime};
@@ -25,19 +27,27 @@ const EFFICIENCY_LABELS: [(ItemTraits, &str, &str); 3] = [
 ];
 
 /// `+4 Attack Damage` style lines for the stats an item and its enchantments add.
+/// A server's component item shows only what it declares, even under a vanilla identifier.
 pub(super) fn lines(
     runtime: &UiRuntime,
+    ledger: &PlayerInventoryLedger,
     identifier: &str,
-    extra_data: &[u8],
+    stack: &NetworkItemStack,
 ) -> impl Iterator<Item = TooltipLine> {
     let level = |enchantment: Enchantment| {
-        protocol::item_enchantment_level_value(extra_data, i16::from(enchantment.wire_value()))
-            .map_or(0, i32::from)
+        protocol::item_enchantment_level_value(
+            &stack.extra_data,
+            i16::from(enchantment.wire_value()),
+        )
+        .map_or(0, i32::from)
     };
-    let components = runtime.item_components(identifier);
-    let facts = ItemFacts::builtin()
-        .ok()
-        .and_then(|facts| facts.by_identifier(identifier));
+    let components = ledger
+        .negotiated_item_entry(stack.network_id)
+        .and_then(|entry| entry.components.as_deref());
+    let session = ledger.item_facts();
+    let facts = session
+        .retail_id(stack.network_id)
+        .map(|_| session.get(stack.network_id));
     let protection = components
         .and_then(|components| components.wearable_protection)
         .or_else(|| facts.and_then(|facts| facts.equipment_protection(identifier)))

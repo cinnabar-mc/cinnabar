@@ -1,6 +1,7 @@
 //! Item tooltip text: name, potion effects, enchantments, equipment stats, firework details and lore.
 
 use assets::facts::PotionForm;
+use inventory::inventory_ledger::PlayerInventoryLedger;
 use protocol::NetworkItemStack;
 
 use super::UiRuntime;
@@ -170,6 +171,7 @@ pub(super) fn group_heading(name: &str) -> TooltipLine {
 /// The tooltip for one stack. A server-stated name wins over the item's own.
 pub(super) fn tooltip_lines(
     runtime: &UiRuntime,
+    ledger: &PlayerInventoryLedger,
     stack: &NetworkItemStack,
     identifier: Option<&str>,
     stated_name: Option<&str>,
@@ -194,7 +196,7 @@ pub(super) fn tooltip_lines(
         });
     }
     if let Some(identifier) = identifier {
-        lines.extend(equipment::lines(runtime, identifier, &stack.extra_data));
+        lines.extend(equipment::lines(runtime, ledger, identifier, stack));
         lines.extend(fireworks::lines(runtime, identifier, &stack.extra_data));
     }
     lines.extend(display.lore.iter().map(|line| TooltipLine {

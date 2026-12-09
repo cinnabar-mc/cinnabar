@@ -683,21 +683,23 @@ fn creative_boots_group_shows_only_its_heading_and_member_shows_stats() {
     player
         .facts
         .publish_player_game_mode(protocol::PlayerGameMode::Creative);
-    runtime
-        .inventory_ledger_mut(&mut player)
-        .apply(&InventoryEvent::Creative(protocol::CreativeContentEvent {
-            groups: Arc::from([protocol::CreativeGroup {
-                category: protocol::CreativeCategory::Equipment,
-                name: "Boots".into(),
-                icon: Some(boots.clone()),
-            }]),
-            items: Arc::from([protocol::CreativeItem {
-                creative_network_id: 1,
-                group: 0,
-                stack: boots,
-            }]),
-            skipped: 0,
-        }));
+    let ledger = runtime.inventory_ledger_mut(&mut player);
+    ledger.apply_registry(&protocol::ItemRegistryEvent {
+        entries: protocol::vanilla_item_registry(),
+    });
+    ledger.apply(&InventoryEvent::Creative(protocol::CreativeContentEvent {
+        groups: Arc::from([protocol::CreativeGroup {
+            category: protocol::CreativeCategory::Equipment,
+            name: "Boots".into(),
+            icon: Some(boots.clone()),
+        }]),
+        items: Arc::from([protocol::CreativeItem {
+            creative_network_id: 1,
+            group: 0,
+            stack: boots,
+        }]),
+        skipped: 0,
+    }));
     runtime.screen_state_mut().select_tab(2);
     let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
     for (expanded, index) in [(false, 0), (true, 0), (true, 1)] {
