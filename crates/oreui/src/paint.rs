@@ -805,7 +805,12 @@ impl<'a> Canvas<'a> {
                     super::theme::NEUTRAL20.fill,
                 )?;
                 self.fill(
-                    [bar[0] + e, bar[3] - self.r(0.4) - e, bar[2] - e, bar[3] - e],
+                    [
+                        bar[0] + e,
+                        (bar[3] - self.r(0.4) - e).max(bar[1] + e),
+                        bar[2] - e,
+                        bar[3] - e,
+                    ],
                     [88, 88, 90, 255],
                 )?;
             } else {
@@ -893,6 +898,25 @@ mod scroll_tests {
             assert!(thumb.max().y() <= area.viewport.max().y());
             assert_eq!(track.min().y(), area.viewport.min().y());
             assert_eq!(track.max().y(), area.viewport.max().y());
+        }
+    }
+
+    #[test]
+    fn end_scroll_paints_settings_thumb_inside_a_short_viewport() {
+        let (_, _, nodes) = paint(HashMap::new(), |canvas| {
+            canvas.settings_scrollbars = true;
+            let short = canvas
+                .begin_scroll("short", [10.0, 20.0, 200.0, 22.0])
+                .unwrap();
+            canvas.end_scroll(short, 500.0).unwrap();
+        });
+        assert!(nodes.len() > 1);
+        for node in &nodes {
+            let bounds = node.bounds();
+            assert!(
+                bounds.min().y() >= 20.0 && bounds.max().y() <= 22.0,
+                "{bounds:?} paints outside the viewport"
+            );
         }
     }
 }

@@ -411,8 +411,8 @@ func TestRefreshStartedWithoutAccountKeepsResultAfterAccountClaim(t *testing.T) 
 	}
 }
 
-// A refresh that refilled from an unowned cached snapshot cannot fill the claiming account's snapshot.
-func TestRefreshRefilledFromUnownedCacheIsDiscardedAfterAccountClaim(t *testing.T) {
+// A fresh refresh that began over an unowned cached snapshot fills the claiming account's snapshot.
+func TestRefreshStartedOverUnownedCacheKeepsFreshResultAfterAccountClaim(t *testing.T) {
 	f := newFeedFixture(t)
 	f.writeCache(t, "Unowned", "")
 	var xuid atomic.Value
@@ -420,12 +420,12 @@ func TestRefreshRefilledFromUnownedCacheIsDiscardedAfterAccountClaim(t *testing.
 	homeStarted, releaseHome := make(chan struct{}), make(chan struct{})
 	service := newClaimService(f, &xuid, homeStarted, releaseHome)
 	home := claimDuringHomeRefresh(t, service, &xuid, homeStarted, releaseHome)
-	if !errors.Is(home.err, errAccountChanged) {
-		t.Fatalf("home refresh err = %v, want errAccountChanged", home.err)
+	if home.err != nil {
+		t.Fatalf("home refresh err = %v, want success", home.err)
 	}
 	service.mu.Lock()
 	defer service.mu.Unlock()
-	if service.snap.Account != "account-1" || !service.snap.Home.Fetched.IsZero() {
-		t.Fatalf("snapshot = %+v; want account-1 without the unowned home", service.snap)
+	if service.snap.Account != "account-1" || service.snap.Home.Value.RealmInvites != 7 {
+		t.Fatalf("snapshot = %+v; want account-1 with the fetched home", service.snap)
 	}
 }
