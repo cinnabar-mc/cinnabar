@@ -284,5 +284,10 @@ fn keys_of_the_frame_a_tap_dismisses_chat_open_nothing() {
         press(&mut app, window, KeyCode::Slash, Some("/"));
         app.update();
         assert_eq!(is_open(&app, Screen::Chat), !chat);
+        if chat {
+            // Later systems read the held keys, such as Drop.
+            let keys = app.world().resource::<ButtonInput<KeyCode>>();
+            assert!(!keys.just_pressed(KeyCode::Slash));
+        }
     }
 }

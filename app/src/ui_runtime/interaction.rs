@@ -382,6 +382,10 @@ pub(crate) fn drive_chat_keyboard_input(
             .as_ref()
             .is_some_and(|view| view.mod_ui().mod_panel_open())
     {
+        if frame.left(Scene::Chat) {
+            keys.reset_all();
+            mouse_buttons.reset_all();
+        }
         modifiers.reset_all();
         discard_keyboard(&mut runtime, &mut keyboard_messages, true);
         return;
