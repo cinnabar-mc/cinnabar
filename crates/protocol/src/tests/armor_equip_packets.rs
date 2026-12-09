@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
-use bedrock_protocol_1_26_60::enums::{ContainerEnumName, InventorySourceType};
-use bedrock_protocol_1_26_60::types::InventoryTransactionPacketData;
-use bedrock_protocol_1_26_60::wire;
+use bedrock_protocol_1_26_70::enums::{ContainerEnumName, InventorySourceType};
+use bedrock_protocol_1_26_70::types::InventoryTransactionPacketData;
+use bedrock_protocol_1_26_70::wire;
 use protocol::{
     ArmorEquipChange, BlockUsePacketError, ItemUseHand, NetworkItemStack, VerifiedNetworkItemStack,
     click_air_equip_packet,

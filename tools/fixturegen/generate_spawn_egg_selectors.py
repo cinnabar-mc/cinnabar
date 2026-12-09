@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE_COMMIT = '7e91146842837b2267a8e4d8bf8b8dab5e482970'
 SOURCE_BLOB = '8a6710ade1f60a85391bbb383e979a0bd0cdcf50'
-OUTPUT = ROOT / 'crates/pack-compiler/entity/data/spawn-egg-selectors-v2225.json'
+OUTPUT = ROOT / 'crates/pack-compiler/entity/data/spawn-egg-selectors-v2259.json'
 
 
 class NbtReader:

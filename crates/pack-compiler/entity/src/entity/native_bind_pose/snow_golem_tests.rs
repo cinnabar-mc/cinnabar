@@ -5,7 +5,7 @@ const GEOMETRY: &str = "geometry.snowgolem.v1.8";
 
 #[test]
 fn snow_golem_repair_requires_review_when_the_sample_pin_changes() {
-    assert_eq!(assets::active_content_registry_protocol(), 2225);
+    assert_eq!(assets::active_content_registry_protocol(), 2259);
     assert_eq!(
         assets::vanilla_source().commit.as_ref(),
         "4d30ae63750467771b6eccda105f732c6cb77ff7"

@@ -22,6 +22,8 @@ evidence; the [workspace map](docs/architecture/workspace.md) explains code owne
 ## Current priorities
 
 1. Identify and resolve confirmed terrain, actor, movement and UI behavior gaps with version-matched evidence.
+   Bedrock 26.70 terrain parity is incomplete for disc presses, ice crystals and icicles.
+   Brittle ice uses the pinned collision and friction data and still needs a movement parity check.
 2. Qualify frame pacing, streaming, joining and retained memory on the reference hardware.
    Windows VSync queue depth uses coarse work estimates to try one queued frame and
    observed acquisition cadence to restore two. Failed probes back off exponentially;
@@ -2751,7 +2753,7 @@ Flathub submission remain incomplete.
   water, whose final depth can hide those layers; complete Iris type checking and
   target-dependent return overloads; constant folding for half-float packing and bit casts.
   Java sky and fog time curves and sunrise colours remain provisional.
-- `registryc --kind java-mapping` generates `crates/assets/data/java-mapping-v2225.bin` from
+- `registryc --kind java-mapping` generates `crates/assets/data/java-mapping-v2259.bin` from
   the GeyserMC data pinned in `assets/geyser-mappings-source.json`: Java block states, block
   tags, biomes and their colours, entity types and items for every Bedrock id Geyser maps.
   States Geyser never produces take the closest same-block state and are flagged approximate;

@@ -6,11 +6,11 @@
 
 use std::time::Duration;
 
-use bedrock_protocol_1_26_60::enums::PlayStatusType;
-use bedrock_protocol_1_26_60::packets::{
+use bedrock_protocol_1_26_70::enums::PlayStatusType;
+use bedrock_protocol_1_26_70::packets::{
     self, Disconnect, ItemRegistry, PacketId, SetLocalPlayerAsInitialized, StartGame,
 };
-use bedrock_protocol_1_26_60::types::ActorRuntimeID;
+use bedrock_protocol_1_26_70::types::ActorRuntimeID;
 
 use crate::codec::SessionFailure;
 use crate::disconnect::{delivered_texts, disconnect_reason, join_disconnect, packet_texts};

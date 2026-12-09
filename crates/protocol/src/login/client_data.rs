@@ -2,7 +2,7 @@
 //! the host device (`DeviceOS`, `DeviceModel`, `DeviceId`, `DefaultInputMode`).
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use bedrock_protocol_1_26_60::enums::InputMode;
+use bedrock_protocol_1_26_70::enums::InputMode;
 use serde_json::{Value, json};
 use std::{borrow::Cow, net::Ipv6Addr, num::NonZeroI64};
 
@@ -12,7 +12,7 @@ use crate::PlayerInputMode;
 pub const GAME_VERSION: &str = bridge::contract::GAME_VERSION;
 
 /// The Bedrock network protocol this client speaks.
-pub const PROTOCOL_VERSION: i32 = bedrock_protocol_1_26_60::PROTOCOL_VERSION;
+pub const PROTOCOL_VERSION: i32 = bedrock_protocol_1_26_70::PROTOCOL_VERSION;
 
 /// The highest Bedrock memory tier, used by desktop client-data claims.
 const SUPER_HIGH_MEMORY_TIER: u32 = 4;
@@ -368,7 +368,7 @@ mod tests {
                 .unwrap()
                 .pop()
                 .unwrap();
-            let bedrock_protocol_1_26_60::packets::Packet::PlayerSkin(packet) = *packet.data else {
+            let bedrock_protocol_1_26_70::packets::Packet::PlayerSkin(packet) = *packet.data else {
                 panic!("skin packet")
             };
             assert_eq!(
@@ -390,11 +390,11 @@ mod tests {
         assert_eq!(target["wire_protocol"], i64::from(PROTOCOL_VERSION));
         assert_eq!(
             target["codec_contract"],
-            u64::from(bedrock_protocol_1_26_60::CODEC_CONTRACT)
+            u64::from(bedrock_protocol_1_26_70::CODEC_CONTRACT)
         );
         assert_eq!(
             target["codec_manifest_sha256"],
-            bedrock_protocol_1_26_60::MANIFEST_SHA256
+            bedrock_protocol_1_26_70::MANIFEST_SHA256
         );
     }
 

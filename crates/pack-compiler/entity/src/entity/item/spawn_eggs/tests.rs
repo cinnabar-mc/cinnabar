@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn legacy_egg_actor_selectors_require_review_when_the_sample_pin_changes() {
-    assert_eq!(assets::active_content_registry_protocol(), 2225);
+    assert_eq!(assets::active_content_registry_protocol(), 2259);
     assert_eq!(
         assets::vanilla_source().commit.as_ref(),
         "4d30ae63750467771b6eccda105f732c6cb77ff7"

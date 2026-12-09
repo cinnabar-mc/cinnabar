@@ -169,7 +169,7 @@ fn fixture_with_entity_assets(
     let collisions = PhysicsCollisionRegistries::from_assets(
         bytes,
         &records,
-        include_bytes!("../../../crates/assets/data/block-physics-v2225.bin"),
+        include_bytes!("../../../crates/assets/data/block-physics-v2259.bin"),
         version,
     )
     .unwrap();

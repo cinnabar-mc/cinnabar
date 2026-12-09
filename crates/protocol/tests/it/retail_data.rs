@@ -3,9 +3,9 @@ use std::collections::HashSet;
 use protocol::vanilla_item_registry;
 use sha2::{Digest, Sha256};
 
-const RETAIL_ITEMS: &[u8] = include_bytes!("../../data/retail_items_1_26_60.tsv");
-const RETAIL_BIOMES: &[u8] = include_bytes!("../../data/retail_biomes_1_26_60.txt");
-const RETAIL_ACTORS: &[u8] = include_bytes!("../../data/retail_actors_1_26_60.txt");
+const RETAIL_ITEMS: &[u8] = include_bytes!("../../data/retail_items_1_26_70.tsv");
+const RETAIL_BIOMES: &[u8] = include_bytes!("../../data/retail_biomes_1_26_70.txt");
+const RETAIL_ACTORS: &[u8] = include_bytes!("../../data/retail_actors_1_26_70.txt");
 
 fn canonical_text(bytes: &[u8]) -> Vec<u8> {
     let mut normalized = Vec::with_capacity(bytes.len());
@@ -26,7 +26,7 @@ fn canonical_text(bytes: &[u8]) -> Vec<u8> {
 fn retail_item_table_has_the_pinned_projection_fingerprint() {
     assert_eq!(
         format!("{:x}", Sha256::digest(canonical_text(RETAIL_ITEMS))),
-        "4d9b95a973180279fba6c45e115c5327f995d5b50ac828aad278d6ca2a16946c"
+        "360ce4ceddea9cc33cfd5cd35c95e7ddd03a8779917c101b5eaade44a75be418"
     );
 }
 
@@ -34,7 +34,7 @@ fn retail_item_table_has_the_pinned_projection_fingerprint() {
 fn retail_biome_table_has_the_pinned_projection_fingerprint() {
     assert_eq!(
         format!("{:x}", Sha256::digest(canonical_text(RETAIL_BIOMES))),
-        "6127c74c17455273bb5226f1e05e98709bc247c05a0137a8827cb97756c3b198"
+        "9a19a1f2632037e49b35db78866a8347b1e98df2b85ebf37a478ca0874c3e8f1"
     );
     let biomes = std::str::from_utf8(RETAIL_BIOMES)
         .expect("biome table must be UTF-8")
@@ -92,7 +92,7 @@ fn retail_item_table_preserves_current_network_ids_and_gaps() {
             .iter()
             .find(|entry| entry.identifier.as_ref() == "minecraft:apple")
             .map(|entry| entry.network_id),
-        Some(883)
+        Some(887)
     );
 
     let ids: HashSet<_> = entries.iter().map(|entry| entry.network_id).collect();

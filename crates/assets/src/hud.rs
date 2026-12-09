@@ -9,7 +9,7 @@ pub fn hud_source_manifest_sha256() -> [u8; 32] {
     static HASH: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
     *HASH.get_or_init(|| {
         crate::canonical_source_manifest_sha256(include_bytes!(
-            "../../../assets/hud-source-v2225.json"
+            "../../../assets/hud-source-v2259.json"
         ))
     })
 }

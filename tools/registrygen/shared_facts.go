@@ -31,8 +31,8 @@ func validateSharedTarget() error {
 	if registry.SourceLockSHA256 != shared.SourceLockSHA256 {
 		return fmt.Errorf("shared registry and property catalog have different source locks")
 	}
-	if shared.MinecraftVersion != v2225GameVersion || shared.ProtocolVersion != v2225BlockProtocol || sharedblock.StateCount() != v2225BlockStateCount {
-		return fmt.Errorf("shared catalog target %s/%d with %d states does not match carrier %s/%d with %d states", shared.MinecraftVersion, shared.ProtocolVersion, sharedblock.StateCount(), v2225GameVersion, v2225BlockProtocol, v2225BlockStateCount)
+	if shared.MinecraftVersion != v2259GameVersion || shared.ProtocolVersion != v2259BlockProtocol || sharedblock.StateCount() != v2259BlockStateCount {
+		return fmt.Errorf("shared catalog target %s/%d with %d states does not match carrier %s/%d with %d states", shared.MinecraftVersion, shared.ProtocolVersion, sharedblock.StateCount(), v2259GameVersion, v2259BlockProtocol, v2259BlockStateCount)
 	}
 	return nil
 }

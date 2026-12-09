@@ -36,8 +36,8 @@ Historical encoders and the independent projection fixtures remain available.
 The block carrier also records `BlockTraits` and `SurvivalRule`. Ordered selectors
 in `registry-policy.json` own model families and native membership rules. The
 compiler rejects unknown members and selectors that match no pinned states.
-`facts-expansion-v2225.tsv` shows trait membership and provisional rules;
-`vocabulary-v2225.txt` combines the pinned identifier, property and tag domains.
+`facts-expansion-v2259.tsv` shows trait membership and provisional rules;
+`vocabulary-v2259.txt` combines the pinned identifier, property and tag domains.
 Runtime consumers read dense block facts and typed properties without matching names.
 
 Property domains combine the hash-checked sample metadata with valid values in
@@ -58,7 +58,7 @@ compiled asset directory.
 
 The destroy-table generator reads hardness and provisional tool classifications
 from the same shared catalog. Missing tool evidence stays unresolved. Regenerate
-it with `go -C tools/registrygen run ./cmd/blockdestroy -out ../../crates/assets/data/block-destroy-v2225.tsv`.
+it with `go -C tools/registrygen run ./cmd/blockdestroy -out ../../crates/assets/data/block-destroy-v2259.tsv`.
 
 The active biome generator reads numeric IDs from the shared catalog and keeps
 only names in the local retail allowlist. Its source lock is recorded in the

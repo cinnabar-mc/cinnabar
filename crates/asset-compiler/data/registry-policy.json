@@ -48,6 +48,10 @@
       "twin": "minecraft:stone_stairs",
       "item": "minecraft:blue_wool_stairs"
     },
+    "minecraft:brittle_ice": {
+      "twin": "minecraft:frosted_ice",
+      "item": "minecraft:brittle_ice"
+    },
     "minecraft:brown_concrete_double_slab": {
       "twin": "minecraft:smooth_stone_double_slab",
       "item": "minecraft:brown_concrete_slab"
@@ -71,6 +75,34 @@
     "minecraft:brown_wool_stairs": {
       "twin": "minecraft:stone_stairs",
       "item": "minecraft:brown_wool_stairs"
+    },
+    "minecraft:calcite_double_slab": {
+      "twin": "minecraft:smooth_stone_double_slab",
+      "item": "minecraft:calcite_slab"
+    },
+    "minecraft:calcite_pillar": {
+      "twin": "minecraft:quartz_pillar",
+      "item": "minecraft:calcite_pillar"
+    },
+    "minecraft:calcite_slab": {
+      "twin": "minecraft:smooth_stone_slab",
+      "item": "minecraft:calcite_slab"
+    },
+    "minecraft:calcite_stairs": {
+      "twin": "minecraft:stone_stairs",
+      "item": "minecraft:calcite_stairs"
+    },
+    "minecraft:calcite_wall": {
+      "twin": "minecraft:cobblestone_wall",
+      "item": "minecraft:calcite_wall"
+    },
+    "minecraft:chiseled_packed_ice": {
+      "twin": "minecraft:stone",
+      "item": "minecraft:chiseled_packed_ice"
+    },
+    "minecraft:chiseled_soulshale": {
+      "twin": "minecraft:stone",
+      "item": "minecraft:chiseled_soulshale"
     },
     "minecraft:cyan_concrete_double_slab": {
       "twin": "minecraft:smooth_stone_double_slab",
@@ -268,6 +300,34 @@
       "twin": "minecraft:stone_stairs",
       "item": "minecraft:orange_wool_stairs"
     },
+    "minecraft:packed_ice_brick_double_slab": {
+      "twin": "minecraft:smooth_stone_double_slab",
+      "item": "minecraft:packed_ice_brick_slab"
+    },
+    "minecraft:packed_ice_brick_slab": {
+      "twin": "minecraft:smooth_stone_slab",
+      "item": "minecraft:packed_ice_brick_slab"
+    },
+    "minecraft:packed_ice_brick_stairs": {
+      "twin": "minecraft:stone_stairs",
+      "item": "minecraft:packed_ice_brick_stairs"
+    },
+    "minecraft:packed_ice_brick_wall": {
+      "twin": "minecraft:cobblestone_wall",
+      "item": "minecraft:packed_ice_brick_wall"
+    },
+    "minecraft:packed_ice_bricks": {
+      "twin": "minecraft:stone",
+      "item": "minecraft:packed_ice_bricks"
+    },
+    "minecraft:petrified_oak_double_slab": {
+      "twin": "minecraft:oak_double_slab",
+      "item": "minecraft:petrified_oak_slab"
+    },
+    "minecraft:petrified_oak_slab": {
+      "twin": "minecraft:oak_slab",
+      "item": "minecraft:petrified_oak_slab"
+    },
     "minecraft:pink_concrete_double_slab": {
       "twin": "minecraft:smooth_stone_double_slab",
       "item": "minecraft:pink_concrete_slab"
@@ -291,6 +351,46 @@
     "minecraft:pink_wool_stairs": {
       "twin": "minecraft:stone_stairs",
       "item": "minecraft:pink_wool_stairs"
+    },
+    "minecraft:polished_calcite": {
+      "twin": "minecraft:stone",
+      "item": "minecraft:polished_calcite"
+    },
+    "minecraft:polished_calcite_brick_double_slab": {
+      "twin": "minecraft:smooth_stone_double_slab",
+      "item": "minecraft:polished_calcite_brick_slab"
+    },
+    "minecraft:polished_calcite_brick_slab": {
+      "twin": "minecraft:smooth_stone_slab",
+      "item": "minecraft:polished_calcite_brick_slab"
+    },
+    "minecraft:polished_calcite_brick_stairs": {
+      "twin": "minecraft:stone_stairs",
+      "item": "minecraft:polished_calcite_brick_stairs"
+    },
+    "minecraft:polished_calcite_brick_wall": {
+      "twin": "minecraft:cobblestone_wall",
+      "item": "minecraft:polished_calcite_brick_wall"
+    },
+    "minecraft:polished_calcite_bricks": {
+      "twin": "minecraft:stone",
+      "item": "minecraft:polished_calcite_bricks"
+    },
+    "minecraft:polished_calcite_double_slab": {
+      "twin": "minecraft:smooth_stone_double_slab",
+      "item": "minecraft:polished_calcite_slab"
+    },
+    "minecraft:polished_calcite_slab": {
+      "twin": "minecraft:smooth_stone_slab",
+      "item": "minecraft:polished_calcite_slab"
+    },
+    "minecraft:polished_calcite_stairs": {
+      "twin": "minecraft:stone_stairs",
+      "item": "minecraft:polished_calcite_stairs"
+    },
+    "minecraft:polished_calcite_wall": {
+      "twin": "minecraft:cobblestone_wall",
+      "item": "minecraft:polished_calcite_wall"
     },
     "minecraft:poplar_button": {
       "twin": "minecraft:wooden_button",
@@ -415,6 +515,26 @@
     "minecraft:red_wool_stairs": {
       "twin": "minecraft:stone_stairs",
       "item": "minecraft:red_wool_stairs"
+    },
+    "minecraft:snow_brick_double_slab": {
+      "twin": "minecraft:smooth_stone_double_slab",
+      "item": "minecraft:snow_brick_slab"
+    },
+    "minecraft:snow_brick_slab": {
+      "twin": "minecraft:smooth_stone_slab",
+      "item": "minecraft:snow_brick_slab"
+    },
+    "minecraft:snow_brick_stairs": {
+      "twin": "minecraft:stone_stairs",
+      "item": "minecraft:snow_brick_stairs"
+    },
+    "minecraft:snow_brick_wall": {
+      "twin": "minecraft:cobblestone_wall",
+      "item": "minecraft:snow_brick_wall"
+    },
+    "minecraft:snow_bricks": {
+      "twin": "minecraft:stone",
+      "item": "minecraft:snow_bricks"
     },
     "minecraft:stripped_poplar_log": {
       "twin": "minecraft:stripped_oak_log",
@@ -541,7 +661,7 @@
     {
       "name": "minecraft:scaffolding",
       "behavior": "Scaffolding",
-      "states": 16
+      "states": 32
     },
     {
       "name": "minecraft:slime",
@@ -585,7 +705,7 @@
     }
   ],
   "movement_census": {
-    "identifiers_sha256": "bb2494c4bb0fe40dc1e95ded7afddf5450dfafd10c2ad83ed4530ac6ab5c1308",
+    "identifiers_sha256": "f4d95915d5c8dfb9f6358a00fa13d9ed4c48a265ff39c54da9282a9aa4441b6d",
     "unmodeled": [
       "minecraft:acacia_door",
       "minecraft:acacia_fence_gate",
@@ -665,6 +785,7 @@
       "minecraft:yellow_shulker_box"
     ],
     "unresolved": [
+      "minecraft:brittle_ice",
       "minecraft:chalkboard",
       "minecraft:soul_soil",
       "minecraft:straw_bed"
@@ -5379,7 +5500,19 @@
     "minecraft:shield"
   ],
   "entity_rules": [
-    {"id": "unresolved-1-26-60-actors", "status": "provisional", "members": ["minecraft:frostbite", "minecraft:ice_ball"], "facts": {"native_class": "Unresolved", "interactions": "Unresolved", "actor_use_resolver": "Unresolved"}},
+    {
+      "id": "unresolved-1-26-60-actors",
+      "status": "provisional",
+      "members": [
+        "minecraft:frostbite",
+        "minecraft:ice_ball"
+      ],
+      "facts": {
+        "native_class": "Unresolved",
+        "interactions": "Unresolved",
+        "actor_use_resolver": "Unresolved"
+      }
+    },
     {
       "id": "pick-radius-shulker",
       "status": "verified",

@@ -12,12 +12,12 @@ use sha2::{Digest, Sha256};
 
 use super::invalid;
 
-pub(super) const SOURCE_PATH: &str = "registry/default-sprite-bindings-1.26.60.json";
+pub(super) const SOURCE_PATH: &str = "registry/default-sprite-bindings-1.26.70.json";
 pub(super) const SOURCE_BYTES: &[u8] =
-    include_bytes!("../../../../assets/data/default-sprite-bindings-1.26.60.json");
+    include_bytes!("../../../../assets/data/default-sprite-bindings-1.26.70.json");
 
-const RETAIL_SHA256: &str = "4d9b95a973180279fba6c45e115c5327f995d5b50ac828aad278d6ca2a16946c";
-const ATLAS_SHA256: &str = "b203a6a4daef52efe98a1e7569a1b69ac7c1a08ca824e8556d141be34233107a";
+const RETAIL_SHA256: &str = "360ce4ceddea9cc33cfd5cd35c95e7ddd03a8779917c101b5eaade44a75be418";
+const ATLAS_SHA256: &str = "c67d0a8249c01576b7e575a009fb40d0356c2bc0ea1b39e6e76e2bf51b50de7d";
 const ROUTE_COUNT: usize = 46;
 
 #[derive(Deserialize)]

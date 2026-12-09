@@ -1,4 +1,4 @@
-//! Bedrock 1.26.60 (protocol 2225) packets, coded by the generated contract crate.
+//! Bedrock packets encoded with the generated wire contract.
 
 mod actor;
 mod audio;

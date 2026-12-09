@@ -22,12 +22,9 @@ fn closed(form_id: u32, reason: DataDrivenScreenCloseReason) -> Vec<u8> {
 
 fn update(property: &str, path: &str, value: DataPrimitive, path_count: u32) -> Vec<u8> {
     let update = DataStoreUpdate {
-        store: SCRIPT_STORE.into(),
-        property: property.into(),
-        path: path.into(),
+        variable_name: format!("{SCRIPT_STORE}.{property}.{path}").into(),
         value,
-        property_update_count: 1,
-        path_update_count: path_count,
+        update_count: path_count + 1,
     };
     protocol::encode(&data_store_update_packet(&update))
         .unwrap()
@@ -307,12 +304,9 @@ fn server_updates_redraw_the_form_and_raw_messages_resolve() {
     session.show_form(4);
     session.apply([UiEvent::DataDrivenUi(DataDrivenUiEvent::Store(vec![
         DataStoreChange::Update(DataStoreUpdate {
-            store: SCRIPT_STORE.into(),
-            property: ScriptedScreen::CustomForm.property(Some(7)).into(),
-            path: "layout[1].text".into(),
+            variable_name: format!("minecraft.custom_form_data_7.{}", "layout[1].text").into(),
             value: DataPrimitive::String("Clicks: 1".into()),
-            property_update_count: 1,
-            path_update_count: 1,
+            update_count: 2,
         }),
     ]))]);
     let form = session.runtime.data_driven_form().unwrap();
@@ -379,12 +373,9 @@ fn screen_answers_wait_out_a_full_client_queue() {
 fn server_write(session: &mut Session, path: &str, value: DataPrimitive, path_count: u32) {
     session.apply([UiEvent::DataDrivenUi(DataDrivenUiEvent::Store(vec![
         DataStoreChange::Update(DataStoreUpdate {
-            store: SCRIPT_STORE.into(),
-            property: ScriptedScreen::CustomForm.property(Some(7)).into(),
-            path: path.into(),
+            variable_name: format!("minecraft.custom_form_data_7.{}", path).into(),
             value,
-            property_update_count: 1,
-            path_update_count: path_count,
+            update_count: path_count + 1,
         }),
     ]))]);
 }

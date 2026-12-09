@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-OUTPUT = ROOT / 'crates/assets/data/spawn-egg-atlas-1.26.60.json'
+OUTPUT = ROOT / 'crates/assets/data/spawn-egg-atlas-1.26.70.json'
 ATLAS_KEY = 'spawn_egg'
 MASK = 'textures/items/egg_mask'
 
