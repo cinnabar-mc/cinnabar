@@ -413,15 +413,39 @@ pub(crate) fn parse_form_raw_text(value: &str) -> Result<Arc<RawTextDocument>, U
     parse_document(value, usize::MAX)
 }
 
+/// Parses NPC display text, whose input is already bounded to one UI text field.
+/// Every component and node costs at least one JSON byte, so the field length
+/// bounds both counts and the form budget never rejects admitted dialogue text.
+pub(crate) fn parse_npc_raw_text(value: &str) -> Result<Arc<RawTextDocument>, UiPacketError> {
+    let limit = value.len().max(MAX_RAW_TEXT_NODES);
+    parse_document_with_limits(value, usize::MAX, limit, limit)
+}
+
 /// Shares component validation while keeping each document's display byte policy.
 fn parse_document(
     value: &str,
     max_output_bytes: usize,
 ) -> Result<Arc<RawTextDocument>, UiPacketError> {
+    parse_document_with_limits(
+        value,
+        max_output_bytes,
+        MAX_RAW_TEXT_NODES,
+        MAX_RAW_TEXT_COMPONENTS,
+    )
+}
+
+fn parse_document_with_limits(
+    value: &str,
+    max_output_bytes: usize,
+    max_nodes: usize,
+    max_components: usize,
+) -> Result<Arc<RawTextDocument>, UiPacketError> {
     let wire =
         serde_json::from_str::<WireDocument>(value).map_err(|_| UiPacketError::InvalidRawText)?;
     let mut budget = ParseBudget {
         max_output_bytes,
+        max_nodes,
+        max_components,
         ..Default::default()
     };
     let components = convert_document(wire, 1, true, true, &mut budget)?;
@@ -439,6 +463,20 @@ fn parse_document(
 
 pub(crate) fn parse_raw_text_envelope(
     value: &str,
+) -> Result<Option<Arc<RawTextDocument>>, UiPacketError> {
+    parse_text_envelope(value, parse_raw_text)
+}
+
+/// NPC display text scales its parse allowance to the field's bounded input.
+pub(crate) fn parse_npc_raw_text_envelope(
+    value: &str,
+) -> Result<Option<Arc<RawTextDocument>>, UiPacketError> {
+    parse_text_envelope(value, parse_npc_raw_text)
+}
+
+fn parse_text_envelope(
+    value: &str,
+    parse: fn(&str) -> Result<Arc<RawTextDocument>, UiPacketError>,
 ) -> Result<Option<Arc<RawTextDocument>>, UiPacketError> {
     // Rawtext probing has its own input budget. Larger admitted Text messages stay literal
     // here instead of entering another semantic JSON pass.
@@ -459,7 +497,7 @@ pub(crate) fn parse_raw_text_envelope(
     if has_raw_text_intent {
         // Reparse with the strict schema so duplicate/unknown members, malformed values,
         // and all rawtext resource limits fail closed instead of becoming visible JSON.
-        return parse_raw_text(value).map(Some);
+        return parse(value).map(Some);
     }
 
     // Malformed JSON without a semantically decoded top-level `rawtext` member is still
@@ -621,15 +659,18 @@ struct ParseBudget {
     output: String,
     has_unresolved_components: bool,
     max_output_bytes: usize,
+    max_nodes: usize,
+    max_components: usize,
 }
 
 impl ParseBudget {
     fn node(&mut self) -> Result<(), UiPacketError> {
         self.nodes = self.nodes.saturating_add(1);
-        if self.nodes > MAX_RAW_TEXT_NODES {
+        let max = self.max_nodes.max(MAX_RAW_TEXT_NODES);
+        if self.nodes > max {
             return Err(UiPacketError::RawTextNodeLimitExceeded {
                 count: self.nodes,
-                max: MAX_RAW_TEXT_NODES,
+                max,
             });
         }
         Ok(())
@@ -637,10 +678,11 @@ impl ParseBudget {
 
     fn component(&mut self) -> Result<(), UiPacketError> {
         self.components = self.components.saturating_add(1);
-        if self.components > MAX_RAW_TEXT_COMPONENTS {
+        let max = self.max_components.max(MAX_RAW_TEXT_COMPONENTS);
+        if self.components > max {
             return Err(UiPacketError::RawTextComponentLimitExceeded {
                 count: self.components,
-                max: MAX_RAW_TEXT_COMPONENTS,
+                max,
             });
         }
         Ok(())
@@ -843,121 +885,4 @@ struct WireSelector {
 }
 
 #[cfg(test)]
-mod formatting_tests {
-    use super::*;
-
-    #[test]
-    fn lazy_template_stops_consumption_at_the_existing_output_budget() {
-        let consumed = Cell::new(0);
-        let characters = std::iter::repeat_n('a', MAX_FORMATTED_PREFIX_BYTES * 2).inspect(|_| {
-            consumed.set(consumed.get() + 1);
-        });
-        let (formatted, allocations) =
-            test_alloc::measure(|| format_translation_chars(characters, &[]));
-        assert_eq!(formatted, "a".repeat(MAX_FORMATTED_PREFIX_BYTES));
-        assert_eq!(consumed.get(), MAX_FORMATTED_PREFIX_BYTES);
-        assert!(allocations.bytes <= MAX_FORMATTED_PREFIX_BYTES * 2);
-    }
-
-    #[test]
-    fn lazy_template_preserves_substitutions_and_malformed_specifiers() {
-        let arguments = ["1.25".into(), "A".into()];
-        for (template, expected) in [
-            ("%s|%d|%s", "1.25|A|"),
-            ("%2$s/%1$d/%9$s/%1$x/%12", "A/1.25/%9/1.25x/1.252"),
-            ("%.2f", "1.25"),
-            ("%.2x|%.2|%.f|%.x|%.%s", "%.2x|%.2|%.f|%.x|%.1.25"),
-            ("%%|%|%0|%🌍", "%|%|%0|%🌍"),
-        ] {
-            // Each scalar may come from a different localization chunk.
-            let mut scalars = template.chars();
-            let characters = std::iter::from_fn(|| scalars.next());
-            assert_eq!(
-                format_translation_chars(characters, &arguments),
-                expected,
-                "{template:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn repeated_translation_argument_has_a_bounded_intermediate_prefix() {
-        let template = "%1".repeat(128);
-        let argument = "a".repeat(MAX_RAW_TEXT_OUTPUT_BYTES);
-        let formatted = format_translation(&template, &[argument]);
-        assert!(formatted.len() <= MAX_RAW_TEXT_OUTPUT_BYTES + 4);
-        assert_eq!(
-            &formatted[..MAX_RAW_TEXT_OUTPUT_BYTES],
-            "a".repeat(MAX_RAW_TEXT_OUTPUT_BYTES)
-        );
-    }
-
-    #[test]
-    fn formatted_prefix_retention_is_bounded_and_stops_after_truncation() {
-        let mut prefix = TranslationPrefix::new(0, MAX_FORMATTED_PREFIX_BYTES);
-        for _ in 0..(MAX_FORMATTED_PREFIX_BYTES + 32) {
-            prefix.push('a');
-            // Observed String capacity is not a physical allocator/RSS guarantee.
-            assert!(prefix.text.capacity() <= MAX_FORMATTED_PREFIX_BYTES);
-        }
-        assert_eq!(prefix.text.len(), MAX_FORMATTED_PREFIX_BYTES);
-        prefix.push_str("Z");
-        assert_eq!(prefix.text.len(), MAX_FORMATTED_PREFIX_BYTES);
-    }
-
-    #[test]
-    fn formatted_prefix_seals_at_the_first_omitted_scalar() {
-        for scalar in ["é", "世", "🌍"] {
-            for remaining in 0..scalar.len() {
-                let initial = "a".repeat(MAX_FORMATTED_PREFIX_BYTES - remaining);
-                let template = format!("{initial}{scalar}Z");
-                assert_eq!(format_translation(&template, &[]), initial);
-            }
-        }
-    }
-
-    #[test]
-    fn finite_fixed_precision_uses_the_same_standard_formatting() {
-        let values = [
-            f64::MAX,
-            -f64::MAX,
-            f64::MIN_POSITIVE,
-            f64::from_bits(1),
-            -f64::from_bits(1),
-            0.0,
-            -0.0,
-            9.9999999999,
-            -9.9999999999,
-            1.5,
-            2.5,
-        ];
-        for precision in 0..=9 {
-            for value in values {
-                let expected = format!("{value:.precision$}");
-                assert!(expected.len() <= MAX_FIXED_FLOAT_BYTES);
-                assert_eq!(
-                    format_translation(&format!("%.{precision}f"), &[value.to_string()]),
-                    expected
-                );
-            }
-            for argument in ["NaN", "inf", "-inf", "not a number"] {
-                assert_eq!(
-                    format_translation(&format!("%.{precision}f"), &[argument.into()]),
-                    argument
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn fixed_float_buffer_refuses_overflow_without_mutating_its_prefix() {
-        use std::fmt::Write as _;
-        let mut number = FixedFloatText::default();
-        number
-            .write_str(&"a".repeat(MAX_FIXED_FLOAT_BYTES))
-            .unwrap();
-        assert!(number.write_str("b").is_err());
-        assert_eq!(number.as_str().len(), MAX_FIXED_FLOAT_BYTES);
-        assert_eq!(number.as_str(), "a".repeat(MAX_FIXED_FLOAT_BYTES));
-    }
-}
+mod formatting_tests;

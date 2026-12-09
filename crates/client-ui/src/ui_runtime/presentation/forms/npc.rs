@@ -26,6 +26,8 @@ impl UiPresentationRuntime {
         let Some(renderer) = self.engine.as_deref() else {
             return Ok(false);
         };
+        let budget = protocol::FormTextBudget::default();
+        let resolved = npc.resolved(&|text| runtime.resolve_form_text(text, &budget));
         let view: &ViewState = &runtime.server_forms().engine().view;
         let translate = |key: &str| runtime.translation(key);
         let rollback = (nodes.len(), *next);
@@ -38,12 +40,18 @@ impl UiPresentationRuntime {
             content: [width, height],
             translate: &translate,
             language: runtime.text_generation(),
-            now: self.menu_seconds,
+            now: self.clock.seconds(),
             nodes: &mut *nodes,
             next: &mut *next,
             renderers: &mut [],
         };
-        match ui_screens::npc::paint(renderer, npc, view, &self.scene_clock, &mut paint_frame) {
+        match ui_screens::npc::paint(
+            renderer,
+            &resolved,
+            view,
+            &self.scene_clock,
+            &mut paint_frame,
+        ) {
             Ok(Some(frame)) => {
                 self.projections.form.frame = Some((identity, frame));
                 Ok(true)

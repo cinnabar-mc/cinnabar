@@ -56,24 +56,47 @@ impl DesktopEvents {
 
 /// Held semantic state at an event, separate from the final frame's projections.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ActionButtons([bool; Action::COUNT]);
+pub struct ActionButtons {
+    held: [bool; Action::COUNT],
+    modifiers: ModifierChord,
+}
 
 impl Default for ActionButtons {
     /// Starts with every semantic action released.
     fn default() -> Self {
-        Self([false; Action::COUNT])
+        Self::new([false; Action::COUNT])
     }
 }
 
 impl ActionButtons {
     /// Retains the binding resolver's state at this point in the input stream.
     pub const fn new(held: [bool; Action::COUNT]) -> Self {
-        Self(held)
+        Self {
+            held,
+            modifiers: ModifierChord {
+                shift: false,
+                control: false,
+                alt: false,
+                super_key: false,
+            },
+        }
+    }
+
+    /// Records the physical modifiers held at this point in the input stream.
+    #[must_use]
+    pub const fn with_modifiers(mut self, modifiers: ModifierChord) -> Self {
+        self.modifiers = modifiers;
+        self
+    }
+
+    /// Returns the event-time modifiers; edges without a desktop event carry none.
+    pub const fn modifiers(self) -> ModifierChord {
+        self.modifiers
     }
 
     /// Reports the event-time state of one action.
     pub const fn held(self, action: Action) -> bool {
-        self.0[action as usize]
+        self.held[action as usize]
     }
 }
 

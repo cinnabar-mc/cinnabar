@@ -130,6 +130,9 @@ pub enum Fixture {
     FormHandoff {
         retained: bool,
     },
+    /// An NPC dialogue whose name, body and buttons arrive as rawtext JSON.
+    #[cfg(feature = "test-support")]
+    NpcDialogue,
     /// A script form shown through data-driven UI.
     #[cfg(feature = "test-support")]
     DataDriven(protocol::ddui::ScriptedScreen),

@@ -295,8 +295,21 @@ impl WorldStream {
         })
     }
 
-    /// Retires columns outside the player grid, skipping each retained row interior.
-    /// Polls resume between columns; no later ordered commit passes unfinished retention.
+    /// Reports whether the confirmed retention grid keeps `column`: the local
+    /// player's view plus the server's published scope. The server does not
+    /// resend a column it still publishes, so dropping one here leaves a
+    /// permanent hole until the server's own view leaves and returns.
+    fn retention_keeps_column(&self, column: ChunkKey, center: ChunkKey, radius: i32) -> bool {
+        column.dimension == center.dimension
+            && (chunk_in_view(radius, [column.x, column.z], [center.x, center.z])
+                || (self.publisher.center.is_some()
+                    && self.publisher.radius_chunks.is_some()
+                    && self.column_is_active(column)))
+    }
+
+    /// Retires columns outside the player grid and the server's published scope,
+    /// skipping each retained row interior. Polls resume between columns; no later
+    /// ordered commit passes unfinished retention.
     pub(super) fn reevaluate_chunk_retention(&mut self) -> bool {
         let grid_radius = self.retained_radius();
         if grid_radius.is_none() && !self.retention_due {
@@ -340,22 +353,41 @@ impl WorldStream {
                 self.retention_cursor = None;
                 break;
             };
-            let retained = |column: ChunkKey| {
+            let player_retains = |column: ChunkKey| {
                 column.dimension == center.dimension
-                    && if grid_radius.is_some() {
-                        chunk_in_view(radius, [column.x, column.z], [center.x, center.z])
-                    } else {
-                        self.column_is_data_interesting(column)
-                    }
+                    && chunk_in_view(radius, [column.x, column.z], [center.x, center.z])
+            };
+            let retained = |column: ChunkKey| {
+                if grid_radius.is_some() {
+                    self.retention_keeps_column(column, center, radius)
+                } else {
+                    self.column_is_data_interesting(column)
+                }
             };
             if retained(column) {
-                let (_, last) = column_scan::row_span(
-                    center,
-                    radius + world::CHUNK_VIEW_SLACK,
-                    column.x,
-                    retained,
-                )
-                .expect("a retained column has a retained row");
+                let last = if grid_radius.is_none() {
+                    column_scan::row_span(
+                        center,
+                        radius + world::CHUNK_VIEW_SLACK,
+                        column.x,
+                        retained,
+                    )
+                    .expect("a retained column has a retained row")
+                    .1
+                } else if player_retains(column) {
+                    column_scan::row_span(
+                        center,
+                        radius + world::CHUNK_VIEW_SLACK,
+                        column.x,
+                        player_retains,
+                    )
+                    .expect("a retained column has a retained row")
+                    .1
+                } else {
+                    // Retained only by the publisher scope. The two grids can be
+                    // disjoint, so visit each such column instead of skipping a row.
+                    column.z
+                };
                 self.retention_cursor = Some(ChunkKey::new(column.dimension, column.x, last));
             } else {
                 self.retention_cursor = Some(column);
@@ -470,19 +502,16 @@ impl WorldStream {
     }
 
     /// The frame flushes requests before a deferred eviction runs, so requests the new grid
-    /// drops retire now. A column holding only requests evicts whole, as no terrain work is
-    /// deferred for it; one holding terrain loses only its requests until the eviction.
+    /// and published scope drop retire now. A column holding only requests evicts whole, as
+    /// no terrain work is deferred for it; one holding terrain loses only its requests until
+    /// the eviction.
     fn retire_dropped_requests(&mut self, center: ChunkKey, radius: i32) {
-        let dimension = self.authority.current_dimension();
         let (request_only, with_terrain): (BTreeSet<_>, BTreeSet<_>) = self
             .requests
             .requested
             .keys()
             .copied()
-            .filter(|key| {
-                key.dimension != dimension
-                    || !chunk_in_view(radius, [key.x, key.z], [center.x, center.z])
-            })
+            .filter(|key| !self.retention_keeps_column(*key, center, radius))
             .partition(|column| {
                 !self.loaded_columns.contains(column)
                     && self.resident.column(*column).next().is_none()
