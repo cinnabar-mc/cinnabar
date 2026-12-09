@@ -355,6 +355,35 @@ fn wearable_protection_retains_zero_and_rejects_invalid_or_missing_values() {
 }
 
 #[test]
+fn damage_component_keeps_only_whole_nonnegative_values() {
+    let damage = |entry: Vec<u8>| {
+        let payload = compound("", &[compound("components", &[entry])]);
+        parse_components(&payload).unwrap().damage
+    };
+    let value = |field: Vec<u8>| compound("minecraft:damage", &[field]);
+    assert_eq!(damage(value(int("value", 4))), Some(4));
+    assert_eq!(damage(int("minecraft:damage", 0)), Some(0));
+    assert_eq!(damage(value(float("value", 3.0))), Some(3));
+    assert_eq!(damage(value(float("value", 2.5))), None);
+    assert_eq!(damage(value(int("value", -1))), None);
+    assert_eq!(damage(value(string("value", "4"))), None);
+    assert_eq!(damage(compound("minecraft:damage", &[])), None);
+    assert_eq!(damage(int("unrelated", 4)), None);
+}
+
+#[test]
+fn damage_falls_back_to_item_properties_below_the_component() {
+    let damage = |entries: &[Vec<u8>]| {
+        let payload = compound("", &[compound("components", entries)]);
+        parse_components(&payload).unwrap().damage
+    };
+    let properties = compound("item_properties", &[int("damage", 6)]);
+    let component = compound("minecraft:damage", &[int("value", 4)]);
+    assert_eq!(damage(std::slice::from_ref(&properties)), Some(6));
+    assert_eq!(damage(&[properties, component]), Some(4));
+}
+
+#[test]
 fn food_classification_uses_the_food_component() {
     let food = compound(
         "",
