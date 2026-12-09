@@ -1,4 +1,6 @@
-//! The sky is the first draw on scene colour, in the first pass that opens it.
+//! The sky draws in the first pass that opens scene colour. The terrain and dedicated sky passes
+//! draw it before geometry; the opaque pass draws it after its opaque geometry, so covered
+//! pixels skip it, unless [`precedes_geometry`] requires it first.
 
 use super::{AtmosphereGpu, AtmospherePipelineKey};
 use bevy::prelude::IntoScheduleConfigs;
@@ -60,9 +62,9 @@ pub(crate) enum SkyHost {
     Opaque,
 }
 
-/// Picks the first pass that opens `view`'s scene colour, so the sky stays the first draw
-/// on that attachment without paying for a render pass of its own. Opaque-category GPU
-/// profiling splits the opaque pass and keeps the sky's own timed pass.
+/// Picks the first pass that opens `view`'s scene colour, so the sky draws there without
+/// paying for a render pass of its own. Opaque-category GPU profiling splits the opaque pass
+/// and keeps the sky's own timed pass.
 pub(crate) fn host(world: &World, view: Entity) -> SkyHost {
     if crate::chunk::terrain_pass_draws_color(world, view) {
         SkyHost::Terrain
@@ -73,6 +75,20 @@ pub(crate) fn host(world: &World, view: Entity) -> SkyHost {
     } else {
         SkyHost::Own
     }
+}
+
+/// Whether the sky must be drawn before world geometry. The pack skybox tests a fragment depth
+/// nearer than the far plane without writing it, so drawn later it would cover farther
+/// geometry; opaque actors that skip depth or colour writes would also change under a later
+/// sky. Otherwise every sky layer sits at the far plane and its depth test leaves pixels
+/// covered by opaque geometry unshaded.
+pub(crate) fn precedes_geometry(world: &World) -> bool {
+    world
+        .get_resource::<AtmosphereGpu>()
+        .is_none_or(|gpu| gpu.skybox_active)
+        || world
+            .get_resource::<crate::actor_render::ActorGpu>()
+            .is_some_and(crate::actor_render::ActorGpu::opaque_draw_needs_sky_first)
 }
 
 /// Opens the sky's own pass only for views whose sky no scene pass hosts.
@@ -119,40 +135,76 @@ fn drawn(world: &World, view: Entity) -> bool {
 }
 
 /// Draws the stock sky, stars and finite pack cube into `pass`, which targets `view`'s scene
-/// colour and depth with its viewport set, before any world geometry can cover them.
+/// colour and depth with its viewport set. Callers draw it before world geometry, or after the
+/// opaque phases when [`precedes_geometry`] allows.
 pub(crate) fn draw<'w>(world: &'w World, view: Entity, pass: &mut TrackedRenderPass<'w>) {
+    draw_layers(world, view, pass, false);
+}
+
+/// Like [`draw`]; with `opaque_alpha` the stock sky also writes its opaque alpha, so together
+/// with geometry that replaces whole samples it defines every sample of the pass. Callers that
+/// rely on that first check [`covers_with_opaque_alpha`].
+pub(crate) fn draw_with_alpha<'w>(
+    world: &'w World,
+    view: Entity,
+    pass: &mut TrackedRenderPass<'w>,
+    opaque_alpha: bool,
+) {
+    draw_layers(world, view, pass, opaque_alpha);
+}
+
+/// Whether [`draw_with_alpha`] with opaque alpha would draw `view`'s full-screen stock sky this frame.
+pub(crate) fn covers_with_opaque_alpha(world: &World, view: Entity) -> bool {
+    stock(world, view, true).is_some()
+}
+
+/// The stock sky pipeline, its bind group and view offset, when `view` draws a sky now.
+fn stock(
+    world: &World,
+    view: Entity,
+    opaque_alpha: bool,
+) -> Option<(
+    &bevy::render::render_resource::RenderPipeline,
+    &bevy::render::render_resource::BindGroup,
+    u32,
+    AtmospherePipelineKey,
+)> {
     if !drawn(world, view) {
-        return;
+        return None;
     }
-    let (Some(camera), Some(msaa), Some(offset)) = (
-        world.get::<ExtractedCamera>(view),
-        world.get::<Msaa>(view),
-        world.get::<ViewUniformOffset>(view),
-    ) else {
-        return;
-    };
-    let Some(gpu) = world.get_resource::<AtmosphereGpu>() else {
-        return;
-    };
-    let Some(bind_group) = gpu.bind_group.as_ref() else {
-        return;
-    };
-    let cache = world.resource::<PipelineCache>();
+    let camera = world.get::<ExtractedCamera>(view)?;
+    let msaa = world.get::<Msaa>(view)?;
+    let offset = world.get::<ViewUniformOffset>(view)?;
+    let gpu = world.get_resource::<AtmosphereGpu>()?;
+    let bind_group = gpu.bind_group.as_ref()?;
     let key = AtmospherePipelineKey {
         msaa: *msaa,
         hdr: camera.hdr,
         stars: false,
         skybox: false,
+        opaque_alpha,
     };
-    let Some(stock) = gpu
+    let pipeline = gpu
         .pipelines
         .get(&key)
-        .and_then(|id| cache.get_render_pipeline(*id))
-    else {
+        .and_then(|id| world.resource::<PipelineCache>().get_render_pipeline(*id))?;
+    Some((pipeline, bind_group, offset.offset, key))
+}
+
+/// Draws the stock sky, then the stars and finite pack cube when they are ready.
+fn draw_layers<'w>(
+    world: &'w World,
+    view: Entity,
+    pass: &mut TrackedRenderPass<'w>,
+    opaque_alpha: bool,
+) {
+    let Some((stock, bind_group, offset, key)) = stock(world, view, opaque_alpha) else {
         return;
     };
+    let gpu = world.resource::<AtmosphereGpu>();
+    let cache = world.resource::<PipelineCache>();
     pass.set_render_pipeline(stock);
-    pass.set_bind_group(0, bind_group, &[offset.offset]);
+    pass.set_bind_group(0, bind_group, &[offset]);
     pass.draw(0..3, 0..1);
     for (stars, skybox) in [(true, false), (false, true)] {
         if skybox && !gpu.skybox_active {
@@ -161,6 +213,7 @@ pub(crate) fn draw<'w>(world: &'w World, view: Entity, pass: &mut TrackedRenderP
         let key = AtmospherePipelineKey {
             stars,
             skybox,
+            opaque_alpha: false,
             ..key
         };
         if let Some(pipeline) = gpu

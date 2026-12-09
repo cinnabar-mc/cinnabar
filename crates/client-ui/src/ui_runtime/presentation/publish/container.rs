@@ -16,15 +16,17 @@ pub(super) fn capture(
     items: &ItemResolver<'_>,
     world: Option<client_world::ui_read::InventoryUi<'_>>,
     window_icons: &mut WindowIcons,
-) -> WindowText {
+) -> (WindowText, bool) {
     let runtime = items.runtime;
     let inventory_screen = InventoryScreen::of_runtime(player_runtime, runtime);
     let mut window_text = WindowText::default();
+    let mut book_changed = false;
     if items
         .presentation
         .inventory_preparation_needed(player_runtime, runtime)
     {
-        super::recipes::recipe_entries(player_runtime, items, inventory_screen, window_icons);
+        book_changed |=
+            super::recipes::recipe_entries(player_runtime, items, inventory_screen, window_icons);
     }
     if runtime.inventory_open() {
         capture_titles(
@@ -34,7 +36,8 @@ pub(super) fn capture(
             inventory_screen,
             &mut window_text,
         );
-        super::recipes::recipe_entries(player_runtime, items, inventory_screen, window_icons);
+        book_changed |=
+            super::recipes::recipe_entries(player_runtime, items, inventory_screen, window_icons);
         super::recipes::creative_page(player_runtime, items, inventory_screen, window_icons);
         super::recipes::screen_outputs(player_runtime, items, window_icons);
         super::recipes::book_page(
@@ -46,7 +49,7 @@ pub(super) fn capture(
         );
         capture_tooltip(player_runtime, items, &mut window_text);
     }
-    window_text
+    (window_text, book_changed)
 }
 
 /// Captures untranslated custom titles and the screen's localized labels.
@@ -153,29 +156,25 @@ fn capture_tooltip(
     // The tooltip follows the hovered cell's stack.
     let hovered = super::hovered_stack(player_runtime, runtime);
     if let Some((stack, name)) = hovered {
-        let identifier = items.identifier(&stack);
-        let group_heading = name.is_some()
+        if let Some(name) = name.as_deref()
             && matches!(
                 runtime.screen_state().hover,
                 Some(ui_screens::container_actions::InventoryCellHit::RecipeBook(
                     _
                 ))
-            );
-        window_text.tooltip = if group_heading {
-            presentation::inventory_tooltip::tooltip_lines_plain_name(
-                runtime,
-                &stack,
-                identifier.as_deref(),
-                name.as_deref(),
             )
-        } else {
-            presentation::inventory_tooltip::tooltip_lines(
-                runtime,
-                &stack,
-                identifier.as_deref(),
-                name.as_deref(),
-            )
-        };
+        {
+            window_text.tooltip = vec![presentation::inventory_tooltip::group_heading(name)];
+            return;
+        }
+        let identifier = items.identifier(&stack);
+        window_text.tooltip = presentation::inventory_tooltip::tooltip_lines(
+            runtime,
+            runtime.inventory_ledger(player_runtime),
+            &stack,
+            identifier.as_deref(),
+            name.as_deref(),
+        );
         if let Some(identifier) = identifier.as_deref() {
             window_text.tooltip.extend(
                 presentation

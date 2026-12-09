@@ -38,6 +38,8 @@ pub struct Components {
     edits: BTreeMap<String, TextEdit>,
     /// The selected edit box or slider box, by control key.
     selected: Option<String>,
+    /// Advances when an edit box is activated, including another press on the selected box.
+    edit_activation: u64,
 }
 
 impl Components {
@@ -92,6 +94,11 @@ impl Components {
     /// The selected edit box or slider box, if any.
     pub fn selected(&self) -> Option<&str> {
         self.selected.as_deref()
+    }
+
+    /// Activation of the edit box currently taking text. A selected slider has no editor.
+    pub fn edit_activation(&self) -> Option<u64> {
+        self.edit(self.selected()?).map(|_| self.edit_activation)
     }
 
     /// The editing state of the edit box at `key`.

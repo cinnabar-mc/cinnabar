@@ -320,6 +320,31 @@ fn texture_mesh_nonunit_scale_pixel_depth_and_absent_position_round_trip() {
 }
 
 #[test]
+fn empty_texture_mesh_alias_keeps_the_pack_compilable() {
+    let mut files = framed_pack();
+    let source = files
+        .iter_mut()
+        .find(|(path, _)| path.as_ref() == "models/entity/test.geo.json")
+        .unwrap();
+    let mut geometry: serde_json::Value = serde_json::from_slice(&source.1).unwrap();
+    geometry["minecraft:geometry"][0]["bones"][0]["texture_meshes"][0]["texture"] = json!("");
+    source.1 = serde_json::to_vec(&geometry).unwrap();
+
+    let compiled = compile_actor_pack(files)
+        .expect("an empty raster alias must not reject the pack")
+        .expect("the attachable must still compile");
+    assert_eq!(compiled.skipped.unparsable, 0);
+    let [binding] = compiled.equipment_bindings.as_slice() else {
+        panic!("the attachable must keep its equipment binding");
+    };
+    assert_eq!(binding.identifier.as_ref(), IDENTIFIER);
+    assert_eq!(
+        binding.geometry.identifier.as_ref(),
+        "geometry.test.default"
+    );
+}
+
+#[test]
 fn unsafe_or_excessive_texture_mesh_records_fail_closed() {
     let mut compiled = compile_actor_pack(framed_pack()).unwrap().unwrap().entities;
     let original = compiled.geometries[0].bones[0].texture_meshes[0].clone();
@@ -328,6 +353,11 @@ fn unsafe_or_excessive_texture_mesh_records_fail_closed() {
     assert!(encode_entity_blob(&compiled).is_err());
     compiled.geometries[0].bones[0].texture_meshes = vec![original].into();
     compiled.geometries[0].bones[0].texture_meshes[0].texture = "".into();
+    assert!(
+        encode_entity_blob(&compiled).is_ok(),
+        "an empty alias draws with the controller's selected image"
+    );
+    compiled.geometries[0].bones[0].texture_meshes[0].texture = "bad\nname".into();
     assert!(encode_entity_blob(&compiled).is_err());
     compiled.geometries[0].bones[0].texture_meshes[0].texture = "default".into();
     compiled.geometries[0].bones[0].texture_meshes[0].scale[0] =

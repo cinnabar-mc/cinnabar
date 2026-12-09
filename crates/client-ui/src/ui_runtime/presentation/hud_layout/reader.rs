@@ -80,10 +80,12 @@ impl HudLayout<'_> {
         if book.signing {
             self.ui_text("Enter Book Title:", [text_at[0], text_at[1]], INK, false)?;
             let caret = runtime.screen_state().field_caret();
-            self.field_text(&book.title, caret, [text_at[0], text_at[1] + 24.0], INK)?;
+            let (title, _) = screens::reader_text_field(true);
+            let title_at = [origin[0] + title[0], origin[1] + title[1]];
+            self.field_text(&book.title, caret, title_at, INK)?;
             self.ui_text(
                 "Note: You cannot edit a book after signing it.",
-                [text_at[0], text_at[1] + 60.0],
+                [text_at[0], text_at[1] + screens::SIGNING_NOTE_OFFSET],
                 [96, 96, 96, 255],
                 false,
             )?;

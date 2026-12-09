@@ -84,6 +84,11 @@ impl ModUi {
             .is_some_and(|chrome| chrome.prompt && !chrome.failed && chrome.frame.is_some())
     }
 
+    /// Whether the consent prompt owns input, including before its first draw.
+    pub fn experience_prompt_requested(&self) -> bool {
+        self.experience.as_ref().is_some_and(|chrome| chrome.prompt)
+    }
+
     /// Approval stays disabled until the full disclosure can be reached and its last page was drawn.
     pub fn experience_approval_ready(&self) -> bool {
         self.experience_prompt_visible()
@@ -133,6 +138,21 @@ impl ModUi {
                 .map(|region| region.key.clone())
         });
         chrome.view.hovered = hovered;
+    }
+
+    /// Whether trusted experience chrome is set, which its paint draws.
+    pub fn has_experience_chrome(&self) -> bool {
+        self.experience.is_some()
+    }
+
+    /// Whether a client part's screen is set, which its paint draws.
+    pub fn has_experience_modal(&self) -> bool {
+        self.experience_modal.is_some()
+    }
+
+    /// Whether trusted experience chrome or a client part's screen is set at all.
+    pub fn has_experience_surfaces(&self) -> bool {
+        self.experience.is_some() || self.experience_modal.is_some()
     }
 
     /// Missing trusted chrome revokes remote code instead of running it invisibly.

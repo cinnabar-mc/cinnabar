@@ -68,6 +68,8 @@ pub struct GuiScaleDrag {
     server_list_touch: Option<u64>,
     scroll_touch: Option<u64>,
     menu_touch: Option<u64>,
+    #[cfg(target_os = "ios")]
+    outside_field_tap: Option<(u64, u64)>,
     editor_touch: Option<touch_editor::Capture>,
     editor_mode: bool,
 }
@@ -328,10 +330,8 @@ pub fn drive_menu_input(
     }
     menu.settings.slider_hovered = None;
     if consent.is_some_and(|consent| consent.0) || pack_cover {
-        presentation.cancel_touch_editor_pointer();
+        cancel_pointer_input(&mut presentation);
         gui_scale_drag.editor_touch = None;
-        presentation.cancel_menu_player_preview_input();
-        presentation.cancel_menu_server_list_input();
         gui_scale_drag.preview_touch = None;
         menu.settings.slider_pointer = None;
         menu.settings_input.slider_drag = None;
@@ -400,10 +400,8 @@ pub fn drive_menu_input(
                 && (!menu.is_visible() || runtime.server_forms().settings_form_active())
             || runtime.data_driven_ui().owns_input() && !menu.is_visible()
     }) {
-        presentation.cancel_touch_editor_pointer();
+        cancel_pointer_input(&mut presentation);
         gui_scale_drag.editor_touch = None;
-        presentation.cancel_menu_player_preview_input();
-        presentation.cancel_menu_server_list_input();
         gui_scale_drag.preview_touch = None;
         menu.settings.slider_pointer = None;
         menu.settings_input.slider_drag = None;
@@ -421,10 +419,8 @@ pub fn drive_menu_input(
     if driven.is_none()
         && (!window.focused || focus.as_ref().is_some_and(|focus| !focus.available()))
     {
-        presentation.cancel_touch_editor_pointer();
+        cancel_pointer_input(&mut presentation);
         gui_scale_drag.editor_touch = None;
-        presentation.cancel_menu_player_preview_input();
-        presentation.cancel_menu_server_list_input();
         gui_scale_drag.preview_touch = None;
         menu.settings.slider_pointer = None;
         menu.settings_input.slider_drag = None;
@@ -504,10 +500,8 @@ pub fn drive_menu_input(
         }
     }
     if !menu.is_visible() {
-        presentation.cancel_touch_editor_pointer();
+        cancel_pointer_input(&mut presentation);
         gui_scale_drag.editor_touch = None;
-        presentation.cancel_menu_player_preview_input();
-        presentation.cancel_menu_server_list_input();
         gui_scale_drag.preview_touch = None;
         menu.settings.slider_pointer = None;
         menu.settings_input.slider_drag = None;
@@ -797,6 +791,7 @@ pub fn drive_menu_input(
         &mut menu,
         &presentation,
         &touches,
+        &touch_events,
         &mut gui_scale_drag,
         native_settings,
         server_list_owns_pointer,
@@ -988,3 +983,13 @@ mod play_tab_tests;
 
 #[cfg(test)]
 mod press_sound_tests;
+
+/// Drops pointer gestures in progress on the menu's surfaces, borrowing the presentation mutably
+/// only when one was, so idle frames leave it unchanged for the UI frame's revision.
+fn cancel_pointer_input(presentation: &mut ResMut<UiPresentationResource>) {
+    crate::ui_resources::update(presentation, |presentation| {
+        presentation.cancel_touch_editor_pointer()
+            | presentation.cancel_menu_player_preview_input()
+            | presentation.cancel_menu_server_list_input()
+    });
+}

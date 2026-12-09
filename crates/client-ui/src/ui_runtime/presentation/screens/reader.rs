@@ -7,12 +7,28 @@ pub const READER_PANEL: [f32; 2] = [192.0, 192.0];
 pub const PAGE_TEXT_ORIGIN: [f32; 2] = [36.0, 18.0];
 pub const PAGE_TEXT_WIDTH: f32 = 114.0;
 
+const PAGE_BUTTON_TOP: f32 = 157.0;
+const TITLE_TEXT_OFFSET: f32 = 24.0;
+/// The signing note's offset below the page text origin.
+pub const SIGNING_NOTE_OFFSET: f32 = 60.0;
+
+/// The title or page text field, panel-relative `(position, size)`.
+pub fn reader_text_field(signing: bool) -> ([f32; 2], [f32; 2]) {
+    let [x, y] = PAGE_TEXT_ORIGIN;
+    let (top, bottom) = if signing {
+        (y + TITLE_TEXT_OFFSET, y + SIGNING_NOTE_OFFSET)
+    } else {
+        (y, PAGE_BUTTON_TOP)
+    };
+    ([x, top], [PAGE_TEXT_WIDTH, bottom - top])
+}
+
 /// The buttons the current mode shows, panel-relative `(button, position, size)`.
 pub fn reader_buttons(editable: bool, signing: bool) -> Vec<(ReaderButton, [f32; 2], [f32; 2])> {
     let mut buttons = Vec::new();
     if !signing {
-        buttons.push((ReaderButton::Prev, [43.0, 157.0], [23.0, 13.0]));
-        buttons.push((ReaderButton::Next, [116.0, 157.0], [23.0, 13.0]));
+        buttons.push((ReaderButton::Prev, [43.0, PAGE_BUTTON_TOP], [23.0, 13.0]));
+        buttons.push((ReaderButton::Next, [116.0, PAGE_BUTTON_TOP], [23.0, 13.0]));
     }
     if editable {
         if signing {
@@ -30,18 +46,38 @@ pub fn reader_buttons(editable: bool, signing: bool) -> Vec<(ReaderButton, [f32;
 pub fn reader_hit(local: [f32; 2], editable: bool, signing: bool) -> Option<ReaderButton> {
     reader_buttons(editable, signing)
         .into_iter()
-        .find(|(_, pos, size)| {
-            local[0] >= pos[0]
-                && local[0] < pos[0] + size[0]
-                && local[1] >= pos[1]
-                && local[1] < pos[1] + size[1]
-        })
+        .find(|(_, pos, size)| inside(local, *pos, *size))
         .map(|(button, _, _)| button)
+}
+
+/// Whether a panel-relative point is on the text field of an editable book.
+pub fn reader_text_hit(local: [f32; 2], signing: bool) -> bool {
+    let (pos, size) = reader_text_field(signing);
+    inside(local, pos, size)
+}
+
+fn inside(point: [f32; 2], at: [f32; 2], size: [f32; 2]) -> bool {
+    point[0] >= at[0]
+        && point[0] < at[0] + size[0]
+        && point[1] >= at[1]
+        && point[1] < at[1] + size[1]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_keyboard_leaves_the_book_fields_on_screen() {
+        use crate::ui_runtime::presentation::screens::panel_top;
+        let height = 120.0;
+        assert_eq!(panel_top(READER_PANEL[1], height, false), -36.0);
+        let top = panel_top(READER_PANEL[1], height, true);
+        for signing in [false, true] {
+            let field = top + reader_text_field(signing).0[1];
+            assert!((0.0..height).contains(&field));
+        }
+    }
 
     #[test]
     fn buttons_follow_the_mode() {
