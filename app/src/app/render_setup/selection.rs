@@ -1,10 +1,5 @@
 //! Probes APIs separately, ranks eligible adapters, and exhausts device candidates.
 
-use std::{
-    any::Any,
-    sync::{Mutex, PoisonError},
-};
-
 use anyhow::{Context, Result, bail};
 use launcher::graphics_backend::{Adapter, Backend, Platform, blocklist};
 use launcher_host::renderer_startup::{Attempt, Stage, StartupGuard};
@@ -182,30 +177,22 @@ pub(super) fn rank<T>(
     });
 }
 
-/// Whether an enumerated but unused adapter of `backend` must stay alive after startup.
+/// Whether an unused adapter of API `unused` must stay alive after a `selected` device is created.
 ///
 /// Releasing DX12 adapters right after a DX12 device is created deadlocks inside the NVIDIA
 /// driver: DXGI lists one GPU twice beside the WARP software adapter, and releasing those
 /// leftovers while the new device initializes hung about 40% of launches. Holding them costs
-/// roughly 13 MB of working set and never releases them.
-fn outlives_startup(backend: Backend) -> bool {
-    backend == Backend::Dx12
-}
-
-/// Keeps `unused` alive until the process exits, so its destructor never runs.
-fn retain_for_process<T: Send + 'static>(unused: Candidate<T>) {
-    static RETAINED: Mutex<Vec<Box<dyn Any + Send>>> = Mutex::new(Vec::new());
-    RETAINED
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .push(Box::new(unused));
+/// roughly 13 MB of working set and never releases them. Leftovers after any other device are
+/// released.
+fn outlives_startup(selected: Backend, unused: Backend) -> bool {
+    selected == Backend::Dx12 && unused == Backend::Dx12
 }
 
 /// Tries every ranked candidate, retaining a sentinel for native creation and cleanup.
 ///
-/// Unused candidates of an API that [`outlives_startup`] are kept for the process; the rest are
-/// released under their own API's sentinel.
-pub(super) fn try_candidates<T: Send + 'static, R>(
+/// Unused candidates that [`outlives_startup`] are never released; the rest are released under
+/// their own API's sentinel.
+pub(super) fn try_candidates<T, R>(
     candidates: Vec<Candidate<T>>,
     guard: &mut StartupGuard,
     explicit: bool,
@@ -218,8 +205,8 @@ pub(super) fn try_candidates<T: Send + 'static, R>(
         match create(candidate) {
             Ok(renderer) => {
                 for unused in remaining {
-                    if outlives_startup(unused.backend) {
-                        retain_for_process(unused);
+                    if outlives_startup(pending.backend, unused.backend) {
+                        std::mem::forget(unused);
                         continue;
                     }
                     probe_backend(guard, unused.backend, explicit, || {

@@ -242,19 +242,18 @@ impl Drop for ReleaseCount {
     }
 }
 
-/// Releasing leftover DX12 adapters right after a DX12 device is created deadlocks the NVIDIA
-/// driver, so they must outlive startup while other APIs' leftovers are still released.
-#[test]
-fn unused_dx12_candidates_outlive_startup_but_other_apis_are_released() {
+/// Selects the first of `backends` and returns how many times each candidate was released.
+fn releases_after_selecting_first(backends: &[Backend]) -> Vec<usize> {
     use std::sync::{Arc, atomic::AtomicUsize, atomic::Ordering};
     let root = tempfile::tempdir().unwrap();
     let mut guard = StartupGuard::open(root.path()).unwrap();
-    let released = |backend: Backend| (backend, Arc::new(AtomicUsize::new(0)));
-    let used = released(Backend::Dx12);
-    let unused_dx12 = released(Backend::Dx12);
-    let unused_vulkan = released(Backend::Vulkan);
-    let adapters = [&used, &unused_dx12, &unused_vulkan]
-        .into_iter()
+    let counts: Vec<_> = backends
+        .iter()
+        .map(|_| Arc::new(AtomicUsize::new(0)))
+        .collect();
+    let adapters = backends
+        .iter()
+        .zip(&counts)
         .map(|(backend, count)| {
             let fixture = candidate(*backend, wgpu::DeviceType::DiscreteGpu, 0);
             Candidate {
@@ -272,9 +271,29 @@ fn unused_dx12_candidates_outlive_startup_but_other_apis_are_released() {
         Ok(backend)
     })
     .unwrap();
-    assert_eq!(selected, Backend::Dx12);
-    assert_eq!(unused_dx12.1.load(Ordering::SeqCst), 0);
-    assert_eq!(unused_vulkan.1.load(Ordering::SeqCst), 1);
+    assert_eq!(selected, backends[0]);
+    counts
+        .iter()
+        .map(|count| count.load(Ordering::SeqCst))
+        .collect()
+}
+
+/// Releasing leftover DX12 adapters right after a DX12 device is created deadlocks the NVIDIA
+/// driver, so they must outlive a DX12 startup while other APIs' leftovers are still released.
+#[test]
+fn unused_dx12_candidates_outlive_dx12_startup_but_other_apis_are_released() {
+    assert_eq!(
+        releases_after_selecting_first(&[Backend::Dx12, Backend::Dx12, Backend::Vulkan]),
+        [0, 0, 1]
+    );
+}
+
+#[test]
+fn unused_dx12_candidates_are_released_after_a_vulkan_startup() {
+    assert_eq!(
+        releases_after_selecting_first(&[Backend::Vulkan, Backend::Dx12]),
+        [0, 1]
+    );
 }
 
 #[test]
