@@ -10,12 +10,6 @@ permissions:
   contents: write
   pull-requests: write
 
-concurrency: agents-block-sync
-
-defaults:
-  run:
-    shell: bash # adds pipefail
-
 jobs:
   sync:
     if: github.repository == 'cinnabar-mc/cinnabar' && github.ref_name == 'dev'
@@ -29,12 +23,3 @@ jobs:
       - name: Delete branches left by failed runs
         run: git ls-remote origin 'refs/heads/agents-block-sync/*' | cut -f2 | xargs -r git push origin --delete
       - uses: HashimTheArab/agent-workflows/.github/actions/agents-block-sync@32bbe7fc42623c0d686aa4a00a30cf7abac527fc
-      # PRs opened with the workflow token don't start pr-label.yml, and an unlabelled one is announced as new.
-      - name: Label merged sync PRs internal
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          gh pr list --state merged --limit 30 --json number,headRefName,labels \
-            --jq '.[] | select((.headRefName | startswith("agents-block-sync/")) and .labels == []) | .number' |
-            xargs -rI{} gh pr edit {} --add-label internal
