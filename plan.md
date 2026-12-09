@@ -2166,8 +2166,13 @@ Flathub submission remain incomplete.
   Adreno phone has confirmed that serializing avoids the crash; if it persists, the single
   compiling thread identifies the failing program. On these drivers the lock also covers
   shader-module destruction, including each pipeline's temporary stage modules, and
-  pipeline-cache creation, reads and destruction. One Snapdragon tester still reports a crash
-  just after the menu on the first nightly with the lock; that crash report is still missing.
+  pipeline-cache creation, reads and destruction. Builds with the lock still stop on Adreno 619,
+  735 and 740 (drivers dated July to November 2025) a few hundred milliseconds after the first
+  menu frame. Pipeline creation on a compile worker returns an unexpected `VkResult`, which
+  wgpu reports as a lost device. Since late October, Vulkan 1.2+ devices received SPIR-V 1.5+,
+  whose struct copies use `OpCopyLogical`; Dawn and ANGLE keep that instruction away from
+  Qualcomm's proprietary compiler. Qualcomm's and Arm's proprietary drivers now get SPIR-V 1.3 without it. No affected
+  phone has confirmed the change, so Adreno startup acceptance stays incomplete.
   Terrain has a four-storage-buffer layout for constrained devices, with CPU culling and shared actor and hand bone endpoints. Unsupported graphics devices return a
   startup error through the desktop dialog or Android activity. Shader packs report a load error and
   keep native rendering when their helper kernels exceed the device's per-stage storage budget.
