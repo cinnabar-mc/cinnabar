@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	_ "github.com/hashimthearab/rust-mcbe/core/internal/httphealth"
 	"github.com/hashimthearab/rust-mcbe/core/internal/redact"
 )
 
