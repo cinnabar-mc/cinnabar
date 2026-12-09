@@ -45,7 +45,7 @@ mod vanilla_refs;
 mod versions;
 pub use item::spawn_eggs::{GenericSpawnEggSelector, generic_spawn_egg_selectors};
 pub use molang::{BlockMolang, BlockStateValue, ItemTagMolang, compile_molang_expression};
-pub use sample_omissions::{missing_baby_armor_bindings, missing_equipment_bindings};
+pub use sample_omissions::missing_equipment_bindings;
 pub use vanilla_refs::compile_vanilla_entity_refs;
 pub use versions::{
     Version as EngineVersion, load_vanilla_entity_definitions, minimum_engine_version,

@@ -5,8 +5,6 @@ use super::*;
 
 mod armor;
 
-pub use armor::missing_baby_armor_bindings;
-
 const GEOMETRY: &str = "geometry.harness";
 const MODEL: &str = "models/entity/harness.geo.json";
 const CONTROLLERS: &str = "render_controllers/harness.render_controllers.json";
@@ -28,13 +26,6 @@ pub(super) fn complete_bindings(
     let mut missing =
         missing_equipment_bindings(|path| payloads.contains_key(path), authored.iter())?;
     missing.extend(missing_render_controllers(root, payloads, symbols)?);
-    let baby = missing_baby_armor_bindings(
-        |path| payloads.contains_key(path),
-        authored
-            .iter()
-            .chain(missing.iter().map(|(_, document)| document)),
-    );
-    missing.extend(baby);
     let mut size = 0;
     for (source, value) in missing {
         let bytes = serde_json::to_vec(&value)
@@ -118,7 +109,11 @@ pub fn missing_equipment_bindings<'a>(
     authored: impl Iterator<Item = &'a Value> + Clone,
 ) -> Result<Vec<(Box<str>, Value)>, AssetError> {
     let mut missing = missing_harness_bindings(&has_source, authored.clone())?;
-    missing.extend(armor::missing_bindings(has_source, authored)?);
+    missing.extend(armor::missing_bindings(&has_source, authored.clone())?);
+    let mut documents: Vec<&Value> = authored.map(|document| document).collect();
+    documents.extend(missing.iter().map(|(_, document)| document));
+    let baby = armor::missing_baby_bindings(&has_source, documents.into_iter());
+    missing.extend(baby);
     Ok(missing)
 }
 

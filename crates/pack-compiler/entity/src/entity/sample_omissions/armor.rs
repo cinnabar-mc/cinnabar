@@ -116,8 +116,7 @@ pub(super) fn missing_bindings<'a>(
 /// stock armor controller: the pack's `armor.v2` controller picks them with a runtime expression
 /// that compiles to a selection-only rig. Stock definitions are the plain ones under
 /// `controller.render.armor`; items an authored definition already gives baby resources keep it.
-/// Only the startup compile adds these: a session pack keeps its own armor definitions.
-pub fn missing_baby_armor_bindings<'a>(
+pub(super) fn missing_baby_bindings<'a>(
     has_source: impl Fn(&str) -> bool,
     documents: impl Iterator<Item = &'a Value> + Clone,
 ) -> Vec<(Box<str>, Value)> {
@@ -330,7 +329,7 @@ mod tests {
         description["item"] = serde_json::json!({"minecraft:iron_helmet":"query.owner_identifier == 'minecraft:player'"});
         let documents = vec![helmet, leggings, turtle, chainmail, player];
         let has_source = |path: &str| BABY_SOURCES.contains(&path);
-        let generated = missing_baby_armor_bindings(has_source, documents.iter());
+        let generated = missing_baby_bindings(has_source, documents.iter());
         // Only the plain definitions branch; the player-conditioned one is left alone.
         assert_eq!(generated.len(), 4);
         for (path, document) in &generated {
@@ -411,14 +410,11 @@ mod tests {
         authored_baby[0]["minecraft:attachable"]["description"]["textures"]["baby"] =
             "textures/authored_baby".into();
         assert_eq!(
-            missing_baby_armor_bindings(has_source, authored_baby.iter()).len(),
+            missing_baby_bindings(has_source, authored_baby.iter()).len(),
             3
         );
         let without = |missing: &'static str| {
-            missing_baby_armor_bindings(
-                |path| path != missing && has_source(path),
-                documents.iter(),
-            )
+            missing_baby_bindings(|path| path != missing && has_source(path), documents.iter())
         };
         assert_eq!(without("models/entity/baby_armor_helmet.geo.json").len(), 1);
         assert_eq!(without("textures/models/armor/iron_baby.png").len(), 2);
@@ -427,6 +423,6 @@ mod tests {
             document["minecraft:attachable"]["description"]["render_controllers"] =
                 serde_json::json!(["controller.render.custom"]);
         }
-        assert!(missing_baby_armor_bindings(has_source, server.iter()).is_empty());
+        assert!(missing_baby_bindings(has_source, server.iter()).is_empty());
     }
 }

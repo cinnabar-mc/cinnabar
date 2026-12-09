@@ -132,10 +132,11 @@ fn armour_pack() -> Vec<(Box<str>, Vec<u8>)> {
         .filter(|(path, _)| path.starts_with("attachables/"))
         .map(|(_, bytes)| serde_json::from_slice(bytes).unwrap())
         .collect();
-    let baby = pack_entity_compiler::missing_baby_armor_bindings(
+    let baby = pack_entity_compiler::missing_equipment_bindings(
         |path| files.iter().any(|(source, _)| source.as_ref() == path),
         documents.iter(),
-    );
+    )
+    .unwrap();
     assert_eq!(baby.len(), 1, "the stock helmet gains one baby branch");
     files.extend(
         baby.into_iter()

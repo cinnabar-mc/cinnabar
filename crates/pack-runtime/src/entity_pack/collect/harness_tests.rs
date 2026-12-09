@@ -319,3 +319,80 @@ fn controller_only_override_collects_completed_copper_owner_bindings() {
             .any(|(path, _)| path.starts_with("attachables/"))
     );
 }
+
+#[test]
+fn baby_armour_geometry_override_collects_the_completed_baby_branch() {
+    let root = tempfile::tempdir().unwrap();
+    let geometry = |identifier: &str, width: u8| {
+        let mut document: Value = serde_json::from_slice(&model(width)).unwrap();
+        document["minecraft:geometry"][0]["description"]["identifier"] = json!(identifier);
+        serde_json::to_vec(&document).unwrap()
+    };
+    write(
+        root.path(),
+        "models/entity/armor_helmet.json",
+        &geometry("geometry.humanoid.armor.helmet", 1),
+    );
+    write(
+        root.path(),
+        "models/entity/baby_armor_helmet.geo.json",
+        &geometry("geometry.humanoid.baby.armor.helmet", 1),
+    );
+    write(root.path(), "textures/models/armor/iron_1.png", &pixels(40));
+    write(
+        root.path(),
+        "textures/models/armor/iron_baby.png",
+        &pixels(60),
+    );
+    let mut armor: Value = serde_json::from_slice(&controller(true)).unwrap();
+    armor["render_controllers"] = json!({
+        "controller.render.armor": armor["render_controllers"]["controller.render.harness"]
+    });
+    write(
+        root.path(),
+        "render_controllers/armor.render_controllers.json",
+        &serde_json::to_vec(&armor).unwrap(),
+    );
+    write(
+        root.path(),
+        "attachables/iron_helmet.json",
+        &serde_json::to_vec(&json!({"format_version":"1.8.0","minecraft:attachable":{
+            "description":{
+                "identifier":"minecraft:iron_helmet","materials":{"default":"armor"},
+                "textures":{"default":"textures/models/armor/iron_1"},
+                "geometry":{"default":"geometry.humanoid.armor.helmet"},
+                "render_controllers":["controller.render.armor"]
+            }
+        }}))
+        .unwrap(),
+    );
+    let vanilla = pack_entity_compiler::compile_vanilla_entity_refs(root.path()).unwrap();
+    let replacement = geometry("geometry.humanoid.baby.armor.helmet", 3);
+    let view = LayeredPackView::new(crate::test_support::stack(&[(
+        "models/entity/replacement.json",
+        replacement.as_slice(),
+    )]));
+    let compiled = pack_entity_compiler::compile_actor_pack(collect_files(
+        &view,
+        Some(&vanilla),
+        Some(root.path()),
+    ))
+    .unwrap()
+    .unwrap();
+    let baby = compiled
+        .equipment_bindings
+        .iter()
+        .find(|binding| binding.attachable_identifier() == "minecraft:iron_helmet.baby")
+        .expect("a baby geometry override rebinds the completed baby branch");
+    assert_eq!(
+        baby.geometry.identifier.as_ref(),
+        "geometry.humanoid.baby.armor.helmet"
+    );
+    let selected = compiled
+        .entities
+        .geometries
+        .iter()
+        .find(|geometry| geometry.identifier.as_ref() == "geometry.humanoid.baby.armor.helmet")
+        .unwrap();
+    assert_eq!(selected.bones[0].cubes[0].size[0].get(), 3.0);
+}
