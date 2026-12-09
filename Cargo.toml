@@ -194,19 +194,21 @@ wit-parser = "=0.247.0"
 # and gives empty descriptor pools one entry for drivers before Vulkan 1.3.215.
 # Mali, affected PowerVR and Qualcomm's proprietary Adreno drivers compile one shader or
 # pipeline per device at a time.
+# Qualcomm's proprietary Adreno and Arm's proprietary Mali drivers get SPIR-V 1.3, which has no
+# `OpCopyLogical`.
 # Every wgpu crate comes from the same rev so wgpu and the shaderpack crate share one naga.
 [patch.crates-io]
 # Keep Linux crash dumps when a thread's stack cannot be read.
 minidump-writer = { git = "https://github.com/cinnabar-mc/minidump-writer", rev = "389d34092fb3323f2253010615eda402212e534f" }
 # Mobile input support; patches live on `cinnabar-v0.30`.
 winit = { git = "https://github.com/cinnabar-mc/winit", rev = "b1e59b0d5a63628cd4946575765a6c35d53d90df" }
-naga = { git = "https://github.com/cinnabar-mc/wgpu", rev = "eb610b39d8f18379a1565faa35c69fdbc80b1a14" }
-wgpu = { git = "https://github.com/cinnabar-mc/wgpu", rev = "eb610b39d8f18379a1565faa35c69fdbc80b1a14" }
-wgpu-core = { git = "https://github.com/cinnabar-mc/wgpu", rev = "eb610b39d8f18379a1565faa35c69fdbc80b1a14" }
-wgpu-hal = { git = "https://github.com/cinnabar-mc/wgpu", rev = "eb610b39d8f18379a1565faa35c69fdbc80b1a14" }
-wgpu-types = { git = "https://github.com/cinnabar-mc/wgpu", rev = "eb610b39d8f18379a1565faa35c69fdbc80b1a14" }
+naga = { git = "https://github.com/cinnabar-mc/wgpu", rev = "bafcf57c7f4b7ac2ed1d2ae4b734e7a8441977af" }
+wgpu = { git = "https://github.com/cinnabar-mc/wgpu", rev = "bafcf57c7f4b7ac2ed1d2ae4b734e7a8441977af" }
+wgpu-core = { git = "https://github.com/cinnabar-mc/wgpu", rev = "bafcf57c7f4b7ac2ed1d2ae4b734e7a8441977af" }
+wgpu-hal = { git = "https://github.com/cinnabar-mc/wgpu", rev = "bafcf57c7f4b7ac2ed1d2ae4b734e7a8441977af" }
+wgpu-types = { git = "https://github.com/cinnabar-mc/wgpu", rev = "bafcf57c7f4b7ac2ed1d2ae4b734e7a8441977af" }
 
-wgpu-naga-bridge = { git = "https://github.com/cinnabar-mc/wgpu", rev = "eb610b39d8f18379a1565faa35c69fdbc80b1a14" }
+wgpu-naga-bridge = { git = "https://github.com/cinnabar-mc/wgpu", rev = "bafcf57c7f4b7ac2ed1d2ae4b734e7a8441977af" }
 
 # Keep every Bevy crate on the same renderer fork revision. CI checks the locked graph.
 bevy = { git = "https://github.com/cinnabar-mc/bevy", rev = "307e3bd740fc43ba4a6126ca30c9099fc7624fd6" }
