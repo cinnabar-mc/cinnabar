@@ -453,6 +453,17 @@ impl EquipmentRuntime {
             Some(Ok(selected)) => selected,
             _ => None,
         };
+        let shows_trim = item.trim.is_some()
+            && selected.as_ref().is_none_or(|selected| {
+                let assets = if from_pack {
+                    &self.pack.as_ref().unwrap().assets
+                } else {
+                    &self.assets
+                };
+                assets
+                    .attachable_rig_binding(binding.attachable_identifier())
+                    .is_none_or(|rig| assets.trim_replaces_texture(rig, selected.layer.source))
+            });
         let texture = selected
             .as_ref()
             .map(|selected| selected.texture.as_ref())
@@ -611,7 +622,7 @@ impl EquipmentRuntime {
             super::style::LayerStyle::from_layer(&selected.layer)
                 .apply(&mut presentation.submission);
         }
-        if item.trim.is_some() {
+        if shows_trim {
             self.trims.remember_worn(
                 presentation.submission.input.identity,
                 trims::WornSource {

@@ -11,6 +11,13 @@ const ARMOUR_TEXTURES: &str = "textures/models/armor/";
 /// rule that turns it on is unverified, so this is the narrowest supported reading.
 const BABY_CONDITION: &str = "variable.use_dedicated_baby_armor && query.is_baby";
 
+/// The controller of the stock armour definitions, whose texture gives way to a trim.
+const ARMOUR_CONTROLLER: &str = "controller.render.armor";
+
+/// The pack's controller with the stock armour controller's geometry and material choices and a
+/// plain default texture, as the `armor.v2` baby branch draws: baby armor shows no trim.
+const BABY_ARMOUR_CONTROLLER: &str = "controller.render.item_default";
+
 /// The items an attachable definition draws: its owner-conditioned `item` keys, else its
 /// identifier.
 fn drawn_items(document: &Value) -> Vec<&str> {
@@ -112,11 +119,11 @@ pub(super) fn missing_bindings<'a>(
 
 /// Adds a baby branch beside each stock armour definition, so a baby wearer of a dedicated-armor
 /// mob draws the pack's baby armor geometry and texture instead of the adult pieces. The branch
-/// is a separate owner-conditioned definition whose defaults are the baby resources, under the
-/// stock armor controller: the pack's `armor.v2` controller picks them with a runtime expression
-/// that compiles to a selection-only rig. Stock definitions are the plain ones under
-/// `controller.render.armor`; items an authored definition already gives baby resources keep it,
-/// as does an item whose branch identifier a definition already uses.
+/// is a separate owner-conditioned definition whose defaults are the baby resources, drawn with
+/// [`BABY_ARMOUR_CONTROLLER`]: the pack's `armor.v2` controller picks them with a runtime
+/// expression that compiles to a selection-only rig. Stock definitions are the plain ones under
+/// [`ARMOUR_CONTROLLER`]; items an authored definition already gives baby resources keep it, as
+/// does an item whose branch identifier a definition already uses.
 pub(super) fn missing_baby_bindings<'a>(
     has_source: impl Fn(&str) -> bool,
     documents: impl Iterator<Item = &'a Value> + Clone,
@@ -145,8 +152,7 @@ pub(super) fn missing_baby_bindings<'a>(
             if description.get("item").is_some()
                 || handled.contains(item)
                 || identifiers.contains(identifier.as_str())
-                || description["render_controllers"]
-                    != serde_json::json!(["controller.render.armor"])
+                || description["render_controllers"] != serde_json::json!([ARMOUR_CONTROLLER])
             {
                 return None;
             }
@@ -175,6 +181,7 @@ pub(super) fn missing_baby_bindings<'a>(
             description["geometry"]["default"] =
                 Value::String(format!("geometry.humanoid.baby.armor.{piece}"));
             description["textures"]["default"] = Value::String(texture);
+            description["render_controllers"] = serde_json::json!([BABY_ARMOUR_CONTROLLER]);
             Some((generated_source(&identifier), document))
         })
         .filter(|(source, _)| generated.insert(source.clone()))
@@ -359,7 +366,7 @@ mod tests {
             );
             assert_eq!(
                 description["render_controllers"],
-                serde_json::json!(["controller.render.armor"])
+                serde_json::json!([BABY_ARMOUR_CONTROLLER])
             );
             let original = documents
                 .iter()

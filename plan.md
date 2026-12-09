@@ -859,9 +859,10 @@ Baby mobs that publish `variable.use_dedicated_baby_armor` draw the pack's dedic
 models and textures. The startup compiler fills the pinned attachables' missing branch with
 owner-conditioned variants that use those assets under the stock armor controller; session
 collection completes the same variants. The exact native selection rule remains unverified.
-Trimmed baby pieces still receive the adult trim overlay, which misplaces the trim on the baby
-model; the sample's `armor.v2` controller gives the baby texture priority, so no trim is drawn
-there. Native visual qualification remains incomplete.
+A worn trim shows only where the selected controller's base texture gives way to
+`variable.trim_path`. The baby branch draws with the pack's plain item controller, as the
+sample's `armor.v2` baby texture does, so trimmed baby pieces show no trim. Native visual
+qualification remains incomplete.
 Inventory and HUD player models draw prepared block headgear on the captured head pose,
 using the world renderer's shared placement. Headgear scale, vertical placement and held
 pumpkin orientation still need native visual qualification; other player previews remain

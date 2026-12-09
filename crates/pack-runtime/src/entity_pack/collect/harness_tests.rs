@@ -345,8 +345,10 @@ fn baby_armour_geometry_override_collects_the_completed_baby_branch() {
         &pixels(60),
     );
     let mut armor: Value = serde_json::from_slice(&controller(true)).unwrap();
+    let plain = armor["render_controllers"]["controller.render.harness"].clone();
     armor["render_controllers"] = json!({
-        "controller.render.armor": armor["render_controllers"]["controller.render.harness"]
+        "controller.render.armor": plain,
+        "controller.render.item_default": plain
     });
     write(
         root.path(),

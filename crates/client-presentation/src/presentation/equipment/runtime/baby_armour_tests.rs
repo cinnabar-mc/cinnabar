@@ -120,6 +120,14 @@ fn armour_pack() -> Vec<(Box<str>, Vec<u8>)> {
                     "textures":["variable.has_trim ? variable.trim_path : Texture.default","Texture.enchanted"]}}}"#
                 .to_vec(),
         ),
+        (
+            "render_controllers/item_default.render_controllers.json".into(),
+            br#"{"format_version":"1.10","render_controllers":{
+                "controller.render.item_default":{"geometry":"geometry.default",
+                    "materials":[{"*":"variable.is_enchanted ? material.enchanted : material.default"}],
+                    "textures":["texture.default","texture.enchanted"]}}}"#
+                .to_vec(),
+        ),
         ("textures/models/armor/iron_1.png".into(), solid(ADULT)),
         ("textures/models/armor/iron_baby.png".into(), solid(BABY)),
         (
@@ -145,12 +153,15 @@ fn armour_pack() -> Vec<(Box<str>, Vec<u8>)> {
     files
 }
 
-/// Equips an iron helmet.
-fn helmet() -> ActorEquipmentInput {
+/// Equips an iron helmet, trimmed when `trimmed` is set.
+fn helmet(trimmed: bool) -> ActorEquipmentInput {
     ActorEquipmentInput {
         armor: [
             Some(WornItem {
-                trim: None,
+                trim: trimmed.then(|| render_api::ItemTrim {
+                    material: "gold".into(),
+                    pattern: "sentry".into(),
+                }),
                 variant: Default::default(),
                 map_id: None,
                 shield_pattern: None,
@@ -176,6 +187,13 @@ fn helmet() -> ActorEquipmentInput {
 /// Animates one mob of `identifier` through the world's own scripts, dresses it in the iron helmet
 /// and returns the first texel and model of the helmet that is drawn.
 fn worn_helmet(identifier: &str, baby: bool) -> ([u8; 4], EntityRigId) {
+    let (texel, model, _) = dressed(identifier, baby, false);
+    (texel, model)
+}
+
+/// [`worn_helmet`] with an optionally trimmed helmet, also reporting whether the drawn helmet
+/// takes the trim.
+fn dressed(identifier: &str, baby: bool, trimmed: bool) -> ([u8; 4], EntityRigId, bool) {
     let compiled = pack_entity_compiler::compile_actor_pack(owner_pack())
         .unwrap()
         .unwrap();
@@ -238,7 +256,7 @@ fn worn_helmet(identifier: &str, baby: bool) -> ([u8; 4], EntityRigId) {
     let drawn = runtime
         .layers_for(
             &body,
-            &helmet(),
+            &helmet(trimmed),
             Some(EquipmentAnimation {
                 owner,
                 rig: &rig,
@@ -251,6 +269,10 @@ fn worn_helmet(identifier: &str, baby: bool) -> ([u8; 4], EntityRigId) {
     (
         selected_pixel(&pages, &drawn[0]),
         drawn[0].submission.input.rig,
+        runtime
+            .trims
+            .worn_source(drawn[0].submission.input.identity)
+            .is_some(),
     )
 }
 
@@ -272,4 +294,16 @@ fn babies_of_mobs_without_the_opt_in_keep_adult_armor() {
     let (texel, model) = worn_helmet("fixture:plain_mob", true);
     assert_eq!(texel, adult_texel);
     assert!(model == adult_model);
+}
+
+#[test]
+fn trimmed_baby_armor_shows_no_trim_while_adults_keep_it() {
+    let (_, _, adult) = dressed("minecraft:zombie", false, true);
+    assert!(adult, "an adult zombie's trimmed helmet keeps its trim");
+    let (texel, _, baby) = dressed("minecraft:zombie", true, true);
+    assert_eq!(texel, BABY);
+    assert!(
+        !baby,
+        "the baby armor branch draws its baby texture without the adult trim"
+    );
 }
