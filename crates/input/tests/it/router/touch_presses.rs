@@ -21,6 +21,43 @@ fn attack_phase(router: &mut SemanticInputRouter, frame: DeviceFrame) -> semanti
     router.finalize().unwrap().phases[Action::Attack as usize]
 }
 
+#[test]
+fn dragging_off_the_attack_button_keeps_attacking_without_turning() {
+    use semantic_input::{TouchBounds, TouchControlRegion, TouchControlState, touch};
+
+    let button = TouchControlRegion {
+        hit_id: touch::ATTACK,
+        bounds: TouchBounds {
+            min: [0.7, 0.6],
+            max: [0.9, 0.8],
+        },
+    };
+    let mut capture = TouchControlState::default();
+    let mut router = SemanticInputRouter::default();
+    let mut route = |touches| {
+        router
+            .route(DeviceFrame {
+                touches,
+                ..Default::default()
+            })
+            .unwrap();
+        router.finalize().unwrap()
+    };
+
+    assert!(capture.begin(1, [0.8, 0.7], 1, Some(button)));
+    assert!(route(capture.sample()).phases[Action::Attack as usize].pressed);
+    for (sequence, position) in [(2, [0.85, 0.75]), (3, [0.5, 0.4])] {
+        assert!(capture.move_to(1, position, sequence));
+        let frame = route(capture.sample());
+        assert!(frame.phases[Action::Attack as usize].held);
+        assert_eq!(frame.look_delta, [0.0; 2]);
+    }
+    assert!(capture.move_to(1, [0.45, 0.35], 4));
+    let lift = capture.end(1).unwrap();
+    assert_eq!(route(vec![lift]).look_delta, [0.0; 2]);
+    assert!(route(capture.sample()).phases[Action::Attack as usize].released);
+}
+
 /// Fast tapping never shows the router a frame with the button up: a lifted finger routes for
 /// one more frame, and the next finger is down by then. Each tap is still its own press.
 #[test]
