@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -319,5 +320,80 @@ func TestAccountSwitchDiscardsPreviousAccountsCatalogCache(t *testing.T) {
 	var saved snapshot
 	if err := json.Unmarshal(raw, &saved); err != nil || saved.Account != "account-2" {
 		t.Fatalf("saved account = %q, err = %v", saved.Account, err)
+	}
+}
+
+// A failed XUID lookup keeps the owned cache instead of treating it as another account's.
+func TestFailedAccountLookupKeepsCachedFeeds(t *testing.T) {
+	f := newFeedFixture(t)
+	f.writeCache(t, "Cached", "")
+	var snap snapshot
+	data, _ := os.ReadFile(f.file)
+	_ = json.Unmarshal(data, &snap)
+	snap.Account = "account-1"
+	data, _ = json.Marshal(snap)
+	if err := os.WriteFile(f.file, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var xuid atomic.Value
+	xuid.Store("account-1")
+	service := New(Config{
+		Account: testAccount(), ArtworkDir: f.art, CacheFile: f.file,
+		AccountXUID: func(context.Context, *authcache.Account) string { return xuid.Load().(string) },
+		Featured: func(context.Context, *authcache.Account) ([]catalog.FeaturedServer, error) {
+			return nil, errors.New("offline")
+		},
+		Home: func(context.Context, *authcache.Account, *catalog.MessagingSession, string) (catalog.Home, error) {
+			return catalog.Home{}, errors.New("offline")
+		},
+	})
+	xuid.Store("")
+	servers, err := service.FeaturedServers(context.Background())
+	settle(service)
+	if err != nil || len(servers) != 1 || servers[0].Name != "Cached" {
+		t.Fatalf("servers = %+v, err = %v; want the cached feed", servers, err)
+	}
+	if home, err := service.Home(context.Background()); err != nil || home.RealmInvites != 3 {
+		t.Fatalf("home = %+v, err = %v; want the cached home", home, err)
+	}
+}
+
+// A refresh that began before the active account was known cannot fill that account's snapshot.
+func TestRefreshStartedWithoutAccountIsDiscardedAfterAccountClaim(t *testing.T) {
+	f := newFeedFixture(t)
+	var xuid atomic.Value
+	xuid.Store("")
+	homeStarted, releaseHome := make(chan struct{}), make(chan struct{})
+	service := New(Config{
+		Account: testAccount(), ArtworkDir: f.art, CacheFile: f.file,
+		AccountXUID: func(context.Context, *authcache.Account) string { return xuid.Load().(string) },
+		Featured: func(context.Context, *authcache.Account) ([]catalog.FeaturedServer, error) {
+			return []catalog.FeaturedServer{{Name: "Owned"}}, nil
+		},
+		Home: func(context.Context, *authcache.Account, *catalog.MessagingSession, string) (catalog.Home, error) {
+			close(homeStarted)
+			<-releaseHome
+			return catalog.Home{RealmInvites: 7}, nil
+		},
+	})
+	src, err := service.source()
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := refresh(service, src, homeFeed)
+	<-homeStarted
+	xuid.Store("account-1")
+	if servers, err := service.FeaturedServers(context.Background()); err != nil || len(servers) != 1 {
+		t.Fatalf("servers = %+v, err = %v", servers, err)
+	}
+	close(releaseHome)
+	<-home.done
+	if !errors.Is(home.err, errAccountChanged) {
+		t.Fatalf("home refresh err = %v, want errAccountChanged", home.err)
+	}
+	service.mu.Lock()
+	defer service.mu.Unlock()
+	if service.snap.Account != "account-1" || !service.snap.Home.Fetched.IsZero() {
+		t.Fatalf("snapshot = %+v; want account-1 without the unowned home", service.snap)
 	}
 }

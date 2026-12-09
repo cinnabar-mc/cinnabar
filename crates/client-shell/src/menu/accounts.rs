@@ -571,14 +571,11 @@ mod tests {
     #[test]
     fn switching_accounts_validates_cached_credentials_without_opening_sign_in_prompt() {
         let mut menu = MenuRuntime::new(true, 2, "First".into());
-        let dir = menu.layout.auth_cache().parent().unwrap().to_owned();
-        std::fs::create_dir_all(&dir).unwrap();
         let store = AccountStore::new(menu.layout.auth_cache());
-        std::fs::write(
-            menu.layout.auth_cache(),
+        launcher::test_support::write_auth_cache(
+            &menu.layout.auth_cache(),
             r#"{"refresh_token":"second-refresh"}"#,
-        )
-        .unwrap();
+        );
         assert_eq!(store.remember_current("2", "Second", None).unwrap().id, "2");
 
         menu.open_accounts();

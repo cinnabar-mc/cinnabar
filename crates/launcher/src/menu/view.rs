@@ -751,9 +751,13 @@ impl MenuView {
         !self.feeds.accounts.is_empty() || self.feeds.license_account
     }
 
-    /// Opens the account picker when signed out with stored accounts; otherwise starts a direct sign-in.
+    /// Opens the account picker when signed out with stored accounts. Starts a direct sign-in over
+    /// a world, where the picker is unavailable, when the active account's check failed, so it can
+    /// be retried, and when no account is stored.
     pub fn sign_in_action(&self) -> MenuAction {
-        if self.has_saved_accounts() {
+        let retry_active = matches!(self.auth_state, AuthState::Failed(_))
+            && self.feeds.account_active_id.is_some();
+        if self.has_saved_accounts() && !self.over_world && !retry_active {
             MenuAction::OpenAccounts
         } else {
             MenuAction::StartSignIn
@@ -977,6 +981,16 @@ mod tests {
             gamertag: "One".into(),
             picture_path: None,
         });
+        assert_eq!(view.sign_in_action(), MenuAction::OpenAccounts);
+
+        view.over_world = true;
+        assert_eq!(view.sign_in_action(), MenuAction::StartSignIn);
+        view.over_world = false;
+
+        view.auth_state = AuthState::Failed("expired".into());
+        view.feeds.account_active_id = Some("1".into());
+        assert_eq!(view.sign_in_action(), MenuAction::StartSignIn);
+        view.feeds.account_active_id = None;
         assert_eq!(view.sign_in_action(), MenuAction::OpenAccounts);
 
         view.feeds.accounts.clear();

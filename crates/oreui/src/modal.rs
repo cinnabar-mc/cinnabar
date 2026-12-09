@@ -173,14 +173,7 @@ fn draw_fitted(
     // An overflowing menu shows whole items less half of one, so a cut row signals scrolling,
     // while keeping at least one whole row visible whenever room permits.
     let content = if list > 0.0 && list + text > room {
-        let min_visible = if room >= item * 1.5 {
-            item * 1.5
-        } else {
-            item.min(room)
-        };
-        ((room / item).floor() * item - item * 0.5)
-            .max(min_visible)
-            .min(room)
+        ((room / item).floor() * item - item * 0.5).max((item * 1.5).min(room))
     } else {
         (list + text).min(room)
     };

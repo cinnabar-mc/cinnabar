@@ -42,6 +42,9 @@ func (snap *snapshot) images() []*catalog.Image {
 	return append(images, catalog.HomeImages(&snap.Home.Value)...)
 }
 
+// errAccountChanged discards a refresh whose snapshot was claimed by the active account while it ran.
+var errAccountChanged = errors.New("launcher: catalog account changed during refresh")
+
 type flight struct {
 	done chan struct{}
 	err  error
@@ -94,16 +97,17 @@ func (s *Service) currentAccount(ctx context.Context, src *authcache.Account) st
 	return s.cfg.AccountXUID(ctx, src)
 }
 
-// syncAccount drops any cached snapshot belonging to another account before reading or updating it.
+// syncAccount drops a cached snapshot owned by another account once the active XUID is known and
+// returns the snapshot's owner. A failed or unavailable lookup leaves the snapshot unchanged.
 func (s *Service) syncAccount(ctx context.Context, src *authcache.Account) string {
 	account := s.currentAccount(ctx, src)
 	s.mu.Lock()
-	if s.snap.Account != account && (account != "" || s.snap.Account != "") {
+	defer s.mu.Unlock()
+	if account != "" && s.snap.Account != account {
 		s.snap = snapshot{Account: account}
 		s.attempted = [2]time.Time{}
 	}
-	s.mu.Unlock()
-	return account
+	return s.snap.Account
 }
 
 // cached serves the feed's cached value, refreshing it in the background once it and the last
@@ -164,10 +168,10 @@ func refresh[T any](s *Service, src *authcache.Account, spec feedSpec[T]) *fligh
 		if err == nil && s.signedOut.Load() {
 			err = control.ErrSignedOut
 		}
+		if err == nil && s.snap.Account != account {
+			err = errAccountChanged
+		}
 		if err == nil {
-			if account != "" {
-				s.snap.Account = account
-			}
 			*spec.slot(&s.snap) = feed[T]{Fetched: time.Now(), Value: value}
 		}
 		s.mu.Unlock()
@@ -247,7 +251,6 @@ func (s *Service) persist() {
 	if s.cfg.CacheFile == "" {
 		return
 	}
-	account := s.currentAccount(context.Background(), s.cfg.Account)
 	s.disk.Lock()
 	defer s.disk.Unlock()
 	s.mu.Lock()
@@ -256,9 +259,6 @@ func (s *Service) persist() {
 		return
 	}
 	s.snap.Version = cacheVersion
-	if account != "" {
-		s.snap.Account = account
-	}
 	data, err := json.Marshal(&s.snap)
 	s.mu.Unlock()
 	if err == nil {

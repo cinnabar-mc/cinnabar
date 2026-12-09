@@ -114,35 +114,39 @@ fn gamepad_picker_keeps_back_dismissal_but_hides_the_pointer_close_button() {
     }
 }
 
-#[test]
-fn short_viewports_keep_at_least_one_whole_focused_row_and_fit_panel() {
-    let mut view = MenuView::new(true, "Player".into());
-    view.focused_action = Some(MenuAction::SwitchAccount(3));
-    let labels: Vec<String> = (0..8).map(|i| format!("Account {i}")).collect();
-    let items: Vec<MenuItem<'_>> = labels
-        .iter()
-        .enumerate()
-        .map(|(i, label)| MenuItem {
-            label: label.as_str(),
-            picture_slot: false,
-            picture: None,
-            selected: i == 0,
-            enabled: true,
-            action: Some(MenuAction::SwitchAccount(i)),
-        })
-        .collect();
-    let long = Modal {
+/// An account picker with one row per label and a single tray button.
+fn account_list_modal(labels: &[String]) -> Modal<'_> {
+    Modal {
         title: "Accounts",
         body: Cow::Borrowed(""),
         body_color: TEXT,
-        items,
+        items: labels
+            .iter()
+            .enumerate()
+            .map(|(i, label)| MenuItem {
+                label: label.as_str(),
+                picture_slot: false,
+                picture: None,
+                selected: i == 0,
+                enabled: true,
+                action: Some(MenuAction::SwitchAccount(i)),
+            })
+            .collect(),
         buttons: vec![(
             "Add account".into(),
             Variant::Primary,
             Some(MenuAction::SettingsScale(0)),
         )],
         close: Some(MenuAction::DismissDialog),
-    };
+    }
+}
+
+#[test]
+fn short_viewports_keep_at_least_one_whole_focused_row_and_fit_panel() {
+    let mut view = MenuView::new(true, "Player".into());
+    view.focused_action = Some(MenuAction::SwitchAccount(3));
+    let labels: Vec<String> = (0..8).map(|i| format!("Account {i}")).collect();
+    let long = account_list_modal(&labels);
     let size = [480.0, 260.0];
     let mut focused = None;
     let (areas, hits, _) = paint(HashMap::new(), |canvas| {
@@ -163,4 +167,26 @@ fn short_viewports_keep_at_least_one_whole_focused_row_and_fit_panel() {
         .expect("tray button hit")
         .1;
     assert!(tray.max().y() <= size[1], "tray overflowed: {tray:?}");
+}
+
+#[test]
+fn bounded_modal_scaled_to_its_minimum_keeps_one_and_a_half_rows() {
+    let mut view = MenuView::new(true, "Player".into());
+    view.focused_action = Some(MenuAction::SwitchAccount(0));
+    let labels: Vec<String> = (0..8).map(|i| format!("Account {i}")).collect();
+    let long = account_list_modal(&labels);
+    for height in 80..=240 {
+        let size = [480.0, height as f32];
+        let mut focused = None;
+        let (areas, _, _) = paint(HashMap::new(), |canvas| {
+            focused = draw_bounded(canvas, &view, size, &long, f32::MAX).unwrap();
+        });
+        let viewport = areas.first().expect("scrolling modal").viewport.height();
+        let focused = focused.expect("focused row bounds");
+        let row = focused.bounds[3] - focused.bounds[1];
+        assert!(
+            viewport + 0.01 >= row * 1.5,
+            "height {height}: viewport {viewport} shows less than 1.5 rows of {row}",
+        );
+    }
 }
