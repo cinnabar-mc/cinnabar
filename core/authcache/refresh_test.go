@@ -80,8 +80,8 @@ func serviceDeviceID(t *testing.T, xuid string) string {
 // Service sessions present one device per account across processes, never a fresh random one.
 func TestServiceDeviceIDIsStablePerAccount(t *testing.T) {
 	first, again, other := serviceDeviceID(t, "123"), serviceDeviceID(t, "123"), serviceDeviceID(t, "456")
-	if !regexp.MustCompile(`^[0-9a-f]{32}$`).MatchString(first) || first != again || first == other {
-		t.Fatalf("device IDs = %q, %q, %q; want one undashed ID per account", first, again, other)
+	if !regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`).MatchString(first) || first != again || first == other {
+		t.Fatalf("device IDs = %q, %q, %q; want one stable UUID per account", first, again, other)
 	}
 	if unknown := serviceDeviceID(t, ""); unknown != "" {
 		t.Fatalf("device ID without an XUID = %q, want the random fallback", unknown)
