@@ -417,9 +417,11 @@ fn pack_optimizer_colliding_members_keep_the_first() {
 
 #[test]
 fn pack_optimizer_members_are_files_of_their_container_directory() {
-    let pack = admit_repeated_members("wrapper/__brarchive/textures", "ui/a", 1, b"x").unwrap();
-    assert_eq!(pack.files_under("").as_ref(), ["manifest.json"]);
-    assert_eq!(pack.skipped_entries(), 1);
+    for name in ["ui/a", "./a", ".\\a"] {
+        let pack = admit_repeated_members("wrapper/__brarchive/textures", name, 1, b"x").unwrap();
+        assert_eq!(pack.files_under("").as_ref(), ["manifest.json"]);
+        assert_eq!(pack.skipped_entries(), 1);
+    }
 }
 
 #[test]
@@ -452,6 +454,25 @@ fn import_size_limits_apply_to_files_rather_than_containers() {
     assert_eq!(
         import_file_limit(&brarchive_path("textures")),
         MAX_DECLARED_BYTES_PER_PACK
+    );
+}
+
+#[test]
+fn import_size_limits_use_paths_inside_the_pack_root() {
+    let oversized = vec![0; crate::MAX_FILE_BYTES as usize + 1];
+    let file = brarchive_path("pack/data");
+    let container = format!("__brarchive/pack/{}", brarchive_path("textures"));
+    let archive = zip_files(&[
+        ("__brarchive/pack/manifest.json", manifest("").as_bytes()),
+        (&file, &oversized),
+        (&container, &repeated_members("a", 1, &oversized)),
+    ]);
+    let (_, mut packs) =
+        crate::import::read_import(archive, std::path::Path::new("bundle")).unwrap();
+    let pack = validate_fixture(packs.remove(0).1, "").unwrap();
+    assert_eq!(
+        pack.files_under("").as_ref(),
+        ["manifest.json", "textures/a"]
     );
 }
 

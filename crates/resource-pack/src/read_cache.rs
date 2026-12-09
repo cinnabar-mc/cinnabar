@@ -83,6 +83,20 @@ impl ReadCache {
         std::mem::take(&mut *self.retained.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
+    /// Drops the retained payloads of entries that will never be read.
+    pub(crate) fn discard(&self, entries: &[Arc<CachedEntry>]) {
+        let mut retained = self.retained.lock().unwrap_or_else(|e| e.into_inner());
+        let Retained {
+            files,
+            order,
+            bytes,
+        } = &mut *retained;
+        for entry in entries {
+            *bytes -= files.remove(&entry.id).map_or(0, |payload| payload.len());
+        }
+        order.retain(|id| files.contains_key(id));
+    }
+
     /// Assigns a distinct entry identity shared by logical aliases and cloned packs.
     pub(crate) fn entry(&self) -> Arc<CachedEntry> {
         Arc::new(CachedEntry {

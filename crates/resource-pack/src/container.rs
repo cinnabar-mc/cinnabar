@@ -85,18 +85,19 @@ impl ContainerEntry {
                 if data.len() != len || !accept(data) {
                     return Err(AdmissionError::InvalidFileData);
                 }
-                crc32fast::hash(data)
+                Ok(crc32fast::hash(data))
             }
             CompressionMethod::Deflated => {
                 container.blocks = (0..len.div_ceil(BLOCK_BYTES))
                     .map(|_| cache.entry())
                     .collect();
-                container.verify_blocks(data, cache, accept)?
+                container.verify_blocks(data, cache, accept)
             }
             _ => return Err(AdmissionError::UnsupportedCompression),
         };
-        if checksum != source.crc32 {
-            return Err(AdmissionError::InvalidFileData);
+        if checksum != Ok(source.crc32) {
+            cache.discard(&container.blocks);
+            return Err(checksum.err().unwrap_or(AdmissionError::InvalidFileData));
         }
         Ok(container)
     }
@@ -434,6 +435,7 @@ mod tests {
             bytes[middle] ^= 1;
             let corrupt = ZipArchive::new(Cursor::new(ArchiveBytes(Arc::new(bytes)))).unwrap();
             assert!(ContainerEntry::verify(&corrupt, 0, LEN, &cache, |_| true).is_err());
+            assert_eq!(cache.retained_bytes(), 0);
         }
     }
 }

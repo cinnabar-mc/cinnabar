@@ -556,9 +556,9 @@ fn index_brarchive(
         }
         let Some(name) = std::str::from_utf8(&descriptor[1..1 + name_len])
             .ok()
-            .and_then(|name| canonical_path(name.as_bytes()))
             // Bedrock looks members up by file name inside the container for their directory.
-            .filter(|name| !name.contains('/'))
+            .filter(|name| !name.contains(['/', '\\']))
+            .and_then(|name| canonical_path(name.as_bytes()))
         else {
             pack.skipped_entries += 1;
             continue;

@@ -288,6 +288,10 @@ fn read_candidate(
         let file = archive
             .by_index_raw(*index)
             .map_err(|_| AdmissionError::MalformedZip)?;
+        // Dropping the root can turn a container path into an ordinary file.
+        if file.size() > import_file_limit(relative) {
+            continue;
+        }
         writer
             .raw_copy_file_rename(file, relative)
             .map_err(|_| AdmissionError::MalformedZip)?;
