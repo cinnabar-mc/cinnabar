@@ -43,20 +43,6 @@ impl ToolKind {
     }
 }
 
-impl ToolKind {
-    /// The native block tag the generated table's effective-tool column records for this family.
-    /// Sword and shears effectiveness also folds in older evidence, so it identifies no tag.
-    pub const fn native_destructible_tag(self) -> Option<&'static str> {
-        match self {
-            Self::Pickaxe => Some("minecraft:is_pickaxe_item_destructible"),
-            Self::Axe => Some("minecraft:is_axe_item_destructible"),
-            Self::Shovel => Some("minecraft:is_shovel_item_destructible"),
-            Self::Hoe => Some("minecraft:is_hoe_item_destructible"),
-            Self::Sword | Self::Shears => None,
-        }
-    }
-}
-
 /// Every carrier bit defined by the supported tool family enum.
 const TOOL_MASK: u8 = ToolKind::Shears.bit() * 2 - 1;
 
