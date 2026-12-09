@@ -77,6 +77,18 @@ impl LocalPhysicsController {
         self.actor_position_pending = Some(update);
         self.anchor_state.note_hard_anchor();
     }
+
+    /// Adopts the ground flag of a server move that sets no position, superseding the
+    /// ground write of an ease still in flight.
+    pub fn apply_server_ground(&mut self, on_ground: bool) {
+        let Some(state) = self.state.as_mut() else {
+            return;
+        };
+        state.on_ground = on_ground;
+        if let Some(lerp) = &mut self.movement_lerp {
+            lerp.supersede_ground_write();
+        }
+    }
 }
 
 #[cfg(test)]

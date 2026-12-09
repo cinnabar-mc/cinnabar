@@ -182,6 +182,7 @@ fn a_normal_move_player_eases_the_sent_positions_over_three_ticks() {
 
 /// A Rotation-mode MovePlayer only turns the view: the stale position it carries moves
 /// nothing and keeps the player's velocity, as a later tick shows against an untouched twin.
+/// Its ground flag is still adopted, as for every MovePlayer.
 #[test]
 fn a_rotation_move_player_changes_no_movement() {
     let walk = |physics: &mut LocalPhysicsController, ticks| {
@@ -204,11 +205,15 @@ fn a_rotation_move_player_changes_no_movement() {
     let mut control = normal_move(stale);
     if let CommittedControlEvent::MovePlayer { movement, .. } = &mut control {
         movement.mode = protocol::MovePlayerMode::Rotation;
-        movement.on_ground = false;
     }
     let disposition = apply(&mut movement, &mut physics, control);
     assert_eq!(disposition, ControlDisposition::ViewRotation);
     assert_eq!(walk(&mut physics, 2), walk(&mut twin, 2));
+    if let CommittedControlEvent::MovePlayer { movement, .. } = &mut control {
+        movement.on_ground = false;
+    }
+    apply(&mut movement, &mut physics, control);
+    assert!(!physics.state().unwrap().on_ground);
 }
 
 /// Rendering eases from where each tick started rather than jumping a third at a time.

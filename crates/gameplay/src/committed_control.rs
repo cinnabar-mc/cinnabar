@@ -27,7 +27,7 @@ pub enum ControlDisposition {
     /// Physics eases the pose; the caller supplies its filtered aim target and keeps
     /// its frame and camera history.
     Aim,
-    /// A rotation-only MovePlayer: the caller turns the view; nothing moves.
+    /// A rotation-only MovePlayer: the caller turns the view; only the ground flag changes.
     ViewRotation,
     Spatial(SpatialReset),
 }
@@ -292,10 +292,17 @@ impl CommittedGameplayState<'_> {
             }
             return ControlDisposition::Handled;
         }
-        if let CommittedControlEvent::MovePlayer { movement, .. } = control
+        if let CommittedControlEvent::MovePlayer {
+            movement,
+            riding_actor_resolved,
+            ..
+        } = control
             && movement.mode.is_rotation_only()
         {
             self.movement.note_unmarked_local_move_player();
+            if !riding_actor_resolved && self.movement.physics_is_authorized() {
+                self.physics.apply_server_ground(movement.on_ground);
+            }
             return ControlDisposition::ViewRotation;
         }
         if let CommittedControlEvent::MovePlayer {
