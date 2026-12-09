@@ -37,24 +37,27 @@ pub(crate) fn screen_binding(virtualize: bool) -> json_ui::BindState {
     binding
 }
 
-/// The search tab's label while the craftable-only toggle is off.
+/// The heading used where no tab names the list.
 const ALL_ITEMS_LABEL: &str = "craftingScreen.tab.allItems";
-/// The search tab's label while the craftable-only toggle is on.
-const CRAFTABLE_ITEMS_LABEL: &str = "craftingScreen.tab.craftableItems";
-/// Tab labels by screen-state tab; the search tab's label is provisional.
-const TAB_LABELS: [&str; 5] = [
+/// Labels of the category tabs, by screen-state tab.
+const TAB_LABELS: [&str; 4] = [
     "craftingScreen.tab.construction",
     "craftingScreen.tab.nature",
     "craftingScreen.tab.equipment",
     "craftingScreen.tab.items",
-    ALL_ITEMS_LABEL,
 ];
 
-/// The translation key of the heading over the book's list. Only the search tab lists every
-/// item, so only it names the filtered listing when the craftable-only toggle is on.
-fn tab_label_key(tab: InventoryTab, filtering: bool) -> &'static str {
+/// The translation key of the heading over the book's list. The search tab names creative's
+/// catalog as items and the survival book as recipes, and names only the craftable ones while
+/// the filter toggle is on, whatever the mode.
+fn tab_label_key(tab: InventoryTab, creative: bool, filtering: bool) -> &'static str {
     match crate::container_actions::inventory_tab_ui(tab) {
-        Some(SEARCH_TAB) if filtering => CRAFTABLE_ITEMS_LABEL,
+        Some(SEARCH_TAB) => match (creative, filtering) {
+            (true, false) => ALL_ITEMS_LABEL,
+            (true, true) => "craftingScreen.tab.craftableItems",
+            (false, false) => "craftingScreen.tab.allRecipes",
+            (false, true) => "craftingScreen.tab.craftableRecipes",
+        },
         Some(index) => TAB_LABELS
             .get(usize::from(index))
             .copied()
@@ -62,6 +65,7 @@ fn tab_label_key(tab: InventoryTab, filtering: bool) -> &'static str {
         None => ALL_ITEMS_LABEL,
     }
 }
+
 /// The filter toggle's `$toggle_name`.
 const FILTER_TOGGLE: &str = "toggle.enableFiltering";
 /// Cell backgrounds: a plain entry, a folded and an unfolded group head, and
@@ -156,7 +160,7 @@ pub fn book_data(
     let controller = state.inventory;
     let tab = controller.options.left_tab;
     option_bindings(data, controller, creative, shown);
-    let label = tab_label_key(tab, source.recipe_filtering());
+    let label = tab_label_key(tab, creative, controller.options.filtering);
     let label = source
         .translation(label)
         .map_or_else(|| label.to_owned(), |text| text.to_string());

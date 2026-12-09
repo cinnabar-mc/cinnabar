@@ -183,25 +183,30 @@ fn hidden_recipe_book_uses_survival_binding_and_retains_unknown_layouts() {
 }
 
 #[test]
-fn search_tab_heading_names_craftable_items_only_while_the_toggle_is_on() {
-    assert_eq!(
-        tab_label_key(InventoryTab::Search, false),
-        "craftingScreen.tab.allItems"
-    );
-    assert_eq!(
-        tab_label_key(InventoryTab::Search, true),
-        "craftingScreen.tab.craftableItems"
-    );
+fn search_tab_heading_names_recipes_or_items_and_follows_the_filter_toggle() {
+    for (creative, filtering, expected) in [
+        (false, false, "craftingScreen.tab.allRecipes"),
+        (false, true, "craftingScreen.tab.craftableRecipes"),
+        (true, false, "craftingScreen.tab.allItems"),
+        (true, true, "craftingScreen.tab.craftableItems"),
+    ] {
+        assert_eq!(
+            tab_label_key(InventoryTab::Search, creative, filtering),
+            expected
+        );
+    }
     for tab in [
         InventoryTab::Construction,
         InventoryTab::Nature,
         InventoryTab::Equipment,
         InventoryTab::Items,
+        InventoryTab::Survival,
     ] {
-        assert_eq!(tab_label_key(tab, true), tab_label_key(tab, false));
+        for creative in [false, true] {
+            assert_eq!(
+                tab_label_key(tab, creative, true),
+                tab_label_key(tab, creative, false)
+            );
+        }
     }
-    assert_eq!(
-        tab_label_key(InventoryTab::Survival, true),
-        tab_label_key(InventoryTab::Survival, false)
-    );
 }
