@@ -754,18 +754,19 @@ fn color_mask_alpha_test_keeps_low_dye_weight_and_rejects_only_zero_alpha() {
         }
         .material(EntityRenderMaterial::Default)
     };
-    let draw = |color_mask: bool, alpha: u8| {
+    let draw_texel = |color_mask: bool, texel: [u8; 4]| {
         actor_raster::raster_material_target(
             &gpu,
             &plane,
             material(color_mask),
             false,
-            [[200, 120, 40, alpha]; 2],
+            [texel; 2],
             true,
             false,
         )
     };
-    let clear = draw(false, 0);
+    let draw = |color_mask: bool, alpha: u8| draw_texel(color_mask, [200, 120, 40, alpha]);
+    let clear = draw_texel(false, [0; 4]);
     let opaque = draw(false, 255);
     // Tamed cat fur stores its collar dye weight as alpha 4 of 255.
     let fur = draw(true, 4);
