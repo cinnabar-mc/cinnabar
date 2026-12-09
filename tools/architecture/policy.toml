@@ -1538,6 +1538,16 @@ baselines = [
 ]
 
 [[identifier_literal_exceptions]]
+path = "crates/pack-compiler/entity/src/entity/sample_omissions/armor.rs"
+literal = "chain"
+reason = "Stem of the pack's adult chainmail armor texture file name, whose baby artwork uses a different stem; not a game identifier."
+
+[[identifier_literal_exceptions]]
+path = "crates/pack-compiler/entity/src/entity/sample_omissions/armor.rs"
+literal = "turtle"
+reason = "Stem of the pack's adult turtle shell texture file name, whose baby artwork uses a different stem; not a game identifier."
+
+[[identifier_literal_exceptions]]
 path = "crates/protocol/src/item/render_offsets.rs"
 literal = "rotation"
 reason = "Field of the minecraft:render_offsets item component, independent of block state identifiers."
