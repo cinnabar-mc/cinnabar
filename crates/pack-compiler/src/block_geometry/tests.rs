@@ -117,7 +117,7 @@ fn cross_plane(cube: &Cube) -> Vec<[f32; 2]> {
 
 #[test]
 fn builtin_cross_is_two_diagonal_planes_using_the_whole_texture() {
-    let cross = Geometry::cross();
+    let cross = Geometry::cross(false);
     assert_eq!(cross.texture_size, [16.0; 2]);
     assert_eq!((cross.cubes.len(), cross.skipped_cubes), (2, 0));
     let inset = 8.0 - 10.2 * std::f32::consts::FRAC_1_SQRT_2;
@@ -162,5 +162,18 @@ fn builtin_cross_is_two_diagonal_planes_using_the_whole_texture() {
             uvs.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
             assert_eq!(uvs, [[0.0, 0.0], [0.0, 16.0], [16.0, 0.0], [16.0, 16.0]]);
         }
+    }
+}
+
+#[test]
+fn builtin_cross_with_a_two_sided_material_keeps_only_the_north_face_of_each_plane() {
+    let both = Geometry::cross(false);
+    let once = Geometry::cross(true);
+    assert_eq!(once.cubes.len(), both.cubes.len());
+    for (once, both) in once.cubes.iter().zip(&both.cubes) {
+        let [.., north, south] = &once.faces;
+        assert_eq!((north, south), (&both.faces[4], &None));
+        assert_eq!(once.faces[..4], both.faces[..4]);
+        assert_eq!(once.quads().len(), 1);
     }
 }

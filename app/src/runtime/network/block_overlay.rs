@@ -14,7 +14,7 @@ use pack_compiler::block_geometry as geometry;
 mod legacy;
 mod materials;
 mod pbr;
-use materials::cube_blends;
+use materials::{cross_two_sided, cube_blends};
 mod storage;
 mod texture_admission;
 mod textures;
@@ -428,7 +428,10 @@ impl Builder<'_> {
             None | Some(FULL_BLOCK | FULL_BLOCK_V1) => {
                 self.model(components, &geometry::Geometry::full_block(), &[])
             }
-            Some(CROSS) => self.model(components, &geometry::Geometry::cross(), &[]),
+            Some(CROSS) => {
+                let cross = geometry::Geometry::cross(cross_two_sided(components));
+                self.model(components, &cross, &[])
+            }
             Some(identifier) => match geometries.get(identifier) {
                 Some(geometry) => self.model(components, geometry, &state.hidden_bones),
                 None => {

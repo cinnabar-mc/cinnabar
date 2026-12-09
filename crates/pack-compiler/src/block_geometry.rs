@@ -121,11 +121,12 @@ impl Geometry {
 
     /// The engine's built-in cross model, which plant-like blocks name by [`CROSS_IDENTIFIER`].
     ///
-    /// Hidden-bone filters do not apply: Bedrock rejects bone visibility with the built-in
-    /// geometries.
-    pub fn cross() -> Self {
+    /// A `two_sided` material draws each plane once, as its north face seen from both sides;
+    /// otherwise both authored faces stay. Hidden-bone filters do not apply: Bedrock rejects
+    /// bone visibility with the built-in geometries.
+    pub fn cross(two_sided: bool) -> Self {
         static CROSS: OnceLock<Geometry> = OnceLock::new();
-        CROSS
+        let mut cross = CROSS
             .get_or_init(|| {
                 let root: Value = serde_json::from_str(CROSS_DOCUMENT)
                     .expect("the built-in cross model is valid JSON");
@@ -136,7 +137,13 @@ impl Geometry {
                     .remove(CROSS_IDENTIFIER)
                     .expect("the built-in cross model compiles")
             })
-            .clone()
+            .clone();
+        if two_sided {
+            for cube in &mut cross.cubes {
+                cube.faces[assets::BlockFace::South as usize] = None;
+            }
+        }
+        cross
     }
 }
 
