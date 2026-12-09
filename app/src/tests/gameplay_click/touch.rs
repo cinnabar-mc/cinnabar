@@ -70,8 +70,20 @@ fn mining_drag_looks_like_an_ordinary_drag_across_air_until_lift() {
                     .phase(Action::Attack)
                     .pressed
             );
+            touch(
+                &mut app,
+                window,
+                TouchPhase::Moved,
+                center - Vec2::new(100., 0.),
+            );
+            touch(&mut app, window, TouchPhase::Moved, center);
+            assert!(
+                app.world()
+                    .resource::<SemanticInputSnapshot>()
+                    .phase(Action::Attack)
+                    .held
+            );
         } else {
-            // Cross the look threshold before comparing the same path from the same position.
             touch(
                 &mut app,
                 window,
@@ -80,6 +92,7 @@ fn mining_drag_looks_like_an_ordinary_drag_across_air_until_lift() {
             );
             touch(&mut app, window, TouchPhase::Moved, center);
         }
+        // Both drags have crossed the look threshold and follow the same path from the center.
         [
             (TouchPhase::Moved, Vec2::new(650., 350.), Crosshair::Block),
             (TouchPhase::Moved, Vec2::new(720., 375.), Crosshair::Miss),
