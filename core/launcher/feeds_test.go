@@ -13,6 +13,7 @@ import (
 
 	"github.com/hashimthearab/rust-mcbe/core/authcache"
 	"github.com/hashimthearab/rust-mcbe/core/catalog"
+	"github.com/hashimthearab/rust-mcbe/core/internal/testwait"
 )
 
 type feedFixture struct {
@@ -427,5 +428,49 @@ func TestRefreshStartedOverUnownedCacheKeepsFreshResultAfterAccountClaim(t *test
 	defer service.mu.Unlock()
 	if service.snap.Account != "account-1" || service.snap.Home.Value.RealmInvites != 7 {
 		t.Fatalf("snapshot = %+v; want account-1 with the fetched home", service.snap)
+	}
+}
+
+// A waiting Home read fetches again when the account claims the snapshot after its refresh
+// committed but before the read saw the result, instead of answering with an empty Home.
+func TestWaitingReadRefetchesWhenAccountClaimClearsCommittedResult(t *testing.T) {
+	f := newFeedFixture(t)
+	var xuid atomic.Value
+	xuid.Store("")
+	releaseHome := make(chan struct{})
+	service := New(Config{
+		Account: testAccount(), ArtworkDir: f.art, CacheFile: f.file,
+		AccountXUID: func(context.Context, *authcache.Account) string { return xuid.Load().(string) },
+		Home: func(context.Context, *authcache.Account, *catalog.MessagingSession, string) (catalog.Home, error) {
+			<-releaseHome
+			return catalog.Home{RealmInvites: 7}, nil
+		},
+	})
+	src, err := service.source()
+	if err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		home catalog.Home
+		err  error
+	}
+	read := make(chan result, 1)
+	service.disk.Lock()
+	go func() {
+		home, err := service.Home(context.Background())
+		read <- result{home, err}
+	}()
+	close(releaseHome)
+	testwait.Eventually(t, testwait.DefaultTimeout, "the home refresh to commit", func() bool {
+		service.mu.Lock()
+		defer service.mu.Unlock()
+		return !service.snap.Home.Fetched.IsZero()
+	})
+	xuid.Store("account-1")
+	service.syncAccount(context.Background(), src)
+	service.disk.Unlock()
+	got := <-read
+	if got.err != nil || got.home.RealmInvites != 7 {
+		t.Fatalf("home = %+v, err = %v; want the refetched home", got.home, got.err)
 	}
 }

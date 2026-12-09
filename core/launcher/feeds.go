@@ -99,7 +99,8 @@ func (s *Service) syncAccount(ctx context.Context, src *authcache.Account) {
 }
 
 // cached serves the feed's cached value, refreshing it in the background once it and the last
-// attempt are older than its TTL; with nothing cached it waits for a fetch and returns its error.
+// attempt are older than its TTL; with nothing cached it waits for a fetch and returns its error,
+// fetching again when an account claim cleared the committed result before it was read.
 func cached[T any](ctx context.Context, s *Service, spec feedSpec[T]) (T, error) {
 	var zero T
 	src, err := s.source()
@@ -123,11 +124,15 @@ func cached[T any](ctx context.Context, s *Service, spec feedSpec[T]) (T, error)
 		return zero, ctx.Err()
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if current = *spec.slot(&s.snap); current.Fetched.IsZero() {
-		return zero, f.err
+	current = *spec.slot(&s.snap)
+	s.mu.Unlock()
+	if !current.Fetched.IsZero() {
+		return current.Value, nil
 	}
-	return current.Value, nil
+	if f.err == nil {
+		return cached(ctx, s, spec)
+	}
+	return zero, f.err
 }
 
 // refresh starts a background fetch of the feed unless one is already in flight.
