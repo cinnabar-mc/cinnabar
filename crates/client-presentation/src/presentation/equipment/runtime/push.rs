@@ -712,9 +712,6 @@ impl EquipmentRuntime {
                     let Some(root) = evaluated.bone_parent(geometry_index, index) else {
                         return Some(hidden_bone());
                     };
-                    if root == actor_animation::AttachableBoneParent::BindingExpression {
-                        return Some(hidden_bone());
-                    }
                     let Some(parent) = actor_animation::attachment::parent_for_root(
                         actor_animation::attachment::OwnerSkeleton::body(
                             &body.input.previous_bones,
