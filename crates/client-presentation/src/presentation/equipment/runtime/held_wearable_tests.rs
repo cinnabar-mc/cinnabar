@@ -142,3 +142,77 @@ fn an_attachable_without_a_worn_slot_draws_in_the_armor_slot_it_occupies() {
         assert_ne!(near, far, "slot {slot} must keep the authored animation");
     }
 }
+
+#[test]
+fn worn_armor_attachable_with_a_slot_expression_root_draws_below_the_bound_bone() {
+    // Pack helmets bind their root bone with a slot expression and hide it with part
+    // visibility; the cubes live in children that must follow the wearer's head.
+    let mut files = held_pack();
+    for (path, bytes) in &mut files {
+        match path.as_ref() {
+            "models/entity/held.json" => {
+                *bytes = br#"{"format_version":"1.16.0","minecraft:geometry":[{
+                "description":{"identifier":"geometry.held","texture_width":16,"texture_height":16},
+                "bones":[{"name":"head","pivot":[0,24,0],
+                    "binding":"(c.item_slot == 'main_hand' || c.item_slot == 'off_hand') ? q.item_slot_to_bone_name(c.item_slot) : 'head'"},
+                  {"name":"hat_worn","parent":"head","pivot":[0,24,0],
+                    "cubes":[{"origin":[-4,24,-4],"size":[8,8,8],"uv":[0,0]}]}]}]}"#
+                    .to_vec()
+            }
+            "render_controllers/held.json" => {
+                *bytes = br#"{"format_version":"1.8.0","render_controllers":{
+                "controller.render.held":{"geometry":"Geometry.default","textures":["Texture.default"],
+                    "materials":[{"*":"Material.default"}],
+                    "part_visibility":[{"*":false},{"hat_worn":true}]}}}"#
+                    .to_vec()
+            }
+            _ => {}
+        }
+    }
+    let (mut runtime, _) = pack_runtime(files);
+    declare_wearable(&mut runtime, "test:held", "slot.armor.head");
+    let mut body = player_body(&mut runtime);
+    let names: Vec<Box<str>> = ["root", "body", "head"]
+        .into_iter()
+        .map(Box::from)
+        .collect();
+    runtime.register_skin_rig(body.input.rig, names.clone());
+    let owner = owner();
+    let rig = owner_rig(&owner, &names);
+    let mut hats = Vec::new();
+    for head_x in [2.0, 6.0] {
+        let mut poses = vec![body.input.current_bones[0]; names.len()];
+        poses[2].translation_scale[0] = head_x;
+        body.input.previous_bones = poses.clone().into();
+        body.input.current_bones = poses.into();
+        let mut input = held("test:held");
+        input.armor[0] = input.main.take();
+        let layers = runtime.layers_for(
+            &body,
+            &input,
+            Some(EquipmentAnimation {
+                owner: &owner,
+                rig: &rig,
+                frame_alpha: 1.0,
+                delta_seconds: simulation_clock::TICK_DURATION.as_secs_f32(),
+            }),
+        );
+        assert_eq!(layers.len(), 1, "the helmet draws in its head slot");
+        let bones = &layers[0].submission.input.current_bones;
+        assert_eq!(
+            bones[0].translation_scale[3], 0.0,
+            "part visibility hides the bound root"
+        );
+        hats.push(bones[1]);
+    }
+    for hat in &hats {
+        assert!(
+            hat.translation_scale[3] > 0.0 && hat.axis_scale.iter().all(|axis| *axis > 0.0),
+            "the visible child of an expression-bound root must draw: {hat:?}"
+        );
+    }
+    assert!(
+        (hats[1].translation_scale[0] - hats[0].translation_scale[0] - 4.0).abs() < 1e-4,
+        "the child follows the wearer's head bone: {hats:?}"
+    );
+}
