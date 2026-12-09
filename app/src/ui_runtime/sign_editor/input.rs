@@ -24,7 +24,7 @@ use {
     client_shell::menu::MenuRuntime,
 };
 
-/// Design pixels each character is assumed to take when no font is loaded.
+/// Design pixels each visible character is assumed to take when no font is loaded.
 const FALLBACK_ADVANCE_PIXELS: usize = 6;
 
 /// Applies desktop ownership before accepting sign-editor input.
@@ -76,14 +76,6 @@ pub(crate) fn drive_sign_editor(
         && let Some(request) = stream.take_pending_sign_edit()
     {
         let [x, y, z] = request.position;
-        let block = collisions.as_deref().and_then(|collisions| {
-            let key = world::BlockEntityKey::new(stream.current_dimension(), x, y, z);
-            let runtime_id = stream
-                .collision_store()
-                .sub_chunk(key.sub_chunk())?
-                .runtime_id(0, (x & 15) as u8, (y & 15) as u8, (z & 15) as u8)?;
-            collisions.block_identifier(stream.network_id_mode(), runtime_id)
-        });
         let base = stream
             .collision_store()
             .block_entity(world::BlockEntityKey::new(
@@ -98,7 +90,7 @@ pub(crate) fn drive_sign_editor(
         keyboard.clear();
         runtime
             .sign_editor_mut()
-            .open(SignEdit::new(request.position, request.front, base).with_block(block));
+            .open(SignEdit::new(request.position, request.front, base));
     }
     if !runtime.sign_editor().is_open() {
         keyboard.clear();
@@ -107,6 +99,19 @@ pub(crate) fn drive_sign_editor(
         }
         *owned_last_frame = false;
         return;
+    }
+    if let Some(edit) = runtime.sign_editor_mut().active_mut()
+        && let Some(stream) = client_world.stream.as_ref()
+        && let Some(collisions) = collisions.as_deref()
+    {
+        edit.resolve_block(|[x, y, z]| {
+            let key = world::BlockEntityKey::new(stream.current_dimension(), x, y, z);
+            let runtime_id = stream
+                .collision_store()
+                .sub_chunk(key.sub_chunk())?
+                .runtime_id(0, (x & 15) as u8, (y & 15) as u8, (z & 15) as u8)?;
+            collisions.block_identifier(stream.network_id_mode(), runtime_id)
+        });
     }
     *owned_last_frame = true;
     set_cursor_capture(&mut cursor, false);
@@ -136,7 +141,10 @@ pub(crate) fn drive_sign_editor(
                 (Some(font), Some(measure)) => measure
                     .line_width_design_pixels(&font.0, line)
                     .is_some_and(|width| width <= wrap_pixels as f32),
-                _ => line.chars().count() * FALLBACK_ADVANCE_PIXELS <= wrap_pixels as usize,
+                _ => ui::parse_bedrock_text(line, line.len()).is_ok_and(|spans| {
+                    spans.plain_text().chars().count() * FALLBACK_ADVANCE_PIXELS
+                        <= wrap_pixels as usize
+                }),
             };
             match event.key_code {
                 KeyCode::Escape => {

@@ -90,6 +90,18 @@ fn removing_a_reset_cannot_widen_a_fitting_line_below() {
 }
 
 #[test]
+fn a_sign_opened_before_its_block_is_known_adopts_it_later() {
+    let mut edit = sign("").with_block(None);
+    assert_eq!(edit.look().wrap_pixels(), STANDING_WRAP_PIXELS);
+    edit.resolve_block(|position| {
+        assert_eq!(position, [1, 2, 3]);
+        Some("minecraft:oak_hanging_sign")
+    });
+    assert_eq!(edit.look().wrap_pixels(), HANGING_WRAP_PIXELS);
+    edit.resolve_block(|_| panic!("a known block is not looked up again"));
+}
+
+#[test]
 fn enter_advances_until_the_last_line_then_finishes() {
     let mut edit = sign("");
     assert!(!edit.newline() && !edit.newline() && !edit.newline());

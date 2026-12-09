@@ -119,11 +119,15 @@ fn a_server_form_keeps_typing_from_the_sign_beneath_it() {
 }
 
 /// Types into every line of `block`'s sign until the editor refuses more, returning the lines.
+/// The first line starts with a colour code that every line inherits.
 fn fill_sign(block: &str, font: bool) -> [String; SIGN_LINES] {
     let mut runtime = UiRuntime::new(1);
+    let mut base = world::NbtCompound::default();
+    base.insert("Text", world::NbtValue::String("§a".into()));
+    base.insert("PersistFormatting", world::NbtValue::Byte(1));
     runtime
         .sign_editor_mut()
-        .open(SignEdit::new([0, 64, 0], true, Default::default()).with_block(Some(block)));
+        .open(SignEdit::new([0, 64, 0], true, base).with_block(Some(block)));
     let mut app = App::new();
     app.add_message::<KeyboardInput>()
         .init_resource::<ButtonInput<KeyCode>>()
@@ -161,6 +165,8 @@ fn fill_sign(block: &str, font: bool) -> [String; SIGN_LINES] {
         repeat: false,
         window,
     };
+    app.world_mut()
+        .write_message(press(KeyCode::End, Key::End, None));
     for line in 0..SIGN_LINES {
         if line > 0 {
             app.world_mut()
@@ -189,7 +195,7 @@ fn the_editor_refuses_lines_the_board_would_wrap() {
             let full = "0".repeat(wrap_pixels as usize / 6);
             assert_eq!(
                 fill_sign(block, font),
-                std::array::from_fn(|_| full.clone()),
+                [format!("§a{full}"), full.clone(), full.clone(), full],
                 "{block}, font: {font}"
             );
         }

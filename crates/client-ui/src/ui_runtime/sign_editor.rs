@@ -26,6 +26,8 @@ pub struct SignEdit {
     /// Formatting codes stay active on the lines below.
     persist_formatting: bool,
     look: SignLook,
+    /// The sign's block has been resolved, so `look` is its own.
+    block_known: bool,
 }
 
 /// Which vanilla sign art and edit box the screen shows.
@@ -95,13 +97,25 @@ impl SignEdit {
             color: [red, green, blue, 255],
             persist_formatting,
             look: SignLook::of_block(None),
+            block_known: false,
         }
     }
 
     /// Shows the art of the sign block `name`.
     pub fn with_block(mut self, name: Option<&str>) -> Self {
-        self.look = SignLook::of_block(name);
+        self.resolve_block(|_| name);
         self
+    }
+
+    /// Takes the sign's look and width from the block `find` names at its position, asking only
+    /// until one is found: the editor can open before the sign's chunk arrives.
+    pub fn resolve_block<'a>(&mut self, find: impl FnOnce([i32; 3]) -> Option<&'a str>) {
+        if !self.block_known
+            && let Some(name) = find(self.position)
+        {
+            self.look = SignLook::of_block(Some(name));
+            self.block_known = true;
+        }
     }
 
     pub const fn look(&self) -> &SignLook {
