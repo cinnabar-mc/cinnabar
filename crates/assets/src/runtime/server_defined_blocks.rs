@@ -147,12 +147,10 @@ mod tests {
             {
                 let definition: serde_json::Value =
                     serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-                names.insert(
-                    definition["minecraft:block"]["description"]["identifier"]
-                        .as_str()
-                        .unwrap()
-                        .to_owned(),
-                );
+                let description = &definition["minecraft:block"]["description"];
+                if description.get("menu_category").is_some() {
+                    names.insert(description["identifier"].as_str().unwrap().to_owned());
+                }
             }
         }
         assert_eq!(

@@ -10,7 +10,6 @@ minecraft:gray_concrete_slab	1274	2
 minecraft:lime_wool_stairs	1490	40
 minecraft:chiseled_soulshale	1562	1
 minecraft:purple_concrete_stairs	1620	40
-minecraft:packed_ice_brick_wall	1660	162
 minecraft:blue_concrete_double_slab	1822	2
 minecraft:magenta_concrete_slab	2133	2
 minecraft:purple_concrete_double_slab	2536	2
@@ -24,17 +23,14 @@ minecraft:gray_concrete_stairs	3756	40
 minecraft:yellow_concrete_slab	4247	2
 minecraft:white_wool_slab	4269	2
 minecraft:white_concrete_double_slab	4298	2
-minecraft:calcite_wall	4340	162
 minecraft:pink_wool_slab	4568	2
 minecraft:lime_concrete_stairs	4735	40
 minecraft:light_blue_concrete_double_slab	4776	2
 minecraft:orange_wool_double_slab	4995	2
 minecraft:black_wool_stairs	5188	40
 minecraft:green_wool_stairs	5807	40
-minecraft:snow_brick_wall	6923	162
 minecraft:magenta_concrete_double_slab	7085	2
 minecraft:pink_concrete_stairs	7092	40
-minecraft:polished_calcite_wall	7132	162
 minecraft:brown_wool_stairs	7407	40
 minecraft:light_gray_wool_stairs	7463	40
 minecraft:light_blue_concrete_stairs	7663	40
@@ -77,7 +73,6 @@ minecraft:white_concrete_stairs	14263	40
 minecraft:red_concrete_stairs	15379	40
 minecraft:packed_ice_brick_stairs	15537	40
 minecraft:shelf_mushroom	15684	8
-minecraft:polished_calcite_brick_wall	16368	162
 minecraft:brown_concrete_double_slab	16999	2
 minecraft:blue_concrete_stairs	17025	40
 minecraft:cyan_wool_stairs	17122	40

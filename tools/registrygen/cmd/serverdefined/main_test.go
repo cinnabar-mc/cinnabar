@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,6 +32,27 @@ func TestDefinitionRangesFollowStableCanonicalOrdering(t *testing.T) {
 	}
 	if entries[0].name != "minecraft:only" {
 		t.Fatal("generation changed the source order")
+	}
+}
+
+func TestComponentOnlyDefinitionsStayNative(t *testing.T) {
+	directory := t.TempDir()
+	for name, description := range map[string]string{
+		"calcite_stairs": `"identifier":"minecraft:calcite_stairs","menu_category":{"category":"construction"}`,
+		"calcite_wall":   `"identifier":"minecraft:calcite_wall"`,
+		"tuff_wall":      `"identifier":"minecraft:tuff_wall","menu_category":null`,
+	} {
+		definition := fmt.Sprintf(`{"minecraft:block":{"description":{%s}}}`, description)
+		if err := os.WriteFile(filepath.Join(directory, name+".block.json"), []byte(definition), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	names, err := definitionNames(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]bool{"minecraft:calcite_stairs": true}; !maps.Equal(names, want) {
+		t.Fatalf("server-defined names = %v, want %v", names, want)
 	}
 }
 

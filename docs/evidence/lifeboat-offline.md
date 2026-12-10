@@ -10,7 +10,7 @@ no errors because the incorrect internal ID was valid.
 
 | Rule | Behaviour |
 | --- | --- |
-| Remote baseline | Register built-in vanilla blocks. Admit vanilla data-driven blocks only from the server's definitions. |
+| Remote baseline | Register built-in vanilla blocks. Admit vanilla data-driven blocks only from the server's definitions. Definitions without a menu category only add components to built-in blocks. |
 | Name order | Sort all admitted block types by unsigned FNV-1 64 name hash, then name. |
 | State order | Preserve each admitted type's canonical permutation order. |
 | Carrier identity | Keep complete carrier IDs stable; translate the session's sequential IDs in both directions. |

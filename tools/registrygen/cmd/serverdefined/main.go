@@ -168,6 +168,9 @@ func readPinned(path, digest string) ([]byte, error) {
 	return data, nil
 }
 
+// definitionNames returns the vanilla blocks a remote palette admits only from server
+// definitions. A definition without a menu category only adds components to a natively
+// registered block, which every remote palette contains.
 func definitionNames(directory string) (map[string]bool, error) {
 	files, err := os.ReadDir(directory)
 	if err != nil {
@@ -181,7 +184,8 @@ func definitionNames(directory string) (map[string]bool, error) {
 		var definition struct {
 			Block struct {
 				Description struct {
-					Identifier string `json:"identifier"`
+					Identifier   string `json:"identifier"`
+					MenuCategory any    `json:"menu_category"`
 				} `json:"description"`
 			} `json:"minecraft:block"`
 		}
@@ -194,6 +198,9 @@ func definitionNames(directory string) (map[string]bool, error) {
 		}
 		if names[name] {
 			return nil, fmt.Errorf("duplicate vanilla block definition %q", name)
+		}
+		if definition.Block.Description.MenuCategory == nil {
+			continue
 		}
 		names[name] = true
 	}
