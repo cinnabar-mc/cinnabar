@@ -1721,8 +1721,12 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   the native route from the clipboard to its edit box adds a lower limit was not read.
   URL images use the UI texture-file allowance; aggregate encoded-image cache bounds
   and remaining image admission and download-deadline parity remain incomplete.
-  Data-driven UI (DDUI) data stores follow the server's replacements, path updates,
-  removals and update counters. Script `CustomForm` and `MessageBox` screens draw as an
+  Data-driven UI (DDUI) data stores assemble the server's flat `<store>.<property>.<path>`
+  variables into one tree per screen instance: a change defines a variable, an update needs
+  that definition and a counter no older than the stored one, and a removal drops one defined
+  variable. This model is provisional and incomplete: the variable naming, index spelling,
+  stale-counter rule and removal scope are unverified against the 1.26.70 client, and a
+  removal naming a prefix, such as a whole screen instance, is rejected. Script `CustomForm` and `MessageBox` screens draw as an
   OreUI panel over the world; one shows at a time, later requests answer `UserBusy`,
   server closes, death and the close button answer with vanilla's reasons, and controls
   write the paths and counters the server accepts. Panel geometry, Escape closing,

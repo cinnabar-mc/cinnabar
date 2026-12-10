@@ -209,24 +209,19 @@ pub fn blocks(
             "duplicate or invalid retail item",
         )?;
     }
-    let legacy = assets::read_registry(&read(legacy)?)
-        .map_err(|error| format!("historical block registry: {error}"))?;
+    let legacy = assets::read_registry(&read(legacy)?)?;
     let policy: Policy = serde_json::from_slice(POLICY)?;
-    let (mut records, stats) = projection::project(&facts.blocks, &legacy, &allowed, &policy)
-        .map_err(|error| format!("project block states: {error}"))?;
-    let expansion = block_rules::compile(&facts.blocks, &mut records, &policy, &legacy)
-        .map_err(|error| format!("compile block facts: {error}"))?;
+    let (mut records, stats) = projection::project(&facts.blocks, &legacy, &allowed, &policy)?;
+    let expansion = block_rules::compile(&facts.blocks, &mut records, &policy, &legacy)?;
     let encoded = carriers::blocks(facts.protocol, &records)?;
-    let lights = light::compile(&records, &facts.blocks)
-        .map_err(|error| format!("compile block light: {error}"))?;
+    let lights = light::compile(&records, &facts.blocks)?;
     let light_bytes = carriers::lights(
         facts.protocol,
         &encoded,
         &records,
         &lights,
         manifest.light.format.as_bytes(),
-    )
-    .map_err(|error| format!("encode block light: {error}"))?;
+    )?;
     manifest.projection = stats;
     manifest.output.format = String::from_utf8(format_generated::REGISTRY_MAGIC.to_vec())?;
     manifest.output.sha256 = digest(&encoded);

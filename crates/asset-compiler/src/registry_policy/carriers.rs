@@ -54,12 +54,7 @@ pub(super) fn blocks(protocol: u32, records: &[RegistryRecord]) -> Result<Vec<u8
         bytes.extend_from_slice(record.name.as_bytes());
         bytes.extend_from_slice(record.canonical_state.as_bytes());
     }
-    assets::read_registry_for_protocol(&bytes, protocol).map_err(|error| {
-        format!(
-            "encoded block registry for protocol {protocol}, active protocol {}: {error}",
-            assets::active_content_registry_protocol()
-        )
-    })?;
+    assets::read_registry_for_protocol(&bytes, protocol)?;
     Ok(bytes)
 }
 

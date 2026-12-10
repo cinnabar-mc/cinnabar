@@ -170,6 +170,44 @@ fn client_writes_send_the_qualified_variable_and_the_next_counter() {
 }
 
 #[test]
+fn dotted_and_bracketed_indices_share_one_variable_counter() {
+    let mut stores = DataStores::default();
+    let outcomes = apply_all(
+        &mut stores,
+        ClientboundDataStore {
+            updates: vec![
+                define("layout.0.toggled", VariableValue::Bool(false)),
+                server_update(
+                    "layout[0].toggled",
+                    BedrockDDUIDataStoreUpdateData::Bool(true),
+                    2,
+                ),
+            ],
+        },
+    );
+    assert_eq!(outcomes, [StoreApply::Applied, StoreApply::Applied]);
+    let update = stores
+        .write(
+            "minecraft",
+            "custom_form_data_7",
+            "layout[0].toggled",
+            DataPrimitive::Bool(false),
+        )
+        .unwrap();
+    assert_eq!(update.update_count, 3);
+    let removal = apply_all(
+        &mut stores,
+        ClientboundDataStore {
+            updates: vec![BedrockDDUI::DataStoreRemoval {
+                variable_name: format!("{FORM}.layout[0].toggled").into(),
+            }],
+        },
+    );
+    assert_eq!(removal, [StoreApply::Applied]);
+    assert_eq!(stores.property("minecraft", "custom_form_data_7"), None);
+}
+
+#[test]
 fn closed_packets_carry_the_form_and_its_reason_name() {
     for (reason, name) in [
         (
