@@ -276,12 +276,6 @@ fn parse_path(path: &str) -> Result<Vec<Segment<'_>>, PathError> {
     Ok(segments)
 }
 
-/// The member keys `path` resolves through, joined by `.`, so `a[0].b` and `a.0.b` name one leaf.
-pub(super) fn member_key(path: &str) -> Result<Arc<str>, PathError> {
-    let keys: Vec<_> = parse_path(path)?.into_iter().map(Segment::key).collect();
-    Ok(keys.join(".").into())
-}
-
 /// Converts a wire string, replacing invalid UTF-8 rather than rejecting the value.
 pub(super) fn text(value: wire::Str) -> Arc<str> {
     value.to_string_lossy().into()

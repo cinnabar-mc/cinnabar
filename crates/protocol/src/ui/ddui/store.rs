@@ -3,7 +3,6 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use super::value::member_key;
 use super::{DataPrimitive, DataStoreChange, DataStoreUpdate, DataValue, PathError};
 
 #[derive(Debug, Clone, Default)]
@@ -59,7 +58,6 @@ impl DataStores {
         match change {
             DataStoreChange::Define(update) => {
                 let (store, property, path) = address(&update.variable_name)?;
-                let key = member_key(path).map_err(StoreApply::InvalidPath)?;
                 let entry = self
                     .stores
                     .entry(store.into())
@@ -72,15 +70,14 @@ impl DataStores {
                     }
                     return Err(StoreApply::InvalidPath(error));
                 }
-                entry.counts.insert(key, update.update_count);
+                entry.counts.insert(path.into(), update.update_count);
             }
             DataStoreChange::Update(update) => {
                 let (store, property, path) = address(&update.variable_name)?;
-                let key = member_key(path).map_err(StoreApply::InvalidPath)?;
                 let entry = self.property_mut(store, property)?;
                 let count = entry
                     .counts
-                    .get_mut(&key)
+                    .get_mut(path)
                     .ok_or(StoreApply::UnknownProperty)?;
                 if update.update_count < *count {
                     return Err(StoreApply::StaleVariable);
@@ -93,7 +90,6 @@ impl DataStores {
             }
             DataStoreChange::Remove { variable_name } => {
                 let (store, property, path) = address(&variable_name)?;
-                let key = member_key(path).map_err(StoreApply::InvalidPath)?;
                 let entries = self
                     .stores
                     .get_mut(store)
@@ -101,14 +97,14 @@ impl DataStores {
                 let entry = entries
                     .get_mut(property)
                     .ok_or(StoreApply::UnknownProperty)?;
-                if !entry.counts.contains_key(&key) {
+                if !entry.counts.contains_key(path) {
                     return Err(StoreApply::UnknownProperty);
                 }
                 entry
                     .value
                     .remove_path(path)
                     .map_err(StoreApply::InvalidPath)?;
-                entry.counts.remove(&key);
+                entry.counts.remove(path);
                 if entry.counts.is_empty() {
                     self.remove_property(store, property);
                 }
@@ -150,11 +146,10 @@ impl DataStores {
         path: &str,
         value: DataPrimitive,
     ) -> Result<DataStoreUpdate, StoreApply> {
-        let key = member_key(path).map_err(StoreApply::InvalidPath)?;
         let entry = self.property_mut(store, property)?;
         let count = entry
             .counts
-            .get_mut(&key)
+            .get_mut(path)
             .ok_or(StoreApply::UnknownProperty)?;
         entry
             .value
