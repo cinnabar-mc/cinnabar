@@ -338,12 +338,16 @@ fn remote_palette_omits_unsupplied_vanilla_definitions() {
         .begin_session_custom_blocks(&protocol::CustomBlocks::default())
         .unwrap();
     // 26.70 stock state indices after excluding definitions from the vanilla behavior pack.
+    // Wall definitions without a menu category only add components to native blocks, so the
+    // palette keeps them; live 1.26.70 server IDs confirm these offsets.
     for (wire, name) in [
-        (17_761, "minecraft:air"),
-        (3_219, "minecraft:stone"),
-        (10_992, "minecraft:polished_blackstone_bricks"),
-        (21_512, "minecraft:brown_terracotta"),
-        (19_868, "minecraft:gray_concrete"),
+        (18_571, "minecraft:air"),
+        (3_381, "minecraft:stone"),
+        (3_379, "minecraft:andesite"),
+        (4_147, "minecraft:calcite_wall"),
+        (11_640, "minecraft:polished_blackstone_bricks"),
+        (22_322, "minecraft:brown_terracotta"),
+        (20_678, "minecraft:gray_concrete"),
     ] {
         let resolved = records
             .iter()

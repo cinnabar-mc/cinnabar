@@ -2,6 +2,9 @@
 remote session only when the server supplies their definitions. It reads the
 active target, its projection manifest and the pinned behavior pack downloaded
 by `make assets`; source NBT and output registry must match their declared hashes.
+Definitions without a `menu_category`, such as the 1.26.70 calcite, snow brick and
+packed ice brick walls, only add components to natively registered blocks. They stay
+in every remote palette, as live 1.26.70 server block IDs confirm.
 
 From the repository root, verify the committed table with:
 
