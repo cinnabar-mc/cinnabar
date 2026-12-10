@@ -34,8 +34,8 @@ github.com/google/go-cmp v0.4.0/go.mod h1:v8dTdLbMG2kIc/vJvl+f65V22dbkXbowE6jgT/
 github.com/google/go-cmp v0.5.5/go.mod h1:v8dTdLbMG2kIc/vJvl+f65V22dbkXbowE6jgT/gNBxE=
 github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=
 github.com/google/uuid v1.6.0/go.mod h1:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+yHo=
-github.com/hashimthearab/gophertunnel v1.25.3-0.20261209122723-1c1e38def6f0 h1:uIeqNLbkYMcO4P3Wf191kPKIl0vnCWSNXYCr/D10650=
-github.com/hashimthearab/gophertunnel v1.25.3-0.20261209122723-1c1e38def6f0/go.mod h1:vgp9RqjOKiFDAtmeDi15ExfEhChkgx/fqaogN4X6p1Q=
+github.com/hashimthearab/gophertunnel v1.25.3-0.20261210042255-6f98e272bfce h1:898Hn5+jDltVUVlW7VW7pY69n/nRRK4rF6e2qqdtlmA=
+github.com/hashimthearab/gophertunnel v1.25.3-0.20261210042255-6f98e272bfce/go.mod h1:vgp9RqjOKiFDAtmeDi15ExfEhChkgx/fqaogN4X6p1Q=
 github.com/hpcloud/tail v1.0.0/go.mod h1:ab1qPbhIpdTxEkNHXyeSf5vhxWSCs/tWer42PpOxQnU=
 github.com/klauspost/compress v1.13.6/go.mod h1:/3/Vjq9QcHkK5uEr5lBEmyoZ1iFhe47etQ6QUkpK6sk=
 github.com/klauspost/compress v1.20.5 h1:rJj5VjH4xQxbnLphg6eqUcDxRFCw1jpMdDY9qXlrwSs=

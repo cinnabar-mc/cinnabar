@@ -38,8 +38,8 @@ github.com/hashimthearab/go-nethernet v0.0.0-20261209001449-7b3235e3137a h1:0Jfm
 github.com/hashimthearab/go-nethernet v0.0.0-20261209001449-7b3235e3137a/go.mod h1:i7ARmxFlDs8EYEYOmtFplsZo0v059C+bsGVFrScxY08=
 github.com/hashimthearab/go-raknet v1.15.1-0.20261108113906-d4f2a990a702 h1:iXA/TjdMo+4vx3mLNQEOoXsR02id74k6aavfpSbWLX0=
 github.com/hashimthearab/go-raknet v1.15.1-0.20261108113906-d4f2a990a702/go.mod h1:/yysjwfCXm2+2OY8mBazLzcxJ3irnylKCyG3FLgUPVU=
-github.com/hashimthearab/gophertunnel v1.25.3-0.20261209122723-1c1e38def6f0 h1:uIeqNLbkYMcO4P3Wf191kPKIl0vnCWSNXYCr/D10650=
-github.com/hashimthearab/gophertunnel v1.25.3-0.20261209122723-1c1e38def6f0/go.mod h1:vgp9RqjOKiFDAtmeDi15ExfEhChkgx/fqaogN4X6p1Q=
+github.com/hashimthearab/gophertunnel v1.25.3-0.20261210042255-6f98e272bfce h1:898Hn5+jDltVUVlW7VW7pY69n/nRRK4rF6e2qqdtlmA=
+github.com/hashimthearab/gophertunnel v1.25.3-0.20261210042255-6f98e272bfce/go.mod h1:vgp9RqjOKiFDAtmeDi15ExfEhChkgx/fqaogN4X6p1Q=
 github.com/klauspost/compress v1.20.5 h1:rJj5VjH4xQxbnLphg6eqUcDxRFCw1jpMdDY9qXlrwSs=
 github.com/klauspost/compress v1.20.5/go.mod h1:LUdAzn7YLVvxLpc7y3V1m40wESHTgc1422pwwBSKYuI=
 github.com/pion/datachannel v1.6.3 h1:HZAYLpunVI0xi057ZiANl558d0uSpomcWw4UEPz3qXs=
