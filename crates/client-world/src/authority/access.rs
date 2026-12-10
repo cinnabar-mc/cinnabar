@@ -71,6 +71,11 @@ impl WorldAuthority {
     pub const fn world_spawn(&self) -> [i32; 3] {
         self.world_spawn
     }
+    /// The fog identifiers the server last sent, lowest first. They draw above the biome fog
+    /// for the rest of the session, until the server sends another stack.
+    pub fn server_fog(&self) -> &std::sync::Arc<[std::sync::Arc<str>]> {
+        &self.server_fog
+    }
     /// The bed the local player sleeps in and its sleep rotation in degrees, while the server
     /// says it sleeps. An unloaded bed reads 0 degrees, as the native rotation does.
     pub fn local_sleeping_bed(&self) -> Option<([i32; 3], f32)> {

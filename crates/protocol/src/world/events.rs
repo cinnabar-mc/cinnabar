@@ -537,6 +537,8 @@ pub enum WorldEvent {
     NetworkStackLatency(u64),
     SetTime(SetTimeEvent),
     WorldSpawn(WorldSpawnEvent),
+    /// The server's fog stack, lowest first. It replaces the previous stack.
+    ServerFog(std::sync::Arc<[std::sync::Arc<str>]>),
     WorldClocks(Vec<super::WorldClockUpdateEvent>),
     GameRules(GameRulesEvent),
     Weather(WeatherUpdateEvent),

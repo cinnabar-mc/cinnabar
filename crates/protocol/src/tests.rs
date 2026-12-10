@@ -16,6 +16,7 @@ mod ddui_packets;
 mod dimension_packets;
 mod disconnect_wire;
 mod fixtures;
+mod fog_packets;
 mod form_compatibility;
 mod form_element_images;
 mod form_json;
