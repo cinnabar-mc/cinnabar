@@ -184,8 +184,8 @@ func definitionNames(directory string) (map[string]bool, error) {
 		var definition struct {
 			Block struct {
 				Description struct {
-					Identifier   string          `json:"identifier"`
-					MenuCategory json.RawMessage `json:"menu_category"`
+					Identifier   string `json:"identifier"`
+					MenuCategory any    `json:"menu_category"`
 				} `json:"description"`
 			} `json:"minecraft:block"`
 		}

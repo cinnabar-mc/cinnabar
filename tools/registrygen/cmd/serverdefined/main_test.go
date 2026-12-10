@@ -40,6 +40,7 @@ func TestComponentOnlyDefinitionsStayNative(t *testing.T) {
 	for name, description := range map[string]string{
 		"calcite_stairs": `"identifier":"minecraft:calcite_stairs","menu_category":{"category":"construction"}`,
 		"calcite_wall":   `"identifier":"minecraft:calcite_wall"`,
+		"tuff_wall":      `"identifier":"minecraft:tuff_wall","menu_category":null`,
 	} {
 		definition := fmt.Sprintf(`{"minecraft:block":{"description":{%s}}}`, description)
 		if err := os.WriteFile(filepath.Join(directory, name+".block.json"), []byte(definition), 0o600); err != nil {
