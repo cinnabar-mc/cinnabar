@@ -10,13 +10,13 @@ use std::sync::OnceLock;
 use super::invalid;
 use crate::AssetError;
 
-const SOURCE_PATH: &str = "crates/assets/data/spawn-egg-atlas-1.26.60.json";
-const SOURCE_BYTES: &[u8] = include_bytes!("../../data/spawn-egg-atlas-1.26.60.json");
+const SOURCE_PATH: &str = "crates/assets/data/spawn-egg-atlas-1.26.70.json";
+const SOURCE_BYTES: &[u8] = include_bytes!("../../data/spawn-egg-atlas-1.26.70.json");
 const SCHEMA: u32 = 1;
 const MAX_TEXTURES: usize = 256;
 const MAX_PATH_BYTES: usize = 256;
 /// SHA-256 of the pinned `textures/item_texture.json`; a pack bump fails closed until re-audited.
-const ATLAS_SHA256: &str = "b203a6a4daef52efe98a1e7569a1b69ac7c1a08ca824e8556d141be34233107a";
+const ATLAS_SHA256: &str = "c67d0a8249c01576b7e575a009fb40d0356c2bc0ea1b39e6e76e2bf51b50de7d";
 /// Variants the pinned `spawn_egg` array declares, including its shared mask.
 const TEXTURE_COUNT: usize = 60;
 

@@ -3,7 +3,7 @@ module github.com/cinnabar-mc/cinnabar/tools/localserver
 go 1.26.1
 
 require (
-	github.com/cinnabar-mc/protocolgen/generated/data v0.0.0-20261028003444-2aaf70061542
+	github.com/cinnabar-mc/protocolgen/generated/data v0.0.0-20261209132155-c88489e56a61
 	github.com/df-mc/dragonfly v0.11.5
 	github.com/df-mc/goleveldb v1.1.9
 	github.com/go-gl/mathgl v1.2.0
@@ -25,7 +25,7 @@ require (
 	github.com/df-mc/worldupgrader v1.0.22 // indirect
 	github.com/go-jose/go-jose/v4 v4.1.4 // indirect
 	github.com/golang/snappy v0.0.4 // indirect
-	github.com/klauspost/compress v1.18.4 // indirect
+	github.com/klauspost/compress v1.20.5 // indirect
 	github.com/pion/datachannel v1.6.3 // indirect
 	github.com/pion/dtls/v3 v3.1.15 // indirect
 	github.com/pion/ice/v4 v4.4.8 // indirect
@@ -58,11 +58,11 @@ require (
 )
 
 replace (
-	github.com/df-mc/dragonfly => github.com/cinnabar-mc/dragonfly v0.0.0-20261117133838-2a9f8e2733a3
+	github.com/df-mc/dragonfly => github.com/cinnabar-mc/dragonfly v0.0.0-20261209132939-2a610f0bca19
 	github.com/sandertv/go-raknet => github.com/hashimthearab/go-raknet v1.15.1-0.20261108113906-d4f2a990a702
-	github.com/sandertv/gophertunnel => github.com/hashimthearab/gophertunnel v1.25.3-0.20261117123305-02078462a0d1
+	github.com/sandertv/gophertunnel => github.com/hashimthearab/gophertunnel v1.25.3-0.20261209122723-1c1e38def6f0
 )
 
-replace github.com/df-mc/go-nethernet => github.com/hashimthearab/go-nethernet v0.0.0-20261111133013-1a61b926deac
+replace github.com/df-mc/go-nethernet => github.com/hashimthearab/go-nethernet v0.0.0-20261209001449-7b3235e3137a
 
 replace github.com/pion/sctp => github.com/cinnabar-mc/sctp v1.12.1-0.20261110160758-dbe1066d869f

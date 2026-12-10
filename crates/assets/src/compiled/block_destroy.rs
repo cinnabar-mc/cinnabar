@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, sync::OnceLock};
 use sha2::{Digest, Sha256};
 
 /// The single generated hardness and provisional tool source.
-pub const DESTROY_SOURCE: &str = include_str!("../../data/block-destroy-v2225.tsv");
+pub const DESTROY_SOURCE: &str = include_str!("../../data/block-destroy-v2259.tsv");
 
 /// Hashes destroy source text with LF endings for carrier encoding and admission.
 pub(crate) fn destroy_source_sha256(source: &str) -> [u8; 32] {
@@ -40,20 +40,6 @@ impl ToolKind {
             "shears" => Self::Shears,
             _ => return None,
         })
-    }
-}
-
-impl ToolKind {
-    /// The native block tag the generated table's effective-tool column records for this family.
-    /// Sword and shears effectiveness also folds in older evidence, so it identifies no tag.
-    pub const fn native_destructible_tag(self) -> Option<&'static str> {
-        match self {
-            Self::Pickaxe => Some("minecraft:is_pickaxe_item_destructible"),
-            Self::Axe => Some("minecraft:is_axe_item_destructible"),
-            Self::Shovel => Some("minecraft:is_shovel_item_destructible"),
-            Self::Hoe => Some("minecraft:is_hoe_item_destructible"),
-            Self::Sword | Self::Shears => None,
-        }
     }
 }
 

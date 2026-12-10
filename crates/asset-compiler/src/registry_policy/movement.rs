@@ -248,9 +248,9 @@ mod tests {
         Policy {
             runtime_identifiers: BTreeMap::new(),
             presentation: Default::default(),
-            pack_rules: serde_json::from_slice::<Policy>(super::super::POLICY)
+            _pack_rules: serde_json::from_slice::<Policy>(super::super::POLICY)
                 .unwrap()
-                .pack_rules,
+                ._pack_rules,
             placement_rules: Vec::new(),
             entity_compatibility: Vec::new(),
             entity_rules: Vec::new(),

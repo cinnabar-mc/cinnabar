@@ -46,20 +46,17 @@ are read in place without copying resources. They check current named textures,
 replacement actor provenance, both NPC forms and all canonical retail egg
 icons. A target/sample-pin guard requires reviewing the selector facts on updates.
 
-The 91 generic selectors are generated from the pinned protocol's actor
-identifier list and the existing compatibility-actor rules, rather than kept as
-a hand-written subset. The source is the
-[pinned BedrockData actor list](https://github.com/pmmp/BedrockData/blob/7e91146842837b2267a8e4d8bf8b8dab5e482970/entity_identifiers.nbt).
-To verify the generated facts against an existing local copy, run:
+The generic selectors come from the `AvailableActorIdentifiers` packet body
+sent during login by the Bedrock Dedicated Server version pinned in
+`assets/bedrock-target.json`. Save the decoded packet body as a local NBT file
+and verify it with:
 
 ```sh
 python3 tools/fixturegen/generate_spawn_egg_selectors.py /path/to/entity_identifiers.nbt --check
 ```
 
-The generator verifies the pinned Git blob and emits only identifier/number
-facts. It never copies the input resource.
-The installed-pack regression compares all 91 selectors with their named actor
-icons, in addition to checking every canonical retail egg.
+The generator verifies the SHA-256 and emits identifier/number facts. The
+installed-pack regression compares each selector with its named actor icon.
 
 Gameplay comparisons confirm the modern villager artwork for a legacy trader
 egg and the visible server-announced NPC appearance item. To reproduce, inspect

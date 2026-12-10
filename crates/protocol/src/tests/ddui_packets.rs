@@ -1,14 +1,15 @@
 use std::sync::Arc;
 
-use bedrock_protocol_1_26_60::packets::{
+use bedrock_protocol_1_26_70::packets::{
     self, ClientboundDataDrivenUICloseScreen, ClientboundDataDrivenUIReload,
     ClientboundDataDrivenUIShowScreen, ClientboundDataStore, ServerboundDataDrivenScreenClosed,
     ServerboundDataStore,
 };
-use bedrock_protocol_1_26_60::types::{
-    BedrockDDUI, BedrockDDUIDataStoreUpdate, BedrockDDUIDataStoreUpdateData, DynamicValue,
+use bedrock_protocol_1_26_70::types::{
+    BedrockDDUI, BedrockDDUIDataStoreChangeTheNewVariableValue as VariableValue,
+    BedrockDDUIDataStoreUpdate, BedrockDDUIDataStoreUpdateData,
 };
-use bedrock_protocol_1_26_60::wire;
+use bedrock_protocol_1_26_70::wire;
 use protocol::ddui::{
     DataDrivenScreenCloseReason, DataDrivenUiEvent, DataPrimitive, DataStores, DataValue,
     ShowDataDrivenScreen, StoreApply, data_driven_screen_closed_packet, data_store_update_packet,
@@ -32,52 +33,21 @@ fn sent(packet: &protocol::Packet) -> packets::Packet {
     *packets.pop().unwrap().data
 }
 
-fn string(value: &str) -> DynamicValue {
-    DynamicValue::String(value.into())
+const FORM: &str = "minecraft.custom_form_data_7";
+
+fn define(path: &str, value: VariableValue) -> BedrockDDUI {
+    BedrockDDUI::DataStoreChange {
+        variable_name: format!("{FORM}.{path}").into(),
+        update_count: wire::U32LE(1),
+        the_new_variable_value: value,
+    }
 }
 
-/// A scripted form property shaped like the vanilla server's: an array-shaped `layout` map.
-fn form_property() -> DynamicValue {
-    let control = |entries: Vec<(&str, DynamicValue)>| {
-        DynamicValue::Map(entries.into_iter().map(|(k, v)| (k.into(), v)).collect())
-    };
-    control(vec![
-        ("title", string("Title")),
-        (
-            "layout",
-            control(vec![
-                ("length", DynamicValue::Int64(wire::I64LE(2))),
-                (
-                    "0",
-                    control(vec![
-                        ("label_visible", DynamicValue::Bool(true)),
-                        ("text", string("Clicks: 0")),
-                    ]),
-                ),
-                (
-                    "1",
-                    control(vec![
-                        ("slider_visible", DynamicValue::Bool(true)),
-                        ("value", DynamicValue::Double(wire::F64LE(4.0))),
-                    ]),
-                ),
-            ]),
-        ),
-    ])
-}
-
-fn server_update(
-    path: &str,
-    data: BedrockDDUIDataStoreUpdateData,
-    counts: [u32; 2],
-) -> BedrockDDUI {
+fn server_update(path: &str, data: BedrockDDUIDataStoreUpdateData, count: u32) -> BedrockDDUI {
     BedrockDDUI::DataStoreUpdate(BedrockDDUIDataStoreUpdate {
-        data_store_name: "minecraft".into(),
-        property: "custom_form_data_7".into(),
-        path: path.into(),
+        variable_name: format!("{FORM}.{path}").into(),
         data,
-        property_update_count: wire::U32LE(counts[0]),
-        path_update_count: wire::U32LE(counts[1]),
+        update_count: wire::U32LE(count),
     })
 }
 
@@ -122,135 +92,81 @@ fn screen_packets_normalize_to_show_close_and_reload() {
 }
 
 #[test]
-fn store_updates_apply_only_against_the_current_property_replacement() {
+fn store_updates_track_each_variable_and_remove_only_its_value() {
     let mut stores = DataStores::default();
+    let title = "title";
+    let label = "layout[0].text";
     let outcomes = apply_all(
         &mut stores,
         ClientboundDataStore {
             updates: vec![
+                server_update(title, BedrockDDUIDataStoreUpdateData::Bool(false), 1),
+                define(title, VariableValue::String("Form".into())),
+                define(label, VariableValue::String("Before".into())),
                 server_update(
-                    "layout[0].text",
-                    BedrockDDUIDataStoreUpdateData::String("early".into()),
-                    [0, 1],
+                    label,
+                    BedrockDDUIDataStoreUpdateData::String("After".into()),
+                    2,
                 ),
-                BedrockDDUI::DataStoreChange {
-                    data_store_name: "minecraft".into(),
-                    property: "custom_form_data_7".into(),
-                    update_count: wire::U32LE(1),
-                    the_new_property_value: form_property(),
+                server_update(
+                    label,
+                    BedrockDDUIDataStoreUpdateData::String("Stale".into()),
+                    1,
+                ),
+                BedrockDDUI::DataStoreRemoval {
+                    variable_name: format!("{FORM}.{title}").into(),
                 },
-                server_update(
-                    "layout[0].text",
-                    BedrockDDUIDataStoreUpdateData::String("Clicks: 1".into()),
-                    [1, 1],
-                ),
-                server_update(
-                    "layout[1].value",
-                    BedrockDDUIDataStoreUpdateData::Double(wire::F64LE(9.0)),
-                    [0, 1],
-                ),
-                server_update(
-                    "layout[5].value",
-                    BedrockDDUIDataStoreUpdateData::Double(wire::F64LE(9.0)),
-                    [1, 1],
-                ),
             ],
         },
     );
-    assert_eq!(outcomes[0], StoreApply::UnknownProperty);
-    assert_eq!(outcomes[1], StoreApply::Applied);
-    assert_eq!(outcomes[2], StoreApply::Applied);
-    assert_eq!(outcomes[3], StoreApply::StaleProperty);
-    assert!(matches!(outcomes[4], StoreApply::InvalidPath(_)));
-
+    assert_eq!(
+        outcomes,
+        [
+            StoreApply::UnknownProperty,
+            StoreApply::Applied,
+            StoreApply::Applied,
+            StoreApply::Applied,
+            StoreApply::StaleVariable,
+            StoreApply::Applied,
+        ]
+    );
     let property = stores.property("minecraft", "custom_form_data_7").unwrap();
     assert_eq!(
-        property
-            .at_path("layout[0].text")
-            .and_then(DataValue::as_str),
-        Some("Clicks: 1")
+        property.at_path(label).and_then(DataValue::as_str),
+        Some("After")
     );
-    assert_eq!(
-        property
-            .at_path("layout[1].value")
-            .and_then(DataValue::as_number),
-        Some(4.0)
-    );
-    assert_eq!(property.get("layout").unwrap().array_len(), 2);
-
-    apply_all(
-        &mut stores,
-        ClientboundDataStore {
-            updates: vec![BedrockDDUI::DataStoreRemoval {
-                data_store_name: "minecraft".into(),
-            }],
-        },
-    );
-    assert!(stores.property("minecraft", "custom_form_data_7").is_none());
+    assert_eq!(property.at_path(title), None);
 }
 
 #[test]
-fn client_writes_send_the_property_counter_and_the_next_path_counter() {
+fn client_writes_send_the_qualified_variable_and_the_next_counter() {
     let mut stores = DataStores::default();
+    let path = "layout[1].value";
     apply_all(
         &mut stores,
         ClientboundDataStore {
-            updates: vec![
-                BedrockDDUI::DataStoreChange {
-                    data_store_name: "minecraft".into(),
-                    property: "custom_form_data_7".into(),
-                    update_count: wire::U32LE(1),
-                    the_new_property_value: form_property(),
-                },
-                server_update(
-                    "layout[1].value",
-                    BedrockDDUIDataStoreUpdateData::Double(wire::F64LE(8.0)),
-                    [1, 2],
-                ),
-            ],
+            updates: vec![define(path, VariableValue::Double(wire::F64LE(4.0)))],
         },
     );
     let update = stores
         .write(
             "minecraft",
             "custom_form_data_7",
-            "layout[1].value",
+            path,
             DataPrimitive::Number(6.0),
         )
         .unwrap();
-    assert_eq!(
-        (update.property_update_count, update.path_update_count),
-        (1, 3)
-    );
-    assert_eq!(
-        stores
-            .property("minecraft", "custom_form_data_7")
-            .unwrap()
-            .at_path("layout[1].value")
-            .and_then(DataValue::as_number),
-        Some(6.0)
-    );
-
-    let packets::Packet::ServerboundDataStore(ServerboundDataStore {
-        update: wire_update,
-    }) = sent(&data_store_update_packet(&update))
+    let packets::Packet::ServerboundDataStore(ServerboundDataStore { update }) =
+        sent(&data_store_update_packet(&update))
     else {
         panic!("expected ServerboundDataStore");
     };
-    assert_eq!(wire_update.data_store_name, "minecraft");
-    assert_eq!(wire_update.property, "custom_form_data_7");
-    assert_eq!(wire_update.path, "layout[1].value");
+    assert_eq!(update.variable_name, format!("{FORM}.{path}").as_str());
     assert_eq!(
-        wire_update.data,
+        update.data,
         BedrockDDUIDataStoreUpdateData::Double(wire::F64LE(6.0))
     );
-    assert_eq!(wire_update.property_update_count, wire::U32LE(1));
-    assert_eq!(wire_update.path_update_count, wire::U32LE(3));
-
-    assert_eq!(
-        stores.write("minecraft", "missing", "x", DataPrimitive::Bool(true)),
-        Err(StoreApply::UnknownProperty)
-    );
+    assert_eq!(update.update_count, wire::U32LE(2));
 }
 
 #[test]
@@ -281,34 +197,6 @@ fn closed_packets_carry_the_form_and_its_reason_name() {
         assert_eq!(form_id, wire::U32LE(9));
         assert_eq!(close_reason, name);
     }
-}
-
-#[test]
-fn store_changes_preserve_nested_values_and_null_replacements() {
-    let mut stores = DataStores::default();
-    apply_all(
-        &mut stores,
-        ClientboundDataStore {
-            updates: vec![
-                BedrockDDUI::DataStoreChange {
-                    data_store_name: "minecraft".into(),
-                    property: "custom_form_data_7".into(),
-                    update_count: wire::U32LE(1),
-                    the_new_property_value: form_property(),
-                },
-                BedrockDDUI::DataStoreChange {
-                    data_store_name: "minecraft".into(),
-                    property: "custom_form_data_7".into(),
-                    update_count: wire::U32LE(2),
-                    the_new_property_value: DynamicValue::None,
-                },
-            ],
-        },
-    );
-    assert_eq!(
-        stores.property("minecraft", "custom_form_data_7"),
-        Some(&DataValue::None)
-    );
 }
 
 #[test]

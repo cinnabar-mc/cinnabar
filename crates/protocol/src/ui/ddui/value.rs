@@ -3,11 +3,10 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use bedrock_protocol_1_26_60::types::DynamicValue;
-use bedrock_protocol_1_26_60::wire;
+use bedrock_protocol_1_26_70::wire;
 use thiserror::Error;
 
-/// One data store property value: a JSON-like tree carried as a wire `DynamicValue`.
+/// One data store property value: a tree assembled from the server's named variables.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub enum DataValue {
     #[default]
@@ -152,6 +151,56 @@ impl DataValue {
         Ok(())
     }
 
+    /// Defines a primitive, creating any missing map members along its path.
+    pub(super) fn define_path(
+        &mut self,
+        path: &str,
+        value: DataPrimitive,
+    ) -> Result<(), PathError> {
+        let segments = parse_path(path)?;
+        let mut target = self;
+        for segment in segments {
+            let Self::Map(entries) = target else {
+                return Err(PathError::WrongContainer);
+            };
+            target = entries
+                .entry(segment.key())
+                .or_insert_with(|| Self::Map(BTreeMap::new()));
+        }
+        if matches!(target, Self::Map(entries) if !entries.is_empty())
+            || matches!(target, Self::List(_))
+        {
+            return Err(PathError::WrongContainer);
+        }
+        *target = value.into();
+        Ok(())
+    }
+
+    /// Removes a primitive and prunes the maps that no longer hold variables.
+    pub(super) fn remove_path(&mut self, path: &str) -> Result<(), PathError> {
+        fn remove(container: &mut DataValue, segments: &[Segment<'_>]) -> Result<(), PathError> {
+            let Some((key, rest)) = segments.split_first() else {
+                *container = DataValue::None;
+                return Ok(());
+            };
+            let key = key.key();
+            let DataValue::Map(entries) = container else {
+                return Err(PathError::WrongContainer);
+            };
+            let entry = entries.get_mut(&key).ok_or(PathError::MissingMember)?;
+            if rest.is_empty() {
+                entries.remove(&key);
+            } else {
+                remove(entry, rest)?;
+                if matches!(entry, DataValue::Map(children) if children.is_empty()) {
+                    entries.remove(&key);
+                }
+            }
+            Ok(())
+        }
+        remove(self, &parse_path(path)?)
+    }
+
     /// The value at `path`, if every segment resolves.
     #[must_use]
     pub fn at_path(&self, path: &str) -> Option<&Self> {
@@ -183,6 +232,15 @@ pub enum PathError {
 enum Segment<'a> {
     Key(&'a str),
     Index(usize),
+}
+
+impl Segment<'_> {
+    fn key(self) -> Arc<str> {
+        match self {
+            Self::Key(key) => key.into(),
+            Self::Index(index) => index.to_string().into(),
+        }
+    }
 }
 
 /// Splits `a.b[2].c` into member keys (separated by `.`) and bracketed element indices.
@@ -221,23 +279,6 @@ fn parse_path(path: &str) -> Result<Vec<Segment<'_>>, PathError> {
 /// Converts a wire string, replacing invalid UTF-8 rather than rejecting the value.
 pub(super) fn text(value: wire::Str) -> Arc<str> {
     value.to_string_lossy().into()
-}
-
-pub(super) fn from_wire(value: DynamicValue) -> DataValue {
-    match value {
-        DynamicValue::None => DataValue::None,
-        DynamicValue::Bool(value) => DataValue::Bool(value),
-        DynamicValue::Int64(value) => DataValue::Int(value.0),
-        DynamicValue::Double(value) => DataValue::Number(value.0),
-        DynamicValue::String(value) => DataValue::String(text(value)),
-        DynamicValue::List(items) => DataValue::List(items.into_iter().map(from_wire).collect()),
-        DynamicValue::Map(entries) => DataValue::Map(
-            entries
-                .into_iter()
-                .map(|(key, value)| (text(key), from_wire(value)))
-                .collect(),
-        ),
-    }
 }
 
 #[cfg(test)]

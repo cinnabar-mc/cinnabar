@@ -25,7 +25,7 @@
     },
     {
       "reference": {
-        "file": "block-item-routes-v2225.json",
+        "file": "block-item-routes-v2259.json",
         "location": {
           "pointer": "/routes/14/identifier"
         },
@@ -36,7 +36,7 @@
     },
     {
       "reference": {
-        "file": "block-item-routes-v2225.json",
+        "file": "block-item-routes-v2259.json",
         "location": {
           "pointer": "/routes/420/identifier"
         },
@@ -99,17 +99,6 @@
         "identifier": "ice_bomb"
       },
       "reason": "Retained 26.30 compatibility route outside the current item texture atlas; current default sprite bindings take precedence."
-    },
-    {
-      "reference": {
-        "file": "legacy-icon-routes-26.30.tsv",
-        "location": {
-          "pointer": "/305/0"
-        },
-        "domain": "retail_item",
-        "identifier": "minecraft:lodestone_compass"
-      },
-      "reason": "Retained 26.30 compatibility route outside the current positive retail item surface."
     },
     {
       "reference": {
@@ -297,28 +286,6 @@
         "identifier": "compound"
       },
       "reason": "Retained 26.30 compatibility route outside the current item texture atlas; current default sprite bindings take precedence."
-    },
-    {
-      "reference": {
-        "file": "legacy-icon-routes-26.30.tsv",
-        "location": {
-          "pointer": "/91/0"
-        },
-        "domain": "retail_item",
-        "identifier": "minecraft:command_block_minecart"
-      },
-      "reason": "Registry item outside the creative inventory; the client still assigns it a legacy icon."
-    },
-    {
-      "reference": {
-        "file": "legacy-icon-routes-26.30.tsv",
-        "location": {
-          "pointer": "/159/0"
-        },
-        "domain": "retail_item",
-        "identifier": "minecraft:filled_map"
-      },
-      "reason": "Registry item outside the creative inventory; the client still assigns it a legacy icon."
     },
     {
       "reference": {
@@ -1294,17 +1261,6 @@
     },
     {
       "reference": {
-        "file": "default-sprite-bindings-1.26.60.json",
-        "location": {
-          "pointer": "/routes/17/identifier"
-        },
-        "domain": "retail_item",
-        "identifier": "minecraft:filled_map"
-      },
-      "reason": "Registry item outside the creative inventory; the client still assigns it a legacy icon."
-    },
-    {
-      "reference": {
         "file": "registry-policy.json",
         "location": {
           "rule": {
@@ -1467,28 +1423,6 @@
         "identifier": "minecraft:shield"
       },
       "reason": "Retained provisional compatibility entry outside the metadata actor vocabulary; its interaction behavior remains incomplete."
-    },
-    {
-      "reference": {
-        "file": "block-destroy-v2225.tsv",
-        "location": {
-          "pointer": "/404/0"
-        },
-        "domain": "block",
-        "identifier": "minecraft:disc_press"
-      },
-      "reason": "The current catalog declares this block, but the pack vocabulary omits it and its carrier states remain reserved until geometry is verified."
-    },
-    {
-      "reference": {
-        "file": "facts-expansion-v2225.tsv",
-        "location": {
-          "pointer": "/404/0"
-        },
-        "domain": "block",
-        "identifier": "minecraft:disc_press"
-      },
-      "reason": "The current catalog declares this block, but the pack vocabulary omits it and its carrier states remain reserved until geometry is verified."
     },
     {
       "reference": {

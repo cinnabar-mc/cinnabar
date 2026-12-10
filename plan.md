@@ -22,6 +22,8 @@ evidence; the [workspace map](docs/architecture/workspace.md) explains code owne
 ## Current priorities
 
 1. Identify and resolve confirmed terrain, actor, movement and UI behavior gaps with version-matched evidence.
+   Bedrock 26.70 terrain parity is incomplete for disc presses, ice crystals and icicles.
+   Brittle ice uses the pinned collision and friction data and still needs a movement parity check.
 2. Qualify frame pacing, streaming, joining and retained memory on the reference hardware.
    Windows VSync queue depth uses coarse work estimates to try one queued frame and
    observed acquisition cadence to restore two. Failed probes back off exponentially;
@@ -1719,8 +1721,12 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   the native route from the clipboard to its edit box adds a lower limit was not read.
   URL images use the UI texture-file allowance; aggregate encoded-image cache bounds
   and remaining image admission and download-deadline parity remain incomplete.
-  Data-driven UI (DDUI) data stores follow the server's replacements, path updates,
-  removals and update counters. Script `CustomForm` and `MessageBox` screens draw as an
+  Data-driven UI (DDUI) data stores assemble the server's flat `<store>.<property>.<path>`
+  variables into one tree per screen instance: a change defines a variable, an update needs
+  that definition and a counter no older than the stored one, and a removal drops one defined
+  variable. This model is provisional and incomplete: the variable naming, index spelling,
+  stale-counter rule and removal scope are unverified against the 1.26.70 client, and a
+  removal naming a prefix, such as a whole screen instance, is rejected. Script `CustomForm` and `MessageBox` screens draw as an
   OreUI panel over the world; one shows at a time, later requests answer `UserBusy`,
   server closes, death and the close button answer with vanilla's reasons, and controls
   write the paths and counters the server accepts. Panel geometry, Escape closing,
@@ -2760,7 +2766,7 @@ Flathub submission remain incomplete.
   water, whose final depth can hide those layers; complete Iris type checking and
   target-dependent return overloads; constant folding for half-float packing and bit casts.
   Java sky and fog time curves and sunrise colours remain provisional.
-- `registryc --kind java-mapping` generates `crates/assets/data/java-mapping-v2225.bin` from
+- `registryc --kind java-mapping` generates `crates/assets/data/java-mapping-v2259.bin` from
   the GeyserMC data pinned in `assets/geyser-mappings-source.json`: Java block states, block
   tags, biomes and their colours, entity types and items for every Bedrock id Geyser maps.
   States Geyser never produces take the closest same-block state and are flagged approximate;

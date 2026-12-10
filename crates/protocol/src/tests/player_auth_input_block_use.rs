@@ -1,9 +1,9 @@
-use bedrock_protocol_1_26_60::enums::{
+use bedrock_protocol_1_26_70::enums::{
     InputData, ItemUseInventoryTransactionActionType,
     ItemUseInventoryTransactionClientCooldownState, ItemUseInventoryTransactionPredictedResult,
     ItemUseInventoryTransactionTriggerType,
 };
-use bedrock_protocol_1_26_60::packets;
+use bedrock_protocol_1_26_70::packets;
 use protocol::{
     BlockItemInteraction, BlockUseRequest, NetworkItemStack, PlayerAuthInputInteractions,
     PlayerAuthInputSnapshot, PlayerInputFlags, PlayerInputMode, PlayerInteractionModel,
@@ -148,7 +148,7 @@ fn embedded_destroy_carries_the_worn_tool_slot_change() {
     assert_eq!(slots.len(), 1);
     assert_eq!(
         slots[0].container_enum,
-        bedrock_protocol_1_26_60::enums::ContainerEnumName::InventoryContainer
+        bedrock_protocol_1_26_70::enums::ContainerEnumName::InventoryContainer
     );
     assert_eq!(slots[0].slots.to_vec(), [request().selected_slot]);
     let actions = &packed.item_use_transaction.actions.actions;
@@ -263,7 +263,7 @@ fn filled_use_matches_independent_pinned_movement_fixture() {
     assert_eq!(transaction.item.stack_size.0, 37);
     assert_eq!(
         transaction.item.net_id_variant,
-        Some(bedrock_protocol_1_26_60::wire::ZigZag32(41))
+        Some(bedrock_protocol_1_26_70::wire::ZigZag32(41))
     );
     assert_eq!(transaction.item.block_runtime_id.0, 0x8765_4321);
     assert!(transaction.actions.actions.is_empty());

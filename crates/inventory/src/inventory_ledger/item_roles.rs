@@ -1,6 +1,6 @@
 //! Shift-click roles from the admitted numeric item facts.
 
-use assets::facts::{ContainerRoles, ItemFact};
+use assets::facts::{ContainerRoles, FILLED_MAP_IDENTIFIER, ItemFact};
 
 /// The brewing-stand cells a shift-click aims at.
 #[must_use]
@@ -31,10 +31,11 @@ pub(super) fn loom_slot(fact: &ItemFact, banner: bool) -> Option<u8> {
 /// The cartography UI slot: the map (12) or its modifier (13).
 #[must_use]
 pub(super) fn cartography_slot(identifier: &str) -> u8 {
-    // These map identities are absent from the pinned retail facts carrier.
-    match identifier.strip_prefix("minecraft:").unwrap_or(identifier) {
-        "filled_map" | "map" => 12,
-        _ => 13,
+    let name = identifier.strip_prefix("minecraft:").unwrap_or(identifier);
+    if FILLED_MAP_IDENTIFIER.strip_prefix("minecraft:") == Some(name) || name == "map" {
+        12
+    } else {
+        13
     }
 }
 
@@ -71,19 +72,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn facts_migration_cartography_exception_requires_missing_retail_map_identities() {
+    fn cartography_routes_filled_and_legacy_maps_to_the_map_slot() {
         let facts = assets::facts::ItemFacts::builtin().unwrap();
-        for identifier in ["minecraft:filled_map", "minecraft:map"] {
-            assert!(
-                facts.by_identifier(identifier).is_none(),
-                "retire the cartography exception for {identifier}"
-            );
-            assert_eq!(cartography_slot(identifier), 12);
-        }
+        let filled = assets::facts::FILLED_MAP_IDENTIFIER;
+        assert!(facts.by_identifier(filled).is_some());
+        assert_eq!(cartography_slot("minecraft:map"), 12);
         for record in &facts.payload().records {
             assert_eq!(
                 cartography_slot(&record.identifier),
-                13,
+                if record.identifier.as_ref() == filled {
+                    12
+                } else {
+                    13
+                },
                 "{}",
                 record.identifier
             );
