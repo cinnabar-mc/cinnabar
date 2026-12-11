@@ -396,6 +396,7 @@ impl PlayerInventoryLedger {
             return;
         }
         self.retire_replaced_windows(None);
+        self.preserve_unsent_virtual_close();
         self.confirmed.clear_result();
         self.controls.personal.desired_open = false;
         self.controls.personal.confirmed = None;

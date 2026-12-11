@@ -61,7 +61,12 @@ impl PlayerInventoryLedger {
             }
             return;
         };
-        if self.controls.closing_virtual_session(open.session_id) {
+        if self.controls.closing_virtual_session(open.session_id)
+            || self
+                .pending_virtual_closes
+                .iter()
+                .any(|(queued, _)| *queued == open.session_id)
+        {
             return;
         }
         self.settle_open_request();
@@ -94,6 +99,7 @@ impl PlayerInventoryLedger {
             return;
         }
         self.retire_replaced_windows(None);
+        self.preserve_unsent_virtual_close();
         self.confirmed.clear_result();
         self.controls.personal.desired_open = false;
         self.controls.personal.confirmed = None;
@@ -173,6 +179,20 @@ impl PlayerInventoryLedger {
                 }
             }
             VirtualContainerCloseKind::Closed | VirtualContainerCloseKind::Unknown(_) => {}
+        }
+    }
+
+    /// Preserves an unsent user close for a virtual container before replacing the confirmed storage window.
+    pub(super) fn preserve_unsent_virtual_close(&mut self) {
+        if !self.controls.storage.desired_open
+            && let Some(session_id) = self
+                .controls
+                .storage
+                .confirmed
+                .and_then(|window| window.virtual_session_id)
+        {
+            self.controls.storage.confirmed = None;
+            self.queue_virtual_close(session_id, VirtualContainerCloseCause::UserClosed);
         }
     }
 
@@ -623,5 +643,76 @@ mod tests {
             vec![NetworkItemStack::empty(); 9],
         ));
         assert_eq!(ledger.virtual_container_title(), Some("Reopened"));
+    }
+
+    #[test]
+    fn unsent_virtual_close_and_queued_reply_survive_replacement_and_duplicate_open() {
+        let mut ledger = ledger_with_slot_zero();
+        // Server-requested close reply in pending_virtual_closes blocks duplicate reopen.
+        ledger.apply(&virtual_open(
+            2,
+            601,
+            "Shop",
+            vec![NetworkItemStack::empty(); 9],
+        ));
+        ledger.apply(&InventoryEvent::VirtualClose(VirtualContainerCloseEvent {
+            session_id: 601,
+            kind: VirtualContainerCloseKind::Request,
+            cause: VirtualContainerCloseCause::ServerRequested,
+        }));
+        ledger.apply(&virtual_open(
+            2,
+            601,
+            "Shop",
+            vec![NetworkItemStack::empty(); 9],
+        ));
+        assert!(ledger.window_kind().is_none());
+        assert_eq!(
+            ledger.pending_batch().unwrap().unwrap().0,
+            protocol::virtual_container_close_packet(
+                601,
+                VirtualContainerCloseKind::Closed,
+                VirtualContainerCloseCause::ServerRequested,
+            )
+            .unwrap()
+        );
+        assert!(ledger.mark_transport_enqueued(10));
+
+        // User close followed immediately by another session before transport admission retains
+        // the old session's Closed reply and rejects stale duplicate opens for it.
+        ledger.apply(&virtual_open(
+            2,
+            602,
+            "Main",
+            vec![NetworkItemStack::empty(); 9],
+        ));
+        ledger.request_storage_close();
+        ledger.apply(&virtual_open(
+            2,
+            603,
+            "Next",
+            vec![NetworkItemStack::empty(); 9],
+        ));
+        assert_eq!(ledger.window_kind(), Some(WindowKind::VirtualContainer));
+        assert_eq!(ledger.virtual_container_title(), Some("Next"));
+        ledger.apply(&virtual_open(
+            2,
+            602,
+            "Main",
+            vec![NetworkItemStack::empty(); 9],
+        ));
+        assert_eq!(ledger.virtual_container_title(), Some("Next"));
+        assert_eq!(
+            ledger.pending_batch().unwrap().unwrap().0,
+            protocol::virtual_container_close_packet(
+                602,
+                VirtualContainerCloseKind::Closed,
+                VirtualContainerCloseCause::UserClosed,
+            )
+            .unwrap()
+        );
+        assert!(ledger.mark_transport_enqueued(20));
+        assert!(ledger.pending_batch().unwrap().is_none());
+        assert_eq!(ledger.virtual_container_title(), Some("Next"));
     }
 }
