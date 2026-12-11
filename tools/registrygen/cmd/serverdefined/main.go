@@ -1,4 +1,4 @@
-// Command serverdefined binds vanilla behavior definitions to canonical palette ranges.
+// Command serverdefined binds definition-only vanilla blocks to canonical palette ranges.
 package main
 
 import (
@@ -91,16 +91,6 @@ func run(opts options) error {
 	if _, err := readPinned(filepath.Join(opts.root, projection.Output.Path), projection.Output.SHA256); err != nil {
 		return err
 	}
-	var vanilla struct {
-		CacheDir string `json:"cache_dir"`
-	}
-	if err := readJSON(filepath.Join(opts.root, "assets/vanilla-source.json"), &vanilla); err != nil {
-		return err
-	}
-	names, err := definitionNames(filepath.Join(opts.root, vanilla.CacheDir, "behavior_pack/blocks"))
-	if err != nil {
-		return err
-	}
 	data, err := projectionStates(projection, target, opts.states)
 	if err != nil {
 		return err
@@ -109,7 +99,7 @@ func run(opts options) error {
 	if err != nil {
 		return err
 	}
-	table, err := buildTable(entries, names, projection.Output.SHA256)
+	table, err := buildTable(entries, registry.DefinitionOnly, projection.Output.SHA256)
 	if err != nil {
 		return err
 	}
@@ -168,48 +158,6 @@ func readPinned(path, digest string) ([]byte, error) {
 	return data, nil
 }
 
-// definitionNames returns the vanilla blocks a remote palette admits only from server
-// definitions. A definition without a menu category only adds components to a natively
-// registered block, which every remote palette contains.
-func definitionNames(directory string) (map[string]bool, error) {
-	files, err := os.ReadDir(directory)
-	if err != nil {
-		return nil, fmt.Errorf("read pinned behavior definitions (run make assets): %w", err)
-	}
-	names := make(map[string]bool, len(files))
-	for _, file := range files {
-		if file.IsDir() || filepath.Ext(file.Name()) != ".json" {
-			continue
-		}
-		var definition struct {
-			Block struct {
-				Description struct {
-					Identifier   string `json:"identifier"`
-					MenuCategory any    `json:"menu_category"`
-				} `json:"description"`
-			} `json:"minecraft:block"`
-		}
-		if err := readJSON(filepath.Join(directory, file.Name()), &definition); err != nil {
-			return nil, err
-		}
-		name := definition.Block.Description.Identifier
-		if !strings.HasPrefix(name, "minecraft:") || strings.ContainsAny(name, "\t\r\n ") {
-			return nil, fmt.Errorf("invalid vanilla block identifier %q", name)
-		}
-		if names[name] {
-			return nil, fmt.Errorf("duplicate vanilla block definition %q", name)
-		}
-		if definition.Block.Description.MenuCategory == nil {
-			continue
-		}
-		names[name] = true
-	}
-	if len(names) == 0 {
-		return nil, errors.New("pinned behavior pack contains no block definitions")
-	}
-	return names, nil
-}
-
 func decodeStates(data []byte, count int) ([]sourceEntry, error) {
 	decoder := nbt.NewDecoder(bytes.NewReader(data))
 	entries := make([]sourceEntry, 0, count)
@@ -229,21 +177,21 @@ func decodeStates(data []byte, count int) ([]sourceEntry, error) {
 	return entries, nil
 }
 
-func buildTable(entries []sourceEntry, names map[string]bool, registryHash string) ([]byte, error) {
+func buildTable(entries []sourceEntry, definitionOnly func(string) bool, registryHash string) ([]byte, error) {
 	entries = slices.Clone(entries)
 	slices.SortStableFunc(entries, compareEntries)
 	var out bytes.Buffer
 	out.WriteString("# cinnabar.server-defined-blocks.v1\n")
 	fmt.Fprintf(&out, "# registry_sha256=%s\n", registryHash)
 	out.WriteString("# block_name\tfirst_internal_id\tstate_count\n")
-	seen := make(map[string]bool, len(names))
+	seen := make(map[string]bool)
 	for start := 0; start < len(entries); {
 		name := entries[start].name
 		end := start + 1
 		for end < len(entries) && entries[end].name == name {
 			end++
 		}
-		if names[name] {
+		if definitionOnly(name) {
 			if seen[name] {
 				return nil, fmt.Errorf("block %q has noncontiguous canonical states", name)
 			}
@@ -251,11 +199,6 @@ func buildTable(entries []sourceEntry, names map[string]bool, registryHash strin
 			fmt.Fprintf(&out, "%s\t%d\t%d\n", name, start, end-start)
 		}
 		start = end
-	}
-	for name := range names {
-		if !seen[name] {
-			return nil, fmt.Errorf("vanilla definition %q is missing from the projection source", name)
-		}
 	}
 	return out.Bytes(), nil
 }

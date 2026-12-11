@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -21,9 +20,7 @@ func TestDefinitionRangesFollowStableCanonicalOrdering(t *testing.T) {
 		{name: "minecraft:another", hash: 6},
 		{name: "minecraft:only", hash: 8},
 	}
-	table, err := buildTable(entries, map[string]bool{
-		"minecraft:only": true, "minecraft:another": true,
-	}, "binding")
+	table, err := buildTable(entries, named("minecraft:only", "minecraft:another"), "binding")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,37 +33,28 @@ func TestDefinitionRangesFollowStableCanonicalOrdering(t *testing.T) {
 }
 
 func TestComponentOnlyDefinitionsStayNative(t *testing.T) {
-	directory := t.TempDir()
-	for name, description := range map[string]string{
-		"calcite_stairs": `"identifier":"minecraft:calcite_stairs","menu_category":{"category":"construction"}`,
-		"calcite_wall":   `"identifier":"minecraft:calcite_wall"`,
-		"tuff_wall":      `"identifier":"minecraft:tuff_wall","menu_category":null`,
-	} {
-		definition := fmt.Sprintf(`{"minecraft:block":{"description":{%s}}}`, description)
-		if err := os.WriteFile(filepath.Join(directory, name+".block.json"), []byte(definition), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	names, err := definitionNames(directory)
+	table, err := buildTable([]sourceEntry{
+		{name: "minecraft:calcite_stairs", hash: 1}, {name: "minecraft:calcite_wall", hash: 2}, {name: "minecraft:stone", hash: 3},
+	}, registry.DefinitionOnly, "binding")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := map[string]bool{"minecraft:calcite_stairs": true}; !maps.Equal(names, want) {
-		t.Fatalf("server-defined names = %v, want %v", names, want)
+	if !strings.HasSuffix(string(table), "state_count\nminecraft:calcite_stairs\t0\t1\n") {
+		t.Fatalf("definition-only ranges:\n%s", table)
 	}
 }
 
-func TestMissingAndNoncontiguousDefinitionStatesFail(t *testing.T) {
-	_, err := buildTable([]sourceEntry{}, map[string]bool{"minecraft:missing": true}, "binding")
-	if err == nil || !strings.Contains(err.Error(), "missing from the projection") {
-		t.Fatalf("missing definition error = %v", err)
-	}
+func named(names ...string) func(string) bool {
+	return func(name string) bool { return slices.Contains(names, name) }
+}
+
+func TestNoncontiguousDefinitionStatesFail(t *testing.T) {
 	entries := []sourceEntry{
 		{name: "minecraft:only", hash: 1},
 		{name: "minecraft:other", hash: 2},
 		{name: "minecraft:only", hash: 3},
 	}
-	_, err = buildTable(entries, map[string]bool{"minecraft:only": true}, "binding")
+	_, err := buildTable(entries, named("minecraft:only"), "binding")
 	if err == nil || !strings.Contains(err.Error(), "noncontiguous") {
 		t.Fatalf("noncontiguous definition error = %v", err)
 	}
@@ -87,7 +75,7 @@ func TestEqualHashesUseNameOrderAndPreservePermutationOrder(t *testing.T) {
 	for _, state := range states {
 		entries = append(entries, state.entry)
 	}
-	table, err := buildTable(entries, map[string]bool{"minecraft:a": true, "minecraft:z": true}, "binding")
+	table, err := buildTable(entries, named("minecraft:a", "minecraft:z"), "binding")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,12 +106,8 @@ func TestChangedPinnedInputFails(t *testing.T) {
 
 func TestPinnedMetadataReproduces(t *testing.T) {
 	err := run(options{root: "../../../..", check: true})
-	if errors.Is(err, os.ErrNotExist) {
-		missingInput := strings.Contains(err.Error(), "behavior_pack") ||
-			strings.Contains(err.Error(), "block_states.nbt")
-		if missingInput {
-			t.Skipf("missing fixture: pinned palette generation input: %v", err)
-		}
+	if errors.Is(err, os.ErrNotExist) && strings.Contains(err.Error(), "block_states.nbt") {
+		t.Skipf("missing fixture: pinned palette generation input: %v", err)
 	}
 	if err != nil {
 		t.Fatal(err)
