@@ -1359,6 +1359,10 @@ for desktop, controller and touch input. Live testing confirmed the Hive shop
 behavior on Windows.
 The interaction association, native distance, tick timing and missing-entity behavior
 remain unverified and do not close the inventory parity gate.
+Virtual containers open, refresh and close through the storage window, with slot and
+title bounds taken from the vendored 1.26.70 codec. Native close-handshake causes,
+duplicate-session handling and live server qualification remain unverified and do
+not close the inventory parity gate.
 
 Implemented: [chat, HUD and scoreboard state](crates/ui/src/lib.rs),
 [UI runtime and server forms](crates/client-ui/src/ui_runtime.rs),
