@@ -170,8 +170,10 @@ impl CodeCache {
     /// Chooses the next launch's mode after removing other generations and interrupted writes.
     /// `available` reports free bytes on the folder's file system. Callers launch servers that use
     /// this cache one at a time; a launch while another still holds the root runs with it off.
+    /// This never gates on memory, so its outcome depends only on the cache folder; the one
+    /// production caller that can produce passes its memory reading to [`Self::prepare_with_memory`].
     pub(crate) fn prepare(&self, available: impl FnOnce(&Path) -> io::Result<u64>) -> Use {
-        self.prepare_with_memory(available, available_memory())
+        self.prepare_with_memory(available, None)
     }
 
     /// [`Self::prepare`] with the available memory given instead of read; `None` never gates.
@@ -514,7 +516,7 @@ fn low_memory(available: Option<u64>) -> Option<Off> {
 
 /// Available memory in bytes from `/proc/meminfo`; `None` where it cannot be read.
 #[cfg(unix)]
-fn available_memory() -> Option<u64> {
+pub(crate) fn available_memory() -> Option<u64> {
     let text = fs::read_to_string("/proc/meminfo").ok()?;
     let line = text
         .lines()
@@ -525,7 +527,7 @@ fn available_memory() -> Option<u64> {
 
 /// Memory is only gated where `/proc/meminfo` exists.
 #[cfg(not(unix))]
-fn available_memory() -> Option<u64> {
+pub(crate) fn available_memory() -> Option<u64> {
     None
 }
 
