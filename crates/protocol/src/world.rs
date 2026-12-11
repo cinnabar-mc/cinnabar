@@ -491,6 +491,12 @@ world_packets! {
         WorldEvent::Inventory(crate::InventoryEvent::Trade(event))
     },
     ContainerClose(packet) => WorldEvent::Inventory(normalize_container_close(packet)?),
+    VirtualContainerOpen(packet) => {
+        WorldEvent::Inventory(crate::inventory::normalize_virtual_container_open(packet)?)
+    },
+    VirtualContainerClose(packet) => {
+        WorldEvent::Inventory(crate::inventory::normalize_virtual_container_close(packet)?)
+    },
     ContainerRegistryCleanup(packet) => {
         WorldEvent::Inventory(crate::inventory::normalize_container_registry_cleanup(packet)?)
     },

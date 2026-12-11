@@ -445,7 +445,9 @@ impl GameplayHudState {
             | InventoryEvent::CraftingRules(_)
             | InventoryEvent::ArmorDamage(_)
             | InventoryEvent::Options(_) => {}
-            InventoryEvent::Trade(_) => {}
+            InventoryEvent::Trade(_)
+            | InventoryEvent::VirtualOpen(_)
+            | InventoryEvent::VirtualClose(_) => {}
             // SelectedSlot is consumed by the caller's slot-precedence logic;
             // the remaining container events are not modeled yet.
             InventoryEvent::SelectedSlot(_)

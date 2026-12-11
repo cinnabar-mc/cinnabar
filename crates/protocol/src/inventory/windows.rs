@@ -37,6 +37,7 @@ pub const WINDOW_TYPE_SMITHING_TABLE: i8 = WindowType::SmithingTable.wire_value(
 pub const WINDOW_TYPE_CHEST_BOAT: i8 = WindowType::ChestBoat.wire_value();
 pub const WINDOW_TYPE_CRAFTER: i8 = WindowType::Crafter.wire_value();
 pub const WINDOW_TYPE_TRADE: i8 = WindowType::Trade.wire_value();
+pub const WINDOW_TYPE_VIRTUAL_CONTAINER: i8 = WindowType::VirtualContainer.wire_value();
 
 /// Fixed UI inventory cells used by each trading screen's two inputs.
 pub const MODERN_TRADE_SLOTS: [u8; 2] = [4, 5];
@@ -71,6 +72,7 @@ const NAME_CARTOGRAPHY_ADDITIONAL: u8 = ContainerName::CartographyAdditional.wir
 const NAME_BARREL: u8 = ContainerName::Barrel.wire_value();
 const NAME_SMITHING_TEMPLATE: u8 = ContainerName::SmithingTableTemplate.wire_value();
 const NAME_CRAFTER: u8 = ContainerName::CrafterLevelEntity.wire_value();
+const NAME_VIRTUAL_CONTAINER: u8 = super::address::CONTAINER_NAME_VIRTUAL_CONTAINER;
 
 /// Result-preview container names; each shows the screen's output at UI slot 50.
 const RESULT_PREVIEW_NAMES: [u8; 9] = [
@@ -105,6 +107,11 @@ const fn generic_storage_lengths() -> [usize; MAX_GENERIC_STORAGE_SLOTS] {
 
 const GENERIC_STORAGE_LENGTHS: [usize; MAX_GENERIC_STORAGE_SLOTS] = generic_storage_lengths();
 
+const VIRTUAL_CONTAINER_LENGTHS: &[usize] = GENERIC_STORAGE_LENGTHS
+    .as_slice()
+    .split_at(super::MAX_VIRTUAL_CONTAINER_SLOTS)
+    .0;
+
 /// The screen a container window opens.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum WindowKind {
@@ -132,6 +139,8 @@ pub enum WindowKind {
     Trade {
         modern: bool,
     },
+    /// Server-managed virtual container (`VirtualContainerOpen`, 1..=54 cells).
+    VirtualContainer,
 }
 
 /// One run of a window's own cells that share a container name.
@@ -184,6 +193,11 @@ const HORSE_SEGMENTS: [WindowSegment; 2] = [
     seg(ContainerName::LevelEntity.wire_value(), 2, 0),
 ];
 const CRAFTER_SEGMENTS: [WindowSegment; 1] = [seg(NAME_CRAFTER, 0, 0)];
+const VIRTUAL_CONTAINER_SEGMENTS: [WindowSegment; 1] = [seg(
+    NAME_VIRTUAL_CONTAINER,
+    0,
+    super::MAX_VIRTUAL_CONTAINER_SLOTS as u8,
+)];
 
 impl WindowKind {
     /// The screen for a `ContainerOpen` window type; `None` for types with no screen here.
@@ -249,6 +263,10 @@ impl WindowKind {
             Self::Crafter => OpenCells::Named {
                 lengths: &[9],
                 segments: &CRAFTER_SEGMENTS,
+            },
+            Self::VirtualContainer => OpenCells::Named {
+                lengths: VIRTUAL_CONTAINER_LENGTHS,
+                segments: &VIRTUAL_CONTAINER_SEGMENTS,
             },
             Self::Workbench
             | Self::Enchanting
@@ -359,6 +377,7 @@ pub const fn is_open_window_name(name: u8) -> bool {
             | NAME_BLAST_FURNACE_INGREDIENT
             | NAME_SMOKER_INGREDIENT
             | NAME_CRAFTER
+            | NAME_VIRTUAL_CONTAINER
     )
 }
 
@@ -472,6 +491,7 @@ mod tests {
             (NAME_BARREL, Name::BarrelContainer),
             (NAME_SMITHING_TEMPLATE, Name::SmithingTableTemplateContainer),
             (NAME_CRAFTER, Name::CrafterLevelEntityContainer),
+            (NAME_VIRTUAL_CONTAINER, Name::VirtualContainer),
             (2, Name::AnvilResultPreviewContainer),
             (5, Name::SmithingTableResultPreviewContainer),
             (14, Name::CraftingOutputPreviewContainer),
@@ -593,6 +613,28 @@ mod tests {
                 dynamic_id: Some(3),
                 slot: 4
             })
+        );
+        assert_eq!(
+            project_container_cell(&at(NAME_VIRTUAL_CONTAINER, None), 12),
+            Some(CanonicalCell::WindowSlot {
+                name: NAME_VIRTUAL_CONTAINER,
+                slot: 12,
+            })
+        );
+        let (virtual_container, slot) =
+            open_cell_request(WindowKind::VirtualContainer, 53, None, None).expect("last slot");
+        assert_eq!(
+            virtual_container,
+            StackRequestContainer::OpenWindow {
+                name: NAME_VIRTUAL_CONTAINER,
+                dynamic_id: None,
+            }
+        );
+        assert_eq!(slot, 53);
+        assert!(open_cell_request(WindowKind::VirtualContainer, 54, None, None).is_none());
+        assert_eq!(
+            WindowKind::from_window_type(WINDOW_TYPE_VIRTUAL_CONTAINER),
+            None
         );
     }
 }
