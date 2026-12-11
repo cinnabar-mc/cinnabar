@@ -1,4 +1,4 @@
-// Command serverdefined binds vanilla behavior definitions to canonical palette ranges.
+// Command serverdefined binds definition-only vanilla blocks to canonical palette ranges.
 package main
 
 import (
@@ -91,16 +91,6 @@ func run(opts options) error {
 	if _, err := readPinned(filepath.Join(opts.root, projection.Output.Path), projection.Output.SHA256); err != nil {
 		return err
 	}
-	var vanilla struct {
-		CacheDir string `json:"cache_dir"`
-	}
-	if err := readJSON(filepath.Join(opts.root, "assets/vanilla-source.json"), &vanilla); err != nil {
-		return err
-	}
-	names, err := definitionNames(filepath.Join(opts.root, vanilla.CacheDir, "behavior_pack/blocks"))
-	if err != nil {
-		return err
-	}
 	data, err := projectionStates(projection, target, opts.states)
 	if err != nil {
 		return err
@@ -109,7 +99,7 @@ func run(opts options) error {
 	if err != nil {
 		return err
 	}
-	table, err := buildTable(entries, names, projection.Output.SHA256)
+	table, err := buildTable(entries, definitionOnlyNames(entries), projection.Output.SHA256)
 	if err != nil {
 		return err
 	}
@@ -168,46 +158,16 @@ func readPinned(path, digest string) ([]byte, error) {
 	return data, nil
 }
 
-// definitionNames returns the vanilla blocks a remote palette admits only from server
-// definitions. A definition without a menu category only adds components to a natively
-// registered block, which every remote palette contains.
-func definitionNames(directory string) (map[string]bool, error) {
-	files, err := os.ReadDir(directory)
-	if err != nil {
-		return nil, fmt.Errorf("read pinned behavior definitions (run make assets): %w", err)
+// definitionOnlyNames returns the palette blocks a remote session admits only from the
+// server's definitions, as classified by the shared catalog.
+func definitionOnlyNames(entries []sourceEntry) map[string]bool {
+	names := make(map[string]bool)
+	for _, entry := range entries {
+		if registry.DefinitionOnly(entry.name) {
+			names[entry.name] = true
+		}
 	}
-	names := make(map[string]bool, len(files))
-	for _, file := range files {
-		if file.IsDir() || filepath.Ext(file.Name()) != ".json" {
-			continue
-		}
-		var definition struct {
-			Block struct {
-				Description struct {
-					Identifier   string `json:"identifier"`
-					MenuCategory any    `json:"menu_category"`
-				} `json:"description"`
-			} `json:"minecraft:block"`
-		}
-		if err := readJSON(filepath.Join(directory, file.Name()), &definition); err != nil {
-			return nil, err
-		}
-		name := definition.Block.Description.Identifier
-		if !strings.HasPrefix(name, "minecraft:") || strings.ContainsAny(name, "\t\r\n ") {
-			return nil, fmt.Errorf("invalid vanilla block identifier %q", name)
-		}
-		if names[name] {
-			return nil, fmt.Errorf("duplicate vanilla block definition %q", name)
-		}
-		if definition.Block.Description.MenuCategory == nil {
-			continue
-		}
-		names[name] = true
-	}
-	if len(names) == 0 {
-		return nil, errors.New("pinned behavior pack contains no block definitions")
-	}
-	return names, nil
+	return names
 }
 
 func decodeStates(data []byte, count int) ([]sourceEntry, error) {

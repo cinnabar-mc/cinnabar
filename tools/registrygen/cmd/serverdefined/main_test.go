@@ -36,23 +36,11 @@ func TestDefinitionRangesFollowStableCanonicalOrdering(t *testing.T) {
 }
 
 func TestComponentOnlyDefinitionsStayNative(t *testing.T) {
-	directory := t.TempDir()
-	for name, description := range map[string]string{
-		"calcite_stairs": `"identifier":"minecraft:calcite_stairs","menu_category":{"category":"construction"}`,
-		"calcite_wall":   `"identifier":"minecraft:calcite_wall"`,
-		"tuff_wall":      `"identifier":"minecraft:tuff_wall","menu_category":null`,
-	} {
-		definition := fmt.Sprintf(`{"minecraft:block":{"description":{%s}}}`, description)
-		if err := os.WriteFile(filepath.Join(directory, name+".block.json"), []byte(definition), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	names, err := definitionNames(directory)
-	if err != nil {
-		t.Fatal(err)
-	}
+	names := definitionOnlyNames([]sourceEntry{
+		{name: "minecraft:calcite_stairs"}, {name: "minecraft:calcite_wall"}, {name: "minecraft:stone"},
+	})
 	if want := map[string]bool{"minecraft:calcite_stairs": true}; !maps.Equal(names, want) {
-		t.Fatalf("server-defined names = %v, want %v", names, want)
+		t.Fatalf("definition-only names = %v, want %v", names, want)
 	}
 }
 
@@ -118,12 +106,8 @@ func TestChangedPinnedInputFails(t *testing.T) {
 
 func TestPinnedMetadataReproduces(t *testing.T) {
 	err := run(options{root: "../../../..", check: true})
-	if errors.Is(err, os.ErrNotExist) {
-		missingInput := strings.Contains(err.Error(), "behavior_pack") ||
-			strings.Contains(err.Error(), "block_states.nbt")
-		if missingInput {
-			t.Skipf("missing fixture: pinned palette generation input: %v", err)
-		}
+	if errors.Is(err, os.ErrNotExist) && strings.Contains(err.Error(), "block_states.nbt") {
+		t.Skipf("missing fixture: pinned palette generation input: %v", err)
 	}
 	if err != nil {
 		t.Fatal(err)

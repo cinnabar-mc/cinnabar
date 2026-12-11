@@ -18,8 +18,8 @@ no errors because the incorrect internal ID was valid.
 | Hashed mode | Preserve all hash bits; sequential admission does not renumber hashes. |
 | Inventory identity | Retain raw stack descriptors for protocol roundtrips; resolve wire IDs when selecting visuals or predicting placement. |
 
-The pinned `behavior_pack/blocks` contains 98 data-driven vanilla definitions,
-covering 1,417 canonical states. Omitting them removes 1,181 states before air.
+The shared catalog classifies 120 data-driven vanilla blocks as definition-only,
+covering 1,646 canonical states. Omitting them removes 1,317 states before air.
 The metadata is bound to the complete registry digest, including definitions
 whose carrier visuals are reserved. Its generator and reproduction command are
 documented in `tools/registrygen/cmd/serverdefined/README.md`.
