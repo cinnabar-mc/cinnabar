@@ -53,6 +53,7 @@ impl PlayerInventoryLedger {
                     self.confirmed.set(Cell::Cursor, None);
                     self.storage = None;
                     self.pending_virtual_closes.clear();
+                    self.unconfirmed_virtual_closes.clear();
                     self.controls.personal.desired_open = false;
                     self.controls.storage.desired_open = false;
                     self.abandoned.clear();

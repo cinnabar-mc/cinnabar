@@ -48,6 +48,7 @@ impl PlayerInventoryLedger {
                 .pending_virtual_closes
                 .iter()
                 .any(|(queued, _)| *queued == open.session_id)
+            || self.unconfirmed_virtual_closes.contains(&open.session_id)
         {
             return;
         }
@@ -95,6 +96,9 @@ impl PlayerInventoryLedger {
             VirtualContainerCloseKind::Confirmed => {
                 if let Some(sent) = self.controls.answer_virtual_close(close.session_id) {
                     self.complete_sent_close(sent, true);
+                } else {
+                    self.unconfirmed_virtual_closes
+                        .retain(|session_id| *session_id != close.session_id);
                 }
             }
             VirtualContainerCloseKind::Request => {
@@ -169,7 +173,16 @@ impl PlayerInventoryLedger {
 
     /// Retires the front queued virtual close reply after transport accepts it.
     pub(super) fn mark_virtual_close_enqueued(&mut self) -> bool {
-        self.pending_virtual_closes.pop_front().is_some()
+        let Some((session_id, cause)) = self.pending_virtual_closes.pop_front() else {
+            return false;
+        };
+        if cause == VirtualContainerCloseCause::UserClosed {
+            if self.unconfirmed_virtual_closes.len() >= MAX_PENDING_REQUESTS {
+                self.unconfirmed_virtual_closes.pop_front();
+            }
+            self.unconfirmed_virtual_closes.push_back(session_id);
+        }
+        true
     }
 }
 
@@ -631,5 +644,26 @@ mod tests {
         assert!(ledger.mark_transport_enqueued(20));
         assert!(ledger.pending_batch().unwrap().is_none());
         assert_eq!(ledger.virtual_container_title(), Some("Next"));
+
+        // After transport admission, a duplicate open for 602 still awaits its Confirmed.
+        ledger.apply(&virtual_open(
+            2,
+            602,
+            "Main",
+            vec![NetworkItemStack::empty(); 9],
+        ));
+        assert_eq!(ledger.virtual_container_title(), Some("Next"));
+        ledger.apply(&InventoryEvent::VirtualClose(VirtualContainerCloseEvent {
+            session_id: 602,
+            kind: VirtualContainerCloseKind::Confirmed,
+        }));
+        assert_eq!(ledger.virtual_container_title(), Some("Next"));
+        ledger.apply(&virtual_open(
+            2,
+            602,
+            "Main again",
+            vec![NetworkItemStack::empty(); 9],
+        ));
+        assert_eq!(ledger.virtual_container_title(), Some("Main again"));
     }
 }

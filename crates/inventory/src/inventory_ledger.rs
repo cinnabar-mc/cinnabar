@@ -238,6 +238,8 @@ pub struct PlayerInventoryLedger {
     pending_open_warnings: usize,
     /// Queued virtual container close replies/rejections awaiting transport admission.
     pending_virtual_closes: VecDeque<(u64, protocol::VirtualContainerCloseCause)>,
+    /// Sessions whose user close left through that queue and still awaits `Confirmed`.
+    unconfirmed_virtual_closes: VecDeque<u64>,
     next_request_id: i32,
     session_generation: u64,
     next_open_generation: u64,
@@ -291,6 +293,7 @@ impl Default for PlayerInventoryLedger {
             pending_world_drops: 0,
             pending_open_warnings: 0,
             pending_virtual_closes: VecDeque::new(),
+            unconfirmed_virtual_closes: VecDeque::new(),
             next_request_id: -3,
             session_generation: 0,
             next_open_generation: 1,
@@ -779,6 +782,7 @@ impl PlayerInventoryLedger {
     pub fn transport_closed(&mut self) {
         self.controls = control::WindowControls::default();
         self.pending_virtual_closes.clear();
+        self.unconfirmed_virtual_closes.clear();
         self.personal = None;
         self.abandon_requests(|_| true);
         self.confirmed.clear_result();
