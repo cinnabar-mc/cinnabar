@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -21,9 +20,7 @@ func TestDefinitionRangesFollowStableCanonicalOrdering(t *testing.T) {
 		{name: "minecraft:another", hash: 6},
 		{name: "minecraft:only", hash: 8},
 	}
-	table, err := buildTable(entries, map[string]bool{
-		"minecraft:only": true, "minecraft:another": true,
-	}, "binding")
+	table, err := buildTable(entries, named("minecraft:only", "minecraft:another"), "binding")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,25 +33,28 @@ func TestDefinitionRangesFollowStableCanonicalOrdering(t *testing.T) {
 }
 
 func TestComponentOnlyDefinitionsStayNative(t *testing.T) {
-	names := definitionOnlyNames([]sourceEntry{
-		{name: "minecraft:calcite_stairs"}, {name: "minecraft:calcite_wall"}, {name: "minecraft:stone"},
-	})
-	if want := map[string]bool{"minecraft:calcite_stairs": true}; !maps.Equal(names, want) {
-		t.Fatalf("definition-only names = %v, want %v", names, want)
+	table, err := buildTable([]sourceEntry{
+		{name: "minecraft:calcite_stairs", hash: 1}, {name: "minecraft:calcite_wall", hash: 2}, {name: "minecraft:stone", hash: 3},
+	}, registry.DefinitionOnly, "binding")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(string(table), "state_count\nminecraft:calcite_stairs\t0\t1\n") {
+		t.Fatalf("definition-only ranges:\n%s", table)
 	}
 }
 
-func TestMissingAndNoncontiguousDefinitionStatesFail(t *testing.T) {
-	_, err := buildTable([]sourceEntry{}, map[string]bool{"minecraft:missing": true}, "binding")
-	if err == nil || !strings.Contains(err.Error(), "missing from the projection") {
-		t.Fatalf("missing definition error = %v", err)
-	}
+func named(names ...string) func(string) bool {
+	return func(name string) bool { return slices.Contains(names, name) }
+}
+
+func TestNoncontiguousDefinitionStatesFail(t *testing.T) {
 	entries := []sourceEntry{
 		{name: "minecraft:only", hash: 1},
 		{name: "minecraft:other", hash: 2},
 		{name: "minecraft:only", hash: 3},
 	}
-	_, err = buildTable(entries, map[string]bool{"minecraft:only": true}, "binding")
+	_, err := buildTable(entries, named("minecraft:only"), "binding")
 	if err == nil || !strings.Contains(err.Error(), "noncontiguous") {
 		t.Fatalf("noncontiguous definition error = %v", err)
 	}
@@ -75,7 +75,7 @@ func TestEqualHashesUseNameOrderAndPreservePermutationOrder(t *testing.T) {
 	for _, state := range states {
 		entries = append(entries, state.entry)
 	}
-	table, err := buildTable(entries, map[string]bool{"minecraft:a": true, "minecraft:z": true}, "binding")
+	table, err := buildTable(entries, named("minecraft:a", "minecraft:z"), "binding")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -99,7 +99,7 @@ func run(opts options) error {
 	if err != nil {
 		return err
 	}
-	table, err := buildTable(entries, definitionOnlyNames(entries), projection.Output.SHA256)
+	table, err := buildTable(entries, registry.DefinitionOnly, projection.Output.SHA256)
 	if err != nil {
 		return err
 	}
@@ -158,18 +158,6 @@ func readPinned(path, digest string) ([]byte, error) {
 	return data, nil
 }
 
-// definitionOnlyNames returns the palette blocks a remote session admits only from the
-// server's definitions, as classified by the shared catalog.
-func definitionOnlyNames(entries []sourceEntry) map[string]bool {
-	names := make(map[string]bool)
-	for _, entry := range entries {
-		if registry.DefinitionOnly(entry.name) {
-			names[entry.name] = true
-		}
-	}
-	return names
-}
-
 func decodeStates(data []byte, count int) ([]sourceEntry, error) {
 	decoder := nbt.NewDecoder(bytes.NewReader(data))
 	entries := make([]sourceEntry, 0, count)
@@ -189,21 +177,21 @@ func decodeStates(data []byte, count int) ([]sourceEntry, error) {
 	return entries, nil
 }
 
-func buildTable(entries []sourceEntry, names map[string]bool, registryHash string) ([]byte, error) {
+func buildTable(entries []sourceEntry, definitionOnly func(string) bool, registryHash string) ([]byte, error) {
 	entries = slices.Clone(entries)
 	slices.SortStableFunc(entries, compareEntries)
 	var out bytes.Buffer
 	out.WriteString("# cinnabar.server-defined-blocks.v1\n")
 	fmt.Fprintf(&out, "# registry_sha256=%s\n", registryHash)
 	out.WriteString("# block_name\tfirst_internal_id\tstate_count\n")
-	seen := make(map[string]bool, len(names))
+	seen := make(map[string]bool)
 	for start := 0; start < len(entries); {
 		name := entries[start].name
 		end := start + 1
 		for end < len(entries) && entries[end].name == name {
 			end++
 		}
-		if names[name] {
+		if definitionOnly(name) {
 			if seen[name] {
 				return nil, fmt.Errorf("block %q has noncontiguous canonical states", name)
 			}
@@ -211,11 +199,6 @@ func buildTable(entries []sourceEntry, names map[string]bool, registryHash strin
 			fmt.Fprintf(&out, "%s\t%d\t%d\n", name, start, end-start)
 		}
 		start = end
-	}
-	for name := range names {
-		if !seen[name] {
-			return nil, fmt.Errorf("vanilla definition %q is missing from the projection source", name)
-		}
 	}
 	return out.Bytes(), nil
 }
