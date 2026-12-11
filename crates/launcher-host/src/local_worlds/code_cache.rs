@@ -168,15 +168,9 @@ impl CodeCache {
     }
 
     /// Chooses the next launch's mode after removing other generations and interrupted writes.
-    /// `available` reports free bytes on the folder's file system. Callers launch servers that use
-    /// this cache one at a time; a launch while another still holds the root runs with it off.
-    /// This never gates on memory, so its outcome depends only on the cache folder; the one
-    /// production caller that can produce passes its memory reading to [`Self::prepare_with_memory`].
-    pub(crate) fn prepare(&self, available: impl FnOnce(&Path) -> io::Result<u64>) -> Use {
-        self.prepare_with_memory(available, None)
-    }
-
-    /// [`Self::prepare`] with the available memory given instead of read; `None` never gates.
+    /// `available` reports free bytes on the folder's file system and `memory` the available
+    /// memory in bytes (`None` never gates on memory). Callers launch servers that use this
+    /// cache one at a time; a launch while another still holds the root runs with it off.
     pub(crate) fn prepare_with_memory(
         &self,
         available: impl FnOnce(&Path) -> io::Result<u64>,

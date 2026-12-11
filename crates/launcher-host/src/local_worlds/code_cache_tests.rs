@@ -14,7 +14,7 @@ fn new_cache(root: &Path) -> CodeCache {
 }
 
 fn prepare(cache: &CodeCache) -> Use {
-    cache.prepare(|_| Ok(PLENTY))
+    cache.prepare_with_memory(|_| Ok(PLENTY), None)
 }
 
 /// Stands in for the translator publishing the cache file `name` of `bytes` bytes.
@@ -275,10 +275,10 @@ fn interrupted_translator_writes_are_removed_before_launch() {
 fn too_little_or_unknown_free_space_skips_producing_without_using_an_attempt() {
     let root = tempfile::tempdir().unwrap();
     let cache = new_cache(root.path());
-    let short = cache.prepare(|_| Ok(((LIMIT_MIB + RESERVE_MIB) << 20) - 1));
+    let short = cache.prepare_with_memory(|_| Ok(((LIMIT_MIB + RESERVE_MIB) << 20) - 1), None);
     assert_eq!(short.mode(), Mode::Off);
     drop(short);
-    let unknown = cache.prepare(|_| Err(io::Error::from(io::ErrorKind::Unsupported)));
+    let unknown = cache.prepare_with_memory(|_| Err(io::Error::from(io::ErrorKind::Unsupported)), None);
     assert_eq!(unknown.mode(), Mode::Off);
     drop(unknown);
     for _ in 0..PRODUCER_ATTEMPTS - 1 {
@@ -359,7 +359,7 @@ fn an_off_launch_reports_why() {
     let root = tempfile::tempdir().unwrap();
     let cache = new_cache(root.path());
     let needed = (LIMIT_MIB + RESERVE_MIB) << 20;
-    let short = cache.prepare(|_| Ok(needed - 1));
+    let short = cache.prepare_with_memory(|_| Ok(needed - 1), None);
     assert_eq!(
         short.off_reason(),
         Some(&Off::LowSpace {
@@ -368,7 +368,7 @@ fn an_off_launch_reports_why() {
         })
     );
     drop(short);
-    let unknown = cache.prepare(|_| Err(io::Error::from(io::ErrorKind::Unsupported)));
+    let unknown = cache.prepare_with_memory(|_| Err(io::Error::from(io::ErrorKind::Unsupported)), None);
     assert!(matches!(unknown.off_reason(), Some(Off::Io(_))));
     drop(unknown);
     let producing = prepare(&cache);
