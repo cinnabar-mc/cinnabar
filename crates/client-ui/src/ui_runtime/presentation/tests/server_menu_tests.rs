@@ -365,7 +365,6 @@ fn virtual_container_opens_resolves_title_and_emits_virtual_close() {
         Some((
             protocol::virtual_container_close_packet(
                 304,
-                protocol::VirtualContainerCloseKind::Closed,
                 protocol::VirtualContainerCloseCause::UserClosed,
             )
             .unwrap(),

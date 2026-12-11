@@ -15,86 +15,32 @@ use super::{
 
 /// Maximum slots one `VirtualContainerOpen` packet carries, pinned to the vendored codec.
 pub const MAX_VIRTUAL_CONTAINER_SLOTS: usize = 54;
-/// Maximum UTF-8 bytes one `VirtualContainerOpen` title carries, pinned to the vendored codec.
-pub const MAX_VIRTUAL_CONTAINER_TITLE_BYTES: usize = 256;
 
-/// Handshake phase of a `VirtualContainerClose` packet.
+/// Server-sent phase of a `VirtualContainerClose` packet the client acts on.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum VirtualContainerCloseKind {
     /// Server asks the client to close an open virtual container.
     Request,
-    /// Client notifies the server that the virtual container closed or could not open.
-    Closed,
     /// Server confirms the client's close after draining inventory work.
     Confirmed,
-    /// Unrecognized wire discriminant preserved without disconnecting.
-    Unknown(u8),
 }
 
-impl From<WireKind> for VirtualContainerCloseKind {
-    fn from(value: WireKind) -> Self {
-        match value {
-            WireKind::Request => Self::Request,
-            WireKind::Closed => Self::Closed,
-            WireKind::Confirmed => Self::Confirmed,
-            WireKind::Unknown(raw) => Self::Unknown(raw),
-        }
-    }
-}
-
-impl From<VirtualContainerCloseKind> for WireKind {
-    fn from(value: VirtualContainerCloseKind) -> Self {
-        match value {
-            VirtualContainerCloseKind::Request => Self::Request,
-            VirtualContainerCloseKind::Closed => Self::Closed,
-            VirtualContainerCloseKind::Confirmed => Self::Confirmed,
-            VirtualContainerCloseKind::Unknown(raw) => Self::Unknown(raw),
-        }
-    }
-}
-
-/// Reason a virtual container session closed or refused to open.
+/// Reason the client gives when it closes or refuses a virtual container session.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum VirtualContainerCloseCause {
-    Unknown,
     UserClosed,
     ServerRequested,
     UserBusy,
-    ClientNotReady,
     InvalidContents,
-    UiCreationFailed,
-    UiCancelled,
-    Other(u8),
-}
-
-impl From<WireCause> for VirtualContainerCloseCause {
-    fn from(value: WireCause) -> Self {
-        match value {
-            WireCause::Unknown => Self::Unknown,
-            WireCause::UserClosed => Self::UserClosed,
-            WireCause::ServerRequested => Self::ServerRequested,
-            WireCause::UserBusy => Self::UserBusy,
-            WireCause::ClientNotReady => Self::ClientNotReady,
-            WireCause::InvalidContents => Self::InvalidContents,
-            WireCause::UiCreationFailed => Self::UiCreationFailed,
-            WireCause::UiCancelled => Self::UiCancelled,
-            WireCause::Unknown2(raw) => Self::Other(raw),
-        }
-    }
 }
 
 impl From<VirtualContainerCloseCause> for WireCause {
     fn from(value: VirtualContainerCloseCause) -> Self {
         match value {
-            VirtualContainerCloseCause::Unknown => Self::Unknown,
             VirtualContainerCloseCause::UserClosed => Self::UserClosed,
             VirtualContainerCloseCause::ServerRequested => Self::ServerRequested,
             VirtualContainerCloseCause::UserBusy => Self::UserBusy,
-            VirtualContainerCloseCause::ClientNotReady => Self::ClientNotReady,
             VirtualContainerCloseCause::InvalidContents => Self::InvalidContents,
-            VirtualContainerCloseCause::UiCreationFailed => Self::UiCreationFailed,
-            VirtualContainerCloseCause::UiCancelled => Self::UiCancelled,
-            VirtualContainerCloseCause::Other(raw) => Self::Unknown2(raw),
         }
     }
 }
@@ -113,7 +59,6 @@ pub struct VirtualContainerOpenEvent {
 pub struct VirtualContainerCloseEvent {
     pub session_id: u64,
     pub kind: VirtualContainerCloseKind,
-    pub cause: VirtualContainerCloseCause,
 }
 
 pub(crate) fn normalize_virtual_container_open(
@@ -147,17 +92,24 @@ pub(crate) fn normalize_virtual_container_close(
     if packet.session_id.0 == 0 {
         return Err(InventoryPacketError::InvalidVirtualContainerSessionId);
     }
+    let kind = match packet.kind {
+        WireKind::Request => VirtualContainerCloseKind::Request,
+        WireKind::Confirmed => VirtualContainerCloseKind::Confirmed,
+        kind => {
+            return Err(InventoryPacketError::UnexpectedVirtualContainerCloseKind(
+                kind.to_raw(),
+            ));
+        }
+    };
     Ok(InventoryEvent::VirtualClose(VirtualContainerCloseEvent {
         session_id: packet.session_id.0,
-        kind: packet.kind.into(),
-        cause: packet.cause.into(),
+        kind,
     }))
 }
 
-/// Builds a client-to-server `VirtualContainerClose` packet for one active or rejected session.
+/// Builds the client's `VirtualContainerClose(Closed)` packet for one active or rejected session.
 pub fn virtual_container_close_packet(
     session_id: u64,
-    kind: VirtualContainerCloseKind,
     cause: VirtualContainerCloseCause,
 ) -> Result<crate::Packet, InventoryPacketError> {
     if session_id == 0 {
@@ -165,7 +117,7 @@ pub fn virtual_container_close_packet(
     }
     Ok(crate::Packet::new(VirtualContainerClose {
         session_id: wire::VarULong(session_id),
-        kind: kind.into(),
+        kind: WireKind::Closed,
         cause: cause.into(),
     }))
 }
@@ -184,7 +136,7 @@ mod tests {
         let valid = VirtualContainerOpen {
             container_id: wire::U8(1),
             session_id: wire::VarULong(1),
-            title: wire::Str::from("a".repeat(MAX_VIRTUAL_CONTAINER_TITLE_BYTES)),
+            title: wire::Str::from("Shop"),
             slots: vec![
                 NetworkItemStackDescriptorSerializedData::default();
                 MAX_VIRTUAL_CONTAINER_SLOTS
@@ -206,19 +158,10 @@ mod tests {
 
         let empty_slots = VirtualContainerOpen {
             slots: Vec::new(),
-            ..valid.clone()
-        };
-        assert!(matches!(
-            empty_slots.encode_to_vec(),
-            Err(wire::EncodeError::SchemaConstraint(_))
-        ));
-
-        let oversized_title = VirtualContainerOpen {
-            title: wire::Str::from("a".repeat(MAX_VIRTUAL_CONTAINER_TITLE_BYTES + 1)),
             ..valid
         };
         assert!(matches!(
-            oversized_title.encode_to_vec(),
+            empty_slots.encode_to_vec(),
             Err(wire::EncodeError::SchemaConstraint(_))
         ));
     }
@@ -271,28 +214,30 @@ mod tests {
             VirtualContainerCloseEvent {
                 session_id: 99,
                 kind: VirtualContainerCloseKind::Request,
-                cause: VirtualContainerCloseCause::ServerRequested,
             }
         );
+
+        let client_kind = crate::Packet::new(VirtualContainerClose {
+            session_id: wire::VarULong(99),
+            kind: WireKind::Closed,
+            cause: WireCause::UserClosed,
+        });
+        assert!(matches!(
+            into_world_event(client_kind, 0),
+            Err(crate::WorldPacketError::Inventory(
+                InventoryPacketError::UnexpectedVirtualContainerCloseKind(1)
+            ))
+        ));
     }
 
     #[test]
     fn virtual_container_close_packet_round_trips_and_rejects_zero_session() {
         assert_eq!(
-            virtual_container_close_packet(
-                0,
-                VirtualContainerCloseKind::Closed,
-                VirtualContainerCloseCause::UserClosed,
-            )
-            .unwrap_err(),
+            virtual_container_close_packet(0, VirtualContainerCloseCause::UserClosed).unwrap_err(),
             InventoryPacketError::InvalidVirtualContainerSessionId
         );
-        let packet = virtual_container_close_packet(
-            42,
-            VirtualContainerCloseKind::Closed,
-            VirtualContainerCloseCause::UserClosed,
-        )
-        .unwrap();
+        let packet =
+            virtual_container_close_packet(42, VirtualContainerCloseCause::UserClosed).unwrap();
         let packets::Packet::VirtualContainerClose(close) = *packet.data else {
             panic!("expected VirtualContainerClose packet");
         };

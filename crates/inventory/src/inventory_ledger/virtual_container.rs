@@ -8,18 +8,10 @@ use protocol::{
 };
 
 use super::cells::CellSurface;
-use super::control::{ControlRequest, ControlWindow};
+use super::control::ControlRequest;
 use super::{
     Cell, InventoryGestureError, MAX_PENDING_REQUESTS, PersonalWindow, PlayerInventoryLedger,
-    StorageWindow,
 };
-
-/// Server-managed virtual container session metadata.
-#[derive(Debug, Clone)]
-pub(super) struct VirtualContainerState {
-    pub(super) session_id: u64,
-    pub(super) title: Arc<str>,
-}
 
 /// Whether `window_id` is a valid non-fixed container window for a virtual container.
 const fn valid_virtual_window_id(window_id: i32) -> bool {
@@ -37,28 +29,18 @@ impl PlayerInventoryLedger {
     /// Display title carried by the active virtual container, if one is open.
     #[must_use]
     pub fn virtual_container_title(&self) -> Option<&str> {
-        self.storage
-            .as_ref()
-            .and_then(|storage| storage.virtual_container.as_ref())
-            .map(|virtual_container| virtual_container.title.as_ref())
+        self.storage.as_ref()?.virtual_title.as_deref()
     }
 
     /// Admits a `VirtualContainerOpen` packet, populating its initial slots immediately.
     pub(super) fn apply_virtual_open(&mut self, open: &VirtualContainerOpenEvent) {
-        let valid_window = open
+        let Some(window_id) = open
             .container
             .window_id
-            .filter(|id| valid_virtual_window_id(*id));
-        let valid_slots =
-            !open.slots.is_empty() && open.slots.len() <= protocol::MAX_VIRTUAL_CONTAINER_SLOTS;
-        let Some(window_id) = valid_window.filter(|_| open.session_id != 0 && valid_slots) else {
+            .filter(|id| valid_virtual_window_id(*id))
+        else {
             self.note_unrouted_container();
-            if open.session_id != 0 {
-                self.queue_virtual_close(
-                    open.session_id,
-                    VirtualContainerCloseCause::InvalidContents,
-                );
-            }
+            self.queue_virtual_close(open.session_id, VirtualContainerCloseCause::InvalidContents);
             return;
         };
         self.settle_open_request();
@@ -66,18 +48,18 @@ impl PlayerInventoryLedger {
             self.queue_virtual_close(open.session_id, VirtualContainerCloseCause::UserBusy);
             return;
         }
+        // The player's close of this session is on the wire; the server's confirmation ends it.
+        if self.controls.virtual_close_sent(open.session_id) {
+            return;
+        }
         // Re-receiving the active session refreshes its title and slots without closing it.
+        let active = self.controls.storage.confirmed.filter(|window| {
+            window.window_id == window_id && window.virtual_session_id == Some(open.session_id)
+        });
         if let Some(storage) = self.storage.as_mut().filter(|storage| {
-            !storage.closing
-                && storage.window_id == window_id
-                && storage
-                    .virtual_container
-                    .as_ref()
-                    .is_some_and(|vc| vc.session_id == open.session_id)
+            !storage.closing && active.is_some_and(|window| window.generation == storage.generation)
         }) {
-            if let Some(vc) = storage.virtual_container.as_mut() {
-                vc.title = Arc::clone(&open.title);
-            }
+            storage.virtual_title = Some(Arc::clone(&open.title));
             let total = self.confirmed.storage_len().max(open.slots.len());
             for slot in 0..total {
                 self.prepare_authoritative_cell(Cell::Storage(slot as u16));
@@ -90,40 +72,14 @@ impl PlayerInventoryLedger {
             self.surface_refreshed(CellSurface::Storage);
             return;
         }
-        self.retire_replaced_windows(None);
-        self.confirmed.clear_result();
-        self.controls.personal.desired_open = false;
-        self.controls.personal.confirmed = None;
-        self.enchant_options = None;
-        let generation = self.next_open_generation;
-        self.next_open_generation = self.next_open_generation.wrapping_add(1).max(1);
-        self.controls.storage.confirmed = Some(ControlWindow {
-            generation,
+        self.install_storage_window(
             window_id,
-            window_type: protocol::WINDOW_TYPE_VIRTUAL_CONTAINER,
-            virtual_session_id: Some(open.session_id),
-        });
-        self.controls.storage.desired_open = true;
-        self.storage = Some(StorageWindow {
-            trade: None,
-            virtual_container: Some(VirtualContainerState {
-                session_id: open.session_id,
-                title: Arc::clone(&open.title),
-            }),
-            window_id,
-            window_type: protocol::WINDOW_TYPE_VIRTUAL_CONTAINER,
-            kind: protocol::WindowKind::VirtualContainer,
-            position: [0; 3],
-            actor_unique_id: -1,
-            data: std::collections::BTreeMap::new(),
-            generation,
-            identity: None,
-            block_container: None,
-            superseded_identity: None,
-            resync_required: false,
-            closing: false,
-        });
-        self.confirmed.clear_storage();
+            protocol::WINDOW_TYPE_VIRTUAL_CONTAINER,
+            protocol::WindowKind::VirtualContainer,
+            [0; 3],
+            -1,
+            Some((open.session_id, Arc::clone(&open.title))),
+        );
         self.confirmed.replace_storage(&open.slots);
         self.bind_storage_request_identity();
         self.surface_refreshed(CellSurface::Storage);
@@ -154,12 +110,10 @@ impl PlayerInventoryLedger {
                 self.controls.storage.desired_open = false;
                 self.controls.storage.confirmed = None;
                 if !already_sent {
-                    let cause = if close.cause == VirtualContainerCloseCause::Unknown {
-                        VirtualContainerCloseCause::ServerRequested
-                    } else {
-                        close.cause
-                    };
-                    self.queue_virtual_close(close.session_id, cause);
+                    self.queue_virtual_close(
+                        close.session_id,
+                        VirtualContainerCloseCause::ServerRequested,
+                    );
                 }
                 if self
                     .storage
@@ -169,7 +123,6 @@ impl PlayerInventoryLedger {
                     self.acknowledge_storage_close(true);
                 }
             }
-            VirtualContainerCloseKind::Closed | VirtualContainerCloseKind::Unknown(_) => {}
         }
     }
 
@@ -191,13 +144,7 @@ impl PlayerInventoryLedger {
     ) -> Result<Option<protocol::Packet>, InventoryGestureError> {
         self.pending_virtual_closes
             .front()
-            .map(|&(session_id, cause)| {
-                protocol::virtual_container_close_packet(
-                    session_id,
-                    VirtualContainerCloseKind::Closed,
-                    cause,
-                )
-            })
+            .map(|&(session_id, cause)| protocol::virtual_container_close_packet(session_id, cause))
             .transpose()
             .map_err(|_| InventoryGestureError::InvalidRequest)
     }
@@ -395,12 +342,8 @@ mod tests {
         assert_eq!(count, 1);
         assert_eq!(
             close_packet,
-            protocol::virtual_container_close_packet(
-                501,
-                VirtualContainerCloseKind::Closed,
-                VirtualContainerCloseCause::UserClosed,
-            )
-            .unwrap()
+            protocol::virtual_container_close_packet(501, VirtualContainerCloseCause::UserClosed,)
+                .unwrap()
         );
         assert!(ledger.mark_transport_enqueued(30));
 
@@ -417,7 +360,6 @@ mod tests {
         ledger.apply(&InventoryEvent::VirtualClose(VirtualContainerCloseEvent {
             session_id: 501,
             kind: VirtualContainerCloseKind::Confirmed,
-            cause: VirtualContainerCloseCause::Unknown,
         }));
         assert_eq!(
             ledger.pending_batch().unwrap().unwrap().0,
@@ -439,7 +381,6 @@ mod tests {
         ledger.apply(&InventoryEvent::VirtualClose(VirtualContainerCloseEvent {
             session_id: 10,
             kind: VirtualContainerCloseKind::Request,
-            cause: VirtualContainerCloseCause::ServerRequested,
         }));
         assert!(ledger.window_kind().is_none());
 
@@ -462,7 +403,6 @@ mod tests {
             packet,
             protocol::virtual_container_close_packet(
                 10,
-                VirtualContainerCloseKind::Closed,
                 VirtualContainerCloseCause::ServerRequested,
             )
             .unwrap()
@@ -474,7 +414,6 @@ mod tests {
         ledger.apply(&InventoryEvent::VirtualClose(VirtualContainerCloseEvent {
             session_id: 10,
             kind: VirtualContainerCloseKind::Confirmed,
-            cause: VirtualContainerCloseCause::Unknown,
         }));
         assert_eq!(ledger.window_kind(), Some(WindowKind::VirtualContainer));
         assert_eq!(ledger.virtual_container_title(), Some("Blocks"));
@@ -494,12 +433,8 @@ mod tests {
         assert!(ledger.personal_inventory_desired_open());
         assert_eq!(
             ledger.pending_batch().unwrap().unwrap().0,
-            protocol::virtual_container_close_packet(
-                70,
-                VirtualContainerCloseKind::Closed,
-                VirtualContainerCloseCause::UserBusy,
-            )
-            .unwrap()
+            protocol::virtual_container_close_packet(70, VirtualContainerCloseCause::UserBusy,)
+                .unwrap()
         );
         assert!(ledger.mark_transport_enqueued(10));
 
@@ -519,11 +454,43 @@ mod tests {
             fresh.pending_batch().unwrap().unwrap().0,
             protocol::virtual_container_close_packet(
                 71,
-                VirtualContainerCloseKind::Closed,
                 VirtualContainerCloseCause::InvalidContents,
             )
             .unwrap()
         );
+    }
+
+    #[test]
+    fn repeated_open_while_player_close_is_unconfirmed_leaves_no_window_after_confirmation() {
+        let mut ledger = ledger_with_slot_zero();
+        ledger.apply(&virtual_open(
+            3,
+            60,
+            "Shop",
+            vec![NetworkItemStack::empty(); 27],
+        ));
+        ledger.request_storage_close();
+        assert_eq!(
+            ledger.pending_batch().unwrap().unwrap().0,
+            protocol::virtual_container_close_packet(60, VirtualContainerCloseCause::UserClosed)
+                .unwrap()
+        );
+        assert!(ledger.mark_transport_enqueued(10));
+
+        // The server resends the session before it reads the player's close.
+        ledger.apply(&virtual_open(
+            3,
+            60,
+            "Shop",
+            vec![NetworkItemStack::empty(); 27],
+        ));
+        ledger.apply(&InventoryEvent::VirtualClose(VirtualContainerCloseEvent {
+            session_id: 60,
+            kind: VirtualContainerCloseKind::Confirmed,
+        }));
+
+        assert!(ledger.window_kind().is_none());
+        assert!(ledger.pending_batch().unwrap().is_none());
     }
 
     #[test]
@@ -538,7 +505,6 @@ mod tests {
         ledger.apply(&InventoryEvent::VirtualClose(VirtualContainerCloseEvent {
             session_id: 999,
             kind: VirtualContainerCloseKind::Request,
-            cause: VirtualContainerCloseCause::ServerRequested,
         }));
         assert_eq!(ledger.window_kind(), Some(WindowKind::VirtualContainer));
         assert!(ledger.pending_batch().unwrap().is_none());

@@ -52,7 +52,6 @@ impl PlayerInventoryLedger {
                 ControlRequest::Close(window) => match window.virtual_session_id {
                     Some(session_id) => protocol::virtual_container_close_packet(
                         session_id,
-                        protocol::VirtualContainerCloseKind::Closed,
                         protocol::VirtualContainerCloseCause::UserClosed,
                     ),
                     None => container_close_packet(window.window_id),

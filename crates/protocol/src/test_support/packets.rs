@@ -57,14 +57,6 @@ pub struct ContainerCloseObservation {
     pub server_initiated: bool,
 }
 
-/// An outbound VirtualContainerClose packet's fields.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct VirtualContainerCloseObservation {
-    pub session_id: u64,
-    pub kind: crate::VirtualContainerCloseKind,
-    pub cause: crate::VirtualContainerCloseCause,
-}
-
 /// An outbound crafter slot toggle request's fields.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CrafterSlotToggleObservation {
@@ -165,19 +157,6 @@ pub fn container_close(packet: &Packet) -> Option<ContainerCloseObservation> {
     Some(ContainerCloseObservation {
         container_id: close.container_id.0,
         server_initiated: close.server_initiated_close,
-    })
-}
-
-/// The session a VirtualContainerClose `packet` closes, or `None` for any other packet.
-#[must_use]
-pub fn virtual_container_close(packet: &Packet) -> Option<VirtualContainerCloseObservation> {
-    let packets::Packet::VirtualContainerClose(close) = &*packet.data else {
-        return None;
-    };
-    Some(VirtualContainerCloseObservation {
-        session_id: close.session_id.0,
-        kind: close.kind.into(),
-        cause: close.cause.into(),
     })
 }
 

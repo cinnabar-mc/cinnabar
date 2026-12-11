@@ -107,19 +107,10 @@ const fn generic_storage_lengths() -> [usize; MAX_GENERIC_STORAGE_SLOTS] {
 
 const GENERIC_STORAGE_LENGTHS: [usize; MAX_GENERIC_STORAGE_SLOTS] = generic_storage_lengths();
 
-/// Derives every valid virtual container length (`1..=54`).
-const fn virtual_container_lengths() -> [usize; super::MAX_VIRTUAL_CONTAINER_SLOTS] {
-    let mut lengths = [0; super::MAX_VIRTUAL_CONTAINER_SLOTS];
-    let mut index = 0;
-    while index < lengths.len() {
-        lengths[index] = index + 1;
-        index += 1;
-    }
-    lengths
-}
-
-const VIRTUAL_CONTAINER_LENGTHS: [usize; super::MAX_VIRTUAL_CONTAINER_SLOTS] =
-    virtual_container_lengths();
+const VIRTUAL_CONTAINER_LENGTHS: &[usize] = GENERIC_STORAGE_LENGTHS
+    .as_slice()
+    .split_at(super::MAX_VIRTUAL_CONTAINER_SLOTS)
+    .0;
 
 /// The screen a container window opens.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -274,7 +265,7 @@ impl WindowKind {
                 segments: &CRAFTER_SEGMENTS,
             },
             Self::VirtualContainer => OpenCells::Named {
-                lengths: &VIRTUAL_CONTAINER_LENGTHS,
+                lengths: VIRTUAL_CONTAINER_LENGTHS,
                 segments: &VIRTUAL_CONTAINER_SEGMENTS,
             },
             Self::Workbench

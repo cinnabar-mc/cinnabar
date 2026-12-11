@@ -395,6 +395,32 @@ impl PlayerInventoryLedger {
                 (self.pending_open_warnings + 1).min(super::MAX_PENDING_REQUESTS);
             return;
         }
+        self.install_storage_window(
+            window_id,
+            open.window_type,
+            kind,
+            open.position,
+            open.runtime_entity_id,
+            None,
+        );
+        // A named window shows its fixed cells before any content arrives.
+        if let Some(protocol::OpenCells::Named { lengths, .. }) = kind.open_cells() {
+            self.confirmed
+                .ensure_storage(lengths.iter().copied().min().unwrap_or(0));
+        }
+    }
+
+    /// Replaces every open screen with an empty storage window of a new generation; a virtual
+    /// container passes its session ID and title.
+    pub(super) fn install_storage_window(
+        &mut self,
+        window_id: i32,
+        window_type: i8,
+        kind: protocol::WindowKind,
+        position: [i32; 3],
+        actor_unique_id: i64,
+        virtual_session: Option<(u64, std::sync::Arc<str>)>,
+    ) {
         self.retire_replaced_windows(None);
         self.confirmed.clear_result();
         self.controls.personal.desired_open = false;
@@ -402,21 +428,22 @@ impl PlayerInventoryLedger {
         self.enchant_options = None;
         let generation = self.next_open_generation;
         self.next_open_generation = self.next_open_generation.wrapping_add(1).max(1);
+        let (virtual_session_id, virtual_title) = virtual_session.unzip();
         self.controls.storage.confirmed = Some(ControlWindow {
             generation,
             window_id,
-            window_type: open.window_type,
-            virtual_session_id: None,
+            window_type,
+            virtual_session_id,
         });
         self.controls.storage.desired_open = true;
         self.storage = Some(StorageWindow {
             trade: None,
-            virtual_container: None,
+            virtual_title,
             window_id,
-            window_type: open.window_type,
+            window_type,
             kind,
-            position: open.position,
-            actor_unique_id: open.runtime_entity_id,
+            position,
+            actor_unique_id,
             data: std::collections::BTreeMap::new(),
             generation,
             identity: None,
@@ -426,11 +453,6 @@ impl PlayerInventoryLedger {
             closing: false,
         });
         self.confirmed.clear_storage();
-        // A named window shows its fixed cells before any content arrives.
-        if let Some(protocol::OpenCells::Named { lengths, .. }) = kind.open_cells() {
-            self.confirmed
-                .ensure_storage(lengths.iter().copied().min().unwrap_or(0));
-        }
     }
 }
 

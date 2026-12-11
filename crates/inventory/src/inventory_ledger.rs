@@ -146,7 +146,8 @@ pub enum PlayerInventorySlot<'a> {
 #[derive(Debug, Clone)]
 struct StorageWindow {
     trade: Option<TradeState>,
-    virtual_container: Option<virtual_container::VirtualContainerState>,
+    /// Title of a server-managed virtual container; `None` for world-backed windows.
+    virtual_title: Option<std::sync::Arc<str>>,
     window_id: i32,
     window_type: i8,
     kind: protocol::WindowKind,
@@ -447,7 +448,7 @@ impl PlayerInventoryLedger {
     pub fn window_position(&self) -> Option<[i32; 3]> {
         self.storage
             .as_ref()
-            .filter(|storage| storage.virtual_container.is_none())
+            .filter(|storage| storage.virtual_title.is_none())
             .map(|storage| storage.position)
     }
 

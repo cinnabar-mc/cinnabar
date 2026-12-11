@@ -366,6 +366,26 @@ fn live_ui_semantic_rejection_is_skippable_world_error() {
 }
 
 #[test]
+fn live_truncated_virtual_container_close_is_malformed_framing() {
+    // Session ID zero breaks the codec's schema limit, but the missing kind and cause bytes
+    // make the body malformed framing, which must not be skipped as a semantic rejection.
+    let raw = raw_packet(PacketId::VirtualContainerClose, &[0x00]);
+
+    let error = decode_world_raw_with(raw, 0, super::decode_test_raw)
+        .expect_err("truncated virtual container close");
+
+    assert!(
+        matches!(
+            error,
+            ProtocolError::World(crate::WorldPacketError::Wire(
+                crate::WorldWireError::Inventory(crate::InventoryPacketError::MalformedWire)
+            ))
+        ),
+        "unexpected error: {error:?}"
+    );
+}
+
+#[test]
 fn live_inventory_content_checks_slot_count_before_owned_decoder() {
     let mut body = Vec::new();
     wire::Writer::new(&mut body).write_var_u32(0).unwrap();

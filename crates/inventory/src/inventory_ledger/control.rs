@@ -145,15 +145,21 @@ impl WindowControls {
         self.state_mut(kind).sent.take()
     }
 
-    /// Resolves an outstanding virtual container close when the server confirms `session_id`.
-    pub fn answer_virtual_close(&mut self, session_id: u64) -> Option<SentControl> {
-        let matches = self.storage.sent.is_some_and(|sent| {
+    /// Whether the client's close of virtual session `session_id` awaits the server's confirmation.
+    pub fn virtual_close_sent(&self, session_id: u64) -> bool {
+        self.storage.sent.is_some_and(|sent| {
             matches!(
                 sent.request,
                 ControlRequest::Close(window) if window.virtual_session_id == Some(session_id)
             )
-        });
-        matches.then(|| self.storage.sent.take()).flatten()
+        })
+    }
+
+    /// Resolves an outstanding virtual container close when the server confirms `session_id`.
+    pub fn answer_virtual_close(&mut self, session_id: u64) -> Option<SentControl> {
+        self.virtual_close_sent(session_id)
+            .then(|| self.storage.sent.take())
+            .flatten()
     }
 
     /// Reports whether an outstanding control can resolve through its deadline.

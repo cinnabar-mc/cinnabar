@@ -58,9 +58,8 @@ mod windows;
 pub(crate) use trade::normalize_trade;
 pub use trade::{TradeEvent, TradeItem, TradeOffer};
 pub use virtual_container::{
-    MAX_VIRTUAL_CONTAINER_SLOTS, MAX_VIRTUAL_CONTAINER_TITLE_BYTES, VirtualContainerCloseCause,
-    VirtualContainerCloseEvent, VirtualContainerCloseKind, VirtualContainerOpenEvent,
-    virtual_container_close_packet,
+    MAX_VIRTUAL_CONTAINER_SLOTS, VirtualContainerCloseCause, VirtualContainerCloseEvent,
+    VirtualContainerCloseKind, VirtualContainerOpenEvent, virtual_container_close_packet,
 };
 pub(crate) use virtual_container::{
     normalize_virtual_container_close, normalize_virtual_container_open,
@@ -327,6 +326,8 @@ pub enum InventoryPacketError {
     InvalidVirtualContainerSessionId,
     #[error("virtual container slot count {0} is outside 1..={MAX_VIRTUAL_CONTAINER_SLOTS}")]
     InvalidVirtualContainerSlotCount(usize),
+    #[error("virtual container close kind {0} is not a server request or confirmation")]
+    UnexpectedVirtualContainerCloseKind(u8),
     #[error("armor equipment actor runtime ID {0} is invalid")]
     InvalidArmorRuntimeId(u64),
     #[error("inventory slot {0} is outside 0..{MAX_CONTAINER_SLOTS}")]

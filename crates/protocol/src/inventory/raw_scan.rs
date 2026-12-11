@@ -67,6 +67,12 @@ pub(crate) fn validate_raw_inventory_packet(
             }
             true
         }
+        PacketId::VirtualContainerClose => {
+            read_var_u64(&mut body)?;
+            take_u8(&mut body)?;
+            take_u8(&mut body)?;
+            true
+        }
         _ => false,
     };
     if scanned && body.has_remaining() {
