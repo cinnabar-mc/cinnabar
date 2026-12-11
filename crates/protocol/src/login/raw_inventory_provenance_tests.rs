@@ -252,3 +252,23 @@ fn complete_oversized_response_names_remain_semantic_without_owned_decode() {
         ));
     }
 }
+
+#[test]
+fn live_truncated_virtual_container_close_is_malformed_framing() {
+    // Session ID zero breaks the codec's schema limit, but the missing kind and cause bytes
+    // make the body malformed framing, which must not be skipped as a semantic rejection.
+    let raw = raw_packet(PacketId::VirtualContainerClose, &[0x00]);
+
+    let error = decode_world_raw_with(raw, 0, super::decode_test_raw)
+        .expect_err("truncated virtual container close");
+
+    assert!(
+        matches!(
+            error,
+            ProtocolError::World(WorldPacketError::Wire(crate::WorldWireError::Inventory(
+                InventoryPacketError::MalformedWire
+            )))
+        ),
+        "unexpected error: {error:?}"
+    );
+}
