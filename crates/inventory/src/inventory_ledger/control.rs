@@ -162,6 +162,16 @@ impl WindowControls {
             .flatten()
     }
 
+    /// Reports whether a close for virtual container `session_id` is queued or awaiting confirmation.
+    pub fn closing_virtual_session(&self, session_id: u64) -> bool {
+        let queued_close = !self.storage.desired_open
+            && self
+                .storage
+                .confirmed
+                .is_some_and(|window| window.virtual_session_id == Some(session_id));
+        self.virtual_close_sent(session_id) || queued_close
+    }
+
     /// Reports whether an outstanding control can resolve through its deadline.
     pub fn timeout_due(&self, now_millis: u64) -> bool {
         [&self.personal, &self.storage].into_iter().any(|state| {

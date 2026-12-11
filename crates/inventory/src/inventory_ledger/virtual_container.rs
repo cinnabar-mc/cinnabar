@@ -43,13 +43,17 @@ impl PlayerInventoryLedger {
             self.queue_virtual_close(open.session_id, VirtualContainerCloseCause::InvalidContents);
             return;
         };
+        if self.controls.closing_virtual_session(open.session_id)
+            || self
+                .pending_virtual_closes
+                .iter()
+                .any(|(queued, _)| *queued == open.session_id)
+        {
+            return;
+        }
         self.settle_open_request();
         if matches!(self.personal, Some(PersonalWindow::Open { .. })) {
             self.queue_virtual_close(open.session_id, VirtualContainerCloseCause::UserBusy);
-            return;
-        }
-        // The player's close of this session is on the wire; the server's confirmation ends it.
-        if self.controls.virtual_close_sent(open.session_id) {
             return;
         }
         // Re-receiving the active session refreshes its title and slots without closing it.
@@ -123,6 +127,20 @@ impl PlayerInventoryLedger {
                     self.acknowledge_storage_close(true);
                 }
             }
+        }
+    }
+
+    /// Preserves an unsent user close for a virtual container before replacing the confirmed storage window.
+    pub(super) fn preserve_unsent_virtual_close(&mut self) {
+        if !self.controls.storage.desired_open
+            && let Some(session_id) = self
+                .controls
+                .storage
+                .confirmed
+                .and_then(|window| window.virtual_session_id)
+        {
+            self.controls.storage.confirmed = None;
+            self.queue_virtual_close(session_id, VirtualContainerCloseCause::UserClosed);
         }
     }
 
@@ -342,7 +360,7 @@ mod tests {
         assert_eq!(count, 1);
         assert_eq!(
             close_packet,
-            protocol::virtual_container_close_packet(501, VirtualContainerCloseCause::UserClosed,)
+            protocol::virtual_container_close_packet(501, VirtualContainerCloseCause::UserClosed)
                 .unwrap()
         );
         assert!(ledger.mark_transport_enqueued(30));
@@ -433,7 +451,7 @@ mod tests {
         assert!(ledger.personal_inventory_desired_open());
         assert_eq!(
             ledger.pending_batch().unwrap().unwrap().0,
-            protocol::virtual_container_close_packet(70, VirtualContainerCloseCause::UserBusy,)
+            protocol::virtual_container_close_packet(70, VirtualContainerCloseCause::UserBusy)
                 .unwrap()
         );
         assert!(ledger.mark_transport_enqueued(10));
@@ -461,39 +479,6 @@ mod tests {
     }
 
     #[test]
-    fn repeated_open_while_player_close_is_unconfirmed_leaves_no_window_after_confirmation() {
-        let mut ledger = ledger_with_slot_zero();
-        ledger.apply(&virtual_open(
-            3,
-            60,
-            "Shop",
-            vec![NetworkItemStack::empty(); 27],
-        ));
-        ledger.request_storage_close();
-        assert_eq!(
-            ledger.pending_batch().unwrap().unwrap().0,
-            protocol::virtual_container_close_packet(60, VirtualContainerCloseCause::UserClosed)
-                .unwrap()
-        );
-        assert!(ledger.mark_transport_enqueued(10));
-
-        // The server resends the session before it reads the player's close.
-        ledger.apply(&virtual_open(
-            3,
-            60,
-            "Shop",
-            vec![NetworkItemStack::empty(); 27],
-        ));
-        ledger.apply(&InventoryEvent::VirtualClose(VirtualContainerCloseEvent {
-            session_id: 60,
-            kind: VirtualContainerCloseKind::Confirmed,
-        }));
-
-        assert!(ledger.window_kind().is_none());
-        assert!(ledger.pending_batch().unwrap().is_none());
-    }
-
-    #[test]
     fn mismatched_virtual_close_request_keeps_active_virtual_container_open() {
         let mut ledger = ledger_with_slot_zero();
         ledger.apply(&virtual_open(
@@ -508,5 +493,143 @@ mod tests {
         }));
         assert_eq!(ledger.window_kind(), Some(WindowKind::VirtualContainer));
         assert!(ledger.pending_batch().unwrap().is_none());
+    }
+
+    #[test]
+    fn duplicate_virtual_open_does_not_reopen_closing_session() {
+        let mut ledger = ledger_with_slot_zero();
+        ledger.apply(&virtual_open(
+            2,
+            501,
+            "Shop",
+            vec![NetworkItemStack::empty(); 9],
+        ));
+        ledger.request_storage_close();
+        assert!(ledger.window_kind().is_none());
+
+        // Duplicate open while the close is queued keeps the close intact.
+        ledger.apply(&virtual_open(
+            2,
+            501,
+            "Shop",
+            vec![NetworkItemStack::empty(); 9],
+        ));
+        assert!(ledger.window_kind().is_none());
+        assert_eq!(
+            ledger.pending_batch().unwrap().unwrap().0,
+            protocol::virtual_container_close_packet(501, VirtualContainerCloseCause::UserClosed)
+                .unwrap()
+        );
+        assert!(ledger.mark_transport_enqueued(10));
+
+        // Duplicate open while awaiting Confirmed(501) must not reopen session 501.
+        ledger.apply(&virtual_open(
+            2,
+            501,
+            "Shop",
+            vec![NetworkItemStack::empty(); 9],
+        ));
+        assert!(ledger.window_kind().is_none());
+        assert!(ledger.pending_batch().unwrap().is_none());
+
+        // A different session may still open while 501's close is in flight, and a stale
+        // duplicate open for 501 must not clobber it.
+        ledger.apply(&virtual_open(
+            2,
+            502,
+            "Upgrades",
+            vec![NetworkItemStack::empty(); 9],
+        ));
+        assert_eq!(ledger.window_kind(), Some(WindowKind::VirtualContainer));
+        assert_eq!(ledger.virtual_container_title(), Some("Upgrades"));
+        ledger.apply(&virtual_open(
+            2,
+            501,
+            "Shop",
+            vec![NetworkItemStack::empty(); 9],
+        ));
+        assert_eq!(ledger.virtual_container_title(), Some("Upgrades"));
+
+        // Confirmed(501) settles the old close and leaves 502 open.
+        ledger.apply(&InventoryEvent::VirtualClose(VirtualContainerCloseEvent {
+            session_id: 501,
+            kind: VirtualContainerCloseKind::Confirmed,
+        }));
+        assert_eq!(ledger.window_kind(), Some(WindowKind::VirtualContainer));
+        assert_eq!(ledger.virtual_container_title(), Some("Upgrades"));
+
+        // Once 501's close is confirmed, a later open reusing 501 is admitted normally.
+        ledger.apply(&virtual_open(
+            2,
+            501,
+            "Reopened",
+            vec![NetworkItemStack::empty(); 9],
+        ));
+        assert_eq!(ledger.virtual_container_title(), Some("Reopened"));
+    }
+
+    #[test]
+    fn unsent_virtual_close_and_queued_reply_survive_replacement_and_duplicate_open() {
+        let mut ledger = ledger_with_slot_zero();
+        // Server-requested close reply in pending_virtual_closes blocks duplicate reopen.
+        ledger.apply(&virtual_open(
+            2,
+            601,
+            "Shop",
+            vec![NetworkItemStack::empty(); 9],
+        ));
+        ledger.apply(&InventoryEvent::VirtualClose(VirtualContainerCloseEvent {
+            session_id: 601,
+            kind: VirtualContainerCloseKind::Request,
+        }));
+        ledger.apply(&virtual_open(
+            2,
+            601,
+            "Shop",
+            vec![NetworkItemStack::empty(); 9],
+        ));
+        assert!(ledger.window_kind().is_none());
+        assert_eq!(
+            ledger.pending_batch().unwrap().unwrap().0,
+            protocol::virtual_container_close_packet(
+                601,
+                VirtualContainerCloseCause::ServerRequested,
+            )
+            .unwrap()
+        );
+        assert!(ledger.mark_transport_enqueued(10));
+
+        // User close followed immediately by another session before transport admission retains
+        // the old session's Closed reply and rejects stale duplicate opens for it.
+        ledger.apply(&virtual_open(
+            2,
+            602,
+            "Main",
+            vec![NetworkItemStack::empty(); 9],
+        ));
+        ledger.request_storage_close();
+        ledger.apply(&virtual_open(
+            2,
+            603,
+            "Next",
+            vec![NetworkItemStack::empty(); 9],
+        ));
+        assert_eq!(ledger.window_kind(), Some(WindowKind::VirtualContainer));
+        assert_eq!(ledger.virtual_container_title(), Some("Next"));
+        ledger.apply(&virtual_open(
+            2,
+            602,
+            "Main",
+            vec![NetworkItemStack::empty(); 9],
+        ));
+        assert_eq!(ledger.virtual_container_title(), Some("Next"));
+        assert_eq!(
+            ledger.pending_batch().unwrap().unwrap().0,
+            protocol::virtual_container_close_packet(602, VirtualContainerCloseCause::UserClosed)
+                .unwrap()
+        );
+        assert!(ledger.mark_transport_enqueued(20));
+        assert!(ledger.pending_batch().unwrap().is_none());
+        assert_eq!(ledger.virtual_container_title(), Some("Next"));
     }
 }
