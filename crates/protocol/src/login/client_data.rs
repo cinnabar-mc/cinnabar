@@ -118,6 +118,18 @@ pub fn login_memory_tier(physical_bytes: u64) -> u32 {
         .count() as u32
 }
 
+/// Hardware-bounded `MaxViewDistance` advertised in login claims per memory tier, matching retail
+/// Windows Bedrock hardware ceilings instead of sending the local renderer sentinel (`255`).
+pub const fn login_max_view_distance(memory_tier: u32) -> i32 {
+    match memory_tier {
+        0 => 12,
+        1 => 16,
+        2 => 32,
+        3 => 64,
+        _ => 96,
+    }
+}
+
 /// Builds claims with the caller's stored ID and player settings; `None` uploads the
 /// solid-white 64x64 placeholder skin.
 pub(crate) fn login_client_data(
@@ -158,12 +170,11 @@ pub(crate) fn login_client_data(
         "GraphicsMode": settings.graphics_mode,
         "GuiScale": settings.gui_scale_offset,
         "LanguageCode": settings.language_code,
-        "MaxViewDistance": render_api::MAX_VIEW_RADIUS_CHUNKS,
+        "MaxViewDistance": login_max_view_distance(settings.memory_tier),
         "MemoryTier": settings.memory_tier,
         "PlatformOfflineId": "",
         "PlatformOnlineId": "",
         "PlatformType": 0,
-        "PlayFabId": "",
         "ServerAddress": login_server_address(&settings.server_address),
         "ThirdPartyName": display_name,
         "UIProfile": 0,
@@ -673,9 +684,15 @@ mod tests {
         assert_eq!(claims["GuiScale"], -1);
         assert_eq!(
             claims["MaxViewDistance"],
-            render_api::MAX_VIEW_RADIUS_CHUNKS
+            login_max_view_distance(SUPER_HIGH_MEMORY_TIER)
         );
+        assert!(claims.get("PlayFabId").is_none());
         assert_eq!(claims["MemoryTier"], SUPER_HIGH_MEMORY_TIER);
+        assert_eq!(login_max_view_distance(0), 12);
+        assert_eq!(login_max_view_distance(1), 16);
+        assert_eq!(login_max_view_distance(2), 32);
+        assert_eq!(login_max_view_distance(3), 64);
+        assert_eq!(login_max_view_distance(SUPER_HIGH_MEMORY_TIER), 96);
         assert_eq!(claims["GraphicsMode"], 1);
         for device_field in ["DeviceOS", "DeviceModel", "DeviceId", "DefaultInputMode"] {
             assert!(

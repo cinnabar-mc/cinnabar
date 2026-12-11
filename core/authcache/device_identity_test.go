@@ -30,3 +30,27 @@ func TestLoadDeviceRepairsInvalidIdentityMaterial(t *testing.T) {
 		})
 	}
 }
+
+func TestFormatWindowsDeviceModelMatchesEasFormattingAndDropsOEMPlaceholders(t *testing.T) {
+	cases := []struct {
+		name         string
+		manufacturer string
+		product      string
+		want         string
+	}{
+		{name: "manufacturer and product", manufacturer: "LENOVO", product: "20WNS1F800", want: "LENOVO 20WNS1F800"},
+		{name: "trims whitespace", manufacturer: "  Dell Inc. ", product: " XPS 15 9530\t", want: "Dell Inc. XPS 15 9530"},
+		{name: "avoids duplicate prefix", manufacturer: "HP", product: "hp Pavilion Gaming Laptop", want: "hp Pavilion Gaming Laptop"},
+		{name: "same manufacturer and product", manufacturer: "Framework", product: "framework", want: "framework"},
+		{name: "drops oem placeholders", manufacturer: "System manufacturer", product: "To Be Filled By O.E.M.", want: ""},
+		{name: "product placeholder keeps manufacturer", manufacturer: "ASUSTeK COMPUTER INC.", product: "Default string", want: "ASUSTeK COMPUTER INC."},
+		{name: "manufacturer placeholder keeps product", manufacturer: "None", product: "Custom Workstation", want: "Custom Workstation"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := formatWindowsDeviceModel(tc.manufacturer, tc.product); got != tc.want {
+				t.Fatalf("formatWindowsDeviceModel(%q, %q) = %q, want %q", tc.manufacturer, tc.product, got, tc.want)
+			}
+		})
+	}
+}

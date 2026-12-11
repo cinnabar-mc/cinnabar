@@ -2,7 +2,6 @@ package authcache
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"log/slog"
 	"time"
@@ -156,8 +155,8 @@ func (s *Account) installServiceRefresh(
 	return token.Remaining(), nil
 }
 
-// serviceDeviceIDLocked returns the account's stable, undashed service device ID derived from its XUID,
-// as an install keeps one device ID across restarts; "" before any token carries the XUID.
+// serviceDeviceIDLocked returns the account's stable hyphenated UUID device ID derived from its XUID,
+// matching Mojang service TokenConfig.Device.ID formatting; "" before any token carries the XUID.
 func (s *Account) serviceDeviceIDLocked() string {
 	for _, token := range s.xstsTokens {
 		if token == nil {
@@ -165,8 +164,7 @@ func (s *Account) serviceDeviceIDLocked() string {
 		}
 		for _, info := range token.DisplayClaims.UserInfo {
 			if info.XUID != "" {
-				id := uuid.NewSHA1(serviceDeviceNamespace, []byte(info.XUID))
-				return hex.EncodeToString(id[:])
+				return uuid.NewSHA1(serviceDeviceNamespace, []byte(info.XUID)).String()
 			}
 		}
 	}
