@@ -62,6 +62,8 @@ mod pickup_tests;
 #[cfg(test)]
 mod primitive_shape_tests;
 mod queues;
+#[cfg(test)]
+mod server_fog_tests;
 mod sign_edit;
 #[cfg(test)]
 mod synchronized_audio_tests;
@@ -128,6 +130,8 @@ pub struct WorldAuthority {
     current_dimension: i32,
     /// The level's default spawn, which compasses point at.
     world_spawn: [i32; 3],
+    /// The server's fog stack, lowest first.
+    server_fog: Arc<[Arc<str>]>,
     dimension_ranges: std::collections::BTreeMap<i32, (Arc<str>, DimensionRange)>,
     frozen_dimension_ranges: BTreeSet<i32>,
     /// StartGame's generator-selected overworld, used without a server overworld definition.
@@ -235,6 +239,7 @@ impl WorldAuthority {
             biome_tint_revision: 0,
             current_dimension: bootstrap.dimension,
             world_spawn: bootstrap.world_spawn_position,
+            server_fog: Arc::from([]),
             dimension_ranges: std::collections::BTreeMap::new(),
             frozen_dimension_ranges: BTreeSet::new(),
             start_game_overworld_range: protocol::MODERN_OVERWORLD_RANGE,

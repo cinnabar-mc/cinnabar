@@ -436,6 +436,9 @@ acceptance remain incomplete; see the [backend contract](crates/render/src/frame
 
 - [ ] `P2.7-ATMOSPHERE` — Complete lighting, day/night, sky, fog, weather and cloud
   acceptance, together with the remaining terrain publication and remesh qualification.
+  Each server fog stack replaces the last and draws its defined fog layers above the biome
+  fog in send order, skipping unknown identifiers. Whether the game also clears that stack
+  on a dimension change or respawn is unverified; it lasts until the next stack or session.
   An experimental vanilla point light follows the local player body at one block above
   the feet, independent of camera perspective. Vanilla fragments convert source falloff
   into fractional block-light levels and sample the existing lightmap, preserving sky
