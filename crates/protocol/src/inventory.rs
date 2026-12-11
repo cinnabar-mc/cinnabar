@@ -53,18 +53,27 @@ pub(crate) mod trims;
 pub use trims::TrimRegistry;
 mod transaction;
 mod validation;
+mod virtual_container;
 mod windows;
 pub(crate) use trade::normalize_trade;
 pub use trade::{TradeEvent, TradeItem, TradeOffer};
+pub use virtual_container::{
+    MAX_VIRTUAL_CONTAINER_SLOTS, MAX_VIRTUAL_CONTAINER_TITLE_BYTES, VirtualContainerCloseCause,
+    VirtualContainerCloseEvent, VirtualContainerCloseKind, VirtualContainerOpenEvent,
+    virtual_container_close_packet,
+};
+pub(crate) use virtual_container::{
+    normalize_virtual_container_close, normalize_virtual_container_open,
+};
 #[cfg(test)]
 mod trade_tests;
 pub use address::{
     ARMOR_WINDOW_ID, CONTAINER_NAME_ARMOR, CONTAINER_NAME_COMBINED_HOTBAR_AND_INVENTORY,
     CONTAINER_NAME_CRAFT_INPUT, CONTAINER_NAME_CURSOR, CONTAINER_NAME_DYNAMIC,
-    CONTAINER_NAME_INVENTORY, CONTAINER_NAME_LEVEL_ENTITY, CONTAINER_NAME_OFFHAND, CanonicalCell,
-    DYNAMIC_STORAGE_WINDOW_ID, OFFHAND_WINDOW_ID, PLAYER_INVENTORY_WINDOW_ID,
-    UI_INVENTORY_WINDOW_ID, is_personal_ui_inventory, personal_craft_content_indices,
-    personal_craft_slot_index, project_container_cell,
+    CONTAINER_NAME_INVENTORY, CONTAINER_NAME_LEVEL_ENTITY, CONTAINER_NAME_OFFHAND,
+    CONTAINER_NAME_VIRTUAL_CONTAINER, CanonicalCell, DYNAMIC_STORAGE_WINDOW_ID, OFFHAND_WINDOW_ID,
+    PLAYER_INVENTORY_WINDOW_ID, UI_INVENTORY_WINDOW_ID, is_personal_ui_inventory,
+    personal_craft_content_indices, personal_craft_slot_index, project_container_cell,
 };
 pub use client_packets::{
     BookEdit, MAX_BOOK_PAGE_BYTES, actor_pick_request_packet, block_pick_request_packet,
@@ -80,10 +89,10 @@ pub use windows::{
     WINDOW_TYPE_CONTAINER, WINDOW_TYPE_CRAFTER, WINDOW_TYPE_DISPENSER, WINDOW_TYPE_DROPPER,
     WINDOW_TYPE_ENCHANTMENT, WINDOW_TYPE_FURNACE, WINDOW_TYPE_GRINDSTONE, WINDOW_TYPE_HOPPER,
     WINDOW_TYPE_HORSE, WINDOW_TYPE_LECTERN, WINDOW_TYPE_LOOM, WINDOW_TYPE_SMITHING_TABLE,
-    WINDOW_TYPE_SMOKER, WINDOW_TYPE_STONECUTTER, WINDOW_TYPE_TRADE, WINDOW_TYPE_WORKBENCH,
-    WindowKind, WindowSegment, is_chest_like_name, is_open_window_name, is_result_preview_name,
-    open_cell_request, open_name_first_cell, ui_slot_container_name, ui_slot_for_name,
-    ui_slot_request_container,
+    WINDOW_TYPE_SMOKER, WINDOW_TYPE_STONECUTTER, WINDOW_TYPE_TRADE, WINDOW_TYPE_VIRTUAL_CONTAINER,
+    WINDOW_TYPE_WORKBENCH, WindowKind, WindowSegment, is_chest_like_name, is_open_window_name,
+    is_result_preview_name, open_cell_request, open_name_first_cell, ui_slot_container_name,
+    ui_slot_for_name, ui_slot_request_container,
 };
 mod registry_snapshot;
 pub use recipes::{
@@ -264,6 +273,8 @@ pub enum InventoryEvent {
     Response(ItemStackResponseEvent),
     Open(ContainerOpenEvent),
     Close(ContainerCloseEvent),
+    VirtualOpen(VirtualContainerOpenEvent),
+    VirtualClose(VirtualContainerCloseEvent),
     /// Retire only the named entries in the dynamic container registry.
     RegistryCleanup(Arc<[ContainerIdentity]>),
     Data(ContainerDataEvent),
@@ -312,6 +323,10 @@ pub enum InventoryPacketError {
     InvalidInventoryTargetRuntimeId,
     #[error("container close window ID {0} is outside 0..=255")]
     InvalidContainerCloseWindowId(i32),
+    #[error("virtual container session ID must be nonzero")]
+    InvalidVirtualContainerSessionId,
+    #[error("virtual container slot count {0} is outside 1..={MAX_VIRTUAL_CONTAINER_SLOTS}")]
+    InvalidVirtualContainerSlotCount(usize),
     #[error("armor equipment actor runtime ID {0} is invalid")]
     InvalidArmorRuntimeId(u64),
     #[error("inventory slot {0} is outside 0..{MAX_CONTAINER_SLOTS}")]

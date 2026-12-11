@@ -19,11 +19,11 @@ impl PlayerInventoryLedger {
             Some("ShulkerBox") => Some(protocol_ids::ContainerName::ShulkerBox.wire_value()),
             _ => None,
         };
-        let Some(storage) = self
-            .storage
-            .as_mut()
-            .filter(|storage| storage.position == position && storage.actor_unique_id == -1)
-        else {
+        let Some(storage) = self.storage.as_mut().filter(|storage| {
+            storage.virtual_container.is_none()
+                && storage.position == position
+                && storage.actor_unique_id == -1
+        }) else {
             return;
         };
         if storage.block_container == name {

@@ -52,6 +52,7 @@ impl PlayerInventoryLedger {
                     self.personal = None;
                     self.confirmed.set(Cell::Cursor, None);
                     self.storage = None;
+                    self.pending_virtual_closes.clear();
                     self.controls.personal.desired_open = false;
                     self.controls.storage.desired_open = false;
                     self.abandoned.clear();
@@ -65,6 +66,8 @@ impl PlayerInventoryLedger {
             InventoryEvent::Open(open) => self.apply_open(*open),
             InventoryEvent::Trade(trade) => self.apply_trade(trade),
             InventoryEvent::Close(close) => self.apply_close(*close),
+            InventoryEvent::VirtualOpen(open) => self.apply_virtual_open(open),
+            InventoryEvent::VirtualClose(close) => self.apply_virtual_close(*close),
             InventoryEvent::RegistryCleanup(removed) => self.apply_bundle_cleanup(removed),
             InventoryEvent::Content(content) => self.apply_content(content),
             InventoryEvent::Slot(update) => {
@@ -403,10 +406,12 @@ impl PlayerInventoryLedger {
             generation,
             window_id,
             window_type: open.window_type,
+            virtual_session_id: None,
         });
         self.controls.storage.desired_open = true;
         self.storage = Some(StorageWindow {
             trade: None,
+            virtual_container: None,
             window_id,
             window_type: open.window_type,
             kind,

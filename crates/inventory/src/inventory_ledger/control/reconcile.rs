@@ -15,7 +15,7 @@ impl PlayerInventoryLedger {
             if let Some(window) = state.confirmed
                 && !state.desired_open
                 && self.close_ready()
-                && !self.controls.close_outstanding(window.window_id)
+                && !self.controls.close_outstanding(window)
             {
                 return Some(ControlRequest::Close(window));
             }
@@ -49,7 +49,14 @@ impl PlayerInventoryLedger {
                 ControlRequest::Open {
                     target_runtime_id, ..
                 } => open_inventory_packet(target_runtime_id),
-                ControlRequest::Close(window) => container_close_packet(window.window_id),
+                ControlRequest::Close(window) => match window.virtual_session_id {
+                    Some(session_id) => protocol::virtual_container_close_packet(
+                        session_id,
+                        protocol::VirtualContainerCloseKind::Closed,
+                        protocol::VirtualContainerCloseCause::UserClosed,
+                    ),
+                    None => container_close_packet(window.window_id),
+                },
             })
             .transpose()
             .map_err(|_| InventoryGestureError::InvalidRequest)
