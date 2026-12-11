@@ -148,9 +148,11 @@ impl PlayerInventoryLedger {
         }
     }
 
-    /// Stages one outbound `VirtualContainerClose(Closed)` acknowledgement or rejection.
+    /// Stages one outbound `VirtualContainerClose(Closed)` acknowledgement or rejection. Server-driven
+    /// replies are capped; a user close is always kept because only the player's own gesture creates one.
     fn queue_virtual_close(&mut self, session_id: u64, cause: VirtualContainerCloseCause) {
-        if self.pending_virtual_closes.len() < MAX_PENDING_REQUESTS
+        if (cause == VirtualContainerCloseCause::UserClosed
+            || self.pending_virtual_closes.len() < MAX_PENDING_REQUESTS)
             && !self
                 .pending_virtual_closes
                 .iter()
@@ -579,6 +581,42 @@ mod tests {
             vec![NetworkItemStack::empty(); 9],
         ));
         assert_eq!(ledger.virtual_container_title(), Some("Reopened"));
+    }
+
+    #[test]
+    fn unsent_user_close_survives_replacement_while_reply_queue_is_full() {
+        let mut ledger = ledger_with_slot_zero();
+        ledger.apply(&virtual_open(
+            2,
+            501,
+            "Shop",
+            vec![NetworkItemStack::empty(); 9],
+        ));
+        for session_id in 0..MAX_PENDING_REQUESTS as u64 {
+            ledger.apply(&virtual_open(
+                0,
+                10_000 + session_id,
+                "Invalid",
+                vec![NetworkItemStack::empty(); 9],
+            ));
+        }
+        ledger.request_storage_close();
+        ledger.apply(&virtual_open(
+            2,
+            502,
+            "Next",
+            vec![NetworkItemStack::empty(); 9],
+        ));
+        assert_eq!(ledger.virtual_container_title(), Some("Next"));
+
+        for _ in 0..MAX_PENDING_REQUESTS {
+            assert!(ledger.mark_transport_enqueued(10));
+        }
+        assert_eq!(
+            ledger.pending_batch().unwrap().unwrap().0,
+            protocol::virtual_container_close_packet(501, VirtualContainerCloseCause::UserClosed)
+                .unwrap()
+        );
     }
 
     #[test]
