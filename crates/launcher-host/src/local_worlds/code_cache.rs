@@ -28,6 +28,11 @@ pub(super) const LIMIT_MIB: u64 = 512;
 /// The free space, in MiB, a producer launch leaves for world saves beyond a full generation; the
 /// translator applies its limit as this reserve.
 pub(super) const RESERVE_MIB: u64 = LIMIT_MIB;
+/// The available memory, in MiB, a producer launch needs before it starts. Producing keeps every
+/// translated block in anonymous memory until the server exits, which measured 2.3 GB peak RSS
+/// for the bundled server on a 6 GB phone; below this floor the launch runs uncached instead of
+/// trading the run's own working set for the device's remaining memory.
+pub(super) const PRODUCE_MIN_MIB: u64 = 2560;
 /// How many producer launches a generation gets before its cache stays off.
 pub(super) const PRODUCER_ATTEMPTS: u32 = 2;
 /// The translator's setting for uncompressed blocks. The packaged native runtime ships no
@@ -89,6 +94,8 @@ pub(crate) enum Off {
     Exhausted(u32),
     /// The file system has `free` bytes, below the `needed` generation plus its reserve.
     LowSpace { free: u64, needed: u64 },
+    /// Available memory is `available` bytes, below the `needed` a producer launch requires.
+    LowMemory { available: u64, needed: u64 },
     /// Reading or writing the cache folder failed.
     Io(String),
 }
@@ -104,6 +111,9 @@ impl std::fmt::Display for Off {
             }
             Self::LowSpace { free, needed } => {
                 write!(f, "{free} bytes free, {needed} needed")
+            }
+            Self::LowMemory { available, needed } => {
+                write!(f, "{available} bytes available, {needed} needed")
             }
             Self::Io(error) => write!(f, "{error}"),
         }
@@ -161,13 +171,22 @@ impl CodeCache {
     /// `available` reports free bytes on the folder's file system. Callers launch servers that use
     /// this cache one at a time; a launch while another still holds the root runs with it off.
     pub(crate) fn prepare(&self, available: impl FnOnce(&Path) -> io::Result<u64>) -> Use {
+        self.prepare_with_memory(available, available_memory())
+    }
+
+    /// [`Self::prepare`] with the available memory given instead of read; `None` never gates.
+    pub(crate) fn prepare_with_memory(
+        &self,
+        available: impl FnOnce(&Path) -> io::Result<u64>,
+        memory: Option<u64>,
+    ) -> Use {
         let dir = self.root.join(&self.key);
         if !lock(&LEASED).insert(self.root.clone()) {
             tracing::warn!("translated code cache in use by another server; off for this launch");
             return Self::off(Off::InUse);
         }
         let leased = Some(self.root.clone());
-        let chosen = choose(self, &dir, available).unwrap_or_else(|error| {
+        let chosen = choose(self, &dir, available, memory).unwrap_or_else(|error| {
             tracing::warn!("translated code cache unavailable: {error}");
             Err(Off::Io(error.to_string()))
         });
@@ -301,6 +320,7 @@ fn choose(
     cache: &CodeCache,
     dir: &Path,
     available: impl FnOnce(&Path) -> io::Result<u64>,
+    memory: Option<u64>,
 ) -> io::Result<Result<Mode, Off>> {
     remove_other_generations(&cache.root, &cache.key)?;
     create_private_dir(dir)?;
@@ -329,6 +349,10 @@ fn choose(
     if free < needed {
         tracing::info!("translated code cache off: {free} bytes free, {needed} needed");
         return Ok(Err(Off::LowSpace { free, needed }));
+    }
+    if let Some(off) = low_memory(memory) {
+        tracing::info!("translated code cache off: {off}");
+        return Ok(Err(off));
     }
     // Counted before launch, so a server that dies with the app still uses its attempt.
     write_private(&dir.join(ATTEMPTS), (attempts + 1).to_string().as_bytes())?;
@@ -477,6 +501,32 @@ fn return_attempt(dir: &Path) -> io::Result<()> {
 pub(crate) fn available_bytes(dir: &Path) -> io::Result<u64> {
     let stats = rustix::fs::statvfs(dir)?;
     Ok(stats.f_bavail.saturating_mul(stats.f_frsize))
+}
+
+/// The reason a producer launch is refused for memory, or `None` when it may run: unknown
+/// available memory never gates, and the attempt is not consumed either way.
+fn low_memory(available: Option<u64>) -> Option<Off> {
+    let needed = PRODUCE_MIN_MIB << 20;
+    available
+        .filter(|available| *available < needed)
+        .map(|available| Off::LowMemory { available, needed })
+}
+
+/// Available memory in bytes from `/proc/meminfo`; `None` where it cannot be read.
+#[cfg(unix)]
+fn available_memory() -> Option<u64> {
+    let text = fs::read_to_string("/proc/meminfo").ok()?;
+    let line = text
+        .lines()
+        .find(|line| line.starts_with("MemAvailable:"))?;
+    let kilobytes: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+    kilobytes.checked_mul(1024)
+}
+
+/// Memory is only gated where `/proc/meminfo` exists.
+#[cfg(not(unix))]
+fn available_memory() -> Option<u64> {
+    None
 }
 
 /// Free space is not measured here, so the cache stays off; only Android translates the server.

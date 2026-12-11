@@ -450,3 +450,38 @@ fn a_new_setup_attempt_can_repair_a_disabled_cache_without_automatic_retry() {
     assert_eq!(producer.mode(), Mode::Produce);
     producer.finish(Ending::Unstarted);
 }
+
+#[test]
+fn low_memory_only_blocks_below_the_producer_floor() {
+    let needed = PRODUCE_MIN_MIB << 20;
+    assert_eq!(low_memory(None), None);
+    assert_eq!(low_memory(Some(needed)), None);
+    assert_eq!(low_memory(Some(needed + 1)), None);
+    assert_eq!(
+        low_memory(Some(needed - 1)),
+        Some(Off::LowMemory {
+            available: needed - 1,
+            needed,
+        })
+    );
+}
+
+#[test]
+fn a_low_memory_launch_runs_uncached_without_spending_an_attempt() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = new_cache(root.path());
+    let used = cache.prepare_with_memory(|_| Ok(PLENTY), Some(0));
+    assert_eq!(used.mode(), Mode::Off);
+    assert_eq!(
+        used.off_reason(),
+        Some(&Off::LowMemory {
+            available: 0,
+            needed: PRODUCE_MIN_MIB << 20,
+        })
+    );
+    assert_eq!(read_attempts(&cache.generation()), 0);
+    used.finish(Ending::Unstarted);
+    // With memory back, producing is still available.
+    let producer = cache.prepare_with_memory(|_| Ok(PLENTY), None);
+    assert_eq!(producer.mode(), Mode::Produce);
+}
