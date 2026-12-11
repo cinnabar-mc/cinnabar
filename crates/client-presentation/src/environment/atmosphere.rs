@@ -94,9 +94,9 @@ pub fn derive_profiled_atmosphere_frame(
                         .and_then(|identifier| find_biome_profile(biome_profiles, identifier))
                 })
         });
-    if profile.is_none() && context.server_fog.is_empty() {
+    let Some(profile) = profile else {
         return (base, EnvironmentProfileRoute::default());
-    }
+    };
     let samples = context
         .fog_biomes
         .filter(|_| indexed)
@@ -112,12 +112,9 @@ pub fn derive_profiled_atmosphere_frame(
         )
     } else {
         (
-            profile
-                .and_then(|profile| {
-                    fog_profiles
-                        .binary_search_by(|fog| fog.identifier.cmp(&profile.fog_identifier))
-                        .ok()
-                })
+            fog_profiles
+                .binary_search_by(|fog| fog.identifier.cmp(&profile.fog_identifier))
+                .ok()
                 .map(|index| &fog_profiles[index]),
             fog_profiles
                 .binary_search_by(|fog| fog.identifier.as_ref().cmp("minecraft:fog_default"))
@@ -125,39 +122,24 @@ pub fn derive_profiled_atmosphere_frame(
                 .map(|index| &fog_profiles[index]),
         )
     };
-    // An identifier the registry does not define adds no layer.
-    let server_fog: Vec<_> = context
-        .server_fog
-        .iter()
-        .filter_map(|identifier| {
-            fog_profiles
-                .binary_search_by(|fog| fog.identifier.as_ref().cmp(identifier.as_ref()))
-                .ok()
-                .map(|index| Some(&fog_profiles[index]))
-        })
-        .collect();
+    let server_fog = server_fog_profiles(&context.server_fog, fog_profiles);
     let resolve = |requested: FogMedium| {
         // Air fog profiles use the adjusted render distance in the
         // ordinary above-water route, not the raw packet.
         // The separate native submerged distance admission remains incomplete.
         let render_distance =
             render_scene::adjusted_player_render_distance_blocks(context.render_distance_blocks?)?;
-        let camera = camera_fog.map(Some);
-        let layer: &[Option<&FogProfile>] = match &camera {
-            Some(camera) => samples
-                .as_ref()
-                .map_or(std::slice::from_ref(camera), |samples| &samples[..]),
-            None if server_fog.is_empty() => return None,
-            None => &[],
-        };
-        let with_server: Vec<_>;
-        let layers = if server_fog.is_empty() {
-            std::slice::from_ref(&layer)
+        let camera = [Some(camera_fog?)];
+        let layer = samples.as_ref().map_or(&camera[..], |samples| &samples[..]);
+        let biome_only = [layer];
+        let with_server: Vec<&[Option<&FogProfile>]>;
+        let layers: &[&[Option<&FogProfile>]] = if server_fog.is_empty() {
+            &biome_only
         } else {
             with_server = std::iter::once(layer)
                 .chain(server_fog.iter().map(std::slice::from_ref))
                 .collect();
-            &with_server[..]
+            &with_server
         };
         assets::resolve_fog_layers(
             layers,
@@ -167,8 +149,7 @@ pub fn derive_profiled_atmosphere_frame(
             transition_seconds.filter(|_| requested == FogMedium::Water),
         )
     };
-    let profiled =
-        base.with_environment_profile(profile.and_then(|profile| profile.sky_rgb8), None);
+    let profiled = base.with_environment_profile(profile.sky_rgb8, None);
     let frame = match medium {
         CameraMedium::Air => profiled.with_blended_fog(
             resolve(FogMedium::Air),
@@ -178,7 +159,8 @@ pub fn derive_profiled_atmosphere_frame(
         CameraMedium::Water => profiled.with_environment_profile(None, resolve(FogMedium::Water)),
         CameraMedium::Lava => profiled.with_environment_profile(None, resolve(FogMedium::Lava)),
     };
-    let route = profile.map(|profile| {
+    (
+        frame,
         context
             .profile_route
             .as_deref()
@@ -193,9 +175,25 @@ pub fn derive_profiled_atmosphere_frame(
                 provisional_lighting_identifier: Some(std::sync::Arc::from(
                     profile.lighting_identifier.as_ref(),
                 )),
-            })
-    });
-    (frame, route.unwrap_or_default())
+            }),
+    )
+}
+
+/// Finds the server fog identifiers the registry defines, lowest first. Like the game, an
+/// identifier with no definition adds no layer.
+fn server_fog_profiles<'a>(
+    identifiers: &[std::sync::Arc<str>],
+    fog_profiles: &'a [FogProfile],
+) -> Vec<Option<&'a FogProfile>> {
+    identifiers
+        .iter()
+        .filter_map(|identifier| {
+            fog_profiles
+                .binary_search_by(|fog| fog.identifier.as_ref().cmp(identifier.as_ref()))
+                .ok()
+                .map(|index| Some(&fog_profiles[index]))
+        })
+        .collect()
 }
 
 /// Explicit environment requests retained by active boss bars.

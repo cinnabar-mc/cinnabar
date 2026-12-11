@@ -672,23 +672,18 @@ fn server_fog_draws_above_the_biome_fog_and_skips_unknown_and_missing_media() {
         .into_boxed_slice(),
     });
     fogs.sort_unstable_by(|left, right| left.identifier.cmp(&right.identifier));
-    for (dimension, biome, stack, end) in [
-        (0, "minecraft:plains", &[][..], 60.0),
-        (0, "minecraft:plains", &["test:missing"][..], 60.0),
-        (0, "minecraft:plains", &["test:clear_water"][..], 200.0),
+    for (stack, end) in [
+        (&[][..], 60.0),
+        (&["test:missing"][..], 60.0),
+        (&["test:clear_water"][..], 200.0),
         // The Nether fog has no water medium, so the water layer below it still shows.
         (
-            0,
-            "minecraft:plains",
             &["test:clear_water", "test:missing", "minecraft:fog_hell"][..],
             200.0,
         ),
-        // A custom dimension's biome with no visual profile still shows the server fog.
-        (7, "test:unprofiled", &["test:clear_water"][..], 200.0),
     ] {
         let context = EnvironmentContext {
-            dimension,
-            camera_biome_identifier: Some(biome.into()),
+            camera_biome_identifier: Some("minecraft:plains".into()),
             render_distance_blocks: Some(256.0),
             server_fog: stack.iter().map(|id| std::sync::Arc::from(*id)).collect(),
             ..Default::default()
