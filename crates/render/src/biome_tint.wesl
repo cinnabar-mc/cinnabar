@@ -246,6 +246,29 @@ fn uniform_biome_tint_gamma(tint_kind: u32, material_flags: u32, record: u32) ->
     return vec4(tint_to_gamma(tint_domain_colour(tint, tint_kind, material_flags, vec3(0))).rgb, 1.0);
 }
 
+// The fragment-stage residue of `uniform_biome_tint_gamma`: greedy meshing keeps
+// position-independent uniform tints in the vertex stage and splits mixed records into
+// one-block faces the vertex blend owns, so only uniform swamp grass (whose palette varies
+// per block) and invalid records (entry-zero tint) can reach ordinary fragments untinted.
+// Mixed records must never arrive here; they stay untinted rather than blending per fragment.
+fn positional_uniform_tint_gamma(
+    tint_kind: u32, material_flags: u32, record: u32,
+    local_position: vec3<f32>, world_origin: vec3<f32>,
+) -> vec3<f32> {
+    if (tint_kind == 0u) { return vec3(1.0); }
+    let coordinate = clamp(vec3<i32>(floor(local_position)), vec3(0), vec3(BIOME_QUERY_SIDE - 1));
+    let block_position = coordinate + vec3<i32>(world_origin);
+    if (!biome_record_span_valid(record, BIOME_DESCRIPTOR_WORDS)) {
+        return tint_to_gamma(tint_domain_colour(0u, tint_kind, material_flags, block_position)).rgb;
+    }
+    if (!biome_descriptor_valid(biome_records[record])) {
+        return tint_to_gamma(tint_domain_colour(0u, tint_kind, material_flags, block_position)).rgb;
+    }
+    let index = biome_records[record + 1u];
+    if (index == 0xffffffffu) { return vec3(1.0); }
+    return tint_to_gamma(tint_domain_colour(safe_tint_index(index), tint_kind, material_flags, block_position)).rgb;
+}
+
 // The last two position-independent gamma tints of one blend, keyed by their raw tint index.
 // Validity flags are `0u` or `1u`, since Mali drivers reject bools inside structs.
 struct GammaMemo {

@@ -4,7 +4,7 @@ import render::material::{MaterialGpu, materials, positional_material_id, textur
 @if(ENHANCED_SHADOW)
 import render::enhanced::caster::caster_clip;
 import bevy_render::view::View;
-import render::biome_tint::{blended_biome_tint, blended_biome_tint_gamma, uniform_biome_tint_gamma};
+import render::biome_tint::{blended_biome_tint, blended_biome_tint_gamma, positional_uniform_tint_gamma, uniform_biome_tint_gamma};
 import render::world_projection::{section_camera_offset, camera_offset_clip};
 import render::lighting::{light_ao_factor, light_colour, lit_colour, material_ambient_occlusion, material_face_shade, point_lit_terrain_light_colour, tint_to_gamma, tint_to_linear, terrain_light_levels};
 @if(ALPHA_TO_COVERAGE)
@@ -855,23 +855,21 @@ fn sample_cube_texture(in: VertexOutput, uv_dx: vec2<f32>, uv_dy: vec2<f32>) -> 
     return sampled;
 }
 
-// Mixed records and position-noise grass keep their original per-block fragment lookup.
+// Tint is resolved in the vertex stage: position-independent uniform records and the
+// one-block faces mixed records mesh into both arrive with alpha set. The residue is the
+// cheap positional-uniform lookup (swamp grass, invalid records); the lattice blend stays
+// in the vertex stage and the enhanced path, never per fragment.
 @if(!ENHANCED)
 fn ordinary_cube_tint_gamma(@if(!ENHANCED)
 in: VertexOutput) -> vec3<f32> {
     if (in.uniform_tint_gamma.a != 0.0) { return in.uniform_tint_gamma.rgb; }
-    var tint_gamma = vec3(1.0);
-    let tint_kind = in.material_flags & 0x30u;
-    if (tint_kind != 0u) {
-        tint_gamma = blended_biome_tint_gamma(
-            tint_kind,
-            in.material_flags,
-            in.biome_record,
-            in.local_position - quad_shape_normal(in.quad_shape) * 0.001,
-            in.world_position - in.local_position,
-        ).rgb;
-    }
-    return tint_gamma;
+    return positional_uniform_tint_gamma(
+        in.material_flags & 0x30u,
+        in.material_flags,
+        in.biome_record,
+        in.local_position - quad_shape_normal(in.quad_shape) * 0.001,
+        in.world_position - in.local_position,
+    );
 }
 
 // `uv_dx` and `uv_dy` come from the fragment entry, before any discard.

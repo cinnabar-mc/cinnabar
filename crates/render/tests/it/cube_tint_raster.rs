@@ -1,4 +1,5 @@
-//! Uniform cube tints may skip fragment lookup; mixed and swamp grass retain per-block colour.
+//! Cube tints resolve in the vertex stage (uniform records, one-block mixed faces); fragments
+//! only resolve positional uniform swamp grass and invalid records, never the lattice blend.
 use crate::{chunk_constants, gpu_snapshot, material_shader, shader_source, tint_bake_plan};
 use bevy::math::{Mat4, Vec3};
 use gpu_snapshot::{Draw, Gpu};
@@ -213,7 +214,7 @@ fn calls(module: &naga::Module, statement: &naga::Statement, name: &str) -> bool
 }
 
 #[test]
-fn uniform_cube_tints_return_before_fragment_biome_work() {
+fn cube_tints_take_vertex_tint_without_fragment_lattice_blend() {
     let source = shader_source::standalone(include_str!("../../src/chunk.wesl"), &[]);
     let module = naga::front::wgsl::parse_str(&source).unwrap();
     let helper = module
@@ -253,11 +254,19 @@ fn uniform_cube_tints_return_before_fragment_biome_work() {
             .any(|statement| calls(&module, statement, "blended_biome_tint"))
     );
     assert!(
-        helper
+        !helper
             .body
             .iter()
             .any(|statement| calls(&module, statement, "blended_biome_tint")),
-        "mixed records retain the shared blender"
+        "the lattice blend must not be compiled into ordinary fragments"
+    );
+    assert!(
+        helper.body.iter().any(|statement| calls(
+            &module,
+            statement,
+            "positional_uniform_tint_gamma"
+        )),
+        "positional uniform records retain their fragment residue"
     );
     let vertex = module
         .entry_points
@@ -311,7 +320,7 @@ fn enhanced_and_shadow_cube_vertices_do_not_resolve_biome_tint() {
 }
 
 #[test]
-fn uniform_cube_pixels_match_fragment_reference_and_mixed_fallback() {
+fn cube_pixels_match_fragment_reference_except_wide_mixed_faces() {
     render_fixture(false);
 }
 
@@ -492,7 +501,7 @@ impl Fixture {
     }
 }
 
-/// Checks either exact old pixels or observable admission without requiring the new varying in both.
+/// Checks reference pixels per record row, or observable admission without requiring the new varying in both.
 fn render_fixture(cache_admission: bool) {
     let Some(gpu) = Gpu::for_fixture("uniform cube tint raster") else {
         return;
@@ -513,17 +522,37 @@ fn render_fixture(cache_admission: bool) {
         for fragment in ["fragment", "fragment_solid"] {
             let expected = gpu.render_srgb(&reference, "tint_cube_vertex", &[draw(fragment)]);
             let actual = gpu.render_srgb(&candidate, "tint_cube_vertex", &[draw(fragment)]);
-            let mismatched = expected
+            // Rows are the fixture records in order: normal uniform, swamp uniform, mixed,
+            // invalid magic, out-of-range uniform index, absent record. The mesher never
+            // emits wide mixed faces (they mesh one block wide for the vertex blend), so
+            // only that synthetic row may differ from the per-fragment reference.
+            let side = gpu_snapshot::SNAPSHOT_SIDE as usize;
+            let mut mismatched_by_row = [0usize; ROWS];
+            for (pixel, (left, right)) in expected
                 .as_chunks::<4>()
                 .0
                 .iter()
                 .zip(actual.as_chunks::<4>().0.iter())
-                .filter(|(left, right)| left != right)
-                .count();
-            assert_eq!(
-                mismatched, 0,
-                "{fragment}: cached and per-fragment tint must be identical"
-            );
+                .enumerate()
+            {
+                if left != right {
+                    // Pixel centres own the fractional cell bands, as in the marker sampling.
+                    mismatched_by_row[((pixel / side * 2 + 1) * ROWS) / (2 * side)] += 1;
+                }
+            }
+            for (row, mismatched) in mismatched_by_row.iter().enumerate() {
+                if row == 2 {
+                    assert!(
+                        *mismatched > 0,
+                        "{fragment}: wide mixed faces must drop the fragment blend"
+                    );
+                } else {
+                    assert_eq!(
+                        *mismatched, 0,
+                        "{fragment}: row {row} tint must match the fragment reference"
+                    );
+                }
+            }
             assert!(
                 actual
                     .as_chunks::<4>()
