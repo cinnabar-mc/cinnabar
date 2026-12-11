@@ -6,7 +6,7 @@ use std::{
     path::Path,
 };
 
-use assets::{AssetError, ModelFamily, RegistryRecord};
+use assets::{AssetError, ModelFamily, RegistryRecord, legacy_resource_pack_block_alias};
 use protocol_ids::BlockRenderMethod;
 use serde_json::Value;
 
@@ -99,7 +99,16 @@ pub(super) fn install(
                     key: identifier.into(),
                 });
             }
-            if blocks.entries.contains_key(name) || blocks.carried_only.contains_key(name) {
+            // A binding under the legacy resource-pack alias (sea_lantern's `seaLantern`)
+            // is the texture the block already draws; installing under the bare name would
+            // shadow it in `resolve_texture_key`, which prefers the bare name.
+            let alias = legacy_resource_pack_block_alias(name);
+            let bound = blocks.entries.contains_key(name)
+                || blocks.carried_only.contains_key(name)
+                || alias.is_some_and(|alias| {
+                    blocks.entries.contains_key(alias) || blocks.carried_only.contains_key(alias)
+                });
+            if bound {
                 continue;
             }
             installed.insert(identifier.to_owned());

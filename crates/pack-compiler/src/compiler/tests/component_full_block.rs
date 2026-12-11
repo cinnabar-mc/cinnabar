@@ -1,9 +1,11 @@
 use super::*;
-use assets::{BlockFace, CompiledBiomeAssets, NetworkIdMode, RuntimeAssets};
+use assets::{BlockFace, CompiledBiomeAssets, ModelFamily, NetworkIdMode, RuntimeAssets};
 
 const POLISHED_PIXEL: [u8; 4] = [230, 230, 225, 255];
 const DIRT_PIXEL: [u8; 4] = [120, 85, 58, 255];
 const MISSING_PIXEL: [u8; 4] = [255, 0, 255, 255];
+const SEA_LANTERN_RESOURCE_PIXEL: [u8; 4] = [180, 220, 190, 255];
+const SEA_LANTERN_BEHAVIOR_PIXEL: [u8; 4] = [40, 60, 200, 255];
 
 /// Builds a pack whose `blocks.json` names polished calcite with only a sound, while its
 /// behavior definition carries the opaque full-block material vanilla draws it with.
@@ -17,7 +19,10 @@ fn fixture(components: serde_json::Value) -> (assets::CompiledAssets, Vec<Regist
             .filter(|record| {
                 matches!(
                     record.name.as_ref(),
-                    "minecraft:air" | "minecraft:dirt" | "minecraft:polished_calcite"
+                    "minecraft:air"
+                        | "minecraft:dirt"
+                        | "minecraft:polished_calcite"
+                        | "minecraft:sea_lantern"
                 )
             })
             .collect::<Vec<_>>();
@@ -26,14 +31,16 @@ fn fixture(components: serde_json::Value) -> (assets::CompiledAssets, Vec<Regist
     let behavior = root.path().join("behavior_pack");
     write(
         resource.join("blocks.json"),
-        r#"{"polished_calcite":{"sound":"calcite"},"dirt":{"textures":"dirt"}}"#,
+        r#"{"polished_calcite":{"sound":"calcite"},"dirt":{"textures":"dirt"},"seaLantern":{"textures":"sea_lantern_art"}}"#,
     );
     write(
         resource.join("textures/terrain_texture.json"),
         r#"{"texture_data":{
             "polished_calcite":{"textures":"textures/blocks/polished"},
             "dirt":{"textures":"textures/blocks/dirt"},
-            "missing_tile":{"textures":"textures/blocks/missing"}
+            "missing_tile":{"textures":"textures/blocks/missing"},
+            "sea_lantern_art":{"textures":"textures/blocks/sea_lantern_art"},
+            "sea_lantern_behavior":{"textures":"textures/blocks/sea_lantern_behavior"}
         }}"#,
     );
     write(resource.join("textures/flipbook_textures.json"), "[]");
@@ -41,6 +48,8 @@ fn fixture(components: serde_json::Value) -> (assets::CompiledAssets, Vec<Regist
         ("polished", POLISHED_PIXEL),
         ("dirt", DIRT_PIXEL),
         ("missing", MISSING_PIXEL),
+        ("sea_lantern_art", SEA_LANTERN_RESOURCE_PIXEL),
+        ("sea_lantern_behavior", SEA_LANTERN_BEHAVIOR_PIXEL),
     ] {
         write_png(
             resource.join(format!("textures/blocks/{name}.png")),
@@ -53,6 +62,18 @@ fn fixture(components: serde_json::Value) -> (assets::CompiledAssets, Vec<Regist
         behavior.join("blocks/polished_calcite.block.json"),
         serde_json::to_vec(&serde_json::json!({
             "minecraft:block": {"description":{"identifier":"minecraft:polished_calcite"},"components": components}
+        }))
+        .unwrap(),
+    );
+    // A legacy-alias resource binding (`seaLantern`) must keep winning over this behavior
+    // material, exactly as it did before behavior materials were bound for cubes.
+    write(
+        behavior.join("blocks/sea_lantern.block.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "minecraft:block": {"description":{"identifier":"minecraft:sea_lantern"},"components": {
+                "minecraft:geometry":{"identifier":"minecraft:geometry.full_block"},
+                "minecraft:material_instances":{"*":{"texture":"sea_lantern_behavior","render_method":"opaque"}}
+            }}
         }))
         .unwrap(),
     );
@@ -117,6 +138,13 @@ fn behavior_full_block_material_textures_a_sound_only_block() {
         .iter()
         .find(|record| record.name.as_ref() == "minecraft:dirt")
         .unwrap();
+    let sea_lantern = records
+        .iter()
+        .find(|record| record.name.as_ref() == "minecraft:sea_lantern")
+        .unwrap();
+    // The fixture's sea lantern must be eligible for the behavior binding, or the
+    // resource-art assertion below could pass without the guard being exercised.
+    assert_eq!(sea_lantern.model_family, ModelFamily::Cube);
     for mode in [NetworkIdMode::Sequential, NetworkIdMode::Hashed] {
         for face in BlockFace::ALL {
             assert_eq!(
@@ -128,6 +156,11 @@ fn behavior_full_block_material_textures_a_sound_only_block() {
                 face_pixel(&runtime, dirt, mode, face),
                 DIRT_PIXEL,
                 "dirt {mode:?} face {face:?}"
+            );
+            assert_eq!(
+                face_pixel(&runtime, sea_lantern, mode, face),
+                SEA_LANTERN_RESOURCE_PIXEL,
+                "sea lantern {mode:?} face {face:?} keeps its legacy-alias resource art"
             );
         }
     }
