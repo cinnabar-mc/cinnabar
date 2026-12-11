@@ -1,5 +1,6 @@
 mod block;
 mod component_cross;
+mod component_full_block;
 mod component_models;
 mod fixed_tint;
 mod flipbook;
@@ -62,6 +63,7 @@ pub fn read_pack_with_behavior(
 ) -> Result<PackSources, AssetError> {
     let mut pack = read_pack(root)?;
     component_cross::install(&mut pack.blocks, behavior, records)?;
+    component_full_block::install(&mut pack.blocks, behavior, records)?;
     component_models::install(root, behavior, &mut pack, records)?;
     validate_block_keys(&pack.blocks, &pack.terrain)?;
     Ok(pack)

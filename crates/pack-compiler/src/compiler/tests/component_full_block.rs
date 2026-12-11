@@ -1,0 +1,154 @@
+use super::*;
+use assets::{BlockFace, CompiledBiomeAssets, NetworkIdMode, RuntimeAssets};
+
+const POLISHED_PIXEL: [u8; 4] = [230, 230, 225, 255];
+const DIRT_PIXEL: [u8; 4] = [120, 85, 58, 255];
+const MISSING_PIXEL: [u8; 4] = [255, 0, 255, 255];
+
+/// Builds a pack whose `blocks.json` names polished calcite with only a sound, while its
+/// behavior definition carries the opaque full-block material vanilla draws it with.
+fn fixture(components: serde_json::Value) -> (assets::CompiledAssets, Vec<RegistryRecord>) {
+    let protocol = assets::active_content_registry_protocol();
+    let records =
+        assets::read_registry_for_protocol(assets::pinned_block_registry_bytes(), protocol)
+            .unwrap()
+            .into_vec()
+            .into_iter()
+            .filter(|record| {
+                matches!(
+                    record.name.as_ref(),
+                    "minecraft:air" | "minecraft:dirt" | "minecraft:polished_calcite"
+                )
+            })
+            .collect::<Vec<_>>();
+    let root = tempfile::tempdir().unwrap();
+    let resource = root.path().join("resource_pack");
+    let behavior = root.path().join("behavior_pack");
+    write(
+        resource.join("blocks.json"),
+        r#"{"polished_calcite":{"sound":"calcite"},"dirt":{"textures":"dirt"}}"#,
+    );
+    write(
+        resource.join("textures/terrain_texture.json"),
+        r#"{"texture_data":{
+            "polished_calcite":{"textures":"textures/blocks/polished"},
+            "dirt":{"textures":"textures/blocks/dirt"},
+            "missing_tile":{"textures":"textures/blocks/missing"}
+        }}"#,
+    );
+    write(resource.join("textures/flipbook_textures.json"), "[]");
+    for (name, pixel) in [
+        ("polished", POLISHED_PIXEL),
+        ("dirt", DIRT_PIXEL),
+        ("missing", MISSING_PIXEL),
+    ] {
+        write_png(
+            resource.join(format!("textures/blocks/{name}.png")),
+            TILE_SIZE,
+            TILE_SIZE,
+            &pixel.repeat((TILE_SIZE * TILE_SIZE) as usize),
+        );
+    }
+    write(
+        behavior.join("blocks/polished_calcite.block.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "minecraft:block": {"description":{"identifier":"minecraft:polished_calcite"},"components": components}
+        }))
+        .unwrap(),
+    );
+    let pack =
+        pack_compile_input::pack::read_pack_with_behavior(&resource, &behavior, &records).unwrap();
+    let count = records
+        .iter()
+        .map(|record| record.sequential_id as usize + 1)
+        .max()
+        .unwrap();
+    let (compiled, _) = super::super::compile_pack_sources(
+        &resource,
+        pack,
+        &records,
+        &vec![assets::LightProperties::default(); count],
+        CompiledBiomeAssets::diagnostic(),
+        protocol,
+    )
+    .unwrap();
+    (compiled, records)
+}
+
+fn components() -> serde_json::Value {
+    serde_json::json!({
+        "minecraft:geometry":{"identifier":"minecraft:geometry.full_block"},
+        "minecraft:material_instances":{"*":{"texture":"polished_calcite","render_method":"opaque"}}
+    })
+}
+
+/// The first texel of the material `record` draws face `face` with, in both id modes.
+fn face_pixel(
+    runtime: &RuntimeAssets,
+    record: &RegistryRecord,
+    mode: NetworkIdMode,
+    face: BlockFace,
+) -> [u8; 4] {
+    let id = match mode {
+        NetworkIdMode::Sequential => record.sequential_id,
+        NetworkIdMode::Hashed => record.network_hash,
+    };
+    let visual = runtime.resolve(mode, id);
+    assert_eq!(visual.kind(), VisualKind::Cube);
+    let material = runtime.material(visual.face(face).material_id());
+    let page = runtime
+        .texture_pages()
+        .get(material.texture.page() as usize)
+        .expect("material page");
+    let mip = &page.texture.mips[0];
+    let start = material.texture.layer() as usize * (mip.size * mip.size * 4) as usize;
+    mip.rgba8[start..start + 4].try_into().unwrap()
+}
+
+#[test]
+fn behavior_full_block_material_textures_a_sound_only_block() {
+    let (compiled, records) = fixture(components());
+    let runtime = RuntimeAssets::decode(&assets::encode_blob(&compiled).unwrap()).unwrap();
+    let polished = records
+        .iter()
+        .find(|record| record.name.as_ref() == "minecraft:polished_calcite")
+        .unwrap();
+    let dirt = records
+        .iter()
+        .find(|record| record.name.as_ref() == "minecraft:dirt")
+        .unwrap();
+    for mode in [NetworkIdMode::Sequential, NetworkIdMode::Hashed] {
+        for face in BlockFace::ALL {
+            assert_eq!(
+                face_pixel(&runtime, polished, mode, face),
+                POLISHED_PIXEL,
+                "polished calcite {mode:?} face {face:?}"
+            );
+            assert_eq!(
+                face_pixel(&runtime, dirt, mode, face),
+                DIRT_PIXEL,
+                "dirt {mode:?} face {face:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn unsupported_behavior_full_block_material_keeps_the_missing_tile() {
+    let mut unsupported = components();
+    unsupported["minecraft:material_instances"]["*"]["render_method"] =
+        serde_json::json!("alpha_test_single_sided");
+    let (compiled, records) = fixture(unsupported);
+    let runtime = RuntimeAssets::decode(&assets::encode_blob(&compiled).unwrap()).unwrap();
+    let polished = records
+        .iter()
+        .find(|record| record.name.as_ref() == "minecraft:polished_calcite")
+        .unwrap();
+    for face in BlockFace::ALL {
+        assert_eq!(
+            face_pixel(&runtime, polished, NetworkIdMode::Hashed, face),
+            MISSING_PIXEL,
+            "unsupported material face {face:?}"
+        );
+    }
+}
