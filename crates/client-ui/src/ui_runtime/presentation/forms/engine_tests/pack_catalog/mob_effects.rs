@@ -1,5 +1,5 @@
-use json_ui::{Catalog, Draw};
-use ui_screens::hud_renderers::{COLUMN_TOP_PROP, JAVA_MOB_EFFECTS_RENDERER, MOB_EFFECTS_RENDERER};
+use json_ui::{Catalog, Draw, RawControl};
+use ui_screens::hud_renderers::{JAVA_MOB_EFFECTS_RENDERER, MOB_EFFECTS_RENDERER};
 
 use super::{HudModel, layer, layer_pack_catalog, render_model, vanilla};
 
@@ -24,6 +24,18 @@ fn effect_renderers(catalog: &Catalog) -> Vec<String> {
         .collect()
 }
 
+/// The HUD root's status effects control.
+fn effects_control(catalog: &Catalog) -> &RawControl {
+    catalog
+        .lookup("hud", "root_panel")
+        .and_then(|root| {
+            root.children
+                .iter()
+                .find(|child| child.name == "mob_effects_renderer")
+        })
+        .expect("effects control")
+}
+
 /// A server HUD pack that adds a widget at the top of the screen and never mentions the
 /// status effects, as a server's own HUD does.
 const TOP_BAR: &[u8] = br#"{
@@ -46,9 +58,8 @@ fn builtin_hud_draws_the_java_effect_rows() {
     );
 }
 
-/// A server pack that authors HUD controls laid its widgets out around vanilla's right-edge
-/// column, which sits below the top band, so the Java rows in the top-right corner must not
-/// cover them.
+/// A server pack that authors HUD controls inherits vanilla's effects control unchanged, so the
+/// Java rows do not cover what it draws in the top-right corner.
 #[test]
 fn server_hud_pack_gets_vanillas_effect_column() {
     let Some(vanilla) = vanilla("server_hud_pack_gets_vanillas_effect_column") else {
@@ -56,30 +67,10 @@ fn server_hud_pack_gets_vanillas_effect_column() {
     };
     let catalog = layer_pack_catalog(&vanilla, &[layer(TOP_BAR)]);
     assert_eq!(effect_renderers(&catalog), [MOB_EFFECTS_RENDERER]);
-}
-
-/// The restored column starts under the top bar, not below vanilla's band over the status rows.
-#[test]
-fn server_hud_column_starts_under_the_top_edge() {
-    let Some(vanilla) = vanilla("server_hud_column_starts_under_the_top_edge") else {
-        return;
-    };
-    let catalog = layer_pack_catalog(&vanilla, &[layer(TOP_BAR)]);
-    let model = HudModel {
-        effects_visible: true,
-        ..Default::default()
-    };
-    let nodes = render_model(&catalog, &model, [480.0, 270.0]).nodes;
-    let top = nodes
-        .iter()
-        .find_map(|node| match &node.draw {
-            Draw::Custom { renderer, data } if renderer == MOB_EFFECTS_RENDERER => data
-                .get(COLUMN_TOP_PROP)
-                .and_then(serde_json::Value::as_f64),
-            _ => None,
-        })
-        .expect("column top");
-    assert!(top > 0.0 && top < 40.0, "column top {top}");
+    assert_eq!(
+        effects_control(&catalog).props,
+        effects_control(&vanilla).props
+    );
 }
 
 /// The column is restored whichever layer first authors the HUD, and a later layer still
@@ -125,14 +116,9 @@ fn server_effect_geometry_patches_vanillas_control() {
     };
     let pack = layer(br#"{"namespace":"hud","root_panel/mob_effects_renderer":{"offset":[0,60]}}"#);
     let catalog = layer_pack_catalog(&vanilla, &[pack]);
-    let control = catalog
-        .lookup("hud", "root_panel")
-        .and_then(|root| {
-            root.children
-                .iter()
-                .find(|child| child.name == "mob_effects_renderer")
-        })
-        .expect("effects control");
-    assert_eq!(control.props["offset"], serde_json::json!([0, 60]));
+    assert_eq!(
+        effects_control(&catalog).props["offset"],
+        serde_json::json!([0, 60])
+    );
     assert_eq!(effect_renderers(&catalog), [MOB_EFFECTS_RENDERER]);
 }
