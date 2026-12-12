@@ -134,3 +134,50 @@ fn teleport_handlers_chain_rotations_in_load_order() {
     assert!(!hosts.host(2).is_active());
     assert!(hosts.host(1).has_teleport_handler());
 }
+
+/// Chat handlers running `body` and then returning `cancelled`, in load order.
+fn chat_handlers(bodies: &[(&str, &str)]) -> ModHosts {
+    handlers(
+        bodies
+            .iter()
+            .map(|&(body, cancelled)| {
+                (
+                    include_str!("../../../mod-host/src/tests/chat.wat"),
+                    vec![
+                        ("$BODY", body),
+                        ("$LENGTH", "local.get 1"),
+                        ("$CANCELLED", cancelled),
+                    ],
+                    ModGrants {
+                        chat: true,
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect(),
+    )
+}
+
+/// A later handler sees an earlier cancellation and cannot undo it.
+#[test]
+fn chat_cancellation_is_sticky_across_components() {
+    let mut hosts = chat_handlers(&[("", "i32.const 1"), ("", "i32.const 0")]);
+    assert!(hosts.has_chat_handlers());
+    assert!(!hosts.handle_chat_send("/fixture"));
+    let mut hosts = chat_handlers(&[("unreachable", "i32.const 1"), ("", "local.get 2")]);
+    assert!(hosts.handle_chat_send("/fixture"));
+    assert!(!hosts.host(0).is_active());
+}
+
+/// Runaway handlers spend one line's allowance; skipped handlers still see the next line.
+#[test]
+fn chat_handler_budget_is_renewed_for_each_line() {
+    let runaway_count = (mod_api::TOTAL_CHAT_HANDLER_FUEL / mod_api::HANDLER_CALL_FUEL) as usize;
+    let mut bodies = vec![("(loop $forever br $forever)", "i32.const 1"); runaway_count];
+    bodies.push(("", "i32.const 1"));
+    let mut hosts = chat_handlers(&bodies);
+    assert!(hosts.handle_chat_send("first"));
+    assert!((0..runaway_count).all(|index| !hosts.host(index).is_active()));
+    assert!(hosts.host(runaway_count).has_chat_handler());
+    assert!(!hosts.handle_chat_send("second"));
+}

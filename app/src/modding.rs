@@ -97,6 +97,11 @@ impl ModRuntime {
         (!self.suspended && self.hosts.has_teleport_handlers()).then_some(&mut self.hosts)
     }
 
+    /// Borrows chat handlers only while personal components are running and opted in.
+    pub(crate) fn chat_handlers(&mut self) -> Option<&mut ModHosts> {
+        (!self.suspended && self.hosts.has_chat_handlers()).then_some(&mut self.hosts)
+    }
+
     /// Starts a runtime with one host and its stable presentation metadata.
     fn new(host: ModHost, metadata: registration::HostMetadata) -> Self {
         Self {

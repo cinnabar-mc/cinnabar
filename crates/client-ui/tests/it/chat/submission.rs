@@ -22,6 +22,36 @@ fn editor_submission_removes_ascii_prefix_before_command_routing() {
 }
 
 #[test]
+fn a_rejected_submission_is_never_sent_but_stays_in_history() {
+    let mut runtime = UiRuntime::new(1);
+    runtime.queue_chat_message("hello", 0).unwrap();
+    runtime.queue_chat_message("/local ~/worlds", 0).unwrap();
+    let mut offered = Vec::new();
+    runtime.decide_chat_sends(|request| {
+        offered.push(request.message.to_string());
+        !request.message.starts_with("/local")
+    });
+    runtime.decide_chat_sends(|_| panic!("each submission is offered once"));
+    assert_eq!(offered, ["hello", "/local ~/worlds"]);
+    let sent: Vec<_> = runtime
+        .pending_chat_sends()
+        .iter()
+        .map(|request| request.message.as_ref())
+        .collect();
+    assert_eq!(sent, ["hello"]);
+    assert!(runtime.show_older_chat_history());
+    assert_eq!(runtime.chat_editor().as_str(), "/local ~/worlds");
+
+    let (sequence, _) = runtime.next_chat_packet().unwrap().unwrap();
+    assert!(runtime.mark_chat_send_enqueued(1, sequence));
+    runtime.queue_chat_message("while in flight", 1).unwrap();
+    runtime.decide_chat_sends(|request| request.message.as_ref() != "while in flight");
+    assert_eq!(runtime.pending_chat_sends().len(), 1);
+    assert!(runtime.fail_chat_send(1, sequence));
+    runtime.decide_chat_sends(|_| panic!("a retried send keeps its decision"));
+}
+
+#[test]
 fn editor_submission_keeps_trailing_and_non_ascii_whitespace() {
     for (input, expected) in [
         ("  hello  ", "hello  "),

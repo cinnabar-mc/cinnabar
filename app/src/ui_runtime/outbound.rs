@@ -59,8 +59,10 @@ pub(crate) fn flush_inventory_network(
     }
 }
 
-/// Sends queued chat and wake requests without crossing a replaced session.
+/// Offers submitted lines to chat handlers, then sends the remaining chat and wake requests
+/// without crossing a replaced session.
 pub(crate) fn flush_chat_network(
+    #[cfg(not(target_arch = "wasm32"))] mut mods: Option<ResMut<crate::modding::ModRuntime>>,
     player_runtime: bevy::prelude::Res<client_state::PlayerRuntime>,
     mut runtime: ResMut<UiRuntimeResource>,
     network: Res<NetworkHandle<PackApplication>>,
@@ -76,7 +78,15 @@ pub(crate) fn flush_chat_network(
     if runtime.wake_requested() {
         runtime.flush_wake_request(runtime_id, |packet| network.send_inventory_packet(packet));
     }
-    // Without an unsent request the flush changes nothing.
+    // Without an unsent request neither the handlers nor the flush change anything.
+    #[cfg(not(target_arch = "wasm32"))]
+    if runtime.pending_chat_sends().len() > runtime.in_flight_chat_sends() {
+        runtime.decide_chat_sends(|request| {
+            mods.as_deref_mut()
+                .and_then(crate::modding::ModRuntime::chat_handlers)
+                .is_none_or(|hosts| hosts.handle_chat_send(&request.message))
+        });
+    }
     let unsent = runtime.pending_chat_sends().len() > runtime.in_flight_chat_sends();
     let chat: &mut client_ui::ui_runtime::UiRuntime = if unsent {
         &mut runtime

@@ -38,6 +38,8 @@ pub const MAX_HANDLED_SOUNDS: usize = 256;
 pub const TOTAL_SOUND_HANDLER_FUEL: u64 = 400_000;
 /// Maximum bytes in one handled sound definition name.
 pub const MAX_SOUND_NAME_BYTES: usize = 128;
+/// Guest fuel shared by all chat handlers for one submitted line.
+pub const TOTAL_CHAT_HANDLER_FUEL: u64 = 400_000;
 /// Guest fuel shared by all teleport handlers in one frame.
 pub const TOTAL_TELEPORT_HANDLER_FUEL: u64 = 400_000;
 /// Guest fuel for one synchronous action-filter call, independent of frame callbacks.
@@ -200,6 +202,8 @@ pub mod filtered_player_mod;
     reason = "Canonical ABI flattens screen records"
 )]
 pub mod handled_player_mod;
+
+pub mod chat_handler;
 
 /// The `packet-mod` world: a trusted mod that relays every session packet.
 #[allow(

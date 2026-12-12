@@ -1,6 +1,11 @@
 use std::{collections::VecDeque, sync::Arc};
 
 mod edit_keys;
+mod send_queue;
+
+pub use send_queue::{
+    ChatRateLimit, ChatSendError, ChatSendQueue, ChatSendRequest, validate_chat_message,
+};
 
 pub const MAX_CHAT_MESSAGES: usize = 512;
 pub const MAX_CHAT_RETAINED_BYTES: usize = 1_048_576;
@@ -348,158 +353,6 @@ impl ChatHistory {
 
     pub fn clear_navigation(&mut self) {
         self.cursor = None;
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ChatRateLimit {
-    maximum_messages: usize,
-    window_millis: u64,
-}
-
-impl ChatRateLimit {
-    pub const fn new(maximum_messages: usize, window_millis: u64) -> Option<Self> {
-        if maximum_messages == 0 || window_millis == 0 {
-            return None;
-        }
-        Some(Self {
-            maximum_messages,
-            window_millis,
-        })
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ChatSendRequest {
-    pub session: u64,
-    pub sequence: u64,
-    pub message: Arc<str>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ChatSendError {
-    InvalidCapacity,
-    EmptyMessage,
-    MessageTooLong,
-    WrongSession { expected: u64, actual: u64 },
-    NonMonotonicClock { previous: u64, actual: u64 },
-    RateLimited,
-    QueueFull,
-}
-
-/// Checks the text constraints shared by chat sends and stored commands.
-pub fn validate_chat_message(message: &str) -> Result<(), ChatSendError> {
-    if message.is_empty() {
-        return Err(ChatSendError::EmptyMessage);
-    }
-    if message.len() > MAX_CHAT_INPUT_BYTES {
-        return Err(ChatSendError::MessageTooLong);
-    }
-    Ok(())
-}
-
-#[derive(Clone, Debug)]
-pub struct ChatSendQueue {
-    capacity: usize,
-    rate: ChatRateLimit,
-    session: Option<u64>,
-    next_sequence: u64,
-    accepted_millis: VecDeque<u64>,
-    pending: VecDeque<ChatSendRequest>,
-    last_millis: Option<u64>,
-}
-
-impl ChatSendQueue {
-    pub fn new(capacity: usize, rate: ChatRateLimit) -> Result<Self, ChatSendError> {
-        if capacity == 0 || capacity > MAX_PENDING_CHAT_SENDS {
-            return Err(ChatSendError::InvalidCapacity);
-        }
-        Ok(Self {
-            capacity,
-            rate,
-            session: None,
-            next_sequence: 0,
-            accepted_millis: VecDeque::with_capacity(rate.maximum_messages),
-            pending: VecDeque::with_capacity(capacity),
-            last_millis: None,
-        })
-    }
-
-    pub fn pending(&self) -> &VecDeque<ChatSendRequest> {
-        &self.pending
-    }
-
-    pub fn begin_session(&mut self, session: u64) -> usize {
-        if self.session == Some(session) {
-            return 0;
-        }
-        let dropped = self.pending.len();
-        self.pending.clear();
-        self.accepted_millis.clear();
-        self.session = Some(session);
-        self.next_sequence = 0;
-        self.last_millis = None;
-        dropped
-    }
-
-    pub fn push(
-        &mut self,
-        session: u64,
-        message: &str,
-        now_millis: u64,
-    ) -> Result<ChatSendRequest, ChatSendError> {
-        validate_chat_message(message)?;
-        match self.session {
-            None => {
-                self.begin_session(session);
-            }
-            Some(expected) if expected != session => {
-                return Err(ChatSendError::WrongSession {
-                    expected,
-                    actual: session,
-                });
-            }
-            Some(_) => {}
-        }
-        if let Some(previous) = self.last_millis
-            && now_millis < previous
-        {
-            return Err(ChatSendError::NonMonotonicClock {
-                previous,
-                actual: now_millis,
-            });
-        }
-        if self.pending.len() >= self.capacity {
-            return Err(ChatSendError::QueueFull);
-        }
-        while self
-            .accepted_millis
-            .front()
-            .is_some_and(|accepted| now_millis.saturating_sub(*accepted) >= self.rate.window_millis)
-        {
-            self.accepted_millis.pop_front();
-        }
-        if self.accepted_millis.len() >= self.rate.maximum_messages {
-            return Err(ChatSendError::RateLimited);
-        }
-        let request = ChatSendRequest {
-            session,
-            sequence: self.next_sequence,
-            message: Arc::from(message),
-        };
-        self.next_sequence = self.next_sequence.saturating_add(1);
-        self.last_millis = Some(now_millis);
-        self.accepted_millis.push_back(now_millis);
-        self.pending.push_back(request.clone());
-        Ok(request)
-    }
-
-    pub fn confirm_front(&mut self, sequence: u64) -> bool {
-        if self.pending.front().map(|request| request.sequence) != Some(sequence) {
-            return false;
-        }
-        self.pending.pop_front();
-        true
     }
 }
 

@@ -650,6 +650,21 @@ interface teleport-handling {
     }
 }
 
+/// The player's own chat messages and slash commands before they are sent, for
+/// `handle-chat-send`.
+/// Grants: `chat` to run handle-chat-send; this interface only defines handler types.
+interface chat-handling {
+    /// One line the player submitted: typed chat, a slash command or a command macro. Mods'
+    /// own `gameplay.request-command` requests are not offered. Only `cancelled` is changeable.
+    record chat-send-context {
+        /// The whole line, including a command's leading slash.
+        text: string,
+        /// Whether the line is dropped instead of sent; false unless an earlier handler
+        /// cancelled it. It stays in the player's chat history either way.
+        cancelled: bool,
+    }
+}
+
 /// Local presentation only; no world mutation or outbound packets.
 /// Grants: `environment` for weather and time; `fullbright` for lighting.
 interface environment {
@@ -1317,6 +1332,15 @@ world teleport-handler {
     export handle-teleport: func(ctx: teleport-context) -> teleport-context;
 }
 
+/// See `sound-handler` for the shared handler contract.
+world chat-handler {
+    use chat-handling.{chat-send-context};
+    /// One call per line the player submits, before anything reaches the server. Each line has
+    /// its own `TOTAL_CHAT_HANDLER_FUEL`. Keep the text in guest memory and act on it in the
+    /// next `frame`, where host imports are available.
+    export handle-chat-send: func(ctx: chat-send-context) -> chat-send-context;
+}
+
 /// A personal component with the action filter, every event handler, and ordinary frame and
 /// UI callbacks. A component needing fewer composes its own world from `player-mod` or
 /// `filtered-player-mod` and the handler worlds it implements.
@@ -1324,4 +1348,5 @@ world handled-player-mod {
     include filtered-player-mod;
     include sound-handler;
     include teleport-handler;
+    include chat-handler;
 }
