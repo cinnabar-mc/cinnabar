@@ -1,6 +1,12 @@
-//! Shipped compiled faces used by OreUI's semantic text styles.
+//! Shipped compiled faces: OreUI's semantic text styles and the JSON-UI `smooth` face.
 
-use std::{collections::BTreeMap, fs::File, io::Read, path::Path, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    fs::File,
+    io::Read,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use assets::{FontRendering, RuntimeFontCatalog};
 
@@ -11,21 +17,28 @@ use ui::oreui_theme::OreUiFont;
 /// Faces map only their own ranges, so none attach without the shared Sans fallback.
 pub fn install(base: Arc<RuntimeFontCatalog>, compiled_dir: &Path) -> Arc<RuntimeFontCatalog> {
     let mut combined = (*base).clone();
-    // Faces decode concurrently but attach in `ALL` order, keeping page indices deterministic.
-    let (fallback, loaded) = std::thread::scope(|scope| {
+    // Faces decode concurrently but attach in `ALL` order, keeping page indices deterministic;
+    // the smooth bundle decodes alongside them and attaches last.
+    let (fallback, loaded, smooth_loaded) = std::thread::scope(|scope| {
         let loads = OreUiFont::ALL.map(|face| {
             let path = compiled_dir.join(face.carrier().output);
             scope.spawn(move || {
-                let font = load(face, &path);
+                let font = load_bundle(face.carrier(), &path);
                 (face, path, font)
             })
         });
+        let smooth_path = compiled_dir.join(carriers::FONT_SMOOTH.output);
+        let load_path = smooth_path.clone();
+        let smooth_load = scope.spawn(move || load_bundle(&carriers::FONT_SMOOTH, &load_path));
         let fallback = shared_fallback(&mut combined, compiled_dir);
         let loaded = loads.map(|load| {
             load.join()
                 .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
         });
-        (fallback, loaded)
+        let smooth = smooth_load
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        (fallback, loaded, (smooth_path, smooth))
     });
     let fallback = match fallback {
         Ok(fallback) => fallback,
@@ -55,10 +68,47 @@ pub fn install(base: Arc<RuntimeFontCatalog>, compiled_dir: &Path) -> Arc<Runtim
             ),
         }
     }
+    if install_smooth(&mut combined, &fallback, smooth_loaded) {
+        installed += 1;
+    }
     if installed == 0 {
         base
     } else {
         Arc::new(combined)
+    }
+}
+
+/// Attaches the JSON-UI `smooth` face's bundle under its family name, which its
+/// carrier alias resolves; characters it lacks draw through the Sans fallback.
+/// A missing or invalid carrier leaves `smooth` on the default font.
+fn install_smooth(
+    combined: &mut RuntimeFontCatalog,
+    fallback: &Arc<RuntimeFontCatalog>,
+    (path, loaded): (
+        PathBuf,
+        Result<(RuntimeFontCatalog, BTreeMap<u32, RuntimeFontCatalog>), String>,
+    ),
+) -> bool {
+    let carrier = &carriers::FONT_SMOOTH;
+    let profile = carrier.font_face.unwrap();
+    match loaded.and_then(|(font, sizes)| {
+        combined
+            .with_named_face(profile.name, &font, &sizes, Some(fallback))
+            .map_err(|e| e.to_string())
+    }) {
+        Ok(font) => {
+            *combined = font;
+            true
+        }
+        Err(reason) => {
+            tracing::warn!(
+                "{} unavailable at {} ({reason}); using default font; rebuild with make {}-assets",
+                profile.name,
+                path.display(),
+                carrier.name
+            );
+            false
+        }
     }
 }
 
@@ -103,12 +153,12 @@ fn read_bounded(path: &Path) -> Result<Vec<u8>, String> {
 
 /// Returns the face's distance field and its exact small sizes, validated against the pinned
 /// source manifest.
-fn load(
-    face: OreUiFont,
+fn load_bundle(
+    carrier: &carriers::Carrier,
     path: &Path,
 ) -> Result<(RuntimeFontCatalog, BTreeMap<u32, RuntimeFontCatalog>), String> {
     let bytes = read_bounded(path)?;
-    let profile = face.carrier().font_face.unwrap();
+    let profile = carrier.font_face.unwrap();
     let manifest = assets::canonical_source_manifest_sha256(profile.manifest);
     let spacing = shipped_spacing(profile)?;
     let (mut font, mut sizes) = (None, BTreeMap::new());

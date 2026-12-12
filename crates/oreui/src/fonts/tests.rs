@@ -2,10 +2,14 @@ use super::*;
 use ui::oreui_theme as theme;
 use ui_engine::test_support::fixture_font;
 
-/// Writes a distance-field bundle of `glyphs` bound to the face's shipped manifest.
-fn write_bundle(directory: &Path, face: OreUiFont, glyphs: &[assets::GlyphMetrics]) {
+/// Writes a distance-field bundle of `glyphs` bound to the carrier's shipped manifest.
+fn write_bundle(
+    directory: &Path,
+    carrier: &assets::carriers::Carrier,
+    glyphs: &[assets::GlyphMetrics],
+) {
     let fixture = fixture_font();
-    let profile = face.carrier().font_face.unwrap();
+    let profile = carrier.font_face.unwrap();
     let manifest = assets::canonical_source_manifest_sha256(profile.manifest);
     let raster = assets::FontFaceRaster {
         em_pixels: NATIVE_EM,
@@ -13,7 +17,7 @@ fn write_bundle(directory: &Path, face: OreUiFont, glyphs: &[assets::GlyphMetric
         carrier: assets::encode_font_catalog(manifest, glyphs, fixture.pages()).unwrap(),
     };
     let bytes = assets::encode_font_face_bundle(manifest, &[raster]).unwrap();
-    std::fs::write(directory.join(face.carrier().output), bytes).unwrap();
+    std::fs::write(directory.join(carrier.output), bytes).unwrap();
 }
 
 const NATIVE_EM: u32 = 52;
@@ -30,14 +34,14 @@ fn write_sans(directory: &Path) {
 
 fn write_face(directory: &Path, face: OreUiFont) {
     write_sans(directory);
-    write_bundle(directory, face, fixture_font().glyphs());
+    write_bundle(directory, face.carrier(), fixture_font().glyphs());
 }
 
 #[test]
 fn faces_stay_uninstalled_without_their_sans_fallback() {
     let directory = tempfile::tempdir().unwrap();
     for face in OreUiFont::ALL {
-        write_bundle(directory.path(), face, fixture_font().glyphs());
+        write_bundle(directory.path(), face.carrier(), fixture_font().glyphs());
     }
     let base = fixture_font();
     let fonts = install(Arc::clone(&base), directory.path());
@@ -123,6 +127,24 @@ fn pack_title_font_selects_the_shipped_ten_face() {
 }
 
 #[test]
+fn smooth_font_type_selects_the_shipped_smooth_face() {
+    let directory = tempfile::tempdir().unwrap();
+    let carrier = &assets::carriers::FONT_SMOOTH;
+    let profile = carrier.font_face.unwrap();
+    let alias = profile.json_ui_alias.unwrap();
+    write_sans(directory.path());
+    write_bundle(directory.path(), carrier, fixture_font().glyphs());
+    let fonts = install(fixture_font(), directory.path());
+    let smooth = fonts.font_named(alias);
+    assert_eq!(smooth.identity(), fonts.font_named(profile.name).identity());
+    assert_eq!(smooth.rendering(), assets::FontRendering::NativeSdf);
+    assert_eq!(
+        smooth.line_metrics(),
+        Some(profile.line_metrics_at(NATIVE_EM))
+    );
+}
+
+#[test]
 fn missing_optional_carriers_use_the_default_font() {
     let directory = tempfile::tempdir().unwrap();
     let base = fixture_font();
@@ -193,7 +215,7 @@ fn shipped_font_spacing_survives_loading_and_aliasing() {
         })
         .collect();
     write_sans(directory.path());
-    write_bundle(directory.path(), face, &glyphs);
+    write_bundle(directory.path(), face.carrier(), &glyphs);
     let fonts = install(fixture, directory.path());
     assert_eq!(fonts.font_named(face.name()).kerning_64('T', '.'), -233);
 }

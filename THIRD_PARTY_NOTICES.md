@@ -582,6 +582,17 @@ SOFTWARE.
 - Font SHA-256: `4989b125924991b90d05b2d16e0e388c48f7d5bb8b30539bbf9c755278d0ccaf`
 
 Authored native panels may select Inter with `font_type: "mod_panel_sans"`.
+
+## Noto Sans
+
+- File: `assets/fonts/NotoSans-Regular.ttf`
+- Source: https://github.com/notofonts/noto-fonts, commit `ffebf8c1ee449e544955a7e813c54f9b73848eac`, path `hinted/ttf/NotoSans/NotoSans-Regular.ttf`
+- Copyright 2018 The Noto Project Authors (github.com/googlei18n/noto-fonts)
+- License: SIL Open Font License 1.1; full text in `assets/licenses/NotoSans-OFL-1.1.txt`.
+- Font SHA-256: `b85c38ecea8a7cfb39c24e395a4007474fa5a4fc864f6ee33309eb4948d232d5`
+
+JSON-UI labels with `font_type: "smooth"` select this face; Bedrock's smooth
+font is Noto Sans. The pin lives in `assets/noto-sans-source.json`.
 The cosmetic regression geometry and textures in `crates/render-model/src/hats/` are original Cinnabar artwork, distributed under the repository license. Editable projects and production catalog assets are maintained in cinnabar-mc/cinnabar-api.
 
 ## pp-rs shader preprocessor

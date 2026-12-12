@@ -16,6 +16,7 @@ pub const FONT_TEN_MANIFEST: &str = "assets/cinnangles-ten-source.json";
 pub const FONT_SEVEN_MANIFEST: &str = "assets/cinnangles-seven-source.json";
 pub const FONT_FIVE_MANIFEST: &str = "assets/cinnangles-five-source.json";
 pub const FONT_FIVE_BOLD_MANIFEST: &str = "assets/cinnangles-five-bold-source.json";
+pub const FONT_SMOOTH_MANIFEST: &str = "assets/noto-sans-source.json";
 pub const OREUI_ICONS_MANIFEST: &str = "assets/oreui-icons-source.json";
 
 mod fonts;
@@ -344,6 +345,34 @@ pub const FONT_FIVE_BOLD: Carrier = Carrier {
         false,
     )
 };
+/// The JSON-UI `smooth` face: Bedrock's smooth font is Noto Sans, so this
+/// carrier serves that alias with the shipped OFL face under `assets/fonts`.
+pub const FONT_SMOOTH: Carrier = Carrier {
+    font_face: Some(FontFace {
+        native_raster: true,
+        name: "Noto Sans",
+        json_ui_alias: Some("smooth"),
+        ascii_bearing: None,
+        space_em_1000: None,
+        manifest: include_bytes!("../../../assets/noto-sans-source.json"),
+        units_per_em: 1000,
+        raster_em: 20,
+        ascent: 1069,
+        descent: 293,
+    }),
+    inputs: &[
+        Input::Manifest(FONT_SMOOTH_MANIFEST),
+        Input::FontFile(FONT_SMOOTH_MANIFEST),
+    ],
+    ..carrier(
+        "font-smooth",
+        "Compiling Noto Sans",
+        Recipe::Font,
+        "ui-noto-sans-v1.mcbeface",
+        Some("ui-noto-sans-font-assets.json"),
+        false,
+    )
+};
 pub const HUD: Carrier = Carrier {
     inputs: &[Input::Pack, Input::Manifest(HUD_MANIFEST)],
     ..carrier(
@@ -529,6 +558,7 @@ pub const CARRIERS: &[Carrier] = &[
     FONT_SEVEN,
     FONT_FIVE,
     FONT_FIVE_BOLD,
+    FONT_SMOOTH,
     OREUI_ICONS,
     HUD,
     LANG,

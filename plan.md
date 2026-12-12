@@ -1513,6 +1513,10 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   code-point key is unverified), left-stick direction tokens, the light-variant tokens, touch
   icons (touch still names the keyboard bindings with text) and the vanilla key-name table
   are not implemented. These remain incomplete.
+  JSON-UI `font_type: "smooth"` labels now select the shipped Noto Sans carrier
+  (`make font-smooth-assets`) instead of the default face, with Sans fallback for
+  characters it lacks; a missing carrier keeps the default. Smooth sizing has no
+  matched native capture yet, so live acceptance remains open.
   The HUD paper doll retains its source geometry and samples its own GPU bone palette while
   a screen shows another player renderer. Animation keeps the HUD topology and texture pages;
   broader HUD and hardware frame-work acceptance remain open.
