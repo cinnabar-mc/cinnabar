@@ -108,10 +108,7 @@ fn run_client() -> Result<()> {
     configure_android(layout(&files_dir, &native_library_dir(app)?))?;
     cinnabar::startup_feedback::observe(startup_progress, startup_generation);
     if cinnabar::lifecycle::before_run(false)? {
-        cinnabar::run(cinnabar::args::ClientArgs {
-            force_vsync: false,
-            ..Default::default()
-        })?;
+        cinnabar::run(cinnabar::args::ClientArgs::default())?;
     }
     Ok(())
 }
