@@ -1,8 +1,8 @@
-use bedrock_protocol_1_26_60::packets::ClientMovementPredictionSync;
-use bedrock_protocol_1_26_60::types::{
-    ActorDataBoundingBoxComponent, ActorDataFlagComponent, ActorUniqueID, Bitset131,
+use bedrock_protocol_1_26_70::packets::ClientMovementPredictionSync;
+use bedrock_protocol_1_26_70::types::{
+    ActorDataBoundingBoxComponent, ActorDataFlagComponent, ActorUniqueID, Bitset133,
 };
-use bedrock_protocol_1_26_60::wire;
+use bedrock_protocol_1_26_70::wire;
 
 use crate::Packet;
 
@@ -26,7 +26,7 @@ pub fn client_movement_prediction_sync(sync: MovementPredictionSync) -> Packet {
     let finite = |value: f32| wire::F32LE(if value.is_finite() { value } else { 0.0 });
     crate::Packet::new(ClientMovementPredictionSync {
         actor_data_flag: ActorDataFlagComponent {
-            actor_flag_bitset_data: Bitset131(sync.actor_flags),
+            actor_flag_bitset_data: Bitset133(sync.actor_flags),
         },
         actor_bounding_box: ActorDataBoundingBoxComponent {
             actor_data_bounding_box: sync.bounding_box.map(finite),
@@ -50,7 +50,7 @@ mod tests {
             unique_id: 7,
             flying: true,
         });
-        let bedrock_protocol_1_26_60::packets::Packet::ClientMovementPredictionSync(body) =
+        let bedrock_protocol_1_26_70::packets::Packet::ClientMovementPredictionSync(body) =
             *packet.data
         else {
             panic!("wrong packet");

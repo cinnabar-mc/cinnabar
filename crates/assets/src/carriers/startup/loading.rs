@@ -333,6 +333,15 @@ mod tests {
     }
 
     #[test]
+    fn world_carrier_the_size_of_the_1_26_70_pack_is_not_rejected_for_size() {
+        let directory = tempfile::tempdir().unwrap();
+        let world = directory.path().join(crate::carriers::WORLD.output);
+        std::fs::write(&world, vec![0; 16_970_339]).unwrap();
+        let error = load_world_carrier(&world).err().unwrap();
+        assert!(matches!(error, AssetStartupError::Decode { .. }), "{error}");
+    }
+
+    #[test]
     fn menu_validates_required_entities_without_opening_world_or_physics_carriers() {
         let directory = tempfile::tempdir().unwrap();
         let world = directory.path().join(crate::carriers::WORLD.output);

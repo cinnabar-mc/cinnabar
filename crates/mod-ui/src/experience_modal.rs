@@ -197,9 +197,15 @@ impl ModUi {
 
     /// Whether an edit box of the drawn modal is selected and takes typing.
     pub fn experience_modal_text_focused(&self) -> bool {
-        self.experience_modal
-            .as_ref()
-            .is_some_and(|modal| modal.screen.text_focused())
+        self.experience_modal_text_activation().is_some()
+    }
+
+    /// The selected edit box in the drawn experience modal while it owns input.
+    pub fn experience_modal_text_activation(&self) -> Option<u64> {
+        if self.experience_prompt_requested() {
+            return None;
+        }
+        self.experience_modal.as_ref()?.screen.text_activation()
     }
 
     /// Tracks a secondary (right) press; see [`TemplateScreen::secondary_press`].

@@ -60,6 +60,12 @@ pub struct ScreenState {
     pub storage_radios: std::collections::BTreeMap<u64, u16>,
     /// Caret and selection of the focused text field.
     field_editor: FieldEditor,
+    /// Explicit activation of an inventory editor, including retaps after keyboard dismissal.
+    keyboard_activation: u64,
+    /// A tap outside hides the keyboard while this editor retains hardware focus.
+    dismissed_field: Option<FieldKind>,
+    /// The press whose keyboard change waits for its release.
+    held_press: Option<HeldPress>,
     window: Option<u64>,
     creative_filter: std::sync::Arc<std::sync::Mutex<Option<CreativeFilterCache>>>,
 }
@@ -103,6 +109,19 @@ impl CrafterView {
     }
 }
 
+/// A primary press on a container screen.
+#[derive(Debug, Clone)]
+struct HeldPress {
+    /// The keyboard activation when it started.
+    keyboard: Option<u64>,
+    on_field: bool,
+    /// Where it started, in window-logical px, and whether it became a drag.
+    start: [f32; 2],
+    dragged: bool,
+    /// The editor focused when it started.
+    focused: Option<FieldKind>,
+}
+
 impl ScreenState {
     /// Whether the retained input state belongs to this window generation.
     pub(super) fn observes_window(&self, generation: Option<u64>) -> bool {
@@ -113,6 +132,7 @@ impl ScreenState {
     pub fn observe_window(&mut self, generation: Option<u64>) {
         if self.window != generation {
             self.window = generation;
+            self.reset_field_keyboard();
             self.pointer.reset();
             self.container_close_armed = false;
             self.beacon = (0, 0);
@@ -167,9 +187,93 @@ impl ScreenState {
 
     /// Whether a text field owns the keyboard.
     pub fn text_focused(&self) -> bool {
-        self.search_focused
-            || self.anvil_focused
-            || self.book.as_ref().is_some_and(|book| book.editable)
+        self.focused_field_kind().is_some()
+    }
+
+    /// Starts a press at window-logical `at`, on or outside an editor. The keyboard keeps its state until the release,
+    /// so the screen cannot move under a drag.
+    pub fn press_text_field(&mut self, on_field: bool, at: [f32; 2]) {
+        self.held_press = None;
+        self.held_press = Some(HeldPress {
+            keyboard: self.keyboard_activation(),
+            on_field,
+            start: at,
+            dragged: false,
+            focused: self.focused_field_kind(),
+        });
+    }
+
+    /// Follows the held press to window-logical `at`.
+    pub fn move_text_field_press(&mut self, at: [f32; 2]) {
+        if let Some(press) = &mut self.held_press {
+            let distance = (at[0] - press.start[0]).hypot(at[1] - press.start[1]);
+            press.dragged |= distance > ui::TOUCH_DRAG_DISTANCE;
+        }
+    }
+
+    /// Completes the press, with `on_field` whether it lifted on an editor: a tap on an editor
+    /// requests the software keyboard, one outside dismisses it, and a drag does neither.
+    /// Hardware focus is separate.
+    pub fn release_text_field(&mut self, on_field: bool) {
+        let Some(press) = self
+            .held_press
+            .take_if(|press| !press.dragged && press.on_field == on_field)
+        else {
+            self.cancel_text_field_press();
+            return;
+        };
+        if on_field {
+            self.keyboard_activation = self.keyboard_activation.wrapping_add(1);
+            self.dismissed_field = None;
+        } else {
+            self.dismissed_field = press.focused;
+        }
+    }
+
+    /// Drops a press that was no tap. An editor it focused leaves a closed keyboard closed.
+    pub fn cancel_text_field_press(&mut self) {
+        self.cancel_press(launcher::TOUCH_PRIMARY);
+    }
+
+    /// With a software keyboard, an anvil name the press unfocused also takes its focus back, so
+    /// dragging items leaves the keyboard open.
+    fn cancel_press(&mut self, software_keyboard: bool) {
+        let Some(press) = self.held_press.take() else {
+            return;
+        };
+        if press.keyboard.is_none() {
+            self.dismissed_field = self.focused_field_kind();
+        } else if software_keyboard
+            && press.focused == Some(FieldKind::AnvilName)
+            && !self.text_focused()
+        {
+            self.anvil_focused = true;
+        }
+    }
+
+    /// Whether a press still holds the keyboard state.
+    pub(super) fn text_field_held(&self) -> bool {
+        self.held_press.is_some()
+    }
+
+    /// A focused editor requests the keyboard until the user dismisses it. Turning a book's
+    /// page keeps the dismissal.
+    pub fn keyboard_activation(&self) -> Option<u64> {
+        if let Some(press) = &self.held_press {
+            return press.keyboard;
+        }
+        let field = self.focused_field_kind()?;
+        let dismissed = match (self.dismissed_field, field) {
+            (Some(FieldKind::BookPage(_)), FieldKind::BookPage(_)) => true,
+            (dismissed, field) => dismissed == Some(field),
+        };
+        (!dismissed).then_some(self.keyboard_activation)
+    }
+
+    /// A new screen does not inherit the previous screen's keyboard dismissal.
+    pub(super) fn reset_field_keyboard(&mut self) {
+        self.held_press = None;
+        self.dismissed_field = None;
     }
 
     /// Scrolls the loom pattern grid by whole rows.
@@ -332,6 +436,107 @@ mod tests {
         state.anvil_focused = false;
         assert!(!state.edit_text_key(KeyboardKey::Home, false, false));
         assert_eq!(state.field_caret(), None);
+    }
+
+    #[test]
+    fn a_held_press_keeps_the_keyboard_until_release() {
+        let mut state = ScreenState {
+            anvil_focused: true,
+            ..ScreenState::default()
+        };
+        let open = state.keyboard_activation();
+        assert!(open.is_some());
+        state.press_text_field(false, [0.0; 2]);
+        // Clicking a slot also takes the anvil name's focus.
+        state.anvil_focused = false;
+        assert_eq!(state.keyboard_activation(), open);
+        state.release_text_field(false);
+        assert_eq!(state.keyboard_activation(), None);
+
+        state.anvil_focused = true;
+        state.press_text_field(true, [0.0; 2]);
+        state.release_text_field(true);
+        assert!(
+            state
+                .keyboard_activation()
+                .is_some_and(|next| Some(next) != open)
+        );
+    }
+
+    #[test]
+    fn a_cancelled_press_refocuses_the_anvil_name_only_for_a_software_keyboard() {
+        for software_keyboard in [false, true] {
+            let mut state = ScreenState {
+                anvil_focused: true,
+                ..ScreenState::default()
+            };
+            state.press_text_field(false, [0.0; 2]);
+            state.anvil_focused = false;
+            state.cancel_press(software_keyboard);
+            assert_eq!(state.keyboard_activation().is_some(), software_keyboard);
+        }
+    }
+
+    #[test]
+    fn a_drag_or_cancelled_press_leaves_the_keyboard_as_it_was() {
+        let mut state = ScreenState {
+            search_focused: true,
+            ..ScreenState::default()
+        };
+        let open = state.keyboard_activation();
+        state.press_text_field(false, [0.0; 2]);
+        // Returning to the start does not turn a drag back into a tap.
+        state.move_text_field_press([0.0, ui::TOUCH_DRAG_DISTANCE + 1.0]);
+        state.move_text_field_press([0.0; 2]);
+        state.release_text_field(false);
+        assert_eq!(state.keyboard_activation(), open);
+        state.press_text_field(false, [0.0; 2]);
+        state.cancel_text_field_press();
+        assert_eq!(state.keyboard_activation(), open);
+        state.press_text_field(false, [0.0; 2]);
+        state.release_text_field(false);
+        state.press_text_field(true, [0.0; 2]);
+        state.cancel_text_field_press();
+        assert_eq!(state.keyboard_activation(), None);
+    }
+
+    #[test]
+    fn a_drag_that_focuses_an_editor_or_crosses_its_edge_is_no_tap() {
+        let mut state = ScreenState::default();
+        state.press_text_field(true, [0.0; 2]);
+        state.search_focused = true;
+        state.cancel_text_field_press();
+        assert_eq!(state.keyboard_activation(), None);
+        state.press_text_field(true, [0.0; 2]);
+        state.release_text_field(false);
+        assert_eq!(state.keyboard_activation(), None);
+        state.press_text_field(true, [0.0; 2]);
+        state.release_text_field(true);
+        let open = state.keyboard_activation();
+        assert!(open.is_some());
+        state.press_text_field(false, [0.0; 2]);
+        state.release_text_field(true);
+        assert_eq!(state.keyboard_activation(), open);
+    }
+
+    #[test]
+    fn turning_a_book_page_keeps_the_keyboard_dismissed_until_the_title_prompt() {
+        let mut state = ScreenState {
+            book: Some(crate::ui_runtime::book_screen::BookState::new(
+                crate::ui_runtime::book_screen::BookSource::Held(0),
+                vec!["one".into(), "two".into()],
+                true,
+                String::new(),
+                String::new(),
+            )),
+            ..ScreenState::default()
+        };
+        state.press_text_field(false, [0.0; 2]);
+        state.release_text_field(false);
+        assert!(state.book.as_mut().unwrap().turn(1));
+        assert_eq!(state.keyboard_activation(), None);
+        state.book.as_mut().unwrap().signing = true;
+        assert!(state.keyboard_activation().is_some());
     }
 
     #[test]

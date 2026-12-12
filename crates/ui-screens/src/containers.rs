@@ -223,6 +223,19 @@ impl ContainerScreen {
                 for flag in kind.flags {
                     context = context.with_flag(flag, true);
                 }
+                if source.player().inventory.ledger().window_kind()
+                    == Some(protocol::WindowKind::VirtualContainer)
+                {
+                    context = virtual_container_context(
+                        context,
+                        source
+                            .player()
+                            .inventory
+                            .ledger()
+                            .storage_slot_count()
+                            .unwrap_or(1),
+                    );
+                }
                 if furnace_book::active(source.player()) {
                     context = furnace_book::context(context);
                 }
@@ -763,7 +776,14 @@ pub fn screen_data(
                 .map(|index| {
                     let slot = first + index as u8;
                     match ledger.target_stack(InventoryTarget::Craft(slot)) {
-                        Some(stack) => cells.cell(Some(stack), icon(index), None),
+                        Some(stack) => {
+                            let bar = frame
+                                .ui_durability
+                                .get(usize::from(slot))
+                                .copied()
+                                .flatten();
+                            cells.cell(Some(stack), icon(index), bar)
+                        }
                         None => match ledger.crafting_ghost_stack(slot) {
                             Some(ghost) => ghost_cell(cells.cell(Some(ghost), icon(index), None)),
                             None => cells.cell(None, icon(index), None),
@@ -837,6 +857,8 @@ pub fn screen_data(
 #[cfg(test)]
 mod auto_place_tests;
 #[cfg(test)]
+mod crafting_grid_tests;
+#[cfg(test)]
 mod empty_cells_tests;
 #[cfg(test)]
 mod press_drop_tests;
@@ -905,6 +927,28 @@ fn station_cell<'a>(
 
 /// The button the pack's close (X) controls press, as `$close_button_to_button_id`.
 const CLOSE_BUTTON: &str = "button.menu_exit";
+
+/// Context flags (`$container_size` and `$container_rows_1..6`) that `virtual_container_screen`
+/// reads to size its desktop panel and grid. Every row flag is set explicitly because an unset
+/// `$flag` is truthy in JSON-UI `requires` blocks.
+fn virtual_container_context(mut context: json_ui::Context, slots: usize) -> json_ui::Context {
+    use json_ui::vanilla::Variable;
+    const ROW_FLAGS: [Variable; 6] = [
+        Variable::ContainerRows1,
+        Variable::ContainerRows2,
+        Variable::ContainerRows3,
+        Variable::ContainerRows4,
+        Variable::ContainerRows5,
+        Variable::ContainerRows6,
+    ];
+    let slots = slots.clamp(1, protocol::MAX_VIRTUAL_CONTAINER_SLOTS);
+    let rows = slots.div_ceil(9).clamp(1, ROW_FLAGS.len());
+    context = context.with_var(Variable::ContainerSize.key(), Value::from(slots));
+    for (index, variable) in ROW_FLAGS.iter().enumerate() {
+        context = context.with_flag(variable.key(), index + 1 == rows);
+    }
+    context
+}
 
 /// The classic survival layout on desktop: no recipe book, no creative tabs.
 fn survival_globals(data: &mut DataSource, title: &str) {

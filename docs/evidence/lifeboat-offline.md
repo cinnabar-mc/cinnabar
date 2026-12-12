@@ -10,7 +10,7 @@ no errors because the incorrect internal ID was valid.
 
 | Rule | Behaviour |
 | --- | --- |
-| Remote baseline | Register built-in vanilla blocks. Admit vanilla data-driven blocks only from the server's definitions. |
+| Remote baseline | Register built-in vanilla blocks. Admit vanilla data-driven blocks only from the server's definitions. Definitions without a menu category only add components to built-in blocks. |
 | Name order | Sort all admitted block types by unsigned FNV-1 64 name hash, then name. |
 | State order | Preserve each admitted type's canonical permutation order. |
 | Carrier identity | Keep complete carrier IDs stable; translate the session's sequential IDs in both directions. |
@@ -18,13 +18,13 @@ no errors because the incorrect internal ID was valid.
 | Hashed mode | Preserve all hash bits; sequential admission does not renumber hashes. |
 | Inventory identity | Retain raw stack descriptors for protocol roundtrips; resolve wire IDs when selecting visuals or predicting placement. |
 
-The pinned `behavior_pack/blocks` contains 98 data-driven vanilla definitions,
-covering 1,417 canonical states. Omitting them removes 1,181 states before air.
-The metadata is bound to the complete registry digest, including definitions
+At the captured protocol 2193, omitting the 98 data-driven vanilla blocks and
+their 1,417 canonical states removed 1,181 states before air. The current
+metadata is bound to the complete registry digest, including definitions
 whose carrier visuals are reserved. Its generator and reproduction command are
 documented in `tools/registrygen/cmd/serverdefined/README.md`.
 
-Captured remote terrain agrees with the admitted palette:
+Captured protocol 2193 terrain agrees with the palette admitted at that version:
 
 | Wire ID | Resolved block |
 | --- | --- |

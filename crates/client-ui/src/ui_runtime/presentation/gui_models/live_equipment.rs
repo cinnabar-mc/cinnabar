@@ -10,7 +10,7 @@ use ui::IconRef;
 
 #[derive(Default)]
 pub(in super::super) struct LiveEquipment {
-    pub(super) input: Option<AttachableAnimationInput<'static>>,
+    pub(in super::super) input: Option<AttachableAnimationInput<'static>>,
     /// A successful inactive draw suppresses the ordinary preview fallback.
     pub(super) hands: [Option<Vec<HeldLayer>>; 2],
     pub(in super::super) pages: Vec<UiTexturePage>,
@@ -87,6 +87,17 @@ impl UiPresentationRuntime {
                 &mut budget,
             )?;
             if selected.from_pack && !self.player_preview_gear.show_custom_item_models {
+                return None;
+            }
+            // A held helmet draws as its item, not as the armor it would be when worn. A
+            // declared wearable slot makes the model armor, as it does in the world.
+            let wearable = self.gui_models.trim_icons.wearable_slot(&item.identifier);
+            if !selected
+                .binding
+                .category
+                .with_wearable_slot(wearable)
+                .draws_in_hand()
+            {
                 return None;
             }
             let assets = self

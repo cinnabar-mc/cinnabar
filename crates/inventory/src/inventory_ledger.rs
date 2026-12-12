@@ -10,6 +10,9 @@ mod admission;
 mod armor_damage;
 #[cfg(test)]
 mod armor_damage_tests;
+mod armor_equip;
+#[cfg(test)]
+mod armor_equip_tests;
 mod auto_craft;
 #[cfg(test)]
 pub(crate) use auto_craft::take_source_validations;
@@ -76,8 +79,10 @@ mod screens_tests;
 #[cfg(test)]
 mod server_menu_tests;
 mod validation;
+mod virtual_container;
 mod windows;
 
+pub use armor_equip::ArmorEquipPreview;
 use cells::{Cell, CellSurface, Cells};
 pub use crafting::{CraftGridCell, CraftSink, CraftingGrid, CreativeDestination, ShieldCraft};
 pub use distribute::{DistributeMode, DragDistribution, MAX_DISTRIBUTION_CELLS};
@@ -141,6 +146,8 @@ pub enum PlayerInventorySlot<'a> {
 #[derive(Debug, Clone)]
 struct StorageWindow {
     trade: Option<TradeState>,
+    /// Title of a server-managed virtual container; `None` for world-backed windows.
+    virtual_title: Option<std::sync::Arc<str>>,
     window_id: i32,
     window_type: i8,
     kind: protocol::WindowKind,
@@ -229,6 +236,10 @@ pub struct PlayerInventoryLedger {
     pending_world_drops: usize,
     /// Excess container opens awaiting a delivery acknowledgement, bounded like requests.
     pending_open_warnings: usize,
+    /// Queued virtual container close replies/rejections awaiting transport admission.
+    pending_virtual_closes: VecDeque<(u64, protocol::VirtualContainerCloseCause)>,
+    /// Sessions whose user close left through that queue and still awaits `Confirmed`.
+    unconfirmed_virtual_closes: VecDeque<u64>,
     next_request_id: i32,
     session_generation: u64,
     next_open_generation: u64,
@@ -281,6 +292,8 @@ impl Default for PlayerInventoryLedger {
             queue: VecDeque::new(),
             pending_world_drops: 0,
             pending_open_warnings: 0,
+            pending_virtual_closes: VecDeque::new(),
+            unconfirmed_virtual_closes: VecDeque::new(),
             next_request_id: -3,
             session_generation: 0,
             next_open_generation: 1,
@@ -436,7 +449,10 @@ impl PlayerInventoryLedger {
     /// Where the open window's container sits in the world.
     #[must_use]
     pub fn window_position(&self) -> Option<[i32; 3]> {
-        Some(self.storage.as_ref()?.position)
+        self.storage
+            .as_ref()
+            .filter(|storage| storage.virtual_title.is_none())
+            .map(|storage| storage.position)
     }
 
     /// The actor the open window belongs to, such as a mount's inventory.
@@ -632,6 +648,9 @@ impl PlayerInventoryLedger {
                 1,
             )));
         }
+        if let Some(close) = self.pending_virtual_close_packet()? {
+            return Ok(Some((close, 1)));
+        }
         if let Some(control) = self.pending_control_packet()? {
             return Ok(Some((control, 1)));
         }
@@ -681,6 +700,9 @@ impl PlayerInventoryLedger {
             self.pending_open_warnings -= 1;
             return true;
         }
+        if self.mark_virtual_close_enqueued() {
+            return true;
+        }
         if self.mark_control_enqueued(now_millis) {
             return true;
         }
@@ -710,6 +732,7 @@ impl PlayerInventoryLedger {
     /// rolls every one of them back.
     pub fn note_transport_pressure(&mut self, now_millis: u64) {
         if self.pending_open_warnings != 0
+            || !self.pending_virtual_closes.is_empty()
             || self.pending_control().is_some()
             || matches!(
                 self.personal,
@@ -758,6 +781,8 @@ impl PlayerInventoryLedger {
 
     pub fn transport_closed(&mut self) {
         self.controls = control::WindowControls::default();
+        self.pending_virtual_closes.clear();
+        self.unconfirmed_virtual_closes.clear();
         self.personal = None;
         self.abandon_requests(|_| true);
         self.confirmed.clear_result();

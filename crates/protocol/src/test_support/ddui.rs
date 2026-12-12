@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use crate::UiEvent;
 use crate::ui::ddui::{
-    DataDrivenUiEvent, DataStoreChange, DataValue, SCRIPT_STORE, ScriptedScreen,
-    ShowDataDrivenScreen,
+    DataDrivenUiEvent, DataPrimitive, DataStoreChange, DataStoreUpdate, DataValue, SCRIPT_STORE,
+    ScriptedScreen, ShowDataDrivenScreen,
 };
 
 fn map(entries: Vec<(&str, DataValue)>) -> DataValue {
@@ -119,7 +119,11 @@ pub fn custom_form_property() -> DataValue {
                 ),
                 control(
                     "textfield",
-                    vec![("label", text("A text field")), ("text", text("hello"))],
+                    vec![
+                        ("label", text("A text field")),
+                        ("text", text("hello")),
+                        ("disabled", DataValue::Bool(false)),
+                    ],
                 ),
                 control("spacer", vec![]),
                 control(
@@ -151,6 +155,43 @@ pub fn message_box_property() -> DataValue {
     ])
 }
 
+/// Creates the flat variable definitions for a scripted screen fixture.
+fn definitions(name: &str, value: DataValue, changes: &mut Vec<DataStoreChange>) {
+    let value = match value {
+        DataValue::None => return,
+        DataValue::Bool(value) => DataPrimitive::Bool(value),
+        DataValue::Int(value) => DataPrimitive::Number(value as f64),
+        DataValue::Number(value) => DataPrimitive::Number(value),
+        DataValue::String(value) => DataPrimitive::String(value),
+        DataValue::List(items) => {
+            definitions(
+                &format!("{name}.length"),
+                DataValue::Int(items.len() as i64),
+                changes,
+            );
+            for (index, value) in items.into_iter().enumerate() {
+                definitions(&format!("{name}[{index}]"), value, changes);
+            }
+            return;
+        }
+        DataValue::Map(entries) => {
+            for (key, value) in entries {
+                let child = match key.parse::<usize>() {
+                    Ok(index) if index.to_string() == key.as_ref() => format!("{name}[{index}]"),
+                    _ => format!("{name}.{key}"),
+                };
+                definitions(&child, value, changes);
+            }
+            return;
+        }
+    };
+    changes.push(DataStoreChange::Define(DataStoreUpdate {
+        variable_name: name.into(),
+        update_count: 1,
+        value,
+    }));
+}
+
 /// The store change and show request a server sends for `screen` with `property`.
 #[must_use]
 pub fn show_events(
@@ -159,13 +200,14 @@ pub fn show_events(
     data_instance_id: u32,
     property: DataValue,
 ) -> [UiEvent; 2] {
+    let mut changes = Vec::new();
+    definitions(
+        &format!("{SCRIPT_STORE}.{}", screen.property(Some(data_instance_id))),
+        property,
+        &mut changes,
+    );
     [
-        UiEvent::DataDrivenUi(DataDrivenUiEvent::Store(vec![DataStoreChange::Replace {
-            store: SCRIPT_STORE.into(),
-            property: screen.property(Some(data_instance_id)).into(),
-            update_count: 1,
-            value: property,
-        }])),
+        UiEvent::DataDrivenUi(DataDrivenUiEvent::Store(changes)),
         UiEvent::DataDrivenUi(DataDrivenUiEvent::Show(ShowDataDrivenScreen {
             screen_id: screen.screen_id().into(),
             form_id,

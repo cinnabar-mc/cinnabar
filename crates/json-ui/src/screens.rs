@@ -30,6 +30,7 @@ pub const ENGINE_SCREENS: &[&str] = &[
     Reference::ChestEnderChestScreen.as_str(),
     Reference::ChestBarrelScreen.as_str(),
     Reference::ChestShulkerBoxScreen.as_str(),
+    Reference::VirtualContainerVirtualContainerScreen.as_str(),
     Reference::FurnaceFurnaceScreen.as_str(),
     Reference::BlastFurnaceBlastFurnaceScreen.as_str(),
     Reference::SmokerSmokerScreen.as_str(),

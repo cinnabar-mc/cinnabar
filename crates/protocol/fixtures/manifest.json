@@ -10,15 +10,15 @@
     "name": "NetworkSettings",
     "file": "network_settings.bin",
     "id": 143,
-    "byte_length": 14,
-    "sha256": "7e1b4572e30817d3c1acdbd9d961d74172d01ee33c80e9694f46b866ac8381d6"
+    "byte_length": 15,
+    "sha256": "bfa7785dc9f651b420bf0c95309c35f10de8dec65eb9130ce4ef27c690f3997a"
   },
   {
     "name": "StartGame",
     "file": "start_game.bin",
     "id": 11,
     "byte_length": 270,
-    "sha256": "4d0652a0a84f3b99777f7e467cb4b5da3273ce282cb7e54268ec331f3ece21ed"
+    "sha256": "279dee280edc91f487aab9a5f4d9a734cbb41cc447de5d00f0b35c6e2df47093"
   },
   {
     "name": "LevelChunk",
@@ -289,8 +289,8 @@
     "name": "PlaySound",
     "file": "play_sound.bin",
     "id": 86,
-    "byte_length": 48,
-    "sha256": "cc4af4e7a3908051d149734c15ba6c3fb68b5c1c37210933429871e60cb2866b",
+    "byte_length": 50,
+    "sha256": "e0cb9752ea58df1832b8fba6faa15ad0914f74f2e3df5b5ad59d95e90abda3df",
     "wire_authority": "hashimthearab/gophertunnel",
     "wire_commit": "b725d82563e93308fd1f92d27da5e97301ad5040"
   },

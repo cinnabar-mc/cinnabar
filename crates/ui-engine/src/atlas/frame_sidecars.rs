@@ -18,6 +18,7 @@ pub(super) struct FrameSidecars {
     pack: Option<resource_pack::LayeredPackView>,
     vanilla: Option<Arc<dyn LocalPack>>,
     loaded: RefCell<BTreeMap<String, Option<Frames>>>,
+    local_loaded: RefCell<BTreeMap<String, Option<Frames>>>,
 }
 
 impl FrameSidecars {
@@ -29,7 +30,8 @@ impl FrameSidecars {
             inline: files
                 .iter()
                 .filter_map(|(path, bytes)| {
-                    Some((path.strip_suffix(".json")?.to_owned(), parse(bytes)?))
+                    let key = super::gui_sheet::canonical_key(path.strip_suffix(".json")?);
+                    Some((key.to_owned(), parse(bytes)?))
                 })
                 .collect(),
             pack,
@@ -46,6 +48,7 @@ impl FrameSidecars {
         if !same {
             self.vanilla = vanilla;
             self.loaded.get_mut().clear();
+            self.local_loaded.get_mut().clear();
         }
     }
 
@@ -58,24 +61,40 @@ impl FrameSidecars {
         );
     }
 
-    pub(super) fn get(&self, key: &str) -> Option<Frames> {
+    pub(super) fn clear_loaded(&mut self) {
+        self.loaded.get_mut().clear();
+    }
+
+    pub(super) fn get(&self, key: &str, allow_pack: bool) -> Option<Frames> {
+        if !allow_pack {
+            return Self::cache_lookup(&self.local_loaded, key, || self.local(key));
+        }
         if let Some(frames) = self.inline.get(key) {
             return Some(Arc::clone(frames));
         }
-        if let Some(frames) = self.loaded.borrow().get(key) {
+        Self::cache_lookup(&self.loaded, key, || {
+            self.pack
+                .as_ref()
+                .and_then(|pack| pack.read_capped(&format!("{key}.json"), MAX_PACK_TEXTURE_BYTES))
+                .and_then(|bytes| parse(&bytes))
+                .or_else(|| self.local(key))
+        })
+    }
+
+    fn cache_lookup(
+        cache: &RefCell<BTreeMap<String, Option<Frames>>>,
+        key: &str,
+        load: impl FnOnce() -> Option<Frames>,
+    ) -> Option<Frames> {
+        if let Some(frames) = cache.borrow().get(key) {
             return frames.clone();
         }
-        let found = self
-            .pack
-            .as_ref()
-            .and_then(|pack| pack.read_capped(&format!("{key}.json"), MAX_PACK_TEXTURE_BYTES))
-            .and_then(|bytes| parse(&bytes))
-            .or_else(|| self.local(key));
-        let mut loaded = self.loaded.borrow_mut();
-        if loaded.len() >= MAX_EXTRA {
-            loaded.pop_first();
+        let found = load();
+        let mut entries = cache.borrow_mut();
+        if entries.len() >= MAX_EXTRA {
+            entries.pop_first();
         }
-        loaded.insert(key.to_owned(), found.clone());
+        entries.insert(key.to_owned(), found.clone());
         found
     }
 
@@ -113,10 +132,10 @@ mod tests {
             )],
             None,
         );
-        let first = frames.get("textures/ui/noise").unwrap();
+        let first = frames.get("textures/ui/noise", true).unwrap();
         assert!(Arc::ptr_eq(
             &first,
-            &frames.get("textures/ui/noise").unwrap()
+            &frames.get("textures/ui/noise", true).unwrap()
         ));
     }
 
@@ -130,5 +149,67 @@ mod tests {
         ] {
             assert!(parse(bytes).is_none());
         }
+    }
+
+    #[test]
+    fn disabled_pack_lookup_caches_local_hits_and_misses_until_vanilla_changes() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct CountingVanilla {
+            reads: AtomicUsize,
+            present: bool,
+        }
+
+        impl LocalPack for CountingVanilla {
+            fn file_size(&self, path: &str) -> Option<u64> {
+                (self.present && path == "textures/ui/hotbar_0.json").then_some(64)
+            }
+
+            fn read(&self, path: &str, _: u64) -> Option<Vec<u8>> {
+                if self.present && path == "textures/ui/hotbar_0.json" {
+                    self.reads.fetch_add(1, Ordering::Relaxed);
+                    Some(br#"{"frames":[{"frame":{"x":0,"y":0},"duration":40}]}"#.to_vec())
+                } else {
+                    self.reads.fetch_add(1, Ordering::Relaxed);
+                    None
+                }
+            }
+        }
+
+        let mut frames = FrameSidecars::new(
+            &[(
+                "textures/ui/hotbar_0.json".into(),
+                br#"{"frames":[{"frame":{"x":12,"y":0},"duration":90}]}"#.to_vec(),
+            )],
+            None,
+        );
+        let v1 = Arc::new(CountingVanilla {
+            reads: AtomicUsize::new(0),
+            present: true,
+        });
+        frames.set_vanilla(Some(v1.clone()));
+
+        let hit = frames.get("textures/ui/hotbar_0", false).unwrap();
+        assert_eq!(hit[0].x, 0);
+        assert!(frames.get("textures/ui/hotbar_0", false).is_some());
+        assert_eq!(v1.reads.load(Ordering::Relaxed), 1);
+
+        // Missing vanilla key caches `None` without repeated reads and does not leak into pack cache.
+        assert!(frames.get("textures/ui/hotbar_1", false).is_none());
+        assert!(frames.get("textures/ui/hotbar_1", false).is_none());
+        assert_eq!(v1.reads.load(Ordering::Relaxed), 1);
+        assert!(frames.loaded.borrow().is_empty());
+
+        // Pack frames remain untouched and selectable when allow_pack becomes true.
+        let pack_hit = frames.get("textures/ui/hotbar_0", true).unwrap();
+        assert_eq!(pack_hit[0].x, 12);
+
+        // Changing vanilla source invalidates local cache.
+        let v2 = Arc::new(CountingVanilla {
+            reads: AtomicUsize::new(0),
+            present: false,
+        });
+        frames.set_vanilla(Some(v2));
+        assert!(frames.get("textures/ui/hotbar_0", false).is_none());
     }
 }

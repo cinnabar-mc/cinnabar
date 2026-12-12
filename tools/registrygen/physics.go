@@ -132,7 +132,7 @@ var reviewedPhysicsOverrides = []reviewedPhysicsOverride{
 	{Name: "minecraft:ladder", Behavior: behaviorClimbable, StateCount: 6, BoundingBox: "block", DragonflyTypes: "block.Ladder,world.unknownBlock"},
 	{Name: "minecraft:lava", Behavior: behaviorLava, StateCount: 16, BoundingBox: "empty", DragonflyTypes: "block.Lava"},
 	{Name: "minecraft:powder_snow", Behavior: behaviorPowderSnow, StateCount: 1, BoundingBox: "empty", DragonflyTypes: "world.unknownBlock"},
-	{Name: "minecraft:scaffolding", Behavior: behaviorScaffolding, StateCount: 16, BoundingBox: "block", DragonflyTypes: "world.unknownBlock"},
+	{Name: "minecraft:scaffolding", Behavior: behaviorScaffolding, StateCount: 32, BoundingBox: "block", DragonflyTypes: "world.unknownBlock"},
 	{Name: "minecraft:slime", Behavior: behaviorSlime, StateCount: 1, BoundingBox: "block", DragonflyTypes: "block.Slime"},
 	{Name: "minecraft:soul_sand", Behavior: behaviorSoulSand, StateCount: 1, BoundingBox: "block", DragonflyTypes: "block.SoulSand"},
 	// UNVERIFIED against the pinned sources: state count (growth 0-7), bounding box and the
@@ -502,7 +502,7 @@ func encodePhysicsRegistry(breg []byte, records []PhysicsRecord, expectedCount i
 }
 
 // encodePhysicsRegistryForProtocol stamps an explicit wire protocol so the
-// protocol-2225 projection can bind its own identity space without mutating
+// protocol-2259 projection can bind its own identity space without mutating
 // the shared protocol-1001 constants or its byte-reproducible output.
 func encodePhysicsRegistryForProtocol(breg []byte, records []PhysicsRecord, expectedCount int, protocol uint32) ([]byte, error) {
 	if len(records) != expectedCount {
@@ -534,7 +534,7 @@ func encodePhysicsRegistryForProtocol(breg []byte, records []PhysicsRecord, expe
 		encoded = binary.LittleEndian.AppendUint32(encoded, record.SequentialID)
 		encoded = binary.LittleEndian.AppendUint32(encoded, record.NetworkHash)
 		support := uint8(0)
-		if protocol == v2225BlockProtocol {
+		if protocol == v2259BlockProtocol {
 			support = uint8(record.MovementSemantics)
 		}
 		encoded = append(encoded, byte(len(record.Boxes)), record.Flags, byte(record.SurfaceResponse), support)

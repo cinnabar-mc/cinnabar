@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
 use super::SkinRaster;
-use bedrock_protocol_1_26_60::enums::{PersonaAnimatedTextureType, PersonaAnimationExpression};
+use bedrock_protocol_1_26_70::enums::{PersonaAnimatedTextureType, PersonaAnimationExpression};
 #[cfg(test)]
-use bedrock_protocol_1_26_60::types::AnimatedImageData;
+use bedrock_protocol_1_26_70::types::AnimatedImageData;
 
 use crate::MAX_PLAYER_LIST_SKIN_BYTES;
 
@@ -73,8 +73,8 @@ pub(super) fn normalize<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bedrock_protocol_1_26_60::types::SkinImage;
-    use bedrock_protocol_1_26_60::wire;
+    use bedrock_protocol_1_26_70::types::SkinImage;
+    use bedrock_protocol_1_26_70::wire;
 
     /// Adapts player-list fixture atlases to the shared borrowed animation input.
     fn normalize(images: &[AnimatedImageData], retained: &mut usize) -> Arc<[SkinAnimation]> {

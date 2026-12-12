@@ -15,7 +15,6 @@ const MAX_TOTAL_SOURCE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_PROVENANCE_SOURCES: usize = 128;
 // The classic icons sheet is 256x256; every other reviewed source is smaller.
 const MAX_SOURCE_IMAGE_SIDE: u32 = 256;
-const PINNED_PROTOCOL: u32 = 2225;
 const PINNED_PACK_RELATIVE_PATH: &str = "resource_pack";
 const PINNED_ARTIFACT_POLICY: &str = "official-mojang-download-local-only";
 
@@ -66,7 +65,7 @@ struct SourceRecord {
 pub enum HudCompileError {
     #[error("HUD source manifest exceeds the {maximum}-byte bound")]
     SourceManifestTooLarge { maximum: usize },
-    #[error("HUD source manifest is not the reviewed protocol-2225 identity: {detail}")]
+    #[error("HUD source manifest is not the reviewed target identity: {detail}")]
     SourceManifestIdentity { detail: Box<str> },
     #[error("reviewed HUD source {path} could not be read: {source}")]
     SourceRead {
@@ -97,7 +96,7 @@ pub fn compile_hud_assets(
     let source_manifest_sha256: [u8; 32] = Sha256::digest(&canonical_manifest).into();
     if source_manifest_sha256 != hud_source_manifest_sha256() {
         return Err(HudCompileError::SourceManifestIdentity {
-            detail: "manifest bytes differ from assets/hud-source-v2225.json".into(),
+            detail: "manifest bytes differ from assets/hud-source-v2259.json".into(),
         });
     }
     let manifest =
@@ -270,7 +269,7 @@ fn validate_manifest_contract(manifest: &SourceManifest) -> Result<(), HudCompil
         || manifest.archive.as_ref() != pinned.archive.as_ref()
         || manifest.url.as_ref() != pinned.url.as_ref()
         || manifest.archive_sha256.as_ref() != pinned.sha256.as_ref()
-        || manifest.protocol != PINNED_PROTOCOL
+        || manifest.protocol != assets::active_content_registry_protocol()
         || manifest.pack_relative_path.as_ref() != PINNED_PACK_RELATIVE_PATH
         || manifest.artifact_policy.as_ref() != PINNED_ARTIFACT_POLICY
         || manifest.sources.len() > MAX_PROVENANCE_SOURCES

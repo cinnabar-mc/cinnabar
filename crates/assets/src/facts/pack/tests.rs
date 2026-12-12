@@ -94,7 +94,7 @@ fn pack_rules_preserve_legacy_selector_membership_and_indices() {
             "{name}"
         );
     }
-    for row in include_str!("../../../data/vanilla-pack-vocabulary-1.26.60.tsv").lines() {
+    for row in include_str!("../../../data/vanilla-pack-vocabulary-1.26.70.tsv").lines() {
         let (domain, key) = row.split_once('\t').unwrap();
         if domain != "terrain_texture" {
             continue;
@@ -104,7 +104,7 @@ fn pack_rules_preserve_legacy_selector_membership_and_indices() {
             "red_flower" => Some(TextureSelector::Flower),
             "sapling" => Some(TextureSelector::Sapling),
             "repeater_up" | "comparator_up" => Some(TextureSelector::Powered),
-            "frosted_ice" => Some(TextureSelector::FrostedIce),
+            "brittle_ice" | "frosted_ice" => Some(TextureSelector::FrostedIce),
             "wheat" => Some(TextureSelector::Wheat),
             "melon_stem" | "pumpkin_stem" => Some(TextureSelector::Stem),
             "carrots" | "potatoes" | "beetroot" => Some(TextureSelector::CropStages),
@@ -139,7 +139,7 @@ fn pack_rules_preserve_legacy_selector_membership_and_indices() {
 
 #[test]
 fn pack_rules_preserve_alpha_and_leather_sprite_membership() {
-    for row in include_str!("../../../data/vanilla-pack-vocabulary-1.26.60.tsv").lines() {
+    for row in include_str!("../../../data/vanilla-pack-vocabulary-1.26.70.tsv").lines() {
         let (domain, key) = row.split_once('\t').unwrap();
         if domain == "terrain_texture" {
             assert_eq!(
@@ -201,7 +201,7 @@ fn generated_material_states_cover_the_pack_without_stale_aliases() {
         .map(|name| name.strip_suffix(".skinning").unwrap_or(name))
         .collect();
     // The pack references this material, but its declaration is still unavailable.
-    let missing = BTreeSet::from(["cushion"]);
+    let missing = BTreeSet::from(["cushion", "ice_ball"]);
     assert!(missing.is_subset(&expected), "stale material exception");
     assert_eq!(
         material_states()
@@ -241,7 +241,7 @@ fn pack_rules_reject_a_listed_provisional_material() {
 #[test]
 fn pack_rules_preserve_material_alias_rasters() {
     let mut names = BTreeSet::new();
-    for row in include_str!("../../../data/vanilla-pack-vocabulary-1.26.60.tsv").lines() {
+    for row in include_str!("../../../data/vanilla-pack-vocabulary-1.26.70.tsv").lines() {
         let (domain, name) = row.split_once('\t').unwrap();
         if domain == "material" {
             names.insert(name);
@@ -277,7 +277,7 @@ fn pack_rules_preserve_material_alias_rasters() {
 
 #[test]
 fn pack_rules_preserve_actor_egg_renames_and_item_precedence() {
-    for actor in include_str!("../../../../protocol/data/retail_actors_1_26_60.txt").lines() {
+    for actor in include_str!("../../../../protocol/data/retail_actors_1_26_70.txt").lines() {
         let old = match actor {
             "minecraft:evocation_illager" => "minecraft:evoker",
             "minecraft:tropicalfish" => "minecraft:tropical_fish",

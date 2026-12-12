@@ -2,19 +2,19 @@
 
 use std::time::Duration;
 
-use bedrock_protocol_1_26_60::enums::{
+use bedrock_protocol_1_26_70::enums::{
     ConnectionDisconnectFailReason, PlayStatusType, ServerboundLoadingScreenType,
 };
-use bedrock_protocol_1_26_60::packets::{
+use bedrock_protocol_1_26_70::packets::{
     self, ChunkRadiusUpdated, ClientCacheBlobStatus, ClientCacheMissResponse, ClientCacheStatus,
     Disconnect, ItemRegistry, LevelChunk, NetworkStackLatency, PacketId, PlayStatus,
     ServerboundLoadingScreen, SetLocalPlayerAsInitialized, SetTime, StartGame,
 };
-use bedrock_protocol_1_26_60::types::{
+use bedrock_protocol_1_26_70::types::{
     ActorRuntimeID, ChunkPos, DimensionType, DisconnectMessages, ItemData, MissingBlobData,
     SubChunkMetadata,
 };
-use bedrock_protocol_1_26_60::wire::{self, Encode};
+use bedrock_protocol_1_26_70::wire::{self, Encode};
 use bridge::contract::{KIND_BATCH, KIND_CONNECT, KIND_DISCONNECT, KIND_HANDOFF, KIND_TRANSFER};
 use bytes::{BufMut, Bytes, BytesMut};
 use futures::{SinkExt, StreamExt};

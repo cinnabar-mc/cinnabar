@@ -151,12 +151,13 @@ fn a_non_finite_slider_value_still_paints_the_form() {
                 server_tick: None,
                 event: protocol::UiEvent::DataDrivenUi(DataDrivenUiEvent::Store(vec![
                     DataStoreChange::Update(DataStoreUpdate {
-                        store: protocol::ddui::SCRIPT_STORE.into(),
-                        property: ScriptedScreen::CustomForm.property(Some(7)).into(),
-                        path: "layout[4].value".into(),
+                        variable_name: format!(
+                            "minecraft.custom_form_data_7.{}",
+                            "layout[4].value"
+                        )
+                        .into(),
                         value: DataPrimitive::Number(f64::NAN),
-                        property_update_count: 1,
-                        path_update_count: 1,
+                        update_count: 2,
                     }),
                 ])),
             },

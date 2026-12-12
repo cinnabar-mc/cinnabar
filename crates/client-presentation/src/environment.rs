@@ -30,6 +30,8 @@ pub struct EnvironmentContext {
     pub camera_profile: Option<fog::BiomeProfileIndex>,
     pub profile_route: Option<std::sync::Arc<EnvironmentProfileRoute>>,
     pub default_fog: Option<fog::FogProfileIndex>,
+    /// The server's fog identifiers, lowest first, drawn above the biome fog.
+    pub server_fog: std::sync::Arc<[std::sync::Arc<str>]>,
     /// Known precipitation-admitting cells in the native weather/fog lattice.
     pub precipitation_sample_count: Option<usize>,
     pub render_distance_blocks: Option<f32>,

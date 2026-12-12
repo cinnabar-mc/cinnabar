@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use bedrock_protocol_1_26_60::packets::{
+use bedrock_protocol_1_26_70::packets::{
     BlockEvent, ClientboundMapItemData, ContainerOpen, OpenSign,
 };
 
