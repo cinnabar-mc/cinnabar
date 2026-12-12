@@ -26,11 +26,14 @@ impl ActorPositionUpdate {
 }
 
 impl LocalPhysicsController {
-    /// Explicit teleports supersede prior placements while preserving the other replay controls.
+    /// Explicit teleports supersede prior placements and ground writes while preserving the
+    /// other replay controls.
     pub(in crate::movement) fn discard_server_actor_positions(&mut self) {
         self.actor_position_pending = None;
+        self.server_ground_pending = None;
         for frame in &mut self.controller_history {
             frame.actor_position = None;
+            frame.server_ground = None;
         }
     }
 
@@ -70,24 +73,20 @@ impl LocalPhysicsController {
         };
         update.apply(state);
         self.network_height = Some(update.height);
-        if let Some(lerp) = &mut self.movement_lerp {
-            lerp.supersede_ground_write();
-        }
+        self.server_ground_pending = None;
         self.previous_position = update.feet;
         self.actor_position_pending = Some(update);
         self.anchor_state.note_hard_anchor();
     }
 
-    /// Adopts the ground flag of a server move that sets no position, superseding the
-    /// ground write of an ease still in flight.
+    /// Adopts the ground flag of a server move that places nothing at once, and retains its
+    /// next-tick replay boundary.
     pub fn apply_server_ground(&mut self, on_ground: bool) {
         let Some(state) = self.state.as_mut() else {
             return;
         };
         state.on_ground = on_ground;
-        if let Some(lerp) = &mut self.movement_lerp {
-            lerp.supersede_ground_write();
-        }
+        self.server_ground_pending = Some(on_ground);
     }
 }
 

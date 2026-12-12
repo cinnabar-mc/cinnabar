@@ -162,6 +162,7 @@ impl LocalPhysicsController {
             .find(|frame| frame.tick == tick)
         {
             frame.actor_position = None;
+            frame.server_ground = None;
         }
     }
 

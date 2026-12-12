@@ -505,10 +505,16 @@ fn retained_teleport_cancels_active_and_recorded_easing() {
     }
 }
 
-/// A packet ground write applies at its boundary when a held jump is replayed.
+/// A packet ground write applies at its boundary when a held jump is replayed, whether the
+/// correction arrives before or after the tick it precedes.
 #[test]
 fn replay_restores_packet_ground_write_before_held_jump() {
-    for packet_ground in [true, false] {
+    for (mode, packet_ground) in [
+        (protocol::MovePlayerMode::Normal, true),
+        (protocol::MovePlayerMode::Normal, false),
+        (protocol::MovePlayerMode::Rotation, true),
+        (protocol::MovePlayerMode::Rotation, false),
+    ] {
         let (mut movement, mut physics, _, _) = owners();
         let start = [0.5, 12.620_01, 0.5];
         physics.reanchor_network_position(start, 100, false);
@@ -524,27 +530,34 @@ fn replay_restores_packet_ground_write_before_held_jump() {
         movement.enqueue_completed_physics(anchor.clone()).unwrap();
         let mut packet = normal_move(anchor.position);
         if let CommittedControlEvent::MovePlayer { movement, .. } = &mut packet {
+            movement.mode = mode;
             movement.on_ground = packet_ground;
         }
         apply(&mut movement, &mut physics, packet);
+        let correction = crate::movement::PhysicsAnchor {
+            network_position: anchor.position,
+            tick: anchor.tick,
+            on_ground: !packet_ground,
+            velocity: Some(anchor.velocity),
+        };
+        let rewind = |movement: &mut MovementTicker, physics: &mut LocalPhysicsController| {
+            crate::movement::reconcile_physics_anchor(
+                movement,
+                physics,
+                correction,
+                PhysicsCorrectionMode::ReplayIfRetained,
+                &Floor,
+            )
+            .unwrap();
+        };
+        rewind(&mut movement, &mut physics);
+        assert_eq!(physics.state().unwrap().on_ground, packet_ground);
         let frame = physics.advance(simulation_clock::TICK_DURATION, input, &Floor);
         assert!(frame.blocked.is_none());
         let live = frame.samples[0].clone();
         assert_eq!(live.velocity[1] > 0.0, packet_ground);
         movement.enqueue_completed_physics(live.clone()).unwrap();
-        crate::movement::reconcile_physics_anchor(
-            &mut movement,
-            &mut physics,
-            crate::movement::PhysicsAnchor {
-                network_position: anchor.position,
-                tick: anchor.tick,
-                on_ground: !packet_ground,
-                velocity: Some(anchor.velocity),
-            },
-            PhysicsCorrectionMode::ReplayIfRetained,
-            &Floor,
-        )
-        .unwrap();
+        rewind(&mut movement, &mut physics);
         assert_near(physics.network_position().unwrap(), live.position);
         let sent = sent_inputs(&mut movement);
         assert_eq!(

@@ -54,6 +54,8 @@ pub(super) struct ControllerFrame {
     pub jump_repeated: bool,
     pub ride_delta: Option<[f32; 3]>,
     pub actor_position: Option<super::actor_move::ActorPositionUpdate>,
+    /// A server ground flag adopted after `actor_position` and before this tick.
+    pub server_ground: Option<bool>,
     /// The Normal-mode `MovePlayer` ease this tick started with, which replay steps again.
     pub movement_lerp: Option<super::movement_lerp::MovementLerp>,
     /// Native height used by this tick's interpolation and completed sample.
@@ -96,8 +98,11 @@ impl ControllerFrame {
             self.network_height = Some(position.height);
             anchor_state.note_hard_anchor();
         }
+        if let Some(on_ground) = self.server_ground {
+            state.on_ground = on_ground;
+        }
         if let Some(lerp) = self.movement_lerp {
-            lerp.replay(state, &mut self.network_height);
+            lerp.step(state, &mut self.network_height);
         }
         input.no_clip = self.intent.no_clip;
         let previous_sprinting = input.sprinting;
