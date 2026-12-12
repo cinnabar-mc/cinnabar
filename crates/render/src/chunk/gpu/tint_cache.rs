@@ -6,12 +6,15 @@
 //!
 //! A compute pass bakes entry `quad` of the cache, with the same shader code the vertex stage
 //! would run, for the quads of every allocation uploaded since the last bake: the gamma RGB bits
-//! and 1 in `w` when the face takes the blend, zero otherwise. Vertex programs only read the
-//! cache and compute the blend themselves for any zero entry. An allocation whose bake cannot
-//! run has its entries cleared instead, so a reused quad slot never shows its previous
-//! occupant's tint. Replacing the cache, or any buffer the blend reads besides the arena streams
-//! uploaded with each allocation, rebakes every resident allocation. Every cache allocation is
-//! optional: without one, the opaque group binds a view whose single entry is never valid.
+//! and 1 in `w` when the face takes the blend, zero otherwise. Cached vertex programs read the
+//! cache and draw a zero entry untinted, so they are selected only while a complete cache is
+//! bound ([`TintCacheState::covers`]); every other frame takes the uncached program, which
+//! computes the blend itself. An allocation whose bake cannot run has its entries cleared
+//! instead, so a reused quad slot never shows its previous occupant's tint. Replacing the cache,
+//! or any buffer the blend reads besides the arena streams uploaded with each allocation,
+//! rebakes every resident allocation. Every cache allocation is optional: without one, the
+//! opaque group binds a view whose single entry is never valid and draws take the uncached
+//! program.
 
 use super::tint_bake_plan::{self as plan, ENTRY_BYTES, Job};
 use crate::queue_writes::ProfiledQueue as _;
@@ -358,8 +361,20 @@ impl TintCacheState {
         self.cache.as_ref().map(|cache| cache.buffer.id())
     }
 
+    /// Whether a cache is bound that can hold an entry for every one of `quad_capacity`
+    /// quads. The cached vertex program draws a miss untinted, so draws may select it only
+    /// while this holds; a missing cache (the never-valid alias below), a failed allocation
+    /// and a capacity past what one buffer may hold all select the uncached program instead,
+    /// whose quads beyond the cache still compute their blend.
+    pub(in crate::chunk) fn covers(&self, quad_capacity: usize) -> bool {
+        self.cache
+            .as_ref()
+            .is_some_and(|cache| cache.entries >= quad_capacity as u64)
+    }
+
     /// The cache, or else the fallback record at the head of `biome_buffer` as one entry that is
-    /// never valid, so every quad computes its tint and terrain never depends on the cache.
+    /// never valid. The alias only fills the cached layout's slot while draws take the uncached
+    /// program ([`Self::covers`]), so terrain never depends on the cache.
     pub(in crate::chunk) fn binding<'a>(&'a self, biome_buffer: &'a Buffer) -> BindingResource<'a> {
         match &self.cache {
             Some(cache) => cache.buffer.as_entire_binding(),
@@ -585,8 +600,8 @@ pub(in crate::chunk) fn tint_bake_owed(arena: Option<Res<crate::chunk::ChunkGpuA
 }
 
 /// Bakes the owed entries one dispatch and the job buffer reach ahead of every camera pass,
-/// and clears the rest and any whose bake cannot be recorded, so the vertex stage computes them
-/// until they bake. It only writes jobs into the persistent buffer and records the dispatch.
+/// and clears the rest and any whose bake cannot be recorded, so they draw untinted until they
+/// bake. It only writes jobs into the persistent buffer and records the dispatch.
 pub(in crate::chunk) fn record_tint_bake(
     arena: Option<ResMut<crate::chunk::ChunkGpuArena>>,
     pipeline: Option<Res<TintBakePipeline>>,
@@ -938,6 +953,44 @@ mod tests {
         assert_eq!(state.wanted_jobs, 300);
         state.owe_growth(40, 256);
         assert_eq!(state.wanted_jobs, 0, "a drained backlog owes no growth");
+    }
+
+    #[test]
+    fn only_a_complete_cache_covers_the_arena() {
+        let fixture = BakeFixture::new();
+        let absent = TintCacheState::default();
+        assert!(
+            !absent.covers(0),
+            "without a cache the alias binds and draws take the uncached program"
+        );
+        let state = fixture.state();
+        assert!(state.covers(64), "one entry per prepared quad");
+        assert!(
+            !state.covers(65),
+            "a quad past the last entry can never bake and must stay uncached"
+        );
+        let capped = plan::entry_count(usize::MAX, &fixture.device.limits());
+        let mut clipped = TintCacheState::default();
+        clipped.prepare(
+            &fixture.device,
+            usize::MAX,
+            TintInputs {
+                materials: fixture.tables[2].id(),
+                biome_tints: fixture.tables[4].id(),
+                biome_tint_table: ChunkBiomeTintResourceIdentity {
+                    pointer: 1,
+                    table: meshing::ChunkBiomeTintIdentity::new(1, 1),
+                },
+            },
+        );
+        assert!(
+            clipped.covers(capped as usize),
+            "the entries one buffer may hold cover that many quads"
+        );
+        assert!(
+            !clipped.covers(usize::MAX),
+            "a capacity past the buffer limit leaves quads uncovered"
+        );
     }
 
     #[test]

@@ -199,6 +199,10 @@ pub(in crate::chunk) fn queue_chunks(
             }),
     );
     let frame_probe = &frame_probe.scope();
+    // Cached cube programs draw a cache miss untinted, so they are selected only while the
+    // bind group prepared above binds a cache holding every quad the arena can address;
+    // a missing, failed or incomplete cache draws the program that computes the blend.
+    let tint_cache = pipeline.tint_cache && arena.tint_cache.covers(arena.quad_capacity);
     for (view_entity, view_main_entity, view, visible_entities, msaa, enhanced, extracted_camera) in
         &views
     {
@@ -212,6 +216,12 @@ pub(in crate::chunk) fn queue_chunks(
             msaa: *msaa,
             hdr: extracted_camera.hdr,
             enhanced: enhanced.is_some(),
+            tint_cache,
+        };
+        // Model and liquid programs never read the cache and keep one pipeline either way.
+        let plain_key = ChunkPipelineKey {
+            tint_cache: false,
+            ..key
         };
         let Ok(pipeline_id) = pipeline.variants.specialize(&pipeline_cache, key) else {
             continue;
@@ -219,12 +229,15 @@ pub(in crate::chunk) fn queue_chunks(
         let Ok(solid_pipeline_id) = pipeline.solid_variants.specialize(&pipeline_cache, key) else {
             continue;
         };
-        let Ok(model_pipeline_id) = pipeline.model_variants.specialize(&pipeline_cache, key) else {
+        let Ok(model_pipeline_id) = pipeline
+            .model_variants
+            .specialize(&pipeline_cache, plain_key)
+        else {
             continue;
         };
         let Ok(depth_liquid_pipeline_id) = pipeline
             .depth_liquid_variants
-            .specialize(&pipeline_cache, key)
+            .specialize(&pipeline_cache, plain_key)
         else {
             continue;
         };
@@ -419,10 +432,17 @@ pub(in crate::chunk) fn queue_chunks(
                 draw_functions.id::<pipeline::units::commands::DrawTerrainUnits<2>>(),
                 draw_functions.id::<pipeline::units::commands::DrawTerrainUnits<3>>(),
             ];
-            let [Ok(solid), Ok(cutout), Ok(model), Ok(liquid)] = pipeline
-                .unit_variants
-                .each_mut()
-                .map(|variants| variants.specialize(&pipeline_cache, key))
+            // The solid and cutout streams are cube programs; model and liquid are not.
+            let Ok(solid) = pipeline.unit_variants[0].specialize(&pipeline_cache, key) else {
+                continue;
+            };
+            let Ok(cutout) = pipeline.unit_variants[1].specialize(&pipeline_cache, key) else {
+                continue;
+            };
+            let Ok(model) = pipeline.unit_variants[2].specialize(&pipeline_cache, plain_key) else {
+                continue;
+            };
+            let Ok(liquid) = pipeline.unit_variants[3].specialize(&pipeline_cache, plain_key)
             else {
                 continue;
             };
@@ -661,6 +681,8 @@ pub(in crate::chunk) fn queue_transparent_chunks(
             msaa: *msaa,
             hdr: extracted_camera.hdr,
             enhanced: enhanced.is_some(),
+            // The transparent program never reads the tint cache.
+            tint_cache: false,
         };
         let rangefinder = view.rangefinder3d();
         let Ok(pipeline_id) = pipeline

@@ -43,6 +43,8 @@ impl Specializer<RenderPipeline> for Specialization {
                 msaa: key.msaa,
                 hdr: key.hdr,
                 enhanced: false,
+                // Retained block descriptors are built without the cache definition.
+                tint_cache: false,
             },
             descriptor,
         )?;
