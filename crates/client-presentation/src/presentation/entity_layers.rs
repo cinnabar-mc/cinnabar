@@ -19,11 +19,12 @@ use super::actors::ActorPresentationBatch;
 
 /// First render layer id of extra texture layers; equipment layers use the ids below.
 pub const ACTOR_LAYER_TEXTURE_BASE: u8 = render_model::hats::ACTOR_LAYER_HAT_END;
-/// Every layer id above the base, so no authored controller is dropped.
-const MAX_TEXTURE_LAYERS: usize = (u8::MAX - ACTOR_LAYER_TEXTURE_BASE) as usize + 2;
 /// The layer of an actor's closing depth-only draw, such as a boat's water hole. It hides only
-/// what draws later, so it follows every layer of every actor and never cuts into a rider.
+/// what draws later, so it follows every other opaque actor layer and never cuts into a rider.
 const ACTOR_LAYER_CLOSING_MASK: u8 = u8::MAX;
+/// The body and every layer id from the base up to the closing mask.
+const MAX_TEXTURE_LAYERS: usize =
+    (ACTOR_LAYER_CLOSING_MASK - ACTOR_LAYER_TEXTURE_BASE) as usize + 1;
 
 /// A controller's own model: its rig id and poses.
 #[derive(Debug)]

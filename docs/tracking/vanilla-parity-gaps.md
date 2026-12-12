@@ -388,5 +388,7 @@ their client entities name no render controller. The entity compiler gives such 
 native hull, raft and chest models (authored `geometry.boat`-style geometry replaces them) and a
 controller that picks the wood texture and raft model from the actor variant. Streamed row times
 pose the paddles, and a struck boat rocks about its render origin. A depth-only box keeps water out
-of the hull; rafts have none, as in vanilla. Missing: the bubble-column rock, and dropping that box
-while the block above the boat is liquid (driving is covered under Riding).
+of the native hull; rafts have none, as in vanilla. Missing: the bubble-column rock, dropping that
+box while the block above the boat is liquid, and drawing it after blended passenger layers such as
+a slime's shell. Authored hulls get no box; vanilla's behavior there is unverified (driving is
+covered under Riding).
