@@ -75,26 +75,18 @@ pub(in crate::compiler) fn sign_state(record: &RegistryRecord) -> Option<SignSta
     if hanging == 0 {
         Some(SignState::HangingWall { facing })
     } else {
-        let attached = attached != 0;
+        // Edge-hung signs turn by `facing_direction`, here in sixteenths of a turn.
+        let rotation = match facing {
+            _ if attached != 0 => rotation,
+            2 => 8,
+            4 => 4,
+            5 => 12,
+            _ => 0,
+        };
         Some(SignState::HangingCeiling {
-            rotation: if attached {
-                rotation
-            } else {
-                facing_rotation(facing)
-            },
-            attached,
+            rotation,
+            attached: attached != 0,
         })
-    }
-}
-
-/// The sixteen-step rotation that turns a sign toward `facing_direction`; vertical facings keep
-/// rotation 0, as vanilla does.
-const fn facing_rotation(facing: u8) -> u8 {
-    match facing {
-        2 => 8,
-        4 => 4,
-        5 => 12,
-        _ => 0,
     }
 }
 
