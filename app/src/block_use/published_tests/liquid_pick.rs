@@ -33,6 +33,25 @@ fn liquid_fixture(
     depth: u8,
     obstructed: bool,
 ) -> (World, client_session::CapturedPackets) {
+    liquid_fixture_before(
+        identifier,
+        metadata,
+        liquid,
+        depth,
+        obstructed,
+        "minecraft:stone",
+    )
+}
+
+/// Puts `behind` on the far side of the liquid.
+fn liquid_fixture_before(
+    identifier: &str,
+    metadata: u32,
+    liquid: &str,
+    depth: u8,
+    obstructed: bool,
+    behind: &str,
+) -> (World, client_session::CapturedPackets) {
     let (mut world, captured) = fixture();
     item_use_tests::hold_air_item(&mut world, identifier, 1, std::sync::Arc::from([]));
     if metadata != 0 {
@@ -71,11 +90,13 @@ fn liquid_fixture(
         })
         .unwrap()
         .sequential_id;
-    let stone = records
-        .iter()
-        .find(|record| record.name.as_ref() == "minecraft:stone")
-        .unwrap()
-        .sequential_id;
+    let id = |name: &str| {
+        records
+            .iter()
+            .find(|record| record.name.as_ref() == name)
+            .unwrap()
+            .sequential_id
+    };
     if identifier == FROG_SPAWN_IDENTIFIER {
         set_held_block_runtime_id(
             &mut world,
@@ -97,7 +118,7 @@ fn liquid_fixture(
             dimension: 0,
             position: [4, 2, 5],
             layer: 0,
-            network_id: stone,
+            network_id: id(behind),
         },
     ];
     if obstructed {
@@ -105,7 +126,7 @@ fn liquid_fixture(
             dimension: 0,
             position: [4, 2, 7],
             layer: 0,
-            network_id: stone,
+            network_id: id("minecraft:stone"),
         });
     }
     {
@@ -234,6 +255,37 @@ fn liquid_pick_keeps_flowing_liquids_other_items_and_solid_occluders_distinct() 
             [expected],
             "{item} {depth} {obstructed}"
         );
+    }
+}
+
+/// Vanilla uses the ordinary hit first, so a chest behind water opens; a sneaking press or a
+/// block whose use fails falls back to the water.
+#[test]
+fn a_block_that_takes_the_use_wins_over_the_liquid_in_front_of_it() {
+    for item in ["minecraft:oak_boat", EMPTY_BUCKET_IDENTIFIER] {
+        for (behind, sneaking, expected) in [
+            ("minecraft:chest", false, [4, 2, 5]),
+            ("minecraft:chest", true, [4, 2, 6]),
+            ("minecraft:jukebox", false, [4, 2, 6]),
+        ] {
+            let (mut world, mut captured) =
+                liquid_fixture_before(item, 0, "minecraft:water", 0, false, behind);
+            if sneaking {
+                let mut sample = gameplay::test_support::survival_mining::completed(102);
+                sample.position = [4.5, 2.620_01, 8.5];
+                sample.input.sneak_down = true;
+                world
+                    .resource_mut::<MovementTicker>()
+                    .enqueue_completed_physics(sample)
+                    .unwrap();
+            }
+            world.run_system_cached(produce_block_use).unwrap();
+            assert_eq!(
+                transaction_targets(&mut captured),
+                [expected],
+                "{item} {behind} {sneaking}"
+            );
+        }
     }
 }
 

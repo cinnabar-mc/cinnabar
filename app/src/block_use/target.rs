@@ -40,7 +40,8 @@ pub(super) fn observe_use_target(
     let identifier = stream
         .authority()
         .item_identifier(selection.item.network_id());
-    let liquids = gameplay::block_use::uses_liquid_pick(&selection.item, identifier.as_deref());
+    let liquids = gameplay::block_use::uses_liquid_pick(&selection.item, identifier.as_deref())
+        && !ordinary_block_takes_use(player_runtime, context, stream, &pick, sneaking);
     let orientation_hit = held_block_store_id(stream, selection.item.block_runtime_id())
         .filter(|block| {
             gameplay::block_use::orientation_sensitive(
@@ -138,4 +139,35 @@ pub(super) fn observe_use_target(
     observed.ray.origin = pick.origin.to_array();
     observed.ray.direction = pick.direction.to_array();
     Some(observed)
+}
+
+/// Whether the block behind the picked liquid succeeds with its own use, such as a chest.
+fn ordinary_block_takes_use(
+    player_runtime: &client_state::PlayerRuntime,
+    context: &BlockUseContext,
+    stream: &chunk_pipeline::WorldStream,
+    pick: &FramePick,
+    sneaking: bool,
+) -> bool {
+    let (Some(PickResult::Block(block)), Some(caps)) = (
+        pick.hits.ordinary,
+        player_runtime.facts.game_mode_capabilities(),
+    ) else {
+        return false;
+    };
+    let mode = stream.network_id_mode();
+    PaletteWorld::new(
+        stream.collision_store(),
+        context.collisions.registry(mode),
+        stream.current_dimension(),
+        Default::default(),
+    )
+    .primary_runtime_id(block.position)
+    .is_ok_and(|runtime_id| {
+        gameplay::block_use::block_use_precedes_liquid(
+            context.collisions.block_facts(mode, runtime_id),
+            sneaking,
+            &caps,
+        )
+    })
 }
