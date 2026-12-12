@@ -108,11 +108,81 @@ fn pitch_tilt_eases_in_over_the_first_ten_gliding_ticks() {
     );
 }
 
-/// Remote gliders never accumulate gliding ticks, so only the frame fraction eases them.
+/// Before any gliding ticks have completed, only the frame fraction eases the tilt.
 #[test]
 fn a_glider_without_ticks_stays_nearly_upright() {
     let [pitch, _] = glide_rotation(&glider(0, 0.0, [0.0; 3]), 1.0).unwrap();
     assert!(close(pitch, -0.9), "{pitch}");
+}
+
+/// Remote gliders accumulate gliding ticks from `ActorFlag::Gliding` and ease into a prone tilt.
+#[test]
+fn remote_glider_eases_into_prone_tilt_across_ticks() {
+    let mut world = WorldAuthority::new(
+        WorldBootstrap {
+            local_player_unique_id: 1,
+            local_player_runtime_id: 1,
+            dimension: 0,
+            player_position: [0.0; 3],
+            world_spawn_position: [0; 3],
+            air_network_id: 0,
+            block_network_ids_are_hashes: false,
+        },
+        Arc::new(assets::RuntimeAssets::diagnostic()),
+        None,
+        [0.0; 3],
+        None,
+    );
+    world
+        .apply_ordered_event(
+            WorldEvent::Actor(ActorEvent::Spawn(ActorSpawnEvent {
+                dimension: 0,
+                unique_id: 2,
+                runtime_id: 2,
+                kind: ActorKind::Player {
+                    uuid: [2; 16],
+                    username: "glider".into(),
+                },
+                position: [0.0; 3],
+                velocity: [0.0; 3],
+                pitch: 15.0,
+                yaw: 0.0,
+                head_yaw: 0.0,
+                body_yaw: 0.0,
+                held_item: Default::default(),
+                metadata: Arc::from([protocol::ActorMetadata {
+                    key: protocol_ids::ActorDataKey::Flags.wire_value(),
+                    value: ActorMetadataValue::Flags(GLIDING),
+                }]),
+                attributes: Arc::from([]),
+                properties: Arc::from([]),
+                links: Arc::from([]),
+            })),
+            Some(1),
+        )
+        .unwrap();
+    world.advance_actor_interpolation_ticks(10);
+    let [pitch, _] = glide_rotation(world.actor(2).unwrap(), 0.0).unwrap();
+    assert!(close(pitch, -105.0), "{pitch}");
+
+    world
+        .apply_ordered_event(
+            WorldEvent::Actor(ActorEvent::Metadata(protocol::ActorMetadataUpdateEvent {
+                dimension: 0,
+                runtime_id: 2,
+                metadata: Arc::from([protocol::ActorMetadata {
+                    key: protocol_ids::ActorDataKey::Flags.wire_value(),
+                    value: ActorMetadataValue::Flags(0),
+                }]),
+                properties: Arc::from([]),
+                tick: 11,
+            })),
+            Some(2),
+        )
+        .unwrap();
+    assert_eq!(glide_rotation(world.actor(2).unwrap(), 0.0), None);
+    world.advance_actor_interpolation_ticks(1);
+    assert_eq!(world.actor(2).unwrap().status.fall_fly_ticks, 0);
 }
 
 /// The body banks by the angle from the view to the horizontal motion, measured against the
