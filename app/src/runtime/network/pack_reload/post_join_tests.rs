@@ -67,7 +67,7 @@ fn global_packs_only_recompile_subscribers_with_changed_reads() {
     let mut reload = PackReload::default();
     reload.request_globals(globals.clone());
     reload.begin_session(1, &joined);
-    let composed = ValidatedPackStack::compose(&globals, &reload.server).unwrap();
+    let composed = ValidatedPackStack::compose(&reload.server, &globals).unwrap();
     let changes = Changes::between(
         &composed,
         reload
@@ -268,7 +268,7 @@ fn graphics_mode_reload_preserves_biome_colors_and_dependencies() {
             "texts/en_US.lang",
             b"global=value",
         )]));
-        let composed = ValidatedPackStack::compose(&reload.globals, &reload.server).unwrap();
+        let composed = ValidatedPackStack::compose(&reload.server, &reload.globals).unwrap();
         let changes = Changes::between(
             &composed,
             Some((
@@ -281,10 +281,18 @@ fn graphics_mode_reload_preserves_biome_colors_and_dependencies() {
 
         let next = prepare_reload(&mut reload, &base);
         assert_eq!(next.assets.biome_assets(), first.assets.biome_assets());
-        assert_eq!(
-            next.application.dependencies[&Subscriber::Blocks],
-            first.application.dependencies[&Subscriber::Blocks]
-        );
+        if graphics_changed {
+            assert!(
+                first.application.dependencies[&Subscriber::Blocks]
+                    .is_subset(&next.application.dependencies[&Subscriber::Blocks]),
+                "re-layering globals above server retains every server colormap dependency"
+            );
+        } else {
+            assert_eq!(
+                next.application.dependencies[&Subscriber::Blocks],
+                first.application.dependencies[&Subscriber::Blocks]
+            );
+        }
         assert_eq!(
             next.application.terrain_identity,
             first.application.terrain_identity

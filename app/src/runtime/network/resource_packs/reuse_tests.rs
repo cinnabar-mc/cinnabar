@@ -442,7 +442,7 @@ fn graphics_mode_changes_rebuild_reload_materials() {
     assert!(same(&previous.server_lang, &reloaded.server_lang));
 }
 
-// The reload that composes global packs under the joined stack reuses the join's outputs when
+// The reload that composes global packs above the joined stack reuses the join's outputs when
 // there are no global packs, instead of compiling the same stack a second time.
 #[test]
 fn the_post_join_reload_reuses_the_join() {
@@ -451,7 +451,7 @@ fn the_post_join_reload_reuses_the_join() {
     let archive = every_subscriber_archive(45, b"a=b");
     let joined = join(&kept, &archive);
     let globals = resource_pack::validate_handoff(ResourcePackHandoff::default());
-    let composed = Arc::new(ValidatedPackStack::compose(&globals, stack(&joined)).unwrap());
+    let composed = Arc::new(ValidatedPackStack::compose(stack(&joined), &globals).unwrap());
     let reloaded = compile_reusing(
         &kept,
         composed,
@@ -511,7 +511,7 @@ fn composing_globals_preserves_unchanged_compiled_payloads() {
         ("texts/en_US.lang", b"global=value"),
         ("extras/global.txt", b"global-only"),
     ]);
-    let composed = Arc::new(ValidatedPackStack::compose(&globals, stack(&joined)).unwrap());
+    let composed = Arc::new(ValidatedPackStack::compose(stack(&joined), &globals).unwrap());
     let reused = super::super::prepare_changed_application(
         &CompiledStacks::new(),
         composed.clone(),

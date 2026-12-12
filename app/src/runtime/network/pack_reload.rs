@@ -164,7 +164,7 @@ impl PackReload {
         self.last_duration
     }
 
-    /// Retains server-owned facts while keeping user packs below the server stack.
+    /// Retains server-owned facts while layering user global packs above the server stack.
     pub(super) fn begin_session(&mut self, generation: u64, packs: &PackApplication) {
         self.generation = generation;
         self.loading_screen_requested = false;
@@ -231,7 +231,7 @@ impl PackReload {
         let work = move || {
             let start = Instant::now();
             let _zone = bevy::log::info_span!("pack_apply.prepare").entered();
-            let result = ValidatedPackStack::compose(&globals, &server)
+            let result = ValidatedPackStack::compose(&server, &globals)
                 .map_err(|error| error.to_string())
                 .map(|stack| {
                     let changes = {
