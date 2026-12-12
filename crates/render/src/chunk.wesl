@@ -379,7 +379,7 @@ fn cube_light_sample(lighting_record_index: u32, corner: u32) -> u32 {
 }
 
 // Per-quad blended tints of one-block faces, baked by `terrain_tint_bake.wesl`: gamma RGB bits
-// with 1 in `w`, or zero where the vertex stage computes the tint (`chunk/gpu/tint_cache.rs`).
+// with 1 in `w`, or zero where the face takes no blend (`chunk/gpu/tint_cache.rs`).
 @if(TERRAIN_TINT_CACHE)
 @group(0) @binding(TERRAIN_TINT_CACHE_BINDING) var<storage, read> tint_cache: array<vec4<u32>>;
 
@@ -406,7 +406,8 @@ fn tint_cache_entry(quad_index: u32, metadata_index: u32) -> vec4<u32> {
 }
 
 /// The one-block blend of packed quad `quad_index`, read from its baked cache entry when there
-/// is one, which holds the bits this same code computes.
+/// is one, which holds the bits this same code computes. The cached program is selected only
+/// while a complete cache is bound, so its misses are always entries still waiting to bake.
 fn one_block_tint_gamma(quad_index: u32, material_flags: u32, record: u32, local_origin: vec3<f32>, chunk_origin: vec3<i32>) -> vec3<f32> {
     @if(TERRAIN_TINT_CACHE) {
         if (quad_index < arrayLength(&tint_cache)) {
@@ -416,7 +417,8 @@ fn one_block_tint_gamma(quad_index: u32, material_flags: u32, record: u32, local
         // The bake records ahead of every camera pass and reaches all but a
         // streamed backlog in the frame its allocation uploads, so a miss here
         // is transient; compiling the lattice blend into the vertex shader for
-        // it costs more than the flash. Uncached pipelines keep the blend below.
+        // it costs more than the flash. Draws without a complete cache bind
+        // take the uncached program below, which keeps the blend.
         return vec3(1.0);
     }
     return one_block_blend(material_flags, record, local_origin, chunk_origin);

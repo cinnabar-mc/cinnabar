@@ -614,10 +614,6 @@ fn baked_one_block_tints_draw_the_uncached_blend() {
     });
     let cached_source = source_with(false, &["TERRAIN_TINT_CACHE"], CACHED_LIGHTMAP_BINDING);
     let render = || gpu.render_srgb(&cached_source, "tint_cube_vertex", &[draw(&cached)]);
-    assert!(
-        render() != expected,
-        "a zeroed cache draws one-block faces untinted in the cached vertex shader"
-    );
     bake(&fixture, &cache);
     let entries = read_words(gpu, &cache);
     let entries = entries.as_chunks::<4>().0;
@@ -634,6 +630,31 @@ fn baked_one_block_tints_draw_the_uncached_blend() {
         render() == expected,
         "baked entries draw the uncached blend"
     );
+    // The untinted reference: every valid entry replaced by white, independently of what a
+    // zeroed or cleared entry draws.
+    let untinted_entries: Vec<u32> = entries
+        .iter()
+        .flat_map(|entry| {
+            if entry[3] == 1 {
+                [1.0_f32.to_bits(), 1.0_f32.to_bits(), 1.0_f32.to_bits(), 1]
+            } else {
+                *entry
+            }
+        })
+        .collect();
+    gpu.queue
+        .write_buffer(&cache, 0, bytemuck::cast_slice(&untinted_entries));
+    let untinted = render();
+    assert!(
+        untinted != expected,
+        "baked one-block faces draw a tint the untinted reference lacks"
+    );
+    gpu.queue
+        .write_buffer(&cache, 0, bytemuck::cast_slice(&vec![0; CASES * 4]));
+    assert!(
+        render() == untinted,
+        "a zeroed cache draws one-block faces untinted in the cached vertex shader"
+    );
     let poisoned: Vec<u32> = entries
         .iter()
         .flat_map(|entry| {
@@ -646,13 +667,21 @@ fn baked_one_block_tints_draw_the_uncached_blend() {
         .collect();
     gpu.queue
         .write_buffer(&cache, 0, bytemuck::cast_slice(&poisoned));
-    assert!(render() != expected, "faces draw their valid cache entries");
+    let poisoned_render = render();
+    assert!(
+        poisoned_render != expected,
+        "faces draw their valid cache entries"
+    );
+    assert!(
+        poisoned_render != untinted,
+        "valid entries draw their own tint, not the untinted fallback"
+    );
     // A reused slot whose bake cannot run yet is cleared, and draws untinted until it lands.
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
     tint_bake_plan::clear(&mut encoder, &cache, &fixture_jobs(&cache));
     gpu.queue.submit([encoder.finish()]);
     assert!(
-        render() != expected,
+        render() == untinted,
         "cleared entries draw untinted until their bake lands"
     );
 }
