@@ -26,6 +26,39 @@ pub(super) fn command_targets() -> Fixture {
     }
 }
 
+/// Shows the authored rows a Managed Chat packet normalizes to: the signed author
+/// name and message, each wrapped in the server's formatting decorations, and the
+/// redacted form a message carries when the Chat Service supplied one.
+pub(super) fn managed_chat() -> Fixture {
+    let messages = [
+        ui::ChatMessage {
+            fifo_sequence: 1,
+            received_millis: 0,
+            kind: ui::ChatMessageKind::Chat,
+            source: Some("[VIP] Steve§r".into()),
+            message: "§7hello from a managed server!".into(),
+            parameters: Arc::from([]),
+        },
+        ui::ChatMessage {
+            fifo_sequence: 2,
+            received_millis: 0,
+            kind: ui::ChatMessageKind::Chat,
+            source: Some("Alex".into()),
+            message: "a **** hello".into(),
+            parameters: Arc::from([]),
+        },
+    ]
+    .into();
+    Fixture::Chat {
+        server_hover: None,
+        receive_while_scrolled: false,
+        draft: "",
+        suggestions: Vec::new(),
+        messages,
+        options: Default::default(),
+    }
+}
+
 /// Shows readable history and a draft under a selected background-opacity setting.
 pub(super) fn background(percent: i32) -> Fixture {
     use launcher::menu::settings_options::{SettingId, SettingsOptions};

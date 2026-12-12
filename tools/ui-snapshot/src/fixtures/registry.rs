@@ -629,6 +629,12 @@ pub(super) const STATES: &[State] = &[
         fixture: minecraft_import::preview,
     },
     State {
+        name: "chat-managed",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: chat::managed_chat,
+    },
+    State {
         name: "chat-colored-mentions",
         size: SIZE,
         gui_scale: GUI_SCALE,
