@@ -59,6 +59,18 @@ fn owner_armour_pack(item: &str, stand_only: bool) -> Vec<(Box<str>, Vec<u8>)> {
     files
 }
 
+/// Makes the fixture controller give its texture way to a trim, as the stock armour controller does.
+fn accept_trims(files: &mut [(Box<str>, Vec<u8>)]) {
+    let (_, bytes) = files
+        .iter_mut()
+        .find(|(path, _)| path.as_ref() == "render_controllers/coat.json")
+        .unwrap();
+    let mut document: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+    document["render_controllers"]["controller.render.test_coat"]["textures"] =
+        serde_json::json!(["variable.has_trim ? variable.trim_path : Texture.default"]);
+    *bytes = serde_json::to_vec(&document).unwrap();
+}
+
 /// Equips one piece in the slot the compiled item facts admit.
 fn worn_armour(item: &str, slot: usize) -> ActorEquipmentInput {
     let mut input = helmet();
@@ -473,6 +485,7 @@ fn worn_trim_preserves_authored_color_and_opacity() {
     for material in ["entity_alphablend", "entity_alphablend_color_mask"] {
         let item = "minecraft:iron_chestplate";
         let mut files = owner_armour_pack(item, false);
+        accept_trims(&mut files);
         let mut definition: serde_json::Value = serde_json::from_slice(&files[0].1).unwrap();
         definition["minecraft:attachable"]["description"]["materials"]["default"] = material.into();
         files[0].1 = serde_json::to_vec(&definition).unwrap();
@@ -572,6 +585,7 @@ fn worn_trim_preserves_authored_color_and_opacity() {
 fn worn_trim_uses_the_owner_admitted_palette() {
     let item = "minecraft:iron_chestplate";
     let mut files = owner_armour_pack(item, false);
+    accept_trims(&mut files);
     files.extend(
         owner_armour_pack(item, true)
             .into_iter()
