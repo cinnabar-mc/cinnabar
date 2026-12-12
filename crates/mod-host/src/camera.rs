@@ -14,6 +14,70 @@ pub(super) struct CameraPolicy {
     pub committed_view_scale: Option<[f32; 2]>,
     pub pending_view_tilt: Option<ViewTilt>,
     pub committed_view_tilt: Option<ViewTilt>,
+    pub pending_preserve_view_on_teleport: Option<bool>,
+    pub committed_preserve_view_on_teleport: bool,
+    pub pending_hurt_shake_suppressed: Option<bool>,
+    pub committed_hurt_shake_suppressed: bool,
+}
+
+impl CameraPolicy {
+    /// Starts a transaction preserving committed retained policies for subsequent callbacks.
+    pub fn transaction(&self) -> Self {
+        Self {
+            committed_preserve_view_on_teleport: self.committed_preserve_view_on_teleport,
+            committed_hurt_shake_suppressed: self.committed_hurt_shake_suppressed,
+            ..Default::default()
+        }
+    }
+
+    /// Resets per-frame outputs while retaining committed teleport and hurt-shake policies.
+    pub fn begin_frame(&mut self) {
+        self.pending_yaw_offset = None;
+        self.committed_yaw_offset = None;
+        self.pending_perspective = None;
+        self.committed_perspective = None;
+        self.pending_view_scale = None;
+        self.committed_view_scale = None;
+        self.pending_view_tilt = None;
+        self.committed_view_tilt = None;
+        self.pending_preserve_view_on_teleport = None;
+        self.pending_hurt_shake_suppressed = None;
+    }
+
+    /// Drops failed callback stages while leaving previously committed retained policies intact.
+    pub fn rollback(&mut self) {
+        self.pending_yaw_offset = None;
+        self.pending_perspective = None;
+        self.pending_view_scale = None;
+        self.pending_view_tilt = None;
+        self.pending_preserve_view_on_teleport = None;
+        self.pending_hurt_shake_suppressed = None;
+    }
+
+    /// Adopts retained patcher toggles staged during an off-current-frame callback.
+    pub fn accept_retained(&mut self, transaction: &Self) {
+        if let Some(enabled) = transaction.pending_preserve_view_on_teleport {
+            self.pending_preserve_view_on_teleport = Some(enabled);
+        }
+        if let Some(enabled) = transaction.pending_hurt_shake_suppressed {
+            self.pending_hurt_shake_suppressed = Some(enabled);
+        }
+    }
+
+    /// Commits staged retained patcher toggles after a successful callback.
+    pub fn commit_retained(&mut self) {
+        if let Some(enabled) = self.pending_preserve_view_on_teleport.take() {
+            self.committed_preserve_view_on_teleport = enabled;
+        }
+        if let Some(enabled) = self.pending_hurt_shake_suppressed.take() {
+            self.committed_hurt_shake_suppressed = enabled;
+        }
+    }
+
+    /// Releases both transient and retained camera policies on unload or quarantine.
+    pub fn revoke(&mut self) {
+        *self = Self::default();
+    }
 }
 
 impl State {
@@ -25,6 +89,22 @@ impl State {
             || self.camera_policy.committed_perspective.is_some()
             || self.camera_policy.committed_view_scale.is_some()
             || self.camera_policy.committed_view_tilt.is_some()
+    }
+
+    /// Validates grant and callback budget before staging a retained camera patcher flag.
+    fn stage_retained_camera_policy(
+        &mut self,
+        stage: impl FnOnce(&mut CameraPolicy),
+    ) -> Result<Result<(), String>> {
+        self.camera_writes += 1;
+        if self.camera_writes > MAX_IMPORT_WRITES {
+            bail!("camera import budget exhausted");
+        }
+        if !self.grants.camera {
+            return Ok(Err("camera capability denied".into()));
+        }
+        stage(&mut self.camera_policy);
+        Ok(Ok(()))
     }
 }
 
@@ -159,5 +239,19 @@ impl cinnabar::extension::camera::Host for State {
             Native::ThirdPersonBack => Guest::ThirdPersonBack,
             Native::ThirdPersonFront => Guest::ThirdPersonFront,
         })))
+    }
+
+    /// Retains a camera-rotation preservation preference across server teleport resets.
+    fn set_preserve_view_on_teleport(&mut self, enabled: bool) -> Result<Result<(), String>> {
+        self.stage_retained_camera_policy(|policy| {
+            policy.pending_preserve_view_on_teleport = Some(enabled);
+        })
+    }
+
+    /// Retains native hurt-shake suppression across frames without per-frame tilt polling.
+    fn set_hurt_shake_suppressed(&mut self, enabled: bool) -> Result<Result<(), String>> {
+        self.stage_retained_camera_policy(|policy| {
+            policy.pending_hurt_shake_suppressed = Some(enabled);
+        })
     }
 }

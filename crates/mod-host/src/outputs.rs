@@ -23,6 +23,26 @@ impl ModHost {
         self.instance.use_pulse_requested()
     }
 
+    /// Whether this mod retains opt-in client use-delay suppression under its item-use grant.
+    pub fn skip_use_delay(&self) -> bool {
+        self.instance.skip_use_delay()
+    }
+
+    /// Whether this mod preserves presented view angles on server teleport resets.
+    pub fn preserves_view_on_teleport(&self) -> bool {
+        self.instance.preserves_view_on_teleport()
+    }
+
+    /// Whether this mod suppresses native hurt shake without taking exclusive camera ownership.
+    pub fn hurt_shake_suppressed(&self) -> bool {
+        self.instance.hurt_shake_suppressed()
+    }
+
+    /// Host read interfaces/functions statically imported by this loaded component.
+    pub fn observed_imports(&self) -> crate::ObservedImports {
+        self.instance.observed_imports()
+    }
+
     /// Successfully committed local weather target, in rain/thunder channel order.
     pub fn weather_override(&self) -> Option<[f32; 2]> {
         use crate::runtime::cinnabar::extension::environment::Weather;

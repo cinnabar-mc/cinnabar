@@ -104,7 +104,7 @@ fn invalid_observations_neither_arm_nor_replace_a_pending_session() {
     let (engine, _ticker) = crate::execution::engine().unwrap();
     let mut host = instance(&engine);
     observe(&mut host, 1, 0);
-    let mut invalid = host.store.data().player_state.world.clone().unwrap();
+    let mut invalid = (*host.store.data().player_state.world.clone().unwrap()).clone();
     invalid.session = 2;
     assert!(
         host.observe_presentation(Some(invalid), Some(f32::NAN), None, Vec::new())

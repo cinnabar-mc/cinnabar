@@ -864,6 +864,11 @@ impl ChatStore {
         self.last_sequence
     }
 
+    /// Monotonic token `(last_row_sequence, len)` changing on appends, evictions, and clears.
+    pub fn observed_revision(&self) -> (u64, usize) {
+        (self.last_row_sequence, self.messages.len())
+    }
+
     pub fn clear(&mut self) {
         self.messages.clear();
         self.retained_bytes = 0;

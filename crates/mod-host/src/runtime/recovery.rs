@@ -99,8 +99,8 @@ impl State {
             gameplay_facts: _,
             controls,
             world: _,
-            camera_policy: _,
-            item_use_policy: _,
+            camera_policy,
+            item_use_policy,
             player_state: _,
             render: _,
             drawing_policy: _,
@@ -131,6 +131,8 @@ impl State {
         facts.begin();
         controls.rollback();
         environment.rollback();
+        camera_policy.rollback();
+        item_use_policy.rollback();
         inventory.begin();
         touch.begin_callback();
     }

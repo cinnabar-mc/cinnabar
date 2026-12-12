@@ -41,10 +41,11 @@ mod frame;
 pub(crate) mod ordered;
 mod riptide;
 
-/// This frame's item-use edge was a mod's admitted use pulse rather than a physical press.
-#[derive(Resource, Debug, Default)]
+/// Item-use edges and retained client delay overrides contributed by active mods.
+#[derive(Resource, Debug, Default, Clone, Copy)]
 pub(crate) struct ModItemUsePolicy {
     pub pulse: bool,
+    pub skip_use_delay: bool,
 }
 
 #[derive(SystemParam)]
@@ -132,6 +133,12 @@ pub(crate) fn adopt_server_item_use(
     // its tick, so a release now still sends its transaction.
     let button = use_button(&player_runtime, &context);
     runtime.observe_gameplay_focus(button.gameplay_focused);
+    runtime.set_skip_use_delay(
+        context
+            .pulse
+            .as_ref()
+            .is_some_and(|policy| policy.skip_use_delay),
+    );
     button.observe(&mut runtime, &context.input);
     runtime.observe_ordered_use_buttons(
         button.held,
@@ -275,6 +282,12 @@ fn produce_use(
         gameplay::movement::note_click_drop("use", reason);
     }
     runtime.observe_gameplay_focus(button.gameplay_focused);
+    runtime.set_skip_use_delay(
+        context
+            .pulse
+            .as_ref()
+            .is_some_and(|policy| policy.skip_use_delay),
+    );
     let held = button.held;
     button.observe(&mut runtime, &context.input);
     if context.pulse.as_ref().is_some_and(|policy| policy.pulse) {

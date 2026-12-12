@@ -362,6 +362,7 @@ impl GameplayContext<'_> {
     pub(super) fn facts(
         &self,
         input_owned: bool,
+        include_block_target: bool,
         camera: Option<&GlobalTransform>,
         relayed: Option<[f32; 3]>,
         damage_shake: Option<client_presentation::camera::actor_effects::DamageShake>,
@@ -402,7 +403,9 @@ impl GameplayContext<'_> {
                             sprint: input.phase(semantic_input::Action::Sprint).held,
                         })
                 }),
-            block_target: input_owned.then(|| self.block_target()).flatten(),
+            block_target: (input_owned && include_block_target)
+                .then(|| self.block_target())
+                .flatten(),
             attack_held: input_owned
                 && self
                     .input

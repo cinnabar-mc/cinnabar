@@ -307,6 +307,7 @@ impl LocalUse {
 #[derive(Debug, Default)]
 pub struct BlockUseRuntime {
     stopping: bool,
+    skip_repeat_delay: bool,
     stop_repress: bool,
     pub inventory: HeldPlacementInventory,
     latched_press: bool,
@@ -482,16 +483,25 @@ impl BlockUseRuntime {
         if !held {
             return None;
         }
-        let interval = repeat_interval_millis(
-            clock.sneaking,
-            self.slow_repeat || self.intention.unlined(),
-            clock.speed,
-            clock.survival,
-        );
+        let interval = if self.skip_repeat_delay {
+            0
+        } else {
+            repeat_interval_millis(
+                clock.sneaking,
+                self.slow_repeat || self.intention.unlined(),
+                clock.speed,
+                clock.survival,
+            )
+        };
         let due = self.last_use.map_or(Duration::ZERO, |last| {
             last.saturating_add(Duration::from_millis(interval))
         });
         (clock.now > due).then_some((ItemUseTrigger::SimulationTick, due))
+    }
+
+    /// Configures whether held block-use repeat timers should fire without artificial holdoff.
+    pub fn set_skip_repeat_delay(&mut self, skip: bool) {
+        self.skip_repeat_delay = skip;
     }
 
     /// Whether the use press resolved on `tick` interacted with a block.

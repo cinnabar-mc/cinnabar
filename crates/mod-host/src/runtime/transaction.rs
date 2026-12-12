@@ -39,8 +39,8 @@ impl State {
             gameplay_facts: self.gameplay_facts,
             controls: self.controls.transaction(),
             world: self.world.transaction(),
-            camera_policy: Default::default(),
-            item_use_policy: Default::default(),
+            camera_policy: self.camera_policy.transaction(),
+            item_use_policy: self.item_use_policy.transaction(),
             player_state: self.player_state.transaction(),
             render: self.render.transaction(),
             drawing_policy: self.drawing_policy,
@@ -71,6 +71,8 @@ impl State {
         state.environment.begin_callback();
         state.gameplay_reads = 0;
         state.camera_writes = 0;
+        state.camera_policy.rollback();
+        state.item_use_policy.begin_callback();
         state.player_state.begin_callback();
         state.motion.begin_callback();
         state.packet_delay_writes = 0;
@@ -177,6 +179,11 @@ impl State {
             }
             self.pending_packet_delay = pending_packet_delay;
             self.item_use_policy = item_use_policy;
+        } else {
+            if !self.exclusive.camera {
+                self.camera_policy.accept_retained(&camera_policy);
+            }
+            self.item_use_policy.accept_retained(&item_use_policy);
         }
     }
 }
@@ -242,6 +249,8 @@ fn commit_event_outputs(state: &mut State, drawing_committed: bool) {
     state.touch.commit();
     state.inventory.commit();
     state.environment.commit();
+    state.camera_policy.commit_retained();
+    state.item_use_policy.commit_retained();
     if let Some(text) = state.pending.take() {
         state.label = (!text.is_empty()).then_some(text);
     }

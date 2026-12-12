@@ -359,3 +359,90 @@ fn yaw_offset_is_bounded_and_expires_at_input_boundaries() {
     assert!(view_frame(&mut host, true, false, true).is_err());
     assert_eq!(host.camera_yaw_offset(), None);
 }
+
+fn load_patchers(init: &str, frame: &str, camera: bool) -> (tempfile::TempDir, ModHost) {
+    let package = include_str!("../../../mod-api/wit/extension.wit")
+        .lines()
+        .next()
+        .unwrap()
+        .trim_start_matches("package ")
+        .trim_end_matches(';');
+    let (name, version) = package.split_once('@').unwrap();
+    let camera_iface = format!("{name}/camera@{version}");
+    let wat = format!(
+        r#"(component
+  (import "{camera_iface}" (instance $camera
+    (export "set-preserve-view-on-teleport" (func (param "enabled" bool) (result (result (error string)))))
+    (export "set-hurt-shake-suppressed" (func (param "enabled" bool) (result (result (error string)))))))
+  (alias export $camera "set-preserve-view-on-teleport" (func $preserve))
+  (alias export $camera "set-hurt-shake-suppressed" (func $suppress))
+  (core module $memory-module
+    (memory (export "memory") 1)
+    (func (export "realloc") (param i32 i32 i32 i32) (result i32) i32.const 4096))
+  (core instance $mem (instantiate $memory-module))
+  (alias core export $mem "memory" (core memory $memory))
+  (alias core export $mem "realloc" (core func $realloc))
+  (core func $preserve-lower (canon lower (func $preserve) (memory $memory) (realloc $realloc)))
+  (core func $suppress-lower (canon lower (func $suppress) (memory $memory) (realloc $realloc)))
+  (core module $code
+    (import "host" "preserve" (func $preserve (param i32 i32)))
+    (import "host" "suppress" (func $suppress (param i32 i32)))
+    (import "host" "memory" (memory 1))
+    (global $count (mut i32) (i32.const 0))
+    (func (export "init") {init})
+    (func (export "frame")
+      global.get $count i32.const 1 i32.add global.set $count
+      {frame}))
+  (core instance $host
+    (export "preserve" (func $preserve-lower))
+    (export "suppress" (func $suppress-lower))
+    (export "memory" (memory $memory)))
+  (core instance $run (instantiate $code (with "host" (instance $host))))
+  (func (export "init") (canon lift (core func $run "init")))
+  (func (export "frame") (canon lift (core func $run "frame"))))"#
+    );
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("camera_patchers.wat");
+    std::fs::write(&path, wat).unwrap();
+    let host = ModHost::load_with_grants(
+        &path,
+        ModGrants {
+            camera,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    (directory, host)
+}
+
+/// Retained `set-preserve-view-on-teleport` and `set-hurt-shake-suppressed` require the camera
+/// grant, persist without polling or claiming exclusive camera, and clear on trap or disable.
+#[test]
+fn retained_camera_patchers_stay_active_without_claiming_camera_and_clear_on_trap() {
+    let enable =
+        "i32.const 1 i32.const 256 call $preserve i32.const 1 i32.const 260 call $suppress";
+    let (_dir, denied) = load_patchers(enable, "", false);
+    assert!(!denied.preserves_view_on_teleport());
+    assert!(!denied.hurt_shake_suppressed());
+
+    let (_dir, mut granted) = load_patchers(
+        enable,
+        "global.get $count i32.const 2 i32.eq if i32.const 0 i32.const 256 call $preserve i32.const 0 i32.const 260 call $suppress end",
+        true,
+    );
+    assert!(granted.preserves_view_on_teleport());
+    assert!(granted.hurt_shake_suppressed());
+    assert!(!granted.has_camera_output());
+    view_frame(&mut granted, true, false, true).unwrap();
+    assert!(granted.preserves_view_on_teleport());
+    assert!(granted.hurt_shake_suppressed());
+    view_frame(&mut granted, true, false, true).unwrap();
+    assert!(!granted.preserves_view_on_teleport());
+    assert!(!granted.hurt_shake_suppressed());
+
+    let (_dir, mut trapped) = load_patchers(enable, "unreachable", true);
+    assert!(trapped.preserves_view_on_teleport() && trapped.hurt_shake_suppressed());
+    assert!(view_frame(&mut trapped, true, false, true).is_err());
+    assert!(!trapped.preserves_view_on_teleport());
+    assert!(!trapped.hurt_shake_suppressed());
+}

@@ -69,8 +69,8 @@ impl State {
         *world = Default::default();
         *pending_camera = None;
         *camera_delta = None;
-        *camera_policy = Default::default();
-        *item_use_policy = Default::default();
+        camera_policy.begin_frame();
+        item_use_policy.begin_frame();
         inventory.revoke();
         *packet_delay_ms = 0;
         *pending_packet_delay = None;
@@ -81,5 +81,43 @@ impl State {
         hud.clear_world_projections();
         render.revoke();
         presentation.clear_world();
+    }
+}
+
+impl super::Instance {
+    /// Whether this mod retains opt-in client use-delay suppression under the item-use grant.
+    pub(crate) fn skip_use_delay(&self) -> bool {
+        self.is_active()
+            && self.store.data().grants.item_use
+            && self.store.data().item_use_policy.skip_use_delay
+    }
+
+    /// Whether this mod preserves presented yaw/pitch on server teleport resets under camera grant.
+    pub(crate) fn preserves_view_on_teleport(&self) -> bool {
+        self.is_active()
+            && self.store.data().grants.camera
+            && !self.store.data().exclusive.camera
+            && self
+                .store
+                .data()
+                .camera_policy
+                .committed_preserve_view_on_teleport
+    }
+
+    /// Whether this mod suppresses native hurt camera tilt without claiming exclusive camera.
+    pub(crate) fn hurt_shake_suppressed(&self) -> bool {
+        self.is_active()
+            && self.store.data().grants.camera
+            && !self.store.data().exclusive.camera
+            && self
+                .store
+                .data()
+                .camera_policy
+                .committed_hurt_shake_suppressed
+    }
+
+    /// Host read interfaces/functions statically imported by this loaded component.
+    pub(crate) fn observed_imports(&self) -> super::ObservedImports {
+        self.observed_imports
     }
 }

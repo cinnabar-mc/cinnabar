@@ -1,5 +1,7 @@
 mod action_filter;
 mod handlers;
+mod imports;
+pub use imports::ObservedImports;
 pub(crate) mod input_bindings;
 pub(super) mod input_host;
 pub(crate) mod legacy_input;
@@ -330,6 +332,7 @@ pub(super) struct Instance {
     world_entry: world_entry::WorldEntry,
     continuation: Option<suspension::Continuation>,
     ui_generation: u64,
+    observed_imports: imports::ObservedImports,
 }
 
 impl Instance {
@@ -353,8 +356,8 @@ impl Instance {
         state.render.begin_frame();
         state.world.begin_frame();
         state.player_state.begin_frame();
-        state.camera_policy = camera::CameraPolicy::default();
-        state.item_use_policy = item_use::ItemUsePolicy::default();
+        state.camera_policy.begin_frame();
+        state.item_use_policy.begin_frame();
         state.exclusive.camera_claimed = state.camera_output();
         state.pressed = false;
         state.controls.frame = crate::empty_controls();
@@ -395,7 +398,7 @@ impl Instance {
         &mut self,
         pressed: bool,
         snapshot: Option<GameplaySnapshot>,
-        player_state: Option<PlayerStateSnapshot>,
+        player_state: Option<Arc<PlayerStateSnapshot>>,
         movement: Option<GameplayMovementSnapshot>,
         controls: crate::ControlFrame,
     ) -> Result<()> {
@@ -409,7 +412,7 @@ impl Instance {
         }
         let validation = gameplay::validate_snapshot(snapshot.as_ref())
             .and_then(|()| gameplay::validate_movement(snapshot.as_ref(), movement.as_ref()))
-            .and_then(|()| player_state::validate(player_state.as_ref()))
+            .and_then(|()| player_state::validate(player_state.as_deref()))
             .and_then(|()| controls::validate_frame(&controls));
         if let Err(error) = validation {
             let state = self.store.data_mut();
@@ -429,7 +432,7 @@ impl Instance {
         state.snapshot = snapshot;
         state.motion.snapshot = movement;
         state.world.advance_command_window(snapshot_seconds);
-        state.player_state.set_snapshot(player_state)?;
+        state.player_state.set_shared_snapshot(player_state)?;
         state.controls.frame = controls;
         state.controls.native_editing = std::mem::take(&mut state.controls.native_editing_next);
         Ok(())
@@ -666,8 +669,8 @@ impl Instance {
         state.controls.revoke();
         state.render.revoke();
         state.world = gameplay::WorldState::default();
-        state.camera_policy = camera::CameraPolicy::default();
-        state.item_use_policy = item_use::ItemUsePolicy::default();
+        state.camera_policy.revoke();
+        state.item_use_policy.revoke();
         state.packet_delay_ms = 0;
         state.pending_packet_delay = None;
         state.gameplay_facts = Default::default();

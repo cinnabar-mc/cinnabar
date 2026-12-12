@@ -422,6 +422,18 @@ fn observed_actor(
     }
 }
 
+/// Enables or skips expensive per-frame sampling work inside [`ModuleObserver::capture`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct ObservationMask {
+    pub actors: bool,
+    pub actor_lives: bool,
+    pub combat: bool,
+    pub vitals: bool,
+    pub motion: bool,
+    pub ping: bool,
+    pub world_time: bool,
+}
+
 impl ModuleObserver {
     /// Appends retained facts with a monotonic cursor, allowing independent incremental consumers.
     fn push(&mut self, mut event: CombatObservation, life: Option<u64>) {
@@ -482,8 +494,9 @@ impl ModuleObserver {
         }
     }
 
-    /// Observes native owners without depending on gameplay input capture. Actor lives are
-    /// published only when a mod may read them.
+    /// Observes native owners without depending on gameplay input capture, skipping streams
+    /// that no active granted mod imports.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn capture(
         &mut self,
         gameplay: &GameplayContext<'_>,
@@ -491,7 +504,7 @@ impl ModuleObserver {
         world: Option<&WorldObservation>,
         player: &player_state::PlayerState,
         interaction: Option<&super::interaction::ModInteraction>,
-        actor_reads: bool,
+        mask: ObservationMask,
     ) -> ModuleObservations {
         let Some(world) = world else {
             self.scope = None;
@@ -510,98 +523,130 @@ impl ModuleObserver {
         let scope = (world.session, world.dimension);
         self.bind_scope(
             scope,
-            authority
-                .combat_evidence()
-                .last()
-                .map_or(0, |event| event.revision),
-            gameplay
+            if mask.combat {
+                authority
+                    .combat_evidence()
+                    .last()
+                    .map_or(0, |event| event.revision)
+            } else {
+                0
+            },
+            if mask.combat {
+                gameplay
+                    .melee
+                    .as_ref()
+                    .and_then(|melee| melee.admitted_attack())
+                    .map_or(0, |attack| attack.sequence)
+            } else {
+                0
+            },
+        );
+        let motion = mask
+            .motion
+            .then(|| {
+                gameplay
+                    .physics
+                    .as_ref()
+                    .and_then(|physics| physics.state())
+                    .zip(gameplay.view.as_ref())
+                    .map(|(state, view)| {
+                        let (yaw, pitch, _) = view.rotation().to_euler(bevy::math::EulerRot::YXZ);
+                        MotionObservation {
+                            session: world.session,
+                            dimension: world.dimension,
+                            yaw: yaw.to_degrees(),
+                            pitch: pitch.to_degrees(),
+                            velocity: (
+                                state.velocity.x as f32,
+                                state.velocity.y as f32,
+                                state.velocity.z as f32,
+                            ),
+                            on_ground: state.on_ground,
+                        }
+                    })
+            })
+            .flatten();
+        let vitals = mask.vitals.then(|| {
+            let hunger = ui.hud().hunger();
+            VitalsObservation {
+                session: world.session,
+                dimension: world.dimension,
+                hunger: hunger.map(|stat| stat_points(stat).0),
+                max_hunger: hunger.map(|stat| stat_points(stat).1),
+                saturation: ui.gameplay_hud().saturation(),
+                held_food: player
+                    .selected_stack()
+                    .and_then(|stack| authority.canonical_item_stack(stack))
+                    .and_then(|stack| stack.identifier)
+                    .and_then(|identifier| ui.food_properties(&identifier))
+                    .map(|food| mod_host::FoodObservation {
+                        nutrition: food.nutrition(),
+                        saturation_modifier: food.saturation_modifier(),
+                    }),
+            }
+        });
+        let actors = if mask.actors {
+            let target = current_target(gameplay, ui, interaction);
+            let partial = gameplay.actor_partial.as_ref().map_or(0., |tick| tick.0);
+            observed_actors(authority, world, partial, target)
+        } else {
+            Vec::new()
+        };
+        let combat = if mask.combat {
+            if let Some(attack) = gameplay
                 .melee
                 .as_ref()
                 .and_then(|melee| melee.admitted_attack())
-                .map_or(0, |attack| attack.sequence),
-        );
-        let motion = gameplay
-            .physics
-            .as_ref()
-            .and_then(|physics| physics.state())
-            .zip(gameplay.view.as_ref())
-            .map(|(state, view)| {
-                let (yaw, pitch, _) = view.rotation().to_euler(bevy::math::EulerRot::YXZ);
-                MotionObservation {
-                    session: world.session,
-                    dimension: world.dimension,
-                    yaw: yaw.to_degrees(),
-                    pitch: pitch.to_degrees(),
-                    velocity: (
-                        state.velocity.x as f32,
-                        state.velocity.y as f32,
-                        state.velocity.z as f32,
-                    ),
-                    on_ground: state.on_ground,
-                }
-            });
-        let hunger = ui.hud().hunger();
-        let vitals = Some(VitalsObservation {
-            session: world.session,
-            dimension: world.dimension,
-            hunger: hunger.map(|stat| stat_points(stat).0),
-            max_hunger: hunger.map(|stat| stat_points(stat).1),
-            saturation: ui.gameplay_hud().saturation(),
-            held_food: player
-                .selected_stack()
-                .and_then(|stack| authority.canonical_item_stack(stack))
-                .and_then(|stack| stack.identifier)
-                .and_then(|identifier| ui.food_properties(&identifier))
-                .map(|food| mod_host::FoodObservation {
-                    nutrition: food.nutrition(),
-                    saturation_modifier: food.saturation_modifier(),
-                }),
-        });
-        let target = current_target(gameplay, ui, interaction);
-        let partial = gameplay.actor_partial.as_ref().map_or(0., |tick| tick.0);
-        let actors = observed_actors(authority, world, partial, target);
-        if let Some(attack) = gameplay
-            .melee
-            .as_ref()
-            .and_then(|melee| melee.admitted_attack())
-            .filter(|attack| attack.sequence > self.attack_revision)
-        {
-            self.attack_revision = attack.sequence;
-            self.push(
-                CombatObservation {
-                    sequence: 0,
-                    session: world.session,
-                    dimension: world.dimension,
-                    kind: CombatKind::AttackAdmitted,
-                    local: false,
-                    player: authority.actor(attack.hit.runtime_id).is_some_and(|actor| {
-                        matches!(actor.kind, protocol::ActorKind::Player { .. })
-                    }),
-                    runtime_id: attack.hit.runtime_id,
-                    distance: Some(attack.hit.distance as f32),
-                    position: (
-                        attack.hit.point[0],
-                        attack.hit.point[1],
-                        attack.hit.point[2],
-                    ),
-                },
-                attack.life,
-            );
-        }
-        self.collect_combat(authority, world);
-        let ping_ms = self.ping.sample(
-            world.session,
-            authority.local_player_runtime_id(),
-            gameplay.core_socket_directory().map(PathBuf::from),
-        );
+                .filter(|attack| attack.sequence > self.attack_revision)
+            {
+                self.attack_revision = attack.sequence;
+                self.push(
+                    CombatObservation {
+                        sequence: 0,
+                        session: world.session,
+                        dimension: world.dimension,
+                        kind: CombatKind::AttackAdmitted,
+                        local: false,
+                        player: authority.actor(attack.hit.runtime_id).is_some_and(|actor| {
+                            matches!(actor.kind, protocol::ActorKind::Player { .. })
+                        }),
+                        runtime_id: attack.hit.runtime_id,
+                        distance: Some(attack.hit.distance as f32),
+                        position: (
+                            attack.hit.point[0],
+                            attack.hit.point[1],
+                            attack.hit.point[2],
+                        ),
+                    },
+                    attack.life,
+                );
+            }
+            self.collect_combat(authority, world);
+            self.history.iter().cloned().collect()
+        } else {
+            self.history.clear();
+            Vec::new()
+        };
+        let ping_ms = if mask.ping {
+            self.ping.sample(
+                world.session,
+                authority.local_player_runtime_id(),
+                gameplay.core_socket_directory().map(PathBuf::from),
+            )
+        } else {
+            None
+        };
         ModuleObservations {
-            world_time: gameplay.world_time(world),
+            world_time: mask
+                .world_time
+                .then(|| gameplay.world_time(world))
+                .flatten(),
             motion,
             vitals,
             ping_ms,
             actors,
-            combat: self.history.iter().cloned().collect(),
-            actor_lives: if actor_reads {
+            combat,
+            actor_lives: if mask.actor_lives {
                 super::actor_lives::publish(&mut self.lives, Some(authority))
             } else {
                 Default::default()
