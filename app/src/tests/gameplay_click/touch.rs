@@ -58,32 +58,28 @@ fn mining_drag_looks_like_an_ordinary_drag_across_air_until_lift() {
     let mut drag = |mining: bool| {
         app.world_mut().resource_mut::<MeleeTarget>().crosshair = Some(Crosshair::Block);
         if mining {
+            let hold = center - Vec2::new(10., 0.);
             touch(&mut app, window, TouchPhase::Started, center);
             app.update();
             app.world_mut()
                 .resource_mut::<Time<Real>>()
                 .advance_by(Duration::from_millis(400));
-            app.update();
+            // The finger drifts until the hold presses Attack, which must land on the hold's ray.
+            for position in [hold, center - Vec2::new(5., 0.), center] {
+                touch(&mut app, window, TouchPhase::Moved, position);
+                let look = app.world().resource::<SemanticInputSnapshot>().look_delta();
+                assert_eq!(look, [0.; 2]);
+                let point = (hold / Vec2::new(1280., 720.)).to_array();
+                assert_eq!(app.world().resource::<FreeformPickPoint>().0, Some(point));
+            }
             assert!(
                 app.world()
                     .resource::<SemanticInputSnapshot>()
                     .phase(Action::Attack)
                     .pressed
             );
-            touch(
-                &mut app,
-                window,
-                TouchPhase::Moved,
-                center - Vec2::new(100., 0.),
-            );
-            touch(&mut app, window, TouchPhase::Moved, center);
-            assert!(
-                app.world()
-                    .resource::<SemanticInputSnapshot>()
-                    .phase(Action::Attack)
-                    .held
-            );
         } else {
+            // Cross the look threshold before comparing the same path from the same position.
             touch(
                 &mut app,
                 window,
@@ -92,7 +88,6 @@ fn mining_drag_looks_like_an_ordinary_drag_across_air_until_lift() {
             );
             touch(&mut app, window, TouchPhase::Moved, center);
         }
-        // Both drags have crossed the look threshold and follow the same path from the center.
         [
             (TouchPhase::Moved, Vec2::new(650., 350.), Crosshair::Block),
             (TouchPhase::Moved, Vec2::new(720., 375.), Crosshair::Miss),
