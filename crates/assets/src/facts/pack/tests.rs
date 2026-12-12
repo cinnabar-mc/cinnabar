@@ -203,12 +203,19 @@ fn generated_material_states_cover_the_pack_without_stale_aliases() {
     // The pack references this material, but its declaration is still unavailable.
     let missing = BTreeSet::from(["cushion"]);
     assert!(missing.is_subset(&expected), "stale material exception");
+    // Native renderers select these materials themselves.
+    let native = BTreeSet::from(["water_hole"]);
+    assert!(native.is_disjoint(&expected), "stale native material");
     assert_eq!(
         material_states()
             .keys()
             .map(String::as_str)
             .collect::<BTreeSet<_>>(),
-        expected.difference(&missing).copied().collect()
+        expected
+            .difference(&missing)
+            .chain(&native)
+            .copied()
+            .collect()
     );
     for name in expected {
         assert_eq!(

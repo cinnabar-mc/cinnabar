@@ -269,29 +269,42 @@ fn boat_and_chest_boat_sharing_an_absent_geometry_both_compile() {
     }
 }
 
-/// Boats keep the water out of their hull with a depth-only patch above the floor; a raft has
-/// no hull to fill.
+/// A hull carries one box, centred on the actor's render position, that keeps water out; a raft
+/// has no hull to fill.
 #[test]
-fn hulls_carry_a_water_patch_above_their_floor_and_rafts_do_not() {
-    let pivot_y = |raft: bool, bone: &str| {
-        let (parts, size) = model(false, raft);
-        let document = geometry("geometry.test", &parts, size, 6.0);
+fn hulls_carry_a_water_hole_box_and_rafts_do_not() {
+    const HEIGHT: f32 = 6.0;
+    let water_hole = |chest_boat: bool, raft: bool| {
+        let (parts, size) = model(chest_boat, raft);
+        let document = geometry("geometry.test", &parts, size, HEIGHT);
         document["bones"]
             .as_array()
             .unwrap()
             .iter()
-            .find(|candidate| candidate["name"] == bone)
-            .map(|bone| bone["pivot"][1].as_f64().unwrap())
+            .find(|bone| bone["name"] == WATER_HOLE_BONE)
+            .map(|bone| bone["cubes"].clone())
     };
-    let patch = pivot_y(false, WATER_PATCH_BONE).expect("the hull's water patch");
-    let floor = pivot_y(false, "bottom").unwrap();
-    assert!(patch > floor, "{patch} {floor}");
-    assert_eq!(pivot_y(true, WATER_PATCH_BONE), None);
+    for chest_boat in [false, true] {
+        let cubes = water_hole(chest_boat, false).expect("the hull's water hole");
+        let [cube] = cubes.as_array().unwrap().as_slice() else {
+            panic!("one box: {cubes}");
+        };
+        for (axis, (half, centre)) in [(13.6, 0.0), (3.2, f64::from(HEIGHT)), (8.0, 0.0)]
+            .into_iter()
+            .enumerate()
+        {
+            let origin = cube["origin"][axis].as_f64().unwrap();
+            let size = cube["size"][axis].as_f64().unwrap();
+            assert!((origin - (centre - half)).abs() < 1e-4, "{cube}");
+            assert!((size - 2.0 * half).abs() < 1e-4, "{cube}");
+        }
+        assert_eq!(water_hole(chest_boat, true), None);
+    }
 }
 
-/// The patch draws with the water-mask material, and the entity names that material.
+/// The box draws with the depth-only native material, and the entity names that material.
 #[test]
-fn the_water_patch_draws_with_the_water_mask_material() {
+fn the_water_hole_draws_with_its_depth_only_material() {
     let (mut sources, mut payloads) = (Vec::new(), SourcePayloads::new());
     let (mut symbols, mut geometries) = (BTreeMap::new(), BTreeMap::new());
     let path = "entity/boat.entity.json";
@@ -314,16 +327,16 @@ fn the_water_patch_draws_with_the_water_mask_material() {
         *materials,
         json!([
             {"*": "Material.default"},
-            {WATER_PATCH_BONE: "Material.water_mask"},
+            {WATER_HOLE_BONE: "Material.water_hole"},
         ])
     );
     let entity: Value = serde_json::from_slice(&payloads["entity/_cinnabar/boat.json"]).unwrap();
     assert_eq!(
-        entity["minecraft:client_entity"]["description"]["materials"]["water_mask"],
-        WATER_MASK_MATERIAL
+        entity["minecraft:client_entity"]["description"]["materials"]["water_hole"],
+        WATER_HOLE_MATERIAL
     );
     let state = assets::facts::pack::rules()
-        .material_state(WATER_MASK_MATERIAL)
+        .material_state(WATER_HOLE_MATERIAL)
         .expect("the mask material is a declared native material");
     assert!(
         state.disable_color_write && state.depth_write,

@@ -1505,12 +1505,12 @@
       "reference": {
         "file": "entity-material-states.json",
         "location": {
-          "pointer": "/boat_water_mask"
+          "pointer": "/water_hole"
         },
         "domain": "entity_material",
-        "identifier": "boat_water_mask"
+        "identifier": "water_hole"
       },
-      "reason": "Boats keep water out of their hull with a native depth-only patch that no pack file names; Cinnabar declares the material so the generated boat model can draw it."
+      "reason": "The native boat renderer selects this material itself, so no client entity file names it; the generated boat model draws it."
     }
   ]
 }

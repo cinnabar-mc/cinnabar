@@ -21,6 +21,9 @@ use super::actors::ActorPresentationBatch;
 pub const ACTOR_LAYER_TEXTURE_BASE: u8 = render_model::hats::ACTOR_LAYER_HAT_END;
 /// Every layer id above the base, so no authored controller is dropped.
 const MAX_TEXTURE_LAYERS: usize = (u8::MAX - ACTOR_LAYER_TEXTURE_BASE) as usize + 2;
+/// The layer of an actor's closing depth-only draw, such as a boat's water hole. It hides only
+/// what draws later, so it follows every layer of every actor and never cuts into a rider.
+const ACTOR_LAYER_CLOSING_MASK: u8 = u8::MAX;
 
 /// A controller's own model: its rig id and poses.
 #[derive(Debug)]
@@ -465,13 +468,19 @@ pub fn apply_render_layers_cached<'a>(
         // body slot, whose skeleton and pose capes, hats, flames and equipment read, and draws
         // the models beside it. Native draws no default body then; that remains incomplete.
         let kept_body = player_skin && resolved.iter().all(|layer| layer.model.is_some());
-        for (layer_index, layer) in resolved
+        for (resolved_index, layer) in resolved
             .iter()
             .take(MAX_TEXTURE_LAYERS - usize::from(kept_body))
             .enumerate()
         {
-            let layer_index = layer_index + usize::from(kept_body);
-            let submission = layered(&pristine, layer, layer_index, cache);
+            let layer_index = resolved_index + usize::from(kept_body);
+            let mut submission = layered(&pristine, layer, layer_index, cache);
+            if layer_index > 0
+                && resolved_index + 1 == resolved.len()
+                && !layer.material.raster().write_color
+            {
+                submission.input.identity.layer = ACTOR_LAYER_CLOSING_MASK;
+            }
             if let Some(location) = layer.location {
                 batch.artwork.insert(submission.input.identity, location);
             }
@@ -953,3 +962,7 @@ mod tests {
 #[cfg(test)]
 #[path = "entity_layers/visibility_tests.rs"]
 mod visibility_tests;
+
+#[cfg(test)]
+#[path = "entity_layers/closing_mask_tests.rs"]
+mod closing_mask_tests;
