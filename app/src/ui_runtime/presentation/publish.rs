@@ -274,6 +274,7 @@ pub(crate) fn prepare_ui_runtime(
     let settings = Arc::clone(&settings_snapshot.0);
     let show_custom_item_models = settings.value(SettingId::ShowCustomItemModels) != 0;
     presentation.set_player_preview_custom_item_models(show_custom_item_models);
+    presentation.set_touch_controls_opacity(settings.value(SettingId::TouchControlsOpacity) as u8);
     // The model wears the local player's armor and held item.
     if dressing_room {
         presentation.set_player_preview_gear([None; 4], None);

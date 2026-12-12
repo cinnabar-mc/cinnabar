@@ -501,6 +501,41 @@ fn always_sprint_defaults_off_and_persists_into_runtime_settings() {
 }
 
 #[test]
+fn touch_controls_opacity_defaults_clamps_persists_and_propagates_to_runtime_settings() {
+    let mut settings = SettingsOptions::default();
+    assert_eq!(
+        settings.user_settings().gameplay.touch_controls_opacity,
+        ui::DEFAULT_TOUCH_CONTROLS_OPACITY_PERCENT
+    );
+    let opacity_index = index("touch_controls_opacity");
+    assert!(settings.set(opacity_index, 65));
+    let loaded = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
+    assert_eq!(loaded.user_settings().gameplay.touch_controls_opacity, 65);
+    for (raw, expected) in [
+        (0, ui::MIN_TOUCH_CONTROLS_OPACITY_PERCENT),
+        (14, ui::MIN_TOUCH_CONTROLS_OPACITY_PERCENT),
+        (150, ui::MAX_TOUCH_CONTROLS_OPACITY_PERCENT),
+    ] {
+        let json = format!(r#"{{"values":{{"touch_controls_opacity":{raw}}}}}"#);
+        let bounded = SettingsOptions::decode(json.as_bytes()).unwrap();
+        assert_eq!(
+            bounded.user_settings().gameplay.touch_controls_opacity,
+            expected
+        );
+    }
+    let legacy = SettingsOptions::decode(br#"{"values":{"touch_sensitivity":75}}"#).unwrap();
+    assert_eq!(
+        legacy.user_settings().gameplay.touch_controls_opacity,
+        ui::DEFAULT_TOUCH_CONTROLS_OPACITY_PERCENT
+    );
+    assert!(
+        crate::menu::settings_options::layout::SettingPanel::Touch
+            .options()
+            .any(|option| option.id == SettingId::TouchControlsOpacity)
+    );
+}
+
+#[test]
 fn vsync_defaults_and_saved_toggle_values_survive_loading() {
     use render_api::VsyncMode;
     assert_eq!(

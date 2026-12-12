@@ -548,6 +548,8 @@ pub struct ScreenArt<'a> {
     pub clocks: Option<&'a std::collections::BTreeMap<String, f64>>,
     pub images: Option<&'a std::collections::HashMap<String, ui::IconRef>>,
     pub edit: Option<host_edit::Feedback>,
+    /// Multiplies node opacity across the whole rendered screen when set.
+    pub opacity_scale: Option<f32>,
     /// Caller nodes painted above the screen (the held stack).
     pub overlay: &'a [DrawNode],
 }
@@ -856,7 +858,7 @@ impl Canvas<'_> {
             }
             None => dest,
         };
-        let opacity = drawn.opacity;
+        let opacity = drawn.opacity * self.art.opacity_scale.unwrap_or(1.0).clamp(0.0, 1.0);
         if self
             .edit
             .is_some_and(|edit| edit.placeholder == Some(node.key.as_str()))

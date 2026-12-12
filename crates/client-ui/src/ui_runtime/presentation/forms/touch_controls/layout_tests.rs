@@ -323,3 +323,58 @@ fn held_utility_choice_paints_pressed_feedback() {
         );
     }
 }
+
+#[test]
+fn touch_controls_opacity_scales_rendered_node_alpha() {
+    let mut full = crate::test_support::mini_engine_presentation();
+    let mut faded = crate::test_support::mini_engine_presentation();
+    let runtime = UiRuntime::new(1);
+    let size = [854, 480];
+    full.enable_touch_controls(true);
+    full.toggle_touch_utilities();
+    faded.enable_touch_controls(true);
+    faded.toggle_touch_utilities();
+    faded.set_touch_controls_opacity(40);
+    assert!((faded.touch_controls_opacity() - 0.4).abs() < 1e-6);
+
+    let render_touch = |presentation: &mut UiPresentationRuntime| -> Vec<UiNode> {
+        let mut nodes = Vec::new();
+        presentation
+            .append_touch_controls(
+                &runtime,
+                &mut nodes,
+                &mut 0,
+                TextMetrics::for_viewport(size, ui::DpiScale::new(1.).unwrap(), None),
+                size.map(|v| v as f32),
+            )
+            .unwrap();
+        nodes
+    };
+    let full_nodes = render_touch(&mut full);
+    let faded_nodes = render_touch(&mut faded);
+    let node_alphas = |nodes: &[UiNode]| -> Vec<u8> {
+        nodes
+            .iter()
+            .filter_map(|node| match node.visual() {
+                ui::UiVisual::Solid { color, .. }
+                | ui::UiVisual::Sprite { color, .. }
+                | ui::UiVisual::StyledSprite { color, .. }
+                | ui::UiVisual::Text { color, .. }
+                | ui::UiVisual::TintedMesh { color, .. } => Some(color[3]),
+                _ => None,
+            })
+            .collect()
+    };
+    let full_alphas = node_alphas(&full_nodes);
+    let faded_alphas = node_alphas(&faded_nodes);
+    assert!(!full_alphas.is_empty());
+    assert_eq!(full_alphas.len(), faded_alphas.len());
+    assert!(
+        full_alphas
+            .iter()
+            .zip(faded_alphas.iter())
+            .any(|(&before, &after)| before > 0 && after < before && after > 0)
+    );
+    let max_expected = (255.0_f32 * 0.4).round() as u8;
+    assert!(faded_alphas.iter().all(|&alpha| alpha <= max_expected));
+}
