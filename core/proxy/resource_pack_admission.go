@@ -161,8 +161,12 @@ func (budget *resourcePackAcquisitionBudget) event(event minecraft.ResourcePackE
 		budget.received = saturatingAdd(budget.received, event.Size)
 	case minecraft.ResourcePackFinished:
 		if event.Source == minecraft.ResourcePackSourceCache {
-			if _, admitted := budget.offered[id]; admitted && budget.packs > 0 {
-				budget.packs--
+			if _, admitted := budget.offered[id]; admitted {
+				// The cached archive is the one served, and Realms send archives larger than they advertise.
+				budget.offered[id] = event.Size
+				if budget.packs > 0 {
+					budget.packs--
+				}
 			}
 		} else if download := budget.downloads[id]; download != nil && !download.finished {
 			download.finished = true
