@@ -9,6 +9,7 @@ on:
     paths:
       - packaging/ios/**
       - crates/client-shell/src/ios_scene.rs
+      - crates/launcher-host/Cargo.toml
       - crates/launcher-host/src/desktop/ios.rs
       - .github/workflows/ios.yml
   push:
