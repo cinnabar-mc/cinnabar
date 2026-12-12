@@ -204,8 +204,14 @@ pub struct CorrectionPacket {
 
 impl CorrectionPacket {
     /// Returns the facts of a committed MovePlayer or prediction correction, else None.
+    /// Rotation-only moves correct no position and have none.
     pub fn from_control(control: &CommittedControlEvent) -> Option<Self> {
         match control {
+            CommittedControlEvent::MovePlayer { movement, .. }
+                if movement.mode.is_rotation_only() =>
+            {
+                None
+            }
             CommittedControlEvent::MovePlayer { movement, .. } => Some(Self {
                 move_mode: Some(movement.mode),
                 tick: movement.source_tick,

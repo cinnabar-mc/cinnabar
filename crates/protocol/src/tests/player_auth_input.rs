@@ -1,5 +1,5 @@
-use bedrock_protocol_1_26_60::enums::{ClientPlayMode, InputData, InputMode, NewInteractionModel};
-use bedrock_protocol_1_26_60::packets::{self, PacketId};
+use bedrock_protocol_1_26_70::enums::{ClientPlayMode, InputData, InputMode, NewInteractionModel};
+use bedrock_protocol_1_26_70::packets::{self, PacketId};
 use protocol::{
     PlayerAuthInputSnapshot, PlayerInputFlags, PlayerInputMode, PlayerInteractionModel,
     decode_batch, encode, player_auth_input,

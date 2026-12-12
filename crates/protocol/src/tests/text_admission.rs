@@ -1,4 +1,4 @@
-use bedrock_protocol_1_26_60::{
+use bedrock_protocol_1_26_70::{
     enums::{TextPacketType, TitleType},
     packets::{SetTitle, Text},
     types::TextData,
@@ -26,6 +26,7 @@ fn text_packets(message: &str, filtered: &str) -> [Text; 3] {
             message_type: TextPacketType::Translate,
             message: message.into(),
             parameter_list: vec!["parameter".into()],
+            queue: false,
         },
     ]
     .map(|body| Text {

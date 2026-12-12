@@ -18,7 +18,7 @@ type Definitions = BTreeMap<ItemVisualKey, (u32, ItemVisualDefinitionRoute)>;
 pub type GenericSpawnEggSelector = (u32, Box<str>);
 
 /// Generated from the pinned protocol actor identifiers, not texture atlas positions.
-const GENERIC_EGG_SOURCE: &[u8] = include_bytes!("../../../data/spawn-egg-selectors-v2225.json");
+const GENERIC_EGG_SOURCE: &[u8] = include_bytes!("../../../data/spawn-egg-selectors-v2259.json");
 
 #[derive(serde::Deserialize)]
 struct GenericEggActors {

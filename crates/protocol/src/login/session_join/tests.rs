@@ -1,11 +1,11 @@
 use std::path::{Path, PathBuf};
 
-use bedrock_protocol_1_26_60::enums::PlayStatusType;
-use bedrock_protocol_1_26_60::packets::{
+use bedrock_protocol_1_26_70::enums::PlayStatusType;
+use bedrock_protocol_1_26_70::packets::{
     self, ChunkRadiusUpdated, ItemRegistry, PlayStatus, SetTime, StartGame,
 };
-use bedrock_protocol_1_26_60::types::{ActorRuntimeID, ItemData};
-use bedrock_protocol_1_26_60::wire;
+use bedrock_protocol_1_26_70::types::{ActorRuntimeID, ItemData};
+use bedrock_protocol_1_26_70::wire;
 use bytes::{BufMut, Bytes, BytesMut};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};

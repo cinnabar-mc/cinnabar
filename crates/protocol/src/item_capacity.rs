@@ -1,6 +1,6 @@
 use std::sync::OnceLock;
 
-const CAPACITY_DATA: &str = include_str!("../data/item_capacity_1_26_60.tsv");
+const CAPACITY_DATA: &str = include_str!("../data/item_capacity_1_26_70.tsv");
 static CAPACITIES: OnceLock<Box<[(&'static str, u8)]>> = OnceLock::new();
 
 /// The stack size vanilla gives every item until its definition says otherwise
@@ -44,8 +44,8 @@ mod tests {
     use sha2::{Digest, Sha256};
     use std::collections::BTreeSet;
 
-    const CAPACITY_DATA: &str = include_str!("../data/item_capacity_1_26_60.tsv");
-    const RETAIL_ITEMS: &str = include_str!("../data/retail_items_1_26_60.tsv");
+    const CAPACITY_DATA: &str = include_str!("../data/item_capacity_1_26_70.tsv");
+    const RETAIL_ITEMS: &str = include_str!("../data/retail_items_1_26_70.tsv");
 
     #[test]
     fn returns_measured_retail_capacities_for_bare_items() {
@@ -82,7 +82,7 @@ mod tests {
     fn generated_capacity_table_matches_its_reviewed_hash() {
         assert_eq!(
             sha256(CAPACITY_DATA.as_bytes()),
-            "58caa65a685f531787b9444e43d35c4d8bfafba551ae4ce9742fed24486aa6da"
+            "8b5d482f8985b954c13d25ac5dc44b9d2a0a451c45436b998e4cdf65d72554e4"
         );
     }
 

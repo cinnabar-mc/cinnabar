@@ -60,7 +60,7 @@ def air_ids(target):
 def enchantments(target):
     """Read the vendored enchantment wire mapping without importing its codec."""
     path = ROOT / "crates/protocol/vendor" / target["codec_crate"] / "src/enums.rs"
-    body = path.read_text().split("impl EnchantType {", 1)[1].split("Self::Unknown(value)", 1)[0]
+    body = path.read_text().split("impl EnchantmentType {", 1)[1].split("Self::Unknown(value)", 1)[0]
     return {name: int(raw) for name, raw in re.findall(r"Self::(\w+) => (\d+),", body)}
 
 

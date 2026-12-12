@@ -212,7 +212,7 @@ fn resolves_development_layout_from_target_ancestor() {
     .unwrap();
     assert_eq!(
         layout.world_assets(),
-        PathBuf::from("/work/cinnabar/.local/assets/compiled/vanilla-v2225.mcbea")
+        PathBuf::from("/work/cinnabar/.local/assets/compiled/vanilla-v2259.mcbea")
     );
     assert_eq!(
         layout.physics_registry,

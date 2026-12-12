@@ -22,6 +22,8 @@ evidence; the [workspace map](docs/architecture/workspace.md) explains code owne
 ## Current priorities
 
 1. Identify and resolve confirmed terrain, actor, movement and UI behavior gaps with version-matched evidence.
+   Bedrock 26.70 terrain parity is incomplete for disc presses, ice crystals and icicles.
+   Brittle ice uses the pinned collision and friction data and still needs a movement parity check.
 2. Qualify frame pacing, streaming, joining and retained memory on the reference hardware.
    Windows VSync queue depth uses coarse work estimates to try one queued frame and
    observed acquisition cadence to restore two. Failed probes back off exponentially;
@@ -434,6 +436,9 @@ acceptance remain incomplete; see the [backend contract](crates/render/src/frame
 
 - [ ] `P2.7-ATMOSPHERE` — Complete lighting, day/night, sky, fog, weather and cloud
   acceptance, together with the remaining terrain publication and remesh qualification.
+  Each server fog stack replaces the last and draws its defined fog layers above the biome
+  fog in send order, skipping unknown identifiers. Whether the game also clears that stack
+  on a dimension change or respawn is unverified; it lasts until the next stack or session.
   An experimental vanilla point light follows the local player body at one block above
   the feet, independent of camera perspective. Vanilla fragments convert source falloff
   into fractional block-light levels and sample the existing lightmap, preserving sky
@@ -625,6 +630,10 @@ Interaction rotation retains picked aim independently of body, head and camera i
 Active assistance publishes its target direction, or body facing when no target is found,
 to the matching unsent tick. Ordinary crosshair input uses the direction lookup table.
 The touch and classic control modes aim interactions along the ray through the finger and report their interaction model; picking from the camera origin in third person, the idle selection between touches and camera-actor substitution remain incomplete.
+Once a world hold starts mining, dragging turns the view from its first movement and aims through
+the mining finger until release, including while passing over air. Incomplete: other world fingers
+turn only past a travel threshold and a use hold ends there, while vanilla turns from the first
+movement and keeps either hold pressed until the finger lifts.
 Each finger landing on a touch control is its own press, including before a frame saw it
 released. As vanilla's touch buttons follow one finger at a time, a finger landing on a control
 that an earlier finger still holds does not press it. Incomplete: a control pressed twice within
@@ -857,8 +866,8 @@ visual qualification remains incomplete.
 Multi-pass body equipment and matched native visual qualification remain incomplete.
 Baby mobs that publish `variable.use_dedicated_baby_armor` draw the pack's dedicated baby armor
 models and textures. The startup compiler fills the pinned attachables' missing branch with
-owner-conditioned variants that use those assets under the stock armor controller; session
-collection completes the same variants. The exact native selection rule remains unverified.
+owner-conditioned variants that use those assets; session collection completes the same
+variants. The exact native selection rule remains unverified.
 A worn trim shows only where the selected controller's base texture gives way to
 `variable.trim_path`. The baby branch draws with the pack's plain item controller, as the
 sample's `armor.v2` baby texture does, so trimmed baby pieces show no trim. Native visual
@@ -1284,7 +1293,11 @@ Actor art keeps its alpha when every material drawing it alpha-tests, or any ble
 lights by it; otherwise alpha rounds at 0.5. Generated declaration states cover the
 pinned entity material vocabulary except cushion. They preserve emissive body and
 invisible-eye alpha, culling, blending, depth comparison and target-channel writes.
-These states are provisional (older declaration, current behaviour unverified);
+A non-emissive alpha-tested colour mask (the `cat` material) rejects only zero alpha, so
+tamed cats keep their low-alpha fur, and such materials never use alpha to coverage;
+emissive masks keep the emissive alpha tests. The collar dye
+weights these masks carry remain unverified. These states are provisional (older
+declaration, current behaviour unverified);
 current shader and rendered-frame qualification remain open. Cushion retains
 provisional rounding until its declaration is available. Invisible body and eye
 layers require the actor's render-when-invisible flag; material flags do not bypass
@@ -1358,6 +1371,10 @@ for desktop, controller and touch input. Live testing confirmed the Hive shop
 behavior on Windows.
 The interaction association, native distance, tick timing and missing-entity behavior
 remain unverified and do not close the inventory parity gate.
+Virtual containers open, refresh and close through the storage window, with slot and
+title bounds taken from the vendored 1.26.70 codec. Native close-handshake causes,
+duplicate-session handling and live server qualification remain unverified and do
+not close the inventory parity gate.
 
 Implemented: [chat, HUD and scoreboard state](crates/ui/src/lib.rs),
 [UI runtime and server forms](crates/client-ui/src/ui_runtime.rs),
@@ -1606,6 +1623,11 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   and result declarations. Advertised banner application recipes match current workbench inputs
   and preserve their output data. Patterned rendering, matched input/packet timing and broader
   crafting and container acceptance remain incomplete.
+  Two damaged, plain copies of one durable item in the grid preview and craft a fresh repaired
+  copy through the advertised repair recipe when no other recipe matches. Undamaged pairs,
+  enchanted or named copies, copies differing in metadata and items declaring
+  `minecraft:repairable` still craft nothing locally; the predicted result shows no durability
+  bar. Matched native behavior for these remains incomplete.
   Shift-double-click transfers keep the cursor unchanged within one stack-request batch.
   Transfers exceeding the wire action budget still need deferred multi-batch handling;
   matched transfer timing and broad custom-container acceptance remain incomplete.
@@ -1723,8 +1745,12 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   the native route from the clipboard to its edit box adds a lower limit was not read.
   URL images use the UI texture-file allowance; aggregate encoded-image cache bounds
   and remaining image admission and download-deadline parity remain incomplete.
-  Data-driven UI (DDUI) data stores follow the server's replacements, path updates,
-  removals and update counters. Script `CustomForm` and `MessageBox` screens draw as an
+  Data-driven UI (DDUI) data stores assemble the server's flat `<store>.<property>.<path>`
+  variables into one tree per screen instance: a change defines a variable, an update needs
+  that definition and a counter no older than the stored one, and a removal drops one defined
+  variable. This model is provisional and incomplete: the variable naming, index spelling,
+  stale-counter rule and removal scope are unverified against the 1.26.70 client, and a
+  removal naming a prefix, such as a whole screen instance, is rejected. Script `CustomForm` and `MessageBox` screens draw as an
   OreUI panel over the world; one shows at a time, later requests answer `UserBusy`,
   server closes, death and the close button answer with vanilla's reasons, and controls
   write the paths and counters the server accepts. Panel geometry, Escape closing,
@@ -2174,8 +2200,13 @@ Flathub submission remain incomplete.
   Adreno phone has confirmed that serializing avoids the crash; if it persists, the single
   compiling thread identifies the failing program. On these drivers the lock also covers
   shader-module destruction, including each pipeline's temporary stage modules, and
-  pipeline-cache creation, reads and destruction. One Snapdragon tester still reports a crash
-  just after the menu on the first nightly with the lock; that crash report is still missing.
+  pipeline-cache creation, reads and destruction. Builds with the lock still stop on Adreno 619,
+  735 and 740 (drivers dated July to November 2025) a few hundred milliseconds after the first
+  menu frame. Pipeline creation on a compile worker returns an unexpected `VkResult`, which
+  wgpu reports as a lost device. Since late October, Vulkan 1.2+ devices received SPIR-V 1.5+,
+  whose struct copies use `OpCopyLogical`; Dawn and ANGLE keep that instruction away from
+  Qualcomm's proprietary compiler. Qualcomm's and Arm's proprietary drivers now get SPIR-V 1.3 without it. No affected
+  phone has confirmed the change, so Adreno startup acceptance stays incomplete.
   Terrain has a four-storage-buffer layout for constrained devices, with CPU culling and shared actor and hand bone endpoints. Unsupported graphics devices return a
   startup error through the desktop dialog or Android activity. Shader packs report a load error and
   keep native rendering when their helper kernels exceed the device's per-stage storage budget.
@@ -2284,9 +2315,11 @@ Flathub submission remain incomplete.
   reduces the UI viewport; a background tap dismisses the focused field or chat draft.
   Shader packs compile on a background thread on iOS, with cooperative heap and
   time checks; compiler faults can terminate the app. Device acceptance of this path remains open.
+  Links open through UIKit; opening the device-code page from Accounts → Sign in → Open link
+  has no device evidence yet.
   The game window attaches to a single UIKit scene to support iPhone Duo display changes.
   On-device first-run preparation,
-  native crash capture, clipboard, link opening, local worlds and mods (no JIT) remain
+  native crash capture, clipboard, local worlds and mods (no JIT) remain
   unavailable.
 - Local mods and server experiences still need runtime/input isolation, reload/reorder/
   removal, consent, custom screen transitions and media qualification. Unmeasured shared
@@ -2759,7 +2792,7 @@ Flathub submission remain incomplete.
   water, whose final depth can hide those layers; complete Iris type checking and
   target-dependent return overloads; constant folding for half-float packing and bit casts.
   Java sky and fog time curves and sunrise colours remain provisional.
-- `registryc --kind java-mapping` generates `crates/assets/data/java-mapping-v2225.bin` from
+- `registryc --kind java-mapping` generates `crates/assets/data/java-mapping-v2259.bin` from
   the GeyserMC data pinned in `assets/geyser-mappings-source.json`: Java block states, block
   tags, biomes and their colours, entity types and items for every Bedrock id Geyser maps.
   States Geyser never produces take the closest same-block state and are flagged approximate;

@@ -295,6 +295,9 @@ pub struct LocalPhysicsController {
     /// Server velocity replacements, retained while a replay can still reach them.
     server_motions: VecDeque<sim::MotionOverlay>,
     actor_position_pending: Option<actor_move::ActorPositionUpdate>,
+    /// A server ground flag the next completed tick starts with, adopted after any pending
+    /// actor position.
+    server_ground_pending: Option<bool>,
     /// A Normal-mode `MovePlayer` ease the next completed tick steps.
     movement_lerp: Option<movement_lerp::MovementLerp>,
     /// Exact eased height retained while collision feet stay at that height.
@@ -361,6 +364,7 @@ impl Default for LocalPhysicsController {
             motion_anchor: None,
             server_motions: VecDeque::new(),
             actor_position_pending: None,
+            server_ground_pending: None,
             movement_lerp: None,
             network_height: None,
             eased_rotation: None,

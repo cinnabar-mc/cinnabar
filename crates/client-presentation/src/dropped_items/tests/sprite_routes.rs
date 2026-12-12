@@ -2,7 +2,7 @@
 use super::*;
 
 #[test]
-fn pinned_dropped_item_classification_is_unchanged() {
+fn pinned_dropped_item_classification_matches_the_retail_registry() {
     use sha2::{Digest, Sha256};
 
     let stream = stream(false, 1);
@@ -24,10 +24,10 @@ fn pinned_dropped_item_classification_is_unchanged() {
         digest.update(if sprite { b"\t1\n" } else { b"\t0\n" });
     }
     // Freeze the complete classification, including every default block route.
-    assert_eq!((registry.len(), sprites), (1590, 89));
+    assert_eq!((registry.len(), sprites), (1651, 89));
     assert_eq!(
         format!("{:x}", digest.finalize()),
-        "f5969237e99418dec9e515f453e683e7ae37da3412f042e9ca60dc3e7d3d4b14"
+        "7d4634fab7bd4abffb246d01ed9e6e36881765bb0ccc46963566ab86321f58e3"
     );
 }
 

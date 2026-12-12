@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use bedrock_protocol_1_26_60::packets::{self, PacketId, StartGame};
+use bedrock_protocol_1_26_70::packets::{self, PacketId, StartGame};
 use thiserror::Error;
 
 use crate::{
@@ -362,7 +362,7 @@ world_packets! {
     SetScore(packet) => WorldEvent::Ui(normalize_score(packet)?),
     BossEvent(packet) => WorldEvent::Ui(normalize_boss(packet)?),
     PlayerLocation(packet) => {
-        use bedrock_protocol_1_26_60::{enums::PlayerLocationType, types::PlayerLocationData};
+        use bedrock_protocol_1_26_70::{enums::PlayerLocationType, types::PlayerLocationData};
         let position = match packet.location {
             PlayerLocationData::CoordinatesLocation {
                 packet_type: PlayerLocationType::PlayerLocationCoordinates, position,
@@ -426,7 +426,7 @@ world_packets! {
     )),
     TakeItemActor(packet) => WorldEvent::Actor(crate::actor::normalize_take_item_actor(packet)),
     ActorEvent(packet) => {
-        if packet.event_id == bedrock_protocol_1_26_60::enums::ActorEventType::StartAttacking {
+        if packet.event_id == bedrock_protocol_1_26_70::enums::ActorEventType::StartAttacking {
             WorldEvent::ItemActor(normalize_actor_attack(packet.target_runtime_id)?)
         } else {
             let Some(event) = crate::actor::normalize_actor_event(packet) else {
@@ -460,7 +460,7 @@ world_packets! {
     })),
     UpdatePlayerGameType(packet) => WorldEvent::Ui(game_mode::targeted_update(packet)),
     SetDefaultGameType(packet) => WorldEvent::Ui(UiEvent::DefaultGameMode(GameModeEvent {
-        update: PlayerGameMode::update_from_game_mode(bedrock_protocol_1_26_60::enums::LevelGameType::from(packet.default_game_type.to_raw())),
+        update: PlayerGameMode::update_from_game_mode(bedrock_protocol_1_26_70::enums::LevelGameType::from(packet.default_game_type.to_raw())),
     })),
     InventoryContent(packet) => WorldEvent::Inventory(normalize_content(packet)?),
     CreativeContent(packet) => {
@@ -491,6 +491,12 @@ world_packets! {
         WorldEvent::Inventory(crate::InventoryEvent::Trade(event))
     },
     ContainerClose(packet) => WorldEvent::Inventory(normalize_container_close(packet)?),
+    VirtualContainerOpen(packet) => {
+        WorldEvent::Inventory(crate::inventory::normalize_virtual_container_open(packet)?)
+    },
+    VirtualContainerClose(packet) => {
+        WorldEvent::Inventory(crate::inventory::normalize_virtual_container_close(packet)?)
+    },
     ContainerRegistryCleanup(packet) => {
         WorldEvent::Inventory(crate::inventory::normalize_container_registry_cleanup(packet)?)
     },
@@ -614,7 +620,7 @@ world_packets! {
     SetTime(packet) => WorldEvent::SetTime(SetTimeEvent { time: packet.time.0 }),
     SetSpawnPosition(packet) => {
         // Player respawn points are not carried; compasses only read the world spawn.
-        if packet.spawn_position_type != bedrock_protocol_1_26_60::enums::SpawnPositionType::WorldSpawn {
+        if packet.spawn_position_type != bedrock_protocol_1_26_70::enums::SpawnPositionType::WorldSpawn {
             return Ok(None);
         }
         WorldEvent::WorldSpawn(WorldSpawnEvent {
@@ -625,6 +631,15 @@ world_packets! {
             ],
         })
     },
+    // An identifier that is not text cannot name a fog definition, so it is skipped like an
+    // unknown one.
+    PlayerFog(packet) => WorldEvent::ServerFog(
+        packet
+            .fog_stack
+            .iter()
+            .filter_map(|identifier| identifier.to_str().ok().map(std::sync::Arc::from))
+            .collect(),
+    ),
     SyncWorldClocks(packet) => {
         let updates = clocks::normalize_world_clocks(packet.data);
         if updates.is_empty() {

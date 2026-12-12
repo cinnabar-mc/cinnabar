@@ -179,6 +179,18 @@ pub fn window_layout(kind: WindowKind, cells: usize) -> Option<WindowLayout> {
             slots.extend(grid(2, chest, (chest / 3).max(1), 80.0, 18.0));
             standard(slots)
         }
+        WindowKind::VirtualContainer => {
+            let count = cells.clamp(1, protocol::MAX_VIRTUAL_CONTAINER_SLOTS);
+            let rows = count.div_ceil(9);
+            WindowLayout {
+                panel: [176.0, 114.0 + rows as f32 * SLOT_SIZE],
+                title: [8.0, 6.0],
+                title_centered: false,
+                label: [8.0, 20.0 + rows as f32 * SLOT_SIZE],
+                slots: grid(0, count, 9, 8.0, 18.0),
+                player: [8.0, 32.0 + rows as f32 * SLOT_SIZE],
+            }
+        }
     })
 }
 

@@ -932,6 +932,7 @@ pub const fn default_title(kind: WindowKind) -> &'static str {
         WindowKind::Crafter => "Crafter",
         WindowKind::Lectern => "Lectern",
         WindowKind::Trade { .. } => "Trade",
+        WindowKind::VirtualContainer => "Container",
     }
 }
 
@@ -959,5 +960,6 @@ pub const fn title_key(kind: WindowKind) -> &'static str {
         WindowKind::Crafter => "container.crafter",
         WindowKind::Lectern => "container.lectern",
         WindowKind::Trade { .. } => json_ui::vanilla::TextKey::TradeTrade.as_str(),
+        WindowKind::VirtualContainer => "container.chest",
     }
 }
