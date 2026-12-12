@@ -218,7 +218,7 @@ jobs:
           hdiutil detach "$mount"
           exit "$status"
       - name: Save Rust release build cache
-        if: ${{ !cancelled() && github.ref == 'refs/heads/dev' }}
+        if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         # A cache problem, reported as an annotation, must not stop the release.
         continue-on-error: true
         uses: ./release-tools/.github/actions/build-cache
@@ -232,7 +232,7 @@ jobs:
           paths: ${{ steps.rust-cache.outputs.paths }}
           prefix: ${{ steps.rust-cache.outputs.prefix }}
       - name: Save Go build cache
-        if: ${{ !cancelled() && github.ref == 'refs/heads/dev' }}
+        if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         # A cache problem, reported as an annotation, must not stop the release.
         continue-on-error: true
         uses: ./release-tools/.github/actions/build-cache
@@ -371,7 +371,7 @@ jobs:
             '/quiet', '/norestart', '/log', ('"' + $log + '"')) -WindowStyle Hidden -Wait -PassThru
           if ($process.ExitCode -ne 0) { Get-Content $log; throw "Setup layout failed: $($process.ExitCode)" }
       - name: Save Rust release build cache
-        if: ${{ !cancelled() && github.ref == 'refs/heads/dev' }}
+        if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         # A cache problem, reported as an annotation, must not stop the release.
         continue-on-error: true
         uses: ./release-tools/.github/actions/build-cache
@@ -385,7 +385,7 @@ jobs:
           paths: ${{ steps.rust-cache.outputs.paths }}
           prefix: ${{ steps.rust-cache.outputs.prefix }}
       - name: Save Go build cache
-        if: ${{ !cancelled() && github.ref == 'refs/heads/dev' }}
+        if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         # A cache problem, reported as an annotation, must not stop the release.
         continue-on-error: true
         uses: ./release-tools/.github/actions/build-cache
@@ -531,7 +531,7 @@ jobs:
           "./$RELEASE_ASSET" --appimage-extract > /dev/null
           bash "$GITHUB_WORKSPACE/release-tools/packaging/check-payload.sh" linux "$RUNNER_TEMP/squashfs-root"
       - name: Save Rust release build cache
-        if: ${{ !cancelled() && github.ref == 'refs/heads/dev' }}
+        if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         # A cache problem, reported as an annotation, must not stop the release.
         continue-on-error: true
         uses: ./release-tools/.github/actions/build-cache
@@ -545,7 +545,7 @@ jobs:
           paths: ${{ steps.rust-cache.outputs.paths }}
           prefix: ${{ steps.rust-cache.outputs.prefix }}
       - name: Save Go build cache
-        if: ${{ !cancelled() && github.ref == 'refs/heads/dev' }}
+        if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         # A cache problem, reported as an annotation, must not stop the release.
         continue-on-error: true
         uses: ./release-tools/.github/actions/build-cache
@@ -698,7 +698,7 @@ jobs:
   release:
     name: Publish
     needs: [prepare, macos, windows, linux, android, ios]
-    if: ${{ github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/tags/v') }}
+    if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || startsWith(github.ref, 'refs/tags/v') }}
     environment: release
     runs-on: ubuntu-24.04
     timeout-minutes: 20
