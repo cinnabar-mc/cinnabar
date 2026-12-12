@@ -70,10 +70,11 @@ impl WorldAuthority {
     }
 
     /// True while a committed teleport, correction, dimension change or spawn awaits local physics.
+    /// A rotation-only move places nothing, so it never counts.
     pub fn has_pending_spatial_control(&self) -> bool {
         self.committed_controls.iter().any(|control| match control {
-            CommittedControlEvent::MovePlayer { .. }
-            | CommittedControlEvent::LocalActorMove { .. }
+            CommittedControlEvent::MovePlayer { movement, .. } => !movement.mode.is_rotation_only(),
+            CommittedControlEvent::LocalActorMove { .. }
             | CommittedControlEvent::PlayerMovementCorrection { .. }
             | CommittedControlEvent::ChangeDimension { .. } => true,
             CommittedControlEvent::Respawn { respawn, .. } => respawn.ready_to_spawn(),
