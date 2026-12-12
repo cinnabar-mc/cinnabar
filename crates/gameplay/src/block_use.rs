@@ -116,16 +116,14 @@ const FULL_CELL: BoxBounds = ([0.0; 3], [1.0; 3]);
 pub fn uses_liquid_pick(item: &VerifiedNetworkItemStack, identifier: Option<&str>) -> bool {
     !item.is_empty()
         && identifier.is_some_and(|identifier| {
-            (item.metadata() == 0
-                && [
-                    assets::facts::EMPTY_BUCKET_IDENTIFIER,
-                    assets::facts::FROG_SPAWN_IDENTIFIER,
-                    assets::facts::GLASS_BOTTLE_IDENTIFIER,
-                ]
-                .contains(&identifier))
-                || identifier
-                    .strip_prefix("minecraft:")
-                    .is_some_and(|name| name.ends_with("_boat") || name.ends_with("_raft"))
+            assets::facts::is_boat_item(identifier)
+                || item.metadata() == 0
+                    && [
+                        assets::facts::EMPTY_BUCKET_IDENTIFIER,
+                        assets::facts::FROG_SPAWN_IDENTIFIER,
+                        assets::facts::GLASS_BOTTLE_IDENTIFIER,
+                    ]
+                    .contains(&identifier)
         })
 }
 
