@@ -123,3 +123,42 @@ fn java_pack_draws_rows_and_the_vanilla_pack_draws_the_column() {
     assert!(customs(nodes, JAVA_RENDERER).is_empty());
     snapshot::write(&input, "hud_effects_vanilla");
 }
+
+/// Mods read where the effect icons draw, not the whole control of vanilla's column.
+#[test]
+fn mods_read_the_bounds_of_the_drawn_effect_icons() {
+    let mut player_runtime = player_state::PlayerState::new(1);
+    let runtime = session(&mut player_runtime);
+    let Some(mut presentation) = engine_presentation_with(pack_harness::font()) else {
+        eprintln!("skipping effect icon bounds: missing vanilla-v1.mcbeui; make assets");
+        return;
+    };
+    let server_hud = ServerUiPack {
+        ui_layers: vec![vec![(
+            "ui/hud_screen.json".into(),
+            br#"{"namespace":"hud","root_panel":{"alpha":1.0}}"#.to_vec(),
+        )]],
+        ..Default::default()
+    };
+    let element = ui::mod_hud::VanillaElement::StatusEffects;
+    for (pack, icons) in [
+        (ServerUiPack::default(), [540.0, 1.0, 99.0, 49.0]),
+        (server_hud, [613.0, 59.0, 20.0, 100.0]),
+    ] {
+        presentation.set_server_ui_pack(&pack);
+        *presentation.hud_frame_mut() = first_person();
+        for (hidden, bounds) in [(None, Some(icons)), (Some(element), None)] {
+            presentation
+                .mod_ui_mut()
+                .set_hidden_hud_elements(ui::mod_hud::HiddenElements::from_elements(hidden));
+            build(&player_runtime, &mut presentation, &runtime, 0);
+            assert_eq!(
+                presentation.hud_elements().1[element.index()],
+                ui::mod_hud::ElementState {
+                    visible: true,
+                    bounds
+                }
+            );
+        }
+    }
+}

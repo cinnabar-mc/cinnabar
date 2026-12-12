@@ -3,8 +3,9 @@ use ui_screens::hud_renderers::{JAVA_MOB_EFFECTS_RENDERER, MOB_EFFECTS_RENDERER}
 
 use super::{HudModel, layer, layer_pack_catalog, render_model, vanilla};
 
-/// The effect renderers the HUD screen places while an effect is active, in tree order.
-fn effect_renderers(catalog: &Catalog) -> Vec<String> {
+/// The effect renderers the HUD screen places while an effect is active, in tree order, each
+/// with its control's right edge, which the column hangs from.
+fn placed_effects(catalog: &Catalog) -> Vec<(String, f64)> {
     let model = HudModel {
         effects_visible: true,
         ..Default::default()
@@ -17,10 +18,18 @@ fn effect_renderers(catalog: &Catalog) -> Vec<String> {
                 if [MOB_EFFECTS_RENDERER, JAVA_MOB_EFFECTS_RENDERER]
                     .contains(&renderer.as_str()) =>
             {
-                Some(renderer.clone())
+                Some((renderer.clone(), node.dest.x + node.dest.w))
             }
             _ => None,
         })
+        .collect()
+}
+
+/// The effect renderers [`placed_effects`] finds.
+fn effect_renderers(catalog: &Catalog) -> Vec<String> {
+    placed_effects(catalog)
+        .into_iter()
+        .map(|(renderer, _)| renderer)
         .collect()
 }
 
@@ -114,11 +123,12 @@ fn server_effect_geometry_patches_vanillas_control() {
     let Some(vanilla) = vanilla("server_effect_geometry_patches_vanillas_control") else {
         return;
     };
-    let pack = layer(br#"{"namespace":"hud","root_panel/mob_effects_renderer":{"offset":[0,60]}}"#);
+    let pack =
+        layer(br#"{"namespace":"hud","root_panel/mob_effects_renderer":{"offset":[-60,24]}}"#);
     let catalog = layer_pack_catalog(&vanilla, &[pack]);
+    let right = placed_effects(&vanilla)[0].1;
     assert_eq!(
-        effects_control(&catalog).props["offset"],
-        serde_json::json!([0, 60])
+        placed_effects(&catalog),
+        [(MOB_EFFECTS_RENDERER.to_owned(), right - 60.0)]
     );
-    assert_eq!(effect_renderers(&catalog), [MOB_EFFECTS_RENDERER]);
 }
