@@ -436,6 +436,298 @@ enum read-error {
 | `budget-exhausted` |  |  |
 | `limit-exceeded` |  |  |
 
+<a id="type-column-area"></a>
+
+### `column-area`
+
+Inclusive minimum and exclusive maximum column coordinates (block coordinates divided by
+16, rounded down) in the current dimension; each extent is 1 to
+`MAX_TERRAIN_COLUMN_EXTENT` columns.
+
+```wit
+record column-area {
+    min-x: s32,
+    min-z: s32,
+    max-x: s32,
+    max-z: s32,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `min-x` | `s32` |  |
+| `min-z` | `s32` |  |
+| `max-x` | `s32` |  |
+| `max-z` | `s32` |  |
+
+<a id="type-column-summary"></a>
+
+### `column-summary`
+
+One held column. `revision` is the stamp revision `read-column` reports for the same
+contents and never repeats for others. `complete` is false while sections may still be
+arriving from the server.
+
+```wit
+record column-summary {
+    x: s32,
+    z: s32,
+    revision: u64,
+    complete: bool,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `x` | `s32` |  |
+| `z` | `s32` |  |
+| `revision` | `u64` |  |
+| `complete` | `bool` |  |
+
+<a id="type-column-list"></a>
+
+### `column-list`
+
+The columns the client holds in one area, sorted by x then z.
+
+```wit
+record column-list {
+    session: u64,
+    dimension: s32,
+    columns: list<column-summary>,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `session` | `u64` |  |
+| `dimension` | `s32` |  |
+| `columns` | `list<column-summary>` |  |
+
+Types: [`column-summary`](terrain.md#type-column-summary).
+
+<a id="type-column-parts"></a>
+
+### `column-parts`
+
+Selects what a column read copies; an empty set copies only the stamp. `blocks` fills
+the sections and `states` names the runtime IDs in them. Copying names costs guest fuel
+for each one, so cache them per stamp registry and ask only for columns with new IDs.
+
+```wit
+flags column-parts {
+    blocks,
+    states,
+    biomes,
+    block-entities,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `blocks` |  |  |
+| `states` |  |  |
+| `biomes` |  |  |
+| `block-entities` |  |  |
+
+<a id="type-column-query"></a>
+
+### `column-query`
+
+One column in the current dimension, in column coordinates. Sections, their states and
+biomes are those from `min-section` up to but excluding `max-section`, in section
+heights (block heights divided by 16, rounded down); the whole `s32` range selects
+every one. States start at index `first-state` and stop before
+`MAX_TERRAIN_STATE_BYTES` of names. Block entities start at index `first-block-entity`
+and stop before `MAX_TERRAIN_BLOCK_ENTITY_BYTES` of NBT. Both always include the first one left. Answers belong together only while their
+stamps are equal.
+
+```wit
+record column-query {
+    x: s32,
+    z: s32,
+    parts: column-parts,
+    min-section: s32,
+    max-section: s32,
+    first-state: u32,
+    first-block-entity: u32,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `x` | `s32` |  |
+| `z` | `s32` |  |
+| `parts` | `column-parts` |  |
+| `min-section` | `s32` |  |
+| `max-section` | `s32` |  |
+| `first-state` | `u32` |  |
+| `first-block-entity` | `u32` |  |
+
+Types: [`column-parts`](terrain.md#type-column-parts).
+
+<a id="type-packed-storage"></a>
+
+### `packed-storage`
+
+A palette index for each cell `((x * 16) + z) * 16 + y` of one 16-block cube. Each word
+holds `32 / bits` indices, rounded down, from its low bits up. With zero `bits` there
+are no words and every cell is the palette's only entry.
+
+```wit
+record packed-storage {
+    bits: u8,
+    words: list<u32>,
+    palette: list<u32>,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `bits` | `u8` |  |
+| `words` | `list<u32>` |  |
+| `palette` | `list<u32>` |  |
+
+<a id="type-column-section"></a>
+
+### `column-section`
+
+Runtime IDs of one known section, whose lowest block is at `y * 16`; no layers is air.
+
+```wit
+record column-section {
+    y: s32,
+    layers: list<packed-storage>,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `y` | `s32` |  |
+| `layers` | `list<packed-storage>` |  |
+
+Types: [`packed-storage`](terrain.md#type-packed-storage).
+
+<a id="type-column-biomes"></a>
+
+### `column-biomes`
+
+Numeric biome IDs of one section.
+
+```wit
+record column-biomes {
+    y: s32,
+    storage: packed-storage,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `y` | `s32` |  |
+| `storage` | `packed-storage` |  |
+
+Types: [`packed-storage`](terrain.md#type-packed-storage).
+
+<a id="type-block-entity"></a>
+
+### `block-entity`
+
+One block entity and how many bytes of the column's `block-entity-nbt` belong to it.
+
+```wit
+record block-entity {
+    position: position,
+    nbt-bytes: u32,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `position` | `position` |  |
+| `nbt-bytes` | `u32` |  |
+
+Types: [`position`](terrain.md#type-position).
+
+<a id="type-column-state"></a>
+
+### `column-state`
+
+The registry's name for a runtime ID; absent when the registry lacks it.
+
+```wit
+record column-state {
+    runtime-id: u32,
+    identifier: option<string>,
+    canonical-state: option<string>,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `runtime-id` | `u32` |  |
+| `identifier` | `option<string>` |  |
+| `canonical-state` | `option<string>` |  |
+
+<a id="type-column"></a>
+
+### `column`
+
+The parts of one held column the query selected; the others are empty.
+
+```wit
+record column {
+    stamp: stamp,
+    x: s32,
+    z: s32,
+    complete: bool,
+    sections: list<column-section>,
+    state-count: u32,
+    states: list<column-state>,
+    biomes: list<column-biomes>,
+    block-entity-count: u32,
+    block-entities: list<block-entity>,
+    block-entity-nbt: list<u8>,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `stamp` | `stamp` |  |
+| `x` | `s32` |  |
+| `z` | `s32` |  |
+| `complete` | `bool` | As in `column-summary`. |
+| `sections` | `list<column-section>` | Known sections from the bottom up; an absent section is unknown, never air. |
+| `state-count` | `u32` | How many distinct runtime IDs the selected sections have, including those not in<br>this answer. |
+| `states` | `list<column-state>` | Those runtime IDs in ascending order. |
+| `biomes` | `list<column-biomes>` | From the bottom of the dimension up. |
+| `block-entity-count` | `u32` | How many block entities the column has, including those not in this answer. |
+| `block-entities` | `list<block-entity>` |  |
+| `block-entity-nbt` | `list<u8>` | Each block entity as the client holds it, in order without separators: a named root<br>compound in Bedrock's network little-endian NBT. It is the server's data, or only<br>an ID and position for one the client placed and the server has not described. |
+
+Types: [`block-entity`](terrain.md#type-block-entity), [`column-biomes`](terrain.md#type-column-biomes), [`column-section`](terrain.md#type-column-section), [`column-state`](terrain.md#type-column-state), [`stamp`](terrain.md#type-stamp).
+
+<a id="type-column-result"></a>
+
+### `column-result`
+
+A deferred sample, an unchanged stamp or a complete changed column.
+
+```wit
+variant column-result {
+    pending,
+    unchanged(stamp),
+    changed(column),
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `pending` |  |  |
+| `unchanged` | `stamp` |  |
+| `changed` | `column` |  |
+
+Types: [`column`](terrain.md#type-column), [`stamp`](terrain.md#type-stamp).
+
 ## Functions
 
 <a id="set-surface-rules"></a>
@@ -483,3 +775,36 @@ loaded terrain is scanned. Searches and region queries share `MAX_TERRAIN_QUERIE
 the callback's terrain call budget. Requires terrain authority and a gameplay frame.
 
 Types: [`position`](terrain.md#type-position), [`read-error`](terrain.md#type-read-error).
+
+<a id="list-columns"></a>
+
+### `list-columns`
+
+```wit
+list-columns: func(area: column-area) -> result<option<column-list>, read-error>;
+```
+
+Lists held columns at any distance from the player. Like a region query, a list is a
+subscription: it returns none while pending, so repeat the same call in each callback
+until it returns a list, then stop until you need another. Lists, column reads,
+searches and region queries share `MAX_TERRAIN_QUERIES` and the callback's terrain
+call budget. Requires terrain authority and the world `player-state.read-world`
+reports, as every terrain read does, but works while a screen is open.
+
+Types: [`column-area`](terrain.md#type-column-area), [`column-list`](terrain.md#type-column-list), [`read-error`](terrain.md#type-read-error).
+
+<a id="read-column"></a>
+
+### `read-column`
+
+```wit
+read-column: func(query: column-query, after: option<stamp>) -> result<column-result, read-error>;
+```
+
+Copies one held column at any distance from the player. It is a subscription under the
+rules of `list-columns`; `unavailable` means the client does not hold the column, and
+`limit-exceeded` that the answer needs more than `MAX_TERRAIN_COLUMN_BYTES`, so ask
+for fewer parts or sections. Pass the stamp last received for this query to skip
+unchanged data.
+
+Types: [`column-query`](terrain.md#type-column-query), [`column-result`](terrain.md#type-column-result), [`read-error`](terrain.md#type-read-error), [`stamp`](terrain.md#type-stamp).

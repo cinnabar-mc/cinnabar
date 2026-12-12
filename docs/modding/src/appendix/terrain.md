@@ -1,9 +1,10 @@
 # Local terrain reads
 
 [Personal mods](personal-mods.md) with the default-denied `terrain` grant can call
-`terrain.read-region` and `terrain.find-blocks` and read local pose from
+`terrain.read-region`, `terrain.find-blocks`, `terrain.list-columns` and
+`terrain.read-column`, and read local pose from
 `gameplay.read-frame` and `gameplay.read-camera`. Actor reads
-need their own grants. Screens suspend reads. Limits are `MAX_TERRAIN_*` in
+need their own grants. Screens suspend region reads and block searches, not column reads. Limits are `MAX_TERRAIN_*` in
 [`mod-api`](https://github.com/cinnabar-mc/cinnabar/blob/dev/crates/mod-api/src/lib.rs).
 
 ## Query lifecycle
@@ -37,6 +38,45 @@ new search returns no positions; the client then scans loaded terrain
 incrementally between frames under a per-frame budget shared by every mod, so
 results fill in nearest first. Unloaded terrain is never searched. Mods draw what
 they find with world drawing.
+
+## Whole columns
+
+Column reads copy the client's own packed storage instead of sampling cells, so they
+suit mods that map, export or analyse everything the server sent. They work at any
+distance from the player and keep working while a screen is open. Coordinates are
+column coordinates: block coordinates divided by 16, rounded down.
+
+- `terrain.list-columns(area)` lists the held columns of an area of up to
+  `MAX_TERRAIN_COLUMN_EXTENT` columns per axis, each with its `revision` and whether it
+  is `complete`. Compare revisions with the ones you already handled to find new and
+  changed columns; a revision covers blocks, biomes and block entities.
+- `terrain.read-column(query, after)` copies the `parts` of one column the query
+  selects. Its stamp's revision is the one the list reports.
+
+Both are subscriptions: the first call returns none or `pending`, and a later frame
+delivers the answer. A callback that does not repeat a request drops it, so repeat the
+same call every frame until it answers. Then wait before starting the next list rather
+than listing every frame. Both kinds share `MAX_TERRAIN_QUERIES` and the call budget with
+the other reads. Across all mods, each frame re-samples up to
+`MAX_TERRAIN_FRAME_COLUMNS` columns and `MAX_TERRAIN_FRAME_COLUMN_LISTS` lists.
+
+A column the client no longer holds reads as `unavailable`. `limit-exceeded` means the
+answer needs more than `MAX_TERRAIN_COLUMN_BYTES`: select fewer parts, or fewer sections
+with `min-section` and `max-section`. One answer
+carries up to `MAX_TERRAIN_STATE_BYTES` of state names and
+`MAX_TERRAIN_BLOCK_ENTITY_BYTES` of block-entity NBT, and always at least one of each
+selected kind. While you have fewer than `state-count` or `block-entity-count`, read
+again with `first-state` or `first-block-entity` set to the number you have. Combine
+answers only while their stamps are equal, and start over if the stamp changes.
+
+| Field | Interpretation |
+| --- | --- |
+| `sections` | Known sections from the bottom up. No layers is air; an absent section is unknown, never air |
+| `layers` | Packed runtime IDs, from layer 0 |
+| `packed-storage` | Cell `((x * 16) + z) * 16 + y`; each little-endian word holds `32 / bits` palette indices from its low bits up; zero `bits` is uniform |
+| `states` | Identifier and canonical state JSON of every runtime ID used, including custom blocks'. Copying these costs guest fuel per name, so cache them per stamp `registry` and request them only for columns with new runtime IDs |
+| `biomes` | Numeric biome IDs per section, including sections whose blocks are unknown |
+| `block-entities` | World positions, each with its byte count in `block-entity-nbt`: network little-endian NBT packed in the same order. It is the server's data, or only an ID and position for a block entity the client placed and the server has not described |
 
 ## Region layout
 

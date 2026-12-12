@@ -32,12 +32,13 @@ const PHYSICS_FLAGS: [(BlockPhysicsFlags, TerrainPhysicsFlags); 7] = [
 ];
 
 /// Sampler scratch, cached block metadata, the registry generation they describe, the
-/// round-robin cursor across every mod's subscriptions and the scans behind block searches.
+/// round-robin cursors across every mod's subscriptions and the scans behind block searches.
 #[derive(Default)]
 pub(super) struct TerrainSampling {
     sampler: sim::TerrainSampler,
     descriptors: mod_host::TerrainDescriptors,
     scheduler: mod_host::TerrainScheduler,
+    columns: mod_host::ColumnScheduler,
     searches: super::block_search::BlockSearches,
     scope: Option<(u64, NetworkIdMode)>,
     generation: u64,
@@ -54,6 +55,20 @@ impl mod_host::TerrainMetadata for Metadata<'_> {
     }
     fn tags(&self, runtime_id: u32) -> &[Arc<str>] {
         self.0.block_tags(self.1, runtime_id)
+    }
+}
+
+impl super::terrain_columns::StateNames for Metadata<'_> {
+    fn identifier(&self, runtime_id: u32) -> Option<&str> {
+        self.0.block_identifier(self.1, runtime_id)
+    }
+    /// Includes custom states, which region reads leave out of their smaller budget.
+    fn canonical_state(&self, runtime_id: u32) -> Option<String> {
+        let Self(registries, mode) = self;
+        registries
+            .block_canonical_state(*mode, runtime_id)
+            .map(str::to_owned)
+            .or_else(|| registries.custom_block_canonical_state(*mode, runtime_id))
     }
 }
 
@@ -106,6 +121,21 @@ impl TerrainSampling {
         let mut hosts: Vec<_> = hosts.iter_mut().collect();
         self.scheduler
             .refresh(&mut hosts, mod_api::MAX_TERRAIN_FRAME_CELLS, &mut source);
+        // Without a known height range, columns still list and report which are held.
+        let sections = authority
+            .dimension_range(observation.dimension)
+            .map_or(0..0, |range| {
+                let bottom = range.base_sub_chunk_y;
+                bottom..bottom.saturating_add(range.sub_chunk_count as i32)
+            });
+        let mut columns = super::terrain_columns::Source {
+            store: authority.terrain(),
+            sections,
+            scope: source.stamp(),
+            names: &Metadata(registries, mode),
+        };
+        self.columns
+            .refresh(&mut hosts, mod_host::ColumnBudget::FRAME, &mut columns);
         self.searches.refresh(&mut hosts, stream, observation);
     }
 }

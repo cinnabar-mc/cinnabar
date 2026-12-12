@@ -16,3 +16,15 @@ pub const MAX_TERRAIN_BOXES: usize = 4096;
 pub const MAX_TERRAIN_METADATA_BYTES: usize = 256 * 1024;
 /// Guest-memory bytes of one lowered terrain region.
 pub const MAX_TERRAIN_RESPONSE_BYTES: usize = 512 * 1024;
+/// Largest column-list extent along each horizontal axis, in columns.
+pub const MAX_TERRAIN_COLUMN_EXTENT: u8 = 64;
+/// Column reads re-sampled per frame across all mods; further changed ones wait a frame.
+pub const MAX_TERRAIN_FRAME_COLUMNS: usize = 2;
+/// Column lists re-sampled per frame across all mods, apart from column reads.
+pub const MAX_TERRAIN_FRAME_COLUMN_LISTS: usize = 1;
+/// Guest-memory bytes of one lowered column.
+pub const MAX_TERRAIN_COLUMN_BYTES: usize = 4 * 1024 * 1024;
+/// Block-entity NBT bytes one column answer stops before, after its first block entity.
+pub const MAX_TERRAIN_BLOCK_ENTITY_BYTES: usize = 1024 * 1024;
+/// Bytes of state names one column answer stops before, after its first state.
+pub const MAX_TERRAIN_STATE_BYTES: usize = 256 * 1024;

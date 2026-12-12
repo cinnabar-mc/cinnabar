@@ -743,3 +743,81 @@ fn session_registry_snapshots_share_carrier_tables_and_isolate_custom_mutation()
     .unwrap();
     assert!(!base.shares_carrier_with(&unrelated));
 }
+
+/// Custom states report the canonical JSON vanilla states use, in both identity spaces.
+#[test]
+fn custom_states_report_canonical_json_and_incomplete_ones_none() {
+    let protocol = active_content_registry_protocol();
+    let records = assets::read_registry_for_protocol(BREG_V2225, protocol).unwrap();
+    let preg = synthetic_preg(protocol, BREG_V2225, &records);
+    let mut registries = bind(BREG_V2225, &preg, protocol).unwrap();
+    let mut block = custom_block("test:stateful", 8);
+    let axis = |name: &str, values: [protocol::CustomStateValue; 2]| protocol::CustomStateAxis {
+        name: name.into(),
+        values: Box::new(values),
+    };
+    block.visual = Arc::new(protocol::CustomBlockVisuals {
+        state_axes: Box::new([
+            axis(
+                "test:open",
+                [false, true].map(protocol::CustomStateValue::Bool),
+            ),
+            axis(
+                "test:kind",
+                ["a", "b"].map(|value| protocol::CustomStateValue::String(value.into())),
+            ),
+            axis(
+                "test:wide",
+                [1, (1 << 32) + 5].map(protocol::CustomStateValue::Int),
+            ),
+        ]),
+        ..Default::default()
+    });
+    let hashes: Vec<u32> = block
+        .hashed_states()
+        .iter()
+        .map(|state| state.hash)
+        .collect();
+    let definitions = protocol::CustomBlocks {
+        blocks: Arc::from([block, custom_block("test:unknown_axes", 2)]),
+        ..Default::default()
+    };
+    let (range, _) = registries
+        .begin_session_custom_blocks(&definitions)
+        .unwrap();
+    registries.begin_session_hashed_custom_blocks(&definitions);
+    // The state hash stores the wide value as the same 32-bit int.
+    let expected = r#"{"test:kind":{"type":"string","value":"b"},"test:open":{"type":"byte","value":1},"test:wide":{"type":"int","value":5}}"#;
+    let start = (range.start..range.end)
+        .find(|&id| {
+            registries.block_identifier(assets::NetworkIdMode::Sequential, id)
+                == Some("test:stateful")
+        })
+        .unwrap();
+    for (mode, id) in [
+        (assets::NetworkIdMode::Sequential, start + 7),
+        (assets::NetworkIdMode::Hashed, hashes[7]),
+    ] {
+        assert_eq!(
+            registries.custom_block_canonical_state(mode, id).as_deref(),
+            Some(expected)
+        );
+        assert_eq!(registries.block_canonical_state(mode, id), None);
+    }
+    let incomplete = (range.start..range.end)
+        .find(|&id| {
+            registries.block_identifier(assets::NetworkIdMode::Sequential, id)
+                == Some("test:unknown_axes")
+        })
+        .unwrap();
+    let sequential = assets::NetworkIdMode::Sequential;
+    assert_eq!(
+        registries.custom_block_canonical_state(sequential, incomplete),
+        None
+    );
+    let vanilla = records[0].sequential_id;
+    assert_eq!(
+        registries.custom_block_canonical_state(sequential, vanilla),
+        None
+    );
+}
