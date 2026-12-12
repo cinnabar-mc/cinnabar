@@ -242,8 +242,12 @@ impl Drop for ReleaseCount {
     }
 }
 
-/// Selects the first of `backends` and returns how many times each candidate was released.
-fn releases_after_selecting_first(backends: &[Backend]) -> Vec<usize> {
+/// Selects the first of `backends`, calling `on_selected` with the sentinel directory, and returns
+/// the outcome with how many times each candidate was released.
+fn releases_after_selecting_first(
+    backends: &[Backend],
+    on_selected: impl Fn(&std::path::Path),
+) -> (Result<Backend>, Vec<usize>) {
     use std::sync::{Arc, atomic::AtomicUsize, atomic::Ordering};
     let root = tempfile::tempdir().unwrap();
     let mut guard = StartupGuard::open(root.path()).unwrap();
@@ -268,32 +272,54 @@ fn releases_after_selecting_first(backends: &[Backend]) -> Vec<usize> {
         let backend = candidate.backend;
         // The renderer keeps the chosen adapter, as `create_renderer` does.
         std::mem::forget(candidate);
+        on_selected(root.path());
         Ok(backend)
-    })
-    .unwrap();
-    assert_eq!(selected, backends[0]);
-    counts
+    });
+    let releases = counts
         .iter()
         .map(|count| count.load(Ordering::SeqCst))
-        .collect()
+        .collect();
+    (selected, releases)
 }
 
 /// Releasing leftover DX12 adapters right after a DX12 device is created deadlocks the NVIDIA
 /// driver, so they must outlive a DX12 startup while other APIs' leftovers are still released.
 #[test]
 fn unused_dx12_candidates_outlive_dx12_startup_but_other_apis_are_released() {
-    assert_eq!(
-        releases_after_selecting_first(&[Backend::Dx12, Backend::Dx12, Backend::Vulkan]),
-        [0, 0, 1]
-    );
+    let (selected, releases) =
+        releases_after_selecting_first(&[Backend::Dx12, Backend::Dx12, Backend::Vulkan], |_| {});
+    assert_eq!(selected.unwrap(), Backend::Dx12);
+    assert_eq!(releases, [0, 0, 1]);
 }
 
 #[test]
 fn unused_dx12_candidates_are_released_after_a_vulkan_startup() {
-    assert_eq!(
-        releases_after_selecting_first(&[Backend::Vulkan, Backend::Dx12]),
-        [0, 1]
+    let (selected, releases) =
+        releases_after_selecting_first(&[Backend::Vulkan, Backend::Dx12], |_| {});
+    assert_eq!(selected.unwrap(), Backend::Vulkan);
+    assert_eq!(releases, [0, 1]);
+}
+
+#[test]
+fn unused_dx12_candidates_outlive_dx12_startup_when_another_apis_cleanup_fails() {
+    let block_state_writes = |root: &std::path::Path| {
+        for entry in std::fs::read_dir(root).unwrap() {
+            let path = entry.unwrap().path();
+            if path
+                .extension()
+                .is_some_and(|extension| extension == "json")
+            {
+                std::fs::remove_file(&path).unwrap();
+                std::fs::create_dir(&path).unwrap();
+            }
+        }
+    };
+    let (selected, releases) = releases_after_selecting_first(
+        &[Backend::Dx12, Backend::Vulkan, Backend::Dx12],
+        block_state_writes,
     );
+    assert!(selected.is_err());
+    assert_eq!(releases, [0, 1, 0]);
 }
 
 #[test]

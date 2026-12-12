@@ -190,8 +190,8 @@ fn outlives_startup(selected: Backend, unused: Backend) -> bool {
 
 /// Tries every ranked candidate, retaining a sentinel for native creation and cleanup.
 ///
-/// Unused candidates that [`outlives_startup`] are never released; the rest are released under
-/// their own API's sentinel.
+/// Unused candidates that [`outlives_startup`] are never released, even when cleanup fails; the
+/// rest are released under their own API's sentinel.
 pub(super) fn try_candidates<T, R>(
     candidates: Vec<Candidate<T>>,
     guard: &mut StartupGuard,
@@ -204,11 +204,10 @@ pub(super) fn try_candidates<T, R>(
         guard.begin(candidate.attempt(Stage::CreatingDevice, explicit))?;
         match create(candidate) {
             Ok(renderer) => {
-                for unused in remaining {
-                    if outlives_startup(pending.backend, unused.backend) {
-                        std::mem::forget(unused);
-                        continue;
-                    }
+                let (retained, released): (Vec<_>, Vec<_>) =
+                    remaining.partition(|unused| outlives_startup(pending.backend, unused.backend));
+                std::mem::forget(retained);
+                for unused in released {
                     probe_backend(guard, unused.backend, explicit, || {
                         drop(unused);
                         Ok(())
