@@ -1,5 +1,5 @@
 //! Completes definitions the pinned samples omit from resources the pack does ship: harness
-//! bindings, copper armour and the render controllers named by the pack policy.
+//! bindings, copper and baby armour and the render controllers named by the pack policy.
 
 use super::*;
 
@@ -109,7 +109,11 @@ pub fn missing_equipment_bindings<'a>(
     authored: impl Iterator<Item = &'a Value> + Clone,
 ) -> Result<Vec<(Box<str>, Value)>, AssetError> {
     let mut missing = missing_harness_bindings(&has_source, authored.clone())?;
-    missing.extend(armor::missing_bindings(has_source, authored)?);
+    missing.extend(armor::missing_bindings(&has_source, authored.clone())?);
+    let mut documents: Vec<&Value> = authored.collect();
+    documents.extend(missing.iter().map(|(_, document)| document));
+    let baby = armor::missing_baby_bindings(&has_source, documents.into_iter());
+    missing.extend(baby);
     Ok(missing)
 }
 
