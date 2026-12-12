@@ -145,7 +145,7 @@ pub(crate) fn advance_local_physics(
         sprint: input.phase(Action::Sprint),
         sneak: input.phase(Action::Sneak),
         toggle_sprint: gameplay.toggle_sprint,
-        always_sprint: gameplay.always_sprint && input_mode == PlayerInputMode::Mouse,
+        always_sprint: always_sprint_active(gameplay.always_sprint, input_mode),
         toggle_sneak: gameplay.toggle_sneak,
         facts,
         item_use_modifier: interaction
@@ -490,4 +490,16 @@ mod tests {
             held
         );
     }
+
+    #[test]
+    fn always_sprint_activates_for_mouse_and_touch_only() {
+        use super::{PlayerInputMode, always_sprint_active};
+        assert!(always_sprint_active(true, PlayerInputMode::Mouse));
+        assert!(always_sprint_active(true, PlayerInputMode::Touch));
+        assert!(!always_sprint_active(false, PlayerInputMode::Touch));
+    }
+}
+
+fn always_sprint_active(always_sprint: bool, input_mode: PlayerInputMode) -> bool {
+    always_sprint && matches!(input_mode, PlayerInputMode::Mouse | PlayerInputMode::Touch)
 }
