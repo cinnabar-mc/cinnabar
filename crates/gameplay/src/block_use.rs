@@ -112,7 +112,7 @@ pub(crate) fn overlaps(
 const FULL_CELL: BoxBounds = ([0.0; 3], [1.0; 3]);
 
 /// Items that use liquid sources pick them without making liquids selectable for mining.
-/// Vanilla boats and rafts target the water they are placed on.
+/// Vanilla boats and rafts pick the source they are placed on and ignore flowing liquid.
 pub fn uses_liquid_pick(item: &VerifiedNetworkItemStack, identifier: Option<&str>) -> bool {
     !item.is_empty()
         && identifier.is_some_and(|identifier| {

@@ -1781,8 +1781,11 @@ native deadline remains due. Locked-line support does not receive a second centr
 filter. Ordinary and liquid queries retain their availability independently. Refreshed
 indirect support can become a direct top-face hit. Placement shares the same upcoming-tick
 item category cooldowns with air use and starts them only after transport admission.
-Boat and raft use provisionally selects the liquid-aware ray; version-matched native
-targeting and placement transactions, including flowing water, remain unverified.
+Like native, boat and raft use selects the liquid-aware ray, which hits source liquid and
+passes through flowing liquid. Incomplete for every liquid-targeting item: native tries the
+ordinary hit first and takes the liquid hit only when that use fails, so an interactive block
+seen through water, or dry ground for a boat, wins there. Native also predicts a successful
+boat use.
 Regression coverage includes buffered aims, bounded float segments, same-tick retries,
 category expiry and actor lifetime/streaming boundaries. The focused app and domain
 suites pass. A headless local-server bridge comparison reproduces the old fall and keeps

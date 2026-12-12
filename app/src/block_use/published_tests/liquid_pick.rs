@@ -222,6 +222,9 @@ fn liquid_pick_keeps_flowing_liquids_other_items_and_solid_occluders_distinct() 
         (EMPTY_BUCKET_IDENTIFIER, 0, 0, true, [4, 2, 7]),
         (GLASS_BOTTLE_IDENTIFIER, 0, 1, false, [4, 2, 5]),
         (GLASS_BOTTLE_IDENTIFIER, 0, 0, true, [4, 2, 7]),
+        ("minecraft:oak_boat", 0, 1, false, [4, 2, 5]),
+        ("minecraft:oak_boat", 0, 0, true, [4, 2, 7]),
+        ("fixture:oak_boat", 0, 0, false, [4, 2, 5]),
     ] {
         let (mut world, mut captured) =
             liquid_fixture(item, metadata, "minecraft:water", depth, obstructed);
