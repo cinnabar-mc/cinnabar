@@ -83,10 +83,15 @@ impl MenuRuntime {
         let account_lookup = sign_in_fixture.is_none();
         #[cfg(not(feature = "developer-control"))]
         let account_lookup = true;
-        if account_lookup && layout.auth_cache().is_file() {
+        if account_lookup {
             let store = launcher::accounts::AccountStore::new(layout.auth_cache());
             initial.feeds.accounts = store.list().unwrap_or_default();
-            initial.feeds.account_active_id = store.active_id().ok().flatten();
+            initial.feeds.license_account = layout.license_cache().is_file();
+            initial.feeds.account_active_id = layout
+                .auth_cache()
+                .is_file()
+                .then(|| store.active_id().ok().flatten())
+                .flatten();
         }
         #[cfg(feature = "developer-control")]
         if sign_in_fixture.is_some() {
@@ -323,5 +328,33 @@ mod tests {
             second.settings_options.value(SettingId::FieldOfView),
             default
         );
+    }
+
+    #[test]
+    fn signed_out_startup_still_loads_saved_accounts_without_marking_one_active() {
+        let layout = launcher::test_support::scratch("signed-out-accounts");
+        let store = launcher::accounts::AccountStore::new(layout.auth_cache());
+        let cache = layout.auth_cache();
+        launcher::test_support::write_auth_cache(&cache, r#"{"refresh_token":"first-refresh"}"#);
+        assert_eq!(
+            store.remember_current("111", "First", None).unwrap().id,
+            "111"
+        );
+        std::fs::remove_file(&cache).unwrap();
+        std::fs::create_dir_all(layout.license_cache().parent().unwrap()).unwrap();
+        std::fs::write(layout.license_cache(), "{}").unwrap();
+
+        let menu = MenuRuntime::new_with_layout(
+            true,
+            Some(2),
+            "Player".into(),
+            layout.clone(),
+            crate::player_skin::LocalPlayerSkin::generated_default("Player"),
+        );
+        let view = menu.view();
+        assert_eq!(view.feeds.accounts.len(), 1);
+        assert_eq!(view.feeds.accounts[0].id, "111");
+        assert_eq!(view.feeds.account_active_id, None);
+        assert!(view.feeds.license_account);
     }
 }

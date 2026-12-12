@@ -653,7 +653,10 @@ impl MenuRuntime {
                         }
                     }
                 } else {
-                    actions.push(MenuAction::StartSignIn);
+                    actions.push(
+                        self.feeds
+                            .sign_in_action(self.current_auth().as_ref(), self.over_world()),
+                    );
                 }
                 actions
             }

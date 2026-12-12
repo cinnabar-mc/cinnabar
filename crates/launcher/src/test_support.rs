@@ -93,3 +93,8 @@ pub fn saved_accounts_view() -> crate::menu::MenuView {
     ];
     view
 }
+
+/// Writes a sign-in cache at `path` with the private permissions the account store requires.
+pub fn write_auth_cache(path: &std::path::Path, contents: &str) {
+    crate::accounts::write_private(path, contents.as_bytes()).expect("private auth cache");
+}

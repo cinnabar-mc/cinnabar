@@ -116,8 +116,10 @@ fn draw_inner(
     max_height: f32,
 ) -> Result<Option<FocusedItem>, PaintError> {
     let tray = modal.tray_height();
-    let content = if !modal.items.is_empty() {
-        ITEM * 0.5
+    let content = if modal.items.len() > 1 {
+        ITEM * 1.5
+    } else if !modal.items.is_empty() {
+        ITEM
     } else if !modal.body.is_empty() {
         CAPTION.line + PAD * 2.0
     } else {
@@ -168,9 +170,10 @@ fn draw_fitted(
     let room = height_limit - edge * 2.0 - header - tray + overlap;
     let room = room.max(0.0);
     let item = canvas.r(ITEM);
-    // An overflowing menu shows whole items less half of one, so a cut row signals scrolling.
+    // An overflowing menu shows whole items less half of one, so a cut row signals scrolling,
+    // while keeping at least one whole row visible whenever room permits.
     let content = if list > 0.0 && list + text > room {
-        ((room / item).floor() * item - item * 0.5).max(item * 0.5)
+        ((room / item).floor() * item - item * 0.5).max((item * 1.5).min(room))
     } else {
         (list + text).min(room)
     };
