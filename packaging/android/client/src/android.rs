@@ -110,7 +110,7 @@ fn run_client() -> Result<()> {
     cinnabar::platform_devices::ingress::set_capture_driver(set_pointer_capture_enabled);
     if cinnabar::lifecycle::before_run(false)? {
         cinnabar::run(cinnabar::args::ClientArgs {
-            force_vsync: true,
+            force_vsync: false,
             ..Default::default()
         })?;
     }
