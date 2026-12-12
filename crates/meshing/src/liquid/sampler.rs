@@ -1,9 +1,13 @@
 //! Mesh-job liquid and occlusion memoization.
 
 use super::*;
+use crate::{
+    contributors::{PaletteFacts, PaletteScratch},
+    scratch::reset_buffer,
+};
 
 const HALO_SIDE: usize = SIDE + 2;
-const HALO_VOLUME: usize = HALO_SIDE * HALO_SIDE * HALO_SIDE;
+pub(super) const HALO_VOLUME: usize = HALO_SIDE * HALO_SIDE * HALO_SIDE;
 const NO_SOURCE: u16 = 1 << 15;
 const LIQUID_KNOWN: u16 = 1 << 14;
 const LIQUID_PRESENT: u16 = 1 << 13;
@@ -15,79 +19,137 @@ const FULL_CELL_BARRIER: u16 = 1 << 10;
 #[derive(Clone, Copy, Default)]
 struct MemoSlot {
     flags: u16,
-    /// One plus the index into `Sampler::cells`, or zero for no supported liquid.
+    /// One plus the index into `SamplerScratch::cells`, or zero for no supported liquid.
     cell_ref: u8,
 }
 
-/// Owns one mesh job's independently filled liquid and occlusion facts.
-pub(super) struct Sampler<'chunk, 'assets> {
-    resolvers: [Option<ContributorResolver<'chunk>>; 27],
-    assets: &'assets RuntimeAssets,
-    slots: Box<[MemoSlot]>,
+/// Reusable halo memoization and neighbor palette allocations owned by `MeshScratch`.
+#[derive(Default)]
+pub(super) struct SamplerScratch {
+    slots: Vec<MemoSlot>,
     cells: Vec<LiquidCell>,
+    neighbor_palettes: Vec<PaletteScratch>,
 }
 
-impl<'chunk, 'assets> Sampler<'chunk, 'assets> {
-    /// Prepares palette resolvers and empty halo slots for one mesh job.
+impl SamplerScratch {
+    /// Counts temporary sampler heap capacities across halo slots, liquid cells, and pooled palettes.
+    pub(super) fn retained_bytes(&self) -> usize {
+        self.slots.capacity() * size_of::<MemoSlot>()
+            + self.cells.capacity() * size_of::<LiquidCell>()
+            + self
+                .neighbor_palettes
+                .iter()
+                .map(PaletteScratch::retained_bytes)
+                .sum::<usize>()
+    }
+
+    /// Clears memoization buffers and resets pooled neighbor palette capacities.
+    pub(super) fn reset(&mut self) {
+        reset_buffer(&mut self.slots, HALO_VOLUME);
+        reset_buffer(&mut self.cells, usize::from(u8::MAX));
+        for palette in &mut self.neighbor_palettes {
+            palette.reset();
+        }
+        self.neighbor_palettes
+            .retain(|palette| palette.retained_bytes() > 0);
+    }
+}
+
+/// Owns one mesh job's lazily filled liquid and occlusion facts.
+pub(super) struct Sampler<'chunk, 'assets, 'facts, 'scratch> {
+    classifier: BlockClassifier,
+    assets: &'assets RuntimeAssets,
+    mode: NetworkIdMode,
+    center_facts: Option<&'facts PaletteFacts<'chunk>>,
+    pub(super) resolvers: [Option<PaletteFacts<'chunk>>; 27],
+    scratch: &'scratch mut SamplerScratch,
+}
+
+impl<'chunk, 'assets, 'facts, 'scratch> Sampler<'chunk, 'assets, 'facts, 'scratch> {
+    /// Prepares empty halo slots and lazy neighbor slots backed by reusable scratch buffers.
     pub(super) fn new(
         classifier: BlockClassifier,
         assets: &'assets RuntimeAssets,
         mode: NetworkIdMode,
-        neighbourhood: &MeshNeighbourhood<'chunk>,
+        center_facts: Option<&'facts PaletteFacts<'chunk>>,
+        scratch: &'scratch mut SamplerScratch,
     ) -> Self {
-        let mut resolvers = std::array::from_fn(|_| None);
-        for (offset, chunk) in neighbourhood.liquid_sub_chunks() {
-            if let Some(chunk) = chunk {
-                resolvers[offset_index(offset)] =
-                    Some(ContributorResolver::new(classifier, assets, mode, chunk));
-            }
-        }
+        scratch.slots.clear();
+        scratch.slots.resize(HALO_VOLUME, MemoSlot::default());
+        scratch.cells.clear();
         Self {
-            resolvers,
+            classifier,
             assets,
-            slots: vec![MemoSlot::default(); HALO_VOLUME].into_boxed_slice(),
-            cells: Vec::new(),
+            mode,
+            center_facts,
+            resolvers: [const { None }; 27],
+            scratch,
         }
     }
 
-    /// Resolves a coordinate from the captured neighbourhood, including non-halo cells.
+    /// Resolves a coordinate from the captured neighbourhood, lazily initializing each neighbor
+    /// sub-chunk's palette facts only when queried.
     fn contributors(
-        &self,
-        neighbourhood: &MeshNeighbourhood<'_>,
+        &mut self,
+        neighbourhood: &MeshNeighbourhood<'chunk>,
         coordinate: [i32; 3],
     ) -> Option<ResolvedContributors> {
-        let (_, local) = neighbourhood.liquid_block_source(coordinate)?;
+        let (chunk, local) = neighbourhood.liquid_block_source(coordinate)?;
         let offset = coordinate
             .map(|value| i8::try_from(value.div_euclid(16)).ok())
             .map(Option::unwrap);
-        self.resolvers[offset_index(offset)]
-            .as_ref()
-            .map(|resolver| resolver.resolve(local))
+        if offset == [0, 0, 0]
+            && let Some(center) = self.center_facts
+        {
+            return Some(center.contributors_at(
+                usize::from(local[0]),
+                usize::from(local[1]),
+                usize::from(local[2]),
+            ));
+        }
+        let facts = match &mut self.resolvers[offset_index(offset)] {
+            Some(facts) => facts,
+            slot @ None => {
+                let palette_scratch = self.scratch.neighbor_palettes.pop().unwrap_or_default();
+                slot.insert(PaletteFacts::with_scratch(
+                    self.classifier,
+                    self.assets,
+                    self.mode,
+                    chunk,
+                    palette_scratch,
+                ))
+            }
+        };
+        Some(facts.contributors_at(
+            usize::from(local[0]),
+            usize::from(local[1]),
+            usize::from(local[2]),
+        ))
     }
 
     /// Fills the requested part once; a full liquid table falls back to direct resolution.
     fn slot(
         &mut self,
-        neighbourhood: &MeshNeighbourhood<'_>,
+        neighbourhood: &MeshNeighbourhood<'chunk>,
         index: usize,
         coordinate: [i32; 3],
         want: u16,
     ) -> Option<MemoSlot> {
-        let mut slot = self.slots[index];
+        let mut slot = self.scratch.slots[index];
         let flags = slot.flags;
         if flags & (want | NO_SOURCE) != 0 {
             return Some(slot);
         }
         let Some(contributors) = self.contributors(neighbourhood, coordinate) else {
             slot.flags = NO_SOURCE;
-            self.slots[index] = slot;
+            self.scratch.slots[index] = slot;
             return Some(slot);
         };
         let mut updated = flags | want;
         if want == LIQUID_KNOWN {
             let part = LiquidPart::resolve(self.assets, contributors);
             if let Some(cell) = part.cell {
-                let cells = &mut self.cells;
+                let cells = &mut self.scratch.cells;
                 let position = match cells.iter().position(|known| *known == cell) {
                     Some(position) => position,
                     None if cells.len() < usize::from(u8::MAX) => {
@@ -112,14 +174,14 @@ impl<'chunk, 'assets> Sampler<'chunk, 'assets> {
             }
         }
         slot.flags = updated;
-        self.slots[index] = slot;
+        self.scratch.slots[index] = slot;
         Some(slot)
     }
 
     /// Whether the primary block at `coordinate` is one of the sorted `water_filled` values.
     pub(super) fn water_filled(
-        &self,
-        neighbourhood: &MeshNeighbourhood<'_>,
+        &mut self,
+        neighbourhood: &MeshNeighbourhood<'chunk>,
         coordinate: [i32; 3],
         water_filled: &[u32],
     ) -> bool {
@@ -131,10 +193,23 @@ impl<'chunk, 'assets> Sampler<'chunk, 'assets> {
     }
 }
 
-impl LiquidSampler for Sampler<'_, '_> {
+impl Drop for Sampler<'_, '_, '_, '_> {
+    fn drop(&mut self) {
+        for resolver in &mut self.resolvers {
+            if let Some(mut facts) = resolver.take() {
+                facts.scratch.reset();
+                if facts.scratch.retained_bytes() > 0 {
+                    self.scratch.neighbor_palettes.push(facts.scratch);
+                }
+            }
+        }
+    }
+}
+
+impl<'chunk> LiquidSampler<'chunk> for Sampler<'chunk, '_, '_, '_> {
     fn liquid_part(
         &mut self,
-        neighbourhood: &MeshNeighbourhood<'_>,
+        neighbourhood: &MeshNeighbourhood<'chunk>,
         coordinate: [i32; 3],
     ) -> Option<LiquidPart> {
         let slot = halo_index(coordinate)
@@ -149,13 +224,13 @@ impl LiquidSampler for Sampler<'_, '_> {
             present: flags & LIQUID_PRESENT != 0,
             cell: usize::from(slot.cell_ref)
                 .checked_sub(1)
-                .map(|position| self.cells[position]),
+                .map(|position| self.scratch.cells[position]),
         })
     }
 
     fn occlusion_part(
         &mut self,
-        neighbourhood: &MeshNeighbourhood<'_>,
+        neighbourhood: &MeshNeighbourhood<'chunk>,
         coordinate: [i32; 3],
     ) -> Option<OcclusionPart> {
         let Some(index) = halo_index(coordinate) else {
@@ -185,6 +260,6 @@ fn halo_index(coordinate: [i32; 3]) -> Option<usize> {
 }
 
 /// Selects the resolver for one of the captured 27 sub-chunk offsets.
-const fn offset_index([x, y, z]: [i8; 3]) -> usize {
+pub(super) const fn offset_index([x, y, z]: [i8; 3]) -> usize {
     ((x + 1) as usize) * 9 + ((y + 1) as usize) * 3 + (z + 1) as usize
 }

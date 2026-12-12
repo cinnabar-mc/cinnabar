@@ -150,7 +150,7 @@ fn voxel_classes_match_each_voxels_answer() {
 }
 
 /// Observes every palette scratch allocation so warm jobs must keep their backing storage.
-fn palette_buffers(scratch: &PaletteScratch) -> [(usize, usize); 8] {
+fn palette_buffers(scratch: &PaletteScratch) -> [(usize, usize); 9] {
     [
         (
             scratch.entries.as_ptr() as usize,
@@ -175,6 +175,10 @@ fn palette_buffers(scratch: &PaletteScratch) -> [(usize, usize); 8] {
         (
             scratch.decoded.model_candidates.as_ptr() as usize,
             scratch.decoded.model_candidates.capacity(),
+        ),
+        (
+            scratch.decoded.model_entries.as_ptr() as usize,
+            scratch.decoded.model_entries.capacity(),
         ),
         (
             scratch.indices.as_ptr() as usize,
@@ -229,6 +233,7 @@ fn warm_palette_jobs_keep_allocations_and_replace_poisoned_answers() {
         scratch.decoded.entries.fill(ResolvedPaletteEntry::AIR);
         scratch.decoded.shelters.fill(false);
         scratch.decoded.model_candidates.fill(true);
+        scratch.decoded.model_entries.fill([None, None]);
     }
 }
 
@@ -245,6 +250,10 @@ fn palette_scratch_discards_every_oversized_buffer() {
         .resize(oversized, ResolvedPaletteEntry::AIR);
     scratch.decoded.shelters.resize(oversized, false);
     scratch.decoded.model_candidates.resize(oversized, false);
+    scratch
+        .decoded
+        .model_entries
+        .resize(oversized, [None, None]);
     scratch.indices.resize(oversized, 0);
     scratch.answer_of.resize(oversized, 0);
     scratch.reset();

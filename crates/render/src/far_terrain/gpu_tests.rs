@@ -630,3 +630,59 @@ fn finer_tiles_rank_first_wherever_they_are_listed() {
         .collect();
     assert_eq!(order, [0, 2, 1]);
 }
+
+#[test]
+fn repeated_apply_tiles_protect_coverage_and_eviction_reuse_scratch_buffers() {
+    let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor {
+        required_limits: wgpu::Limits {
+            max_texture_array_layers: 8,
+            max_storage_buffer_binding_size: 16 * QUAD_BYTES,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let (device, queue) = (RenderDevice::from(device), RenderQueue::new(queue));
+    let mut gpu = FarTerrainGpu::new(&device);
+    let coarse: Vec<_> = (0..8)
+        .map(|x| {
+            let mut mesh = tile_with_quads(x, 2);
+            Arc::get_mut(&mut mesh).unwrap().key.level = 2;
+            mesh
+        })
+        .collect();
+    populate(&mut gpu, &device, &queue, &coarse);
+    let protected: Vec<_> = coarse
+        .iter()
+        .map(|mesh| mesh.key.columns().next().unwrap())
+        .collect();
+    gpu.protect_coverage(protected.iter().copied());
+    gpu.protect_coverage(protected.iter().copied());
+    let (_, protect_allocs) = test_alloc::count(|| {
+        gpu.protect_coverage(protected.iter().copied());
+    });
+    assert_eq!(protect_allocs, 0);
+
+    // Warm up `apply_tiles` and `update_coverage` with an unchanged batch, then verify 0 allocs.
+    assert!(gpu.apply_tiles(&device, &queue, &coarse));
+    let (complete, apply_allocs) = test_alloc::count(|| gpu.apply_tiles(&device, &queue, &coarse));
+    assert!(complete);
+    assert_eq!(apply_allocs, 0);
+
+    // Clear protection so every coarse tile enters `allocate_tile`'s candidate list, then
+    // warm up and verify repeated failed eviction retries allocate nothing.
+    gpu.protect_coverage(std::iter::empty());
+    let oversized = tile_with_quads(-1, max_quads(&device) as usize + 1);
+    let mut with_oversized = coarse.clone();
+    with_oversized.push(Arc::clone(&oversized));
+    gpu.apply_tiles(&device, &queue, &with_oversized);
+    assert!(!gpu.current(&oversized));
+    let (_, retry_allocs) = test_alloc::count(|| gpu.apply_tiles(&device, &queue, &with_oversized));
+    assert_eq!(retry_allocs, 0);
+
+    // A fitting fine tile evicts a coarse resident via `allocate_tile` without heap allocations.
+    let fine = tile_with_quads(-1, 2);
+    let (evicted, evict_allocs) =
+        test_alloc::count(|| gpu.allocate_tile(&device, &queue, &fine, &with_oversized, (0, 0)));
+    assert!(evicted.is_some());
+    assert_eq!(evict_allocs, 0);
+}

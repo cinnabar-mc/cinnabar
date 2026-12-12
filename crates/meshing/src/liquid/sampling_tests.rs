@@ -17,11 +17,13 @@ fn assert_matches_direct(assets: &RuntimeAssets, center: &world::SubChunk) {
             }
         }
     }
+    let mut sampler_scratch = sampler::SamplerScratch::default();
     let mut cached = Sampler::new(
         classifier,
         assets,
         NetworkIdMode::Sequential,
-        &neighbourhood,
+        None,
+        &mut sampler_scratch,
     );
     let mut direct = DirectSampler {
         classifier,
@@ -104,4 +106,107 @@ fn liquid_sampler_preserves_layered_unsupported_and_unknown_cells() {
         }
     });
     assert_matches_direct(&assets, &fixtures::chunk(&[primary, liquid]));
+}
+
+#[test]
+fn liquid_sampler_initializes_neighbour_resolvers_lazily_and_reuses_scratch() {
+    let assets = fixtures::runtime_assets();
+    let center = fixtures::scene("ocean");
+    let neighbor = fixtures::scene("flowing_mixed");
+    let classifier = BlockClassifier::new(fixtures::AIR);
+    let mut neighbourhood = MeshNeighbourhood::new(&center);
+    for offset in world::MeshNeighbourhood::liquid_sample_offsets() {
+        if offset != [0, 0, 0] {
+            assert!(neighbourhood.insert(offset, &neighbor));
+        }
+    }
+
+    let mut sampler_scratch = sampler::SamplerScratch::default();
+    let mut sampler = Sampler::new(
+        classifier,
+        &assets,
+        NetworkIdMode::Sequential,
+        None,
+        &mut sampler_scratch,
+    );
+    assert!(sampler.resolvers.iter().all(Option::is_none));
+
+    assert!(sampler.liquid_part(&neighbourhood, [4, 4, 4]).is_some());
+    assert_eq!(
+        sampler
+            .resolvers
+            .iter()
+            .filter(|slot| slot.is_some())
+            .count(),
+        1
+    );
+    assert!(sampler.resolvers[sampler::offset_index([0, 0, 0])].is_some());
+
+    assert!(sampler.liquid_part(&neighbourhood, [16, 4, 4]).is_some());
+    assert_eq!(
+        sampler
+            .resolvers
+            .iter()
+            .filter(|slot| slot.is_some())
+            .count(),
+        2
+    );
+    assert!(sampler.resolvers[sampler::offset_index([1, 0, 0])].is_some());
+
+    drop(sampler);
+    assert!(sampler_scratch.retained_bytes() > 0);
+}
+
+#[test]
+fn mesh_scratch_reuses_warm_liquid_buffers_without_leaking_stale_quads() {
+    let assets = fixtures::runtime_assets();
+    let classifier = BlockClassifier::new(fixtures::AIR);
+    let liquid_section = fixtures::scene("flowing_mixed");
+    let neighbor_section = fixtures::scene("surface");
+    let dry_section = fixtures::scene("dry");
+    let mut liquid_neighbourhood = MeshNeighbourhood::new(&liquid_section);
+    assert!(liquid_neighbourhood.insert([1, 0, 0], &neighbor_section));
+    let dry_neighbourhood = MeshNeighbourhood::new(&dry_section);
+
+    let mut scratch = crate::MeshScratch::default();
+    assert_eq!(scratch.retained_bytes(), 0);
+
+    let first = crate::mesh_sub_chunk_in_neighbourhood_with_scratch(
+        &classifier,
+        &assets,
+        NetworkIdMode::Sequential,
+        &liquid_neighbourhood,
+        &crate::FullBrightLightSampler,
+        crate::MeshOptions::default(),
+        &mut scratch,
+    );
+    assert!(!first.liquid_quads().is_empty());
+    assert!(scratch.liquids.quads().is_empty());
+    let retained_after_liquid = scratch.retained_bytes();
+    assert!(retained_after_liquid > sampler::HALO_VOLUME * size_of::<u32>());
+
+    let empty = crate::mesh_sub_chunk_in_neighbourhood_with_scratch(
+        &classifier,
+        &assets,
+        NetworkIdMode::Sequential,
+        &dry_neighbourhood,
+        &crate::FullBrightLightSampler,
+        crate::MeshOptions::default(),
+        &mut scratch,
+    );
+    assert!(empty.liquid_quads().is_empty());
+    assert!(empty.liquid_lighting().is_empty());
+    assert_eq!(scratch.retained_bytes(), retained_after_liquid);
+
+    let second = crate::mesh_sub_chunk_in_neighbourhood_with_scratch(
+        &classifier,
+        &assets,
+        NetworkIdMode::Sequential,
+        &liquid_neighbourhood,
+        &crate::FullBrightLightSampler,
+        crate::MeshOptions::default(),
+        &mut scratch,
+    );
+    assert_eq!(second, first);
+    assert_eq!(scratch.retained_bytes(), retained_after_liquid);
 }
