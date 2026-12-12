@@ -19,37 +19,56 @@ type Opened interface {
 
 // Retrying is a minecraft.ResourcePackCache that reopens its cache on use while another process holds the root lease.
 type Retrying struct {
-	open func() (Opened, error)
+	open    func() (Opened, error)
+	changed func(available bool, err error)
 
-	mu     sync.Mutex
-	cache  Opened
-	closed bool // set by Close or by an open failure other than ErrInUse; nothing reopens the cache afterwards
+	mu      sync.Mutex
+	cache   Opened
+	failing bool
+	closed  bool // set by Close or by an open failure other than ErrInUse; nothing reopens the cache afterwards
 }
 
 // NewRetrying opens the cache once and returns a cache that, while the root lease is held
-// elsewhere, opens it again on later use. The error is the first open's failure, if any.
-func NewRetrying(open func() (Opened, error)) (*Retrying, error) {
-	r := &Retrying{open: open}
-	_, err := r.acquire()
-	return r, err
+// elsewhere, opens it again on later use. changed, which may be nil, runs when opening first
+// fails, when a failure ends the retries (available is false, with the cause), and when a later
+// attempt succeeds (available is true). It never runs for an open that succeeds without a
+// preceding failure. It must not call the cache.
+func NewRetrying(open func() (Opened, error), changed func(available bool, err error)) *Retrying {
+	r := &Retrying{open: open, changed: changed}
+	_, _ = r.acquire()
+	return r
 }
 
 // acquire returns the open cache, opening it when it is not open yet.
 func (r *Retrying) acquire() (Opened, error) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if r.closed {
+		r.mu.Unlock()
 		return nil, ErrClosed
 	}
 	if r.cache != nil {
-		return r.cache, nil
+		cache := r.cache
+		r.mu.Unlock()
+		return cache, nil
 	}
 	cache, err := r.open()
 	if err != nil {
 		r.closed = !errors.Is(err, ErrInUse)
+		report := !r.failing || r.closed
+		r.failing = true
+		r.mu.Unlock()
+		if report && r.changed != nil {
+			r.changed(false, err)
+		}
 		return nil, err
 	}
 	r.cache = cache
+	recovered := r.failing
+	r.failing = false
+	r.mu.Unlock()
+	if recovered && r.changed != nil {
+		r.changed(true, nil)
+	}
 	return cache, nil
 }
 

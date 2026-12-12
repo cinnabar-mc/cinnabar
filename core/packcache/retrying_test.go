@@ -10,6 +10,12 @@ import (
 	"github.com/google/uuid"
 )
 
+// retryingEvent records one availability change reported by a Retrying cache.
+type retryingEvent struct {
+	available bool
+	err       error
+}
+
 func openerFor(root string) func() (Opened, error) {
 	return func() (Opened, error) { return New(root, WithQuota(1<<20)) }
 }
@@ -28,10 +34,13 @@ func TestRetryingRecoversOnceThePreviousHolderReleasesTheCache(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cache, err := NewRetrying(openerFor(root))
+	var events []retryingEvent
+	cache := NewRetrying(openerFor(root), func(available bool, err error) {
+		events = append(events, retryingEvent{available, err})
+	})
 	t.Cleanup(func() { _ = cache.Close() })
-	if !errors.Is(err, ErrInUse) {
-		t.Fatalf("NewRetrying while the lease is held = %v, want ErrInUse", err)
+	if len(events) != 1 || events[0].available || !errors.Is(events[0].err, ErrInUse) {
+		t.Fatalf("events after a blocked open = %+v, want one unavailable report caused by ErrInUse", events)
 	}
 
 	if got, err := cache.Load(context.Background(), key); !errors.Is(err, ErrInUse) || got != nil {
@@ -43,6 +52,9 @@ func TestRetryingRecoversOnceThePreviousHolderReleasesTheCache(t *testing.T) {
 	if _, _, _, err := cache.Reference(pack); !errors.Is(err, ErrInUse) {
 		t.Fatalf("Reference while the lease is held = %v; want ErrInUse", err)
 	}
+	if len(events) != 1 {
+		t.Fatalf("repeated busy opens reported again: %+v", events)
+	}
 
 	if err := holder.Close(); err != nil {
 		t.Fatal(err)
@@ -51,14 +63,18 @@ func TestRetryingRecoversOnceThePreviousHolderReleasesTheCache(t *testing.T) {
 	if err != nil || got == nil {
 		t.Fatalf("Load after the lease was released = %v, %v; want the earlier session's pack", got, err)
 	}
+	if len(events) != 2 || !events[1].available || events[1].err != nil {
+		t.Fatalf("events after recovery = %+v, want an available report", events)
+	}
+	if _, err := cache.Load(context.Background(), key); err != nil || len(events) != 2 {
+		t.Fatalf("later Load = %v with events %+v; want no further reports", err, events)
+	}
 }
 
 func TestRetryingOpensImmediatelyWhenTheCacheIsFree(t *testing.T) {
 	root := filepath.Join(secureTempDir(t), "objects")
-	cache, err := NewRetrying(openerFor(root))
-	if err != nil {
-		t.Fatalf("NewRetrying on a free root = %v", err)
-	}
+	reported := false
+	cache := NewRetrying(openerFor(root), func(bool, error) { reported = true })
 	pack, key, _ := testPack(t, uuid.New(), "1.0.0", "free")
 	if err := cache.Store(context.Background(), key, pack); err != nil {
 		t.Fatal(err)
@@ -73,6 +89,9 @@ func TestRetryingOpensImmediatelyWhenTheCacheIsFree(t *testing.T) {
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("lent archive missing: %v", err)
+	}
+	if reported {
+		t.Fatal("an open that never failed reported a change")
 	}
 	if err := cache.Close(); err != nil {
 		t.Fatal(err)
@@ -94,7 +113,7 @@ func TestRetryingCloseStopsRetriesAndIsIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer holder.Close()
-	cache, _ := NewRetrying(openerFor(root))
+	cache := NewRetrying(openerFor(root), nil)
 	if err := cache.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -120,13 +139,10 @@ func TestRetryingCloseStopsRetriesAndIsIdempotent(t *testing.T) {
 func TestRetryingDoesNotReopenAfterAFailureOtherThanABusyLease(t *testing.T) {
 	broken := errors.New("evict failed")
 	opens := 0
-	cache, err := NewRetrying(func() (Opened, error) {
+	cache := NewRetrying(func() (Opened, error) {
 		opens++
 		return nil, broken
-	})
-	if !errors.Is(err, broken) {
-		t.Fatalf("NewRetrying = %v, want the open failure", err)
-	}
+	}, nil)
 	_, key, _ := testPack(t, uuid.New(), "1.0.0", "broken")
 	for range 3 {
 		if _, err := cache.Load(context.Background(), key); err == nil {

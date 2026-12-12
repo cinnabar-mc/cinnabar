@@ -375,16 +375,18 @@ func runWithResourcePackCacheFactory(
 	var closeResourcePackCache func() error
 	if opts.resourcePackCacheDir != "" {
 		// The previous core can still hold the lease; never log the open error, which may contain private paths.
-		cache, cacheErr := packcache.NewRetrying(func() (packcache.Opened, error) {
+		cache := packcache.NewRetrying(func() (packcache.Opened, error) {
 			return openCache(opts.resourcePackCacheDir, packcache.WithQuota(opts.resourcePackCacheQuota))
-		})
-		if cacheErr != nil {
-			reason := "error"
-			if errors.Is(cacheErr, packcache.ErrInUse) {
-				reason = "in_use"
+		}, func(available bool, err error) {
+			switch {
+			case available:
+				logger.Info("resource pack cache available")
+			case errors.Is(err, packcache.ErrInUse):
+				logger.Warn("resource pack cache unavailable; continuing without persistent cache", "reason", "in_use")
+			default:
+				logger.Warn("resource pack cache unavailable; continuing without persistent cache", "reason", "error")
 			}
-			logger.Warn("resource pack cache unavailable; continuing without persistent cache", "reason", reason)
-		}
+		})
 		resourcePackCache = cache
 		closeResourcePackCache = cache.Close
 	}
