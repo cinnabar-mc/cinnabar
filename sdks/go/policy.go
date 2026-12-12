@@ -7,8 +7,8 @@ package policy
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
+	"regexp"
 	"sync"
 	"unicode/utf8"
 )
@@ -18,14 +18,14 @@ const (
 	Channel = "cinnabar:policy/v1"
 	// MaxPayloadBytes bounds an encoded policy.
 	MaxPayloadBytes = 16 << 10
-	// MaxIDBytes bounds each feature, mod and module ID.
-	MaxIDBytes = 128
 	// MaxReasonBytes bounds Policy.Reason in UTF-8 bytes.
 	MaxReasonBytes = 256
 )
 
+var validID = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,128}$`)
+
 // Policy is everything the server disables for one player. The zero value disables
-// nothing. IDs are 1 to MaxIDBytes characters from A-Z, a-z, 0-9, '_', '.', ':' and '-'.
+// nothing. IDs are 1 to 128 characters from A-Z, a-z, 0-9, '_', '.', ':' and '-'.
 type Policy struct {
 	// DisabledFeatures lists client feature IDs, such as "cinnabar:freelook".
 	DisabledFeatures []string `json:"disabled_features,omitempty"`
@@ -38,67 +38,36 @@ type Policy struct {
 	Reason string `json:"reason,omitempty"`
 }
 
-// Encode returns the Channel payload for p, or an error if p breaks a wire limit.
-// The revision must be positive and increase with every message on a connection.
-// Most servers should use a Sender, which numbers messages itself.
-func Encode(revision uint64, p Policy) ([]byte, error) {
-	if revision == 0 {
-		return nil, errors.New("policy: revision must be positive")
-	}
-	if err := checkIDs("disabled feature", p.DisabledFeatures); err != nil {
-		return nil, err
-	}
+// encode returns the Channel payload for p, or an error if p breaks a wire limit.
+func encode(revision uint64, p Policy) ([]byte, error) {
+	ids := append(append([]string{}, p.DisabledFeatures...), p.DisabledMods...)
 	modules := make(map[string][]string, len(p.DisabledModules))
-	for mod, ids := range p.DisabledModules {
-		if err := checkIDs("disabled module owner", []string{mod}); err != nil {
-			return nil, err
-		}
-		if err := checkIDs("disabled module", ids); err != nil {
-			return nil, err
-		}
-		if len(ids) > 0 {
-			modules[mod] = ids
+	for mod, moduleIDs := range p.DisabledModules {
+		ids = append(append(ids, mod), moduleIDs...)
+		if len(moduleIDs) > 0 {
+			modules[mod] = moduleIDs
 		}
 	}
 	p.DisabledModules = modules
-	if err := checkIDs("disabled mod", p.DisabledMods); err != nil {
-		return nil, err
+	for _, id := range ids {
+		if !validID.MatchString(id) {
+			return nil, fmt.Errorf("policy: ID %q is not 1 to 128 characters from A-Z a-z 0-9 _ . : -", id)
+		}
 	}
-	if len(p.Reason) > MaxReasonBytes {
-		return nil, fmt.Errorf("policy: reason is %d bytes, limit %d", len(p.Reason), MaxReasonBytes)
-	}
-	if !utf8.ValidString(p.Reason) {
-		return nil, errors.New("policy: reason is not valid UTF-8")
+	if len(p.Reason) > MaxReasonBytes || !utf8.ValidString(p.Reason) {
+		return nil, fmt.Errorf("policy: reason is not valid UTF-8 of at most %d bytes", MaxReasonBytes)
 	}
 	payload, err := json.Marshal(struct {
 		Revision uint64 `json:"revision"`
 		Policy
 	}{revision, p})
 	if err != nil {
-		return nil, fmt.Errorf("policy: encode: %w", err)
+		return nil, err
 	}
 	if len(payload) > MaxPayloadBytes {
 		return nil, fmt.Errorf("policy: payload is %d bytes, limit %d", len(payload), MaxPayloadBytes)
 	}
 	return payload, nil
-}
-
-// checkIDs reports the first ID that breaks the length or character rules.
-func checkIDs(kind string, ids []string) error {
-	for _, id := range ids {
-		if len(id) == 0 || len(id) > MaxIDBytes {
-			return fmt.Errorf("policy: %s ID is %d bytes, want 1 to %d", kind, len(id), MaxIDBytes)
-		}
-		for i := 0; i < len(id); i++ {
-			switch c := id[i]; {
-			case c >= 'A' && c <= 'Z', c >= 'a' && c <= 'z', c >= '0' && c <= '9',
-				c == '_', c == '.', c == ':', c == '-':
-			default:
-				return fmt.Errorf("policy: %s ID %q contains a character outside A-Z a-z 0-9 _ . : -", kind, id)
-			}
-		}
-	}
-	return nil
 }
 
 // Sender numbers and sends the policies of one client connection. Create one per
@@ -121,7 +90,7 @@ func NewSender(write func(channel string, payload []byte) error) *Sender {
 func (s *Sender) Send(p Policy) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	payload, err := Encode(s.revision+1, p)
+	payload, err := encode(s.revision+1, p)
 	if err != nil {
 		return err
 	}

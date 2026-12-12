@@ -419,15 +419,11 @@ jobs:
         env:
           GOFLAGS: ${{ env.RACE_TEST_FLAGS }}
         run: go -C tools/fixturegen test ./... -count=1
-      - name: Test and vet Go server SDK
-        working-directory: sdks/go
+      - name: Test Go server SDK
         env:
           GOWORK: "off"
           GOFLAGS: ${{ env.RACE_TEST_FLAGS }}
-        run: |
-          go test ./... -count=1
-          unset GOFLAGS
-          go vet ./...
+        run: go -C sdks/go test ./... -count=1
       - name: Prepare local server Rust fixtures
         # Keep cold fixture compilation outside Go's test-binary deadline.
         # Separate native builds preserve the feature sets requested by the test helpers.

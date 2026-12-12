@@ -12,6 +12,8 @@ import (
 	"testing"
 )
 
+const maxIDBytes = 128
+
 func TestEncodeMatchesGoldenFixture(t *testing.T) {
 	fixture, err := os.ReadFile("testdata/policy.json")
 	if err != nil {
@@ -21,7 +23,7 @@ func TestEncodeMatchesGoldenFixture(t *testing.T) {
 	if err := json.Compact(&want, fixture); err != nil {
 		t.Fatal(err)
 	}
-	got, err := Encode(12, Policy{
+	got, err := encode(12, Policy{
 		DisabledFeatures: []string{"cinnabar:freelook", "cinnabar:snaplook"},
 		DisabledModules:  map[string][]string{"cinnabar-client-mod": {"zoom"}},
 		DisabledMods:     []string{"example:replay"},
@@ -43,7 +45,7 @@ func TestEncodeOmitsEmptyFields(t *testing.T) {
 			DisabledModules: map[string][]string{"nil": nil, "empty": {}},
 		},
 	} {
-		got, err := Encode(math.MaxUint64, p)
+		got, err := encode(math.MaxUint64, p)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -55,7 +57,7 @@ func TestEncodeOmitsEmptyFields(t *testing.T) {
 
 func TestEncodeLeavesCallerPolicyUnchanged(t *testing.T) {
 	p := Policy{DisabledModules: map[string][]string{"mod": {"zoom"}, "empty": nil}}
-	got, err := Encode(1, p)
+	got, err := encode(1, p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,16 +76,16 @@ func TestEncodeChecksIDsInEveryField(t *testing.T) {
 		"module":       func(id string) Policy { return Policy{DisabledModules: map[string][]string{"ok": {id}}} },
 		"mod":          func(id string) Policy { return Policy{DisabledMods: []string{"ok", id}} },
 	}
-	valid := []string{"a", "AZaz09_.:-", strings.Repeat("x", MaxIDBytes)}
-	invalid := []string{"", strings.Repeat("x", MaxIDBytes+1), "a b", "a/b", "a\n", "é", "\xff"}
+	valid := []string{"a", "AZaz09_.:-", strings.Repeat("x", maxIDBytes)}
+	invalid := []string{"", strings.Repeat("x", maxIDBytes+1), "a b", "a/b", "a\n", "é", "\xff"}
 	for field, policy := range fields {
 		for _, id := range valid {
-			if _, err := Encode(1, policy(id)); err != nil {
+			if _, err := encode(1, policy(id)); err != nil {
 				t.Errorf("%s %q: %v", field, id, err)
 			}
 		}
 		for _, id := range invalid {
-			if payload, err := Encode(1, policy(id)); err == nil {
+			if payload, err := encode(1, policy(id)); err == nil {
 				t.Errorf("%s %q: encoded %s", field, id, payload)
 			}
 		}
@@ -96,7 +98,7 @@ func TestEncodeChecksReason(t *testing.T) {
 		strings.Repeat("é", MaxReasonBytes/2),
 		`"<quoted>" & more`,
 	} {
-		payload, err := Encode(1, Policy{Reason: reason})
+		payload, err := encode(1, Policy{Reason: reason})
 		if err != nil {
 			t.Errorf("%q: %v", reason, err)
 			continue
@@ -107,37 +109,31 @@ func TestEncodeChecksReason(t *testing.T) {
 		}
 	}
 	for _, reason := range []string{strings.Repeat("é", MaxReasonBytes/2) + "x", "\xff"} {
-		if payload, err := Encode(1, Policy{Reason: reason}); err == nil {
+		if payload, err := encode(1, Policy{Reason: reason}); err == nil {
 			t.Errorf("%q: encoded %s", reason, payload)
 		}
 	}
 }
 
-func TestEncodeRejectsRevisionZero(t *testing.T) {
-	if payload, err := Encode(0, Policy{}); err == nil {
-		t.Fatalf("encoded %s", payload)
-	}
-}
-
 func TestEncodeBoundsPayload(t *testing.T) {
-	// 124 full IDs leave room for one more that is shorter than MaxIDBytes.
+	// 124 full IDs leave room for one more that is shorter than maxIDBytes.
 	policy := func(last int) Policy {
 		mods := make([]string, 0, 125)
 		for len(mods) < 124 {
-			mods = append(mods, strings.Repeat("x", MaxIDBytes))
+			mods = append(mods, strings.Repeat("x", maxIDBytes))
 		}
 		return Policy{DisabledMods: append(mods, strings.Repeat("x", last))}
 	}
-	short, err := Encode(1, policy(1))
+	short, err := encode(1, policy(1))
 	if err != nil {
 		t.Fatal(err)
 	}
 	fits := 1 + MaxPayloadBytes - len(short)
-	full, err := Encode(1, policy(fits))
+	full, err := encode(1, policy(fits))
 	if err != nil || len(full) != MaxPayloadBytes {
 		t.Fatalf("payload of %d bytes: %v, want %d", len(full), err, MaxPayloadBytes)
 	}
-	if payload, err := Encode(1, policy(fits+1)); err == nil {
+	if payload, err := encode(1, policy(fits+1)); err == nil {
 		t.Fatalf("encoded %d bytes", len(payload))
 	}
 }
