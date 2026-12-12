@@ -78,6 +78,32 @@ impl Geometry {
             skipped_cubes: 0,
         }
     }
+
+    /// The engine's built-in cross model, which plant-like blocks name by
+    /// [`pack_compile_input::CROSS_IDENTIFIER`]: two 20.4-pixel planes turned ±45° about the
+    /// block's vertical axis, each side sampling the whole texture.
+    pub fn cross() -> Self {
+        Self {
+            texture_size: [16.0; 2],
+            cubes: [45.0, -45.0]
+                .map(|turn| Cube {
+                    bone: "cube".to_owned(),
+                    min: [-2.2, 0.0, 8.0],
+                    max: [18.2, 16.0, 8.0],
+                    faces: FACE_NAMES.map(|face| {
+                        matches!(face, "north" | "south").then(|| FaceUv {
+                            uv: [0.0; 2],
+                            size: [16.0; 2],
+                            material_instance: Some("cross".to_owned()),
+                        })
+                    }),
+                    rotations: vec![([8.0; 3], [0.0, turn, 0.0])],
+                    per_face_uv: true,
+                })
+                .into(),
+            skipped_cubes: 0,
+        }
+    }
 }
 
 /// One face ready for quantization: corners in block-local pixels and texture
