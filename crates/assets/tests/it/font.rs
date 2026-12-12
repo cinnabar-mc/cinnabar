@@ -286,3 +286,28 @@ fn coverage_pages_match_rgba_alpha_on_sample_glyphs_and_drop_the_rgba_copy() {
         FontPixels::Rgba8(_)
     ));
 }
+
+/// The smooth face's JSON-UI alias selects the installed smooth face, not the default face.
+#[test]
+fn smooth_font_type_resolves_to_the_installed_smooth_face() {
+    let profile = assets::carriers::FONT_SMOOTH.font_face.unwrap();
+    let alias = profile.json_ui_alias.unwrap();
+    let base = RuntimeFontCatalog::decode(&carrier(), SOURCE_MANIFEST_SHA256).unwrap();
+    let glyph = GlyphMetrics {
+        advance_64: 192,
+        ..*base.glyph('A').unwrap()
+    };
+    let bytes = encode_font_catalog(SOURCE_MANIFEST_SHA256, &[glyph], &[page()]).unwrap();
+    let face = RuntimeFontCatalog::decode(&bytes, SOURCE_MANIFEST_SHA256).unwrap();
+    let combined = base.with_named_font(profile.name, &face).unwrap();
+    assert_eq!(combined.resolve_font_name(alias, None), alias);
+    assert_eq!(
+        combined.font_named(alias).glyph('A').unwrap().advance_64,
+        face.glyph('A').unwrap().advance_64
+    );
+    assert_ne!(
+        combined.font_named(alias).glyph('A'),
+        base.glyph('A'),
+        "smooth labels must not measure with the default face while a smooth face is installed"
+    );
+}

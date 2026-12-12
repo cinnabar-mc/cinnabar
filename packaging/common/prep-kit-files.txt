@@ -8,7 +8,9 @@ assets/fonts/CinnanglesFive.ttf
 assets/fonts/CinnanglesSans.ttf
 assets/fonts/CinnanglesSeven.ttf
 assets/fonts/CinnanglesTen.ttf
+assets/fonts/NotoSans-Regular.ttf
 assets/hud-source-v2259.json
+assets/noto-sans-source.json
 assets/oreui-icons-source.json
 assets/oreui-icons/action/arrow-left-0.5x.icon.png
 assets/oreui-icons/action/checkmark-0.5x.icon.png

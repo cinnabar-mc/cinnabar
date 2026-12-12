@@ -121,6 +121,12 @@ pub(super) const STATES: &[State] = &[
         fixture: || Fixture::BackupFont,
     },
     State {
+        name: "smooth-font",
+        size: [640, 360],
+        gui_scale: 2,
+        fixture: || Fixture::SmoothFont,
+    },
+    State {
         name: "jsonui-tiled-image",
         size: [256, 128],
         gui_scale: 1,

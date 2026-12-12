@@ -12,9 +12,11 @@ fn installed_shipped_carriers_fit_the_real_ui_and_keep_unicode_glyphs() {
         .unwrap_or_else(|| {
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.local/assets/compiled")
         });
+    let smooth_carrier = &assets::carriers::FONT_SMOOTH;
     if OreUiFont::ALL
         .iter()
         .any(|face| !directory.join(face.carrier().output).is_file())
+        || !directory.join(smooth_carrier.output).is_file()
     {
         eprintln!(
             "skipping installed_shipped_carriers_fit_the_real_ui_and_keep_unicode_glyphs: missing shipped semantic font carrier fixtures; make assets"
@@ -35,5 +37,28 @@ fn installed_shipped_carriers_fit_the_real_ui_and_keep_unicode_glyphs() {
             );
         }
     }
+    let smooth_profile = smooth_carrier.font_face.unwrap();
+    let smooth_alias = smooth_profile.json_ui_alias.unwrap();
+    assert!(base.named_fonts().contains_key(smooth_profile.name));
+    let smooth = base.font_named(smooth_alias);
+    assert_eq!(
+        smooth.identity(),
+        base.font_named(smooth_profile.name).identity()
+    );
+    for character in ['A', 'a', 'é', 'Ω', 'Я', '中', '\u{fffd}'] {
+        assert!(
+            smooth.glyph_source(character).is_some(),
+            "smooth face lacks {character}"
+        );
+    }
+    // A list sorted by the smooth face's widths stays sorted: these two names
+    // order by advance, not by character count.
+    let advance = |text: &str| {
+        text.chars()
+            .map(|character| smooth.glyph(character).unwrap().advance_64 as i64)
+            .sum::<i64>()
+    };
+    assert!(advance("AutoReconnect") > advance("ProjectilePath"));
+    assert!(advance("Java") < advance("ProjectilePath"));
     UiPresentationRuntime::new(base).unwrap();
 }

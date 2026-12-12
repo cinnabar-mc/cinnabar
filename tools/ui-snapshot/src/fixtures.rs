@@ -66,6 +66,8 @@ pub enum Fixture {
     },
     /// A label whose unavailable primary face selects its installed backup.
     BackupFont,
+    /// Module rows in the smooth face, sorted by their smooth widths.
+    SmoothFont,
     /// A primary click with a held stack over the installed creative catalog's empty viewport.
     CreativeCatalogDelete,
     /// An original checker repeated beyond a small sprite's former draw cutoff.

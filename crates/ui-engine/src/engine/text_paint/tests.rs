@@ -971,6 +971,97 @@ fn unavailable_primary_uses_backup_for_label_measurement_and_paint() {
     assert_eq!(request.font.identity(), font.font_named(alias).identity());
 }
 
+/// A `smooth` label measures with the installed smooth face, so a list sorted by that
+/// face's widths stays sorted on screen.
+#[test]
+fn smooth_labels_measure_with_the_smooth_face_advances() {
+    // Noto Sans advances in thousandths of an em for the measured glyphs.
+    let advances = [
+        ('A', 639),
+        ('J', 273),
+        ('P', 605),
+        ('R', 622),
+        ('a', 561),
+        ('c', 480),
+        ('e', 564),
+        ('h', 618),
+        ('i', 258),
+        ('j', 258),
+        ('l', 258),
+        ('n', 618),
+        ('o', 605),
+        ('r', 413),
+        ('t', 361),
+        ('u', 618),
+        ('v', 508),
+        ('\u{fffd}', 600),
+    ];
+    let em: u32 = 26;
+    let pixels: Arc<[u8]> = vec![255; (em * em) as usize].into();
+    let page = FontTexturePage {
+        source_path: "font/smooth-label-fixture.png".into(),
+        source_bytes: pixels.len() as u32,
+        source_sha256: [3; 32],
+        pixels_sha256: Sha256::digest(&pixels).into(),
+        width: em,
+        height: em,
+        pixels: FontPixels::Coverage(pixels),
+    };
+    let profile = assets::carriers::FONT_SMOOTH.font_face.unwrap();
+    let alias = profile.json_ui_alias.unwrap();
+    let pec = |units: u32| (units * em * 64 / profile.units_per_em) as i16;
+    let glyphs = advances
+        .iter()
+        .map(|&(codepoint, advance)| GlyphMetrics {
+            codepoint,
+            page: 0,
+            uv: [0, 0, em as u16, em as u16],
+            bearing: [0, -pec(profile.ascent)],
+            advance_64: pec(advance as u32),
+        })
+        .collect::<Vec<_>>();
+    let manifest = [4; 32];
+    let bytes = encode_font_catalog(manifest, &glyphs, &[page]).unwrap();
+    let face = RuntimeFontCatalog::decode(&bytes, manifest)
+        .unwrap()
+        .with_rendering(FontRendering::NativeSdf)
+        .with_line_metrics(assets::FontLineMetrics {
+            em_64: em * 64,
+            ascent_64: pec(profile.ascent) as u32,
+            descent_64: pec(profile.descent) as u32,
+        })
+        .unwrap();
+    let font = fixture_font().with_named_font(profile.name, &face).unwrap();
+    let metrics = TextMetrics::for_viewport([1280, 720], DpiScale::new(1.0).unwrap(), Some(2));
+    let px = metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
+    let options = TextOptions {
+        font_type: Some(alias.into()),
+        ..Default::default()
+    };
+    let mut layouts = TextLayoutCache::new(8, 1 << 20);
+    let mut width = |text: &str| {
+        let request = painted_label_request(
+            metrics,
+            text,
+            [0.0, 0.0, 8000.0, 40.0],
+            &font,
+            1.0,
+            &options,
+            TextAlign::Left,
+            px,
+        );
+        assert_eq!(
+            request.font.identity(),
+            font.font_named(alias).identity(),
+            "{text} must lay out in the smooth face"
+        );
+        layouts.layout(request).unwrap().size_64()[0]
+    };
+    // By character count ProjectilePath is longer; by Noto Sans advances it is narrower.
+    assert!(width("AutoReconnect") > width("ProjectilePath"));
+    assert!(width("Java") < width("ProjectilePath"));
+}
+
 #[test]
 fn backup_selection_preserves_available_primary_and_open_default() {
     let face = assets::carriers::FONT_TEN.font_face.unwrap();

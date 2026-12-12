@@ -24,7 +24,13 @@ glyph edges to device pixels; face rasters draw filtered at their semantic size.
 No game fonts are read by the client.
 
 Five and Five Bold are registered as optional OreUI roles for future screens. Build them with
-`make font-five-assets` and `make font-five-bold-assets`. Regenerate the reviewed faces using
+`make font-five-assets` and `make font-five-bold-assets`.
+
+JSON-UI labels with `font_type: "smooth"` select the shipped Noto Sans face (`make
+font-smooth-assets`), the face Bedrock's smooth font uses; characters it lacks draw through
+the Sans fallback, and a missing carrier leaves `smooth` on the default font. Its advances
+are Noto Sans's, so pack lists sorted by smooth width (such as module arraylists) keep their
+order. Live rendered acceptance of smooth sizing remains open. Regenerate the reviewed faces using
 Python 3.14, numpy, scipy and fontTools:
 
 ```sh
