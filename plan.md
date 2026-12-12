@@ -22,6 +22,8 @@ evidence; the [workspace map](docs/architecture/workspace.md) explains code owne
 ## Current priorities
 
 1. Identify and resolve confirmed terrain, actor, movement and UI behavior gaps with version-matched evidence.
+   Bedrock 26.70 terrain parity is incomplete for disc presses, ice crystals and icicles.
+   Brittle ice uses the pinned collision and friction data and still needs a movement parity check.
 2. Qualify frame pacing, streaming, joining and retained memory on the reference hardware.
    Windows VSync queue depth uses coarse work estimates to try one queued frame and
    observed acquisition cadence to restore two. Failed probes back off exponentially;
@@ -237,6 +239,10 @@ acceptance remain incomplete; see the [backend contract](crates/render/src/frame
   World walls preserve the central post outside postless straight pairs, merge those pairs
   to their lower connection height, and use outside-facing UVs. Complete wall material,
   lighting and gallery acceptance remain open.
+- [ ] Qualify weeping and twisting vine placement prediction. The held state is placed
+  locally under (weeping) or on (twisting) a full, non-leaf support or a vine of the same
+  kind. Slabs and other partial supports wait for the server, and full blocks that vanilla
+  rejects, such as invisible bedrock under twisting vines, are not yet excluded.
 - [ ] Predict bed placement. Door and bed items now report a local placement and start the
   repeat delay as native `DoorItem::_useOn` and `BedItem::_tryUseOn` do, but beds are drawn
   only from the server's update: native places both halves and colors them locally, and a
@@ -430,6 +436,9 @@ acceptance remain incomplete; see the [backend contract](crates/render/src/frame
 
 - [ ] `P2.7-ATMOSPHERE` — Complete lighting, day/night, sky, fog, weather and cloud
   acceptance, together with the remaining terrain publication and remesh qualification.
+  Each server fog stack replaces the last and draws its defined fog layers above the biome
+  fog in send order, skipping unknown identifiers. Whether the game also clears that stack
+  on a dimension change or respawn is unverified; it lasts until the next stack or session.
   An experimental vanilla point light follows the local player body at one block above
   the feet, independent of camera perspective. Vanilla fragments convert source falloff
   into fractional block-light levels and sample the existing lightmap, preserving sky
@@ -761,7 +770,10 @@ the next seat update. Behavioral coverage of these cases does not establish
 live-server movement acceptance.
 Authored base seats resolve mount scale and player riding height, then share the
 [native-origin conversion](docs/reference/rider-seat-origins.md) with streamed seat
-metadata for local and remote passenger placement. Unlocked player riders retain
+metadata for local and remote passenger placement. A passenger whose mount type has no
+seats and that streams no seat offset sits at the mount's origin, as vanilla's client places
+every passenger from its synced seat offset, which defaults to zero; the local player's
+inputs report that seat. Unlocked player riders retain
 look-driven body turns while seated, and explicit seat-facing locks still override
 the animation. Live bench camera/body alignment and special passenger families
 remain unqualified.
@@ -1269,7 +1281,11 @@ Actor art keeps its alpha when every material drawing it alpha-tests, or any ble
 lights by it; otherwise alpha rounds at 0.5. Generated declaration states cover the
 pinned entity material vocabulary except cushion. They preserve emissive body and
 invisible-eye alpha, culling, blending, depth comparison and target-channel writes.
-These states are provisional (older declaration, current behaviour unverified);
+A non-emissive alpha-tested colour mask (the `cat` material) rejects only zero alpha, so
+tamed cats keep their low-alpha fur, and such materials never use alpha to coverage;
+emissive masks keep the emissive alpha tests. The collar dye
+weights these masks carry remain unverified. These states are provisional (older
+declaration, current behaviour unverified);
 current shader and rendered-frame qualification remain open. Cushion retains
 provisional rounding until its declaration is available. Invisible body and eye
 layers require the actor's render-when-invisible flag; material flags do not bypass
@@ -1343,6 +1359,10 @@ for desktop, controller and touch input. Live testing confirmed the Hive shop
 behavior on Windows.
 The interaction association, native distance, tick timing and missing-entity behavior
 remain unverified and do not close the inventory parity gate.
+Virtual containers open, refresh and close through the storage window, with slot and
+title bounds taken from the vendored 1.26.70 codec. Native close-handshake causes,
+duplicate-session handling and live server qualification remain unverified and do
+not close the inventory parity gate.
 
 Implemented: [chat, HUD and scoreboard state](crates/ui/src/lib.rs),
 [UI runtime and server forms](crates/client-ui/src/ui_runtime.rs),
@@ -1378,6 +1398,9 @@ Action-bar controller inputs remain until explicit clear/reset so server control
 without fade animations retain their text. Authored fade animations remain in control
 of visibility, and a new factory creation clock revives a previously destroyed control.
 Each action-bar request starts fresh factory bindings, including when text and creation time repeat.
+Tip-text controller inputs likewise remain until explicit clear/reset, so server controls
+whose pack removes the native fade keep their text. Authored tip fade animations remain in
+control of visibility.
 Matched native controller timing and rendered server HUD qualification remain incomplete.
 Gameplay mouse capture resumes after focus or occlusion returns when it was active
 before switching away. Screen ownership and focus-loss input clearing remain in effect;
@@ -1438,14 +1461,20 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   pops in its stack update; where that update falls among a frame's input is unverified, so the
   closing-frame fence is Cinnabar's choice. Launcher menu input, mod panels, consent and modal
   input still use their own checks because they aren't routed through the scene owner yet. Touch and
-  gamepad device acceptance of the owner remains incomplete.
+  gamepad device acceptance of the owner remains incomplete. Server form text boxes decide Ctrl and
+  Command edit shortcuts from the modifiers held at the end of the frame and skip them for a frame in
+  which Alt was held, so an Alt release followed by Ctrl+V within one frame types `v` instead of
+  pasting; per-press ordering of modifier changes within a frame remains incomplete.
   stable retained resources and correct supported DPI/aspect behavior. Tiled images
   retain full coverage with bounded repeat geometry across cropped regions and sliced
   borders; large collection admission and hardware frame-work acceptance remain incomplete.
   stable retained resources and correct supported DPI/aspect behavior. Form JSON
   container parsing and cleanup use heap stacks and accept line/block comments.
   Form display strings retain ordinary long literal and translated text separately
-  from chat byte budgets. Structured text keeps its component/depth validation limits;
+  from chat byte budgets. NPC dialogue display strings accept any component count
+  that fits their bounded packet field, since Bedrock's NPC text component limit is
+  unverified; they keep the shared 16-level rawtext depth limit, whose Bedrock value
+  is also unverified. Structured text keeps its component/depth validation limits;
   extreme structured-text and live rendered-form acceptance remain open.
   The per-form expansion budget (`MAX_FORM_TEXT_EXPANSION_BYTES`), shared by all display strings
   and their nested arguments, is an unverified parity bound.
@@ -1563,7 +1592,8 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   pending preparations before a new login.
   Destroy rates read ground contact from before the tick's movement. After a multi-tick
   block, the next start lands on the tick the 250 ms destroy deadline is reached, and a
-  held Creative destroy repeats on the tick after it.
+  held Creative destroy repeats on the tick after it. Its moving check reads the tick's
+  resolved displacement, so standing on the ground does not count as travel.
   Sword/shears speed rules,
   effective item durability and live mining acceptance remain incomplete.
   Block-action carriers retain every accumulated action in tick order.
@@ -1601,6 +1631,8 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   Automatic ingredient filling, trader experience, restock and demand-price transitions,
   classic preview rich tooltips, and full item/container acceptance across trading layouts
   remain incomplete.
+  Equipment tooltip stats still lack native captures confirming line order, colour and the
+  knockback resistance unit, and native acceptance for each equipment family.
   Actor-backed storage menus keep every cell up to an implementation bound of 1,024, not a
   verified native limit. Stack requests for cells above 255 send the low byte with the stack
   network ID, normal transactions send the full cell, and each response entry means the next cell
@@ -1628,8 +1660,13 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   PrivilegedBuilder with an empty hand, before the Build/Mine grant. Denied block presses
   report DenyDestroyBlock, an Attack swing, an abort and a missed swing. Creative presses
   with a no-break item report their destroy request, start and abort. Both keep existing
-  mining cancellation ahead of the refusal. The immutable-world setting, the WorldBuilder
-  bypass, allow/deny/border blocks and live mining acceptance remain incomplete.
+  mining cancellation ahead of the refusal. The highest allow or deny marker at or
+  below the edited cell governs its column: allow waives the Adventure list rule without
+  granting Build/Mine, deny admits only marker authority, and the WorldBuilder ability or
+  Creative with the OperatorCommands ability also edits the markers themselves. Server world
+  changes are not gated. Immutable-world off,
+  border blocks, the refusal effect at the block centre, the destroy check's pre-scan
+  block bypass, scanning past unloaded cells and live mining acceptance remain incomplete.
   Server items whose `minecraft:shooter` draws start a held use that release ends;
   shooters with ammunition entries or `charge_on_draw` remain incomplete.
   A food or drink item that declares a zero use duration takes the standard 32-tick consume time,
@@ -1691,8 +1728,12 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   the native route from the clipboard to its edit box adds a lower limit was not read.
   URL images use the UI texture-file allowance; aggregate encoded-image cache bounds
   and remaining image admission and download-deadline parity remain incomplete.
-  Data-driven UI (DDUI) data stores follow the server's replacements, path updates,
-  removals and update counters. Script `CustomForm` and `MessageBox` screens draw as an
+  Data-driven UI (DDUI) data stores assemble the server's flat `<store>.<property>.<path>`
+  variables into one tree per screen instance: a change defines a variable, an update needs
+  that definition and a counter no older than the stored one, and a removal drops one defined
+  variable. This model is provisional and incomplete: the variable naming, index spelling,
+  stale-counter rule and removal scope are unverified against the 1.26.70 client, and a
+  removal naming a prefix, such as a whole screen instance, is rejected. Script `CustomForm` and `MessageBox` screens draw as an
   OreUI panel over the world; one shows at a time, later requests answer `UserBusy`,
   server closes, death and the close button answer with vanilla's reasons, and controls
   write the paths and counters the server accepts. Panel geometry, Escape closing,
@@ -2020,8 +2061,11 @@ Packaged launches pass an ownership gate before first-run setup, downloads, worl
 Proof sources plug in per platform and any one passes: a store install, best-effort and checked
 every launch, and a Microsoft account signed in through Cinnabar's own app when
 `CINNABAR_MSA_CLIENT_ID` is built in. On Windows the store install is Minecraft for Windows
-registered for the user (Windows package API); on Android it is `com.mojang.minecraftpe`, never
-the trial, signed by Mojang's certificate and installed by Google Play, itself signed by Google,
+registered for the user (Windows package API). AtlasOS can strip Gaming Services, without
+which the Store cannot install the game; with both missing it drops that source, so it stays
+ungated until the account source exists. Its marker is a registry value anyone can set. On Android the store
+install is `com.mojang.minecraftpe`, never the trial, signed by Mojang's certificate and
+installed by Google Play, itself signed by Google,
 not by `adb` (`PackageManager` metadata only; before API 30 an `adb` install naming Play as its
 installer passes, and a Play install carried over from Android 10 records no initiator, so it
 fails until Play updates or reinstalls it). Amazon Appstore copies are re-signed with a key
@@ -2139,8 +2183,13 @@ Flathub submission remain incomplete.
   Adreno phone has confirmed that serializing avoids the crash; if it persists, the single
   compiling thread identifies the failing program. On these drivers the lock also covers
   shader-module destruction, including each pipeline's temporary stage modules, and
-  pipeline-cache creation, reads and destruction. One Snapdragon tester still reports a crash
-  just after the menu on the first nightly with the lock; that crash report is still missing.
+  pipeline-cache creation, reads and destruction. Builds with the lock still stop on Adreno 619,
+  735 and 740 (drivers dated July to November 2025) a few hundred milliseconds after the first
+  menu frame. Pipeline creation on a compile worker returns an unexpected `VkResult`, which
+  wgpu reports as a lost device. Since late October, Vulkan 1.2+ devices received SPIR-V 1.5+,
+  whose struct copies use `OpCopyLogical`; Dawn and ANGLE keep that instruction away from
+  Qualcomm's proprietary compiler. Qualcomm's and Arm's proprietary drivers now get SPIR-V 1.3 without it. No affected
+  phone has confirmed the change, so Adreno startup acceptance stays incomplete.
   Terrain has a four-storage-buffer layout for constrained devices, with CPU culling and shared actor and hand bone endpoints. Unsupported graphics devices return a
   startup error through the desktop dialog or Android activity. Shader packs report a load error and
   keep native rendering when their helper kernels exceed the device's per-stage storage budget.
@@ -2238,24 +2287,27 @@ Flathub submission remain incomplete.
   Touch-capable hosts expose persisted look sensitivity and control guidance. A utility dropdown, chat and pause share a centered row; the dropdown toggles Debug Overlay and Player List and opens Emotes; inventory access follows the HUD hotbar. With that button the built-in HUD's status rows and bars span the hotbar's full width, as `centered_gui_elements_at_bottom_middle_touch` does in the pinned vanilla pack; a matched native touch frame remains outstanding. The joystick-and-crosshair layout uses proportional movement/action centers and height-based sizes. A Control mode option offers Bedrock's three modes, saved per install and defaulting to tap to interact: joystick or the classic D-pad (default centre and height share, forward diagonals while moving forward, centre jump) for movement, and world taps and holds (0.25 s tap window, 0.4 s hold, 0.05 screen-width turn threshold) or crosshair attack and use buttons for interaction. Unverified and provisional: which action each gesture performs on each target, crosshair visibility per mode, the turn threshold's sensitivity factor, D-pad axis values and diagonal rule, down diagonals, and sneak and sprint in the classic layout. Confirmed gap: the classic D-pad covers the start of bottom-left chat lines. Touchscreen settings offers a touch-control layout draft with dragging, corner resizing (0.5–3× uniform scale), alignment guides, snapping, grid, touch-accessible Undo/Redo, Save, Cancel and Reset; saved positions and sizes drive both artwork and hit regions. Control resizing is a Cinnabar layout-editor feature with no verified Bedrock size range. Mods with the controls grant add up to four labelled buttons each (sixteen shown) in the dropdown's button style; taps complete on release inside the button, reach only the owning mod's next frame, and placements persist by button id in the same editor. The sensitivity curve, movement/action parity, remapping, cutout handling and physical-device layout acceptance remain open.
   Touch-capable hosts expose persisted look sensitivity and control guidance. A utility dropdown, chat and pause share a centered row; the dropdown toggles Debug Overlay and Player List and opens Emotes; inventory access follows the HUD hotbar. The touch Use button admits block placement and held repeats through the shared block-use handler. The sensitivity curve, movement/action layouts, remapping, customization, cutout handling and device layout acceptance remain open.
   Menu scroll regions and chat history accept captured finger drags; swipes cancel pending taps, and form slider gestures retain their own control. Native gesture calibration and full route/device acceptance remain open.
-  Menu text editors request platform keyboards again on field changes and retaps. Android keyboard overlap reduces the UI layout viewport and reveals unchanged menu focus after resize. The People drawer filters the current friend list by gamertag. Global people lookup, gameplay text entry, full composition support and device IME acceptance remain open.
+  Menu text editors request platform keyboards again on field changes and retaps. On mobile, the active screen requests the platform keyboard for its focused text editor, including inventory search, anvil and book text, signs, command blocks, server forms and mod fields. Inventory field retaps reopen the keyboard and tapping outside dismisses it. Android keyboard overlap reduces the UI layout viewport and reveals unchanged menu focus after resize. The People drawer filters the current friend list by gamertag. Global people lookup, remaining gameplay text entry, full composition support and device IME acceptance remain open.
 - The iOS IPA (`docs/ios.md`) runs each Go core in-process from a linked C archive and loads
   carriers injected into the bundle. On an iPhone 18 Pro Max (iOS 27) it launches full screen,
   renders with Metal, signs in and joins servers, including a Java shader pack; servers that
   send large packs need the increased-memory-limit capability. The 120 Hz display link and
   Game Mode have no device evidence yet. Safe-area insets are not applied, so the Dynamic Island
-  can cover HUD edges, and there is no render-scale option for the native 3× drawable. Touch,
-  soft-keyboard entry and keyboard overlap remain unverified. Chat requests the iOS software
-  keyboard. Shader packs compile on a background thread on iOS, with cooperative heap and
+  can cover HUD edges, and there is no render-scale option for the native 3× drawable.
+  Menu fields and chat use the existing software keyboard input path. The docked keyboard
+  reduces the UI viewport; a background tap dismisses the focused field or chat draft.
+  Shader packs compile on a background thread on iOS, with cooperative heap and
   time checks; compiler faults can terminate the app. Device acceptance of this path remains open.
   Links open through UIKit; opening the device-code page from Accounts → Sign in → Open link
-  has no device evidence yet. On-device first-run preparation,
+  has no device evidence yet.
+  The game window attaches to a single UIKit scene to support iPhone Duo display changes.
+  On-device first-run preparation,
   native crash capture, clipboard, local worlds and mods (no JIT) remain
   unavailable.
 - Local mods and server experiences still need runtime/input isolation, reload/reorder/
   removal, consent, custom screen transitions and media qualification. Unmeasured shared
   Ordinary touch controls take focus only after a completed tap, preserving manual scroll positions during pending swipes.
-  Menu text editors and Android in-game chat request platform keyboards again on field changes, chat opening and retaps; the platform Back key cancels chat and inventories at its place among keys and acts as a fixed Menu Cancel elsewhere. Android reads keyboard overlap from the active activity to reduce the UI layout viewport and reveal unchanged menu focus after resize; failed geometry reads warn once and temporarily use zero overlap. The People drawer filters the current friend list by gamertag. Global people lookup, sign and book text entry, Back during gameplay, chat IME composition, full composition support and device IME and Back acceptance remain open.
+  Menu text editors and Android in-game chat request platform keyboards again on field changes, chat opening and retaps; the platform Back key cancels chat and inventories at its place among keys and acts as a fixed Menu Cancel elsewhere. Android reads keyboard overlap from the active activity to reduce the UI layout viewport and reveal unchanged menu focus after resize; failed geometry reads warn once and temporarily use zero overlap. The People drawer filters the current friend list by gamertag. Global people lookup, Back during gameplay, chat IME composition, full composition support and device IME and Back acceptance remain open.
   Android tracks connected physical mice and alphabetic keyboards and switches gameplay between Touch and Keyboard & Mouse: keyboard or mouse activity, or a device arriving, selects Keyboard & Mouse and hides the touch controls; a gameplay touch outside UI, or the last device leaving, selects Touch. Keyboard & Mouse gameplay requests native pointer capture for relative look, wheel and button input, and releases it with gameplay capture. Desktop and iOS routing are unchanged. Incomplete: phone, tablet and ChromeOS acceptance with USB and Bluetooth devices, uncaptured mouse use in menus, and touchpad and stylus classification.
 - The reusable Dragonfly client-part helper offers bundles and typed wire v2 messages;
   the local server imports the same implementation. Explicit world notices fence
@@ -2723,7 +2775,7 @@ Flathub submission remain incomplete.
   water, whose final depth can hide those layers; complete Iris type checking and
   target-dependent return overloads; constant folding for half-float packing and bit casts.
   Java sky and fog time curves and sunrise colours remain provisional.
-- `registryc --kind java-mapping` generates `crates/assets/data/java-mapping-v2225.bin` from
+- `registryc --kind java-mapping` generates `crates/assets/data/java-mapping-v2259.bin` from
   the GeyserMC data pinned in `assets/geyser-mappings-source.json`: Java block states, block
   tags, biomes and their colours, entity types and items for every Bedrock id Geyser maps.
   States Geyser never produces take the closest same-block state and are flagged approximate;

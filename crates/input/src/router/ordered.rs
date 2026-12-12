@@ -57,7 +57,11 @@ impl SemanticInputRouter {
                 sample.released[action as usize] = false;
             }
         }
-        output.set_initial_buttons(ActionButtons::new(self.sample_desktop(&state, mode).active));
+        let mut held_modifiers = events.initial_modifiers();
+        output.set_initial_buttons(
+            ActionButtons::new(self.sample_desktop(&state, mode).active)
+                .with_modifiers(held_modifiers),
+        );
         for event in events.events() {
             let previous = state.clone();
             let keyboard = state
@@ -77,7 +81,8 @@ impl SemanticInputRouter {
                                 Action::HotbarPrevious
                             },
                             pressed: true,
-                            buttons: ActionButtons::new(current.active),
+                            buttons: ActionButtons::new(current.active)
+                                .with_modifiers(held_modifiers),
                         });
                     }
                     continue;
@@ -89,6 +94,7 @@ impl SemanticInputRouter {
                 } => {
                     set_button(keyboard, control, pressed);
                     keyboard.modifiers = modifiers;
+                    held_modifiers = modifiers;
                     let quarantined = match control {
                         PhysicalControl::KeyboardUsage(code) => {
                             QuarantinedControl::KeyboardUsage(code)
@@ -140,7 +146,8 @@ impl SemanticInputRouter {
                         output.push(ActionEvent {
                             action,
                             pressed,
-                            buttons: ActionButtons::new(resolved.active),
+                            buttons: ActionButtons::new(resolved.active)
+                                .with_modifiers(held_modifiers),
                         });
                         if pressed {
                             sample.pressed[index] = true;

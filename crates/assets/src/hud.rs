@@ -9,7 +9,7 @@ pub fn hud_source_manifest_sha256() -> [u8; 32] {
     static HASH: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
     *HASH.get_or_init(|| {
         crate::canonical_source_manifest_sha256(include_bytes!(
-            "../../../assets/hud-source-v2225.json"
+            "../../../assets/hud-source-v2259.json"
         ))
     })
 }
@@ -213,6 +213,44 @@ impl HudTextureRole {
         Self::EffectIconBreathOfTheNautilus,
     ];
 
+    /// The classic `textures/gui/gui.png` sheet containing the hotbar background and selector.
+    pub const GUI_SHEET: &str = "textures/gui/gui.png";
+    /// Native dimensions of the classic GUI widgets sheet, before resource-pack scaling.
+    pub const GUI_SHEET_SIZE: [u32; 2] = [256, 256];
+
+    /// Vanilla hotbar sprite roles controlled by the custom pack hotbar toggle.
+    pub const HOTBAR_ROLES: [Self; 12] = [
+        Self::Hotbar0,
+        Self::Hotbar1,
+        Self::Hotbar2,
+        Self::Hotbar3,
+        Self::Hotbar4,
+        Self::Hotbar5,
+        Self::Hotbar6,
+        Self::Hotbar7,
+        Self::Hotbar8,
+        Self::SelectedHotbarSlot,
+        Self::HotbarStartCap,
+        Self::HotbarEndCap,
+    ];
+
+    /// Resolves the hotbar role for an extensionless JSON-UI texture `key`, if any.
+    #[must_use]
+    pub fn from_hotbar_texture_key(key: &str) -> Option<Self> {
+        Self::HOTBAR_ROLES.into_iter().find(|role| {
+            let path = role.source_path();
+            path.strip_suffix(".png")
+                .unwrap_or(path)
+                .eq_ignore_ascii_case(key)
+        })
+    }
+
+    /// Whether `key` (extensionless JSON-UI texture path) names a vanilla hotbar sprite.
+    #[must_use]
+    pub fn is_hotbar_texture_key(key: &str) -> bool {
+        Self::from_hotbar_texture_key(key).is_some()
+    }
+
     #[must_use]
     pub const fn source_path(self) -> &'static str {
         if let Some(path) = crate::effects::effect_icon_path(self) {
@@ -291,6 +329,27 @@ impl HudTextureRole {
             Self::ExperienceBarProgress182 => Some([0, 69, 182, 5]),
             Self::MountJumpBackground => Some([0, 84, 182, 5]),
             Self::MountJumpProgress => Some([0, 89, 182, 5]),
+            _ => None,
+        }
+    }
+
+    /// The pinned `[x, y, width, height]` region within [`Self::GUI_SHEET`]
+    /// in 256x256 sheet coordinates for hotbar sprites.
+    #[must_use]
+    pub const fn gui_sheet_crop(self) -> Option<[u32; 4]> {
+        match self {
+            Self::HotbarStartCap => Some([0, 0, 1, 22]),
+            Self::Hotbar0 => Some([1, 0, 20, 22]),
+            Self::Hotbar1 => Some([21, 0, 20, 22]),
+            Self::Hotbar2 => Some([41, 0, 20, 22]),
+            Self::Hotbar3 => Some([61, 0, 20, 22]),
+            Self::Hotbar4 => Some([81, 0, 20, 22]),
+            Self::Hotbar5 => Some([101, 0, 20, 22]),
+            Self::Hotbar6 => Some([121, 0, 20, 22]),
+            Self::Hotbar7 => Some([141, 0, 20, 22]),
+            Self::Hotbar8 => Some([161, 0, 20, 22]),
+            Self::HotbarEndCap => Some([181, 0, 1, 22]),
+            Self::SelectedHotbarSlot => Some([0, 22, 24, 24]),
             _ => None,
         }
     }
@@ -652,4 +711,59 @@ fn write_u32(bytes: &mut [u8], offset: usize, value: u32) {
 
 fn write_u64(bytes: &mut [u8], offset: usize, value: u64) {
     bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::HudTextureRole;
+
+    #[test]
+    fn hotbar_roles_match_hud_texture_registry() {
+        for role in HudTextureRole::ALL {
+            let path = role.source_path();
+            let expected = path.starts_with("textures/ui/hotbar_")
+                || path == "textures/ui/selected_hotbar_slot.png";
+            assert_eq!(
+                HudTextureRole::HOTBAR_ROLES.contains(&role),
+                expected,
+                "{role:?} ({path})"
+            );
+            let key = path.strip_suffix(".png").unwrap_or(path);
+            assert_eq!(
+                HudTextureRole::is_hotbar_texture_key(key),
+                expected,
+                "{key}"
+            );
+        }
+        assert!(!HudTextureRole::is_hotbar_texture_key("textures/ui/heart"));
+        assert_eq!(
+            HudTextureRole::from_hotbar_texture_key("textures/UI/hotbar_0"),
+            Some(HudTextureRole::Hotbar0)
+        );
+        assert!(HudTextureRole::is_hotbar_texture_key(
+            "TEXTURES/UI/Selected_Hotbar_Slot"
+        ));
+        assert!(!HudTextureRole::is_hotbar_texture_key("textures/UI/heart"));
+        assert_eq!(
+            HudTextureRole::HotbarStartCap.gui_sheet_crop(),
+            Some([0, 0, 1, 22])
+        );
+        assert_eq!(
+            HudTextureRole::Hotbar0.gui_sheet_crop(),
+            Some([1, 0, 20, 22])
+        );
+        assert_eq!(
+            HudTextureRole::Hotbar8.gui_sheet_crop(),
+            Some([161, 0, 20, 22])
+        );
+        assert_eq!(
+            HudTextureRole::HotbarEndCap.gui_sheet_crop(),
+            Some([181, 0, 1, 22])
+        );
+        assert_eq!(
+            HudTextureRole::SelectedHotbarSlot.gui_sheet_crop(),
+            Some([0, 22, 24, 24])
+        );
+        assert!(HudTextureRole::HeartFull.gui_sheet_crop().is_none());
+    }
 }

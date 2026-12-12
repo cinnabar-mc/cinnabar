@@ -4,7 +4,7 @@ mod wire;
 
 use std::sync::Arc;
 
-use bedrock_protocol_1_26_60::enums::PacketType;
+use bedrock_protocol_1_26_70::enums::PacketType;
 
 use super::budget::Permit;
 

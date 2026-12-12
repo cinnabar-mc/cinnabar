@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use bedrock_protocol_1_26_60::enums::{
+use bedrock_protocol_1_26_70::enums::{
     PlayerPositionModeComponentPositionMode as MovePlayerPacketPositionMode, RewindType,
 };
 
@@ -537,6 +537,8 @@ pub enum WorldEvent {
     NetworkStackLatency(u64),
     SetTime(SetTimeEvent),
     WorldSpawn(WorldSpawnEvent),
+    /// The server's fog stack, lowest first. It replaces the previous stack.
+    ServerFog(std::sync::Arc<[std::sync::Arc<str>]>),
     WorldClocks(Vec<super::WorldClockUpdateEvent>),
     GameRules(GameRulesEvent),
     Weather(WeatherUpdateEvent),

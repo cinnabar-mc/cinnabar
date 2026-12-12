@@ -156,7 +156,7 @@ fn world_carrier_exact_bytes() {
     );
     assert_eq!(
         format!("{:x}", Sha256::digest(&bytes)),
-        "707edb9b9a3278b1417d48be368cfcd617af6bccab5cef394f68e1ca53374ebf",
+        "2a74867765861312037748fa182057164efb1fabdd3ed551c6217dfa40cf982e",
         "the complete every-table fixture is the byte-exact world carrier golden"
     );
     assert_eq!(read_u32(&bytes, 20), 2);

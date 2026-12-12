@@ -1,4 +1,4 @@
-use bedrock_protocol_1_26_60::packets;
+use bedrock_protocol_1_26_70::packets;
 
 use super::*;
 use crate::InventoryPacketError;

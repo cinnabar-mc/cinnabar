@@ -1,6 +1,6 @@
 //! Pre-decode wire scan of inventory packets: framing errors are fatal, semantic ones deferred.
 
-use bedrock_protocol_1_26_60::packets::PacketId;
+use bedrock_protocol_1_26_70::packets::PacketId;
 use bytes::{Buf, Bytes};
 
 use super::*;
@@ -45,6 +45,32 @@ pub(crate) fn validate_raw_inventory_packet(
         }
         PacketId::ItemStackResponse => {
             scan_stack_responses(&mut body, &mut semantic_error)?;
+            true
+        }
+        PacketId::VirtualContainerOpen => {
+            take_u8(&mut body)?;
+            read_var_u64(&mut body)?;
+            let title_bytes = read_count(&mut body)?;
+            take_bytes(&mut body, title_bytes)?;
+            let count = read_count(&mut body)?;
+            if count > MAX_VIRTUAL_CONTAINER_SLOTS {
+                defer_inventory_error(
+                    &mut semantic_error,
+                    InventoryPacketError::TooManySlots {
+                        count,
+                        max: MAX_VIRTUAL_CONTAINER_SLOTS,
+                    },
+                );
+            }
+            for _ in 0..count {
+                scan_item_descriptor(&mut body, &mut semantic_error)?;
+            }
+            true
+        }
+        PacketId::VirtualContainerClose => {
+            read_var_u64(&mut body)?;
+            take_u8(&mut body)?;
+            take_u8(&mut body)?;
             true
         }
         _ => false,
@@ -221,4 +247,14 @@ fn read_var_i32(body: &mut Bytes) -> Result<i32, InventoryPacketError> {
     let consumed = reader.position();
     body.advance(consumed);
     Ok(i32::from_ne_bytes(value.to_ne_bytes()))
+}
+
+fn read_var_u64(body: &mut Bytes) -> Result<u64, InventoryPacketError> {
+    let mut reader = wire::Reader::new(body);
+    let value = reader
+        .read_var_u64()
+        .map_err(|_| InventoryPacketError::MalformedWire)?;
+    let consumed = reader.position();
+    body.advance(consumed);
+    Ok(value)
 }

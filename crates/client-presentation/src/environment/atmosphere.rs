@@ -122,6 +122,7 @@ pub fn derive_profiled_atmosphere_frame(
                 .map(|index| &fog_profiles[index]),
         )
     };
+    let server_fog = server_fog_profiles(&context.server_fog, fog_profiles);
     let resolve = |requested: FogMedium| {
         // Air fog profiles use the adjusted render distance in the
         // ordinary above-water route, not the raw packet.
@@ -130,8 +131,18 @@ pub fn derive_profiled_atmosphere_frame(
             render_scene::adjusted_player_render_distance_blocks(context.render_distance_blocks?)?;
         let camera = [Some(camera_fog?)];
         let layer = samples.as_ref().map_or(&camera[..], |samples| &samples[..]);
+        let biome_only = [layer];
+        let with_server: Vec<&[Option<&FogProfile>]>;
+        let layers: &[&[Option<&FogProfile>]] = if server_fog.is_empty() {
+            &biome_only
+        } else {
+            with_server = std::iter::once(layer)
+                .chain(server_fog.iter().map(std::slice::from_ref))
+                .collect();
+            &with_server
+        };
         assets::resolve_fog_layers(
-            &[layer],
+            layers,
             default_fog,
             requested,
             render_distance,
@@ -166,6 +177,23 @@ pub fn derive_profiled_atmosphere_frame(
                 )),
             }),
     )
+}
+
+/// Finds the server fog identifiers the registry defines, lowest first. Like the game, an
+/// identifier with no definition adds no layer.
+fn server_fog_profiles<'a>(
+    identifiers: &[std::sync::Arc<str>],
+    fog_profiles: &'a [FogProfile],
+) -> Vec<Option<&'a FogProfile>> {
+    identifiers
+        .iter()
+        .filter_map(|identifier| {
+            fog_profiles
+                .binary_search_by(|fog| fog.identifier.as_ref().cmp(identifier.as_ref()))
+                .ok()
+                .map(|index| Some(&fog_profiles[index]))
+        })
+        .collect()
 }
 
 /// Explicit environment requests retained by active boss bars.

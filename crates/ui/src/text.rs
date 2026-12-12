@@ -24,7 +24,7 @@ pub use colors::{ColorDescriptor, FORMATTING_COLORS};
 pub use palette::FormattingPalette;
 
 use layout::build_layout;
-pub use parse::{formatting_code_boundary, parse_bedrock_text};
+pub use parse::{active_formatting_codes, formatting_code_boundary, parse_bedrock_text};
 
 pub const MAX_TEXT_SPANS: usize = 4_096;
 pub const MAX_GLYPHS_PER_LAYOUT: usize = 16_384;

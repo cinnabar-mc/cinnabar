@@ -173,9 +173,15 @@ impl ModUi {
 
     /// Whether one of the mod's edit boxes is selected and takes typing.
     pub fn mod_text_focused(&self) -> bool {
-        self.mod_screens
-            .as_ref()
-            .is_some_and(|screens| screens.view.text_focused() || screens.overlay.text_focused())
+        self.mod_text_activation().is_some()
+    }
+
+    /// The edit box taking text in the mod's drawn view or overlay: whether it is the
+    /// overlay's, and its activation, which each screen counts separately.
+    pub fn mod_text_activation(&self) -> Option<(bool, u64)> {
+        let screens = self.mod_screens.as_ref()?;
+        let view = screens.view.text_activation().map(|count| (false, count));
+        view.or_else(|| Some((true, screens.overlay.text_activation()?)))
     }
 
     /// Whether window-logical `point` is the mod's: anywhere while the view is shown, else on an
@@ -310,6 +316,11 @@ impl ModUi {
     /// Every `#item_id_aux` key the mod's bound data names; `None` without mod screens.
     pub fn mod_screen_icon_keys(&self) -> Option<&BTreeSet<i64>> {
         Some(&self.mod_screens.as_ref()?.icon_keys)
+    }
+
+    /// Whether mod screens are set, which their paint draws.
+    pub fn has_mod_screens(&self) -> bool {
+        self.mod_screens.is_some()
     }
 
     /// Draws the mod's view and overlay over the `container` screen this build drew, from node

@@ -1,0 +1,27 @@
+{
+  "schema": "cinnabar.biome-projection.v3",
+  "game_version": "1.26.70",
+  "protocol": 2259,
+  "sources": {
+    "shared_catalog": {
+      "module": "github.com/cinnabar-mc/protocolgen/generated/data",
+      "source_lock_sha256": "40ed49821902dd2c8112c293f139e9f2aefa351f1d37daa8076d1a15fc418e16",
+      "biome_count": 90
+    }
+  },
+  "allowlist": {
+    "path": "crates/protocol/data/retail_biomes_1_26_70.txt",
+    "sha256": "9a19a1f2632037e49b35db78866a8347b1e98df2b85ebf37a478ca0874c3e8f1",
+    "count": 90
+  },
+  "projection": {
+    "retained": 90,
+    "ignored_count": 0,
+    "ignored_fingerprint": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "output": {
+    "format": "BIOREG01",
+    "path": "crates/assets/data/biome-registry-v2259.bin",
+    "sha256": "ca51f064845d810c33226e4a50d438edd3e3f65bb3235247ea63de9b949e5992"
+  }
+}

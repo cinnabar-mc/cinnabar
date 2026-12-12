@@ -66,7 +66,10 @@ pub fn compile(record: &RegistryRecord, input: &BlockPhysicsRecord) -> BlockPhys
     let collision = connected::shapes(record)
         .or_else(|| stairs::shapes(record))
         .or_else(|| scaffolding::shapes(record));
-    if let Some(collision) = collision {
+    let bamboo = assets::bamboo::BambooState::from_record(record);
+    if let Some(state) = bamboo {
+        output.boxes = Box::new([collision_box(visual::bamboo_stalk(state))]);
+    } else if let Some(collision) = collision {
         output.boxes = collision.into_iter().map(collision_box).collect();
     }
     let mut flags = ShapeFlags::empty();
@@ -78,10 +81,7 @@ pub fn compile(record: &RegistryRecord, input: &BlockPhysicsRecord) -> BlockPhys
         ShapeFlags::BUILD_INTENTION,
         tags::has_build_intention(record),
     );
-    flags.set(
-        ShapeFlags::BAMBOO_OFFSET,
-        assets::bamboo::BambooState::from_record(record).is_some(),
-    );
+    flags.set(ShapeFlags::BAMBOO_OFFSET, bamboo.is_some());
     flags.set(ShapeFlags::AIR, traits.contains(BlockTraits::AIR));
     flags.set(
         ShapeFlags::GRASS_OFFSET,

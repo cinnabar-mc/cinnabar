@@ -269,7 +269,7 @@ mod tests {
                 && serde_json::from_str::<serde_json::Value>(&record.canonical_state).unwrap()["height"]
                     ["value"]
                     == 0)
-            || include_str!("../../../assets/data/block-components-v2225.tsv")
+            || include_str!("../../../assets/data/block-components-v2259.tsv")
                 .lines()
                 .skip(1)
                 .any(|row| {

@@ -50,6 +50,8 @@ pub const CONTAINER_NAME_CURSOR: u8 = ContainerName::Cursor.wire_value();
 
 /// `ContainerEnumName::DynamicContainer`, a bundle's contents keyed by dynamic id.
 pub const CONTAINER_NAME_DYNAMIC: u8 = ContainerName::Dynamic.wire_value();
+/// `ContainerEnumName::VirtualContainer`, a server-managed virtual container surface.
+pub const CONTAINER_NAME_VIRTUAL_CONTAINER: u8 = ContainerName::VirtualContainer.wire_value();
 
 /// The combined player-inventory window id (`CONTAINER_ID_INVENTORY`).
 pub const PLAYER_INVENTORY_WINDOW_ID: i32 = WindowID::Inventory.wire_value();
@@ -242,7 +244,7 @@ pub fn personal_craft_slot_index(identity: &ContainerIdentity, slot: u16) -> Opt
 
 #[cfg(test)]
 mod tests {
-    use bedrock_protocol_1_26_60::enums::ContainerEnumName;
+    use bedrock_protocol_1_26_70::enums::ContainerEnumName;
 
     use super::*;
 
@@ -498,6 +500,10 @@ mod tests {
             ),
             (CONTAINER_NAME_OFFHAND, ContainerEnumName::OffhandContainer),
             (CONTAINER_NAME_CURSOR, ContainerEnumName::CursorContainer),
+            (
+                CONTAINER_NAME_VIRTUAL_CONTAINER,
+                ContainerEnumName::VirtualContainer,
+            ),
         ];
         for (pinned, generated) in pairs {
             assert_eq!(pinned, encoded_name(generated));

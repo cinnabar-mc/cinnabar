@@ -1,6 +1,9 @@
 //! Pack UI definitions follow the index's paths, including custom extensions.
 
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use assets::SPLASH_RESOURCE_PATH;
 use resource_pack::LayeredPackView;
@@ -54,15 +57,21 @@ pub(super) fn collect_server_ui(view: &LayeredPackView) -> Option<Arc<ServerUiPa
         ..Default::default()
     };
     for layer in view.layers() {
-        let paths: BTreeSet<_> = layer
-            .files_under("ui/")
-            .iter()
-            .filter(|path| path.ends_with(".json"))
-            .map(|path| (*path).to_owned())
+        let mut paths = BTreeMap::new();
+        for path in ["ui/", "UI/"]
+            .into_iter()
+            .flat_map(|prefix| layer.files_under(prefix).into_vec())
+            .filter(|path| {
+                path.rsplit_once('.')
+                    .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("json"))
+            })
+            .map(str::to_owned)
             .chain(declared.iter().cloned())
-            .collect();
+        {
+            paths.entry(path.to_ascii_lowercase()).or_insert(path);
+        }
         let mut files = Vec::new();
-        for path in paths {
+        for (_, path) in paths {
             let remaining = MAX_SERVER_UI_BYTES.saturating_sub(total) as u64;
             let Some(bytes) = layer.read_file_with_limit(&path, remaining).ok().flatten() else {
                 continue;

@@ -106,9 +106,9 @@ fn authorized_ticker(enabled: bool) -> MovementTicker {
 
 /// Loads the compiled collision facts used by production reconciliation.
 fn fixture_registries() -> PhysicsCollisionRegistries {
-    let breg = include_bytes!("../../../crates/assets/data/block-registry-v2225.bin");
-    let records = read_registry_for_protocol(breg, 2225).expect("checked-in protocol-2225 BREG");
-    let preg = include_bytes!("../../../crates/assets/data/block-physics-v2225.bin");
+    let breg = include_bytes!("../../../crates/assets/data/block-registry-v2259.bin");
+    let records = read_registry_for_protocol(breg, 2259).expect("checked-in protocol-2259 BREG");
+    let preg = include_bytes!("../../../crates/assets/data/block-physics-v2259.bin");
     PhysicsCollisionRegistries::from_assets(
         breg,
         &records,

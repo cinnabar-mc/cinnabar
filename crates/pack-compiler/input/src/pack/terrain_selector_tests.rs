@@ -9,7 +9,7 @@ use super::terrain::read_terrain;
 fn record(properties: &str) -> RegistryRecord {
     let protocol = assets::active_content_registry_protocol();
     let records = assets::read_registry_for_protocol(
-        include_bytes!("../../../../assets/data/block-registry-v2225.bin"),
+        include_bytes!("../../../../assets/data/block-registry-v2259.bin"),
         protocol,
     )
     .unwrap();
@@ -26,6 +26,7 @@ fn fixture() -> tempfile::TempDir {
         "test:array": {"textures": ["textures/first", "textures/second"]},
         "test:single": {"textures": ["textures/first"]},
         "wheat": {"textures": (0..8).map(|i| format!("textures/stage_{i}")).collect::<Vec<_>>()},
+        "brittle_ice": {"textures": (0..4).map(|i| format!("textures/stage_{i}")).collect::<Vec<_>>()},
         "test:eggs": {"textures": ["textures/stage_0", "textures/stage_1", "textures/stage_2"]},
         "test:ghast": {"textures": (0..4).map(|i| format!("textures/stage_{i}")).collect::<Vec<_>>()}
     }});
@@ -87,6 +88,22 @@ fn capture(root: &Path, unknown: Option<(&str, u32)>, wheat: Option<(&str, u32)>
     image
         .save(Path::new(&output).join("model-texture-selectors.png"))
         .unwrap();
+}
+
+#[test]
+fn brittle_ice_uses_the_texture_for_each_age() {
+    let root = fixture();
+    let terrain = read_terrain(&root.path().join("terrain.json")).unwrap();
+    for age in 0..4_u32 {
+        let state = format!(r#"{{"age":{{"type":"int","value":{age}}}}}"#);
+        let mut ice = record(&state);
+        ice.name = "minecraft:brittle_ice".into();
+        let path = format!("textures/stage_{age}");
+        assert_eq!(
+            terrain.get_for_model_record("brittle_ice", &ice),
+            Some((path.as_str(), age))
+        );
+    }
 }
 
 #[test]
@@ -191,7 +208,7 @@ fn turtle_egg_art_follows_the_cracked_state_under_any_key() {
     let root = fixture();
     let terrain = read_terrain(&root.path().join("terrain.json")).unwrap();
     let records = assets::read_registry_for_protocol(
-        include_bytes!("../../../../assets/data/block-registry-v2225.bin"),
+        include_bytes!("../../../../assets/data/block-registry-v2259.bin"),
         assets::active_content_registry_protocol(),
     )
     .unwrap();
@@ -228,7 +245,7 @@ fn dried_ghast_art_follows_rehydration_under_any_key() {
     let root = fixture();
     let terrain = read_terrain(&root.path().join("terrain.json")).unwrap();
     let records = assets::read_registry_for_protocol(
-        include_bytes!("../../../../assets/data/block-registry-v2225.bin"),
+        include_bytes!("../../../../assets/data/block-registry-v2259.bin"),
         assets::active_content_registry_protocol(),
     )
     .unwrap();
@@ -266,7 +283,7 @@ fn lightning_rod_model_arrays_keep_powered_selection_with_custom_keys() {
     let root = fixture();
     let terrain = read_terrain(&root.path().join("terrain.json")).unwrap();
     let records = assets::read_registry_for_protocol(
-        include_bytes!("../../../../assets/data/block-registry-v2225.bin"),
+        include_bytes!("../../../../assets/data/block-registry-v2259.bin"),
         assets::active_content_registry_protocol(),
     )
     .unwrap();
@@ -300,7 +317,7 @@ fn lightning_rod_model_arrays_keep_powered_selection_with_custom_keys() {
 fn lightning_rod_model_arrays_reject_incompatible_ranges() {
     let root = fixture();
     let records = assets::read_registry_for_protocol(
-        include_bytes!("../../../../assets/data/block-registry-v2225.bin"),
+        include_bytes!("../../../../assets/data/block-registry-v2259.bin"),
         assets::active_content_registry_protocol(),
     )
     .unwrap();
@@ -324,7 +341,7 @@ fn lightning_rod_model_arrays_reject_incompatible_ranges() {
 /// Each registered state of `name` in the active registry.
 fn registered(name: &str) -> Vec<RegistryRecord> {
     assets::read_registry_for_protocol(
-        include_bytes!("../../../../assets/data/block-registry-v2225.bin"),
+        include_bytes!("../../../../assets/data/block-registry-v2259.bin"),
         assets::active_content_registry_protocol(),
     )
     .unwrap()
@@ -521,7 +538,7 @@ fn vanilla_multi_entry_arrays_are_selected_or_known_open() {
     let pack = super::read_pack(&root).unwrap();
     let mut unselected = std::collections::BTreeSet::new();
     for record in assets::read_registry_for_protocol(
-        include_bytes!("../../../../assets/data/block-registry-v2225.bin"),
+        include_bytes!("../../../../assets/data/block-registry-v2259.bin"),
         assets::active_content_registry_protocol(),
     )
     .unwrap()

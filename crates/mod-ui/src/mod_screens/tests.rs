@@ -154,6 +154,24 @@ fn overlay_primary_and_secondary_clicks_win_over_full_screen_dismiss_hits() {
 }
 
 #[test]
+fn moving_between_view_and_overlay_edit_boxes_changes_the_text_activation() {
+    use crate::template_screen::tests::selectable_edit_frame;
+
+    let mut presentation = overlapping_screens();
+    let on_box = Some([60.0, 50.0]);
+    let screens = presentation.mod_screens.as_mut().unwrap();
+    screens.view.frame = Some(selectable_edit_frame("view"));
+    screens.overlay.frame = None;
+    presentation.edit_mod_screens(on_box, true, &[], false, 0.0);
+    assert_eq!(presentation.mod_text_activation(), Some((false, 1)));
+
+    let screens = presentation.mod_screens.as_mut().unwrap();
+    screens.overlay.frame = Some(selectable_edit_frame("overlay"));
+    presentation.edit_mod_screens(on_box, true, &[], false, 1.0);
+    assert_eq!(presentation.mod_text_activation(), Some((true, 1)));
+}
+
+#[test]
 fn guest_replacement_discards_package_screen_gestures() {
     for secondary in [false, true] {
         let mut presentation = overlapping_screens();
