@@ -456,3 +456,14 @@ fn a_world_start_before_setup_produces_with_its_own_create_run() {
     assert_eq!(fixture.modes(), ["1", "2"], "no separate setup run");
     assert!(fixture.prepared());
 }
+
+#[test]
+fn the_scratch_setup_server_uses_the_smallest_view_distance() {
+    let spec = scratch_spec(PathBuf::from("scratch"));
+    assert_eq!(spec.view_distance, Some(MIN_BDS_VIEW));
+    let properties = server_properties(&spec, 19132, 1, false);
+    assert!(
+        properties.contains("view-distance=5\n"),
+        "scratch properties:\n{properties}"
+    );
+}

@@ -18,8 +18,8 @@ use launcher::local_worlds::world::{Difficulty, Generator, World};
 use super::{
     Cancel,
     bds::{
-        BDS_READY_MARKER, BDS_START_TIMEOUT, PERMISSIONS_FILE, PROPERTIES_FILE, WORLDS_DIR,
-        server_properties, timed, world_player_limit, write_host_permissions,
+        BDS_READY_MARKER, BDS_START_TIMEOUT, MIN_BDS_VIEW, PERMISSIONS_FILE, PROPERTIES_FILE,
+        WORLDS_DIR, server_properties, timed, world_player_limit, write_host_permissions,
     },
     code_cache::{Mode, Off},
     create_private_dir,
@@ -176,7 +176,9 @@ fn unavailable(reason: &Off) -> WorldError {
     ))
 }
 
-/// The scratch server's world, in its own folder `dir`, with the defaults of a new world.
+/// The scratch server's world, in its own folder `dir`, with the defaults of a new world. Its
+/// view distance is BDS's minimum: the run only has to reach startup to produce translator code,
+/// so no player-facing radius is ever granted and none is paid for in server memory.
 fn scratch_spec(dir: PathBuf) -> StartSpec {
     StartSpec {
         world: World {
@@ -194,7 +196,7 @@ fn scratch_spec(dir: PathBuf) -> StartSpec {
             size_bytes: 0,
         },
         dir,
-        view_distance: None,
+        view_distance: Some(MIN_BDS_VIEW),
         options_unapplied: true,
         host_xuid: None,
     }
