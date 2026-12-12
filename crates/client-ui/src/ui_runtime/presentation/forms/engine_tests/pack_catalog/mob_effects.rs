@@ -1,4 +1,4 @@
-use json_ui::{Catalog, Draw, RawControl};
+use json_ui::{Catalog, Draw};
 use ui_screens::hud_renderers::{JAVA_MOB_EFFECTS_RENDERER, MOB_EFFECTS_RENDERER};
 
 use super::{HudModel, layer, layer_pack_catalog, render_model, vanilla};
@@ -33,18 +33,6 @@ fn effect_renderers(catalog: &Catalog) -> Vec<String> {
         .collect()
 }
 
-/// The HUD root's status effects control.
-fn effects_control(catalog: &Catalog) -> &RawControl {
-    catalog
-        .lookup("hud", "root_panel")
-        .and_then(|root| {
-            root.children
-                .iter()
-                .find(|child| child.name == "mob_effects_renderer")
-        })
-        .expect("effects control")
-}
-
 /// A server HUD pack that adds a widget at the top of the screen and never mentions the
 /// status effects, as a server's own HUD does.
 const TOP_BAR: &[u8] = br#"{
@@ -76,10 +64,7 @@ fn server_hud_pack_gets_vanillas_effect_column() {
     };
     let catalog = layer_pack_catalog(&vanilla, &[layer(TOP_BAR)]);
     assert_eq!(effect_renderers(&catalog), [MOB_EFFECTS_RENDERER]);
-    assert_eq!(
-        effects_control(&catalog).props,
-        effects_control(&vanilla).props
-    );
+    assert_eq!(placed_effects(&catalog), placed_effects(&vanilla));
 }
 
 /// The column is restored whichever layer first authors the HUD, and a later layer still

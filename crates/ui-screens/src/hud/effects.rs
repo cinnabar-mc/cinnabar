@@ -1,41 +1,30 @@
-//! The status effects control a server HUD layer inherits.
-//!
-//! The built-in Java pack hangs its effect rows from the screen's top-right corner, over
-//! whatever a server pack draws across the top. A layer that authors HUD controls patches the
-//! carrier's control instead, as it would on Bedrock.
+//! Gives server HUD layers vanilla's effects control, as on Bedrock, in place of the Java rows
+//! that would cover a server's own top bar.
 
-use json_ui::{Catalog, RawControl};
+use json_ui::Catalog;
 
-const NAMESPACE: &str = "hud";
-/// The panel holding the effects control, and the control's instance name.
-const PANEL: &str = "root_panel";
-const CONTROL: &str = "mob_effects_renderer";
-
-/// Whether the layer authors any control of the HUD namespace.
+/// Whether the layer carries any HUD document.
 pub(super) fn authored(catalog: &Catalog, files: &[(String, Vec<u8>)]) -> bool {
     catalog
-        .overlay_controls(
+        .overlay_namespaces(
             files
                 .iter()
                 .map(|(path, bytes)| (path.as_str(), bytes.as_slice())),
         )
-        .iter()
-        .any(|control| control.namespace == NAMESPACE)
+        .contains("hud")
 }
 
 /// Replaces the built-in pack's effects control with the carrier's.
 pub(super) fn restore(catalog: &mut Catalog, base: &Catalog) {
-    let is_effects = |child: &RawControl| child.name == CONTROL;
-    let Some(vanilla) = base
-        .lookup(NAMESPACE, PANEL)
-        .and_then(|panel| panel.children.iter().find(|child| is_effects(child)))
-    else {
-        return;
-    };
-    if let Some(control) = catalog
-        .lookup_mut(NAMESPACE, PANEL)
-        .and_then(|panel| panel.children.iter_mut().find(|child| is_effects(child)))
-    {
-        *control = vanilla.clone();
+    let vanilla = base.lookup("hud", "root_panel").and_then(|panel| {
+        let mut children = panel.children.iter();
+        children.find(|child| child.name == "mob_effects_renderer")
+    });
+    if let (Some(vanilla), Some(panel)) = (vanilla, catalog.lookup_mut("hud", "root_panel")) {
+        for child in &mut panel.children {
+            if child.name == vanilla.name {
+                *child = vanilla.clone();
+            }
+        }
     }
 }

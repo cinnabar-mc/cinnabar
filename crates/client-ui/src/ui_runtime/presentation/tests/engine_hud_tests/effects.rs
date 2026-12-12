@@ -1,5 +1,6 @@
 use super::*;
 use crate::ui_runtime::presentation::forms::{ServerUiPack, pack_harness, snapshot};
+use launcher::menu::settings_options::{CHAT_POSITION_OPTION, SETTINGS_OPTIONS, SettingsOptions};
 
 const JAVA_RENDERER: &str = "java_mob_effects_renderer";
 const VANILLA_RENDERER: &str = "mob_effects_renderer";
@@ -160,5 +161,46 @@ fn mods_read_the_bounds_of_the_drawn_effect_icons() {
                 }
             );
         }
+    }
+}
+
+/// A pack may ignore the HUD screen in one chat placement; icons it no longer draws have no
+/// bounds.
+#[test]
+fn an_ignored_hud_screen_reports_no_effect_bounds() {
+    let mut player_runtime = player_state::PlayerState::new(1);
+    let runtime = session(&mut player_runtime);
+    let Some(mut presentation) = engine_presentation_with(pack_harness::font()) else {
+        eprintln!("skipping ignored HUD bounds: missing vanilla-v1.mcbeui; make assets");
+        return;
+    };
+    presentation.set_server_ui_pack(&ServerUiPack {
+        ui_layers: vec![vec![(
+            "ui/hud_screen.json".into(),
+            br#"{"namespace":"hud","hud_screen":{"ignored":"$cinnabar_chat_top"}}"#.to_vec(),
+        )]],
+        ..Default::default()
+    });
+    *presentation.hud_frame_mut() = first_person();
+    let chat_position = SETTINGS_OPTIONS
+        .iter()
+        .position(|option| option.id == CHAT_POSITION_OPTION.id)
+        .unwrap();
+    let mut options = SettingsOptions::default();
+    for (placement, drawn) in [
+        (CHAT_POSITION_OPTION.min, true),
+        (CHAT_POSITION_OPTION.max, false),
+        (CHAT_POSITION_OPTION.min, true),
+    ] {
+        options.set(chat_position, placement);
+        presentation.set_chat_settings_snapshot((Arc::new(options.clone()), None));
+        build(&player_runtime, &mut presentation, &runtime, 0);
+        let effects =
+            presentation.hud_elements().1[ui::mod_hud::VanillaElement::StatusEffects.index()];
+        assert_eq!(
+            effects.bounds.is_some(),
+            drawn,
+            "chat placement {placement}"
+        );
     }
 }

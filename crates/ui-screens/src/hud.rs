@@ -343,7 +343,7 @@ impl HudScreens {
             for (key, instance) in &retained.hunger {
                 hunger_animation.advance(key, *instance);
             }
-        } else if retained.paint.paints != paints {
+        } else {
             retained.effect_bounds = effect_bounds.get();
             retained.drawn = matches!(drawn, Ok(Some(_)))
                 .then(|| (paint.clone(), icons.to_vec(), [color, mention]));
