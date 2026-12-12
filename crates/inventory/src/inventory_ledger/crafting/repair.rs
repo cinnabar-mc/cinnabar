@@ -1,4 +1,4 @@
-//! Matching and atomic requests for repairing an item by combining two copies in the grid.
+//! Matching for repairing an item by combining two copies in the grid.
 use super::*;
 use protocol::{NetworkItemStack, RecipeCatalog};
 use sha2::{Digest, Sha256};
@@ -8,32 +8,16 @@ const REPAIR_BONUS_PERCENT: u64 = 5;
 
 /// The damage two copies of an item merge into: their remaining durability plus the repair
 /// bonus, never more than the item's maximum.
-#[must_use]
-pub fn merged_damage(max: u32, first: u32, second: u32) -> u32 {
+fn merged_damage(max: u32, first: u32, second: u32) -> u32 {
     let remaining = |damage: u32| u64::from(max.saturating_sub(damage));
     let total = remaining(first) + remaining(second) + u64::from(max) * REPAIR_BONUS_PERCENT / 100;
     max - u32::try_from(total.min(u64::from(max))).unwrap_or(max)
 }
 
-/// The repaired item and the two grid cells its special recipe consumes.
-#[derive(Clone, Debug)]
-pub struct RepairCraft {
-    recipe_id: u32,
-    output: NetworkItemStack,
-    sources: [(u8, i32); 2],
-}
-
-impl RepairCraft {
-    /// Returns the repaired display stack without assigning a speculative request identity.
-    pub fn output(&self) -> &NetworkItemStack {
-        &self.output
-    }
-}
-
 impl PlayerInventoryLedger {
     /// Matches exactly two identical, damaged, plain items in the grid and previews the
     /// repaired copy, when the server advertises the repair recipe.
-    pub(crate) fn repair_craft(&self, catalog: &RecipeCatalog) -> Option<RepairCraft> {
+    pub(crate) fn repair_craft(&self, catalog: &RecipeCatalog) -> Option<SpecialCraft> {
         let recipe_id = catalog.repair_multi_recipe_id()?;
         let mut found = Vec::with_capacity(2);
         for slot in self.crafting_grid().slots() {
@@ -64,13 +48,16 @@ impl PlayerInventoryLedger {
         if damages == [0, 0] || !plain_item(first) || !plain_item(second) {
             return None;
         }
-        let mut fresh = vec![0; 10];
-        if self
-            .negotiated_item_entry(first.network_id)?
-            .identifier
+        let entry = self.negotiated_item_entry(first.network_id)?;
+        if entry
+            .components
             .as_ref()
-            == assets::facts::VanillaItem::Shield.identifier()
+            .is_some_and(|components| components.repairable_declared)
         {
+            return None;
+        }
+        let mut fresh = vec![0; 10];
+        if entry.identifier.as_ref() == assets::facts::VanillaItem::Shield.identifier() {
             fresh.extend_from_slice(&0i64.to_le_bytes());
         }
         let extra = protocol::edit_item_extra(
@@ -84,7 +71,7 @@ impl PlayerInventoryLedger {
         output.stack_network_id = 0;
         output.nbt_digest = Sha256::digest(&extra).into();
         output.extra_data = extra;
-        Some(RepairCraft {
+        Some(SpecialCraft {
             recipe_id,
             output,
             sources: [
@@ -92,15 +79,6 @@ impl PlayerInventoryLedger {
                 (second_slot, second.stack_network_id),
             ],
         })
-    }
-
-    /// Revalidates the result and consumes both copies through shared craft placement.
-    pub(crate) fn begin_repair_craft(
-        &mut self,
-        recipe: &RepairCraft,
-        sink: CraftSink,
-    ) -> Result<i32, InventoryGestureError> {
-        self.begin_special_craft(recipe.recipe_id, &recipe.output, &recipe.sources, sink)
     }
 }
 

@@ -1573,9 +1573,10 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   and preserve their output data. Patterned rendering, matched input/packet timing and broader
   crafting and container acceptance remain incomplete.
   Two damaged, plain copies of one durable item in the grid preview and craft a fresh repaired
-  copy through the advertised repair recipe. Undamaged pairs, enchanted or named copies (native
-  keeps only curses), copies differing in metadata and `minecraft:repairable` items still
-  craft nothing locally and remain incomplete.
+  copy through the advertised repair recipe when no other recipe matches. Undamaged pairs,
+  enchanted or named copies, copies differing in metadata and items declaring
+  `minecraft:repairable` still craft nothing locally; the predicted result shows no durability
+  bar. Matched native behavior for these remains incomplete.
   Shift-double-click transfers keep the cursor unchanged within one stack-request batch.
   Transfers exceeding the wire action budget still need deferred multi-batch handling;
   matched transfer timing and broad custom-container acceptance remain incomplete.

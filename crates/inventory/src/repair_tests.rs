@@ -1,7 +1,10 @@
 //! Combining two damaged copies of one item in the crafting grid through the server's
 //! item-repair recipe.
 
-use protocol::test_support::recipes::multi_recipe_update;
+use protocol::test_support::recipes::{
+    CraftingDataFixture, IngredientFixture, OutputFixture, RecipeFixture, StackActionObservation,
+    multi_recipe_update, stack_request_actions,
+};
 use protocol::{
     ContainerIdentity, ContainerOpenEvent, InventoryAuthority, InventoryContentEvent,
     InventoryEvent, ItemNbtEdit, ItemRegistryEvent, NetworkItemStack,
@@ -13,11 +16,11 @@ use crate::{CraftGridMatch, InventorySession};
 /// The server's network id for the item-repair multi recipe in these tests.
 const REPAIR_RECIPE_ID: u32 = 77;
 
-/// A registry holding a bow (a damageable item) and a stick (which is not).
+/// A registry holding a bow and a shield (damageable items) and a stick (which is not).
 fn registry() -> ItemRegistryEvent {
     let entries = protocol::vanilla_item_registry();
     ItemRegistryEvent {
-        entries: ["minecraft:bow", "minecraft:stick"]
+        entries: ["minecraft:bow", "minecraft:stick", "minecraft:shield"]
             .into_iter()
             .enumerate()
             .map(|(index, name)| {
@@ -55,9 +58,18 @@ fn item(
 /// Opens the personal 2x2 grid with `cells` in its slots, the repair recipe advertised when
 /// `advertised`.
 fn session_with(cells: [NetworkItemStack; 4], advertised: bool) -> InventorySession {
+    session_with_registry(cells, advertised, registry())
+}
+
+/// [`session_with`] over an explicit item registry.
+fn session_with_registry(
+    cells: [NetworkItemStack; 4],
+    advertised: bool,
+    registry: ItemRegistryEvent,
+) -> InventorySession {
     let mut session = InventorySession::new(1);
     session.publish_bootstrap_inventory(
-        Some(registry()),
+        Some(registry),
         InventoryEvent::Authority(InventoryAuthority::Server),
     );
     session.publish_crafting_rules_bootstrap(Default::default());
@@ -108,7 +120,7 @@ fn bows(first: Option<i32>, second: Option<i32>) -> [NetworkItemStack; 4] {
 
 /// Reads the repaired copy's damage from a matched repair.
 fn repaired_damage(matched: &CraftGridMatch) -> Option<u32> {
-    let CraftGridMatch::Repair(recipe) = matched else {
+    let CraftGridMatch::Special(recipe) = matched else {
         return None;
     };
     protocol::item_stack_damage(recipe.output())
@@ -122,7 +134,7 @@ fn two_damaged_copies_combine_into_one_with_merged_durability() {
     // Remaining 84 + 34 plus the repair bonus.
     let expected = max - (84 + 34 + max * 5 / 100);
     assert_eq!(repaired_damage(&matched), Some(expected), "{matched:?}");
-    let CraftGridMatch::Repair(recipe) = matched else {
+    let CraftGridMatch::Special(recipe) = matched else {
         unreachable!()
     };
     assert_eq!(recipe.output().count, 1);
@@ -144,7 +156,7 @@ fn the_repaired_copy_is_a_fresh_stack_holding_only_its_damage() {
         ],
         true,
     );
-    let CraftGridMatch::Repair(recipe) = session.crafting_match() else {
+    let CraftGridMatch::Special(recipe) = session.crafting_match() else {
         panic!("two damaged bows repair");
     };
     let expected = protocol::edit_item_extra(
@@ -159,6 +171,57 @@ fn the_repaired_copy_is_a_fresh_stack_holding_only_its_damage() {
 }
 
 #[test]
+fn a_repaired_shield_keeps_the_blocking_tick_field() {
+    let shield = |stack_id, damage| {
+        let mut stack = item(3, stack_id, None, Default::default());
+        stack.extra_data = shield_extra(damage, 9);
+        stack.nbt_digest = Sha256::digest(&stack.extra_data).into();
+        stack
+    };
+    let session = session_with(
+        [
+            shield(101, 300),
+            shield(102, 320),
+            NetworkItemStack::empty(),
+            NetworkItemStack::empty(),
+        ],
+        true,
+    );
+    let CraftGridMatch::Special(recipe) = session.crafting_match() else {
+        panic!("two damaged shields repair");
+    };
+    let damage = protocol::item_stack_damage(recipe.output()).unwrap();
+    assert_eq!(recipe.output().extra_data, shield_extra(damage as i32, 0));
+}
+
+/// A shield's user data: its damage, no restrictions, and the trailing blocking tick.
+fn shield_extra(damage: i32, blocking_tick: i64) -> std::sync::Arc<[u8]> {
+    let mut base = vec![0; 10];
+    base.extend_from_slice(&blocking_tick.to_le_bytes());
+    let edit = ItemNbtEdit {
+        damage: Some(damage),
+        ..Default::default()
+    };
+    protocol::edit_item_extra(&base, &edit).unwrap()
+}
+
+#[test]
+fn items_declaring_their_own_repair_rules_are_left_to_the_server() {
+    let mut registry = registry();
+    let mut entries = registry.entries.to_vec();
+    entries[0].components = Some(std::sync::Arc::new(protocol::ItemComponents {
+        repairable_declared: true,
+        ..Default::default()
+    }));
+    registry.entries = entries.into();
+    let session = session_with_registry(bows(Some(300), Some(350)), true, registry);
+    assert!(!matches!(
+        session.crafting_match(),
+        CraftGridMatch::Special(_)
+    ));
+}
+
+#[test]
 fn a_copy_without_a_damage_tag_counts_as_undamaged() {
     let session = session_with(bows(Some(100), None), true);
     let matched = session.crafting_match();
@@ -170,7 +233,7 @@ fn two_undamaged_copies_make_nothing() {
     let session = session_with(bows(None, Some(0)), true);
     assert!(!matches!(
         session.crafting_match(),
-        CraftGridMatch::Repair(_)
+        CraftGridMatch::Special(_)
     ));
 }
 
@@ -179,7 +242,7 @@ fn nothing_combines_without_the_servers_repair_recipe() {
     let session = session_with(bows(Some(10), Some(20)), false);
     assert!(!matches!(
         session.crafting_match(),
-        CraftGridMatch::Repair(_)
+        CraftGridMatch::Special(_)
     ));
 }
 
@@ -190,7 +253,7 @@ fn different_items_and_items_that_cannot_wear_do_not_combine() {
     let session = session_with(cells, true);
     assert!(!matches!(
         session.crafting_match(),
-        CraftGridMatch::Repair(_)
+        CraftGridMatch::Special(_)
     ));
     let sticks = [
         item(2, 101, Some(5), Default::default()),
@@ -201,7 +264,7 @@ fn different_items_and_items_that_cannot_wear_do_not_combine() {
     let session = session_with(sticks, true);
     assert!(!matches!(
         session.crafting_match(),
-        CraftGridMatch::Repair(_)
+        CraftGridMatch::Special(_)
     ));
 }
 
@@ -212,7 +275,7 @@ fn a_third_item_in_the_grid_blocks_the_combination() {
     let session = session_with(cells, true);
     assert!(!matches!(
         session.crafting_match(),
-        CraftGridMatch::Repair(_)
+        CraftGridMatch::Special(_)
     ));
 }
 
@@ -233,7 +296,7 @@ fn enchanted_or_renamed_copies_are_left_to_the_server() {
         let session = session_with(cells, true);
         assert!(!matches!(
             session.crafting_match(),
-            CraftGridMatch::Repair(_)
+            CraftGridMatch::Special(_)
         ));
     }
 }
@@ -260,4 +323,50 @@ fn taking_the_result_consumes_both_copies_with_the_repair_recipe() {
     }
     let cursor = ledger.cursor_stack().expect("the repaired copy is held");
     assert_eq!(cursor.network_id, 1);
+    let (packet, _) = ledger
+        .pending_batch()
+        .unwrap()
+        .expect("the request is sent");
+    let actions = stack_request_actions(&packet).expect("an item stack request");
+    assert!(actions.contains(&StackActionObservation::CraftRecipe {
+        recipe_network_id: REPAIR_RECIPE_ID
+    }));
+    let mut consumed: Vec<_> = actions
+        .iter()
+        .filter_map(|action| match action {
+            StackActionObservation::Consume { amount: 1, source } => Some(source.stack_network_id),
+            _ => None,
+        })
+        .collect();
+    consumed.sort_unstable();
+    assert_eq!(consumed, [101, 102]);
+}
+
+#[test]
+fn a_matching_server_recipe_takes_precedence_over_repair() {
+    let mut session = session_with(bows(Some(300), Some(350)), true);
+    session
+        .enqueue_inventory_event(
+            1,
+            2,
+            InventoryEvent::Recipes(
+                CraftingDataFixture {
+                    recipes: vec![RecipeFixture {
+                        net_id: 5,
+                        ..RecipeFixture::shapeless(
+                            "two_bows_to_stick",
+                            vec![IngredientFixture::named("minecraft:bow", 0); 2],
+                            vec![OutputFixture::new(2, 1)],
+                        )
+                    }],
+                    ..Default::default()
+                }
+                .update(),
+            ),
+        )
+        .unwrap();
+    session.synchronize_crafting_frontier(1, Some((1, 0, Some(2))));
+    session.drain_pending_inventory();
+    let matched = session.crafting_match();
+    assert!(matches!(matched, CraftGridMatch::Unique(_)), "{matched:?}");
 }
