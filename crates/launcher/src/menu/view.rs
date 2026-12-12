@@ -406,20 +406,6 @@ pub struct LiveEventCard {
 }
 
 impl MenuFeeds {
-    /// Opens the account picker when signed out with stored accounts. Starts a direct sign-in over
-    /// a world, where the picker is unavailable, when the active account's check failed, so it can
-    /// be retried, and when no account is stored.
-    pub fn sign_in_action(&self, auth_state: &AuthState, over_world: bool) -> MenuAction {
-        let stored = !self.accounts.is_empty() || self.license_account;
-        let retry_active =
-            matches!(auth_state, AuthState::Failed(_)) && self.account_active_id.is_some();
-        if stored && !over_world && !retry_active {
-            MenuAction::OpenAccounts
-        } else {
-            MenuAction::StartSignIn
-        }
-    }
-
     /// Show another featured server; its panel opens collapsed.
     pub fn select(&mut self, index: usize) {
         if self.selected_featured != Some(index) {
@@ -760,11 +746,6 @@ impl MenuView {
                     && matches!(self.auth_state, AuthState::Checking | AuthState::Failed(_))))
     }
 
-    /// The sign-in entry's action for this view; see [`MenuFeeds::sign_in_action`].
-    pub fn sign_in_action(&self) -> MenuAction {
-        self.feeds.sign_in_action(&self.auth_state, self.over_world)
-    }
-
     /// Whether the launcher is waiting for Microsoft sign-in or Xbox signup in a browser.
     pub fn auth_state_awaiting_browser(&self) -> bool {
         self.auth_state.awaiting_browser()
@@ -970,32 +951,5 @@ mod tests {
         view.sign_in_requested = false;
         view.auth_state = AuthState::SignedOut;
         assert_eq!(view.join_request_prompt(), Some("Placeholder friend"));
-    }
-
-    #[test]
-    fn sign_in_action_opens_account_picker_when_saved_accounts_exist() {
-        let mut view = MenuView::new(true, "Player".into());
-        assert_eq!(view.sign_in_action(), MenuAction::StartSignIn);
-
-        view.feeds.accounts.push(crate::accounts::AccountProfile {
-            id: "1".into(),
-            gamertag: "One".into(),
-            picture_path: None,
-        });
-        assert_eq!(view.sign_in_action(), MenuAction::OpenAccounts);
-
-        view.over_world = true;
-        assert_eq!(view.sign_in_action(), MenuAction::StartSignIn);
-        view.over_world = false;
-
-        view.auth_state = AuthState::Failed("expired".into());
-        view.feeds.account_active_id = Some("1".into());
-        assert_eq!(view.sign_in_action(), MenuAction::StartSignIn);
-        view.feeds.account_active_id = None;
-        assert_eq!(view.sign_in_action(), MenuAction::OpenAccounts);
-
-        view.feeds.accounts.clear();
-        view.feeds.license_account = true;
-        assert_eq!(view.sign_in_action(), MenuAction::OpenAccounts);
     }
 }
