@@ -191,7 +191,7 @@ impl HudLayout<'_> {
             if frame.crafting.output_is_ghost {
                 self.inventory_ghost_item(*icon, output, stack)?;
             } else {
-                self.inventory_item(*icon, output, Some(stack), frame.crafting.output_durability)?;
+                self.inventory_item(*icon, output, Some(stack), None)?;
             }
         }
         Ok(())

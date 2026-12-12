@@ -100,7 +100,6 @@ fn capture(
         runtime.inventory_open(),
         || runtime.crafting_match(player),
         |stack, _| items.icon(stack, None),
-        |stack| items.durability(stack, None),
         |stack| Some(runtime.localized_item_name(&items.identifier(stack)?)),
     );
     if let Some(contents) = &update.contents {

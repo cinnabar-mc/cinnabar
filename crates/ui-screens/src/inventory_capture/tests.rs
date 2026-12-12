@@ -40,7 +40,6 @@ fn closed_inventory_keeps_slot_art_without_resolving_recipes_or_hover_names() {
             assert_eq!(slot, Some(0));
             Some(icon)
         },
-        |_| panic!("closed inventory must not resolve a crafting result"),
         |_| panic!("closed inventory must not resolve hover names"),
     );
     assert_eq!(contents.inventory_icons.0[0], Some(icon));

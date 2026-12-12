@@ -777,9 +777,7 @@ pub fn screen_data(
                 Some((icon, stack)) if frame.crafting.output_is_ghost => {
                     ghost_cell(cells.cell(Some(stack), *icon, None))
                 }
-                Some((icon, stack)) => {
-                    cells.cell(Some(stack), *icon, frame.crafting.output_durability)
-                }
+                Some((icon, stack)) => cells.cell(Some(stack), *icon, None),
                 None => cells.cell(None, None, None),
             };
             data.set_collection("crafting_output_items", vec![output]);

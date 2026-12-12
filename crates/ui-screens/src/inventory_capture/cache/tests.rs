@@ -128,7 +128,6 @@ fn capture(
             )
             .icon
         },
-        |stack| fraction(stack, None),
         |stack| name(stack, source),
     );
     let decorations = capture_decorations(ledger, fraction, |stack| {
@@ -224,7 +223,6 @@ fn recipe_ghost_inputs_and_output_publish_hover_names_and_clear_them() {
         true,
         || inventory::CraftGridMatch::NoMatch,
         |_, _| None,
-        |_| None,
         |stack| Some(format!("Item {}", stack.network_id)),
     );
     assert_eq!(uncached.item_names, names);
@@ -240,42 +238,6 @@ fn recipe_ghost_inputs_and_output_publish_hover_names_and_clear_them() {
             .unwrap()
             .is_empty()
     );
-}
-
-#[test]
-fn a_crafting_result_publishes_its_durability_and_follows_a_refresh() {
-    use protocol::test_support::recipes::{
-        CraftingDataFixture, IngredientFixture, OutputFixture, RecipeFixture,
-    };
-    let ledger = ledger();
-    let mut fixture = RecipeFixture::shapeless(
-        "test:worn",
-        vec![IngredientFixture::named("test:missing", 0)],
-        vec![OutputFixture::new(91, 1)],
-    );
-    fixture.net_id = 77;
-    let mut catalog = protocol::RecipeCatalog::default();
-    catalog.begin_session(1);
-    assert!(catalog.apply(1, 1, &CraftingDataFixture::clearing(vec![fixture]).update()));
-    let mut cache = InventoryProjectionCache::default();
-    let mut project = |bar| {
-        let update = cache.capture(
-            ProjectionInput {
-                refresh: ProjectionRefresh {
-                    durability: true,
-                    ..Default::default()
-                },
-                ..open_input(&ledger)
-            },
-            || inventory::CraftGridMatch::Unique(catalog.recipe(77).unwrap()),
-            |_, _| ProjectedIcon::default(),
-            |stack, _| (stack.network_id == 91).then_some(bar),
-            |_| None,
-        );
-        update.contents.unwrap().crafting.output_durability
-    };
-    assert_eq!(project(0.25), Some(0.25));
-    assert_eq!(project(0.5), Some(0.5));
 }
 
 #[test]

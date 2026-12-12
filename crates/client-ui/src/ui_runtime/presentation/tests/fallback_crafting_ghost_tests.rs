@@ -177,10 +177,7 @@ fn presentation() -> UiPresentationRuntime {
         .unwrap()
 }
 
-/// The result's durability fraction in these screens.
-const RESULT_DURABILITY: f32 = 0.25;
-
-/// Reads the engine's result-cell background and durability bar through its collection bindings.
+/// Reads the engine's result-cell background through its public collection binding.
 fn assert_engine_result(
     player: &player_state::PlayerState,
     runtime: &UiRuntime,
@@ -206,31 +203,17 @@ fn assert_engine_result(
         &mut Vec::new(),
         (&mut None, &mut None),
     );
-    let bindings = [
-        "#container_item_background",
-        "#item_durability_visible",
-        "#item_durability_current_amount",
-    ]
-    .map(|name| {
-        json!({
-            "binding_type": "collection",
-            "binding_collection_name": "crafting_output_items",
-            "binding_name": name
-        })
-    });
     let control = Arc::new(ResolvedControl {
-        name: "result".into(),
-        control_type: Some("panel".into()),
-        base: None,
-        unresolved_base: None,
-        factory: None,
-        children: Vec::new(),
+        name: "result".into(), control_type: Some("panel".into()), base: None, unresolved_base: None,
+        factory: None, children: Vec::new(),
         properties: [
             ("collection_name".into(), json!("crafting_output_items")),
             ("collection_index".into(), json!(0)),
-            ("bindings".into(), json!(bindings)),
-        ]
-        .into(),
+            ("bindings".into(), json!([{
+                "binding_type": "collection", "binding_collection_name": "crafting_output_items",
+                "binding_name": "#container_item_background"
+            }])),
+        ].into(),
     });
     let (bound, notes) = bind_stateful(&control, &data, &EmptyLibrary, &mut BindState::new());
     assert!(notes.is_empty(), "{notes:?}");
@@ -238,16 +221,6 @@ fn assert_engine_result(
         bound.properties["#container_item_background"],
         json!(if ordinary_result { 0 } else { 3 })
     );
-    assert_eq!(
-        bound.properties["#item_durability_visible"],
-        json!(ordinary_result)
-    );
-    if ordinary_result {
-        assert_eq!(
-            bound.properties["#item_durability_current_amount"].as_f64(),
-            Some(f64::from(RESULT_DURABILITY) * 1000.0)
-        );
-    }
 }
 
 /// Checks ghost cell art, item icons and real input preservation in one fallback screen.
@@ -271,7 +244,6 @@ fn assert_ghost_cells(workbench: bool, ordinary_result: bool) {
                 .negotiated_item_entry(stack.network_id)
                 .and_then(|entry| presentation.item_icon(&entry.identifier, stack.metadata))
         },
-        |_| Some(RESULT_DURABILITY),
         |_| None,
     );
     assert_eq!(
@@ -312,7 +284,7 @@ fn assert_ghost_cells(workbench: bool, ordinary_result: bool) {
                     .and_then(|entry| presentation.item_icon(&entry.identifier, stack.metadata)),
                 dial: None,
             },
-            |_, _| Some(RESULT_DURABILITY),
+            |_, _| None,
             |_| None,
         );
         let cached = update
@@ -384,11 +356,6 @@ fn assert_ghost_cells(workbench: bool, ordinary_result: bool) {
             ghost_background
         },
         "result cell art retains the output's real or ghost origin"
-    );
-    assert_eq!(
-        pixel([result[0] + 3.5, result[1] + 15.5]).0 == [0, 0, 0, 255],
-        ordinary_result,
-        "only a craftable result draws its durability bar"
     );
     assert_ne!(
         pixel([grid[0] + 26.0, grid[1] + 8.0]),
