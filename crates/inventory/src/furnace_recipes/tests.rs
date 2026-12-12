@@ -564,38 +564,35 @@ fn furnace_results_with_distinct_item_data_stay_separate() {
     assert!(names.contains(&None));
 }
 
-/// Servers may write one result's tags in any order; such results are one entry, and choosing
-/// either again deselects it.
+/// Choosing any result the book lists as one entry again deselects it: a shield's blocking tick
+/// does not split or distinguish entries, and data holding a NaN still names its own entry.
 #[test]
-fn furnace_results_with_reordered_item_data_share_one_entry() {
-    let ordered = [("Ember", 1), ("Glow", 2)];
-    let reordered = [("Glow", 2), ("Ember", 1)];
-    let data = |fields: [(&str, u8); 2]| {
-        let mut bytes = vec![255, 255, 1, 10, 0, 0];
-        for (name, value) in fields {
-            bytes.extend_from_slice(&[1, name.len() as u8, 0]);
-            bytes.extend_from_slice(name.as_bytes());
-            bytes.push(value);
-        }
-        bytes.extend_from_slice(&[0; 9]);
-        bytes
-    };
-    let mut inventory = named_results_fixture(vec![
-        ("minecraft:oak_log", data(ordered)),
-        ("minecraft:raw_iron", data(reordered)),
-    ]);
-    assert_eq!(inventory.furnace_recipes(false).len(), 1);
-    let recipes = inventory
-        .screen_catalog()
-        .unwrap()
-        .screen_recipe_entries()
-        .to_vec();
-    assert_ne!(recipes[0].output, recipes[1].output);
-    assert_eq!(
-        inventory.ledger_mut().begin_furnace_recipe(&recipes[0]),
-        Ok(0)
-    );
-    assert!(inventory.ledger().furnace_result_selected(&recipes[1]));
+fn furnace_selection_matches_every_result_its_entry_groups() {
+    let shield = |tick: u8| [vec![0; 10], vec![tick; 8]].concat();
+    let nan = [
+        &[255, 255, 1, 10, 0, 0, 5, 1, 0, b'a'][..],
+        &f32::NAN.to_le_bytes(),
+        &[0; 9],
+    ]
+    .concat();
+    for results in [[shield(1), shield(2)], [nan.clone(), nan]] {
+        let [first, second] = results;
+        let mut inventory = named_results_fixture(vec![
+            ("minecraft:oak_log", first),
+            ("minecraft:raw_iron", second),
+        ]);
+        assert_eq!(inventory.furnace_recipes(false).len(), 1);
+        let recipes = inventory
+            .screen_catalog()
+            .unwrap()
+            .screen_recipe_entries()
+            .to_vec();
+        assert_eq!(
+            inventory.ledger_mut().begin_furnace_recipe(&recipes[0]),
+            Ok(0)
+        );
+        assert!(inventory.ledger().furnace_result_selected(&recipes[1]));
+    }
 }
 
 /// Choosing a differently named result of the same item selects it instead of deselecting.

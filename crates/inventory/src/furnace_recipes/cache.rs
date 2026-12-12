@@ -7,12 +7,15 @@ use protocol::{ItemRegistryEntry, RecipeCatalog, ScreenRecipe, ScreenRecipeKind}
 
 use crate::InventorySession;
 
+/// What tells two listed results apart, from [`protocol::RecipeOutput::book_key`].
+pub(super) type OutputKey = (i32, u16, u32, Option<[u8; 32]>);
+
 #[derive(Debug, Default)]
 pub(crate) struct Cache {
     inputs: Option<Inputs>,
     all: Arc<[usize]>,
     supplied: Arc<[usize]>,
-    supplied_outputs: HashSet<(i32, u16, u32, Option<[u8; 32]>)>,
+    supplied_outputs: HashSet<OutputKey>,
 }
 
 #[derive(Debug)]

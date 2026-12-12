@@ -260,6 +260,12 @@ pub fn hovered_stack(
                     .first()
                     .map(|entry| (entry.recipe.output().stack(), None));
             }
+            Hit::Widget(ui_screens::container_actions::Widget::StonecutterRecipe(index)) => {
+                return runtime
+                    .stonecutter_options(player_runtime)
+                    .get(usize::from(index))
+                    .and_then(|recipe| Some((recipe.output.as_ref()?.stack(), None)));
+            }
             Hit::Widget(ui_screens::container_actions::Widget::TradeOffer {
                 tier,
                 row,

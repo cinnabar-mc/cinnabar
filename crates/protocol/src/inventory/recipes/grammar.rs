@@ -203,6 +203,9 @@ fn output<'a>(reader: &mut Reader<'a>) -> ReadResult<Option<WireOutput<'a>>> {
         && (1..=255).contains(&count)
         && aux <= u32::from(u16::MAX)
         && RecipeOutputData::admits(extra);
+    if craftable {
+        reader.copied_item_data += RecipeOutputData::copied_bytes(extra);
+    }
     Ok(craftable.then_some(WireOutput {
         id,
         aux: aux as u16,

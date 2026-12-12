@@ -6,6 +6,8 @@ use crate::inventory_ledger::InventoryGestureError;
 #[derive(Clone, Debug)]
 pub(crate) struct Selection {
     generation: u64,
+    /// The selected result's item and item data, as the furnace book lists it.
+    key: super::cache::OutputKey,
     result: NetworkItemStack,
     ghosts: [Option<NetworkItemStack>; 3],
     original: [Option<NetworkItemStack>; protocol::PLAYER_INVENTORY_SLOTS as usize],
@@ -77,7 +79,7 @@ impl PlayerInventoryLedger {
             .output
             .as_ref()
             .zip(self.furnace_selection())
-            .is_some_and(|(output, selection)| Self::same_item(&output.stack(), &selection.result))
+            .is_some_and(|(output, selection)| output.book_key() == selection.key)
     }
 
     /// Returns incompatible items before snapshotting sources and installing previews.
@@ -102,11 +104,12 @@ impl PlayerInventoryLedger {
             last_request = Some(request);
         }
         let original = std::array::from_fn(|slot| self.displayed_stack(slot as u8).cloned());
-        let result = recipe
+        let output = recipe
             .output
             .as_ref()
-            .ok_or(InventoryGestureError::InvalidRequest)?
-            .stack();
+            .ok_or(InventoryGestureError::InvalidRequest)?;
+        let key = output.book_key();
+        let result = output.stack();
         let mut ghosts = [None, None, None];
         if !supplied {
             ghosts[2] = Some(result.clone());
@@ -133,6 +136,7 @@ impl PlayerInventoryLedger {
         }
         self.furnace_selection = Some(Selection {
             generation,
+            key,
             result,
             ghosts,
             original,

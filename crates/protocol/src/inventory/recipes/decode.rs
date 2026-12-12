@@ -75,7 +75,6 @@ pub(super) fn decode_with_credits(
         let retained_names = retained_names
             .checked_add(screen_names)
             .ok_or(Refusal::Policy)?;
-        let results = recipe_count + extra_outputs + screen_count;
         let charge = recipe_count
             .checked_mul(size_of::<Record>())
             .and_then(|n| n.checked_add(retained_names.checked_mul(128)?))
@@ -91,9 +90,7 @@ pub(super) fn decode_with_credits(
                 n.checked_add(identities_count.checked_mul(size_of::<RecipeIdentity>() + 64)?)
             })
             .and_then(|n| n.checked_add(reader.string_bytes()))
-            // Every result's item data, and the reference counts of each copy a result may keep.
-            .and_then(|n| n.checked_add(reader.opaque))
-            .and_then(|n| n.checked_add(results.checked_mul(2 * size_of::<usize>())?))
+            .and_then(|n| n.checked_add(reader.copied_item_data))
             .and_then(|n| n.checked_add(512))
             .ok_or(Refusal::Policy)?;
         if charge > MAX_UPDATE_BYTES {
@@ -300,7 +297,8 @@ mod tests {
         CraftingDataFixture, IngredientFixture, OutputFixture, RecipeFixture,
     };
 
-    /// Item data a decoded recipe keeps, on any of its results, holds credit for its bytes.
+    /// Item data a decoded recipe copies, on any of its results, holds credit for its bytes;
+    /// plain and shield envelopes are not copied and hold none.
     #[test]
     fn retained_result_data_is_charged() {
         let data = crate::edit_item_extra(
@@ -332,12 +330,35 @@ mod tests {
             owner.used()
         };
         for (tag, results) in [("crafting_table", 1), ("crafting_table", 2), ("furnace", 1)] {
-            assert_eq!(
-                used(tag, results, &data),
-                used(tag, results, &[]) + results * data.len(),
+            let plain = used(tag, results, &[]);
+            assert!(
+                used(tag, results, &data) >= plain + results * data.len(),
                 "{tag} with {results} results"
             );
+            for uncopied in [&[0; 10][..], &[0; 18]] {
+                assert_eq!(used(tag, results, uncopied), plain, "{tag}");
+            }
         }
+    }
+
+    /// Keeping server item data must not lower how many plain results one update may carry: these
+    /// fit the limit only while a plain result costs no more than its own compact record.
+    #[test]
+    fn a_large_catalog_of_plain_results_stays_within_the_update_limit() {
+        let recipes = (1..=3000)
+            .map(|net_id| RecipeFixture {
+                net_id,
+                ..RecipeFixture::shapeless(
+                    "test:plain",
+                    vec![IngredientFixture::named("minecraft:stone", 0)],
+                    vec![OutputFixture::new(9, 1); 40],
+                )
+            })
+            .collect();
+        let body = CraftingDataFixture::clearing(recipes).encode();
+        let owner = Credits::isolated(MAX_UPDATE_BYTES);
+        let update = decode_with_credits(&body, &owner).unwrap();
+        assert!(!update.is_unavailable());
     }
 
     #[test]
