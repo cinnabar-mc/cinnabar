@@ -281,7 +281,7 @@ fn hulls_carry_a_water_hole_box_and_rafts_do_not() {
             .as_array()
             .unwrap()
             .iter()
-            .find(|bone| bone["name"] == WATER_HOLE_BONE)
+            .find(|bone| bone["name"] == WATER_HOLE)
             .map(|bone| bone["cubes"].clone())
     };
     for chest_boat in [false, true] {
@@ -327,16 +327,16 @@ fn the_water_hole_draws_with_its_depth_only_material() {
         *materials,
         json!([
             {"*": "Material.default"},
-            {WATER_HOLE_BONE: "Material.water_hole"},
+            {WATER_HOLE: "Material.water_hole"},
         ])
     );
     let entity: Value = serde_json::from_slice(&payloads["entity/_cinnabar/boat.json"]).unwrap();
     assert_eq!(
         entity["minecraft:client_entity"]["description"]["materials"]["water_hole"],
-        WATER_HOLE_MATERIAL
+        WATER_HOLE
     );
     let state = assets::facts::pack::rules()
-        .material_state(WATER_HOLE_MATERIAL)
+        .material_state(WATER_HOLE)
         .expect("the mask material is a declared native material");
     assert!(
         state.disable_color_write && state.depth_write,

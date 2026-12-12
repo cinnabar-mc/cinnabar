@@ -4,9 +4,8 @@ use super::*;
 use assets::facts::entity::{BOAT_RAFT_VARIANT as RAFT_VARIANT, BOAT_WOOD_TEXTURES as WOODS};
 use serde_json::json;
 
-/// The bone the water mask draws, and the native material that masks with it.
-const WATER_HOLE_BONE: &str = "water_hole";
-const WATER_HOLE_MATERIAL: &str = "water_hole";
+/// The bone of the hull's depth-only box, and the native material that draws it.
+const WATER_HOLE: &str = "water_hole";
 
 /// Prefix of the generated controllers; each boat entity gets its own.
 const CONTROLLER: &str = "controller.render.cinnabar";
@@ -74,8 +73,8 @@ const HULL: [Part; 5] = [
     },
 ];
 /// The depth-only box inside the hull that stops water drawn later from showing in it.
-const WATER_HOLE: Part = Part {
-    name: WATER_HOLE_BONE,
+const WATER_HOLE_PART: Part = Part {
+    name: WATER_HOLE,
     uv: [0, 0],
     position: [0.0; 3],
     rotation: [0.0; 3],
@@ -170,7 +169,7 @@ fn model(chest_boat: bool, raft: bool) -> (Vec<Part>, [u16; 2]) {
     let mut parts: Vec<Part> = if raft {
         RAFT.into_iter().collect()
     } else {
-        HULL.into_iter().chain([WATER_HOLE]).collect()
+        HULL.into_iter().chain([WATER_HOLE_PART]).collect()
     };
     parts.extend(if raft {
         paddles([0, 24], [40, 24])
@@ -317,13 +316,12 @@ pub(super) fn complete_bindings(
             "geometry".into(),
             json!({ "default": hull_name, "raft": raft_name }),
         );
-        let materials = description
+        if let Some(materials) = description
             .entry("materials")
-            .or_insert_with(|| json!({ "default": "entity" }));
-        if let Some(materials) = materials.as_object_mut() {
-            materials
-                .entry("water_hole")
-                .or_insert_with(|| json!(WATER_HOLE_MATERIAL));
+            .or_insert_with(|| json!({ "default": "entity" }))
+            .as_object_mut()
+        {
+            materials.insert(WATER_HOLE.into(), json!(WATER_HOLE));
         }
         let controller = format!("{CONTROLLER}.{stem}");
         description.insert("render_controllers".into(), json!([controller]));
@@ -349,7 +347,7 @@ pub(super) fn complete_bindings(
                     ),
                     "materials": [
                         { "*": "Material.default" },
-                        { (WATER_HOLE_BONE): "Material.water_hole" },
+                        { (WATER_HOLE): format!("Material.{WATER_HOLE}") },
                     ],
                     "textures": ["Array.woods[query.variant]"],
                 }),
