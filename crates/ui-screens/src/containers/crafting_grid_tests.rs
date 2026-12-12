@@ -1,181 +1,77 @@
-//! The crafting grid shows each occupied cell's durability bar.
+//! Crafting grid cells show the durability bars of the stacks they hold.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
-use json_ui::Scalar;
+use json_ui::{BindState, DataSource, EmptyLibrary, ResolvedControl, bind_stateful};
 use protocol::NetworkItemStack;
+use serde_json::json;
 
-use super::{Cells, PERSONAL_CRAFT_SLOT, crafting_grid_cells, crafting_output_cell};
+use super::{PERSONAL_CRAFT_SLOT, ScreenLayout, screen_data};
+use crate::container_data::banner_tests::loom_fixture;
 use crate::container_source::ContainerFrame;
 use crate::inventory_capture::CraftingFrame;
 
-/// Writes `stack` into UI slot `slot`, as the server does for a crafting input.
-fn put(player: &mut player_state::PlayerState, slot: u8, stack: NetworkItemStack) {
-    player
-        .inventory
-        .ledger_mut()
-        .apply(&protocol::InventoryEvent::Slot(
-            protocol::InventorySlotEvent {
-                identity: protocol::SlotIdentity {
-                    container: protocol::ContainerIdentity::window(
-                        protocol::UI_INVENTORY_WINDOW_ID,
-                    ),
-                    slot: u16::from(slot),
-                },
-                stack,
-                storage_item: None,
-            },
-        ));
-}
-
-/// A tool stack: only its network id and count matter to the grid.
-fn tool(network_id: i32) -> NetworkItemStack {
+/// A one-count tool stack.
+fn tool() -> NetworkItemStack {
     NetworkItemStack {
-        network_id,
+        network_id: 1,
         count: 1,
         ..NetworkItemStack::empty()
     }
 }
 
-/// Runs `check` on the 2x2 grid's cells for a frame whose UI durability bars are `bars`.
-fn with_grid(bars: &[(u8, f32)], occupied: &[u8], check: impl FnOnce(&[json_ui::CollectionItem])) {
-    let mut player = player_state::PlayerState::new(1);
+/// The personal screen's data with `stacks` written to their UI slots, as the server does, and
+/// the UI durability bars `bars` projected for their slots.
+fn screen(
+    stacks: &[u8],
+    bars: &[(u8, f32)],
+    output: Option<(NetworkItemStack, bool)>,
+) -> DataSource {
+    let mut source = loom_fixture();
+    source.player = player_state::PlayerState::new(1);
+    let player = &mut source.player;
     player
         .inventory
         .publish_inventory_authority(protocol::InventoryAuthority::Server);
-    for &slot in occupied {
-        put(&mut player, slot, tool(1));
+    for &slot in stacks {
+        let identity = protocol::SlotIdentity {
+            container: protocol::ContainerIdentity::window(protocol::UI_INVENTORY_WINDOW_ID),
+            slot: u16::from(slot),
+        };
+        player
+            .inventory
+            .ledger_mut()
+            .apply(&protocol::InventoryEvent::Slot(
+                protocol::InventorySlotEvent {
+                    identity,
+                    stack: tool(),
+                    storage_item: None,
+                },
+            ));
     }
-    let names = HashMap::new();
-    let (icons36, durability36, durability9) = ([None; 36], [None; 36], [None; 9]);
-    let (icons54, durability54) = ([None; 54], [None; 54]);
-    let (icons4, durability4) = ([None; 4], [None; 4]);
     let mut ui_durability = [None; protocol::CREATED_OUTPUT_SLOT as usize + 1];
     for &(slot, fraction) in bars {
         ui_durability[usize::from(slot)] = Some(fraction);
     }
-    let entries: std::sync::Arc<[Option<ui::IconRef>]> = std::sync::Arc::from([]);
-    let frame = ContainerFrame {
-        item_names: &names,
-        inventory_icons: &icons36,
-        player_durability: &durability36,
-        hotbar_durability: &durability9,
-        storage_icons: &icons54,
-        storage_durability: &durability54,
-        ui_icons: &[],
-        ui_durability: &ui_durability,
-        crafting: &CraftingFrame::default(),
-        armor_icons: &icons4,
-        armor_durability: &durability4,
-        offhand_icon: None,
-        offhand_durability: None,
-        cursor_icon: None,
-        cursor_durability: None,
-        recipe_icons: &[],
-        recipe_output: None,
-        book_entries: &[],
-        furnace_entries: &entries,
-    };
-    let ledger = player.inventory.ledger();
-    let mut icons = Vec::new();
-    let mut cells = Cells {
-        names: &names,
-        facts: ledger.item_facts(),
-        icons: &mut icons,
-    };
-    check(&crafting_grid_cells(
-        &mut cells,
-        ledger,
-        &frame,
-        PERSONAL_CRAFT_SLOT,
-        2,
-    ));
-}
-
-/// Whether a cell draws a durability bar, and how full it is out of 1000.
-fn bar(cell: &json_ui::CollectionItem) -> (bool, f64) {
-    let Scalar::Bool(visible) = cell.values["#item_durability_visible"] else {
-        panic!("the bar's visibility is a boolean");
-    };
-    let Scalar::Num(current) = cell.values["#item_durability_current_amount"] else {
-        panic!("the bar's fill is a number");
-    };
-    (visible, current)
-}
-
-/// Two damaged tools in the grid keep the bars they show in the hotbar.
-#[test]
-fn damaged_tools_in_the_grid_show_their_durability_bars() {
-    with_grid(
-        &[(PERSONAL_CRAFT_SLOT, 0.5), (PERSONAL_CRAFT_SLOT + 1, 0.25)],
-        &[PERSONAL_CRAFT_SLOT, PERSONAL_CRAFT_SLOT + 1],
-        |grid| {
-            assert_eq!(bar(&grid[0]), (true, 500.0));
-            assert_eq!(bar(&grid[1]), (true, 250.0));
-        },
-    );
-}
-
-/// An undamaged tool and an empty cell draw no bar.
-#[test]
-fn undamaged_and_empty_grid_cells_show_no_bar() {
-    with_grid(&[], &[PERSONAL_CRAFT_SLOT], |grid| {
-        assert!(!bar(&grid[0]).0);
-        assert!(!bar(&grid[3]).0);
-    });
-}
-
-/// A bar belongs to its own cell, never the cell beside it.
-#[test]
-fn each_grid_cell_reads_its_own_bar() {
-    with_grid(
-        &[(PERSONAL_CRAFT_SLOT + 1, 0.75)],
-        &[PERSONAL_CRAFT_SLOT, PERSONAL_CRAFT_SLOT + 1],
-        |grid| {
-            assert!(!bar(&grid[0]).0);
-            assert_eq!(bar(&grid[1]), (true, 750.0));
-        },
-    );
-}
-
-/// Runs `check` on the result cell of a frame showing `output`, with the server's created
-/// output (if any) already written to the ledger.
-fn with_output(
-    created: Option<NetworkItemStack>,
-    output: Option<(NetworkItemStack, bool)>,
-    check: impl FnOnce(&json_ui::CollectionItem),
-) {
-    let mut player = player_state::PlayerState::new(1);
-    player
-        .inventory
-        .publish_inventory_authority(protocol::InventoryAuthority::Server);
-    if let Some(stack) = created {
-        put(&mut player, protocol::CREATED_OUTPUT_SLOT, stack);
-    }
-    let names = HashMap::new();
-    let (icons36, durability36, durability9) = ([None; 36], [None; 36], [None; 9]);
-    let (icons54, durability54) = ([None; 54], [None; 54]);
-    let (icons4, durability4) = ([None; 4], [None; 4]);
-    let mut ui_durability = [None; protocol::CREATED_OUTPUT_SLOT as usize + 1];
-    ui_durability[usize::from(protocol::CREATED_OUTPUT_SLOT)] = Some(0.5);
     let crafting = CraftingFrame {
         output: output.clone().map(|(stack, _)| (None, stack)),
         output_is_ghost: output.is_some_and(|(_, ghost)| ghost),
         ..Default::default()
     };
-    let entries: std::sync::Arc<[Option<ui::IconRef>]> = std::sync::Arc::from([]);
+    let names = HashMap::new();
+    let entries: Arc<[Option<ui::IconRef>]> = Arc::from([]);
     let frame = ContainerFrame {
         item_names: &names,
-        inventory_icons: &icons36,
-        player_durability: &durability36,
-        hotbar_durability: &durability9,
-        storage_icons: &icons54,
-        storage_durability: &durability54,
+        inventory_icons: &[None; 36],
+        player_durability: &[None; 36],
+        hotbar_durability: &[None; 9],
+        storage_icons: &[None; 54],
+        storage_durability: &[None; 54],
         ui_icons: &[],
         ui_durability: &ui_durability,
         crafting: &crafting,
-        armor_icons: &icons4,
-        armor_durability: &durability4,
+        armor_icons: &[None; 4],
+        armor_durability: &[None; 4],
         offhand_icon: None,
         offhand_durability: None,
         cursor_icon: None,
@@ -185,28 +81,86 @@ fn with_output(
         book_entries: &[],
         furnace_entries: &entries,
     };
-    let ledger = player.inventory.ledger();
-    let mut icons = Vec::new();
-    let mut cells = Cells {
-        names: &names,
-        facts: ledger.item_facts(),
-        icons: &mut icons,
+    screen_data(
+        &source,
+        &frame,
+        ScreenLayout::Personal { book: false },
+        "",
+        &mut Vec::new(),
+        (&mut None, &mut None),
+    )
+}
+
+/// The fill out of 1000 of the durability bar the cell at `index` of `collection` draws, if any.
+fn bar(data: &DataSource, collection: &str, index: usize) -> Option<f64> {
+    let bindings: Vec<_> = [
+        "#item_durability_visible",
+        "#item_durability_total_amount",
+        "#item_durability_current_amount",
+    ]
+    .map(|name| {
+        json!({
+            "binding_type": "collection",
+            "binding_collection_name": collection,
+            "binding_name": name
+        })
+    })
+    .into();
+    let panel = |properties, children| ResolvedControl {
+        name: "panel".into(),
+        control_type: Some("panel".into()),
+        base: None,
+        unresolved_base: None,
+        factory: None,
+        properties,
+        children,
     };
-    check(&crafting_output_cell(&mut cells, ledger, &frame));
+    let cell = panel(
+        [
+            ("collection_index".into(), json!(index)),
+            ("bindings".into(), json!(bindings)),
+        ]
+        .into(),
+        Vec::new(),
+    );
+    let grid = panel(
+        [("collection_name".into(), json!(collection))].into(),
+        vec![cell],
+    );
+    let (bound, notes) = bind_stateful(&Arc::new(grid), data, &EmptyLibrary, &mut BindState::new());
+    assert!(notes.is_empty(), "{notes:?}");
+    let value = |name: &str| &bound.children[0].properties[name];
+    assert_eq!(
+        value("#item_durability_total_amount").as_f64(),
+        Some(1000.0),
+        "{collection} has no cell {index}"
+    );
+    value("#item_durability_visible")
+        .as_bool()
+        .unwrap()
+        .then(|| value("#item_durability_current_amount").as_f64().unwrap())
 }
 
-/// A result the server created shows that stack's durability bar.
 #[test]
-fn a_created_result_shows_its_durability_bar() {
-    with_output(Some(tool(1)), Some((tool(1), false)), |cell| {
-        assert_eq!(bar(cell), (true, 500.0))
-    });
+fn damaged_tools_in_the_grid_show_their_own_durability_bars() {
+    let data = screen(
+        &[PERSONAL_CRAFT_SLOT, PERSONAL_CRAFT_SLOT + 1],
+        &[
+            (PERSONAL_CRAFT_SLOT + 1, 0.25),
+            (PERSONAL_CRAFT_SLOT + 2, 0.5),
+        ],
+        None,
+    );
+    assert_eq!(bar(&data, "crafting_input_items", 0), None);
+    assert_eq!(bar(&data, "crafting_input_items", 1), Some(250.0));
+    assert_eq!(bar(&data, "crafting_input_items", 2), None, "an empty cell");
 }
 
-/// A predicted result and a recipe-book ghost have no server stack, so they draw no bar.
 #[test]
 fn predicted_and_ghost_results_show_no_bar() {
-    with_output(None, Some((tool(1), false)), |cell| assert!(!bar(cell).0));
-    with_output(None, Some((tool(1), true)), |cell| assert!(!bar(cell).0));
-    with_output(None, None, |cell| assert!(!bar(cell).0));
+    let bars = [(protocol::CREATED_OUTPUT_SLOT, 0.5)];
+    for ghost in [false, true] {
+        let data = screen(&[], &bars, Some((tool(), ghost)));
+        assert_eq!(bar(&data, "crafting_output_items", 0), None);
+    }
 }

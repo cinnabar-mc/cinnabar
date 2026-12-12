@@ -657,7 +657,7 @@ mod anvil_tests;
 mod server_menu_tests;
 
 #[cfg(test)]
-mod banner_tests {
+pub(crate) mod banner_tests {
     use std::{
         collections::{BTreeMap, BTreeSet},
         sync::Arc,
@@ -671,8 +671,8 @@ mod banner_tests {
     static RADIOS: BTreeMap<u64, u16> = BTreeMap::new();
 
     /// Answers only what the loom bindings read.
-    pub(super) struct LoomSource {
-        pub(super) player: player_state::PlayerState,
+    pub(crate) struct LoomSource {
+        pub(crate) player: player_state::PlayerState,
         pub(super) screen: ScreenView<'static>,
     }
 
@@ -719,7 +719,7 @@ mod banner_tests {
     }
 
     /// Supplies authoritative loom input slots and negotiated item identities.
-    pub(super) fn loom_fixture() -> LoomSource {
+    pub(crate) fn loom_fixture() -> LoomSource {
         let mut player = player_state::PlayerState::new(1);
         player
             .inventory
