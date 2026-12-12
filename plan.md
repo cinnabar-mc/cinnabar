@@ -2307,9 +2307,11 @@ Flathub submission remain incomplete.
   reduces the UI viewport; a background tap dismisses the focused field or chat draft.
   Shader packs compile on a background thread on iOS, with cooperative heap and
   time checks; compiler faults can terminate the app. Device acceptance of this path remains open.
+  Links open through UIKit; opening the device-code page from Accounts → Sign in → Open link
+  has no device evidence yet.
   The game window attaches to a single UIKit scene to support iPhone Duo display changes.
   On-device first-run preparation,
-  native crash capture, clipboard, link opening, local worlds and mods (no JIT) remain
+  native crash capture, clipboard, local worlds and mods (no JIT) remain
   unavailable.
 - Local mods and server experiences still need runtime/input isolation, reload/reorder/
   removal, consent, custom screen transitions and media qualification. Unmeasured shared
