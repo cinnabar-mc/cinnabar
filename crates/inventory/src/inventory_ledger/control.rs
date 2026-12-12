@@ -18,6 +18,8 @@ pub(super) struct ControlWindow {
     pub generation: u64,
     pub window_id: i32,
     pub window_type: i8,
+    /// Active virtual container session ID when closed through `VirtualContainerClose`.
+    pub virtual_session_id: Option<u64>,
 }
 
 impl ControlWindow {
@@ -111,11 +113,18 @@ impl WindowControls {
         });
     }
 
-    /// Prevents two kinds from sending closes for the same wire ID concurrently.
-    pub fn close_outstanding(&self, window_id: i32) -> bool {
+    /// Prevents two kinds from sending closes for the same wire identity concurrently.
+    pub fn close_outstanding(&self, target: ControlWindow) -> bool {
         [&self.personal, &self.storage].into_iter().any(|state| {
-            state.sent.is_some_and(|sent| {
-                matches!(sent.request, ControlRequest::Close(window) if window.window_id == window_id)
+            state.sent.is_some_and(|sent| match sent.request {
+                ControlRequest::Close(window) => {
+                    match (target.virtual_session_id, window.virtual_session_id) {
+                        (Some(a), Some(b)) => a == b,
+                        (None, None) => window.window_id == target.window_id,
+                        _ => false,
+                    }
+                }
+                ControlRequest::Open { .. } => false,
             })
         })
     }
@@ -127,12 +136,40 @@ impl WindowControls {
             .find(|kind| {
                 self.state(*kind).sent.is_some_and(|sent| {
                     matches!(sent.request, ControlRequest::Close(window)
-                        if close.container.window_id == Some(window.window_id)
+                        if window.virtual_session_id.is_none()
+                            && close.container.window_id == Some(window.window_id)
                             && (close.window_type == window.window_type
                                 || close.window_type == protocol::NO_CONTAINER_WINDOW_TYPE))
                 })
             })?;
         self.state_mut(kind).sent.take()
+    }
+
+    /// Whether the client's close of virtual session `session_id` awaits the server's confirmation.
+    pub fn virtual_close_sent(&self, session_id: u64) -> bool {
+        self.storage.sent.is_some_and(|sent| {
+            matches!(
+                sent.request,
+                ControlRequest::Close(window) if window.virtual_session_id == Some(session_id)
+            )
+        })
+    }
+
+    /// Resolves an outstanding virtual container close when the server confirms `session_id`.
+    pub fn answer_virtual_close(&mut self, session_id: u64) -> Option<SentControl> {
+        self.virtual_close_sent(session_id)
+            .then(|| self.storage.sent.take())
+            .flatten()
+    }
+
+    /// Reports whether a close for virtual container `session_id` is queued or awaiting confirmation.
+    pub fn closing_virtual_session(&self, session_id: u64) -> bool {
+        let queued_close = !self.storage.desired_open
+            && self
+                .storage
+                .confirmed
+                .is_some_and(|window| window.virtual_session_id == Some(session_id));
+        self.virtual_close_sent(session_id) || queued_close
     }
 
     /// Reports whether an outstanding control can resolve through its deadline.

@@ -6,6 +6,8 @@ core links into the app itself, and there is no prep kit: the IPA cannot prepare
 the device. You sideload it yourself; it is not on the App Store. It has run on an iPhone 18 Pro
 Max: menus, sign-in, joining servers and shader packs work; touch input is lightly tested.
 
+On iPhone Duo, the game uses the available display area when folded or unfolded.
+
 ## Get the IPA
 
 Every nightly and Beta release attaches `Cinnabar-arm64-unsigned.ipa` beside the desktop
@@ -13,14 +15,18 @@ downloads. For a build of your own branch, the iOS workflow builds
 `Cinnabar-<version>-unsigned.ipa` and attaches it to the run as `cinnabar-ios-unsigned`. Push a
 branch named `ios/<anything>` to your fork of the repository (enable Actions on the fork first)
 or run the iOS workflow by hand, then download it with
-`gh run download <run id> -R <you>/cinnabar -n cinnabar-ios-unsigned`. On a Mac with Xcode 26, the iOS Rust target (`rustup target add aarch64-apple-ios`), Go and librsvg or
-ImageMagick, build it locally instead:
+`gh run download <run id> -R <you>/cinnabar -n cinnabar-ios-unsigned`.
+
+To build locally, install Xcode 27.2, the iOS Rust target (`rustup target add aarch64-apple-ios`),
+Go and librsvg or ImageMagick, then run
 
 ```sh
 bash packaging/ios/build-ipa.sh
 ```
 
-The IPA lands in `target/ios/`. Pinned values (bundle id, deployment target, Xcode major) live in
+If you have multiple Xcode installations, set `DEVELOPER_DIR` to the desired Xcode's
+`Contents/Developer` directory. The IPA lands in `target/ios/`.
+Pinned values (bundle id, deployment target, Xcode version) live in
 `packaging/ios/runtime.json`.
 
 ## Add your assets
@@ -65,9 +71,12 @@ resolution, so a heavy pack is GPU-bound on a phone; its lower quality profiles 
 ## Controls
 
 The same on-screen touch controls as on Android: the stick moves, dragging elsewhere turns,
-and the buttons jump, sneak, sprint, attack, use, pause and open the inventory. Menu text fields
-and chat ask iOS for its on-screen keyboard; nothing yet moves a field the keyboard covers. A Bluetooth
-keyboard and mouse work only as far as winit's UIKit backend delivers their input.
+and the buttons jump, sneak, sprint, attack, use, pause and open the inventory. Menu fields and chat
+use the space above the docked keyboard. Tap outside a field to dismiss the keyboard. In chat,
+Return sends the message and closes chat. Tap the background or a plain message to
+return to gameplay and keep the draft for the next time you open chat. The command shortcut
+resumes a command draft or starts a new command with `/`. A Bluetooth keyboard and mouse work
+only as far as winit's UIKit backend delivers their input.
 
 ## Not supported
 

@@ -3,7 +3,10 @@
 use std::collections::HashSet;
 
 use bevy::{ecs::system::NonSendMarker, prelude::*, winit::WINIT_WINDOWS};
-use ui::{DpiScale, SafeArea};
+#[cfg(any(target_os = "android", test))]
+use ui::DpiScale;
+#[cfg(any(target_os = "android", target_os = "ios", test))]
+use ui::SafeArea;
 
 /// Explicit editor activations, including retaps after the OS dismissed its keyboard.
 #[derive(Resource, Default)]
@@ -42,21 +45,93 @@ pub(crate) fn show_keyboard_requests(
     }
 }
 
-/// Cutout and keyboard obstructions in logical pixels; desktop windows resize themselves.
-pub fn safe_area_insets(dpi: DpiScale) -> SafeArea {
-    #[cfg(target_os = "android")]
+/// Reads the keyboard guide from the rendered view on UIKit's main thread before UI layout.
+#[cfg(target_os = "ios")]
+pub(crate) fn update_safe_area(
+    windows: Query<(&Window, &bevy::window::RawHandleWrapper), With<bevy::window::PrimaryWindow>>,
+    presentation: Option<ResMut<crate::ui_resources::UiPresentationResource>>,
+    _main_thread: NonSendMarker,
+) {
+    use winit::raw_window_handle::RawWindowHandle;
+    let Some(mut presentation) = presentation else {
+        return;
+    };
+    let bottom = windows
+        .single()
+        .ok()
+        .and_then(|(window, handle)| {
+            let RawWindowHandle::UiKit(native) = handle.get_window_handle() else {
+                return None;
+            };
+            // SAFETY: the primary window owns this view, accessed on UIKit's main thread.
+            let view = unsafe { native.ui_view.cast::<objc2_ui_kit::UIView>().as_ref() };
+            let bounds = view.bounds();
+            if bounds.is_empty() || view.window().is_none() {
+                return None;
+            }
+            let guide = view.keyboardLayoutGuide();
+            if guide.usesBottomSafeArea() {
+                guide.setUsesBottomSafeArea(false);
+            }
+            let frame = guide.layoutFrame();
+            // A hidden guide can retain the home-indicator strip. A floating keyboard
+            // does not obstruct the entire bottom of the game.
+            let overlap = bounds.max().y - frame.min().y.max(bounds.min().y);
+            if frame.is_empty()
+                || frame.max().y < bounds.max().y - 1.0
+                || overlap <= view.safeAreaInsets().bottom
+            {
+                return None;
+            }
+            Some((overlap / bounds.size.height) as f32 * window.height())
+        })
+        .unwrap_or_default();
+    let safe = SafeArea::new(0.0, 0.0, 0.0, bottom).unwrap_or(SafeArea::ZERO);
+    crate::ui_resources::update(&mut presentation, |view| view.set_safe_area(safe));
+}
+
+/// The touch driving the UI pointer, as delivered to screens this frame.
+#[derive(Resource, Default)]
+pub struct PointerGesture {
+    /// A press or queued event is still to be delivered, which can outlast the finger when a whole
+    /// tap arrives in one batch.
+    pub busy: bool,
+    /// The finger lifted without ever leaving the tap radius.
+    pub tapped: bool,
+}
+
+/// Whether every touch gesture is over: a keyboard moving the layout must not shift one.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub(crate) fn no_touch_held(
+    touches: Option<Res<Touches>>,
+    pointer: Option<Res<PointerGesture>>,
+) -> bool {
+    touches.is_none_or(|touches| touches.iter().next().is_none())
+        && pointer.is_none_or(|pointer| !pointer.busy)
+}
+
+/// Publishes the window's cutouts and keyboard before UI layout.
+#[cfg(target_os = "android")]
+pub(crate) fn update_safe_area(
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    presentation: Option<ResMut<crate::ui_resources::UiPresentationResource>>,
+) {
+    if let Some(mut presentation) = presentation
+        && let Ok(window) = windows.single()
+        && let Ok(dpi) = DpiScale::new(window.scale_factor())
     {
         static WARNING: std::sync::Once = std::sync::Once::new();
-        insets_or_warn_once(android::safe_area_insets_pixels(), dpi, &WARNING, |error| {
-            warn!(
-                "CinnabarActivity.safeAreaInsetsPixels() failed; UI obstruction avoidance is unavailable: {error}"
-            );
-        })
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        let _ = dpi;
-        SafeArea::ZERO
+        let safe = insets_or_warn_once(
+            android::safe_area_insets_pixels(),
+            dpi,
+            &WARNING,
+            |error| {
+                warn!(
+                    "CinnabarActivity.safeAreaInsetsPixels() failed; UI obstruction avoidance is unavailable: {error}"
+                );
+            },
+        );
+        crate::ui_resources::update(&mut presentation, |view| view.set_safe_area(safe));
     }
 }
 

@@ -76,7 +76,8 @@ struct Policy {
     item_rules: Vec<items::ItemRule>,
     #[serde(default)]
     visual_events: events::Rules,
-    pack_rules: assets::facts::pack::PackRules,
+    #[serde(rename = "pack_rules")]
+    _pack_rules: assets::facts::pack::PackRules,
     twins: BTreeMap<String, Twin>,
     unresolved_retail: Vec<String>,
     movement: Vec<Movement>,
@@ -190,7 +191,7 @@ pub fn blocks(
     report: &Path,
 ) -> Result<()> {
     let mut manifest: manifest::BlockManifest =
-        serde_json::from_slice(&read(&root.join("assets/block-projection-v2225.json"))?)?;
+        serde_json::from_slice(&read(&root.join("assets/block-projection-v2259.json"))?)?;
     validate(facts, &manifest)?;
     let allow = read(allowlist)?;
     check(
@@ -228,13 +229,13 @@ pub fn blocks(
     manifest::write_blob(out, &encoded, true)?;
     manifest::write_blob(light_out, &light_bytes, true)?;
     let data = out.parent().ok_or("block output has no parent")?;
-    manifest::write(&data.join("facts-expansion-v2225.tsv"), &expansion)?;
+    manifest::write(&data.join("facts-expansion-v2259.tsv"), &expansion)?;
     manifest::write(
-        &data.join("block-placement-v2225.tsv"),
+        &data.join("block-placement-v2259.tsv"),
         &placement::compile(&facts.blocks, &records, &policy)?,
     )?;
     manifest::write(
-        &data.join("vocabulary-v2225.txt"),
+        &data.join("vocabulary-v2259.txt"),
         &block_rules::vocabulary(root, &facts.blocks)?,
     )?;
     manifest::write_json(report, &manifest)
@@ -250,7 +251,7 @@ pub fn physics(
     report: Option<&Path>,
 ) -> Result<()> {
     let template: manifest::BlockManifest =
-        serde_json::from_slice(&read(&root.join("assets/block-projection-v2225.json"))?)?;
+        serde_json::from_slice(&read(&root.join("assets/block-projection-v2259.json"))?)?;
     validate(facts, &template)?;
     let bytes = read(breg)?;
     let target: serde_json::Value =
@@ -266,7 +267,7 @@ pub fn physics(
     };
     check(
         expected == digest(&bytes),
-        "pinned protocol-2225 block registry SHA-256 does not match",
+        "pinned protocol-2259 block registry SHA-256 does not match",
     )?;
     if let Some(path) = report {
         let report: manifest::BlockManifest = serde_json::from_slice(&read(path)?)?;

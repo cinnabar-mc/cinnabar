@@ -1,9 +1,9 @@
-use bedrock_protocol_1_26_60::enums::{PersonaAnimatedTextureType, PersonaAnimationExpression};
-use bedrock_protocol_1_26_60::packets::PlayerList as PlayerListPacket;
-use bedrock_protocol_1_26_60::types::{
+use bedrock_protocol_1_26_70::enums::{PersonaAnimatedTextureType, PersonaAnimationExpression};
+use bedrock_protocol_1_26_70::packets::PlayerList as PlayerListPacket;
+use bedrock_protocol_1_26_70::types::{
     ActorUniqueID, AnimatedImageData, PlayerListData, SerializedSkinRef, SkinImage,
 };
-use bedrock_protocol_1_26_60::wire;
+use bedrock_protocol_1_26_70::wire;
 use protocol::{ActorEvent, PlayerListEntry, PlayerSkin, WorldEvent, into_world_event};
 
 #[test]

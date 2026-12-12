@@ -1,7 +1,8 @@
 `serverdefined` generates the canonical ranges for vanilla blocks admitted to a
 remote session only when the server supplies their definitions. It reads the
-active target, its projection manifest and the pinned behavior pack downloaded
-by `make assets`; source NBT and output registry must match their declared hashes.
+active target and its projection manifest, and takes the classification from the
+shared catalog's `registry.DefinitionOnly`; source NBT and output registry must
+match their declared hashes.
 
 From the repository root, verify the committed table with:
 

@@ -75,11 +75,17 @@ fn runtime_with_lang(extra: &str) -> UiRuntime {
 }
 
 fn texts(stack: &NetworkItemStack, identifier: &str) -> Vec<(String, [u8; 4])> {
-    tooltip_lines(&runtime(), stack, Some(identifier), None)
-        .into_iter()
-        .skip(1)
-        .map(|line| (line.text, line.color))
-        .collect()
+    tooltip_lines(
+        &runtime(),
+        &Default::default(),
+        stack,
+        Some(identifier),
+        None,
+    )
+    .into_iter()
+    .skip(1)
+    .map(|line| (line.text, line.color))
+    .collect()
 }
 
 #[test]
@@ -152,7 +158,7 @@ fn long_colour_lists_stop_after_the_bytes_the_label_shows() {
         named(out, 10, "FireworksItem");
         explosion(out, 0, &[1; 20_000], &[], false);
     });
-    let lines = tooltip_lines(&runtime, &star, Some(identifier), None);
+    let lines = tooltip_lines(&runtime, &Default::default(), &star, Some(identifier), None);
     let colors = &lines[2].text;
     let shown = ui::UiLimits::MAX_TEXT_BYTES;
     assert!(

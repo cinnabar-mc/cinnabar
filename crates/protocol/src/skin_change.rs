@@ -2,10 +2,10 @@
 
 use render_api::DEFAULT_SKIN_GEOMETRY_ENGINE_VERSION;
 
-use bedrock_protocol_1_26_60::enums::SkinArmSize;
-use bedrock_protocol_1_26_60::packets::{self, PlayerSkin};
-use bedrock_protocol_1_26_60::types::{SerializedSkin, SerializedSkinImage};
-use bedrock_protocol_1_26_60::wire;
+use bedrock_protocol_1_26_70::enums::SkinArmSize;
+use bedrock_protocol_1_26_70::packets::{self, PlayerSkin};
+use bedrock_protocol_1_26_70::types::{SerializedSkin, SerializedSkinImage};
+use bedrock_protocol_1_26_70::wire;
 use sha2::{Digest, Sha256};
 
 /// The built-in classic skin pack used by custom wide and slim models.

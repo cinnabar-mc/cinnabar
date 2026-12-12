@@ -7,8 +7,9 @@ use std::cmp::Ordering;
 /// Selected entity documents and their source paths, keyed by identifier.
 type SelectedDefinitions = BTreeMap<Box<str>, (Box<str>, Value)>;
 
+/// An engine version ordered by its numeric components, then its prerelease.
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct Version {
+pub struct Version {
     parts: [u16; 3],
     prerelease: Box<str>,
 }
@@ -138,10 +139,27 @@ fn ceiling(payloads: &SourcePayloads) -> Result<Version, AssetError> {
         });
     }
     // Manifest-less base-asset inputs use the compiler's pinned target engine.
+    target_engine_version()
+}
+
+/// The engine version of the pinned Bedrock target.
+pub fn target_engine_version() -> Result<Version, AssetError> {
     let target: Value =
         serde_json::from_str(include_str!("../../../../../assets/bedrock-target.json"))
             .map_err(|_| invalid("invalid Bedrock target manifest"))?;
     version(&target["game_version"]).ok_or_else(|| invalid("invalid target engine version"))
+}
+
+/// The minimum engine version a client entity document declares. `None` ranks below every
+/// version: the field is absent or unreadable, or the schema predates it.
+pub fn minimum_engine_version(document: &Value) -> Option<Version> {
+    let schema = document.get("format_version").and_then(version);
+    if schema.is_some_and(|schema| schema < Version::release([1, 8, 0])) {
+        return None;
+    }
+    animation::roots::description(document)?
+        .get("min_engine_version")
+        .and_then(version)
 }
 
 /// Loads installed entity documents by identifier using the pack's engine ceiling.
@@ -205,12 +223,7 @@ fn select_definitions(
             .get("identifier")
             .and_then(Value::as_str)
             .ok_or_else(|| invalid("client entity identifier is absent"))?;
-        let schema = definition.get("format_version").and_then(version);
-        let minimum = if schema.is_some_and(|schema| schema < Version::release([1, 8, 0])) {
-            None
-        } else {
-            description.get("min_engine_version").and_then(version)
-        };
+        let minimum = minimum_engine_version(&definition);
         if minimum > ceiling {
             continue;
         }

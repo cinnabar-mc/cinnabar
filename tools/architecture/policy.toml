@@ -55,18 +55,18 @@ ownership_record = "tools/localserver/testdata/player-preview-layers/README.md"
 
 # Generated metadata owned by assets, rather than runtime pack content.
 [[owned_artifacts]]
-path = "crates/assets/data/entity-facts-v2225.bin"
+path = "crates/assets/data/entity-facts-v2259.bin"
 ownership_record = "docs/architecture/workspace.md"
 
 [[owned_artifacts]]
-path = "crates/assets/data/item-facts-v2225.bin"
+path = "crates/assets/data/item-facts-v2259.bin"
 ownership_record = "docs/architecture/workspace.md"
 
 [[owned_artifacts]]
-path = "crates/assets/data/java-mapping-v2225.bin"
+path = "crates/assets/data/java-mapping-v2259.bin"
 ownership_record = "docs/architecture/workspace.md"
 
-# The vendored contract codec (`bedrock-protocol-1-26-60`) is a dependency of `protocol` only.
+# The vendored contract codec (`bedrock-protocol-1-26-70`) is a dependency of `protocol` only.
 [[vendored]]
 path = "crates/protocol/vendor/"
 ownership_record = "crates/protocol/vendor/UPSTREAM.md"
@@ -1524,13 +1524,13 @@ owners = [
     "crates/json-ui/src/vanilla.rs",
 ]
 vocabularies = [
-    { path = "crates/assets/data/vanilla-pack-vocabulary-1.26.60.tsv", column = 1 },
-    { path = "crates/protocol/data/retail_items_1_26_60.tsv", column = 1 },
-    { path = "crates/protocol/data/retail_actors_1_26_60.txt", column = 0 },
-    { path = "crates/protocol/data/retail_biomes_1_26_60.txt", column = 0 },
+    { path = "crates/assets/data/vanilla-pack-vocabulary-1.26.70.tsv", column = 1 },
+    { path = "crates/protocol/data/retail_items_1_26_70.tsv", column = 1 },
+    { path = "crates/protocol/data/retail_actors_1_26_70.txt", column = 0 },
+    { path = "crates/protocol/data/retail_biomes_1_26_70.txt", column = 0 },
     { path = "crates/protocol/data/item_tags_native.tsv", column = 0 },
 ]
-block_registries = ["crates/assets/data/block-registry-v2225.bin"]
+block_registries = ["crates/assets/data/block-registry-v2259.bin"]
 # The provisional PBR texture-name table stays: the pinned Java/Bedrock mapping has no texture
 # names, so it waits for a model-derived source (plan.md).
 baselines = [
@@ -1936,11 +1936,6 @@ reason = "Placement-state schema property names carried by the Experience wire c
 path = "crates/experience-runtime/src/protocol/visuals.rs"
 literal = "minecraft:vertical_half"
 reason = "Placement-state schema property names carried by the Experience wire contract."
-
-[[identifier_literal_exceptions]]
-path = "crates/inventory/src/inventory_ledger/item_roles.rs"
-literal = "filled_map"
-reason = "Legacy cartography map identities are absent from the pinned retail carrier; preserve the exact fallback until they can be admitted as item facts."
 
 [[identifier_literal_exceptions]]
 path = "crates/json-ui/src/anim.rs"

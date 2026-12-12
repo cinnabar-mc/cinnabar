@@ -133,7 +133,7 @@ func TestSessionConnectFixtureDecodes(t *testing.T) {
 	if err := json.Unmarshal(request.ClientData, &clientData); err != nil {
 		t.Fatal(err)
 	}
-	if request.Protocol != 2225 || request.Target == nil || *request.Target != (sessionTarget{Kind: "raknet", Value: "play.example.net:19132"}) ||
+	if request.Protocol != protocol.CurrentProtocol || request.Target == nil || *request.Target != (sessionTarget{Kind: "raknet", Value: "play.example.net:19132"}) ||
 		!request.ClientCache || clientData.DeviceOS != 7 || clientData.GameVersion != bridgecontract.GameVersion {
 		t.Fatalf("connect = %+v, client data = %+v", request, clientData)
 	}

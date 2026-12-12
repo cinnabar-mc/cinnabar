@@ -247,6 +247,8 @@ pub struct MenuRuntime {
     realm_leave: realm_leave::RealmLeaveUi,
     /// Discord join requests waiting for the host's answer.
     join_requests: join_requests::JoinRequestUi,
+    /// When the paced service pass next runs during play behind a hidden menu.
+    next_services_pass: Option<std::time::Instant>,
 }
 
 /// Session requests raised by menu actions, for the session controller to take.
@@ -670,6 +672,17 @@ impl MenuRuntime {
                 if index < self.servers.len() {
                     self.dialog = Some(MenuDialog::RemoveSaved(index));
                     self.focused = 0;
+                }
+            }
+            MenuAction::RemoveLicenseAccountDialog => {
+                if self.feeds.license_account && !self.over_world() {
+                    self.dialog = Some(MenuDialog::RemoveLicenseAccount);
+                    self.focused = 0;
+                }
+            }
+            MenuAction::ConfirmRemoveLicenseAccount => {
+                if self.dialog == Some(MenuDialog::RemoveLicenseAccount) {
+                    self.remove_license_account();
                 }
             }
             MenuAction::ConfirmRemoveSaved(index) => {

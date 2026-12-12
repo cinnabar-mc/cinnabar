@@ -317,7 +317,7 @@ fn exact_pinned_pack_renders_every_retail_spawn_egg() {
     let icons = compile_icon_assets(&pack, MANIFEST).unwrap();
     let catalog = RuntimeIconCatalog::decode(&icons.bytes).unwrap();
     let selector_facts: serde_json::Value =
-        serde_json::from_str(include_str!("../../../data/spawn-egg-selectors-v2225.json")).unwrap();
+        serde_json::from_str(include_str!("../../../data/spawn-egg-selectors-v2259.json")).unwrap();
     let selectors: Vec<(u32, String)> =
         serde_json::from_value(selector_facts["selectors"].clone()).unwrap();
     for (auxiliary, actor) in &selectors {
@@ -370,7 +370,7 @@ fn exact_pinned_pack_renders_every_retail_spawn_egg() {
         catalog.lookup("minecraft:npc_spawn_egg", 0),
         catalog.lookup("minecraft:spawn_egg", 51)
     );
-    let retail = include_str!("../../../../../protocol/data/retail_items_1_26_60.tsv");
+    let retail = include_str!("../../../../../protocol/data/retail_items_1_26_70.tsv");
     let mut egg_count = 0;
     for identifier in retail
         .lines()

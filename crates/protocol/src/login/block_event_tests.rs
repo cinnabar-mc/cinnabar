@@ -3,10 +3,10 @@
 use crate::raw_packet::decode_packet_raw;
 use bytes::Buf;
 
-use bedrock_protocol_1_26_60::packets::{
+use bedrock_protocol_1_26_70::packets::{
     BlockEvent, ClientboundMapItemData, ContainerOpen, OpenSign,
 };
-use bedrock_protocol_1_26_60::types::{ActorUniqueID, BlockPos};
+use bedrock_protocol_1_26_70::types::{ActorUniqueID, BlockPos};
 
 use super::*;
 use crate::{BlockEventEvent, MapDataEvent, OpenCommandBlockEvent, OpenSignEvent, WorldEvent};
@@ -155,8 +155,8 @@ fn creation_without_pixels_announces_an_unpainted_saved_map() {
 /// A `ContainerOpen` for `container_type` over `target_actor`.
 fn decode_container_open(container_type: u8, target_actor: i64) -> WorldEvent {
     let packet: Packet = crate::Packet::new(ContainerOpen {
-        container_id: bedrock_protocol_1_26_60::wire::U8(2),
-        container_type: bedrock_protocol_1_26_60::wire::U8(container_type),
+        container_id: bedrock_protocol_1_26_70::wire::U8(2),
+        container_type: bedrock_protocol_1_26_70::wire::U8(container_type),
         position: block_pos(2, -60, 0),
         target_actor_id: ActorUniqueID(target_actor),
     });

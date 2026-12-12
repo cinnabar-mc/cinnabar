@@ -300,7 +300,7 @@ fn vocabulary() -> &'static BTreeMap<&'static str, BTreeSet<&'static str>> {
     static VOCABULARY: OnceLock<BTreeMap<&str, BTreeSet<&str>>> = OnceLock::new();
     VOCABULARY.get_or_init(|| {
         let mut vocabulary = BTreeMap::<&str, BTreeSet<&str>>::new();
-        for row in include_str!("../../data/vanilla-pack-vocabulary-1.26.60.tsv").lines() {
+        for row in include_str!("../../data/vanilla-pack-vocabulary-1.26.70.tsv").lines() {
             let (domain, name) = row
                 .split_once('\t')
                 .expect("pack vocabulary rows are tabbed");
@@ -504,9 +504,15 @@ pub fn leather_sprite(path: &str) -> bool {
     }) else {
         return false;
     };
-    let facts = super::ItemFacts::builtin().expect("valid item facts");
-    facts
-        .by_identifier(&format!("minecraft:{stem}"))
+    leather_item(&format!("minecraft:{stem}"))
+}
+
+/// Whether `identifier` is a dyeable leather item, whose artwork the client tints with the
+/// stack's dye or the default leather colour.
+pub fn leather_item(identifier: &str) -> bool {
+    super::ItemFacts::builtin()
+        .expect("valid item facts")
+        .by_identifier(identifier)
         .is_some_and(|fact| fact.is_leather())
 }
 

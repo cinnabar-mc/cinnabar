@@ -1,0 +1,41 @@
+{
+  "schema": "cinnabar.block-projection.v2",
+  "game_version": "1.26.70",
+  "protocol": 2259,
+  "source": {
+    "module": "github.com/cinnabar-mc/protocolgen/generated/data",
+    "source_lock_sha256": "40ed49821902dd2c8112c293f139e9f2aefa351f1d37daa8076d1a15fc418e16",
+    "cloudburst_ref": "9a8789872e1d6137a301b190b453cb3b358eff6d"
+  },
+  "allowlist": {
+    "path": "crates/protocol/data/retail_items_1_26_70.tsv",
+    "sha256": "360ce4ceddea9cc33cfd5cd35c95e7ddd03a8779917c101b5eaade44a75be418"
+  },
+  "projection": {
+    "states": 25047,
+    "legacy_exact_states": 15882,
+    "authored_states": 24,
+    "legacy_reduced_states": 5408,
+    "twin_states": 3069,
+    "twin_names": 149,
+    "twin_fingerprint": "c970659cf348ebd79282745a1d586c8d542ec725d7ee5cd924bbbcbf193712c3",
+    "unresolved_retail": [
+      "minecraft:disc_press",
+      "minecraft:ice_crystal",
+      "minecraft:icicle"
+    ],
+    "denied_count": 484,
+    "denied_fingerprint": "0de7868b94d0ee99a2452aaf75b3a0cea5f4bbf46681c5c2ac14d14fee65dba9",
+    "education_states": 180
+  },
+  "output": {
+    "format": "BREG1005",
+    "path": "crates/assets/data/block-registry-v2259.bin",
+    "sha256": "958b1b6d5a4c3c35bba00c2ac18fdb1a6ad8e25345d8f98829e7a2c092028555"
+  },
+  "light": {
+    "format": "LREG1001",
+    "path": "crates/assets/data/block-light-registry-v2259.bin",
+    "sha256": "78fb25f5ff7a87772d7c01337d481b0829844bb5fcca953a319faa0f54195884"
+  }
+}

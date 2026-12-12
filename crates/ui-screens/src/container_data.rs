@@ -606,6 +606,11 @@ pub(crate) fn collection_len(
         (Some(WindowKind::Storage), "container_items") => {
             ledger.storage_slot_count().unwrap_or(0).min(cells)
         }
+        (Some(WindowKind::VirtualContainer), collection)
+            if collection == json_ui::vanilla::Collection::VirtualContainerItems.as_str() =>
+        {
+            ledger.storage_slot_count().unwrap_or(0).min(cells)
+        }
         (Some(WindowKind::Horse), "container_items") => ledger
             .storage_slot_count()
             .map_or(0, |count| count.saturating_sub(2))

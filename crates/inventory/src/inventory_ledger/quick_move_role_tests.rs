@@ -140,7 +140,7 @@ fn registered_filled_maps_admit_manual_and_quick_move_offhand_placement() {
         assets::facts::ItemFacts::builtin()
             .unwrap()
             .by_identifier(identifier)
-            .is_none()
+            .is_some()
     );
     let mut entry = registered("minecraft:empty_map");
     entry.identifier = identifier.into();

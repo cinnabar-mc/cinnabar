@@ -13,13 +13,17 @@ mod search_field;
 
 /// UIKit supplies Return as text without a physical key; repeats must not submit it.
 #[test]
-fn uikit_return_sends_chat_once_and_ignores_repeats() {
-    let key = KeyCode::Unidentified(bevy::input::keyboard::NativeKeyCode::Unidentified);
-    for newline in ["\n", "\r"] {
+fn return_sends_chat_once_and_ignores_repeats() {
+    let unidentified = KeyCode::Unidentified(bevy::input::keyboard::NativeKeyCode::Unidentified);
+    for (key, newline) in [
+        (unidentified, "\n"),
+        (unidentified, "\r"),
+        (KeyCode::Enter, "\r"),
+    ] {
         let mut h = Harness::new();
         h.press(KeyCode::KeyT, None);
-        h.press(key, Some("Hello 世界"));
-        h.release(key);
+        h.press(unidentified, Some("Hello 世界"));
+        h.release(unidentified);
         assert_eq!(h.text(), "Hello 世界");
         h.app.world_mut().write_message(KeyboardInput {
             key_code: key,
@@ -38,6 +42,7 @@ fn uikit_return_sends_chat_once_and_ignores_repeats() {
         h.app.update();
         let runtime = h.app.world().resource::<UiRuntimeResource>();
         assert!(!runtime.chat_focused());
+        assert!(!runtime.text_entry_focused());
         assert_eq!(runtime.pending_chat_sends().len(), 1);
         assert_eq!(
             runtime.pending_chat_sends()[0].message.as_ref(),

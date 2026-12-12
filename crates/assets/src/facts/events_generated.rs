@@ -89,6 +89,8 @@ particle_effects! {
     FireflyParticle => "firefly_particle",
     FishHookParticle => "fish_hook_particle",
     FishPosParticle => "fish_pos_particle",
+    FreezingAmbient => "freezing_ambient",
+    FreezingEmitter => "freezing_emitter",
     GeyserBase => "geyser_base",
     GeyserPlume => "geyser_plume",
     GeyserPoof => "geyser_poof",

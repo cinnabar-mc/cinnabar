@@ -1,7 +1,7 @@
 //! Effective item facts admitted once for each negotiated registry.
 
 use assets::{
-    facts::{FILLED_MAP_IDENTIFIER, ItemFact, ItemFacts, ItemTraits, ItemUseAnimationFact},
+    facts::{ItemFact, ItemFacts, ItemTraits, ItemUseAnimationFact},
     item::{
         armour::{ItemArmour, ItemArmourSlot},
         durability::ItemDurability,
@@ -170,10 +170,6 @@ fn resolve(
     if let Some(pinned_fact) = pinned_fact {
         fact.allow_off_hand = pinned_fact.allow_off_hand;
         fact.offhand_provisional = pinned_fact.offhand_provisional;
-    } else if entry.identifier.as_ref() == FILLED_MAP_IDENTIFIER {
-        // Preserve admission for registered native maps outside the retail census.
-        fact.allow_off_hand = Some(true);
-        fact.offhand_provisional = true;
     }
     fact.max_stack_size = super::inventory_ledger::registry::entry_capacity_with_base(
         entry,

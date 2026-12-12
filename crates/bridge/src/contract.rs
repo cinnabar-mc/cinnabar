@@ -108,10 +108,10 @@ pub const RELAY_EVENT_CONNECT: &str = "connect";
 pub const RELAY_EVENT_ERROR: &str = "error";
 
 /// Game version reported by the client.
-pub const GAME_VERSION: &str = "1.26.60";
+pub const GAME_VERSION: &str = "1.26.70";
 
 /// Dedicated server version used by integration fixtures.
-pub const BDS_VERSION: &str = "1.26.60.6";
+pub const BDS_VERSION: &str = "1.26.70.3";
 
 /// Default port for an addressed Bedrock server.
 pub const DEFAULT_BEDROCK_PORT: u16 = 19132;

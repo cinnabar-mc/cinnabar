@@ -39,6 +39,9 @@ pub const ELYTRA_IDENTIFIER: &str = "minecraft:elytra";
 /// Read-only book identity retained outside the pinned retail census.
 pub(super) const WRITTEN_BOOK_IDENTIFIER: &str = "minecraft:written_book";
 
+/// Canonical wolf armour identity, the only animal armour without a material.
+const WOLF_ARMOR_IDENTIFIER: &str = "minecraft:wolf_armor";
+
 /// Native filled-map identity used for session admission outside the retail census.
 pub const FILLED_MAP_IDENTIFIER: &str = "minecraft:filled_map";
 /// Canonical empty bucket identity; legacy filled variants carry nonzero metadata.
@@ -198,6 +201,22 @@ pub enum ItemTier {
     Netherite,
 }
 
+impl ItemTier {
+    /// Destroy speed of a tool of this material, shown as its efficiency and used by mining.
+    #[must_use]
+    pub const fn destroy_speed(self) -> u32 {
+        match self {
+            Self::Wood => 2,
+            Self::Stone => 4,
+            Self::Copper => 5,
+            Self::Iron => 6,
+            Self::Diamond => 8,
+            Self::Netherite => 9,
+            Self::Gold => 12,
+        }
+    }
+}
+
 /// The tooltip naming and duration route for an admitted potion item.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -251,6 +270,18 @@ impl ArmourMaterial {
         })
     }
 
+    /// Horse and nautilus armour points, measured with entity attacks in Bedrock 26.60.6.
+    const fn mount_protection(self) -> u32 {
+        match self {
+            Self::Leather => 3,
+            Self::Copper => 4,
+            Self::Iron => 5,
+            Self::Gold => 7,
+            Self::Diamond => 11,
+            Self::Netherite => 19,
+        }
+    }
+
     /// Gives the native armour arrays one material-to-index mapping.
     const fn texture_index(self) -> u8 {
         match self {
@@ -260,6 +291,16 @@ impl ArmourMaterial {
             Self::Diamond => 4,
             Self::Copper => 5,
             Self::Netherite => 6,
+        }
+    }
+
+    /// Toughness and tenths of full knockback resistance each piece of player or mount armour adds.
+    #[must_use]
+    pub const fn toughness_and_knockback_resistance(self) -> (u32, u32) {
+        match self {
+            Self::Diamond => (2, 0),
+            Self::Netherite => (3, 1),
+            Self::Leather | Self::Iron | Self::Gold | Self::Copper => (0, 0),
         }
     }
 
@@ -365,6 +406,54 @@ impl ItemFact {
             self.armour_material
                 .or_else(|| self.tier.and_then(ArmourMaterial::from_tier))
         }
+    }
+
+    /// The material of an item worn as player armour or an animal's armour, `None` for
+    /// tools and weapons that merely share a tier.
+    pub fn equipment_material(&self) -> Option<ArmourMaterial> {
+        if self.armour_slot.is_some() || self.armour_material.is_some() {
+            self.armor_material()
+        } else {
+            None
+        }
+    }
+
+    /// Melee damage a vanilla weapon or tool adds to the player's base attack of 1, `None` for
+    /// other items and unknown materials.
+    pub fn attack_damage(&self) -> Option<u32> {
+        let wooden = match self.traits {
+            traits if traits.contains(ItemTraits::TRIDENT) => return Some(8),
+            traits if traits.contains(ItemTraits::MACE) => return Some(5),
+            traits if traits.contains(ItemTraits::SWORD) => 4,
+            traits if traits.contains(ItemTraits::AXE) => 3,
+            traits if traits.contains(ItemTraits::PICKAXE) => 2,
+            traits if traits.contains(ItemTraits::HOE) => 2,
+            traits if traits.contains(ItemTraits::SPEAR) => 1,
+            traits if traits.contains(ItemTraits::SHOVEL) => 1,
+            _ => return None,
+        };
+        let material = match self.tier? {
+            ItemTier::Wood | ItemTier::Gold => 0,
+            ItemTier::Stone | ItemTier::Copper => 1,
+            ItemTier::Iron => 2,
+            ItemTier::Diamond => 3,
+            ItemTier::Netherite => 4,
+        };
+        Some(wooden + material)
+    }
+
+    /// Armour points for player equipment and horse, nautilus and wolf armour.
+    /// `identifier` is this fact's own item; wolf armour has no material to look up.
+    pub fn equipment_protection(&self, identifier: &str) -> Option<u32> {
+        if identifier == WOLF_ARMOR_IDENTIFIER {
+            return Some(11);
+        }
+        if self.armour_slot.is_none()
+            && let Some(material) = self.armour_material
+        {
+            return Some(material.mount_protection());
+        }
+        self.armour.protection()
     }
 
     /// Preserves the native armour texture order; unresolved materials use slot zero.
@@ -506,6 +595,99 @@ mod presentation_tests {
                 record.fact.roles.contains(ContainerRoles::LOOM_BANNER),
                 record.identifier.as_ref() == "minecraft:banner"
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod equipment_tests {
+    use super::*;
+
+    fn material(identifier: &str) -> Option<ArmourMaterial> {
+        super::super::ItemFacts::builtin()
+            .unwrap()
+            .by_identifier(identifier)?
+            .equipment_material()
+    }
+
+    fn attack_damage(identifier: &str) -> Option<u32> {
+        super::super::ItemFacts::builtin()
+            .unwrap()
+            .by_identifier(identifier)?
+            .attack_damage()
+    }
+
+    /// Bedrock's per-material melee table, minus the player's base attack of 1.
+    #[test]
+    fn tools_and_weapons_add_their_bedrock_damage_by_material() {
+        let tiers = [
+            ("wooden", [4, 3, 1, 2, 1, 2]),
+            ("golden", [4, 3, 1, 2, 1, 2]),
+            ("stone", [5, 4, 2, 3, 2, 3]),
+            ("copper", [5, 4, 2, 3, 2, 3]),
+            ("iron", [6, 5, 3, 4, 3, 4]),
+            ("diamond", [7, 6, 4, 5, 4, 5]),
+            ("netherite", [8, 7, 5, 6, 5, 6]),
+        ];
+        let families = ["sword", "axe", "spear", "pickaxe", "shovel", "hoe"];
+        for (tier, expected) in tiers {
+            for (family, expected) in families.iter().zip(expected) {
+                let identifier = format!("minecraft:{tier}_{family}");
+                assert_eq!(attack_damage(&identifier), Some(expected), "{identifier}");
+            }
+        }
+        assert_eq!(attack_damage("minecraft:trident"), Some(8));
+        assert_eq!(attack_damage("minecraft:mace"), Some(5));
+    }
+
+    #[test]
+    fn other_items_add_no_attack_damage() {
+        for identifier in [
+            "minecraft:stick",
+            "minecraft:bow",
+            "minecraft:shears",
+            "minecraft:iron_helmet",
+            "minecraft:fishing_rod",
+        ] {
+            assert_eq!(attack_damage(identifier), None, "{identifier}");
+        }
+    }
+
+    #[test]
+    fn toughness_and_knockback_resistance_follow_the_material() {
+        for (material, toughness, knockback) in [
+            (ArmourMaterial::Leather, 0, 0),
+            (ArmourMaterial::Iron, 0, 0),
+            (ArmourMaterial::Gold, 0, 0),
+            (ArmourMaterial::Copper, 0, 0),
+            (ArmourMaterial::Diamond, 2, 0),
+            (ArmourMaterial::Netherite, 3, 1),
+        ] {
+            assert_eq!(
+                material.toughness_and_knockback_resistance(),
+                (toughness, knockback),
+                "{material:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn equipment_material_covers_worn_armour_and_mount_armour_but_not_tools() {
+        for (identifier, expected) in [
+            ("minecraft:diamond_helmet", ArmourMaterial::Diamond),
+            ("minecraft:netherite_boots", ArmourMaterial::Netherite),
+            ("minecraft:diamond_horse_armor", ArmourMaterial::Diamond),
+            ("minecraft:netherite_horse_armor", ArmourMaterial::Netherite),
+            ("minecraft:diamond_nautilus_armor", ArmourMaterial::Diamond),
+            (
+                "minecraft:netherite_nautilus_armor",
+                ArmourMaterial::Netherite,
+            ),
+        ] {
+            assert_eq!(material(identifier), Some(expected), "{identifier}");
+        }
+        for identifier in ["minecraft:diamond_sword", "minecraft:netherite_pickaxe"] {
+            assert_eq!(material(identifier), None, "{identifier}");
         }
     }
 }

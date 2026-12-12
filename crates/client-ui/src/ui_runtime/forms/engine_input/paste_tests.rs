@@ -194,3 +194,14 @@ fn control_with_alt_still_types_a_layouts_characters() {
         None
     );
 }
+
+/// UIKit supplies Return as text without a physical key.
+#[test]
+fn software_return_types_like_enter() {
+    for text in ["\n", "\r"] {
+        assert_eq!(
+            typed_text(KeyboardKey::Unidentified, Some(text), false),
+            typed_text(KeyboardKey::Enter, None, false)
+        );
+    }
+}

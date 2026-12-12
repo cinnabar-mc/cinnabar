@@ -9,12 +9,12 @@
 //! those payloads; the movement snapshot itself stays a pure movement
 //! record.
 
-use bedrock_protocol_1_26_60::enums::{ItemUseInventoryTransactionActionType, PlayerActionType};
-use bedrock_protocol_1_26_60::types::{
+use bedrock_protocol_1_26_70::enums::{ItemUseInventoryTransactionActionType, PlayerActionType};
+use bedrock_protocol_1_26_70::types::{
     BlockPos, ItemStackLegacyRequestID, PackedItemUseLegacyInventoryTransaction,
     PlayerBlockActionData,
 };
-use bedrock_protocol_1_26_60::wire;
+use bedrock_protocol_1_26_70::wire;
 use thiserror::Error;
 
 use crate::interaction::{
