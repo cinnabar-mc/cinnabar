@@ -4,6 +4,9 @@ Package `policy` lets any Go server turn off Cinnabar client features, mod modul
 and mods for a player. It uses only the standard library and works with any
 Bedrock server that can send a `ScriptMessage`.
 
+No Cinnabar client applies these policies yet. Clients without policy support ignore
+the messages, so sending one has no effect on them.
+
 ```sh
 go get github.com/cinnabar-mc/cinnabar/sdks/go@<commit>
 ```
@@ -36,7 +39,6 @@ err = sender.Clear() // when the match ends
   anything on.
 - There is no reply. The SDK does not detect Cinnabar, list a player's mods or
   confirm that a policy was applied, so do not treat it as anticheat.
-- Cinnabar versions without policy support ignore these messages.
 - A `Sender` numbers its messages from 1. If several processes write to the same
   client connection, such as servers behind a proxy, let one of them own the
   `Sender`.
