@@ -188,7 +188,7 @@ fn registered_filled_maps_admit_manual_and_quick_move_offhand_placement() {
 fn component_based_arrow_admits_manual_and_quick_move_offhand_placement() {
     let mut entry = registered("minecraft:arrow");
     entry.component_based = true;
-    entry.version = protocol::ItemRegistryVersion::DataDriven;
+    entry.version = protocol::ItemRegistryVersion::None;
     assert!(entry.components.is_none() && entry.canonical_empty_component_data);
     assert_offhand_placement(&entry);
 }
