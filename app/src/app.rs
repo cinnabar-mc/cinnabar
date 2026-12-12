@@ -597,7 +597,7 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     crate::frame_pacing::display_link::install(&mut app);
     #[cfg(target_os = "android")]
-    crate::frame_pacing::android_display_rate::install(&mut app);
+    app.add_systems(Last, crate::platform_display::forward_frame_rate_limit);
     #[cfg(target_os = "macos")]
     crate::frame_pacing::macos_presentation::install(&mut app);
     app.add_systems(Update, crate::window_icon::apply);
