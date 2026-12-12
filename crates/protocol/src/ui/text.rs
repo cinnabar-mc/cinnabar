@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use bedrock_protocol_1_26_70::enums::{TextPacketType, TitleType};
-use bedrock_protocol_1_26_70::packets::{SetTitle, Text};
+use bedrock_protocol_1_26_70::packets::{Chat, SetTitle, Text};
 use bedrock_protocol_1_26_70::types::TextData;
 use bedrock_protocol_1_26_70::wire;
 
@@ -144,6 +144,63 @@ pub(crate) fn normalize_text(packet: Text) -> Result<UiEvent, UiPacketError> {
         }),
         None => UiEvent::Text(event),
     })
+}
+
+/// Normalizes a Managed Chat packet onto the authored chat row a Text chat message produces:
+/// the signed author name as the source and the message text that the feed presents under it.
+/// The server's optional formatting wraps each part around the signed name and message. The
+/// redacted form is shown when the Chat Service supplied one; an empty redaction means nothing
+/// needed redacting, so the scanned text stands. A message with no resolved author name shows
+/// without a source. Signature verification, room visibility and signing outbound messages are
+/// separate incomplete work; see `plan.md`.
+pub(crate) fn normalize_chat(packet: Chat) -> Result<UiEvent, UiPacketError> {
+    let signed = packet.signed_chat;
+    let scanned = bounded_message(signed.scan_text)?;
+    let redacted = bounded_message(signed.redacted_text)?;
+    let text = if redacted.is_empty() {
+        scanned
+    } else {
+        redacted
+    };
+    let (name_prefix, name_postfix, message_prefix, message_postfix) = match packet.formatting {
+        Some(formatting) => (
+            formatting_part(formatting.name_prefix)?,
+            formatting_part(formatting.name_postfix)?,
+            formatting_part(formatting.message_prefix)?,
+            formatting_part(formatting.message_postfix)?,
+        ),
+        None => (Arc::from(""), Arc::from(""), Arc::from(""), Arc::from("")),
+    };
+    let author = bounded_text(signed.author_name)?;
+    let source = if author.is_empty() {
+        None
+    } else {
+        Some(Arc::from(format!("{name_prefix}{author}{name_postfix}")))
+    };
+    let message = if message_prefix.is_empty() && message_postfix.is_empty() {
+        text
+    } else {
+        Arc::from(format!("{message_prefix}{text}{message_postfix}"))
+    };
+    Ok(UiEvent::Text(TextEvent {
+        category: TextCategory::Authored,
+        kind: TextKind::Chat,
+        needs_translation: false,
+        source,
+        message,
+        parameters: Arc::from([]),
+        xuid: bounded_text(signed.sender_id)?,
+        platform_chat_id: Arc::from(""),
+        filtered_message: None,
+    }))
+}
+
+/// A formatting decoration's text, empty when the server sent none for that part.
+fn formatting_part(value: Option<wire::Str>) -> Result<Arc<str>, UiPacketError> {
+    match value {
+        Some(value) => bounded_text(value),
+        None => Ok(Arc::from("")),
+    }
 }
 
 fn unknown_text_type(value: u8) -> UiPacketError {

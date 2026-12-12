@@ -353,6 +353,7 @@ world_packets! {
         WorldEvent::Abilities(crate::permissions::normalize_abilities(packet.data))
     },
     Text(packet) => WorldEvent::Ui(normalize_text(packet)?),
+    Chat(packet) => WorldEvent::Ui(crate::ui::normalize_chat(packet)?),
     DeathInfo(packet) => WorldEvent::Ui(crate::ui::normalize_death_info(packet)?),
     CommandOutput(packet) => WorldEvent::Ui(crate::ui::normalize_command_output(packet)?),
     SetTitle(packet) => WorldEvent::Ui(normalize_title(*packet)?),
