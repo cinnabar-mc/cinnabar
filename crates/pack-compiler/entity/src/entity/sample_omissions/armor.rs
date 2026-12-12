@@ -172,8 +172,10 @@ pub(super) fn missing_baby_bindings<'a>(
             let description = &mut document["minecraft:attachable"]["description"];
             description["identifier"] = Value::String(identifier.clone());
             description["item"] = serde_json::json!({(item): BABY_CONDITION});
-            description["geometry"]["default"] =
-                Value::String(format!("{}{piece}", assets::BABY_ARMOUR_GEOMETRY));
+            description["geometry"]["default"] = Value::String(format!(
+                "{}{piece}",
+                assets::equipment::BABY_ARMOUR_GEOMETRY
+            ));
             description["textures"]["default"] = Value::String(texture);
             Some((generated_source(&identifier), document))
         })

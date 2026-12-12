@@ -861,7 +861,7 @@ fn accepts_trim(item: &WornItem, binding: &assets::EquipmentBinding) -> bool {
         && !binding
             .geometry
             .identifier
-            .starts_with(assets::BABY_ARMOUR_GEOMETRY)
+            .starts_with(assets::equipment::BABY_ARMOUR_GEOMETRY)
 }
 
 #[cfg(test)]
