@@ -15,7 +15,7 @@ pub fn definitions() -> Value {
             "t": { "type": "number", "description": "Seconds of game time after the path starts" },
             "position": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
             "yaw": { "type": "number", "description": "Bedrock yaw in degrees (0 faces +Z/south, 90 faces -X/west)" },
-            "pitch": { "type": "number", "description": "Degrees; positive looks down" },
+            "pitch": { "type": "number", "description": "Bedrock pitch in degrees; positive looks down, negative up, clamped to ±89.9. This is the camera aim, not the additive picture tilt in state.view_tilt.pitch_degrees." },
             "fov": { "type": "number", "description": "Field of view in degrees; omitted keeps the player's" },
             "easing": { "enum": ["linear", "ease_in", "ease_out", "ease_in_out", "step"] }
         },
@@ -42,6 +42,15 @@ pub fn definitions() -> Value {
         "inputSchema": { "type": "object", "properties": {
             "kind": { "type": "string", "enum": ["panic", "access_violation", "stack_overflow", "abort"] }
         }, "required": ["kind"], "additionalProperties": false }
+    });
+    let look_at = json!({
+        "name": "look_at",
+        "description": "Aim the player's view at a target without choosing an angle sign. Give exactly one of unique_id (an actor from state.actors) or position ([x, y, z] in world coordinates, e.g. a block); the client resolves the eye position and Bedrock yaw/pitch in degrees (pitch positive looks down, negative up, ±89.9). Returns the resolved angles and target. Raw input.look stays available for testing the angle convention itself; see docs/reference/angle-conventions.md.",
+        "inputSchema": { "type": "object", "properties": {
+            "unique_id": { "type": "integer", "description": "Unique id of a tracked actor reported by state.actors" },
+            "position": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3, "description": "Absolute world [x, y, z] target" },
+            "frames": { "type": "integer", "description": "Turn over this many frames (0 snaps)" }
+        }, "oneOf": [{ "required": ["unique_id"] }, { "required": ["position"] }], "additionalProperties": false }
     });
     json!([
         {
@@ -84,8 +93,9 @@ pub fn definitions() -> Value {
                 "scroll": { "type": "object", "properties": { "x": { "type": "number" }, "y": { "type": "number" }, "pixels": { "type": "boolean" } }, "required": ["y"], "additionalProperties": false, "description": "One wheel delta in lines, or window-logical pixels when pixels is true. Positive y scrolls up." },
                 "cursor": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "Logical window coordinates for menu clicks and dragging; does not move the OS pointer." },
                 "text": { "type": "string", "description": "Insert text into the focused editor through keyboard messages." },
-                "look": { "type": "object", "properties": {
-                    "yaw": { "type": "number" }, "pitch": { "type": "number" },
+                "look": { "type": "object", "description": "Raw Bedrock view angles in degrees; pitch positive looks down, negative up, clamped to ±89.9. Use look_at for aiming at a target without choosing a sign.", "properties": {
+                    "yaw": { "type": "number", "description": "Bedrock yaw in degrees (0 faces +Z/south, 90 faces -X/west)" },
+                    "pitch": { "type": "number", "description": "Bedrock pitch in degrees; positive looks down, negative up, clamped to ±89.9. This aims the view; it is not the additive picture tilt in state.view_tilt.pitch_degrees." },
                     "relative": { "type": "boolean" }, "frames": { "type": "integer", "description": "Turn over this many frames (0 snaps)" }
                 }, "required": ["yaw", "pitch"] },
                 "release_all": { "type": "boolean" },
@@ -151,7 +161,7 @@ pub fn definitions() -> Value {
         crash,
         {
             "name": "state",
-            "description": "Position, rotation (Bedrock degrees), health, dimension, loaded chunk columns, nearby actors (nearest first), screen stack, menu, sign-in status (signed_in, checking or signed_out), camera and recording status, and game time.",
+            "description": "Position, rotation (Bedrock view angles in degrees: yaw 0 faces +Z/south, +90 faces -X/west; pitch positive looks down, negative up, clamped to ±89.9), health, dimension, loaded chunk columns, nearby actors (nearest first), screen stack, menu, sign-in status (signed_in, checking or signed_out), camera and recording status, and game time. view_angles_bedrock_degrees aliases rotation; aim_forward is the unit forward vector derived from it. tilt_pitch_up_degrees aliases view_tilt.pitch_degrees: an additive picture tilt in degrees with pitch positive up, not the camera aim; do not read it as a heading. See docs/reference/angle-conventions.md.",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
@@ -191,6 +201,7 @@ pub fn definitions() -> Value {
             "name": "quit",
             "description": "Ask the client to exit (killing it after a grace period) and stop any local server this session started.",
             "inputSchema": { "type": "object", "properties": {} }
-        }
+        },
+        look_at
     ])
 }
