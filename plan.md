@@ -2275,7 +2275,9 @@ Flathub submission remain incomplete.
   Android and iOS start with one coverage sample, as Bedrock does on its Mobile platform type, and
   read physical memory so the render-distance levels and resource-pack memory tiers use the
   device's RAM. Android raises the main, render and frame-worker threads, starts threads they spawn
-  at normal priority and lowers lighting workers. On Mobile, Bedrock halves the rendered distance
+  at normal priority and lowers lighting workers. Android asks for the panel's highest refresh rate
+  at its current resolution; the request ignores a lower frame-rate limit the player chose, and
+  displayed cadence, heat and battery use at 90 to 144 Hz are unmeasured on phones. On Mobile, Bedrock halves the rendered distance
   while the top screen shows a menu; that is not implemented because terrain drawing does not yet
   stop at the rendered distance, so only fog would move. Bedrock's dynamic resolution is
   unverified outside Vibrant Visuals. Physical-phone performance acceptance remains incomplete.

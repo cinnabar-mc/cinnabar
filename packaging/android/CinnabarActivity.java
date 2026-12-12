@@ -10,7 +10,6 @@ import android.view.Display;
 import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import java.util.HashSet;
@@ -45,7 +44,6 @@ public final class CinnabarActivity extends NativeActivity {
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT));
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
         immersiveMode = new ImmersiveMode(getWindow());
-        requestHighestRefreshRate();
         final View decor = getWindow().getDecorView();
         decor.setOnApplyWindowInsetsListener((view, insets) -> {
             updateWindowGeometry(decor, insets);
@@ -128,8 +126,8 @@ public final class CinnabarActivity extends NativeActivity {
         super.onWindowFocusChanged(hasFocus);
         // Android releases pointer capture when the window loses focus.
         if (hasFocus) {
-            requestHighestRefreshRate();
             applyPointerCapture();
+            requestHighestRefreshRate();
         } else {
             clearHeldMouseButtons();
         }
@@ -217,37 +215,24 @@ public final class CinnabarActivity extends NativeActivity {
         return safeAreaInsets;
     }
 
-    @SuppressWarnings("deprecation")
+    /**
+     * Asks Android to run the display at its highest refresh rate for the current resolution.
+     * The system may still choose a lower rate, as in battery saver.
+     */
     private void requestHighestRefreshRate() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
-            return;
-        }
-        final Window window = getWindow();
-        final Display display = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-                ? getDisplay()
-                : getWindowManager().getDefaultDisplay();
-        if (window == null || display == null) {
-            return;
-        }
+        final Display display = getWindowManager().getDefaultDisplay();
         final Display.Mode current = display.getMode();
-        final Display.Mode[] modes = display.getSupportedModes();
-        if (current == null || modes == null) {
-            return;
-        }
-        Display.Mode best = current;
-        for (Display.Mode mode : modes) {
+        float highest = current.getRefreshRate();
+        for (Display.Mode mode : display.getSupportedModes()) {
             if (mode.getPhysicalWidth() == current.getPhysicalWidth()
-                    && mode.getPhysicalHeight() == current.getPhysicalHeight()
-                    && mode.getRefreshRate() > best.getRefreshRate()) {
-                best = mode;
+                    && mode.getPhysicalHeight() == current.getPhysicalHeight()) {
+                highest = Math.max(highest, mode.getRefreshRate());
             }
         }
-        final WindowManager.LayoutParams params = window.getAttributes();
-        if (params.preferredDisplayModeId != best.getModeId()
-                || params.preferredRefreshRate != best.getRefreshRate()) {
-            params.preferredDisplayModeId = best.getModeId();
-            params.preferredRefreshRate = best.getRefreshRate();
-            window.setAttributes(params);
+        final WindowManager.LayoutParams attributes = getWindow().getAttributes();
+        if (attributes.preferredRefreshRate != highest) {
+            attributes.preferredRefreshRate = highest;
+            getWindow().setAttributes(attributes);
         }
     }
 
