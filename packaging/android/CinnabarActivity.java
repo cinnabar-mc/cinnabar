@@ -213,6 +213,11 @@ public final class CinnabarActivity extends NativeActivity {
         return safeAreaInsets;
     }
 
+    /** Lets native menus cap their frame rate at the refresh rate of this activity's display. */
+    public int displayRefreshMillihertz() {
+        return Math.round(getWindowManager().getDefaultDisplay().getRefreshRate() * 1000);
+    }
+
     @Override protected void onDestroy() {
         if (inputDeviceListener != null) {
             final InputManager im = (InputManager) getSystemService(INPUT_SERVICE);
