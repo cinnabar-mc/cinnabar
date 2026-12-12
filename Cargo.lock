@@ -2294,6 +2294,7 @@ dependencies = [
  "glam",
  "image",
  "inventory 0.1.31",
+ "jni 0.21.1",
  "json-ui",
  "launcher",
  "launcher-host",
