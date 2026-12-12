@@ -4,6 +4,9 @@ use client_ui::ui_runtime::UiRuntime;
 use {super::*, client_presentation::camera::AutoFly};
 
 use launcher::menu::settings_options::BindingId;
+
+mod form_touch;
+
 /// Builds the production focus/capture boundary without a windowing plugin or OS input.
 pub(super) fn focus_app() -> (App, Entity) {
     let mut app = App::new();
@@ -965,12 +968,14 @@ fn text_typed_after_a_click_in_one_frame_reaches_the_clicked_field() {
         .take_client_packet()
         .map(|packet| protocol::encode(&packet).unwrap());
     let expected = data_store_update_packet(&DataStoreUpdate {
-        store: protocol::ddui::SCRIPT_STORE.into(),
-        property: ScriptedScreen::CustomForm.property(Some(7)).into(),
-        path: "layout[6].text".into(),
+        variable_name: format!(
+            "{}.{}.layout[6].text",
+            protocol::ddui::SCRIPT_STORE,
+            ScriptedScreen::CustomForm.property(Some(7)),
+        )
+        .into(),
         value: DataPrimitive::String("hellox".into()),
-        property_update_count: 1,
-        path_update_count: 1,
+        update_count: 2,
     });
     assert_eq!(sent, Some(protocol::encode(&expected).unwrap()));
 }
@@ -1155,14 +1160,16 @@ fn a_slider_drag_within_one_frame_writes_its_release_position() {
     .collect();
     let value = |value, count| {
         protocol::encode(&data_store_update_packet(&DataStoreUpdate {
-            store: protocol::ddui::SCRIPT_STORE.into(),
-            property: ScriptedScreen::CustomForm.property(Some(7)).into(),
-            path: "layout[4].value".into(),
+            variable_name: format!(
+                "{}.{}.layout[4].value",
+                protocol::ddui::SCRIPT_STORE,
+                ScriptedScreen::CustomForm.property(Some(7)),
+            )
+            .into(),
             value: DataPrimitive::Number(value),
-            property_update_count: 1,
-            path_update_count: count,
+            update_count: count,
         }))
         .unwrap()
     };
-    assert_eq!(sent, [value(0.0, 1), value(10.0, 2)]);
+    assert_eq!(sent, [value(0.0, 2), value(10.0, 3)]);
 }

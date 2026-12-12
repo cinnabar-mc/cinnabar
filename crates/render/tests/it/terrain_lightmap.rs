@@ -81,7 +81,7 @@ fn terrain_fragments_sample_interpolated_levels_not_interpolated_light_rgb() {
         &meshing::biome_lattice::query_table_words(),
         wgpu::BufferUsages::UNIFORM,
     );
-    let mut atmosphere = [0.0; 36];
+    let mut atmosphere = [0.0; 40];
     atmosphere[20] = 100.0;
     let atmosphere = gpu.buffer(&atmosphere, wgpu::BufferUsages::UNIFORM);
     let mut table = render_model::LightmapInputs::default().build();
@@ -256,8 +256,7 @@ const MODEL_VERTEX: &str = r#"
     out.native_light_levels = terrain_light_levels(witness_sample(corner));
     out.native_ao_face = 1.0;
     out.tint_gamma = vec3(1.0);
-    out.visibility.y = 1u;
-    out.visibility.x = 1u;
+    out.visibility = model_visibility(MODEL_VISIBLE | MODEL_TWO_SIDED, vec3(0u));
     return out;
 }
 "#;

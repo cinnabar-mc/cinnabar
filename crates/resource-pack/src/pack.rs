@@ -13,6 +13,7 @@ use pack_json::validate_jsonc;
 
 use crate::{
     AdmissionError,
+    container::ContainerEntry,
     crypto::ContentKey,
     read_cache::{CachedEntry, ReadCache},
 };
@@ -32,9 +33,23 @@ impl AsRef<[u8]> for ArchiveBytes {
     }
 }
 
+/// Byte range of a logical file inside an inflated `__brarchive` container.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct MemberRange {
+    /// Offset from the start of the container's inflated bytes.
+    pub(crate) offset: u64,
+    pub(crate) container: Arc<ContainerEntry>,
+    /// Archived path, which names the member's key, when it overrides a file spelled
+    /// differently.
+    pub(crate) respelled_from: Option<Box<str>>,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct EntryIndex {
     pub(crate) archive_index: usize,
+    /// `Some` when the file is stored inside an inflated `__brarchive` container.
+    /// `uncompressed_size` is then the member's content length.
+    pub(crate) member: Option<MemberRange>,
     pub(crate) uncompressed_size: u64,
     pub(crate) key: Option<usize>,
     pub(crate) cached: Arc<CachedEntry>,
@@ -52,11 +67,14 @@ pub struct ValidatedPack {
     pub(crate) zip: PackZip,
     pub(crate) content_hash: Arc<crate::fingerprint::ContentHash>,
     pub(crate) reads: Arc<ReadCache>,
+    /// Bounded inflated container blocks shared by their member entries.
+    pub(crate) containers: Arc<ReadCache>,
     pub(crate) files: HashMap<Box<str>, EntryIndex>,
     pub(crate) folded: HashMap<Box<str>, Box<str>>,
     pub(crate) file_order: Box<[Box<str>]>,
     pub(crate) keys: Arc<[ContentKey]>,
-    pub(crate) physical_entry_count: usize,
+    /// ZIP entries plus logical files added by `__brarchive` containers.
+    pub(crate) admitted_entry_count: usize,
     pub(crate) skipped_entries: usize,
 }
 
@@ -65,7 +83,7 @@ impl std::fmt::Debug for ValidatedPack {
         formatter
             .debug_struct("ValidatedPack")
             .field("archive_bytes", &self.archive_bytes)
-            .field("entry_count", &self.physical_entry_count)
+            .field("entry_count", &self.admitted_entry_count)
             .field("encrypted", &!self.keys.is_empty())
             .finish_non_exhaustive()
     }
@@ -87,9 +105,10 @@ impl ValidatedPack {
         &self.sub_pack_name
     }
 
+    /// ZIP entries plus logical files added by `__brarchive` containers.
     #[must_use]
     pub fn entry_count(&self) -> usize {
-        self.physical_entry_count
+        self.admitted_entry_count
     }
 
     /// Entries dropped at admission (directories, unsafe or duplicate paths,
@@ -134,7 +153,7 @@ impl ValidatedPack {
             && self.sub_pack_name == other.sub_pack_name
             && self.archive_bytes == other.archive_bytes
             && self.declared_bytes == other.declared_bytes
-            && self.physical_entry_count == other.physical_entry_count
+            && self.admitted_entry_count == other.admitted_entry_count
             && self.skipped_entries == other.skipped_entries
             && self.file_order == other.file_order
             && self.folded == other.folded
@@ -142,6 +161,7 @@ impl ValidatedPack {
             && self.files.iter().all(|(path, entry)| {
                 other.files.get(path).is_some_and(|theirs| {
                     entry.archive_index == theirs.archive_index
+                        && entry.member == theirs.member
                         && entry.uncompressed_size == theirs.uncompressed_size
                         && match (key(self, entry), key(other, theirs)) {
                             (Some(ours), Some(theirs)) => ours.same_key(theirs),
@@ -201,7 +221,7 @@ impl ValidatedPack {
         entry: &EntryIndex,
         limit: u64,
     ) -> Result<Box<[u8]>, AdmissionError> {
-        let raw = read_entry(&self.zip, entry, limit)?;
+        let raw = read_entry(&self.zip, &self.containers, entry, limit)?;
         let Some(key) = entry.key.map(|index| &self.keys[index]) else {
             return Ok(raw);
         };
@@ -232,11 +252,17 @@ impl ValidatedPack {
 /// Reads an indexed member within the caller's allowance and checks its complete output.
 pub(crate) fn read_entry(
     zip: &PackZip,
+    containers: &ReadCache,
     entry: &EntryIndex,
     limit: u64,
 ) -> Result<Box<[u8]>, AdmissionError> {
     if entry.uncompressed_size > limit {
         return Err(AdmissionError::FileTooLarge);
+    }
+    if let Some(member) = &entry.member {
+        return member
+            .container
+            .read(zip, containers, member.offset, entry.uncompressed_size);
     }
     // Clone shares the parsed directory; only the cursor is copied.
     let mut zip = zip.clone();
@@ -341,7 +367,7 @@ impl ValidatedPackStack {
     pub fn take_cached_reads(&self) -> impl Send + 'static + use<> {
         self.packs
             .iter()
-            .map(|pack| pack.reads.take_retained())
+            .flat_map(|pack| [pack.reads.take_retained(), pack.containers.take_retained()])
             .collect::<Vec<_>>()
     }
 

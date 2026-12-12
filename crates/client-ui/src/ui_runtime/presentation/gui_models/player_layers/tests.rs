@@ -33,6 +33,7 @@ fn pack() -> Arc<assets::SessionEntityPack> {
         textures: compiled.textures.into(),
         bindings: compiled.bindings.into(),
         equipment: None,
+        material_report: None,
     })
 }
 
@@ -191,8 +192,17 @@ fn removing_the_pack_clears_controller_artwork_and_geometry() {
 }
 
 #[test]
-fn authored_material_culling_reaches_the_retained_controller_palette() {
-    for cull in [false, true] {
+fn authored_material_culling_and_depth_reach_the_retained_controller_draws() {
+    for (cull, depth_func, disable_depth_test, depth_write, expected_depth) in [
+        (false, "LessEqual", false, true, (true, true)),
+        (true, "LessEqual", false, true, (true, true)),
+        (true, "Always", false, true, (false, true)),
+        (true, "LessEqual", true, true, (false, false)),
+        (true, "Always", true, true, (false, false)),
+        (true, "LessEqual", true, false, (false, false)),
+        (true, "LessEqual", false, false, (true, false)),
+        (false, "Always", false, false, (false, false)),
+    ] {
         let mut source = files();
         let entity = source
             .iter_mut()
@@ -202,9 +212,29 @@ fn authored_material_culling_reaches_the_retained_controller_palette() {
         description["minecraft:client_entity"]["description"]["materials"]["default"] =
             serde_json::json!("fixture_preview");
         entity.1 = serde_json::to_vec(&description).unwrap();
-        source.push(("materials/preview.material".into(),serde_json::to_vec(&serde_json::json!({"materials":{
-            "fixture_preview:entity_alphablend": {"+states": if cull {vec![]} else {vec!["DisableCulling"]}}
-        }})).unwrap()));
+        let mut states = Vec::new();
+        if !cull {
+            states.push("DisableCulling");
+        }
+        if disable_depth_test {
+            states.push("DisableDepthTest");
+        }
+        if !depth_write {
+            states.push("DisableDepthWrite");
+        }
+        source.push((
+            "materials/preview.material".into(),
+            // Only a version 1.0.0 file applies `+states`; a version 0 root would declare
+            // a material named `materials` instead.
+            serde_json::to_vec(&serde_json::json!({"materials": {
+                "version": "1.0.0",
+                "fixture_preview:entity_alphablend": {
+                    "+states": states,
+                    "depthFunc": depth_func,
+                }
+            }}))
+            .unwrap(),
+        ));
         let compiled = pack_entity_compiler::compile_actor_pack(source)
             .unwrap()
             .unwrap();
@@ -215,6 +245,7 @@ fn authored_material_culling_reaches_the_retained_controller_palette() {
             textures: compiled.textures.into(),
             bindings: compiled.bindings.into(),
             equipment: None,
+            material_report: None,
         });
         let mut stream = super::super::live_player::tests::player_stream(
             Arc::clone(&pack.assets),
@@ -223,7 +254,13 @@ fn authored_material_culling_reaches_the_retained_controller_palette() {
         stream.advance_actor_interpolation_ticks(1);
         let local = stream.authority().local_player_ui();
         let layers = local.paper_doll_layers().unwrap();
-        assert_eq!(layers.render[0].material_state.unwrap().cull, cull);
+        let raster = layers.render[0].render_state.unwrap();
+        assert_eq!(
+            raster.cull == render_api::render_state::CullMode::Back,
+            cull
+        );
+        assert_eq!(!raster.ignores_stored_depth(), expected_depth.0);
+        assert_eq!(raster.depth.write, depth_write);
         let mut ui = presentation(false);
         ui.set_preview_player_layers(Some(pack));
         frame(&mut ui, &stream);
@@ -236,6 +273,17 @@ fn authored_material_culling_reaches_the_retained_controller_palette() {
             .collect();
         assert!(!bones.is_empty());
         assert!(bones.iter().all(|bone| bone.backface_culling() == cull));
+        let page = u32::from(ui.gui_models.player_layers.layers[0].2.page);
+        let batches: Vec<_> = rendered
+            .batches
+            .iter()
+            .filter(|batch| batch.texture_page == page)
+            .collect();
+        assert!(!batches.is_empty());
+        assert!(batches.iter().all(|batch| {
+            batch.depth_test == u32::from(expected_depth.0)
+                && batch.depth_write == u32::from(expected_depth.1)
+        }));
     }
 }
 
@@ -343,6 +391,7 @@ fn custom_player_skin_keeps_independent_controller_geometry() {
         textures: compiled.textures.into(),
         bindings: compiled.bindings.into(),
         equipment: None,
+        material_report: None,
     });
     let mut stream = super::super::live_player::tests::player_stream(
         Arc::clone(&vanilla.assets),
@@ -402,4 +451,39 @@ fn custom_player_skin_keeps_independent_controller_geometry() {
         !colored_pixels(&rendered).is_empty(),
         "the skin-backed avatar must retain the separate controller layer"
     );
+}
+
+/// A capture that misses replaces the layers set aside at the frame's start, so a capture later
+/// in the same frame that repeats it keeps the new layers rather than the set-aside ones.
+#[test]
+fn a_repeat_after_a_miss_in_the_same_frame_keeps_the_new_layers() {
+    let pack = pack();
+    let mut stream = super::super::live_player::tests::player_stream(
+        Arc::clone(&pack.assets),
+        Arc::clone(&pack.assets),
+    );
+    stream.advance_actor_interpolation_ticks(1);
+    let mut ui = presentation(false);
+    ui.set_preview_player_layers(Some(pack));
+    let phases = |ui: &UiPresentationRuntime| {
+        ui.gui_models
+            .player_layers
+            .layers
+            .iter()
+            .map(|(_, layer, _)| layer.uv_anim)
+            .collect::<Vec<_>>()
+    };
+    ui.begin_live_capture();
+    ui.capture_hud_player(Some(stream.authority().local_player_ui()), false);
+    let ahead = phases(&ui);
+    assert!(!ahead.is_empty(), "the pack draws controller layers");
+    stream.set_actor_camera_rotation([0., 45.]);
+    stream.advance_actor_interpolation_ticks(1);
+    let local = stream.authority().local_player_ui();
+    ui.begin_live_capture();
+    ui.capture_hud_player(Some(local), false);
+    let turned = phases(&ui);
+    assert_ne!(turned, ahead, "a turned camera moves the texture phase");
+    ui.capture_hud_player(Some(local), false);
+    assert_eq!(phases(&ui), turned);
 }

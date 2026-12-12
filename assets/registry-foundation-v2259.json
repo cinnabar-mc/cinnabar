@@ -1,0 +1,34 @@
+{
+  "schema": "cinnabar.registry-foundation.v1",
+  "status": "ready",
+  "game_version": "1.26.70",
+  "protocol": 2259,
+  "formats": {
+    "block": "BREG1003",
+    "light": "LREG1001",
+    "biome": "BIOREG01"
+  },
+  "outputs": {
+    "block": "crates/assets/data/block-registry-v2259.bin",
+    "light": "crates/assets/data/block-light-registry-v2259.bin",
+    "biome": "crates/assets/data/biome-registry-v2259.bin"
+  },
+  "sources": {
+    "protocolgen": {
+      "module": "github.com/cinnabar-mc/protocolgen/generated/data",
+      "source_lock_sha256": "40ed49821902dd2c8112c293f139e9f2aefa351f1d37daa8076d1a15fc418e16",
+      "cloudburst_ref": "9a8789872e1d6137a301b190b453cb3b358eff6d"
+    }
+  },
+  "projection_bindings": {
+    "block": {
+      "sha256": "958b1b6d5a4c3c35bba00c2ac18fdb1a6ad8e25345d8f98829e7a2c092028555"
+    },
+    "biome": {
+      "sha256": "ca51f064845d810c33226e4a50d438edd3e3f65bb3235247ea63de9b949e5992"
+    },
+    "light": {
+      "sha256": "78fb25f5ff7a87772d7c01337d481b0829844bb5fcca953a319faa0f54195884"
+    }
+  }
+}

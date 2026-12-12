@@ -150,7 +150,7 @@ fn remote_body_and_persona_publish_sampled_clamps_and_preserve_java_overrides() 
                     local_feed: None,
                     predicted_eye: None,
                     predicted_feet: None,
-                    local_equipment: local_equipment.clone(),
+                    local_equipment: (local_equipment.clone()).into(),
                     swing_progress: None,
                     renders_game: true,
                     hide_hand: false,
@@ -524,7 +524,7 @@ fn sample_shared_bodies<'a>(
         local_feed: None,
         predicted_eye: None,
         predicted_feet: None,
-        local_equipment: local_equipment.clone(),
+        local_equipment: (local_equipment.clone()).into(),
         swing_progress: None,
         renders_game: true,
         hide_hand: false,
@@ -775,8 +775,9 @@ fn emissive_cosmetics_draw_their_world_raster_fullbright_and_place_emitters() {
             .unwrap();
     let lit = batch.submissions[lit_index].clone();
     let material = lit.material.state.unwrap();
-    assert!(material.emissive && material.alpha_test && material.depth_write);
-    assert!(!material.blend);
+    assert!(material.emissive && material.alpha_test);
+    assert!(lit.material.raster().depth.write);
+    assert!(lit.material.raster().blend.is_none());
     assert_eq!(lit.material.kind, body.material.kind);
     assert!(lit.material.allows_overlay(), "hurt tint still applies");
     assert_eq!(

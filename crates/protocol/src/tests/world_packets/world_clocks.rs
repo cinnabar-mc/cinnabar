@@ -1,9 +1,9 @@
 use super::*;
-use bedrock_protocol_1_26_60::packets::SyncWorldClocks;
-use bedrock_protocol_1_26_60::types::{
+use bedrock_protocol_1_26_70::packets::SyncWorldClocks;
+use bedrock_protocol_1_26_70::types::{
     SyncWorldClockStateData, SyncWorldClocksData, WorldClockData,
 };
-use bedrock_protocol_1_26_60::wire::{Decode, Encode};
+use bedrock_protocol_1_26_70::wire::{Decode, Encode};
 use protocol::{
     OVERWORLD_CLOCK_ID, OVERWORLD_CLOCK_NAME, WorldClockDefinition, WorldClockState,
     WorldClockUpdateEvent,

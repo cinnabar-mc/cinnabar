@@ -49,6 +49,17 @@ with more required modifier groups on the same key and context takes precedence,
 when it names another action. Equal specificity remains an alternative. Collect the
 complete binding revision before resolving actions.
 
+## Changing the player's bindings
+
+`input::write_binding(action, change)` edits the player's own keyboard and mouse assignment
+for one remappable action, such as `freelook` or `cycle-perspective`, the way the Controls
+settings do. `BindingChange::Assign(key)` takes a `keys_held` name such as `KeyF` or
+`MouseMiddle`; `Unbind` and `Reset` clear or restore the default. The change is staged until
+the callback succeeds, then validated, applied and saved like the player's own edit, so it
+persists after your mod is unloaded. Rejected changes leave the bindings as they were; read
+the next binding revision to see the result. Write only in response to the player's own
+choice in your interface, never every frame.
+
 `keys_admitted` comes from the same finalized routing sample as the host's physical
 attack/use gates. It excludes macro-consumed keys, release quarantine after rebinds or
 ownership changes, UI barriers, reserved keys and controls excluded by the selected input
@@ -81,7 +92,7 @@ Two further reads serve mods with text fields:
 
 With `controls`, the `touch` interface lets a mod put its own buttons on the touch controls:
 
-- `touch::set_buttons` replaces your retained buttons, at most 4. A button has an `id` (1–32 bytes of lowercase ASCII letters, digits, `_` and `-`; prefix it with your mod's name, because a player's saved placement is keyed by it and the earlier mod wins a collision), a one-line `label` (1–24 bytes, no `§` codes), a default `anchor` and `offset`, and a `size` between 18 and 96 GUI pixels per side. Players move your buttons in the touch layout editor; you supply placement, they own the final position.
+- `touch::set_buttons` replaces your retained buttons, at most 4. A button has an `id` (1–32 bytes of lowercase ASCII letters, digits, `_` and `-`; prefix it with your mod's name, because a player's saved placement is keyed by it and the earlier mod wins a collision), a one-line `label` (1–24 bytes, no `§` codes), a default `anchor` and `offset`, and a `size` between 18 and 96 GUI pixels per side. Players move and resize your buttons in the touch layout editor; you supply placement and size, they own the final position and scale.
 - `touch::read_presses` returns the ids of your buttons tapped since your previous frame callback, oldest first. A tap completes when the finger lifts inside the button. It is empty outside `frame`, and a deferred frame keeps its taps for the next one.
 
 Buttons are committed after a successful callback and removed on quarantine, unload or revocation.
@@ -94,7 +105,7 @@ Separate grants let a mod request actions instead of only observing input. Each 
 | --- | --- | --- |
 | `gameplay::pulse_jump` | `movement` | Stages one ordinary jump input for the next physics tick |
 | `gameplay::set_movement_intents` | `movement` | Holds sprint or sneak as if bound; renew every focused gameplay frame, omission releases both |
-| `gameplay::set_control_modes` | `movement` | Replaces toggle sprint/sneak and always-sprint while renewed every focused gameplay frame |
+| `gameplay::set_control_modes` | `movement` | Turns on toggle sprint/sneak and always-sprint while renewed every focused gameplay frame; it cannot turn off a mode the player enabled |
 | `gameplay::pulse_attack` | `interaction` | One attack-press edge, only while the physical attack control is held |
 | `gameplay::set_block_mining` | `interaction` | Holds ordinary mining on the crosshair block for this successful frame; renew while needed |
 | `gameplay::read_block_target` | `terrain` | Reads the center of the current crosshair block while gameplay owns input |

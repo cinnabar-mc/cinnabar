@@ -13,6 +13,8 @@ use {super::UiPresentationRuntime, ui::IconRef};
 
 pub(super) mod cape;
 pub(super) mod controller;
+pub(super) mod dress_reuse;
+pub use dress_reuse::DressUnchanged;
 pub(in crate::ui_runtime::presentation) mod equipment;
 mod fitting;
 pub mod geometry;
@@ -79,10 +81,13 @@ impl UiPresentationRuntime {
     /// Where worn armor textures come from; without it the model wears none.
     pub fn set_equipment_catalog(&mut self, catalog: Option<Arc<RuntimeEquipmentCatalog>>) {
         self.gui_models.clear_selected_hands();
+        self.gui_models.trim_icons.clear();
         self.equipment_catalog = catalog;
     }
 
-    /// Dresses the model using each stack's admitted identity, grip and intrinsic shine.
+    /// Dresses the model using each stack's admitted identity, grip and intrinsic shine. Returns
+    /// whether anything a frame draws without the model changed; the model's own state advances
+    /// [`Self::player_model_revision`].
     pub fn dress_player_preview(
         &mut self,
         player_runtime: &player_state::PlayerState,
@@ -90,9 +95,14 @@ impl UiPresentationRuntime {
         world: Option<client_world::ui_read::InventoryUi<'_>>,
         input: actor_animation::AttachableAnimationInput<'_>,
         resolve: impl Fn(&protocol::NetworkItemStack) -> Option<client_world::CanonicalItemStack>,
-    ) {
-        super::dynamic_textures::observe_session(self, runtime.session_id());
-        super::publish::prepare_shield_art(player_runtime, runtime, self, world, &resolve);
+    ) -> bool {
+        let mut changed = super::dynamic_textures::observe_session(self, runtime.session_id());
+        // Held items read the session's wearable slots before this frame's dressing and capture.
+        self.gui_models
+            .trim_icons
+            .observe_session_items(runtime.session_items());
+        changed |=
+            super::publish::prepare_shield_art(player_runtime, runtime, self, world, &resolve);
         use inventory::inventory_ledger::InventoryTarget;
         let ledger = runtime.inventory_ledger(player_runtime);
         let named = |stack: Option<&protocol::NetworkItemStack>| {
@@ -161,6 +171,7 @@ impl UiPresentationRuntime {
                         &**id,
                         runtime.stack_facts(stack).custom_color,
                         item.enchanted,
+                        item.trim.as_ref(),
                     )
                 })
             }),
@@ -171,11 +182,36 @@ impl UiPresentationRuntime {
             worn.as_ref()
                 .is_some_and(|(_, stack, item)| runtime.item_glint(stack, item.glint))
         });
+        // A helmet with no armor model is a block or sprite worn on the head.
+        if self.player_preview_gear.armor[assets::ArmorSlot::Helmet as usize].is_none() {
+            self.player_preview_gear.head = armor[assets::ArmorSlot::Helmet as usize].as_ref().map(
+                |(identifier, stack, item)| PreviewHandItem {
+                    shield_pattern: None,
+                    grip: None,
+                    glint: Some(runtime.item_glint(stack, item.glint)),
+                    identifier: Arc::clone(identifier),
+                    metadata: stack.metadata,
+                    use_animation: item.use_animation,
+                    charged_projectile: item.charged_projectile_role,
+                },
+            );
+        }
+        self.note_player_model_change();
+        let textures = Arc::as_ptr(&self.textures);
+        self.finish_trim_art();
+        // Held shields share the inventory's shield pages.
+        changed
+            | !std::ptr::eq(textures, Arc::as_ptr(&self.textures))
+            | self.gui_models.shield_icons.dirty()
     }
 
     /// Chooses between server-pack hand models and their ordinary item sprites in previews.
-    pub fn set_player_preview_custom_item_models(&mut self, enabled: bool) {
-        self.player_preview_gear.show_custom_item_models = enabled;
+    /// Whether the choice changed.
+    pub fn set_player_preview_custom_item_models(&mut self, enabled: bool) -> bool {
+        std::mem::replace(
+            &mut self.player_preview_gear.show_custom_item_models,
+            enabled,
+        ) != enabled
     }
 
     /// Dresses armor and held items using session attachables first, then the base catalog.
@@ -186,25 +222,27 @@ impl UiPresentationRuntime {
         held: Option<(&str, u32)>,
     ) {
         self.set_preview_gear(
-            armor.map(|item| item.map(|(id, dye)| (id, dye, false))),
+            armor.map(|item| item.map(|(id, dye)| (id, dye, false, None))),
             selection::standalone_hands(held),
             None,
         );
     }
 
     /// Shares owner selection, artwork fallback and atlas placement for every preview caller.
-    fn set_preview_gear(
+    pub(in crate::ui_runtime::presentation) fn set_preview_gear(
         &mut self,
-        armor: [Option<(&str, Option<u32>, bool)>; 4],
+        armor: [Option<PreviewArmor<'_>>; 4],
         hands: [Option<(PreviewHandItem, bool)>; 2],
         owner: Option<PreviewEquipmentOwner<'_>>,
     ) {
+        // Gear set any other way leaves no dressing to repeat.
+        self.gui_models.dress_record = None;
         let pack = self.gui_models.pack_equipment.source.clone();
         let base = self.equipment_catalog.clone();
         let show_custom_item_models = self.player_preview_gear.show_custom_item_models;
         self.gui_models.wearing_elytra = false;
         let selected: [_; 4] = std::array::from_fn(|slot| {
-            let (identifier, _, enchanted) = armor[slot]?;
+            let (identifier, _, enchanted, _) = armor[slot]?;
             let mut budget = actor_animation::MAX_MOLANG_OPS_PER_ACTOR_TICK;
             self.preview_equipment_selection.binding(
                 base.as_deref(),
@@ -217,19 +255,21 @@ impl UiPresentationRuntime {
             )
         });
         let resolved: [_; 4] = std::array::from_fn(|slot| {
-            let (_, dye, _) = armor[slot]?;
+            let (_, dye, _, _) = armor[slot]?;
             let selection = selected[slot].as_ref()?;
-            worn_armor(selection.binding, pack.as_deref(), base.as_deref(), dye).or_else(|| {
-                selection
-                    .startup
-                    .and_then(|binding| worn_armor(binding, None, base.as_deref(), dye))
-            })
+            worn_armor(selection.binding, pack.as_deref(), base.as_deref(), dye)
+                .map(|(preview, path)| (selection.binding, preview, path))
+                .or_else(|| {
+                    let binding = selection.startup?;
+                    worn_armor(binding, None, base.as_deref(), dye)
+                        .map(|(preview, path)| (binding, preview, path))
+                })
         });
         self.prepare_preview_hands(
             &hands,
             owner,
             std::array::from_fn(|slot| {
-                let (_, texture) = resolved[slot].as_ref()?;
+                let (_, _, texture) = resolved[slot].as_ref()?;
                 pack.as_deref()?.texture(texture)?;
                 Some(*texture)
             }),
@@ -237,24 +277,32 @@ impl UiPresentationRuntime {
         let armor = std::array::from_fn(|slot| {
             let selection = selected[slot].as_ref()?;
             // A supplied image that could not fit the GUI atlas retains base artwork.
-            let (binding, preview) = if self.gui_models.enabled
-                && resolved[slot].as_ref().is_some_and(|(_, texture)| {
+            let (binding, preview, path) = if self.gui_models.enabled
+                && resolved[slot].as_ref().is_some_and(|(_, _, texture)| {
                     pack.as_deref()
                         .is_some_and(|pack| pack.texture(texture).is_some())
                 })
                 && self.gui_models.pack_equipment.region(slot).is_none()
             {
-                let (_, dye, _) = armor[slot]?;
+                let (_, dye, _, _) = armor[slot]?;
                 let binding = selection.startup?;
-                (binding, worn_armor(binding, None, base.as_deref(), dye)?.0)
+                let (preview, path) = worn_armor(binding, None, base.as_deref(), dye)?;
+                (binding, preview, path)
             } else {
-                (selection.binding, resolved[slot].as_ref()?.0.clone())
+                let (binding, preview, path) = resolved[slot].as_ref()?;
+                (*binding, preview.clone(), *path)
             };
             if slot == assets::ArmorSlot::Chestplate as usize {
                 self.gui_models.wearing_elytra =
                     binding.category == assets::EquipmentCategory::Elytra;
             }
-            Some(preview)
+            let (identifier, _, _, trim) = armor[slot]?;
+            Some(
+                trim.and_then(|trim| {
+                    self.trim_preview(&preview, path, Some(binding), trim, identifier)
+                })
+                .unwrap_or(preview),
+            )
         });
         let held = hands[0].as_ref().and_then(|(hand, _)| {
             if let Some(texture) = hand
@@ -287,6 +335,7 @@ impl UiPresentationRuntime {
             armor_glint: [false; 4],
             held,
             hands: hands.map(|hand| hand.map(|(hand, _)| hand)),
+            head: None,
             show_custom_item_models,
         };
     }
@@ -302,6 +351,10 @@ impl UiPresentationRuntime {
 
 /// The selected worn texture, tinted only when the binding's
 /// material is a color mask, and that texture's identifier.
+/// One worn armor piece: item identifier, leather dye, enchantment glint and trim.
+pub(in crate::ui_runtime::presentation) type PreviewArmor<'a> =
+    (&'a str, Option<u32>, bool, Option<&'a render_api::ItemTrim>);
+
 fn worn_armor<'a>(
     binding: &assets::EquipmentBinding,
     artwork: Option<&'a RuntimeEquipmentCatalog>,

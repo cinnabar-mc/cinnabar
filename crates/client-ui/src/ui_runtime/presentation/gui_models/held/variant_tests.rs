@@ -78,6 +78,7 @@ fn fixture(item: &str, mapped: &str) -> assets::SessionEntityPack {
             )
             .unwrap(),
         )),
+        material_report: None,
     }
 }
 
@@ -223,6 +224,7 @@ fn selection_consumers_held_previews_draw_the_selected_definition_in_both_orders
                 Default::default(),
                 |_| {
                     Some(client_world::CanonicalItemStack {
+                        trim: None,
                         identifier: Some(item.into()),
                         identity: assets::ItemStackIdentity::empty(),
                         visual: assets::ItemVisualRoute::Missing,
@@ -267,6 +269,7 @@ fn selection_consumers_held_previews_draw_the_selected_definition_in_both_orders
                         )
                         .unwrap(),
                     )),
+                    material_report: None,
                 };
                 ui.set_preview_pack_equipment(replacement.equipment.clone());
                 ui.set_player_preview_gear_with_owner(
@@ -394,6 +397,9 @@ fn selection_consumers_ownerless_shield_thumbnail_keeps_the_ordinary_definition(
 #[path = "selected_cache_tests.rs"]
 mod cache;
 
+#[path = "wearable_tests.rs"]
+mod wearable;
+
 #[path = "shield_pressure_tests.rs"]
 mod shield_pressure;
 
@@ -479,6 +485,7 @@ fn shield_stack_patterns_select_distinct_inventory_artwork() {
     let canonical = crate::test_support::fixture_item(item);
     let first = stack_icon(&runtime, &ui, &plain, canonical.clone(), None).unwrap();
     let canonical = client_world::CanonicalItemStack {
+        trim: None,
         shield_pattern: protocol::item_shield_pattern(&patterned.extra_data).map(Arc::new),
         ..canonical
     };
@@ -581,6 +588,7 @@ fn shield_stack_patterns_select_distinct_inventory_artwork() {
     let canonical = crate::test_support::fixture_item(item);
     ui.dress_player_preview(&player, &runtime, None, Default::default(), |stack| {
         Some(client_world::CanonicalItemStack {
+            trim: None,
             shield_pattern: Some(if stack.metadata == 0 {
                 appearance.clone()
             } else {

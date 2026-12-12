@@ -3,20 +3,21 @@ use std::{
     sync::Arc,
 };
 
-use bedrock_protocol_1_26_60::enums::{
+use bedrock_protocol_1_26_70::enums::{
     AnimateAction as AnimatePacketAction, ItemVersion as ItemDataItemVersion,
 };
-use bedrock_protocol_1_26_60::packets::{
+use bedrock_protocol_1_26_70::packets::{
     Animate as AnimatePacket, AnimateEntity as AnimateEntityPacket,
     ItemRegistry as ItemRegistryPacket, MobEquipment as MobEquipmentPacket,
 };
-use bedrock_protocol_1_26_60::types::ActorRuntimeID;
-use bedrock_protocol_1_26_60::wire;
+use bedrock_protocol_1_26_70::types::ActorRuntimeID;
+use bedrock_protocol_1_26_70::wire;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 #[cfg(test)]
 mod animation_tests;
+mod armor_trim;
 mod attack;
 mod banner;
 mod block_items;
@@ -26,6 +27,7 @@ mod digger;
 mod display;
 mod equipment;
 mod facts;
+mod fireworks;
 mod render_offsets;
 mod seed;
 mod shield;
@@ -34,13 +36,14 @@ pub use equipment::{held_items_match, offhand_equipment_packet, select_hotbar_sl
 mod icons;
 mod map;
 pub use facts::{ItemStackFacts, ItemStackFactsCache};
-pub use map::item_map_id;
+pub use map::{item_map_id, map_id_from_decimal};
 mod nbt_edit;
 mod nbt_equal;
 mod registry;
 mod registry_properties;
 mod user_data;
 
+pub use armor_trim::{CustomArmorTrim, TRIMMABLE_ARMORS_TAG};
 pub use attack::{ItemAttackCooldown, ItemAttackTiming, KineticWeaponTiming};
 pub use banner::{item_banner_patterns, item_banner_type};
 pub use components::{FoodProperties, ItemComponents, ItemUseCooldown};
@@ -49,11 +52,12 @@ pub use display::{
     ItemBook, ItemDisplay, MAX_BOOK_PAGES, item_book, item_bundle_id, item_display,
     item_enchantment_mask, item_has_enchantment_list, item_id_aux,
 };
+pub use fireworks::{FireworkExplosion, ItemFireworks, item_firework_star, item_fireworks};
 pub(crate) use icons::item_icon_keys;
 pub use nbt_edit::{
-    ItemAnvilData, ItemNbtEdit, apply_banner_to_shield, book_init_extra, book_needs_init,
-    edit_item_extra, item_anvil_data, item_custom_name, item_filtered_custom_name, item_has_trim,
-    item_repair_cost,
+    ItemAnvilData, ItemNbtEdit, apply_banner_to_shield, apply_item_trim, book_init_extra,
+    book_needs_init, edit_item_extra, item_anvil_data, item_custom_name, item_filtered_custom_name,
+    item_has_trim, item_repair_cost, item_trim,
 };
 pub use registry::{
     ItemRegistryEntry, ItemRegistryEvent, ItemRegistryVersion, vanilla_item_registry,
@@ -62,6 +66,7 @@ pub use seed::ItemSeed;
 pub use shield::item_shield_pattern;
 pub use shooter::ItemShooter;
 pub use user_data::{ItemBlockList, item_block_list, item_user_data_equal};
+pub(crate) use user_data::{item_user_data_complete, item_user_data_identity};
 
 /// The single item shape 1.26.40 puts on the wire.
 ///
@@ -71,16 +76,16 @@ pub use user_data::{ItemBlockList, item_block_list, item_user_data_equal};
 /// descriptor whose trailing user data is an opaque length-prefixed buffer, so
 /// the shield ID is no longer needed to decode an item.
 type ItemStackDescriptor =
-    bedrock_protocol_1_26_60::types::NetworkItemStackDescriptorSerializedData;
+    bedrock_protocol_1_26_70::types::NetworkItemStackDescriptorSerializedData;
 
 /// Number of hotbar slots on the vanilla survival hotbar.
 pub const HOTBAR_SLOT_COUNT: u8 = 9;
 
 /// Packs a held-use particle event from the negotiated item ID and signed auxiliary value.
 pub fn item_use_progress_packet(runtime_id: u64, item_id: i16, auxiliary: i16) -> crate::Packet {
-    crate::Packet::new(bedrock_protocol_1_26_60::packets::ActorEvent {
+    crate::Packet::new(bedrock_protocol_1_26_70::packets::ActorEvent {
         target_runtime_id: ActorRuntimeID(runtime_id),
-        event_id: bedrock_protocol_1_26_60::enums::ActorEventType::Feed,
+        event_id: bedrock_protocol_1_26_70::enums::ActorEventType::Feed,
         data: wire::ZigZag32((i32::from(item_id as u16) << 16) | i32::from(auxiliary)),
         fire_at_position: None,
     })
@@ -503,8 +508,6 @@ pub enum ItemPacketError {
     InvalidItemNbt,
     #[error("item packet has malformed or truncated canonical wire data")]
     MalformedWire,
-    #[error("failed to encode validated item data")]
-    ItemEncodingFailed,
     #[error("actor runtime ID {0} is invalid")]
     InvalidRuntimeId(i64),
     #[error("equipment container ID {0} is unknown")]
@@ -596,24 +599,6 @@ fn make_stack(
     })
 }
 
-/// Encodes `value` through a writer capped at [`MAX_ITEM_EXTRA_BYTES`].
-fn encode_extra<T: wire::Encode>(value: &T) -> Result<Vec<u8>, ItemPacketError> {
-    let mut bytes = Vec::new();
-    match value.encode(&mut wire::Writer::with_limit(
-        &mut bytes,
-        MAX_ITEM_EXTRA_BYTES,
-    )) {
-        Ok(()) => Ok(bytes),
-        Err(wire::EncodeError::OutputLimitExceeded { needed, .. }) => {
-            Err(ItemPacketError::ItemExtraTooLarge {
-                bytes: needed,
-                max: MAX_ITEM_EXTRA_BYTES,
-            })
-        }
-        Err(_) => Err(ItemPacketError::ItemEncodingFailed),
-    }
-}
-
 /// Bounds an item's user-data buffer and checks the compound it may carry.
 ///
 /// The generated decoder hands this over as opaque bytes, so the header
@@ -688,7 +673,9 @@ pub(crate) fn normalize_item_registry(
         }
         let network_id = i32::from(item.item_id.0);
         validate_registry_nbt(&item.item_component_data)?;
-        let component_bytes = encode_extra(&item.item_component_data)?;
+        // Bedrock reads the component compound straight from the packet with no
+        // size cap of its own, so any size the packet carries is admitted.
+        let component_bytes = item.item_component_data.0;
         let version = match item.item_version {
             ItemDataItemVersion::Legacy => ItemRegistryVersion::Legacy,
             ItemDataItemVersion::DataDriven => ItemRegistryVersion::DataDriven,

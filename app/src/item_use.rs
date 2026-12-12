@@ -58,11 +58,14 @@ pub(crate) struct ItemUseContext<'w, 's> {
     client_world: Res<'w, ClientWorld>,
     melee: Res<'w, MeleeRuntime>,
     block_use: Res<'w, BlockUseRuntime>,
+    /// Whether the aimed block's own use takes the held Use from the item.
+    press_target: crate::block_use::UsePressTarget<'w>,
     effects: Res<'w, LocalMovementEffectTimeline>,
     physics: Option<ResMut<'w, client_interaction::movement::LocalPhysicsController>>,
     weather: Option<Res<'w, render_scene::AtmosphereViewInputs>>,
     network: Res<'w, NetworkHandle<PackApplication>>,
     time: Res<'w, Time<Real>>,
+    locomotion: Res<'w, client_interaction::movement::LocomotionState>,
     aim: Res<'w, client_presentation::aim_assist::AimAssistFrame>,
     camera: Res<'w, client_presentation::camera::ServerCameraView>,
 }
@@ -85,7 +88,7 @@ pub(crate) fn produce_item_use(
 /// simulates a movement tick, as vanilla's movement-tick start-or-stop system
 /// does; frames without a tick leave the write pending.
 pub(crate) fn adopt_server_item_use(
-    player_runtime: Res<client_state::PlayerRuntime>,
+    mut player_runtime: ResMut<client_state::PlayerRuntime>,
     mut context: ItemUseContext,
     mut runtime: ResMut<ItemUseRuntime>,
     mut movement: ResMut<MovementTicker>,
@@ -108,7 +111,12 @@ pub(crate) fn adopt_server_item_use(
     }
     take_server_item_use(&mut runtime, context.physics.as_deref_mut());
     let ticks = context.physics.as_deref().is_some_and(|physics| {
-        gameplay::movement::frame_simulates_tick(physics, &movement, context.time.delta())
+        gameplay::movement::frame_simulates_tick(
+            physics,
+            &movement,
+            &context.locomotion,
+            context.time.delta(),
+        )
     });
     if !ticks {
         return;
@@ -172,7 +180,7 @@ pub(crate) fn adopt_server_item_use(
     let mut pending = gameplay::item_use::PendingUseInput::new(false);
     runtime.with_pending_input(&mut pending, |runtime| {
         let Some(proposal) = frame::observe(
-            &player_runtime,
+            &mut player_runtime,
             &context,
             runtime,
             &movement,
@@ -307,7 +315,7 @@ fn produce_use(
         sample: None,
     };
     let Some(frozen) = frame::observe(
-        &player_runtime,
+        &mut player_runtime,
         &context,
         &mut runtime,
         &movement,

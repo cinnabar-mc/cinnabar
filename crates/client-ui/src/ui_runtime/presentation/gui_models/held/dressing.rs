@@ -54,9 +54,20 @@ impl UiPresentationRuntime {
                         .filter(|base| base.texture(&binding.texture.identifier).is_some())
                 })?;
             let hand_pivots = self.gui_models.sources.hand_pivots?;
-            let model = if let Some(previous) = self.gui_models.selected_held[index]
-                .as_ref()
-                .filter(|previous| previous.matches(binding, &entities, artwork, hand_pivots))
+            // A declared wearable slot makes the binding armor, which draws as the plain item.
+            let wearable = self.gui_models.trim_icons.wearable_slot(&hand.identifier);
+            let worn = !binding
+                .category
+                .with_wearable_slot(wearable)
+                .draws_in_hand();
+            let model = if worn {
+                None
+            } else if let Some(previous) =
+                self.gui_models.selected_held[index]
+                    .as_ref()
+                    .filter(|previous| {
+                        !previous.worn && previous.matches(binding, &entities, artwork, hand_pivots)
+                    })
             {
                 previous.model.clone()
             } else {
@@ -75,10 +86,10 @@ impl UiPresentationRuntime {
                     },
                 )
             };
-            Some((binding, entities, Arc::clone(artwork), model))
+            Some((binding, entities, Arc::clone(artwork), model, worn))
         });
         self.prepare_shield_hands(selected.iter().enumerate().filter_map(|(index, selected)| {
-            let (binding, _, artwork, model) = selected.as_ref()?;
+            let (binding, _, artwork, model, _) = selected.as_ref()?;
             model.as_ref()?;
             let hand = &hands[index].as_ref()?.0;
             Some((
@@ -89,7 +100,7 @@ impl UiPresentationRuntime {
         self.wear_pack_equipment(
             worn,
             selected.each_ref().map(|selected| {
-                let (binding, _, artwork, model) = selected.as_ref()?;
+                let (binding, _, artwork, model, _) = selected.as_ref()?;
                 model.as_ref()?;
                 pack.as_ref().filter(|pack| Arc::ptr_eq(pack, artwork))?;
                 Some(binding.texture.identifier.as_ref())
@@ -98,7 +109,7 @@ impl UiPresentationRuntime {
         for (index, selected) in selected.into_iter().enumerate() {
             let previous = self.gui_models.selected_held[index].take();
             self.gui_models.selected_held[index] = (|| {
-                let (binding, entities, artwork, mut model) = selected?;
+                let (binding, entities, artwork, mut model, worn) = selected?;
                 let hand = &hands[index].as_ref()?.0;
                 let hand_pivots = self.gui_models.sources.hand_pivots?;
                 let texture = artwork.texture(&binding.texture.identifier)?;
@@ -142,6 +153,7 @@ impl UiPresentationRuntime {
                 {
                     previous.model = model;
                     previous.ready = ready;
+                    previous.worn = worn;
                     return Some(previous);
                 }
                 Some(SelectedModel {
@@ -154,6 +166,7 @@ impl UiPresentationRuntime {
                     entities,
                     ready,
                     model,
+                    worn,
                 })
             })();
         }
@@ -205,23 +218,29 @@ impl UiPresentationRuntime {
             );
             let held = |metadata| self.gui_models.sources.held.get(identifier)?.get(&metadata);
             let base = held(metadata).or_else(|| held(0));
+            // An authored model the item's wearable slot makes armor gives way to its sprite.
+            let sprite_only = pack_model_suppressed
+                || base.is_some_and(|base| {
+                    base.authored_worn(self.gui_models.trim_icons.wearable_slot(&hand.identifier))
+                });
             let sprite = hand
                 .shield_pattern
                 .as_deref()
                 .and_then(|pattern| self.shield_preview_sprite(pattern));
             let model = if !pack_model_suppressed
                 && sprite.is_none()
-                && let Some((source, vertices)) =
+                && let Some((source, vertices, alpha_mode)) =
                     self.session_icons.held_block(identifier, metadata)
             {
                 player_preview::PreviewHeldModel {
+                    alpha_mode,
                     source,
                     vertices,
                     hand_pivots: self.gui_models.sources.hand_pivots?,
                     placements: [player_preview::PreviewHeldPlacement::Block; 2],
                 }
             } else if sprite.is_some()
-                || ((pack_model_suppressed || base.is_none_or(HeldModel::is_sprite))
+                || ((sprite_only || base.is_none_or(HeldModel::is_sprite))
                     && self.session_item_icon(identifier, metadata).is_some())
             {
                 let (source, vertices) =
@@ -229,6 +248,7 @@ impl UiPresentationRuntime {
                 match base.filter(|base| base.is_sprite()) {
                     Some(base) => base.with_sprite(source, vertices),
                     None => player_preview::PreviewHeldModel {
+                        alpha_mode: render_model::HandItemAlphaMode::Cutout,
                         source,
                         vertices,
                         hand_pivots: self.gui_models.sources.hand_pivots?,
@@ -239,7 +259,7 @@ impl UiPresentationRuntime {
                 }
             } else {
                 let icons = self.icon_catalog.as_deref()?;
-                if pack_model_suppressed {
+                if sprite_only {
                     base?.sprite_model(icons)?
                 } else {
                     base?.model(icons)?
@@ -247,5 +267,38 @@ impl UiPresentationRuntime {
             };
             Some(model.with_grip(hand.grip).with_glint(hand.glint))
         })
+    }
+
+    /// The block the helmet slot shows on the head. Only a block with prepared held geometry
+    /// draws: a sprite item or a pack-authored hand model never does.
+    pub(in crate::ui_runtime::presentation::gui_models) fn preview_head_block(
+        &self,
+    ) -> Option<player_preview::PreviewHeldModel> {
+        let head = self.player_preview_gear.head.as_ref()?;
+        let (identifier, metadata) = (head.identifier.as_ref(), head.metadata);
+        let model = if let Some((source, vertices, alpha_mode)) =
+            self.session_icons.held_block(identifier, metadata)
+        {
+            player_preview::PreviewHeldModel {
+                alpha_mode,
+                source,
+                vertices,
+                hand_pivots: self.gui_models.sources.hand_pivots?,
+                placements: [player_preview::PreviewHeldPlacement::Block; 2],
+            }
+        } else {
+            let held = self.gui_models.sources.held.get(identifier)?;
+            let base = held.get(&metadata).or_else(|| held.get(&0))?;
+            if base.is_sprite() {
+                return None;
+            }
+            let model = base.model(self.icon_catalog.as_deref()?)?;
+            model
+                .placements
+                .iter()
+                .all(|placement| matches!(placement, player_preview::PreviewHeldPlacement::Block))
+                .then_some(model)?
+        };
+        Some(model.with_glint(head.glint))
     }
 }

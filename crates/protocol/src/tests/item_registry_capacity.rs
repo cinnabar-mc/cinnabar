@@ -1,7 +1,7 @@
-use bedrock_protocol_1_26_60::enums::ItemVersion;
-use bedrock_protocol_1_26_60::packets::ItemRegistry as ItemRegistryPacket;
-use bedrock_protocol_1_26_60::types::ItemData;
-use bedrock_protocol_1_26_60::wire::{self, NetworkNbt as Nbt};
+use bedrock_protocol_1_26_70::enums::ItemVersion;
+use bedrock_protocol_1_26_70::packets::ItemRegistry as ItemRegistryPacket;
+use bedrock_protocol_1_26_70::types::ItemData;
+use bedrock_protocol_1_26_70::wire::{self, NetworkNbt as Nbt};
 use bytes::Bytes;
 use protocol::{
     ItemActorEvent, ItemPacketError, WorldEvent, WorldPacketError, WorldWireError,
@@ -118,6 +118,68 @@ fn negotiated_capacity_retains_exact_positive_int_values_and_original_digest() {
         assert!(!entry.canonical_empty_component_data);
         let expected_digest: [u8; 32] = Sha256::digest(&original).into();
         assert_eq!(entry.component_digest, expected_digest);
+    }
+}
+
+#[test]
+fn component_data_larger_than_an_item_stack_extra_keeps_the_registry() {
+    // A server sent one item with 426,071 bytes of component data; that must
+    // not drop the registry and leave every custom item unresolved.
+    let mut description = vec![8];
+    write_name(&mut description, "description");
+    let text = "x".repeat(4 * protocol::MAX_ITEM_EXTRA_BYTES);
+    write_var_u32(&mut description, text.len() as u32);
+    description.extend_from_slice(text.as_bytes());
+    let component_data = root_compound(&[compound_tag(
+        "components",
+        &[
+            description,
+            compound_tag("item_properties", &[int_tag("max_stack_size", 16)]),
+        ],
+    )]);
+    let original = component_data.0.clone();
+    assert!(original.len() > protocol::MAX_ITEM_EXTRA_BYTES);
+
+    let entry = normalize(registry_entry(
+        component_data,
+        true,
+        ItemVersion::DataDriven,
+    ))
+    .unwrap();
+
+    assert_eq!(entry.negotiated_max_stack_size, Some(16));
+    let expected_digest: [u8; 32] = Sha256::digest(&original).into();
+    assert_eq!(entry.component_digest, expected_digest);
+}
+
+#[test]
+fn component_decoding_allocates_a_small_multiple_of_the_wire_size() {
+    // Decoding must not cost tens of bytes per wire byte, however a server shapes
+    // the data, now that component data has no size cap.
+    let measure = |unused: Option<&Vec<u8>>| {
+        let mut components = vec![compound_tag(
+            "item_properties",
+            &[int_tag("max_stack_size", 16)],
+        )];
+        components.extend(unused.cloned());
+        let entry = registry_entry(
+            root_compound(&[compound_tag("components", &components)]),
+            true,
+            ItemVersion::DataDriven,
+        );
+        let (entry, allocations) = test_alloc::measure(|| normalize(entry));
+        (entry.unwrap(), allocations.bytes)
+    };
+    let (_, baseline) = measure(None);
+    for (shape, field) in crate::nbt_tree::test_tree::amplifying_fields("test:unused", 1 << 20) {
+        let (entry, bytes) = measure(Some(&field));
+        assert!(entry.components.is_some(), "{shape}");
+        let decoded = bytes.saturating_sub(baseline);
+        assert!(
+            decoded <= 3 * field.len(),
+            "{shape}: {decoded} bytes allocated for {} wire bytes",
+            field.len()
+        );
     }
 }
 

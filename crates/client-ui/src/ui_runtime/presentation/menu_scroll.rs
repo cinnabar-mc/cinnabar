@@ -8,6 +8,11 @@ impl super::UiPresentationRuntime {
         self.menu_scrolls.begin_touch(point)
     }
 
+    /// Whether a menu touch scroll is in progress.
+    pub fn menu_touch_scrolling(&self) -> bool {
+        self.menu_scrolls.touching()
+    }
+
     /// Applies finger movement and reports whether the gesture consumed its pending row press.
     pub fn move_menu_touch_scroll(&mut self, point: Option<UiPoint>, held: bool) -> bool {
         self.menu_scrolls.move_touch(point, held)
@@ -16,6 +21,11 @@ impl super::UiPresentationRuntime {
     /// Scrolls the menu view under `point`; `true` when one took the wheel.
     pub fn scroll_menu(&mut self, point: UiPoint, notches: f32, pixels: bool) -> bool {
         self.menu_scrolls.wheel(point, notches, pixels)
+    }
+
+    /// The menu view under `point`: the offset it is heading to and its largest offset.
+    pub fn menu_scroll_extent(&self, point: UiPoint) -> Option<(f32, f32)> {
+        self.menu_scrolls.extent_at(point)
     }
 
     /// A menu press on a scrollbar, which then takes no button action.

@@ -20,10 +20,11 @@ pub use action::{
     RemoteActionFallback, RemoteActionSnapshot, RemoteActionStats,
 };
 pub use actor_store::{
-    ActorCollisionBounds, ActorDamageState, ActorFluidProbe, ActorHitBoxes, ActorPickup, ActorPose,
-    ActorShadowCaster, ActorSnapshot, ActorStatus, ActorStatusNotice, BlockEntityCandidate,
-    BlockEntityKind, BlockEntityView, CrystalBeamView, DEATH_DURATION_TICKS, DEFAULT_PLAYER_HEALTH,
-    DimensionWrite, DragonDeathView, DroppedItemView, ExplicitDimensions, FIRE_FADE_TICKS,
+    ACTOR_INTERPOLATION_TICKS, ActorCollisionBounds, ActorDamageState, ActorFluidProbe,
+    ActorHitBoxes, ActorPickup, ActorPose, ActorPresentationRevision, ActorShadowCaster,
+    ActorSnapshot, ActorStatus, ActorStatusNotice, BlockEntityCandidate, BlockEntityKind,
+    BlockEntityView, CrystalBeamView, DEATH_DURATION_TICKS, DEFAULT_PLAYER_HEALTH, DimensionWrite,
+    DragonDeathView, DroppedItemView, ExplicitDimensions, FIRE_FADE_TICKS, FishingHookPose,
     HURT_DURATION_TICKS, HURT_OVERLAY_ALPHA, LightningBoltView, LocalItemUse, LocalPlayerFeed,
     LocalVehicleFeed, LoyaltyRopeView, MAX_DROPPED_ITEM_COPIES, MAX_STATUS_NOTICES,
     MIN_COLLISION_DIMENSION, MovementFlagUpdate, PICKUP_DURATION_TICKS, PlayerProfile, PoseYOrigin,
@@ -46,8 +47,8 @@ pub use server_position::{ResolvedServerPosition, SAFE_SERVER_HEIGHT};
 
 mod authority;
 pub use authority::{
-    ActorCombatEvidence, ActorCombatKind, ActorLife, BiomeCommitReport, MAX_ACTOR_LIVES,
-    PreparedBlockIdentities,
+    ActorCombatEvidence, ActorCombatKind, ActorLife, BiomeCommitReport, BlockPaletteIdentity,
+    MAX_ACTOR_LIVES, PreparedBlockIdentities,
 };
 pub use authority::{
     BlockEventCue, COMMITTED_AUDIO_CAPACITY, COMMITTED_CAMERA_CAPACITY, COMMITTED_CONTROL_CAPACITY,

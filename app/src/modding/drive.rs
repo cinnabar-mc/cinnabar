@@ -144,13 +144,17 @@ pub(super) fn drive_mod(
                 output.as_ref().and_then(|output| output.drawing.clone()),
                 packet_render::session(&gameplay),
             );
-            if let Some(scene) = render_scene.as_deref_mut() {
-                packet_render::publish_alone(scene, drawing);
+            if let Some(scene) = render_scene.as_mut()
+                && packet_render::publish_alone(scene.bypass_change_detection(), drawing)
+            {
+                scene.set_changed();
             }
         }
         let source = output.as_ref().map_or(0, |output| output.camera_sequence);
         let effects = output.and_then(|output| output.camera);
         if let Some(camera) = camera.as_deref_mut() {
+            camera.set_mod_perspective(None);
+            camera.set_view_yaw_offset(None);
             camera.set_view_tilt(
                 effects
                     .as_ref()
@@ -194,14 +198,18 @@ pub(super) fn drive_mod(
         gameplay.apply_movement_input(None, false, &ui);
         if let Some(drawing) = drawing.as_deref_mut() {
             drawing.update(None, packet_render::session(&gameplay));
-            if let Some(scene) = render_scene.as_deref_mut() {
-                packet_render::publish_alone(scene, drawing);
+            if let Some(scene) = render_scene.as_mut()
+                && packet_render::publish_alone(scene.bypass_change_detection(), drawing)
+            {
+                scene.set_changed();
             }
         }
         if let Some(packets) = packets.as_ref() {
             packets.native_frame(None);
         }
         if let Some(camera) = camera.as_deref_mut() {
+            camera.set_mod_perspective(None);
+            camera.set_view_yaw_offset(None);
             camera.set_view_tilt(None);
             native_camera.apply(
                 camera,
@@ -214,6 +222,12 @@ pub(super) fn drive_mod(
         }
         clear_touch_buttons(&mut presentation);
         return;
+    }
+    // Screen authority and cursor capture may change after wheel input was staged.
+    if absorbed || !captured {
+        for host in extension.hosts.iter_mut() {
+            host.observe_scroll(mod_host::empty_scroll());
+        }
     }
     // Taps completed this frame reach their owners before frame callbacks read them.
     for (owner, id) in presentation.take_mod_touch_taps() {
@@ -308,12 +322,20 @@ pub(super) fn drive_mod(
         .hosts
         .observe_hud(hud_viewport, hud_elements, label_metrics);
     let panel_layout = presentation.mod_ui().mod_panel_layout();
+    let panel_press = presentation.mod_ui().mod_panel_press();
     for index in 0..extension.hosts.host_count() {
         let owner = extension.panel_ui_owner(index);
-        extension.hosts.host_mut(index).observe_panel_layout(
+        let host = extension.hosts.host_mut(index);
+        host.observe_panel_layout(
             panel_layout
                 .filter(|(laid_out, _)| *laid_out == owner)
                 .map(|(_, layout)| layout),
+        );
+        host.observe_panel_press(
+            panel_press
+                .as_ref()
+                .filter(|(pressed, _)| *pressed == owner)
+                .map(|(_, press)| press.clone()),
         );
     }
     let panel_owner = extension.hosts.panel_owner();
@@ -356,7 +378,6 @@ pub(super) fn drive_mod(
             chat_events: &chat_events,
             gameplay_facts: gameplay.facts(
                 captured && !absorbed,
-                &ui,
                 cameras.single().ok().map(|(camera, _)| camera),
                 world_observation
                     .as_ref()
@@ -366,13 +387,16 @@ pub(super) fn drive_mod(
                     .as_ref()
                     .and(damage_shake.as_deref())
                     .and_then(|shake| shake.0),
+                camera
+                    .as_deref()
+                    .filter(|_| gameplay.live_world(&ui))
+                    .map(|camera| camera.player_perspective()),
             ),
         },
         |grants| {
             let snapshot = gameplay.snapshot(captured && !absorbed, grants);
-            let mobs = gameplay.mobs(snapshot.as_ref(), grants);
             let movement = gameplay.movement_snapshot(captured && !absorbed, grants, &ui);
-            (snapshot, mobs, movement)
+            (snapshot, movement)
         },
         |index, error| {
             callback_failures.push((index, error));
@@ -597,6 +621,16 @@ pub(super) fn drive_mod(
     if let Some(mut camera) = camera {
         camera.set_rig(merged.rig.map(camera_rig));
         let native_effects = native_effects.as_ref().filter(|_| !regular_camera);
+        camera.set_view_yaw_offset(merged.yaw_offset);
+        camera.set_mod_perspective(merged.perspective.map(|view| {
+            use mod_api::native_camera::Perspective as Mod;
+            use semantic_input::PerspectiveMode as Native;
+            match view {
+                Mod::FirstPerson => Native::FirstPerson,
+                Mod::ThirdPersonBack => Native::ThirdPersonBack,
+                Mod::ThirdPersonFront => Native::ThirdPersonFront,
+            }
+        }));
         let [fov_scale, look_scale] = merged.view_scale.unwrap_or([1.0, 1.0]);
         camera.set_view_scale(fov_scale, look_scale);
         camera.set_view_tilt(
@@ -674,9 +708,11 @@ pub(super) fn drive_mod(
 }
 
 /// Removes mod touch buttons and drops their taps while no mod can receive them.
-fn clear_touch_buttons(presentation: &mut UiPresentationResource) {
-    presentation.take_mod_touch_taps();
-    presentation.set_mod_touch_buttons(std::iter::empty());
+fn clear_touch_buttons(presentation: &mut ResMut<UiPresentationResource>) {
+    client_shell::ui_resources::update(presentation, |presentation| {
+        !presentation.take_mod_touch_taps().is_empty()
+            | presentation.set_mod_touch_buttons(std::iter::empty())
+    });
 }
 
 /// Builds this frame's packet observation with its captured look and real time, hands it to

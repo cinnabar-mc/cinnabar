@@ -8,6 +8,8 @@ use client_ui::ui_runtime::{
 
 #[path = "pack_texture_tests/shield_tests.rs"]
 mod shields;
+#[path = "pack_texture_tests/trim_tests.rs"]
+mod trims;
 
 const ITEM: &str = "minecraft:stone";
 
@@ -242,12 +244,14 @@ fn framed_cube_faces_follow_pack_replacement_and_removal() {
     world.insert_resource(render_scene::StaticItemPlacementsResource(
         render_model::StaticItemPlacements(vec![render_model::StaticItemPlacement {
             shield_pattern: None,
+            trim: None,
             allow_block_models: true,
             identifier: ITEM.into(),
             metadata: 0,
             potted_block: None,
             carried_block: Some(assets::BlockVisualId(1)),
             world_from_item: render_model::dropped_item_transform([10.0, 2.0, 3.0], 0.0, 1.0),
+            world_from_block: None,
             light: None,
         }]),
     ));
@@ -472,12 +476,14 @@ fn framed_session_cube_uses_session_sprite_under_cache_pressure() {
     install(&mut icons, Some(160), true, 0);
     let placement = render_model::StaticItemPlacement {
         shield_pattern: None,
+        trim: None,
         allow_block_models: true,
         identifier: ITEM.into(),
         metadata: 0,
         potted_block: None,
         carried_block: Some(assets::BlockVisualId(1)),
         world_from_item: render_model::dropped_item_transform([0.0; 3], 0.0, 0.5),
+        world_from_block: None,
         light: None,
     };
     for free in 1..assets::BlockFace::ALL.len() {
@@ -515,12 +521,14 @@ fn refused_session_artwork_reuses_resident_startup_sprites() {
     };
     let placement = render_model::StaticItemPlacement {
         shield_pattern: None,
+        trim: None,
         allow_block_models: true,
         identifier: ITEM.into(),
         metadata: 0,
         potted_block: None,
         carried_block: Some(assets::BlockVisualId(1)),
         world_from_item: render_model::dropped_item_transform([0.0; 3], 0.0, 0.5),
+        world_from_block: None,
         light: None,
     };
     for native in [false, true] {
@@ -722,12 +730,14 @@ fn framed_cubes_fall_back_to_sprites_at_the_device_layer_limit() {
             .map(|metadata| {
                 let placement = render_model::StaticItemPlacement {
                     shield_pattern: None,
+                    trim: None,
                     allow_block_models: true,
                     identifier: ITEM.into(),
                     metadata,
                     potted_block: None,
                     carried_block: Some(assets::BlockVisualId(1)),
                     world_from_item: render_model::dropped_item_transform([0.0; 3], 0.0, 1.0),
+                    world_from_block: None,
                     light: None,
                 };
                 DroppedItemPublisher::placement_model(
@@ -787,12 +797,14 @@ fn assert_framed_plan_recovers(layers: usize, counts: [u32; 3]) {
                 .map(|metadata| {
                     let placement = render_model::StaticItemPlacement {
                         shield_pattern: None,
+                        trim: None,
                         allow_block_models: true,
                         identifier: ITEM.into(),
                         metadata,
                         potted_block: None,
                         carried_block: Some(assets::BlockVisualId(1)),
                         world_from_item: render_model::dropped_item_transform([0.0; 3], 0.0, 1.0),
+                        world_from_block: None,
                         light: None,
                     };
                     DroppedItemPublisher::placement_model(
@@ -937,12 +949,14 @@ fn session_block_sheets_render_without_startup_identity_but_campfire_items_stay_
     install(&mut icons, Some(90), true, 0);
     let mut placement = render_model::StaticItemPlacement {
         shield_pattern: None,
+        trim: None,
         identifier: ITEM.into(),
         metadata: 0,
         potted_block: None,
         carried_block: None,
         allow_block_models: true,
         world_from_item: render_model::dropped_item_transform([0.0; 3], 0.0, 1.0),
+        world_from_block: None,
         light: None,
     };
     let mut cache = ModelCache::default();
@@ -963,3 +977,79 @@ fn session_block_sheets_render_without_startup_identity_but_campfire_items_stay_
 
 #[path = "pack_texture_tests/model_tests.rs"]
 mod model_tests;
+
+/// Spawns one ordinary dropped stack on `stream` as the server's next actor event.
+fn spawn_dropped(stream: &mut WorldStream, identifier: &str) {
+    let id = protocol::vanilla_item_registry()
+        .iter()
+        .find(|entry| entry.identifier.as_ref() == identifier)
+        .unwrap()
+        .network_id;
+    let sequence = stream.authority().actor_sequence_frontier() + 1;
+    stream
+        .submit(
+            sequence,
+            protocol::WorldEvent::Actor(protocol::ActorEvent::Spawn(protocol::ActorSpawnEvent {
+                dimension: 0,
+                unique_id: 7,
+                runtime_id: 7,
+                kind: protocol::ActorKind::Entity {
+                    identifier: "minecraft:item".into(),
+                },
+                position: [1.0, 2.0, 3.0],
+                velocity: [0.0; 3],
+                pitch: 0.0,
+                yaw: 0.0,
+                head_yaw: 0.0,
+                body_yaw: 0.0,
+                held_item: protocol::NetworkItemStack {
+                    network_id: id,
+                    count: 1,
+                    ..Default::default()
+                },
+                metadata: Arc::from([]),
+                attributes: Arc::from([]),
+                properties: Arc::from([]),
+                links: Arc::from([]),
+            })),
+        )
+        .unwrap();
+}
+
+/// Once two empty frames have settled, further empty frames skip publication, and an item
+/// spawned on the same stream publishes in full.
+#[test]
+fn settled_empty_frames_skip_publication_until_the_frame_changes() {
+    let (icons, _) = fixture(0);
+    let mut stream = stream(false, 1);
+    let mut world = World::new();
+    world.init_resource::<DroppedItemScene>();
+    let mut publisher = SystemState::<DroppedItemPublisher<'_, '_>>::new(&mut world);
+    let mut publish = |world: &mut World, stream: &WorldStream| {
+        publisher.get_mut(world).unwrap().publish(
+            Some(&icons),
+            Some(stream),
+            None,
+            (None, None),
+            Default::default(),
+            (None, Default::default()),
+        );
+    };
+    let held = || publication::HELD_FRAMES.with(std::cell::Cell::get);
+    let before = held();
+    for _ in 0..5 {
+        publish(&mut world, &stream);
+        assert!(world.resource::<DroppedItemScene>().instances.is_empty());
+    }
+    assert_eq!(
+        held() - before,
+        3,
+        "frames after two settled empty frames are skippable"
+    );
+
+    spawn_dropped(&mut stream, ITEM);
+    stream.advance_actor_interpolation_frame(0);
+    publish(&mut world, &stream);
+    assert_eq!(world.resource::<DroppedItemScene>().instances.len(), 1);
+    assert_eq!(held() - before, 3, "an item publishes in full");
+}

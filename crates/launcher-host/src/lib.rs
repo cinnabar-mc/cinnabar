@@ -13,6 +13,7 @@ pub mod launcher_core;
 pub mod lifecycle;
 pub mod local_worlds;
 pub mod native_dialog;
+pub mod ownership;
 pub mod remote_images;
 pub mod renderer_startup;
 pub mod server_trust;
@@ -22,6 +23,7 @@ pub mod settings_storage;
 pub mod sign_in_browser;
 pub mod video_settings;
 
+pub mod marketplace;
 pub mod memory;
 pub mod minecraft_import;
 pub mod mod_library;

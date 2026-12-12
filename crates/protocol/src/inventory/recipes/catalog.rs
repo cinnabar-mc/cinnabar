@@ -303,6 +303,7 @@ impl RecipeCatalog {
 
 #[cfg(test)]
 mod tests {
+    use super::super::budget::{MAX_UPDATE_BYTES, RECIPE_OWNED_BYTES};
     use super::super::model::{Batch, Output, Recipe, Record};
     use super::*;
     mod screen_credits;
@@ -487,6 +488,39 @@ mod tests {
         assert_eq!(owner.used(), charge);
         drop(replacement);
         assert_eq!(owner.used(), 0);
+    }
+
+    /// A server may resend the largest catalog the update limit admits; the resent update and
+    /// its index must fit beside the ones in use instead of emptying the recipe book.
+    #[test]
+    fn resending_a_full_catalog_replaces_it() {
+        use crate::test_support::recipes::{
+            CraftingDataFixture, IngredientFixture, OutputFixture, RecipeFixture,
+        };
+        let recipes = (1..=MAX_RECORDS as u32)
+            .map(|id| RecipeFixture {
+                net_id: id,
+                ..RecipeFixture::shapeless(
+                    &format!("test:named_{id}"),
+                    vec![IngredientFixture::named("minecraft:stone", 0)],
+                    vec![OutputFixture::new(9, 1); 13],
+                )
+            })
+            .collect();
+        let body = CraftingDataFixture::clearing(recipes).encode();
+        let owner = Credits::isolated(RECIPE_OWNED_BYTES);
+        let mut catalog = RecipeCatalog::default();
+        catalog.begin_session(1);
+        for sequence in 1..=2 {
+            let update = super::super::decode::decode_with_credits(&body, &owner).unwrap();
+            if sequence == 1 {
+                let charge = owner.used();
+                assert!(charge > MAX_UPDATE_BYTES / 100 * 97, "{charge}");
+            }
+            assert!(catalog.apply_with_credits(1, sequence, &update, &owner));
+            assert!(catalog.is_available(), "update {sequence}");
+        }
+        assert_eq!(catalog.crafting_recipes().count(), MAX_RECORDS);
     }
 
     #[test]

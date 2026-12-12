@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use bedrock_protocol_1_26_60::packets::{self, PacketId, PlaySound};
-use bedrock_protocol_1_26_60::wire;
+use bedrock_protocol_1_26_70::packets::{self, PacketId, PlaySound};
+use bedrock_protocol_1_26_70::wire;
 use bytes::Bytes;
 use protocol::{
     AudioEvent, LevelAudioEvent, PlayAudioEvent, ProtocolError, StopAudioEvent, WorldEvent,
@@ -26,7 +26,7 @@ fn decode_one(fixture: &'static [u8], id: PacketId) -> protocol::Packet {
 }
 
 #[test]
-fn public_protocol_2168_audio_fixtures_preserve_exact_generated_fields() {
+fn audio_fixtures_preserve_exact_generated_fields() {
     let play = decode_one(PLAY_SOUND, PacketId::PlaySound);
     let packets::Packet::PlaySound(play) = &*play.data else {
         panic!("expected PlaySound")

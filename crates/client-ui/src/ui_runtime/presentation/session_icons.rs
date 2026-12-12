@@ -40,6 +40,12 @@ pub(super) fn lookup_icon(
     })
 }
 
+/// The identifier under which a session keeps the untinted source of a leather item's icon: the
+/// icon itself draws in the default leather colour, and a stack's dye masks this source instead.
+pub fn dye_source_identifier(identifier: &str) -> String {
+    format!("{identifier}#dye_source")
+}
+
 /// One server item icon in straight-alpha RGBA8.
 #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SessionIcon {
@@ -131,16 +137,39 @@ impl SessionIconPage {
         Some((source, vertices))
     }
 
-    /// Shares exact block geometry with the admitted material sheet for player previews.
+    /// Shares exact block geometry, its admitted sheet and material alpha mode for previews.
     pub(super) fn held_block(
         &self,
         identifier: &str,
         metadata: u32,
-    ) -> Option<(IconRef, Arc<[render_model::ActorRigVertex]>)> {
+    ) -> Option<(
+        IconRef,
+        Arc<[render_model::ActorRigVertex]>,
+        render_model::HandItemAlphaMode,
+    )> {
         let source = self.sheets.get(identifier)?;
         let source = *source.get(&metadata).or_else(|| source.get(&0))?;
-        let vertices = self.source.as_ref()?.block_models.get(identifier)?.clone();
-        Some((source, vertices))
+        let icons = self.source.as_ref()?;
+        let vertices = icons.block_models.get(identifier)?.clone();
+        let flags = icons
+            .block_material_flags
+            .get(identifier)
+            .copied()
+            .unwrap_or_default();
+        Some((
+            source,
+            vertices,
+            render_model::equipment::blocks::mode_for_material_flags(flags),
+        ))
+    }
+
+    /// How many consecutive variants from zero the session carries for `identifier`.
+    pub(super) fn frame_count(&self, identifier: &str) -> u32 {
+        self.refs.get(identifier).map_or(0, |variants| {
+            (0..)
+                .take_while(|frame| variants.contains_key(frame))
+                .count() as u32
+        })
     }
 
     /// Returns a session override for the requested variant, then variant zero.
@@ -323,6 +352,13 @@ pub(super) fn observe(runtime: &mut UiPresentationRuntime, icons: Option<&Arc<Se
     }
 }
 
+impl SessionIconPage {
+    /// Whether the session's icons are still being packed on a worker.
+    pub(super) fn packing(&self) -> bool {
+        self.packing.is_some()
+    }
+}
+
 /// Installs `icons` with their page packed at relative page 0, onto the session icon page.
 fn install(
     runtime: &mut UiPresentationRuntime,
@@ -455,7 +491,7 @@ fn block_cubes(icons: &SessionIcons, packed: &PackedIcons) -> BTreeMap<IconKey, 
         {
             continue;
         }
-        if let Some(mesh) = item_gui::cube(sheet_faces(*placed)) {
+        if let Some(mesh) = item_gui::cube(sheet_faces(*placed), Default::default()) {
             models.insert(icon_key(*thumbnail), mesh);
         }
     }

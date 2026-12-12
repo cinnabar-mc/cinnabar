@@ -91,7 +91,7 @@ fn perspective_and_hotbar_can_share_a_key_across_remaps_reset_and_reload() {
 }
 
 #[test]
-fn chat_position_defaults_to_bottom_persists_and_resets_only_with_video() {
+fn chat_position_defaults_to_bottom_persists_and_resets_only_with_chat() {
     let mut settings = SettingsOptions::decode(br#"{"values":{}}"#).unwrap();
     assert!(!settings.chat_at_top());
     let index = SETTINGS_OPTIONS
@@ -101,9 +101,9 @@ fn chat_position_defaults_to_bottom_persists_and_resets_only_with_video() {
     settings.set(index, CHAT_POSITION_OPTION.max);
     let mut saved = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
     assert!(saved.chat_at_top());
-    saved.reset_group(SettingsGroup::Accessibility);
-    assert!(saved.chat_at_top());
     saved.reset_group(SettingsGroup::Video);
+    assert!(saved.chat_at_top());
+    saved.reset_group(SettingsGroup::Chat);
     assert!(!saved.chat_at_top());
 }
 
@@ -334,10 +334,13 @@ fn reset_restores_a_shared_default_without_changing_other_actions() {
 #[test]
 fn chat_settings_survive_reload_and_feed_the_chat_renderer() {
     let mut settings = SettingsOptions::default();
+    assert!(settings.mentions_only_self());
     for (name, value) in [
         ("chat_font_size", 15),
         ("chat_line_spacing", 25),
         ("chat_color", 3),
+        ("mentions_color", 2),
+        ("mentions_target", 0),
         ("chat_message_duration", 2),
     ] {
         settings.set(index(name), value);
@@ -346,6 +349,8 @@ fn chat_settings_survive_reload_and_feed_the_chat_renderer() {
     assert_eq!(restored.chat_font_scale(), 1.5);
     assert_eq!(restored.chat_line_padding(), 2.501);
     assert_eq!(restored.chat_color_code(), 'c');
+    assert_eq!(restored.mentions_color_code(), 'b');
+    assert!(!restored.mentions_only_self());
     assert_eq!(restored.chat_lifetime(), 30.0);
 }
 

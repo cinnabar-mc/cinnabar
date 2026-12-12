@@ -126,7 +126,7 @@ fn titles_after(
         runtime,
         presentation,
         Some(stream.authority().inventory_ui()),
-        semantic_input::PerspectiveMode::FirstPerson,
+        true,
         sequence,
         Default::default(),
     );
@@ -278,4 +278,97 @@ fn assert_rendered_chest(retries: u64, snapshot_name: &str, require_delivery_ack
         hit.collection.as_deref() == Some("container_items") && hit.collection_index == Some(53)
     });
     assert!(last.is_some(), "the last chest cell remains interactive");
+}
+
+#[test]
+fn virtual_container_opens_resolves_title_and_emits_virtual_close() {
+    use crate::ui_runtime::presentation::{forms, inventory_pointer::InventoryScreen};
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = crate::test_support::inventory_session(&mut player);
+    let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
+
+    runtime
+        .enqueue_inventory_event(
+            &mut player,
+            1,
+            1,
+            InventoryEvent::VirtualOpen(protocol::VirtualContainerOpenEvent {
+                container: ContainerIdentity::window(6),
+                session_id: 303,
+                title: Arc::from("§eBedWars Shop"),
+                slots: vec![NetworkItemStack::empty(); 27].into(),
+            }),
+        )
+        .unwrap();
+    runtime.drain_pending_inventory(&mut player);
+
+    assert!(runtime.inventory_open());
+    assert_eq!(
+        InventoryScreen::of_runtime(&player, &runtime),
+        InventoryScreen::Window(protocol::WindowKind::VirtualContainer, 27)
+    );
+    assert_eq!(
+        forms::container_screen_reference(&player, &runtime),
+        Some(json_ui::vanilla::Reference::VirtualContainerVirtualContainerScreen.as_str())
+    );
+    capture_hud_frame(
+        &player,
+        &mut runtime,
+        &mut presentation,
+        None,
+        true,
+        1,
+        Default::default(),
+    );
+    assert_eq!(
+        presentation.hud_frame().window_text.title.as_deref(),
+        Some("§eBedWars Shop")
+    );
+    assert_eq!(
+        presentation.hud_frame().window_text.custom_title.as_deref(),
+        Some("§eBedWars Shop")
+    );
+
+    // An empty title stays blank instead of substituting a block-chest fallback.
+    runtime
+        .enqueue_inventory_event(
+            &mut player,
+            1,
+            2,
+            InventoryEvent::VirtualOpen(protocol::VirtualContainerOpenEvent {
+                container: ContainerIdentity::window(6),
+                session_id: 304,
+                title: Arc::from(""),
+                slots: vec![NetworkItemStack::empty(); 9].into(),
+            }),
+        )
+        .unwrap();
+    runtime.drain_pending_inventory(&mut player);
+    capture_hud_frame(
+        &player,
+        &mut runtime,
+        &mut presentation,
+        None,
+        true,
+        2,
+        Default::default(),
+    );
+    assert_eq!(
+        presentation.hud_frame().window_text.title.as_deref(),
+        Some("")
+    );
+
+    runtime.close_inventory(&mut player);
+    assert!(!runtime.inventory_open());
+    assert_eq!(
+        runtime.inventory_ledger(&player).pending_batch().unwrap(),
+        Some((
+            protocol::virtual_container_close_packet(
+                304,
+                protocol::VirtualContainerCloseCause::UserClosed,
+            )
+            .unwrap(),
+            1
+        ))
+    );
 }

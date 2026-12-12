@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use bedrock_protocol_1_26_60::enums::{
+use bedrock_protocol_1_26_70::enums::{
     PlayerPositionModeComponentPositionMode as MovePlayerPacketPositionMode, RewindType,
 };
 
@@ -16,6 +16,9 @@ use crate::{
 };
 
 use protocol_ids::{HASHED_AIR_NETWORK_ID, SEQUENTIAL_AIR_NETWORK_ID};
+
+/// Native vanilla Overworld dimension identifier.
+pub const OVERWORLD_DIMENSION_ID: i32 = 0;
 
 /// Native vanilla Nether dimension identifier.
 pub const NETHER_DIMENSION_ID: i32 = 1;
@@ -31,10 +34,7 @@ pub struct DimensionRange {
 #[must_use]
 pub const fn vanilla_dimension_range(dimension: i32) -> Option<DimensionRange> {
     match dimension {
-        0 => Some(DimensionRange {
-            base_sub_chunk_y: -4,
-            sub_chunk_count: 24,
-        }),
+        OVERWORLD_DIMENSION_ID => Some(MODERN_OVERWORLD_RANGE),
         NETHER_DIMENSION_ID => Some(DimensionRange {
             base_sub_chunk_y: 0,
             sub_chunk_count: 8,
@@ -46,6 +46,24 @@ pub const fn vanilla_dimension_range(dimension: i32) -> Option<DimensionRange> {
         _ => None,
     }
 }
+
+/// The modern overworld: Y -64 up to (excluding) 320.
+pub const MODERN_OVERWORLD_RANGE: DimensionRange = DimensionRange {
+    base_sub_chunk_y: -4,
+    sub_chunk_count: 24,
+};
+
+/// The pre-1.18 overworld: Y 0 up to (excluding) 256.
+pub const CLASSIC_OVERWORLD_RANGE: DimensionRange = DimensionRange {
+    base_sub_chunk_y: 0,
+    sub_chunk_count: 16,
+};
+
+/// The Legacy ("Old") generator's Pocket Edition overworld: Y 0 up to (excluding) 128.
+pub const LEGACY_OVERWORLD_RANGE: DimensionRange = DimensionRange {
+    base_sub_chunk_y: 0,
+    sub_chunk_count: 8,
+};
 
 /// Returns the raw network value that represents air for this StartGame mode.
 #[must_use]
@@ -294,6 +312,12 @@ impl MovePlayerMode {
     pub const fn is_teleport(self) -> bool {
         matches!(self, Self::Teleport)
     }
+
+    /// Whether the move only turns the player and leaves every spatial state alone.
+    #[must_use]
+    pub const fn is_rotation_only(self) -> bool {
+        matches!(self, Self::Rotation)
+    }
 }
 
 impl From<MovePlayerPacketPositionMode> for MovePlayerMode {
@@ -519,6 +543,8 @@ pub enum WorldEvent {
     NetworkStackLatency(u64),
     SetTime(SetTimeEvent),
     WorldSpawn(WorldSpawnEvent),
+    /// The server's fog stack, lowest first. It replaces the previous stack.
+    ServerFog(std::sync::Arc<[std::sync::Arc<str>]>),
     WorldClocks(Vec<super::WorldClockUpdateEvent>),
     GameRules(GameRulesEvent),
     Weather(WeatherUpdateEvent),

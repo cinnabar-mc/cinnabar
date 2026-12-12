@@ -10,6 +10,8 @@ mod chunk_constants;
 mod gpu_snapshot;
 #[path = "../../src/hand_rig_render/bindings.rs"]
 mod hand_rig_bindings;
+#[path = "support/material_records.rs"]
+mod material_records;
 #[path = "../../src/material_shader.rs"]
 #[allow(dead_code, reason = "shared production shader substitutions")]
 mod material_shader;
@@ -30,6 +32,8 @@ mod rod_snapshot;
 mod shader_safety;
 #[path = "support/shader_source.rs"]
 mod shader_source;
+#[path = "../../src/chunk/gpu/tint_bake_plan.rs"]
+mod tint_bake_plan;
 #[path = "../../src/ui_render/shader.rs"]
 mod ui_shader;
 
@@ -91,8 +95,10 @@ mod portal_overlay;
 mod present_mode_policy;
 mod shaders;
 mod skull_lighting;
+mod sky_celestial;
 mod solid_terrain_raster;
 mod star_rotation;
+mod surface_patches;
 mod terrain_lightmap;
 mod terrain_seams;
 mod transparent_terrain;
