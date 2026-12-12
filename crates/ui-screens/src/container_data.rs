@@ -424,13 +424,9 @@ fn stones(source: &dyn ContainerSource, frame: &ContainerFrame<'_>) -> Vec<Colle
         .enumerate()
         .map(|(index, recipe)| {
             let output = recipe.output.as_ref();
-            let name = output
-                .and_then(|output| {
-                    frame
-                        .item_names
-                        .get(&(output.network_id, u32::from(output.aux)))
-                })
-                .map_or_else(String::new, |name| name.to_string());
+            let hover = output.map_or_else(String::new, |output| {
+                crate::containers::hover_text(frame.item_names, &output.stack())
+            });
             let count = output.map_or(0, |output| output.count);
             let texture = if chosen == Some(recipe.id) {
                 CELL_SELECTED
@@ -452,7 +448,7 @@ fn stones(source: &dyn ContainerSource, frame: &ContainerFrame<'_>) -> Vec<Colle
                     Scalar::Text(texture.to_owned()),
                 )
                 .with("#stone_selector_total_items", Scalar::Num(total as f64))
-                .with("#hover_text", Scalar::Text(name))
+                .with("#hover_text", Scalar::Text(hover))
         })
         .collect()
 }
@@ -655,6 +651,8 @@ pub(crate) fn decorate(
 mod anvil_tests;
 #[cfg(test)]
 mod server_menu_tests;
+#[cfg(test)]
+mod stonecutter_tests;
 
 #[cfg(test)]
 mod banner_tests {

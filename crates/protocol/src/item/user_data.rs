@@ -24,6 +24,27 @@ pub(crate) fn item_user_data_complete(extra: &[u8]) -> bool {
     read_extra(extra).is_some()
 }
 
+/// A digest of the user data that makes an item distinct: equal for data that
+/// [`item_user_data_equal`] matches, ignoring a shield's runtime blocking tick. Data with no
+/// tags or restrictions, like malformed data, has none.
+#[must_use]
+pub(crate) fn item_user_data_identity(extra: &[u8]) -> Option<[u8; 32]> {
+    let (value, place, destroy, _) = read_extra(extra)?;
+    if place.is_empty() && destroy.is_empty() && value == read_extra(&[])?.0 {
+        return None;
+    }
+    let mut hash = Sha256::new();
+    hash.update(value.digest);
+    for names in [place, destroy] {
+        hash.update((names.len() as u32).to_le_bytes());
+        for name in names {
+            hash.update((name.len() as u32).to_le_bytes());
+            hash.update(name);
+        }
+    }
+    Some(hash.finalize().into())
+}
+
 /// One of the two block-restriction lists that trail an item's user-data compound.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ItemBlockList {

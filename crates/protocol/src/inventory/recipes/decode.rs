@@ -75,6 +75,7 @@ pub(super) fn decode_with_credits(
         let retained_names = retained_names
             .checked_add(screen_names)
             .ok_or(Refusal::Policy)?;
+        let results = recipe_count + extra_outputs + screen_count;
         let charge = recipe_count
             .checked_mul(size_of::<Record>())
             .and_then(|n| n.checked_add(retained_names.checked_mul(128)?))
@@ -90,8 +91,9 @@ pub(super) fn decode_with_credits(
                 n.checked_add(identities_count.checked_mul(size_of::<RecipeIdentity>() + 64)?)
             })
             .and_then(|n| n.checked_add(reader.string_bytes()))
-            // Every result's item data, of which named results keep a copy.
-            .and_then(|n| n.checked_add(reader.opaque_copy_bytes()?))
+            // Every result's item data, and the reference counts of each copy a result may keep.
+            .and_then(|n| n.checked_add(reader.opaque))
+            .and_then(|n| n.checked_add(results.checked_mul(2 * size_of::<usize>())?))
             .and_then(|n| n.checked_add(512))
             .ok_or(Refusal::Policy)?;
         if charge > MAX_UPDATE_BYTES {
@@ -294,6 +296,49 @@ fn owned_text(value: &str) -> Result<String, Refusal> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::recipes::{
+        CraftingDataFixture, IngredientFixture, OutputFixture, RecipeFixture,
+    };
+
+    /// Item data a decoded recipe keeps, on any of its results, holds credit for its bytes.
+    #[test]
+    fn retained_result_data_is_charged() {
+        let data = crate::edit_item_extra(
+            &[],
+            &crate::ItemNbtEdit {
+                custom_name: Some(Some("Block of Sapphire".into())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let used = |tag: &str, results: usize, user_data: &[u8]| {
+            let owner = Credits::isolated(65536);
+            let output = OutputFixture {
+                user_data: user_data.to_vec(),
+                ..OutputFixture::new(9, 1)
+            };
+            let recipe = RecipeFixture {
+                tag: tag.into(),
+                net_id: 1,
+                ..RecipeFixture::shapeless(
+                    "test:named",
+                    vec![IngredientFixture::named("minecraft:stone", 0)],
+                    vec![output; results],
+                )
+            };
+            let body = CraftingDataFixture::clearing(vec![recipe]).encode();
+            let update = decode_with_credits(&body, &owner).unwrap();
+            assert!(!update.is_unavailable());
+            owner.used()
+        };
+        for (tag, results) in [("crafting_table", 1), ("crafting_table", 2), ("furnace", 1)] {
+            assert_eq!(
+                used(tag, results, &data),
+                used(tag, results, &[]) + results * data.len(),
+                "{tag} with {results} results"
+            );
+        }
+    }
 
     #[test]
     fn retained_updates_across_replacement_sessions_share_credit() {

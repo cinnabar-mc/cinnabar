@@ -31,6 +31,20 @@ impl RecipeOutput {
             ..crate::NetworkItemStack::empty()
         }
     }
+
+    /// The result's item and a digest of the item data that makes it a distinct item, such as a
+    /// custom name or lore; recipe books list results apart only when these differ. The order a
+    /// server writes tags in and a shield's blocking tick do not count.
+    #[must_use]
+    pub fn book_key(&self) -> (i32, u16, u32, Option<[u8; 32]>) {
+        let data = match &self.user_data {
+            RecipeOutputData::Tagged { bytes, .. } => crate::item::item_user_data_identity(bytes),
+            RecipeOutputData::Absent
+            | RecipeOutputData::Empty
+            | RecipeOutputData::Shield { .. } => None,
+        };
+        (self.network_id, self.aux, self.block_runtime_id, data)
+    }
 }
 
 /// User data on a recipe result.
@@ -76,16 +90,6 @@ impl RecipeOutputData {
         })
     }
 
-    /// The item data that makes this result a distinct item, such as a custom name or lore.
-    /// Plain and shield envelopes carry none, so results that differ only in those agree.
-    #[must_use]
-    pub fn identity(&self) -> Option<Arc<[u8]>> {
-        match self {
-            Self::Tagged { bytes, .. } => Some(Arc::clone(bytes)),
-            Self::Absent | Self::Empty | Self::Shield { .. } => None,
-        }
-    }
-
     /// Recreates exactly the item data advertised by the recipe, sharing plain envelopes.
     pub fn bytes(&self) -> Arc<[u8]> {
         self.bytes_and_digest().0
@@ -117,7 +121,7 @@ impl RecipeOutputData {
 /// One ingredient of a crafting recipe as callers may read it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecipeIngredientView {
-    pub name: Arc<str>,
+    pub name: std::sync::Arc<str>,
     pub tag: bool,
     pub aux: u16,
     pub count: u8,
@@ -138,7 +142,7 @@ impl RecipeHandle {
     pub fn ingredient_views(&self) -> Vec<Option<RecipeIngredientView>> {
         let recipe = self.recipe();
         let view = |ingredient: &Ingredient| RecipeIngredientView {
-            name: Arc::from(ingredient.name.as_str()),
+            name: std::sync::Arc::from(ingredient.name.as_str()),
             tag: ingredient.tag,
             aux: ingredient.aux,
             count: ingredient.count,

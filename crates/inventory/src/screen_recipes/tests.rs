@@ -138,7 +138,7 @@ fn the_recipe_book_lists_one_usable_recipe_per_output() {
 }
 
 /// Results of one item that differ in item data, such as a server's custom name, are separate
-/// book entries; results with the same data still share one.
+/// book entries; results with the same data, in any tag order, still share one.
 #[test]
 fn the_recipe_book_keeps_differently_named_results_apart() {
     use protocol::test_support::recipes::{
@@ -165,6 +165,12 @@ fn the_recipe_book_keeps_differently_named_results_apart() {
         named("Ruby table"),
         named("Ruby table"),
         Vec::new(),
+        vec![
+            255, 255, 1, 10, 0, 0, 1, 1, 0, b'a', 1, 1, 1, 0, b'b', 2, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ],
+        vec![
+            255, 255, 1, 10, 0, 0, 1, 1, 0, b'b', 2, 1, 1, 0, b'a', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ],
     ]
     .into_iter()
     .enumerate()
@@ -190,7 +196,7 @@ fn the_recipe_book_keeps_differently_named_results_apart() {
             .iter()
             .map(|entry| entry.recipe.network_id())
             .collect::<Vec<_>>(),
-        [1, 2, 4]
+        [1, 2, 4, 5]
     );
 }
 

@@ -108,6 +108,31 @@ fn item_user_data_restriction_order_and_duplicates_do_not_change_identity() {
 }
 
 #[test]
+fn item_user_data_identity_matches_equal_data_and_skips_plain_envelopes() {
+    let a = extra(&[(3, "a", &1i32.to_le_bytes()), (1, "b", &[2])]);
+    let reordered = extra(&[(1, "b", &[2]), (3, "a", &1i32.to_le_bytes())]);
+    let changed = extra(&[(3, "a", &2i32.to_le_bytes()), (1, "b", &[2])]);
+    let stone = restrictions(&["minecraft:stone"]);
+    let both = restrictions(&["minecraft:stone", "minecraft:dirt"]);
+    let both_reordered = restrictions(&["minecraft:dirt", "minecraft:stone"]);
+    assert_eq!(
+        item_user_data_identity(&a),
+        item_user_data_identity(&reordered)
+    );
+    assert_eq!(
+        item_user_data_identity(&both),
+        item_user_data_identity(&both_reordered)
+    );
+    let mut distinct = [&a, &changed, &stone, &both].map(|data| item_user_data_identity(data));
+    assert!(distinct.iter().all(Option::is_some));
+    distinct.sort();
+    assert!(distinct.windows(2).all(|pair| pair[0] != pair[1]));
+    for plain in [&[][..], &[0; 10], &[0; 18], &extra(&[])] {
+        assert_eq!(item_user_data_identity(plain), None);
+    }
+}
+
+#[test]
 fn item_user_data_compares_wide_primitive_lists() {
     let mut list = vec![1];
     list.extend_from_slice(&60_000i32.to_le_bytes());

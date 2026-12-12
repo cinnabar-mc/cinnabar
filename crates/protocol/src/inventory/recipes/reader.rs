@@ -13,8 +13,8 @@ pub(super) struct Reader<'a> {
     offset: usize,
     nodes: usize,
     strings: usize,
-    opaque: usize,
-    copied_opaque_values: usize,
+    /// The bytes of every opaque value read so far.
+    pub(super) opaque: usize,
 }
 
 impl<'a> Reader<'a> {
@@ -28,7 +28,6 @@ impl<'a> Reader<'a> {
             nodes: 0,
             strings: 0,
             opaque: 0,
-            copied_opaque_values: 0,
         })
     }
     pub(super) fn take(&mut self, count: usize) -> ReadResult<&'a [u8]> {
@@ -96,9 +95,6 @@ impl<'a> Reader<'a> {
             return Err(Refusal::Policy);
         }
         self.opaque = self.opaque.checked_add(count).ok_or(Refusal::Policy)?;
-        if count > super::EMPTY_ITEM_DATA_LEN {
-            self.copied_opaque_values += 1;
-        }
         if self.opaque > 1024 * 1024 {
             return Err(Refusal::Policy);
         }
@@ -113,12 +109,5 @@ impl<'a> Reader<'a> {
     }
     pub(super) fn string_bytes(&self) -> usize {
         self.strings
-    }
-    /// The bytes of every opaque value read so far, plus the reference counts of each copy a
-    /// decoded recipe may keep.
-    pub(super) fn opaque_copy_bytes(&self) -> Option<usize> {
-        self.copied_opaque_values
-            .checked_mul(2 * size_of::<usize>())?
-            .checked_add(self.opaque)
     }
 }
