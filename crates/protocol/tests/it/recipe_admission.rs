@@ -328,3 +328,54 @@ fn named_result_data_keeps_its_crafting_recipe() {
         <[u8; 32]>::from(<sha2::Sha256 as sha2::Digest>::digest(&data))
     );
 }
+
+/// Two results whose item data holds the same tags in another order are one entry to a recipe
+/// book, while each keeps its own bytes and digest; a changed value or restriction is another.
+#[test]
+fn result_tag_order_does_not_change_its_book_key() {
+    let tagged = |fields: [[u8; 5]; 2], restrictions: &[u8]| {
+        [
+            &[255, 255, 1, 10, 0, 0][..],
+            &fields.concat(),
+            &[0],
+            restrictions,
+        ]
+        .concat()
+    };
+    let (a, b, changed) = ([1, 1, 0, b'a', 1], [1, 1, 0, b'b', 2], [1, 1, 0, b'b', 3]);
+    let place_on_x = [1, 0, 0, 0, 1, 0, b'x', 0, 0, 0, 0];
+    let destroy_x = [0, 0, 0, 0, 1, 0, 0, 0, 1, 0, b'x'];
+    let envelopes = [
+        tagged([a, b], &[0; 8]),
+        tagged([b, a], &[0; 8]),
+        tagged([a, changed], &[0; 8]),
+        tagged([a, b], &place_on_x),
+        tagged([a, b], &destroy_x),
+    ];
+    let mut catalog = RecipeCatalog::default();
+    catalog.begin_session(1);
+    let recipes = (1..)
+        .zip(&envelopes)
+        .map(|(id, data)| {
+            let mut recipe = recipe(id);
+            recipe.results[0].user_data_buffer = data.clone().into();
+            recipe
+        })
+        .collect();
+    assert!(catalog.apply(1, 1, &update(recipes, true)));
+    let outputs = (1..)
+        .zip(&envelopes)
+        .map(|(id, data)| {
+            let output = catalog.recipe(id).expect("tagged recipe").output();
+            assert_eq!(output.user_data.bytes().as_ref(), data.as_slice());
+            output
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(outputs[0].book_key(), outputs[1].book_key());
+    assert_ne!(outputs[0].stack().nbt_digest, outputs[1].stack().nbt_digest);
+    let keys = outputs
+        .iter()
+        .map(::protocol::RecipeOutput::book_key)
+        .collect::<std::collections::HashSet<_>>();
+    assert_eq!(keys.len(), 4);
+}

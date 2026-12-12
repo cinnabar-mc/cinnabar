@@ -4,8 +4,10 @@ use std::sync::{
 };
 
 /// Requested recipe-owned allocation policy, not an allocator or total-RSS limit.
-pub const RECIPE_OWNED_BYTES: usize = 16 * 1024 * 1024;
-pub(super) const MAX_UPDATE_BYTES: usize = 8 * 1024 * 1024;
+/// Two full updates fit, each with up to 2 MiB of catalog index, so a replacement is admitted
+/// while the update it replaces is in use.
+pub const RECIPE_OWNED_BYTES: usize = 2 * (MAX_UPDATE_BYTES + 2 * 1024 * 1024);
+pub(super) const MAX_UPDATE_BYTES: usize = 10 * 1024 * 1024;
 pub(super) const MAX_RECORDS: usize = 8192;
 /// Maximum bytes in one recipe string and all strings in one update.
 pub(super) const MAX_STRING_BYTES: usize = 16384;

@@ -70,8 +70,9 @@ fn furnace_results_with_distinct_item_data_stay_separate() {
     assert!(names.contains(&None));
 }
 
-/// Choosing any result the book lists as one entry again deselects it: a shield's blocking tick
-/// does not split or distinguish entries, and data holding a NaN still names its own entry.
+/// Choosing any result the book lists as one entry again deselects it: neither a shield's
+/// blocking tick nor the order tags are sent in splits or distinguishes entries, and data
+/// holding a NaN still names its own entry.
 #[test]
 fn furnace_selection_matches_every_result_its_entry_groups() {
     let shield = |tick: u8| [vec![0; 10], vec![tick; 8]].concat();
@@ -81,7 +82,14 @@ fn furnace_selection_matches_every_result_its_entry_groups() {
         &[0; 9],
     ]
     .concat();
-    for results in [[shield(1), shield(2)], [nan.clone(), nan]] {
+    let tagged =
+        |fields: [[u8; 5]; 2]| [&[255, 255, 1, 10, 0, 0][..], &fields.concat(), &[0; 9]].concat();
+    let (a, b) = ([1, 1, 0, b'a', 1], [1, 1, 0, b'b', 2]);
+    for results in [
+        [shield(1), shield(2)],
+        [nan.clone(), nan],
+        [tagged([a, b]), tagged([b, a])],
+    ] {
         let [first, second] = results;
         let mut inventory = named_results_fixture(vec![
             ("minecraft:oak_log", first),
