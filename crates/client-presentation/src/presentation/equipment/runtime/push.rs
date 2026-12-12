@@ -439,14 +439,7 @@ impl EquipmentRuntime {
         }
         let selected = match animation.map(|animation| {
             self.worn_render(
-                item,
-                slot,
-                equipment,
-                animation,
-                from_pack,
-                binding.attachable_identifier(),
-                body,
-                bones,
+                item, slot, equipment, animation, from_pack, binding, body, bones,
             )
         }) {
             Some(Ok(None)) => return,
@@ -454,7 +447,7 @@ impl EquipmentRuntime {
             _ => None,
         };
         let shows_trim =
-            item.trim.is_some() && selected.as_ref().is_none_or(|selected| selected.takes_trim);
+            accepts_trim(item, binding) && selected.as_ref().is_none_or(|worn| worn.layer.trimmed);
         let texture = selected
             .as_ref()
             .map(|selected| selected.texture.as_ref())
@@ -636,14 +629,20 @@ impl EquipmentRuntime {
         equipment: &ActorEquipmentInput,
         animation: EquipmentAnimation<'_>,
         from_pack: bool,
-        attachable_identifier: &str,
+        binding: &assets::EquipmentBinding,
         body: &ActorRigSubmission,
         bones: &BodyBones,
     ) -> Result<Option<types::WornRender>, ()> {
-        let variables = [(
-            assets::entity::EngineVariable::IsEnchanted.name(),
-            f32::from(item.has_glint()),
-        )];
+        let variables = [
+            (
+                assets::entity::EngineVariable::IsEnchanted.name(),
+                f32::from(item.has_glint()),
+            ),
+            (
+                assets::entity::EngineVariable::HasTrim.name(),
+                f32::from(accepts_trim(item, binding)),
+            ),
+        ];
         let input = animation.worn_input(equipment, slot, &variables);
         let (assets, runtime) = if from_pack {
             let pack = self.pack.as_mut().ok_or(())?;
@@ -652,7 +651,12 @@ impl EquipmentRuntime {
             (Arc::clone(&self.assets), &mut self.attachables)
         };
         let evaluated = runtime
-            .evaluate(attachable_identifier, animation.owner, animation.rig, input)
+            .evaluate(
+                binding.attachable_identifier(),
+                animation.owner,
+                animation.rig,
+                input,
+            )
             .ok_or(())?;
         let Some(layer) = evaluated
             .render
@@ -735,16 +739,18 @@ impl EquipmentRuntime {
             )
             .ok_or(())?[0]
             .clone();
-        let path = &assets.sources().get(layer.source as usize).ok_or(())?.path;
-        let texture = path
-            .strip_suffix(".png")
-            .or_else(|| path.strip_suffix(".tga"))
-            .ok_or(())?
-            .into();
+        let texture = if layer.trimmed {
+            binding.texture.identifier.clone()
+        } else {
+            let path = &assets.sources().get(layer.source as usize).ok_or(())?.path;
+            path.strip_suffix(".png")
+                .or_else(|| path.strip_suffix(".tga"))
+                .ok_or(())?
+                .into()
+        };
         Ok(Some(types::WornRender {
             texture,
             geometry,
-            takes_trim: assets.trim_replaces_texture(attachable_identifier, layer.source),
             layer: layer.clone(),
             pose,
         }))
@@ -846,6 +852,16 @@ pub(super) fn held_sprite_placement(item: &WornItem, block: bool) -> render_api:
     } else {
         item.use_facts.held_placement
     }
+}
+
+/// Whether a worn piece may show its trim. Trim patterns follow the adult layout, so the dedicated
+/// baby models draw their plain texture.
+fn accepts_trim(item: &WornItem, binding: &assets::EquipmentBinding) -> bool {
+    item.trim.is_some()
+        && !binding
+            .geometry
+            .identifier
+            .starts_with(assets::BABY_ARMOUR_GEOMETRY)
 }
 
 #[cfg(test)]

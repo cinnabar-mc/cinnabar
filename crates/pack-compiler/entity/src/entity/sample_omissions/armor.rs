@@ -113,10 +113,10 @@ pub(super) fn missing_bindings<'a>(
 /// Adds a baby branch beside each stock armour definition, so a baby wearer of a dedicated-armor
 /// mob draws the pack's baby armor geometry and texture instead of the adult pieces. The branch
 /// is a separate owner-conditioned definition whose defaults are the baby resources, under the
-/// pack's plain item controller, which shows no trim: the pack's `armor.v2` controller picks them
-/// with a runtime expression that compiles to a selection-only rig. Stock definitions are the plain
-/// ones under `controller.render.armor`; items an authored definition already gives baby resources
-/// keep it, as does an item whose branch identifier a definition already uses.
+/// stock armor controller: the pack's `armor.v2` controller picks them with a runtime expression
+/// that compiles to a selection-only rig. Stock definitions are the plain ones under
+/// `controller.render.armor`; items an authored definition already gives baby resources keep it,
+/// as does an item whose branch identifier a definition already uses.
 pub(super) fn missing_baby_bindings<'a>(
     has_source: impl Fn(&str) -> bool,
     documents: impl Iterator<Item = &'a Value> + Clone,
@@ -173,10 +173,8 @@ pub(super) fn missing_baby_bindings<'a>(
             description["identifier"] = Value::String(identifier.clone());
             description["item"] = serde_json::json!({(item): BABY_CONDITION});
             description["geometry"]["default"] =
-                Value::String(format!("geometry.humanoid.baby.armor.{piece}"));
+                Value::String(format!("{}{piece}", assets::BABY_ARMOUR_GEOMETRY));
             description["textures"]["default"] = Value::String(texture);
-            description["render_controllers"] =
-                serde_json::json!(["controller.render.item_default"]);
             Some((generated_source(&identifier), document))
         })
         .filter(|(source, _)| generated.insert(source.clone()))
@@ -361,14 +359,14 @@ mod tests {
             );
             assert_eq!(
                 description["render_controllers"],
-                serde_json::json!(["controller.render.item_default"])
+                serde_json::json!(["controller.render.armor"])
             );
             let original = documents
                 .iter()
                 .map(|document| &document["minecraft:attachable"]["description"])
                 .find(|original| original["identifier"] == item && original.get("item").is_none())
                 .unwrap();
-            // The baby resources are the defaults, so the plain controller draws them directly.
+            // The baby resources are the defaults, so the stock controller draws them directly.
             let piece = original["geometry"]["default"]
                 .as_str()
                 .unwrap()

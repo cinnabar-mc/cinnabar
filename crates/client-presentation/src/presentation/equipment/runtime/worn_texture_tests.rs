@@ -480,6 +480,9 @@ mod review_tests;
 #[path = "worn_texture_tests/artwork_state_tests.rs"]
 mod artwork_state_tests;
 
+#[path = "worn_texture_tests/worn_trim_tests.rs"]
+mod worn_trim_tests;
+
 #[test]
 fn worn_trim_preserves_authored_color_and_opacity() {
     for material in ["entity_alphablend", "entity_alphablend_color_mask"] {

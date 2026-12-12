@@ -264,6 +264,7 @@ mod tests {
             render_state: None,
             masks: None,
             source: 0,
+            trimmed: false,
             texture_slot: 0,
             multitexture: None,
             color: [1.0; 4],
