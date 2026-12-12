@@ -2,20 +2,53 @@
 
 use super::catalog::RecipeCatalog;
 use super::model::{Ingredient, RecipeHandle};
+use sha2::{Digest, Sha256};
+use std::sync::{Arc, LazyLock};
 
 /// The output a recipe declares.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecipeOutput {
     pub network_id: i32,
     pub aux: u16,
     pub count: u8,
     pub block_runtime_id: u32,
-    /// Plain item data, including a shield's trailing blocking timestamp.
+    /// The result's complete item data, kept byte for byte.
     pub user_data: RecipeOutputData,
 }
 
-/// User data on a recipe result with no saved tags or item restrictions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+impl RecipeOutput {
+    /// The stack the recipe declares, carrying its item data and that data's digest.
+    #[must_use]
+    pub fn stack(&self) -> crate::NetworkItemStack {
+        let (extra_data, nbt_digest) = self.user_data.bytes_and_digest();
+        crate::NetworkItemStack {
+            network_id: self.network_id,
+            metadata: u32::from(self.aux),
+            count: u16::from(self.count),
+            block_runtime_id: i32::from_ne_bytes(self.block_runtime_id.to_ne_bytes()),
+            nbt_digest,
+            extra_data,
+            ..crate::NetworkItemStack::empty()
+        }
+    }
+
+    /// The result's item and the digest of any item data that makes it a distinct item, such as a
+    /// custom name or lore; recipe books list results apart only when these differ. Plain and
+    /// shield envelopes carry no such data, so a shield's blocking tick does not count.
+    #[must_use]
+    pub fn book_key(&self) -> (i32, u16, u32, Option<[u8; 32]>) {
+        let data = match &self.user_data {
+            RecipeOutputData::Tagged(data) => Some(data.1),
+            RecipeOutputData::Absent
+            | RecipeOutputData::Empty
+            | RecipeOutputData::Shield { .. } => None,
+        };
+        (self.network_id, self.aux, self.block_runtime_id, data)
+    }
+}
+
+/// User data on a recipe result.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RecipeOutputData {
     /// No user-data buffer was supplied.
     Absent,
@@ -23,11 +56,39 @@ pub enum RecipeOutputData {
     Empty,
     /// The empty envelope followed by a shield's blocking timestamp.
     Shield { blocking_tick: i64 },
+    /// Any other complete item data, such as a server's custom name, lore or enchantments,
+    /// with its SHA-256 digest. Kept behind a pointer so plain results stay small.
+    Tagged(Arc<DigestedData>),
 }
 
+/// Item data and its SHA-256 digest.
+type DigestedData = (Arc<[u8]>, [u8; 32]);
+
 impl RecipeOutputData {
-    /// Reads a plain result's complete envelope and retains its runtime-only fields.
+    /// Whether a result's item data is one complete, well-formed envelope, without copying it.
+    pub(super) fn admits(extra: &[u8]) -> bool {
+        Self::uncopied(extra).is_some() || crate::item::item_user_data_complete(extra)
+    }
+
+    /// Bytes [`Self::decode`] allocates for admitted item data; plain and shield data take none.
+    pub(super) fn copied_bytes(extra: &[u8]) -> usize {
+        const REFERENCE_COUNTS: usize = 2 * size_of::<usize>();
+        if Self::uncopied(extra).is_some() {
+            return 0;
+        }
+        REFERENCE_COUNTS + size_of::<DigestedData>() + REFERENCE_COUNTS + extra.len()
+    }
+
+    /// Copies a result's admitted item data, keeping plain and shield envelopes compact.
     pub(super) fn decode(extra: &[u8]) -> Option<Self> {
+        Self::uncopied(extra).or_else(|| {
+            crate::item::item_user_data_complete(extra)
+                .then(|| Self::Tagged(Arc::new((Arc::from(extra), Sha256::digest(extra).into()))))
+        })
+    }
+
+    /// The item data of a plain or shield envelope, which needs no copy.
+    fn uncopied(extra: &[u8]) -> Option<Self> {
         if super::canonical_empty_extra(extra) {
             return Some(if extra.is_empty() {
                 Self::Absent
@@ -35,7 +96,7 @@ impl RecipeOutputData {
                 Self::Empty
             });
         }
-        let (envelope, tick) = extra.split_at_checked(10)?;
+        let (envelope, tick) = extra.split_at_checked(super::EMPTY_ITEM_DATA_LEN)?;
         if !super::canonical_empty_extra(envelope) {
             return None;
         }
@@ -44,16 +105,30 @@ impl RecipeOutputData {
         })
     }
 
-    /// Recreates exactly the plain item data advertised by the recipe.
-    pub fn bytes(self) -> std::sync::Arc<[u8]> {
+    /// Recreates exactly the item data advertised by the recipe, sharing plain envelopes.
+    pub fn bytes(&self) -> Arc<[u8]> {
+        self.bytes_and_digest().0
+    }
+
+    /// The advertised item data and its SHA-256 digest; only a shield result builds either anew.
+    fn bytes_and_digest(&self) -> DigestedData {
+        static PLAIN: LazyLock<DigestedData> = LazyLock::new(|| {
+            let bytes: Arc<[u8]> = Arc::from([0; super::EMPTY_ITEM_DATA_LEN]);
+            let digest = Sha256::digest(&bytes).into();
+            (bytes, digest)
+        });
         match self {
-            Self::Absent => std::sync::Arc::from([]),
-            Self::Empty => std::sync::Arc::from([0; 10]),
-            Self::Shield { blocking_tick } => {
-                let mut bytes = [0; 18];
-                bytes[10..].copy_from_slice(&blocking_tick.to_le_bytes());
-                std::sync::Arc::from(bytes)
+            Self::Absent => {
+                let empty = crate::NetworkItemStack::empty();
+                (empty.extra_data, empty.nbt_digest)
             }
+            Self::Empty => PLAIN.clone(),
+            Self::Shield { blocking_tick } => {
+                let mut bytes = [0; super::EMPTY_ITEM_DATA_LEN + 8];
+                bytes[super::EMPTY_ITEM_DATA_LEN..].copy_from_slice(&blocking_tick.to_le_bytes());
+                (Arc::from(bytes), Sha256::digest(bytes).into())
+            }
+            Self::Tagged(data) => data.as_ref().clone(),
         }
     }
 }

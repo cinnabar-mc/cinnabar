@@ -255,20 +255,16 @@ pub fn hovered_stack(
             Hit::Widget(ui_screens::container_actions::Widget::BookRecipe(index)) => {
                 let skip = runtime.screen_state().book_page * super::screens::BOOK_CELLS
                     + usize::from(index);
-                let output = runtime
+                return runtime
                     .book_recipes(player_runtime, skip, 1)
                     .first()
-                    .map(|entry| entry.recipe.output());
-                return output.map(|output| {
-                    let stack = protocol::NetworkItemStack {
-                        network_id: output.network_id,
-                        metadata: u32::from(output.aux),
-                        count: u16::from(output.count),
-                        block_runtime_id: i32::from_ne_bytes(output.block_runtime_id.to_ne_bytes()),
-                        ..protocol::NetworkItemStack::empty()
-                    };
-                    (stack, None)
-                });
+                    .map(|entry| (entry.recipe.output().stack(), None));
+            }
+            Hit::Widget(ui_screens::container_actions::Widget::StonecutterRecipe(index)) => {
+                return runtime
+                    .stonecutter_options(player_runtime)
+                    .get(usize::from(index))
+                    .and_then(|recipe| Some((recipe.output.as_ref()?.stack(), None)));
             }
             Hit::Widget(ui_screens::container_actions::Widget::TradeOffer {
                 tier,

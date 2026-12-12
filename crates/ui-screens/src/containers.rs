@@ -608,14 +608,21 @@ impl ScreenCache {
     }
 }
 
-/// A stack's hover text: its name, then each lore line after `\n§5§o`, as
-/// `ItemStackBase::getFormattedHovertext` appends them. Server packs read lore out of this text.
-fn hover_text(mut name: String, extra_data: &[u8]) -> String {
-    for line in protocol::item_display(extra_data).lore {
-        name.push_str("\n§5§o");
-        name.push_str(&line);
+/// A stack's hover text: its custom name or its item's entry in `names`, then each lore line
+/// after `\n§5§o`, as `ItemStackBase::getFormattedHovertext` appends them. Server packs read
+/// lore out of this text.
+pub(crate) fn hover_text(
+    names: &std::collections::HashMap<(i32, u32), Arc<str>>,
+    stack: &NetworkItemStack,
+) -> String {
+    let mut text = protocol::item_custom_name(&stack.extra_data)
+        .or_else(|| names.get(&(stack.network_id, stack.metadata)).cloned())
+        .map_or_else(String::new, |name| name.to_string());
+    for line in protocol::item_display(&stack.extra_data).lore {
+        text.push_str("\n§5§o");
+        text.push_str(&line);
     }
-    name
+    text
 }
 
 /// Builds collections with one icon-table entry per cell, keeping later bindings stable.
@@ -646,13 +653,7 @@ impl Cells<'_> {
             item = item.with("#item_renderer_data", Scalar::Num(index as f64));
         }
         let count = stack.map_or(0, |stack| stack.count);
-        let name = stack
-            .and_then(|stack| {
-                protocol::item_custom_name(&stack.extra_data)
-                    .or_else(|| self.names.get(&(stack.network_id, stack.metadata)).cloned())
-            })
-            .map_or_else(String::new, |name| name.to_string());
-        let hover = stack.map_or_else(String::new, |stack| hover_text(name, &stack.extra_data));
+        let hover = stack.map_or_else(String::new, |stack| hover_text(self.names, stack));
         item.with(
             "#inventory_stack_count",
             Scalar::Text(if count > 1 {

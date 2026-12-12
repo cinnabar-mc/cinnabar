@@ -90,6 +90,7 @@ pub(super) fn decode_with_credits(
                 n.checked_add(identities_count.checked_mul(size_of::<RecipeIdentity>() + 64)?)
             })
             .and_then(|n| n.checked_add(reader.string_bytes()))
+            .and_then(|n| n.checked_add(reader.copied_item_data))
             .and_then(|n| n.checked_add(512))
             .ok_or(Refusal::Policy)?;
         if charge > MAX_UPDATE_BYTES {
@@ -162,7 +163,7 @@ pub(super) fn decode_with_credits(
                         mirror: candidate.mirror,
                         priority: candidate.priority,
                         ingredients,
-                        output: candidate.output,
+                        output: candidate.output.owned()?,
                         extra_outputs: candidate.extra.read()?.into_boxed_slice(),
                     })
                 } else {
@@ -203,13 +204,17 @@ pub(super) fn decode_with_credits(
                                 id: record.id,
                                 kind: record.kind,
                                 ingredients,
-                                output: record.output.map(|output| RecipeOutput {
-                                    network_id: output.id,
-                                    aux: output.aux,
-                                    count: output.count,
-                                    block_runtime_id: output.block,
-                                    user_data: output.user_data,
-                                }),
+                                output: record
+                                    .output
+                                    .map(|output| output.owned())
+                                    .transpose()?
+                                    .map(|output| RecipeOutput {
+                                        network_id: output.id,
+                                        aux: output.aux,
+                                        count: output.count,
+                                        block_runtime_id: output.block,
+                                        user_data: output.user_data,
+                                    }),
                             });
                         }
                     }
@@ -288,6 +293,73 @@ fn owned_text(value: &str) -> Result<String, Refusal> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::recipes::{
+        CraftingDataFixture, IngredientFixture, OutputFixture, RecipeFixture,
+    };
+
+    /// Item data a decoded recipe copies, on any of its results, holds credit for its bytes;
+    /// plain and shield envelopes are not copied and hold none.
+    #[test]
+    fn retained_result_data_is_charged() {
+        let data = crate::edit_item_extra(
+            &[],
+            &crate::ItemNbtEdit {
+                custom_name: Some(Some("Block of Sapphire".into())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let used = |tag: &str, results: usize, user_data: &[u8]| {
+            let owner = Credits::isolated(65536);
+            let output = OutputFixture {
+                user_data: user_data.to_vec(),
+                ..OutputFixture::new(9, 1)
+            };
+            let recipe = RecipeFixture {
+                tag: tag.into(),
+                net_id: 1,
+                ..RecipeFixture::shapeless(
+                    "test:named",
+                    vec![IngredientFixture::named("minecraft:stone", 0)],
+                    vec![output; results],
+                )
+            };
+            let body = CraftingDataFixture::clearing(vec![recipe]).encode();
+            let update = decode_with_credits(&body, &owner).unwrap();
+            assert!(!update.is_unavailable());
+            owner.used()
+        };
+        for (tag, results) in [("crafting_table", 1), ("crafting_table", 2), ("furnace", 1)] {
+            let plain = used(tag, results, &[]);
+            assert!(
+                used(tag, results, &data) >= plain + results * data.len(),
+                "{tag} with {results} results"
+            );
+            for uncopied in [&[0; 10][..], &[0; 18]] {
+                assert_eq!(used(tag, results, uncopied), plain, "{tag}");
+            }
+        }
+    }
+
+    /// Keeping server item data must not lower how many plain results one update may carry: these
+    /// fit the limit only while a plain result costs no more than its own compact record.
+    #[test]
+    fn a_large_catalog_of_plain_results_stays_within_the_update_limit() {
+        let recipes = (1..=3000)
+            .map(|net_id| RecipeFixture {
+                net_id,
+                ..RecipeFixture::shapeless(
+                    "test:plain",
+                    vec![IngredientFixture::named("minecraft:stone", 0)],
+                    vec![OutputFixture::new(9, 1); 40],
+                )
+            })
+            .collect();
+        let body = CraftingDataFixture::clearing(recipes).encode();
+        let owner = Credits::isolated(MAX_UPDATE_BYTES);
+        let update = decode_with_credits(&body, &owner).unwrap();
+        assert!(!update.is_unavailable());
+    }
 
     #[test]
     fn retained_updates_across_replacement_sessions_share_credit() {

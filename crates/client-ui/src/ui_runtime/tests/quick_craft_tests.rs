@@ -10,6 +10,14 @@ use ui_screens::container_actions::{InventoryCellHit, Widget};
 
 /// Admits a wire recipe, stocked inventory and acknowledged crafting screen.
 fn session(workbench: bool) -> (player_state::PlayerState, UiRuntime, protocol::RecipeOutput) {
+    session_with_result_data(workbench, Vec::new())
+}
+
+/// Like [`session`], with the recipe's result carrying `user_data` as its item data.
+fn session_with_result_data(
+    workbench: bool,
+    user_data: Vec<u8>,
+) -> (player_state::PlayerState, UiRuntime, protocol::RecipeOutput) {
     let mut player = player_state::PlayerState::new(1);
     let mut runtime = crate::test_support::inventory_session(&mut player);
     player
@@ -60,6 +68,7 @@ fn session(workbench: bool) -> (player_state::PlayerState, UiRuntime, protocol::
             vec![IngredientFixture::named("minecraft:oak_log", 0)],
             vec![OutputFixture {
                 block_runtime_id: i32::MIN + 1,
+                user_data,
                 ..OutputFixture::new(planks, 4)
             }],
         )
@@ -102,6 +111,24 @@ fn session(workbench: bool) -> (player_state::PlayerState, UiRuntime, protocol::
     runtime.drain_pending_inventory(&mut player);
     let output = runtime.book_recipes(&player, 0, 1)[0].recipe.output();
     (player, runtime, output)
+}
+
+/// Hovering a fallback recipe-book entry shows its result with the server's item data.
+#[test]
+fn the_fallback_recipe_book_hover_keeps_the_result_item_data() {
+    let named = protocol::edit_item_extra(
+        &[],
+        &protocol::ItemNbtEdit {
+            custom_name: Some(Some("Sapphire planks".to_owned())),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let (player, mut runtime, output) = session_with_result_data(false, named.to_vec());
+    runtime.screen_state_mut().hover = Some(InventoryCellHit::Widget(Widget::BookRecipe(0)));
+    let (stack, _) = presentation::publish::hovered_stack(&player, &runtime).unwrap();
+    assert_eq!(stack.extra_data, named);
+    assert_eq!(stack, output.stack());
 }
 
 #[test]
