@@ -10,8 +10,8 @@ use bevy::{
     },
     prelude::{
         App, ButtonInput, DetectChangesMut, Entity, Gamepad, IntoScheduleConfigs, KeyCode, Local,
-        MessageReader, MouseButton, PostUpdate, PreUpdate, Query, Res, ResMut, Single, Touches,
-        Vec2, Window, With,
+        MessageReader, MouseButton, PostUpdate, PreUpdate, Query, Res, ResMut, Resource, Single,
+        Touches, Vec2, Window, With,
     },
     window::{CursorOptions, PrimaryWindow, WindowFocused, WindowOccluded},
 };
@@ -36,11 +36,36 @@ pub(super) fn install(app: &mut App) {
         raw_mouse::install(app, native::WindowsRawMouse::default());
     }
     app.init_resource::<CursorFocus>()
+        .init_resource::<WarpMotionCarry>()
         .add_message::<WindowFocused>()
         .add_message::<WindowOccluded>()
         .add_message::<MouseButtonInput>()
         .add_systems(PreUpdate, track_focus.after(InputSystems))
         .add_systems(PostUpdate, enforce_cursor_ownership);
+}
+
+/// Recentring travel the backend will fold into the next relative mouse delta.
+///
+/// macOS reports a `CGWarpMouseCursorPosition` jump in the next mouse event's delta, so
+/// recapturing after a screen would turn the camera by the distance from the screen's
+/// pointer to the centre. Other backends read raw device motion that excludes warps.
+#[derive(Resource)]
+pub(crate) struct WarpMotionCarry {
+    enabled: bool,
+    /// Travel to remove from the next motion, in OS points, the unit of macOS relative deltas.
+    /// `None` marks a warp from outside the window, whose travel is unknown, so that whole
+    /// motion is dropped.
+    pending: Option<Vec2>,
+}
+
+impl Default for WarpMotionCarry {
+    fn default() -> Self {
+        Self {
+            // Tests opt in, so they behave the same on every host.
+            enabled: cfg!(all(target_os = "macos", not(test))),
+            pending: Some(Vec2::ZERO),
+        }
+    }
 }
 
 /// Retains primary-window loss events before gameplay or screen input is sampled.
@@ -55,9 +80,16 @@ fn track_focus(
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut buttons: ResMut<ButtonInput<MouseButton>>,
     mut motion: ResMut<AccumulatedMouseMotion>,
+    mut warp: ResMut<WarpMotionCarry>,
     gamepads: Query<&Gamepad>,
     touches: Option<Res<Touches>>,
 ) {
+    if motion.delta != Vec2::ZERO {
+        match warp.pending.replace(Vec2::ZERO) {
+            Some(travel) => motion.delta -= travel,
+            None => motion.delta = Vec2::ZERO,
+        }
+    }
     let (entity, window, mut cursor) = window.into_inner();
     focus.begin_frame(window.focused);
     for event in focused.read().filter(|event| event.window == entity) {
@@ -90,6 +122,8 @@ fn track_focus(
         keys.reset_all();
         buttons.reset_all();
         motion.delta = Vec2::ZERO;
+        // Another app may receive the event that carries the travel.
+        warp.pending = Some(Vec2::ZERO);
     }
 }
 
@@ -135,6 +169,7 @@ pub(crate) fn update_cursor_capture(
     effective_mode: Option<Res<client_state::EffectiveGameplayInputMode>>,
     devices: Option<Res<client_state::ConnectedPhysicalDevices>>,
     captured_last_frame: Local<bool>,
+    warp: ResMut<WarpMotionCarry>,
     #[cfg(all(windows, not(test)))] native: Res<native::NativeCaptureReady>,
 ) {
     let mut policy = client_presentation::observations::CursorPolicy {
@@ -178,6 +213,7 @@ pub(crate) fn update_cursor_capture(
         mouse_motion,
         auto_fly,
         captured_last_frame,
+        warp,
     );
     if let Some(mut focus) = focus {
         focus.record_capture(captured);
@@ -219,6 +255,7 @@ fn apply_cursor_policy(
     mut mouse_motion: ResMut<AccumulatedMouseMotion>,
     mut auto_fly: ResMut<AutoFly>,
     mut captured_last_frame: Local<bool>,
+    mut warp: ResMut<WarpMotionCarry>,
 ) -> bool {
     let was_captured = std::mem::take(&mut *captured_last_frame);
     if policy.driven {
@@ -265,6 +302,13 @@ fn apply_cursor_policy(
     let captured = client_presentation::camera::input_is_active(&window, &cursor);
     if captured && (!was_captured || !active) {
         let centre = window.size() * 0.5;
+        if warp.enabled {
+            let to = window.physical_size().as_vec2() * 0.5;
+            let points = window.resolution.base_scale_factor();
+            warp.pending = (warp.pending)
+                .zip(window.physical_cursor_position())
+                .map(|(travel, from)| travel + (to - from) / points);
+        }
         window.set_cursor_position(Some(centre));
         // The backend applies position before grab. Warping can release the native lock,
         // so submit it again even when a screen adapter already requested capture.

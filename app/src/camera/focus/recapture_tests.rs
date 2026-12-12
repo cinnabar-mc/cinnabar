@@ -101,6 +101,53 @@ fn escape_from_pause_recentres_a_pointer_outside_the_focused_window() {
     }
 }
 
+/// macOS folds the recentring warp into the next motion delta; it must not turn the camera.
+/// A warp from outside the window has unknown travel, so that whole motion is dropped.
+#[test]
+fn recentring_warp_travel_is_removed_from_the_next_mouse_motion() {
+    let player = Vec2::new(3.0, -2.0);
+    for scale in [1.0, 2.0] {
+        for start in [Some(Vec2::new(100.0, 50.0)), None] {
+            let (mut app, window) = pause_app(scale);
+            app.world_mut().resource_mut::<WarpMotionCarry>().enabled = true;
+            app.world_mut()
+                .get_mut::<Window>(window)
+                .unwrap()
+                .set_cursor_position(start);
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(KeyCode::Escape);
+            app.world_mut().write_message(KeyboardInput {
+                key_code: KeyCode::Escape,
+                logical_key: Key::Escape,
+                state: ButtonState::Pressed,
+                text: None,
+                repeat: false,
+                window,
+            });
+            app.update();
+            assert_centred_capture(&app, window);
+
+            // The window is 1280x720 physical pixels at an OS backing scale of 1.
+            let (reported, expected) = match start {
+                Some(start) => (Vec2::new(640.0, 360.0) - start * scale + player, player),
+                None => (Vec2::new(500.0, 300.0) + player, Vec2::ZERO),
+            };
+            for (reported, expected) in [(reported, expected), (player, player)] {
+                app.world_mut()
+                    .resource_mut::<AccumulatedMouseMotion>()
+                    .delta = reported;
+                app.update();
+                assert_eq!(
+                    app.world().resource::<AccumulatedMouseMotion>().delta,
+                    expected,
+                    "scale {scale}, start {start:?}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn resume_button_recentres_and_consumes_the_menu_click() {
     let (mut app, window) = pause_app(1.0);
