@@ -11,9 +11,6 @@ const ARMOUR_TEXTURES: &str = "textures/models/armor/";
 /// rule that turns it on is unverified, so this is the narrowest supported reading.
 const BABY_CONDITION: &str = "variable.use_dedicated_baby_armor && query.is_baby";
 
-/// Runs before a baby branch's own scripts, so nothing they derive sees the trim.
-const CLEAR_TRIM: &str = "variable.has_trim = 0.0;";
-
 /// The items an attachable definition draws: its owner-conditioned `item` keys, else its
 /// identifier.
 fn drawn_items(document: &Value) -> Vec<&str> {
@@ -116,11 +113,10 @@ pub(super) fn missing_bindings<'a>(
 /// Adds a baby branch beside each stock armour definition, so a baby wearer of a dedicated-armor
 /// mob draws the pack's baby armor geometry and texture instead of the adult pieces. The branch
 /// is a separate owner-conditioned definition whose defaults are the baby resources, under the
-/// stock armor controller: the pack's `armor.v2` controller picks them with a runtime expression
-/// that compiles to a selection-only rig. That controller also prefers the baby texture to a trim,
-/// so the branch clears `variable.has_trim`. Stock definitions are the plain ones under
-/// `controller.render.armor`; items an authored definition already gives baby resources keep it,
-/// as does an item whose branch identifier a definition already uses.
+/// pack's plain item controller, which shows no trim: the pack's `armor.v2` controller picks them
+/// with a runtime expression that compiles to a selection-only rig. Stock definitions are the plain
+/// ones under `controller.render.armor`; items an authored definition already gives baby resources
+/// keep it, as does an item whose branch identifier a definition already uses.
 pub(super) fn missing_baby_bindings<'a>(
     has_source: impl Fn(&str) -> bool,
     documents: impl Iterator<Item = &'a Value> + Clone,
@@ -179,17 +175,8 @@ pub(super) fn missing_baby_bindings<'a>(
             description["geometry"]["default"] =
                 Value::String(format!("geometry.humanoid.baby.armor.{piece}"));
             description["textures"]["default"] = Value::String(texture);
-            if !description["scripts"].is_object() {
-                description["scripts"] = serde_json::json!({});
-            }
-            let authored = description["scripts"]["pre_animation"].take();
-            let mut pre_animation = vec![Value::from(CLEAR_TRIM)];
-            match authored {
-                Value::Null => {}
-                Value::Array(scripts) => pre_animation.extend(scripts),
-                script => pre_animation.push(script),
-            }
-            description["scripts"]["pre_animation"] = pre_animation.into();
+            description["render_controllers"] =
+                serde_json::json!(["controller.render.item_default"]);
             Some((generated_source(&identifier), document))
         })
         .filter(|(source, _)| generated.insert(source.clone()))
@@ -374,14 +361,14 @@ mod tests {
             );
             assert_eq!(
                 description["render_controllers"],
-                serde_json::json!(["controller.render.armor"])
+                serde_json::json!(["controller.render.item_default"])
             );
             let original = documents
                 .iter()
                 .map(|document| &document["minecraft:attachable"]["description"])
                 .find(|original| original["identifier"] == item && original.get("item").is_none())
                 .unwrap();
-            // The baby resources are the defaults, so the stock controller draws them directly.
+            // The baby resources are the defaults, so the plain controller draws them directly.
             let piece = original["geometry"]["default"]
                 .as_str()
                 .unwrap()
@@ -402,10 +389,7 @@ mod tests {
                 description["scripts"]["parent_setup"],
                 original["scripts"]["parent_setup"]
             );
-            assert_eq!(
-                description["scripts"]["pre_animation"],
-                serde_json::json!([CLEAR_TRIM])
-            );
+            assert!(description["scripts"].get("pre_animation").is_none());
         }
         let baby_texture_of = |item: &str| {
             let (_, document) = generated
@@ -433,19 +417,6 @@ mod tests {
             baby_texture_of("minecraft:chainmail_helmet"),
             "textures/models/armor/chainmail_baby"
         );
-        // A branch clears the trim before the scripts it copies can read it.
-        for script in [
-            serde_json::json!("v.fixture = 1;"),
-            serde_json::json!(["v.fixture = 1;"]),
-        ] {
-            let mut scripted = documents[0].clone();
-            scripted["minecraft:attachable"]["description"]["scripts"]["pre_animation"] = script;
-            let branch = missing_baby_bindings(has_source, [&scripted].into_iter());
-            assert_eq!(
-                branch[0].1["minecraft:attachable"]["description"]["scripts"]["pre_animation"],
-                serde_json::json!([CLEAR_TRIM, "v.fixture = 1;"])
-            );
-        }
         // An item that already handles babies, or any missing baby resource, gains no branch.
         let mut authored_baby = documents.clone();
         authored_baby[0]["minecraft:attachable"]["description"]["textures"]["baby"] =

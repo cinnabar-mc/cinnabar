@@ -437,14 +437,9 @@ impl EquipmentRuntime {
         ) {
             return;
         }
-        let mut render = |has_trim: bool| {
-            let mut animation = animation?;
-            if item.trim.is_some() && !has_trim {
-                // The trimmed evaluation already advanced this frame's clocks.
-                animation.delta_seconds = 0.0;
-            }
-            Some(self.worn_render(
-                (item, has_trim),
+        let selected = match animation.map(|animation| {
+            self.worn_render(
+                item,
                 slot,
                 equipment,
                 animation,
@@ -452,23 +447,14 @@ impl EquipmentRuntime {
                 binding.attachable_identifier(),
                 body,
                 bones,
-            ))
-        };
-        // A controller that sees a trim and still draws a pack texture shows no trim.
-        let untrimmed = if item.trim.is_some() {
-            render(true).and_then(|render| render.ok().flatten())
-        } else {
-            None
-        };
-        let shows_trim = item.trim.is_some() && untrimmed.is_none();
-        let selected = match untrimmed
-            .map(|render| Ok(Some(render)))
-            .or_else(|| render(false))
-        {
+            )
+        }) {
             Some(Ok(None)) => return,
             Some(Ok(selected)) => selected,
             _ => None,
         };
+        let shows_trim =
+            item.trim.is_some() && selected.as_ref().is_none_or(|selected| selected.takes_trim);
         let texture = selected
             .as_ref()
             .map(|selected| selected.texture.as_ref())
@@ -641,12 +627,11 @@ impl EquipmentRuntime {
         layers.push(presentation);
     }
 
-    /// Returns selected worn artwork and shading; the binding supplies missing state. The flag
-    /// beside the item is the `variable.has_trim` its scripts and controllers read.
+    /// Returns selected worn artwork and shading; the binding supplies missing state.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn worn_render(
         &mut self,
-        (item, has_trim): (&WornItem, bool),
+        item: &WornItem,
         slot: ArmorSlot,
         equipment: &ActorEquipmentInput,
         animation: EquipmentAnimation<'_>,
@@ -655,16 +640,10 @@ impl EquipmentRuntime {
         body: &ActorRigSubmission,
         bones: &BodyBones,
     ) -> Result<Option<types::WornRender>, ()> {
-        let variables = [
-            (
-                assets::entity::EngineVariable::IsEnchanted.name(),
-                f32::from(item.has_glint()),
-            ),
-            (
-                assets::entity::EngineVariable::HasTrim.name(),
-                f32::from(has_trim),
-            ),
-        ];
+        let variables = [(
+            assets::entity::EngineVariable::IsEnchanted.name(),
+            f32::from(item.has_glint()),
+        )];
         let input = animation.worn_input(equipment, slot, &variables);
         let (assets, runtime) = if from_pack {
             let pack = self.pack.as_mut().ok_or(())?;
@@ -765,6 +744,7 @@ impl EquipmentRuntime {
         Ok(Some(types::WornRender {
             texture,
             geometry,
+            takes_trim: assets.trim_replaces_texture(attachable_identifier, layer.source),
             layer: layer.clone(),
             pose,
         }))

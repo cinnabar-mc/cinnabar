@@ -52,6 +52,35 @@ impl RuntimeEntityAssets {
         Some(index)
     }
 
+    /// Whether base texture `source` of attachable `identifier` gives way to a worn trim: the
+    /// controller choice that draws it reads `variable.has_trim`.
+    #[must_use]
+    pub fn trim_replaces_texture(&self, identifier: &str, source: u32) -> bool {
+        let reads_trim = |condition: u32| {
+            let expression = &self.molang_expressions[condition as usize];
+            self.molang_ops[expression.first_op as usize..][..usize::from(expression.op_count)]
+                .iter()
+                .any(|op| {
+                    matches!(op, MolangOp::LoadVariable(symbol)
+                        if *self.molang_symbols[*symbol as usize].identifier
+                            == *EngineVariable::HasTrim.name())
+                })
+        };
+        self.attachable_rig_binding(identifier).is_some_and(|rig| {
+            self.render_layers(rig)
+                .iter()
+                .filter_map(|layer| {
+                    self.render.slots[layer.first_slot as usize..][..usize::from(layer.slot_count)]
+                        .first()
+                })
+                .flat_map(|slot| {
+                    &self.render.candidates[slot.first_candidate as usize..]
+                        [..usize::from(slot.candidate_count)]
+                })
+                .any(|choice| choice.source == source && choice.condition.is_some_and(reads_trim))
+        })
+    }
+
     /// Returns and resets this thread's rig inspections during index preparation and lookup.
     #[cfg(any(test, feature = "test-support"))]
     pub fn take_attachable_rig_work() -> usize {
