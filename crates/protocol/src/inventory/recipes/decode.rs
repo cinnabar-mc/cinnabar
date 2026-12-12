@@ -361,6 +361,31 @@ mod tests {
         assert!(!update.is_unavailable());
     }
 
+    /// Servers may attach item data to every result; the digests kept with each must not push
+    /// such a catalog over the update limit and lose all its recipes.
+    #[test]
+    fn a_large_catalog_of_tagged_results_stays_within_the_update_limit() {
+        let data = [&[255, 255, 1, 10, 0, 0][..], &[1, 1, 0, b'a', 1], &[0; 9]].concat();
+        let output = OutputFixture {
+            user_data: data,
+            ..OutputFixture::new(9, 1)
+        };
+        let recipes = (1..=1200)
+            .map(|net_id| RecipeFixture {
+                net_id,
+                ..RecipeFixture::shapeless(
+                    "test:tagged",
+                    vec![IngredientFixture::named("minecraft:stone", 0)],
+                    vec![output.clone(); 40],
+                )
+            })
+            .collect();
+        let body = CraftingDataFixture::clearing(recipes).encode();
+        let owner = Credits::isolated(MAX_UPDATE_BYTES);
+        let update = decode_with_credits(&body, &owner).unwrap();
+        assert!(!update.is_unavailable());
+    }
+
     #[test]
     fn retained_updates_across_replacement_sessions_share_credit() {
         let owner = Credits::isolated(1024);
