@@ -177,21 +177,7 @@ pub(super) fn rank<T>(
     });
 }
 
-/// Whether an unused adapter of API `unused` must stay alive after a `selected` device is created.
-///
-/// Releasing DX12 adapters right after a DX12 device is created deadlocks inside the NVIDIA
-/// driver: DXGI lists one GPU twice beside the WARP software adapter, and releasing those
-/// leftovers while the new device initializes hung about 40% of launches. Holding them costs
-/// roughly 13 MB of working set and never releases them. Leftovers after any other device are
-/// released.
-fn outlives_startup(selected: Backend, unused: Backend) -> bool {
-    selected == Backend::Dx12 && unused == Backend::Dx12
-}
-
 /// Tries every ranked candidate, retaining a sentinel for native creation and cleanup.
-///
-/// Unused candidates that [`outlives_startup`] are never released, even when cleanup fails; the
-/// rest are released under their own API's sentinel.
 pub(super) fn try_candidates<T, R>(
     candidates: Vec<Candidate<T>>,
     guard: &mut StartupGuard,
@@ -204,9 +190,13 @@ pub(super) fn try_candidates<T, R>(
         guard.begin(candidate.attempt(Stage::CreatingDevice, explicit))?;
         match create(candidate) {
             Ok(renderer) => {
-                let (retained, released): (Vec<_>, Vec<_>) =
-                    remaining.partition(|unused| outlives_startup(pending.backend, unused.backend));
-                std::mem::forget(retained);
+                // NVIDIA's driver can deadlock when leftover DX12 adapters are released while a new
+                // DX12 device initializes, so leak them before any cleanup that can fail. Other
+                // unused native resources must be dropped under their own API's sentinel.
+                let (leaked, released): (Vec<_>, Vec<_>) = remaining.partition(|unused| {
+                    pending.backend == Backend::Dx12 && unused.backend == Backend::Dx12
+                });
+                std::mem::forget(leaked);
                 for unused in released {
                     probe_backend(guard, unused.backend, explicit, || {
                         drop(unused);

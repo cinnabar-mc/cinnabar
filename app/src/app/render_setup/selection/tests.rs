@@ -1,5 +1,6 @@
 use super::*;
 use launcher::graphics_backend::INTEL_PCI_VENDOR;
+use std::sync::Arc;
 
 /// Builds a candidate with no native resources so selection policy can be tested offline.
 fn candidate(backend: Backend, kind: wgpu::DeviceType, vendor: u32) -> Candidate<()> {
@@ -190,6 +191,7 @@ fn a_name_restricts_every_api_without_unnamed_fallback() {
 struct DropCheck {
     root: std::path::PathBuf,
     backend: Backend,
+    _token: Arc<()>,
 }
 
 impl Drop for DropCheck {
@@ -202,124 +204,68 @@ impl Drop for DropCheck {
     }
 }
 
-#[test]
-fn unused_candidates_are_dropped_under_their_own_api_before_restoring_presentation() {
-    let root = tempfile::tempdir().unwrap();
-    let mut guard = StartupGuard::open(root.path()).unwrap();
-    let adapters = [Backend::Dx12, Backend::Vulkan]
-        .into_iter()
-        .map(|backend| {
-            let fixture = candidate(backend, wgpu::DeviceType::DiscreteGpu, 0);
-            Candidate {
-                backend,
-                identity: fixture.identity,
-                device_type: fixture.device_type,
-                native: DropCheck {
-                    root: root.path().to_owned(),
-                    backend,
-                },
-            }
-        })
-        .collect();
-    let selected = try_candidates(adapters, &mut guard, false, |candidate| {
-        let backend = candidate.backend;
-        drop(candidate);
-        Ok(backend)
-    })
-    .unwrap();
-    assert_eq!(selected, Backend::Dx12);
-    let pending = StartupGuard::pending(root.path()).unwrap().unwrap();
-    assert_eq!(pending.backend, Backend::Dx12);
-    assert_eq!(pending.stage, Stage::FirstPresentation);
-}
-
-/// Counts native destructors so a test can tell which candidates were released.
-struct ReleaseCount(std::sync::Arc<std::sync::atomic::AtomicUsize>);
-
-impl Drop for ReleaseCount {
-    fn drop(&mut self) {
-        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+/// Builds a candidate that owns `native`, so a test can observe its release.
+fn owning<T>(backend: Backend, native: T) -> Candidate<T> {
+    let fixture = candidate(backend, wgpu::DeviceType::DiscreteGpu, 0);
+    Candidate {
+        backend,
+        identity: fixture.identity,
+        device_type: fixture.device_type,
+        native,
     }
 }
 
-/// Selects the first of `backends`, calling `on_selected` with the sentinel directory, and returns
-/// the outcome with how many times each candidate was released.
-fn releases_after_selecting_first(
-    backends: &[Backend],
-    on_selected: impl Fn(&std::path::Path),
-) -> (Result<Backend>, Vec<usize>) {
-    use std::sync::{Arc, atomic::AtomicUsize, atomic::Ordering};
-    let root = tempfile::tempdir().unwrap();
-    let mut guard = StartupGuard::open(root.path()).unwrap();
-    let counts: Vec<_> = backends
-        .iter()
-        .map(|_| Arc::new(AtomicUsize::new(0)))
-        .collect();
-    let adapters = backends
-        .iter()
-        .zip(&counts)
-        .map(|(backend, count)| {
-            let fixture = candidate(*backend, wgpu::DeviceType::DiscreteGpu, 0);
-            Candidate {
-                backend: *backend,
-                identity: fixture.identity,
-                device_type: fixture.device_type,
-                native: ReleaseCount(Arc::clone(count)),
-            }
-        })
-        .collect();
-    let selected = try_candidates(adapters, &mut guard, false, |candidate| {
-        let backend = candidate.backend;
-        // The renderer keeps the chosen adapter, as `create_renderer` does.
-        std::mem::forget(candidate);
-        on_selected(root.path());
-        Ok(backend)
-    });
-    let releases = counts
-        .iter()
-        .map(|count| count.load(Ordering::SeqCst))
-        .collect();
-    (selected, releases)
-}
-
-/// Releasing leftover DX12 adapters right after a DX12 device is created deadlocks the NVIDIA
-/// driver, so they must outlive a DX12 startup while other APIs' leftovers are still released.
 #[test]
-fn unused_dx12_candidates_outlive_dx12_startup_but_other_apis_are_released() {
-    let (selected, releases) =
-        releases_after_selecting_first(&[Backend::Dx12, Backend::Dx12, Backend::Vulkan], |_| {});
-    assert_eq!(selected.unwrap(), Backend::Dx12);
-    assert_eq!(releases, [0, 0, 1]);
-}
-
-#[test]
-fn unused_dx12_candidates_are_released_after_a_vulkan_startup() {
-    let (selected, releases) =
-        releases_after_selecting_first(&[Backend::Vulkan, Backend::Dx12], |_| {});
-    assert_eq!(selected.unwrap(), Backend::Vulkan);
-    assert_eq!(releases, [0, 1]);
+fn unused_candidates_are_dropped_under_their_own_api_except_dx12_after_dx12() {
+    use Backend::{Dx12, Vulkan};
+    for (order, expected) in [
+        (vec![Dx12, Dx12, Vulkan], vec![true, false, true]),
+        (vec![Vulkan, Dx12], vec![true, true]),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let mut guard = StartupGuard::open(root.path()).unwrap();
+        let (adapters, tokens): (Vec<_>, Vec<_>) = order
+            .iter()
+            .map(|&backend| {
+                let token = Arc::new(());
+                let native = DropCheck {
+                    root: root.path().to_owned(),
+                    backend,
+                    _token: Arc::clone(&token),
+                };
+                (owning(backend, native), token)
+            })
+            .unzip();
+        let selected = try_candidates(adapters, &mut guard, false, |a| Ok(a.backend)).unwrap();
+        assert_eq!(selected, order[0]);
+        let released: Vec<_> = tokens.iter().map(|t| Arc::strong_count(t) == 1).collect();
+        assert_eq!(released, expected, "{order:?}");
+        let pending = StartupGuard::pending(root.path()).unwrap().unwrap();
+        assert_eq!(pending.backend, selected);
+        assert_eq!(pending.stage, Stage::FirstPresentation);
+    }
 }
 
 #[test]
 fn unused_dx12_candidates_outlive_dx12_startup_when_another_apis_cleanup_fails() {
-    let block_state_writes = |root: &std::path::Path| {
-        for entry in std::fs::read_dir(root).unwrap() {
-            let path = entry.unwrap().path();
-            if path
-                .extension()
-                .is_some_and(|extension| extension == "json")
-            {
-                std::fs::remove_file(&path).unwrap();
-                std::fs::create_dir(&path).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let mut guard = StartupGuard::open(root.path()).unwrap();
+    let token = Arc::new(());
+    let adapters = [Backend::Dx12, Backend::Vulkan, Backend::Dx12]
+        .map(|backend| owning(backend, Arc::clone(&token)))
+        .into();
+    let selected = try_candidates(adapters, &mut guard, false, |_| {
+        for entry in std::fs::read_dir(root.path())? {
+            let path = entry?.path();
+            if path.extension() == Some("json".as_ref()) {
+                std::fs::remove_file(&path)?;
+                std::fs::create_dir(&path)?;
             }
         }
-    };
-    let (selected, releases) = releases_after_selecting_first(
-        &[Backend::Dx12, Backend::Vulkan, Backend::Dx12],
-        block_state_writes,
-    );
+        Ok(())
+    });
     assert!(selected.is_err());
-    assert_eq!(releases, [0, 1, 0]);
+    assert_eq!(Arc::strong_count(&token), 2, "only the unused DX12 stays");
 }
 
 #[test]
