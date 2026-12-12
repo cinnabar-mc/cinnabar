@@ -29,6 +29,8 @@ mod color_tests;
 mod crisp_tests;
 #[cfg(test)]
 mod image_tests;
+#[cfg(test)]
+mod placement_tests;
 pub mod prepared;
 #[cfg(test)]
 mod retention_tests;
@@ -302,6 +304,7 @@ impl HudScreens {
         } else {
             (&mut self.hud, &mut self.hud_paint)
         };
+        screen.place(reference, catalog, context);
         let reuse = renderers_unchanged && retained.unchanged(paint, icons, [color, mention]);
         let paints = retained.paint.paints;
         let caller = std::mem::take(&mut frame.renderers);
