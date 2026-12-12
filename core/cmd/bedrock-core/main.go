@@ -29,6 +29,7 @@ import (
 	"github.com/hashimthearab/rust-mcbe/core/packcache"
 	"github.com/hashimthearab/rust-mcbe/core/proxy"
 	"github.com/sandertv/gophertunnel/minecraft"
+	"github.com/sandertv/gophertunnel/minecraft/resource"
 	"golang.org/x/oauth2"
 )
 
@@ -220,6 +221,7 @@ func installProcessDiagnostics(opts options, logger *slog.Logger) {
 
 type ownedResourcePackCache interface {
 	minecraft.ResourcePackCache
+	Reference(*resource.Pack) (path string, checksum [32]byte, release func(), err error)
 	Close() error
 }
 type resourcePackCacheFactory func(string, ...packcache.Option) (ownedResourcePackCache, error)
@@ -374,16 +376,21 @@ func runWithResourcePackCacheFactory(
 	var resourcePackCache minecraft.ResourcePackCache
 	var closeResourcePackCache func() error
 	if opts.resourcePackCacheDir != "" {
-		cache, cacheErr := openCache(opts.resourcePackCacheDir, packcache.WithQuota(opts.resourcePackCacheQuota))
-		if cacheErr != nil {
-			// Persistence is optional. Keep the cache's permission and integrity
-			// checks fail-closed without turning a cache miss into a join failure.
-			// The underlying error may contain private paths; do not log it.
-			logger.Warn("resource pack cache unavailable; continuing without persistent cache")
-		} else {
-			resourcePackCache = cache
-			closeResourcePackCache = cache.Close
-		}
+		// The previous core can still hold the lease; never log the open error, which may contain private paths.
+		cache := packcache.NewRetrying(func() (packcache.Opened, error) {
+			return openCache(opts.resourcePackCacheDir, packcache.WithQuota(opts.resourcePackCacheQuota))
+		}, func(available bool, err error) {
+			switch {
+			case available:
+				logger.Info("resource pack cache available")
+			case errors.Is(err, packcache.ErrInUse):
+				logger.Warn("resource pack cache unavailable; continuing without persistent cache", "reason", "in_use")
+			default:
+				logger.Warn("resource pack cache unavailable; continuing without persistent cache", "reason", "error")
+			}
+		})
+		resourcePackCache = cache
+		closeResourcePackCache = cache.Close
 	}
 	if opts.installedResourcePackDir != "" {
 		resourcePackCache = packcache.NewInstalled(opts.installedResourcePackDir, resourcePackCache)

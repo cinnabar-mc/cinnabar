@@ -25,6 +25,7 @@ import (
 	"github.com/hashimthearab/rust-mcbe/core/packcache"
 	"github.com/hashimthearab/rust-mcbe/core/proxy"
 	"github.com/sandertv/gophertunnel/minecraft"
+	"github.com/sandertv/gophertunnel/minecraft/resource"
 	"golang.org/x/oauth2"
 )
 
@@ -333,7 +334,7 @@ func TestRunOwnsAndClosesResourcePackCacheOnServeFailure(t *testing.T) {
 }
 
 type closingResourcePackCacheStub struct {
-	minecraft.ResourcePackCache
+	ownedResourcePackCache
 	closed bool
 }
 
@@ -353,8 +354,8 @@ func TestRunUnavailableResourcePackCacheStillStartsProxy(t *testing.T) {
 				func(context.Context, authcache.Config) (oauth2.TokenSource, error) { return nil, nil },
 				func(_ context.Context, cfg proxy.Config) error {
 					serveCalls++
-					if cfg.ResourcePackCache != nil {
-						t.Fatal("failed cache reached the proxy")
+					if _, err := cfg.ResourcePackCache.Load(context.Background(), minecraft.ResourcePackCacheKey{}); err == nil {
+						t.Fatal("Load through an unavailable cache succeeded")
 					}
 					return nil
 				},
@@ -367,8 +368,94 @@ func TestRunUnavailableResourcePackCacheStillStartsProxy(t *testing.T) {
 			if !strings.Contains(logs.String(), "continuing without persistent cache") || strings.Contains(logs.String(), cacheErr.Error()) {
 				t.Fatal("cache fallback must be visible without exposing the underlying error")
 			}
+			if errors.Is(cacheErr, packcache.ErrInUse) != strings.Contains(logs.String(), "reason=in_use") {
+				t.Fatal("a busy cache must be reported as in_use, and only a busy cache")
+			}
 		})
 	}
+}
+
+// TestRunResourcePackCacheRecoversWhenTheRootFrees keeps the persistent cache usable after the
+// previous client's core, which held its lease at startup, exits.
+func TestRunResourcePackCacheRecoversWhenTheRootFrees(t *testing.T) {
+	var logs strings.Builder
+	cache := &recoveredResourcePackCacheStub{pack: new(resource.Pack)}
+	opens := 0
+	err := runWithResourcePackCacheFactory(context.Background(), []string{
+		"-socket-dir", "run", "-upstream", "localhost:19132", "-resource-pack-cache-dir", "cache",
+	}, io.Discard, &logs,
+		func(context.Context, authcache.Config) (oauth2.TokenSource, error) { return nil, nil },
+		func(_ context.Context, cfg proxy.Config) error {
+			key := minecraft.ResourcePackCacheKey{}
+			if _, err := cfg.ResourcePackCache.Load(context.Background(), key); !errors.Is(err, packcache.ErrInUse) {
+				t.Fatalf("Load while the root is held = %v, want ErrInUse", err)
+			}
+			opens = 2 // the previous core exits: later opens succeed
+			if got, err := cfg.ResourcePackCache.Load(context.Background(), key); err != nil || got != cache.pack {
+				t.Fatalf("Load after the root freed = %v, %v; want the cached pack", got, err)
+			}
+			return nil
+		},
+		func(string, ...packcache.Option) (ownedResourcePackCache, error) {
+			if opens == 0 {
+				return nil, packcache.ErrInUse
+			}
+			return cache, nil
+		})
+	if err != nil {
+		t.Fatalf("run = %v", err)
+	}
+	if !cache.closed {
+		t.Fatal("recovered cache was not closed on exit")
+	}
+	if !strings.Contains(logs.String(), "reason=in_use") || !strings.Contains(logs.String(), "resource pack cache available") {
+		t.Fatalf("logs = %q; want the busy warning and a recovery line", logs.String())
+	}
+}
+
+// TestRunLogsWhenARetryAfterABusyStartDisablesTheResourcePackCache tells a core that stopped
+// retrying apart from one that still waits for the lease.
+func TestRunLogsWhenARetryAfterABusyStartDisablesTheResourcePackCache(t *testing.T) {
+	var logs strings.Builder
+	openErr := packcache.ErrInUse
+	err := runWithResourcePackCacheFactory(context.Background(), []string{
+		"-socket-dir", "run", "-upstream", "localhost:19132", "-resource-pack-cache-dir", "cache",
+	}, io.Discard, &logs,
+		func(context.Context, authcache.Config) (oauth2.TokenSource, error) { return nil, nil },
+		func(_ context.Context, cfg proxy.Config) error {
+			openErr = errors.New("private-evict-detail") // the lease frees, but opening fails
+			for range 3 {
+				if _, err := cfg.ResourcePackCache.Load(context.Background(), minecraft.ResourcePackCacheKey{}); err == nil {
+					t.Fatal("Load through an unavailable cache succeeded")
+				}
+			}
+			return nil
+		},
+		func(string, ...packcache.Option) (ownedResourcePackCache, error) { return nil, openErr })
+	if err != nil {
+		t.Fatalf("run = %v", err)
+	}
+	if strings.Count(logs.String(), "reason=in_use") != 1 || strings.Count(logs.String(), "reason=error") != 1 {
+		t.Fatalf("logs = %q; want one busy warning and one error warning", logs.String())
+	}
+	if strings.Contains(logs.String(), "private-evict-detail") {
+		t.Fatal("the underlying open error was logged")
+	}
+}
+
+type recoveredResourcePackCacheStub struct {
+	ownedResourcePackCache
+	pack   *resource.Pack
+	closed bool
+}
+
+func (cache *recoveredResourcePackCacheStub) Load(context.Context, minecraft.ResourcePackCacheKey) (*resource.Pack, error) {
+	return cache.pack, nil
+}
+
+func (cache *recoveredResourcePackCacheStub) Close() error {
+	cache.closed = true
+	return nil
 }
 
 func TestRunLayersInstalledPacksOverAnyPersistentCache(t *testing.T) {
