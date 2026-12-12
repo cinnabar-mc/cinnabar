@@ -70,6 +70,22 @@ fn isolation_prepares_each_source_once() {
 }
 
 #[test]
+fn a_stack_with_more_than_sixteen_thousand_definitions_compiles() {
+    // Realm stacks reach this many animations; Bedrock sets no such bound.
+    let controllers = (0..20_000)
+        .map(|index| (format!("controller.render.fixture_{index}"), json!({})))
+        .collect::<serde_json::Map<_, _>>();
+    let mut files = cyclic_pack();
+    files.pop();
+    files.push(file(
+        "render_controllers/many.json",
+        &json!({"format_version":"1.8.0", "render_controllers":controllers}).to_string(),
+    ));
+    let compiled = compile_entity_pack(files).unwrap().unwrap();
+    assert_eq!(compiled.skipped, EntityPackSkips::default());
+}
+
+#[test]
 fn impossible_aggregate_count_skips_isolation() {
     let per_source = assets::MAX_ENTITY_ASSET_SYMBOLS / 2 + 1;
     let mut files = cyclic_pack();

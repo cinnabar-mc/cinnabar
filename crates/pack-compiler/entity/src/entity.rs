@@ -425,7 +425,10 @@ fn assemble(
     mount::admit(&mut sources, include_items);
     sources.sort_by(|left, right| left.path.cmp(&right.path));
     if symbols.len() > MAX_ENTITY_ASSET_SYMBOLS {
-        return Err(invalid("entity asset symbol count exceeds bound"));
+        return Err(invalid(format!(
+            "entity asset symbol count exceeds bound: {} of {MAX_ENTITY_ASSET_SYMBOLS}",
+            symbols.len()
+        )));
     }
     let source_indices = sources
         .iter()
@@ -988,7 +991,10 @@ fn insert_symbol(
         )));
     }
     if symbols.len() > MAX_ENTITY_ASSET_SYMBOLS {
-        return Err(invalid("entity asset symbol count exceeds bound"));
+        return Err(invalid(format!(
+            "entity asset symbol count exceeds bound: {} of {MAX_ENTITY_ASSET_SYMBOLS}",
+            symbols.len()
+        )));
     }
     Ok(())
 }
