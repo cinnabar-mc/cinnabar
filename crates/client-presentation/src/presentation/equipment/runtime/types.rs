@@ -215,8 +215,6 @@ pub(in crate::presentation::equipment) struct ArmorGeometry {
 pub(super) struct WornRender {
     pub texture: Box<str>,
     pub geometry: Box<str>,
-    /// Whether the controller lets a trim replace `texture`.
-    pub takes_trim: bool,
     pub layer: actor_animation::RenderTextureLayer,
     pub pose: Arc<[render_model::RenderBoneTransform]>,
 }
