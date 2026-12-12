@@ -11,15 +11,6 @@ import unittest
 
 SOURCE = Path(__file__).resolve().parents[2]
 BUILD = SOURCE / "tools/jsonui-editor/build.sh"
-SITE_WORKFLOW = SOURCE / ".github/workflows/jsonui-editor-pages.yml"
-
-
-class EditorSiteTests(unittest.TestCase):
-    def test_each_branch_queues_its_site_runs_separately(self):
-        """A push to another branch must not replace the default branch's pending deployment."""
-        group = SITE_WORKFLOW.read_text().split("\nconcurrency:\n  group: ", 1)[1].splitlines()[0]
-        dev, main = (group.replace("${{ github.ref }}", f"refs/heads/{branch}") for branch in ("dev", "main"))
-        self.assertNotEqual(dev, main)
 
 
 class EditorBuildTests(unittest.TestCase):

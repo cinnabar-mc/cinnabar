@@ -24,7 +24,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: jsonui-editor-pages-${{ github.ref }}
+  group: jsonui-editor-pages
   cancel-in-progress: false
 
 jobs:
