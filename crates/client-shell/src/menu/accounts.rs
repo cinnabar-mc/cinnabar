@@ -381,15 +381,17 @@ impl MenuRuntime {
         self.control_auth = None;
         self.reload_accounts();
         if !signed_out {
-            if !self.layout.auth_cache().is_file() {
-                self.auth_process = None;
-                self.sign_in_requested = false;
-            } else {
+            if self.layout.auth_cache().is_file() {
                 let cancelled = self.sign_in_cancelled;
                 self.start_cached_sign_in();
                 if cancelled {
                     self.sign_in_cancelled = true;
                 }
+            } else if self.sign_in_requested {
+                self.start_sign_in();
+            } else {
+                self.auth_process = None;
+                self.auth_restart_requested = false;
             }
         }
         if self.dialog.is_some() {

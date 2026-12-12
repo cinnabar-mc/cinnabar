@@ -460,7 +460,13 @@ impl MenuRuntime {
                 || matches!(process.state(), AuthState::Checking | AuthState::Failed(_))
                 || (self.feeds.account_adding
                     && matches!(process.state(), AuthState::Authenticated)));
-        if process.cleanup_complete() && self.auth_restart_requested {
+        // A helper started before a queued account operation would sign in to the pending cache
+        // that the operation discards; the operation's completion starts this sign-in instead.
+        if process.cleanup_complete()
+            && self.auth_restart_requested
+            && self.accounts.operation.is_none()
+            && self.accounts.work.is_none()
+        {
             self.auth_process = None;
             self.auth_restart_requested = false;
             self.spawn_sign_in();
