@@ -413,6 +413,11 @@ fn one_block_tint_gamma(quad_index: u32, material_flags: u32, record: u32, local
             let entry = tint_cache[quad_index];
             if (entry.w == 1u) { return bitcast<vec3<f32>>(entry.xyz); }
         }
+        // The bake records ahead of every camera pass and reaches all but a
+        // streamed backlog in the frame its allocation uploads, so a miss here
+        // is transient; compiling the lattice blend into the vertex shader for
+        // it costs more than the flash. Uncached pipelines keep the blend below.
+        return vec3(1.0);
     }
     return one_block_blend(material_flags, record, local_origin, chunk_origin);
 }

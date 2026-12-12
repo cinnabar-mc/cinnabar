@@ -558,7 +558,8 @@ fn render_fixture(cache_admission: bool) {
 
 /// One-block faces of mixed, swamp and invalid records take the vertex blend. The production
 /// bake kernel fills their cache entries, and reading them must draw exactly the uncached
-/// pixels; a zeroed cache computes in the vertex stage, and a valid entry is what the face draws.
+/// pixels; the cached vertex shader carries no blend, so a zeroed or cleared entry draws
+/// those faces untinted until its bake lands, and a valid entry is what the face draws.
 #[test]
 fn baked_one_block_tints_draw_the_uncached_blend() {
     let name = "one-block tint cache raster";
@@ -614,8 +615,8 @@ fn baked_one_block_tints_draw_the_uncached_blend() {
     let cached_source = source_with(false, &["TERRAIN_TINT_CACHE"], CACHED_LIGHTMAP_BINDING);
     let render = || gpu.render_srgb(&cached_source, "tint_cube_vertex", &[draw(&cached)]);
     assert!(
-        render() == expected,
-        "a zeroed cache computes the blend in the vertex stage"
+        render() != expected,
+        "a zeroed cache draws one-block faces untinted in the cached vertex shader"
     );
     bake(&fixture, &cache);
     let entries = read_words(gpu, &cache);
@@ -646,13 +647,13 @@ fn baked_one_block_tints_draw_the_uncached_blend() {
     gpu.queue
         .write_buffer(&cache, 0, bytemuck::cast_slice(&poisoned));
     assert!(render() != expected, "faces draw their valid cache entries");
-    // A reused slot whose bake cannot run yet is cleared, and the vertex stage computes it.
+    // A reused slot whose bake cannot run yet is cleared, and draws untinted until it lands.
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
     tint_bake_plan::clear(&mut encoder, &cache, &fixture_jobs(&cache));
     gpu.queue.submit([encoder.finish()]);
     assert!(
-        render() == expected,
-        "cleared entries draw the uncached blend"
+        render() != expected,
+        "cleared entries draw untinted until their bake lands"
     );
 }
 
