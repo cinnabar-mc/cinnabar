@@ -604,7 +604,12 @@ pub(crate) fn reconcile_world_stream_before_physics(
                 continue;
             }
             ControlDisposition::ViewRotation => {
-                apply_committed_view_rotation(control, &mut view, &mut rotation_filter);
+                apply_committed_view_rotation(
+                    control,
+                    &mut view,
+                    &mut local_physics,
+                    &mut rotation_filter,
+                );
                 continue;
             }
             ControlDisposition::Environment => {

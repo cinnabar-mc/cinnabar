@@ -123,30 +123,35 @@ pub(crate) fn apply_committed_aim(
 /// Turns the view for a rotation-only MovePlayer, keeping the eye and camera history.
 ///
 /// As in Bedrock, an in-flight Normal-mode ease keeps its own rotation target and overrides
-/// this one, including a replacement from `rotation_filter`, as its remaining ticks run. The
-/// published pick also stays usable: retiring it would drop presses whenever a server turns
-/// the player every tick.
+/// the server's turn as its remaining ticks run; only a replacement from `rotation_filter`
+/// retargets it. The published pick also stays usable: retiring it would drop presses
+/// whenever a server turns the player every tick.
 pub(crate) fn apply_committed_view_rotation(
     control: CommittedControlEvent,
     view: &mut LocalViewPose,
+    physics: &mut gameplay::movement::LocalPhysicsController,
     rotation_filter: &mut dyn FnMut(MovePlayerRotation) -> Option<[f32; 2]>,
 ) {
-    if let CommittedControlEvent::MovePlayer { movement, .. } = control {
-        apply_move_player_rotation(&movement, view, rotation_filter);
+    if let CommittedControlEvent::MovePlayer { movement, .. } = control
+        && let Some(applied) = apply_move_player_rotation(&movement, view, rotation_filter)
+        && applied != [movement.yaw, movement.pitch]
+    {
+        physics.set_server_movement_lerp_rotation(applied);
     }
 }
 
-/// MovePlayer owns the view rotation, which `rotation_filter` may replace.
+/// MovePlayer owns the view rotation, which `rotation_filter` may replace; returns the
+/// rotation the view took.
 fn apply_move_player_rotation(
     movement: &protocol::MovePlayerEvent,
     view: &mut LocalViewPose,
     rotation_filter: &mut dyn FnMut(MovePlayerRotation) -> Option<[f32; 2]>,
-) {
-    if let Some(applied) = filtered_move_player_rotation(movement, view, rotation_filter)
-        && applied != bedrock_view_degrees(view.rotation())
-    {
+) -> Option<[f32; 2]> {
+    let applied = filtered_move_player_rotation(movement, view, rotation_filter)?;
+    if applied != bedrock_view_degrees(view.rotation()) {
         view.set_rotation(bedrock_camera_rotation(applied[0], applied[1]));
     }
+    Some(applied)
 }
 
 /// Offers valid server aim to mods and returns the selected target in Bedrock degrees.
@@ -319,10 +324,15 @@ mod tests {
 
     #[test]
     fn a_rotation_only_move_turns_the_filtered_view_without_moving_the_eye() {
-        for replacement in [None, Some([200.0, 45.0])] {
+        for replacement in [None, Some([120.0, 45.0])] {
             let eye = Vec3::new(1.0, 2.0, 3.0);
             let mut view = LocalViewPose::new(eye, bedrock_camera_rotation(30.0, -10.0));
             let previous_epoch = view.camera_reanchor_epoch();
+            let mut physics = gameplay::movement::LocalPhysicsController::default();
+            physics.reanchor_network_position(eye.to_array(), 100, true);
+            assert!(physics.start_server_movement_lerp(eye.to_array(), true, &Air));
+            let ease_target = [60.0, 20.0];
+            physics.set_server_movement_lerp_rotation(ease_target);
             let mut offered = None;
             apply_committed_view_rotation(
                 CommittedControlEvent::MovePlayer {
@@ -341,6 +351,7 @@ mod tests {
                     },
                 },
                 &mut view,
+                &mut physics,
                 &mut |rotation| {
                     offered = Some((rotation.mode, rotation.server));
                     replacement
@@ -357,6 +368,18 @@ mod tests {
             );
             assert_eq!(view.eye_translation(), eye);
             assert_eq!(view.camera_reanchor_epoch(), previous_epoch);
+            // The running ease lands on its own target unless a filter chose the rotation.
+            let frame = physics.advance(
+                simulation_clock::TICK_DURATION * client_world::ACTOR_INTERPOLATION_TICKS,
+                sim::MovementInput::default(),
+                &Air,
+            );
+            assert!(frame.blocked.is_none(), "{:?}", frame.blocked);
+            let landed = frame.samples.last().unwrap();
+            assert_eq!(
+                [landed.yaw, landed.pitch],
+                replacement.unwrap_or(ease_target)
+            );
         }
     }
 

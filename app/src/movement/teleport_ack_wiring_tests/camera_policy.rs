@@ -64,7 +64,7 @@ fn teleport_rotation_keeps_production_position_reconciliation_and_ack() {
 /// every tick cannot swallow presses.
 #[test]
 fn a_rotation_only_move_keeps_the_published_interaction_ray() {
-    for (mode, keeps_ray) in [
+    for (mode, keeps_pick) in [
         (protocol::MovePlayerMode::Rotation, true),
         (protocol::MovePlayerMode::Teleport, false),
     ] {
@@ -73,11 +73,19 @@ fn a_rotation_only_move_keeps_the_published_interaction_ray() {
         physics.reanchor_network_position(eye.to_array(), 100, true);
         let mut app = wiring_app(authorized_ticker(false), physics);
         app.insert_resource(LocalViewPose::new(eye, Quat::IDENTITY));
+        let actor_session_id = app
+            .world()
+            .resource::<ClientWorld>()
+            .stream
+            .as_ref()
+            .unwrap()
+            .authority()
+            .actor_session_id();
         let mut frame = LocalPlayerFrameCarrier::default();
         frame
             .publish(LocalPlayerFrameSample {
                 session_generation: SessionGeneration::new(1),
-                actor_session_id: 1,
+                actor_session_id,
                 fifo_sequence: FifoSequence::new(0),
                 physics_tick: PhysicsTick::new(100),
                 perspective: semantic_input::PerspectiveMode::FirstPerson,
@@ -91,6 +99,7 @@ fn a_rotation_only_move_keeps_the_published_interaction_ray() {
         app.world_mut()
             .resource_mut::<InteractionOriginSnapshot>()
             .publish_from_local_player_frame(&frame);
+        let published = app.world().resource::<InteractionOriginSnapshot>().clone();
         submit(
             &mut app,
             1,
@@ -105,8 +114,19 @@ fn a_rotation_only_move_keeps_the_published_interaction_ray() {
             }),
         );
         app.update();
-        let ray = app.world().resource::<InteractionOriginSnapshot>();
-        assert_eq!(ray.outbound_ray().is_some(), keeps_ray, "{mode:?}");
+        let current = app.world().resource::<InteractionOriginSnapshot>();
+        if keeps_pick {
+            assert!(published.outbound_ray().is_some());
+            assert_eq!(*current, published, "{mode:?}");
+            let client_world = app.world().resource::<ClientWorld>();
+            assert!(crate::interaction_authority::ray_is_current(
+                current.outbound_ray().unwrap(),
+                SessionGeneration::new(1),
+                client_world.stream.as_ref().unwrap(),
+            ));
+        } else {
+            assert!(current.outbound_ray().is_none(), "{mode:?}");
+        }
         let expected = crate::runtime::telemetry::bedrock_camera_rotation(90.0, 15.0);
         let view = app.world().resource::<LocalViewPose>();
         assert!(view.rotation().abs_diff_eq(expected, 0.0001), "{mode:?}");
