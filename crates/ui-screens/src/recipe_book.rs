@@ -37,14 +37,37 @@ pub(crate) fn screen_binding(virtualize: bool) -> json_ui::BindState {
     binding
 }
 
-/// Tab labels by screen-state tab; the search tab's label is provisional.
-const TAB_LABELS: [&str; 5] = [
+/// The heading used where no tab names the list.
+const ALL_ITEMS_LABEL: &str = "craftingScreen.tab.allItems";
+/// Labels of the category tabs, by screen-state tab.
+const TAB_LABELS: [&str; 4] = [
     "craftingScreen.tab.construction",
     "craftingScreen.tab.nature",
     "craftingScreen.tab.equipment",
     "craftingScreen.tab.items",
-    "craftingScreen.tab.allItems",
 ];
+
+/// The translation key of the heading over the book's list. As in vanilla, the search tab names
+/// creative's catalog as items and the survival book as recipes, and switches to its craftable
+/// key while the raw filter toggle is on, whatever the mode. Vanilla's craftable list also keeps
+/// recipes whose ingredients are only partly held, drawn disabled, so the heading names the
+/// filter rather than promising every row can be crafted.
+fn tab_label_key(tab: InventoryTab, creative: bool, filtering: bool) -> &'static str {
+    match crate::container_actions::inventory_tab_ui(tab) {
+        Some(SEARCH_TAB) => match (creative, filtering) {
+            (true, false) => ALL_ITEMS_LABEL,
+            (true, true) => "craftingScreen.tab.craftableItems",
+            (false, false) => "craftingScreen.tab.allRecipes",
+            (false, true) => "craftingScreen.tab.craftableRecipes",
+        },
+        Some(index) => TAB_LABELS
+            .get(usize::from(index))
+            .copied()
+            .unwrap_or(ALL_ITEMS_LABEL),
+        None => ALL_ITEMS_LABEL,
+    }
+}
+
 /// The filter toggle's `$toggle_name`.
 const FILTER_TOGGLE: &str = "toggle.enableFiltering";
 /// Cell backgrounds: a plain entry, a folded and an unfolded group head, and
@@ -139,10 +162,7 @@ pub fn book_data(
     let controller = state.inventory;
     let tab = controller.options.left_tab;
     option_bindings(data, controller, creative, shown);
-    let label = crate::container_actions::inventory_tab_ui(tab)
-        .and_then(|tab| TAB_LABELS.get(usize::from(tab)))
-        .copied()
-        .unwrap_or("craftingScreen.tab.allItems");
+    let label = tab_label_key(tab, creative, controller.options.filtering);
     let label = source
         .translation(label)
         .map_or_else(|| label.to_owned(), |text| text.to_string());
