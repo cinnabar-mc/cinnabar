@@ -14,10 +14,6 @@ import (
 type Opened interface {
 	minecraft.ResourcePackCache
 	io.Closer
-}
-
-// archiveLender is implemented by caches that can lend an on-disk archive.
-type archiveLender interface {
 	Reference(*resource.Pack) (path string, checksum [32]byte, release func(), err error)
 }
 
@@ -75,18 +71,14 @@ func (r *Retrying) Store(ctx context.Context, key minecraft.ResourcePackCacheKey
 	return cache.Store(ctx, key, pack)
 }
 
-// Reference lends pack's cached archive. It fails while the cache cannot be opened or
-// cannot lend archives, and the caller then streams the archive instead.
+// Reference lends pack's cached archive. It fails while the cache cannot be opened, and the
+// caller then streams the archive instead.
 func (r *Retrying) Reference(pack *resource.Pack) (string, [32]byte, func(), error) {
 	cache, err := r.acquire()
 	if err != nil {
 		return "", [32]byte{}, nil, err
 	}
-	lender, ok := cache.(archiveLender)
-	if !ok {
-		return "", [32]byte{}, nil, errors.New("packcache: cache cannot lend archives")
-	}
-	return lender.Reference(pack)
+	return cache.Reference(pack)
 }
 
 // Close closes the cache if it is open. Later operations fail with ErrClosed. Close is idempotent.

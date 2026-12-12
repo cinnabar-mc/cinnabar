@@ -334,7 +334,7 @@ func TestRunOwnsAndClosesResourcePackCacheOnServeFailure(t *testing.T) {
 }
 
 type closingResourcePackCacheStub struct {
-	minecraft.ResourcePackCache
+	ownedResourcePackCache
 	closed bool
 }
 
@@ -410,16 +410,13 @@ func TestRunResourcePackCacheRecoversWhenTheRootFrees(t *testing.T) {
 }
 
 type recoveredResourcePackCacheStub struct {
+	ownedResourcePackCache
 	pack   *resource.Pack
 	closed bool
 }
 
 func (cache *recoveredResourcePackCacheStub) Load(context.Context, minecraft.ResourcePackCacheKey) (*resource.Pack, error) {
 	return cache.pack, nil
-}
-
-func (cache *recoveredResourcePackCacheStub) Store(context.Context, minecraft.ResourcePackCacheKey, *resource.Pack) error {
-	return nil
 }
 
 func (cache *recoveredResourcePackCacheStub) Close() error {

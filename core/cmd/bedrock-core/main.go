@@ -29,6 +29,7 @@ import (
 	"github.com/hashimthearab/rust-mcbe/core/packcache"
 	"github.com/hashimthearab/rust-mcbe/core/proxy"
 	"github.com/sandertv/gophertunnel/minecraft"
+	"github.com/sandertv/gophertunnel/minecraft/resource"
 	"golang.org/x/oauth2"
 )
 
@@ -218,6 +219,7 @@ func installProcessDiagnostics(opts options, logger *slog.Logger) {
 
 type ownedResourcePackCache interface {
 	minecraft.ResourcePackCache
+	Reference(*resource.Pack) (path string, checksum [32]byte, release func(), err error)
 	Close() error
 }
 type resourcePackCacheFactory func(string, ...packcache.Option) (ownedResourcePackCache, error)
