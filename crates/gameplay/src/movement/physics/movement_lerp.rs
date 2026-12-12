@@ -48,29 +48,10 @@ impl NetworkHeight {
 pub(super) struct MovementLerp {
     target: [f32; 3],
     remaining: u32,
-    ground_write: Option<bool>,
     rotation: Option<[f32; 2]>,
 }
 
 impl MovementLerp {
-    /// Reapplies a ground write that has not yet reached a completed tick.
-    pub(super) fn apply_ground_write(self, state: &mut PlayerState) {
-        if let Some(on_ground) = self.ground_write {
-            state.on_ground = on_ground;
-        }
-    }
-
-    /// Lets a later actor placement own the ground state at this boundary.
-    pub(super) fn supersede_ground_write(&mut self) {
-        self.ground_write = None;
-    }
-
-    /// Reapplies the packet boundary before stepping a retained frame.
-    pub(super) fn replay(self, state: &mut PlayerState, height: &mut Option<NetworkHeight>) {
-        self.apply_ground_write(state);
-        self.step(state, height);
-    }
-
     /// Advances the physical aim with the position's remaining-step counter.
     pub(super) fn step_rotation(self, current: [f32; 2]) -> Option<[f32; 2]> {
         let target = self.rotation?;
@@ -119,11 +100,7 @@ impl MovementLerp {
         ));
         *height = Some(next_height);
         let remaining = self.remaining.saturating_sub(1);
-        (remaining > 0).then_some(Self {
-            remaining,
-            ground_write: None,
-            ..self
-        })
+        (remaining > 0).then_some(Self { remaining, ..self })
     }
 }
 
@@ -166,9 +143,9 @@ impl LocalPhysicsController {
         if !network_position.into_iter().all(f32::is_finite) {
             return false;
         }
-        let Some(state) = self.state.as_mut() else {
+        if self.state.is_none() {
             return false;
-        };
+        }
         let target = Vec3::new(
             f64::from(network_position[0]),
             f64::from(network_position[1] - PLAYER_NETWORK_OFFSET),
@@ -177,11 +154,10 @@ impl LocalPhysicsController {
         if world.ensure_movement_origin(target).is_err() {
             return false;
         }
-        state.on_ground = on_ground;
+        self.apply_server_ground(on_ground);
         self.movement_lerp = Some(MovementLerp {
             target: network_position,
             remaining: client_world::ACTOR_INTERPOLATION_TICKS,
-            ground_write: Some(on_ground),
             rotation: None,
         });
         true

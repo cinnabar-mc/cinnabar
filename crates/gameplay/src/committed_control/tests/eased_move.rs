@@ -180,6 +180,42 @@ fn a_normal_move_player_eases_the_sent_positions_over_three_ticks() {
     );
 }
 
+/// A Rotation-mode MovePlayer only turns the view: the stale position it carries moves
+/// nothing and keeps the player's velocity, as a later tick shows against an untouched twin.
+/// Its ground flag is still adopted, as for every MovePlayer.
+#[test]
+fn a_rotation_move_player_changes_no_movement() {
+    let walk = |physics: &mut LocalPhysicsController, ticks| {
+        let frame = physics.advance(
+            simulation_clock::TICK_DURATION * ticks,
+            sim::MovementInput {
+                forward: 1.0,
+                ..Default::default()
+            },
+            &Floor,
+        );
+        assert!(frame.blocked.is_none(), "{:?}", frame.blocked);
+        frame.samples
+    };
+    let (mut movement, mut physics, _, _) = owners();
+    let (_, mut twin, _, _) = owners();
+    let stale = physics.network_position().unwrap();
+    walk(&mut physics, 3);
+    walk(&mut twin, 3);
+    let mut control = normal_move(stale);
+    if let CommittedControlEvent::MovePlayer { movement, .. } = &mut control {
+        movement.mode = protocol::MovePlayerMode::Rotation;
+    }
+    let disposition = apply(&mut movement, &mut physics, control);
+    assert_eq!(disposition, ControlDisposition::Aim);
+    assert_eq!(walk(&mut physics, 2), walk(&mut twin, 2));
+    if let CommittedControlEvent::MovePlayer { movement, .. } = &mut control {
+        movement.on_ground = false;
+    }
+    apply(&mut movement, &mut physics, control);
+    assert!(!physics.state().unwrap().on_ground);
+}
+
 /// Rendering eases from where each tick started rather than jumping a third at a time.
 #[test]
 fn the_rendered_eye_slides_between_eased_ticks() {
@@ -469,10 +505,16 @@ fn retained_teleport_cancels_active_and_recorded_easing() {
     }
 }
 
-/// A packet ground write applies at its boundary when a held jump is replayed.
+/// A packet ground write applies at its boundary when a held jump is replayed, whether the
+/// correction arrives before or after the tick it precedes.
 #[test]
 fn replay_restores_packet_ground_write_before_held_jump() {
-    for packet_ground in [true, false] {
+    for (mode, packet_ground) in [
+        (protocol::MovePlayerMode::Normal, true),
+        (protocol::MovePlayerMode::Normal, false),
+        (protocol::MovePlayerMode::Rotation, true),
+        (protocol::MovePlayerMode::Rotation, false),
+    ] {
         let (mut movement, mut physics, _, _) = owners();
         let start = [0.5, 12.620_01, 0.5];
         physics.reanchor_network_position(start, 100, false);
@@ -488,27 +530,34 @@ fn replay_restores_packet_ground_write_before_held_jump() {
         movement.enqueue_completed_physics(anchor.clone()).unwrap();
         let mut packet = normal_move(anchor.position);
         if let CommittedControlEvent::MovePlayer { movement, .. } = &mut packet {
+            movement.mode = mode;
             movement.on_ground = packet_ground;
         }
         apply(&mut movement, &mut physics, packet);
+        let correction = crate::movement::PhysicsAnchor {
+            network_position: anchor.position,
+            tick: anchor.tick,
+            on_ground: !packet_ground,
+            velocity: Some(anchor.velocity),
+        };
+        let rewind = |movement: &mut MovementTicker, physics: &mut LocalPhysicsController| {
+            crate::movement::reconcile_physics_anchor(
+                movement,
+                physics,
+                correction,
+                PhysicsCorrectionMode::ReplayIfRetained,
+                &Floor,
+            )
+            .unwrap();
+        };
+        rewind(&mut movement, &mut physics);
+        assert_eq!(physics.state().unwrap().on_ground, packet_ground);
         let frame = physics.advance(simulation_clock::TICK_DURATION, input, &Floor);
         assert!(frame.blocked.is_none());
         let live = frame.samples[0].clone();
         assert_eq!(live.velocity[1] > 0.0, packet_ground);
         movement.enqueue_completed_physics(live.clone()).unwrap();
-        crate::movement::reconcile_physics_anchor(
-            &mut movement,
-            &mut physics,
-            crate::movement::PhysicsAnchor {
-                network_position: anchor.position,
-                tick: anchor.tick,
-                on_ground: !packet_ground,
-                velocity: Some(anchor.velocity),
-            },
-            PhysicsCorrectionMode::ReplayIfRetained,
-            &Floor,
-        )
-        .unwrap();
+        rewind(&mut movement, &mut physics);
         assert_near(physics.network_position().unwrap(), live.position);
         let sent = sent_inputs(&mut movement);
         assert_eq!(
@@ -524,5 +573,60 @@ fn replay_restores_packet_ground_write_before_held_jump() {
             ],
             live.velocity,
         );
+    }
+}
+
+/// A Reset owns the ground flag over a rotation that arrived first, so a held jump cannot
+/// launch from the airborne reset position, whether or not a tick ran between the packets.
+#[test]
+fn a_reset_replaces_an_earlier_rotation_ground_flag() {
+    for (offset, ticks_between) in [(0.0, 0), (0.0, 1), (2.0, 0), (2.0, 1)] {
+        let (mut movement, mut physics, _, _) = owners();
+        let start = [0.5, 12.620_01, 0.5];
+        physics.reanchor_network_position(start, 100, false);
+        movement.reset(7, 100, start);
+        movement.set_source(MovementSource::Physics);
+        let tick = |movement: &mut MovementTicker, physics: &mut LocalPhysicsController| {
+            let input = sim::MovementInput {
+                jumping: true,
+                ..Default::default()
+            };
+            let frame = physics.advance(simulation_clock::TICK_DURATION, input, &Floor);
+            assert!(frame.blocked.is_none(), "{:?}", frame.blocked);
+            let sample = frame.samples[0].clone();
+            movement.enqueue_completed_physics(sample.clone()).unwrap();
+            sample
+        };
+        let anchor = tick(&mut movement, &mut physics);
+        let mut packet = normal_move(anchor.position);
+        if let CommittedControlEvent::MovePlayer { movement, .. } = &mut packet {
+            movement.mode = protocol::MovePlayerMode::Rotation;
+        }
+        apply(&mut movement, &mut physics, packet);
+        assert!(physics.state().unwrap().on_ground);
+        for _ in 0..ticks_between {
+            assert!(tick(&mut movement, &mut physics).processed.jump_initiated);
+        }
+        if let CommittedControlEvent::MovePlayer {
+            movement, resolved, ..
+        } = &mut packet
+        {
+            movement.mode = protocol::MovePlayerMode::Reset;
+            movement.on_ground = false;
+            movement.source_tick = anchor.tick;
+            resolved.position[0] += offset;
+        }
+        apply(&mut movement, &mut physics, packet);
+        let state = physics.state().unwrap();
+        assert!(
+            !state.on_ground && state.velocity.y <= 0.0,
+            "{offset}, {ticks_between}"
+        );
+        let landed = tick(&mut movement, &mut physics);
+        assert!(
+            !landed.processed.jump_initiated,
+            "{offset}, {ticks_between}"
+        );
+        assert!(landed.position[1] < anchor.position[1]);
     }
 }

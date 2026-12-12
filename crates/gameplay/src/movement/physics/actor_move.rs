@@ -26,11 +26,14 @@ impl ActorPositionUpdate {
 }
 
 impl LocalPhysicsController {
-    /// Explicit teleports supersede prior placements while preserving the other replay controls.
+    /// Explicit teleports supersede prior placements and ground writes while preserving the
+    /// other replay controls.
     pub(in crate::movement) fn discard_server_actor_positions(&mut self) {
         self.actor_position_pending = None;
+        self.server_ground_pending = None;
         for frame in &mut self.controller_history {
             frame.actor_position = None;
+            frame.server_ground = None;
         }
     }
 
@@ -48,6 +51,22 @@ impl LocalPhysicsController {
                 .flatten()
                 .map(|position| (frame.tick, position))
         })
+    }
+
+    /// Finds the latest retained ground write after a correction, including the unrecorded next
+    /// frame.
+    pub(super) fn server_ground_after(&self, tick: u64) -> Option<(u64, bool)> {
+        let pending = self.server_ground_pending.zip(self.state.as_ref());
+        pending
+            .map(|(on_ground, state)| (state.tick.saturating_add(1), on_ground))
+            .into_iter()
+            .chain(
+                self.controller_history
+                    .iter()
+                    .rev()
+                    .filter_map(|frame| Some((frame.tick, frame.server_ground?))),
+            )
+            .find(|(boundary, _)| *boundary > tick)
     }
 
     /// Adopts a marked server actor position, or the position a dismount places the player at,
@@ -70,12 +89,39 @@ impl LocalPhysicsController {
         };
         update.apply(state);
         self.network_height = Some(update.height);
-        if let Some(lerp) = &mut self.movement_lerp {
-            lerp.supersede_ground_write();
-        }
+        self.server_ground_pending = None;
         self.previous_position = update.feet;
         self.actor_position_pending = Some(update);
         self.anchor_state.note_hard_anchor();
+    }
+
+    /// Adopts the ground flag of a server move that places nothing at once, and retains its
+    /// next-tick replay boundary.
+    pub fn apply_server_ground(&mut self, on_ground: bool) {
+        let Some(state) = self.state.as_mut() else {
+            return;
+        };
+        state.on_ground = on_ground;
+        self.server_ground_pending = Some(on_ground);
+    }
+
+    /// Drops the ground writes that arrived before a server move at `tick` and would replay
+    /// after it, returning the live flag to its predicted value. Returns whether a completed
+    /// tick already used one, so the prediction must replay without it.
+    pub(crate) fn supersede_server_ground(&mut self, tick: u64) -> bool {
+        if self.server_ground_pending.take().is_some()
+            && let Some(state) = self.state.as_mut()
+            && let Some(predicted) = self.history.state_at(state.tick)
+        {
+            state.on_ground = predicted.on_ground;
+        }
+        let mut used = false;
+        for frame in &mut self.controller_history {
+            if frame.tick > tick {
+                used |= frame.server_ground.take().is_some();
+            }
+        }
+        used
     }
 }
 

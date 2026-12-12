@@ -624,8 +624,8 @@ impl LocalPhysicsController {
             position.apply(state);
             self.network_height = Some(position.height);
         }
-        if let (Some(lerp), Some(state)) = (self.movement_lerp, self.state.as_mut()) {
-            lerp.apply_ground_write(state);
+        if let (Some(on_ground), Some(state)) = (self.server_ground_pending, self.state.as_mut()) {
+            state.on_ground = on_ground;
         }
         let state = self
             .state

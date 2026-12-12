@@ -844,6 +844,27 @@ fn remote_player_moves_pass_unrelated_terrain_in_actor_order() {
     }
 }
 
+/// A local rotation-only move leaves the server position alone, so it passes unrelated terrain.
+#[test]
+fn local_rotation_only_moves_pass_unrelated_terrain() {
+    for couple_position in [false, true] {
+        let mut state = OrderedCommitState::new(1);
+        admit(&mut state, 1, level_chunk(0), false);
+        admit(
+            &mut state,
+            2,
+            player_move(1, protocol::MovePlayerMode::Rotation),
+            true,
+        );
+        let budget = CommitBudget {
+            couple_position,
+            ..CommitBudget::UNLIMITED
+        };
+        assert_eq!(commit_within(&mut state, budget), Some(2));
+        assert_eq!(state.committed_sequence(), 0);
+    }
+}
+
 /// Unrelated block mutations do not delay a remote player's packet or later actor traffic.
 #[test]
 fn remote_player_moves_pass_unrelated_block_mutations() {
