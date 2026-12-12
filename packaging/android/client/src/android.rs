@@ -109,7 +109,7 @@ fn run_client() -> Result<()> {
     cinnabar::startup_feedback::observe(startup_progress, startup_generation);
     if cinnabar::lifecycle::before_run(false)? {
         cinnabar::run(cinnabar::args::ClientArgs {
-            force_vsync: true,
+            force_vsync: false,
             ..Default::default()
         })?;
     }
