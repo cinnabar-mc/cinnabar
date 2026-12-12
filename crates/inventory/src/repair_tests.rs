@@ -126,6 +126,15 @@ fn repaired_damage(matched: &CraftGridMatch) -> Option<u32> {
     protocol::item_stack_damage(recipe.output())
 }
 
+/// Asserts the grid previews no special craft.
+fn assert_makes_nothing(session: &InventorySession) {
+    let matched = session.crafting_match();
+    assert!(
+        !matches!(matched, CraftGridMatch::Special(_)),
+        "{matched:?}"
+    );
+}
+
 #[test]
 fn two_damaged_copies_combine_into_one_with_merged_durability() {
     let session = session_with(bows(Some(300), Some(350)), true);
@@ -196,8 +205,7 @@ fn a_repaired_shield_keeps_the_blocking_tick_field() {
 
 /// A shield's user data: its damage, no restrictions, and the trailing blocking tick.
 fn shield_extra(damage: i32, blocking_tick: i64) -> std::sync::Arc<[u8]> {
-    let mut base = vec![0; 10];
-    base.extend_from_slice(&blocking_tick.to_le_bytes());
+    let base = protocol::RecipeOutputData::Shield { blocking_tick }.bytes();
     let edit = ItemNbtEdit {
         damage: Some(damage),
         ..Default::default()
@@ -215,10 +223,7 @@ fn items_declaring_their_own_repair_rules_are_left_to_the_server() {
     }));
     registry.entries = entries.into();
     let session = session_with_registry(bows(Some(300), Some(350)), true, registry);
-    assert!(!matches!(
-        session.crafting_match(),
-        CraftGridMatch::Special(_)
-    ));
+    assert_makes_nothing(&session);
 }
 
 #[test]
@@ -229,21 +234,29 @@ fn a_copy_without_a_damage_tag_counts_as_undamaged() {
 }
 
 #[test]
+fn damage_past_the_maximum_counts_as_fully_worn() {
+    let session = session_with(bows(Some(1000), Some(1000)), true);
+    let matched = session.crafting_match();
+    assert_eq!(repaired_damage(&matched), Some(384 - 19), "{matched:?}");
+}
+
+#[test]
 fn two_undamaged_copies_make_nothing() {
     let session = session_with(bows(None, Some(0)), true);
-    assert!(!matches!(
-        session.crafting_match(),
-        CraftGridMatch::Special(_)
-    ));
+    assert_makes_nothing(&session);
 }
 
 #[test]
 fn nothing_combines_without_the_servers_repair_recipe() {
     let session = session_with(bows(Some(10), Some(20)), false);
-    assert!(!matches!(
-        session.crafting_match(),
-        CraftGridMatch::Special(_)
-    ));
+    assert_makes_nothing(&session);
+}
+
+#[test]
+fn copies_with_different_metadata_do_not_combine() {
+    let mut cells = bows(Some(10), Some(20));
+    cells[1].metadata = 1;
+    assert_makes_nothing(&session_with(cells, true));
 }
 
 #[test]
@@ -251,10 +264,7 @@ fn different_items_and_items_that_cannot_wear_do_not_combine() {
     let mut cells = bows(Some(10), Some(20));
     cells[1] = item(2, 102, Some(20), Default::default());
     let session = session_with(cells, true);
-    assert!(!matches!(
-        session.crafting_match(),
-        CraftGridMatch::Special(_)
-    ));
+    assert_makes_nothing(&session);
     let sticks = [
         item(2, 101, Some(5), Default::default()),
         item(2, 102, Some(5), Default::default()),
@@ -262,10 +272,7 @@ fn different_items_and_items_that_cannot_wear_do_not_combine() {
         NetworkItemStack::empty(),
     ];
     let session = session_with(sticks, true);
-    assert!(!matches!(
-        session.crafting_match(),
-        CraftGridMatch::Special(_)
-    ));
+    assert_makes_nothing(&session);
 }
 
 #[test]
@@ -273,10 +280,7 @@ fn a_third_item_in_the_grid_blocks_the_combination() {
     let mut cells = bows(Some(10), Some(20));
     cells[2] = item(2, 103, None, Default::default());
     let session = session_with(cells, true);
-    assert!(!matches!(
-        session.crafting_match(),
-        CraftGridMatch::Special(_)
-    ));
+    assert_makes_nothing(&session);
 }
 
 #[test]
@@ -294,10 +298,30 @@ fn enchanted_or_renamed_copies_are_left_to_the_server() {
         let mut cells = bows(Some(10), Some(20));
         cells[0] = item(1, 101, Some(10), extra);
         let session = session_with(cells, true);
-        assert!(!matches!(
-            session.crafting_match(),
-            CraftGridMatch::Special(_)
-        ));
+        assert_makes_nothing(&session);
+    }
+}
+
+#[test]
+fn trimmed_or_unbreakable_copies_are_left_to_the_server() {
+    let trim = render_api::ItemTrim {
+        material: "minecraft:gold".into(),
+        pattern: "minecraft:coast".into(),
+    };
+    let trimmed = protocol::apply_item_trim(&[0; 10], &trim).unwrap();
+    let mut unbreakable = vec![0xff, 0xff, 1, 10, 0, 0, 1, 11, 0];
+    unbreakable.extend_from_slice(b"Unbreakable");
+    unbreakable.extend_from_slice(&[1, 0]);
+    unbreakable.extend_from_slice(&[0; 8]);
+    for base in [trimmed, unbreakable.into()] {
+        let edit = ItemNbtEdit {
+            damage: Some(10),
+            ..Default::default()
+        };
+        let mut cells = bows(Some(10), Some(20));
+        cells[0].extra_data = protocol::edit_item_extra(&base, &edit).unwrap();
+        cells[0].nbt_digest = Sha256::digest(&cells[0].extra_data).into();
+        assert_makes_nothing(&session_with(cells, true));
     }
 }
 
