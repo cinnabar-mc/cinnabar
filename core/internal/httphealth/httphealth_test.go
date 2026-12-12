@@ -65,7 +65,8 @@ func TestDefaultTransportReplacesUnpluggedHTTP2Connection(t *testing.T) {
 		}
 		defer transport.CloseIdleConnections()
 		get := func() error {
-			ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+			// One second past the 20 seconds a dead connection may stay in use.
+			ctx, cancel := context.WithTimeout(t.Context(), 21*time.Second)
 			defer cancel()
 			request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://service.test/", nil)
 			if err != nil {
