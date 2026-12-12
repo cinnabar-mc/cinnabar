@@ -103,6 +103,7 @@ impl LocalPhysicsController {
             .copied()
             .unwrap_or(anchor);
         let velocity_boundary = latest.tick;
+        let mut placement_boundary = latest.tick;
         let mut has_later_authority = latest.tick != anchor.tick;
         if let Some((boundary, position)) = self.actor_position_after(anchor.tick)
             && boundary >= latest.tick
@@ -110,10 +111,16 @@ impl LocalPhysicsController {
             position.replace_anchor_position(&mut latest);
             // A pending next-frame placement must not advance the completed input clock.
             latest.tick = boundary.min(self.state.as_ref().map_or(boundary, |state| state.tick));
+            placement_boundary = boundary;
             has_later_authority = true;
         }
+        if let Some((boundary, on_ground)) = self.server_ground_after(anchor.tick)
+            && boundary >= placement_boundary
+        {
+            latest.on_ground = on_ground;
+        }
         if !has_later_authority {
-            return anchor;
+            return latest;
         }
         // Same-frame motion was merged on arrival; later frames replace only velocity.
         if let Some(motion) = self

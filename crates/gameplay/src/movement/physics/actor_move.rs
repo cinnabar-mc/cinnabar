@@ -53,6 +53,22 @@ impl LocalPhysicsController {
         })
     }
 
+    /// Finds the latest retained ground write after a correction, including the unrecorded next
+    /// frame.
+    pub(super) fn server_ground_after(&self, tick: u64) -> Option<(u64, bool)> {
+        let pending = self.server_ground_pending.zip(self.state.as_ref());
+        pending
+            .map(|(on_ground, state)| (state.tick.saturating_add(1), on_ground))
+            .into_iter()
+            .chain(
+                self.controller_history
+                    .iter()
+                    .rev()
+                    .filter_map(|frame| Some((frame.tick, frame.server_ground?))),
+            )
+            .find(|(boundary, _)| *boundary > tick)
+    }
+
     /// Adopts a marked server actor position, or the position a dismount places the player at,
     /// and retains its next-tick replay boundary.
     pub fn apply_server_actor_position(&mut self, position: [f32; 3], on_ground: Option<bool>) {
