@@ -6,7 +6,7 @@
 
 Explicit local gameplay capabilities; no raw packet access.
 
-**Grants:** Per operation: `players`, `terrain`, `movement`, `camera`, `interaction`, `entities`, `commands` or `packet_delay`; see each function.
+**Grants:** Per operation: `players`, `terrain`, `movement`, `camera`, `interaction`, `commands` or `packet_delay`; see each function.
 
 ## Types
 
@@ -50,26 +50,6 @@ record block-position {
 | `y` | `s32` |  |
 | `z` | `s32` |  |
 
-<a id="type-player"></a>
-
-### `player`
-
-Remote player feet in world coordinates, without names or network access.
-
-```wit
-record player {
-    runtime-id: u64,
-    position: vector3,
-}
-```
-
-| Member | Type | Description |
-| --- | --- | --- |
-| `runtime-id` | `u64` |  |
-| `position` | `vector3` |  |
-
-Types: [`vector3`](gameplay.md#type-vector3).
-
 <a id="type-snapshot"></a>
 
 ### `snapshot`
@@ -84,7 +64,6 @@ record snapshot {
     yaw: f32,
     pitch: f32,
     frame-seconds: f32,
-    players: list<player>,
 }
 ```
 
@@ -96,9 +75,8 @@ record snapshot {
 | `yaw` | `f32` |  |
 | `pitch` | `f32` |  |
 | `frame-seconds` | `f32` |  |
-| `players` | `list<player>` |  |
 
-Types: [`player`](gameplay.md#type-player), [`vector3`](gameplay.md#type-vector3).
+Types: [`vector3`](gameplay.md#type-vector3).
 
 <a id="type-movement-snapshot"></a>
 
@@ -152,8 +130,8 @@ record movement-intents {
 
 ### `movement-input`
 
-A resolved local control vector: right and forward axes are finite and bounded to -1..1.
-Buttons add holds to physical controls; axes replace walking input for this frame.
+A local control vector: right and forward axes are finite and bounded to -1..1.
+Buttons hold their controls as if bound; axes replace walking input for this frame.
 
 ```wit
 record movement-input {
@@ -177,8 +155,9 @@ record movement-input {
 
 ### `control-modes`
 
-The game's own control modes, replacing the player's toggle sprint, toggle sneak and
-always sprint settings while renewed. Always sprint applies only to keyboard and mouse.
+The game's own control modes, turned on in addition to the player's toggle sprint, toggle
+sneak and always sprint settings while renewed; false leaves the player's own setting.
+Always sprint applies only to keyboard and mouse.
 
 ```wit
 record control-modes {
@@ -217,34 +196,6 @@ record camera-pose {
 
 Types: [`vector3`](gameplay.md#type-vector3).
 
-<a id="type-mob"></a>
-
-### `mob`
-
-A nearby non-player actor; health comes from its replicated health attribute.
-
-```wit
-record mob {
-    runtime-id: u64,
-    unique-id: s64,
-    type-id: string,
-    position: vector3,
-    health: option<f32>,
-    max-health: option<f32>,
-}
-```
-
-| Member | Type | Description |
-| --- | --- | --- |
-| `runtime-id` | `u64` |  |
-| `unique-id` | `s64` |  |
-| `type-id` | `string` |  |
-| `position` | `vector3` |  |
-| `health` | `option<f32>` |  |
-| `max-health` | `option<f32>` |  |
-
-Types: [`vector3`](gameplay.md#type-vector3).
-
 <a id="type-camera-rig"></a>
 
 ### `camera-rig`
@@ -277,7 +228,7 @@ Types: [`vector3`](gameplay.md#type-vector3).
 read-frame: func() -> result<option<snapshot>, string>;
 ```
 
-Requires players or terrain; player rows require players. None means gameplay does not own input.
+Requires players or terrain. None means gameplay does not own input.
 
 Types: [`snapshot`](gameplay.md#type-snapshot).
 
@@ -334,10 +285,12 @@ Types: [`movement-input`](gameplay.md#type-movement-input).
 set-movement-input: func(input: option<movement-input>) -> result<_, string>;
 ```
 
-Replaces walking axes and supplies resolved button holds for one successful frame.
-Requires movement authority and focused gameplay. Renew every frame; none restores input.
-Sprint applies to the supplied direction; hunger, item use, collision, input locks and
-server authority still apply. A complete vector belongs to the earliest supplying mod.
+Replaces walking axes and holds buttons as if bound, so the player's toggle and
+always-sprint modes still apply. Requires movement authority and focused gameplay. Renew
+every frame; none restores input. A frame whose callback the host defers keeps the last
+vector. Sprint applies to the supplied direction; hunger, item use, collision, input
+locks and server authority still apply. A complete vector belongs to the earliest
+supplying mod.
 
 Types: [`movement-input`](gameplay.md#type-movement-input).
 
@@ -349,8 +302,9 @@ Types: [`movement-input`](gameplay.md#type-movement-input).
 set-movement-intents: func(intents: option<movement-intents>) -> result<_, string>;
 ```
 
-Renew every focused gameplay frame; omission releases both intents. Requires movement
-authority; server movement, hunger and item-use restrictions still apply.
+Renew every focused gameplay frame; omission releases both intents, and a frame whose
+callback the host defers keeps them. Requires movement authority; server movement,
+hunger and item-use restrictions still apply.
 
 Types: [`movement-intents`](gameplay.md#type-movement-intents).
 
@@ -362,8 +316,9 @@ Types: [`movement-intents`](gameplay.md#type-movement-intents).
 set-control-modes: func(modes: option<control-modes>) -> result<_, string>;
 ```
 
-Renew every focused gameplay frame; omission restores the player's own settings.
-Requires movement authority. With several mods, a mode is on when any of them sets it.
+Renew every focused gameplay frame; omission restores the player's own settings, and a
+frame whose callback the host defers keeps the modes. Requires movement authority. With
+several mods, a mode is on when any of them sets it.
 
 Types: [`control-modes`](gameplay.md#type-control-modes).
 
@@ -498,18 +453,6 @@ read-camera: func() -> result<option<camera-pose>, string>;
 Requires players or terrain, as read-frame. None means gameplay does not own input.
 
 Types: [`camera-pose`](gameplay.md#type-camera-pose).
-
-<a id="read-mobs"></a>
-
-### `read-mobs`
-
-```wit
-read-mobs: func() -> result<list<mob>, string>;
-```
-
-Requires the entities grant and a current frame; nearest first, bounded by count and range.
-
-Types: [`mob`](gameplay.md#type-mob).
 
 <a id="set-camera-rig"></a>
 

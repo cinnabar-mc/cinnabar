@@ -8,21 +8,19 @@ use assets::{RuntimeBlockEntityAssets, RuntimeFontCatalog};
 use bevy::prelude::{
     App, Mat4, Projection, Query, Real, Res, ResMut, Resource, Time, Transform, Update, Vec3, With,
 };
+use render_model::{
+    AtlasRect, BellModel, BlockEntityKind, BlockEntityLight, BlockEntityScene,
+    BlockEntitySubmission, ConduitModel, CrackShape, CrackShapeCache, FramedMap, SceneClock,
+    SignFace, SignModel, StaticItemPlacement, item_frame_block_transform,
+    item_frame_item_transform, matrix_rows,
+};
 use ui::TextLayoutCache;
 use world::{ChunkKey, SUB_CHUNK_SIDE, SubChunkKey};
-use {
-    render_model::{
-        AtlasRect, BellModel, BlockEntityKind, BlockEntityLight, BlockEntityScene,
-        BlockEntitySubmission, ConduitModel, CrackShapeCache, FramedMap, SceneClock, SignFace,
-        SignModel, StaticItemPlacement, item_frame_item_transform, matrix_rows,
-    },
-    render_scene::AtmosphereFrame,
-};
 
 use super::{
     books,
     containers::{ContainerKind, ContainerLids, cue_is_open},
-    cracks::{CrackLayers, crack_instances, with_second_parts},
+    cracks::{crack_instances, second_part, with_second_parts},
     describe::{HeldItem, Template, describe, overlay_items},
     sign_text,
     state::BlockState,
@@ -237,49 +235,14 @@ pub(crate) fn configure(app: &mut App, font: Arc<RuntimeFontCatalog>) {
         );
 }
 
-/// Brightness per light level, matching the terrain lighting curve.
-const LIGHT_CURVE: [f32; 16] = [
-    0.0,
-    0.017_543_86,
-    0.037_037_037,
-    0.058_823_53,
-    0.083_333_336,
-    0.111_111_11,
-    0.142_857_15,
-    0.179_487_18,
-    0.222_222_22,
-    0.272_727_28,
-    0.333_333_34,
-    0.407_407_4,
-    0.5,
-    0.619_047_64,
-    0.777_777_8,
-    1.0,
-];
-/// Lowest sky-light transfer at night, as in terrain lighting.
-const NIGHT_SKY_TRANSFER_FLOOR: f32 = 0.083_333_336;
-
-/// Light multiplier from retained block/sky levels and the current daylight transfer.
-fn light_factor(block: u8, sky: u8, daylight: f32) -> f32 {
-    let curve = |level: u8| LIGHT_CURVE[usize::from(level.min(15))];
-    let transfer = daylight.clamp(0.0, 1.0).max(NIGHT_SKY_TRANSFER_FLOOR);
-    curve(block).max(curve(sky) * transfer)
-}
-
-fn model_light(kind: &BlockEntityKind, block: u8, sky: u8, daylight: f32) -> BlockEntityLight {
-    // Vanilla lights a skull with the world light at its block position,
-    // through mob_head's ordinary entity material. The enchanting table's book is an entity
-    // model lit the same way, so the table's own glow lights it at night (provisional).
-    if matches!(
-        kind,
-        BlockEntityKind::Skull(_)
-            | BlockEntityKind::Chalkboard(_)
-            | BlockEntityKind::EnchantTable { .. }
-            | BlockEntityKind::PistonArm(_)
-    ) {
-        BlockEntityLight::Actor { block, sky }
-    } else {
-        light_factor(block, sky, daylight).into()
+/// Light coordinates for a block entity drawn through the native entity material.
+fn model_light(kind: &BlockEntityKind, block: u8, sky: u8) -> BlockEntityLight {
+    match kind {
+        // Portal surfaces are drawn unlit; the primary palette never submits them here.
+        BlockEntityKind::EndPortal | BlockEntityKind::EndGateway => 1.0.into(),
+        // Every other world block entity samples the shared environment lightmap, so
+        // night vision, brightness, darkness and colored light reach it like terrain.
+        _ => BlockEntityLight::Actor { block, sky },
     }
 }
 
@@ -312,33 +275,6 @@ fn block_info(
         .clone()
 }
 
-/// The other block of `entry`'s two-block structure and its layers, while that block is still
-/// the same kind (a lone door half has no partner to crack).
-fn second_crack_part(
-    collisions: &PhysicsCollisionRegistries,
-    store: &world::ChunkStore,
-    mode: assets::NetworkIdMode,
-    dimension: i32,
-    entry: &client_world::ActiveBlockCrack,
-) -> Option<([i32; 3], CrackLayers)> {
-    let id = entry.layers[0]?;
-    let offset = collisions.second_part_offset(mode, id)?;
-    let position: [i32; 3] = std::array::from_fn(|axis| entry.position[axis] + offset[axis]);
-    let side = SUB_CHUNK_SIDE as i32;
-    let key = world::SubChunkKey::new(
-        dimension,
-        position[0].div_euclid(side),
-        position[1].div_euclid(side),
-        position[2].div_euclid(side),
-    );
-    let chunk = store.sub_chunk(key)?;
-    let [x, y, z] = position.map(|value| value.rem_euclid(side) as u8);
-    let layers: CrackLayers = std::array::from_fn(|layer| chunk.runtime_id(layer, x, y, z));
-    let other = layers[0]?;
-    (collisions.block_identifier(mode, other) == collisions.block_identifier(mode, id))
-        .then_some((position, layers))
-}
-
 /// The portal surface `runtime_id` draws, if any.
 fn portal_kind(
     collisions: &PhysicsCollisionRegistries,
@@ -365,7 +301,6 @@ pub(crate) fn update_block_entity_scene(
     collisions: Res<PhysicsCollisionRegistries>,
     view: Res<LocalViewPose>,
     ui: Res<UiRuntimeResource>,
-    atmosphere: Res<AtmosphereFrame>,
     time: Res<Time<Real>>,
     font: Res<BlockEntityFont>,
     mut runtime: ResMut<BlockEntityRuntime>,
@@ -420,7 +355,6 @@ pub(crate) fn update_block_entity_scene(
     let mode = stream.network_id_mode();
     let eye = view.eye_translation();
     let delta = time.delta_secs();
-    let daylight = atmosphere.daylight();
     let camera_position = camera.map(|(transform, _)| transform.translation);
     let clip_from_world = camera.map(|(transform, projection)| {
         projection.get_clip_from_view() * transform.to_matrix().inverse()
@@ -457,7 +391,7 @@ pub(crate) fn update_block_entity_scene(
             let assets = stream.runtime_assets();
             let shapes = &mut runtime.shapes;
             let entries = with_second_parts(&snapshot.entries, |entry| {
-                second_crack_part(&collisions, store, mode, dimension, entry)
+                second_part(&collisions, store, mode, dimension, entry)
             });
             crack_instances(&entries, |entry| {
                 let runtime_id = entry.layers.iter().flatten().next().copied();
@@ -474,7 +408,14 @@ pub(crate) fn update_block_entity_scene(
                         store.sub_chunk(key)?.runtime_id(0, x, y, z)
                     })
                 });
-                shapes.shape(assets, mode, runtime_id, entry.position, template)
+                let shape = shapes.shape(assets, mode, runtime_id, entry.position, template);
+                // A bed has no terrain faces, so only its own mattress-height box fits it.
+                match (shape, runtime_id) {
+                    (CrackShape::Cube, Some(id)) if bed::is_bed(&collisions, mode, id) => {
+                        render_model::bed_crack_shape()
+                    }
+                    (shape, _) => shape,
+                }
             })
         });
 
@@ -510,8 +451,10 @@ pub(crate) fn update_block_entity_scene(
             }))
     };
     let mut settled = true;
+    let idle = columns::idle(runtime.settled.as_ref(), &window, scans.values());
+    #[cfg(feature = "tracy")]
     let prepare_zone = bevy::log::info_span!("block_entity.prepare").entered();
-    'columns: for chunk_x in chunk_range(eye.x) {
+    'columns: for chunk_x in chunk_range(eye.x).filter(|_| !idle) {
         for chunk_z in chunk_range(eye.z) {
             let chunk_key = ChunkKey::new(dimension, chunk_x, chunk_z);
             let Some(chunk) = store.chunk(chunk_key) else {
@@ -533,8 +476,13 @@ pub(crate) fn update_block_entity_scene(
                 columns::ColumnScan::is_current,
                 |previous| {
                     let mut portals = portals::column_cells(chunk_key, chunk, |id| {
-                        portal_kind(&collisions, mode, id)
-                            .or_else(|| piston_arms::resting(runtime, &collisions, mode, id))
+                        portal_kind(&collisions, mode, id).or_else(|| {
+                            piston_arms::resting(runtime, &collisions, mode, id)
+                                .or_else(|| bed::resting(runtime, &collisions, mode, id))
+                        })
+                    });
+                    bed::settle(&mut portals, |block| {
+                        bed::entity_dye(store, dimension, block)
                     });
                     // Actor data, when present, drives the head instead.
                     portals.retain(|(block, kind)| {
@@ -575,11 +523,8 @@ pub(crate) fn update_block_entity_scene(
             settled &= scan.is_current(chunk);
             scan.seen_frame = frame_stamp;
             let before_portals = submissions.len();
-            portals::submit(&mut submissions, &scan.portals, eye, |block, kind| {
-                piston_arms::light_sample(kind, *block).map_or(1.0.into(), |sample| {
-                    let (block_light, sky_light) = stream.light_level_at(sample);
-                    model_light(kind, block_light, sky_light, daylight)
-                })
+            portals::submit(&mut submissions, &scan.portals, eye, |position| {
+                stream.light_level_at(position)
             });
             let portals = (submissions.len() - before_portals) as u32;
             work.candidates += portals;
@@ -606,6 +551,7 @@ pub(crate) fn update_block_entity_scene(
                     && let Some(eye) = occlusion_eye
                     && let Some(cave) = cave.as_deref()
                 {
+                    #[cfg(feature = "tracy")]
                     let _zone = bevy::log::info_span!("block_entity.occlusion").entered();
                     hidden = stream.terrain_hides_box(
                         &mut occlusion_budget,
@@ -625,22 +571,20 @@ pub(crate) fn update_block_entity_scene(
                     font: &font.0,
                     readers: &readers,
                 };
-                let kind = if matches!(template, Template::Beacon) {
-                    beam_top.map(|top| {
-                        let model = scan.beacons.entry(entity.key).or_insert_with(|| {
-                            beacon::model(
-                                runtime,
-                                &collisions,
-                                stream.runtime_assets(),
-                                store,
-                                dimension,
-                                mode,
-                                [x, y, z],
-                                top,
-                            )
-                        });
-                        BlockEntityKind::Beacon(model.clone())
-                    })
+                let kind = if let &Template::Beacon { levels_reported } = template {
+                    beacon::kind(
+                        &mut scan.beacons,
+                        entity.key,
+                        levels_reported,
+                        beam_top,
+                        runtime,
+                        &collisions,
+                        stream.runtime_assets(),
+                        store,
+                        dimension,
+                        mode,
+                        [x, y, z],
+                    )
                 } else {
                     resolve(
                         template,
@@ -669,7 +613,7 @@ pub(crate) fn update_block_entity_scene(
                         let sample = piston_arms::light_sample(&kind, [x, y, z])
                             .unwrap_or(center.to_array());
                         let (block_light, sky_light) = stream.light_level_at(sample);
-                        model_light(&kind, block_light, sky_light, daylight)
+                        model_light(&kind, block_light, sky_light)
                     };
                     submissions.push(BlockEntitySubmission {
                         block: [x, y, z],
@@ -685,10 +629,11 @@ pub(crate) fn update_block_entity_scene(
             }
         }
     }
+    #[cfg(feature = "tracy")]
     drop(prepare_zone);
     runtime.lids.finish();
     runtime.books.finish();
-    scans.retain(|_, scan| scan.seen_frame == frame_stamp);
+    scans.retain(|_, scan| idle || scan.seen_frame == frame_stamp);
     runtime.columns = scans;
     runtime.settled = settled.then_some(window);
     piston_arms::prune(&mut runtime.piston_motions, now_seconds);
@@ -698,6 +643,7 @@ pub(crate) fn update_block_entity_scene(
             .filter(|cue| cue.event_type == BELL_RING_EVENT_TYPE)
             .map(|cue| cue.sequence)
     });
+    #[cfg(feature = "tracy")]
     let before_global = submissions.len();
     crystal_beams::submit(
         &mut submissions,
@@ -726,20 +672,24 @@ pub(crate) fn update_block_entity_scene(
             stream.solved_light_at(actor.brightness_sample_position(owner_position))
         },
     );
-    let global = (submissions.len() - before_global) as u32;
-    work.candidates += global;
-    work.prepared += global;
     placements.0.0 = held;
+    // Profiler-only spans: an enabled span is formatted for the log on every frame.
+    #[cfg(feature = "tracy")]
+    let global = (submissions.len() - before_global) as u32;
+    #[cfg(feature = "tracy")]
     let _zone = bevy::log::info_span!(
         "block_entity.scene_update",
-        candidates = work.candidates,
-        prepared = work.prepared,
+        candidates = work.candidates + global,
+        prepared = work.prepared + global,
         hidden_by_visibility = work.candidates - work.prepared,
         probes = meshing::occlusion::ENTITY_OCCLUSION_PROBES - occlusion_budget.remaining(),
         submitted = submissions.len()
     )
     .entered();
-    frame.0 = scene.update(clock, &cracks, &submissions).clone();
+    render_scene::BlockEntityFrameResource::publish(
+        &mut frame,
+        scene.update(clock, &cracks, &submissions),
+    );
     submissions.clear();
     runtime.submissions = submissions;
 }
@@ -799,7 +749,7 @@ fn resolve(
     };
     match template {
         Template::Static(kind) => (!hidden).then(|| kind.clone()),
-        Template::Beacon => None,
+        Template::Beacon { .. } => None,
         &Template::Chest(mut model) => {
             let open = open_at(position)
                 || matches!(model.pair, render_model::ChestPair::Lead { partner } if open_at(partner));
@@ -885,12 +835,18 @@ fn resolve(
             if let (Some(item), None) = (item, map)
                 && item.identifier.as_ref() != assets::facts::FILLED_MAP_IDENTIFIER
             {
-                held.push(held_placement(
+                let mut placement = held_placement(
                     item,
                     item_frame_item_transform(position, model.outward, rotation_degrees),
                     model.glow.then_some((15, 15)),
                     Some(stream),
+                );
+                placement.world_from_block = Some(item_frame_block_transform(
+                    position,
+                    model.outward,
+                    rotation_degrees,
                 ));
+                held.push(placement);
             }
             Some(BlockEntityKind::ItemFrame(model))
         }
@@ -905,6 +861,7 @@ fn resolve(
             )?;
             held.push(StaticItemPlacement {
                 shield_pattern: None,
+                trim: None,
                 allow_block_models: false,
                 identifier: Arc::clone(&plant.identifier),
                 metadata: 0,
@@ -915,6 +872,7 @@ fn resolve(
                     0.0,
                     1.0,
                 ),
+                world_from_block: None,
                 light: None,
             });
             None
@@ -942,7 +900,6 @@ fn resolve(
                 let spec = spec.as_ref()?;
                 let rect: AtlasRect = scene.text_rect(spec.cache_key(), || {
                     sign_text::rasterize(spec, context.font, &mut runtime.layouts)
-                        .unwrap_or_default()
                 })?;
                 Some(SignFace {
                     rect,

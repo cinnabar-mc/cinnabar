@@ -346,6 +346,16 @@ fn json(value: &DataValue) -> serde_json::Value {
             .map_or(serde_json::Value::Null, serde_json::Value::Number),
         DataValue::String(value) => value.as_ref().into(),
         DataValue::List(items) => items.iter().map(json).collect(),
+        DataValue::Map(entries)
+            if entries.contains_key("length")
+                && value.array_len().saturating_add(1) == entries.len() =>
+        {
+            value
+                .elements()
+                .into_iter()
+                .map(|(_, value)| json(value))
+                .collect()
+        }
         DataValue::Map(entries) => entries
             .iter()
             .map(|(key, value)| (key.to_string(), json(value)))

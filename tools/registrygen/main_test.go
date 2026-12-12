@@ -86,8 +86,8 @@ func TestCheckedInV1001BlockItemRoutesStayFrozen(t *testing.T) {
 	}
 }
 
-func TestCheckedInV2225BlockItemRoutesMatchPinnedGenerator(t *testing.T) {
-	assertCheckedInBlockItemRoutesMatchPinnedGenerator(t, v2225BlockProtocol)
+func TestCheckedInV2259BlockItemRoutesMatchPinnedGenerator(t *testing.T) {
+	assertCheckedInBlockItemRoutesMatchPinnedGenerator(t, v2259BlockProtocol)
 }
 
 // assertCheckedInBlockItemRoutesMatchPinnedGenerator verifies that a checked-in
@@ -102,7 +102,7 @@ func assertCheckedInBlockItemRoutesMatchPinnedGenerator(t *testing.T, protocol u
 	if err != nil {
 		t.Fatal(err)
 	}
-	table, err := generateBlockItemRouteTable(world.Items(), records, breg, world.DefaultBlockRegistry, protocol, protocol == v2225BlockProtocol)
+	table, err := generateBlockItemRouteTable(world.Items(), records, breg, world.DefaultBlockRegistry, protocol, protocol == v2259BlockProtocol)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -823,8 +823,8 @@ func TestCollectRegisteredDragonflyBiomesUsesStableNetworkIDs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("collect registered biomes: %v", err)
 	}
-	if len(records) != v2225RetailBiomeCount {
-		t.Fatalf("biome record count = %d, want %d", len(records), v2225RetailBiomeCount)
+	if len(records) != v2259RetailBiomeCount {
+		t.Fatalf("biome record count = %d, want %d", len(records), v2259RetailBiomeCount)
 	}
 	for _, want := range []BiomeRecord{
 		{ID: 195, Name: "minecraft:dappled_forest"},
@@ -1142,8 +1142,8 @@ func TestCollectDefaultBlockRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("collect registry: %v", err)
 	}
-	if len(records) != v2225BlockStateCount {
-		t.Fatalf("registry record count = %d, want %d", len(records), v2225BlockStateCount)
+	if len(records) != v2259BlockStateCount {
+		t.Fatalf("registry record count = %d, want %d", len(records), v2259BlockStateCount)
 	}
 	air := findByName(t, records, "minecraft:air")
 	if air.Flags != flagAir {

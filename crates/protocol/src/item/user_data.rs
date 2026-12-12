@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use bedrock_protocol_1_26_60::wire::MAX_NBT_DEPTH;
+use bedrock_protocol_1_26_70::wire::MAX_NBT_DEPTH;
 use sha2::{Digest, Sha256};
 
 use super::{read_i32_le, read_u8, read_u16_le, skip_le_payload, skip_le_string};
@@ -15,6 +15,31 @@ use super::{read_i32_le, read_u8, read_u16_le, skip_le_payload, skip_le_string};
 pub fn item_user_data_equal(left: &[u8], right: &[u8]) -> Option<bool> {
     let (left, right) = (read_extra(left)?, read_extra(right)?);
     Some(left.0.reflexive && right.0.reflexive && left == right)
+}
+
+/// Whether `extra` is one complete item user-data envelope: an optional compound, both
+/// restriction lists and at most a shield's blocking tick, with nothing left over.
+#[must_use]
+pub(crate) fn item_user_data_complete(extra: &[u8]) -> bool {
+    read_extra(extra).is_some()
+}
+
+/// Digests one complete envelope so that data [`item_user_data_equal`] calls equal shares a
+/// digest. Unlike that comparison, data holding a NaN matches itself.
+#[must_use]
+pub(crate) fn item_user_data_identity(extra: &[u8]) -> Option<[u8; 32]> {
+    let (value, place, destroy, blocking) = read_extra(extra)?;
+    let mut hash = Sha256::new();
+    hash.update(value.digest);
+    for names in [place, destroy] {
+        hash.update((names.len() as u32).to_le_bytes());
+        for name in names {
+            hash.update((name.len() as u32).to_le_bytes());
+            hash.update(name);
+        }
+    }
+    hash.update(blocking.to_le_bytes());
+    Some(hash.finalize().into())
 }
 
 /// One of the two block-restriction lists that trail an item's user-data compound.

@@ -24,6 +24,9 @@ pub enum SpatialReset {
 pub enum ControlDisposition {
     Handled,
     Environment,
+    /// Physics eases or keeps the pose; the caller applies the filtered aim and keeps its
+    /// frame and camera history.
+    Aim,
     Spatial(SpatialReset),
 }
 
@@ -60,6 +63,19 @@ impl CommittedGameplayState<'_> {
     /// Applies authority and reports observations in the existing per-control order.
     /// The caller drains transport latency controls before entering this method.
     pub fn apply(
+        &mut self,
+        control: CommittedControlEvent,
+        world: &impl CollisionWorld,
+        observe: impl FnMut(ControlObservation),
+    ) -> ControlDisposition {
+        self.physics.publish_replayed_movement_speed(self.speed);
+        let disposition = self.apply_control(control, world, observe);
+        self.physics.publish_replayed_movement_speed(self.speed);
+        disposition
+    }
+
+    /// Applies one control before publishing any resulting replayed speed.
+    fn apply_control(
         &mut self,
         control: CommittedControlEvent,
         world: &impl CollisionWorld,
@@ -116,7 +132,7 @@ impl CommittedGameplayState<'_> {
                 && self.movement.physics_is_authorized()
                 && let Some((edited, speed)) = self.physics.retime_movement_speed(tick, attribute)
             {
-                self.speed.adopt_replayed_speed(speed);
+                self.speed.adopt_recorded_speed(speed);
                 rewind = edited;
             }
             if (underwater.is_some() || lava.is_some())
@@ -159,7 +175,7 @@ impl CommittedGameplayState<'_> {
         {
             if replacement {
                 self.speed
-                    .begin_session(self.session_generation, self.dimension);
+                    .replace_actor(self.session_generation, self.dimension);
                 self.physics
                     .replace_actor_authority(flags, dimensions.expect("replacement dimensions"));
                 return ControlDisposition::Handled;
@@ -274,6 +290,26 @@ impl CommittedGameplayState<'_> {
             }
             return ControlDisposition::Handled;
         }
+        if let CommittedControlEvent::MovePlayer {
+            movement,
+            riding_actor_resolved,
+            resolved,
+            ..
+        } = control
+            && let Some(disposition) = self.apply_in_place_move_player(
+                &movement,
+                riding_actor_resolved,
+                resolved.position,
+                world,
+            )
+        {
+            if matches!(disposition, ControlDisposition::Spatial(_)) {
+                observe(ControlObservation::BeforeSpatial(control));
+                self.physics
+                    .apply_server_actor_position(resolved.position, Some(movement.on_ground));
+            }
+            return disposition;
+        }
         observe(ControlObservation::BeforeSpatial(control));
         let reset = match &control {
             CommittedControlEvent::PlayerMovementCorrection {
@@ -335,9 +371,9 @@ impl CommittedGameplayState<'_> {
                 };
                 if self.movement.physics_is_authorized() {
                     let previous = self.physics.network_position().unwrap_or(resolved.position);
-                    // A teleport rewinds when nearby and retained, else snaps. An
-                    // unmarked MovePlayer is classified like a correction (Cinnabar
-                    // policy). HandledTeleport arms on the teleport path only.
+                    // A teleport rewinds when nearby and retained, else snaps. Another
+                    // unmarked MovePlayer that cannot ease is classified like a correction
+                    // (Cinnabar policy). HandledTeleport arms on the teleport path only.
                     let outcome = if correction.teleported {
                         self.movement
                             .note_server_teleport(ServerTeleportKind::MovePlayer);
@@ -359,17 +395,30 @@ impl CommittedGameplayState<'_> {
                         .ok()
                     } else {
                         self.movement.note_unmarked_local_move_player();
-                        reconcile_committed_correction(
-                            self.movement,
-                            self.physics,
-                            resolved.position,
-                            tick,
-                            correction.on_ground,
-                            None,
-                            world,
-                        )
-                        .ok()
-                        .flatten()
+                        if self.physics.supersede_server_ground(tick) {
+                            reconcile_candidate_physics_correction(
+                                self.movement,
+                                self.physics,
+                                resolved.position,
+                                tick,
+                                correction.on_ground,
+                                PhysicsCorrectionMode::ReplayIfRetained,
+                                world,
+                            )
+                            .ok()
+                        } else {
+                            reconcile_committed_correction(
+                                self.movement,
+                                self.physics,
+                                resolved.position,
+                                tick,
+                                correction.on_ground,
+                                None,
+                                world,
+                            )
+                            .ok()
+                            .flatten()
+                        }
                     };
                     if let Some(outcome) = outcome {
                         observe(ControlObservation::Correction {
@@ -504,6 +553,42 @@ impl CommittedGameplayState<'_> {
         };
         self.movement.enforce_local_physics_authority(self.physics);
         ControlDisposition::Spatial(reset)
+    }
+
+    /// Keeps the position on rotation-only moves, eases resident Normal targets and places
+    /// unloaded targets without replacing an ease.
+    fn apply_in_place_move_player(
+        &mut self,
+        movement: &protocol::MovePlayerEvent,
+        riding_actor_resolved: bool,
+        position: [f32; 3],
+        world: &impl CollisionWorld,
+    ) -> Option<ControlDisposition> {
+        if movement.mode.is_rotation_only() {
+            self.movement.note_unmarked_local_move_player();
+            if !riding_actor_resolved && self.movement.physics_is_authorized() {
+                self.physics.apply_server_ground(movement.on_ground);
+            }
+            return Some(ControlDisposition::Aim);
+        }
+        if movement.teleported
+            || movement.mode != protocol::MovePlayerMode::Normal
+            || riding_actor_resolved
+            || !self.movement.physics_is_authorized()
+            || !self.physics.is_active()
+            || !position.into_iter().all(f32::is_finite)
+        {
+            return None;
+        }
+        self.movement.note_unmarked_local_move_player();
+        if self
+            .physics
+            .start_server_movement_lerp(position, movement.on_ground, world)
+        {
+            Some(ControlDisposition::Aim)
+        } else {
+            Some(ControlDisposition::Spatial(SpatialReset::Correction))
+        }
     }
 }
 

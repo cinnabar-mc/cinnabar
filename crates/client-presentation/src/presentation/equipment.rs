@@ -20,7 +20,9 @@ pub use display::FirstPersonHand;
 pub(crate) use display::LAYER_OFF_HAND;
 /// Rig layer identity used by the main-hand equipment submission.
 pub(crate) const LAYER_MAIN_HAND: u8 = 1;
-pub use input::{local_input, remote_input};
+pub use input::{
+    LocalInputCache, local_held_map_ids, local_input, local_input_cached, remote_input,
+};
 pub use runtime::{
     ActorEquipmentInput, EquipmentAnimation, EquipmentLayers, EquipmentPresentation, HeldKind,
     JavaGrip, WornItem, java_draws_attachable,
@@ -47,4 +49,9 @@ pub(crate) fn is_elytra_layer(layer: u8) -> bool {
 /// Whether a submission belongs to worn armor rather than a held item or cosmetic.
 pub(crate) fn is_armor_layer(layer: u8) -> bool {
     (display::LAYER_HELMET..=display::LAYER_BOOTS).contains(&layer)
+}
+
+/// Converts an armor layer identity to the corresponding equipment-array index.
+pub(crate) fn armor_slot_index(layer: u8) -> Option<usize> {
+    is_armor_layer(layer).then(|| usize::from(layer - display::LAYER_HELMET))
 }

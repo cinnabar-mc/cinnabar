@@ -11,6 +11,7 @@ use super::*;
 pub(super) use crate::test_support::{creative_with, inventory_session as session};
 use ui_screens::container_actions::InventoryCellHit;
 
+mod book_field_tests;
 mod fallback_recipe_tests;
 mod furnace_fuel_tests;
 mod furnace_recipe_tests;
@@ -19,6 +20,7 @@ mod inventory_layout_tests;
 mod prewarm_tests;
 mod search_focus_tests;
 mod split_drag_tests;
+mod stonecutter_tests;
 
 #[test]
 fn unknown_mount_window_does_not_draw_or_hit_equipment_cells() {

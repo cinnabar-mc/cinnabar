@@ -21,6 +21,12 @@ fn encoded(feedback: &GpuCullFeedback, device: &RenderDevice, decisions: &wgpu::
 }
 
 /// The selected view of a validating NOOP feedback fixture.
+/// Completion work for a render world that submits before registering it.
+fn immediate_work() -> crate::device_poll::FrameWork {
+    let (_, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    crate::device_poll::FrameWork::immediate(bevy::render::renderer::RenderQueue::new(queue))
+}
+
 fn fixture() -> (RenderDevice, wgpu::Queue, Entity, GpuCullFeedback) {
     let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
     let mut world = World::new();
@@ -103,7 +109,7 @@ fn replaced_storage_and_changed_views_cannot_sample_old_history() {
             .load(Ordering::Acquire),
         RECORDING
     );
-    feedback.finish_frame();
+    feedback.finish_frame(&immediate_work());
 
     let mut world = World::new();
     world.spawn_empty();
@@ -140,7 +146,7 @@ fn a_reserved_sample_without_a_late_pass_retries_without_advancing_the_cadence()
             .load(Ordering::Acquire),
         RECORDING
     );
-    feedback.finish_frame();
+    feedback.finish_frame(&immediate_work());
     assert_eq!(feedback.next_sample, 0);
     assert_eq!(
         feedback
@@ -420,6 +426,27 @@ fn calibrated_fixture() -> (RenderDevice, wgpu::Queue, Entity, GpuCullFeedback) 
         index_ns: [1.0; STREAM_COUNT],
     });
     (device, queue, view, feedback)
+}
+
+/// Rebuilt allocations cannot inherit the failed generation's view or measured verdict.
+#[test]
+fn publication_invalidation_clears_feedback_view_and_context() {
+    let (device, queue, view, mut feedback) = calibrated_fixture();
+    assert!(feedback.select(Some(view), Some(measured_context())));
+    feedback
+        .admission
+        .observe_profitability(view, feedback.admission.frame, false);
+    assert!(feedback.select(Some(view), Some(measured_context())));
+    assert!(!feedback.select(Some(view), Some(measured_context())));
+    let mut world = World::new();
+    world.insert_resource(device);
+    world.insert_resource(bevy::render::renderer::RenderQueue::new(queue));
+    world.insert_resource(feedback);
+    super::super::publication::invalidate_publication(&mut world);
+    let mut feedback = world.resource_mut::<GpuCullFeedback>();
+    assert_eq!(feedback.admission.view, None);
+    assert_eq!(feedback.context, None);
+    assert!(feedback.select(Some(view), Some(measured_context())));
 }
 
 /// Supplies completed decision bytes without an asynchronous GPU map or clock wait.

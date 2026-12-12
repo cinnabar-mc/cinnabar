@@ -27,6 +27,11 @@ use client_ui::ui_runtime::{UiRuntime, presentation::forms::scene_policy::MenuSc
 #[derive(Resource, Default)]
 pub(crate) struct UiPointerSource(pub(crate) bool);
 
+/// Where a touch moved the pointer this frame, withdrawn by a cancellation, and the edge it made
+/// there. Screens that read ordered window events, which carry no emulated input, use this.
+#[derive(Resource, Default)]
+pub(crate) struct UiTouchStep(pub(crate) Option<(Option<Vec2>, Option<PointerEdge>)>);
+
 /// Touch starts claimed by a pointer screen this frame, before its actions can close it.
 /// Gameplay skips these starts, so their later moves and release cannot capture a control.
 #[derive(Resource, Default)]
@@ -55,6 +60,10 @@ pub(crate) struct TouchPointer {
     owner: Option<u64>,
     /// A delivered press still waits for its release.
     held: bool,
+    /// Where the delivered press landed, until the finger drags away from it.
+    tap: Option<Vec2>,
+    /// This frame's release completed a tap.
+    tapped: bool,
     queue: VecDeque<PointerEvent>,
 }
 
@@ -88,13 +97,30 @@ impl TouchPointer {
 
     /// This frame's cursor change (`Some(None)` withdraws it) and at most one button edge, so
     /// screens hit-test each edge where it happened even when a gesture arrives in one batch.
+    /// The move that turns a tap into a drag gets its own frame, so a batched return cannot
+    /// hide it.
     pub(crate) fn next_frame(&mut self) -> (Option<Option<Vec2>>, Option<PointerEdge>) {
         let mut cursor = None;
+        self.tapped = false;
         while let Some(event) = self.queue.pop_front() {
             match event {
-                PointerEvent::Move(position) => cursor = Some(Some(position)),
+                PointerEvent::Move(position) => {
+                    cursor = Some(Some(position));
+                    if self
+                        .tap
+                        .take_if(|start| start.distance(position) > ui::TOUCH_DRAG_DISTANCE)
+                        .is_some()
+                    {
+                        return (cursor, None);
+                    }
+                }
                 PointerEvent::Edge(edge, at) => {
                     self.held = edge == PointerEdge::Press;
+                    self.tapped = edge == PointerEdge::Release
+                        && self.tap.zip(at).is_some_and(|(start, end)| {
+                            start.distance(end) <= ui::TOUCH_DRAG_DISTANCE
+                        });
+                    self.tap = at.filter(|_| self.held);
                     return (Some(at), Some(edge));
                 }
             }
@@ -102,9 +128,15 @@ impl TouchPointer {
         (cursor, None)
     }
 
+    /// Whether a delivered press or a queued event is still outstanding.
+    fn busy(&self) -> bool {
+        self.held || !self.queue.is_empty()
+    }
+
     /// Drops undelivered events once the screen stops owning input, cancelling a held press.
     fn lose_screen(&mut self) -> Option<PointerEdge> {
         self.owner = None;
+        self.tapped = false;
         self.queue.clear();
         std::mem::take(&mut self.held).then_some(PointerEdge::Cancel)
     }
@@ -136,8 +168,13 @@ pub(crate) fn emulate_ui_pointer(
     menu: Option<Res<MenuRuntime>>,
     presentation: Option<Res<client_shell::ui_resources::UiPresentationResource>>,
     mut pointer: Local<TouchPointer>,
+    mut step: Option<ResMut<UiTouchStep>>,
+    mut gesture: Option<ResMut<client_shell::platform_text::PointerGesture>>,
 ) {
     claimed.0.clear();
+    if let Some(step) = step.as_deref_mut() {
+        step.0 = None;
+    }
     if mouse_cursor.read(&buttons).next().is_some()
         && let Some(source) = source.as_deref_mut()
     {
@@ -146,11 +183,14 @@ pub(crate) fn emulate_ui_pointer(
     let Ok((entity, mut window)) = windows.single_mut() else {
         return;
     };
-    // A personal mod panel, including one a mod button opened, is operated by pointer too.
+    // A personal mod panel, including one a mod button opened, and a server experience's modal
+    // are operated by pointer too.
     let pointer_screen = ui
         .zip(player)
         .is_some_and(|(ui, player)| takes_touch_pointer(&ui, &player, menu.as_deref()))
-        || presentation.is_some_and(|presentation| presentation.mod_ui().mod_panel_open());
+        || presentation.is_some_and(|presentation| {
+            presentation.mod_ui().mod_panel_open() || presentation.mod_ui().experience_modal_shown()
+        });
     for input in touch_input.read() {
         // Every finger landing on the screen belongs to it, including secondary fingers.
         if pointer_screen && input.phase == TouchPhase::Started {
@@ -164,6 +204,13 @@ pub(crate) fn emulate_ui_pointer(
         let edge = pointer.lose_screen();
         (edge.map(|_| None), edge)
     };
+    if let Some(step) = step.as_deref_mut() {
+        step.0 = cursor.map(|cursor| (cursor, edge));
+    }
+    if let Some(gesture) = gesture.as_deref_mut() {
+        gesture.busy = pointer.busy();
+        gesture.tapped = pointer.tapped;
+    }
     if (cursor.is_some() || edge.is_some())
         && let Some(source) = source.as_deref_mut()
     {
@@ -244,6 +291,7 @@ mod tests {
             app.add_message::<TouchInput>()
                 .add_message::<MouseButtonInput>()
                 .init_resource::<UiTouchStarts>()
+                .init_resource::<client_shell::platform_text::PointerGesture>()
                 .insert_resource(UiRuntimeResource(form_runtime(settings)))
                 .insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
                     1,
@@ -266,7 +314,14 @@ mod tests {
             }
             // One button edge per frame: the press, then the release.
             app.update();
+            let busy = |app: &App| {
+                app.world()
+                    .resource::<client_shell::platform_text::PointerGesture>()
+                    .busy
+            };
+            assert_eq!(busy(&app), expected, "the batched release is still queued");
             app.update();
+            assert!(!busy(&app));
             let mut cursor = MessageCursor::<MouseButtonInput>::default();
             let edges = cursor
                 .read(app.world().resource::<Messages<MouseButtonInput>>())
@@ -290,6 +345,66 @@ mod tests {
                     Some(position)
                 );
             }
+        }
+    }
+
+    /// An experience modal reads only the pointer, while a menu covering it reads touches itself.
+    #[test]
+    fn touches_press_only_while_an_experience_modal_is_drawn() {
+        use client_shell::ui_resources::UiPresentationResource;
+        let files = std::sync::Arc::new(server_experience::screen::Files {
+            namespace: "demo".into(),
+            templates: [(
+                "ui/demo.json".to_owned(),
+                br#"{"namespace": "demo", "demo": {"type": "panel", "size": ["100%", "100%"]}}"#
+                    .to_vec(),
+            )]
+            .into(),
+            textures: Vec::new(),
+        });
+        let mut modal = server_experience::screen::Modal::default();
+        modal.open(Some("ui/demo.json".into()));
+        for drawn in [false, true] {
+            let mut presentation = client_ui::test_support::mini_engine_presentation();
+            presentation.set_experience_modal(Some(mod_ui::experience_modal::ExperienceModal {
+                bundle: "demo",
+                files: &files,
+                modal: &modal,
+            }));
+            if drawn {
+                presentation
+                    .build(
+                        &player_state::PlayerState::new(1),
+                        &UiRuntime::new(1),
+                        0,
+                        [1280, 720],
+                        ui::DpiScale::new(1.0).unwrap(),
+                    )
+                    .unwrap();
+            }
+            let mut app = App::new();
+            app.add_message::<TouchInput>()
+                .add_message::<MouseButtonInput>()
+                .init_resource::<UiTouchStarts>()
+                .init_resource::<UiTouchStep>()
+                .insert_resource(UiPresentationResource(presentation))
+                .add_systems(Update, emulate_ui_pointer);
+            let window = app
+                .world_mut()
+                .spawn((Window::default(), PrimaryWindow))
+                .id();
+            app.world_mut().write_message(TouchInput {
+                phase: TouchPhase::Started,
+                position: Vec2::ONE,
+                window,
+                force: None,
+                id: 1,
+            });
+            app.update();
+            assert_eq!(
+                app.world().resource::<UiTouchStep>().0,
+                drawn.then_some((Some(Vec2::ONE), Some(PointerEdge::Press)))
+            );
         }
     }
 
@@ -328,6 +443,34 @@ mod tests {
             (Some(Some(up)), Some(PointerEdge::Release))
         );
         assert_eq!(pointer.next_frame(), (None, None));
+    }
+
+    #[test]
+    fn a_batched_drag_delivers_its_travel_before_returning() {
+        let mut pointer = TouchPointer::default();
+        let (start, far) = (Vec2::ZERO, Vec2::new(ui::TOUCH_DRAG_DISTANCE + 1.0, 0.0));
+        pointer.queue(true, 1, TouchPhase::Started, start);
+        pointer.queue(true, 1, TouchPhase::Moved, far);
+        pointer.queue(true, 1, TouchPhase::Moved, start);
+        pointer.queue(true, 1, TouchPhase::Ended, start);
+        assert_eq!(
+            pointer.next_frame(),
+            (Some(Some(start)), Some(PointerEdge::Press))
+        );
+        assert_eq!(pointer.next_frame(), (Some(Some(far)), None));
+        assert_eq!(
+            pointer.next_frame(),
+            (Some(Some(start)), Some(PointerEdge::Release))
+        );
+        assert!(!pointer.tapped);
+        pointer.queue(true, 1, TouchPhase::Started, start);
+        pointer.queue(true, 1, TouchPhase::Ended, start);
+        pointer.next_frame();
+        assert!(!pointer.tapped);
+        pointer.next_frame();
+        assert!(pointer.tapped);
+        pointer.next_frame();
+        assert!(!pointer.tapped);
     }
 
     /// The bed screen's Leave Bed and Open Chat read only the pointer, so touch drives it.

@@ -25,7 +25,7 @@
     },
     {
       "reference": {
-        "file": "block-item-routes-v2225.json",
+        "file": "block-item-routes-v2259.json",
         "location": {
           "pointer": "/routes/14/identifier"
         },
@@ -36,7 +36,7 @@
     },
     {
       "reference": {
-        "file": "block-item-routes-v2225.json",
+        "file": "block-item-routes-v2259.json",
         "location": {
           "pointer": "/routes/420/identifier"
         },
@@ -82,7 +82,7 @@
       "reference": {
         "file": "legacy-icon-routes-26.30.tsv",
         "location": {
-          "pointer": "/207/0"
+          "pointer": "/215/0"
         },
         "domain": "retail_item",
         "identifier": "minecraft:ice_bomb"
@@ -93,7 +93,7 @@
       "reference": {
         "file": "legacy-icon-routes-26.30.tsv",
         "location": {
-          "pointer": "/207/2"
+          "pointer": "/215/2"
         },
         "domain": "item_texture",
         "identifier": "ice_bomb"
@@ -104,18 +104,7 @@
       "reference": {
         "file": "legacy-icon-routes-26.30.tsv",
         "location": {
-          "pointer": "/297/0"
-        },
-        "domain": "retail_item",
-        "identifier": "minecraft:lodestone_compass"
-      },
-      "reason": "Retained 26.30 compatibility route outside the current positive retail item surface."
-    },
-    {
-      "reference": {
-        "file": "legacy-icon-routes-26.30.tsv",
-        "location": {
-          "pointer": "/308/2"
+          "pointer": "/316/2"
         },
         "domain": "item_texture",
         "identifier": "mangrove_propagule"
@@ -126,7 +115,7 @@
       "reference": {
         "file": "legacy-icon-routes-26.30.tsv",
         "location": {
-          "pointer": "/310/0"
+          "pointer": "/318/0"
         },
         "domain": "retail_item",
         "identifier": "minecraft:medicine"
@@ -137,7 +126,7 @@
       "reference": {
         "file": "legacy-icon-routes-26.30.tsv",
         "location": {
-          "pointer": "/310/2"
+          "pointer": "/318/2"
         },
         "domain": "item_texture",
         "identifier": "medicine"
@@ -170,7 +159,7 @@
       "reference": {
         "file": "legacy-icon-routes-26.30.tsv",
         "location": {
-          "pointer": "/376/0"
+          "pointer": "/384/0"
         },
         "domain": "retail_item",
         "identifier": "minecraft:photo_item"
@@ -181,7 +170,7 @@
       "reference": {
         "file": "legacy-icon-routes-26.30.tsv",
         "location": {
-          "pointer": "/376/2"
+          "pointer": "/384/2"
         },
         "domain": "item_texture",
         "identifier": "photo"
@@ -192,7 +181,7 @@
       "reference": {
         "file": "legacy-icon-routes-26.30.tsv",
         "location": {
-          "pointer": "/388/0"
+          "pointer": "/396/0"
         },
         "domain": "retail_item",
         "identifier": "minecraft:portfolio"
@@ -214,7 +203,7 @@
       "reference": {
         "file": "legacy-icon-routes-26.30.tsv",
         "location": {
-          "pointer": "/449/0"
+          "pointer": "/457/0"
         },
         "domain": "retail_item",
         "identifier": "minecraft:rapid_fertilizer"
@@ -225,7 +214,7 @@
       "reference": {
         "file": "legacy-icon-routes-26.30.tsv",
         "location": {
-          "pointer": "/449/2"
+          "pointer": "/457/2"
         },
         "domain": "item_texture",
         "identifier": "rapid_fertilizer"
@@ -236,7 +225,7 @@
       "reference": {
         "file": "legacy-icon-routes-26.30.tsv",
         "location": {
-          "pointer": "/453/2"
+          "pointer": "/461/2"
         },
         "domain": "item_texture",
         "identifier": "recovery_compass_item"
@@ -247,7 +236,7 @@
       "reference": {
         "file": "legacy-icon-routes-26.30.tsv",
         "location": {
-          "pointer": "/478/0"
+          "pointer": "/486/0"
         },
         "domain": "retail_item",
         "identifier": "minecraft:sparkler"
@@ -258,7 +247,7 @@
       "reference": {
         "file": "legacy-icon-routes-26.30.tsv",
         "location": {
-          "pointer": "/478/2"
+          "pointer": "/486/2"
         },
         "domain": "item_texture",
         "identifier": "sparkler"
@@ -269,7 +258,7 @@
       "reference": {
         "file": "legacy-icon-routes-26.30.tsv",
         "location": {
-          "pointer": "/581/0"
+          "pointer": "/589/0"
         },
         "domain": "retail_item",
         "identifier": "minecraft:written_book"
@@ -280,7 +269,7 @@
       "reference": {
         "file": "legacy-icon-routes-26.30.tsv",
         "location": {
-          "pointer": "/86/0"
+          "pointer": "/94/0"
         },
         "domain": "retail_item",
         "identifier": "minecraft:compound"
@@ -291,34 +280,12 @@
       "reference": {
         "file": "legacy-icon-routes-26.30.tsv",
         "location": {
-          "pointer": "/86/2"
+          "pointer": "/94/2"
         },
         "domain": "item_texture",
         "identifier": "compound"
       },
       "reason": "Retained 26.30 compatibility route outside the current item texture atlas; current default sprite bindings take precedence."
-    },
-    {
-      "reference": {
-        "file": "legacy-icon-routes-26.30.tsv",
-        "location": {
-          "pointer": "/83/0"
-        },
-        "domain": "retail_item",
-        "identifier": "minecraft:command_block_minecart"
-      },
-      "reason": "Registry item outside the creative inventory; the client still assigns it a legacy icon."
-    },
-    {
-      "reference": {
-        "file": "legacy-icon-routes-26.30.tsv",
-        "location": {
-          "pointer": "/151/0"
-        },
-        "domain": "retail_item",
-        "identifier": "minecraft:filled_map"
-      },
-      "reason": "Registry item outside the creative inventory; the client still assigns it a legacy icon."
     },
     {
       "reference": {
@@ -1294,17 +1261,6 @@
     },
     {
       "reference": {
-        "file": "default-sprite-bindings-1.26.60.json",
-        "location": {
-          "pointer": "/routes/17/identifier"
-        },
-        "domain": "retail_item",
-        "identifier": "minecraft:filled_map"
-      },
-      "reason": "Registry item outside the creative inventory; the client still assigns it a legacy icon."
-    },
-    {
-      "reference": {
         "file": "registry-policy.json",
         "location": {
           "rule": {
@@ -1467,28 +1423,6 @@
         "identifier": "minecraft:shield"
       },
       "reason": "Retained provisional compatibility entry outside the metadata actor vocabulary; its interaction behavior remains incomplete."
-    },
-    {
-      "reference": {
-        "file": "block-destroy-v2225.tsv",
-        "location": {
-          "pointer": "/404/0"
-        },
-        "domain": "block",
-        "identifier": "minecraft:disc_press"
-      },
-      "reason": "The current catalog declares this block, but the pack vocabulary omits it and its carrier states remain reserved until geometry is verified."
-    },
-    {
-      "reference": {
-        "file": "facts-expansion-v2225.tsv",
-        "location": {
-          "pointer": "/404/0"
-        },
-        "domain": "block",
-        "identifier": "minecraft:disc_press"
-      },
-      "reason": "The current catalog declares this block, but the pack vocabulary omits it and its carrier states remain reserved until geometry is verified."
     },
     {
       "reference": {

@@ -129,7 +129,9 @@ impl MenuRuntime {
             | MenuAction::CancelSignIn
             | MenuAction::CloseSignIn
             | MenuAction::AddAccount
-            | MenuAction::SignOut => true,
+            | MenuAction::SignOut
+            | MenuAction::RemoveLicenseAccountDialog
+            | MenuAction::ConfirmRemoveLicenseAccount => true,
             _ => false,
         }
     }
@@ -154,6 +156,7 @@ impl MenuRuntime {
             }
             return;
         }
+        self.feeds.license_account = self.layout.license_cache().is_file();
         let store = self.account_store();
         match store.list() {
             Ok(accounts) => {
@@ -179,12 +182,13 @@ impl MenuRuntime {
             return;
         }
         self.dialog = Some(MenuDialog::Accounts);
-        if self.layout.auth_cache().is_file()
-            && self.feeds.account_active_id.is_none()
-            && matches!(
-                self.auth_process.as_ref().map(|p| p.state()),
-                Some(AuthState::Authenticated)
-            )
+        if self.accounts.remember.is_some()
+            || (self.layout.auth_cache().is_file()
+                && self.feeds.account_active_id.is_none()
+                && matches!(
+                    self.current_auth().as_ref(),
+                    AuthState::Authenticated | AuthState::Checking
+                ))
         {
             self.feeds.account_error =
                 Some("Your Xbox profile is loading. Try again shortly.".into());
@@ -194,7 +198,9 @@ impl MenuRuntime {
         self.feeds.account_error = None;
         self.feeds.account_adding = true;
         self.accounts.pending_ready = false;
-        // Each Add account starts a fresh device flow, even after an abandoned attempt.
+        // Each Add account drops an abandoned attempt's credentials. Its sign-in resumes an
+        // unexpired saved prompt, so a code the player approved before the phone ended the
+        // client still completes.
         let _ = self.account_store().discard_pending();
         self.start_sign_in();
     }
@@ -215,9 +221,35 @@ impl MenuRuntime {
             self.dialog = None;
             return;
         }
+        if self.accounts.remember.is_some() {
+            self.feeds.account_error =
+                Some("Your Xbox profile is loading. Try again shortly.".into());
+            return;
+        }
         self.sign_in_cancelled = false;
         self.accounts.operation = Some(Operation::Switch(account.id.clone()));
         self.retry_target = None;
+        self.focused = 0;
+    }
+
+    /// Forgets the ownership account, or reports why it stays; a running check holds its lock.
+    pub(super) fn remove_license_account(&mut self) {
+        let removed = launcher::ownership::forget_license(
+            &self.layout.license_cache(),
+            &self.layout.ownership_pass_file(),
+        );
+        self.feeds.account_error = match removed {
+            Ok(()) => None,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                Some("Cinnabar is checking ownership with this account. Try again shortly.".into())
+            }
+            Err(error) => {
+                bevy::log::warn!(kind = ?error.kind(), "ownership account not removed");
+                Some("Could not remove the ownership account.".into())
+            }
+        };
+        self.feeds.license_account = self.layout.license_cache().is_file();
+        self.dialog = Some(MenuDialog::Accounts);
         self.focused = 0;
     }
 
@@ -349,15 +381,17 @@ impl MenuRuntime {
         self.control_auth = None;
         self.reload_accounts();
         if !signed_out {
-            if self.sign_in_cancelled && !self.layout.auth_cache().is_file() {
-                self.auth_process = None;
-            } else {
+            if self.layout.auth_cache().is_file() {
                 let cancelled = self.sign_in_cancelled;
-                self.start_sign_in();
+                self.start_cached_sign_in();
                 if cancelled {
                     self.sign_in_cancelled = true;
-                    self.sign_in_requested = false;
                 }
+            } else if self.sign_in_requested {
+                self.start_sign_in();
+            } else {
+                self.auth_process = None;
+                self.auth_restart_requested = false;
             }
         }
         if self.dialog.is_some() {
@@ -534,5 +568,37 @@ mod tests {
         assert!(menu.dialog.is_none());
         assert!(!menu.feeds.account_adding);
         assert!(menu.accounts.operation.is_none());
+    }
+
+    #[test]
+    fn switching_accounts_validates_cached_credentials_without_opening_sign_in_prompt() {
+        let mut menu = MenuRuntime::new(true, 2, "First".into());
+        let store = AccountStore::new(menu.layout.auth_cache());
+        launcher::test_support::write_auth_cache(
+            &menu.layout.auth_cache(),
+            r#"{"refresh_token":"second-refresh"}"#,
+        );
+        assert_eq!(store.remember_current("2", "Second", None).unwrap().id, "2");
+
+        menu.open_accounts();
+        assert_eq!(menu.dialog, Some(MenuDialog::Accounts));
+        menu.finish_account_operation(true, false);
+        assert!(!menu.sign_in_requested);
+        assert!(!menu.view().sign_in_prompt_open());
+    }
+
+    #[test]
+    fn add_account_waits_while_checking_unsaved_active_cache() {
+        let mut menu = MenuRuntime::new(true, 2, "First".into());
+        let dir = menu.layout.auth_cache().parent().unwrap().to_owned();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(menu.layout.auth_cache(), r#"{"token":"first"}"#).unwrap();
+        menu.apply_control_auth(AuthState::Checking);
+        assert_eq!(menu.feeds.account_active_id, None);
+
+        menu.add_account();
+        assert!(!menu.feeds.account_adding);
+        assert!(menu.feeds.account_error.is_some());
+        assert!(menu.feeds.profile_refresh_requested);
     }
 }

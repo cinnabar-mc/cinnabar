@@ -15,6 +15,7 @@ use crate::ui_runtime::presentation::screens::{
     self, CREATIVE_PANEL, GRID_CELLS, GRID_COLUMNS, GRID_ROWS, PlacedSlot, SLOT_SIZE, tab_origin,
     tab_size,
 };
+use crate::ui_runtime::screen_state::FieldCaret;
 use inventory::inventory_ledger::InventoryTarget;
 use ui_screens::container_actions::{
     BEACON_LEVEL_FOR, InventoryCellHit, LOOM_PATTERNS, SEARCH_TAB, STONECUTTER_CELLS, TAB_COUNT,
@@ -30,20 +31,22 @@ const FAST_COOK_TICKS: f32 = 100.0;
 const BREW_TICKS: f32 = 400.0;
 const DEFAULT_FUEL_TOTAL: f32 = 20.0;
 const TEXT_GUI_PX: f32 = 9.0;
+/// The fallback search and anvil fields' selection highlight.
+const FIELD_SELECTION: [u8; 4] = [80, 110, 200, 255];
 
 static EMPTY_FURNACE_ICONS: std::sync::LazyLock<Arc<[Option<IconRef>]>> =
     std::sync::LazyLock::new(|| Arc::from([]));
 const UI_ICON_SLOTS: usize = protocol::UI_SLOT_COUNT;
 
 /// One tooltip line and its color.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TooltipLine {
     pub text: String,
     pub color: [u8; 4],
 }
 
 /// Item icons for the UI-slot cells and the creative catalog page.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct WindowIcons {
     pub ui: [Option<IconRef>; UI_ICON_SLOTS],
     pub creative: [Option<IconRef>; GRID_CELLS],
@@ -68,6 +71,40 @@ pub struct WindowIcons {
     pub furnace_entries: Arc<[Option<IconRef>]>,
 }
 
+impl WindowIcons {
+    /// Whether any icon but the recipe book's entries differs from `other`'s; captures borrow
+    /// those entries from the retained frame rather than copying them.
+    pub(in crate::ui_runtime::presentation) fn differs_besides_book(&self, other: &Self) -> bool {
+        let Self {
+            ui,
+            creative,
+            creative_tabs,
+            recipe,
+            recipe_output,
+            ghost_armor,
+            ghost_shield,
+            ghost_template,
+            book,
+            book_button,
+            book_more,
+            book_entries: _,
+            furnace_entries,
+        } = self;
+        *ui != other.ui
+            || *creative != other.creative
+            || *creative_tabs != other.creative_tabs
+            || *recipe != other.recipe
+            || *recipe_output != other.recipe_output
+            || *ghost_armor != other.ghost_armor
+            || *ghost_shield != other.ghost_shield
+            || *ghost_template != other.ghost_template
+            || *book != other.book
+            || *book_button != other.book_button
+            || *book_more != other.book_more
+            || *furnace_entries != other.furnace_entries
+    }
+}
+
 impl Default for WindowIcons {
     fn default() -> Self {
         Self {
@@ -89,7 +126,7 @@ impl Default for WindowIcons {
 }
 
 /// Resolved strings for the open screen.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct WindowText {
     pub title: Option<String>,
     /// The actor or block entity's custom name, which vanilla shows unlocalized.
@@ -364,6 +401,40 @@ impl HudLayout<'_> {
         }
         self.window_widgets(player_runtime, runtime, frame, kind, origin)?;
         self.held_item(player_runtime, runtime, frame)
+    }
+
+    /// Draws a one-line field's `text`. A focused field, which has a `caret`, shows its
+    /// selection highlighted behind the text, or else the caret glyph at the edit point.
+    pub(super) fn field_text(
+        &mut self,
+        text: &str,
+        caret: Option<FieldCaret>,
+        position: [f32; 2],
+        color: [u8; 4],
+    ) -> Result<(), UiPresentationError> {
+        let Some(caret) = caret else {
+            self.ui_text(text, position, color, false)?;
+            return Ok(());
+        };
+        if let Some([start, end]) = caret.selection
+            && let (Some(before), Some(selected)) = (text.get(..start), text.get(start..end))
+        {
+            let left = self.measure(before)?;
+            let width = self.measure(selected)?;
+            self.solid_gui(
+                [position[0] + left, position[1] - 1.0],
+                [width, TEXT_GUI_PX + 1.0],
+                FIELD_SELECTION,
+            )?;
+            self.ui_text(text, position, color, false)?;
+            return Ok(());
+        }
+        let shown = match text.get(..caret.byte).zip(text.get(caret.byte..)) {
+            Some((before, after)) => format!("{before}{}{after}", json_ui::CARET_GLYPH),
+            None => format!("{text}{}", json_ui::CARET_GLYPH),
+        };
+        self.ui_text(&shown, position, color, false)?;
+        Ok(())
     }
 
     pub(super) fn measure(&mut self, text: &str) -> Result<f32, UiPresentationError> {
@@ -656,16 +727,11 @@ impl HudLayout<'_> {
                         [size[0] - 2.0, size[1] - 2.0],
                         [0, 0, 0, 255],
                     )?;
-                    let text = format!(
-                        "{}{}",
-                        state.anvil_name,
-                        if state.anvil_focused { "_" } else { "" }
-                    );
-                    self.ui_text(
-                        &text,
+                    self.field_text(
+                        &state.anvil_name,
+                        state.field_caret().filter(|_| state.anvil_focused),
                         [at[0] + 3.0, at[1] + 2.0],
                         [224, 224, 224, 255],
-                        false,
                     )?;
                 }
                 // Book controls draw with their own panels.
@@ -722,12 +788,12 @@ impl HudLayout<'_> {
         if runtime.creative_tab(player_runtime) == SEARCH_TAB {
             let field = [origin[0] + 82.0, origin[1] + 5.0];
             self.solid_gui(field, [89.0, 12.0], [0, 0, 0, 255])?;
-            let text = format!(
-                "{}{}",
-                state.search,
-                if state.search_focused { "_" } else { "" }
-            );
-            self.ui_text(&text, [field[0] + 2.0, field[1] + 2.0], [255; 4], false)?;
+            self.field_text(
+                &state.search,
+                state.field_caret().filter(|_| !state.anvil_focused),
+                [field[0] + 2.0, field[1] + 2.0],
+                [255; 4],
+            )?;
         }
         let entries = visible_creative_entries(player_runtime, runtime);
         for slot in screens::creative_slots() {
@@ -866,6 +932,7 @@ pub const fn default_title(kind: WindowKind) -> &'static str {
         WindowKind::Crafter => "Crafter",
         WindowKind::Lectern => "Lectern",
         WindowKind::Trade { .. } => "Trade",
+        WindowKind::VirtualContainer => "Container",
     }
 }
 
@@ -893,5 +960,6 @@ pub const fn title_key(kind: WindowKind) -> &'static str {
         WindowKind::Crafter => "container.crafter",
         WindowKind::Lectern => "container.lectern",
         WindowKind::Trade { .. } => json_ui::vanilla::TextKey::TradeTrade.as_str(),
+        WindowKind::VirtualContainer => "container.chest",
     }
 }

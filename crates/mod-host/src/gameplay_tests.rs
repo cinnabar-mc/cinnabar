@@ -182,6 +182,51 @@ fn damage_shake_read_needs_the_camera_grant() {
     assert!(validate_facts(&facts).is_ok());
 }
 
+/// The player's own perspective needs the camera grant, stays readable while a menu owns
+/// input and reads none outside a connected world.
+#[test]
+fn perspective_read_needs_the_camera_grant() {
+    use cinnabar::extension::camera::Perspective as Guest;
+    use mod_api::native_camera::Perspective as Native;
+    let facts = GameplayFacts {
+        perspective: Some(Native::ThirdPersonFront),
+        ..Default::default()
+    };
+    let mut denied = state(ModGrants {
+        players: true,
+        terrain: true,
+        ..Default::default()
+    });
+    denied.gameplay_facts = facts;
+    assert_eq!(
+        denied.read_perspective().unwrap(),
+        Err("camera capability denied".into())
+    );
+    let mut granted = state(ModGrants {
+        camera: true,
+        ..Default::default()
+    });
+    for (native, guest) in [
+        (Native::FirstPerson, Guest::FirstPerson),
+        (Native::ThirdPersonBack, Guest::ThirdPersonBack),
+        (Native::ThirdPersonFront, Guest::ThirdPersonFront),
+    ] {
+        granted.gameplay_facts = GameplayFacts {
+            perspective: Some(native),
+            ..Default::default()
+        };
+        assert_eq!(granted.read_perspective().unwrap(), Ok(Some(guest)));
+    }
+    granted.snapshot = None;
+    assert_eq!(
+        granted.read_perspective().unwrap(),
+        Ok(Some(Guest::ThirdPersonFront)),
+        "a menu owning input keeps the perspective readable"
+    );
+    granted.gameplay_facts = GameplayFacts::default();
+    assert_eq!(granted.read_perspective().unwrap(), Ok(None), "no world");
+}
+
 fn vector(x: f32, y: f32, z: f32) -> GameplayVector3 {
     GameplayVector3 { x, y, z }
 }
@@ -195,18 +240,6 @@ fn snapshot() -> GameplaySnapshot {
         pitch: 0.0,
         attack_held: false,
         frame_seconds: 0.016,
-        players: Vec::new(),
-    }
-}
-
-fn mob(x: f32) -> GameplayMob {
-    GameplayMob {
-        runtime_id: 7,
-        unique_id: -7,
-        type_id: "cinnabar:hollow_warden".into(),
-        position: vector(x, 64.0, 0.0),
-        health: Some(200.0),
-        max_health: Some(400.0),
     }
 }
 
@@ -221,7 +254,6 @@ fn rig(x: f32, z: f32) -> GameplayCameraRig {
 fn granted() -> ModGrants {
     ModGrants {
         camera: true,
-        entities: true,
         commands: vec!["ability".into()],
         ..Default::default()
     }
@@ -230,14 +262,12 @@ fn granted() -> ModGrants {
 fn state(grants: ModGrants) -> State {
     let mut state = State::new(grants, String::new(), Default::default());
     state.snapshot = Some(snapshot());
-    state.world.mobs = vec![mob(3.0)];
     state
 }
 
 #[test]
 fn new_capabilities_are_denied_by_default() {
     let mut state = state(ModGrants::default());
-    assert!(state.read_mobs().unwrap().is_err());
     assert!(state.set_camera_rig(Some(rig(0.8, 3.0))).unwrap().is_err());
     assert!(state.set_camera_rig(None).unwrap().is_err());
     assert!(
@@ -249,14 +279,6 @@ fn new_capabilities_are_denied_by_default() {
     state.world.commit();
     assert_eq!(state.world.rig, None);
     assert!(state.world.commands.is_empty());
-}
-
-#[test]
-fn granted_reads_return_only_the_current_frame_mobs() {
-    let mut state = state(granted());
-    assert_eq!(state.read_mobs().unwrap().unwrap(), vec![mob(3.0)]);
-    state.world.begin_frame();
-    assert!(state.read_mobs().unwrap().unwrap().is_empty());
 }
 
 #[test]
@@ -375,21 +397,6 @@ fn cues_need_short_names_and_finite_values() {
     );
     state.world.begin_frame();
     assert!(state.world.cues.is_empty());
-}
-
-#[test]
-fn host_mob_input_is_bounded_by_count_range_and_frame() {
-    let frame = snapshot();
-    assert!(validate_mobs(Some(&frame), &[mob(3.0)]).is_ok());
-    assert!(validate_mobs(None, &[mob(3.0)]).is_err());
-    assert!(validate_mobs(Some(&frame), &[mob(MAX_MOB_RANGE_BLOCKS + 1.0)]).is_err());
-    assert!(validate_mobs(Some(&frame), &vec![mob(1.0); MAX_GAMEPLAY_MOBS + 1]).is_err());
-    let mut unnamed = mob(1.0);
-    unnamed.type_id.clear();
-    assert!(validate_mobs(Some(&frame), &[unnamed]).is_err());
-    let mut bad_health = mob(1.0);
-    bad_health.health = Some(f32::INFINITY);
-    assert!(validate_mobs(Some(&frame), &[bad_health]).is_err());
 }
 
 #[test]
@@ -772,4 +779,88 @@ fn explicit_block_breaks_are_bounded_granted_and_transactional() {
     assert!(state.controls.interaction.block_breaks.is_empty());
     state.controls.frame.panel_open = true;
     assert!(state.break_blocks(vec![point]).unwrap().is_err());
+}
+
+/// Movement output stays committed across frames until a callback completing in its frame
+/// replaces it; a late callback cannot renew or release it, and ineligible controls release it.
+#[test]
+fn retained_movement_output_follows_completed_callbacks_and_eligibility() {
+    let modes = crate::GameplayControlModes {
+        toggle_sprint: true,
+        toggle_sneak: false,
+        always_sprint: false,
+    };
+    let intents = GameplayMovementIntents {
+        sprint: true,
+        sneak: false,
+    };
+    let input = crate::GameplayMovementInput {
+        right: 1.0,
+        forward: 1.0,
+        jump: false,
+        sneak: false,
+        sprint: false,
+    };
+    let committed = |state: &State| {
+        (
+            state.world.control_modes,
+            state.world.movement_intents,
+            state.world.movement_input,
+        )
+    };
+    let mut state = state(ModGrants {
+        movement: true,
+        ..Default::default()
+    });
+    state.controls.frame.focused = true;
+    state.controls.frame.gameplay = true;
+    let renew = |state: &mut State| {
+        state.set_control_modes(Some(modes)).unwrap().unwrap();
+        state.set_movement_intents(Some(intents)).unwrap().unwrap();
+        state.set_movement_input(Some(input)).unwrap().unwrap();
+    };
+    renew(&mut state);
+    state.world.commit();
+    let all = (Some(modes), Some(intents), Some(input));
+    assert_eq!(committed(&state), all);
+
+    state.world.begin_frame();
+    assert_eq!(
+        committed(&state),
+        all,
+        "a frame without a callback keeps them"
+    );
+
+    let mut late = state.world.transaction();
+    late.pending_control_modes = None;
+    state.world.begin_frame();
+    state.world.accept(late, false, false);
+    state.world.commit();
+    assert_eq!(
+        committed(&state),
+        all,
+        "a late callback cannot release them"
+    );
+    state.world.begin_frame();
+    state.world.commit();
+    assert_eq!(
+        committed(&state),
+        (None, None, None),
+        "a callback completing in its frame without renewal releases them"
+    );
+
+    renew(&mut state);
+    state.world.commit();
+    let mut panel = state.controls.frame.clone();
+    panel.panel_open = true;
+    state.world.release_unrenewable(&panel);
+    assert_eq!(
+        committed(&state),
+        (Some(modes), Some(intents), None),
+        "an open panel releases only the vector"
+    );
+    let mut unfocused = state.controls.frame.clone();
+    unfocused.focused = false;
+    state.world.release_unrenewable(&unfocused);
+    assert_eq!(committed(&state), (None, None, None));
 }

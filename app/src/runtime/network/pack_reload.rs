@@ -10,7 +10,7 @@ use super::reload_environment::{
 };
 use super::resource_packs::{self, PackApplication};
 use crate::runtime::world::ClientWorld;
-use bevy::prelude::{Query, Res, ResMut, Resource};
+use bevy::prelude::{Res, ResMut, Resource};
 use client_shell::ui_resources::{UiPresentationResource, UiRuntimeResource};
 use resource_pack::{PackAdmission, ValidatedPackStack};
 use std::{
@@ -243,7 +243,6 @@ impl PackReload {
                                 .map(|old| (&old.admission, old.dependencies.as_ref())),
                         )
                     };
-                    let biomes_changed = changes.blocks || previous_assets.is_none();
                     let stack = Arc::new(stack);
                     let view = resource_pack::LayeredPackView::new(stack.clone());
                     // Environment layers and the other subscribers read the stack independently.
@@ -277,6 +276,12 @@ impl PackReload {
                             .extend(environment.dependencies.clone());
                     }
                     application.item_components = items;
+                    // Material changes can replace the overlay without changing pack inputs.
+                    let biomes_changed = changes.blocks
+                        || previous_assets.is_none()
+                        || previous.as_ref().is_none_or(|old| {
+                            !same_optional(&old.block_overlay, &application.block_overlay)
+                        });
                     if biomes_changed {
                         let _zone = bevy::log::info_span!("pack_apply.biome_overlay").entered();
                         let mut biome_overlay = assets::BlockOverlay::default();
@@ -398,7 +403,8 @@ pub(crate) fn reload_resource_packs(
     mut entity_artwork: Option<ResMut<render_scene::ActorArtworkResource>>,
     equipment: Option<Res<client_presentation::presentation::equipment::EquipmentRuntime>>,
     gpu_reload: Option<Res<render_scene::ChunkTextureReload>>,
-    mut chunks: Query<&mut render_scene::ChunkRenderInstance>,
+    mut chunks: client_runtime::pack_geometry::ResidentChunkInstances,
+    chunk_changes: Option<Res<render_scene::ChunkInstanceChanges>>,
     mut render_queue: Option<ResMut<render_scene::ChunkRenderQueue>>,
     mut biome_tints: Option<ResMut<render_scene::ChunkBiomeTints>>,
     profiler: Option<Res<render_scene::RuntimeStageProfiler>>,
@@ -491,8 +497,35 @@ pub(crate) fn reload_resource_packs(
                 {
                     gpu.cancel_except(current.binding_identity());
                 }
+                let art_changed = reload.previous.as_ref().is_none_or(|old| {
+                    !same_optional(
+                        &old.block_entity_art,
+                        &prepared.application.block_entity_art,
+                    )
+                });
+                if art_changed
+                    && let (Some(scene), Some(art)) = (
+                        block_entity_scene.as_mut(),
+                        prepared.application.block_entity_art.as_ref(),
+                    )
+                    && !scene.reload_prepared_assets(art)
+                {
+                    reload.geometry = Default::default();
+                    if let (Some(gpu), Some(current)) = (gpu_reload.as_ref(), textures.as_ref()) {
+                        gpu.cancel_except(current.binding_identity());
+                    }
+                    reload.error = Some(
+                        "Block-entity artwork cannot fit cached canvases and sign capacity"
+                            .to_owned(),
+                    );
+                    reload.applied = reload.revision;
+                    reload.loading_screen_requested = false;
+                    return;
+                }
                 if let Some(gpu) = gpu_reload.as_ref()
-                    && reload.geometry.publish(&mut chunks, gpu)
+                    && reload
+                        .geometry
+                        .publish(&mut chunks, chunk_changes.as_deref(), gpu)
                     && textures.as_ref().is_some_and(|current| {
                         !current.assets().has_same_geometry(&prepared.assets)
                             || current.assets().biome_assets() != prepared.assets.biome_assets()
@@ -514,12 +547,6 @@ pub(crate) fn reload_resource_packs(
                             &prepared.application.item_components,
                         )
                 });
-                let art_changed = reload.previous.as_ref().is_none_or(|old| {
-                    !same_optional(
-                        &old.block_entity_art,
-                        &prepared.application.block_entity_art,
-                    )
-                });
                 reload.aim_assist_textures = prepared.application.aim_assist_textures.clone();
                 reload.replace_previous(Some(prepared.application.clone()));
                 reload.previous_assets = Some(prepared.assets.clone());
@@ -530,12 +557,6 @@ pub(crate) fn reload_resource_packs(
                 let terrain_identity_changed =
                     world.terrain_resource_identity != packs.terrain_identity;
                 world.terrain_resource_identity = packs.terrain_identity;
-                if art_changed
-                    && let (Some(scene), Some(art)) =
-                        (block_entity_scene.as_mut(), packs.block_entity_art.as_ref())
-                {
-                    scene.reload_prepared_assets(art);
-                }
                 if let (Some(current), Some(next)) =
                     (entity_artwork.as_mut(), packs.entity_artwork.as_ref())
                     && current.identity() != next.identity()
@@ -633,7 +654,7 @@ fn start_early_geometry(
     reload: &mut PackReload,
     stream: Option<&chunk_pipeline::WorldStream>,
     current: &render_scene::ChunkTextureAssets,
-    chunks: &Query<&mut render_scene::ChunkRenderInstance>,
+    chunks: &client_runtime::pack_geometry::ResidentChunkInstances,
     gpu: &render_scene::ChunkTextureReload,
 ) {
     let Some(pending) = reload.pending.as_mut() else {

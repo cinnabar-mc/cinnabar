@@ -1,31 +1,30 @@
 use super::{MAX_IMPORT_WRITES, State, cinnabar};
 use crate::{
     CameraDelta, GameplayCameraPose, GameplayCameraRig, GameplayControlModes, GameplayFacts,
-    GameplayMob, GameplayMovementIntents, GameplayMovementSnapshot, GameplaySnapshot,
-    GameplayVector3, ModCue,
+    GameplayMovementIntents, GameplayMovementSnapshot, GameplaySnapshot, GameplayVector3, ModCue,
 };
 use anyhow::{Result, bail, ensure};
 use mod_api::{
     MAX_CAMERA_DELTA_RADIANS, MAX_COMMAND_BYTES, MAX_COMMANDS_PER_FRAME, MAX_COMMANDS_PER_SECOND,
-    MAX_CUE_NAME_BYTES, MAX_CUE_VALUES, MAX_CUES_PER_FRAME, MAX_GAMEPLAY_MOBS,
-    MAX_GAMEPLAY_PLAYERS, MAX_INCOMING_CUES, MAX_MOB_RANGE_BLOCKS, MAX_MOB_TYPE_BYTES,
-    MAX_RIG_BACK_BLOCKS, MAX_RIG_FOV_DELTA_DEGREES, MAX_RIG_ROLL_RADIANS, MAX_RIG_SIDE_BLOCKS,
-    MAX_RIG_VERTICAL_BLOCKS,
+    MAX_CUE_NAME_BYTES, MAX_CUE_VALUES, MAX_CUES_PER_FRAME, MAX_INCOMING_CUES, MAX_RIG_BACK_BLOCKS,
+    MAX_RIG_FOV_DELTA_DEGREES, MAX_RIG_ROLL_RADIANS, MAX_RIG_SIDE_BLOCKS, MAX_RIG_VERTICAL_BLOCKS,
 };
 
-/// Mob input, the retained rig, and per-frame command and cue output.
+/// Retained movement output and rig, and per-frame command and cue output.
 #[derive(Default)]
 pub(super) struct WorldState {
-    /// Complete movement input committed for one successful callback.
+    /// Complete movement input from the last frame callback that completed in its frame.
     pub movement_input: Option<crate::GameplayMovementInput>,
     pending_movement_input: Option<crate::GameplayMovementInput>,
-    /// Sprint and sneak held for the current frame only.
+    /// Sprint and sneak holds, retained like `movement_input`.
     pub movement_intents: Option<GameplayMovementIntents>,
     pending_movement_intents: Option<GameplayMovementIntents>,
-    /// Control modes replacing the player's own for the current frame only.
+    /// Control modes added to the player's own, retained like `movement_input`.
     pub control_modes: Option<GameplayControlModes>,
     pending_control_modes: Option<GameplayControlModes>,
-    pub mobs: Vec<GameplayMob>,
+    /// The next commit cannot renew movement output: its callback started in an earlier frame
+    /// or is `init`.
+    hold: bool,
     pub rig: Option<GameplayCameraRig>,
     pub commands: Vec<String>,
     pub cues: Vec<ModCue>,
@@ -49,7 +48,7 @@ impl WorldState {
             pending_movement_intents: None,
             control_modes: None,
             pending_control_modes: None,
-            mobs: self.mobs.clone(),
+            hold: false,
             rig: None,
             commands: Vec::new(),
             cues: Vec::new(),
@@ -65,6 +64,7 @@ impl WorldState {
 
     /// Keeps rate accounting host-owned and discards actions completed after their frame.
     pub(super) fn accept(&mut self, transaction: Self, current_frame: bool, camera_blocked: bool) {
+        self.hold = !current_frame;
         if current_frame {
             self.pending_movement_input = transaction.pending_movement_input;
             self.pending_movement_intents = transaction.pending_movement_intents;
@@ -77,16 +77,15 @@ impl WorldState {
         }
     }
 
-    /// Drops unconsumed one-frame output; the committed rig is retained.
+    /// Drops unconsumed one-frame output. The committed rig and movement output are retained
+    /// until a callback completing in its frame replaces them, so a deferred, suspended or
+    /// recovering callback does not release controls the guest renews every frame.
     pub fn begin_frame(&mut self) {
-        self.movement_input = None;
         self.pending_movement_input = None;
-        self.movement_intents = None;
         self.pending_movement_intents = None;
-        self.control_modes = None;
         self.pending_control_modes = None;
+        self.hold = false;
         self.polls = 0;
-        self.mobs.clear();
         self.commands.clear();
         self.cues.clear();
         self.pending_rig = None;
@@ -103,10 +102,38 @@ impl WorldState {
         }
     }
 
+    /// Keeps retained movement output through the next commit, for an `init` callback, which
+    /// cannot renew it.
+    pub(super) fn hold_movement(&mut self) {
+        self.hold = true;
+    }
+
+    /// Releases retained movement output that the guest could not renew under `controls`,
+    /// with the same eligibility its imports check.
+    pub(super) fn release_unrenewable(&mut self, controls: &crate::ControlFrame) {
+        let gameplay = controls.focused && controls.gameplay;
+        if !gameplay || controls.panel_open {
+            self.movement_input = None;
+        }
+        if !gameplay {
+            self.movement_intents = None;
+            self.control_modes = None;
+        }
+    }
+
+    /// Releases all retained movement output.
+    pub(super) fn release_movement(&mut self) {
+        self.movement_input = None;
+        self.movement_intents = None;
+        self.control_modes = None;
+    }
+
     pub fn commit(&mut self) {
-        self.movement_input = self.pending_movement_input.take();
-        self.movement_intents = self.pending_movement_intents.take();
-        self.control_modes = self.pending_control_modes.take();
+        if !std::mem::take(&mut self.hold) {
+            self.movement_input = self.pending_movement_input.take();
+            self.movement_intents = self.pending_movement_intents.take();
+            self.control_modes = self.pending_control_modes.take();
+        }
         if let Some(rig) = self.pending_rig.take() {
             self.rig = rig;
         }
@@ -118,38 +145,6 @@ impl WorldState {
 
 fn finite(point: &GameplayVector3) -> bool {
     point.x.is_finite() && point.y.is_finite() && point.z.is_finite()
-}
-
-/// Mobs need a current snapshot and must lie within the published range of its eye.
-pub(super) fn validate_mobs(
-    snapshot: Option<&GameplaySnapshot>,
-    mobs: &[GameplayMob],
-) -> Result<()> {
-    if mobs.is_empty() {
-        return Ok(());
-    }
-    let Some(frame) = snapshot else {
-        bail!("mobs require a current gameplay frame");
-    };
-    ensure!(mobs.len() <= MAX_GAMEPLAY_MOBS, "too many gameplay mobs");
-    let range = MAX_MOB_RANGE_BLOCKS * MAX_MOB_RANGE_BLOCKS;
-    ensure!(
-        mobs.iter().all(|mob| {
-            let (dx, dy, dz) = (
-                mob.position.x - frame.eye.x,
-                mob.position.y - frame.eye.y,
-                mob.position.z - frame.eye.z,
-            );
-            finite(&mob.position)
-                && dx * dx + dy * dy + dz * dz <= range
-                && !mob.type_id.is_empty()
-                && mob.type_id.len() <= MAX_MOB_TYPE_BYTES
-                && mob.health.is_none_or(f32::is_finite)
-                && mob.max_health.is_none_or(f32::is_finite)
-        }),
-        "invalid gameplay mob"
-    );
-    Ok(())
 }
 
 fn rig_valid(rig: &GameplayCameraRig) -> bool {
@@ -221,19 +216,12 @@ pub(super) fn incoming(cues: Vec<ModCue>) -> Vec<ModCue> {
 /// Rejects malformed host frames before granting a guest any access to them.
 pub(super) fn validate_snapshot(snapshot: Option<&GameplaySnapshot>) -> Result<()> {
     let Some(frame) = snapshot else { return Ok(()) };
-    let finite =
-        |point: &GameplayVector3| point.x.is_finite() && point.y.is_finite() && point.z.is_finite();
-    ensure!(
-        frame.players.len() <= MAX_GAMEPLAY_PLAYERS,
-        "too many gameplay players"
-    );
     ensure!(
         finite(&frame.eye)
             && frame.yaw.is_finite()
             && frame.pitch.is_finite()
             && frame.frame_seconds.is_finite()
-            && (0.0..=1.0).contains(&frame.frame_seconds)
-            && frame.players.iter().all(|player| finite(&player.position)),
+            && (0.0..=1.0).contains(&frame.frame_seconds),
         "invalid gameplay pose or frame duration"
     );
     Ok(())
@@ -523,21 +511,18 @@ impl cinnabar::extension::gameplay::Host for State {
             .filter(|_| self.snapshot.is_some())))
     }
 
+    /// The current input-owned eye pose and frame duration, under players or terrain authority.
     fn read_frame(
         &mut self,
     ) -> Result<Result<Option<cinnabar::extension::gameplay::Snapshot>, String>> {
-        Ok(read_frame(self)?.map(|value| value.map(Into::into)))
-    }
-
-    fn read_mobs(&mut self) -> Result<Result<Vec<GameplayMob>, String>> {
         self.gameplay_reads += 1;
         if self.gameplay_reads > MAX_IMPORT_WRITES {
             bail!("gameplay read budget exhausted");
         }
-        if !self.grants.entities {
-            return Ok(Err("entities capability denied".into()));
+        if !(self.grants.players || self.grants.terrain) {
+            return Ok(Err("local pose capability denied".into()));
         }
-        Ok(Ok(self.world.mobs.clone()))
+        Ok(Ok(self.snapshot.clone().map(Into::into)))
     }
 
     fn set_camera_rig(&mut self, rig: Option<GameplayCameraRig>) -> Result<Result<(), String>> {
@@ -618,24 +603,6 @@ impl cinnabar::extension::gameplay::Host for State {
         self.pending_camera = Some(next);
         Ok(Ok(()))
     }
-}
-
-/// Reads the bounded, grant-filtered host snapshot before selecting a guest record shape.
-pub(super) fn read_frame(state: &mut State) -> Result<Result<Option<GameplaySnapshot>, String>> {
-    state.gameplay_reads += 1;
-    if state.gameplay_reads > MAX_IMPORT_WRITES {
-        bail!("gameplay read budget exhausted");
-    }
-    if !(state.grants.players || state.grants.terrain) {
-        return Ok(Err("local pose capability denied".into()));
-    }
-    let mut snapshot = state.snapshot.clone();
-    if !state.grants.players
-        && let Some(frame) = snapshot.as_mut()
-    {
-        frame.players.clear();
-    }
-    Ok(Ok(snapshot))
 }
 
 /// Reads walking facts with the same authority and allowance for every guest generation.

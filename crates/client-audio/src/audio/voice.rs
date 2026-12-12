@@ -62,6 +62,12 @@ impl VoiceShared {
     pub fn finished(&self) -> bool {
         self.done.load(Ordering::Acquire)
     }
+
+    /// Whether the engine has asked the mixer to end this voice.
+    #[cfg(test)]
+    pub fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Acquire)
+    }
 }
 
 /// Keeps malformed controls out of the mixer state.
@@ -98,6 +104,12 @@ impl VoiceSource {
     /// Whether a staged source can retire without advancing its sample position.
     pub(super) fn cancelled(&self) -> bool {
         self.shared.cancel.load(Ordering::Acquire)
+    }
+
+    /// The pitch consumed by the resampler, exposed only for playback regressions.
+    #[cfg(test)]
+    pub(super) fn pitch(&self) -> f32 {
+        load(&self.shared.pitch)
     }
 
     fn sample(&self, frame: usize, channel: usize) -> f32 {

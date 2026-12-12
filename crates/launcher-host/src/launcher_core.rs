@@ -139,7 +139,9 @@ fn launcher_command(
         .arg("-server-trust-file")
         .arg(layout.server_trust_file())
         .arg("-device-file")
-        .arg(layout.device_profile_file());
+        .arg(layout.device_profile_file())
+        .arg("-installed-resource-pack-dir")
+        .arg(layout.global_resource_packs_dir());
     // Direct-mode account cores run alongside game cores that own this exclusive lease.
     if lease_game_cache {
         command
@@ -188,7 +190,8 @@ pub fn join_kind(address: &str, local_world: bool) -> launcher::menu::view::Join
 }
 
 /// The `connect.v1` target for a menu address (the proxy's realm and friend
-/// prefixes, else a server that gets the default port when it names none).
+/// prefixes, a raw NetherNet target passed on unchanged, else a server that
+/// gets the default port when it names none).
 pub fn target_for(address: &str) -> ConnectTarget {
     let address = address.trim();
     if let Some(id) = address.strip_prefix(launcher::menu::EXPERIENCE_ADDRESS_PREFIX) {
@@ -199,6 +202,10 @@ pub fn target_for(address: &str) -> ConnectTarget {
     }
     if let Some(xuid) = address.strip_prefix(launcher::menu::FRIEND_ADDRESS_PREFIX) {
         return ConnectTarget::Friend(xuid.to_owned());
+    }
+    // The core rejects a raw NetherNet target whose ID carries a port.
+    if launcher::menu::is_nethernet_target(address) {
+        return ConnectTarget::RakNet(address.to_owned());
     }
     let has_port = address.rsplit_once(':').is_some_and(|(host, port)| {
         port.parse::<u16>().is_ok() && (host.ends_with(']') || !host.contains(':'))
@@ -317,6 +324,15 @@ mod tests {
                 .get_args()
                 .any(|arg| arg == "-resource-pack-cache-dir")
         );
+        // The library is read-only, so every core that may serve a join reuses it.
+        let library = layout.global_resource_packs_dir();
+        for command in [&game, &launcher] {
+            let args: Vec<_> = command.get_args().collect();
+            let flag = args
+                .iter()
+                .position(|arg| *arg == "-installed-resource-pack-dir");
+            assert_eq!(flag.map(|index| args[index + 1]), Some(library.as_os_str()));
+        }
     }
     #[test]
     fn menu_addresses_map_to_connect_targets() {
@@ -357,6 +373,27 @@ mod tests {
                 bridge::contract::DEFAULT_BEDROCK_PORT_TEXT
             ))
         );
+    }
+    #[test]
+    fn raw_nethernet_targets_reach_the_core_without_a_port() {
+        use bridge::contract::{
+            NETHERNET_SIGNALING_HTTP, NETHERNET_SIGNALING_JSONRPC, NETHERNET_TARGET_PREFIX,
+        };
+        for target in [
+            format!("{NETHERNET_TARGET_PREFIX}{NETHERNET_SIGNALING_JSONRPC}/1234567890"),
+            format!(
+                "{NETHERNET_TARGET_PREFIX}{NETHERNET_SIGNALING_HTTP}/play.example.net:{DEFAULT_PORT}"
+            ),
+            format!(
+                "{}{NETHERNET_SIGNALING_JSONRPC}/1234567890",
+                NETHERNET_TARGET_PREFIX.to_ascii_uppercase()
+            ),
+        ] {
+            assert_eq!(
+                target_for(&format!(" {target} ")),
+                ConnectTarget::RakNet(target)
+            );
+        }
     }
     #[test]
     fn the_launcher_core_serves_control_and_signs_in_only_when_validated() {
