@@ -75,6 +75,23 @@ fn graphics_and_pack_setting_queries_are_admitted() {
     assert_eq!(retained_assignments(&entries), entries.len());
 }
 
+/// Add-on movement controllers gate their walk and run transitions on synced actor flags; an
+/// unadmitted flag query drops the transition and leaves the actor idle while it moves.
+#[test]
+fn synced_flag_queries_in_movement_transitions_are_admitted() {
+    for source in [
+        "!v.is_sprinting && !q.is_avoiding_mobs",
+        "!q.is_wall_climbing && q.modified_move_speed > 0.01",
+        "!q.is_in_love",
+        "q.can_fly",
+        "q.is_ignited",
+        "q.is_transforming",
+        "q.out_of_control",
+    ] {
+        assert!(compiles(source), "{source}");
+    }
+}
+
 #[test]
 fn server_pre_animation_retains_visibility_after_optional_item_and_property_branches() {
     let mut compiler = MolangCompiler::default();
