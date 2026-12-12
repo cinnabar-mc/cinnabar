@@ -542,16 +542,6 @@ impl Builder<'_> {
                 }
                 let (material, _, two_sided) =
                     self.face_material(components, FACE_NAMES[face_quad.face], instance, 0);
-                // A two-sided north face already covers the south side of its cross plane.
-                if two_sided
-                    && components.geometry.as_deref() == Some(CROSS)
-                    && face_quad.face == assets::BlockFace::South as usize
-                    && quads.last().is_some_and(|north: &ModelQuad| {
-                        north.flags & MODEL_QUAD_FLAG_TWO_SIDED != 0
-                    })
-                {
-                    continue;
-                }
                 // Failed quads keep the diagnostic material so the model
                 // still renders; one missing texture never sinks the mesh.
                 failed |= material == DIAGNOSTIC_MATERIAL;

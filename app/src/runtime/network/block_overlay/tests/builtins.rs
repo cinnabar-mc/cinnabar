@@ -121,11 +121,11 @@ fn versioned_builtin_cross_draws_plant_planes_and_a_block_item_icon() {
 }
 
 #[test]
-fn versioned_builtin_cross_with_a_two_sided_material_draws_each_plane_once() {
+fn versioned_builtin_cross_keeps_both_authored_faces_with_a_two_sided_material() {
     let mut material = CustomMaterialInstance::with_authored_defaults("*", "gen");
     material.render_method = protocol_ids::BlockRenderMethod::AlphaTest;
     let (_, _, quads) = builtin_cross(material);
-    assert_eq!(quads.len(), 2, "one two-sided quad per plane");
+    assert_eq!(quads.len(), 4, "north and south of both planes");
     assert!(
         quads
             .iter()
