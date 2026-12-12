@@ -101,6 +101,15 @@ fn worn_key(identity: render_model::ActorRenderIdentity) -> (actor_animation::Ac
 }
 
 impl EquipmentRuntime {
+    /// Whether the worn layer drawn as `identity` this frame takes its item's trim.
+    #[cfg(test)]
+    pub(in crate::presentation::equipment) fn takes_worn_trim(
+        &self,
+        identity: render_model::ActorRenderIdentity,
+    ) -> bool {
+        self.trims.worn_source(identity).is_some()
+    }
+
     /// Bakes mask RGB below the trim while retaining authored color and opacity on the draw.
     pub(crate) fn trim_draw(
         &mut self,

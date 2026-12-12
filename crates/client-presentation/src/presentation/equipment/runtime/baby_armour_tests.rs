@@ -269,10 +269,7 @@ fn dressed(identifier: &str, baby: bool, trimmed: bool) -> ([u8; 4], EntityRigId
     (
         selected_pixel(&pages, &drawn[0]),
         drawn[0].submission.input.rig,
-        runtime
-            .trims
-            .worn_source(drawn[0].submission.input.identity)
-            .is_some(),
+        runtime.takes_worn_trim(drawn[0].submission.input.identity),
     )
 }
 
