@@ -162,7 +162,6 @@ libc = "0.2"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSMenu", "NSResponder", "NSRunningApplication", "NSScreen", "NSView", "NSWindow", "objc2-quartz-core"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
-jni = "0.21"
 libc = "0.2"
 
 # The display link that requests full ProMotion and window refresh rates.

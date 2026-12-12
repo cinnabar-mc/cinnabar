@@ -8,16 +8,6 @@ pub(super) fn window_display_timing(window: &winit::window::Window) -> DisplayTi
     if let Some(timing) = macos_display_timing(window) {
         return timing;
     }
-    #[cfg(target_os = "android")]
-    match android_refresh_rate() {
-        Ok(refresh) => {
-            return DisplayTiming {
-                refresh,
-                vrr: VrrStatus::Unknown,
-            };
-        }
-        Err(error) => bevy::log::warn_once!("Android display refresh rate unavailable: {error}"),
-    }
     DisplayTiming {
         refresh: window
             .current_monitor()
@@ -71,44 +61,6 @@ fn macos_display_timing(window: &winit::window::Window) -> Option<DisplayTiming>
         screen.minimumRefreshInterval(),
         screen.maximumRefreshInterval(),
     )
-}
-
-/// Asks the activity's display for its refresh rate, which winit does not report on Android.
-#[cfg(target_os = "android")]
-fn android_refresh_rate() -> jni::errors::Result<Option<FrameRate>> {
-    let app = bevy::android::ANDROID_APP
-        .get()
-        .ok_or(jni::errors::Error::NullPtr(
-            "Android activity is unavailable",
-        ))?;
-    // SAFETY: Bevy keeps the VM and this activity's global reference alive for the native loop.
-    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast())? };
-    let mut env = vm.attach_current_thread()?;
-    let activity = unsafe { jni::objects::JObject::from_raw(app.activity_as_ptr().cast()) };
-    // The native thread stays attached, so only a local frame releases these references.
-    let hertz = env.with_local_frame(2, |env| {
-        let manager = env
-            .call_method(
-                &activity,
-                "getWindowManager",
-                "()Landroid/view/WindowManager;",
-                &[],
-            )?
-            .l()?;
-        let display = env
-            .call_method(
-                &manager,
-                "getDefaultDisplay",
-                "()Landroid/view/Display;",
-                &[],
-            )?
-            .l()?;
-        env.call_method(&display, "getRefreshRate", "()F", &[])?.f()
-    });
-    if hertz.is_err() && env.exception_check()? {
-        env.exception_clear()?;
-    }
-    Ok(FrameRate::from_millihertz((hertz? * 1_000.0).round() as u32))
 }
 
 #[cfg(test)]
