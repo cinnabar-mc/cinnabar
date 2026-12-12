@@ -135,8 +135,8 @@ pub(crate) fn update_safe_area(
     }
 }
 
-/// The activity display's refresh rate, which winit does not report on Android; other platforms
-/// return `None`.
+/// The activity display's highest refresh rate, which winit does not report on Android; other
+/// platforms return `None`.
 pub fn display_refresh_millihertz() -> Option<u32> {
     #[cfg(target_os = "android")]
     {

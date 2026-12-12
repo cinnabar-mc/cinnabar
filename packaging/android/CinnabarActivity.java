@@ -6,6 +6,7 @@ import android.graphics.Rect;
 import android.hardware.input.InputManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.Display;
 import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
@@ -213,9 +214,13 @@ public final class CinnabarActivity extends NativeActivity {
         return safeAreaInsets;
     }
 
-    /** Lets native menus cap their frame rate at the refresh rate of this activity's display. */
+    /** The display's highest refresh rate; adaptive panels lower their current rate to match slow frames. */
     public int displayRefreshMillihertz() {
-        return Math.round(getWindowManager().getDefaultDisplay().getRefreshRate() * 1000);
+        float highest = 0;
+        for (Display.Mode mode : getWindowManager().getDefaultDisplay().getSupportedModes()) {
+            highest = Math.max(highest, mode.getRefreshRate());
+        }
+        return Math.round(highest * 1000);
     }
 
     @Override protected void onDestroy() {
