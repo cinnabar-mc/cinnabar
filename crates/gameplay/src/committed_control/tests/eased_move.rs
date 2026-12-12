@@ -580,7 +580,7 @@ fn replay_restores_packet_ground_write_before_held_jump() {
 /// launch from the airborne reset position, whether or not a tick ran between the packets.
 #[test]
 fn a_reset_replaces_an_earlier_rotation_ground_flag() {
-    for (offset, ticks_between) in [(0.0, 0), (2.0, 0), (2.0, 1)] {
+    for (offset, ticks_between) in [(0.0, 0), (0.0, 1), (2.0, 0), (2.0, 1)] {
         let (mut movement, mut physics, _, _) = owners();
         let start = [0.5, 12.620_01, 0.5];
         physics.reanchor_network_position(start, 100, false);

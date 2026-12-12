@@ -106,19 +106,22 @@ impl LocalPhysicsController {
     }
 
     /// Drops the ground writes that arrived before a server move at `tick` and would replay
-    /// after it, returning the live flag to its predicted value.
-    pub(crate) fn supersede_server_ground(&mut self, tick: u64) {
+    /// after it, returning the live flag to its predicted value. Returns whether a completed
+    /// tick already used one, so the prediction must replay without it.
+    pub(crate) fn supersede_server_ground(&mut self, tick: u64) -> bool {
         if self.server_ground_pending.take().is_some()
             && let Some(state) = self.state.as_mut()
             && let Some(predicted) = self.history.state_at(state.tick)
         {
             state.on_ground = predicted.on_ground;
         }
+        let mut used = false;
         for frame in &mut self.controller_history {
             if frame.tick > tick {
-                frame.server_ground = None;
+                used |= frame.server_ground.take().is_some();
             }
         }
+        used
     }
 }
 

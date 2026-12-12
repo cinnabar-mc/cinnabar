@@ -395,18 +395,30 @@ impl CommittedGameplayState<'_> {
                         .ok()
                     } else {
                         self.movement.note_unmarked_local_move_player();
-                        self.physics.supersede_server_ground(tick);
-                        reconcile_committed_correction(
-                            self.movement,
-                            self.physics,
-                            resolved.position,
-                            tick,
-                            correction.on_ground,
-                            None,
-                            world,
-                        )
-                        .ok()
-                        .flatten()
+                        if self.physics.supersede_server_ground(tick) {
+                            reconcile_candidate_physics_correction(
+                                self.movement,
+                                self.physics,
+                                resolved.position,
+                                tick,
+                                correction.on_ground,
+                                PhysicsCorrectionMode::ReplayIfRetained,
+                                world,
+                            )
+                            .ok()
+                        } else {
+                            reconcile_committed_correction(
+                                self.movement,
+                                self.physics,
+                                resolved.position,
+                                tick,
+                                correction.on_ground,
+                                None,
+                                world,
+                            )
+                            .ok()
+                            .flatten()
+                        }
                     };
                     if let Some(outcome) = outcome {
                         observe(ControlObservation::Correction {
