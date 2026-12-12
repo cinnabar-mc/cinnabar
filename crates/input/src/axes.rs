@@ -21,7 +21,11 @@ pub(crate) fn touch_control_strength(
             .touches
             .iter()
             .filter(|contact| {
-                contact.hit_id == Some(hit_id) || contact.hit_id == Some(crate::touch::LOOK_SURFACE)
+                contact.hit_id == Some(hit_id)
+                    || matches!(
+                        contact.hit_id,
+                        Some(crate::touch::LOOK_SURFACE | crate::touch::ATTACK)
+                    )
             })
             .map(|contact| touch_axis_strength(contact.delta, axis))
             .sum::<f32>()
