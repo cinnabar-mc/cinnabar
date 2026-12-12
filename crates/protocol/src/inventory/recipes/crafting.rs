@@ -32,9 +32,10 @@ impl RecipeOutput {
         }
     }
 
-    /// The result's item and the digest of any item data that makes it a distinct item, such as a
-    /// custom name or lore; recipe books list results apart only when these differ. Plain and
-    /// shield envelopes carry no such data, so a shield's blocking tick does not count.
+    /// The result's item and the identity of any item data that makes it a distinct item, such as
+    /// a custom name or lore; recipe books list results apart only when these differ. The order
+    /// of the data's tags does not count. Plain and shield envelopes carry no such data, so a
+    /// shield's blocking tick does not count either.
     #[must_use]
     pub fn book_key(&self) -> (i32, u16, u32, Option<[u8; 32]>) {
         let data = match &self.user_data {
@@ -57,8 +58,9 @@ pub enum RecipeOutputData {
     /// The empty envelope followed by a shield's blocking timestamp.
     Shield { blocking_tick: i64 },
     /// Any other complete item data, such as a server's custom name, lore or enchantments,
-    /// with its SHA-256 digest. Kept behind a pointer so plain results stay small.
-    Tagged(Arc<DigestedData>),
+    /// with its SHA-256 digest and its identity whatever order its tags are in. Kept behind a
+    /// pointer so plain results stay small.
+    Tagged(Arc<(DigestedData, [u8; 32])>),
 }
 
 /// Item data and its SHA-256 digest.
@@ -76,14 +78,15 @@ impl RecipeOutputData {
         if Self::uncopied(extra).is_some() {
             return 0;
         }
-        REFERENCE_COUNTS + size_of::<DigestedData>() + REFERENCE_COUNTS + extra.len()
+        REFERENCE_COUNTS + size_of::<(DigestedData, [u8; 32])>() + REFERENCE_COUNTS + extra.len()
     }
 
     /// Copies a result's admitted item data, keeping plain and shield envelopes compact.
     pub(super) fn decode(extra: &[u8]) -> Option<Self> {
         Self::uncopied(extra).or_else(|| {
-            crate::item::item_user_data_complete(extra)
-                .then(|| Self::Tagged(Arc::new((Arc::from(extra), Sha256::digest(extra).into()))))
+            let identity = crate::item::item_user_data_identity(extra)?;
+            let data = (Arc::from(extra), Sha256::digest(extra).into());
+            Some(Self::Tagged(Arc::new((data, identity))))
         })
     }
 
@@ -128,7 +131,7 @@ impl RecipeOutputData {
                 bytes[super::EMPTY_ITEM_DATA_LEN..].copy_from_slice(&blocking_tick.to_le_bytes());
                 (Arc::from(bytes), Sha256::digest(bytes).into())
             }
-            Self::Tagged(data) => data.as_ref().clone(),
+            Self::Tagged(data) => data.0.clone(),
         }
     }
 }
