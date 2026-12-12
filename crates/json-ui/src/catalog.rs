@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde_json::{Map, Value};
 
@@ -162,21 +163,25 @@ struct FileRead {
 #[derive(Clone, Debug, Default)]
 pub struct Catalog {
     globals: BTreeMap<String, Value>,
-    scopes: BTreeMap<String, std::sync::Arc<BTreeMap<String, String>>>,
+    scopes: BTreeMap<String, Arc<BTreeMap<String, String>>>,
     /// Every `_ui_defs` path loaded so far; a pack file loads only when listed.
     ui_defs: std::collections::BTreeSet<String>,
-    defs: BTreeMap<String, BTreeMap<String, RawControl>>,
+    /// Definitions are shared with every catalog cloned from this one; writes copy one
+    /// definition on demand, so layered catalogs keep a single copy of unchanged controls.
+    defs: BTreeMap<String, BTreeMap<String, Arc<RawControl>>>,
     /// First-file parse state and namespace inherited by later layers at that path.
     files: BTreeMap<String, FileRead>,
     diagnostics: Vec<String>,
-    /// Keeps Cinnabar transforms, normalized placement and filters for opted-in catalogs.
+    /// Keeps Cinnabar transforms, normalized placement, filters and scrollbar extensions for
+    /// opted-in catalogs.
     paint_transforms: bool,
 }
 
 impl Catalog {
-    /// Opts this catalog into [`crate::transform::TRANSFORM_PROPERTY`] and
-    /// [`crate::filter::FILTER_PROPERTY`] and [`crate::position::PROPERTY`]. Other
-    /// catalogs resolve as if the properties were never authored.
+    /// Opts this catalog into [`crate::transform::TRANSFORM_PROPERTY`],
+    /// [`crate::filter::FILTER_PROPERTY`], [`crate::position::PROPERTY`] and the
+    /// [`crate::scrollbar`] extensions. Other catalogs resolve as if the properties were
+    /// never authored.
     pub fn with_paint_transforms(mut self) -> Self {
         self.paint_transforms = true;
         self
@@ -290,7 +295,7 @@ impl Catalog {
             }
             let control = RawControl::from_entry(&namespace, key, body, &mut self.diagnostics);
             let table = self.defs.entry(namespace.clone()).or_default();
-            if let Some(existing) = table.insert(control.name.clone(), control) {
+            if let Some(existing) = table.insert(control.name.clone(), Arc::new(control)) {
                 self.diagnostics.push(format!(
                     "{namespace}.{}: redefined; last wins",
                     existing.name
@@ -300,22 +305,39 @@ impl Catalog {
     }
 
     pub fn lookup(&self, namespace: &str, name: &str) -> Option<&RawControl> {
-        self.defs.get(namespace)?.get(name)
+        self.defs.get(namespace)?.get(name).map(Arc::as_ref)
     }
 
     /// Every top-level definition; nested instances belong to its child list.
     pub fn controls(&self) -> impl Iterator<Item = &RawControl> {
-        self.defs.values().flat_map(|table| table.values())
+        self.defs
+            .values()
+            .flat_map(|table| table.values().map(Arc::as_ref))
     }
 
-    /// Mutable definition bodies for an application-owned presentation policy.
-    pub fn controls_mut(&mut self) -> impl Iterator<Item = &mut RawControl> {
-        self.defs.values_mut().flat_map(|table| table.values_mut())
+    /// Applies an application-owned presentation policy to every definition. A definition
+    /// the policy leaves unchanged keeps the storage it shares with other catalogs.
+    pub fn update_controls(&mut self, mut update: impl FnMut(&mut RawControl)) {
+        for control in self.defs.values_mut().flat_map(|table| table.values_mut()) {
+            if let Some(owned) = Arc::get_mut(control) {
+                update(owned);
+                continue;
+            }
+            let mut updated = RawControl::clone(control);
+            update(&mut updated);
+            if updated != **control {
+                *control = Arc::new(updated);
+            }
+        }
     }
 
-    /// Mutates one definition for an application-owned presentation policy.
+    /// Mutates one definition for an application-owned presentation policy, first copying it
+    /// when another catalog shares it.
     pub fn lookup_mut(&mut self, namespace: &str, name: &str) -> Option<&mut RawControl> {
-        self.defs.get_mut(namespace)?.get_mut(name)
+        self.defs
+            .get_mut(namespace)?
+            .get_mut(name)
+            .map(Arc::make_mut)
     }
 
     /// Replace a complete definition, including its inherited template and children.
@@ -323,34 +345,58 @@ impl Catalog {
         self.defs
             .entry(control.owner_ns.clone())
             .or_default()
-            .insert(control.name.clone(), control);
+            .insert(control.name.clone(), Arc::new(control));
+    }
+
+    /// Adds every definition of `other`, replacing same-named ones; the two catalogs then
+    /// share those definitions' storage.
+    pub fn insert_definitions_from(&mut self, other: &Catalog) {
+        for (namespace, table) in &other.defs {
+            let target = self.defs.entry(namespace.clone()).or_default();
+            for (name, control) in table {
+                target.insert(name.clone(), Arc::clone(control));
+            }
+        }
     }
 
     pub(crate) fn lists(&self, entry: &str) -> bool {
-        self.ui_defs.contains(entry)
+        let normalized = normalize_ui_def_path(entry);
+        self.ui_defs.contains(normalized.as_str())
+            || self
+                .ui_defs
+                .iter()
+                .any(|listed| listed.eq_ignore_ascii_case(&normalized))
     }
 
     /// Register paths from pack indexes before applying the stack's documents.
     /// A declaration can select a document from any layer.
     pub fn include_paths(&mut self, entries: impl IntoIterator<Item = String>) {
-        self.ui_defs.extend(entries);
+        self.ui_defs.extend(
+            entries
+                .into_iter()
+                .map(|entry| normalize_ui_def_path(&entry)),
+        );
     }
 
     pub(crate) fn file_namespace(&self, entry: &str) -> Option<&str> {
-        self.files.get(entry)?.namespace.as_deref()
+        let normalized = normalize_ui_def_path(entry).to_ascii_lowercase();
+        self.files.get(&normalized)?.namespace.as_deref()
     }
 
     /// Records a document's namespace so later pack layers can inherit it.
     pub(crate) fn remember_file_namespace(&mut self, entry: &str, namespace: &str) {
-        self.files.entry(entry.to_owned()).or_default().namespace = Some(namespace.to_owned());
+        let normalized = normalize_ui_def_path(entry).to_ascii_lowercase();
+        self.files.entry(normalized).or_default().namespace = Some(namespace.to_owned());
     }
 
     pub(crate) fn file_failed(&self, entry: &str) -> bool {
-        self.files.get(entry).is_some_and(|file| file.failed)
+        let normalized = normalize_ui_def_path(entry).to_ascii_lowercase();
+        self.files.get(&normalized).is_some_and(|file| file.failed)
     }
 
     pub(crate) fn has_file(&self, entry: &str) -> bool {
-        self.files.contains_key(entry)
+        let normalized = normalize_ui_def_path(entry).to_ascii_lowercase();
+        self.files.contains_key(&normalized)
     }
 
     /// The first resource keeps its partial value; a failed first read prevents
@@ -362,8 +408,9 @@ impl Catalog {
         let first = !self.has_file(entry);
         let (value, error) = json5::parse_partial(text);
         if first {
+            let normalized = normalize_ui_def_path(entry).to_ascii_lowercase();
             self.files.insert(
-                entry.to_owned(),
+                normalized,
                 FileRead {
                     namespace: None,
                     failed: error.is_some(),
@@ -419,11 +466,26 @@ pub(crate) fn parse_ui_defs(path: &Path, text: &str) -> Result<Vec<String>, Load
         })?;
     let mut paths: Vec<String> = entries
         .iter()
-        .filter_map(|item| item.as_str().map(str::to_owned))
+        .filter_map(|item| item.as_str().map(normalize_ui_def_path))
+        .filter(|path| !path.is_empty())
         .collect();
     paths.sort();
     paths.dedup();
     Ok(paths)
+}
+
+/// Normalizes Bedrock `_ui_defs.json` path entries (`\` -> `/`, stripping `./` and leading `/`).
+fn normalize_ui_def_path(entry: &str) -> String {
+    let mut rest = entry.trim();
+    while let Some(next) = rest
+        .strip_prefix("./")
+        .or_else(|| rest.strip_prefix(".\\"))
+        .or_else(|| rest.strip_prefix('/'))
+        .or_else(|| rest.strip_prefix('\\'))
+    {
+        rest = next;
+    }
+    rest.replace('\\', "/")
 }
 
 fn read(path: &Path) -> Result<String, LoadError> {
@@ -447,6 +509,9 @@ pub enum LoadError {
     #[error("unexpected shape in {path}")]
     Shape { path: PathBuf },
 }
+
+#[cfg(test)]
+mod sharing_tests;
 
 #[cfg(test)]
 mod overlay_tests {

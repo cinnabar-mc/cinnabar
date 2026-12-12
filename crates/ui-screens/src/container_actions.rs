@@ -24,7 +24,10 @@ pub enum InventoryCellHit {
 impl InventoryCellHit {
     /// Whether the hit is a cell holding an item (not a control or tab).
     pub const fn is_item_cell(self) -> bool {
-        if matches!(self, Self::Widget(Widget::TradeOffer { item: Some(_), .. })) {
+        if matches!(
+            self,
+            Self::Widget(Widget::TradeOffer { item: Some(_), .. } | Widget::StonecutterRecipe(_))
+        ) {
             return true;
         }
         !matches!(

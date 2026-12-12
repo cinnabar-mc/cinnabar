@@ -1,11 +1,11 @@
 //! UI admission for decoded server packets: per-field budgets bound the decoder before it
 //! allocates, and decoded packets are checked for UTF-8, enum and aggregate budgets.
 
-use bedrock_protocol_1_26_60::enums::{BossEventUpdateType, SoftEnumUpdateType, TextPacketType};
-use bedrock_protocol_1_26_60::fields;
-use bedrock_protocol_1_26_60::packets;
-use bedrock_protocol_1_26_60::types::{SetScoreInfoItem, TextData};
-use bedrock_protocol_1_26_60::wire;
+use bedrock_protocol_1_26_70::enums::{BossEventUpdateType, SoftEnumUpdateType, TextPacketType};
+use bedrock_protocol_1_26_70::fields;
+use bedrock_protocol_1_26_70::packets;
+use bedrock_protocol_1_26_70::types::{SetScoreInfoItem, TextData};
+use bedrock_protocol_1_26_70::wire;
 
 use super::{
     MAX_CHAT_AUTOCOMPLETE, MAX_CHAT_AUTOCOMPLETE_BYTES, MAX_CHAT_PARAMETERS, MAX_FORM_JSON_BYTES,
@@ -173,6 +173,7 @@ pub(crate) fn validate_ui_packet(packet: &packets::Packet) -> Result<(), UiPacke
                     message_type,
                     message,
                     parameter_list,
+                    ..
                 } => {
                     known_text_type(*message_type)?;
                     utf8(message, "text.message")?;

@@ -104,6 +104,10 @@ pub enum BlockRenderKind {
     CoralFan,
     LiteralCube,
     Invisible,
+    /// Barrier or light block: a camera-facing sprite in a terrain layer drawn only while shown.
+    CameraSprite,
+    /// Structure void: a textured box in a terrain layer drawn only while shown.
+    StructureVoid,
     EntityDrawn,
     Ice,
     FrostedIce,
@@ -126,7 +130,7 @@ pub fn block_render_fact(identifier: &str) -> BlockRenderFact {
     static KINDS: OnceLock<BTreeMap<&'static str, BlockRenderFact>> = OnceLock::new();
     KINDS
         .get_or_init(|| {
-            let mut rows = include_str!("../../data/facts-expansion-v2225.tsv").lines();
+            let mut rows = include_str!("../../data/facts-expansion-v2259.tsv").lines();
             assert_eq!(
                 rows.next(),
                 Some("identifier\ttraits\trules\tprovisional\trender")
@@ -282,6 +286,8 @@ impl BlockRenderKind {
             | R::Cauldron
             | R::LiteralCube
             | R::Invisible
+            | R::CameraSprite
+            | R::StructureVoid
             | R::EnchantingTable
             | R::EntityDrawn => (false, false, false, true),
             R::Ordinary

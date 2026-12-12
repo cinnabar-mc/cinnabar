@@ -515,6 +515,7 @@ fn end_dimension_fallback_applies_exact_profile_and_exposes_provisional_lighting
         camera_fog: None,
         profile_route: None,
         default_fog: None,
+        server_fog: Default::default(),
         precipitation_sample_count: None,
         camera_biome_identifier: None,
         camera_biome_temperature: None,
@@ -563,6 +564,7 @@ fn known_camera_biome_takes_precedence_over_dimension_fallback() {
         camera_fog: None,
         profile_route: None,
         default_fog: None,
+        server_fog: Default::default(),
         precipitation_sample_count: None,
         camera_biome_identifier: Some("minecraft:plains".into()),
         camera_biome_temperature: None,
@@ -593,6 +595,7 @@ fn pinned_shape_plains_air_falls_back_to_the_exact_default_fog_layer() {
         camera_fog: None,
         profile_route: None,
         default_fog: None,
+        server_fog: Default::default(),
         precipitation_sample_count: None,
         camera_biome_identifier: Some("minecraft:plains".into()),
         camera_biome_temperature: None,
@@ -623,6 +626,7 @@ fn biome_specific_medium_takes_precedence_over_the_default_fog_layer() {
         camera_fog: None,
         profile_route: None,
         default_fog: None,
+        server_fog: Default::default(),
         precipitation_sample_count: None,
         camera_biome_identifier: Some("minecraft:plains".into()),
         camera_biome_temperature: None,
@@ -654,6 +658,52 @@ fn biome_specific_medium_takes_precedence_over_the_default_fog_layer() {
     assert_eq!(frame.fog_end(), 60.0);
 }
 #[test]
+fn server_fog_draws_above_the_biome_fog_and_skips_unknown_and_missing_media() {
+    let mut fogs = fog_profiles();
+    fogs.push(FogProfile {
+        identifier: "test:clear_water".into(),
+        distances: vec![fog_distance(
+            FogMedium::Water,
+            FogDistanceMode::Fixed,
+            150.0,
+            200.0,
+            0x44_AF_F5,
+        )]
+        .into_boxed_slice(),
+    });
+    fogs.sort_unstable_by(|left, right| left.identifier.cmp(&right.identifier));
+    for (stack, end) in [
+        (&[][..], 60.0),
+        (&["test:missing"][..], 60.0),
+        (&["test:clear_water"][..], 200.0),
+        // The Nether fog has no water medium, so the water layer below it still shows.
+        (
+            &["test:clear_water", "test:missing", "minecraft:fog_hell"][..],
+            200.0,
+        ),
+    ] {
+        let context = EnvironmentContext {
+            camera_biome_identifier: Some("minecraft:plains".into()),
+            render_distance_blocks: Some(256.0),
+            server_fog: stack.iter().map(|id| std::sync::Arc::from(*id)).collect(),
+            ..Default::default()
+        };
+        let (frame, _) = derive_profiled_atmosphere_frame(
+            WorldClock::default(),
+            WeatherState::default(),
+            0.0,
+            meshing::CameraMedium::Water,
+            &context,
+            &profiles(),
+            &fogs,
+            Default::default(),
+            None,
+            0.0,
+        );
+        assert_eq!(frame.fog_end(), end, "server fog {stack:?}");
+    }
+}
+#[test]
 fn active_rain_uses_the_exact_weather_fog_endpoint_from_the_default_layer() {
     let mut clock = WorldClock::default();
     let mut weather = WeatherState::default();
@@ -671,6 +721,7 @@ fn active_rain_uses_the_exact_weather_fog_endpoint_from_the_default_layer() {
         camera_fog: None,
         profile_route: None,
         default_fog: None,
+        server_fog: Default::default(),
         precipitation_sample_count: None,
         camera_biome_identifier: Some("minecraft:plains".into()),
         camera_biome_temperature: None,

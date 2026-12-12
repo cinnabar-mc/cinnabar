@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
-use bedrock_protocol_1_26_60::enums::{TextPacketType, TitleType};
-use bedrock_protocol_1_26_60::packets::{SetTitle, Text};
-use bedrock_protocol_1_26_60::types::TextData;
-use bedrock_protocol_1_26_60::wire;
+use bedrock_protocol_1_26_70::enums::{TextPacketType, TitleType};
+use bedrock_protocol_1_26_70::packets::{SetTitle, Text};
+use bedrock_protocol_1_26_70::types::TextData;
+use bedrock_protocol_1_26_70::wire;
 
 use super::{MAX_CHAT_PARAMETERS, MAX_TEXT_MESSAGE_BYTES, UiEvent, UiPacketError, bounded_text};
 
@@ -115,6 +115,7 @@ pub(crate) fn normalize_text(packet: Text) -> Result<UiEvent, UiPacketError> {
             message_type,
             message,
             parameter_list,
+            ..
         } => {
             let kind = match message_type {
                 TextPacketType::Translate => TextKind::Translation,

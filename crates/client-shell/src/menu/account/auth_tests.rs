@@ -168,3 +168,25 @@ fn signed_out_profile_exposes_sign_in_without_gating_offline_servers() {
     menu.activate(MenuAction::Navigate(MenuScreen::Servers));
     assert!(menu.focus_actions().contains(&MenuAction::PlayAddServer));
 }
+
+#[test]
+fn signed_out_profile_focus_matches_the_painted_sign_in_action_with_saved_accounts() {
+    use {
+        crate::menu::MenuRuntime,
+        launcher::menu::{MenuAction, MenuScreen},
+    };
+
+    let mut menu = MenuRuntime::new(true, 2, "Offline Player".to_owned());
+    menu.feeds
+        .accounts
+        .push(launcher::accounts::AccountProfile {
+            id: "1".into(),
+            gamertag: "Saved".into(),
+            picture_path: None,
+        });
+    menu.activate(MenuAction::Navigate(MenuScreen::Profile));
+    let actions = menu.focus_actions();
+    assert_eq!(menu.view().sign_in_action(), MenuAction::OpenAccounts);
+    assert!(actions.contains(&MenuAction::OpenAccounts), "{actions:?}");
+    assert!(!actions.contains(&MenuAction::StartSignIn), "{actions:?}");
+}

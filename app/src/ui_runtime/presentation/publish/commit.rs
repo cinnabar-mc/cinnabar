@@ -1,8 +1,10 @@
 //! Pure UI rasterization, layout and publication after input enqueue.
 use super::*;
+use bevy::prelude::{DetectChanges, DetectChangesMut};
 use std::sync::Arc;
 
-/// Publishes the UI captured during preparation.
+/// Publishes the UI captured during preparation, repeating the last frame when nothing it was
+/// built from changed.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn publish_ui_runtime(
     player_runtime: Res<client_state::PlayerRuntime>,
@@ -16,26 +18,38 @@ pub(crate) fn publish_ui_runtime(
     mut hand: crate::presentation::viewmodel::ViewmodelPublish,
     profiler: Option<Res<render_scene::RuntimeStageProfiler>>,
     mut item_glint: Option<ResMut<render_scene::UiItemGlintTexture>>,
+    mut inputs_changed: Local<InputsChanged>,
 ) {
+    // The frame's revisioned inputs: change ticks of every resource a build reads. This system's
+    // own writes never count, and changes accumulate until a build has seen them.
+    inputs_changed.0 |=
+        runtime.is_changed() || player_runtime.is_changed() || presentation.is_changed();
     let Some(prepared) = prepared.0.take() else {
         return;
     };
     let _timer = profiler
         .as_deref()
         .map(|profiler| profiler.time(render_scene::RuntimeStage::UiPublication));
-    let input = match client_ui::ui_runtime::presentation::render_prepared_ui(
+    // Publication presents the captured inventory by swapping it into the runtime and back, so
+    // it leaves the runtime as it found it: the runtime's change tick stays a revision of what
+    // other systems wrote. Building writes only the presentation's frame caches, which no other
+    // system reads, so its change tick likewise stays a revision of the inputs others wrote.
+    let presentation = presentation.bypass_change_detection();
+    let built = match client_ui::ui_runtime::presentation::render_prepared_ui(
         &player_runtime,
-        &mut runtime,
-        &mut presentation,
+        runtime.bypass_change_detection(),
+        presentation,
         prepared,
+        !inputs_changed.0,
     ) {
-        Ok(input) => input,
+        Ok(built) => built,
         Err(error) => {
             hand.clear();
             presentation.record_frame_failure(&error);
             return;
         }
     };
+    inputs_changed.0 = false;
     if let Some(mut scene) = nametag_scene {
         // Writing only a changed scene keeps the resource unchanged, so render extraction
         // neither clones nor re-uploads identical labels.
@@ -44,6 +58,19 @@ pub(crate) fn publish_ui_runtime(
             scene.0 = next;
         }
     }
+    let Some(input) = built else {
+        // The published frame repeats; the hand still binds this frame's capture to it.
+        if !hand_rig.is_active()
+            && let Some(input) = scene.input.as_deref()
+        {
+            hand.bind_cpu_fallback(
+                input,
+                presentation.cpu_empty_hand_fallback(),
+                presentation.hud_frame().held_item_icon,
+            );
+        }
+        return;
+    };
     if !hand_rig.is_active() {
         hand.bind_cpu_fallback(
             &input,
@@ -51,8 +78,16 @@ pub(crate) fn publish_ui_runtime(
             presentation.hud_frame().held_item_icon,
         );
     }
-    if let Err(error) = scene.publish(input, &stats) {
+    // Republishing the accepted frame leaves the resource unchanged, so render extraction skips
+    // its clone; any accepted or rejected publication changes the revision or input.
+    let published = (scene.revision, scene.input.as_ref().map(Arc::as_ptr));
+    let result = scene.bypass_change_detection().publish(input, &stats);
+    if published != (scene.revision, scene.input.as_ref().map(Arc::as_ptr)) {
+        scene.set_changed();
+    }
+    if let Err(error) = result {
         hand.clear();
+        presentation.forget_built_frame();
         presentation.record_frame_failure(&UiPresentationError::Render(error));
     } else if let Some(item_glint) = item_glint.as_mut() {
         let next = presentation.item_glint_texture();
@@ -67,11 +102,15 @@ pub(crate) fn publish_ui_runtime(
     }
 }
 
+/// Whether a revisioned input of the UI frame changed since the last build saw them.
+#[derive(Default)]
+pub(crate) struct InputsChanged(bool);
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
-    use bevy::prelude::World;
+    use bevy::prelude::{DetectChanges, World};
 
     /// Supplies only CPU presentation owners, without a window or network connection.
     fn world() -> World {
@@ -118,6 +157,26 @@ mod tests {
     /// The session's recorded fatal error, if publication ended it.
     fn fatal_error(world: &World) -> &Option<String> {
         &world.resource::<crate::runtime::shutdown::FatalError>().0
+    }
+
+    /// A warm, unchanged frame republishes nothing, so render extraction does not clone the scene.
+    #[test]
+    fn unchanged_frame_leaves_the_published_scene_unchanged() {
+        let mut world = world();
+        let published = |world: &World| {
+            let scene = world.resource_ref::<render_scene::UiRenderSceneResource>();
+            (scene.last_changed(), scene.revision, scene.input.is_some())
+        };
+        publish(&mut world, [1280, 720]);
+        let first = published(&world);
+        assert!(first.2);
+        world.increment_change_tick();
+        publish(&mut world, [1280, 720]);
+        assert_eq!(published(&world), first);
+        world.increment_change_tick();
+        publish(&mut world, [1024, 600]);
+        let resized = published(&world);
+        assert!(resized.0 != first.0 && resized.1 > first.1);
     }
 
     #[test]

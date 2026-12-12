@@ -871,8 +871,11 @@ impl Raster {
         let source = format!(
             "{}\n{UNSEALED_VERTEX}",
             shader_source::standalone(include_str!("../../src/chunk.wesl"), &definitions)
-        )
-        .replace("@group(1) @binding(0)", "@group(0) @binding(27)");
+        );
+        let point_light = gpu.disabled_point_light(&source);
+        let source = source
+            .replace("@group(1) @binding(0)", "@group(0) @binding(27)")
+            .replace("@group(1) @binding(2)", "@group(0) @binding(28)");
         let depth_bindings = vertex_bindings(&source, vertex);
         let module = gpu
             .device
@@ -950,25 +953,15 @@ impl Raster {
         let no_animation = u32::MAX;
         let materials = gpu.words(
             &[
-                0,
-                0,
-                no_animation,
-                0,
-                0,
-                0,
-                1,
-                0,
-                no_animation,
-                0,
-                0,
-                0,
-                1,
-                assets::MATERIAL_FLAG_ALPHA_CUTOUT | assets::MATERIAL_FLAG_TWO_SIDED,
-                no_animation,
-                0,
-                0,
-                0,
-            ],
+                crate::material_records::plain_material(0, 0, no_animation),
+                crate::material_records::plain_material(1, 0, no_animation),
+                crate::material_records::plain_material(
+                    1,
+                    assets::MATERIAL_FLAG_ALPHA_CUTOUT | assets::MATERIAL_FLAG_TWO_SIDED,
+                    no_animation,
+                ),
+            ]
+            .concat(),
             storage,
         );
         let animations = gpu.words(&[0; 8], storage);
@@ -987,8 +980,9 @@ impl Raster {
             &meshing::biome_lattice::query_table_words(),
             wgpu::BufferUsages::UNIFORM,
         );
-        let mut atmosphere = [0.0; 32];
+        let mut atmosphere = [0.0; 40];
         atmosphere[16..19].copy_from_slice(&[0.6, 0.7, 0.9]);
+        atmosphere[36..39].copy_from_slice(&render_model::celestial::rgb_to_gamma([0.6, 0.7, 0.9]));
         atmosphere[19] = 8.0;
         atmosphere[20] = 60.0;
         let atmosphere = gpu.buffer(&atmosphere, wgpu::BufferUsages::UNIFORM);
@@ -1023,6 +1017,7 @@ impl Raster {
                     query_tables.as_entire_binding(),
                 ),
                 (27, lightmap.as_entire_binding()),
+                (28, point_light.as_entire_binding()),
                 (
                     material_shader::NATIVE_LEAF_TEXTURE_BINDINGS[0],
                     wgpu::BindingResource::TextureView(&atlas),

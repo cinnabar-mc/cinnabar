@@ -1,6 +1,6 @@
 mod action_filter;
 mod handlers;
-mod input_bindings;
+pub(crate) mod input_bindings;
 pub(super) mod input_host;
 pub(crate) mod legacy_input;
 mod observations;
@@ -15,9 +15,9 @@ mod world_entry;
 mod world_entry_tests;
 mod world_lifecycle;
 use crate::{
-    CallbackOutcome, CameraDelta, FRAME_FUEL, GameplayCameraRig, GameplayMob,
-    GameplayMovementSnapshot, GameplaySnapshot, MAX_LABEL_BYTES, MEMORY_BYTES, ModCue, ModEvent,
-    ModGrants, ModScreens, PlayerStateSnapshot,
+    CallbackOutcome, CameraDelta, FRAME_FUEL, GameplayCameraRig, GameplayMovementSnapshot,
+    GameplaySnapshot, MAX_LABEL_BYTES, MEMORY_BYTES, ModCue, ModEvent, ModGrants, ModScreens,
+    PlayerStateSnapshot,
 };
 use anyhow::{Result, bail};
 use server_experience::{
@@ -138,14 +138,6 @@ pub(crate) struct State {
 }
 
 impl State {
-    /// Derives camera ownership from current transient policy and the retained rig.
-    fn camera_output(&self) -> bool {
-        self.world.rig.is_some()
-            || self.camera_delta.is_some()
-            || self.camera_policy.committed_view_scale.is_some()
-            || self.camera_policy.committed_view_tilt.is_some()
-    }
-
     pub(crate) fn new(grants: ModGrants, settings: String, declared: Declared) -> Self {
         Self {
             limits: StoreLimitsBuilder::new()
@@ -232,10 +224,6 @@ impl cinnabar::extension::hud::Host for State {
         elements: Vec<cinnabar::extension::hud::VanillaElement>,
     ) -> Result<Result<(), String>> {
         hud::surface::set_hidden(self, elements)
-    }
-
-    fn set_position_hidden(&mut self, hidden: bool) -> Result<Result<(), String>> {
-        hud::surface::set_position_hidden(self, hidden)
     }
 
     fn read_elements(
@@ -345,6 +333,11 @@ pub(super) struct Instance {
 }
 
 impl Instance {
+    /// Borrows the last successfully committed terrain surface policy.
+    pub(super) fn terrain_surface_rules(&self) -> &[mod_api::terrain_surface::Rule] {
+        &self.store.data().environment.surface_rules
+    }
+
     /// Clears transient outputs even when no guest callback can execute this frame.
     pub(super) fn begin_frame(&mut self) {
         let state = self.store.data_mut();
@@ -368,6 +361,12 @@ impl Instance {
         state.controls.native_editing = false;
     }
 
+    /// Releases retained movement output the guest could not renew under this frame's controls,
+    /// including frames spent recovering from a fuel overrun.
+    pub(super) fn release_unrenewable_movement(&mut self, controls: &crate::ControlFrame) {
+        self.store.data_mut().world.release_unrenewable(controls);
+    }
+
     /// Validates client facts for the next frame callback only.
     pub(super) fn observe_gameplay(&mut self, facts: crate::GameplayFacts) -> Result<()> {
         gameplay::validate_facts(&facts)?;
@@ -383,9 +382,9 @@ impl Instance {
         state.player_state.begin_frame();
         state.player_state.clear_presentation();
         state.motion.finish_frame();
-        state.world.mobs.clear();
         state.world.incoming.clear();
         state.controls.frame = crate::empty_controls();
+        state.controls.scroll = crate::empty_scroll();
         state.controls.native_editing = false;
         state.controls.native_editing_next = false;
         state.pressed = false;
@@ -396,7 +395,6 @@ impl Instance {
         &mut self,
         pressed: bool,
         snapshot: Option<GameplaySnapshot>,
-        mobs: Vec<GameplayMob>,
         player_state: Option<PlayerStateSnapshot>,
         movement: Option<GameplayMovementSnapshot>,
         controls: crate::ControlFrame,
@@ -404,16 +402,19 @@ impl Instance {
         // Deferred events may stage frame-only output; only this callback may publish it.
         self.begin_frame();
         if !self.is_active() {
-            self.store.data_mut().player_state.revoke();
+            let state = self.store.data_mut();
+            state.player_state.revoke();
+            state.world.release_movement();
             return Ok(());
         }
         let validation = gameplay::validate_snapshot(snapshot.as_ref())
-            .and_then(|()| gameplay::validate_mobs(snapshot.as_ref(), &mobs))
             .and_then(|()| gameplay::validate_movement(snapshot.as_ref(), movement.as_ref()))
             .and_then(|()| player_state::validate(player_state.as_ref()))
             .and_then(|()| controls::validate_frame(&controls));
         if let Err(error) = validation {
-            self.store.data_mut().player_state.revoke();
+            let state = self.store.data_mut();
+            state.player_state.revoke();
+            state.world.release_movement();
             return Err(error);
         }
         let snapshot_seconds = snapshot.as_ref().map_or(0.0, |frame| frame.frame_seconds);
@@ -428,7 +429,6 @@ impl Instance {
         state.snapshot = snapshot;
         state.motion.snapshot = movement;
         state.world.advance_command_window(snapshot_seconds);
-        state.world.mobs = mobs;
         state.player_state.set_snapshot(player_state)?;
         state.controls.frame = controls;
         state.controls.native_editing = std::mem::take(&mut state.controls.native_editing_next);
@@ -538,7 +538,11 @@ impl Instance {
         let timing = self.callback_timing();
         self.store.data_mut().begin_callback();
         if fuel == FRAME_FUEL && !self.exports.requires_synchronous_frames() {
-            crate::execution::arm_resumable(&mut self.store, allowance)?;
+            let epoch_yields = self
+                .callback_budget
+                .as_ref()
+                .is_none_or(|budget| budget.time.epoch_yields());
+            crate::execution::arm_resumable(&mut self.store, allowance, epoch_yields)?;
         } else {
             crate::execution::arm(&mut self.store, allowance, fuel == LOAD_FUEL)?;
         }
@@ -678,6 +682,20 @@ impl Instance {
         self.is_active() && self.store.data().item_use_policy.pulse
     }
 
+    /// Current-frame relative camera heading from a successful focused gameplay callback.
+    pub(super) fn camera_yaw_offset(&self) -> Option<f32> {
+        (!self.store.data().exclusive.camera)
+            .then_some(self.store.data().camera_policy.committed_yaw_offset)
+            .flatten()
+    }
+
+    /// Only a successful, focused gameplay callback publishes a perspective override.
+    pub(super) fn camera_perspective(&self) -> Option<mod_api::native_camera::Perspective> {
+        (!self.store.data().exclusive.camera)
+            .then_some(self.store.data().camera_policy.committed_perspective)
+            .flatten()
+    }
+
     /// Only a successful, focused gameplay callback publishes a view multiplier.
     pub(super) fn camera_view_scale(&self) -> Option<[f32; 2]> {
         (!self.store.data().exclusive.camera)
@@ -786,22 +804,6 @@ impl Instance {
     /// Vanilla elements the committed output hides.
     pub(super) fn hidden_hud_elements(&self) -> ui::mod_hud::HiddenElements {
         self.store.data().hud.hidden
-    }
-
-    /// Records the last laid-out HUD root and vanilla element states for later reads.
-    pub(super) fn observe_hud(
-        &mut self,
-        viewport: Option<ui::mod_hud::HudViewport>,
-        elements: ui::mod_hud::ElementStates,
-    ) {
-        let hud = &mut self.store.data_mut().hud;
-        hud.viewport = viewport.filter(|viewport| viewport.valid());
-        hud.elements = elements.map(ui::mod_hud::ElementState::sanitized);
-    }
-
-    /// Records where the host last laid out this mod's open panel, for `panel.read-layout`.
-    pub(super) fn observe_panel_layout(&mut self, layout: Option<ui::mod_hud::PanelLayout>) {
-        self.store.data_mut().controls.layout = layout.filter(|layout| layout.valid());
     }
 
     /// Installs the label metrics `measure-text` reads.
@@ -923,7 +925,7 @@ impl Instance {
         self.last_fuel
     }
 
-    /// Returns the current successful callback's granted complete movement input.
+    /// Returns the granted complete movement input from the last callback completed in its frame.
     pub(super) fn movement_input(&self) -> Option<crate::GameplayMovementInput> {
         self.store
             .data()
@@ -932,14 +934,22 @@ impl Instance {
             .filter(|_| self.is_active() && self.store.data().grants.movement)
     }
 
-    /// Returns only the movement intents committed by the current successful frame.
+    /// Returns the granted movement intents from the last callback completed in its frame.
     pub(super) fn movement_intents(&self) -> Option<crate::GameplayMovementIntents> {
-        self.store.data().world.movement_intents
+        self.store
+            .data()
+            .world
+            .movement_intents
+            .filter(|_| self.is_active() && self.store.data().grants.movement)
     }
 
-    /// Returns only the control modes committed by the current successful frame.
+    /// Returns the granted control modes from the last callback completed in its frame.
     pub(super) fn control_modes(&self) -> Option<crate::GameplayControlModes> {
-        self.store.data().world.control_modes
+        self.store
+            .data()
+            .world
+            .control_modes
+            .filter(|_| self.is_active() && self.store.data().grants.movement)
     }
 
     pub(super) fn set_session(&mut self, session: Arc<SessionData>) {

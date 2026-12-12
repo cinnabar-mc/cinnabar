@@ -35,6 +35,9 @@ pub mod loading_texture_tests;
 pub(super) mod menu_caret;
 #[cfg(test)]
 pub mod menu_latency;
+mod menu_sounds;
+#[cfg(any(test, feature = "test-support"))]
+pub use menu_sounds::CapturedMenuSounds;
 mod menu_title;
 pub mod menus;
 pub mod mob_effect_screen;
@@ -102,6 +105,7 @@ pub use containers::{container_screen_reference, engine_screen_for};
 pub(crate) use recipe_book::BookIconCache;
 pub use recipe_book::{BookIconSources, recipe_book_hover, recipe_book_icons, recipe_book_shown};
 use ui_engine::{
+    atlas::OversizedFrame,
     engine::{FormEngine, PreparedCatalog, screen::PaintFrame},
     frame::EngineFrame,
     pages,
@@ -117,8 +121,11 @@ use ui::{UiNode, UiPoint, UiRect};
 pub(super) struct ScreenStates {
     /// The engine menu's regions by action, for next frame's hover state.
     menu_keys: Vec<(launcher::menu::MenuAction, String)>,
-    /// The engine menu's press sounds by action.
-    menu_sounds: Vec<(launcher::menu::MenuAction, json_ui::ControlSound)>,
+    /// Who decides the press sounds of the menu painted last.
+    menu_sounds: menu_sounds::MenuSounds,
+    /// Receives this presentation's press sounds in place of the process-wide queue.
+    #[cfg(any(test, feature = "test-support"))]
+    menu_sound_capture: Option<menu_sounds::CapturedMenuSounds>,
     /// Where the installed catalog's title image draws from.
     menu_title: Option<menu_title::TitleSource>,
     /// The title splash, picked once per resource reload.
@@ -135,6 +142,8 @@ pub(super) struct ScreenStates {
     pub(super) mod_ui: mod_ui::ModUi,
     /// The container screens' layout and recipe rows.
     containers: ui_screens::containers::ContainerScreen,
+    /// The blink of the container screens' search or anvil name caret.
+    container_caret: menu_caret::CaretBlink,
     /// The menu text caret's blink and its boxes' text.
     menu_caret: menu_caret::MenuCaretState,
     /// The open chat's cached screen.
@@ -309,6 +318,7 @@ impl UiPresentationRuntime {
         self.screens.splash = std::sync::OnceLock::new();
         self.refresh_menu_title();
         self.refresh_screen_settings();
+        self.sync_hotbar_texture_setting();
         self.hud_frame.engine_containers = true;
         Ok(())
     }
@@ -408,15 +418,16 @@ impl UiPresentationRuntime {
         }
     }
 
-    /// Publishes completed original images before a saved menu frame can be reused.
-    pub(super) fn poll_server_ui_images(&mut self) {
+    /// Publishes completed original images before a saved menu frame can be reused; whether
+    /// any arrived.
+    pub(super) fn poll_server_ui_images(&mut self) -> bool {
         use ui_engine::engine::ImageUpdate;
         let update = self
             .engine
             .as_mut()
             .map_or(ImageUpdate::None, |engine| engine.poll_native_images());
         if update == ImageUpdate::None {
-            return;
+            return false;
         }
         self.retained_menu = None;
         if update == ImageUpdate::Metadata {
@@ -426,11 +437,31 @@ impl UiPresentationRuntime {
             self.screens.containers.refresh_artwork();
         }
         self.sync_server_ui_pages();
+        true
     }
 
-    /// Hands changed server atlas pages to the dynamic texture pages; runs
-    /// after the frame's screens drew, before the frame publishes.
+    /// Ends a built frame after its screens drew, before it publishes: records the large server
+    /// textures it drew for the art pages, then hands changed pages on.
+    pub(super) fn end_ui_frame(&mut self) {
+        let drawn = self
+            .engine
+            .as_ref()
+            .map_or_else(Default::default, |engine| {
+                engine.textures.end_oversized_frame(&self.frame_oversized)
+            });
+        self.sync_server_ui_pages_with(drawn);
+    }
+
+    /// Hands changed server atlas pages to the dynamic texture pages outside a frame boundary.
     pub(super) fn sync_server_ui_pages(&mut self) {
+        self.sync_server_ui_pages_with(OversizedFrame::default());
+    }
+
+    /// Hands changed pages on; `drawn` is what an ended frame drew among the large textures.
+    fn sync_server_ui_pages_with(&mut self, drawn: OversizedFrame) {
+        if let Some(changed) = drawn.changed {
+            self.frame_oversized = changed;
+        }
         let server = self
             .engine
             .as_mut()
@@ -438,15 +469,29 @@ impl UiPresentationRuntime {
         let changed = self.screens.mod_ui.refresh_experience_modal_pages()
             | self.screens.mod_ui.refresh_mod_screen_pages()
             | server;
-        // Server textures too big for a server page draw from full-resolution art.
+        // Server textures too big for a server page draw from full-resolution art; the ones the
+        // last frame drew pack first. The priority changes only with a request: at once when
+        // the sources change, otherwise once the pack in flight (which a new request would
+        // discard) is installed, and only when a drawn texture lacks art or the installed
+        // atlas left sources out, since a new order could not change anything else.
         let oversized = self.oversized_ui_textures();
+        let mut artwork_changed = false;
         if !oversized.shares_storage(&self.menu_artwork_set.oversized) {
-            let artwork_changed = !oversized.same(&self.menu_artwork_set.oversized);
+            artwork_changed = !oversized.same(&self.menu_artwork_set.oversized);
             self.menu_artwork_set.oversized = oversized;
-            if artwork_changed {
-                self.menu_artwork_loader
-                    .request(self.menu_artwork_set.clone());
-            }
+        }
+        let loader = &self.menu_artwork_loader;
+        if self.frame_oversized != self.menu_artwork_set.drawn_oversized
+            && (artwork_changed || loader.settled() && (drawn.uncovered || loader.left_out()))
+        {
+            self.menu_artwork_set
+                .drawn_oversized
+                .clone_from(&self.frame_oversized);
+            artwork_changed = true;
+        }
+        if artwork_changed {
+            self.menu_artwork_loader
+                .request(self.menu_artwork_set.clone());
         }
         if changed {
             self.rebuild_dynamic_textures();
@@ -515,6 +560,27 @@ impl UiPresentationRuntime {
         self.screens.oreui.transitions.end_frame();
     }
 
+    /// Keeps `TextureSet`'s hotbar pack-override toggle matched to persisted settings.
+    pub(super) fn sync_hotbar_texture_setting(&mut self) -> bool {
+        let enabled = self
+            .screens
+            .chat
+            .settings
+            .options()
+            .value(launcher::menu::settings_options::SettingId::CustomPackHotbar)
+            != 0;
+        let Some(engine) = self.engine.as_deref_mut() else {
+            return false;
+        };
+        if !engine.textures.set_custom_pack_hotbar(enabled) {
+            return false;
+        }
+        self.screens.hud.invalidate_textures();
+        self.screens.containers.invalidate_textures();
+        self.sync_server_ui_pages();
+        true
+    }
+
     /// Refreshes screen preferences before painting, including while the menu is hidden.
     pub(super) fn configure_oreui_settings(&mut self) {
         if let Some(view) = &self.menu_view {
@@ -577,23 +643,15 @@ impl UiPresentationRuntime {
             .map(|engine| &engine.formatting_palette)
     }
 
-    /// The sound the engine menu's control for `action` plays when pressed.
-    pub fn menu_sound(&self, action: launcher::menu::MenuAction) -> Option<&json_ui::ControlSound> {
-        self.screens
-            .menu_sounds
-            .iter()
-            .find(|(candidate, _)| *candidate == action)
-            .map(|(_, sound)| sound)
-    }
-
     /// The live catalog's screen settings; empty without the JSON-UI engine.
     pub fn screen_settings(&self) -> Arc<ScreenSettingsTable> {
         Arc::clone(&self.screen_settings)
     }
 
     /// Hands the runtime this frame's loading cover and the catalog's screen settings.
-    pub fn publish_scene_inputs(&self, runtime: &mut UiRuntime) {
-        runtime.observe_presentation(self.loading_stage, self.screen_settings());
+    /// Whether the runtime's copy changed.
+    pub fn publish_scene_inputs(&self, runtime: &mut UiRuntime) -> bool {
+        runtime.observe_presentation(self.loading_stage, self.screen_settings())
     }
 
     fn refresh_screen_settings(&mut self) {
@@ -780,7 +838,7 @@ impl UiPresentationRuntime {
                             content: [width, height],
                             translate: &translate,
                             language: runtime.text_generation(),
-                            now: self.menu_seconds,
+                            now: self.clock.seconds(),
                             nodes: &mut *nodes,
                             next: &mut *next,
                             renderers: &mut [&mut items],

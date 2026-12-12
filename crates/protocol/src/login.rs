@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 
-use bedrock_protocol_1_26_60::packets::{self, PacketId};
-use bedrock_protocol_1_26_60::wire;
+use bedrock_protocol_1_26_70::packets::{self, PacketId};
+use bedrock_protocol_1_26_70::wire;
 use bytes::Bytes;
 
 use crate::blob_cache::ResolverReady;

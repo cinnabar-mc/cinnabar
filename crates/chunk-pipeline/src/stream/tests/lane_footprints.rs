@@ -19,7 +19,7 @@ const REMOTE: u64 = 9;
 const ITEM: u64 = 10;
 
 /// Wire kinds; adding a `WorldEvent` variant fails to compile here until it gets a sample.
-const KINDS: usize = 49;
+const KINDS: usize = 50;
 
 /// Assigns every wire event a coverage index without accepting unknown variants.
 fn kind(event: &WorldEvent) -> usize {
@@ -75,6 +75,7 @@ fn kind(event: &WorldEvent) -> usize {
         WorldEvent::BlockCrack(_) => 45,
         WorldEvent::WorldSpawn(_) => 46,
         WorldEvent::OpenCommandBlock(_) => 48,
+        WorldEvent::ServerFog(_) => 49,
         WorldEvent::Equipment(_)
         | WorldEvent::ArmorEquipment(_)
         | WorldEvent::Inventory(_)
@@ -404,6 +405,7 @@ fn samples() -> Vec<WorldEvent> {
         WorldEvent::WorldSpawn(protocol::WorldSpawnEvent {
             position: [12, 64, -8],
         }),
+        WorldEvent::ServerFog(Arc::from([Arc::from("minecraft:fog_hell")])),
         WorldEvent::WorldClocks(vec![WorldClockUpdateEvent::Sync(WorldClockState {
             id: 0,
             time: 1,
