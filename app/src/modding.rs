@@ -51,6 +51,7 @@ mod packet_render;
 pub(crate) mod packets;
 mod pointer;
 pub(crate) mod registration;
+mod server_policy;
 mod teleport_handler;
 pub(crate) use teleport_handler::handle_move_player_rotation;
 mod terrain;
@@ -491,9 +492,12 @@ fn configure_systems(app: &mut App, watching: bool) {
         .add_systems(Update, bindings::apply_binding_writes.after(drive_mod));
 }
 
-/// Starts the shared callback allowance before any input or event reaches a guest.
+/// Applies the server's policy and starts the shared callback allowance before any input or
+/// event reaches a guest.
 fn begin_mod_frame(
-    extension: Option<ResMut<ModRuntime>>,
+    mut extension: Option<ResMut<ModRuntime>>,
+    packets: Option<ResMut<packets::PacketMods>>,
+    interaction: Option<ResMut<interaction::ModInteraction>>,
     gameplay: gameplay::GameplayContext,
     actors: Option<Res<render_scene::ActorRenderFrame>>,
     mut drawing: ResMut<packet_render::Drawing>,
@@ -506,8 +510,16 @@ fn begin_mod_frame(
                 .unwrap_or_default(),
         );
     }
-    if let Some(mut extension) = extension {
+    if let Some(extension) = extension.as_deref_mut() {
         drawing_policy::bind(&mut extension.hosts, &gameplay);
+    }
+    server_policy::apply(
+        extension.as_deref_mut(),
+        packets.map(ResMut::into_inner),
+        interaction.map(ResMut::into_inner),
+        &gameplay,
+    );
+    if let Some(mut extension) = extension {
         anchors::reconcile(&mut extension.hosts, &gameplay);
         let needs_targets = (0..extension.hosts.host_count())
             .any(|index| extension.hosts.host(index).grants().entity_highlight);

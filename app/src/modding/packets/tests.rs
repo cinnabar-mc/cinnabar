@@ -87,3 +87,56 @@ fn sessions_without_packet_mods_keep_the_core_cache_enabled() {
     );
     assert!(cache.cache().is_some());
 }
+
+#[test]
+fn a_policy_ends_only_the_packet_session_of_its_own_connection() {
+    let grants = ModGrants {
+        packets: true,
+        ..Default::default()
+    };
+    let fixture = include_str!("../../../../crates/mod-host/src/packet_mod/tests/guest.wat")
+        .replace("$IMPORTS", "")
+        .replace("$START", "");
+    let program = CompiledPacketMod::compile(&wat::parse_str(fixture).unwrap(), &grants)
+        .unwrap()
+        .with_signed_id(Some("example.relay".into()));
+    let mut mods = PacketMods::default();
+    mods.loader.select_prepared(
+        PacketModSelection {
+            path: "packet.wasm".into(),
+            grants,
+        },
+        Arc::new(program),
+    );
+    let start = |mods: &PacketMods| {
+        let relay = mods.session_relay(false).unwrap();
+        let identity = protocol::session_wire::SessionIdentity {
+            display_name: "Steve".into(),
+            xuid: "1".into(),
+            uuid: "u".into(),
+        };
+        relay.start(&identity, "{}", &[1]);
+        assert_eq!(relay.outbound(&[1]), Some(vec![0]));
+        relay
+    };
+    let mut denial = protocol::ServerPolicy {
+        revision: 1,
+        disabled_mods: ["example.other".to_owned()].into(),
+        ..Default::default()
+    };
+    let first = start(&mods);
+    mods.apply_server_policy(1, &denial);
+    assert_eq!(first.outbound(&[1]), Some(vec![0]));
+    denial.revision = 2;
+    denial.disabled_mods.insert("example.relay".into());
+    mods.apply_server_policy(1, &denial);
+    assert_eq!(first.outbound(&[1]), None);
+
+    // The next connection's relay starts while the old world still shows its last snapshot.
+    let second = start(&mods);
+    mods.apply_server_policy(1, &denial);
+    mods.apply_server_policy(2, &protocol::ServerPolicy::default());
+    assert_eq!(second.outbound(&[1]), Some(vec![0]));
+    mods.apply_server_policy(2, &denial);
+    assert_eq!(second.outbound(&[1]), None);
+}

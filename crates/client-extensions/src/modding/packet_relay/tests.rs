@@ -176,3 +176,39 @@ fn panel_mailboxes_belong_to_the_current_session_and_revoke_immediately() {
     assert!(!current.enabled());
     assert!(loader.panel().is_none());
 }
+
+#[test]
+fn a_policy_stops_only_the_named_mods_sessions_and_keeps_its_selection() {
+    let directory = tempfile::tempdir().unwrap();
+    let selected = selection(guest(directory.path()));
+    let program = CompiledPacketMod::load(&selected.path, &selected.grants)
+        .unwrap()
+        .with_signed_id(Some("example.relay".into()));
+    let loader = PacketModLoader::default();
+    loader.select_prepared(selected.clone(), Arc::new(program));
+    let live = loader.session_relay().unwrap();
+    live.start(&identity(), "{}", &[1]);
+    assert!(!loader.revoke_sessions(|id| id == "example.other"));
+    assert_eq!(live.outbound(&[1]), Some(vec![0]));
+
+    assert!(loader.revoke_sessions(|id| id == "example.relay"));
+    assert_eq!(live.outbound(&[1]), None, "packets pass through unchanged");
+    assert!(live.tick().to_client.is_empty());
+    assert!(loader.panel().is_none() && !loader.native_frame_available());
+    assert_eq!(loader.selected_grants(), Some(selected.grants));
+
+    let next = loader.session_relay().unwrap();
+    next.start(&identity(), "{}", &[1]);
+    assert_eq!(next.outbound(&[1]), Some(vec![0]));
+    assert_eq!(live.outbound(&[1]), None);
+}
+
+#[test]
+fn a_packet_mod_without_a_stable_id_cannot_be_named() {
+    let directory = tempfile::tempdir().unwrap();
+    let selected = selection(guest(directory.path()));
+    let program = CompiledPacketMod::load(&selected.path, &selected.grants).unwrap();
+    let loader = PacketModLoader::default();
+    loader.select_prepared(selected, Arc::new(program));
+    assert!(!loader.revoke_sessions(|_| true));
+}

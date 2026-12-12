@@ -2551,6 +2551,14 @@ Flathub submission remain incomplete.
   pointer and wheel) have host and adapter regression coverage. The tilt's sign
   follows the native damage shake. Populated-world and displayed-frame acceptance
   remain pending.
+- A connected server can send a policy that stops whole personal mods by stable ID, lists
+  modules and shared features for mods to turn off themselves through the ungated
+  `server-policy` read, and stops native freelook while its key is held. It clears with the
+  connection and never changes settings, grants or bindings. A stopped packet mod stays
+  stopped until the next join. Offline regressions cover stopping, restoring, late loads,
+  reconnects and identity. The client does not show the policy or its reason to the player;
+  the official mod's use of the lists, an author command that embeds a mod ID and live
+  acceptance against a server remain incomplete.
 - Native extension UI and HUD APIs (JSON-UI surfaces, text metrics,
   projected values and bounded camera overrides) still need
   displayed-frame pacing and complete rendering acceptance. Packet extensions now

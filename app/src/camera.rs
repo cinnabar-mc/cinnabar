@@ -118,7 +118,7 @@ impl Plugin for FlyCameraPlugin {
                 update_cursor_capture
                     .before(client_interaction::camera::update_perspective)
                     .in_set(FlyCameraUpdateSet),
-                publish_local_player_death
+                (publish_local_player_death, publish_feature_policy)
                     .after(ClientFrameSet::SemanticFinalize)
                     .before(FlyCameraUpdateSet),
                 (
@@ -171,4 +171,24 @@ fn publish_local_player_death(
         .and_then(|stream| stream.authority().actor(stream.local_player_runtime_id()))
         .is_some_and(|actor| actor.status.dead);
     death.set_if_neq(client_presentation::camera::LocalPlayerDeath(dead));
+}
+
+/// Publishes the connected server's denial of native camera features.
+fn publish_feature_policy(
+    world: Option<Res<crate::runtime::world::ClientWorld>>,
+    mut settings: ResMut<client_presentation::camera::CameraSettingsAuthority>,
+) {
+    let denied = world
+        .as_deref()
+        .and_then(|world| world.stream.as_ref())
+        .is_some_and(|stream| {
+            stream
+                .authority()
+                .server_policy()
+                .disabled_features
+                .contains(client_presentation::camera::FREELOOK_FEATURE)
+        });
+    if settings.freelook_denied() != denied {
+        settings.set_freelook_denied(denied);
+    }
 }

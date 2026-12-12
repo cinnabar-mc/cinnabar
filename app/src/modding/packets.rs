@@ -34,6 +34,9 @@ pub(crate) struct PacketMods {
     revision: u64,
     /// The entry list and revision of the last [`Self::authorize_shared`] that ran.
     authorized_for: Option<(Arc<[Entry]>, u64)>,
+    /// The connection and policy revision last applied. A relay exists before its own world
+    /// does, so an unchanged snapshot of the previous connection must not reach it.
+    policed: Option<(u64, u64)>,
 }
 
 /// Starts compilation for an explicitly selected developer packet mod before the first join.
@@ -127,6 +130,25 @@ impl PacketMods {
             return None;
         }
         self.loader.session_relay()
+    }
+
+    /// Ends the selected mod's live session when a new snapshot of `connection` disables it. It
+    /// runs again from the next join; a mod cannot resume inside a started session.
+    pub(super) fn apply_server_policy(&mut self, connection: u64, policy: &protocol::ServerPolicy) {
+        if self.policed.replace((connection, policy.revision))
+            == Some((connection, policy.revision))
+        {
+            return;
+        }
+        if self
+            .loader
+            .revoke_sessions(|id| policy.disabled_mods.contains(id))
+        {
+            info!(
+                reason = policy.reason,
+                "server policy stopped the packet mod"
+            );
+        }
     }
 
     /// Whether this component remains admitted under its current grants.

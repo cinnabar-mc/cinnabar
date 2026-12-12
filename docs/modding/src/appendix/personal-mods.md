@@ -1,8 +1,9 @@
 # Personal client mods
 
 Personal mods run under the user's grants in local and remote worlds. Server
-consent does not control these grants. For server-delivered client parts, use
-[paired mods](paired-mods.md). Personal mods use [`mod-api`](https://github.com/cinnabar-mc/cinnabar/tree/dev/crates/mod-api),
+consent does not control these grants, though a server can stop a mod by ID on its
+own connection; see [Server policy](../guides/how-mods-run.md#server-policy). For
+server-delivered client parts, use [paired mods](paired-mods.md). Personal mods use [`mod-api`](https://github.com/cinnabar-mc/cinnabar/tree/dev/crates/mod-api),
 not the Experience SDK's client world.
 
 ## Build and load
@@ -71,6 +72,7 @@ other grants with the [development switches](https://github.com/cinnabar-mc/cinn
 | Block search and fullbright | `terrain.find-blocks` drawn with world drawing; `environment.set-fullbright` |
 | Attack/use filtering | Opt-in `filter-actions` export through `mod_api::filtered_player_mod`; `controls` |
 | Remaining callback fuel | WIT `budget`; no grant: it reads only the running callback's own allowance |
+| Modules and features the server turns off | WIT `server-policy`; no grant: it reads only this mod's entries and the shared feature IDs |
 
 Callbacks publish only after success. Session changes, reload, revocation and traps
 invalidate scoped handles and outputs. Check typed errors rather than silently
@@ -291,6 +293,7 @@ from executable bytes; directory packages retain their own lifecycle.
 | `cinnabar:extension/menu-title@1` | Single-line UTF-8 heading; `environment` |
 | `cinnabar:extension/notices@1` | UTF-8 copyright/license text |
 | `cinnabar:extension/icon@1` | PNG Mods-tab icon |
+| `cinnabar:extension/mod-id@1` | Stable mod ID, such as `example.zoom`: 1 to `MAX_MOD_ID_BYTES` ASCII letters, digits and `_.:-` |
 
 [SDK constants](https://github.com/cinnabar-mc/cinnabar/blob/dev/crates/mod-api/src/lib.rs) define byte/image limits.
 A component carries at most one panel bundle version. Version 2 holds the same JSON

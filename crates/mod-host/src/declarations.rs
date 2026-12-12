@@ -23,6 +23,9 @@ pub struct Declarations {
     pub requested: Result<Option<ModGrants>>,
     /// Malformed or oversized fields and icons are left empty.
     pub metadata: ModMetadata,
+    /// The stable identifier servers may address the mod by: the official update package, or
+    /// one valid [`mod_api::MOD_ID_SECTION`]. Never derived from a display name or a path.
+    pub id: Option<Arc<str>>,
 }
 
 /// Reads a component's declarations in one bounded read, without instantiating or granting it.
@@ -41,6 +44,7 @@ pub fn declarations_snapshot(bytes: &[u8]) -> Result<Declarations> {
         return Ok(Declarations {
             requested: Ok(None),
             metadata,
+            id: None,
         });
     }
     let mut depth = 0usize;
@@ -49,6 +53,7 @@ pub fn declarations_snapshot(bytes: &[u8]) -> Result<Declarations> {
     let packet = SourceKind::of(bytes) == SourceKind::Packet;
     let mut native = native_capabilities::Metadata::default();
     let mut revision_updates = Vec::new();
+    let mut ids = Vec::new();
     for payload in Parser::new(0).parse_all(bytes) {
         let payload = payload?;
         if packet && depth == 0 {
@@ -98,6 +103,7 @@ pub fn declarations_snapshot(bytes: &[u8]) -> Result<Declarations> {
             (REQUESTED_GRANTS_SECTION, _) => grants.push(data),
             (mod_api::ICON_SECTION, _) => icons.push(data),
             (mod_api::REVISION_UPDATE_SECTION, _) => revision_updates.push(data),
+            (mod_api::MOD_ID_SECTION, _) => ids.push(data),
             _ => {}
         }
     }
@@ -117,9 +123,22 @@ pub fn declarations_snapshot(bytes: &[u8]) -> Result<Declarations> {
         [data] => requested(data).map(Some),
         _ => Err(anyhow!("duplicate requested grants section")),
     };
+    let declared_id = match ids.as_slice() {
+        [data] => std::str::from_utf8(data)
+            .ok()
+            .filter(|id| mod_api::is_mod_id(id)),
+        _ => None,
+    };
+    let id = metadata
+        .revision_update
+        .as_ref()
+        .map(|update| update.package.as_str())
+        .or(declared_id)
+        .map(Arc::from);
     Ok(Declarations {
         requested,
         metadata,
+        id,
     })
 }
 

@@ -411,3 +411,100 @@ fn presented_view_release_preserves_only_admitted_held_user_freelook() {
         assert!(settings.presented_view().is_none());
     }
 }
+
+/// A server's denial ends a held freelook at once; the binding stays held and works again once
+/// allowed.
+#[test]
+fn a_denied_freelook_stops_while_held_and_resumes_when_allowed() {
+    let initial = Quat::from_rotation_y(0.4);
+    let mut app = App::new();
+    app.insert_resource(CameraSettingsAuthority::default())
+        .insert_resource(LocalViewPose::new(Vec3::Y * 70.0, initial))
+        .insert_resource(AutoFly::new(false))
+        .init_resource::<Time>()
+        .init_resource::<look::LookSmoother>()
+        .add_systems(Update, drive);
+    let mut router = SemanticInputRouter::default();
+    for (sequence, denied) in [(1, false), (2, true), (3, false)] {
+        router
+            .route(DeviceFrame {
+                keyboard_mouse: Some(KeyboardMouseFrame {
+                    activity_sequence: sequence,
+                    keys: vec![0x09],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
+            .unwrap();
+        let snapshot = router.finalize().unwrap();
+        assert!(snapshot.phases[Action::Freelook as usize].held);
+        app.insert_resource(Routed(snapshot));
+        app.world_mut()
+            .resource_mut::<CameraSettingsAuthority>()
+            .set_freelook_denied(denied);
+        app.update();
+        let view = app.world().resource::<LocalViewPose>();
+        assert_eq!(view.freelook_held(), !denied);
+        assert_eq!(view.rotation(), initial);
+        let settings = app.world().resource::<CameraSettingsAuthority>();
+        assert_eq!(
+            settings.perspective(),
+            if denied {
+                PerspectiveMode::FirstPerson
+            } else {
+                PerspectiveMode::ThirdPersonBack
+            }
+        );
+        if denied {
+            assert_eq!(view.player_camera_rotation(), initial);
+        }
+    }
+}
+
+/// Denied freelook no longer claims the perspective key, and outlives a perspective reset.
+#[test]
+fn a_denied_freelook_leaves_the_perspective_cycle_free() {
+    use semantic_input::ActionPhase;
+    for (denied, expected) in [
+        (false, PerspectiveMode::FirstPerson),
+        (true, PerspectiveMode::ThirdPersonBack),
+    ] {
+        let mut settings = CameraSettingsAuthority::default();
+        settings.set_freelook_denied(denied);
+        settings.reset_perspective();
+        assert_eq!(settings.freelook_denied(), denied);
+        let mut router = SemanticInputRouter::default();
+        router.route(DeviceFrame::default()).unwrap();
+        let mut snapshot = router.finalize().unwrap();
+        snapshot.phases[Action::Freelook as usize] = ActionPhase {
+            held: true,
+            ..Default::default()
+        };
+        snapshot.phases[Action::CyclePerspective as usize] = ActionPhase {
+            pressed: true,
+            held: true,
+            ..Default::default()
+        };
+        let mut app = App::new();
+        app.insert_resource(settings)
+            .insert_resource(Routed(snapshot))
+            .add_systems(
+                Update,
+                |routed: Res<Routed>, settings: ResMut<CameraSettingsAuthority>| {
+                    update_perspective(
+                        crate::observations::InputObservation(Some(&routed.0)),
+                        false,
+                        Quat::IDENTITY,
+                        settings,
+                    );
+                },
+            );
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<CameraSettingsAuthority>()
+                .player_perspective(),
+            expected
+        );
+    }
+}
