@@ -14,7 +14,7 @@ use pack_compiler::block_geometry as geometry;
 mod legacy;
 mod materials;
 mod pbr;
-use materials::{cross_two_sided, cube_blends};
+use materials::cube_blends;
 mod storage;
 mod texture_admission;
 mod textures;
@@ -428,10 +428,7 @@ impl Builder<'_> {
             None | Some(FULL_BLOCK | FULL_BLOCK_V1) => {
                 self.model(components, &geometry::Geometry::full_block(), &[])
             }
-            Some(CROSS) => {
-                let cross = geometry::Geometry::cross(cross_two_sided(components));
-                self.model(components, &cross, &[])
-            }
+            Some(CROSS) => self.model(components, &Geometry::cross(), &[]),
             Some(identifier) => match geometries.get(identifier) {
                 Some(geometry) => self.model(components, geometry, &state.hidden_bones),
                 None => {
@@ -545,6 +542,16 @@ impl Builder<'_> {
                 }
                 let (material, _, two_sided) =
                     self.face_material(components, FACE_NAMES[face_quad.face], instance, 0);
+                // A two-sided north face already covers the south side of its cross plane.
+                if two_sided
+                    && components.geometry.as_deref() == Some(CROSS)
+                    && face_quad.face == assets::BlockFace::South as usize
+                    && quads.last().is_some_and(|north: &ModelQuad| {
+                        north.flags & MODEL_QUAD_FLAG_TWO_SIDED != 0
+                    })
+                {
+                    continue;
+                }
                 // Failed quads keep the diagnostic material so the model
                 // still renders; one missing texture never sinks the mesh.
                 failed |= material == DIAGNOSTIC_MATERIAL;

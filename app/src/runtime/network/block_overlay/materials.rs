@@ -136,14 +136,6 @@ fn material_instance<'c>(
         })
 }
 
-/// Whether both faces of the built-in cross resolve to a render method drawn from both sides.
-pub(super) fn cross_two_sided(components: &CustomVisualComponents) -> bool {
-    ["north", "south"].iter().all(|face| {
-        material_instance(components, face, Some("cross"))
-            .is_some_and(|material| material.render_method.two_sided())
-    })
-}
-
 /// Whether any face of a full cube resolves to a blending render method.
 pub(super) fn cube_blends(components: &CustomVisualComponents) -> bool {
     FACE_NAMES.iter().any(|face| {

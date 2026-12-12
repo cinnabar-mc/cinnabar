@@ -5,10 +5,8 @@
 //! `v` downward. An up face starts its texture at the south-east corner and a down
 //! face at the north-east corner, each with `v` running along Z.
 
-use std::collections::{HashMap, HashSet};
-use std::sync::OnceLock;
+use std::collections::HashMap;
 
-use pack_compile_input::CROSS_IDENTIFIER;
 use serde_json::Value;
 
 /// Maximum geometry documents admitted from a layered pack stack.
@@ -20,44 +18,6 @@ const MAX_BONES: usize = 256;
 
 /// Face order matches `assets::BlockFace`: west, east, down, up, north, south.
 pub const FACE_NAMES: [&str; 6] = ["west", "east", "down", "up", "north", "south"];
-
-/// The engine's built-in cross definition, as carried by 1.26.60. It is two 20.4-pixel
-/// planes turned ±45° about the block's vertical axis; projecting them yields the vanilla
-/// 14.4-pixel-wide cross. Both sides of each plane sample the whole 16×16 texture.
-const CROSS_DOCUMENT: &str = r#"{
-  "format_version": "1.21.60",
-  "minecraft:geometry": [{
-    "description": {
-      "identifier": "minecraft:geometry.cross",
-      "texture_width": 16,
-      "texture_height": 16
-    },
-    "bones": [
-      {
-        "name": "cube",
-        "cubes": [{
-          "origin": [-10.2, 0, 0], "size": [20.4, 16, 0],
-          "rotation": [0, -45, 0], "pivot": [0, 8, 0],
-          "uv": {
-            "north": {"uv": [0, 0], "uv_size": [16, 16], "material_instance": "cross"},
-            "south": {"uv": [0, 0], "uv_size": [16, 16], "material_instance": "cross"}
-          }
-        }]
-      },
-      {
-        "name": "cube",
-        "cubes": [{
-          "origin": [-10.2, 0, 0], "size": [20.4, 16, 0],
-          "rotation": [0, 45, 0], "pivot": [0, 8, 0],
-          "uv": {
-            "north": {"uv": [0, 0], "uv_size": [16, 16], "material_instance": "cross"},
-            "south": {"uv": [0, 0], "uv_size": [16, 16], "material_instance": "cross"}
-          }
-        }]
-      }
-    ]
-  }]
-}"#;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct FaceUv {
@@ -119,31 +79,30 @@ impl Geometry {
         }
     }
 
-    /// The engine's built-in cross model, which plant-like blocks name by [`CROSS_IDENTIFIER`].
-    ///
-    /// A `two_sided` material draws each plane once, as its north face seen from both sides;
-    /// otherwise both authored faces stay. Hidden-bone filters do not apply: Bedrock rejects
-    /// bone visibility with the built-in geometries.
-    pub fn cross(two_sided: bool) -> Self {
-        static CROSS: OnceLock<Geometry> = OnceLock::new();
-        let mut cross = CROSS
-            .get_or_init(|| {
-                let root: Value = serde_json::from_str(CROSS_DOCUMENT)
-                    .expect("the built-in cross model is valid JSON");
-                let mut catalog = BlockGeometryCatalog::default();
-                catalog.insert(&root);
-                catalog
-                    .compile(&HashSet::from([CROSS_IDENTIFIER]))
-                    .remove(CROSS_IDENTIFIER)
-                    .expect("the built-in cross model compiles")
-            })
-            .clone();
-        if two_sided {
-            for cube in &mut cross.cubes {
-                cube.faces[assets::BlockFace::South as usize] = None;
-            }
+    /// The engine's built-in cross model, which plant-like blocks name by
+    /// [`pack_compile_input::CROSS_IDENTIFIER`]: two 20.4-pixel planes turned ±45° about the
+    /// block's vertical axis, each side sampling the whole texture.
+    pub fn cross() -> Self {
+        Self {
+            texture_size: [16.0; 2],
+            cubes: [45.0, -45.0]
+                .map(|turn| Cube {
+                    bone: "cube".to_owned(),
+                    min: [-2.2, 0.0, 8.0],
+                    max: [18.2, 16.0, 8.0],
+                    faces: FACE_NAMES.map(|face| {
+                        matches!(face, "north" | "south").then(|| FaceUv {
+                            uv: [0.0; 2],
+                            size: [16.0; 2],
+                            material_instance: Some("cross".to_owned()),
+                        })
+                    }),
+                    rotations: vec![([8.0; 3], [0.0, turn, 0.0])],
+                    per_face_uv: true,
+                })
+                .into(),
+            skipped_cubes: 0,
         }
-        cross
     }
 }
 
