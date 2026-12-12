@@ -71,6 +71,65 @@ fn geometry_component_keeps_terrain_texture_materials() {
     assert_eq!(face_color(&compiled.overlay, 0, BlockFace::Up), COLORS[7].1);
 }
 
+#[test]
+fn builtin_full_block_geometry_without_materials_uses_legacy_textures() {
+    // Servers auto-add the built-in full-block geometry to legacy cube blocks
+    // whose definitions carry no material_instances; their textures still
+    // come from the pack's blocks.json entry under the block identifier.
+    for geometry in [
+        "minecraft:geometry.full_block",
+        "minecraft:geometry.full_block_v1",
+    ] {
+        let view = legacy_view(&[json!({"test:brick": {"textures": {
+            "up": "up", "down": "down", "side": "side"
+        }}})]);
+        let blocks = CustomBlocks {
+            blocks: vec![block(
+                "test:brick",
+                1,
+                CustomBlockVisuals {
+                    base: CustomVisualComponents {
+                        geometry: Some(geometry.into()),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            )]
+            .into(),
+            ..Default::default()
+        };
+        let compiled = compile_block_overlay(&view, &blocks, false, None).unwrap();
+        assert_eq!(compiled.gaps.missing_textures, 0, "{geometry}");
+        assert_eq!(
+            compiled.overlay.visuals[0].kind,
+            VisualKind::Cube,
+            "{geometry}"
+        );
+        assert!(
+            compiled.overlay.visuals[0]
+                .faces
+                .into_iter()
+                .all(|face| face != 0),
+            "{geometry}"
+        );
+        assert_eq!(
+            face_color(&compiled.overlay, 0, BlockFace::Up),
+            COLORS[3].1,
+            "{geometry}"
+        );
+        assert_eq!(
+            face_color(&compiled.overlay, 0, BlockFace::Down),
+            COLORS[2].1,
+            "{geometry}"
+        );
+        assert_eq!(
+            face_color(&compiled.overlay, 0, BlockFace::North),
+            COLORS[6].1,
+            "{geometry}"
+        );
+    }
+}
+
 /// Custom identifiers keep their namespace; only vanilla identifiers have a bare alias.
 #[test]
 fn legacy_texture_bindings_do_not_alias_unrelated_custom_namespaces() {
@@ -293,9 +352,10 @@ fn legacy_texture_bindings_preserve_explicit_component_visuals() {
     assert_eq!(face_color(&compiled.overlay, 0, BlockFace::Up), COLORS[7].1);
 }
 
-/// The reported server blocks have no geometry component, so their textures come
-/// from the pack's legacy `blocks.json`. This skips with a named missing-fixture
-/// message when the pack cache is absent, as the other admitted-pack fixture does.
+/// The reported server blocks carry the auto-added built-in full-block geometry
+/// and no material instances, so their textures come from the pack's legacy
+/// `blocks.json`. This skips with a named missing-fixture message when the pack
+/// cache is absent, as the other admitted-pack fixture does.
 #[test]
 fn legacy_texture_bindings_resolve_reported_geometryless_pack_blocks() {
     let Some(dir) = std::env::var_os("CINNABAR_PACKCACHE_DIR") else {
@@ -331,7 +391,8 @@ fn legacy_texture_bindings_resolve_reported_geometryless_pack_blocks() {
         if admitted.is_empty() {
             continue;
         }
-        // Exactly the reported shape: no geometry component and one palette state.
+        // Exactly the reported shape: auto-added full-block geometry, no
+        // material instances, and one palette state.
         let blocks = CustomBlocks {
             blocks: admitted
                 .iter()
@@ -341,6 +402,7 @@ fn legacy_texture_bindings_resolve_reported_geometryless_pack_blocks() {
                         1,
                         CustomBlockVisuals {
                             base: CustomVisualComponents {
+                                geometry: Some("minecraft:geometry.full_block_v1".into()),
                                 ..Default::default()
                             },
                             ..Default::default()
