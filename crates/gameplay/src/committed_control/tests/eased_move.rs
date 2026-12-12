@@ -575,3 +575,58 @@ fn replay_restores_packet_ground_write_before_held_jump() {
         );
     }
 }
+
+/// A Reset owns the ground flag over a rotation that arrived first, so a held jump cannot
+/// launch from the airborne reset position, whether or not a tick ran between the packets.
+#[test]
+fn a_reset_replaces_an_earlier_rotation_ground_flag() {
+    for (offset, ticks_between) in [(0.0, 0), (2.0, 0), (2.0, 1)] {
+        let (mut movement, mut physics, _, _) = owners();
+        let start = [0.5, 12.620_01, 0.5];
+        physics.reanchor_network_position(start, 100, false);
+        movement.reset(7, 100, start);
+        movement.set_source(MovementSource::Physics);
+        let tick = |movement: &mut MovementTicker, physics: &mut LocalPhysicsController| {
+            let input = sim::MovementInput {
+                jumping: true,
+                ..Default::default()
+            };
+            let frame = physics.advance(simulation_clock::TICK_DURATION, input, &Floor);
+            assert!(frame.blocked.is_none(), "{:?}", frame.blocked);
+            let sample = frame.samples[0].clone();
+            movement.enqueue_completed_physics(sample.clone()).unwrap();
+            sample
+        };
+        let anchor = tick(&mut movement, &mut physics);
+        let mut packet = normal_move(anchor.position);
+        if let CommittedControlEvent::MovePlayer { movement, .. } = &mut packet {
+            movement.mode = protocol::MovePlayerMode::Rotation;
+        }
+        apply(&mut movement, &mut physics, packet);
+        assert!(physics.state().unwrap().on_ground);
+        for _ in 0..ticks_between {
+            assert!(tick(&mut movement, &mut physics).processed.jump_initiated);
+        }
+        if let CommittedControlEvent::MovePlayer {
+            movement, resolved, ..
+        } = &mut packet
+        {
+            movement.mode = protocol::MovePlayerMode::Reset;
+            movement.on_ground = false;
+            movement.source_tick = anchor.tick;
+            resolved.position[0] += offset;
+        }
+        apply(&mut movement, &mut physics, packet);
+        let state = physics.state().unwrap();
+        assert!(
+            !state.on_ground && state.velocity.y <= 0.0,
+            "{offset}, {ticks_between}"
+        );
+        let landed = tick(&mut movement, &mut physics);
+        assert!(
+            !landed.processed.jump_initiated,
+            "{offset}, {ticks_between}"
+        );
+        assert!(landed.position[1] < anchor.position[1]);
+    }
+}

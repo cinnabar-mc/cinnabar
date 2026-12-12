@@ -395,6 +395,7 @@ impl CommittedGameplayState<'_> {
                         .ok()
                     } else {
                         self.movement.note_unmarked_local_move_player();
+                        self.physics.supersede_server_ground(tick);
                         reconcile_committed_correction(
                             self.movement,
                             self.physics,

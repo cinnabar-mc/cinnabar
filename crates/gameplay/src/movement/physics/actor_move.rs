@@ -104,6 +104,22 @@ impl LocalPhysicsController {
         state.on_ground = on_ground;
         self.server_ground_pending = Some(on_ground);
     }
+
+    /// Drops the ground writes that arrived before a server move at `tick` and would replay
+    /// after it, returning the live flag to its predicted value.
+    pub(crate) fn supersede_server_ground(&mut self, tick: u64) {
+        if self.server_ground_pending.take().is_some()
+            && let Some(state) = self.state.as_mut()
+            && let Some(predicted) = self.history.state_at(state.tick)
+        {
+            state.on_ground = predicted.on_ground;
+        }
+        for frame in &mut self.controller_history {
+            if frame.tick > tick {
+                frame.server_ground = None;
+            }
+        }
+    }
 }
 
 #[cfg(test)]
