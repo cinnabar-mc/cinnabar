@@ -5,7 +5,9 @@ import android.content.Intent;
 import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.Display;
 import android.view.View;
+import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 
@@ -25,6 +27,7 @@ public final class CinnabarActivity extends NativeActivity {
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT));
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
         immersiveMode = new ImmersiveMode(getWindow());
+        requestHighestRefreshRate();
         final View decor = getWindow().getDecorView();
         decor.setOnApplyWindowInsetsListener((view, insets) -> {
             updateKeyboardGeometry(decor, insets);
@@ -100,6 +103,48 @@ public final class CinnabarActivity extends NativeActivity {
     /** Returns bottom system-window obstruction relative to the full native surface. */
     public int bottomObstructionPixels() {
         return bottomObstruction;
+    }
+
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            requestHighestRefreshRate();
+            immersiveMode.restore();
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void requestHighestRefreshRate() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return;
+        }
+        final Window window = getWindow();
+        final Display display = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                ? getDisplay()
+                : getWindowManager().getDefaultDisplay();
+        if (window == null || display == null) {
+            return;
+        }
+        final Display.Mode current = display.getMode();
+        final Display.Mode[] modes = display.getSupportedModes();
+        if (current == null || modes == null) {
+            return;
+        }
+        Display.Mode best = current;
+        for (Display.Mode mode : modes) {
+            if (mode.getPhysicalWidth() == current.getPhysicalWidth()
+                    && mode.getPhysicalHeight() == current.getPhysicalHeight()
+                    && mode.getRefreshRate() > best.getRefreshRate()) {
+                best = mode;
+            }
+        }
+        final WindowManager.LayoutParams params = window.getAttributes();
+        if (params.preferredDisplayModeId != best.getModeId()
+                || params.preferredRefreshRate != best.getRefreshRate()) {
+            params.preferredDisplayModeId = best.getModeId();
+            params.preferredRefreshRate = best.getRefreshRate();
+            window.setAttributes(params);
+        }
     }
 
     @Override protected void onDestroy() {
