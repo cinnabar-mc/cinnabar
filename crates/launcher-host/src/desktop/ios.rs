@@ -2,42 +2,30 @@
 //! never reaches a browser there.
 
 use block2::RcBlock;
-use dispatch2::DispatchQueue;
-use objc2::{
-    class, msg_send,
-    rc::Retained,
-    runtime::{AnyObject, Bool},
-};
+use dispatch2::run_on_main;
+use objc2::runtime::Bool;
 use objc2_foundation::{NSDictionary, NSString, NSURL};
+use objc2_ui_kit::UIApplication;
 use std::sync::mpsc;
 
-/// Asks UIKit on the main queue to open `url` and sends whether an app accepted it to `sender`,
-/// dropping it unsent when UIKit cannot take the request. A caller waiting for that answer must
+/// Asks UIKit on the main thread to open `url` and sends whether an app accepted it to `sender`,
+/// dropping it unsent when `url` is not one UIKit can parse. A caller waiting for that answer must
 /// not be on the main thread, which completes the request.
 pub(super) fn request_open(url: &str, sender: mpsc::Sender<bool>) {
-    let url = url.to_owned();
-    DispatchQueue::main().exec_async(move || {
-        let Some(target) = NSURL::URLWithString(&NSString::from_str(&url)) else {
+    run_on_main(|mtm| {
+        let Some(target) = NSURL::URLWithString(&NSString::from_str(url)) else {
             tracing::warn!("UIKit rejected the URL {url}");
             return;
         };
-        let app: Option<Retained<AnyObject>> =
-            unsafe { msg_send![class!(UIApplication), sharedApplication] };
-        let Some(app) = app else {
-            return;
-        };
-        let options = NSDictionary::<NSString, AnyObject>::new();
-        // UIKit runs the handler on the main queue once the request is resolved.
         let handler = RcBlock::new(move |opened: Bool| {
             let _ = sender.send(opened.as_bool());
         });
         unsafe {
-            let _: () = msg_send![
-                &*app,
-                openURL: &*target,
-                options: &*options,
-                completionHandler: &*handler
-            ];
+            UIApplication::sharedApplication(mtm).openURL_options_completionHandler(
+                &target,
+                &NSDictionary::new(),
+                Some(&handler),
+            );
         }
     });
 }
