@@ -776,7 +776,14 @@ pub fn screen_data(
                 .map(|index| {
                     let slot = first + index as u8;
                     match ledger.target_stack(InventoryTarget::Craft(slot)) {
-                        Some(stack) => cells.cell(Some(stack), icon(index), None),
+                        Some(stack) => {
+                            let bar = frame
+                                .ui_durability
+                                .get(usize::from(slot))
+                                .copied()
+                                .flatten();
+                            cells.cell(Some(stack), icon(index), bar)
+                        }
                         None => match ledger.crafting_ghost_stack(slot) {
                             Some(ghost) => ghost_cell(cells.cell(Some(ghost), icon(index), None)),
                             None => cells.cell(None, icon(index), None),
@@ -849,6 +856,8 @@ pub fn screen_data(
 
 #[cfg(test)]
 mod auto_place_tests;
+#[cfg(test)]
+mod crafting_grid_tests;
 #[cfg(test)]
 mod empty_cells_tests;
 #[cfg(test)]
