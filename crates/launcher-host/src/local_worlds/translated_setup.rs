@@ -73,9 +73,11 @@ impl Translation {
     /// budget and returns once the exit has sealed a reusable code-cache generation.
     ///
     /// The caller serializes this with other setup and world starts on the same install and never
-    /// holds a world open meanwhile. A cache that is off, a server that fails or a clean run that
-    /// leaves no reusable generation is an error; each uses the cache's bounded attempts, and
-    /// nothing is retried here. A start cancelled before the server is ready returns its attempt.
+    /// holds a world open meanwhile. A cache that is off for any reason but low memory, a server
+    /// that fails or a clean run that leaves no reusable generation is an error; low memory
+    /// defers the run to a later launch instead. Each preparation uses the cache's bounded
+    /// attempts, and nothing is retried here. A start cancelled before the server is ready
+    /// returns its attempt.
     pub(crate) fn prepare(
         &self,
         server: &Path,
@@ -122,6 +124,14 @@ impl Translation {
                 ));
             }
             Mode::Off => {
+                if matches!(used.off_reason(), Some(Off::LowMemory { .. })) {
+                    // Deferred, not failed: a later launch retries the run when memory allows,
+                    // and worlds meanwhile start without startup code.
+                    tracing::warn!(
+                        "translated server startup code deferred until more memory is available"
+                    );
+                    return Ok(());
+                }
                 return Err(used.off_reason().map_or_else(
                     || failed("translated server startup code cannot be prepared"),
                     unavailable,
