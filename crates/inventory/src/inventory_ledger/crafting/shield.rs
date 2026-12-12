@@ -1,18 +1,18 @@
-//! Matching and atomic requests for shield decoration.
+//! Matching for shield decoration, and the atomic request special recipes share.
 use super::*;
 use protocol::{NetworkItemStack, RecipeCatalog};
 use sha2::{Digest, Sha256};
 
-/// The concrete shield result and the current cells consumed by its special recipe.
+/// The concrete result of a special (multi) recipe and the two cells it consumes.
 #[derive(Clone, Debug)]
-pub struct ShieldCraft {
-    recipe_id: u32,
-    output: NetworkItemStack,
-    sources: [(u8, i32); 2],
+pub struct SpecialCraft {
+    pub(super) recipe_id: u32,
+    pub(super) output: NetworkItemStack,
+    pub(super) sources: [(u8, i32); 2],
 }
 
-impl ShieldCraft {
-    /// Returns the decorated display stack without assigning a speculative request identity.
+impl SpecialCraft {
+    /// Returns the crafted display stack without assigning a speculative request identity.
     pub fn output(&self) -> &NetworkItemStack {
         &self.output
     }
@@ -20,7 +20,7 @@ impl ShieldCraft {
 
 impl PlayerInventoryLedger {
     /// Matches exactly one shield and banner on the workbench using current stack metadata.
-    pub(crate) fn shield_craft(&self, catalog: &RecipeCatalog) -> Option<ShieldCraft> {
+    pub(crate) fn shield_craft(&self, catalog: &RecipeCatalog) -> Option<SpecialCraft> {
         if self.crafting_grid() != CraftingGrid::Workbench {
             return None;
         }
@@ -64,7 +64,7 @@ impl PlayerInventoryLedger {
             (banner_slot, banner.stack_network_id),
         ];
         sources.sort_unstable_by_key(|source| source.0);
-        Some(ShieldCraft {
+        Some(SpecialCraft {
             recipe_id,
             output,
             sources,
@@ -72,9 +72,9 @@ impl PlayerInventoryLedger {
     }
 
     /// Revalidates the result and consumes one of each ingredient through shared craft placement.
-    pub(crate) fn begin_shield_craft(
+    pub(crate) fn begin_special_craft(
         &mut self,
-        recipe: &ShieldCraft,
+        recipe: &SpecialCraft,
         sink: CraftSink,
     ) -> Result<i32, InventoryGestureError> {
         self.gesture_preflight(true)?;

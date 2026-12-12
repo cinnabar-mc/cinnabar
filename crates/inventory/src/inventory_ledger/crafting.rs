@@ -15,9 +15,10 @@ use super::{InventoryGestureError, PlayerInventoryLedger, WORKBENCH_WINDOW_TYPE,
 
 mod extra_outputs;
 mod output;
+mod repair;
 mod shield;
 pub(super) use extra_outputs::{ExtraDestination, created_stack};
-pub use shield::ShieldCraft;
+pub use shield::SpecialCraft;
 mod placement;
 pub(super) use placement::{OutputPlanner, action_amounts};
 mod recipe_fill;

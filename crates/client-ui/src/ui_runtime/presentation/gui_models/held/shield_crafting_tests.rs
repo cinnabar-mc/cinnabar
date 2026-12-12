@@ -191,7 +191,7 @@ fn computed_shield_crafting_output_reduces_with_the_visible_atlas_demand() {
     );
     let matched = runtime.crafting_match(&player);
     assert!(
-        matches!(matched, inventory::CraftGridMatch::Shield(_)),
+        matches!(matched, inventory::CraftGridMatch::Special(_)),
         "expected the admitted recipe, got {matched:?}; grid: {:?}",
         runtime.inventory_ledger(&player).crafting_grid_cells()
     );

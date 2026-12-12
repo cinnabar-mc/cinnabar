@@ -25,8 +25,9 @@ pub enum CraftGridMatch {
     NoMatch,
     Ambiguous,
     Unique(RecipeHandle),
-    /// A banner applied to the current shield through its advertised special recipe.
-    Shield(crate::inventory_ledger::ShieldCraft),
+    /// A banner applied to a shield, or two damaged copies of one item repaired into one,
+    /// through the advertised special recipe.
+    Special(crate::inventory_ledger::SpecialCraft),
 }
 
 /// Whether a decoded ingredient view accepts an item and its declared tags.

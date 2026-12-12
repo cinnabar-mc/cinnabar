@@ -142,7 +142,7 @@ pub fn crafting_output(
     ledger: &PlayerInventoryLedger,
     matched: inventory::CraftGridMatch,
 ) -> Option<(NetworkItemStack, bool)> {
-    if let inventory::CraftGridMatch::Shield(recipe) = &matched {
+    if let inventory::CraftGridMatch::Special(recipe) = &matched {
         return Some((recipe.output().clone(), false));
     }
     if let inventory::CraftGridMatch::Unique(recipe) = matched {
