@@ -263,7 +263,6 @@ fn rotation_only_moves_keep_the_server_anchor() {
         )
         .unwrap();
     assert_eq!(stream.resolved_server_position(), anchor);
-    assert!(!stream.authority.has_pending_spatial_control());
     assert!(matches!(
         stream.take_committed_controls()[..],
         [CommittedControlEvent::MovePlayer { resolved, .. }] if resolved == anchor

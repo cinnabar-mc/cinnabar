@@ -207,7 +207,7 @@ fn a_rotation_move_player_changes_no_movement() {
         movement.mode = protocol::MovePlayerMode::Rotation;
     }
     let disposition = apply(&mut movement, &mut physics, control);
-    assert_eq!(disposition, ControlDisposition::ViewRotation);
+    assert_eq!(disposition, ControlDisposition::Aim);
     assert_eq!(walk(&mut physics, 2), walk(&mut twin, 2));
     if let CommittedControlEvent::MovePlayer { movement, .. } = &mut control {
         movement.on_ground = false;

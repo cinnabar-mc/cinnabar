@@ -37,9 +37,7 @@ pub(crate) use terrain_generation::synchronize_terrain_generation;
 use acceptance::committed_control::{
     model_gallery_camera_committed_marker, refresh_mutation_anchor_from_committed_control,
 };
-pub(crate) use control_apply::{
-    MovePlayerRotation, apply_committed_aim, apply_committed_control, apply_committed_view_rotation,
-};
+pub(crate) use control_apply::{MovePlayerRotation, apply_committed_aim, apply_committed_control};
 
 use std::sync::Arc;
 
@@ -600,16 +598,7 @@ pub(crate) fn reconcile_world_stream_before_physics(
         let reset = match disposition {
             ControlDisposition::Handled => continue,
             ControlDisposition::Aim => {
-                apply_committed_aim(control, &view, &mut local_physics, &mut rotation_filter);
-                continue;
-            }
-            ControlDisposition::ViewRotation => {
-                apply_committed_view_rotation(
-                    control,
-                    &mut view,
-                    &mut local_physics,
-                    &mut rotation_filter,
-                );
+                apply_committed_aim(control, &mut view, &mut local_physics, &mut rotation_filter);
                 continue;
             }
             ControlDisposition::Environment => {

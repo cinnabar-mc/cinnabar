@@ -30,7 +30,7 @@ pub(super) fn rotation_filter() -> impl FnMut(MovePlayerRotation) -> Option<[f32
 /// authority, and pending spawn anchor.
 ///
 /// MovePlayer owns rotation, which `rotation_filter` may replace; position follows the
-/// server except for rotation-only moves, which take [`apply_committed_view_rotation`].
+/// server except for rotation-only moves, which take [`apply_committed_aim`].
 /// Prediction corrections only reconcile movement.
 pub(crate) fn apply_committed_control(
     control: CommittedControlEvent,
@@ -106,37 +106,28 @@ pub(crate) fn apply_committed_control(
     *pending_surface_spawn = resolved.surface_anchor;
 }
 
-/// Gives physics the filtered aim target while keeping the current view continuous.
-pub(crate) fn apply_committed_aim(
-    control: CommittedControlEvent,
-    view: &LocalViewPose,
-    physics: &mut gameplay::movement::LocalPhysicsController,
-    rotation_filter: &mut dyn FnMut(MovePlayerRotation) -> Option<[f32; 2]>,
-) {
-    if let CommittedControlEvent::MovePlayer { movement, .. } = control
-        && let Some(applied) = filtered_move_player_rotation(&movement, view, rotation_filter)
-    {
-        physics.set_server_movement_lerp_rotation(applied);
-    }
-}
-
-/// Turns the view for a rotation-only MovePlayer, keeping the eye and camera history.
+/// Applies the filtered aim of a MovePlayer that keeps the eye and camera history.
 ///
-/// As in Bedrock, an in-flight Normal-mode ease keeps its own rotation target and overrides
-/// the server's turn as its remaining ticks run; only a replacement from `rotation_filter`
-/// retargets it. The published pick also stays usable: retiring it would drop presses
-/// whenever a server turns the player every tick.
-pub(crate) fn apply_committed_view_rotation(
+/// A Normal move gives physics the target and leaves the view continuous. A rotation-only
+/// move turns the view at once. As in Bedrock, an in-flight ease keeps its own target and
+/// overrides that turn; only a replacement from `rotation_filter` retargets it.
+pub(crate) fn apply_committed_aim(
     control: CommittedControlEvent,
     view: &mut LocalViewPose,
     physics: &mut gameplay::movement::LocalPhysicsController,
     rotation_filter: &mut dyn FnMut(MovePlayerRotation) -> Option<[f32; 2]>,
 ) {
-    if let CommittedControlEvent::MovePlayer { movement, .. } = control
-        && let Some(applied) = apply_move_player_rotation(&movement, view, rotation_filter)
-        && applied != [movement.yaw, movement.pitch]
-    {
-        physics.set_server_movement_lerp_rotation(applied);
+    let CommittedControlEvent::MovePlayer { movement, .. } = control else {
+        return;
+    };
+    let target = if movement.mode.is_rotation_only() {
+        apply_move_player_rotation(&movement, view, rotation_filter)
+            .filter(|applied| *applied != [movement.yaw, movement.pitch])
+    } else {
+        filtered_move_player_rotation(&movement, view, rotation_filter)
+    };
+    if let Some(target) = target {
+        physics.set_server_movement_lerp_rotation(target);
     }
 }
 
@@ -221,7 +212,7 @@ mod tests {
     fn aim_only_control_keeps_the_view_and_eases_the_filtered_target() {
         for replacement in [None, Some([60.0, 15.0])] {
             let position = [0.5, 2.620_01, 0.5];
-            let view = LocalViewPose::new(
+            let mut view = LocalViewPose::new(
                 Vec3::from_array(position),
                 bedrock_camera_rotation(0.0, 0.0),
             );
@@ -248,7 +239,7 @@ mod tests {
                         surface_anchor: None,
                     },
                 },
-                &view,
+                &mut view,
                 &mut physics,
                 &mut |rotation| {
                     offered = Some(rotation.server);
@@ -334,7 +325,7 @@ mod tests {
             let ease_target = [60.0, 20.0];
             physics.set_server_movement_lerp_rotation(ease_target);
             let mut offered = None;
-            apply_committed_view_rotation(
+            apply_committed_aim(
                 CommittedControlEvent::MovePlayer {
                     sequence: 1,
                     riding_actor_resolved: false,

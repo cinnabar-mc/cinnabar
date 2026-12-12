@@ -24,11 +24,9 @@ pub enum SpatialReset {
 pub enum ControlDisposition {
     Handled,
     Environment,
-    /// Physics eases the pose; the caller supplies its filtered aim target and keeps
-    /// its frame and camera history.
+    /// Physics eases or keeps the pose; the caller applies the filtered aim and keeps its
+    /// frame and camera history.
     Aim,
-    /// A rotation-only MovePlayer: the caller turns the view; only the ground flag changes.
-    ViewRotation,
     Spatial(SpatialReset),
 }
 
@@ -295,23 +293,10 @@ impl CommittedGameplayState<'_> {
         if let CommittedControlEvent::MovePlayer {
             movement,
             riding_actor_resolved,
-            ..
-        } = control
-            && movement.mode.is_rotation_only()
-        {
-            self.movement.note_unmarked_local_move_player();
-            if !riding_actor_resolved && self.movement.physics_is_authorized() {
-                self.physics.apply_server_ground(movement.on_ground);
-            }
-            return ControlDisposition::ViewRotation;
-        }
-        if let CommittedControlEvent::MovePlayer {
-            movement,
-            riding_actor_resolved,
             resolved,
             ..
         } = control
-            && let Some(disposition) = self.apply_normal_move_player(
+            && let Some(disposition) = self.apply_in_place_move_player(
                 &movement,
                 riding_actor_resolved,
                 resolved.position,
@@ -557,14 +542,22 @@ impl CommittedGameplayState<'_> {
         ControlDisposition::Spatial(reset)
     }
 
-    /// Eases resident Normal targets and places unloaded targets without replacing an ease.
-    fn apply_normal_move_player(
+    /// Keeps the position on rotation-only moves, eases resident Normal targets and places
+    /// unloaded targets without replacing an ease.
+    fn apply_in_place_move_player(
         &mut self,
         movement: &protocol::MovePlayerEvent,
         riding_actor_resolved: bool,
         position: [f32; 3],
         world: &impl CollisionWorld,
     ) -> Option<ControlDisposition> {
+        if movement.mode.is_rotation_only() {
+            self.movement.note_unmarked_local_move_player();
+            if !riding_actor_resolved && self.movement.physics_is_authorized() {
+                self.physics.apply_server_ground(movement.on_ground);
+            }
+            return Some(ControlDisposition::Aim);
+        }
         if movement.teleported
             || movement.mode != protocol::MovePlayerMode::Normal
             || riding_actor_resolved

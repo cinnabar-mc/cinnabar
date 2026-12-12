@@ -212,9 +212,6 @@ fn classify_event(event: &WorldEvent, context: LaneContext) -> Footprint {
             retention: true,
             ..Footprint::session(C::CONTROLS.with(C::ACTORS))
         },
-        WorldEvent::MovePlayer(movement) if movement.mode.is_rotation_only() => {
-            Footprint::session(C::CONTROLS.with(C::ACTORS))
-        }
         WorldEvent::MovePlayer(_) => Footprint {
             positional: true,
             local_authority: true,
