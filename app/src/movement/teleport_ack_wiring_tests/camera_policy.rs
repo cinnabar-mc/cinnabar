@@ -1,5 +1,10 @@
-use bevy::prelude::{EulerRot, Quat, Vec3};
-use {super::*, client_presentation::local_player::LocalViewPose};
+use bevy::prelude::{EulerRot, Quat, Transform, Vec3};
+use protocol::identity::FifoSequence;
+use simulation_clock::{PhysicsTick, identity::SessionGeneration};
+use {
+    super::*,
+    client_presentation::local_player::{LocalPlayerFrameSample, LocalViewPose},
+};
 
 #[test]
 fn teleport_rotation_keeps_production_position_reconciliation_and_ack() {
@@ -52,5 +57,58 @@ fn teleport_rotation_keeps_production_position_reconciliation_and_ack() {
         assert!(carries_handled_teleport(&packets[0]));
         assert!(!carries_handled_teleport(&packets[1]));
         assert_eq!(ticker.pending_teleport_ack_admitted_ticks(), None);
+    }
+}
+
+/// As in Bedrock, only a spatial move retires the published pick, so a server turning the player
+/// every tick cannot swallow presses.
+#[test]
+fn a_rotation_only_move_keeps_the_published_interaction_ray() {
+    for (mode, keeps_ray) in [
+        (protocol::MovePlayerMode::Rotation, true),
+        (protocol::MovePlayerMode::Teleport, false),
+    ] {
+        let eye = Vec3::new(0.0, 70.0, 0.0);
+        let mut physics = LocalPhysicsController::default();
+        physics.reanchor_network_position(eye.to_array(), 100, true);
+        let mut app = wiring_app(authorized_ticker(false), physics);
+        app.insert_resource(LocalViewPose::new(eye, Quat::IDENTITY));
+        let mut frame = LocalPlayerFrameCarrier::default();
+        frame
+            .publish(LocalPlayerFrameSample {
+                session_generation: SessionGeneration::new(1),
+                actor_session_id: 1,
+                fifo_sequence: FifoSequence::new(0),
+                physics_tick: PhysicsTick::new(100),
+                perspective: semantic_input::PerspectiveMode::FirstPerson,
+                eye,
+                feet: eye - Vec3::Y * protocol::PLAYER_NETWORK_OFFSET,
+                rotation: Quat::IDENTITY,
+                pose: Transform::from_translation(eye),
+                world_collision_identity: fixture_world_identity(),
+            })
+            .unwrap();
+        app.world_mut()
+            .resource_mut::<InteractionOriginSnapshot>()
+            .publish_from_local_player_frame(&frame);
+        submit(
+            &mut app,
+            1,
+            WorldEvent::MovePlayer(MovePlayerEvent {
+                runtime_id: 1,
+                position: [30.5, 71.620_01, 0.5],
+                yaw: 90.0,
+                pitch: 15.0,
+                mode,
+                teleported: mode.is_teleport(),
+                ..Default::default()
+            }),
+        );
+        app.update();
+        let ray = app.world().resource::<InteractionOriginSnapshot>();
+        assert_eq!(ray.outbound_ray().is_some(), keeps_ray, "{mode:?}");
+        let expected = crate::runtime::telemetry::bedrock_camera_rotation(90.0, 15.0);
+        let view = app.world().resource::<LocalViewPose>();
+        assert!(view.rotation().abs_diff_eq(expected, 0.0001), "{mode:?}");
     }
 }

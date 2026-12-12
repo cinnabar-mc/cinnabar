@@ -122,8 +122,10 @@ pub(crate) fn apply_committed_aim(
 
 /// Turns the view for a rotation-only MovePlayer, keeping the eye and camera history.
 ///
-/// As in Bedrock, an in-flight Normal-mode ease keeps its rotation target and continues
-/// from the new view.
+/// As in Bedrock, an in-flight Normal-mode ease keeps its own rotation target and overrides
+/// this one, including a replacement from `rotation_filter`, as its remaining ticks run. The
+/// published pick also stays usable: retiring it would drop presses whenever a server turns
+/// the player every tick.
 pub(crate) fn apply_committed_view_rotation(
     control: CommittedControlEvent,
     view: &mut LocalViewPose,
