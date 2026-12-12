@@ -453,17 +453,8 @@ impl EquipmentRuntime {
             Some(Ok(selected)) => selected,
             _ => None,
         };
-        let shows_trim = item.trim.is_some()
-            && selected.as_ref().is_none_or(|selected| {
-                let assets = if from_pack {
-                    &self.pack.as_ref().unwrap().assets
-                } else {
-                    &self.assets
-                };
-                assets
-                    .attachable_rig_binding(binding.attachable_identifier())
-                    .is_none_or(|rig| assets.trim_replaces_texture(rig, selected.layer.source))
-            });
+        let shows_trim =
+            item.trim.is_some() && selected.as_ref().is_none_or(|selected| selected.takes_trim);
         let texture = selected
             .as_ref()
             .map(|selected| selected.texture.as_ref())
@@ -753,6 +744,7 @@ impl EquipmentRuntime {
         Ok(Some(types::WornRender {
             texture,
             geometry,
+            takes_trim: assets.trim_replaces_texture(attachable_identifier, layer.source),
             layer: layer.clone(),
             pose,
         }))

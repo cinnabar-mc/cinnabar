@@ -52,50 +52,33 @@ impl RuntimeEntityAssets {
         Some(index)
     }
 
-    /// Whether a trimmed item shows its trim in place of the base texture `source` that the
-    /// attachable rig `rig_binding` drew. Native controllers draw the engine's trim texture only
-    /// where their first texture slot falls through every static choice while
-    /// `variable.has_trim` holds, so a choice that does not read that variable keeps its raster
-    /// whatever the trim. Rigs without a compiled choice for `source` keep the trim.
+    /// Whether base texture `source` of attachable `identifier` gives way to a worn trim: the
+    /// controller choice that draws it reads `variable.has_trim`.
     #[must_use]
-    pub fn trim_replaces_texture(&self, rig_binding: usize, source: u32) -> bool {
-        let mut choices = self
-            .render_layers(rig_binding)
-            .iter()
-            .filter_map(|layer| self.render.slots.get(layer.first_slot as usize))
-            .flat_map(|slot| {
-                let first = slot.first_candidate as usize;
-                self.render
-                    .candidates
-                    .get(first..first + usize::from(slot.candidate_count))
-                    .unwrap_or_default()
-            })
-            .filter(|candidate| candidate.source == source)
-            .peekable();
-        choices.peek().is_none()
-            || choices.any(|candidate| {
-                candidate.condition.is_some_and(|condition| {
-                    self.expression_reads(condition, EngineVariable::HasTrim.name())
+    pub fn trim_replaces_texture(&self, identifier: &str, source: u32) -> bool {
+        let reads_trim = |condition: u32| {
+            let expression = &self.molang_expressions[condition as usize];
+            self.molang_ops[expression.first_op as usize..][..usize::from(expression.op_count)]
+                .iter()
+                .any(|op| {
+                    matches!(op, MolangOp::LoadVariable(symbol)
+                        if *self.molang_symbols[*symbol as usize].identifier
+                            == *EngineVariable::HasTrim.name())
                 })
-            })
-    }
-
-    /// Whether compiled expression `expression` loads the variable named `variable`.
-    fn expression_reads(&self, expression: u32, variable: &str) -> bool {
-        let Some(compiled) = self.molang_expressions.get(expression as usize) else {
-            return false;
         };
-        let first = compiled.first_op as usize;
-        self.molang_ops
-            .get(first..first + usize::from(compiled.op_count))
-            .unwrap_or_default()
-            .iter()
-            .any(|op| {
-                matches!(op, MolangOp::LoadVariable(symbol) if self
-                    .molang_symbols
-                    .get(*symbol as usize)
-                    .is_some_and(|symbol| symbol.identifier.as_ref() == variable))
-            })
+        self.attachable_rig_binding(identifier).is_some_and(|rig| {
+            self.render_layers(rig)
+                .iter()
+                .filter_map(|layer| {
+                    self.render.slots[layer.first_slot as usize..][..usize::from(layer.slot_count)]
+                        .first()
+                })
+                .flat_map(|slot| {
+                    &self.render.candidates[slot.first_candidate as usize..]
+                        [..usize::from(slot.candidate_count)]
+                })
+                .any(|choice| choice.source == source && choice.condition.is_some_and(reads_trim))
+        })
     }
 
     /// Returns and resets this thread's rig inspections during index preparation and lookup.

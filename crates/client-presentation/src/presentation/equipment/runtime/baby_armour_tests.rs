@@ -16,6 +16,8 @@ use std::sync::Arc;
 
 const ADULT: [u8; 4] = [170, 170, 170, 255];
 const BABY: [u8; 4] = [30, 150, 70, 255];
+const TRIM_MASK: [u8; 4] = [100, 100, 100, 255];
+const GOLD: [u8; 4] = [220, 180, 20, 255];
 const MOB: u64 = 2;
 
 /// An original solid-colour raster.
@@ -134,6 +136,15 @@ fn armour_pack() -> Vec<(Box<str>, Vec<u8>)> {
             "textures/models/glint.png".into(),
             solid([255, 255, 255, 255]),
         ),
+        ("textures/trims/sentry.png".into(), solid(TRIM_MASK)),
+        (
+            "textures/trims/color_palettes/trim_palette.png".into(),
+            solid(TRIM_MASK),
+        ),
+        (
+            "textures/trims/color_palettes/gold.png".into(),
+            solid(GOLD),
+        ),
     ];
     let documents: Vec<serde_json::Value> = files
         .iter()
@@ -191,9 +202,9 @@ fn worn_helmet(identifier: &str, baby: bool) -> ([u8; 4], EntityRigId) {
     (texel, model)
 }
 
-/// [`worn_helmet`] with an optionally trimmed helmet, also reporting whether the drawn helmet
-/// takes the trim.
-fn dressed(identifier: &str, baby: bool, trimmed: bool) -> ([u8; 4], EntityRigId, bool) {
+/// [`worn_helmet`] with an optionally trimmed helmet, also returning the first texel of the trim
+/// drawn over it.
+fn dressed(identifier: &str, baby: bool, trimmed: bool) -> ([u8; 4], EntityRigId, Option<[u8; 4]>) {
     let compiled = pack_entity_compiler::compile_actor_pack(owner_pack())
         .unwrap()
         .unwrap();
@@ -253,10 +264,11 @@ fn dressed(identifier: &str, baby: bool, trimmed: bool) -> ([u8; 4], EntityRigId
     let owner = world.actor(MOB).unwrap();
     let (mut runtime, pages) = startup_runtime(armour_pack());
     let body = player_body(&mut runtime);
+    let equipment = helmet(trimmed);
     let drawn = runtime
         .layers_for(
             &body,
-            &helmet(trimmed),
+            &equipment,
             Some(EquipmentAnimation {
                 owner,
                 rig: &rig,
@@ -266,11 +278,18 @@ fn dressed(identifier: &str, baby: bool, trimmed: bool) -> ([u8; 4], EntityRigId
         )
         .to_vec();
     assert_eq!(drawn.len(), 1, "{identifier} baby={baby}");
-    (
-        selected_pixel(&pages, &drawn[0]),
-        drawn[0].submission.input.rig,
-        runtime.takes_worn_trim(drawn[0].submission.input.identity),
-    )
+    let worn = &drawn[0].submission.input;
+    let trim = runtime
+        .trim_raster(
+            equipment.armor[0].as_ref().unwrap(),
+            &pages,
+            drawn[0].location,
+            worn.rig,
+            None,
+            Some(worn.identity),
+        )
+        .map(|(raster, _)| raster.rgba8[..4].try_into().unwrap());
+    (selected_pixel(&pages, &drawn[0]), worn.rig, trim)
 }
 
 #[test]
@@ -296,11 +315,8 @@ fn babies_of_mobs_without_the_opt_in_keep_adult_armor() {
 #[test]
 fn trimmed_baby_armor_shows_no_trim_while_adults_keep_it() {
     let (_, _, adult) = dressed("minecraft:zombie", false, true);
-    assert!(adult, "an adult zombie's trimmed helmet keeps its trim");
+    assert_eq!(adult, Some(GOLD), "an adult zombie keeps its trim");
     let (texel, _, baby) = dressed("minecraft:zombie", true, true);
     assert_eq!(texel, BABY);
-    assert!(
-        !baby,
-        "the baby armor branch draws its baby texture without the adult trim"
-    );
+    assert_eq!(baby, None, "a baby zombie shows its plain baby texture");
 }
