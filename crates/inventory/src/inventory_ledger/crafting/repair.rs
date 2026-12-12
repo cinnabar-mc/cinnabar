@@ -21,7 +21,11 @@ impl PlayerInventoryLedger {
         let [(first_slot, first), (second_slot, second)] = occupied[..] else {
             return None;
         };
-        if first.metadata != second.metadata || !plain_item(first) || !plain_item(second) {
+        if first.network_id != second.network_id
+            || first.metadata != second.metadata
+            || !plain_item(first)
+            || !plain_item(second)
+        {
             return None;
         }
         let entry = self.negotiated_item_entry(first.network_id)?;

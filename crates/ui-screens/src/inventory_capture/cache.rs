@@ -306,6 +306,7 @@ impl InventoryProjectionCache {
                 animation.dials,
                 &mut resolve_icon,
             );
+            self.output.bar(bars || open_changed, &mut fraction);
             for slot in ledger.crafting_grid().slots() {
                 names_changed |= self.ui[usize::from(slot)].name(names, &mut item_name);
             }
@@ -314,6 +315,7 @@ impl InventoryProjectionCache {
         let crafting = if inventory_open {
             let mut crafting = CraftingFrame {
                 output_is_ghost: self.output_is_ghost,
+                output_durability: self.output.durability,
                 ..Default::default()
             };
             for (icon, slot) in crafting

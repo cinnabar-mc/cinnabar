@@ -23,6 +23,8 @@ impl Default for InventoryIcons {
 pub struct CraftingFrame {
     pub icons: [Option<IconRef>; 9],
     pub output: Option<(Option<IconRef>, protocol::NetworkItemStack)>,
+    /// Remaining durability of `output`, when it shows a bar.
+    pub output_durability: Option<f32>,
     /// The output is a selected recipe preview rather than a craftable result.
     pub output_is_ghost: bool,
 }
@@ -70,6 +72,7 @@ pub fn capture_contents(
     inventory_open: bool,
     crafting_match: impl FnOnce() -> inventory::CraftGridMatch,
     mut resolve_icon: impl FnMut(&NetworkItemStack, Option<u8>) -> Option<IconRef>,
+    fraction: impl FnOnce(&NetworkItemStack) -> Option<f32>,
     mut item_name: impl FnMut(&NetworkItemStack) -> Option<String>,
 ) -> InventoryContents {
     let mut inventory_icons = InventoryIcons::default();
@@ -103,6 +106,7 @@ pub fn capture_contents(
             }
         }
         if let Some((stack, is_ghost)) = crafting_output(ledger, crafting_match()) {
+            crafting.output_durability = fraction(&stack);
             crafting.output = Some((resolve_icon(&stack, None), stack));
             crafting.output_is_ghost = is_ghost;
         }

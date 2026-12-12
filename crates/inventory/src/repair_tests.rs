@@ -55,8 +55,8 @@ fn item(
     }
 }
 
-/// Opens the personal 2x2 grid with `cells` in its slots, the repair recipe advertised when
-/// `advertised`.
+/// Opens the personal 2x2 grid with `cells` in its slots over a loaded recipe catalog, which
+/// holds the repair recipe when `advertised`.
 fn session_with(cells: [NetworkItemStack; 4], advertised: bool) -> InventorySession {
     session_with_registry(cells, advertised, registry())
 }
@@ -94,17 +94,16 @@ fn session_with_registry(
             slots: slots.into(),
             storage_item: Default::default(),
         }));
-    if advertised {
-        session
-            .enqueue_inventory_event(
-                1,
-                1,
-                InventoryEvent::Recipes(multi_recipe_update(1, REPAIR_RECIPE_ID)),
-            )
-            .unwrap();
-        session.synchronize_crafting_frontier(1, Some((1, 0, Some(1))));
-        session.drain_pending_inventory();
-    }
+    let recipes = if advertised {
+        multi_recipe_update(1, REPAIR_RECIPE_ID)
+    } else {
+        CraftingDataFixture::clearing(Vec::new()).update()
+    };
+    session
+        .enqueue_inventory_event(1, 1, InventoryEvent::Recipes(recipes))
+        .unwrap();
+    session.synchronize_crafting_frontier(1, Some((1, 0, Some(1))));
+    session.drain_pending_inventory();
     session
 }
 
@@ -126,13 +125,10 @@ fn repaired_damage(matched: &CraftGridMatch) -> Option<u32> {
     protocol::item_stack_damage(recipe.output())
 }
 
-/// Asserts the grid previews no special craft.
+/// Asserts the loaded catalog makes nothing of the grid.
 fn assert_makes_nothing(session: &InventorySession) {
     let matched = session.crafting_match();
-    assert!(
-        !matches!(matched, CraftGridMatch::Special(_)),
-        "{matched:?}"
-    );
+    assert!(matches!(matched, CraftGridMatch::NoMatch), "{matched:?}");
 }
 
 #[test]
@@ -224,6 +220,30 @@ fn items_declaring_their_own_repair_rules_are_left_to_the_server() {
     registry.entries = entries.into();
     let session = session_with_registry(bows(Some(300), Some(350)), true, registry);
     assert_makes_nothing(&session);
+}
+
+#[test]
+fn ids_sharing_one_item_name_do_not_combine_in_either_order() {
+    let mut registry = registry();
+    let mut entries = registry.entries.to_vec();
+    let mut alias = entries[0].clone();
+    alias.network_id = 4;
+    alias.components = Some(std::sync::Arc::new(protocol::ItemComponents {
+        repairable_declared: true,
+        ..Default::default()
+    }));
+    entries.push(alias);
+    registry.entries = entries.into();
+    let mut cells = bows(Some(300), Some(350));
+    cells[1].network_id = 4;
+    for _ in 0..2 {
+        assert_makes_nothing(&session_with_registry(
+            cells.clone(),
+            true,
+            registry.clone(),
+        ));
+        cells.swap(0, 1);
+    }
 }
 
 #[test]
