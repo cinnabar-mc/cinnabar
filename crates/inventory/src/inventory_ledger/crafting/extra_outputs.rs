@@ -7,7 +7,6 @@ use protocol::{
     CraftResult, ItemRegistryEntry, NetworkItemStack, RecipeHandle, RecipeOutput,
     StackRequestAction,
 };
-use sha2::{Digest, Sha256};
 
 use super::super::cells::{Cell, Held};
 use super::super::overlay::DeltaGroup;
@@ -44,15 +43,10 @@ pub(in crate::inventory_ledger) fn created_stack(
     count: u16,
     request_id: i32,
 ) -> NetworkItemStack {
-    let user_data = output.user_data.bytes();
     NetworkItemStack {
-        network_id: output.network_id,
-        metadata: u32::from(output.aux),
         stack_network_id: request_id,
         count,
-        nbt_digest: Sha256::digest(&user_data).into(),
-        block_runtime_id: i32::from_ne_bytes(output.block_runtime_id.to_ne_bytes()),
-        extra_data: user_data,
+        ..output.stack()
     }
 }
 
