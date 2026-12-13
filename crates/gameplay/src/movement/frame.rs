@@ -590,8 +590,7 @@ impl LocomotionState {
             }
         }
         if frame.blocked.is_none() {
-            movement_effects.frame_remainder =
-                Some(simulation_clock::TICK_DURATION.mul_f64(f64::from(physics.tick_alpha())));
+            movement_effects.frame_remainder = Some(physics.tick_remainder());
         }
         true
     }

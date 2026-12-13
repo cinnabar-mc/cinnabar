@@ -27,6 +27,12 @@ impl HoverSender {
         mut send: impl FnMut(protocol::Packet) -> Result<(), E>,
     ) -> Result<(), E> {
         let tick = identity.tick.get();
+        // A correction replayed a tick whose hover was admitted from geometry it retired.
+        if self.last.is_some_and(|last| {
+            tick <= last.tick.get() && last.reanchor_epoch != identity.reanchor_epoch
+        }) {
+            self.admitted = EntityHover::default();
+        }
         // A despawn retires the saved pick, so the retry reports the current one.
         let retry = self.pending.take().filter(|(old, report)| {
             *old == identity && report.snapshot.actor.is_none_or(|actor| live(world, actor))
@@ -37,12 +43,6 @@ impl HoverSender {
         else {
             return Ok(());
         };
-        // A correction replayed a tick whose hover was admitted from geometry it retired.
-        if self.last.is_some_and(|last| {
-            tick <= last.tick.get() && last.reanchor_epoch != identity.reanchor_epoch
-        }) {
-            self.admitted = EntityHover::default();
-        }
         self.admitted
             .send_tick(
                 identity.session_generation,

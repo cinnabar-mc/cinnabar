@@ -326,6 +326,49 @@ fn entity_hover_retries_before_equipment_and_input_without_repeating() {
     }
 }
 
+/// A replayed tick with no report of its own still retires the hover admitted before the reset.
+#[test]
+fn entity_hover_reports_again_after_a_multi_tick_replay() {
+    let (mut app, mut captured) = retry_app();
+    actor_use_tests::spawn(app.world_mut(), 7.5);
+    retry_without_tick(&mut app);
+    captured.drain();
+    retry_counts(app.world_mut(), 8, 1);
+    ticks(app.world_mut(), 103, 105);
+    retry_leave_capacity(&app, 1);
+    app.world_mut().run_schedule(Update);
+    let old = attack_hit_position_tests::picked_point(app.world());
+    assert_eq!(
+        captured
+            .drain()
+            .iter()
+            .filter_map(entity_hover)
+            .collect::<Vec<_>>(),
+        [(99, Some(old))]
+    );
+
+    attack_hit_position_tests::move_actor(app.world_mut(), [None, None, Some(7.8)], 1);
+    app.world_mut()
+        .run_system_cached(crate::melee::complete_melee_actor_frame)
+        .unwrap();
+    let moved = attack_hit_position_tests::picked_point(app.world());
+    assert_ne!(old, moved);
+    app.world_mut()
+        .resource_mut::<MovementTicker>()
+        .reset(7, 102, [4.5, 2.620_01, 8.5]);
+    ticks(app.world_mut(), 103, 105);
+    retry_without_tick(&mut app);
+    let packets = captured.drain();
+    assert_eq!(
+        packets.iter().filter_map(entity_hover).collect::<Vec<_>>(),
+        [(99, Some(moved))]
+    );
+    assert_eq!(
+        retry_events(&packets),
+        [RetryEvent::Input(103), RetryEvent::Input(104)]
+    );
+}
+
 #[test]
 fn entity_hover_retry_does_not_report_a_despawned_actor() {
     let (mut app, mut captured) = retry_app();
