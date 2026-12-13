@@ -60,12 +60,15 @@ impl HoverSender {
     }
 }
 
+/// A new spawn can reuse both actor IDs before the queue drains.
 fn live(world: &ClientWorld, actor: HoveredActor) -> bool {
     world.stream.as_ref().is_some_and(|stream| {
-        stream
-            .authority()
-            .actor(actor.runtime_id)
-            .is_some_and(|current| current.unique_id == actor.unique_id)
+        let world = stream.authority();
+        let id = actor.identity.runtime_id;
+        world.actor_lifetime(id) == Some(actor.identity)
+            && world
+                .actor(id)
+                .is_some_and(|current| current.unique_id == actor.unique_id && !current.status.dead)
     })
 }
 

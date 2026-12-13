@@ -103,7 +103,9 @@ pub fn advance_actor_motion(
         state.actor_clock.reset();
     }
     let step = if let Some((ticks, remainder)) = simulation_step {
-        state.actor_clock.set_step(ticks, remainder.as_nanos())
+        state
+            .actor_clock
+            .set_step(ticks, remainder.as_nanos(), delta)
     } else {
         state.actor_clock.advance(delta)
     };

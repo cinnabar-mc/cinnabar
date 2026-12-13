@@ -106,6 +106,11 @@ fn remote_actor_motion_keeps_the_partial_tick_when_prediction_pauses() {
         (false, 9, 1, 0.0),
         (false, 25, 0, 0.5),
         (true, 25, 1, 0.0),
+        (false, 25, 1, 0.0),
+        (false, 40, 0, 0.8),
+        (true, 20, 1, 0.2),
+        (false, 5, 0, 0.3),
+        (true, 5, 0, 0.4),
     ] {
         world
             .resource_mut::<MovementTicker>()

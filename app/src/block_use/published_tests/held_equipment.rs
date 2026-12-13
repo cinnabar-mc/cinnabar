@@ -371,28 +371,34 @@ fn entity_hover_reports_again_after_a_multi_tick_replay() {
 
 #[test]
 fn entity_hover_retry_does_not_report_a_despawned_actor() {
-    let (mut app, mut captured) = retry_app();
-    actor_use_tests::spawn(app.world_mut(), 7.5);
-    retry_without_tick(&mut app);
-    captured.drain();
-    retry_counts(app.world_mut(), 8, 1);
-    ticks(app.world_mut(), 103, 104);
-    retry_leave_capacity(&app, 0);
-    app.world_mut().run_schedule(Update);
-    captured.drain();
-    actor_use_tests::remove(app.world_mut());
-    retry_without_tick(&mut app);
-    let packets = captured.drain();
-    assert_eq!(
-        retry_events(&packets),
-        [RetryEvent::Main(8), RetryEvent::Input(103)]
-    );
-    assert!(
-        packets
-            .iter()
-            .filter_map(entity_hover)
-            .all(|(id, _)| id != 99)
-    );
+    for respawn in [false, true] {
+        let (mut app, mut captured) = retry_app();
+        actor_use_tests::spawn(app.world_mut(), 7.5);
+        retry_without_tick(&mut app);
+        captured.drain();
+        retry_counts(app.world_mut(), 8, 1);
+        ticks(app.world_mut(), 103, 104);
+        retry_leave_capacity(&app, 0);
+        app.world_mut().run_schedule(Update);
+        captured.drain();
+        actor_use_tests::remove(app.world_mut());
+        if respawn {
+            // Reuse both IDs outside the pick ray's reach.
+            actor_use_tests::spawn(app.world_mut(), 1.5);
+        }
+        retry_without_tick(&mut app);
+        let packets = captured.drain();
+        assert_eq!(
+            retry_events(&packets),
+            [RetryEvent::Main(8), RetryEvent::Input(103)]
+        );
+        assert!(
+            packets
+                .iter()
+                .filter_map(entity_hover)
+                .all(|(id, _)| id != 99)
+        );
+    }
 }
 
 #[test]
