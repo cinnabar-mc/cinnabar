@@ -32,7 +32,10 @@ pub const UNAVAILABLE_MESSAGE: &str = concat!(
 );
 
 /// The player guide with step-by-step fixes for every platform.
-pub const HELP_URL: &str = concat!(repository_url!(), "/blob/main/docs/audio-troubleshooting.md");
+pub const HELP_URL: &str = concat!(
+    repository_url!(),
+    "/blob/main/docs/audio-troubleshooting.md"
+);
 
 /// Raises one toast per sustained output outage.
 #[derive(Debug, Default)]
