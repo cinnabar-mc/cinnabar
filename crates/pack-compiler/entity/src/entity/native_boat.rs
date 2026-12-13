@@ -327,14 +327,16 @@ pub(super) fn complete_bindings(
         {
             aliases.insert("default".into(), json!("entity"));
         }
-        aliases.insert(WATER_HOLE.into(), json!(WATER_HOLE));
+        if !authored_geometry {
+            aliases.insert(WATER_HOLE.into(), json!(WATER_HOLE));
+        }
         let controller = format!("{CONTROLLER}.{stem}");
         description.insert("render_controllers".into(), json!([controller]));
         documents.push(encode_document(
             unused_source_path(format!("entity/_cinnabar/{stem}.json"), payloads),
             value,
         )?);
-        replaced.push((key, controller, woods));
+        replaced.push((key, controller, woods, !authored_geometry));
     }
     if replaced.is_empty() {
         return Ok(0);
@@ -342,7 +344,11 @@ pub(super) fn complete_bindings(
     // Each entity's controller names only that entity's own texture aliases.
     let controllers: serde_json::Map<String, Value> = replaced
         .iter()
-        .map(|(_, controller, woods)| {
+        .map(|(_, controller, woods, water_hole)| {
+            let mut materials = vec![json!({ "*": "Material.default" })];
+            if *water_hole {
+                materials.push(json!({ (WATER_HOLE): format!("Material.{WATER_HOLE}") }));
+            }
             (
                 controller.clone(),
                 json!({
@@ -350,10 +356,7 @@ pub(super) fn complete_bindings(
                     "geometry": format!(
                         "query.variant == {RAFT_VARIANT} ? Geometry.raft : Geometry.default"
                     ),
-                    "materials": [
-                        { "*": "Material.default" },
-                        { (WATER_HOLE): format!("Material.{WATER_HOLE}") },
-                    ],
+                    "materials": materials,
                     "textures": ["Array.woods[query.variant]"],
                 }),
             )

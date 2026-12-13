@@ -727,6 +727,28 @@ fn a_riders_blended_layers_draw_before_the_closing_mask() {
     assert_eq!(drawn_order(world), (vec![], vec![2, 0, 3, 1]));
 }
 
+/// Vanilla draws a boat's hull before its water hole, so a blended hull draws before its own
+/// mask while other blended actors keep their distance order.
+#[test]
+fn a_masked_actors_blended_layers_draw_before_its_closing_mask() {
+    let mut app = render_app();
+    let world = app.sub_app_mut(RenderApp).world_mut();
+    let mut frame = frame(&[true, true, false]);
+    close(&mut frame, 2);
+    Arc::make_mut(&mut frame.rig.manifest)[2]
+        .identity
+        .runtime_id = 10;
+    for (instance, z) in Arc::make_mut(&mut frame.rig.instances)
+        .iter_mut()
+        .zip([-2.0, -100.0, 0.0])
+    {
+        instance.world_from_actor[2][3] = z;
+    }
+    world.insert_resource(frame);
+    world.run_schedule(Render);
+    assert_eq!(drawn_order(world), (vec![], vec![0, 2, 1]));
+}
+
 #[test]
 fn actor_instances_and_both_bone_endpoints_take_one_pool_lock() {
     use crate::upload_staging::BufferUploadStaging;

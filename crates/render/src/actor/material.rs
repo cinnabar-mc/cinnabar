@@ -9,9 +9,9 @@ pub(crate) const LATE_DISSOLVE_COLOR: u32 = 1 << 31;
 /// Renderer-only routing for a closing depth-only layer, which must follow all opaque geometry.
 pub(crate) const CLOSING_MASK: u32 = 1 << 30;
 
-/// Renderer-only routing for a sorted layer of an actor riding one with a closing mask. Vanilla
-/// draws every actor before any water hole, so these layers draw before the masks and are never
-/// cut by their vehicle's.
+/// Renderer-only routing for a sorted layer of an actor with a closing mask or riding one.
+/// Vanilla draws every actor before any water hole, so these layers draw before the masks and
+/// are never cut by their own or their vehicle's.
 pub(crate) const BEFORE_CLOSING_MASKS: u32 = 1 << 29;
 
 /// Additive blending: `source * factor + destination` for colour and alpha.

@@ -72,8 +72,8 @@ fn owner(identity: ActorRenderIdentity) -> ActorRenderIdentity {
     }
 }
 
-/// Routes closing depth-only layers out of the opaque pass, and the sorted layers of
-/// `closing_mask_riders` ahead of them.
+/// Routes closing depth-only layers out of the opaque pass, and ahead of them the other sorted
+/// layers of their actors and of `closing_mask_riders`.
 /// Leaves ordinary dissolve pairs opaque and routes color with an owner's sorted depth mask.
 /// The sorted draw plan keeps each marked color adjacent to its depth mask.
 pub(super) fn instances(
@@ -82,28 +82,32 @@ pub(super) fn instances(
     rasters: &[render_api::render_state::RenderState],
     closing_mask_riders: &[u64],
 ) {
-    route_closing_layers(output, manifest, rasters);
-    if !closing_mask_riders.is_empty() {
-        for (instance, entry) in output.iter_mut().zip(manifest) {
-            if closing_mask_riders.contains(&entry.identity.runtime_id)
-                && instance.material & crate::actor::material::CLOSING_MASK == 0
-                && super::phase::sorted(
-                    instance.material,
-                    &crate::actor::material::instance_raster(rasters, instance),
-                )
-            {
-                instance.material |= crate::actor::material::BEFORE_CLOSING_MASKS;
-            }
+    let masked = route_closing_layers(output, manifest, rasters);
+    if masked.is_empty() {
+        return;
+    }
+    for (instance, entry) in output.iter_mut().zip(manifest) {
+        let runtime_id = entry.identity.runtime_id;
+        if (masked.contains(&runtime_id) || closing_mask_riders.contains(&runtime_id))
+            && instance.material & crate::actor::material::CLOSING_MASK == 0
+            && super::phase::sorted(
+                instance.material,
+                &crate::actor::material::instance_raster(rasters, instance),
+            )
+        {
+            instance.material |= crate::actor::material::BEFORE_CLOSING_MASKS;
         }
     }
 }
 
-/// Marks closing masks and the dissolve colour layers that follow a sorted depth mask.
+/// Marks closing masks and the dissolve colour layers that follow a sorted depth mask, and
+/// returns the runtime ids of the actors with a closing mask.
 fn route_closing_layers(
     output: &mut [ActorGpuInstance],
     manifest: &[ActorDrawManifestEntry],
     rasters: &[render_api::render_state::RenderState],
-) {
+) -> BTreeSet<u64> {
+    let mut masked = BTreeSet::new();
     for (instance, entry) in output.iter_mut().zip(manifest) {
         if entry.identity.layer == render_model::ACTOR_LAYER_CLOSING_MASK
             && crate::actor::material::closes_with_depth_only(
@@ -112,6 +116,7 @@ fn route_closing_layers(
             )
         {
             instance.material |= crate::actor::material::CLOSING_MASK;
+            masked.insert(entry.identity.runtime_id);
         }
     }
     let late: BTreeSet<_> = output
@@ -128,7 +133,7 @@ fn route_closing_layers(
         .map(|(_, entry)| owner(entry.identity))
         .collect();
     if late.is_empty() {
-        return;
+        return masked;
     }
     for (instance, entry) in output.iter_mut().zip(manifest) {
         if instance.material & assets::EntityRenderMaterialState::KIND_MASK
@@ -138,4 +143,5 @@ fn route_closing_layers(
             instance.material |= crate::actor::material::LATE_DISSOLVE_COLOR;
         }
     }
+    masked
 }
