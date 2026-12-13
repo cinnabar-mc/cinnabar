@@ -1890,7 +1890,7 @@ acceptance still covers authenticated
 server/Realm/friend-world joins, transfers, reconnect/disconnect, account switching,
 presence, invites and required-pack failures. Preserve transport/session identity
 and keep actual account details out of captures and reports published with PRs.
-If ICE fails to connect or closes during signed-in addressed setup before trust or login,
+If ICE fails to connect or closes while a signed-in addressed join sets up NetherNet,
 the join tries RakNet once at the same address. Parity and live acceptance of this
 recovery remain unverified.
 Signed-in addressed NetherNet joins, and transfers from any signed-in target, gather ICE
