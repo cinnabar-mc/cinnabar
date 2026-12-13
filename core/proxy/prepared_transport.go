@@ -99,8 +99,8 @@ type askedTrust struct {
 	asked bool
 }
 
-// TrustServer records that the server proved an identity, after which the join must not leave
-// NetherNet even when a redial after a slow answer fails ICE.
+// TrustServer records that the player was asked to trust the server's identity, after which the
+// join must not leave NetherNet even when a redial after a slow answer fails ICE.
 func (trust *askedTrust) TrustServer(ctx context.Context, url string, key *ecdsa.PublicKey) (bool, error) {
 	trust.asked = true
 	return trust.ServerTrust.TrustServer(ctx, url, key)
