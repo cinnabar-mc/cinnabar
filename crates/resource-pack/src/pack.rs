@@ -356,19 +356,6 @@ impl ValidatedPackStack {
             fingerprint: OnceLock::new(),
         })
     }
-
-    /// `upper` reading from the copies of its archives that `self` holds as its top layers, as
-    /// a stack composed over `upper`, or one with the same contents, does.
-    #[must_use]
-    pub fn top_layers_of(&self, upper: &Self) -> Self {
-        let start = self.packs.len().saturating_sub(upper.packs.len());
-        Self {
-            packs: self.packs[start..].into(),
-            rejections: upper.rejections.clone(),
-            fingerprint: upper.fingerprint.clone(),
-        }
-    }
-
     /// Admitted layers, lowest precedence first.
     #[must_use]
     pub fn packs(&self) -> &[ValidatedPack] {
