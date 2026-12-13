@@ -424,13 +424,25 @@ fn a_denied_freelook_stops_while_held_and_resumes_when_allowed() {
         .init_resource::<Time>()
         .init_resource::<look::LookSmoother>()
         .add_systems(Update, drive);
+    let freelook_key = semantic_input::ControlSettings::builtin()
+        .bindings()
+        .iter()
+        .find_map(|binding| match binding.chord.control {
+            semantic_input::PhysicalControl::KeyboardUsage(key)
+                if binding.action == Action::Freelook =>
+            {
+                Some(key)
+            }
+            _ => None,
+        })
+        .expect("Freelook has a default key");
     let mut router = SemanticInputRouter::default();
     for (sequence, denied) in [(1, false), (2, true), (3, false)] {
         router
             .route(DeviceFrame {
                 keyboard_mouse: Some(KeyboardMouseFrame {
                     activity_sequence: sequence,
-                    keys: vec![0x09],
+                    keys: vec![freelook_key],
                     ..Default::default()
                 }),
                 ..Default::default()
