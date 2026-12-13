@@ -112,6 +112,7 @@ fn picks_read_the_steered_boat_this_frame_predicts() {
         &mut state,
         Some(&mut stream),
         std::time::Duration::from_millis(60),
+        None,
         Some(LocalVehicleFeed {
             runtime_id: BOAT,
             revision: VehicleRevision::default(),

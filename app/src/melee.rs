@@ -14,7 +14,7 @@ use client_runtime::network::NetworkHandle;
 use semantic_input::Action;
 
 pub(crate) mod crosshair;
-mod hover;
+pub(crate) mod hover;
 pub(crate) mod ordered;
 mod requested_breaks;
 pub(crate) mod server_swings;
@@ -48,8 +48,7 @@ pub(crate) struct MeleeTarget {
     pub(crate) attack: Option<crosshair::ResolvedTarget>,
     /// What this frame's ray found, whether or not an attack may press on it.
     pub(crate) crosshair: Option<gameplay::melee::Crosshair>,
-    pub(crate) hover: Option<(u64, gameplay::entity_hover::HoverSnapshot)>,
-    pub(crate) hover_capture: Option<protocol::capture::PickState>,
+    hover: Option<hover::HoverReport>,
 }
 
 impl MeleeTarget {
@@ -141,7 +140,6 @@ pub(crate) fn prepare_melee(
     }
     target.attack = None;
     target.hover = None;
-    target.hover_capture = None;
     target
         .frames
         .publish(&context, movement.position_authority_identity().1);
@@ -158,14 +156,14 @@ pub(crate) fn prepare_melee(
         let first_tick = movement
             .completed_tick()
             .saturating_sub((context.effects.recent_tick_count() as u64).saturating_sub(1));
-        target.hover_capture = picked.capture;
-        target.hover = Some((
+        target.hover = Some(hover::HoverReport {
             first_tick,
-            gameplay::entity_hover::HoverSnapshot {
+            capture: picked.capture,
+            snapshot: gameplay::entity_hover::HoverSnapshot {
                 actor: picked.hover,
                 held_item: hover::held_item_key(&player_runtime, &context.client_world),
             },
-        ));
+        });
     }
     let item_timing = selected_attack_timing(&player_runtime, &context.client_world);
     swings.sync_ticks_for_item(

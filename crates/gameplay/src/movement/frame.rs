@@ -589,6 +589,9 @@ impl LocomotionState {
                 return false;
             }
         }
+        if frame.blocked.is_none() {
+            movement_effects.frame_remainder = Some(physics.tick_remainder());
+        }
         true
     }
 

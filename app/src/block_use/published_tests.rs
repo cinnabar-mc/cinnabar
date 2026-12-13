@@ -114,7 +114,7 @@ mod brush_tests;
 mod edit_marker_tests;
 
 /// Builds a fully known air column for interaction rays and their shape halo.
-fn empty_column(x: i32, z: i32) -> protocol::WorldEvent {
+pub(crate) fn empty_column(x: i32, z: i32) -> protocol::WorldEvent {
     let mut payload = vec![1, 2];
     payload.extend(std::iter::repeat_n(
         0xff,
