@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/df-mc/go-nethernet"
@@ -23,7 +25,7 @@ func (f setupFailure) DialContextIdentityProvider(context.Context, string, strin
 	return nil, f.fail()
 }
 
-func TestAddressedICEClosedReachesSameServer(t *testing.T) {
+func TestAddressedICEFailureReachesSameServer(t *testing.T) {
 	listener, err := raknet.Listen("127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -36,7 +38,7 @@ func TestAddressedICEClosedReachesSameServer(t *testing.T) {
 		Network:  remoteServerNetwork(slog.New(slog.DiscardHandler), nil, nil),
 		address:  address,
 		done:     done,
-		selected: setupFailure{fail: func() error { return errors.New(iceClosed) }},
+		selected: setupFailure{fail: func() error { return fmt.Errorf("setup: %w", nethernet.ErrICEConnectFailed) }},
 	}
 	conn, err := prepared.DialContextIdentityProvider(t.Context(), address, "token", nil, "issuer")
 	if err != nil {
@@ -48,21 +50,30 @@ func TestAddressedICEClosedReachesSameServer(t *testing.T) {
 	}
 }
 
+type trustAnswer bool
+
+func (answer trustAnswer) TrustServer(context.Context, string, *ecdsa.PublicKey) (bool, error) {
+	return bool(answer), nil
+}
+
 func TestAddressedICERecoveryBoundaries(t *testing.T) {
-	const address = "127.0.0.1:19132"
-	closed := errors.New(iceClosed)
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer server.Close()
+	address := server.Listener.Addr().String()
+	iceFailed := fmt.Errorf("setup: %w", nethernet.ErrICEConnectFailed)
 	for _, tc := range []struct {
-		name      string
-		err       error
-		cancel    bool
-		wantDials int
+		name                       string
+		err                        error
+		cancel, checkTrust, accept bool
+		wantDials                  int
 	}{
-		{name: "typed failure", err: fmt.Errorf("setup: %w", nethernet.ErrICEConnectFailed), wantDials: 1},
-		{name: "leave", err: closed, cancel: true},
-		{name: "decline", err: minecraft.ErrServerNotTrusted},
+		{name: "typed failure", err: iceFailed, wantDials: 1},
+		{name: "leave", err: iceFailed, cancel: true},
+		{name: "slow trust redial", err: iceFailed, checkTrust: true, accept: true},
+		{name: "decline", err: minecraft.ErrServerNotTrusted, checkTrust: true},
+		{name: "ICE closed", err: errors.New("nethernet: ICE transport entered unrecoverable state: closed")},
 		{name: "ordinary close", err: net.ErrClosed},
 		{name: "rejection", err: minecraft.DisconnectError("server full")},
-		{name: "signaling error", err: fmt.Errorf("signal offer: %w", closed)},
 		{name: "authentication", err: errors.New("identity refused")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -70,7 +81,7 @@ func TestAddressedICERecoveryBoundaries(t *testing.T) {
 			defer cancel()
 			directErr := errors.New("direct unavailable")
 			dials := 0
-			network := remoteServerNetwork(slog.New(slog.DiscardHandler), nil, nil)
+			network := remoteServerNetwork(slog.New(slog.DiscardHandler), trustAnswer(tc.accept), nil)
 			network.RakNet.UpstreamDialer = transportDialerFunc(func(ctx context.Context, _, target string) (net.Conn, error) {
 				dials++
 				if _, bounded := ctx.Deadline(); !bounded || target != address {
@@ -78,26 +89,27 @@ func TestAddressedICERecoveryBoundaries(t *testing.T) {
 				}
 				return nil, directErr
 			})
-			done := make(chan struct{})
-			close(done)
-			prepared := preparedTransport{
-				Network: network,
-				address: address,
-				done:    done,
-				selected: setupFailure{fail: func() error {
-					if tc.cancel {
-						cancel()
+			prepared := newPreparedTransport(ctx, network, address)
+			defer prepared.finish(false)
+			<-prepared.done
+			httpDial, ok := prepared.selected.(minecraft.NetherNetHTTP)
+			if !ok {
+				t.Fatalf("selected %T, want HTTP", prepared.selected)
+			}
+			prepared.selected = setupFailure{fail: func() error {
+				if tc.cancel {
+					cancel()
+				}
+				if tc.checkTrust {
+					if ok, err := httpDial.ServerTrust.TrustServer(ctx, address, nil); err != nil || ok != tc.accept {
+						t.Fatalf("trust = %v, %v", ok, err)
 					}
-					return tc.err
-				}},
-			}
-			want := tc.err
-			if tc.wantDials > 0 {
-				want = directErr
-			}
-			_, err := prepared.DialContextIdentityProvider(ctx, address, "token", nil, "issuer")
-			if !errors.Is(err, want) || dials != tc.wantDials {
-				t.Fatalf("err %v, direct dials %d", err, dials)
+				}
+				return tc.err
+			}}
+			conn, err := prepared.DialContextIdentityProvider(ctx, address, "token", nil, "issuer")
+			if conn != nil || !errors.Is(err, tc.err) || dials != tc.wantDials || errors.Is(err, directErr) != (tc.wantDials > 0) {
+				t.Fatalf("conn %T, err %v, direct dials %d", conn, err, dials)
 			}
 		})
 	}

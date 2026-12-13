@@ -19,6 +19,7 @@ import (
 type preparedTransport struct {
 	minecraft.Network
 	selected  minecraft.Network // the transport chosen for address, set before done closes
+	trust     askedTrust
 	address   string
 	cancel    context.CancelFunc
 	done      chan struct{}
@@ -41,6 +42,9 @@ func newPreparedTransport(ctx context.Context, network minecraft.Network, addres
 		}()
 		prepared.selected = network
 		if addressed, ok := network.(addressedServerNetwork); ok {
+			if addressed.ServerTrust != nil {
+				prepared.trust.ServerTrust, addressed.ServerTrust = addressed.ServerTrust, &prepared.trust
+			}
 			selectionDone := joinprofile.Stage(ctx, "transport_selection")
 			if prepared.selected, prepared.err = addressed.Select(ctx, address); prepared.err != nil {
 				selectionDone()
@@ -78,19 +82,28 @@ func (prepared *preparedTransport) DialContextIdentityProvider(ctx context.Conte
 	if dialer, ok := prepared.selected.(identityProviderDialer); ok {
 		conn, err := dialer.DialContextIdentityProvider(ctx, address, token, key, identityProvider)
 		addressed, ok := prepared.Network.(addressedServerNetwork)
-		if !ok || conn != nil || ctx.Err() != nil || !iceSetupFailed(err) {
+		if !ok || conn != nil || ctx.Err() != nil || prepared.trust.asked || !errors.Is(err, nethernet.ErrICEConnectFailed) {
 			return conn, err
 		}
-		return dialTransport(ctx, addressed.RakNet, address)
+		direct, directErr := dialTransport(ctx, addressed.RakNet, address)
+		if directErr != nil {
+			return nil, errors.Join(err, directErr)
+		}
+		return direct, nil
 	}
 	return prepared.handOff(ctx, address)
 }
 
-const iceClosed = "nethernet: ICE transport entered unrecoverable state: closed"
+type askedTrust struct {
+	minecraft.ServerTrust
+	asked bool
+}
 
-// iceSetupFailed accepts the untyped ICE close only as the entire setup error.
-func iceSetupFailed(err error) bool {
-	return errors.Is(err, nethernet.ErrICEConnectFailed) || err != nil && err.Error() == iceClosed
+// TrustServer records that the server proved an identity, after which the join must not leave
+// NetherNet even when a redial after a slow answer fails ICE.
+func (trust *askedTrust) TrustServer(ctx context.Context, url string, key *ecdsa.PublicKey) (bool, error) {
+	trust.asked = true
+	return trust.ServerTrust.TrustServer(ctx, url, key)
 }
 
 type identityProviderDialer interface {
