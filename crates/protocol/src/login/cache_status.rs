@@ -95,7 +95,8 @@ impl CacheStatusOutbox {
         (!packet.missing_ids.is_empty() || !packet.found_ids.is_empty()).then_some(packet)
     }
 
-    /// Retires pre-admission statuses and the deadline when the actual session epoch changes.
+    /// Retires pre-admission statuses, the deadline and any startup wait when the actual session
+    /// epoch changes.
     pub(super) fn reset(&mut self) {
         self.epoch = self
             .epoch
@@ -104,7 +105,7 @@ impl CacheStatusOutbox {
         self.missing = VecDeque::new();
         self.have = VecDeque::new();
         self.deadline = None;
-        self.end_startup_wait();
+        self.startup = StartupCache::Idle;
         self.progress.wake();
     }
 

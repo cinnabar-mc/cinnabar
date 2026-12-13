@@ -519,8 +519,11 @@ acceptance remain incomplete; see the [backend contract](crates/render/src/frame
   On a cold first column, an unanswered cache miss can block initialization when
   the server defers bodies until the client initializes. After the cache recovery
   interval the writer can send the one-shot loading completion while presentation
-  and movement still wait for terrain. This timing is provisional and remains
-  unverified for parity.
+  and movement still wait for terrain. A dimension change restarts that wait, and
+  only an answer that completes a column ends it. The interval starts when the miss is
+  selected rather than flushed, and a decode backlog delays the answer that ends it,
+  so a stalled writer or reader can still initialize early. This timing is provisional
+  and remains unverified for parity.
   Sparse startup can complete without a publisher update after terrain decodes, stream
   and render work drain, and a later GPU frame completes. Empty-world initialization is
   verified; complete server-form and gameplay acceptance remains open.
