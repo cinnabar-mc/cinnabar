@@ -32,6 +32,8 @@ pub struct NetworkConfig {
     pub actor_artwork: Option<render_model::ActorArtworkPages>,
     /// The carrier catalog initial server UI resolves against on the worker.
     pub ui_catalog: Option<std::sync::Arc<json_ui::Catalog>>,
+    /// The player's active packs as the join starts.
+    pub globals: Option<std::sync::Arc<resource_pack::ValidatedPackStack>>,
     /// Where an opted-in packet capture goes by default.
     pub log_dir: PathBuf,
     /// The Record network session setting as the session starts.
@@ -53,6 +55,7 @@ pub fn spawn_network(
         session_generation: config.session_generation,
         actor_artwork: config.actor_artwork,
         ui_catalog: config.ui_catalog,
+        globals: config.globals,
         physical_memory_bytes: launcher_host::memory::physical_bytes(),
     };
     client_session::spawn_network(

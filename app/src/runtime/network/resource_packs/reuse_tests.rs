@@ -783,6 +783,7 @@ fn leaving_releases_all_decoded_outputs_but_keeps_the_archives() {
         dependencies: _,
         terrain_identity: _,
         admission: _,
+        server_packs: _,
         inputs: _,
         fancy_graphics: _,
         property_defaults: _,

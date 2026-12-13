@@ -35,6 +35,8 @@ pub struct PackApplication {
     /// Inert metadata only; accepting a pack does not authorize execution.
     pub(crate) extension_marker: Option<Arc<[u8]>>,
     pub(crate) admission: PackAdmission,
+    /// The server's own layers when a join compiled the player's packs into `admission` too.
+    pub(super) server_packs: Option<Arc<resource_pack::ValidatedPackStack>>,
     pub(super) inputs: Arc<pack_runtime::PackInputs>,
     /// Graphics mode used to resolve this application's materials.
     pub(super) fancy_graphics: bool,
@@ -65,6 +67,7 @@ impl Default for PackApplication {
             terrain_identity: [0; 32],
             extension_marker: None,
             admission: PackAdmission::None,
+            server_packs: None,
             inputs: Arc::default(),
             fancy_graphics: pack_runtime::graphics::fancy_graphics(),
             server_lang: None,
@@ -85,6 +88,13 @@ impl Default for PackApplication {
 }
 
 impl PackApplication {
+    /// The server's admitted stack, without any of the player's packs.
+    pub(super) fn server_admission(&self) -> PackAdmission {
+        self.server_packs
+            .clone()
+            .map_or_else(|| self.admission.clone(), PackAdmission::Validated)
+    }
+
     /// Resolves initial pack UI on the session worker before its first frame can use it.
     pub(super) fn prepare_ui_catalog(&mut self, base: Option<&Arc<json_ui::Catalog>>) {
         if let Some((source, base)) = self.server_ui.as_ref().zip(base) {
@@ -133,11 +143,29 @@ impl PackApplication {
 #[cfg(test)]
 use pack_runtime::required_packs_applied;
 
-/// The carrier snapshots a join's presentation is prepared over on the session worker.
+/// The carrier snapshots and player packs a join's presentation is prepared over on the session
+/// worker.
 #[derive(Clone, Copy, Default)]
 pub(super) struct JoinBases<'a> {
     pub(super) actor_artwork: Option<&'a render_model::ActorArtworkPages>,
     pub(super) ui_catalog: Option<&'a Arc<json_ui::Catalog>>,
+    /// The player's active packs, which lie below the server's.
+    pub(super) globals: Option<&'a resource_pack::ValidatedPackStack>,
+}
+
+impl JoinBases<'_> {
+    /// The player's packs below `server`'s, so the session's first frame already shows them.
+    /// `None` without any, or when both exceed the stack bounds; the reload after the join then
+    /// reports that.
+    fn compose(
+        &self,
+        server: &resource_pack::ValidatedPackStack,
+    ) -> Option<Arc<resource_pack::ValidatedPackStack>> {
+        let globals = self.globals.filter(|globals| !globals.packs().is_empty())?;
+        resource_pack::ValidatedPackStack::compose(globals, server)
+            .ok()
+            .map(Arc::new)
+    }
 }
 
 /// Prepares a validated join on idle world cores, reusing an equivalent recent stack.
@@ -153,7 +181,11 @@ pub(super) fn prepare_join(
         profile.run(|| prepare_join_with(&reuse::LATEST, preparation, game_data, cancelled, bases))
     };
     #[cfg(not(target_arch = "wasm32"))]
-    if preparation.has_packs() {
+    if preparation.has_packs()
+        || bases
+            .globals
+            .is_some_and(|globals| !globals.packs().is_empty())
+    {
         return chunk_pipeline::on_idle_world_cores(prepare);
     }
     prepare()
@@ -168,19 +200,37 @@ fn prepare_join_with(
     bases: JoinBases<'_>,
 ) -> Option<Result<PackApplication, pack_runtime::RequiredPackRejected>> {
     let environment = reuse::CompileEnvironment::current();
+    let server = match &preparation.admission {
+        PackAdmission::None => {
+            resource_pack::validate_handoff(protocol::ResourcePackHandoff::default())
+        }
+        PackAdmission::Validated(stack) => Arc::clone(stack),
+    };
+    let composed = bases.compose(&server);
     let packs = preparation.prepare_application(
-        |preparation| match &preparation.admission {
-            PackAdmission::None => Some(PackApplication {
-                inputs: Arc::clone(&preparation.inputs),
-                ..Default::default()
-            }),
-            PackAdmission::Validated(stack) => reuse::compile_reusing(
+        |preparation| {
+            let stack = match (&composed, &preparation.admission) {
+                (Some(stack), _) | (None, PackAdmission::Validated(stack)) => Arc::clone(stack),
+                (None, PackAdmission::None) => {
+                    return Some(PackApplication {
+                        inputs: Arc::clone(&preparation.inputs),
+                        ..Default::default()
+                    });
+                }
+            };
+            let mut packs = reuse::compile_reusing(
                 kept,
-                Arc::clone(stack),
+                stack,
                 Arc::clone(&preparation.inputs),
                 &environment,
                 cancelled,
-            ),
+            )?;
+            if composed.is_some() {
+                (packs.extension_marker, packs.property_defaults) =
+                    server_facts(&LayeredPackView::new(Arc::clone(&server)));
+                packs.server_packs = Some(Arc::clone(&server));
+            }
+            Some(packs)
         },
         |packs| {
             packs.item_components =
@@ -575,14 +625,7 @@ fn compile_application(
         Some(old) if !changes.contents => {
             (old.extension_marker.clone(), old.property_defaults.clone())
         }
-        _ => (
-            view.read_capped(
-                server_experience::policy::MARKER_PATH,
-                server_experience::policy::MAX_MARKER_BYTES as u64,
-            )
-            .map(Arc::from),
-            super::entity_pack::pack_property_defaults(&view),
-        ),
+        _ => server_facts(&view),
     };
     Some(PackApplication {
         registries: None,
@@ -602,10 +645,30 @@ fn compile_application(
         server_sounds,
         aim_assist_textures,
         admission: PackAdmission::Validated(stack),
+        server_packs: None,
         block_overlay,
         dependencies: Arc::new(dependencies),
         terrain_identity,
     })
+}
+
+/// What only a server may declare through its packs: its experience marker and its entities'
+/// property defaults.
+#[allow(clippy::type_complexity)]
+fn server_facts(
+    view: &LayeredPackView,
+) -> (
+    Option<Arc<[u8]>>,
+    Vec<(Arc<str>, Vec<client_world::PropertyDefault>)>,
+) {
+    (
+        view.read_capped(
+            server_experience::policy::MARKER_PATH,
+            server_experience::policy::MAX_MARKER_BYTES as u64,
+        )
+        .map(Arc::from),
+        super::entity_pack::pack_property_defaults(view),
+    )
 }
 
 /// Separates cached terrain colors using the base pack and the block compiler's tracked reads.

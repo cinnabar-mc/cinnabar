@@ -190,10 +190,9 @@ pub(super) fn apply(
     if let Some(mut reload) = pack_reload {
         reload.begin_session(session_generation, &packs);
     }
-    resource_pack_admission.replace_for_generation(
-        session_generation,
-        std::mem::replace(&mut packs.admission, resource_pack::PackAdmission::None),
-    );
+    resource_pack_admission.replace_for_generation(session_generation, packs.server_admission());
+    packs.admission = resource_pack::PackAdmission::None;
+    packs.server_packs = None;
     #[cfg(not(target_arch = "wasm32"))]
     {
         ui_runtime.session.experiences.marker = packs.extension_marker.take();

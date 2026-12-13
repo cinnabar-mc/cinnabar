@@ -344,3 +344,99 @@ fn pack_application_clones_do_no_dependency_sized_work() {
         );
     }
 }
+
+/// A join already shows the player's packs, so its reload has no UI to swap under titles the
+/// server sent in between.
+#[test]
+fn joining_compiles_the_players_packs_below_the_servers() {
+    use crate::runtime::network::resource_packs::JoinBases;
+    use server_experience::policy::MARKER_PATH;
+
+    let catalog = Arc::new(
+        json_ui::Catalog::from_files([
+            ("ui/_global_variables.json", b"{}".as_slice()),
+            ("ui/_ui_defs.json", br#"{"ui_defs":[]}"#.as_slice()),
+        ])
+        .unwrap(),
+    );
+    let globals = super::super::pack_reload_tests::stack(&[
+        ("texts/en_US.lang", b"shared=player\nplayer=kept"),
+        ("textures/ui/player.png", b"player art"),
+        (MARKER_PATH, b"player marker"),
+    ]);
+    let server = super::super::pack_reload_tests::stack(&[
+        ("texts/en_US.lang", b"shared=server"),
+        ("ui/hud_screen.json", br#"{"namespace":"hud"}"#),
+        (MARKER_PATH, b"server marker"),
+    ]);
+    for has_server_packs in [true, false] {
+        let archives = server.packs().iter().filter(|_| has_server_packs);
+        let handoff = protocol::ResourcePackHandoff::from_archives(
+            archives
+                .map(|pack| {
+                    protocol::ResourcePackArchive::unencrypted(
+                        pack.pack_id(),
+                        "1.0.0".into(),
+                        String::new(),
+                        pack.archive_bytes().to_vec(),
+                    )
+                })
+                .collect(),
+        );
+        let game_data = protocol::GameData::default();
+        let joined = resource_packs::prepare_join(
+            &pack_runtime::prepare_session_packs(handoff, &game_data, u64::MAX),
+            &game_data,
+            &|| false,
+            JoinBases {
+                ui_catalog: Some(&catalog),
+                globals: Some(&globals),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+        let lang = joined.server_lang.as_ref().expect("the player's text");
+        assert_eq!(lang.lookup("player"), Some("kept"));
+        assert_eq!(
+            lang.lookup("shared"),
+            Some(if has_server_packs { "server" } else { "player" })
+        );
+        assert_eq!(
+            joined.extension_marker.as_deref(),
+            has_server_packs.then_some(b"server marker".as_slice()),
+            "only the server's packs may offer an experience"
+        );
+
+        let mut reload = PackReload::default();
+        reload.request_globals(globals.clone());
+        reload.begin_session(1, &joined);
+        assert_eq!(reload.server.packs().len(), usize::from(has_server_packs));
+        reload.start(
+            Arc::new(assets::RuntimeAssets::diagnostic()),
+            Some(catalog.clone()),
+            None,
+            None,
+            None,
+        );
+        let reloaded = reload
+            .pending
+            .take()
+            .unwrap()
+            .result
+            .into_inner()
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap()
+            .application;
+        assert!(Arc::ptr_eq(
+            joined.server_ui.as_ref().unwrap(),
+            reloaded.server_ui.as_ref().unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            joined.server_lang.as_ref().unwrap(),
+            reloaded.server_lang.as_ref().unwrap()
+        ));
+    }
+}
