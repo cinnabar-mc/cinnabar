@@ -1,12 +1,13 @@
 use super::*;
-use crate::{camera::publish_feature_policy, runtime::world::ClientWorld};
+use crate::{camera::publish_server_camera_facts, runtime::world::ClientWorld};
 use client_presentation::camera::FREELOOK_FEATURE;
 
 #[test]
 fn the_connected_server_denies_freelook_until_it_allows_it_or_the_connection_ends() {
     let mut app = App::new();
     app.init_resource::<CameraSettingsAuthority>()
-        .add_systems(Update, publish_feature_policy);
+        .init_resource::<client_presentation::camera::LocalPlayerDeath>()
+        .add_systems(Update, publish_server_camera_facts);
     let mut denied = |change: &dyn Fn(&mut App)| {
         change(&mut app);
         app.update();

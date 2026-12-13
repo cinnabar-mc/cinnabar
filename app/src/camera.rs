@@ -118,7 +118,7 @@ impl Plugin for FlyCameraPlugin {
                 update_cursor_capture
                     .before(client_interaction::camera::update_perspective)
                     .in_set(FlyCameraUpdateSet),
-                (publish_local_player_death, publish_feature_policy)
+                publish_server_camera_facts
                     .after(ClientFrameSet::SemanticFinalize)
                     .before(FlyCameraUpdateSet),
                 (
@@ -160,34 +160,27 @@ fn axis(positive: bool, negative: bool) -> f32 {
 #[cfg(test)]
 mod tests;
 
-/// Publishes whether the local player is dead, for the camera's death view.
-fn publish_local_player_death(
+/// Publishes the connected world's camera facts: whether the local player is dead, for the
+/// death view, and whether the server denies Freelook. Both clear when there is no connection.
+fn publish_server_camera_facts(
     world: Option<Res<crate::runtime::world::ClientWorld>>,
     mut death: ResMut<client_presentation::camera::LocalPlayerDeath>,
-) {
-    let dead = world
-        .as_deref()
-        .and_then(|world| world.stream.as_ref())
-        .and_then(|stream| stream.authority().actor(stream.local_player_runtime_id()))
-        .is_some_and(|actor| actor.status.dead);
-    death.set_if_neq(client_presentation::camera::LocalPlayerDeath(dead));
-}
-
-/// Publishes the connected server's denial of native camera features.
-fn publish_feature_policy(
-    world: Option<Res<crate::runtime::world::ClientWorld>>,
     mut settings: ResMut<client_presentation::camera::CameraSettingsAuthority>,
 ) {
-    let denied = world
+    let authority = world
         .as_deref()
         .and_then(|world| world.stream.as_ref())
-        .is_some_and(|stream| {
-            stream
-                .authority()
-                .server_policy()
-                .disabled_features
-                .contains(client_presentation::camera::FREELOOK_FEATURE)
-        });
+        .map(|stream| (stream.authority(), stream.local_player_runtime_id()));
+    let dead = authority
+        .and_then(|(authority, local_player)| authority.actor(local_player))
+        .is_some_and(|actor| actor.status.dead);
+    death.set_if_neq(client_presentation::camera::LocalPlayerDeath(dead));
+    let denied = authority.is_some_and(|(authority, _)| {
+        authority
+            .server_policy()
+            .disabled_features
+            .contains(client_presentation::camera::FREELOOK_FEATURE)
+    });
     if settings.freelook_denied() != denied {
         settings.set_freelook_denied(denied);
     }
