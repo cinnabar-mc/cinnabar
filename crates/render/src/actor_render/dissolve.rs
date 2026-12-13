@@ -1,4 +1,4 @@
-//! Routes companion color layers with their late depth mask.
+//! Routes companion color layers with their late depth mask, and closing masks after opaque draws.
 use std::{
     collections::{BTreeMap, BTreeSet},
     ops::Range,
@@ -72,6 +72,7 @@ fn owner(identity: ActorRenderIdentity) -> ActorRenderIdentity {
     }
 }
 
+/// Routes closing depth-only layers out of the opaque pass.
 /// Leaves ordinary dissolve pairs opaque and routes color with an owner's sorted depth mask.
 /// The sorted draw plan keeps each marked color adjacent to its depth mask.
 pub(super) fn instances(
@@ -79,6 +80,16 @@ pub(super) fn instances(
     manifest: &[ActorDrawManifestEntry],
     rasters: &[render_api::render_state::RenderState],
 ) {
+    for (instance, entry) in output.iter_mut().zip(manifest) {
+        if entry.identity.layer == render_model::ACTOR_LAYER_CLOSING_MASK
+            && crate::actor::material::closes_with_depth_only(
+                instance.material,
+                &crate::actor::material::instance_raster(rasters, instance),
+            )
+        {
+            instance.material |= crate::actor::material::CLOSING_MASK;
+        }
+    }
     let late: BTreeSet<_> = output
         .iter()
         .zip(manifest)

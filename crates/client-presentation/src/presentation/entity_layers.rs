@@ -21,9 +21,6 @@ use super::actors::ActorPresentationBatch;
 pub const ACTOR_LAYER_TEXTURE_BASE: u8 = render_model::hats::ACTOR_LAYER_HAT_END;
 /// Every layer id above the base, so no authored controller is dropped.
 const MAX_TEXTURE_LAYERS: usize = (u8::MAX - ACTOR_LAYER_TEXTURE_BASE) as usize + 2;
-/// The layer of an actor's closing depth-only draw, such as a boat's water hole. It sorts after
-/// other actors' opaque layers, so it never cuts into a rider.
-const ACTOR_LAYER_CLOSING_MASK: u8 = u8::MAX;
 
 /// A controller's own model: its rig id and poses.
 #[derive(Debug)]
@@ -479,7 +476,7 @@ pub fn apply_render_layers_cached<'a>(
                 && layer_index + 1 == resolved.len() + usize::from(kept_body)
                 && !layer.material.raster().write_color
             {
-                submission.input.identity.layer = ACTOR_LAYER_CLOSING_MASK;
+                submission.input.identity.layer = render_model::ACTOR_LAYER_CLOSING_MASK;
             }
             if let Some(location) = layer.location {
                 batch.artwork.insert(submission.input.identity, location);

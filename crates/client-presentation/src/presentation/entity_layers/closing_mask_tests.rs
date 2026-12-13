@@ -62,8 +62,8 @@ fn draw_layers(writes_color: &[bool]) -> Vec<u8> {
         .collect()
 }
 
-/// A boat's water hole is its last layer. It draws after a passenger's own extra layers, so the
-/// hull's depth never cuts them away.
+/// A boat's water hole is its last layer. Its own layer id routes it after a passenger's extra
+/// layers, so the hull's depth never cuts them away.
 #[test]
 fn a_closing_depth_only_layer_draws_after_every_other_actors_layers() {
     let boat = draw_layers(&[true, false]);

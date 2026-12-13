@@ -6,6 +6,9 @@ use render_model::ActorMaterial;
 /// Renderer-only routing for a color layer that must follow a sorted dissolve mask.
 pub(crate) const LATE_DISSOLVE_COLOR: u32 = 1 << 31;
 
+/// Renderer-only routing for a closing depth-only layer, which must follow all opaque geometry.
+pub(crate) const CLOSING_MASK: u32 = 1 << 30;
+
 /// Additive blending: `source * factor + destination` for colour and alpha.
 pub(crate) fn additive(
     source: render_api::render_state::BlendFactor,
@@ -24,7 +27,7 @@ pub(crate) fn additive(
 
 /// Shading features of an instance word, ignoring renderer-only routing bits.
 pub(crate) fn state(word: u32) -> Option<EntityRenderMaterialState> {
-    EntityRenderMaterialState::from_word(word & !LATE_DISSOLVE_COLOR)
+    EntityRenderMaterialState::from_word(word & !(LATE_DISSOLVE_COLOR | CLOSING_MASK))
 }
 
 /// An instance's raster state from its frame table; an index outside it draws unauthored.
@@ -36,6 +39,16 @@ pub(crate) fn instance_raster(
         .get(instance.raster as usize)
         .copied()
         .unwrap_or(assets::entity::material::UNAUTHORED_RENDER_STATE)
+}
+
+/// Whether a closing layer drawn with this material is a depth-only mask rather than part of a
+/// dissolve pair.
+pub(crate) fn closes_with_depth_only(
+    word: u32,
+    raster: &render_api::render_state::RenderState,
+) -> bool {
+    word & EntityRenderMaterialState::KIND_MASK == assets::EntityRenderMaterial::Default as u32
+        && !raster.write_color
 }
 
 /// The part of a raster state actor pipelines apply. Stencil and depth bias stay authored but are

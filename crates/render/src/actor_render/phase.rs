@@ -25,6 +25,38 @@ pub(super) struct QueueActorParams<'w, 's> {
     witness: Res<'w, ActorRuntimeWitness>,
 }
 
+/// Phase distance of closing masks: before every drawn distance, so water and other transparency
+/// meet the masked depth.
+const CLOSING_MASK_DISTANCE: f32 = -65536.0;
+
+/// How far, in blocks, a blended actor may stand from a closing mask and still reach into it.
+const CLOSING_MASK_REACH: f32 = 4.0;
+
+/// The phase distance of a sorted actor draw at `position`. Blended layers that reach into a
+/// closing mask, such as a boat passenger's, keep their own order but draw before it.
+fn sorted_distance(closing: bool, position: Vec3, distance: f32, masks: &[Vec3]) -> f32 {
+    if closing {
+        CLOSING_MASK_DISTANCE
+    } else if masks
+        .iter()
+        .any(|mask| mask.distance_squared(position) <= CLOSING_MASK_REACH * CLOSING_MASK_REACH)
+    {
+        2.0 * CLOSING_MASK_DISTANCE + distance
+    } else {
+        distance
+    }
+}
+
+/// The position an instance's actor is placed at.
+fn placement(instance: &render_model::ActorGpuInstance) -> Vec3 {
+    Vec3::from(instance.world_from_actor.map(|row| row[3]))
+}
+
+/// Whether a span is a closing depth-only layer.
+fn closing(span: &crate::actor::gpu::ActorDrawSpan) -> bool {
+    span.material & crate::actor::material::CLOSING_MASK != 0
+}
+
 pub(super) fn queue_actors(
     mut params: QueueActorParams<'_, '_>,
 
@@ -51,6 +83,14 @@ pub(super) fn queue_actors(
         .transparent_functions
         .read()
         .id::<DrawTransparentActorCommands>();
+    let masks: Vec<Vec3> = params
+        .gpu
+        .spans
+        .iter()
+        .filter(|span| closing(span))
+        .filter_map(|span| params.gpu.instances.get(span.first as usize))
+        .map(placement)
+        .collect();
     let mut queued = false;
     let mut intended_view = None;
     for (view_entity, main_entity, view, extracted_camera, msaa, enhanced, _pack_view) in
@@ -112,11 +152,7 @@ pub(super) fn queue_actors(
                 ) else {
                     continue;
                 };
-                let position = Vec3::new(
-                    instance.world_from_actor[0][3],
-                    instance.world_from_actor[1][3],
-                    instance.world_from_actor[2][3],
-                );
+                let position = placement(instance);
                 crate::transparent_phase::add(
                     transparent,
                     Transparent3d {
@@ -125,7 +161,12 @@ pub(super) fn queue_actors(
                         entity: (view_entity, *main_entity),
                         pipeline,
                         draw_function: transparent_draw,
-                        distance: rangefinder.distance(&position),
+                        distance: sorted_distance(
+                            closing(span),
+                            position,
+                            rangefinder.distance(&position),
+                            &masks,
+                        ),
                         batch_range: 0..1,
                         extra_index: PhaseItemExtraIndex::IndirectParametersIndex {
                             range: index as u32..index as u32 + 1,
@@ -190,11 +231,13 @@ pub(crate) type DrawTransparentActorCommands = crate::gpu_timing::GpuDrawSpan<
 >;
 
 /// Draws blending, always-depth spans and their companion color layers after terrain.
-/// Whether a draw belongs to the sorted pass: its raster blends or ignores stored depth, or it is
-/// a dissolve colour layer routed after its mask.
+/// Whether a draw belongs to the sorted pass: its raster blends or ignores stored depth, it is a
+/// dissolve colour layer routed after its mask, or it is a closing mask.
 pub(super) fn sorted(material: u32, raster: &render_api::render_state::RenderState) -> bool {
     crate::actor::material::raster_sorted(raster)
-        || material & crate::actor::material::LATE_DISSOLVE_COLOR != 0
+        || material
+            & (crate::actor::material::LATE_DISSOLVE_COLOR | crate::actor::material::CLOSING_MASK)
+            != 0
 }
 
 impl ActorGpu {

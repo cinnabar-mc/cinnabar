@@ -316,13 +316,11 @@ pub(super) fn complete_bindings(
             "geometry".into(),
             json!({ "default": hull_name, "raft": raft_name }),
         );
-        if let Some(materials) = description
-            .entry("materials")
-            .or_insert_with(|| json!({ "default": "entity" }))
-            .as_object_mut()
-        {
-            materials.insert(WATER_HOLE.into(), json!(WATER_HOLE));
+        let materials = description.entry("materials").or_insert(Value::Null);
+        if !materials.is_object() {
+            *materials = json!({ "default": "entity" });
         }
+        materials[WATER_HOLE] = json!(WATER_HOLE);
         let controller = format!("{CONTROLLER}.{stem}");
         description.insert("render_controllers".into(), json!([controller]));
         documents.push(encode_document(

@@ -306,16 +306,21 @@ fn prewarm_materials() -> impl Iterator<Item = (u32, render_api::render_state::R
     std::iter::once(unauthored)
         .chain(native)
         .flat_map(render_model::ActorMaterial::presentation_rasters)
-        .flat_map(with_late_dissolve)
+        .flat_map(with_late_route)
 }
 
-/// A (word, raster) pair, plus the late pass the renderer splits a dissolve colour draw into.
-fn with_late_dissolve(
+/// A (word, raster) pair, plus the late pass the renderer can route its draw into.
+fn with_late_route(
     (word, raster): (u32, render_api::render_state::RenderState),
 ) -> impl Iterator<Item = (u32, render_api::render_state::RenderState)> {
-    let late = (word & assets::EntityRenderMaterialState::KIND_MASK
-        == assets::EntityRenderMaterial::DissolveColor as u32)
-        .then_some(word | crate::actor::material::LATE_DISSOLVE_COLOR);
+    use crate::actor::material::{CLOSING_MASK, LATE_DISSOLVE_COLOR, closes_with_depth_only};
+    let late = if word & assets::EntityRenderMaterialState::KIND_MASK
+        == assets::EntityRenderMaterial::DissolveColor as u32
+    {
+        Some(word | LATE_DISSOLVE_COLOR)
+    } else {
+        closes_with_depth_only(word, &raster).then_some(word | CLOSING_MASK)
+    };
     std::iter::once(word)
         .chain(late)
         .map(move |word| (word, raster))
@@ -384,7 +389,7 @@ pub(super) fn prepare_actor_pipelines(
                     .prewarm_rasters(
                         &cache,
                         view,
-                        session.iter().copied().flat_map(with_late_dissolve),
+                        session.iter().copied().flat_map(with_late_route),
                     )
                     .is_some()
                 {

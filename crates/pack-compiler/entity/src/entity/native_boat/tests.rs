@@ -305,10 +305,22 @@ fn hulls_carry_a_water_hole_box_and_rafts_do_not() {
 /// The box draws with the depth-only native material, and the entity names that material.
 #[test]
 fn the_water_hole_draws_with_its_depth_only_material() {
+    check_water_hole_material(vanilla_shaped_boat());
+}
+
+/// An empty `materials` field gets the native materials, so the box is never drawn visibly.
+#[test]
+fn a_boat_with_null_materials_draws_with_the_native_ones() {
+    let mut boat = vanilla_shaped_boat();
+    boat["minecraft:client_entity"]["description"]["materials"] = Value::Null;
+    check_water_hole_material(boat);
+}
+
+fn check_water_hole_material(boat: Value) {
     let (mut sources, mut payloads) = (Vec::new(), SourcePayloads::new());
     let (mut symbols, mut geometries) = (BTreeMap::new(), BTreeMap::new());
     let path = "entity/boat.entity.json";
-    let bytes = serde_json::to_vec(&vanilla_shaped_boat()).unwrap();
+    let bytes = serde_json::to_vec(&boat).unwrap();
     parse_source(path, Path::new(path), &bytes, &mut symbols, &mut geometries).unwrap();
     payloads.insert(path.into(), bytes.into());
     complete_bindings(
@@ -332,8 +344,8 @@ fn the_water_hole_draws_with_its_depth_only_material() {
     );
     let entity: Value = serde_json::from_slice(&payloads["entity/_cinnabar/boat.json"]).unwrap();
     assert_eq!(
-        entity["minecraft:client_entity"]["description"]["materials"]["water_hole"],
-        WATER_HOLE
+        entity["minecraft:client_entity"]["description"]["materials"],
+        json!({"default": "entity", WATER_HOLE: WATER_HOLE})
     );
     let state = assets::facts::pack::rules()
         .material_state(WATER_HOLE)
