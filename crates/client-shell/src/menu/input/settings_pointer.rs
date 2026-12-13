@@ -15,13 +15,15 @@ pub(super) fn slider_thumb_action(menu: &MenuRuntime, row: u16) -> MenuAction {
     }
 }
 
-/// Updates native slider capture and applies movement until the pointer releases.
+/// Updates native slider capture and applies movement until the pointer releases. `touch_held`
+/// keeps the pointer state of a thumb a finger holds, even while its row is scrolled out of view.
 pub(super) fn update_slider(
     menu: &mut MenuRuntime,
     presentation: &UiPresentationRuntime,
     pointer: Option<UiPoint>,
     pointer_pressed: bool,
     pointer_just_pressed: bool,
+    touch_held: bool,
     native_settings: bool,
 ) {
     update_shader_slider(
@@ -31,8 +33,11 @@ pub(super) fn update_slider(
         pointer_pressed,
         pointer_just_pressed,
     );
-    if !pointer_pressed || menu.screen() != launcher::menu::MenuScreen::Settings {
+    let on_settings = menu.screen() == launcher::menu::MenuScreen::Settings;
+    if !pointer_pressed || !on_settings {
         menu.settings_input.slider_drag = None;
+    }
+    if !(pointer_pressed || touch_held) || !on_settings {
         menu.settings.slider_pointer = None;
     }
     if pointer_just_pressed {
