@@ -33,11 +33,11 @@ impl Preparation {
             return None;
         }
         let compilation = profile.stage("pack_compilation");
-        let prepared = super::super::resource_packs::prepare_join(
+        let prepared = super::super::resource_packs::join::prepare_join(
             &preparation,
             game_data,
             cancelled,
-            super::super::resource_packs::JoinBases {
+            super::super::resource_packs::join::JoinBases {
                 actor_artwork: self.actor_artwork.as_ref(),
                 ui_catalog: self.ui_catalog.as_ref(),
                 globals: self.globals.as_deref(),

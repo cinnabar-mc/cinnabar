@@ -349,7 +349,7 @@ fn pack_application_clones_do_no_dependency_sized_work() {
 /// server sent in between.
 #[test]
 fn joining_compiles_the_players_packs_below_the_servers() {
-    use crate::runtime::network::resource_packs::JoinBases;
+    use crate::runtime::network::resource_packs::join::{JoinBases, prepare_join};
     use server_experience::policy::MARKER_PATH;
 
     let catalog = Arc::new(
@@ -384,7 +384,7 @@ fn joining_compiles_the_players_packs_below_the_servers() {
                 .collect(),
         );
         let game_data = protocol::GameData::default();
-        let joined = resource_packs::prepare_join(
+        let joined = prepare_join(
             &pack_runtime::prepare_session_packs(handoff, &game_data, u64::MAX),
             &game_data,
             &|| false,

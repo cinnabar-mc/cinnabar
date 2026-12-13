@@ -5,7 +5,8 @@ use resource_pack::{PackAdmission, ValidatedPackStack};
 
 use super::{CompileEnvironment, CompiledStacks, compile_reusing};
 use crate::runtime::network::resource_packs::{
-    JoinBases, PackApplication, prepare_join_with,
+    PackApplication,
+    join::{JoinBases, prepare_join_with},
     tests::{every_input, every_subscriber_archive, overlay_cache, summary},
 };
 use pack_runtime::PackInputs;
@@ -581,7 +582,7 @@ fn a_join_compiles_on_the_idle_world_cores() {
     };
     let game_data = game_data();
     let preparation = preparation(&every_subscriber_archive(48, b"a=b"), &game_data);
-    crate::runtime::network::resource_packs::prepare_join(
+    crate::runtime::network::resource_packs::join::prepare_join(
         &preparation,
         &game_data,
         &probe,
