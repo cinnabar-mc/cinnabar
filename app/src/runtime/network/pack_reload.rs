@@ -176,8 +176,8 @@ impl PackReload {
         self.aim_assist_textures = packs.aim_assist_textures.clone();
         self.replace_previous(Some(packs.clone()));
         self.previous_assets = None;
-        self.server = match packs.server_admission() {
-            PackAdmission::Validated(stack) => stack,
+        self.server = match &packs.server {
+            PackAdmission::Validated(stack) => stack.clone(),
             PackAdmission::None => {
                 resource_pack::validate_handoff(protocol::ResourcePackHandoff::default())
             }

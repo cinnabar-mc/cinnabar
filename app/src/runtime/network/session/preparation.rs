@@ -9,7 +9,6 @@ pub(crate) struct Preparation {
     pub(crate) session_generation: simulation_clock::identity::SessionGeneration,
     pub(crate) actor_artwork: Option<render_model::ActorArtworkPages>,
     pub(crate) ui_catalog: Option<Arc<json_ui::Catalog>>,
-    /// The player's active packs, compiled into the join below the server's.
     pub(crate) globals: Option<Arc<resource_pack::ValidatedPackStack>>,
     pub(crate) physical_memory_bytes: u64,
 }
@@ -33,11 +32,11 @@ impl Preparation {
             return None;
         }
         let compilation = profile.stage("pack_compilation");
-        let prepared = super::super::resource_packs::join::prepare_join(
+        let prepared = super::super::resource_packs::prepare_join(
             &preparation,
             game_data,
             cancelled,
-            super::super::resource_packs::join::JoinBases {
+            super::super::resource_packs::JoinBases {
                 actor_artwork: self.actor_artwork.as_ref(),
                 ui_catalog: self.ui_catalog.as_ref(),
                 globals: self.globals.as_deref(),

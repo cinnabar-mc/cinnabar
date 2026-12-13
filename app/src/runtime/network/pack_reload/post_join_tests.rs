@@ -247,7 +247,7 @@ fn graphics_mode_reload_preserves_biome_colors_and_dependencies() {
     let joined = resource_packs::prepare_validated_application(stack, Arc::default());
     let mut reload = PackReload::default();
     reload.begin_session(1, &joined);
-    let first = prepare_reload(&mut reload, &base);
+    let first = prepare_reload(&mut reload, &base, None);
     assert_eq!(
         &first.assets.biome_assets().tint_maps_rgb8[..3],
         &[12, 34, 56]
@@ -279,7 +279,7 @@ fn graphics_mode_reload_preserves_biome_colors_and_dependencies() {
         assert!(changes.language);
         assert!(!changes.blocks, "the reload changes only language inputs");
 
-        let next = prepare_reload(&mut reload, &base);
+        let next = prepare_reload(&mut reload, &base, None);
         assert_eq!(next.assets.biome_assets(), first.assets.biome_assets());
         assert_eq!(
             next.application.dependencies[&Subscriber::Blocks],
@@ -304,8 +304,12 @@ fn graphics_mode_reload_preserves_biome_colors_and_dependencies() {
 }
 
 /// Runs one reload worker to completion without publishing its result to a frame.
-fn prepare_reload(reload: &mut PackReload, base: &Arc<assets::RuntimeAssets>) -> Prepared {
-    reload.start(base.clone(), None, None, None, None);
+fn prepare_reload(
+    reload: &mut PackReload,
+    base: &Arc<assets::RuntimeAssets>,
+    catalog: Option<&Arc<json_ui::Catalog>>,
+) -> Prepared {
+    reload.start(base.clone(), catalog.cloned(), None, None, None);
     reload
         .pending
         .take()
@@ -349,7 +353,7 @@ fn pack_application_clones_do_no_dependency_sized_work() {
 /// server sent in between.
 #[test]
 fn joining_compiles_the_players_packs_below_the_servers() {
-    use crate::runtime::network::resource_packs::join::{JoinBases, prepare_join};
+    use crate::runtime::network::resource_packs::{JoinBases, prepare_join};
     use server_experience::policy::MARKER_PATH;
 
     let catalog = Arc::new(
@@ -412,24 +416,8 @@ fn joining_compiles_the_players_packs_below_the_servers() {
         reload.request_globals(globals.clone());
         reload.begin_session(1, &joined);
         assert_eq!(reload.server.packs().len(), usize::from(has_server_packs));
-        reload.start(
-            Arc::new(assets::RuntimeAssets::diagnostic()),
-            Some(catalog.clone()),
-            None,
-            None,
-            None,
-        );
-        let reloaded = reload
-            .pending
-            .take()
-            .unwrap()
-            .result
-            .into_inner()
-            .unwrap()
-            .recv()
-            .unwrap()
-            .unwrap()
-            .application;
+        let base = Arc::new(assets::RuntimeAssets::diagnostic());
+        let reloaded = prepare_reload(&mut reload, &base, Some(&catalog)).application;
         assert!(Arc::ptr_eq(
             joined.server_ui.as_ref().unwrap(),
             reloaded.server_ui.as_ref().unwrap()
@@ -439,4 +427,32 @@ fn joining_compiles_the_players_packs_below_the_servers() {
             reloaded.server_lang.as_ref().unwrap()
         ));
     }
+}
+
+/// The player's working packs never stand in for a required server pack that failed.
+#[test]
+fn the_players_packs_do_not_satisfy_a_required_server_pack() {
+    use crate::runtime::network::resource_packs::{JoinBases, prepare_join};
+
+    let globals =
+        super::super::pack_reload_tests::stack(&[("texts/en_US.lang", b"player=kept".as_slice())]);
+    let broken = protocol::ResourcePackArchive::unencrypted(
+        globals.packs()[0].pack_id(),
+        "1.0.0".into(),
+        String::new(),
+        vec![0; 32],
+    );
+    let handoff = protocol::ResourcePackHandoff::from_archives(vec![broken]).with_required(true);
+    let game_data = protocol::GameData::default();
+    let joined = prepare_join(
+        &pack_runtime::prepare_session_packs(handoff, &game_data, u64::MAX),
+        &game_data,
+        &|| false,
+        JoinBases {
+            globals: Some(&globals),
+            ..Default::default()
+        },
+    )
+    .expect("an uncancelled join completes");
+    assert!(joined.is_err());
 }
