@@ -261,7 +261,12 @@ fn retry_boundary(available: usize, first: &[RetryEvent], retry: &[RetryEvent]) 
 
 #[test]
 fn entity_hover_retries_before_equipment_and_input_without_repeating() {
-    for available in [0, 1] {
+    for (available, new_tick, reset) in [
+        (0, false, false),
+        (1, false, false),
+        (0, true, false),
+        (0, true, true),
+    ] {
         let (mut app, mut captured) = retry_app();
         actor_use_tests::spawn(app.world_mut(), 7.5);
         retry_without_tick(&mut app);
@@ -274,25 +279,41 @@ fn entity_hover_retries_before_equipment_and_input_without_repeating() {
         assert_eq!(packets.iter().filter_map(entity_hover).count(), available);
         assert!(retry_events(&packets).is_empty());
 
-        retry_without_tick(&mut app);
+        let mut point = attack_hit_position_tests::picked_point(app.world());
+        let mut expected = vec![RetryEvent::Main(8), RetryEvent::Input(103)];
+        if new_tick {
+            attack_hit_position_tests::move_actor(app.world_mut(), [None, None, Some(7.8)], 1);
+            app.world_mut()
+                .run_system_cached(crate::melee::complete_melee_actor_frame)
+                .unwrap();
+            let moved = attack_hit_position_tests::picked_point(app.world());
+            assert_ne!(point, moved);
+            if reset {
+                app.world_mut().resource_mut::<MovementTicker>().reset(
+                    7,
+                    102,
+                    [4.5, 2.620_01, 8.5],
+                );
+                point = moved;
+                ticks(app.world_mut(), 103, 104);
+            } else {
+                ticks(app.world_mut(), 104, 105);
+                expected.push(RetryEvent::Input(104));
+            }
+            app.world_mut().run_schedule(Update);
+        } else {
+            retry_without_tick(&mut app);
+        }
         packets.extend(captured.drain());
         let reports: Vec<_> = packets.iter().filter_map(entity_hover).collect();
-        assert_eq!(
-            reports,
-            [(
-                99,
-                Some(attack_hit_position_tests::picked_point(app.world()))
-            )]
-        );
-        assert_eq!(
-            retry_events(&packets),
-            [RetryEvent::Main(8), RetryEvent::Input(103)]
-        );
+        assert_eq!(reports, [(99, Some(point))]);
+        assert_eq!(retry_events(&packets), expected);
         let hover = packets
             .iter()
             .position(|p| entity_hover(p).is_some())
             .unwrap();
-        assert!(equipment(&packets[hover + 1]).is_some());
+        let hand = packets.iter().position(|p| equipment(p).is_some()).unwrap();
+        assert!(hover < hand);
     }
 }
 

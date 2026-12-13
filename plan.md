@@ -1644,7 +1644,8 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   Actor rays use loaded collision defaults, authoritative dimensions and scale, and
   constructor pick radii. Attack, use and hover preserve the selected world intercept.
   Ordinary actor picks retain the frame's ticked camera-actor position for the final pick-range trim.
-  Remote actors share local simulation ticks and advance on elapsed time during pauses.
+  Remote actors share local simulation ticks. Advancing on elapsed time during local
+  pauses is provisional. Parity across pauses and resumption remains incomplete.
   Hover precedes held equipment and movement for its tick.
   Matched server-box packet acceptance remains incomplete. The survival
   block-versus-miss bands at that cap, the creative cap's shortening by the pick ray and

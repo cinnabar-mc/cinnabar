@@ -1,5 +1,52 @@
-//! Projects held stacks into the item identity used by tick-time hover reporting.
+//! Tick-time hover reports and their held item identity.
 use crate::runtime::world::ClientWorld;
+use gameplay::entity_hover::{EntityHover, HoverSnapshot};
+use protocol::PhysicsSendIdentity;
+
+#[derive(Clone, Copy)]
+pub(super) struct HoverReport {
+    pub(super) first_tick: u64,
+    pub(super) snapshot: HoverSnapshot,
+    pub(super) capture: Option<protocol::capture::PickState>,
+}
+
+#[derive(Default)]
+pub(crate) struct HoverSender {
+    admitted: EntityHover,
+    pending: Option<(PhysicsSendIdentity, HoverReport)>,
+}
+
+impl HoverSender {
+    /// A restored input owns its original pick even if a newer frame has already published.
+    pub(crate) fn send_tick<E>(
+        &mut self,
+        identity: PhysicsSendIdentity,
+        target: Option<&super::MeleeTarget>,
+        mut send: impl FnMut(protocol::Packet) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let tick = identity.tick.get();
+        let retry = self.pending.take().filter(|(old, _)| *old == identity);
+        let Some(report) = retry
+            .map(|(_, report)| report)
+            .or_else(|| target?.hover.filter(|report| tick >= report.first_tick))
+        else {
+            return Ok(());
+        };
+        self.admitted
+            .send_tick(
+                identity.session_generation,
+                tick,
+                report.snapshot,
+                |mut packet| {
+                    if let Some(state) = report.capture {
+                        packet.capture_pick(state);
+                    }
+                    send(packet)
+                },
+            )
+            .inspect_err(|_| self.pending = Some((identity, report)))
+    }
+}
 
 /// Ignores stack counts and inventory IDs; damageable armour uses its retained damage value.
 pub(super) fn held_item_key(

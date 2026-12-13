@@ -28,15 +28,15 @@ fn motion_world(
     (schedule, world)
 }
 
-#[test]
-fn remote_actor_motion_shares_the_first_local_tick_after_reanchor() {
-    let (mut schedule, mut world) = motion_world(ticker_with_ticks(0));
+/// Starts prediction over known terrain with a remote move ready to interpolate.
+fn reanchored_world() -> (bevy::ecs::schedule::Schedule, World) {
+    let (schedule, mut world) = motion_world(ticker_with_ticks(0));
     let anchor = [8.0, 66.0, 8.0];
     let tick = world.resource::<MovementTicker>().completed_tick();
     world
         .resource_mut::<LocalPhysicsController>()
         .reanchor_network_position_before_advance(anchor, tick, false);
-    let initial = {
+    {
         let mut client = world.resource_mut::<ClientWorld>();
         let stream = client.stream.as_mut().unwrap();
         stream
@@ -49,6 +49,17 @@ fn remote_actor_motion_shares_the_first_local_tick_after_reanchor() {
             stream.poll(anchor, 0);
             stream.committed_sequence() >= 4
         });
+    }
+    (schedule, world)
+}
+
+#[test]
+fn remote_actor_motion_shares_the_first_local_tick_after_reanchor() {
+    let (mut schedule, mut world) = reanchored_world();
+    let tick = world.resource::<MovementTicker>().completed_tick();
+    let initial = {
+        let client = world.resource::<ClientWorld>();
+        let stream = client.stream.as_ref().unwrap();
         stream.authority().actor(2).unwrap().hit_boxes().next()
     };
     let half = simulation_clock::TICK_DURATION / 2;
@@ -84,17 +95,24 @@ fn remote_actor_motion_shares_the_first_local_tick_after_reanchor() {
 
 #[test]
 fn remote_actor_motion_keeps_the_partial_tick_when_prediction_pauses() {
-    let (mut schedule, mut world) = motion_world(ticker_with_ticks(0));
+    let (mut schedule, mut world) = reanchored_world();
     let tick = world.resource::<MovementTicker>().completed_tick();
-    world
-        .resource_mut::<LocalPhysicsController>()
-        .reanchor_network_position_before_advance([8.0, 66.0, 8.0], tick, false);
-    let half = simulation_clock::TICK_DURATION / 2;
-    for (paused, ticks, alpha) in [(false, 0, 0.0), (false, 0, 0.5), (true, 1, 0.0)] {
+    let mut local_ticks = 0;
+    for (paused, millis, ticks, alpha) in [
+        (false, 25, 0, 0.0),
+        (false, 40, 0, 0.8),
+        (true, 5, 0, 0.9),
+        (false, 1, 0, 0.9),
+        (false, 9, 1, 0.0),
+        (false, 25, 0, 0.5),
+        (true, 25, 1, 0.0),
+    ] {
         world
             .resource_mut::<MovementTicker>()
             .set_control_fence_pending(paused);
-        world.resource_mut::<Time<Real>>().advance_by(half);
+        world
+            .resource_mut::<Time<Real>>()
+            .advance_by(Duration::from_millis(millis));
         world
             .run_system_cached(crate::movement::advance_local_physics)
             .unwrap();
@@ -104,7 +122,13 @@ fn remote_actor_motion_keeps_the_partial_tick_when_prediction_pauses() {
             .frame_step()
             .unwrap();
         assert_eq!((step.ticks, step.partial_tick), (ticks, alpha));
-        assert_eq!(world.resource::<MovementTicker>().completed_tick(), tick);
+        if !paused {
+            local_ticks += u64::from(ticks);
+        }
+        assert_eq!(
+            world.resource::<MovementTicker>().completed_tick(),
+            tick + local_ticks
+        );
     }
 }
 

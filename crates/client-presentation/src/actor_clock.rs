@@ -70,9 +70,11 @@ impl ActorFrameClock {
         self.set_step(ticks as u32, elapsed % ACTOR_TICK_NANOS)
     }
 
-    /// Keeps the fractional tick for the first frame without local prediction.
+    /// Holds the last displayed fraction when prediction resumes behind actor time.
     pub(crate) fn set_step(&mut self, ticks: u32, remainder_nanos: u128) -> ActorFrameStep {
-        self.accumulated_nanos = remainder_nanos;
+        if ticks != 0 || remainder_nanos > self.accumulated_nanos {
+            self.accumulated_nanos = remainder_nanos;
+        }
         ActorFrameStep {
             ticks,
             partial_tick: self.accumulated_nanos as f32 / ACTOR_TICK_NANOS as f32,

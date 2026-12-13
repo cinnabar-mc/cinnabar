@@ -99,12 +99,12 @@ pub fn advance_actor_motion(
     let session_id = stream
         .as_ref()
         .map(|stream| stream.authority().actor_session_id());
+    if state.published_session != session_id {
+        state.actor_clock.reset();
+    }
     let step = if let Some((ticks, remainder)) = simulation_step {
         state.actor_clock.set_step(ticks, remainder.as_nanos())
     } else {
-        if state.published_session != session_id {
-            state.actor_clock.reset();
-        }
         state.actor_clock.advance(delta)
     };
     if let Some(stream) = stream {
