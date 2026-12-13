@@ -30,6 +30,8 @@ mod crisp_tests;
 mod effects;
 #[cfg(test)]
 mod image_tests;
+#[cfg(test)]
+mod placement_tests;
 pub mod prepared;
 #[cfg(test)]
 mod retention_tests;
@@ -307,6 +309,7 @@ impl HudScreens {
         } else {
             (&mut self.hud, &mut self.hud_paint)
         };
+        screen.keeps_bindings = true;
         let reuse = renderers_unchanged && retained.unchanged(paint, icons, [color, mention]);
         let paints = retained.paint.paints;
         let caller = std::mem::take(&mut frame.renderers);
