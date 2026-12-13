@@ -1899,6 +1899,10 @@ acceptance still covers authenticated
 server/Realm/friend-world joins, transfers, reconnect/disconnect, account switching,
 presence, invites and required-pack failures. Preserve transport/session identity
 and keep actual account details out of captures and reports published with PRs.
+If ICE fails to connect while a signed-in addressed join sets up NetherNet, before the
+player has been asked to trust the server's identity, the join tries RakNet once at the
+same address. Parity
+and live acceptance of this recovery remain unverified.
 Signed-in addressed NetherNet joins, and transfers from any signed-in target, gather ICE
 candidates through the STUN URL of the account's Player Messaging relay config, as vanilla
 does; signed-out joins gather local candidates only. The config is requested once per account
