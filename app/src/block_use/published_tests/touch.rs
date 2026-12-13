@@ -29,6 +29,150 @@ fn touch_use(world: &mut World, held: bool) -> semantic_input::ActionSnapshot {
     snapshot
 }
 
+/// A fresh hold at full hunger mines with ordinary food but still eats a golden apple.
+#[test]
+fn touch_block_hold_respects_the_selected_foods_appetite_requirement() {
+    use crate::semantic_controls::SemanticTouchTargets;
+    use crate::ui_runtime::gameplay_touch::{
+        drive_gameplay_touch_targets, world_gestures::RAY_SETTLE_FRAMES,
+    };
+    use bevy::input::touch::{TouchInput, TouchPhase, Touches};
+    use client_shell::ui_resources::UiPresentationResource;
+
+    for (item, hunger, expected) in [
+        ("minecraft:cooked_porkchop", 20.0, touch::ATTACK),
+        ("minecraft:cooked_porkchop", 19.0, touch::USE),
+        ("minecraft:golden_apple", 20.0, touch::USE),
+    ] {
+        let (mut world, _captured) = fixture();
+        item_use_tests::hold_air_item(&mut world, item, 1, [].into());
+        world.resource_scope(|world, mut ui: Mut<UiRuntimeResource>| {
+            let mut player = world.resource_mut::<client_state::PlayerRuntime>();
+            let session_id = ui.session_id();
+            ui.apply_local_attributes(
+                &mut player,
+                client_ui::ui_runtime::SequencedLocalAttributes {
+                    session_id,
+                    fifo_sequence: 1,
+                    local_millis: 0,
+                    server_tick: 1,
+                    attributes: [protocol::ActorAttribute {
+                        name: protocol_ids::Attribute::PlayerHunger.wire_name().into(),
+                        min: 0.0,
+                        max: 20.0,
+                        current: hunger,
+                        default: Some(20.0),
+                        modifiers: [].into(),
+                    }]
+                    .into(),
+                },
+            )
+            .unwrap();
+        });
+        let mut presentation = client_ui::test_support::mini_hud_presentation();
+        presentation.enable_touch_controls(true);
+        presentation
+            .build(
+                world.resource::<client_state::PlayerRuntime>(),
+                world.resource::<UiRuntimeResource>(),
+                0,
+                [1280, 720],
+                ui::DpiScale::new(1.0).unwrap(),
+            )
+            .unwrap();
+        world.insert_resource(UiPresentationResource(presentation));
+        world.init_resource::<SemanticTouchTargets>();
+        world.init_resource::<Touches>();
+        world.init_resource::<Messages<TouchInput>>();
+        world.init_resource::<crate::melee::MeleeTarget>();
+        world.resource_mut::<crate::melee::MeleeTarget>().crosshair =
+            Some(gameplay::melee::Crosshair::Block);
+        let (window, size) = world
+            .query::<(Entity, &Window)>()
+            .single(&world)
+            .map(|(id, w)| (id, w.size()))
+            .unwrap();
+        world.write_message(TouchInput {
+            window,
+            id: 1,
+            phase: TouchPhase::Started,
+            position: size * 0.5,
+            force: None,
+        });
+        for _ in 0..RAY_SETTLE_FRAMES {
+            world
+                .run_system_cached(drive_gameplay_touch_targets)
+                .unwrap();
+        }
+        world
+            .resource_mut::<Time<Real>>()
+            .advance_by(Duration::from_millis(400));
+        world
+            .run_system_cached(drive_gameplay_touch_targets)
+            .unwrap();
+        let targets = world.resource::<SemanticTouchTargets>();
+        assert_eq!(targets.target(1), Some(expected), "{item} at {hunger}");
+        assert_eq!(targets.food_hold, expected == touch::USE);
+    }
+}
+
+/// The same targeted chest opens on a tap and receives no transaction during a food hold.
+#[test]
+fn touch_food_hold_leaves_chest_closed() {
+    for (touch, food_hold) in [(true, true), (true, false), (false, true)] {
+        let (mut world, mut captured) = fixture();
+        item_use_tests::hold_air_item(&mut world, "minecraft:carrot", 1, [].into());
+        if touch {
+            world.insert_resource(crate::semantic_controls::SemanticInputRuntime::default());
+            assert!(touch_use(&mut world, true).phases[Action::Use as usize].pressed);
+        }
+        let mut targets = crate::semantic_controls::SemanticTouchTargets::default();
+        targets.food_hold = food_hold;
+        world.insert_resource(targets);
+        let takes = world
+            .run_system_cached(
+                |target: crate::block_use::UsePressTarget, movement: Res<MovementTicker>| {
+                    target.block_takes_press(&movement)
+                },
+            )
+            .unwrap();
+        assert_eq!(takes, !(touch && food_hold));
+        world.run_system_cached(produce_block_use).unwrap();
+        assert_eq!(
+            transaction_targets(&mut captured),
+            if touch && food_hold {
+                vec![]
+            } else {
+                vec![[4, 2, 6]]
+            }
+        );
+    }
+}
+
+#[test]
+fn touch_use_offers_the_carrot_to_the_pig_once() {
+    let (mut world, mut captured) = fixture();
+    item_use_tests::hold_air_item(&mut world, "minecraft:carrot", 1, [].into());
+    actor_use_tests::spawn_without_pick(
+        &mut world,
+        7.5,
+        protocol::ActorKind::Entity {
+            identifier: "minecraft:pig".into(),
+        },
+    );
+    world.insert_resource(crate::semantic_controls::SemanticInputRuntime::default());
+    for _ in 0..2 {
+        touch_use(&mut world, true);
+        world.run_system_cached(produce_block_use).unwrap();
+    }
+    let packets = captured.drain();
+    assert_eq!(packets.len(), 1);
+    let packet = protocol::test_support::transactions::observe_transaction(&packets[0]).unwrap();
+    let tx = packet.actor_use().unwrap();
+    assert_eq!(tx.action, Some(protocol::ActorUseAction::Interact));
+    assert_eq!(tx.runtime_id, 99);
+}
+
 #[test]
 fn touch_use_places_a_block_and_release_ends_the_hold() {
     let (mut world, mut captured) =

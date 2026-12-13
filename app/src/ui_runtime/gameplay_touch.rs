@@ -134,6 +134,41 @@ fn apply_touch_events(
     Ok(frame)
 }
 
+/// Return the selected food only when a world touch can start eating it.
+fn edible_food(
+    held: &[TouchContact],
+    player: &client_state::PlayerRuntime,
+    ui: &UiRuntimeResource,
+    stream: &chunk_pipeline::WorldStream,
+) -> Option<world_gestures::Food> {
+    if !held
+        .iter()
+        .any(|sample| sample.hit_id == Some(touch::LOOK_SURFACE))
+    {
+        return None;
+    }
+    let item = player.selected_stack()?.network_id;
+    let profile = stream.authority().item_use_profile(item);
+    if profile.consumption != assets::item_use::ItemConsumption::Eat {
+        return None;
+    }
+    let creative = player.facts.player_game_mode() == Some(protocol::PlayerGameMode::Creative);
+    if !creative
+        && !client_interaction::item_use::selection::needs_met(
+            player,
+            stream,
+            ui,
+            profile.requirement,
+        )
+    {
+        return None;
+    }
+    Some(world_gestures::Food {
+        slot: player.selected_hotbar_slot()?,
+        item,
+    })
+}
+
 /// What world touches read and publish.
 #[derive(SystemParam)]
 pub(crate) struct WorldTouchContext<'w, 's> {
@@ -315,9 +350,13 @@ pub(crate) fn drive_gameplay_touch_targets(
         for id in cancelled {
             world_touches.touches.cancel(id);
         }
+        let food = world
+            .as_deref()
+            .and_then(|world| edible_food(&held, &player, &ui, world.stream.as_ref()?));
         let frame = world_touches
             .touches
-            .apply(&mut held, &mut lifted, now, size, target);
+            .apply(&mut held, &mut lifted, now, size, target, food);
+        targets.food_hold = frame.food_hold;
         for hit_id in frame.pressed {
             targets.press(hit_id);
         }

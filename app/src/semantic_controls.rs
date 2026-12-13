@@ -276,22 +276,23 @@ enum SemanticTouchTarget {
 /// This frame's touch control per held contact, contacts that lifted this frame, and the
 /// controls a finger newly pressed this frame.
 #[derive(Resource, Debug, Default)]
-pub struct SemanticTouchTargets(
-    HashMap<u64, SemanticTouchTarget>,
-    Vec<TouchContact>,
-    Vec<u16>,
-);
+pub struct SemanticTouchTargets {
+    held: HashMap<u64, SemanticTouchTarget>,
+    pulses: Vec<TouchContact>,
+    presses: Vec<u16>,
+    pub(crate) food_hold: bool,
+}
 
 impl SemanticTouchTargets {
     pub fn set(&mut self, contact_id: u64, hit_id: u16) {
-        self.0
+        self.held
             .insert(contact_id, SemanticTouchTarget::Control(hit_id, None));
     }
 
     /// Targets a held contact with its sampled control and delta.
     pub(crate) fn set_sample(&mut self, sample: &TouchContact) {
         if let Some(hit_id) = sample.hit_id {
-            self.0.insert(
+            self.held.insert(
                 sample.contact_id,
                 SemanticTouchTarget::Control(hit_id, Some(sample.delta)),
             );
@@ -299,59 +300,60 @@ impl SemanticTouchTargets {
     }
 
     pub(crate) fn delta(&self, contact_id: u64) -> Option<[f32; 2]> {
-        self.0
+        self.held
             .get(&contact_id)
             .and_then(|SemanticTouchTarget::Control(_, delta)| *delta)
     }
 
     /// Routes a contact that lifted this frame once, so a tap shorter than a frame still lands.
     pub(crate) fn pulse(&mut self, sample: TouchContact) {
-        self.1.push(sample);
+        self.pulses.push(sample);
     }
 
     pub(crate) fn take_pulses(&mut self) -> Vec<TouchContact> {
-        std::mem::take(&mut self.1)
+        std::mem::take(&mut self.pulses)
     }
 
     /// Records a control a finger pressed this frame, for UI handlers keyed on press edges.
     pub(crate) fn press(&mut self, hit_id: u16) {
-        self.2.push(hit_id);
+        self.presses.push(hit_id);
     }
 
     /// Whether a finger pressed this control this frame, including a tap that already lifted.
     pub(crate) fn pressed(&self, hit_id: u16) -> bool {
-        self.2.contains(&hit_id)
+        self.presses.contains(&hit_id)
     }
 
     /// Every control a finger pressed this frame, in press order; a control pressed twice
     /// appears twice.
     pub(crate) fn pressed_controls(&self) -> &[u16] {
-        &self.2
+        &self.presses
     }
 
     pub fn clear(&mut self, contact_id: u64) {
-        self.0.remove(&contact_id);
+        self.held.remove(&contact_id);
     }
 
     pub fn retain_active_contacts(&mut self, contacts: impl IntoIterator<Item = u64>) {
         let mut contacts = contacts.into_iter().collect::<Vec<_>>();
         contacts.sort_unstable();
         contacts.dedup();
-        self.0
+        self.held
             .retain(|contact_id, _| contacts.binary_search(contact_id).is_ok());
     }
 
     #[must_use]
     pub fn target(&self, contact_id: u64) -> Option<u16> {
-        self.0
+        self.held
             .get(&contact_id)
             .map(|SemanticTouchTarget::Control(hit_id, _)| *hit_id)
     }
 
     pub fn release_all(&mut self) {
-        self.0.clear();
-        self.1.clear();
-        self.2.clear();
+        self.held.clear();
+        self.pulses.clear();
+        self.presses.clear();
+        self.food_hold = false;
     }
 }
 

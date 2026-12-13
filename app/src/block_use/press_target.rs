@@ -6,6 +6,7 @@ use gameplay::block_use::PickResult;
 /// The retained frame pick and the world it was taken in, for input read before block use.
 #[derive(SystemParam)]
 pub(crate) struct UsePressTarget<'w> {
+    food_hold: TouchFoodHold<'w>,
     runtime: Option<Res<'w, BlockUseRuntime>>,
     client_world: Option<Res<'w, ClientWorld>>,
     collisions: Option<Res<'w, PhysicsCollisionRegistries>>,
@@ -17,6 +18,9 @@ impl UsePressTarget<'_> {
     /// does not run. An indirect ledge hit counts like any block hit, as in vanilla's block
     /// branch. Missing picks, misses, actors and unloaded cells leave the use to the item.
     pub(crate) fn block_takes_press(&self, movement: &MovementTicker) -> bool {
+        if self.food_hold.active() {
+            return false;
+        }
         let (Some(runtime), Some(client_world), Some(collisions)) = (
             self.runtime.as_deref(),
             self.client_world.as_deref(),
