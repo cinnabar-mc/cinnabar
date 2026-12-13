@@ -16,12 +16,20 @@ impl UsePressTarget<'_> {
     /// A second finger can change the hotbar after touch sampling. The eating
     /// hold still reserves the press, but must never use the replacement item.
     pub(crate) fn allows_item_use(&self, player: &client_state::PlayerRuntime) -> bool {
-        self.food_hold.captured().is_none_or(|food| {
-            player.selected_hotbar_slot() == Some(food.slot)
-                && player
-                    .selected_backing_stack()
-                    .is_some_and(|stack| stack.network_id == food.item)
-        })
+        let Some(food) = self.food_hold.captured() else {
+            return true;
+        };
+        // A pending inventory send blocks new uses, but doesn't change the held item's identity.
+        let Some(selected) = player
+            .inventory
+            .selected_backing_stack_snapshot(player.facts.player_game_mode())
+        else {
+            return false;
+        };
+        let inventory::PlayerInventorySlot::Present(stack) = selected.state else {
+            return false;
+        };
+        selected.slot == food.slot && stack.network_id == food.item
     }
 
     /// Whether a use press or held repeat now goes to the aimed block's own use instead of the
