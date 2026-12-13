@@ -88,22 +88,25 @@ impl ActorFrameState {
     }
 }
 
-/// Stages remote motion from the supplied interval, independently of local physics.
-/// Live actor publication later consumes the same step.
+/// Stages one step for prediction and publication, falling back to elapsed time during pauses.
 pub fn advance_actor_motion(
     state: &mut ActorFrameState,
     stream: Option<&mut WorldStream>,
     delta: std::time::Duration,
+    simulation_step: Option<(u32, std::time::Duration)>,
     local_vehicle: Option<client_world::LocalVehicleFeed>,
 ) {
     let session_id = stream
         .as_ref()
         .map(|stream| stream.authority().actor_session_id());
-    // The session's first step owns the clock reset; the later preparation reuses this step.
-    if state.published_session != session_id {
-        state.actor_clock.reset();
-    }
-    let step = state.actor_clock.advance(delta);
+    let step = if let Some((ticks, remainder)) = simulation_step {
+        state.actor_clock.set_step(ticks, remainder.as_nanos())
+    } else {
+        if state.published_session != session_id {
+            state.actor_clock.reset();
+        }
+        state.actor_clock.advance(delta)
+    };
     if let Some(stream) = stream {
         // The steered boat's prediction lands first, so picks, the camera and the rider's
         // seat all read this frame's boat.

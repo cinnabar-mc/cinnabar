@@ -5,20 +5,17 @@ use client_interaction::movement::{
 };
 use gameplay::test_support::survival_mining::ticker_with_ticks;
 
-/// Remote interpolation keeps advancing while transport pauses the local simulation.
-fn assert_remote_actor_motion_advances(ticker: gameplay::movement::MovementTicker) {
-    let mut movement = MovementTicker::default();
-    *movement = ticker;
-    assert!(movement.physics_is_authorized());
-    assert!(!movement.can_advance_physics_frame());
-    let local_tick = movement.completed_tick();
+/// Runs production actor publication with a controllable local movement clock.
+fn motion_world(
+    ticker: gameplay::movement::MovementTicker,
+) -> (bevy::ecs::schedule::Schedule, World) {
     let mut app = App::new();
     app.add_systems(
         Update,
         capture_pick_box.in_set(client_state::ClientFrameSet::NetworkSend),
     );
-    let (mut schedule, mut world) = production(&mut app);
-    world.insert_resource(movement);
+    let (schedule, mut world) = production(&mut app);
+    **world.resource_mut::<MovementTicker>() = ticker;
     world.init_resource::<PickedBox>();
     world.init_resource::<client_state::SemanticInputSnapshot>();
     world.init_resource::<LocalMovementSpeedAuthority>();
@@ -28,6 +25,96 @@ fn assert_remote_actor_motion_advances(ticker: gameplay::movement::MovementTicke
     world.insert_resource(acceptance::AcceptanceRun::new(None, None, false, false));
     #[cfg(not(feature = "acceptance"))]
     world.init_resource::<crate::acceptance::AcceptanceRun>();
+    (schedule, world)
+}
+
+#[test]
+fn remote_actor_motion_shares_the_first_local_tick_after_reanchor() {
+    let (mut schedule, mut world) = motion_world(ticker_with_ticks(0));
+    let anchor = [8.0, 66.0, 8.0];
+    let tick = world.resource::<MovementTicker>().completed_tick();
+    world
+        .resource_mut::<LocalPhysicsController>()
+        .reanchor_network_position_before_advance(anchor, tick, false);
+    let initial = {
+        let mut client = world.resource_mut::<ClientWorld>();
+        let stream = client.stream.as_mut().unwrap();
+        stream
+            .submit(3, crate::block_use::published_tests::empty_column(0, 0))
+            .unwrap();
+        stream
+            .submit(4, move_actor(2, [2.0, 64.0, 9.0], 0.0))
+            .unwrap();
+        test_time::eventually("actor motion terrain", || {
+            stream.poll(anchor, 0);
+            stream.committed_sequence() >= 4
+        });
+        stream.authority().actor(2).unwrap().hit_boxes().next()
+    };
+    let half = simulation_clock::TICK_DURATION / 2;
+    for (elapsed, ticks, expected_z) in [
+        (half, 0, 0.0),
+        (half, 0, 0.0),
+        (half, 1, 3.0),
+        (half * 4, 3, 9.0),
+    ] {
+        world.resource_mut::<Time<Real>>().advance_by(elapsed);
+        world
+            .run_system_cached(crate::movement::advance_local_physics)
+            .unwrap();
+        schedule.run(&mut world);
+        assert_eq!(
+            world.resource::<MovementTicker>().completed_tick(),
+            tick + ticks
+        );
+        if ticks <= 1 {
+            assert_eq!(world.resource::<PickedBox>().0, initial);
+        }
+        let client = world.resource::<ClientWorld>();
+        let actor = client
+            .stream
+            .as_ref()
+            .unwrap()
+            .authority()
+            .actor(2)
+            .unwrap();
+        assert_eq!(actor.position[2], expected_z, "after {ticks} local ticks");
+    }
+}
+
+#[test]
+fn remote_actor_motion_keeps_the_partial_tick_when_prediction_pauses() {
+    let (mut schedule, mut world) = motion_world(ticker_with_ticks(0));
+    let tick = world.resource::<MovementTicker>().completed_tick();
+    world
+        .resource_mut::<LocalPhysicsController>()
+        .reanchor_network_position_before_advance([8.0, 66.0, 8.0], tick, false);
+    let half = simulation_clock::TICK_DURATION / 2;
+    for (paused, ticks, alpha) in [(false, 0, 0.0), (false, 0, 0.5), (true, 1, 0.0)] {
+        world
+            .resource_mut::<MovementTicker>()
+            .set_control_fence_pending(paused);
+        world.resource_mut::<Time<Real>>().advance_by(half);
+        world
+            .run_system_cached(crate::movement::advance_local_physics)
+            .unwrap();
+        schedule.run(&mut world);
+        let step = world
+            .resource::<client_presentation::actor_publication::ActorFrameState>()
+            .frame_step()
+            .unwrap();
+        assert_eq!((step.ticks, step.partial_tick), (ticks, alpha));
+        assert_eq!(world.resource::<MovementTicker>().completed_tick(), tick);
+    }
+}
+
+/// Remote interpolation keeps advancing while transport pauses the local simulation.
+fn assert_remote_actor_motion_advances(ticker: gameplay::movement::MovementTicker) {
+    let (mut schedule, mut world) = motion_world(ticker);
+    let movement = world.resource::<MovementTicker>();
+    assert!(movement.physics_is_authorized());
+    assert!(!movement.can_advance_physics_frame());
+    let local_tick = movement.completed_tick();
     let anchor = world
         .resource::<ClientWorld>()
         .stream

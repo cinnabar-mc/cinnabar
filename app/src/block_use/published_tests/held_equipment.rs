@@ -1,7 +1,7 @@
 //! Held stack changes publish at an eligible local tick, behind older queued movement.
 use super::*;
 use attack_progress_tests::{buttons, interaction_app, ticks};
-use protocol::test_support::packets::equipment;
+use protocol::test_support::packets::{entity_hover, equipment};
 
 #[test]
 fn held_equipment_waits_for_a_tick_and_follows_older_movement() {
@@ -257,6 +257,43 @@ fn retry_boundary(available: usize, first: &[RetryEvent], retry: &[RetryEvent]) 
 
     retry_without_tick(&mut app);
     assert!(retry_events(&captured.drain()).is_empty());
+}
+
+#[test]
+fn entity_hover_retries_before_equipment_and_input_without_repeating() {
+    for available in [0, 1] {
+        let (mut app, mut captured) = retry_app();
+        actor_use_tests::spawn(app.world_mut(), 7.5);
+        retry_without_tick(&mut app);
+        captured.drain();
+        retry_counts(app.world_mut(), 8, 1);
+        ticks(app.world_mut(), 103, 104);
+        retry_leave_capacity(&app, available);
+        app.world_mut().run_schedule(Update);
+        let mut packets = captured.drain();
+        assert_eq!(packets.iter().filter_map(entity_hover).count(), available);
+        assert!(retry_events(&packets).is_empty());
+
+        retry_without_tick(&mut app);
+        packets.extend(captured.drain());
+        let reports: Vec<_> = packets.iter().filter_map(entity_hover).collect();
+        assert_eq!(
+            reports,
+            [(
+                99,
+                Some(attack_hit_position_tests::picked_point(app.world()))
+            )]
+        );
+        assert_eq!(
+            retry_events(&packets),
+            [RetryEvent::Main(8), RetryEvent::Input(103)]
+        );
+        let hover = packets
+            .iter()
+            .position(|p| entity_hover(p).is_some())
+            .unwrap();
+        assert!(equipment(&packets[hover + 1]).is_some());
+    }
 }
 
 #[test]

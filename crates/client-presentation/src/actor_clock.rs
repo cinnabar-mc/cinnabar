@@ -65,13 +65,16 @@ impl ActorFrameClock {
     /// Advances actor time with its fractional remainder, capping whole ticks at simulation_clock::MAX_TICKS_PER_FRAME.
     /// Discards excess catch-up ticks so the next frame does not replay the stall.
     pub fn advance(&mut self, delta: Duration) -> ActorFrameStep {
-        self.accumulated_nanos = self.accumulated_nanos.saturating_add(delta.as_nanos());
-        let elapsed_ticks = self.accumulated_nanos / ACTOR_TICK_NANOS;
-        self.accumulated_nanos %= ACTOR_TICK_NANOS;
+        let elapsed = self.accumulated_nanos.saturating_add(delta.as_nanos());
+        let ticks = (elapsed / ACTOR_TICK_NANOS).min(simulation_clock::MAX_TICKS_PER_FRAME.into());
+        self.set_step(ticks as u32, elapsed % ACTOR_TICK_NANOS)
+    }
+
+    /// Keeps the fractional tick for the first frame without local prediction.
+    pub(crate) fn set_step(&mut self, ticks: u32, remainder_nanos: u128) -> ActorFrameStep {
+        self.accumulated_nanos = remainder_nanos;
         ActorFrameStep {
-            ticks: u32::try_from(elapsed_ticks)
-                .unwrap_or(u32::MAX)
-                .min(simulation_clock::MAX_TICKS_PER_FRAME),
+            ticks,
             partial_tick: self.accumulated_nanos as f32 / ACTOR_TICK_NANOS as f32,
         }
     }
