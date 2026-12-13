@@ -261,13 +261,14 @@ fn latency_cadence_full_query_ring_keeps_the_current_depth() {
     }
     let policy = PresentModePolicy::default();
     policy.publish_frame_latency(std::num::NonZeroU32::MIN);
+    let depth = policy.frame_latency_for_vsync(true);
     let mut world = World::new();
     world.insert_resource(timestamps);
     world.insert_resource(policy.clone());
     world.insert_resource(AdaptiveFrameLatency::default());
     world.insert_resource(RuntimeStageProfiler::default());
     world.run_system_once(begin_gpu_frame).unwrap();
-    assert_eq!(policy.frame_latency_for_vsync(true).get(), 1);
+    assert_eq!(policy.frame_latency_for_vsync(true), depth);
 }
 
 #[cfg(target_os = "macos")]
