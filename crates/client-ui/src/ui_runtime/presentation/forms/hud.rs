@@ -246,8 +246,8 @@ impl UiPresentationRuntime {
             nodes.truncate(rollback.0);
             *next = rollback.1;
         }
+        let px = metrics.scale.get() * ui::FONT_DESIGN_PIXEL_TEXELS as f32;
         if crosshair {
-            let px = metrics.scale.get() * ui::FONT_DESIGN_PIXEL_TEXELS as f32;
             let hud_origin = [self.safe_area.left(), self.safe_area.top()].map(|inset| inset / px);
             self.hud_elements.observe_crosshair(
                 self.screens.hud.crosshair.nodes(),
@@ -255,8 +255,12 @@ impl UiPresentationRuntime {
                 hud_origin,
             );
         } else {
-            self.hud_elements
-                .observe_hud(self.screens.hud.hud.nodes(), &drawn_elements);
+            let effects = self.screens.hud.effect_bounds();
+            self.hud_elements.observe_hud(
+                self.screens.hud.hud.nodes(),
+                &drawn_elements,
+                effects.map(|bounds| bounds.map(|edge| edge / px)),
+            );
             // Touch selects hotbar slots through the HUD's own laid-out cells.
             self.screens.touch.hud_session = drawn.as_ref().map(|_| runtime.session_id());
             self.screens.touch.hud = drawn;
