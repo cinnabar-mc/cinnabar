@@ -41,7 +41,6 @@ impl<R: bridge::FrameRead> PlaySession<R> {
             .pending_blob_prefetch
             .take()
             .expect("retained prefetch");
-        let column = matches!(&*packet.data, packets::Packet::LevelChunk(_));
         let mut status = self
             .blob_cache
             .as_mut()
@@ -60,11 +59,10 @@ impl<R: bridge::FrameRead> PlaySession<R> {
             events.push_back(WorldEvent::ChunkResync(recovery));
         }
         self.pending_blob_cache_events = events;
-        let mut outbox = self.cache_status.lock().expect("cache status lock");
-        if column {
-            outbox.observe_column(&status);
-        }
-        outbox.push(status);
+        self.cache_status
+            .lock()
+            .expect("cache status lock")
+            .push(status);
         Ok(())
     }
 }

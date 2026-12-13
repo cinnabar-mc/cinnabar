@@ -640,10 +640,6 @@ impl<R: bridge::FrameRead> PlaySession<R> {
                             continue;
                         }
                     };
-                    self.cache_status
-                        .lock()
-                        .expect("cache status lock")
-                        .end_startup_wait();
                     let resolver = self
                         .blob_cache
                         .as_mut()

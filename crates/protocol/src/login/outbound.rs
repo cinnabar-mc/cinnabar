@@ -67,7 +67,6 @@ impl PendingBatch {
         &mut self,
         writer: &BatchWriter,
         status: &SharedCacheStatus,
-        finish_loading: &mut Vec<Packet>,
         cx: &mut Context<'_>,
     ) -> Poll<Result<(), BridgeError>> {
         let mut status = status.lock().expect("cache status lock");
@@ -77,15 +76,11 @@ impl PendingBatch {
                     packets,
                     opportunity,
                 } => {
-                    if let Some(now) = opportunity.take() {
-                        if status.startup_stalled(now) {
-                            packets.append(finish_loading);
-                            status.end_startup_wait();
-                        }
-                        if let Some(packet) = status.select(now) {
-                            self.status_epoch = Some(status.epoch);
-                            packets.push(Packet::new(packet));
-                        }
+                    if let Some(now) = opportunity.take()
+                        && let Some(packet) = status.select(now)
+                    {
+                        self.status_epoch = Some(status.epoch);
+                        packets.push(Packet::new(packet));
                     }
                     let frame = if writer.captures_picks()
                         && packets.iter().any(|packet| packet.pick.is_some())
@@ -195,11 +190,20 @@ impl PlayOutbound {
     /// Cancellation retains every submitted batch until the next call resumes its write.
     pub async fn send_batch(
         &mut self,
-        packets: Vec<Packet>,
+        mut packets: Vec<Packet>,
         opportunity: Option<Moment>,
     ) -> Result<(), ProtocolError> {
         for packet in &packets {
             crate::codec::validate_packet(packet)?;
+        }
+        if let Some(now) = opportunity
+            && self
+                .cache_status
+                .lock()
+                .expect("cache status lock")
+                .take_startup_stall(now)
+        {
+            packets.append(&mut self.finish_loading);
         }
         if !packets.is_empty() || opportunity.is_some() {
             self.pending
@@ -207,12 +211,7 @@ impl PlayOutbound {
         }
         poll_fn(|cx| {
             while let Some(batch) = self.pending.front_mut() {
-                let result = ready!(batch.poll(
-                    &self.writer,
-                    &self.cache_status,
-                    &mut self.finish_loading,
-                    cx
-                ));
+                let result = ready!(batch.poll(&self.writer, &self.cache_status, cx));
                 self.pending.pop_front();
                 if let Err(error) = result {
                     return Poll::Ready(Err(ProtocolError::Bridge(error.into())));

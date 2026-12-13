@@ -18,8 +18,7 @@ pub(super) type SharedCacheStatus = Arc<Mutex<CacheStatusOutbox>>;
 #[derive(Default)]
 enum StartupCache {
     #[default]
-    AwaitingColumn,
-    Queued,
+    Idle,
     Requested(Moment),
     Done,
 }
@@ -36,25 +35,18 @@ pub(super) struct CacheStatusOutbox {
 }
 
 impl CacheStatusOutbox {
-    /// Only a cold column can block the first terrain on a missing server reply.
-    pub(super) fn observe_column(&mut self, status: &BlobCacheStatus) {
-        if status.accepted() && matches!(self.startup, StartupCache::AwaitingColumn) {
-            self.startup = if status.missing().is_empty() {
-                StartupCache::Done
-            } else {
-                StartupCache::Queued
-            };
-        }
-    }
-
     pub(super) fn end_startup_wait(&mut self) {
         self.startup = StartupCache::Done;
     }
 
-    /// Some servers withhold the requested bodies until the client reports initialization.
-    pub(super) fn startup_stalled(&self, now: Moment) -> bool {
-        matches!(self.startup, StartupCache::Requested(sent)
-            if now.saturating_duration_since(sent) >= super::blob_recovery::BLOB_RECOVERY_INTERVAL)
+    /// Some servers withhold the first requested bodies until the client reports initialization.
+    pub(super) fn take_startup_stall(&mut self, now: Moment) -> bool {
+        let stalled = matches!(self.startup, StartupCache::Requested(sent)
+            if now.saturating_duration_since(sent) >= super::blob_recovery::BLOB_RECOVERY_INTERVAL);
+        if stalled {
+            self.end_startup_wait();
+        }
+        stalled
     }
 
     /// Moves a classification exactly once, preserving repeats across classifications.
@@ -95,7 +87,7 @@ impl CacheStatusOutbox {
                 break;
             }
         }
-        if !packet.missing_ids.is_empty() && matches!(self.startup, StartupCache::Queued) {
+        if !packet.missing_ids.is_empty() && matches!(self.startup, StartupCache::Idle) {
             self.startup = StartupCache::Requested(now);
         }
         self.release_empty_storage();
