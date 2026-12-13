@@ -1,5 +1,6 @@
 //! Group headers retain visibility and order preferences independently of the picked server.
 
+use super::super::icons::{self, Icon};
 use super::super::motion::{Feedback, Kind, mix, opacity};
 use super::super::theme::TEXT_DIMMEST;
 use crate::images::CHEVRON_DOWN_IMAGE;
@@ -138,10 +139,22 @@ pub(super) fn draw(
 }
 
 fn entries(view: &MenuView, group: ServerGroup) -> Vec<usize> {
-    match group {
+    let mut indices = match group {
         ServerGroup::Featured => group_entries(view, "featured"),
         ServerGroup::Creator => group_entries(view, "creator"),
         ServerGroup::Saved => (0..view.servers.len()).collect(),
+    };
+    indices.sort_by_key(|&index| !pinned(view, group, index));
+    indices
+}
+
+fn pinned(view: &MenuView, group: ServerGroup, index: usize) -> bool {
+    match group {
+        ServerGroup::Saved => view.servers[index].favorite,
+        ServerGroup::Featured | ServerGroup::Creator => view
+            .settings_options
+            .server_list()
+            .catalog_pinned(&view.featured[index].address),
     }
 }
 
@@ -176,16 +189,29 @@ fn entry(
     selected: Option<Selection>,
     images: &HashMap<String, IconRef>,
 ) -> Result<(), PaintError> {
+    let (selection, pin) = match group {
+        ServerGroup::Saved => (Selection::Saved(index), MenuAction::ToggleFavorite(index)),
+        ServerGroup::Featured | ServerGroup::Creator => (
+            Selection::Featured(index),
+            MenuAction::ToggleCatalogPin(index),
+        ),
+    };
+    let right = b[2] - canvas.r(4.4);
+    let action = row_action(group, index);
+    server_row(canvas, view, b, selected == Some(selection), action)?;
+    canvas.hit(action, [b[0], b[1], right, b[3]])?;
+    let slot = [right, b[1], b[2], b[3]];
+    let state = canvas.interaction(view, Some(pin));
+    let (icon, color) = if pinned(view, group, index) {
+        (Icon::Pinned, super::super::theme::SUCCESS_TINT)
+    } else {
+        (Icon::Pin, TEXT_DIMMEST)
+    };
+    icons::draw_centred(canvas, icon, slot, if state.hovered { TEXT } else { color })?;
+    canvas.pointer_hit(pin, slot)?;
     let pad = canvas.r(1.6);
     if group == ServerGroup::Saved {
         let server = &view.servers[index];
-        server_row(
-            canvas,
-            view,
-            b,
-            selected == Some(Selection::Saved(index)),
-            row_action(group, index),
-        )?;
         let caption = view
             .feeds
             .pings
@@ -194,19 +220,12 @@ fn entry(
             .map_or(server.address.as_str(), |p| p.motd.as_str());
         return server_text(
             canvas,
-            [b[0] + pad, b[1], b[2] - pad, b[3]],
+            [b[0] + pad, b[1], right, b[3]],
             &server.name,
             caption,
         );
     }
     let server = &view.featured[index];
-    server_row(
-        canvas,
-        view,
-        b,
-        selected == Some(Selection::Featured(index)),
-        row_action(group, index),
-    )?;
     let mut text_left = b[0] + pad;
     if let Some(icon) = images.get(&server.image_path) {
         let side = 40.0 * super::super::icons::native_scale(canvas);
@@ -235,7 +254,7 @@ fn entry(
     }
     server_text(
         canvas,
-        [text_left, b[1], b[2] - pad, b[3]],
+        [text_left, b[1], right, b[3]],
         &server.name,
         &server_caption(view, server),
     )

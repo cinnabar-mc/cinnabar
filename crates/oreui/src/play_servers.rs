@@ -190,7 +190,6 @@ fn server_row(
             super::motion::opacity(super::theme::OUTLINE, motion.focus),
         )?;
     }
-    canvas.hit(action, b)?;
     Ok(())
 }
 
