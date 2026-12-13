@@ -16,6 +16,8 @@ use std::sync::Arc;
 
 const ADULT: [u8; 4] = [170, 170, 170, 255];
 const BABY: [u8; 4] = [30, 150, 70, 255];
+const TRIM_MASK: [u8; 4] = [100, 100, 100, 255];
+const GOLD: [u8; 4] = [220, 180, 20, 255];
 const MOB: u64 = 2;
 
 /// An original solid-colour raster.
@@ -85,9 +87,13 @@ fn owner_pack() -> Vec<(Box<str>, Vec<u8>)> {
     ]
 }
 
+/// The stock armour controller's base texture.
+const STOCK_TEXTURE: &str = "variable.has_trim ? variable.trim_path : Texture.default";
+
 /// A stock-shaped iron helmet with its adult and baby resources, completed with the baby branch
-/// the compiler adds to stock armour.
-fn armour_pack() -> Vec<(Box<str>, Vec<u8>)> {
+/// the compiler adds to stock armour. The pack hides every plain item model, which worn armour
+/// never draws with. The helmet runs `pre_animation` and its controller selects `texture`.
+fn armour_pack(pre_animation: &str, texture: &str) -> Vec<(Box<str>, Vec<u8>)> {
     let mut files: Vec<(Box<str>, Vec<u8>)> = vec![
         (
             "attachables/iron_helmet.json".into(),
@@ -98,7 +104,8 @@ fn armour_pack() -> Vec<(Box<str>, Vec<u8>)> {
                     "textures":{"default":"textures/models/armor/iron_1",
                         "enchanted":"textures/models/glint"},
                     "geometry":{"default":"geometry.humanoid.armor.helmet"},
-                    "scripts":{"parent_setup":"variable.helmet_layer_visible = 0.0;"},
+                    "scripts":{"parent_setup":"variable.helmet_layer_visible = 0.0;",
+                        "pre_animation":[pre_animation]},
                     "render_controllers":["controller.render.armor"]
                 }}
             }))
@@ -114,10 +121,21 @@ fn armour_pack() -> Vec<(Box<str>, Vec<u8>)> {
         ),
         (
             "render_controllers/armor.render_controllers.json".into(),
-            br#"{"format_version":"1.8.0","render_controllers":{
-                "controller.render.armor":{"geometry":"Geometry.default",
-                    "materials":[{"*":"variable.is_enchanted ? Material.enchanted : Material.default"}],
-                    "textures":["variable.has_trim ? variable.trim_path : Texture.default","Texture.enchanted"]}}}"#
+            serde_json::to_vec(&serde_json::json!({
+                "format_version":"1.8.0","render_controllers":{
+                    "controller.render.armor":{"geometry":"Geometry.default",
+                        "materials":[{"*":"variable.is_enchanted ? Material.enchanted : Material.default"}],
+                        "textures":[texture,"Texture.enchanted"]}}
+            }))
+            .unwrap(),
+        ),
+        (
+            "render_controllers/item_default.render_controllers.json".into(),
+            br#"{"format_version":"1.10","render_controllers":{
+                "controller.render.item_default":{"geometry":"geometry.default",
+                    "part_visibility":[{"*":false}],
+                    "materials":[{"*":"variable.is_enchanted ? material.enchanted : material.default"}],
+                    "textures":["texture.default","texture.enchanted"]}}}"#
                 .to_vec(),
         ),
         ("textures/models/armor/iron_1.png".into(), solid(ADULT)),
@@ -125,6 +143,15 @@ fn armour_pack() -> Vec<(Box<str>, Vec<u8>)> {
         (
             "textures/models/glint.png".into(),
             solid([255, 255, 255, 255]),
+        ),
+        ("textures/trims/sentry.png".into(), solid(TRIM_MASK)),
+        (
+            "textures/trims/color_palettes/trim_palette.png".into(),
+            solid(TRIM_MASK),
+        ),
+        (
+            "textures/trims/color_palettes/gold.png".into(),
+            solid(GOLD),
         ),
     ];
     let documents: Vec<serde_json::Value> = files
@@ -145,12 +172,15 @@ fn armour_pack() -> Vec<(Box<str>, Vec<u8>)> {
     files
 }
 
-/// Equips an iron helmet.
-fn helmet() -> ActorEquipmentInput {
+/// Equips an iron helmet, trimmed when `trimmed` is set.
+fn helmet(trimmed: bool) -> ActorEquipmentInput {
     ActorEquipmentInput {
         armor: [
             Some(WornItem {
-                trim: None,
+                trim: trimmed.then(|| render_api::ItemTrim {
+                    material: "gold".into(),
+                    pattern: "sentry".into(),
+                }),
                 variant: Default::default(),
                 map_id: None,
                 shield_pattern: None,
@@ -176,6 +206,18 @@ fn helmet() -> ActorEquipmentInput {
 /// Animates one mob of `identifier` through the world's own scripts, dresses it in the iron helmet
 /// and returns the first texel and model of the helmet that is drawn.
 fn worn_helmet(identifier: &str, baby: bool) -> ([u8; 4], EntityRigId) {
+    let (texel, model, _) = dressed(armour_pack("", STOCK_TEXTURE), identifier, baby, false);
+    (texel, model)
+}
+
+/// [`worn_helmet`] from `pack` with an optionally trimmed helmet, also returning the first texel
+/// of the trim drawn over it.
+fn dressed(
+    pack: Vec<(Box<str>, Vec<u8>)>,
+    identifier: &str,
+    baby: bool,
+    trimmed: bool,
+) -> ([u8; 4], EntityRigId, Option<[u8; 4]>) {
     let compiled = pack_entity_compiler::compile_actor_pack(owner_pack())
         .unwrap()
         .unwrap();
@@ -233,12 +275,13 @@ fn worn_helmet(identifier: &str, baby: bool) -> ([u8; 4], EntityRigId) {
     world.advance_actor_interpolation_ticks(1);
     let rig = world.actor_rig(MOB).expect("the mob has a sampled rig");
     let owner = world.actor(MOB).unwrap();
-    let (mut runtime, pages) = startup_runtime(armour_pack());
+    let (mut runtime, pages) = startup_runtime(pack);
     let body = player_body(&mut runtime);
+    let equipment = helmet(trimmed);
     let drawn = runtime
         .layers_for(
             &body,
-            &helmet(),
+            &equipment,
             Some(EquipmentAnimation {
                 owner,
                 rig: &rig,
@@ -248,10 +291,24 @@ fn worn_helmet(identifier: &str, baby: bool) -> ([u8; 4], EntityRigId) {
         )
         .to_vec();
     assert_eq!(drawn.len(), 1, "{identifier} baby={baby}");
-    (
-        selected_pixel(&pages, &drawn[0]),
-        drawn[0].submission.input.rig,
-    )
+    let worn = &drawn[0].submission.input;
+    assert!(
+        worn.current_bones
+            .iter()
+            .any(|bone| bone.translation_scale[3] > 0.0),
+        "{identifier} baby={baby} draws a visible helmet"
+    );
+    let trim = runtime
+        .trim_raster(
+            equipment.armor[0].as_ref().unwrap(),
+            &pages,
+            drawn[0].location,
+            worn.rig,
+            None,
+            Some(worn.identity),
+        )
+        .map(|(raster, _)| raster.rgba8[..4].try_into().unwrap());
+    (selected_pixel(&pages, &drawn[0]), worn.rig, trim)
 }
 
 #[test]
@@ -272,4 +329,40 @@ fn babies_of_mobs_without_the_opt_in_keep_adult_armor() {
     let (texel, model) = worn_helmet("fixture:plain_mob", true);
     assert_eq!(texel, adult_texel);
     assert!(model == adult_model);
+}
+
+/// Asserts that an adult zombie's trimmed helmet shows its trim and a baby's does not.
+fn assert_only_adults_show_trims(pre_animation: &str, texture: &str) {
+    let dressed = |baby| {
+        dressed(
+            armour_pack(pre_animation, texture),
+            "minecraft:zombie",
+            baby,
+            true,
+        )
+    };
+    let (texel, _, adult) = dressed(false);
+    assert_eq!(texel, ADULT);
+    assert_eq!(adult, Some(GOLD), "an adult zombie keeps its trim");
+    let (texel, _, baby) = dressed(true);
+    assert_eq!(texel, BABY);
+    assert_eq!(baby, None, "a baby zombie shows its plain baby texture");
+}
+
+#[test]
+fn trimmed_baby_armor_shows_no_trim_while_adults_keep_it() {
+    assert_only_adults_show_trims("", STOCK_TEXTURE);
+}
+
+#[test]
+fn trimmed_baby_armor_shows_no_trim_when_its_script_does_not_compile() {
+    assert_only_adults_show_trims("variable.fixture = (;", STOCK_TEXTURE);
+}
+
+#[test]
+fn worn_trims_follow_a_controller_that_reads_a_copy_of_the_trim_flag() {
+    assert_only_adults_show_trims(
+        "variable.show_trim = variable.has_trim;",
+        "variable.show_trim ? variable.trim_path : Texture.default",
+    );
 }
