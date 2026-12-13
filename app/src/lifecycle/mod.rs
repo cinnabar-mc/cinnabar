@@ -68,6 +68,16 @@ pub fn run_crash_monitor() -> i32 {
 /// `assets_overridden` skips asset preparation when the caller supplied its own carrier path.
 /// Returns `false` when the user quit first-time setup, so the client should exit quietly.
 pub fn before_run(assets_overridden: bool) -> Result<bool> {
+    before_run_with(assets_overridden, true)
+}
+
+/// Runs pre-window session and background-update hooks after the Android setup activity already
+/// completed ownership verification and asset preparation in this process.
+pub fn before_run_prepared() -> Result<bool> {
+    before_run_with(false, false)
+}
+
+fn before_run_with(assets_overridden: bool, check_setup: bool) -> Result<bool> {
     record_launch();
     let layout = start_session()?;
     if !layout.is_installed() {
@@ -75,6 +85,9 @@ pub fn before_run(assets_overridden: bool) -> Result<bool> {
     }
     update::on_next_release(first_run::prepare_next_release);
     update::check_in_background(&layout);
+    if !check_setup {
+        return Ok(true);
+    }
 
     // An update helper waiting on this start must not mistake a long asset download, or a
     // player answering the ownership gate, for a hang. Supplied carriers skip only preparation.

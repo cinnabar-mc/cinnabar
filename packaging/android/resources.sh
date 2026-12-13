@@ -17,5 +17,6 @@ link_apk_resources() {
     "$build_tools/aapt2" compile --dir "$resources" -o "$output/resources.zip"
     "$build_tools/aapt2" link -o "$output/unsigned.apk" -I "$android_jar" \
         --manifest "$manifest" -A "$assets" "$output/resources.zip" \
+        -0 .ttf \
         --min-sdk-version "$min_sdk" --target-sdk-version "$(pin target_sdk)"
 }

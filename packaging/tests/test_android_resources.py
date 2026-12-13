@@ -34,6 +34,7 @@ class AndroidResourcesTests(unittest.TestCase):
             assets = output / "assets"
             assets.mkdir()
             (assets / "fixture.txt").write_text("preserved APK asset")
+            (assets / "fixture.ttf").write_bytes(b"fixture ttf payload")
             result = subprocess.run([
                 "bash", "-euc", '''
 repo_root="$1"
@@ -66,6 +67,8 @@ link_apk_resources "$out/AndroidManifest.xml" "$out/assets" "$out"
                 self.assertEqual(width, height)
                 self.assertGreater(width, 1)
                 self.assertEqual(archive.read("assets/fixture.txt"), b"preserved APK asset")
+                ttf_info = archive.getinfo("assets/fixture.ttf")
+                self.assertEqual(ttf_info.compress_type, zipfile.ZIP_STORED)
 
 
 if __name__ == "__main__":

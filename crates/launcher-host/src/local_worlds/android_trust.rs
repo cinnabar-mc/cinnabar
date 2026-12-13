@@ -37,6 +37,9 @@ fn finish_refresh(
 
 /// Atomically replaces a bundle with a fresh file readable only by its owner on Unix.
 fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if fs::read(path).ok().as_deref() == Some(bytes) {
+        return Ok(());
+    }
     create_private_dir(
         path.parent()
             .ok_or_else(|| io::Error::other("missing trust directory"))?,
@@ -106,5 +109,24 @@ mod tests {
         let result = finish_refresh(&path, Err(denied()), |_| Err(denied()));
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
         assert_eq!(fs::read(path).unwrap(), b"old trust");
+    }
+
+    #[test]
+    fn unchanged_refresh_preserves_existing_file_without_rewriting() {
+        let root = scratch();
+        assert!(refresh(root.path(), Some(b"same trust")).unwrap());
+        let path = android_server_trust_path(root.path());
+        #[cfg(unix)]
+        let inode_before = {
+            use std::os::unix::fs::MetadataExt;
+            fs::metadata(&path).unwrap().ino()
+        };
+        assert!(refresh(root.path(), Some(b"same trust")).unwrap());
+        assert_eq!(fs::read(&path).unwrap(), b"same trust");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(fs::metadata(&path).unwrap().ino(), inode_before);
+        }
     }
 }
