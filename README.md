@@ -33,7 +33,7 @@ EULA.
 ## Download
 
 - **Stable:** [latest release](https://github.com/cinnabar-mc/cinnabar/releases/latest)
-- **Nightly:** daily builds of `dev` for macOS, Windows and Linux ([nightly](https://github.com/cinnabar-mc/cinnabar/releases/tag/nightly))
+- **Nightly:** daily builds of `main` for macOS, Windows and Linux ([nightly](https://github.com/cinnabar-mc/cinnabar/releases/tag/nightly))
 
 Linux downloads include x86_64 and Raspberry Pi Linux (64-bit ARM). Raspberry Pi Linux targets
 64-bit Raspberry Pi OS Bookworm or newer, with Vulkan graphics drivers.
@@ -100,11 +100,11 @@ Roadmap: [plan.md](plan.md). Change history: [CHANGELOG.md](CHANGELOG.md).
 
 ## Contributing
 
-Open pull requests against `dev`, the default and release branch. Before pushing, check only what
+Open pull requests against `main`, the default and release branch. Before pushing, check only what
 your change affects:
 
 ```sh
-cargo run -p devtool --locked -- verify-affected --base origin/dev
+cargo run -p devtool --locked -- verify-affected --base origin/main
 ```
 
 Contributor rules are in [AGENTS.md](AGENTS.md) and [docs/agents/](docs/agents/).
