@@ -313,6 +313,11 @@ impl MenuRuntime {
         launcher::menu::settings_sections::SettingSection::from_index(self.settings.section)
     }
 
+    /// Whether a pointer holds a settings slider's thumb, so its value is still changing.
+    pub fn settings_slider_held(&self) -> bool {
+        self.settings.slider_pointer.is_some()
+    }
+
     pub fn player_skin(&self) -> &crate::player_skin::LocalPlayerSkin {
         &self.player_skin
     }
