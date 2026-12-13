@@ -521,9 +521,8 @@ fn arrow_down_from_add_server_walks_the_server_list_and_stops_at_its_end() {
 }
 
 #[test]
-fn right_moves_from_a_server_row_to_play_and_left_returns_to_that_row() {
-    let Some((mut app, window)) =
-        fixture("right_moves_from_a_server_row_to_play_and_left_returns_to_that_row")
+fn server_focus_moves_through_the_pin_to_play_and_back() {
+    let Some((mut app, window)) = fixture("server_focus_moves_through_the_pin_to_play_and_back")
     else {
         return;
     };
@@ -547,24 +546,23 @@ fn right_moves_from_a_server_row_to_play_and_left_returns_to_that_row() {
         menu.focus_pointer(MenuAction::SelectSaved(3));
     }
     let focused = |app: &App| app.world().resource::<MenuRuntime>().view().focused_action;
-    key(&mut app, window, KeyCode::ArrowRight);
-    assert_eq!(focused(&app), Some(MenuAction::PlaySaved(3)));
-    key(&mut app, window, KeyCode::ArrowRight);
-    assert_eq!(
-        focused(&app),
-        Some(MenuAction::PlaySaved(3)),
-        "the details are the rightmost region"
-    );
-    key(&mut app, window, KeyCode::ArrowLeft);
-    assert_eq!(focused(&app), Some(MenuAction::SelectSaved(3)));
-    key(&mut app, window, KeyCode::ArrowLeft);
-    assert_eq!(
-        focused(&app),
-        Some(MenuAction::SelectSaved(3)),
-        "the list is the leftmost region"
-    );
-    key(&mut app, window, KeyCode::ArrowRight);
-    assert_eq!(focused(&app), Some(MenuAction::PlaySaved(3)));
+    use KeyCode::{ArrowLeft, ArrowRight, Enter};
+    use MenuAction::{PlaySaved, SelectSaved, ToggleFavorite};
+    for (input, expected) in [
+        (ArrowRight, ToggleFavorite(3)),
+        (Enter, ToggleFavorite(3)),
+        (ArrowRight, PlaySaved(3)),
+        (ArrowRight, PlaySaved(3)),
+        (ArrowLeft, ToggleFavorite(3)),
+        (ArrowLeft, SelectSaved(3)),
+        (ArrowLeft, SelectSaved(3)),
+        (ArrowRight, ToggleFavorite(3)),
+        (ArrowRight, PlaySaved(3)),
+    ] {
+        key(&mut app, window, input);
+        assert_eq!(focused(&app), Some(expected), "after {input:?}");
+    }
+    assert!(app.world().resource::<MenuRuntime>().servers[3].favorite);
 }
 
 #[test]
