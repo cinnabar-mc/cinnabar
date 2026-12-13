@@ -11,6 +11,7 @@ Keep internal notes and agent reports in the private checkout. Public implementa
 | Read | When |
 | --- | --- |
 | [Build workflow](docs/agents/multi-agent-workflow.md) | Worktrees, build limits, and verification |
+| [Vanilla comparison](docs/agents/live-testing.md#vanilla-comparison) | Every new or changed behavior with a Bedrock counterpart |
 | [Live testing](docs/agents/live-testing.md) | Rendered frames, profiling, and acceptance gates |
 | [Client MCP](docs/agents/client-mcp.md) | Scripted client input and recordings |
 
@@ -34,6 +35,8 @@ Keep internal notes and agent reports in the private checkout. Public implementa
 - Require valid, hash-checked atmosphere, entity, HUD, and JSON-UI carriers at startup. Fail from `main` with the path and `make assets` rebuild command. Missing world or font carriers may use their diagnostic textures or font; optional carriers degrade gracefully.
 
 ## Tests and documentation
+
+Before marking new or changed Bedrock behavior complete, run the same scenario on the version-matched retail Bedrock client and Cinnabar. Compare deterministic packet bodies byte for byte and check packet order and timing separately. Report the evidence in the PR. Mark missing or inconclusive comparisons unverified in the PR and `plan.md`.
 
 Reproduce bugs in the smallest owning crate and include a regression test that failed before each fix. Assert behavior, not source text, schedule names, wall-clock timing, or exact layout trees. Domain code takes `now` from its caller and only edge code reads the clock; tests never sleep, but wait with `test_time::eventually` (Rust) or `testwait`/`testing/synctest` (Go), which the architecture gate enforces. Tests requiring unavailable local carriers or fixtures skip with a named missing-fixture message, never `#[ignore]`.
 
