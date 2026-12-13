@@ -78,7 +78,9 @@ pub(super) fn draw(
                 if visible && row_top + height > clip_top && row_top < clip_bottom {
                     entry(canvas, view, *group, index, bounds, selected, images)?;
                 } else if focus_hidden {
-                    canvas.focus_target(row_action(*group, index), bounds)?;
+                    for (action, area) in targets(canvas, *group, index, bounds) {
+                        canvas.focus_target(action, area)?;
+                    }
                 }
                 row_top += height;
             }
@@ -172,12 +174,28 @@ fn row_height(
     canvas.r(if tall { 6.0 } else { 4.0 })
 }
 
-/// The action a server row selects, shared by drawn rows and scrolled-off focus targets.
-fn row_action(group: ServerGroup, index: usize) -> MenuAction {
-    match group {
-        ServerGroup::Saved => MenuAction::SelectSaved(index),
-        ServerGroup::Featured | ServerGroup::Creator => MenuAction::SelectFeatured(index),
-    }
+/// Keep selection and pinning separate even outside the scroll viewport.
+fn targets(
+    canvas: &Canvas<'_>,
+    group: ServerGroup,
+    index: usize,
+    b: Bounds,
+) -> [(MenuAction, Bounds); 2] {
+    let (row, pin) = match group {
+        ServerGroup::Saved => (
+            MenuAction::SelectSaved(index),
+            MenuAction::ToggleFavorite(index),
+        ),
+        ServerGroup::Featured | ServerGroup::Creator => (
+            MenuAction::SelectFeatured(index),
+            MenuAction::ToggleCatalogPin(index),
+        ),
+    };
+    let right = b[2] - canvas.r(4.4);
+    [
+        (row, [b[0], b[1], right, b[3]]),
+        (pin, [right, b[1], b[2], b[3]]),
+    ]
 }
 
 fn entry(
@@ -189,18 +207,15 @@ fn entry(
     selected: Option<Selection>,
     images: &HashMap<String, IconRef>,
 ) -> Result<(), PaintError> {
-    let (selection, pin) = match group {
-        ServerGroup::Saved => (Selection::Saved(index), MenuAction::ToggleFavorite(index)),
-        ServerGroup::Featured | ServerGroup::Creator => (
-            Selection::Featured(index),
-            MenuAction::ToggleCatalogPin(index),
-        ),
+    let [(action, row), (pin, slot)] = targets(canvas, group, index, b);
+    canvas.hit(action, row)?;
+    canvas.hit(pin, slot)?;
+    let right = row[2];
+    let selection = match group {
+        ServerGroup::Saved => Selection::Saved(index),
+        ServerGroup::Featured | ServerGroup::Creator => Selection::Featured(index),
     };
-    let right = b[2] - canvas.r(4.4);
-    let action = row_action(group, index);
     server_row(canvas, view, b, selected == Some(selection), action)?;
-    canvas.hit(action, [b[0], b[1], right, b[3]])?;
-    let slot = [right, b[1], b[2], b[3]];
     let state = canvas.interaction(view, Some(pin));
     let (icon, color) = if pinned(view, group, index) {
         (Icon::Pinned, super::super::theme::SUCCESS_TINT)
@@ -208,7 +223,13 @@ fn entry(
         (Icon::Pin, TEXT_DIMMEST)
     };
     icons::draw_centred(canvas, icon, slot, if state.hovered { TEXT } else { color })?;
-    canvas.pointer_hit(pin, slot)?;
+    if state.focused {
+        canvas.frame(
+            slot,
+            super::super::theme::EDGE,
+            super::super::theme::OUTLINE,
+        )?;
+    }
     let pad = canvas.r(1.6);
     if group == ServerGroup::Saved {
         let server = &view.servers[index];
