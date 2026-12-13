@@ -1,4 +1,5 @@
 use super::*;
+use crate::semantic_controls::TouchFood;
 use semantic_input::{
     ControllerFrame, DeviceFrame, InputMode, KeyboardMouseFrame, TouchContact, touch,
 };
@@ -112,7 +113,91 @@ fn touch_block_hold_respects_the_selected_foods_appetite_requirement() {
             .unwrap();
         let targets = world.resource::<SemanticTouchTargets>();
         assert_eq!(targets.target(1), Some(expected), "{item} at {hunger}");
-        assert_eq!(targets.food_hold, expected == touch::USE);
+        assert_eq!(targets.food_hold.is_some(), expected == touch::USE);
+    }
+}
+
+/// The hotbar changes after touch sampling. A food hold must not throw the new item.
+#[test]
+fn a_same_frame_hotbar_change_cancels_touch_eating_before_item_use() {
+    use crate::semantic_controls::{SemanticInputRuntime, SemanticTouchTargets};
+    use client_interaction::item_use::ItemUseRuntime;
+
+    for already_eating in [false, true] {
+        let (mut world, mut captured) = fixture();
+        let vanilla = protocol::vanilla_item_registry();
+        let entries = ["minecraft:golden_apple", "minecraft:snowball"].map(|name| {
+            vanilla
+                .iter()
+                .find(|entry| entry.identifier.as_ref() == name)
+                .unwrap()
+                .clone()
+        });
+        let [apple, snowball] = entries.each_ref().map(|entry| entry.network_id);
+        let registry = protocol::ItemRegistryEvent {
+            entries: entries.into(),
+        };
+        {
+            let mut client = world.resource_mut::<ClientWorld>();
+            let stream = client.stream.as_mut().unwrap();
+            assert!(stream.seed_item_registry(registry.clone()));
+            stream.set_item_use_durations(std::sync::Arc::new(std::collections::BTreeMap::from([
+                (Box::from("minecraft:golden_apple"), 32),
+            ])));
+        }
+        world.resource_scope(|world, mut ui: Mut<UiRuntimeResource>| {
+            let mut player = world.resource_mut::<client_state::PlayerRuntime>();
+            ui.publish_local_runtime_id(&mut player, 7, 42).unwrap();
+            player.inventory.ledger_mut().apply_registry(&registry);
+        });
+        item_use_tests::hold_air_stack(&mut world, apple, 2, [].into());
+        item_use_tests::set_air_stack(&mut world, 1, snowball, 16, [].into());
+        world.insert_resource(SemanticInputRuntime::default());
+        world.init_resource::<SemanticTouchTargets>();
+        world.resource_mut::<SemanticTouchTargets>().food_hold = Some(TouchFood {
+            slot: 0,
+            item: apple,
+        });
+        if already_eating {
+            touch_use(&mut world, true);
+            world.run_system_cached(produce_block_use).unwrap();
+            produce_air_use(&mut world);
+            assert!(world.resource::<ItemUseRuntime>().is_using());
+            assert!(
+                captured
+                    .drain()
+                    .iter()
+                    .any(|packet| item_use(packet).is_some())
+            );
+            world
+                .resource_mut::<Time<Real>>()
+                .advance_by(Duration::from_millis(300));
+            attack_progress_tests::ticks(&mut world, 102, 108);
+        }
+        let input = touch_use(&mut world, true);
+        assert_eq!(input.phases[Action::Use as usize].pressed, !already_eating);
+        {
+            let mut player = world.resource_mut::<client_state::PlayerRuntime>();
+            let mode = player.facts.player_game_mode();
+            player.inventory.queue_local_hotbar_selection(1, mode);
+        }
+        world
+            .run_system_cached(crate::hotbar::flush_hotbar_selection)
+            .unwrap();
+        let selected =
+            verified_use_selection(world.resource(), world.resource::<UiRuntimeResource>())
+                .unwrap();
+        assert_eq!(selected.item.network_id(), snowball);
+        world.run_system_cached(produce_block_use).unwrap();
+        produce_air_use(&mut world);
+        assert!(!world.resource::<ItemUseRuntime>().is_using());
+        assert!(
+            captured
+                .drain()
+                .iter()
+                .all(|packet| item_use(packet).is_none()),
+            "stale food hold used the snowball, already_eating={already_eating}"
+        );
     }
 }
 
@@ -127,7 +212,14 @@ fn touch_food_hold_leaves_chest_closed() {
             assert!(touch_use(&mut world, true).phases[Action::Use as usize].pressed);
         }
         let mut targets = crate::semantic_controls::SemanticTouchTargets::default();
-        targets.food_hold = food_hold;
+        targets.food_hold = food_hold.then_some(TouchFood {
+            slot: 0,
+            item: world
+                .resource::<client_state::PlayerRuntime>()
+                .selected_stack()
+                .unwrap()
+                .network_id,
+        });
         world.insert_resource(targets);
         let takes = world
             .run_system_cached(

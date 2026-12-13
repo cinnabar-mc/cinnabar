@@ -13,7 +13,10 @@ use bevy::{
 };
 use semantic_input::{TouchContact, TouchControlRegion, TouchControlState, touch};
 
-use crate::{camera::freeform_pick::FreeformPickPoint, semantic_controls::SemanticTouchTargets};
+use crate::{
+    camera::freeform_pick::FreeformPickPoint,
+    semantic_controls::{SemanticTouchTargets, TouchFood},
+};
 use client_shell::{
     menu::MenuRuntime,
     ui_resources::{UiPresentationResource, UiRuntimeResource},
@@ -140,7 +143,7 @@ fn edible_food(
     player: &client_state::PlayerRuntime,
     ui: &UiRuntimeResource,
     stream: &chunk_pipeline::WorldStream,
-) -> Option<world_gestures::Food> {
+) -> Option<TouchFood> {
     if !held
         .iter()
         .any(|sample| sample.hit_id == Some(touch::LOOK_SURFACE))
@@ -163,7 +166,7 @@ fn edible_food(
     {
         return None;
     }
-    Some(world_gestures::Food {
+    Some(TouchFood {
         slot: player.selected_hotbar_slot()?,
         item,
     })

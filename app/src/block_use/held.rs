@@ -77,7 +77,7 @@ pub(super) fn maintain_block_use(
         &context.ui,
         context.client_world.stream.as_ref(),
     );
-    if context.food_hold.active() {
+    if context.food_hold.captured().is_some() {
         runtime.clear_press();
         use_phase = Default::default();
     }

@@ -273,6 +273,13 @@ enum SemanticTouchTarget {
     Control(u16, Option<[f32; 2]>),
 }
 
+/// Identity of a selected food the player can currently eat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TouchFood {
+    pub(crate) slot: u8,
+    pub(crate) item: i32,
+}
+
 /// This frame's touch control per held contact, contacts that lifted this frame, and the
 /// controls a finger newly pressed this frame.
 #[derive(Resource, Debug, Default)]
@@ -280,7 +287,7 @@ pub struct SemanticTouchTargets {
     held: HashMap<u64, SemanticTouchTarget>,
     pulses: Vec<TouchContact>,
     presses: Vec<u16>,
-    pub(crate) food_hold: bool,
+    pub(crate) food_hold: Option<TouchFood>,
 }
 
 impl SemanticTouchTargets {
@@ -353,7 +360,7 @@ impl SemanticTouchTargets {
         self.held.clear();
         self.pulses.clear();
         self.presses.clear();
-        self.food_hold = false;
+        self.food_hold = None;
     }
 }
 

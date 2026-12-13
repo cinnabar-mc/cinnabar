@@ -13,12 +13,23 @@ pub(crate) struct UsePressTarget<'w> {
 }
 
 impl UsePressTarget<'_> {
+    /// A second finger can change the hotbar after touch sampling. The eating
+    /// hold still reserves the press, but must never use the replacement item.
+    pub(crate) fn allows_item_use(&self, player: &client_state::PlayerRuntime) -> bool {
+        self.food_hold.captured().is_none_or(|food| {
+            player.selected_hotbar_slot() == Some(food.slot)
+                && player
+                    .selected_backing_stack()
+                    .is_some_and(|stack| stack.network_id == food.item)
+        })
+    }
+
     /// Whether a use press or held repeat now goes to the aimed block's own use instead of the
     /// held item's, so block use sends it and the item's use, such as opening a book or eating,
     /// does not run. An indirect ledge hit counts like any block hit, as in vanilla's block
     /// branch. Missing picks, misses, actors and unloaded cells leave the use to the item.
     pub(crate) fn block_takes_press(&self, movement: &MovementTicker) -> bool {
-        if self.food_hold.active() {
+        if self.food_hold.captured().is_some() {
             return false;
         }
         let (Some(runtime), Some(client_world), Some(collisions)) = (

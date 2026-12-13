@@ -53,13 +53,11 @@ struct TouchFoodHold<'w> {
 }
 
 impl TouchFoodHold<'_> {
-    fn active(&self) -> bool {
-        self.touch.as_ref().is_some_and(|touch| touch.food_hold)
-            && self
-                .input
-                .as_ref()
-                .and_then(|input| input.snapshot())
-                .is_some_and(|input| input.input_mode == semantic_input::InputMode::Touch)
+    /// Food reserved by the active input device before hotbar selection.
+    fn captured(&self) -> Option<crate::semantic_controls::TouchFood> {
+        let food = self.touch.as_ref()?.food_hold?;
+        (self.input.as_ref()?.snapshot()?.input_mode == semantic_input::InputMode::Touch)
+            .then_some(food)
     }
 }
 
