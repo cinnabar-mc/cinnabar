@@ -25,7 +25,7 @@ fn spawn_kind(world: &mut World, z: f32, kind: protocol::ActorKind) {
 }
 
 /// Commits new actor geometry without changing the already retained frame observation.
-fn spawn_without_pick(world: &mut World, z: f32, kind: protocol::ActorKind) {
+pub(super) fn spawn_without_pick(world: &mut World, z: f32, kind: protocol::ActorKind) {
     {
         let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
         let stream = client.stream.as_mut().unwrap();
