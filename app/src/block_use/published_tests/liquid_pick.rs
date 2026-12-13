@@ -308,6 +308,28 @@ fn a_charged_respawn_anchor_wins_over_the_liquid_in_front_of_it() {
     }
 }
 
+/// Only a placement tests actor boxes, so aiming at the liquid collects none.
+#[test]
+fn aiming_at_the_liquid_does_not_collect_actor_boxes() {
+    let (mut world, _) = liquid_fixture("minecraft:oak_boat", 0, "minecraft:water", 0, false);
+    let aim = |world: &mut World| {
+        let (observed, allocations) = test_alloc::measure(|| frame_picks::target(world));
+        assert_eq!(observed.unwrap().target.position, [4, 2, 6]);
+        allocations
+    };
+    aim(&mut world);
+    let alone = aim(&mut world);
+    actor_use_tests::spawn_without_pick(
+        &mut world,
+        7.5,
+        protocol::ActorKind::Player {
+            uuid: [7; 16],
+            username: "bystander".into(),
+        },
+    );
+    assert_eq!(aim(&mut world), alone);
+}
+
 /// A held repeat uses a chest that appeared behind the water after its pick was taken.
 #[test]
 fn a_held_repeat_uses_a_chest_placed_after_the_saved_pick() {

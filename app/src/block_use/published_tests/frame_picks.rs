@@ -170,7 +170,7 @@ fn a_dismount_wait_keeps_buffered_picks_for_the_next_tick() {
 }
 
 /// Observes the production target without committing packets or modifying the placement line.
-fn target(world: &mut World) -> Option<FrozenBlockObservation> {
+pub(super) fn target(world: &mut World) -> Option<FrozenBlockObservation> {
     target_for_mode(world, PlayerInputMode::Mouse, true)
 }
 

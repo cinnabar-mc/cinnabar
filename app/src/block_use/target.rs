@@ -40,14 +40,11 @@ pub(super) fn observe_use_target(
     let identifier = stream
         .authority()
         .item_identifier(selection.item.network_id());
-    let orientation_hit = held_block_store_id(stream, selection.item.block_runtime_id())
-        .filter(|block| {
-            gameplay::block_use::orientation_sensitive(
-                context
-                    .collisions
-                    .block_facts(stream.network_id_mode(), *block),
-            )
-        })
+    let mode = stream.network_id_mode();
+    let held = held_block_store_id(stream, selection.item.block_runtime_id())
+        .map(|block| context.collisions.block_facts(mode, block));
+    let orientation_hit = held
+        .filter(|held| gameplay::block_use::orientation_sensitive(*held))
         .and_then(|_| runtime.intention.first_world_hit());
     let observe = |liquids| {
         let mut observed = crate::interaction_authority::observe_block_ray_using(
@@ -145,21 +142,17 @@ pub(super) fn observe_use_target(
     }
     // Vanilla reaches the liquid only when the ordinary hit's own use fails.
     let caps = player_runtime.facts.game_mode_capabilities()?;
-    let world = PaletteWorld::new(
-        stream.collision_store(),
-        context.collisions.registry(stream.network_id_mode()),
-        stream.current_dimension(),
-        Default::default(),
-    );
     ordinary
         .filter(|observed| {
-            LocalUse::resolve(
-                &observed.selection.item,
-                observed.target.position,
-                observed.target.face,
-                &use_surroundings(context, &world, observed, state.position, sneaking),
+            let clicked = observed.target.runtime_id;
+            LocalUse::block_takes_use(
+                &selection.item,
+                context.collisions.block_facts(mode, clicked),
+                context.collisions.block_canonical_state(mode, clicked),
+                held.unwrap_or_default(),
+                sneaking,
                 &caps,
-            ) == LocalUse::Interact
+            )
         })
         .or_else(|| observe(true))
 }
