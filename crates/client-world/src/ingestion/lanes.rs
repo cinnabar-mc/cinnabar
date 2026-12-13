@@ -333,6 +333,7 @@ fn classify_event(event: &WorldEvent, context: LaneContext) -> Footprint {
         | WorldEvent::SetTime(_)
         | WorldEvent::WorldSpawn(_)
         | WorldEvent::ServerFog(_)
+        | WorldEvent::ServerPolicy(_)
         | WorldEvent::WorldClocks(_)
         | WorldEvent::Weather(_) => Footprint::session(C::CONTROLS),
         WorldEvent::GameRules(rules) => {

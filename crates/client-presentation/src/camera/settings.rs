@@ -4,6 +4,9 @@ use bevy::prelude::{EulerRot, Quat, Resource, Vec3};
 use semantic_input::PerspectiveMode;
 use ui::UserSettings;
 
+/// The server-policy feature ID of the player's freelook binding.
+pub const FREELOOK_FEATURE: &str = "cinnabar:freelook";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CameraSettingsError {
     StaleGeneration { previous: u64, actual: u64 },
@@ -24,6 +27,8 @@ pub struct CameraSettingsAuthority {
     mod_perspective: Option<PerspectiveMode>,
     view_yaw_offset: f32,
     pub(super) freelook: bool,
+    /// The connected server's policy disables the player's freelook binding.
+    pub(super) freelook_denied: bool,
     presented_view: Option<PresentedView>,
     death_rotation: Option<Quat>,
     feel: CameraFeelSettings,
@@ -142,6 +147,7 @@ impl Default for CameraSettingsAuthority {
             mod_perspective: None,
             view_yaw_offset: 0.0,
             freelook: false,
+            freelook_denied: false,
             presented_view: None,
             death_rotation: None,
             feel: CameraFeelSettings::from_settings(&settings),
@@ -168,8 +174,20 @@ impl CameraSettingsAuthority {
         self.set_presented_view(presented);
         let capture = self.captures_look();
         if capture || previous {
-            view.set_freelook(capture || user_freelook && self.freelook);
+            view.set_freelook(capture || user_freelook && self.freelook && !self.freelook_denied);
         }
+    }
+
+    /// Stops the player's freelook, even while held, until the server allows it again. The
+    /// binding and saved settings are untouched, and a mod's own presented view is unaffected.
+    pub const fn set_freelook_denied(&mut self, denied: bool) {
+        self.freelook_denied = denied;
+    }
+
+    /// Whether the connected server currently denies the player's freelook.
+    #[must_use]
+    pub const fn freelook_denied(&self) -> bool {
+        self.freelook_denied
     }
 
     /// Atomically accepts newer settings after validating their FOV.

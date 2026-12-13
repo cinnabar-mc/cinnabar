@@ -212,6 +212,9 @@ pub enum WorldPacketError {
         max: usize,
     },
 
+    #[error("malformed server policy")]
+    InvalidServerPolicy,
+
     #[error("unsupported LevelChunk sub-chunk count {0}")]
     InvalidSubChunkCount(i32),
 
@@ -347,7 +350,11 @@ world_packets! {
         if header.from_subclient != 0 || header.to_subclient != 0 {
             return Ok(None);
         }
-        return Ok(crate::experience::normalize(message).map(WorldEvent::Experience));
+        if message.message_id == crate::server_policy::SERVER_POLICY_CHANNEL {
+            WorldEvent::ServerPolicy(crate::ServerPolicy::parse(&message.message_value)?)
+        } else {
+            return Ok(crate::experience::normalize(message).map(WorldEvent::Experience));
+        }
     },
     UpdateAbilities(packet) => {
         WorldEvent::Abilities(crate::permissions::normalize_abilities(packet.data))

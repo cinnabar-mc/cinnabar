@@ -76,6 +76,11 @@ impl WorldAuthority {
     pub fn server_fog(&self) -> &std::sync::Arc<[std::sync::Arc<str>]> {
         &self.server_fog
     }
+    /// What the connected server disables, across every dimension. It is empty until the server
+    /// sends a snapshot.
+    pub const fn server_policy(&self) -> &protocol::ServerPolicy {
+        &self.server_policy
+    }
     /// The bed the local player sleeps in and its sleep rotation in degrees, while the server
     /// says it sleeps. An unloaded bed reads 0 degrees, as the native rotation does.
     pub fn local_sleeping_bed(&self) -> Option<([i32; 3], f32)> {

@@ -5,7 +5,7 @@ use bevy::prelude::*;
 use client_extensions::modding::packet_relay::{PacketModLoader, PacketModSelection};
 use mod_host::packet_mod::CompiledPacketMod;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -127,6 +127,14 @@ impl PacketMods {
             return None;
         }
         self.loader.session_relay()
+    }
+
+    /// Ends the selected mod's live session when the server disabled it, including calls already
+    /// running. It runs again from the next join; a mod cannot resume inside a started session.
+    pub(crate) fn stop_disabled(&self, disabled: &BTreeSet<String>) {
+        if self.loader.revoke_sessions(|id| disabled.contains(id)) {
+            info!("server policy stopped the packet mod");
+        }
     }
 
     /// Whether this component remains admitted under its current grants.

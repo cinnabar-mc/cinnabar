@@ -513,6 +513,8 @@ pub enum WorldEvent {
     /// Advertised vertical definitions admitted by the session's world authority.
     DimensionHeights(Vec<super::DimensionHeightDiagnostic>),
     Experience(crate::ExperienceMessage),
+    /// A complete snapshot, committed only when its revision is newer.
+    ServerPolicy(crate::ServerPolicy),
     Abilities(crate::AbilitiesUpdate),
     BiomeDefinitions(BiomeDefinitionsEvent),
     LevelChunk(LevelChunkEvent),

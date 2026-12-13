@@ -44,6 +44,7 @@ pub mod presentation;
 mod runtime;
 mod screens;
 pub mod server;
+mod server_policy;
 mod settings;
 mod terrain;
 pub use settings::{SettingsSnapshot, settings_companion};
@@ -54,6 +55,7 @@ pub use runtime::cinnabar::extension::input::{
     ActionBinding as InputActionBinding, BindingChange as InputBindingChange, BindingContext,
     BindingModifiers, Bindings as InputBindings,
 };
+pub use runtime::cinnabar::extension::server_policy::Policy as ServerPolicy;
 pub use runtime::input_bindings::InputBindingWrite;
 pub use runtime::legacy_input::{
     MovementSnapshot as GameplayMovementSnapshot, Snapshot as GameplaySnapshot,
@@ -209,6 +211,9 @@ pub struct ModHost {
     settings_seed: Option<String>,
     pending_events: Vec<ModEvent>,
     package: Option<LoadedPackage>,
+    /// The component's own declared identity, and the marketplace's signed one.
+    declared_id: Option<Arc<str>>,
+    signed_id: Option<Arc<str>>,
     layout: Option<ScreenLayout>,
     session: Arc<SessionData>,
     drawing_session: Option<mod_api::drawing::DrawingSession>,
