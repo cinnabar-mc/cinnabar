@@ -320,10 +320,14 @@ pub(super) fn complete_bindings(
         if !materials.is_object() {
             *materials = json!({});
         }
-        if materials.get("default").is_none() {
-            materials["default"] = json!("entity");
+        let aliases = materials.as_object_mut().expect("materials is an object");
+        if !aliases
+            .keys()
+            .any(|alias| alias.eq_ignore_ascii_case("default"))
+        {
+            aliases.insert("default".into(), json!("entity"));
         }
-        materials[WATER_HOLE] = json!(WATER_HOLE);
+        aliases.insert(WATER_HOLE.into(), json!(WATER_HOLE));
         let controller = format!("{CONTROLLER}.{stem}");
         description.insert("render_controllers".into(), json!([controller]));
         documents.push(encode_document(

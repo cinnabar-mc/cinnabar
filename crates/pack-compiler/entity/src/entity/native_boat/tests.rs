@@ -323,7 +323,24 @@ fn a_boat_with_no_default_material_draws_the_hull_with_the_native_one() {
     check_water_hole_material(boat);
 }
 
+/// Material aliases are case-insensitive, so an authored `Default` keeps its material.
+#[test]
+fn a_boat_keeps_its_default_material_in_any_case() {
+    let mut boat = vanilla_shaped_boat();
+    boat["minecraft:client_entity"]["description"]["materials"] =
+        json!({"Default": "entity_alphatest"});
+    check_materials(
+        boat,
+        json!({"Default": "entity_alphatest", WATER_HOLE: WATER_HOLE}),
+    );
+}
+
 fn check_water_hole_material(boat: Value) {
+    check_materials(boat, json!({"default": "entity", WATER_HOLE: WATER_HOLE}));
+}
+
+/// Compiles a boat and checks its entity's material aliases and the mask's depth-only material.
+fn check_materials(boat: Value, expected: Value) {
     let (mut sources, mut payloads) = (Vec::new(), SourcePayloads::new());
     let (mut symbols, mut geometries) = (BTreeMap::new(), BTreeMap::new());
     let path = "entity/boat.entity.json";
@@ -352,7 +369,7 @@ fn check_water_hole_material(boat: Value) {
     let entity: Value = serde_json::from_slice(&payloads["entity/_cinnabar/boat.json"]).unwrap();
     assert_eq!(
         entity["minecraft:client_entity"]["description"]["materials"],
-        json!({"default": "entity", WATER_HOLE: WATER_HOLE})
+        expected
     );
     let state = assets::facts::pack::rules()
         .material_state(WATER_HOLE)
