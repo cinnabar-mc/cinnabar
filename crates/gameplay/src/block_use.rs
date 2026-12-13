@@ -52,16 +52,6 @@ pub fn block_takes_use_press(clicked: BlockFact, sneaking: bool) -> bool {
     !sneaking && clicked.traits.contains(T::INTERACTIVE)
 }
 
-/// Whether an ordinary hit on `clicked` takes the press from an item that targets liquid.
-/// Vanilla uses the ordinary hit first and reaches the liquid only when that use fails.
-pub fn block_use_precedes_liquid(
-    clicked: BlockFact,
-    sneaking: bool,
-    caps: &GameModeCapabilities,
-) -> bool {
-    !sneaking && interaction(clicked).is_some_and(|interaction| interaction.permitted(caps))
-}
-
 impl Interaction {
     const fn permitted(self, caps: &GameModeCapabilities) -> bool {
         match self {

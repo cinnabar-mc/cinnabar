@@ -244,6 +244,7 @@ fn liquid_pick_keeps_flowing_liquids_other_items_and_solid_occluders_distinct() 
         (GLASS_BOTTLE_IDENTIFIER, 0, 1, false, [4, 2, 5]),
         (GLASS_BOTTLE_IDENTIFIER, 0, 0, true, [4, 2, 7]),
         ("minecraft:oak_boat", 0, 1, false, [4, 2, 5]),
+        ("minecraft:oak_boat", 8, 0, false, [4, 2, 6]),
         ("minecraft:oak_boat", 0, 0, true, [4, 2, 7]),
         ("fixture:oak_boat", 0, 0, false, [4, 2, 5]),
     ] {
@@ -287,6 +288,51 @@ fn a_block_that_takes_the_use_wins_over_the_liquid_in_front_of_it() {
             );
         }
     }
+}
+
+/// A charged respawn anchor takes the use from a boat; an empty one leaves it to the water.
+#[test]
+fn a_charged_respawn_anchor_wins_over_the_liquid_in_front_of_it() {
+    let property = assets::facts::BlockProperty::RespawnAnchorCharge.name();
+    for (charge, expected) in [(0, [4, 2, 6]), (1, [4, 2, 5])] {
+        let (mut world, mut captured) =
+            liquid_fixture("minecraft:oak_boat", 0, "minecraft:water", 0, false);
+        frame_picks::update_state(&mut world, [4, 2, 5], |block| {
+            block.name.as_ref() == "minecraft:respawn_anchor"
+                && serde_json::from_str::<serde_json::Value>(&block.canonical_state).unwrap()
+                    [property]["value"]
+                    == charge
+        });
+        world.run_system_cached(produce_block_use).unwrap();
+        assert_eq!(transaction_targets(&mut captured), [expected], "{charge}");
+    }
+}
+
+/// A held repeat uses a chest that appeared behind the water after its pick was taken.
+#[test]
+fn a_held_repeat_uses_a_chest_placed_after_the_saved_pick() {
+    let (mut world, mut captured) = liquid_fixture_before(
+        "minecraft:oak_boat",
+        0,
+        "minecraft:water",
+        0,
+        false,
+        "minecraft:air",
+    );
+    frame_picks::update(&mut world, [4, 2, 4], "minecraft:stone");
+    let state = world
+        .resource::<MovementTicker>()
+        .build_action_state()
+        .unwrap();
+    let mut physics = client_interaction::movement::LocalPhysicsController::default();
+    physics.reanchor_network_position(state.position, state.tick, true);
+    world.insert_resource(physics);
+    hold_use(&mut world);
+    world.resource_mut::<BlockUseRuntime>().clear_picks();
+    frame_picks::retain(&mut world, [4.5, 2.5, 8.5], Quat::IDENTITY);
+    frame_picks::update(&mut world, [4, 2, 5], "minecraft:chest");
+    world.run_system_cached(produce_block_use).unwrap();
+    assert_eq!(transaction_targets(&mut captured), [[4, 2, 5]]);
 }
 
 /// A streaming gap beyond a loaded source cannot erase the independently available liquid pick.

@@ -1783,9 +1783,10 @@ indirect support can become a direct top-face hit. Placement shares the same upc
 item category cooldowns with air use and starts them only after transport admission.
 Like native, boat and raft use selects the liquid-aware ray, which hits source liquid and
 passes through flowing liquid. Native uses the ordinary hit first and takes the liquid hit only
-when that use fails, so a chest, door or other block with a verified local use wins for every
-liquid-targeting item. Incomplete: uses that depend on the held item or block state, such as a
-respawn anchor, a cauldron or dry ground seen through water by a boat, still go to the liquid.
+when that use fails, so a chest, door, charged respawn anchor or other block with a verified
+local use wins for every liquid-targeting item, including on held repeats. Incomplete: other
+uses that depend on the held item or block state, such as a cauldron or dry ground seen through
+water by a boat, still go to the liquid.
 Native also predicts a successful boat use.
 Regression coverage includes buffered aims, bounded float segments, same-tick retries,
 category expiry and actor lifetime/streaming boundaries. The focused app and domain
