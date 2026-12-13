@@ -380,7 +380,7 @@ pub(crate) fn send_player_auth_inputs(
                     |packet| network.send_inventory_packet(packet),
                 )?;
             }
-            hover.send_tick(identity, target.as_deref(), |packet| {
+            hover.send_tick(identity, target.as_deref(), &client_world, |packet| {
                 network.send_inventory_packet(packet)
             })?;
             if held_equipment.mainhand_due(identity.tick.get())

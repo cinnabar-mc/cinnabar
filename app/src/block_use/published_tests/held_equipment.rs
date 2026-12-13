@@ -266,6 +266,7 @@ fn entity_hover_retries_before_equipment_and_input_without_repeating() {
         (1, false, false),
         (0, true, false),
         (0, true, true),
+        (1, true, true),
     ] {
         let (mut app, mut captured) = retry_app();
         actor_use_tests::spawn(app.world_mut(), 7.5);
@@ -280,6 +281,7 @@ fn entity_hover_retries_before_equipment_and_input_without_repeating() {
         assert!(retry_events(&packets).is_empty());
 
         let mut point = attack_hit_position_tests::picked_point(app.world());
+        let mut reports = vec![];
         let mut expected = vec![RetryEvent::Main(8), RetryEvent::Input(103)];
         if new_tick {
             attack_hit_position_tests::move_actor(app.world_mut(), [None, None, Some(7.8)], 1);
@@ -289,6 +291,10 @@ fn entity_hover_retries_before_equipment_and_input_without_repeating() {
             let moved = attack_hit_position_tests::picked_point(app.world());
             assert_ne!(point, moved);
             if reset {
+                // An admitted report came from geometry the reset retired.
+                if available == 1 {
+                    reports.push((99, Some(point)));
+                }
                 app.world_mut().resource_mut::<MovementTicker>().reset(
                     7,
                     102,
@@ -305,8 +311,11 @@ fn entity_hover_retries_before_equipment_and_input_without_repeating() {
             retry_without_tick(&mut app);
         }
         packets.extend(captured.drain());
-        let reports: Vec<_> = packets.iter().filter_map(entity_hover).collect();
-        assert_eq!(reports, [(99, Some(point))]);
+        reports.push((99, Some(point)));
+        assert_eq!(
+            packets.iter().filter_map(entity_hover).collect::<Vec<_>>(),
+            reports
+        );
         assert_eq!(retry_events(&packets), expected);
         let hover = packets
             .iter()
@@ -315,6 +324,32 @@ fn entity_hover_retries_before_equipment_and_input_without_repeating() {
         let hand = packets.iter().position(|p| equipment(p).is_some()).unwrap();
         assert!(hover < hand);
     }
+}
+
+#[test]
+fn entity_hover_retry_does_not_report_a_despawned_actor() {
+    let (mut app, mut captured) = retry_app();
+    actor_use_tests::spawn(app.world_mut(), 7.5);
+    retry_without_tick(&mut app);
+    captured.drain();
+    retry_counts(app.world_mut(), 8, 1);
+    ticks(app.world_mut(), 103, 104);
+    retry_leave_capacity(&app, 0);
+    app.world_mut().run_schedule(Update);
+    captured.drain();
+    actor_use_tests::remove(app.world_mut());
+    retry_without_tick(&mut app);
+    let packets = captured.drain();
+    assert_eq!(
+        retry_events(&packets),
+        [RetryEvent::Main(8), RetryEvent::Input(103)]
+    );
+    assert!(
+        packets
+            .iter()
+            .filter_map(entity_hover)
+            .all(|(id, _)| id != 99)
+    );
 }
 
 #[test]

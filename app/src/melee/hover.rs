@@ -1,6 +1,6 @@
 //! Tick-time hover reports and their held item identity.
 use crate::runtime::world::ClientWorld;
-use gameplay::entity_hover::{EntityHover, HoverSnapshot};
+use gameplay::entity_hover::{EntityHover, HoverSnapshot, HoveredActor};
 use protocol::PhysicsSendIdentity;
 
 #[derive(Clone, Copy)]
@@ -13,6 +13,7 @@ pub(super) struct HoverReport {
 #[derive(Default)]
 pub(crate) struct HoverSender {
     admitted: EntityHover,
+    last: Option<PhysicsSendIdentity>,
     pending: Option<(PhysicsSendIdentity, HoverReport)>,
 }
 
@@ -22,16 +23,26 @@ impl HoverSender {
         &mut self,
         identity: PhysicsSendIdentity,
         target: Option<&super::MeleeTarget>,
+        world: &ClientWorld,
         mut send: impl FnMut(protocol::Packet) -> Result<(), E>,
     ) -> Result<(), E> {
         let tick = identity.tick.get();
-        let retry = self.pending.take().filter(|(old, _)| *old == identity);
+        // A despawn retires the saved pick, so the retry reports the current one.
+        let retry = self.pending.take().filter(|(old, report)| {
+            *old == identity && report.snapshot.actor.is_none_or(|actor| live(world, actor))
+        });
         let Some(report) = retry
             .map(|(_, report)| report)
             .or_else(|| target?.hover.filter(|report| tick >= report.first_tick))
         else {
             return Ok(());
         };
+        // A correction replayed a tick whose hover was admitted from geometry it retired.
+        if self.last.is_some_and(|last| {
+            tick <= last.tick.get() && last.reanchor_epoch != identity.reanchor_epoch
+        }) {
+            self.admitted = EntityHover::default();
+        }
         self.admitted
             .send_tick(
                 identity.session_generation,
@@ -44,8 +55,18 @@ impl HoverSender {
                     send(packet)
                 },
             )
+            .inspect(|_| self.last = Some(identity))
             .inspect_err(|_| self.pending = Some((identity, report)))
     }
+}
+
+fn live(world: &ClientWorld, actor: HoveredActor) -> bool {
+    world.stream.as_ref().is_some_and(|stream| {
+        stream
+            .authority()
+            .actor(actor.runtime_id)
+            .is_some_and(|current| current.unique_id == actor.unique_id)
+    })
 }
 
 /// Ignores stack counts and inventory IDs; damageable armour uses its retained damage value.

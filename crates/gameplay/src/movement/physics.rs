@@ -465,11 +465,6 @@ impl LocalPhysicsController {
         Some(feet)
     }
 
-    /// Preserves the clock phase when other actors continue during a local pause.
-    pub(super) fn tick_remainder(&self) -> Duration {
-        Duration::from_secs_f64(self.accumulated_seconds)
-    }
-
     /// How far the frame sits between the last two completed ticks, `0..=1`.
     #[must_use]
     pub fn tick_alpha(&self) -> f32 {
