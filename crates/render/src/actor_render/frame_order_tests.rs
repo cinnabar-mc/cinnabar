@@ -98,8 +98,9 @@ fn inspect_executed_frame(world: &mut World) {
         let mut prepared = *prepared;
         prepared.previous_bone_base = source.previous_bone_base;
         prepared.current_bone_base = source.current_bone_base;
-        prepared.material &=
-            !(crate::actor::material::LATE_DISSOLVE_COLOR | crate::actor::material::CLOSING_MASK);
+        prepared.material &= !(crate::actor::material::LATE_DISSOLVE_COLOR
+            | crate::actor::material::CLOSING_MASK
+            | crate::actor::material::BEFORE_CLOSING_MASKS);
         assert_eq!(&prepared, source);
     }
     assert!(gpu.bind_group.is_some(), "bindings are ready for execution");
@@ -688,8 +689,7 @@ fn a_closing_mask_draws_after_the_opaque_pass() {
 }
 
 /// The mask draws before every transparent draw, so water meets its depth, and blended actors
-/// beside it, such as a boat passenger's layers, still sort by distance against other
-/// transparency.
+/// that ride nothing masked still sort by distance against other transparency.
 #[test]
 fn a_closing_mask_draws_before_transparency_that_keeps_its_distance_order() {
     let mut app = render_app();
@@ -705,6 +705,26 @@ fn a_closing_mask_draws_before_transparency_that_keeps_its_distance_order() {
     world.insert_resource(frame);
     world.run_schedule(Render);
     assert_eq!(drawn_order(world), (vec![], vec![2, 1, 0]));
+}
+
+/// Vanilla draws every actor before any water hole, so the blended layers of a boat's
+/// passengers draw before the boat's mask, back to front, and the mask cannot cut them.
+#[test]
+fn a_riders_blended_layers_draw_before_the_closing_mask() {
+    let mut app = render_app();
+    let world = app.sub_app_mut(RenderApp).world_mut();
+    let mut frame = frame(&[true, true, true, false]);
+    close(&mut frame, 3);
+    for (instance, z) in Arc::make_mut(&mut frame.rig.instances)
+        .iter_mut()
+        .zip([-2.0, -100.0, -50.0, 0.0])
+    {
+        instance.world_from_actor[2][3] = z;
+    }
+    frame.closing_mask_riders = Arc::from([10, 12]);
+    world.insert_resource(frame);
+    world.run_schedule(Render);
+    assert_eq!(drawn_order(world), (vec![], vec![2, 0, 3, 1]));
 }
 
 #[test]

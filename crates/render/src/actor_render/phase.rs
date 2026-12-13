@@ -29,9 +29,16 @@ pub(super) struct QueueActorParams<'w, 's> {
 /// meet the masked depth.
 const CLOSING_MASK_DISTANCE: f32 = -65536.0;
 
-/// Whether a span is a closing depth-only layer.
-fn closing(span: &crate::actor::gpu::ActorDrawSpan) -> bool {
-    span.material & crate::actor::material::CLOSING_MASK != 0
+/// Phase distance of a sorted span: closing masks before every drawn distance, and the layers
+/// of their riders before the masks, back to front.
+fn distance(span: &crate::actor::gpu::ActorDrawSpan, distance: f32) -> f32 {
+    if span.material & crate::actor::material::CLOSING_MASK != 0 {
+        CLOSING_MASK_DISTANCE
+    } else if span.material & crate::actor::material::BEFORE_CLOSING_MASKS != 0 {
+        2.0 * CLOSING_MASK_DISTANCE + distance
+    } else {
+        distance
+    }
 }
 
 pub(super) fn queue_actors(
@@ -134,11 +141,7 @@ pub(super) fn queue_actors(
                         entity: (view_entity, *main_entity),
                         pipeline,
                         draw_function: transparent_draw,
-                        distance: if closing(span) {
-                            CLOSING_MASK_DISTANCE
-                        } else {
-                            rangefinder.distance(&position)
-                        },
+                        distance: distance(span, rangefinder.distance(&position)),
                         batch_range: 0..1,
                         extra_index: PhaseItemExtraIndex::IndirectParametersIndex {
                             range: index as u32..index as u32 + 1,

@@ -316,6 +316,13 @@ fn a_boat_with_null_materials_draws_with_the_native_ones() {
     check_water_hole_material(boat);
 }
 
+#[test]
+fn a_boat_with_no_default_material_draws_the_hull_with_the_native_one() {
+    let mut boat = vanilla_shaped_boat();
+    boat["minecraft:client_entity"]["description"]["materials"] = json!({});
+    check_water_hole_material(boat);
+}
+
 fn check_water_hole_material(boat: Value) {
     let (mut sources, mut payloads) = (Vec::new(), SourcePayloads::new());
     let (mut symbols, mut geometries) = (BTreeMap::new(), BTreeMap::new());

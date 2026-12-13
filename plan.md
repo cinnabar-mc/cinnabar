@@ -630,11 +630,11 @@ Cinnabar restarts prediction from the corrected state and snaps the rider like a
 Server motion of a predicted boat replaces its predicted motion; vanilla's handling is
 unverified. Horse prediction and boat-to-boat collision remain open.
 Native boat hulls draw vanilla's depth-only box after all opaque geometry and before water, so
-water stays out of the hull; rafts have none, as in vanilla. Incomplete: vanilla drops the box
-while the block above the boat is liquid, and draws it after blended passenger layers too;
-Cinnabar does neither yet, so the box can cut a blended passenger layer. A shader pack that
-draws water draws it before the box, so water still shows in the hull. Authored hulls get no box,
-which is unverified against vanilla.
+water stays out of the hull; rafts have none, as in vanilla. The blended layers of the boat's
+riders draw before the box, as vanilla draws every actor before it. Incomplete: vanilla drops the
+box while the block above the boat is liquid, and Cinnabar does not yet. A shader pack that draws
+water draws it before the box, so water still shows in the hull. Authored hulls get no box, which
+is unverified against vanilla.
 
 The block climber rewrites its contact flags after each movement tick; the descent
 action reads the retained contact before movement. Prediction sync reports those values

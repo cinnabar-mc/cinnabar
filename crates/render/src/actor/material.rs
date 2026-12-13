@@ -9,6 +9,11 @@ pub(crate) const LATE_DISSOLVE_COLOR: u32 = 1 << 31;
 /// Renderer-only routing for a closing depth-only layer, which must follow all opaque geometry.
 pub(crate) const CLOSING_MASK: u32 = 1 << 30;
 
+/// Renderer-only routing for a sorted layer of an actor riding one with a closing mask. Vanilla
+/// draws every actor before any water hole, so these layers draw before the masks and are never
+/// cut by their vehicle's.
+pub(crate) const BEFORE_CLOSING_MASKS: u32 = 1 << 29;
+
 /// Additive blending: `source * factor + destination` for colour and alpha.
 pub(crate) fn additive(
     source: render_api::render_state::BlendFactor,
@@ -27,7 +32,9 @@ pub(crate) fn additive(
 
 /// Shading features of an instance word, ignoring renderer-only routing bits.
 pub(crate) fn state(word: u32) -> Option<EntityRenderMaterialState> {
-    EntityRenderMaterialState::from_word(word & !(LATE_DISSOLVE_COLOR | CLOSING_MASK))
+    EntityRenderMaterialState::from_word(
+        word & !(LATE_DISSOLVE_COLOR | CLOSING_MASK | BEFORE_CLOSING_MASKS),
+    )
 }
 
 /// An instance's raster state from its frame table; an index outside it draws unauthored.

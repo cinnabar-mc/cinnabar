@@ -318,7 +318,10 @@ pub(super) fn complete_bindings(
         );
         let materials = description.entry("materials").or_insert(Value::Null);
         if !materials.is_object() {
-            *materials = json!({ "default": "entity" });
+            *materials = json!({});
+        }
+        if materials.get("default").is_none() {
+            materials["default"] = json!("entity");
         }
         materials[WATER_HOLE] = json!(WATER_HOLE);
         let controller = format!("{CONTROLLER}.{stem}");

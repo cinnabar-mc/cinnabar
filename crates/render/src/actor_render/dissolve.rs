@@ -72,10 +72,34 @@ fn owner(identity: ActorRenderIdentity) -> ActorRenderIdentity {
     }
 }
 
-/// Routes closing depth-only layers out of the opaque pass.
+/// Routes closing depth-only layers out of the opaque pass, and the sorted layers of
+/// `closing_mask_riders` ahead of them.
 /// Leaves ordinary dissolve pairs opaque and routes color with an owner's sorted depth mask.
 /// The sorted draw plan keeps each marked color adjacent to its depth mask.
 pub(super) fn instances(
+    output: &mut [ActorGpuInstance],
+    manifest: &[ActorDrawManifestEntry],
+    rasters: &[render_api::render_state::RenderState],
+    closing_mask_riders: &[u64],
+) {
+    route_closing_layers(output, manifest, rasters);
+    if !closing_mask_riders.is_empty() {
+        for (instance, entry) in output.iter_mut().zip(manifest) {
+            if closing_mask_riders.contains(&entry.identity.runtime_id)
+                && instance.material & crate::actor::material::CLOSING_MASK == 0
+                && super::phase::sorted(
+                    instance.material,
+                    &crate::actor::material::instance_raster(rasters, instance),
+                )
+            {
+                instance.material |= crate::actor::material::BEFORE_CLOSING_MASKS;
+            }
+        }
+    }
+}
+
+/// Marks closing masks and the dissolve colour layers that follow a sorted depth mask.
+fn route_closing_layers(
     output: &mut [ActorGpuInstance],
     manifest: &[ActorDrawManifestEntry],
     rasters: &[render_api::render_state::RenderState],
