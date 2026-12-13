@@ -163,7 +163,7 @@ impl CompiledPacketMod {
                     ticker: Arc::new(ticker),
                     program,
                     current_frame_wire: native_observation::current_wire(bytes)?,
-                    id: crate::declarations_snapshot(bytes)
+                    id: crate::declarations::bounded_declarations(bytes)
                         .ok()
                         .and_then(|declarations| declarations.id),
                 },

@@ -38,6 +38,11 @@ pub fn declarations(path: &Path) -> Result<Declarations> {
 /// Parses declarations from the exact bytes selected for admission.
 pub fn declarations_snapshot(bytes: &[u8]) -> Result<Declarations> {
     crate::source::check_size(bytes)?;
+    bounded_declarations(bytes)
+}
+
+/// Parses declarations from bytes the caller has already held to its own host's ceiling.
+pub(crate) fn bounded_declarations(bytes: &[u8]) -> Result<Declarations> {
     let mut metadata = ModMetadata::default();
     // Developer text fixtures do not contain binary custom sections.
     if !bytes.starts_with(b"\0asm") {
