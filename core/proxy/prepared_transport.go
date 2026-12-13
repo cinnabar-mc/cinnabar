@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"sync/atomic"
 
+	"github.com/df-mc/go-nethernet"
 	"github.com/hashimthearab/rust-mcbe/core/internal/joinprofile"
 	"github.com/sandertv/gophertunnel/minecraft"
 )
@@ -18,6 +19,7 @@ import (
 type preparedTransport struct {
 	minecraft.Network
 	selected  minecraft.Network // the transport chosen for address, set before done closes
+	trust     setupTrust
 	address   string
 	cancel    context.CancelFunc
 	done      chan struct{}
@@ -40,6 +42,10 @@ func newPreparedTransport(ctx context.Context, network minecraft.Network, addres
 		}()
 		prepared.selected = network
 		if addressed, ok := network.(addressedServerNetwork); ok {
+			if addressed.ServerTrust != nil {
+				prepared.trust.ServerTrust = addressed.ServerTrust
+				addressed.ServerTrust = &prepared.trust
+			}
 			selectionDone := joinprofile.Stage(ctx, "transport_selection")
 			if prepared.selected, prepared.err = addressed.Select(ctx, address); prepared.err != nil {
 				selectionDone()
@@ -75,9 +81,40 @@ func (prepared *preparedTransport) DialContextIdentityProvider(ctx context.Conte
 		return nil, err
 	}
 	if dialer, ok := prepared.selected.(identityProviderDialer); ok {
-		return dialer.DialContextIdentityProvider(ctx, address, token, key, identityProvider)
+		conn, err := dialer.DialContextIdentityProvider(ctx, address, token, key, identityProvider)
+		addressed, ok := prepared.Network.(addressedServerNetwork)
+		if !ok || conn != nil || ctx.Err() != nil || prepared.trust.checked || !iceSetupFailed(err) {
+			return conn, err
+		}
+		direct, directErr := dialTransport(ctx, addressed.RakNet, address)
+		if directErr != nil {
+			return nil, errors.Join(err, directErr)
+		}
+		return direct, nil
 	}
 	return prepared.handOff(ctx, address)
+}
+
+type setupTrust struct {
+	minecraft.ServerTrust
+	checked bool
+}
+
+// TrustServer rules out switching transports even if a slow answer leads to another ICE dial.
+func (trust *setupTrust) TrustServer(ctx context.Context, url string, key *ecdsa.PublicKey) (bool, error) {
+	trust.checked = true
+	return trust.ServerTrust.TrustServer(ctx, url, key)
+}
+
+const iceClosed = "nethernet: ICE transport entered unrecoverable state: closed"
+
+// iceSetupFailed accepts the untyped ICE close only as the entire setup error.
+func iceSetupFailed(err error) bool {
+	if _, rejected := errors.AsType[minecraft.DisconnectError](err); rejected || errors.Is(err, minecraft.ErrServerNotTrusted) {
+		return false
+	}
+	return errors.Is(err, nethernet.ErrICEConnectFailed) ||
+		err != nil && err.Error() == iceClosed
 }
 
 type identityProviderDialer interface {
