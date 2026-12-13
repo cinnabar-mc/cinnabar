@@ -1,4 +1,4 @@
-use json_ui::{Catalog, Draw};
+use json_ui::{Catalog, Draw, RawControl};
 use ui_screens::hud_renderers::{JAVA_MOB_EFFECTS_RENDERER, MOB_EFFECTS_RENDERER};
 
 use super::{HudModel, layer, layer_pack_catalog, render_model, vanilla};
@@ -33,6 +33,18 @@ fn effect_renderers(catalog: &Catalog) -> Vec<String> {
         .collect()
 }
 
+/// The HUD root's status effects control.
+fn effects_control(catalog: &Catalog) -> &RawControl {
+    catalog
+        .lookup("hud", "root_panel")
+        .and_then(|root| {
+            root.children
+                .iter()
+                .find(|child| child.name == "mob_effects_renderer")
+        })
+        .expect("effects control")
+}
+
 /// A server HUD pack that adds a widget at the top of the screen and never mentions the
 /// status effects, as a server's own HUD does.
 const TOP_BAR: &[u8] = br#"{
@@ -64,7 +76,10 @@ fn server_hud_pack_gets_vanillas_effect_column() {
     };
     let catalog = layer_pack_catalog(&vanilla, &[layer(TOP_BAR)]);
     assert_eq!(effect_renderers(&catalog), [MOB_EFFECTS_RENDERER]);
-    assert_eq!(placed_effects(&catalog), placed_effects(&vanilla));
+    assert_eq!(
+        effects_control(&catalog).props,
+        effects_control(&vanilla).props
+    );
 }
 
 /// The column is restored whichever layer first authors the HUD, and a later layer still
@@ -85,7 +100,8 @@ fn a_lower_layer_without_hud_controls_does_not_hold_back_the_column() {
     assert_eq!(effect_renderers(&catalog), [MOB_EFFECTS_RENDERER]);
 }
 
-/// A pack that only restyles another screen leaves the HUD's Java rows alone.
+/// A pack that only restyles another screen leaves the HUD's Java rows alone, even when it
+/// ships a HUD file without controls.
 #[test]
 fn server_pack_without_hud_controls_keeps_the_java_effect_rows() {
     let Some(vanilla) = vanilla("server_pack_without_hud_controls_keeps_the_java_effect_rows")
@@ -96,10 +112,12 @@ fn server_pack_without_hud_controls_keeps_the_java_effect_rows() {
         "ui/chat_screen.json".to_owned(),
         br#"{"namespace":"chat"}"#.to_vec(),
     )];
-    assert_eq!(
-        effect_renderers(&layer_pack_catalog(&vanilla, &[chat])),
-        [JAVA_MOB_EFFECTS_RENDERER]
-    );
+    for pack in [chat, layer(br#"{"namespace":"hud"}"#)] {
+        assert_eq!(
+            effect_renderers(&layer_pack_catalog(&vanilla, &[pack])),
+            [JAVA_MOB_EFFECTS_RENDERER]
+        );
+    }
 }
 
 /// A server pack that places its own effects control keeps its geometry on top of vanilla's.

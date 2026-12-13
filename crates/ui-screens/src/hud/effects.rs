@@ -3,15 +3,16 @@
 
 use json_ui::Catalog;
 
-/// Whether the layer carries any HUD document.
+/// Whether the layer authors any control of the HUD namespace.
 pub(super) fn authored(catalog: &Catalog, files: &[(String, Vec<u8>)]) -> bool {
     catalog
-        .overlay_namespaces(
+        .overlay_controls(
             files
                 .iter()
                 .map(|(path, bytes)| (path.as_str(), bytes.as_slice())),
         )
-        .contains("hud")
+        .iter()
+        .any(|control| control.namespace == "hud")
 }
 
 /// Replaces the built-in pack's effects control with the carrier's.
