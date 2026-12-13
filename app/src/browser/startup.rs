@@ -120,6 +120,7 @@ pub(super) fn install(
         session_generation: simulation_clock::identity::SessionGeneration::new(1),
         actor_artwork: Some(artwork.clone()),
         ui_catalog: Some(Arc::clone(&catalog.0)),
+        globals: None,
         physical_memory_bytes: 0,
     };
     let host = Host::new(preparation, skin.to_client_skin(), identity);

@@ -44,13 +44,22 @@ fn preparation(
 
 /// A join's preparation of `archive` under an otherwise empty StartGame.
 fn join(kept: &CompiledStacks, archive: &ResourcePackArchive) -> PackApplication {
+    join_over(kept, archive, JoinBases::default())
+}
+
+/// [`join`] over `bases`.
+fn join_over(
+    kept: &CompiledStacks,
+    archive: &ResourcePackArchive,
+    bases: JoinBases<'_>,
+) -> PackApplication {
     let game_data = game_data();
     prepare_join_with(
         kept,
         &preparation(archive, &game_data),
         &game_data,
         &|| false,
-        JoinBases::default(),
+        bases,
     )
     .expect("an uncancelled join completes")
     .expect("optional packs never refuse the join")
@@ -137,6 +146,47 @@ fn a_join_with_the_same_packs_reuses_the_previous_compile() {
     assert_shares_stack_outputs(&first, &second);
     assert!(Arc::ptr_eq(stack(&first), stack(&second)));
     assert_eq!(summary(&first), summary(&second));
+    assert_server_reads_kept_archives(&second);
+    let PackAdmission::Validated(server) = &second.server else {
+        panic!("the fixture admits server packs");
+    };
+    assert!(
+        Arc::ptr_eq(server, stack(&second)),
+        "without player packs the server stack is shared"
+    );
+}
+
+/// A rejoin with the player's packs keeps only the first join's copy of the server's archives.
+#[test]
+fn a_rejoin_over_the_players_packs_keeps_one_copy_of_the_server_archives() {
+    let _cache = overlay_cache();
+    let kept = CompiledStacks::new();
+    let globals = admitted(&every_subscriber_archive(45, b"a=player"));
+    let archive = every_subscriber_archive(46, b"a=server");
+    let bases = JoinBases {
+        globals: Some(&globals),
+        ..Default::default()
+    };
+    let first = join_over(&kept, &archive, bases);
+    let second = join_over(&kept, &archive, bases);
+    assert!(Arc::ptr_eq(stack(&first), stack(&second)));
+    assert_server_reads_kept_archives(&second);
+}
+
+/// The server layers of `application` read the archives its compiled stack holds.
+fn assert_server_reads_kept_archives(application: &PackApplication) {
+    let PackAdmission::Validated(server) = &application.server else {
+        panic!("the fixture admits server packs");
+    };
+    let compiled = stack(application).packs();
+    let top = &compiled[compiled.len() - server.packs().len()..];
+    assert!(!top.is_empty());
+    for (server, compiled) in server.packs().iter().zip(top) {
+        assert!(Arc::ptr_eq(
+            &server.archive_bytes(),
+            &compiled.archive_bytes()
+        ));
+    }
 }
 
 // Different packs compile from scratch; going back to the first server reuses its compile.
@@ -783,6 +833,7 @@ fn leaving_releases_all_decoded_outputs_but_keeps_the_archives() {
         dependencies: _,
         terrain_identity: _,
         admission: _,
+        server: _,
         inputs: _,
         fancy_graphics: _,
         property_defaults: _,

@@ -192,7 +192,7 @@ pub(super) fn apply(
     }
     resource_pack_admission.replace_for_generation(
         session_generation,
-        std::mem::replace(&mut packs.admission, resource_pack::PackAdmission::None),
+        std::mem::replace(&mut packs.server, resource_pack::PackAdmission::None),
     );
     #[cfg(not(target_arch = "wasm32"))]
     {
