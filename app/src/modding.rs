@@ -470,14 +470,7 @@ fn configure_systems(app: &mut App, watching: bool) {
     if watching {
         configure_registration_systems(app);
     }
-    app.add_systems(
-        Update,
-        (begin_mod_frame, input::prepare_mod_input)
-            .chain()
-            // Reconciliation applies a policy that ingress commits, before later callbacks.
-            .before(crate::runtime::network::receive_network_events)
-            .before(ClientFrameSet::RawInput),
-    );
+    app.add_systems(Update, mod_frame_start());
     app.add_systems(
         Update,
         drive_mod
@@ -494,12 +487,25 @@ fn configure_systems(app: &mut App, watching: bool) {
         .add_systems(Update, bindings::apply_binding_writes.after(drive_mod));
 }
 
+/// The mod frame begins before world reconciliation, whose teleports reach handlers. Input is
+/// routed after it, so a mod that a just-committed policy stops claims none of this frame's.
+fn mod_frame_start() -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem> {
+    use crate::runtime::world::reconcile_world_stream_before_physics;
+    (
+        begin_mod_frame.before(reconcile_world_stream_before_physics),
+        input::prepare_mod_input
+            .after(reconcile_world_stream_before_physics)
+            .before(ClientFrameSet::RawInput),
+    )
+        .chain()
+}
+
 /// Applies the server's policy and starts the shared callback allowance before any input or
 /// event reaches a guest.
 fn begin_mod_frame(
     mut extension: Option<ResMut<ModRuntime>>,
     mut interaction: Option<ResMut<interaction::ModInteraction>>,
-    mut gameplay: gameplay::GameplayContext,
+    gameplay: gameplay::GameplayContext,
     actors: Option<Res<render_scene::ActorRenderFrame>>,
     mut drawing: ResMut<packet_render::Drawing>,
 ) {
@@ -518,7 +524,6 @@ fn begin_mod_frame(
     server_policy::apply(
         extension.as_deref_mut(),
         interaction.as_deref_mut(),
-        gameplay.physics.as_deref_mut(),
         gameplay
             .world
             .as_ref()

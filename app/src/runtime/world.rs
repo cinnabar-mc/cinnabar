@@ -371,17 +371,21 @@ pub(crate) fn reconcile_world_stream_before_physics(
     ));
     let disabled_mods = stream.take_disabled_mods();
     #[cfg(not(target_arch = "wasm32"))]
-    if !disabled_mods.is_empty() {
-        // Before the controls below, whose MovePlayers reach teleport handlers.
+    {
+        // Before the controls below, whose MovePlayers reach teleport handlers. A mod that any
+        // snapshot just disabled misses all of them, even when the newest snapshot allows it.
+        let mut policy = std::borrow::Cow::Borrowed(stream.authority().server_policy());
+        if !disabled_mods.is_empty() {
+            if let Some(packet_mods) = packet_mods {
+                packet_mods.stop_disabled(&disabled_mods);
+            }
+            policy.to_mut().disabled_mods.extend(disabled_mods);
+        }
         crate::modding::server_policy::apply(
             mods.as_deref_mut(),
             mod_interaction.as_deref_mut(),
-            Some(&mut local_physics),
-            stream.authority().server_policy(),
+            &policy,
         );
-        if let Some(packet_mods) = packet_mods {
-            packet_mods.stop_disabled(&disabled_mods);
-        }
     }
     #[cfg(target_arch = "wasm32")]
     drop(disabled_mods);

@@ -1,14 +1,21 @@
 use super::*;
 use crate::{
-    modding::{begin_mod_frame, packet_render, packets::PacketMods, registration},
+    modding::{begin_mod_frame, mod_frame_start, packet_render, packets::PacketMods, registration},
     movement::teleport_ack_wiring_tests::{authorized_ticker, wiring_app},
     runtime::{
+        network::receive_network_events,
         telemetry::bedrock_camera_rotation,
         world::{ClientWorld, reconcile_world_stream_before_physics},
     },
 };
-use bevy::prelude::*;
+use bevy::{
+    input::mouse::{AccumulatedMouseScroll, MouseScrollUnit, MouseWheel},
+    prelude::*,
+    window::{CursorOptions, PrimaryWindow},
+};
+use client_interaction::movement::LocalPhysicsController;
 use client_presentation::local_player::LocalViewPose;
+use client_ui::ui_runtime::presentation::UiPresentationRuntime;
 use mod_host::{ModGrants, ModHost, packet_mod::CompiledPacketMod};
 use protocol::WorldEvent;
 use std::sync::Arc;
@@ -151,19 +158,27 @@ fn commit_ingress(mut ingress: ResMut<Ingress>, mut world: ResMut<ClientWorld>) 
     }
 }
 
-/// The production world reconciliation behind a mod frame that began before `Ingress` committed,
-/// with the connection its mods must be admitted to.
+/// The production mod frame and world reconciliation around `Ingress`, which commits where the
+/// network drain does, with the connection the mods must be admitted to.
 fn ingress_app() -> (App, u64) {
     let mut physics = LocalPhysicsController::default();
     physics.reanchor_network_position([0.0, 70.0, 0.0], 100, true);
     let mut app = wiring_app(authorized_ticker(false), physics);
     app.init_resource::<Ingress>()
         .init_resource::<packet_render::Drawing>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .insert_resource(client_shell::ui_resources::UiPresentationResource(
+            UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap(),
+        ))
         .add_systems(
             Update,
-            (begin_mod_frame, commit_ingress)
-                .chain()
-                .before(reconcile_world_stream_before_physics),
+            (
+                mod_frame_start(),
+                commit_ingress
+                    .after(begin_mod_frame)
+                    .after(receive_network_events)
+                    .before(reconcile_world_stream_before_physics),
+            ),
         );
     let world = app.world().resource::<ClientWorld>();
     let connection = world.stream.as_ref().unwrap().authority();
@@ -183,9 +198,11 @@ fn receive(app: &mut App, events: impl IntoIterator<Item = WorldEvent>) {
 #[test]
 fn a_denial_stops_a_teleport_handler_before_the_teleport_committed_with_it() {
     let presented = Quat::from_euler(EulerRot::YXZ, 0.35, -0.2, 0.0);
-    for (denied, expected) in [
-        ("example.other", presented),
-        ("example.aim", bedrock_camera_rotation(90.0, 15.0)),
+    let server = bedrock_camera_rotation(90.0, 15.0);
+    for (denied, allowed_again, expected) in [
+        ("example.other", false, presented),
+        ("example.aim", false, server),
+        ("example.aim", true, server),
     ] {
         let (mut app, connection) = ingress_app();
         let keeps_aim = include_str!("../../../../crates/mod-host/src/tests/teleport.wat")
@@ -215,15 +232,105 @@ fn a_denial_stops_a_teleport_handler_before_the_teleport_committed_with_it() {
                     teleported: true,
                     ..Default::default()
                 }),
-            ],
+            ]
+            .into_iter()
+            .chain(allowed_again.then(|| denial(2, &[]))),
         );
         let view = app.world().resource::<LocalViewPose>();
         assert!(view.rotation().abs_diff_eq(expected, 0.001), "{denied}");
+        receive(&mut app, []);
+        let hosts = &app.world().resource::<ModRuntime>().hosts;
+        let stopped = denied == "example.aim" && !allowed_again;
+        assert_eq!(hosts.host(0).is_server_disabled(), stopped);
     }
 }
 
 #[test]
-fn a_denial_discards_a_jump_queued_before_the_next_physics_tick() {
+fn a_module_only_policy_reaches_mods_in_the_frame_that_commits_it() {
+    let (mut app, connection) = ingress_app();
+    app.insert_resource(ModRuntime::new(
+        host(connection, "example.a"),
+        registration::HostMetadata::environment(0),
+    ));
+    receive(
+        &mut app,
+        [WorldEvent::ServerPolicy(protocol::ServerPolicy {
+            revision: 1,
+            disabled_modules: [("example.a".to_owned(), ["zoom".to_owned()].into())].into(),
+            ..Default::default()
+        })],
+    );
+    let hosts = &app.world().resource::<ModRuntime>().hosts;
+    let read = hosts.host(0).server_policy();
+    assert_eq!(
+        (read.revision, &read.disabled_modules[..]),
+        (1, &["zoom".to_owned()][..])
+    );
+}
+
+#[test]
+fn a_denied_mod_claims_no_wheel_input_in_the_frame_that_stops_it() {
+    let package = include_str!("../../../../crates/mod-api/wit/extension.wit")
+        .lines()
+        .next()
+        .unwrap()
+        .trim_start_matches("package ")
+        .trim_end_matches(';');
+    let (name, version) = package.split_once('@').unwrap();
+    let claims_wheel =
+        include_str!("../../../../crates/client-extensions/src/modding/scroll_probe.wat")
+            .replace("$INPUT", &format!("{name}/input@{version}"))
+            .replace("$HUD", &format!("{name}/hud@{version}"))
+            .replace("$CLAIM_COUNT", "1")
+            .replace("$FRAME_END", "");
+    for (denied, left_for_hotbar) in [("example.other", 0.0), ("example.wheel", 1.0)] {
+        let (mut app, connection) = ingress_app();
+        let grants = ModGrants {
+            controls: true,
+            hud: true,
+            ..Default::default()
+        };
+        let mut held = ButtonInput::default();
+        held.press(KeyCode::KeyC);
+        app.add_message::<MouseWheel>()
+            .insert_resource(ModRuntime::new(
+                host_of(connection, "example.wheel", &claims_wheel, grants),
+                registration::HostMetadata::environment(0),
+            ))
+            .insert_resource(held)
+            .insert_resource(client_state::DrivenInput)
+            .insert_resource(AccumulatedMouseScroll {
+                unit: MouseScrollUnit::Line,
+                delta: Vec2::Y,
+            });
+        let window = (Window::default(), CursorOptions::default(), PrimaryWindow);
+        let window = app.world_mut().spawn(window).id();
+        app.world_mut().write_message(MouseWheel {
+            unit: MouseScrollUnit::Line,
+            x: 0.0,
+            y: 1.0,
+            window,
+            phase: bevy::input::touch::TouchPhase::Moved,
+        });
+        receive(&mut app, [denial(1, &[denied])]);
+        let scroll = app.world().resource::<AccumulatedMouseScroll>();
+        assert_eq!(scroll.delta.y, left_for_hotbar, "{denied}");
+    }
+}
+
+#[test]
+fn the_production_frame_accepts_the_mod_frame_order() {
+    let mut app = App::new();
+    crate::game_frame::configure_client_frame_schedule(&mut app);
+    crate::app::configure_client_production_frame_systems(&mut app);
+    crate::modding::configure_systems(&mut app, true);
+    app.world_mut().schedule_scope(Update, |world, schedule| {
+        schedule.initialize(world).expect("the frame has no cycle");
+    });
+}
+
+#[test]
+fn stopping_one_mod_keeps_a_jump_another_queued_for_the_next_physics_tick() {
     struct Air;
     impl sim::CollisionWorld for Air {
         fn collision_boxes(
@@ -233,33 +340,30 @@ fn a_denial_discards_a_jump_queued_before_the_next_physics_tick() {
             Ok(sim::CollisionQuery::synthetic(Vec::new()))
         }
     }
-    for (denied, jumps) in [("example.other", true), ("example.a", false)] {
-        let (mut app, connection) = ingress_app();
-        let mut runtime = ModRuntime::new(
-            host(connection, "example.a"),
-            registration::HostMetadata::environment(0),
-        );
-        runtime.push_host(
-            host(connection, "example.b"),
-            registration::HostMetadata::environment(1),
-        );
-        app.insert_resource(runtime);
-        // The mod still running keeps the jump scope open on both sides of the denial.
-        let scope = Some((connection, 0));
-        let mut physics = app.world_mut().resource_mut::<LocalPhysicsController>();
-        physics.set_jump_pulse_scope(scope);
-        physics.request_jump_pulse();
-        receive(&mut app, [denial(1, &[denied])]);
-        assert_eq!(active(&app), [jumps, true]);
-        let mut physics = app.world_mut().resource_mut::<LocalPhysicsController>();
-        physics.set_jump_pulse_scope(scope);
-        let frame = physics.advance(
-            simulation_clock::TICK_DURATION,
-            sim::MovementInput::default(),
-            &Air,
-        );
-        assert_eq!(frame.samples[0].jumping, jumps);
-    }
+    let (mut app, connection) = ingress_app();
+    let mut runtime = ModRuntime::new(
+        host(connection, "example.hud"),
+        registration::HostMetadata::environment(0),
+    );
+    runtime.push_host(
+        host(connection, "example.jumps"),
+        registration::HostMetadata::environment(1),
+    );
+    app.insert_resource(runtime);
+    let scope = Some((connection, 0));
+    let mut physics = app.world_mut().resource_mut::<LocalPhysicsController>();
+    physics.set_jump_pulse_scope(scope);
+    physics.request_jump_pulse();
+    receive(&mut app, [denial(1, &["example.hud"])]);
+    assert_eq!(active(&app), [false, true]);
+    let mut physics = app.world_mut().resource_mut::<LocalPhysicsController>();
+    physics.set_jump_pulse_scope(scope);
+    let frame = physics.advance(
+        simulation_clock::TICK_DURATION,
+        sim::MovementInput::default(),
+        &Air,
+    );
+    assert!(frame.samples[0].jumping);
 }
 
 #[test]
