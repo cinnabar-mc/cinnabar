@@ -194,8 +194,15 @@ fn prepare_join_with(
             reuse::compile_reusing(kept, stack, inputs, &environment, cancelled)
         },
         |packs| {
+            // A reused compile holds its own copy of the server's archives; keep only that one.
+            if let PackAdmission::Validated(compiled) = &packs.admission {
+                packs.server = PackAdmission::Validated(Arc::new(compiled.top_layers_of(&server)));
+            }
             // Only the server may offer an experience or declare entity property defaults.
-            let view = LayeredPackView::new(server);
+            let view = LayeredPackView::new(match &packs.server {
+                PackAdmission::Validated(stack) => Arc::clone(stack),
+                PackAdmission::None => server,
+            });
             packs.extension_marker = view
                 .read_capped(
                     server_experience::policy::MARKER_PATH,
@@ -203,7 +210,6 @@ fn prepare_join_with(
                 )
                 .map(Arc::from);
             packs.property_defaults = super::entity_pack::pack_property_defaults(&view);
-            packs.server = preparation.admission.clone();
             packs.item_components =
                 client_ui::ui_runtime::item_facts::SessionItemComponents::from_game_data(game_data);
         },
