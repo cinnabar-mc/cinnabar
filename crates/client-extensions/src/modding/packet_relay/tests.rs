@@ -188,10 +188,10 @@ fn a_policy_stops_only_the_named_mods_sessions_and_keeps_its_selection() {
     loader.select_prepared(selected.clone(), Arc::new(program));
     let live = loader.session_relay().unwrap();
     live.start(&identity(), "{}", &[1]);
-    assert!(!loader.stop_session(|id| id == "example.other"));
+    assert!(!loader.revoke_sessions(|id| id == "example.other"));
     assert_eq!(live.outbound(&[1]), Some(vec![0]));
 
-    assert!(loader.stop_session(|id| id == "example.relay"));
+    assert!(loader.revoke_sessions(|id| id == "example.relay"));
     assert_eq!(live.outbound(&[1]), None, "packets pass through unchanged");
     assert!(live.tick().to_client.is_empty());
     assert!(loader.panel().is_none() && !loader.native_frame_available());
@@ -204,11 +204,61 @@ fn a_policy_stops_only_the_named_mods_sessions_and_keeps_its_selection() {
 }
 
 #[test]
+fn a_policy_discards_the_output_of_calls_accepted_before_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let selected = selection(guest(directory.path()));
+    let program = CompiledPacketMod::load(&selected.path, &selected.grants)
+        .unwrap()
+        .with_signed_id(Some("example.relay".into()));
+    let loader = PacketModLoader::default();
+    loader.select_prepared(selected, Arc::new(program));
+    for (denied, replaced) in [("example.other", Some(vec![0])), ("example.relay", None)] {
+        let (generation, authority) = {
+            let state = loader.state();
+            (state.generation, Arc::clone(&state.authority))
+        };
+        let (requests, receive) = mpsc::channel();
+        let (started, _packs) = mpsc::sync_channel(1);
+        let (reply, answer) = mpsc::sync_channel(1);
+        let start = Request::Start {
+            identity: SessionIdentity {
+                display_name: "Steve".into(),
+                xuid: "1".into(),
+                uuid: "u".into(),
+            },
+            client_data: "{}".into(),
+            startup: vec![1],
+            reply: started,
+        };
+        let batch = Request::Batch {
+            direction: Direction::FromClient,
+            startup: false,
+            body: vec![1],
+            reply,
+        };
+        requests.send(start).unwrap();
+        requests.send(batch).unwrap();
+        drop(requests);
+        loader.revoke_sessions(|id| id == denied);
+        let frames = NativeFrames::new(Arc::clone(&authority));
+        serve(
+            &loader,
+            receive,
+            generation,
+            &authority,
+            &frames,
+            &Mutex::new(None),
+        );
+        assert_eq!(answer.recv().unwrap(), replaced, "{denied}");
+    }
+}
+
+#[test]
 fn a_packet_mod_without_a_stable_id_cannot_be_named() {
     let directory = tempfile::tempdir().unwrap();
     let selected = selection(guest(directory.path()));
     let program = CompiledPacketMod::load(&selected.path, &selected.grants).unwrap();
     let loader = PacketModLoader::default();
     loader.select_prepared(selected, Arc::new(program));
-    assert!(!loader.stop_session(|_| true));
+    assert!(!loader.revoke_sessions(|_| true));
 }
