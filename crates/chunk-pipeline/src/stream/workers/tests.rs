@@ -524,3 +524,16 @@ fn cooperative_worker_reuses_mesh_scratch_until_the_idle_interval_expires() {
     assert_eq!(first, received.recv().unwrap());
     assert!(!first.is_empty());
 }
+
+/// Android worker pools cap 8-core big.LITTLE counts to at most 4 threads so efficiency cores
+/// are not saturated and frame threads keep headroom.
+#[test]
+fn android_worker_cap_bounds_8_core_pools() {
+    assert_eq!(android_capped_cores(1), 2);
+    assert_eq!(android_capped_cores(2), 2);
+    assert_eq!(android_capped_cores(4), 4);
+    let capped_8 = android_capped_cores(8);
+    assert!(capped_8 <= 4, "expected <= 4 for 8 cores, got {capped_8}");
+    assert!(android_capped_cores(12) <= 4);
+    assert!(PoolSize::for_cores(capped_8).threads() <= 4);
+}

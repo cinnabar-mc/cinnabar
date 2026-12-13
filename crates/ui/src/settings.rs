@@ -35,8 +35,25 @@ pub const MAX_RENDER_SCALE_PERCENT: u8 = 100;
 pub const DEFAULT_RENDER_SCALE_SHARPEN: bool = true;
 /// FSR1 RCAS sharpness in stops, where zero is strongest and each stop halves strength.
 pub const FSR_SHARPNESS_STOPS: f32 = 0.2;
+/// Reduced world resolution on Android so mobile GPUs sustain frame rate while menus and the
+/// HUD stay at native output resolution.
+const ANDROID_DEFAULT_RENDER_SCALE_PERCENT: u8 = 75;
+
+const fn default_render_scale_percent(android: bool) -> u8 {
+    if android {
+        ANDROID_DEFAULT_RENDER_SCALE_PERCENT
+    } else {
+        MAX_RENDER_SCALE_PERCENT
+    }
+}
+
+/// Native world resolution remains the default on desktop; Android defaults to 75% while menus
+/// and the HUD stay at output resolution.
+#[cfg(target_os = "android")]
+pub const DEFAULT_RENDER_SCALE_PERCENT: u8 = default_render_scale_percent(true);
 /// Native world resolution remains the default; menus and the HUD stay at output resolution.
-pub const DEFAULT_RENDER_SCALE_PERCENT: u8 = MAX_RENDER_SCALE_PERCENT;
+#[cfg(not(target_os = "android"))]
+pub const DEFAULT_RENDER_SCALE_PERCENT: u8 = default_render_scale_percent(false);
 #[path = "settings/render_distance.rs"]
 mod render_distance;
 pub use render_distance::{
@@ -388,6 +405,20 @@ mod antialiasing_tests {
         assert_eq!(
             UserSettings::default().video.anti_aliasing_samples,
             default_anti_aliasing_samples(MOBILE_PLATFORM)
+        );
+    }
+
+    /// Android defaults to 75% world render scale while desktop keeps 100% native resolution.
+    #[test]
+    fn render_scale_default_follows_the_platform_type() {
+        assert_eq!(default_render_scale_percent(true), 75);
+        assert_eq!(
+            default_render_scale_percent(false),
+            MAX_RENDER_SCALE_PERCENT
+        );
+        assert_eq!(
+            UserSettings::default().video.render_scale_percent,
+            DEFAULT_RENDER_SCALE_PERCENT
         );
     }
 

@@ -27,6 +27,8 @@ pub(crate) struct ThreadBudget {
 
 impl ThreadBudget {
     pub(crate) fn for_cores(cores: usize) -> Self {
+        #[cfg(target_os = "android")]
+        let cores = chunk_pipeline::android_capped_cores(cores);
         Self {
             rayon: (cores / 4).clamp(1, 2),
             compute: (cores / 2).clamp(2, 4),
@@ -124,5 +126,21 @@ mod tests {
         assert_eq!(ThreadBudget::for_cores(8), budget(2, 4, 2));
         assert_eq!(ThreadBudget::for_cores(12), budget(2, 4, 2));
         assert_eq!(ThreadBudget::for_cores(1), budget(1, 2, 1));
+    }
+
+    /// Android's capped core budget keeps Bevy compute workers <= 4 and shrinks shared pools.
+    #[test]
+    fn android_capped_budget_stays_within_performance_cores() {
+        let budget = ThreadBudget::for_cores(chunk_pipeline::android_capped_cores(8));
+        assert!(budget.compute <= 4);
+        assert_eq!(
+            budget,
+            ThreadBudget {
+                rayon: 1,
+                compute: 2,
+                async_compute: 1,
+                io: 1,
+            }
+        );
     }
 }

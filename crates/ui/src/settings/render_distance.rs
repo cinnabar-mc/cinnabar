@@ -3,8 +3,19 @@
 pub const MIN_RENDER_DISTANCE_CHUNKS: u8 = 5;
 const MAX_DEVICE_DISTANCE: u8 = 96;
 const SHARED_MEMORY_DISTANCE: u8 = 16;
+const ANDROID_DEFAULT_RENDER_DISTANCE_CAP: u8 = 8;
 const SHARED_MEMORY_THRESHOLD_BYTES: u64 = 350 * 1024 * 1024;
 const GPU_BYTES_PER_CHUNK_SQUARED: f64 = 514_718.554_687_5;
+
+/// Caps the first-launch recommended render distance on Android so 2-core mobile GPUs do not
+/// start with heavy terrain coverage while still letting players raise the slider manually.
+const fn platform_recommended_distance(recommended: u8, android: bool) -> u8 {
+    if android && recommended > ANDROID_DEFAULT_RENDER_DISTANCE_CAP {
+        ANDROID_DEFAULT_RENDER_DISTANCE_CAP
+    } else {
+        recommended
+    }
+}
 
 /// Installed RAM and dedicated graphics memory, in bytes rather than current free memory.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -55,6 +66,8 @@ impl RenderDistanceDevice {
         let limit = native_maximum.min(graphics_limit).max(7);
         let recommended = (MIN_RENDER_DISTANCE_CHUNKS + (limit - MIN_RENDER_DISTANCE_CHUNKS) / 2)
             .min(native_maximum);
+        #[cfg(target_os = "android")]
+        let recommended = platform_recommended_distance(recommended, true);
         RenderDistanceDefaults {
             recommended,
             native_maximum,
@@ -118,5 +131,12 @@ mod tests {
             RenderDistanceDevice::default().defaults(),
             RenderDistanceDefaults::default()
         );
+    }
+
+    #[test]
+    fn android_recommended_render_distance_caps_shared_memory_defaults() {
+        assert_eq!(platform_recommended_distance(10, true), 8);
+        assert_eq!(platform_recommended_distance(5, true), 5);
+        assert_eq!(platform_recommended_distance(10, false), 10);
     }
 }
