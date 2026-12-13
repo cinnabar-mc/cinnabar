@@ -40,9 +40,6 @@ pub const ACTOR_LAYER_SKIN_BASE: u8 = 26;
 /// World flames follow every supported animated skin layer.
 pub const ACTOR_LAYER_FLAME: u8 =
     ACTOR_LAYER_SKIN_BASE + render_api::MAX_SKIN_ANIMATION_LAYERS as u8;
-/// The layer of an actor's closing depth-only draw, such as a boat's water hole. The renderer
-/// draws it after all opaque geometry and before water.
-pub const ACTOR_LAYER_CLOSING_MASK: u8 = u8::MAX;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ActorRenderIdentity {

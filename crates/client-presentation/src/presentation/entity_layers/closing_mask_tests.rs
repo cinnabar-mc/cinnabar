@@ -2,6 +2,11 @@ use super::*;
 
 /// The layer ids an actor's draws take when its controller layers write colour as listed.
 fn draw_layers(writes_color: &[bool]) -> Vec<u8> {
+    draw_layers_hiding(writes_color, &[])
+}
+
+/// As [`draw_layers`], with the last layer hiding the bones listed.
+fn draw_layers_hiding(writes_color: &[bool], hidden_on_last: &[u32]) -> Vec<u8> {
     let presentation = crate::presentation::actors::local_diagnostic_presentation(
         1,
         0,
@@ -16,7 +21,8 @@ fn draw_layers(writes_color: &[bool]) -> Vec<u8> {
         crate::presentation::actors::select_actor_presentations(1, true, Some(presentation), []);
     let layers: Vec<_> = writes_color
         .iter()
-        .map(|&write_color| RenderTextureLayer {
+        .enumerate()
+        .map(|(index, &write_color)| RenderTextureLayer {
             render_state: Some(render_api::render_state::RenderState {
                 write_color,
                 ..assets::entity::material::UNAUTHORED_RENDER_STATE
@@ -25,11 +31,16 @@ fn draw_layers(writes_color: &[bool]) -> Vec<u8> {
             material: assets::EntityRenderMaterial::Default,
             material_state: None,
             source: 0,
+            trimmed: false,
             texture_slot: 0,
             multitexture: None,
             color: [1.0; 4],
             overlay: [0.0; 4],
-            hidden_bones: Arc::from([]),
+            hidden_bones: if index + 1 == writes_color.len() {
+                Arc::from(hidden_on_last)
+            } else {
+                Arc::from([])
+            },
             uv_anim: render_model::IDENTITY_UV_ANIM,
             geometry: None,
             previous_pose: Arc::from([]),
@@ -83,4 +94,15 @@ fn a_depth_only_layer_below_another_keeps_its_place() {
         draw_layers(&[true, true, true])
     );
     assert_eq!(draw_layers(&[false]), [render_model::ACTOR_LAYER_BODY]);
+}
+
+/// A raft keeps its boat's material groups with the water hole's bone missing, so its last
+/// depth-only layer hides every bone. It draws nothing and is no closing mask.
+#[test]
+fn a_depth_only_layer_hiding_every_bone_is_no_closing_mask() {
+    let hidden: Vec<u32> = (0..256).collect();
+    assert_eq!(
+        draw_layers_hiding(&[true, false], &hidden),
+        draw_layers(&[true, true])
+    );
 }
