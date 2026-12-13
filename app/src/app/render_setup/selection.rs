@@ -190,8 +190,14 @@ pub(super) fn try_candidates<T, R>(
         guard.begin(candidate.attempt(Stage::CreatingDevice, explicit))?;
         match create(candidate) {
             Ok(renderer) => {
-                // Unused native resources must also be dropped under their own API's sentinel.
-                for unused in remaining {
+                // NVIDIA's driver can deadlock when leftover DX12 adapters are released while a new
+                // DX12 device initializes, so leak them before any cleanup that can fail. Other
+                // unused native resources must be dropped under their own API's sentinel.
+                let (leaked, released): (Vec<_>, Vec<_>) = remaining.partition(|unused| {
+                    pending.backend == Backend::Dx12 && unused.backend == Backend::Dx12
+                });
+                std::mem::forget(leaked);
+                for unused in released {
                     probe_backend(guard, unused.backend, explicit, || {
                         drop(unused);
                         Ok(())

@@ -42,8 +42,9 @@ jobs:
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
           SHA: ${{ github.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          last=$(gh api "repos/$REPO/actions/workflows/ci-cache.yml/runs?branch=dev&status=success&per_page=20" \
+          last=$(gh api "repos/$REPO/actions/workflows/ci-cache.yml/runs?branch=$DEFAULT_BRANCH&status=success&per_page=20" \
             --jq "[.workflow_runs[] | select(.id != $RUN_ID)][0].head_sha // \"\"")
           run=false deps=false
           if [ "$EVENT" = workflow_dispatch ] || [ "$last" != "$SHA" ]; then run=true; fi
@@ -159,7 +160,7 @@ jobs:
       - name: Test Rust doc examples
         run: cargo test --doc --workspace --locked
       - name: Save Rust build cache
-        if: ${{ !cancelled() && github.ref == 'refs/heads/dev' }}
+        if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         continue-on-error: true
         uses: ./.github/actions/build-cache
         with:
@@ -169,7 +170,7 @@ jobs:
           paths: ${{ steps.rust-cache.outputs.paths }}
           cargo-messages: ${{ steps.build-tests.outcome == 'success' && format('{0}/cargo-units.jsonl', runner.temp) || '' }}
       - name: Save Go build cache
-        if: ${{ !cancelled() && github.ref == 'refs/heads/dev' }}
+        if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         continue-on-error: true
         uses: ./.github/actions/build-cache
         with:

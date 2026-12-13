@@ -66,6 +66,9 @@ pub const MAX_EQUIPMENT_CARRIER_BYTES: usize =
 const HEADER_BYTES: usize = 20;
 const HASH_BYTES: usize = 32;
 
+/// Identifier prefix of the pack's dedicated baby armor models, completed by the piece name.
+pub const BABY_ARMOUR_GEOMETRY: &str = "geometry.humanoid.baby.armor.";
+
 /// Material capability used by stack dye presentation.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]

@@ -437,6 +437,9 @@ acceptance remain incomplete; see the [backend contract](crates/render/src/frame
 
 - [ ] `P2.7-ATMOSPHERE` — Complete lighting, day/night, sky, fog, weather and cloud
   acceptance, together with the remaining terrain publication and remesh qualification.
+  Each server fog stack replaces the last and draws its defined fog layers above the biome
+  fog in send order, skipping unknown identifiers. Whether the game also clears that stack
+  on a dimension change or respawn is unverified; it lasts until the next stack or session.
   An experimental vanilla point light follows the local player body at one block above
   the feet, independent of camera perspective. Vanilla fragments convert source falloff
   into fractional block-light levels and sample the existing lightmap, preserving sky
@@ -628,6 +631,10 @@ Interaction rotation retains picked aim independently of body, head and camera i
 Active assistance publishes its target direction, or body facing when no target is found,
 to the matching unsent tick. Ordinary crosshair input uses the direction lookup table.
 The touch and classic control modes aim interactions along the ray through the finger and report their interaction model; picking from the camera origin in third person, the idle selection between touches and camera-actor substitution remain incomplete.
+Once a world hold starts mining, dragging turns the view from its first movement and aims through
+the mining finger until release, including while passing over air. Incomplete: other world fingers
+turn only past a travel threshold and a use hold ends there, while vanilla turns from the first
+movement and keeps either hold pressed until the finger lifts.
 Each finger landing on a touch control is its own press, including before a frame saw it
 released. As vanilla's touch buttons follow one finger at a time, a finger landing on a control
 that an earlier finger still holds does not press it. Incomplete: a control pressed twice within
@@ -858,6 +865,14 @@ own `icon_trim` mask (an item atlas key) is not resolved, so such icons stay pla
 palettes outside `textures/trims/` are not retained by the pack catalog. Full native trim
 visual qualification remains incomplete.
 Multi-pass body equipment and matched native visual qualification remain incomplete.
+Baby mobs that publish `variable.use_dedicated_baby_armor` draw the pack's dedicated baby armor
+models and textures. The startup compiler fills the pinned attachables' missing branch with
+owner-conditioned variants that use those assets; session collection completes the same
+variants. The exact native selection rule remains unverified.
+A worn trim shows only where the render controller, reading `variable.has_trim`, selects
+`variable.trim_path`, drawn as the trim over the definition's default texture. The dedicated baby
+models accept no trim, as the sample's `armor.v2` controller prefers the baby texture to a trim.
+Native visual qualification remains incomplete.
 Inventory and HUD player models draw prepared block headgear on the captured head pose,
 using the world renderer's shared placement. Headgear scale, vertical placement and held
 pumpkin orientation still need native visual qualification; other player previews remain
@@ -1357,6 +1372,10 @@ for desktop, controller and touch input. Live testing confirmed the Hive shop
 behavior on Windows.
 The interaction association, native distance, tick timing and missing-entity behavior
 remain unverified and do not close the inventory parity gate.
+Virtual containers open, refresh and close through the storage window, with slot and
+title bounds taken from the vendored 1.26.70 codec. Native close-handshake causes,
+duplicate-session handling and live server qualification remain unverified and do
+not close the inventory parity gate.
 
 Implemented: [chat, HUD and scoreboard state](crates/ui/src/lib.rs),
 [UI runtime and server forms](crates/client-ui/src/ui_runtime.rs),
@@ -1605,6 +1624,11 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   and result declarations. Advertised banner application recipes match current workbench inputs
   and preserve their output data. Patterned rendering, matched input/packet timing and broader
   crafting and container acceptance remain incomplete.
+  Two damaged, plain copies of one durable item in the grid preview and craft a fresh repaired
+  copy through the advertised repair recipe when no other recipe matches. Undamaged pairs,
+  enchanted or named copies, copies differing in metadata and items declaring
+  `minecraft:repairable` still craft nothing locally; the predicted result shows no durability
+  bar. Matched native behavior for these remains incomplete.
   Shift-double-click transfers keep the cursor unchanged within one stack-request batch.
   Transfers exceeding the wire action budget still need deferred multi-batch handling;
   matched transfer timing and broad custom-container acceptance remain incomplete.
@@ -2296,9 +2320,11 @@ Flathub submission remain incomplete.
   reduces the UI viewport; a background tap dismisses the focused field or chat draft.
   Shader packs compile on a background thread on iOS, with cooperative heap and
   time checks; compiler faults can terminate the app. Device acceptance of this path remains open.
+  Links open through UIKit; opening the device-code page from Accounts → Sign in → Open link
+  has no device evidence yet.
   The game window attaches to a single UIKit scene to support iPhone Duo display changes.
   On-device first-run preparation,
-  native crash capture, clipboard, link opening, local worlds and mods (no JIT) remain
+  native crash capture, clipboard, local worlds and mods (no JIT) remain
   unavailable.
 - Local mods and server experiences still need runtime/input isolation, reload/reorder/
   removal, consent, custom screen transitions and media qualification. Unmeasured shared

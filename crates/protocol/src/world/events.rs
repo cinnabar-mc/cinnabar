@@ -312,6 +312,12 @@ impl MovePlayerMode {
     pub const fn is_teleport(self) -> bool {
         matches!(self, Self::Teleport)
     }
+
+    /// Whether the move only turns the player and leaves every spatial state alone.
+    #[must_use]
+    pub const fn is_rotation_only(self) -> bool {
+        matches!(self, Self::Rotation)
+    }
 }
 
 impl From<MovePlayerPacketPositionMode> for MovePlayerMode {
@@ -537,6 +543,8 @@ pub enum WorldEvent {
     NetworkStackLatency(u64),
     SetTime(SetTimeEvent),
     WorldSpawn(WorldSpawnEvent),
+    /// The server's fog stack, lowest first. It replaces the previous stack.
+    ServerFog(std::sync::Arc<[std::sync::Arc<str>]>),
     WorldClocks(Vec<super::WorldClockUpdateEvent>),
     GameRules(GameRulesEvent),
     Weather(WeatherUpdateEvent),

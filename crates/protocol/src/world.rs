@@ -491,6 +491,12 @@ world_packets! {
         WorldEvent::Inventory(crate::InventoryEvent::Trade(event))
     },
     ContainerClose(packet) => WorldEvent::Inventory(normalize_container_close(packet)?),
+    VirtualContainerOpen(packet) => {
+        WorldEvent::Inventory(crate::inventory::normalize_virtual_container_open(packet)?)
+    },
+    VirtualContainerClose(packet) => {
+        WorldEvent::Inventory(crate::inventory::normalize_virtual_container_close(packet)?)
+    },
     ContainerRegistryCleanup(packet) => {
         WorldEvent::Inventory(crate::inventory::normalize_container_registry_cleanup(packet)?)
     },
@@ -625,6 +631,15 @@ world_packets! {
             ],
         })
     },
+    // An identifier that is not text cannot name a fog definition, so it is skipped like an
+    // unknown one.
+    PlayerFog(packet) => WorldEvent::ServerFog(
+        packet
+            .fog_stack
+            .iter()
+            .filter_map(|identifier| identifier.to_str().ok().map(std::sync::Arc::from))
+            .collect(),
+    ),
     SyncWorldClocks(packet) => {
         let updates = clocks::normalize_world_clocks(packet.data);
         if updates.is_empty() {

@@ -73,6 +73,7 @@ pub(crate) fn update_camera_medium(
         camera_fog,
         profile_route,
         default_fog: fog_bindings.default_fog,
+        server_fog: stream.authority().server_fog().clone(),
         precipitation_sample_count,
         camera_biome_identifier: fog_bindings.identifier(raw_id),
         camera_biome_temperature: camera_biome.map(|biome| biome.temperature),

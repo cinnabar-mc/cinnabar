@@ -127,9 +127,8 @@ impl MenuRuntime {
     }
 
     /// Validates the saved account in the background, without taking focus for a prompt.
-    fn start_cached_sign_in(&mut self) {
-        self.start_sign_in();
-        self.sign_in_requested = false;
+    pub(super) fn start_cached_sign_in(&mut self) {
+        self.begin_sign_in(false);
     }
 
     /// The saved account's background check is running, as opposed to an interactive prompt.
@@ -233,14 +232,24 @@ impl MenuRuntime {
     }
 
     pub(super) fn start_sign_in(&mut self) {
+        self.begin_sign_in(true);
+    }
+
+    /// Starts or restarts `bedrock-core` for authentication; only interactive requests focus and
+    /// open the browser sign-in prompt while checking credentials.
+    fn begin_sign_in(&mut self, interactive: bool) {
         if self.external.is_some() {
-            self.external_action(launcher::menu::MenuAction::StartSignIn);
+            if interactive {
+                self.external_action(launcher::menu::MenuAction::StartSignIn);
+            }
             return;
         }
         self.sign_in_failure = None;
-        self.sign_in_requested = true;
+        self.sign_in_requested = interactive;
         self.sign_in_cancelled = false;
-        self.focus_sign_in_prompt();
+        if interactive {
+            self.focus_sign_in_prompt();
+        }
         self.auth_attempted = true;
         self.stop_catalog();
         self.catalog_started = false;
@@ -451,7 +460,13 @@ impl MenuRuntime {
                 || matches!(process.state(), AuthState::Checking | AuthState::Failed(_))
                 || (self.feeds.account_adding
                     && matches!(process.state(), AuthState::Authenticated)));
-        if process.cleanup_complete() && self.auth_restart_requested {
+        // A helper started before a queued account operation would sign in to the pending cache
+        // that the operation discards; the operation's completion starts this sign-in instead.
+        if process.cleanup_complete()
+            && self.auth_restart_requested
+            && self.accounts.operation.is_none()
+            && self.accounts.work.is_none()
+        {
             self.auth_process = None;
             self.auth_restart_requested = false;
             self.spawn_sign_in();

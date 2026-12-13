@@ -3,7 +3,7 @@ module github.com/hashimthearab/rust-mcbe/tools/registrygen
 go 1.26.1
 
 require (
-	github.com/cinnabar-mc/protocolgen/generated/data v0.0.0-20261209132155-c88489e56a61
+	github.com/cinnabar-mc/protocolgen/generated/data v0.0.0-20261211002350-d975f478d816
 	github.com/df-mc/dragonfly v0.11.5
 	github.com/sandertv/gophertunnel v1.62.0
 	github.com/segmentio/fasthash v1.0.3

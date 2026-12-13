@@ -478,6 +478,64 @@ fn actor_move_after_deferred_correction_keeps_newer_pending_and_recorded_authori
     }
 }
 
+/// A replay fallback keeps a ground flag the server wrote after the placement it snaps to.
+#[test]
+fn unavailable_replay_keeps_the_latest_server_ground() {
+    let world = DeferredDestinationWorld {
+        destination_loaded: false,
+    };
+    for placed in [false, true] {
+        for recorded in [false, true] {
+            let (mut physics, mut ticker, samples) =
+                prediction_before_unavailable_destination(&world);
+            let mut destination = samples[2].position;
+            destination[0] = 32.0;
+            crate::movement::reconcile_prediction_correction(
+                &mut ticker,
+                &mut physics,
+                destination,
+                500,
+                true,
+                [0.0; 3],
+                &world,
+            )
+            .unwrap();
+            if placed {
+                destination[0] = 4.0;
+                physics.apply_server_actor_position(destination, Some(true));
+            }
+            physics.apply_server_ground(false);
+            if recorded {
+                let frame = physics.advance(Duration::from_millis(50), Default::default(), &world);
+                assert_eq!(frame.samples.len(), 1);
+                ticker
+                    .enqueue_completed_physics(frame.samples[0].clone())
+                    .unwrap();
+            }
+            let anchor = &samples[0];
+            let outcome = crate::movement::reconcile_prediction_correction(
+                &mut ticker,
+                &mut physics,
+                anchor.position,
+                anchor.tick,
+                true,
+                anchor.velocity,
+                &world,
+            )
+            .unwrap();
+            assert!(matches!(
+                outcome,
+                Some(PhysicsCorrectionOutcome::Snapped { .. })
+            ));
+            assert_eq!(physics.network_position(), Some(destination));
+            assert!(
+                !physics.state().unwrap().on_ground,
+                "placed={placed}, recorded={recorded}"
+            );
+        }
+    }
+}
+
 /// A replay fallback retains the most recent later-frame spatial authority while terrain loads.
 #[test]
 fn unavailable_replay_keeps_the_latest_deferred_destination() {

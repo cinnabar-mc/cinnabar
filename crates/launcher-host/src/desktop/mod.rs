@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 mod android;
 #[cfg(target_os = "linux")]
 pub mod dbus;
+#[cfg(target_os = "ios")]
+mod ios;
 #[cfg(target_os = "macos")]
 mod macos;
 pub mod picker;
@@ -129,7 +131,12 @@ fn open_outcome(url: &str) -> OpenOutcome {
         tracing::warn!("the activity could not open a browser: {error}");
         false
     }));
-    #[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
+    #[cfg(target_os = "ios")]
+    return await_handoff(|completion| ios::request_open(url, completion));
+    #[cfg(all(
+        unix,
+        not(any(target_os = "linux", target_os = "android", target_os = "ios"))
+    ))]
     return handoff_result(run_tool(url));
 }
 
@@ -158,13 +165,25 @@ fn handoff_result(opened: bool) -> OpenOutcome {
     }
 }
 
+/// Starts an asynchronous handoff and blocks the calling worker until its completion reports
+/// whether a handler opened the target. A completion dropped without reporting counts as failed.
+#[cfg(any(target_os = "ios", test))]
+fn await_handoff(start: impl FnOnce(std::sync::mpsc::Sender<bool>)) -> OpenOutcome {
+    let (completion, result) = std::sync::mpsc::channel();
+    start(completion);
+    handoff_result(result.recv().unwrap_or(false))
+}
+
 /// The desktop's command-line opener for URLs and paths.
 #[cfg(target_os = "macos")]
 const OPENER: &str = "open";
-#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
+#[cfg(all(
+    unix,
+    not(any(target_os = "macos", target_os = "android", target_os = "ios"))
+))]
 const OPENER: &str = "xdg-open";
 
-#[cfg(all(unix, not(target_os = "android")))]
+#[cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))]
 fn run_tool(argument: impl AsRef<std::ffi::OsStr>) -> bool {
     opener(argument)
         .status()
@@ -172,7 +191,7 @@ fn run_tool(argument: impl AsRef<std::ffi::OsStr>) -> bool {
 }
 
 /// Passes `argument` as one argv entry, never through a shell.
-#[cfg(all(unix, not(target_os = "android")))]
+#[cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))]
 fn opener(argument: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
     use std::process::{Command, Stdio};
     let mut command = Command::new(OPENER);
@@ -198,7 +217,7 @@ mod tests {
         }
     }
 
-    #[cfg(all(unix, not(target_os = "android")))]
+    #[cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))]
     #[test]
     fn the_opener_gets_the_folder_as_one_unparsed_argument() {
         let dir = Path::new("/data/My Worlds; echo $HOME");
@@ -210,6 +229,24 @@ mod tests {
         };
         assert_eq!(command.get_program(), expected);
         assert_eq!(command.get_args().collect::<Vec<_>>(), [dir.as_os_str()]);
+    }
+
+    #[test]
+    fn asynchronous_handoff_reports_the_completion_from_another_thread() {
+        for opened in [true, false] {
+            let outcome = await_handoff(|completion| {
+                std::thread::spawn(move || completion.send(opened));
+            });
+            assert_eq!(outcome, handoff_result(opened));
+        }
+    }
+
+    #[test]
+    fn asynchronous_handoff_dropped_without_a_result_keeps_sign_in_recovery() {
+        let outcome = await_handoff(|completion| {
+            std::thread::spawn(move || drop(completion));
+        });
+        assert_eq!(outcome, OpenOutcome::Failed);
     }
 
     #[test]

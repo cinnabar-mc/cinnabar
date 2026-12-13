@@ -323,7 +323,7 @@ jobs:
       # Windows archives to workflow artifacts, which keep the test binaries, so it saves before
       # the tests and a slow or timed-out test run still leaves dev a warm cache.
       - name: Save Windows Rust build cache
-        if: ${{ !cancelled() && github.ref == 'refs/heads/dev' && runner.os == 'Windows' }}
+        if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && runner.os == 'Windows' }}
         continue-on-error: true
         uses: ./.github/actions/build-cache
         with:
@@ -351,7 +351,7 @@ jobs:
         run: cargo test --doc --workspace --locked
       # The shared cache store drops linked test binaries, so macOS saves after the tests.
       - name: Save macOS Rust build cache
-        if: ${{ !cancelled() && github.ref == 'refs/heads/dev' && runner.os == 'macOS' }}
+        if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && runner.os == 'macOS' }}
         continue-on-error: true
         uses: ./.github/actions/build-cache
         with:
@@ -419,6 +419,15 @@ jobs:
         env:
           GOFLAGS: ${{ env.RACE_TEST_FLAGS }}
         run: go -C tools/fixturegen test ./... -count=1
+      - name: Test and vet Go server SDK
+        working-directory: sdks/go
+        env:
+          GOWORK: "off"
+          GOFLAGS: ${{ env.RACE_TEST_FLAGS }}
+        run: |
+          go test ./... -count=1
+          unset GOFLAGS
+          go vet ./...
       - name: Prepare local server Rust fixtures
         # Keep cold fixture compilation outside Go's test-binary deadline.
         # Separate native builds preserve the feature sets requested by the test helpers.
@@ -457,7 +466,7 @@ jobs:
           go vet ./...
 
       - name: Save Go build cache
-        if: ${{ !cancelled() && github.ref == 'refs/heads/dev' }}
+        if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         continue-on-error: true
         uses: ./.github/actions/build-cache
         with:

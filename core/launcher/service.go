@@ -50,6 +50,7 @@ type Config struct {
 	Friends         func(context.Context, *authcache.Account) ([]catalog.Friend, error)
 	People          func(context.Context, *authcache.Account) ([]catalog.Person, error)
 	Gamertag        func(context.Context, *authcache.Account) (string, error)
+	AccountXUID     func(context.Context, *authcache.Account) string
 	Remove          func(path string) error
 
 	Featured                  func(context.Context, *authcache.Account) ([]catalog.FeaturedServer, error)
@@ -101,6 +102,11 @@ func New(cfg Config) *Service {
 	}
 	if cfg.Gamertag == nil {
 		cfg.Gamertag = catalog.Gamertag
+	}
+	if cfg.AccountXUID == nil {
+		cfg.AccountXUID = func(ctx context.Context, src *authcache.Account) string {
+			return src.XUID(ctx)
+		}
 	}
 	if cfg.Remove == nil {
 		cfg.Remove = os.Remove

@@ -598,7 +598,7 @@ pub(crate) fn reconcile_world_stream_before_physics(
         let reset = match disposition {
             ControlDisposition::Handled => continue,
             ControlDisposition::Aim => {
-                apply_committed_aim(control, &view, &mut local_physics, &mut rotation_filter);
+                apply_committed_aim(control, &mut view, &mut local_physics, &mut rotation_filter);
                 continue;
             }
             ControlDisposition::Environment => {
