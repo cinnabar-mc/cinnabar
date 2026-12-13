@@ -519,8 +519,9 @@ acceptance remain incomplete; see the [backend contract](crates/render/src/frame
   On a cold first column, an unanswered cache miss can block initialization when
   the server defers bodies until the client initializes. After the cache recovery
   interval the writer can send the one-shot loading completion while presentation
-  and movement still wait for terrain. A dimension change restarts that wait, and
-  only an answer that completes a column ends it. The interval starts when the miss is
+  and movement still wait for terrain. A dimension change restarts that wait, an
+  answer that completes a column while others remain pending restarts the interval,
+  and only one that leaves no column pending ends it. The interval starts when the miss is
   selected rather than flushed, and a decode backlog delays the answer that ends it,
   so a stalled writer or reader can still initialize early. This timing is provisional
   and remains unverified for parity.

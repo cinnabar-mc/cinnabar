@@ -807,6 +807,37 @@ async fn partial_startup_answer_still_initializes_after_the_recovery_interval() 
 }
 
 #[tokio::test]
+async fn a_completed_distant_column_restarts_the_wait_for_a_withheld_column() {
+    let (inbound, _server) = tokio::io::duplex(1024);
+    let (mut session, mut peer, writer) = session_reading(inbound);
+    let writer = tokio::spawn(writer);
+    let mut outbound = session.outbound().unwrap();
+    let body = Bytes::from_static(b"biome");
+    classify(&mut session, 41, 2).await;
+    classify(&mut session, crate::client_blob_hash(&body), 3).await;
+    let start = Moment::from_elapsed(Duration::from_secs(30));
+    outbound.send_batch(vec![], Some(start)).await.unwrap();
+    decode(read_frame(&mut peer).await);
+    queue_packet(&mut session, blob_response(body));
+    let _ = poll_once(std::pin::pin!(session.recv_world_event(0)));
+    let stats = session.blob_cache_stats();
+    assert_eq!((stats.admitted_blobs, stats.pending_transactions), (1, 1));
+    let answered = start.checked_add(Duration::from_secs(1)).unwrap();
+    let expiry = answered
+        .checked_add(crate::login::blob_recovery::BLOB_RECOVERY_INTERVAL)
+        .unwrap();
+    let before = Moment::from_elapsed(expiry.elapsed_from_origin() - Duration::from_nanos(1));
+    for (at, expected) in [(answered, false), (before, false), (expiry, true)] {
+        outbound
+            .send_batch(vec![ordinary()], Some(at))
+            .await
+            .unwrap();
+        assert_eq!(initializes(&decode(read_frame(&mut peer).await)), expected);
+    }
+    writer.abort();
+}
+
+#[tokio::test]
 async fn dimension_reset_restarts_the_startup_wait_for_destination_terrain() {
     let (mut session, mut peer, writer) = session();
     let writer = tokio::spawn(writer);

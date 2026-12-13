@@ -666,14 +666,20 @@ impl<R: bridge::FrameRead> PlaySession<R> {
                         .blob_cache
                         .as_mut()
                         .expect("enabled path owns a resolver");
-                    let pending = resolver.stats().pending_transactions;
+                    let before = resolver.stats();
                     match resolver.accept_miss_response(response) {
-                        Ok(true) if resolver.stats().pending_transactions < pending => self
-                            .cache_status
-                            .lock()
-                            .expect("cache status lock")
-                            .end_startup_wait(),
-                        Ok(true) => {}
+                        Ok(true) => {
+                            let after = resolver.stats();
+                            if after.pending_transactions < before.pending_transactions
+                                && after.abandoned_cached_transactions
+                                    == before.abandoned_cached_transactions
+                            {
+                                self.cache_status
+                                    .lock()
+                                    .expect("cache status lock")
+                                    .record_startup_answer(after.pending_transactions == 0);
+                            }
+                        }
                         Ok(false) => self.transport.reject_current(PacketOutcome::Skipped),
                         Err(error) => {
                             self.transport.reject_current(PacketOutcome::Failed);

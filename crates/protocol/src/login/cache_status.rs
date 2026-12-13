@@ -20,6 +20,7 @@ enum StartupCache {
     #[default]
     Idle,
     Requested(Moment),
+    Progressed,
     Done,
 }
 
@@ -35,18 +36,32 @@ pub(super) struct CacheStatusOutbox {
 }
 
 impl CacheStatusOutbox {
-    pub(super) fn end_startup_wait(&mut self) {
-        self.startup = StartupCache::Done;
+    /// A completed column restarts the wait at the next opportunity; one that leaves nothing
+    /// pending ends it.
+    pub(super) fn record_startup_answer(&mut self, settled: bool) {
+        if !matches!(self.startup, StartupCache::Done) {
+            self.startup = if settled {
+                StartupCache::Done
+            } else {
+                StartupCache::Progressed
+            };
+        }
     }
 
     /// Some servers withhold the first requested bodies until the client reports initialization.
     pub(super) fn take_startup_stall(&mut self, now: Moment) -> bool {
-        let stalled = matches!(self.startup, StartupCache::Requested(sent)
-            if now.saturating_duration_since(sent) >= super::blob_recovery::BLOB_RECOVERY_INTERVAL);
-        if stalled {
-            self.end_startup_wait();
+        match self.startup {
+            StartupCache::Progressed => self.startup = StartupCache::Requested(now),
+            StartupCache::Requested(sent)
+                if now.saturating_duration_since(sent)
+                    >= super::blob_recovery::BLOB_RECOVERY_INTERVAL =>
+            {
+                self.startup = StartupCache::Done;
+                return true;
+            }
+            _ => {}
         }
-        stalled
+        false
     }
 
     /// Moves a classification exactly once, preserving repeats across classifications.
