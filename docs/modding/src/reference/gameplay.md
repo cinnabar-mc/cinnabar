@@ -157,7 +157,7 @@ record movement-input {
 
 The game's own control modes, turned on in addition to the player's toggle sprint, toggle
 sneak and always sprint settings while renewed; false leaves the player's own setting.
-Always sprint applies only to keyboard and mouse.
+Always sprint applies to keyboard and mouse and to touch, not to gamepads.
 
 ```wit
 record control-modes {

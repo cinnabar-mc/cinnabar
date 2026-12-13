@@ -235,6 +235,22 @@ fn signed_out_home_has_a_direct_sign_in_action() {
         hits.iter()
             .any(|(action, _)| *action == MenuAction::Navigate(MenuScreen::Play))
     );
+
+    view.feeds
+        .accounts
+        .push(launcher::accounts::AccountProfile {
+            id: "1".into(),
+            gamertag: "Saved player".into(),
+            picture_path: None,
+        });
+    let (_, saved_hits, _) = paint(HashMap::new(), |c| {
+        draw(c, &view, [1280.0, 720.0], None, &|_| None).unwrap();
+    });
+    assert!(
+        saved_hits
+            .iter()
+            .any(|(action, _)| *action == MenuAction::OpenAccounts)
+    );
 }
 
 #[test]

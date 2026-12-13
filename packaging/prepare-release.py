@@ -8,7 +8,7 @@ standard GITHUB_REF, GITHUB_SHA, GITHUB_REPOSITORY, GITHUB_OUTPUT, GH_TOKEN.
 Dispatch must check out TARGET_BRANCH with full history and tags. A nightly
 dispatch is read-only and limited to the default branch; a tagged
 dispatch writes a release commit/tag; GitHub's token does not trigger another
-tag workflow. Outputs: channel, track, tag, version, ref, commit.
+tag workflow. Outputs: channel, track, tag, version, ref, commit, ios_runner.
 ref is a commit SHA.
 """
 
@@ -159,8 +159,23 @@ def validate_api_origin() -> None:
         raise ReleaseError("the Cinnabar API origin must be an HTTPS origin")
 
 
+def ios_build_runner() -> str:
+    """Select a hosted runner with the Xcode SDK pinned by the source checkout."""
+    manifest = ROOT / "packaging/ios/runtime.json"
+    if not manifest.exists():
+        # Keep the legacy runner for source revisions that predate the iOS manifest.
+        return "macos-26"
+    pin = json.loads(manifest.read_text()).get("xcode")
+    runners = {"26": "macos-26", "27": "xcode-27"}
+    runner = runners.get(str(pin).split(".", 1)[0])
+    if runner is None:
+        raise ReleaseError(f"no iOS release runner configured for Xcode {pin!r}")
+    return runner
+
+
 def prepare() -> dict[str, str]:
     validate_api_origin()
+    ios_runner = ios_build_runner()
     tagged_channel, tagged_release = channel_for_track("tagged")
     rolling_channel, rolling_release = channel_for_track("rolling")
     event = os.environ.get("EVENT_NAME", os.environ.get("GITHUB_EVENT_NAME", ""))
@@ -211,7 +226,7 @@ def prepare() -> dict[str, str]:
     commit = git("rev-parse", "HEAD")
     track = "tagged" if channel == tagged_channel else "rolling"
     return {"channel": channel, "track": track, "tag": tag, "version": source_version,
-            "ref": commit, "commit": commit}
+            "ref": commit, "commit": commit, "ios_runner": ios_runner}
 
 
 def main() -> int:

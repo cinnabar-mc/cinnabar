@@ -66,7 +66,9 @@ pub fn read_light_registry_for_protocol(
     expected_count: usize,
     expected_protocol: u32,
 ) -> Result<Box<[LightProperties]>, AssetError> {
-    if !matches!(expected_protocol, 1001 | 2225) {
+    if expected_protocol != LEGACY_LIGHT_REGISTRY_PROTOCOL
+        && expected_protocol != crate::active_content_registry_protocol()
+    {
         return Err(invalid("unsupported LREG1001 wire protocol"));
     }
     if expected_count > MAX_LIGHT_RECORDS {

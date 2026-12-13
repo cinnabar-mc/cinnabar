@@ -63,6 +63,8 @@ impl Content<'_, '_> {
             "Smooth highlights, button presses and screen transitions. Turn off for an instant interface.".to_owned()
         } else if id == SettingId::VerboseLogging {
             "Write detailed network, session, core and resource pack logs. Applies now and at launch. CINNABAR_LOG or RUST_LOG take priority when set.".to_owned()
+        } else if id == SettingId::CustomPackHotbar {
+            "Use custom hotbar textures from active resource packs when available. Turn off to keep the vanilla hotbar.".to_owned()
         } else if id == SettingId::RecordNetworkSession {
             "Save each new server session's packets to the logs folder. The recording contains chat messages and player names. It stays on this device and is never uploaded.".to_owned()
         } else if description.is_empty() {

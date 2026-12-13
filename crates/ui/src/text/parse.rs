@@ -34,6 +34,30 @@ pub fn formatting_code_boundary(text: &str, byte: usize) -> usize {
     byte
 }
 
+/// The codes that restore the formatting in effect at the end of `text`: each code since the
+/// last reset once, in the order last written.
+pub fn active_formatting_codes(text: &str) -> String {
+    let mut active: Vec<char> = Vec::new();
+    let mut characters = text.chars();
+    while let Some(character) = characters.next() {
+        if character != '§' {
+            continue;
+        }
+        let Some(code) = characters.next() else {
+            break;
+        };
+        match formatting_change(code) {
+            Some(FormattingChange::Reset) => active.clear(),
+            Some(_) => {
+                active.retain(|kept| *kept != code);
+                active.push(code);
+            }
+            None => {}
+        }
+    }
+    active.into_iter().flat_map(|code| ['§', code]).collect()
+}
+
 /// Parses formatting once and retains each visible character's source byte end.
 pub(super) fn parse_bedrock_text_with_sources(
     text: &str,
@@ -190,6 +214,14 @@ mod review_tests {
         );
         let trailing = text.len() - '§'.len_utf8();
         assert_eq!(formatting_code_boundary(text, text.len()), trailing);
+    }
+
+    #[test]
+    fn active_codes_restart_at_a_reset_and_stay_bounded() {
+        assert_eq!(active_formatting_codes("§aA§r§lB§cC"), "§l§c");
+        assert_eq!(active_formatting_codes("§l§aA§l§b§?§"), "§a§l§b");
+        assert_eq!(active_formatting_codes(&"§l§c".repeat(5_000)), "§l§c");
+        assert_eq!(active_formatting_codes("plain§r"), "");
     }
 
     #[test]

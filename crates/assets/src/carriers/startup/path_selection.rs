@@ -3,7 +3,7 @@
 
 use std::{ffi::OsString, path::Path, path::PathBuf};
 
-pub const DEFAULT_ASSET_PATH: &str = ".local/assets/compiled/vanilla-v2225.mcbea";
+pub const DEFAULT_ASSET_PATH: &str = ".local/assets/compiled/vanilla-v2259.mcbea";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AssetPathSource {

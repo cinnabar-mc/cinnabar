@@ -123,7 +123,7 @@ mod render_setup;
 use render_setup::RendererSetup;
 
 const PHYSICS_REGISTRY_SHA256: &str =
-    include_str!("../../crates/assets/data/block-physics-v2225.sha256");
+    include_str!("../../crates/assets/data/block-physics-v2259.sha256");
 const PHYSICS_REGISTRY_GENERATION_GUIDANCE: &str =
     "run `make assets` (normal `make client` does this automatically)";
 
@@ -596,6 +596,8 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     crate::thread_budget::ThreadBudget::configure_frame_threads(&mut app);
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     crate::frame_pacing::display_link::install(&mut app);
+    #[cfg(target_os = "android")]
+    app.add_systems(Last, crate::platform_display::forward_frame_rate_limit);
     #[cfg(target_os = "macos")]
     crate::frame_pacing::macos_presentation::install(&mut app);
     app.add_systems(Update, crate::window_icon::apply);

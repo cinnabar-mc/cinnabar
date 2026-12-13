@@ -19,6 +19,23 @@ impl ActorStore {
             .filter(|_| self.local_vehicle.left_rider != Some(rider_unique_id))
     }
 
+    /// Whether `rider_unique_id` is a direct passenger of `vehicle_unique_id` as the client shows
+    /// it. A rider of that passenger does not count.
+    pub(crate) fn rides(&self, rider_unique_id: i64, vehicle_unique_id: i64) -> bool {
+        self.ridden_unique_id(rider_unique_id) == Some(vehicle_unique_id)
+    }
+
+    /// Every direct passenger of `vehicle_unique_id`.
+    pub(crate) fn riders_of(
+        &self,
+        vehicle_unique_id: i64,
+    ) -> impl Iterator<Item = i64> + Clone + '_ {
+        self.rider_to_ridden
+            .keys()
+            .copied()
+            .filter(move |rider| self.rides(*rider, vehicle_unique_id))
+    }
+
     /// The server's link for `rider_unique_id`, which mount changes are published from.
     pub(crate) fn linked_unique_id(&self, rider_unique_id: i64) -> Option<i64> {
         self.rider_to_ridden.get(&rider_unique_id).copied()
@@ -287,6 +304,28 @@ impl ActorStore {
         self.appearance_ready(self.actors.get(&runtime_id)?)
             .then(|| self.animation.get(runtime_id))
             .flatten()
+    }
+    /// Identifies the actor's snapshot and its rig.
+    pub(crate) fn presentation_revision(
+        &self,
+        runtime_id: u64,
+    ) -> Option<super::ActorPresentationRevision> {
+        Some(super::ActorPresentationRevision {
+            runtime_id,
+            actor: self.actors.revision(runtime_id)?,
+            rig: self.animation.presentation_revision(runtime_id),
+            appearance_ready: self.appearance_ready(self.actors.get(&runtime_id)?),
+        })
+    }
+    /// Advances whenever the camera rotation or position that frame samples read changes.
+    pub(crate) fn view_revision(&self) -> u64 {
+        self.view_revision.0
+    }
+    /// Whether the rig's sampled visibility may differ between frames with equal revisions.
+    pub(crate) fn visibility_reads_frame(&self, runtime_id: u64) -> bool {
+        self.actors
+            .get(&runtime_id)
+            .is_none_or(|actor| self.animation.visibility_reads_frame(actor))
     }
     pub(crate) fn render_frame(&self, partial_tick: f32) -> actor_animation::ActorRenderFrame<'_> {
         actor_animation::ActorRenderFrame::new(

@@ -136,22 +136,22 @@ fn rejects_reserved_discriminants_bits_and_inconsistent_lengths() {
         let mut bytes = fixture();
         bytes[offset] = value;
         assert!(
-            read_registry_for_protocol(&bytes, 2225).is_err(),
+            read_registry_for_protocol(&bytes, 2259).is_err(),
             "offset {offset}"
         );
     }
     let mut bytes = fixture();
     bytes[56..60].copy_from_slice(&1_048_577u32.to_le_bytes());
     assert!(matches!(
-        read_registry_for_protocol(&bytes, 2225),
+        read_registry_for_protocol(&bytes, 2259),
         Err(AssetError::RegistryStateTooLarge { .. })
     ));
     let bytes = fixture();
-    assert!(read_registry_for_protocol(&bytes[..bytes.len() - 1], 2225).is_err());
+    assert!(read_registry_for_protocol(&bytes[..bytes.len() - 1], 2259).is_err());
     let mut bytes = fixture();
     bytes.push(0);
     assert!(matches!(
-        read_registry_for_protocol(&bytes, 2225),
+        read_registry_for_protocol(&bytes, 2259),
         Err(AssetError::TrailingRegistryBytes { .. })
     ));
 }
@@ -161,7 +161,7 @@ fn reads_the_highest_trait_bit() {
     // Every trait bit is allocated, so the top bit decodes rather than being rejected.
     let mut bytes = fixture();
     bytes[100] |= 0x80;
-    let records = read_registry_for_protocol(&bytes, 2225).unwrap();
+    let records = read_registry_for_protocol(&bytes, 2259).unwrap();
     assert!(records[0].traits.contains(BlockTraits::INTERACTIVE));
 }
 
@@ -171,7 +171,7 @@ fn accepts_compiled_enrichment_flags_without_using_source_only_mask() {
     bytes[44] |= BlockFlags::SEASONAL_REPLACEABLE.bits()
         | BlockFlags::FIRE_FLAMMABLE.bits()
         | BlockFlags::FIRE_TOP_SUPPORT.bits();
-    let records = read_registry_for_protocol(&bytes, 2225).unwrap();
+    let records = read_registry_for_protocol(&bytes, 2259).unwrap();
     assert!(records[0].flags.contains(BlockFlags::SEASONAL_REPLACEABLE));
     assert!(records[0].flags.contains(BlockFlags::FIRE_FLAMMABLE));
     assert!(records[0].flags.contains(BlockFlags::FIRE_TOP_SUPPORT));
@@ -181,7 +181,7 @@ fn accepts_compiled_enrichment_flags_without_using_source_only_mask() {
 fn stale_active_registry_requires_rebuilding_and_legacy_beacon_tint_stays_unresolved() {
     let mut stale = fixture();
     stale[..8].copy_from_slice(b"BREG1003");
-    let error = read_registry_for_protocol(&stale, 2225).unwrap_err();
+    let error = read_registry_for_protocol(&stale, 2259).unwrap_err();
     assert!(error.to_string().contains("make assets"));
     let legacy = read_registry(include_bytes!("../../data/block-registry-v1001.bin")).unwrap();
     assert!(
@@ -299,29 +299,29 @@ fn identity_projection_checks_text_framing_without_decoding_state_facts() {
     let (_, state) = first_identity_text_offsets(&bytes);
     let mut nonsemantic = bytes.clone();
     nonsemantic[state] = b'!';
-    let identities = identity::read_identities(&nonsemantic, 2225).unwrap();
+    let identities = identity::read_identities(&nonsemantic, 2259).unwrap();
     assert!(identities[0].canonical_state.starts_with('!'));
-    assert!(read_registry_for_protocol(&nonsemantic, 2225).is_err());
+    assert!(read_registry_for_protocol(&nonsemantic, 2259).is_err());
     for field in [first_identity_text_offsets(&bytes).0, state] {
         let mut malformed = bytes.clone();
         malformed[field] = 0xff;
         assert!(matches!(
-            identity::read_identities(&malformed, 2225),
+            identity::read_identities(&malformed, 2259),
             Err(AssetError::InvalidRegistryUtf8 { .. })
         ));
     }
     assert!(identity::read_identities(&bytes, 0).is_err());
-    assert!(identity::read_identities(&bytes[..bytes.len() - 1], 2225).is_err());
+    assert!(identity::read_identities(&bytes[..bytes.len() - 1], 2259).is_err());
     let mut trailing = bytes.clone();
     trailing.push(0);
     assert!(matches!(
-        identity::read_identities(&trailing, 2225),
+        identity::read_identities(&trailing, 2259),
         Err(AssetError::TrailingRegistryBytes { .. })
     ));
     let mut bad_magic = bytes.clone();
     bad_magic[0] = b'?';
     assert!(matches!(
-        identity::read_identities(&bad_magic, 2225),
+        identity::read_identities(&bad_magic, 2259),
         Err(AssetError::InvalidRegistryMagic)
     ));
 }

@@ -15,8 +15,10 @@ use sha2::{Digest, Sha256};
 
 use crate::AssetError;
 
+mod atlas;
 mod block;
 mod sources;
+pub use atlas::{SpawnEggAtlas, spawn_egg_atlas};
 pub use sources::IconSource;
 pub mod dial;
 pub use block::{

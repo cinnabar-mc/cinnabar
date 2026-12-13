@@ -220,7 +220,7 @@ fn error(
             "Try again"
         },
         Some(if signed_out {
-            MenuAction::StartSignIn
+            view.sign_in_action()
         } else {
             MenuAction::RefreshProfile
         }),

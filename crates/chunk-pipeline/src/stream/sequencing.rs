@@ -9,21 +9,20 @@ impl WorldStream {
         self.stats.normalization_errors = self.stats.normalization_errors.saturating_add(1);
         self.stats.normalization_reasons.record(reason);
     }
-    /// Commits prepared block mutations and invalidates what they changed.
+    /// Commits block mutations prepared from the current terrain and invalidates what they changed.
     pub(super) fn commit_block_mutations(
         &mut self,
         prepared: Vec<PreparedSubChunkMutation>,
     ) -> bool {
         let relight = prepared
             .iter()
-            .filter(|mutation| mutation.changed())
             .filter_map(|mutation| {
-                self.block_light_semantics_changed(
+                self.block_mutation_changes_light(
                     self.authority
                         .terrain()
                         .sub_chunk(mutation.key())
                         .as_deref(),
-                    mutation.replacement(),
+                    mutation,
                 )
                 .then_some(mutation.key())
             })
@@ -620,7 +619,11 @@ impl WorldStream {
                     self.capture_source_columns();
                     self.publisher.source_capture_sequence = None;
                 }
-                let resolved = self.authority.resolve_position(sequence, movement.position);
+                let resolved = if movement.mode.is_rotation_only() {
+                    self.authority.resolved_server_position()
+                } else {
+                    self.authority.resolve_position(sequence, movement.position)
+                };
                 // Unmarked moves reconcile like corrections against a past tick; only teleports recenter.
                 if movement.mode.is_teleport() {
                     self.local_player_chunk = None;

@@ -192,7 +192,11 @@ pub(crate) fn prepare_melee(
     if let Err(reason) = press_admission(
         focused && !context.focus.ui_focused,
         player_runtime.facts.player_game_mode(),
-        item_use.vetoes_attack(&player_runtime, context.client_world.stream.as_ref()),
+        item_use.vetoes_build_action(
+            &player_runtime,
+            &context.ui,
+            context.client_world.stream.as_ref(),
+        ),
     ) {
         drop(reason);
         runtime.cancel();
@@ -345,7 +349,11 @@ fn maintain_attacks(
     // An item in use ignores a held Attack as it ignores a press, so no held mining starts or
     // continues; queued work already accepted still drains and an existing destroy aborts.
     let attack_held = active
-        && !item_use.vetoes_attack(&player, context.client_world.stream.as_ref())
+        && !item_use.vetoes_build_action(
+            &player,
+            &context.ui,
+            context.client_world.stream.as_ref(),
+        )
         && (context
             .mod_interaction
             .as_ref()
@@ -483,9 +491,12 @@ fn maintain_attacks(
             },
         },
     );
-    admitted
-        .mining
-        .settle_inventory(player.inventory.ledger_mut());
+    // An empty settlement leaves the player, and the UI frame reading it, unchanged.
+    if !admitted.mining.is_empty() {
+        admitted
+            .mining
+            .settle_inventory(player.inventory.ledger_mut());
+    }
     if let Some(hit) = admitted.actor_attack {
         if let Some(block_use) = block_use.as_deref_mut() {
             block_use.record_actor_use(

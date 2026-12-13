@@ -4,8 +4,11 @@
 use world::{NbtCompound, NbtValue};
 
 pub const SIGN_LINES: usize = 4;
-/// Widest a line may measure, in design pixels; longer input is refused.
-pub const MAX_LINE_DESIGN_PIXELS: f32 = 90.0;
+/// Widest line a standing or wall sign holds, in design pixels. The board wraps longer lines and
+/// the editor refuses them.
+pub const STANDING_WRAP_PIXELS: u32 = 90;
+/// Widest line a hanging sign holds; its board is narrower.
+pub const HANGING_WRAP_PIXELS: u32 = 60;
 
 /// One sign face being edited.
 #[derive(Clone, Debug, PartialEq)]
@@ -20,7 +23,11 @@ pub struct SignEdit {
     column: usize,
     base: NbtCompound,
     color: [u8; 4],
+    /// Formatting codes stay active on the lines below.
+    persist_formatting: bool,
     look: SignLook,
+    /// The sign's block has been resolved, so `look` is its own.
+    block_known: bool,
 }
 
 /// Which vanilla sign art and edit box the screen shows.
@@ -35,6 +42,15 @@ impl SignLook {
     pub fn of_block(name: Option<&str>) -> Self {
         let (texture, hanging) = assets::facts::presentation::sign_texture(name);
         Self { texture, hanging }
+    }
+
+    /// Widest line this sign's board holds, in design pixels.
+    pub const fn wrap_pixels(&self) -> u32 {
+        if self.hanging {
+            HANGING_WRAP_PIXELS
+        } else {
+            STANDING_WRAP_PIXELS
+        }
     }
 }
 
@@ -64,6 +80,9 @@ impl SignEdit {
             .and_then(|value| i32::try_from(value).ok())
             .unwrap_or(-0x0100_0000);
         let [_, red, green, blue] = argb.to_be_bytes();
+        let persist_formatting = source
+            .and_then(|source| source.boolean("PersistFormatting"))
+            .unwrap_or(false);
         let lines = split_lines(text);
         let line_count = text.split('\n').count().min(SIGN_LINES);
         Self {
@@ -76,14 +95,27 @@ impl SignEdit {
             column: 0,
             base,
             color: [red, green, blue, 255],
+            persist_formatting,
             look: SignLook::of_block(None),
+            block_known: false,
         }
     }
 
     /// Shows the art of the sign block `name`.
     pub fn with_block(mut self, name: Option<&str>) -> Self {
-        self.look = SignLook::of_block(name);
+        self.resolve_block(|_| name);
         self
+    }
+
+    /// Takes the sign's look and width from the block `find` names at its position, asking only
+    /// until one is found: the editor can open before the sign's chunk arrives.
+    pub fn resolve_block<'a>(&mut self, find: impl FnOnce([i32; 3]) -> Option<&'a str>) {
+        if !self.block_known
+            && let Some(name) = find(self.position)
+        {
+            self.look = SignLook::of_block(Some(name));
+            self.block_known = true;
+        }
     }
 
     pub const fn look(&self) -> &SignLook {
@@ -126,39 +158,83 @@ impl SignEdit {
         self.lines[self.line].chars().count()
     }
 
-    /// Inserts `value` at the cursor when the widened line still satisfies `fits`.
-    pub fn insert(&mut self, value: char, mut fits: impl FnMut(&str) -> bool) -> bool {
+    /// `lines` as the board formats them, each led by the codes it inherits.
+    fn formatted_lines(&self, lines: &[String; SIGN_LINES]) -> [String; SIGN_LINES] {
+        let mut inherited = String::new();
+        lines.each_ref().map(|line| {
+            let formatted = format!("{inherited}{line}");
+            if self.persist_formatting {
+                inherited = ui::active_formatting_codes(&formatted);
+            }
+            formatted
+        })
+    }
+
+    /// Replaces the current line unless that pushes a line past `fits`: the current line when
+    /// it grows, or any line that fitted before, since lines below can inherit its formatting.
+    fn replace_line(&mut self, line: String, mut fits: impl FnMut(&str) -> bool) -> bool {
+        let grows = line.len() > self.lines[self.line].len();
+        let mut lines = self.lines.clone();
+        lines[self.line] = line;
+        let before = self.formatted_lines(&self.lines);
+        let after = self.formatted_lines(&lines);
+        let refused = before
+            .iter()
+            .zip(&after)
+            .enumerate()
+            .any(|(index, (before, after))| {
+                before != after && !fits(after) && (grows && index == self.line || fits(before))
+            });
+        if !refused {
+            self.lines = lines;
+        }
+        !refused
+    }
+
+    /// Inserts `value` at the cursor; `false` when a line would no longer satisfy `fits`.
+    pub fn insert(&mut self, value: char, fits: impl FnMut(&str) -> bool) -> bool {
         if value.is_control() {
             return false;
         }
-        let mut candidate = self.lines[self.line].clone();
-        candidate.insert(self.byte_index(self.column), value);
-        if !fits(&candidate) {
+        let mut line = self.lines[self.line].clone();
+        line.insert(self.byte_index(self.column), value);
+        if !self.replace_line(line, fits) {
             return false;
         }
-        self.lines[self.line] = candidate;
         self.line_count = self.line_count.max(self.line + 1);
         self.column += 1;
         true
     }
 
-    pub fn backspace(&mut self) {
-        if self.column == 0 {
-            return;
+    /// Removes the character at `column` and leaves the cursor there. When splitting a
+    /// formatting code would break `fits`, removes the whole code instead.
+    fn remove(&mut self, column: usize, mut fits: impl FnMut(&str) -> bool) {
+        let line = self.lines[self.line].clone();
+        let character = self.byte_index(column)..self.byte_index(column + 1);
+        let code_start = ui::formatting_code_boundary(&line, character.start);
+        let opens_code = code_start == character.start && line[code_start..].starts_with('§');
+        let code_end = self.byte_index(column + 1 + usize::from(opens_code));
+        for range in [character, code_start..code_end] {
+            let start = range.start;
+            let mut shortened = line.clone();
+            shortened.replace_range(range, "");
+            if self.replace_line(shortened, &mut fits) {
+                self.column = line[..start].chars().count();
+                return;
+            }
         }
-        let end = self.byte_index(self.column);
-        let start = self.byte_index(self.column - 1);
-        self.lines[self.line].replace_range(start..end, "");
-        self.column -= 1;
     }
 
-    pub fn delete(&mut self) {
-        if self.column >= self.line_chars() {
-            return;
+    pub fn backspace(&mut self, fits: impl FnMut(&str) -> bool) {
+        if self.column > 0 {
+            self.remove(self.column - 1, fits);
         }
-        let start = self.byte_index(self.column);
-        let end = self.byte_index(self.column + 1);
-        self.lines[self.line].replace_range(start..end, "");
+    }
+
+    pub fn delete(&mut self, fits: impl FnMut(&str) -> bool) {
+        if self.column < self.line_chars() {
+            self.remove(self.column, fits);
+        }
     }
 
     pub fn left(&mut self) {

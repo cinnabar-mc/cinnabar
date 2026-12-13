@@ -19,9 +19,15 @@ pub(crate) fn press(
     if pressed {
         runtime.forget_press_resolution();
     }
+    // Eating or another item use ignores the press for block and actor use, and a held-action
+    // stop does not keep it for later. Item use still observes it: that starts nothing while a
+    // use is active, but keeps a held Use repeating once the use ends, as vanilla's held build
+    // action does.
+    let vetoed = pressed
+        && item_use.vetoes_build_action(&player, &context.ui, context.client_world.stream.as_ref());
     let resolved = (|| {
         if (runtime.stopping() || runtime.last_success_destination().is_some())
-            && !stop_block_use(&mut runtime, &context, pressed)
+            && !stop_block_use(&mut runtime, &context, pressed && !vetoed)
         {
             return false;
         }
@@ -33,6 +39,9 @@ pub(crate) fn press(
             || movement.between_ticks_sample().is_none()
         {
             return false;
+        }
+        if vetoed {
+            return true;
         }
         let Some(selection) = verified_use_selection(&player, &context.ui) else {
             return false;
@@ -116,9 +125,24 @@ pub(crate) fn fence(
     mut runtime: ResMut<BlockUseRuntime>,
     context: BlockUseContext,
 ) -> bool {
-    if runtime.stopping() || (attack && runtime.last_success_destination().is_some()) {
+    if needs_stop(&runtime, attack) {
         stop_block_use(&mut runtime, &context, false)
     } else {
         true
     }
+}
+
+/// Whether [`fence`] has a stop to send before an action; `attack` marks an attack press.
+fn needs_stop(runtime: &BlockUseRuntime, attack: bool) -> bool {
+    runtime.stopping() || (attack && runtime.last_success_destination().is_some())
+}
+
+/// Runs [`fence`], admitting at once without fetching its block-use context when no stop
+/// is pending. The result and every side effect match running the system.
+pub(crate) fn run_fence(world: &mut bevy::prelude::World, attack: bool) -> bool {
+    if !needs_stop(world.resource::<BlockUseRuntime>(), attack) {
+        return true;
+    }
+    crate::ordered_interactions::run_cached(world, fence, attack)
+        .expect("accepted block stop carrier")
 }

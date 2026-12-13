@@ -400,7 +400,9 @@ pub(crate) fn reconcile_world_stream_before_physics(
         return;
     }
     movement.set_control_fence_pending(false);
-    refresh_player_list_cache_for_controls(stream, &mut ui_runtime, &controls);
+    if committed_ui::player_list_changed(&controls) {
+        refresh_player_list_cache_for_controls(stream, &mut ui_runtime, &controls);
+    }
 
     let mut controls = controls.into_iter();
     while let Some(control) = controls.next() {
@@ -596,7 +598,7 @@ pub(crate) fn reconcile_world_stream_before_physics(
         let reset = match disposition {
             ControlDisposition::Handled => continue,
             ControlDisposition::Aim => {
-                apply_committed_aim(control, &view, &mut local_physics, &mut rotation_filter);
+                apply_committed_aim(control, &mut view, &mut local_physics, &mut rotation_filter);
                 continue;
             }
             ControlDisposition::Environment => {

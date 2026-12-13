@@ -556,3 +556,24 @@ fn saved_values_survive_alongside_removed_setting_keys() {
         assert!(encoded["values"].get(retired).is_none(), "{retired}");
     }
 }
+
+#[test]
+fn custom_pack_hotbar_defaults_on_persists_and_sits_in_global_resources() {
+    let id = SettingId::CustomPackHotbar;
+    let mut settings = SettingsOptions::default();
+    assert_eq!(settings.value(id), 1);
+    for (requested, expected) in [(-1, 0), (0, 0), (1, 1), (2, 1)] {
+        settings.set(id.index(), requested);
+        settings = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
+        assert_eq!(settings.value(id), expected);
+    }
+    assert_eq!(
+        SettingPanel::GlobalResources.section(),
+        SettingSection::GlobalTexturePack
+    );
+    let rows: Vec<_> = SettingPanel::GlobalResources
+        .options()
+        .map(|row| row.id)
+        .collect();
+    assert_eq!(rows, [SettingId::CustomPackHotbar]);
+}

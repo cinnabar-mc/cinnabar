@@ -11,22 +11,23 @@ mod value;
 
 use std::sync::Arc;
 
-use bedrock_protocol_1_26_60::packets::{
+use bedrock_protocol_1_26_70::packets::{
     ClientboundDataDrivenUICloseScreen, ClientboundDataDrivenUIShowScreen, ClientboundDataStore,
     ServerboundDataDrivenScreenClosed, ServerboundDataStore,
 };
-use bedrock_protocol_1_26_60::types::{
-    BedrockDDUI, BedrockDDUIDataStoreUpdate, BedrockDDUIDataStoreUpdateData,
+use bedrock_protocol_1_26_70::types::{
+    BedrockDDUI, BedrockDDUIDataStoreChangeTheNewVariableValue, BedrockDDUIDataStoreUpdate,
+    BedrockDDUIDataStoreUpdateData,
 };
-use bedrock_protocol_1_26_60::wire;
+use bedrock_protocol_1_26_70::wire;
 
 pub use scripted::{
     CLOSE_BUTTON_CLICKS, ControlKind, CustomFormView, DropdownItem, FormControl, MessageBoxView,
     SCRIPT_STORE, ScreenButton, ScreenText, ScriptedScreen,
 };
 pub use store::{DataStores, StoreApply};
+use value::text;
 pub use value::{DataPrimitive, DataValue, PathError};
-use value::{from_wire, text};
 
 use super::UiEvent;
 
@@ -56,30 +57,17 @@ pub struct ShowDataDrivenScreen {
 /// One server data store change.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DataStoreChange {
+    Define(DataStoreUpdate),
     Update(DataStoreUpdate),
-    /// Replaces a whole property and its replacement counter.
-    Replace {
-        store: Arc<str>,
-        property: Arc<str>,
-        update_count: u32,
-        value: DataValue,
-    },
-    Remove {
-        store: Arc<str>,
-    },
+    Remove { variable_name: Arc<str> },
 }
 
-/// One primitive written at a path inside a property, in either direction.
+/// A primitive value and sequence number for one named variable.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DataStoreUpdate {
-    pub store: Arc<str>,
-    pub property: Arc<str>,
-    pub path: Arc<str>,
+    pub variable_name: Arc<str>,
     pub value: DataPrimitive,
-    /// The property replacement this write was made against.
-    pub property_update_count: u32,
-    /// This path's write counter after the write.
-    pub path_update_count: u32,
+    pub update_count: u32,
 }
 
 /// Why the client closed a data-driven screen.
@@ -134,12 +122,9 @@ pub fn data_store_update_packet(update: &DataStoreUpdate) -> crate::Packet {
     };
     crate::Packet::new(ServerboundDataStore {
         update: BedrockDDUIDataStoreUpdate {
-            data_store_name: update.store.as_ref().into(),
-            property: update.property.as_ref().into(),
-            path: update.path.as_ref().into(),
+            variable_name: update.variable_name.as_ref().into(),
             data,
-            property_update_count: wire::U32LE(update.property_update_count),
-            path_update_count: wire::U32LE(update.path_update_count),
+            update_count: wire::U32LE(update.update_count),
         },
     })
 }
@@ -150,9 +135,7 @@ pub(crate) fn normalize_data_store(packet: ClientboundDataStore) -> UiEvent {
         .into_iter()
         .map(|change| match change {
             BedrockDDUI::DataStoreUpdate(update) => DataStoreChange::Update(DataStoreUpdate {
-                store: text(update.data_store_name),
-                property: text(update.property),
-                path: text(update.path),
+                variable_name: text(update.variable_name),
                 value: match update.data {
                     BedrockDDUIDataStoreUpdateData::Double(value) => DataPrimitive::Number(value.0),
                     BedrockDDUIDataStoreUpdateData::Bool(value) => DataPrimitive::Bool(value),
@@ -160,22 +143,29 @@ pub(crate) fn normalize_data_store(packet: ClientboundDataStore) -> UiEvent {
                         DataPrimitive::String(text(value))
                     }
                 },
-                property_update_count: update.property_update_count.0,
-                path_update_count: update.path_update_count.0,
+                update_count: update.update_count.0,
             }),
             BedrockDDUI::DataStoreChange {
-                data_store_name,
-                property,
+                variable_name,
                 update_count,
-                the_new_property_value,
-            } => DataStoreChange::Replace {
-                store: text(data_store_name),
-                property: text(property),
+                the_new_variable_value,
+            } => DataStoreChange::Define(DataStoreUpdate {
+                variable_name: text(variable_name),
+                value: match the_new_variable_value {
+                    BedrockDDUIDataStoreChangeTheNewVariableValue::Double(value) => {
+                        DataPrimitive::Number(value.0)
+                    }
+                    BedrockDDUIDataStoreChangeTheNewVariableValue::Bool(value) => {
+                        DataPrimitive::Bool(value)
+                    }
+                    BedrockDDUIDataStoreChangeTheNewVariableValue::String(value) => {
+                        DataPrimitive::String(text(value))
+                    }
+                },
                 update_count: update_count.0,
-                value: from_wire(the_new_property_value),
-            },
-            BedrockDDUI::DataStoreRemoval { data_store_name } => DataStoreChange::Remove {
-                store: text(data_store_name),
+            }),
+            BedrockDDUI::DataStoreRemoval { variable_name } => DataStoreChange::Remove {
+                variable_name: text(variable_name),
             },
         })
         .collect();

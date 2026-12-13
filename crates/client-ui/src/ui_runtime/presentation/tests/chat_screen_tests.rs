@@ -17,6 +17,46 @@ fn native_chat_presentation() -> Option<UiPresentationRuntime> {
 }
 
 #[test]
+fn chat_keyboard_moves_the_draft_hit_above_the_keyboard_and_back() {
+    let Some(mut presentation) = engine_presentation() else {
+        return;
+    };
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = gameplay_runtime(&mut player);
+    runtime.open_chat(&mut player);
+    runtime.insert_chat_text("unsent draft").unwrap();
+    let mut positions = Vec::new();
+    for bottom in [0.0, 230.0, 0.0] {
+        presentation.set_safe_area(ui::SafeArea::new(0.0, 0.0, 0.0, bottom).unwrap());
+        presentation
+            .build(
+                &player,
+                &runtime,
+                0,
+                [1356, 932],
+                ui::DpiScale::new(2.0).unwrap(),
+            )
+            .unwrap();
+        let hits = presentation.chat_hits();
+        let rect = hits
+            .iter()
+            .find(|(hit, _)| *hit == ChatHit::TextInput)
+            .unwrap_or_else(|| panic!("draft missing with inset {bottom}, got {hits:?}"))
+            .1;
+        assert!(rect.max().y() <= 466.0 - bottom + 1.0, "{rect:?}");
+        let center = ui::UiPoint::new(
+            (rect.min().x() + rect.max().x()) * 0.5,
+            (rect.min().y() + rect.max().y()) * 0.5,
+        )
+        .unwrap();
+        assert_eq!(presentation.hit_test_chat(center), Some(ChatHit::TextInput));
+        positions.push(rect.max().y());
+    }
+    assert_eq!(positions[0], positions[2]);
+    assert!((positions[0] - positions[1] - 230.0).abs() <= 2.0);
+}
+
+#[test]
 fn selected_chat_text_draws_the_native_inversion_over_only_the_selected_glyphs() {
     for native in [false, true] {
         let Some(mut presentation) = (if native {

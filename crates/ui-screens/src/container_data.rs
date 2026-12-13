@@ -423,14 +423,10 @@ fn stones(source: &dyn ContainerSource, frame: &ContainerFrame<'_>) -> Vec<Colle
         .take(STONECUTTER_CELLS)
         .enumerate()
         .map(|(index, recipe)| {
-            let output = recipe.output;
-            let name = output
-                .and_then(|output| {
-                    frame
-                        .item_names
-                        .get(&(output.network_id, u32::from(output.aux)))
-                })
-                .map_or_else(String::new, |name| name.to_string());
+            let output = recipe.output.as_ref();
+            let hover = output.map_or_else(String::new, |output| {
+                crate::containers::hover_text(frame.item_names, &output.stack())
+            });
             let count = output.map_or(0, |output| output.count);
             let texture = if chosen == Some(recipe.id) {
                 CELL_SELECTED
@@ -452,7 +448,7 @@ fn stones(source: &dyn ContainerSource, frame: &ContainerFrame<'_>) -> Vec<Colle
                     Scalar::Text(texture.to_owned()),
                 )
                 .with("#stone_selector_total_items", Scalar::Num(total as f64))
-                .with("#hover_text", Scalar::Text(name))
+                .with("#hover_text", Scalar::Text(hover))
         })
         .collect()
 }
@@ -606,6 +602,11 @@ pub(crate) fn collection_len(
         (Some(WindowKind::Storage), "container_items") => {
             ledger.storage_slot_count().unwrap_or(0).min(cells)
         }
+        (Some(WindowKind::VirtualContainer), collection)
+            if collection == json_ui::vanilla::Collection::VirtualContainerItems.as_str() =>
+        {
+            ledger.storage_slot_count().unwrap_or(0).min(cells)
+        }
         (Some(WindowKind::Horse), "container_items") => ledger
             .storage_slot_count()
             .map_or(0, |count| count.saturating_sub(2))
@@ -655,9 +656,11 @@ pub(crate) fn decorate(
 mod anvil_tests;
 #[cfg(test)]
 mod server_menu_tests;
+#[cfg(test)]
+mod stonecutter_tests;
 
 #[cfg(test)]
-mod banner_tests {
+pub(crate) mod banner_tests {
     use std::{
         collections::{BTreeMap, BTreeSet},
         sync::Arc,
@@ -671,8 +674,8 @@ mod banner_tests {
     static RADIOS: BTreeMap<u64, u16> = BTreeMap::new();
 
     /// Answers only what the loom bindings read.
-    pub(super) struct LoomSource {
-        pub(super) player: player_state::PlayerState,
+    pub(crate) struct LoomSource {
+        pub(crate) player: player_state::PlayerState,
         pub(super) screen: ScreenView<'static>,
     }
 
@@ -719,7 +722,7 @@ mod banner_tests {
     }
 
     /// Supplies authoritative loom input slots and negotiated item identities.
-    pub(super) fn loom_fixture() -> LoomSource {
+    pub(crate) fn loom_fixture() -> LoomSource {
         let mut player = player_state::PlayerState::new(1);
         player
             .inventory

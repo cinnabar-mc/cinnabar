@@ -112,16 +112,18 @@ pub(crate) fn overlaps(
 const FULL_CELL: BoxBounds = ([0.0; 3], [1.0; 3]);
 
 /// Items that use liquid sources pick them without making liquids selectable for mining.
+/// Vanilla boats and rafts pick the source they are placed on and ignore flowing liquid.
 pub fn uses_liquid_pick(item: &VerifiedNetworkItemStack, identifier: Option<&str>) -> bool {
     !item.is_empty()
-        && item.metadata() == 0
         && identifier.is_some_and(|identifier| {
-            [
-                assets::facts::EMPTY_BUCKET_IDENTIFIER,
-                assets::facts::FROG_SPAWN_IDENTIFIER,
-                assets::facts::GLASS_BOTTLE_IDENTIFIER,
-            ]
-            .contains(&identifier)
+            assets::facts::is_boat_item(identifier)
+                || item.metadata() == 0
+                    && [
+                        assets::facts::EMPTY_BUCKET_IDENTIFIER,
+                        assets::facts::FROG_SPAWN_IDENTIFIER,
+                        assets::facts::GLASS_BOTTLE_IDENTIFIER,
+                    ]
+                    .contains(&identifier)
         })
 }
 
@@ -216,6 +218,28 @@ pub enum LocalUse {
 }
 
 impl LocalUse {
+    /// Whether the clicked block's own use succeeds before the held item's use on it.
+    /// `held` and `clicked_state` carry the values of [`UseSurroundings::held`] and
+    /// [`UseSurroundings::clicked_canonical_state`].
+    pub fn block_takes_use(
+        item: &VerifiedNetworkItemStack,
+        clicked: BlockFact,
+        clicked_state: Option<&str>,
+        held: BlockFact,
+        sneaking: bool,
+        caps: &GameModeCapabilities,
+    ) -> bool {
+        let holding = item.network_id() != 0 && item.count() > 0;
+        // Sneaking with an item uses the item instead of the block.
+        let block_interaction = if clicked.traits.contains(T::RESPAWN_ANCHOR) {
+            respawn_anchor::uses_block(held, clicked_state).then_some(Interaction::Other)
+        } else {
+            interaction(clicked)
+        };
+        block_interaction.is_some_and(|interaction| interaction.permitted(caps))
+            && !(sneaking && holding)
+    }
+
     /// A block use the capabilities deny falls through to item use, as vanilla's does.
     pub fn resolve(
         item: &VerifiedNetworkItemStack,
@@ -224,16 +248,14 @@ impl LocalUse {
         surroundings: &UseSurroundings,
         caps: &GameModeCapabilities,
     ) -> Self {
-        let holding = item.network_id() != 0 && item.count() > 0;
-        // Sneaking with an item uses the item instead of the block.
-        let block_interaction = if surroundings.clicked.traits.contains(T::RESPAWN_ANCHOR) {
-            respawn_anchor::uses_block(surroundings).then_some(Interaction::Other)
-        } else {
-            interaction(surroundings.clicked)
-        };
-        if block_interaction.is_some_and(|interaction| interaction.permitted(caps))
-            && !(surroundings.sneaking && holding)
-        {
+        if Self::block_takes_use(
+            item,
+            surroundings.clicked,
+            surroundings.clicked_canonical_state.as_deref(),
+            surroundings.held,
+            surroundings.sneaking,
+            caps,
+        ) {
             return Self::Interact;
         }
         if !caps.can_build || item.block_runtime_id() == 0 || item.count() == 0 {

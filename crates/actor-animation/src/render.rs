@@ -59,6 +59,9 @@ pub struct RenderTextureLayer {
     pub masks: Option<assets::EntityMaterialMasks>,
     /// Entity-catalog source index of the raster.
     pub source: u32,
+    /// A trim takes the place of the base texture, for which no source was selected; `source` is
+    /// then another texture of the same slot.
+    pub trimmed: bool,
     /// Position among its controller layer's textures; a material samples later slots in the
     /// first slot's draw.
     pub texture_slot: u16,
@@ -437,6 +440,9 @@ mod tests {
 }
 
 #[cfg(test)]
+#[path = "render/visibility_memo_tests.rs"]
+mod visibility_memo_tests;
+#[cfg(test)]
 #[path = "render/visibility_tests.rs"]
 mod visibility_tests;
 
@@ -644,6 +650,7 @@ fn evaluate_layer_into(
         .get(layer.first_slot as usize..layer.first_slot as usize + usize::from(layer.slot_count))
         .ok_or(EvalError::Invalid)?;
     let mut selected_sources = Vec::with_capacity(slots.len());
+    let mut trimmed = false;
     for (texture_slot, slot) in slots.iter().enumerate() {
         // Later slots are samplers for this draw, not additional mesh layers.
         let sampled = texture_slot == 0 || samplers.contains(&texture_slot);
@@ -670,6 +677,18 @@ fn evaluate_layer_into(
                 }
                 break;
             }
+        }
+        // `variable.trim_path` compiles to no candidate, so a trimmed piece selecting it has none.
+        if texture_slot == 0
+            && !resolved
+            && visible
+            && variables
+                .get(evaluator.layout.engine.has_trim)
+                .is_some_and(|has_trim| has_trim != 0.0)
+            && let Some(candidate) = candidates.last()
+        {
+            (trimmed, resolved) = (true, true);
+            selected_sources.push((0, candidate.source));
         }
         // A live selector with no source is missing artwork, not a disabled controller.
         unresolved_artwork |= texture_slot == 0 && !resolved && visible;
@@ -707,6 +726,7 @@ fn evaluate_layer_into(
         render_state,
         masks,
         source: base,
+        trimmed,
         texture_slot: 0,
         multitexture: grouped,
         color: tint,

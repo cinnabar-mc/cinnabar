@@ -27,6 +27,7 @@ mod chat;
 mod color_tests;
 #[cfg(test)]
 mod crisp_tests;
+mod effects;
 #[cfg(test)]
 mod image_tests;
 pub mod prepared;
@@ -87,6 +88,10 @@ pub fn register(registry: &mut ScreenRegistry) {
     catalog.restore_before(CarrierRestore {
         authored: titles::authored,
         restore: titles::restore,
+    });
+    catalog.restore_before(CarrierRestore {
+        authored: effects::authored,
+        restore: effects::restore,
     });
     catalog.after_layers(chat::prefer_builtin);
 }
@@ -338,13 +343,58 @@ impl HudScreens {
             for (key, instance) in &retained.hunger {
                 hunger_animation.advance(key, *instance);
             }
-        } else if retained.paint.paints != paints {
+        } else {
             retained.effect_bounds = effect_bounds.get();
             retained.drawn = matches!(drawn, Ok(Some(_)))
                 .then(|| (paint.clone(), icons.to_vec(), [color, mention]));
             retained.hunger = advanced.into_inner();
         }
         drawn
+    }
+
+    /// Whether the HUD screen's, or the crosshair overlay's, last paint would be reused while
+    /// everything it was painted from holds: it was kept, no animation it drew still runs, and no
+    /// hunger icon shakes.
+    pub fn settled(&self, engine: &FormEngine, crosshair: bool) -> bool {
+        let retained = if crosshair {
+            &self.crosshair_paint
+        } else {
+            &self.hud_paint
+        };
+        engine.retained_settled(&retained.paint)
+            && retained.drawn.as_ref().is_some_and(|(paint, _, _)| {
+                !paint.hunger.saturation_empty || retained.hunger.is_empty()
+            })
+    }
+
+    /// Ticks a settled paint's animations at `now` for a frame that is not built, as reusing it
+    /// would; `false` when the HUD screen's, or the crosshair overlay's, paint would now draw
+    /// differently. Ticking again at the same `now` changes nothing.
+    pub fn repeat_settled_animations(
+        &self,
+        engine: &FormEngine,
+        crosshair: bool,
+        now: f64,
+    ) -> bool {
+        let retained = if crosshair {
+            &self.crosshair_paint
+        } else {
+            &self.hud_paint
+        };
+        engine.repeat_retained(&retained.paint, now)
+    }
+
+    /// Advances the hunger controls a reused paint of the HUD screen, or the crosshair overlay,
+    /// would, for a frame that is not built.
+    pub fn repeat_settled_hunger(&mut self, crosshair: bool) {
+        let retained = if crosshair {
+            &self.crosshair_paint
+        } else {
+            &self.hud_paint
+        };
+        for (key, instance) in &retained.hunger {
+            self.hunger_animation.advance(key, *instance);
+        }
     }
 
     /// The last HUD paint's visible effect artwork, in logical pixels relative to safe content.

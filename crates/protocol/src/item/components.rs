@@ -30,6 +30,8 @@ pub struct ItemComponents {
     pub fuel_duration_ticks: Option<u32>,
     /// Whether fuel was declared, including malformed component values.
     pub fuel_declared: bool,
+    /// Whether `minecraft:repairable` was declared, replacing the generic repair rules.
+    pub repairable_declared: bool,
     /// Both storage components required to register a dynamic item container are present.
     pub storage_container: bool,
     /// Attack and kinetic presentation facts, when this item declares them.
@@ -62,7 +64,8 @@ pub struct ItemComponents {
     /// Retains declaration presence when its maximum is absent or invalid.
     pub durability_declared: bool,
     pub max_stack_size: Option<u8>,
-    /// The top-level stack component, independent from item_properties precedence.
+    /// The top-level stack component as a plain item's network initialization reads it: the
+    /// low byte of a direct Int tag. Other tags and a zero byte stay unresolved.
     pub max_stack_size_component: Option<u8>,
     /// Duplicate capacity fields or ancestors make the stack capacity unresolved.
     pub stack_capacity_ambiguous: bool,
@@ -83,6 +86,9 @@ pub struct ItemComponents {
     pub wearable_declared: bool,
     /// Exact non-negative integer protection; absent or invalid values stay unresolved.
     pub wearable_protection: Option<u32>,
+    /// Whole non-negative damage a melee hit adds, from `minecraft:damage` or else the
+    /// `item_properties` value; other values stay unresolved.
+    pub damage: Option<u32>,
     /// Block `minecraft:block_placer` places.
     pub block_placer: Option<Arc<str>>,
     /// `minecraft:rarity`: `common`, `uncommon`, `rare` or `epic`.
@@ -278,6 +284,7 @@ pub(super) fn parse_components(bytes: &[u8]) -> Option<ItemComponents> {
             .and_then(Nbt::number)
             .and_then(duration_ticks),
         fuel_declared: component("minecraft:fuel").is_some(),
+        repairable_declared: component("minecraft:repairable").is_some(),
         storage_container: ["minecraft:storage_item", "minecraft:storage_weight_limit"]
             .into_iter()
             .all(|name| component(name).is_some_and(|value| matches!(value, Nbt::Compound(_)))),
@@ -316,9 +323,10 @@ pub(super) fn parse_components(bytes: &[u8]) -> Option<ItemComponents> {
         max_stack_size: count(property("max_stack_size").or(component("minecraft:max_stack_size")))
             .filter(|size| (1..=255).contains(size))
             .map(|size| size as u8),
-        max_stack_size_component: count(component("minecraft:max_stack_size"))
-            .filter(|size| (1..=255).contains(size))
-            .map(|size| size as u8),
+        max_stack_size_component: match component("minecraft:max_stack_size") {
+            Some(Nbt::Int(value)) => Some((value & 0xff) as u8).filter(|size| *size != 0),
+            _ => None,
+        },
         stack_capacity_ambiguous,
         item_properties_declared: properties.is_some(),
         max_stack_size_component_declared: component("minecraft:max_stack_size").is_some(),
@@ -352,6 +360,11 @@ pub(super) fn parse_components(bytes: &[u8]) -> Option<ItemComponents> {
                 }
                 _ => None,
             }),
+        damage: component("minecraft:damage")
+            .or(property("damage"))
+            .and_then(value_of)
+            .filter(|value| value.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(value))
+            .map(|value| value as u32),
         block_placer: component("minecraft:block_placer").and_then(|placer| {
             let block = placer.field("block")?;
             text(Some(block)).or_else(|| text(block.field("name")))

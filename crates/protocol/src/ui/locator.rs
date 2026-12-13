@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use bedrock_protocol_1_26_60::{enums::ServerWaypointGroupAction, types};
+use bedrock_protocol_1_26_70::{enums::ServerWaypointGroupAction, types};
 
 /// A player location or a partial update to a server waypoint.
 #[derive(Clone, Debug, PartialEq)]
@@ -78,7 +78,7 @@ pub(crate) fn waypoint(value: types::LocatorBarWaypoint) -> Option<LocatorEvent>
 mod tests {
     use super::*;
     use crate::{Packet, UiEvent, WorldEvent, into_world_event};
-    use bedrock_protocol_1_26_60::{enums::PlayerLocationType, packets, wire};
+    use bedrock_protocol_1_26_70::{enums::PlayerLocationType, packets, wire};
 
     #[test]
     fn locator_player_packets_reach_ui_including_explicit_hiding() {

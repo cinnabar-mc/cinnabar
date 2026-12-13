@@ -20,7 +20,6 @@ use bevy::{
             AccumulatedMouseMotion, AccumulatedMouseScroll, MouseButtonInput, MouseScrollUnit,
             MouseWheel,
         },
-        touch::Touches,
     },
     math::Vec2,
     prelude::{
@@ -115,21 +114,21 @@ pub(crate) fn drive_inventory_ui_actions(
         }
     }
     // Presses are this frame's only; modifiers stay held across frames.
-    let (presses, shift, control) = runtime.inventory_keys_mut().take_frame();
+    let (presses, shift, control) = if runtime.inventory_keys().has_presses() {
+        runtime.inventory_keys_mut().take_frame()
+    } else {
+        let (shift, control) = runtime.inventory_keys().modifiers();
+        (Vec::new(), shift, control)
+    };
     let frame = owner.frame(&runtime, &player_runtime, menu.as_deref());
     if menu.as_ref().is_some_and(|menu| menu.is_visible())
         || !runtime.inventory_open()
         || !input_available
         || !frame.reads(|scene| scene == Scene::Container)
     {
-        runtime.screen_state_mut().container_close_armed = false;
-        runtime.screen_state_mut().container_scroll_drag = None;
-        runtime.set_inventory_pointer_gui(None);
-        runtime.screen_state_mut().hover = None;
-        runtime.screen_state_mut().pointer.reset();
-        if !runtime.inventory_open() {
-            runtime.screen_state_mut().book = None;
-        }
+        client_shell::ui_resources::update(&mut runtime, |runtime| {
+            runtime.release_container_pointer()
+        });
         return;
     }
     // ButtonInput retains both edge flags for a release followed by a press.
@@ -207,9 +206,10 @@ fn route_press(
         if !runtime.inventory_open() {
             let chat = binding_mouse_button(menu, BindingId::Chat, button);
             if chat || binding_mouse_button(menu, BindingId::Command, button) {
-                runtime.open_chat(player_runtime);
-                if !chat {
-                    let _ = runtime.insert_chat_text("/");
+                if chat {
+                    runtime.open_chat(player_runtime);
+                } else {
+                    runtime.open_command_chat(player_runtime);
                 }
                 return (PressRoute::Binding, false);
             }
@@ -377,10 +377,15 @@ pub(crate) fn drive_chat_keyboard_input(
                 | Scene::Loading
                 | Scene::Menu(_)
         )
-    }) || presentation
-        .as_ref()
-        .is_some_and(|view| view.mod_ui().mod_panel_open())
+    }) || frame.left(Scene::Chat)
+        || presentation
+            .as_ref()
+            .is_some_and(|view| view.mod_ui().mod_panel_open())
     {
+        if frame.left(Scene::Chat) {
+            keys.reset_all();
+            mouse_buttons.reset_all();
+        }
         modifiers.reset_all();
         discard_keyboard(&mut runtime, &mut keyboard_messages, true);
         return;
@@ -492,8 +497,7 @@ pub(crate) fn drive_chat_keyboard_input(
             && mouse_bindings
             && binding_mouse(menu.as_deref(), BindingId::Command, &mouse_buttons)
         {
-            runtime.open_chat(&mut player_runtime);
-            let _ = runtime.insert_chat_text("/");
+            runtime.open_command_chat(&mut player_runtime);
             consumed_gameplay = true;
         }
     }
@@ -620,7 +624,7 @@ pub(crate) fn drive_chat_keyboard_input(
             }
             if runtime.screen_state().text_focused() && !mod_view {
                 // A text field owns typed text, including `e`.
-                match input.key_code {
+                match chat_modifiers::text_key(input) {
                     KeyCode::Escape if !input.repeat => {
                         if runtime.commit_book(false) {
                             runtime.close_inventory(&mut player_runtime);
@@ -691,8 +695,7 @@ pub(crate) fn drive_chat_keyboard_input(
                     runtime.open_chat(&mut player_runtime);
                 }
                 _ if chat_modifiers::command_key(menu.as_deref(), input) => {
-                    runtime.open_chat(&mut player_runtime);
-                    let _ = runtime.insert_chat_text("/");
+                    runtime.open_command_chat(&mut player_runtime);
                 }
                 _ => {}
             }
@@ -728,8 +731,7 @@ pub(crate) fn drive_chat_keyboard_input(
                     consumed_gameplay = true;
                 }
                 _ if chat_modifiers::command_key(menu.as_deref(), input) => {
-                    runtime.open_chat(&mut player_runtime);
-                    let _ = runtime.insert_chat_text("/");
+                    runtime.open_command_chat(&mut player_runtime);
                     consumed_gameplay = true;
                 }
                 _ => {}

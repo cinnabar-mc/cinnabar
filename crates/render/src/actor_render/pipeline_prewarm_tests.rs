@@ -77,6 +77,8 @@ fn generated_material_catalog_is_prewarmed_before_entities_arrive() {
                     emissive: native.emissive,
                     only_emissive: native.only_emissive,
                     disable_overlay: native.disable_overlay,
+                    color_mask: assets::facts::pack::rules().material(name)
+                        == Some(assets::facts::pack::MaterialKind::ColorMask),
                     ..Default::default()
                 }),
                 render_state: Some(raster),

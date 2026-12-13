@@ -247,6 +247,8 @@ pub struct MenuRuntime {
     realm_leave: realm_leave::RealmLeaveUi,
     /// Discord join requests waiting for the host's answer.
     join_requests: join_requests::JoinRequestUi,
+    /// When the paced service pass next runs during play behind a hidden menu.
+    next_services_pass: Option<std::time::Instant>,
 }
 
 /// Session requests raised by menu actions, for the session controller to take.
@@ -309,6 +311,11 @@ impl MenuRuntime {
     /// Returns the selected settings section without building a presentation snapshot.
     pub fn settings_section(&self) -> Option<launcher::menu::settings_sections::SettingSection> {
         launcher::menu::settings_sections::SettingSection::from_index(self.settings.section)
+    }
+
+    /// Whether a pointer holds a settings slider's thumb, so its value is still changing.
+    pub fn settings_slider_held(&self) -> bool {
+        self.settings.slider_pointer.is_some()
     }
 
     pub fn player_skin(&self) -> &crate::player_skin::LocalPlayerSkin {
@@ -670,6 +677,17 @@ impl MenuRuntime {
                 if index < self.servers.len() {
                     self.dialog = Some(MenuDialog::RemoveSaved(index));
                     self.focused = 0;
+                }
+            }
+            MenuAction::RemoveLicenseAccountDialog => {
+                if self.feeds.license_account && !self.over_world() {
+                    self.dialog = Some(MenuDialog::RemoveLicenseAccount);
+                    self.focused = 0;
+                }
+            }
+            MenuAction::ConfirmRemoveLicenseAccount => {
+                if self.dialog == Some(MenuDialog::RemoveLicenseAccount) {
+                    self.remove_license_account();
                 }
             }
             MenuAction::ConfirmRemoveSaved(index) => {

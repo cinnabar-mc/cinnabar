@@ -60,3 +60,29 @@ fn review_chunks_received_before_move_commit_are_measured() {
         Some(Duration::from_millis(20))
     );
 }
+
+#[test]
+fn a_rotation_only_move_never_claims_the_teleport_ingress() {
+    let started = Instant::now();
+    let far = [1_040.5, 70.0, 1_040.5];
+    let mut tracker = FullViewTeleportTracker::new(true);
+    tracker.set_source_mutation_coordinate([0, 58, 0]);
+    tracker.begin_world_ready([0.5, 70.0, 0.5], 1);
+    let rotation = protocol::MovePlayerEvent {
+        runtime_id: 1,
+        position: far,
+        mode: protocol::MovePlayerMode::Rotation,
+        ..Default::default()
+    };
+    assert!(!tracker.observe_ingress(&WorldEvent::MovePlayer(rotation), 1, started, 0, 10));
+    let teleport = protocol::MovePlayerEvent {
+        mode: protocol::MovePlayerMode::Teleport,
+        ..rotation
+    };
+    assert!(tracker.observe_ingress(&WorldEvent::MovePlayer(teleport), 2, started, 0, 10));
+    assert!(tracker.commit_move(
+        2,
+        teleport,
+        Some(ViewCohort::from_publisher(0, [0, 70, 0], 120))
+    ));
+}

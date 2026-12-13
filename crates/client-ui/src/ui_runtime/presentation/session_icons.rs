@@ -40,6 +40,12 @@ pub(super) fn lookup_icon(
     })
 }
 
+/// The identifier under which a session keeps the untinted source of a leather item's icon: the
+/// icon itself draws in the default leather colour, and a stack's dye masks this source instead.
+pub fn dye_source_identifier(identifier: &str) -> String {
+    format!("{identifier}#dye_source")
+}
+
 /// One server item icon in straight-alpha RGBA8.
 #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SessionIcon {
@@ -343,6 +349,13 @@ pub(super) fn observe(runtime: &mut UiPresentationRuntime, icons: Option<&Arc<Se
         }
         // A worker that died packed nothing; the set installs without a page.
         Err(crossbeam_channel::TryRecvError::Disconnected) => install(runtime, Some(icons), None),
+    }
+}
+
+impl SessionIconPage {
+    /// Whether the session's icons are still being packed on a worker.
+    pub(super) fn packing(&self) -> bool {
+        self.packing.is_some()
     }
 }
 

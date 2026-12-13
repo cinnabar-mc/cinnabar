@@ -330,7 +330,7 @@ pub(crate) fn drive_gameplay_touch_targets(
     }
     presentation.set_touch_contacts(held.clone());
     let look_scaled = |sample: TouchContact| {
-        if sample.hit_id == Some(touch::LOOK_SURFACE) {
+        if matches!(sample.hit_id, Some(touch::LOOK_SURFACE | touch::ATTACK)) {
             TouchContact {
                 delta: [
                     sample.delta[0] * LOOK_GAIN[0],

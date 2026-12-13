@@ -1,15 +1,15 @@
 use std::sync::Arc;
 
-use bedrock_protocol_1_26_60::enums::{
+use bedrock_protocol_1_26_70::enums::{
     BossBarColor, BossBarOverlay, BossEventUpdateType, PlayStatusType, SoftEnumUpdateType,
     TextPacketType,
 };
-use bedrock_protocol_1_26_60::packets::{
+use bedrock_protocol_1_26_70::packets::{
     BossEvent as BossEventPacket, CommandOutput, CommandRequest, LevelEvent, PlayStatus,
     RemoveObjective, SetDisplayObjective, SetHealth, SetScore, Text, ToastRequest, UpdateSoftEnum,
 };
-use bedrock_protocol_1_26_60::types::{CommandOriginData, SetScoreInfoItem, TextData};
-use bedrock_protocol_1_26_60::wire;
+use bedrock_protocol_1_26_70::types::{CommandOriginData, SetScoreInfoItem, TextData};
+use bedrock_protocol_1_26_70::wire;
 use thiserror::Error;
 
 mod commands;
@@ -34,10 +34,11 @@ pub use locator::{LocatorEvent, LocatorWaypointUpdate};
 pub use forms::{
     CustomForm, CustomFormElement, CustomFormValue, ElementMenuForm, FormButtonImage,
     FormControlLock, FormKind, FormNumber, FormRequestEvent, FormText, MAX_CUSTOM_FORM_ITEMS,
-    MenuElement, ModalDialogForm, ModalFormResponseSelection, NPC_DIALOGUE_FORM_ID, NpcButton,
-    NpcDialogueForm, NpcRequestKind, ServerFormModel, TextMenuForm, UnsupportedForm,
-    custom_form_submit_response, modal_form_busy_response, modal_form_cancel_response,
-    modal_form_submit_response, npc_request_packet, server_settings_request_packet,
+    MenuElement, ModalDialogForm, ModalFormResponseSelection, NPC_DIALOGUE_FORM_ID,
+    NpcActorDialogue, NpcButton, NpcDialogueForm, NpcRequestKind, ServerFormModel, TextMenuForm,
+    UnsupportedForm, custom_form_submit_response, modal_form_busy_response,
+    modal_form_cancel_response, modal_form_submit_response, npc_request_packet,
+    server_settings_request_packet,
 };
 pub(crate) use forms::{normalize_form, normalize_npc_dialogue, normalize_server_settings};
 pub use text::{RawTextEvent, TextCategory, TextEvent, TextKind, TitleAction, TitleEvent};

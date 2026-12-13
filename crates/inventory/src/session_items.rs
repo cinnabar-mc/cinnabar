@@ -1,7 +1,7 @@
 //! Effective item facts admitted once for each negotiated registry.
 
 use assets::{
-    facts::{FILLED_MAP_IDENTIFIER, ItemFact, ItemFacts, ItemTraits, ItemUseAnimationFact},
+    facts::{ItemFact, ItemFacts, ItemTraits, ItemUseAnimationFact},
     item::{
         armour::{ItemArmour, ItemArmourSlot},
         durability::ItemDurability,
@@ -166,13 +166,12 @@ fn resolve(
     } else {
         pinned_fact.copied().unwrap_or_default()
     };
-    // Preserve admission for registered native maps outside the retail census.
-    if !component_item
-        && pinned_fact.is_none()
-        && entry.identifier.as_ref() == FILLED_MAP_IDENTIFIER
+    // Bedrock keeps its native item, offhand permission included, unless the entry is data-driven.
+    if entry.version != ItemRegistryVersion::DataDriven
+        && let Some(pinned_fact) = pinned_fact
     {
-        fact.allow_off_hand = Some(true);
-        fact.offhand_provisional = true;
+        fact.allow_off_hand = pinned_fact.allow_off_hand;
+        fact.offhand_provisional = pinned_fact.offhand_provisional;
     }
     fact.max_stack_size = super::inventory_ledger::registry::entry_capacity_with_base(
         entry,

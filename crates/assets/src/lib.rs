@@ -201,9 +201,9 @@ pub use icon::{
     BLOCK_ITEM_FACE_SIDE, BLOCK_ITEM_SHEET_GRID, BLOCK_ITEM_SHEET_SIZE, IconBlockModel,
     IconBlockSheet, IconEntry, IconSprite, MAX_ICON_BLOCK_SHEETS, MAX_ICON_CARRIER_BYTES,
     MAX_ICON_ENTRIES, MAX_ICON_KEY_BYTES, MAX_ICON_SIDE, MAX_ICON_SPRITES, RuntimeIconCatalog,
-    compose_block_item_sheet, encode_icon_catalog, encode_icon_catalog_with_block_sheets,
-    encode_icon_catalog_with_blocks, encode_icon_catalog_with_gui_cube_sheets,
-    encode_icon_catalog_with_sources,
+    SpawnEggAtlas, compose_block_item_sheet, encode_icon_catalog,
+    encode_icon_catalog_with_block_sheets, encode_icon_catalog_with_blocks,
+    encode_icon_catalog_with_gui_cube_sheets, encode_icon_catalog_with_sources, spawn_egg_atlas,
 };
 pub use item::{
     BlockVisualId, ItemActionPhase, ItemDisplayScalar, ItemDisplayTransform, ItemIconRef,

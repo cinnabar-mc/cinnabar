@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use bedrock_protocol_1_26_60::{
+use bedrock_protocol_1_26_70::{
     enums::LevelGeneratorType,
     packets::{ItemRegistry, StartGame},
 };
@@ -192,8 +192,8 @@ impl StartupItems {
 mod tests {
     use super::*;
     use crate::{ItemPacketError, WorldWireError};
-    use bedrock_protocol_1_26_60::types::ItemData;
-    use bedrock_protocol_1_26_60::wire;
+    use bedrock_protocol_1_26_70::types::ItemData;
+    use bedrock_protocol_1_26_70::wire;
 
     /// The display label is retained independently from the optional hashed identity.
     #[test]

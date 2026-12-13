@@ -88,7 +88,7 @@ pub(super) fn icon(identifier: Arc<str>, texture: DecodedTexture) -> SessionIcon
 }
 
 /// Pack pixels have priority; only an absent file may inherit a base sprite.
-fn decode(
+pub(super) fn decode(
     view: &LayeredPackView,
     path: &str,
     carrier: impl Fn(&str) -> Option<DecodedTexture>,

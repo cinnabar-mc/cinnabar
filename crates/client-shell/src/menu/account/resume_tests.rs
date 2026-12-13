@@ -108,6 +108,40 @@ fn add_account_resumes_the_saved_code() {
     fs::remove_dir_all(user_data).unwrap();
 }
 
+/// Signing in while a cancelled Add account is still cleaning up opens the prompt for the main
+/// account once the cancellation has finished.
+#[test]
+fn sign_in_requested_during_add_account_cancellation_starts_after_it_finishes() {
+    let mut menu = MenuRuntime::new(true, 2, "Offline Player".into());
+    install_resuming_helper(&mut menu);
+    menu.activate(MenuAction::AddAccount);
+    wait_for_saved_prompt(&mut menu);
+
+    menu.activate(MenuAction::DismissDialog);
+    menu.activate(MenuAction::StartSignIn);
+    assert_eq!(menu.current_auth().as_ref(), &AuthState::Checking);
+    test_time::eventually("the cancelled helper to stop", || {
+        menu.poll_catalog(true);
+        menu.auth_process
+            .as_ref()
+            .is_some_and(AuthSupervisor::cleanup_complete)
+    });
+    menu.poll_catalog(true);
+    assert!(
+        menu.auth_restart_requested,
+        "sign-in started before the cancellation finished"
+    );
+
+    menu.account_operation_job()();
+    menu.poll_accounts();
+    assert!(!menu.feeds.account_adding);
+    wait_for_saved_prompt(&mut menu);
+    assert!(menu.view().sign_in_prompt_open());
+    let user_data = menu.layout.user_data_root.clone();
+    drop(menu);
+    fs::remove_dir_all(user_data).unwrap();
+}
+
 /// Only the resumed code stays out of the browser; a fresh code or an Xbox signup page opens.
 #[test]
 fn a_resumed_sign_in_still_opens_a_fresh_code_or_a_later_xbox_signup_page() {

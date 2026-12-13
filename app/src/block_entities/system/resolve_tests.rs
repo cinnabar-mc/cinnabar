@@ -19,12 +19,12 @@ impl Fixture {
     /// Creates a stream and scene with embedded fixtures and no book readers.
     fn new() -> Self {
         let breg = assets::pinned_block_registry_bytes();
-        let records = assets::read_registry_for_protocol(breg, 2225).unwrap();
+        let records = assets::read_registry_for_protocol(breg, 2259).unwrap();
         let collisions = PhysicsCollisionRegistries::from_assets(
             breg,
             &records,
-            include_bytes!("../../../../crates/assets/data/block-physics-v2225.bin"),
-            2225,
+            include_bytes!("../../../../crates/assets/data/block-physics-v2259.bin"),
+            2259,
         )
         .unwrap();
         let atlas = assets::encode_block_entity_catalog(
@@ -512,6 +512,7 @@ fn signs_hidden_from_their_first_frame_reveal_with_resident_text() {
                     0xFF00_0000_u32 as i32,
                     false,
                     false,
+                    client_ui::ui_runtime::sign_editor::STANDING_WRAP_PIXELS,
                 )),
                 back: None,
             };

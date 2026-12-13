@@ -58,11 +58,29 @@ fn native_video_settings_exposes_animation_choices_and_hud_toggles() {
 }
 
 #[test]
-fn video_chat_position_and_input_choices_are_clickable_in_both_saved_states() {
+fn chat_position_and_input_choices_are_clickable_only_in_chat_settings() {
     use launcher::menu::settings_options::{CHAT_INPUT_OPTION, CHAT_POSITION_OPTION};
 
     let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
-    let mut view = settings_view("video_forced_index");
+    let mut video = settings_view("video_forced_index");
+    for option in [CHAT_POSITION_OPTION, CHAT_INPUT_OPTION] {
+        let index = option.id.index() as u16;
+        // Focus would scroll the row into view if Video drew it.
+        video.focused_action = Some(MenuAction::SettingsOption(index, option.min));
+        present(&mut presentation, &video, [1280.0, 720.0]);
+        assert!(
+            !presentation
+                .menu_hit_targets
+                .iter()
+                .any(|(target, _)| matches!(
+                    target,
+                    MenuAction::SettingsOption(row, _) if *row == index
+                )),
+            "Video must not show {}",
+            option.name
+        );
+    }
+    let mut view = settings_view("cinnabar_chat_index");
     for option in [CHAT_POSITION_OPTION, CHAT_INPUT_OPTION] {
         let index = option.id.index();
         for size in [[1280.0, 720.0], [1920.0, 1080.0]] {
@@ -71,15 +89,15 @@ fn video_chat_position_and_input_choices_are_clickable_in_both_saved_states() {
                 present(&mut presentation, &view, size);
                 for choice in option.min..=option.max {
                     let action = MenuAction::SettingsOption(index as u16, choice);
-                    // Platform-only rows above it, such as the Windows graphics API, can push
-                    // it below the viewport; focus reveals it as keyboard navigation would.
+                    // Rows above it can push it below the viewport; focus reveals it as
+                    // keyboard navigation would.
                     view.focused_action = Some(action);
                     present(&mut presentation, &view, size);
                     let bounds = presentation
                         .menu_hit_targets
                         .iter()
                         .find_map(|(target, bounds)| (*target == action).then_some(*bounds))
-                        .unwrap_or_else(|| panic!("Video exposes every {} choice", option.name));
+                        .unwrap_or_else(|| panic!("Chat exposes every {} choice", option.name));
                     assert_eq!(presentation.hit_test_menu(centre(bounds)), Some(action));
                 }
             }
@@ -198,7 +216,7 @@ fn command_macro_focus_reveals_the_entire_validation_error() {
                 })
                 .unwrap();
             assert!(presentation.scroll_menu(centre(field), 1000.0, false));
-            presentation.menu_seconds += 0.2;
+            presentation.set_menu_seconds(presentation.menu_seconds() + 0.2);
             present(&mut presentation, &view, size);
             assert!(
                 presentation
@@ -227,7 +245,7 @@ fn settings_focus_returns_from_header_and_reveals_the_same_body_control() {
     view.focused_action = Some(MenuAction::AddBack);
     present(&mut presentation, &view, size);
     assert!(presentation.scroll_menu(centre(bounds), 1000.0, false));
-    presentation.menu_seconds += 0.2;
+    presentation.set_menu_seconds(presentation.menu_seconds() + 0.2);
     present(&mut presentation, &view, size);
     assert!(
         presentation
@@ -259,7 +277,7 @@ fn settings_header_focus_preserves_a_manually_scrolled_narrow_sidebar() {
         })
         .expect("the sidebar must accept scrolling");
     assert!(presentation.scroll_menu(centre(bounds), -1000.0, false));
-    presentation.menu_seconds += 0.2;
+    presentation.set_menu_seconds(presentation.menu_seconds() + 0.2);
     present(&mut presentation, &view, size);
     let offsets = presentation.menu_scrolls.offsets().clone();
     assert!(offsets.values().any(|offset| *offset > 0.0));
@@ -312,7 +330,7 @@ fn selecting_a_category_keeps_the_sidebar_where_it_was_scrolled() {
         })
         .expect("the sidebar must accept scrolling");
     assert!(presentation.scroll_menu(centre(row), -3.0, false));
-    presentation.menu_seconds += 0.2;
+    presentation.set_menu_seconds(presentation.menu_seconds() + 0.2);
     present_menu(&mut presentation, &view, size);
     let scrolled = presentation.menu_scrolls.offsets()[oreui::SETTINGS_SIDEBAR_SCROLL_KEY];
     assert!(scrolled > 0.0, "the regression needs a scrolled sidebar");
@@ -461,7 +479,7 @@ fn settings_search_resets_result_scrolling_on_each_query_change() {
         .unwrap();
     assert!(field.max().y() <= result.min().y());
     assert!(presentation.scroll_menu(centre(result), -1000.0, false));
-    presentation.menu_seconds += 0.2;
+    presentation.set_menu_seconds(presentation.menu_seconds() + 0.2);
     presentation.menu_scrolls.clear_areas();
     present(&mut presentation, &view, size);
     assert!(

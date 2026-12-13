@@ -363,3 +363,57 @@ fn entity_assets() -> CompiledEntityAssets {
         ("render_controllers/test.json".into(), br#"{"format_version":"1.8.0","render_controllers":{"controller.render.test":{"geometry":"Geometry.default"}}}"#.to_vec()),
     ]).unwrap().unwrap().assets
 }
+
+/// The base carrier bakes every pinned spawn egg variant, including the shared mask, so
+/// session icons resolve `texture_index` and colour authored eggs without the item atlas.
+#[test]
+fn base_carrier_bakes_pinned_spawn_egg_atlas_rasters() {
+    let root = tempfile::tempdir().unwrap();
+    let write = |path: &str, bytes: &[u8]| {
+        let file = root.path().join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, bytes).unwrap();
+    };
+    for path in spawn_egg_atlas().textures() {
+        let file = root.path().join(format!("{path}.png"));
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([7, 8, 9, 255]))
+            .save(&file)
+            .unwrap();
+    }
+    for directory in [
+        "entity",
+        "models/entity",
+        "animations",
+        "animation_controllers",
+        "render_controllers",
+        "textures/entity",
+    ] {
+        std::fs::create_dir_all(root.path().join(directory)).unwrap();
+    }
+    write(
+        "entity/test.json",
+        br#"{"format_version":"1.10.0","minecraft:client_entity":{"description":{"identifier":"minecraft:test","geometry":{"default":"geometry.test"},"render_controllers":["controller.render.test"]}}}"#,
+    );
+    write(
+        "models/entity/test.geo.json",
+        br#"{"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.test"},"bones":[{"name":"root"}]}]}"#,
+    );
+    write(
+        "render_controllers/test.json",
+        br#"{"format_version":"1.8.0","render_controllers":{"controller.render.test":{"geometry":"Geometry.default"}}}"#,
+    );
+    let carrier = compile_icon_assets(root.path(), assets::VANILLA_SOURCE_MANIFEST.as_bytes())
+        .expect("icon carrier");
+    let icons = RuntimeIconCatalog::decode(&carrier.bytes).expect("decode icon carrier");
+    let sources = icons.sources().expect("source manifest");
+    for path in spawn_egg_atlas().textures() {
+        let expected = format!("{path}.png");
+        let source = sources
+            .iter()
+            .find(|source| source.path.as_ref() == expected)
+            .unwrap_or_else(|| panic!("{path} atlas raster is baked"));
+        let sprite = &icons.sprites()[source.sprite as usize];
+        assert_eq!(sprite.rgba8.as_ref(), &[7, 8, 9, 255].repeat(4), "{path}");
+    }
+}
