@@ -121,6 +121,22 @@ fn apply_touch_events(
     Ok(frame)
 }
 
+fn scale_touch_look(sample: TouchContact) -> TouchContact {
+    if sample.hit_id == Some(touch::LOOK_SURFACE)
+        || sample.hit_id.is_some_and(touch::is_drag_look_button)
+    {
+        TouchContact {
+            delta: [
+                sample.delta[0] * LOOK_GAIN[0],
+                sample.delta[1] * LOOK_GAIN[1],
+            ],
+            ..sample
+        }
+    } else {
+        sample
+    }
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "UI, menu and player authority are borrowed separately."
@@ -256,29 +272,16 @@ pub(crate) fn drive_gameplay_touch_targets(
     }
     let held = state.sample();
     presentation.set_touch_contacts(held.clone());
-    let look_scaled = |sample: TouchContact| {
-        if sample.hit_id == Some(touch::LOOK_SURFACE) {
-            TouchContact {
-                delta: [
-                    sample.delta[0] * LOOK_GAIN[0],
-                    sample.delta[1] * LOOK_GAIN[1],
-                ],
-                ..sample
-            }
-        } else {
-            sample
-        }
-    };
     for sample in held
         .iter()
         .filter(|sample| !sample.hit_id.is_some_and(completes_on_release))
         .cloned()
-        .map(look_scaled)
+        .map(scale_touch_look)
     {
         targets.set_sample(&sample);
     }
     // A lifted contact whose id already carries a new press routes as that press instead.
-    for sample in lifted.into_iter().map(look_scaled) {
+    for sample in lifted.into_iter().map(scale_touch_look) {
         if !held
             .iter()
             .any(|other| other.contact_id == sample.contact_id)
@@ -616,5 +619,145 @@ mod tests {
         let lifted =
             apply_touch_events(&mut state, [(2, TouchPhase::Ended, inside)], controls).unwrap();
         assert!(lifted.mod_taps.is_empty());
+    }
+
+    #[test]
+    fn action_button_drag_look_routes_through_gameplay_touch_with_deadzone_and_release() {
+        use semantic_input::{
+            ACTION_BUTTON_DRAG_DEADZONE, Action, DeviceFrame, SemanticInputRouter,
+        };
+
+        let controls = |position: [f32; 2]| {
+            let (hit_id, min, max) = if position[0] < 0.3 {
+                (touch::JOYSTICK, [0.0, 0.0], [0.3, 1.0])
+            } else if position[0] > 0.7 {
+                (touch::ATTACK, [0.7, 0.5], [1.0, 1.0])
+            } else {
+                (touch::LOOK_SURFACE, [0.0, 0.0], [1.0, 1.0])
+            };
+            Some(TouchControlRegion {
+                hit_id,
+                bounds: TouchBounds { min, max },
+            })
+        };
+
+        let mut state = TouchControlState::default();
+        let mut router = SemanticInputRouter::default();
+        let mut seq = 1_u64;
+        let mut route_samples = |samples: Vec<TouchContact>| {
+            let touches = samples
+                .into_iter()
+                .map(scale_touch_look)
+                .map(|mut contact| {
+                    contact.activity_sequence = seq;
+                    seq += 1;
+                    contact
+                })
+                .collect();
+            router
+                .route(DeviceFrame {
+                    touches,
+                    ..DeviceFrame::default()
+                })
+                .unwrap();
+            router.finalize().unwrap()
+        };
+
+        // 1. Start on ATTACK and jitter inside deadzone -> held, zero look_delta.
+        let attack_origin = [0.85, 0.75];
+        apply_touch_events(
+            &mut state,
+            [
+                (1, TouchPhase::Started, attack_origin),
+                (
+                    1,
+                    TouchPhase::Moved,
+                    [
+                        attack_origin[0] + ACTION_BUTTON_DRAG_DEADZONE * 0.5,
+                        attack_origin[1],
+                    ],
+                ),
+            ],
+            controls,
+        )
+        .unwrap();
+        let within_deadzone = route_samples(state.sample());
+        assert!(within_deadzone.phases[Action::Attack as usize].held);
+        assert_eq!(within_deadzone.look_delta, [0.0; 2]);
+
+        // 2. Drag past deadzone -> ATTACK stays held AND camera pans.
+        apply_touch_events(
+            &mut state,
+            [(
+                1,
+                TouchPhase::Moved,
+                [attack_origin[0] + 0.06, attack_origin[1] - 0.04],
+            )],
+            controls,
+        )
+        .unwrap();
+        let past_deadzone = route_samples(state.sample());
+        assert!(past_deadzone.phases[Action::Attack as usize].held);
+        assert!(past_deadzone.look_delta[0] > 0.0 && past_deadzone.look_delta[1] < 0.0);
+
+        // 3. Cancel contact -> releases both ATTACK and look stream.
+        apply_touch_events(
+            &mut state,
+            [(1, TouchPhase::Canceled, [0.9, 0.7])],
+            controls,
+        )
+        .unwrap();
+        let canceled = route_samples(state.sample());
+        assert!(!canceled.phases[Action::Attack as usize].held);
+        assert_eq!(canceled.look_delta, [0.0; 2]);
+
+        // 4. Dragging JOYSTICK moves player without emitting look_delta.
+        apply_touch_events(
+            &mut state,
+            [
+                (2, TouchPhase::Started, [0.15, 0.5]),
+                (2, TouchPhase::Moved, [0.25, 0.25]),
+            ],
+            controls,
+        )
+        .unwrap();
+        let stick = route_samples(state.sample());
+        assert!(stick.movement[0] > 0.0 && stick.movement[1] > 0.0);
+        assert_eq!(stick.look_delta, [0.0; 2]);
+        apply_touch_events(&mut state, [(2, TouchPhase::Ended, [0.25, 0.25])], controls).unwrap();
+
+        // 5. Ending ATTACK releases both ATTACK and look stream cleanly.
+        apply_touch_events(
+            &mut state,
+            [(3, TouchPhase::Started, attack_origin)],
+            controls,
+        )
+        .unwrap();
+        apply_touch_events(
+            &mut state,
+            [(
+                3,
+                TouchPhase::Moved,
+                [attack_origin[0] + 0.05, attack_origin[1]],
+            )],
+            controls,
+        )
+        .unwrap();
+        let dragged = route_samples(state.sample());
+        assert!(dragged.phases[Action::Attack as usize].held);
+        assert!(dragged.look_delta[0] > 0.0);
+        apply_touch_events(
+            &mut state,
+            [(
+                3,
+                TouchPhase::Ended,
+                [attack_origin[0] + 0.05, attack_origin[1]],
+            )],
+            controls,
+        )
+        .unwrap();
+        let ended = route_samples(state.sample());
+        assert!(!ended.phases[Action::Attack as usize].held);
+        assert_eq!(ended.look_delta, [0.0; 2]);
     }
 }

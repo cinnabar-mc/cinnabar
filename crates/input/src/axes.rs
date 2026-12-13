@@ -17,15 +17,26 @@ pub(crate) fn touch_control_strength(
             .iter()
             .any(|contact| contact.hit_id == Some(hit_id)) as u8
             as f32,
-        TouchControlKind::LookAxis(axis) => frame
-            .touches
-            .iter()
-            .filter(|contact| {
-                contact.hit_id == Some(hit_id) || contact.hit_id == Some(crate::touch::LOOK_SURFACE)
-            })
-            .map(|contact| touch_axis_strength(contact.delta, axis))
-            .sum::<f32>()
-            .clamp(0.0, MAX_LOOK_DELTA_PER_FRAME),
+        TouchControlKind::LookAxis(axis) => {
+            let has_look_surface = frame
+                .touches
+                .iter()
+                .any(|contact| contact.hit_id == Some(crate::touch::LOOK_SURFACE));
+            frame
+                .touches
+                .iter()
+                .filter(|contact| {
+                    contact.hit_id == Some(hit_id)
+                        || contact.hit_id == Some(crate::touch::LOOK_SURFACE)
+                        || (!has_look_surface
+                            && contact
+                                .hit_id
+                                .is_some_and(crate::touch::is_drag_look_button))
+                })
+                .map(|contact| touch_axis_strength(contact.delta, axis))
+                .sum::<f32>()
+                .clamp(0.0, MAX_LOOK_DELTA_PER_FRAME)
+        }
     }
 }
 

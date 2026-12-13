@@ -2,6 +2,9 @@
 
 use crate::{MAX_TOUCH_CONTACTS, TouchContact, touch};
 
+/// Normalized viewport distance an action-button finger must move before drag-to-look engages.
+pub const ACTION_BUTTON_DRAG_DEADZONE: f32 = 0.012;
+
 /// A control's activation rectangle in normalized viewport coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TouchBounds {
@@ -50,6 +53,8 @@ struct CapturedContact {
     contact_id: u64,
     activity_sequence: u64,
     position: [f32; 2],
+    drag_origin: [f32; 2],
+    drag_look_active: bool,
     look_delta: [f32; 2],
     region: Option<TouchControlRegion>,
 }
@@ -89,10 +94,19 @@ impl TouchControlState {
                             .is_some_and(|other| other.hit_id == region.hit_id)
                     }))
         });
+        if region.is_some_and(|region| region.hit_id == touch::LOOK_SURFACE) {
+            for held in &mut self.contacts {
+                held.drag_origin = held.position;
+                held.drag_look_active = false;
+                held.look_delta = [0.0; 2];
+            }
+        }
         self.contacts.push(CapturedContact {
             contact_id,
             activity_sequence,
             position,
+            drag_origin: position,
+            drag_look_active: false,
             look_delta: [0.0; 2],
             region,
         });
@@ -105,6 +119,10 @@ impl TouchControlState {
             self.release(contact_id);
             return false;
         }
+        let has_look_surface = self.contacts.iter().any(|held| {
+            held.region
+                .is_some_and(|region| region.hit_id == touch::LOOK_SURFACE)
+        });
         let Some(contact) = self
             .contacts
             .iter_mut()
@@ -113,12 +131,34 @@ impl TouchControlState {
             return false;
         };
         if position != contact.position {
-            if contact
-                .region
-                .is_some_and(|region| region.hit_id == touch::LOOK_SURFACE)
-            {
-                for (axis, value) in position.into_iter().enumerate() {
-                    contact.look_delta[axis] += value - contact.position[axis];
+            if let Some(region) = contact.region {
+                if region.hit_id == touch::LOOK_SURFACE {
+                    for (axis, value) in position.into_iter().enumerate() {
+                        contact.look_delta[axis] += value - contact.position[axis];
+                    }
+                } else if touch::is_drag_look_button(region.hit_id) {
+                    if has_look_surface {
+                        contact.drag_origin = position;
+                        contact.drag_look_active = false;
+                        contact.look_delta = [0.0; 2];
+                    } else if contact.drag_look_active {
+                        for (axis, value) in position.into_iter().enumerate() {
+                            contact.look_delta[axis] += value - contact.position[axis];
+                        }
+                    } else {
+                        let offset = [
+                            position[0] - contact.drag_origin[0],
+                            position[1] - contact.drag_origin[1],
+                        ];
+                        let distance = offset[0].hypot(offset[1]);
+                        if distance > ACTION_BUTTON_DRAG_DEADZONE {
+                            contact.drag_look_active = true;
+                            let scale = (distance - ACTION_BUTTON_DRAG_DEADZONE) / distance;
+                            for (axis, delta) in offset.into_iter().enumerate() {
+                                contact.look_delta[axis] += delta * scale;
+                            }
+                        }
+                    }
                 }
             }
             contact.position = position;
@@ -161,6 +201,7 @@ fn sample_contact(contact: &mut CapturedContact) -> Option<TouchContact> {
     let delta = match region.hit_id {
         touch::JOYSTICK => region.bounds.joystick_deflection(contact.position),
         touch::LOOK_SURFACE => std::mem::take(&mut contact.look_delta),
+        hit_id if touch::is_drag_look_button(hit_id) => std::mem::take(&mut contact.look_delta),
         _ => [0.0; 2],
     };
     Some(TouchContact {

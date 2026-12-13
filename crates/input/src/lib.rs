@@ -93,10 +93,23 @@ pub mod touch {
             .and_then(|slot| MOD_BUTTONS.start.checked_add(slot))
             .filter(|id| MOD_BUTTONS.contains(id))
     }
+
+    /// Whether dragging this control's finger past a deadzone also pans the camera.
+    ///
+    /// Excludes `JOYSTICK` (movement stick), `LOOK_SURFACE` (dedicated look surface),
+    /// directional look axes, screen-opening controls, utility choices, and mod buttons.
+    pub const fn is_drag_look_button(hit_id: u16) -> bool {
+        matches!(
+            hit_id,
+            JUMP | SNEAK | SPRINT | ATTACK | USE | PERSPECTIVE | HOTBAR_1..=HOTBAR_NEXT
+        )
+    }
 }
 
 mod touch_controls;
-pub use touch_controls::{TouchBounds, TouchControlRegion, TouchControlState};
+pub use touch_controls::{
+    ACTION_BUTTON_DRAG_DEADZONE, TouchBounds, TouchControlRegion, TouchControlState,
+};
 
 pub mod cursor_focus;
 
