@@ -213,6 +213,11 @@ public final class CinnabarActivity extends NativeActivity {
         return safeAreaInsets;
     }
 
+    /** The display's current refresh rate, so system limits such as Battery Saver's apply. */
+    public int displayRefreshMillihertz() {
+        return Math.round(getWindowManager().getDefaultDisplay().getRefreshRate() * 1000);
+    }
+
     @Override protected void onDestroy() {
         if (inputDeviceListener != null) {
             final InputManager im = (InputManager) getSystemService(INPUT_SERVICE);
