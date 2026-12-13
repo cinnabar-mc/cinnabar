@@ -4,6 +4,7 @@ mod bodies;
 #[cfg(test)]
 mod cape_tests;
 pub(crate) mod carried_blocks;
+mod closing_riders;
 mod cloth_contacts;
 mod commit;
 mod companions;
@@ -461,6 +462,13 @@ pub fn prepare_actor_render_frame(
     if let Some(pending) = params.prepared.0.as_mut() {
         pending.independent_layers = independent_layers;
         pending.mask_only_runtime_ids = bodies.mask_only_runtime_ids;
+        if let Some(authority) = stream.map(WorldStream::authority) {
+            pending.closing_mask_riders = closing_riders::closing_mask_riders(
+                &pending.batch.submissions,
+                |runtime_id| authority.actor(runtime_id).map(|actor| actor.unique_id),
+                |unique_id| authority.ridden_unique_id(unique_id),
+            );
+        }
         if !local_visible && coverage_local {
             pending.mask_only_runtime_ids.push(bodies.local_runtime_id);
         }

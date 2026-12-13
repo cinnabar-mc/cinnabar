@@ -457,7 +457,12 @@ fn prepare_actor_resources(
         let prepared = structurally_valid
             .then(|| {
                 gpu.bones.prepare(rig, |instances| {
-                    dissolve::instances(instances, &rig.manifest, &rig.rasters)
+                    dissolve::instances(
+                        instances,
+                        &rig.manifest,
+                        &rig.rasters,
+                        &frame.closing_mask_riders,
+                    )
                 })
             })
             .flatten();

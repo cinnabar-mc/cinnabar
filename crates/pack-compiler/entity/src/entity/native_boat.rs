@@ -4,6 +4,9 @@ use super::*;
 use assets::facts::entity::{BOAT_RAFT_VARIANT as RAFT_VARIANT, BOAT_WOOD_TEXTURES as WOODS};
 use serde_json::json;
 
+/// The bone of the hull's depth-only box, and the native material that draws it.
+const WATER_HOLE: &str = "water_hole";
+
 /// Prefix of the generated controllers; each boat entity gets its own.
 const CONTROLLER: &str = "controller.render.cinnabar";
 
@@ -69,6 +72,14 @@ const HULL: [Part; 5] = [
         cuboids: SIDE,
     },
 ];
+/// The depth-only box inside the hull that stops water drawn later from showing in it.
+const WATER_HOLE_PART: Part = Part {
+    name: WATER_HOLE,
+    uv: [0, 0],
+    position: [0.0; 3],
+    rotation: [0.0; 3],
+    cuboids: &[cuboid([-13.6, -3.2, -8.0], [27.2, 6.4, 16.0])],
+};
 const RAFT: [Part; 2] = [
     Part {
         name: "bottom_above",
@@ -158,7 +169,7 @@ fn model(chest_boat: bool, raft: bool) -> (Vec<Part>, [u16; 2]) {
     let mut parts: Vec<Part> = if raft {
         RAFT.into_iter().collect()
     } else {
-        HULL.into_iter().collect()
+        HULL.into_iter().chain([WATER_HOLE_PART]).collect()
     };
     parts.extend(if raft {
         paddles([0, 24], [40, 24])
@@ -305,16 +316,27 @@ pub(super) fn complete_bindings(
             "geometry".into(),
             json!({ "default": hull_name, "raft": raft_name }),
         );
-        description
-            .entry("materials")
-            .or_insert_with(|| json!({ "default": "entity" }));
+        let materials = description.entry("materials").or_insert(Value::Null);
+        if !materials.is_object() {
+            *materials = json!({});
+        }
+        let aliases = materials.as_object_mut().expect("materials is an object");
+        if !aliases
+            .keys()
+            .any(|alias| alias.eq_ignore_ascii_case("default"))
+        {
+            aliases.insert("default".into(), json!("entity"));
+        }
+        if !authored_geometry {
+            aliases.insert(WATER_HOLE.into(), json!(WATER_HOLE));
+        }
         let controller = format!("{CONTROLLER}.{stem}");
         description.insert("render_controllers".into(), json!([controller]));
         documents.push(encode_document(
             unused_source_path(format!("entity/_cinnabar/{stem}.json"), payloads),
             value,
         )?);
-        replaced.push((key, controller, woods));
+        replaced.push((key, controller, woods, !authored_geometry));
     }
     if replaced.is_empty() {
         return Ok(0);
@@ -322,7 +344,11 @@ pub(super) fn complete_bindings(
     // Each entity's controller names only that entity's own texture aliases.
     let controllers: serde_json::Map<String, Value> = replaced
         .iter()
-        .map(|(_, controller, woods)| {
+        .map(|(_, controller, woods, water_hole)| {
+            let mut materials = vec![json!({ "*": "Material.default" })];
+            if *water_hole {
+                materials.push(json!({ (WATER_HOLE): format!("Material.{WATER_HOLE}") }));
+            }
             (
                 controller.clone(),
                 json!({
@@ -330,7 +356,7 @@ pub(super) fn complete_bindings(
                     "geometry": format!(
                         "query.variant == {RAFT_VARIANT} ? Geometry.raft : Geometry.default"
                     ),
-                    "materials": [{ "*": "Material.default" }],
+                    "materials": materials,
                     "textures": ["Array.woods[query.variant]"],
                 }),
             )

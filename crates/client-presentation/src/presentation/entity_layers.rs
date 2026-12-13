@@ -368,6 +368,15 @@ fn hide_bones(poses: &Arc<[RenderBoneTransform]>, hidden: &[u32]) -> Arc<[Render
     poses.into()
 }
 
+/// Whether any bone of a submission keeps its scale; one with every bone hidden draws nothing.
+fn shows_a_bone(submission: &ActorRigSubmission) -> bool {
+    submission
+        .input
+        .current_bones
+        .iter()
+        .any(|bone| bone.translation_scale[3] != 0.0)
+}
+
 fn layered(
     body: &ActorRigSubmission,
     layer: &ResolvedLayer,
@@ -471,7 +480,14 @@ pub fn apply_render_layers_cached<'a>(
             .enumerate()
         {
             let layer_index = layer_index + usize::from(kept_body);
-            let submission = layered(&pristine, layer, layer_index, cache);
+            let mut submission = layered(&pristine, layer, layer_index, cache);
+            if layer_index > 0
+                && layer_index + 1 == resolved.len() + usize::from(kept_body)
+                && !layer.material.raster().write_color
+                && shows_a_bone(&submission)
+            {
+                submission.input.identity.layer = render_model::ACTOR_LAYER_CLOSING_MASK;
+            }
             if let Some(location) = layer.location {
                 batch.artwork.insert(submission.input.identity, location);
             }
@@ -958,3 +974,7 @@ mod tests {
 #[cfg(test)]
 #[path = "entity_layers/visibility_tests.rs"]
 mod visibility_tests;
+
+#[cfg(test)]
+#[path = "entity_layers/closing_mask_tests.rs"]
+mod closing_mask_tests;
