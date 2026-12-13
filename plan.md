@@ -31,7 +31,8 @@ evidence; the [workspace map](docs/architecture/workspace.md) explains code owne
    Desktop VSync defaults to Off, preferring Immediate, then Mailbox, then FIFO, the same
    order as the `--no-vsync` session lock; Off (no tearing) prefers Mailbox, then Immediate,
    then FIFO. Mailbox can be bounded at refresh × frame latency on some Windows setups.
-   Android defaults to On.
+   Android defaults to On and queues two frames, so a frame slightly over one refresh period
+   does not halve the rate.
    Menus use a display-refresh ceiling. In-game frame-rate limits default to Unlimited; fixed player caps remain authoritative, and VSync or Variable Refresh Rate may lower the rate.
    Capped input admission wakes at its own deadline before considering a later render
    prediction, so completed rendering cannot hide the requested cadence.
@@ -2283,7 +2284,11 @@ Flathub submission remain incomplete.
   Android and iOS start with one coverage sample, as Bedrock does on its Mobile platform type, and
   read physical memory so the render-distance levels and resource-pack memory tiers use the
   device's RAM. Android raises the main, render and frame-worker threads, starts threads they spawn
-  at normal priority and lowers lighting workers. On Mobile, Bedrock halves the rendered distance
+  at normal priority and lowers lighting workers. Android 11 and later are asked to run the
+  display at its highest rate for the current resolution, or at a lower frame-rate limit the
+  player set; the system can still choose a lower rate. The frame pacer sleeps to its deadlines on
+  Android and iOS instead of spinning. Displayed cadence, temperatures and clocks at 90 to 144 Hz
+  are unmeasured on phones. On Mobile, Bedrock halves the rendered distance
   while the top screen shows a menu; that is not implemented because terrain drawing does not yet
   stop at the rendered distance, so only fog would move. Bedrock's dynamic resolution is
   unverified outside Vibrant Visuals. Physical-phone performance acceptance remains incomplete.
