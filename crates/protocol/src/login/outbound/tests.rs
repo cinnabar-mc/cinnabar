@@ -678,3 +678,102 @@ fn relay_replacements_do_not_guess_between_identical_packet_producers() {
         }
     }
 }
+
+#[tokio::test]
+async fn unanswered_startup_column_initializes_once_and_keeps_late_terrain() {
+    let (mut session, mut peer, writer) = session();
+    let body = Bytes::from_static(b"biome");
+    let hash = crate::client_blob_hash(&body);
+    classify(&mut session, hash, 2).await;
+    let mut outbound = session.outbound().unwrap();
+    let writer = tokio::spawn(writer);
+    let start = Moment::from_elapsed(Duration::from_secs(30));
+    outbound.send_batch(vec![], Some(start)).await.unwrap();
+    let status = decode(read_frame(&mut peer).await);
+    assert!(
+        matches!(&*status[0].data, packets::Packet::ClientCacheBlobStatus(s) if s.missing_ids == [wire::U64LE(hash)])
+    );
+    let later = start
+        .checked_add(crate::login::blob_recovery::BLOB_RECOVERY_INTERVAL)
+        .unwrap();
+    let before = Moment::from_elapsed(later.elapsed_from_origin() - Duration::from_nanos(1));
+    outbound
+        .send_batch(vec![ordinary()], Some(before))
+        .await
+        .unwrap();
+    assert_eq!(decode(read_frame(&mut peer).await).len(), 1);
+    outbound
+        .send_batch(vec![ordinary()], Some(later))
+        .await
+        .unwrap();
+    let frame = decode(read_frame(&mut peer).await);
+    assert_eq!(frame.len(), 3);
+    assert!(matches!(*frame[0].data, packets::Packet::SetTime(_)));
+    assert!(matches!(
+        *frame[1].data,
+        packets::Packet::ServerboundLoadingScreen(_)
+    ));
+    assert!(
+        matches!(&*frame[2].data, packets::Packet::SetLocalPlayerAsInitialized(p) if p.player_id.0 == 1)
+    );
+    assert!(outbound.take_finish_loading().is_empty());
+    queue_packet(&mut session, blob_response(body));
+    let crate::WorldEvent::LevelChunk(column) = session.recv_world_event(0).await.unwrap() else {
+        panic!("late terrain was lost");
+    };
+    assert_eq!(column.x, 2);
+    assert_eq!(session.blob_cache_stats().pending_transactions, 0);
+    writer.abort();
+}
+
+fn blob_response(body: Bytes) -> Packet {
+    Packet::new(packets::ClientCacheMissResponse {
+        missing_blobs: vec![bedrock_protocol_1_26_70::types::MissingBlobData {
+            blob_id: wire::U64LE(crate::client_blob_hash(&body)),
+            blob_data: body,
+        }],
+    })
+}
+
+#[tokio::test]
+async fn startup_cache_progress_and_resets_leave_initialization_to_presentation() {
+    for reset in [false, true] {
+        let (mut session, mut peer, writer) = session();
+        let writer = tokio::spawn(writer);
+        let mut outbound = session.outbound().unwrap();
+        let body = Bytes::from_static(b"biome");
+        classify(&mut session, crate::client_blob_hash(&body), 2).await;
+        let start = Moment::from_elapsed(Duration::from_secs(30));
+        outbound.send_batch(vec![], Some(start)).await.unwrap();
+        let status = decode(read_frame(&mut peer).await);
+        assert_eq!(status.len(), 1);
+        assert!(matches!(
+            *status[0].data,
+            packets::Packet::ClientCacheBlobStatus(_)
+        ));
+        if reset {
+            session.reset_blob_cache_pending();
+        } else {
+            queue_packet(&mut session, blob_response(body));
+            assert!(matches!(
+                session.recv_world_event(0).await.unwrap(),
+                crate::WorldEvent::LevelChunk(_)
+            ));
+        }
+        classify(&mut session, 42, 3).await;
+        for seconds in [10, 20] {
+            let later = start.checked_add(Duration::from_secs(seconds)).unwrap();
+            outbound
+                .send_batch(vec![ordinary()], Some(later))
+                .await
+                .unwrap();
+            let frame = decode(read_frame(&mut peer).await);
+            assert!(frame.iter().all(|packet| matches!(
+                *packet.data,
+                packets::Packet::SetTime(_) | packets::Packet::ClientCacheBlobStatus(_)
+            )));
+        }
+        assert_eq!(outbound.take_finish_loading().len(), 2);
+        writer.abort();
+    }
+}

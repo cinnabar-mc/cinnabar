@@ -15,17 +15,48 @@ const STATUS_EXCLUSION: Duration = Duration::from_millis(5);
 /// Session-owned classifications shared with the detached writer, without sharing the resolver.
 pub(super) type SharedCacheStatus = Arc<Mutex<CacheStatusOutbox>>;
 
+#[derive(Default)]
+enum StartupCache {
+    #[default]
+    AwaitingColumn,
+    Queued,
+    Requested(Moment),
+    Done,
+}
+
 /// Sealed values in class order; one admitted candidate may cross the intake byte budget.
 #[derive(Default)]
 pub(super) struct CacheStatusOutbox {
     missing: VecDeque<u64>,
     have: VecDeque<u64>,
     deadline: Option<Moment>,
+    startup: StartupCache,
     pub(super) epoch: u64,
     progress: AtomicWaker,
 }
 
 impl CacheStatusOutbox {
+    /// Only a cold column can block the first terrain on a missing server reply.
+    pub(super) fn observe_column(&mut self, status: &BlobCacheStatus) {
+        if status.accepted() && matches!(self.startup, StartupCache::AwaitingColumn) {
+            self.startup = if status.missing().is_empty() {
+                StartupCache::Done
+            } else {
+                StartupCache::Queued
+            };
+        }
+    }
+
+    pub(super) fn end_startup_wait(&mut self) {
+        self.startup = StartupCache::Done;
+    }
+
+    /// Some servers withhold the requested bodies until the client reports initialization.
+    pub(super) fn startup_stalled(&self, now: Moment) -> bool {
+        matches!(self.startup, StartupCache::Requested(sent)
+            if now.saturating_duration_since(sent) >= super::blob_recovery::BLOB_RECOVERY_INTERVAL)
+    }
+
     /// Moves a classification exactly once, preserving repeats across classifications.
     pub(super) fn push(&mut self, status: BlobCacheStatus) {
         let (missing, have) = status.into_hashes();
@@ -64,6 +95,9 @@ impl CacheStatusOutbox {
                 break;
             }
         }
+        if !packet.missing_ids.is_empty() && matches!(self.startup, StartupCache::Queued) {
+            self.startup = StartupCache::Requested(now);
+        }
         self.release_empty_storage();
         self.progress.wake();
         (!packet.missing_ids.is_empty() || !packet.found_ids.is_empty()).then_some(packet)
@@ -78,6 +112,7 @@ impl CacheStatusOutbox {
         self.missing = VecDeque::new();
         self.have = VecDeque::new();
         self.deadline = None;
+        self.end_startup_wait();
         self.progress.wake();
     }
 

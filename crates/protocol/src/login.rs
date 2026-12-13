@@ -640,6 +640,10 @@ impl<R: bridge::FrameRead> PlaySession<R> {
                             continue;
                         }
                     };
+                    self.cache_status
+                        .lock()
+                        .expect("cache status lock")
+                        .end_startup_wait();
                     let resolver = self
                         .blob_cache
                         .as_mut()
@@ -662,12 +666,18 @@ impl<R: bridge::FrameRead> PlaySession<R> {
                     self.cache_status.lock().expect("cache status lock").reset();
                 }
                 if let packets::Packet::ClientCacheMissResponse(response) = *packet.data {
+                    let has_bodies = !response.missing_blobs.is_empty();
                     match self
                         .blob_cache
                         .as_mut()
                         .expect("enabled path owns a resolver")
                         .accept_miss_response(response)
                     {
+                        Ok(true) if has_bodies => self
+                            .cache_status
+                            .lock()
+                            .expect("cache status lock")
+                            .end_startup_wait(),
                         Ok(true) => {}
                         Ok(false) => self.transport.reject_current(PacketOutcome::Skipped),
                         Err(error) => {

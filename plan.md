@@ -516,6 +516,11 @@ acceptance remain incomplete; see the [backend contract](crates/render/src/frame
   expired shared misses again. This interval is an internal liveness policy. Recovery of a
   permanently missing full-column body and sustained high-speed hardware qualification
   remain open.
+  On a cold first column, an unanswered cache miss can block initialization when
+  the server defers bodies until the client initializes. After the cache recovery
+  interval the writer can send the one-shot loading completion while presentation
+  and movement still wait for terrain. This timing is provisional and remains
+  unverified for parity.
   Sparse startup can complete without a publisher update after terrain decodes, stream
   and render work drain, and a later GPU frame completes. Empty-world initialization is
   verified; complete server-form and gameplay acceptance remains open.
