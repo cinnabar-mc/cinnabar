@@ -29,29 +29,6 @@ pub(super) struct QueueActorParams<'w, 's> {
 /// meet the masked depth.
 const CLOSING_MASK_DISTANCE: f32 = -65536.0;
 
-/// How far, in blocks, a blended actor may stand from a closing mask and still reach into it.
-const CLOSING_MASK_REACH: f32 = 4.0;
-
-/// The phase distance of a sorted actor draw at `position`. Blended layers that reach into a
-/// closing mask, such as a boat passenger's, keep their own order but draw before it.
-fn sorted_distance(closing: bool, position: Vec3, distance: f32, masks: &[Vec3]) -> f32 {
-    if closing {
-        CLOSING_MASK_DISTANCE
-    } else if masks
-        .iter()
-        .any(|mask| mask.distance_squared(position) <= CLOSING_MASK_REACH * CLOSING_MASK_REACH)
-    {
-        2.0 * CLOSING_MASK_DISTANCE + distance
-    } else {
-        distance
-    }
-}
-
-/// The position an instance's actor is placed at.
-fn placement(instance: &render_model::ActorGpuInstance) -> Vec3 {
-    Vec3::from(instance.world_from_actor.map(|row| row[3]))
-}
-
 /// Whether a span is a closing depth-only layer.
 fn closing(span: &crate::actor::gpu::ActorDrawSpan) -> bool {
     span.material & crate::actor::material::CLOSING_MASK != 0
@@ -83,14 +60,6 @@ pub(super) fn queue_actors(
         .transparent_functions
         .read()
         .id::<DrawTransparentActorCommands>();
-    let masks: Vec<Vec3> = params
-        .gpu
-        .spans
-        .iter()
-        .filter(|span| closing(span))
-        .filter_map(|span| params.gpu.instances.get(span.first as usize))
-        .map(placement)
-        .collect();
     let mut queued = false;
     let mut intended_view = None;
     for (view_entity, main_entity, view, extracted_camera, msaa, enhanced, _pack_view) in
@@ -152,7 +121,11 @@ pub(super) fn queue_actors(
                 ) else {
                     continue;
                 };
-                let position = placement(instance);
+                let position = Vec3::new(
+                    instance.world_from_actor[0][3],
+                    instance.world_from_actor[1][3],
+                    instance.world_from_actor[2][3],
+                );
                 crate::transparent_phase::add(
                     transparent,
                     Transparent3d {
@@ -161,12 +134,11 @@ pub(super) fn queue_actors(
                         entity: (view_entity, *main_entity),
                         pipeline,
                         draw_function: transparent_draw,
-                        distance: sorted_distance(
-                            closing(span),
-                            position,
-                            rangefinder.distance(&position),
-                            &masks,
-                        ),
+                        distance: if closing(span) {
+                            CLOSING_MASK_DISTANCE
+                        } else {
+                            rangefinder.distance(&position)
+                        },
                         batch_range: 0..1,
                         extra_index: PhaseItemExtraIndex::IndirectParametersIndex {
                             range: index as u32..index as u32 + 1,

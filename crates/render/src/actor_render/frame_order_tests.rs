@@ -687,23 +687,24 @@ fn a_closing_mask_draws_after_the_opaque_pass() {
     assert_eq!(drawn_order(world), (vec![0, 2], vec![1]));
 }
 
-/// A boat passenger's blended layers draw before the mask, so it never cuts them. The mask
-/// draws before everything at its drawn distance, such as water and unrelated actors.
+/// The mask draws before every transparent draw, so water meets its depth, and blended actors
+/// beside it, such as a boat passenger's layers, still sort by distance against other
+/// transparency.
 #[test]
-fn a_closing_mask_draws_between_blended_passengers_and_other_transparency() {
+fn a_closing_mask_draws_before_transparency_that_keeps_its_distance_order() {
     let mut app = render_app();
     let world = app.sub_app_mut(RenderApp).world_mut();
-    let mut frame = frame(&[true, true, true, false]);
-    close(&mut frame, 3);
-    for (instance, x) in Arc::make_mut(&mut frame.rig.instances)
+    let mut frame = frame(&[true, true, false]);
+    close(&mut frame, 2);
+    for (instance, z) in Arc::make_mut(&mut frame.rig.instances)
         .iter_mut()
-        .zip([100.0, 1.0, -1.0, 0.0])
+        .zip([-2.0, -100.0, 0.0])
     {
-        instance.world_from_actor[0][3] = x;
+        instance.world_from_actor[2][3] = z;
     }
     world.insert_resource(frame);
     world.run_schedule(Render);
-    assert_eq!(drawn_order(world), (vec![], vec![1, 2, 3, 0]));
+    assert_eq!(drawn_order(world), (vec![], vec![2, 1, 0]));
 }
 
 #[test]
