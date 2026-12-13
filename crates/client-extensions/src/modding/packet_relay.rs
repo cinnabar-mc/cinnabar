@@ -43,8 +43,8 @@ pub struct PacketModLoader {
 struct Inner {
     state: Mutex<LoaderState>,
     ready: Condvar,
-    native_frame: Mutex<std::sync::Weak<FrameLink>>,
-    panel_state: Mutex<std::sync::Weak<Mutex<Option<mod_host::packet_mod::panel::PanelHandle>>>>,
+    /// The relay of the newest session.
+    session: Mutex<std::sync::Weak<PacketModRelay>>,
 }
 
 #[derive(Default)]
@@ -114,19 +114,17 @@ impl PacketModLoader {
     pub fn session_relay(&self) -> Option<Arc<dyn PacketRelay>> {
         let state = self.state();
         state.selection.as_ref()?;
-        let relay =
-            PacketModRelay::spawn(self.clone(), state.generation, Arc::clone(&state.authority));
+        let relay = Arc::new(PacketModRelay::spawn(
+            self.clone(),
+            state.generation,
+            Arc::clone(&state.authority),
+        ));
         *self
             .inner
-            .native_frame
+            .session
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Arc::downgrade(&relay.native_frame);
-        *self
-            .inner
-            .panel_state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Arc::downgrade(&relay.panel);
-        Some(Arc::new(relay))
+            .unwrap_or_else(PoisonError::into_inner) = Arc::downgrade(&relay);
+        Some(relay)
     }
 
     /// Publishes an already compiled source snapshot; no file is reopened on the frame thread.
@@ -146,43 +144,30 @@ impl PacketModLoader {
         retired
     }
 
-    /// Stops the mod in the sessions already handed a relay when `disabled` names its ID; their
-    /// packets pass through unchanged from then on. The selection, its grants and its compiled
-    /// code stay for the next session. Returns whether the selected mod was named.
-    pub fn revoke_sessions(&self, disabled: impl FnOnce(&str) -> bool) -> bool {
-        let mut state = self.state();
+    /// Stops the newest session's relay when `disabled` names the selected mod's ID; that
+    /// session's packets pass through unchanged from then on. The selection, its grants and its
+    /// compiled code stay for the next session. Returns whether the selected mod was named.
+    pub fn stop_session(&self, disabled: impl FnOnce(&str) -> bool) -> bool {
+        let state = self.state();
         let Some(Ok(compiled)) = &state.compiled else {
             return false;
         };
         if !compiled.id().is_some_and(disabled) {
             return false;
         }
-        state.authority.store(false, Ordering::Release);
-        state.authority = Arc::new(AtomicBool::new(true));
-        let frames = std::mem::take(
-            &mut *self
-                .inner
-                .native_frame
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner),
-        );
-        if let Some(frames) = frames.upgrade() {
-            frames.deactivate();
-        }
-        let panel = std::mem::take(
-            &mut *self
-                .inner
-                .panel_state
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner),
-        );
-        if let Some(panel) = panel.upgrade() {
-            let panel = panel.lock().unwrap_or_else(PoisonError::into_inner).take();
-            if let Some(panel) = panel {
-                panel.deactivate();
-            }
+        if let Some(relay) = self.session() {
+            relay.stop();
         }
         true
+    }
+
+    /// The relay of the newest session, while that session holds it.
+    fn session(&self) -> Option<Arc<PacketModRelay>> {
+        self.inner
+            .session
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .upgrade()
     }
 
     /// Waits up to `wait` for the selected packet mod's compiled code.
@@ -216,21 +201,22 @@ impl PacketModLoader {
     /// Replaces obsolete native input and consumes a recent result without waiting for WASI.
     pub fn native_frame(&self, frame: Option<mod_host::NativeFrame>) -> Option<FrameOutput> {
         self.inner
-            .native_frame
+            .session
             .try_lock()
             .ok()?
             .upgrade()?
+            .native_frame
             .exchange(frame)
     }
 
     /// Avoids building player observations when no capable live packet session exists.
     pub fn native_frame_available(&self) -> bool {
         self.inner
-            .native_frame
+            .session
             .try_lock()
             .ok()
-            .and_then(|link| link.upgrade())
-            .is_some_and(|link| link.available())
+            .and_then(|session| session.upgrade())
+            .is_some_and(|session| session.native_frame.available())
     }
     /// Shares a live packet owner's grant-gated panel and raw-input mailbox.
     pub fn panel(&self) -> Option<mod_host::packet_mod::panel::PanelHandle> {
@@ -238,13 +224,12 @@ impl PacketModLoader {
         if !state.authority.load(Ordering::Acquire) {
             return None;
         }
-        let panel = self
-            .inner
-            .panel_state
+        let session = self.session()?;
+        let handle = session
+            .panel
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .upgrade()?;
-        let handle = panel.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            .clone();
         handle.filter(|handle| handle.enabled())
     }
 }

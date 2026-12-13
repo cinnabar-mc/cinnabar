@@ -63,3 +63,21 @@ fn the_policy_outlives_a_dimension_change_but_not_the_connection() {
         .unwrap();
     assert_eq!(second.server_policy(), &policy(1, &["b"]));
 }
+
+#[test]
+fn a_replaced_denial_is_still_drained_once() {
+    let mut authority = authority();
+    for (sequence, sent) in [policy(1, &["a", "b"]), policy(2, &["b"]), policy(2, &["c"])]
+        .into_iter()
+        .enumerate()
+    {
+        authority
+            .apply_ordered_event(WorldEvent::ServerPolicy(sent), Some(sequence as u64 + 1))
+            .unwrap();
+    }
+    assert_eq!(
+        authority.take_disabled_mods(),
+        policy(0, &["a", "b"]).disabled_mods
+    );
+    assert!(authority.take_disabled_mods().is_empty());
+}

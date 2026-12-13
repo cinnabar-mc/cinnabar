@@ -136,6 +136,8 @@ pub struct WorldAuthority {
     server_fog: Arc<[Arc<str>]>,
     /// The newest policy snapshot this connection received.
     server_policy: ServerPolicy,
+    /// Mods disabled by any snapshot since [`Self::take_disabled_mods`].
+    disabled_mods: BTreeSet<String>,
     dimension_ranges: std::collections::BTreeMap<i32, (Arc<str>, DimensionRange)>,
     frozen_dimension_ranges: BTreeSet<i32>,
     /// StartGame's generator-selected overworld, used without a server overworld definition.
@@ -245,6 +247,7 @@ impl WorldAuthority {
             world_spawn: bootstrap.world_spawn_position,
             server_fog: Arc::from([]),
             server_policy: ServerPolicy::default(),
+            disabled_mods: BTreeSet::new(),
             dimension_ranges: std::collections::BTreeMap::new(),
             frozen_dimension_ranges: BTreeSet::new(),
             start_game_overworld_range: protocol::MODERN_OVERWORLD_RANGE,

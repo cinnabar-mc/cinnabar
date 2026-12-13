@@ -1,31 +1,25 @@
-//! Applies the connected server's mod policy before a frame's first callback.
+//! Applies the connected server's mod policy before a mod's next callback.
 
-use super::{ModRuntime, gameplay::GameplayContext, interaction::ModInteraction, packets};
+use super::{ModRuntime, interaction::ModInteraction};
+use client_interaction::movement::LocalPhysicsController;
 
-/// Stops or restarts personal mods by ID and ends the live session of a disabled packet mod.
-/// Without a connection nothing is disabled.
-pub(super) fn apply(
+/// Stops or restarts personal mods by ID. Block breaks and a jump already queued for the game
+/// have no owner, so a stop discards them for every mod.
+pub(crate) fn apply(
     extension: Option<&mut ModRuntime>,
-    packets: Option<&mut packets::PacketMods>,
     interaction: Option<&mut ModInteraction>,
-    gameplay: &GameplayContext<'_>,
+    physics: Option<&mut LocalPhysicsController>,
+    policy: &protocol::ServerPolicy,
 ) {
-    let authority = gameplay
-        .world
-        .as_ref()
-        .and_then(|world| world.stream.as_ref())
-        .map(|stream| stream.authority());
-    let disconnected = protocol::ServerPolicy::default();
-    let policy = authority.map_or(&disconnected, |authority| authority.server_policy());
-    if let Some(extension) = extension
-        && extension.hosts.apply_server_policy(policy)
-        && let Some(interaction) = interaction
-    {
+    if !extension.is_some_and(|extension| extension.hosts.apply_server_policy(policy)) {
+        return;
+    }
+    if let Some(interaction) = interaction {
         interaction.block_breaks.clear();
         interaction.block_break_scope = None;
     }
-    if let (Some(packets), Some(authority)) = (packets, authority) {
-        packets.apply_server_policy(authority.actor_session_id(), policy);
+    if let Some(physics) = physics {
+        physics.set_jump_pulse_scope(None);
     }
 }
 

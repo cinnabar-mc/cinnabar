@@ -268,6 +268,10 @@ pub(crate) struct WorldPollInputs<'w, 's> {
     render_queue: Option<ResMut<'w, ChunkRenderQueue>>,
     #[cfg(not(target_arch = "wasm32"))]
     mods: Option<ResMut<'w, crate::modding::ModRuntime>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    packet_mods: Option<Res<'w, crate::modding::packets::PacketMods>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    mod_interaction: Option<ResMut<'w, crate::interaction_override::ModInteraction>>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -305,6 +309,10 @@ pub(crate) fn reconcile_world_stream_before_physics(
         mut render_queue,
         #[cfg(not(target_arch = "wasm32"))]
         mut mods,
+        #[cfg(not(target_arch = "wasm32"))]
+        packet_mods,
+        #[cfg(not(target_arch = "wasm32"))]
+        mut mod_interaction,
     } = inputs;
     let _timer = profiler
         .as_deref()
@@ -361,6 +369,22 @@ pub(crate) fn reconcile_world_stream_before_physics(
         view.eye_translation().to_array(),
         upload_budget.max_per_frame,
     ));
+    let disabled_mods = stream.take_disabled_mods();
+    #[cfg(not(target_arch = "wasm32"))]
+    if !disabled_mods.is_empty() {
+        // Before the controls below, whose MovePlayers reach teleport handlers.
+        crate::modding::server_policy::apply(
+            mods.as_deref_mut(),
+            mod_interaction.as_deref_mut(),
+            Some(&mut local_physics),
+            stream.authority().server_policy(),
+        );
+        if let Some(packet_mods) = packet_mods {
+            packet_mods.stop_disabled(&disabled_mods);
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    drop(disabled_mods);
     (frame_poll.cohort_progress, frame_poll.cohort) = frame_cohort_status(
         stream,
         #[cfg(feature = "acceptance")]

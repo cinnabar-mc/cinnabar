@@ -51,7 +51,7 @@ mod packet_render;
 pub(crate) mod packets;
 mod pointer;
 pub(crate) mod registration;
-mod server_policy;
+pub(crate) mod server_policy;
 mod teleport_handler;
 pub(crate) use teleport_handler::handle_move_player_rotation;
 mod terrain;
@@ -474,6 +474,8 @@ fn configure_systems(app: &mut App, watching: bool) {
         Update,
         (begin_mod_frame, input::prepare_mod_input)
             .chain()
+            // Reconciliation applies a policy that ingress commits, before later callbacks.
+            .before(crate::runtime::network::receive_network_events)
             .before(ClientFrameSet::RawInput),
     );
     app.add_systems(
@@ -496,9 +498,8 @@ fn configure_systems(app: &mut App, watching: bool) {
 /// event reaches a guest.
 fn begin_mod_frame(
     mut extension: Option<ResMut<ModRuntime>>,
-    packets: Option<ResMut<packets::PacketMods>>,
-    interaction: Option<ResMut<interaction::ModInteraction>>,
-    gameplay: gameplay::GameplayContext,
+    mut interaction: Option<ResMut<interaction::ModInteraction>>,
+    mut gameplay: gameplay::GameplayContext,
     actors: Option<Res<render_scene::ActorRenderFrame>>,
     mut drawing: ResMut<packet_render::Drawing>,
 ) {
@@ -513,11 +514,16 @@ fn begin_mod_frame(
     if let Some(extension) = extension.as_deref_mut() {
         drawing_policy::bind(&mut extension.hosts, &gameplay);
     }
+    let disconnected = protocol::ServerPolicy::default();
     server_policy::apply(
         extension.as_deref_mut(),
-        packets.map(ResMut::into_inner),
-        interaction.map(ResMut::into_inner),
-        &gameplay,
+        interaction.as_deref_mut(),
+        gameplay.physics.as_deref_mut(),
+        gameplay
+            .world
+            .as_ref()
+            .and_then(|world| world.stream.as_ref())
+            .map_or(&disconnected, |stream| stream.authority().server_policy()),
     );
     if let Some(mut extension) = extension {
         anchors::reconcile(&mut extension.hosts, &gameplay);

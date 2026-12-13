@@ -50,6 +50,8 @@ impl WorldAuthority {
             WorldEvent::ServerFog(identifiers) => self.server_fog = identifiers,
             WorldEvent::ServerPolicy(policy) => {
                 if policy.revision > self.server_policy.revision {
+                    self.disabled_mods
+                        .extend(policy.disabled_mods.iter().cloned());
                     self.server_policy = policy;
                 }
             }

@@ -188,10 +188,10 @@ fn a_policy_stops_only_the_named_mods_sessions_and_keeps_its_selection() {
     loader.select_prepared(selected.clone(), Arc::new(program));
     let live = loader.session_relay().unwrap();
     live.start(&identity(), "{}", &[1]);
-    assert!(!loader.revoke_sessions(|id| id == "example.other"));
+    assert!(!loader.stop_session(|id| id == "example.other"));
     assert_eq!(live.outbound(&[1]), Some(vec![0]));
 
-    assert!(loader.revoke_sessions(|id| id == "example.relay"));
+    assert!(loader.stop_session(|id| id == "example.relay"));
     assert_eq!(live.outbound(&[1]), None, "packets pass through unchanged");
     assert!(live.tick().to_client.is_empty());
     assert!(loader.panel().is_none() && !loader.native_frame_available());
@@ -210,5 +210,5 @@ fn a_packet_mod_without_a_stable_id_cannot_be_named() {
     let program = CompiledPacketMod::load(&selected.path, &selected.grants).unwrap();
     let loader = PacketModLoader::default();
     loader.select_prepared(selected, Arc::new(program));
-    assert!(!loader.revoke_sessions(|_| true));
+    assert!(!loader.stop_session(|_| true));
 }
