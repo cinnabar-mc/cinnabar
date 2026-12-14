@@ -176,6 +176,10 @@
       "twin": "minecraft:stone_stairs",
       "item": "minecraft:green_wool_stairs"
     },
+    "minecraft:ice_crystal": {
+      "twin": "minecraft:amethyst_cluster",
+      "item": "minecraft:ice_crystal"
+    },
     "minecraft:light_blue_concrete_double_slab": {
       "twin": "minecraft:smooth_stone_double_slab",
       "item": "minecraft:light_blue_concrete_slab"
@@ -599,7 +603,6 @@
   },
   "unresolved_retail": [
     "minecraft:disc_press",
-    "minecraft:ice_crystal",
     "minecraft:icicle"
   ],
   "movement": [
@@ -705,7 +708,7 @@
     }
   ],
   "movement_census": {
-    "identifiers_sha256": "f4d95915d5c8dfb9f6358a00fa13d9ed4c48a265ff39c54da9282a9aa4441b6d",
+    "identifiers_sha256": "4d8810ba206fc64dc6fc9da74c7e6abac2c4898db79fe488d728b43f4ad5e604",
     "unmodeled": [
       "minecraft:acacia_door",
       "minecraft:acacia_fence_gate",
@@ -3377,6 +3380,7 @@
       "status": "provisional",
       "members": [
         "minecraft:amethyst_cluster",
+        "minecraft:ice_crystal",
         "minecraft:small_amethyst_bud",
         "minecraft:medium_amethyst_bud",
         "minecraft:large_amethyst_bud"
@@ -4234,6 +4238,7 @@
       "status": "verified",
       "members": [
         "minecraft:amethyst_cluster",
+        "minecraft:ice_crystal",
         "minecraft:large_amethyst_bud",
         "minecraft:medium_amethyst_bud",
         "minecraft:small_amethyst_bud",

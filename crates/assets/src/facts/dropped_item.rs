@@ -77,6 +77,7 @@ carried_sprites! {
     ],
     |_: &RegistryRecord, render: BlockRenderFact| render.kind == R::Crystal => [
         "minecraft:amethyst_cluster",
+        "minecraft:ice_crystal",
         "minecraft:large_amethyst_bud",
         "minecraft:medium_amethyst_bud",
         "minecraft:small_amethyst_bud",
