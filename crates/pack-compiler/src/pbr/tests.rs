@@ -922,3 +922,14 @@ fn animation_frames_inherit_default_duration_but_keep_explicit_overrides() {
         }
     }
 }
+
+#[test]
+fn extensionless_texture_set_images_decode_by_content() {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    let expected = rgba([128, 128, 255, 255]);
+    expected
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    let actual = sources::image_bytes(bytes.get_ref(), Path::new("textures/normal"), &[4]).unwrap();
+    assert_eq!(actual, expected);
+}

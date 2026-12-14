@@ -139,6 +139,13 @@ fn decode_texture_file(path: &Path, key: &str) -> Result<DecodedTexture, AssetEr
     decode_texture_bytes(path, key, &bytes)
 }
 
+/// Reads the header with the same format detection as the pixel decoder.
+pub fn texture_dimensions(path: &Path) -> ::image::ImageResult<(u32, u32)> {
+    let mut input = BufReader::new(File::open(path)?);
+    let format = detect_image_format(input.fill_buf()?);
+    ImageReader::with_format(input, format).into_dimensions()
+}
+
 /// Decodes an already verified texture source within the image decoder's bounds.
 pub fn decode_texture_bytes(
     path: &Path,

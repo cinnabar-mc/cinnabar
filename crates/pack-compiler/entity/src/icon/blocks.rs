@@ -719,7 +719,7 @@ impl IconBlocks {
         // Bound the size before decoding, whose allocation limit only fits carrier-sized art.
         let oversized =
             |(width, height): (u32, u32)| width.max(height) > crate::block_entity::MAX_TEXTURE_SIDE;
-        if image::image_dimensions(&file).is_ok_and(oversized) {
+        if pack_compile_input::image::texture_dimensions(&file).is_ok_and(oversized) {
             return Ok(None);
         }
         let decoded = decode_texture(&file, path)?;

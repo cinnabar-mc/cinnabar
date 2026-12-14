@@ -263,7 +263,11 @@ pub(super) fn image_bytes(bytes: &[u8], path: &Path, channels: &[u8]) -> Result<
     if bytes.len() as u64 > IMAGE_BYTES_LIMIT {
         return Err("image exceeds authored texture byte limit".to_owned());
     }
-    let format = image::ImageFormat::from_path(path).map_err(|error| error.to_string())?;
+    let format = if path.extension().is_none() {
+        pack_compile_input::texture_path::detect_image_format(bytes)
+    } else {
+        image::ImageFormat::from_path(path).map_err(|error| error.to_string())?
+    };
     let image = image::ImageReader::with_format(std::io::Cursor::new(bytes), format)
         .with_guessed_format()
         .map_err(|error| error.to_string())?

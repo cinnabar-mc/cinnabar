@@ -743,4 +743,10 @@ fn oversized_model_textures_are_skipped() {
             .unwrap()
             .is_none()
     );
+    std::fs::rename(root.path().join("head.png"), root.path().join("head")).unwrap();
+    assert!(
+        IconBlocks::model_texture(root.path(), "head")
+            .unwrap()
+            .is_none()
+    );
 }
