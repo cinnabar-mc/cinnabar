@@ -64,9 +64,8 @@ pub(super) fn decode_with_credits(
                 Ok(())
             },
         )?;
-        // Conservative string allocation allowance includes per-string allocator
-        // metadata for each retained ingredient name, Vec capacity, the batch
-        // and its Arc/permit metadata.
+        // The per-name allowance covers allocation metadata, including the shared
+        // ingredient slice header. Every station recipe has at least one input.
         let retained_names = retained_names
             .checked_add(screen_names)
             .ok_or(Refusal::Policy)?;
@@ -76,11 +75,7 @@ pub(super) fn decode_with_credits(
             .and_then(|n| n.checked_add(retained_names.checked_mul(128)?))
             .and_then(|n| n.checked_add(extra_outputs.checked_mul(size_of::<Output>() + 16)?))
             .and_then(|n| n.checked_add(screen_names.checked_mul(size_of::<ScreenIngredient>())?))
-            .and_then(|n| {
-                n.checked_add(
-                    screen_count.checked_mul(size_of::<ScreenRecipe>() + 2 * size_of::<usize>())?,
-                )
-            })
+            .and_then(|n| n.checked_add(screen_count.checked_mul(size_of::<ScreenRecipe>())?))
             .and_then(|n| n.checked_add(multi_count.checked_mul(size_of::<MultiRecipe>())?))
             .and_then(|n| n.checked_add(brewing_count.checked_mul(size_of::<BrewingMix>())?))
             .and_then(|n| {
@@ -380,7 +375,7 @@ mod tests {
 
     #[test]
     fn large_station_catalog_retains_every_recipe_on_resend() {
-        check_resend(24_000, 24_000);
+        check_resend(25_000, 25_000);
         check_resend(10_000, 42_000);
     }
 
@@ -395,7 +390,7 @@ mod tests {
                 }
                 .into(),
                 ..RecipeFixture::shapeless(
-                    &format!("test:cut_{net_id}"),
+                    &format!("addon:cut_{net_id:06}"),
                     vec![IngredientFixture::named("minecraft:stone", 0)],
                     vec![OutputFixture::new(9, 1)],
                 )
