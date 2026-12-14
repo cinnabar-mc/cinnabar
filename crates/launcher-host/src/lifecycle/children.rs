@@ -258,11 +258,18 @@ impl Children {
     /// Ends every tracked child except those that outlive this process: run the exit hooks,
     /// close stdin and wait `graceful`, then SIGTERM, then SIGKILL.
     pub fn stop_all(&self, graceful: Duration) {
-        self.stop_all_with_clock(graceful, Instant::now);
+        self.stop_all_with_clock(graceful, Instant::now, |done, deadline| {
+            let _ = done.recv_deadline(deadline);
+        });
     }
 
     /// Samples both ends of escalation to preserve the remaining save budget.
-    fn stop_all_with_clock(&self, graceful: Duration, mut now: impl FnMut() -> Instant) {
+    fn stop_all_with_clock(
+        &self,
+        graceful: Duration,
+        mut now: impl FnMut() -> Instant,
+        mut wait: impl FnMut(crossbeam_channel::Receiver<()>, Instant),
+    ) {
         let hooks: Vec<ExitHook> = {
             let mut live = lock(&self.live);
             live.shutting_down = true;
@@ -292,7 +299,7 @@ impl Children {
         // Even a save that used its entire budget gets a grace period for its seal.
         let reaped = now();
         for (done, budget) in finalizers {
-            let _ = done.recv_deadline(seal_deadline(started, budget, reaped));
+            wait(done, seal_deadline(started, budget, reaped));
         }
     }
 
@@ -896,23 +903,28 @@ mod tests {
     fn saving_child_is_reaped_before_the_seal_grace_starts() {
         let children = Children::new();
         let child = children.track_with(holds_stdin(), EXIT_GRACE);
-        let (tx, rx) = crossbeam_channel::bounded(0);
-        children.track_finalizer(rx, EXIT_GRACE);
-        let started = Instant::now() - EXIT_GRACE;
+        let (_tx, rx) = crossbeam_channel::bounded(0);
+        children.track_finalizer(rx.clone(), EXIT_GRACE);
+        let started = Instant::now();
         let mut samples = 0;
-        thread::scope(|scope| {
-            children.stop_all_with_clock(EXIT_GRACE, || {
+        let mut deadlines = Vec::new();
+        children.stop_all_with_clock(
+            EXIT_GRACE,
+            || {
                 samples += 1;
                 if samples == 1 {
                     assert!(child.try_wait().unwrap().is_none());
                     return started;
                 }
                 assert!(child.try_wait().unwrap().is_some());
-                scope.spawn(|| tx.send_timeout((), EXIT_GRACE).unwrap());
                 started + EXIT_GRACE
-            });
-            assert_eq!(samples, 2);
-        });
+            },
+            |done, deadline| {
+                assert!(done.same_channel(&rx));
+                deadlines.push(deadline);
+            },
+        );
+        assert_eq!(deadlines, [started + 2 * EXIT_GRACE]);
     }
 
     #[test]
