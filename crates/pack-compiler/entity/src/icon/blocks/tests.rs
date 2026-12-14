@@ -732,6 +732,21 @@ fn flat_flipbook_icons_show_their_first_frame() {
 }
 
 #[test]
+fn extensionless_invalid_dimensions_skip_optional_model_art() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("head"),
+        b"GIF89a\x00\x00\x01\x00\x00\x00\x00\x3b",
+    )
+    .unwrap();
+    assert!(
+        IconBlocks::model_texture(root.path(), "head")
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
 fn extensionless_high_depth_model_art_uses_the_model_budget() {
     let root = tempfile::tempdir().unwrap();
     let file = root.path().join("head");
