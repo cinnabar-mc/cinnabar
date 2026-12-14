@@ -137,6 +137,7 @@ type ExitHook = Arc<dyn Fn() + Send + Sync>;
 
 /// A registry of unreaped children.
 pub struct Children {
+    escalation: Mutex<()>,
     live: Mutex<Registry>,
 }
 
@@ -170,6 +171,7 @@ pub struct Spawned(Entry);
 impl Children {
     pub const fn new() -> Self {
         Self {
+            escalation: Mutex::new(()),
             live: Mutex::new(Registry {
                 entries: Vec::new(),
                 shutting_down: false,
@@ -266,6 +268,7 @@ impl Children {
             hook();
         }
         let started = Instant::now();
+        let sweep = lock(&self.escalation);
         // A server still starting must be able to register its stop command during escalation.
         let stopping: Vec<Entry> = lock(&self.live)
             .entries
@@ -280,8 +283,11 @@ impl Children {
         // Every sweep observes the same completions, including a concurrent watchdog.
         let finalizers = live.finalizers.clone();
         drop(live);
+        drop(sweep);
+        // Even a save that used its entire budget gets a grace period for its seal.
+        let seal_deadline = Instant::now() + EXIT_GRACE;
         for (done, budget) in finalizers {
-            let _ = done.recv_deadline(started + budget);
+            let _ = done.recv_deadline(seal_deadline.max(started + budget));
         }
     }
 
