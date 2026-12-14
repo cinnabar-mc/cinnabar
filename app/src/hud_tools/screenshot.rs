@@ -314,7 +314,11 @@ mod tests {
             true,
             Default::default(),
         );
-        capture.0.pop().unwrap()(&frame);
+        capture.0.pop().unwrap()(&ScreenshotCaptured {
+            entity: bevy::prelude::Entity::PLACEHOLDER,
+            frame_count: 0,
+            image: frame,
+        });
         let mut result = None;
         test_time::eventually("off-thread image encoding", || {
             result = receiver.try_recv().ok();
