@@ -216,6 +216,14 @@ fn distinct_smithing_batches_preserve_earlier_matches() {
         aux_value: wire::ZigZag32(0),
         stack_size: wire::ZigZag32(1),
     };
+    let data = crate::edit_item_extra(
+        &[],
+        &crate::ItemNbtEdit {
+            custom_name: Some(Some("Stone axe".into())),
+            ..Default::default()
+        },
+    )
+    .unwrap();
     for generation in 0..2u32 {
         let snapshot = catalog.clone();
         let mut queued = Vec::new();
@@ -232,7 +240,7 @@ fn distinct_smithing_batches_preserve_earlier_matches() {
                             result: NetworkItemInstanceDescriptorSerializedData {
                                 id: wire::ZigZag32(11),
                                 stack_size: wire::U16LE(1),
-                                user_data_buffer: vec![0; 10].into(),
+                                user_data_buffer: data.to_vec().into(),
                                 ..Default::default()
                             },
                             tag: "smithing_table".into(),

@@ -3,9 +3,10 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-/// A live snapshot may overlap an entire queued replacement. Allow each generation
-/// three updates' worth of decoded data and station views, plus its index.
-pub const RECIPE_OWNED_BYTES: usize = 2 * (3 * MAX_UPDATE_BYTES + super::catalog::MAX_INDEX_BYTES);
+/// A retained catalog and its queued replacement can each own four full updates.
+/// The snapshot and both sides of an incremental merge also hold separate indexes.
+pub const RECIPE_OWNED_BYTES: usize = 2 * MAX_GENERATION_BYTES + 3 * super::catalog::MAX_VIEW_BYTES;
+const MAX_GENERATION_BYTES: usize = 4 * MAX_UPDATE_BYTES;
 pub(super) const MAX_UPDATE_BYTES: usize = 10 * 1024 * 1024;
 /// Records one update, catalog, identity set or unlock state may hold; byte budgets bind first.
 pub(super) const MAX_RECORDS: usize = 65536;

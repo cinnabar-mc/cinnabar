@@ -29,9 +29,10 @@ struct CatalogEntries {
 /// Conservative allowance for the shared catalog owner, Arc and permit metadata.
 const MERGE_METADATA_BYTES: usize = 128;
 
-/// Each clearing record can add both a numeric entry and a discovery handle.
-pub(super) const MAX_INDEX_BYTES: usize =
-    MAX_RECORDS * (size_of::<Entry>() + size_of::<RecipeIdentityHandle>()) + MERGE_METADATA_BYTES;
+/// An indexed station record keeps a numeric entry, a discovery handle and a screen view.
+pub(super) const MAX_VIEW_BYTES: usize = MAX_RECORDS
+    * (size_of::<Entry>() + size_of::<RecipeIdentityHandle>() + size_of::<ScreenRecipe>())
+    + MERGE_METADATA_BYTES;
 
 /// Admitted wire recipes and their retained lifetime credits.
 #[derive(Debug, Default, Clone)]
