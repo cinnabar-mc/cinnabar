@@ -3,10 +3,8 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-/// Requested recipe-owned allocation policy, not an allocator or total-RSS limit.
-/// Two full updates fit, each with up to 2 MiB of catalog index, so a replacement is admitted
-/// while the update it replaces is in use.
-pub const RECIPE_OWNED_BYTES: usize = 2 * (MAX_UPDATE_BYTES + 2 * 1024 * 1024);
+/// The ledger can hold the old catalog while its replacement acquires its index.
+pub const RECIPE_OWNED_BYTES: usize = 2 * (MAX_UPDATE_BYTES + super::catalog::MAX_INDEX_BYTES);
 pub(super) const MAX_UPDATE_BYTES: usize = 10 * 1024 * 1024;
 /// Records one update, catalog, identity set or unlock state may hold; byte budgets bind first.
 pub(super) const MAX_RECORDS: usize = 65536;

@@ -29,6 +29,10 @@ struct CatalogEntries {
 /// Conservative allowance for the shared catalog owner, Arc and permit metadata.
 const MERGE_METADATA_BYTES: usize = 128;
 
+/// Each clearing record can add both a numeric entry and a discovery handle.
+pub(super) const MAX_INDEX_BYTES: usize =
+    MAX_RECORDS * (size_of::<Entry>() + size_of::<RecipeIdentityHandle>()) + MERGE_METADATA_BYTES;
+
 /// Admitted wire recipes and their retained lifetime credits.
 #[derive(Debug, Default, Clone)]
 pub struct RecipeCatalog {
@@ -214,7 +218,8 @@ impl RecipeCatalog {
             .as_ref()
             .map_or(&empty, |storage| &storage.screen);
         // A station entry retains its batch credit, so a replacement can reuse the decoded vectors.
-        let share_screen = self.storage.is_none() && !batch.screen.recipes.is_empty();
+        let share_screen = self.storage.is_none()
+            && (!batch.screen.recipes.is_empty() || !batch.screen.multi.is_empty());
         let charge = capacity
             .checked_mul(size_of::<Entry>())
             .and_then(|n| {

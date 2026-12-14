@@ -376,10 +376,20 @@ mod tests {
 
     #[test]
     fn large_station_catalog_retains_every_recipe_on_resend() {
-        let recipes = (1..=24_000)
+        check_resend(24_000, 24_000);
+        check_resend(10_000, 42_000);
+    }
+
+    fn check_resend(stations: u32, total: u32) {
+        let recipes = (1..=total)
             .map(|net_id| RecipeFixture {
                 net_id,
-                tag: "stonecutter".into(),
+                tag: if net_id <= stations {
+                    "stonecutter"
+                } else {
+                    "campfire"
+                }
+                .into(),
                 ..RecipeFixture::shapeless(
                     &format!("test:cut_{net_id}"),
                     vec![IngredientFixture::named("minecraft:stone", 0)],
@@ -398,10 +408,10 @@ mod tests {
             assert!(!update.is_unavailable());
             assert!(catalog.apply_with_credits(1, sequence, &update, &owner));
             if sequence == 2 {
-                assert!(previous.screen_recipe(24_000).is_some());
+                assert!(previous.screen_recipe(stations).is_some());
             }
-            assert_eq!(catalog.screen_recipe_entries().len(), 24_000);
-            assert!(catalog.screen_recipe(24_000).is_some());
+            assert_eq!(catalog.screen_recipe_entries().len(), stations as usize);
+            assert!(catalog.screen_recipe(stations).is_some());
         }
     }
 
