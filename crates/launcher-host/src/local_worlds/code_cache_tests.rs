@@ -473,6 +473,15 @@ fn low_memory_only_blocks_below_the_producer_floor() {
 }
 
 #[test]
+fn low_memory_defers_setup_even_when_space_is_also_low() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = new_cache(root.path());
+    let used = cache.prepare(|_| Ok(0), Some(0));
+    assert!(matches!(used.off_reason(), Some(Off::LowMemory { .. })));
+    assert_eq!(read_attempts(&cache.generation()), 0);
+}
+
+#[test]
 fn a_low_memory_launch_runs_uncached_without_spending_an_attempt() {
     let root = tempfile::tempdir().unwrap();
     let cache = new_cache(root.path());

@@ -337,16 +337,16 @@ fn choose(
         tracing::warn!("translated code cache off after {attempts} unsealed generations");
         return Ok(Err(Off::Exhausted(attempts)));
     }
+    if let Some(available) = low_memory(memory) {
+        let needed = PRODUCE_MIN_BYTES;
+        tracing::info!("translated code cache off: {available} bytes available, {needed} needed");
+        return Ok(Err(Off::LowMemory { available, needed }));
+    }
     let needed = (LIMIT_MIB + RESERVE_MIB) << 20;
     let free = available(dir)?;
     if free < needed {
         tracing::info!("translated code cache off: {free} bytes free, {needed} needed");
         return Ok(Err(Off::LowSpace { free, needed }));
-    }
-    if let Some(available) = low_memory(memory) {
-        let needed = PRODUCE_MIN_BYTES;
-        tracing::info!("translated code cache off: {available} bytes available, {needed} needed");
-        return Ok(Err(Off::LowMemory { available, needed }));
     }
     // Counted before launch, so a server that dies with the app still uses its attempt.
     write_private(&dir.join(ATTEMPTS), (attempts + 1).to_string().as_bytes())?;
