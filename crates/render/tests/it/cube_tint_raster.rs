@@ -1,4 +1,5 @@
-//! Uniform cube tints may skip fragment lookup; mixed and swamp grass retain per-block colour.
+//! Cube tints resolve in the vertex stage (uniform records, one-block mixed faces); fragments
+//! only resolve positional uniform swamp grass and invalid records, never the lattice blend.
 use crate::{chunk_constants, gpu_snapshot, material_shader, shader_source, tint_bake_plan};
 use bevy::math::{Mat4, Vec3};
 use gpu_snapshot::{Draw, Gpu};
@@ -213,7 +214,7 @@ fn calls(module: &naga::Module, statement: &naga::Statement, name: &str) -> bool
 }
 
 #[test]
-fn uniform_cube_tints_return_before_fragment_biome_work() {
+fn cube_tints_take_vertex_tint_without_fragment_lattice_blend() {
     let source = shader_source::standalone(include_str!("../../src/chunk.wesl"), &[]);
     let module = naga::front::wgsl::parse_str(&source).unwrap();
     let helper = module
@@ -253,11 +254,19 @@ fn uniform_cube_tints_return_before_fragment_biome_work() {
             .any(|statement| calls(&module, statement, "blended_biome_tint"))
     );
     assert!(
-        helper
+        !helper
             .body
             .iter()
             .any(|statement| calls(&module, statement, "blended_biome_tint")),
-        "mixed records retain the shared blender"
+        "the lattice blend must not be compiled into ordinary fragments"
+    );
+    assert!(
+        helper.body.iter().any(|statement| calls(
+            &module,
+            statement,
+            "positional_uniform_tint_gamma"
+        )),
+        "positional uniform records retain their fragment residue"
     );
     let vertex = module
         .entry_points
@@ -311,7 +320,7 @@ fn enhanced_and_shadow_cube_vertices_do_not_resolve_biome_tint() {
 }
 
 #[test]
-fn uniform_cube_pixels_match_fragment_reference_and_mixed_fallback() {
+fn cube_pixels_match_fragment_reference_except_wide_mixed_faces() {
     render_fixture(false);
 }
 
@@ -492,67 +501,141 @@ impl Fixture {
     }
 }
 
-/// Checks either exact old pixels or observable admission without requiring the new varying in both.
+/// Checks reference pixels per record row, or observable admission without requiring the new varying in both.
 fn render_fixture(cache_admission: bool) {
-    let Some(gpu) = Gpu::for_fixture("uniform cube tint raster") else {
+    let Some(mut gpu) = Gpu::for_fixture("uniform cube tint raster") else {
         return;
     };
-    let fixture = Fixture::new(gpu, [16, 8]);
-    let gpu = &fixture.gpu;
-    let bindings = fixture.bindings(LIGHTMAP_BINDING);
-    let draw = |fragment| Draw {
-        fragment,
-        vertices: 0..CASES as u32 * 6,
-        bindings: &bindings,
-        blend: None,
-        write_depth: true,
-    };
-    let reference = source(true);
-    let candidate = source(false);
     if !cache_admission {
-        for fragment in ["fragment", "fragment_solid"] {
-            let expected = gpu.render_srgb(&reference, "tint_cube_vertex", &[draw(fragment)]);
-            let actual = gpu.render_srgb(&candidate, "tint_cube_vertex", &[draw(fragment)]);
-            let mismatched = expected
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .zip(actual.as_chunks::<4>().0.iter())
-                .filter(|(left, right)| left != right)
-                .count();
-            assert_eq!(
-                mismatched, 0,
-                "{fragment}: cached and per-fragment tint must be identical"
-            );
-            assert!(
-                actual
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .any(|pixel| pixel != &actual[..4]),
-                "fixture must draw coloured terrain"
-            );
+        // Wide faces take the fragment residue; one-block faces, the vertex blend mixed records mesh as.
+        for extent in [[16, 8], [1, 1]] {
+            let fixture = Fixture::new(gpu, extent);
+            match_fragment_reference(&fixture, extent != [1, 1]);
+            gpu = fixture.gpu;
         }
         return;
     }
+    let fixture = Fixture::new(gpu, [16, 8]);
+    let gpu = &fixture.gpu;
+    let bindings = fixture.bindings(LIGHTMAP_BINDING);
     let markers = gpu.render_srgb(
-        &format!("{candidate}\n{MARKER}"),
+        &format!("{}\n{MARKER}", source(false)),
         "tint_cube_vertex",
-        &[draw("cache_marker")],
+        &[draw(&bindings, "cache_marker")],
     );
-    let side = gpu_snapshot::SNAPSHOT_SIDE as usize;
     for case in 0..CASES {
         let row = case / COLUMNS;
         let column = case % COLUMNS;
-        let offset = (((row * 2 + 1) * side / (ROWS * 2)) * side
-            + (column * 2 + 1) * side / (COLUMNS * 2))
-            * 4;
         let cached = row == 0 || (row == 1 && column >= 2) || row == 4;
         assert_eq!(
-            markers[offset + 3],
+            markers[cell_centre(case) + 3],
             if cached { 255 } else { 0 },
             "case {case}: uniform admission and fallback"
         );
+    }
+}
+
+/// Byte offset of the pixel at the centre of `case`'s cell.
+fn cell_centre(case: usize) -> usize {
+    let side = gpu_snapshot::SNAPSHOT_SIDE as usize;
+    let row = case / COLUMNS;
+    let column = case % COLUMNS;
+    (((row * 2 + 1) * side / (ROWS * 2)) * side + (column * 2 + 1) * side / (COLUMNS * 2)) * 4
+}
+
+/// Byte offsets of the pixels whose centres lie in the middle 80% of `case`'s cell on each axis.
+fn cell_interior(case: usize) -> impl Iterator<Item = usize> {
+    let side = gpu_snapshot::SNAPSHOT_SIDE as usize;
+    let inside = move |pixel: usize, cells: usize, cell: usize| {
+        let at = (pixel as f32 + 0.5) * cells as f32 / side as f32 - cell as f32;
+        (0.1..0.9).contains(&at)
+    };
+    (0..side * side)
+        .filter(move |pixel| {
+            inside(pixel % side, COLUMNS, case % COLUMNS)
+                && inside(pixel / side, ROWS, case / COLUMNS)
+        })
+        .map(|pixel| pixel * 4)
+}
+
+/// Every fixture quad drawn through `fragment` with `bindings`.
+fn draw<'a>(bindings: &'a [wgpu::BindGroupEntry<'a>], fragment: &'a str) -> Draw<'a> {
+    Draw {
+        fragment,
+        vertices: 0..CASES as u32 * 6,
+        bindings,
+        blend: None,
+        write_depth: true,
+    }
+}
+
+/// Requires every record row to draw the per-fragment reference pixels, except that wide mixed
+/// faces, which the mesher never emits, must differ when `wide`.
+fn match_fragment_reference(fixture: &Fixture, wide: bool) {
+    let gpu = &fixture.gpu;
+    let bindings = fixture.bindings(LIGHTMAP_BINDING);
+    let reference = source(true);
+    let candidate = source(false);
+    for fragment in ["fragment", "fragment_solid"] {
+        let expected =
+            gpu.render_srgb(&reference, "tint_cube_vertex", &[draw(&bindings, fragment)]);
+        let actual = gpu.render_srgb(&candidate, "tint_cube_vertex", &[draw(&bindings, fragment)]);
+        assert!(
+            actual
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel != &actual[..4]),
+            "fixture must draw coloured terrain"
+        );
+        if !wide {
+            // The identity view puts some face edges along the view ray, so seam seals reach
+            // 1/64 block into the neighbour the reference samples; compare each face's interior.
+            for case in 0..CASES {
+                let pixels: Vec<_> = cell_interior(case)
+                    .map(|at| (&expected[at..at + 4], &actual[at..at + 4]))
+                    .collect();
+                // Cutout texels alternate, so a fully discarded interior would draw one colour.
+                assert!(
+                    pixels.iter().any(|(_, pixel)| pixel != &pixels[0].1),
+                    "{fragment}: one-block case {case} must draw visible texels"
+                );
+                assert!(
+                    pixels.iter().all(|(left, right)| left == right),
+                    "{fragment}: one-block case {case} must match the fragment reference"
+                );
+            }
+            continue;
+        }
+        // Rows are the fixture records in order: normal uniform, swamp uniform, mixed,
+        // invalid magic, out-of-range uniform index, absent record.
+        let side = gpu_snapshot::SNAPSHOT_SIDE as usize;
+        let mut mismatched_by_row = [0usize; ROWS];
+        for (pixel, (left, right)) in expected
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(actual.as_chunks::<4>().0.iter())
+            .enumerate()
+        {
+            if left != right {
+                // Pixel centres own the fractional cell bands, as in the marker sampling.
+                mismatched_by_row[((pixel / side * 2 + 1) * ROWS) / (2 * side)] += 1;
+            }
+        }
+        for (row, mismatched) in mismatched_by_row.iter().enumerate() {
+            if row == 2 {
+                assert!(
+                    *mismatched > 0,
+                    "{fragment}: wide mixed faces must drop the fragment blend"
+                );
+            } else {
+                assert_eq!(
+                    *mismatched, 0,
+                    "{fragment}: row {row} tint must match the fragment reference"
+                );
+            }
+        }
     }
 }
 
