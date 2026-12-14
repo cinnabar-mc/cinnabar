@@ -196,7 +196,10 @@ pub(super) fn font(runtime: &UiPresentationRuntime) -> Arc<assets::RuntimeFontCa
             named.extend(runtime.base_font.named_fonts().clone());
             // Empty cells on sparse sheets must not shadow a named face's fallback.
             glyphs.retain(|glyph| {
-                glyph.metrics.codepoint.is_whitespace() || !glyph.draw_size_64.contains(&0)
+                let ch = glyph.metrics.codepoint;
+                !glyph.draw_size_64.contains(&0)
+                    || (glyph.metrics.advance_64 > 0
+                        && (ch.is_whitespace() || assets::is_private_use_glyph(ch)))
             });
             let sheets = Arc::new(
                 runtime
