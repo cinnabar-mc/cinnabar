@@ -29,6 +29,8 @@ pub struct GlyphSheet {
 /// for a blank cell.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CellGlyph {
+    /// The font declares this character even when its raster is empty.
+    pub authored: bool,
     pub codepoint: char,
     pub size: [u32; 2],
     pub rgba8: Box<[u8]>,
@@ -101,6 +103,7 @@ pub fn extract_cells(sheet: &GlyphSheet) -> Vec<CellGlyph> {
         }
         if right == 0 {
             cells.push(CellGlyph {
+                authored: false,
                 codepoint,
                 size: [0, 0],
                 rgba8: Box::default(),
@@ -120,6 +123,7 @@ pub fn extract_cells(sheet: &GlyphSheet) -> Vec<CellGlyph> {
         let offset_64 = (LINE * 64 - i64::from(cell_h) * texel_64) / 2 + i64::from(top) * texel_64;
         let bearing_y = ((-ASCENT * 64 + offset_64 + 32).div_euclid(64)) as i16;
         cells.push(CellGlyph {
+            authored: false,
             codepoint,
             size: [width, height],
             rgba8: rgba8.into(),
@@ -329,6 +333,7 @@ mod tests {
 
     fn raster(codepoint: char, size: [u32; 2], color: u8) -> CellGlyph {
         CellGlyph {
+            authored: false,
             codepoint,
             size,
             rgba8: [color, 40, 80, 255]

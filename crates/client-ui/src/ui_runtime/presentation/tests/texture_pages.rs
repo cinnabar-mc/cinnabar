@@ -654,6 +654,7 @@ fn startup_named_font_survives_session_alias_updates_without_changing_default_me
     assert_eq!(alias.page, 1);
     let textures = Arc::clone(&presentation.textures);
     let cell = assets::CellGlyph {
+        authored: false,
         codepoint: 'A',
         size: [1, 1],
         rgba8: vec![128; 4].into(),
@@ -1004,6 +1005,7 @@ fn startup_faces_draw_pack_sheet_glyphs_before_their_shipped_fallback() {
     );
     let mut presentation = UiPresentationRuntime::new(startup).unwrap();
     let cell = assets::CellGlyph {
+        authored: false,
         codepoint: icon,
         size: [8, 8],
         rgba8: vec![255; 8 * 8 * 4].into(),
@@ -1012,6 +1014,7 @@ fn startup_faces_draw_pack_sheet_glyphs_before_their_shipped_fallback() {
         draw_size_64: [8 * 64, 8 * 64],
     };
     let empty = assets::CellGlyph {
+        authored: false,
         codepoint: '中',
         size: [0, 0],
         rgba8: Box::default(),
@@ -1020,6 +1023,7 @@ fn startup_faces_draw_pack_sheet_glyphs_before_their_shipped_fallback() {
         draw_size_64: [0, 0],
     };
     let spacing = assets::CellGlyph {
+        authored: false,
         codepoint: '≥',
         size: [0, 0],
         rgba8: Box::default(),
@@ -1028,7 +1032,8 @@ fn startup_faces_draw_pack_sheet_glyphs_before_their_shipped_fallback() {
         draw_size_64: [0, 0],
     };
     let spacer = assets::CellGlyph {
-        codepoint: '\u{e100}',
+        authored: true,
+        codepoint: '\u{2800}',
         ..spacing.clone()
     };
     let gap = assets::CellGlyph {
@@ -1061,9 +1066,10 @@ fn startup_faces_draw_pack_sheet_glyphs_before_their_shipped_fallback() {
     let smooth = presentation.font.font_named("smooth");
     assert_eq!(
         smooth.glyph_source('\u{3000}').unwrap().1.advance_64,
-        space.metrics.advance_64
+        assets::texel_size_64(0, 1) as i16
     );
-    assert_eq!(smooth.glyph_source('\u{e100}').unwrap().1.advance_64, 64);
+    assert_eq!(smooth.glyph_source('\u{3000}').unwrap().1.uv, [0; 4]);
+    assert_eq!(smooth.glyph_source('\u{2800}').unwrap().1.advance_64, 64);
     assert_eq!(fallback_glyph.page, ideograph.metrics.page);
     assert_eq!(fallback_glyph.advance_64, ideograph.metrics.advance_64);
     assert_eq!(
@@ -1083,6 +1089,7 @@ fn pack_font_named_noto_sans_is_not_shadowed_by_the_shipped_smooth_face() {
     );
     let mut presentation = UiPresentationRuntime::new(startup).unwrap();
     let cell = assets::CellGlyph {
+        authored: false,
         codepoint: 'A',
         size: [4, 4],
         rgba8: vec![200; 4 * 4 * 4].into(),

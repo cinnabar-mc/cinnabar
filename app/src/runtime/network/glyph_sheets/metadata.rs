@@ -122,6 +122,7 @@ fn outline(view: &LayeredPackView, entry: &Value) -> Option<Vec<CellGlyph>> {
         }
         let (metrics, pixels) = font.rasterize(codepoint, size);
         cells.push(CellGlyph {
+            authored: true,
             codepoint,
             size: [metrics.width as u32, metrics.height as u32],
             rgba8: pixels

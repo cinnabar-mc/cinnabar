@@ -162,11 +162,7 @@ pub(super) fn observe(
 /// Reconstructs current server fonts and the private alias without moving atlas ownership.
 pub(super) fn font(runtime: &UiPresentationRuntime) -> Arc<assets::RuntimeFontCatalog> {
     let first_page = runtime.textures.dynamic_start() + FIRST_GLYPH_PAGE;
-    let prepared = runtime
-        .session_glyphs
-        .source
-        .as_ref()
-        .map(|sheets| sheets.prepared());
+    let prepared = runtime.session_glyphs.source.as_ref();
     let shifted = |glyphs: &[assets::SheetGlyph]| {
         glyphs
             .iter()
@@ -179,7 +175,8 @@ pub(super) fn font(runtime: &UiPresentationRuntime) -> Arc<assets::RuntimeFontCa
     };
     let font = prepared.map_or_else(
         || runtime.base_font.clone(),
-        |atlas| {
+        |source| {
+            let atlas = source.prepared();
             let mut glyphs = shifted(&atlas.glyphs);
             let default = runtime.base_font.with_glyphs(&glyphs, |_| true);
             let mut named: std::collections::BTreeMap<_, _> = atlas
@@ -194,12 +191,23 @@ pub(super) fn font(runtime: &UiPresentationRuntime) -> Arc<assets::RuntimeFontCa
                 .collect();
             // Immutable carrier aliases keep their own pages across server glyph updates.
             named.extend(runtime.base_font.named_fonts().clone());
-            // Empty cells on sparse sheets must not shadow a named face's fallback.
-            glyphs.retain(|glyph| {
+            // Bitmap holes fall through. An outline font may intentionally provide only spacing.
+            let authored: std::collections::BTreeSet<_> = source
+                .cells()
+                .iter()
+                .filter(|cell| cell.authored && cell.draw_size_64.contains(&0))
+                .map(|cell| cell.codepoint)
+                .collect();
+            glyphs.retain_mut(|glyph| {
                 let ch = glyph.metrics.codepoint;
-                !glyph.draw_size_64.contains(&0)
-                    || (glyph.metrics.advance_64 > 0
-                        && (ch.is_whitespace() || assets::is_private_use_glyph(ch)))
+                if !glyph.draw_size_64.contains(&0) || authored.contains(&ch) {
+                    return true;
+                }
+                if ch == '\u{3000}' {
+                    glyph.metrics.advance_64 = assets::texel_size_64(0, 1) as i16;
+                    return true;
+                }
+                ch.is_whitespace() && glyph.metrics.advance_64 > 0
             });
             let sheets = Arc::new(
                 runtime
