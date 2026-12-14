@@ -604,3 +604,44 @@ fn session_menu_bindings_keep_their_existing_root_families() {
         );
     }
 }
+
+#[test]
+fn account_buttons_route_saved_accounts_to_the_picker() {
+    let mut shown = view(MenuScreen::Settings);
+    shown.over_world = false;
+    assert_eq!(
+        action_for(
+            &shown,
+            &region(HitKind::Button, Some("button.switch_accounts"))
+        ),
+        Some(MenuAction::OpenAccounts)
+    );
+    assert_eq!(
+        action_for(&shown, &region(HitKind::Button, Some("sign_in_button"))),
+        Some(MenuAction::StartSignIn)
+    );
+
+    shown.screen = MenuScreen::Home;
+    assert_eq!(
+        action_for(&shown, &region(HitKind::Button, Some("button.signin"))),
+        Some(MenuAction::StartSignIn)
+    );
+
+    shown
+        .feeds
+        .accounts
+        .push(launcher::accounts::AccountProfile {
+            id: "1".into(),
+            gamertag: "One".into(),
+            picture_path: None,
+        });
+    assert_eq!(
+        action_for(&shown, &region(HitKind::Button, Some("button.signin"))),
+        Some(MenuAction::OpenAccounts)
+    );
+    shown.screen = MenuScreen::Settings;
+    assert_eq!(
+        action_for(&shown, &region(HitKind::Button, Some("sign_in_button"))),
+        Some(MenuAction::OpenAccounts)
+    );
+}

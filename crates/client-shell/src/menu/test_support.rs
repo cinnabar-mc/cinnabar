@@ -23,6 +23,15 @@ pub fn request_disconnect(menu: &mut MenuRuntime) {
     menu.intents.disconnect = true;
 }
 
+/// Holds or releases a settings slider's thumb without laying out the settings screen.
+pub fn hold_settings_slider(menu: &mut MenuRuntime, held: bool) {
+    menu.settings.slider_pointer = held.then_some(launcher::menu::view::SettingsSliderPointer {
+        option: launcher::menu::settings_options::SettingId::MaxFramerate.index() as u16,
+        fraction: 0.5,
+        mouse_input: false,
+    });
+}
+
 /// Reports the menu's local-world lifecycle flags to session fixtures.
 pub fn local_world_state(menu: &MenuRuntime) -> (bool, bool) {
     (menu.local_world_active, menu.local_world_joined)

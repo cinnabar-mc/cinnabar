@@ -25,7 +25,7 @@ fn spawn_kind(world: &mut World, z: f32, kind: protocol::ActorKind) {
 }
 
 /// Commits new actor geometry without changing the already retained frame observation.
-fn spawn_without_pick(world: &mut World, z: f32, kind: protocol::ActorKind) {
+pub(super) fn spawn_without_pick(world: &mut World, z: f32, kind: protocol::ActorKind) {
     {
         let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
         let stream = client.stream.as_mut().unwrap();
@@ -510,31 +510,32 @@ fn a_retained_actor_hit_keeps_the_strict_radius_adjusted_reach_cap() {
     }
 }
 
+/// Commits the removal of the fixture actor.
+pub(super) fn remove(world: &mut World) {
+    let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
+    let stream = client.stream.as_mut().unwrap();
+    let sequence = stream.committed_sequence() + 1;
+    stream
+        .submit(
+            sequence,
+            protocol::WorldEvent::Actor(protocol::ActorEvent::Remove(protocol::ActorRemoveEvent {
+                dimension: 0,
+                unique_id: 99,
+            })),
+        )
+        .unwrap();
+    test_time::eventually("old picked actor removed", || {
+        stream.poll([4.5, 2.620_01, 8.5], 0);
+        stream.committed_sequence() >= sequence
+    });
+}
+
 /// A runtime ID reused after removal cannot inherit an earlier actor's saved point.
 #[test]
 fn a_retained_actor_pick_cannot_target_a_replacement_lifetime() {
     let (mut world, mut captured) = fixture();
     spawn(&mut world, 7.5);
-    {
-        let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
-        let sequence = stream.committed_sequence() + 1;
-        stream
-            .submit(
-                sequence,
-                protocol::WorldEvent::Actor(protocol::ActorEvent::Remove(
-                    protocol::ActorRemoveEvent {
-                        dimension: 0,
-                        unique_id: 99,
-                    },
-                )),
-            )
-            .unwrap();
-        test_time::eventually("old picked actor removed", || {
-            stream.poll([4.5, 2.620_01, 8.5], 0);
-            stream.committed_sequence() >= sequence
-        });
-    }
+    remove(&mut world);
     spawn_without_pick(
         &mut world,
         1.5,

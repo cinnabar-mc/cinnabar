@@ -1,4 +1,4 @@
-//! Platform keyboard requests and window obstruction geometry.
+//! Platform keyboard requests, window obstruction geometry and display refresh.
 
 use std::collections::HashSet;
 
@@ -132,6 +132,25 @@ pub(crate) fn update_safe_area(
             },
         );
         crate::ui_resources::update(&mut presentation, |view| view.set_safe_area(safe));
+    }
+}
+
+/// The activity display's current refresh rate, which winit does not report on Android; other
+/// platforms return `None`.
+pub fn display_refresh_millihertz() -> Option<u32> {
+    #[cfg(target_os = "android")]
+    {
+        crate::mobile_input::android::with_activity(|env, activity| {
+            env.call_method(activity, "displayRefreshMillihertz", "()I", &[])?
+                .i()
+        })
+        .inspect_err(|error| warn_once!("Android display refresh rate is unavailable: {error}"))
+        .ok()
+        .and_then(|millihertz| u32::try_from(millihertz).ok())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        None
     }
 }
 

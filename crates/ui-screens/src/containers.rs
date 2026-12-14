@@ -608,14 +608,21 @@ impl ScreenCache {
     }
 }
 
-/// A stack's hover text: its name, then each lore line after `\n§5§o`, as
-/// `ItemStackBase::getFormattedHovertext` appends them. Server packs read lore out of this text.
-fn hover_text(mut name: String, extra_data: &[u8]) -> String {
-    for line in protocol::item_display(extra_data).lore {
-        name.push_str("\n§5§o");
-        name.push_str(&line);
+/// A stack's hover text: its custom name or its item's entry in `names`, then each lore line
+/// after `\n§5§o`, as `ItemStackBase::getFormattedHovertext` appends them. Server packs read
+/// lore out of this text.
+pub(crate) fn hover_text(
+    names: &std::collections::HashMap<(i32, u32), Arc<str>>,
+    stack: &NetworkItemStack,
+) -> String {
+    let mut text = protocol::item_custom_name(&stack.extra_data)
+        .or_else(|| names.get(&(stack.network_id, stack.metadata)).cloned())
+        .map_or_else(String::new, |name| name.to_string());
+    for line in protocol::item_display(&stack.extra_data).lore {
+        text.push_str("\n§5§o");
+        text.push_str(&line);
     }
-    name
+    text
 }
 
 /// Builds collections with one icon-table entry per cell, keeping later bindings stable.
@@ -646,13 +653,7 @@ impl Cells<'_> {
             item = item.with("#item_renderer_data", Scalar::Num(index as f64));
         }
         let count = stack.map_or(0, |stack| stack.count);
-        let name = stack
-            .and_then(|stack| {
-                protocol::item_custom_name(&stack.extra_data)
-                    .or_else(|| self.names.get(&(stack.network_id, stack.metadata)).cloned())
-            })
-            .map_or_else(String::new, |name| name.to_string());
-        let hover = stack.map_or_else(String::new, |stack| hover_text(name, &stack.extra_data));
+        let hover = stack.map_or_else(String::new, |stack| hover_text(self.names, stack));
         item.with(
             "#inventory_stack_count",
             Scalar::Text(if count > 1 {
@@ -776,7 +777,14 @@ pub fn screen_data(
                 .map(|index| {
                     let slot = first + index as u8;
                     match ledger.target_stack(InventoryTarget::Craft(slot)) {
-                        Some(stack) => cells.cell(Some(stack), icon(index), None),
+                        Some(stack) => {
+                            let bar = frame
+                                .ui_durability
+                                .get(usize::from(slot))
+                                .copied()
+                                .flatten();
+                            cells.cell(Some(stack), icon(index), bar)
+                        }
                         None => match ledger.crafting_ghost_stack(slot) {
                             Some(ghost) => ghost_cell(cells.cell(Some(ghost), icon(index), None)),
                             None => cells.cell(None, icon(index), None),
@@ -849,6 +857,8 @@ pub fn screen_data(
 
 #[cfg(test)]
 mod auto_place_tests;
+#[cfg(test)]
+mod crafting_grid_tests;
 #[cfg(test)]
 mod empty_cells_tests;
 #[cfg(test)]

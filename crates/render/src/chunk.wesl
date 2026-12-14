@@ -4,7 +4,7 @@ import render::material::{MaterialGpu, materials, positional_material_id, textur
 @if(ENHANCED_SHADOW)
 import render::enhanced::caster::caster_clip;
 import bevy_render::view::View;
-import render::biome_tint::{blended_biome_tint, blended_biome_tint_gamma, uniform_biome_tint_gamma};
+import render::biome_tint::{blended_biome_tint, blended_biome_tint_gamma, positional_uniform_tint_gamma, uniform_biome_tint_gamma};
 import render::world_projection::{section_camera_offset, camera_offset_clip};
 import render::lighting::{light_ao_factor, light_colour, lit_colour, material_ambient_occlusion, material_face_shade, point_lit_terrain_light_colour, tint_to_gamma, tint_to_linear, terrain_light_levels};
 @if(ALPHA_TO_COVERAGE)
@@ -862,7 +862,7 @@ fn sample_cube_texture(in: VertexOutput, uv_dx: vec2<f32>, uv_dy: vec2<f32>) -> 
     return sampled;
 }
 
-// Mixed records and position-noise grass keep their original per-block fragment lookup.
+// Mixed records mesh one-block faces the vertex blend owns, so fragments skip the lattice.
 @if(!ENHANCED)
 fn ordinary_cube_tint_gamma(@if(!ENHANCED)
 in: VertexOutput) -> vec3<f32> {
@@ -870,7 +870,7 @@ in: VertexOutput) -> vec3<f32> {
     var tint_gamma = vec3(1.0);
     let tint_kind = in.material_flags & 0x30u;
     if (tint_kind != 0u) {
-        tint_gamma = blended_biome_tint_gamma(
+        tint_gamma = positional_uniform_tint_gamma(
             tint_kind,
             in.material_flags,
             in.biome_record,

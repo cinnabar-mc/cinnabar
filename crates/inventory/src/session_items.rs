@@ -166,6 +166,13 @@ fn resolve(
     } else {
         pinned_fact.copied().unwrap_or_default()
     };
+    // Bedrock keeps its native item, offhand permission included, unless the entry is data-driven.
+    if entry.version != ItemRegistryVersion::DataDriven
+        && let Some(pinned_fact) = pinned_fact
+    {
+        fact.allow_off_hand = pinned_fact.allow_off_hand;
+        fact.offhand_provisional = pinned_fact.offhand_provisional;
+    }
     fact.max_stack_size = super::inventory_ledger::registry::entry_capacity_with_base(
         entry,
         pinned_fact.and_then(|fact| fact.max_stack_size),

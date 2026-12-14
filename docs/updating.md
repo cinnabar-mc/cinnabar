@@ -100,7 +100,7 @@ must sign the correct channel and a positive build number. The release signer ac
 `GITHUB_RUN_NUMBER`.
 
 The Publish job declares the protected `release` environment. Its `CINNABAR_UPDATE_SIGNING_KEY`
-is an environment secret limited to `dev` and `v*` tags; `UPDATE_TRUSTED_KEYS` is a repository
+is an environment secret limited to `main` and `v*` tags; `UPDATE_TRUSTED_KEYS` is a repository
 variable compiled into the clients. Both are configured; the first signed publication remains pending.
 After the release is published, the Publish job posts its channel and version to the Cinnabar API's
 `/v1/releases` with `CINNABAR_API_RELEASE_HOOK_SECRET`; a failed notice only warns.

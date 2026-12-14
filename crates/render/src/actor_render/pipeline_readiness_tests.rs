@@ -44,6 +44,30 @@ fn multisampled_views_prepare_performance_actor_materials_before_switching() {
     );
 }
 
+/// A draw whose pipeline was never requested is skipped, which would leave water in the hull.
+#[test]
+fn the_boat_water_hole_prepares_the_pipeline_its_closing_draw_uses() {
+    let hole = assets::facts::pack::rules()
+        .material_state("water_hole")
+        .unwrap()
+        .definition()
+        .render_state();
+    let (mut app, _) = crate::queue_review_support::app();
+    let world = app.world_mut();
+    world.init_resource::<ActorPipeline>();
+    world.resource_scope(|world, mut pipeline: Mut<ActorPipeline>| {
+        let cache = world.resource::<PipelineCache>();
+        pipeline.prewarm(cache, Msaa::Off, false, false).unwrap();
+        let word = assets::EntityRenderMaterial::Default.word(Some(Default::default()))
+            | crate::actor::material::CLOSING_MASK;
+        assert!(
+            pipeline
+                .draw_variant(Msaa::Off, false, false, word, hole)
+                .is_some()
+        );
+    });
+}
+
 #[test]
 fn readiness_polls_each_raster_contract_once_and_observes_reload() {
     let (mut app, _) = crate::queue_review_support::app();

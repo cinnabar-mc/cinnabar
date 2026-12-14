@@ -326,6 +326,8 @@ members use confirmed despawns rather than candidate absence, and publication us
 resource revisions and allocation identity without mesh or shader content comparisons. Decision-exporting instances
 remain synchronous. The new deterministic regressions have not been executed. Revocation is distinct
 from quarantine, so unrelated registration changes do not restart trapped guests.
+A connected server's policy can stop a mod by stable ID for that connection; clearing it
+restarts only the mods it stopped. Its offline regressions pass; live acceptance is pending.
 These extension changes close no vanilla parity gate. Their native execution and visual
 acceptance remain incomplete until CI and owner review, as recorded in `plan.md`.
 

@@ -21,10 +21,10 @@ For PR work, run `cargo check --tests -p <touched-crate>`, push, and open the PR
 CI and code review are the merge gate and run in parallel. Do not repeat clippy,
 nextest, or `verify-affected` locally on top of PR CI.
 
-Before an authorized direct push to `dev`, run:
+Before an authorized direct push to `main`, run:
 
 ```sh
-cargo run -p devtool --locked -- verify-affected --base origin/dev
+cargo run -p devtool --locked -- verify-affected --base origin/main
 ```
 
 Read the command's exit status; a finished background job does not mean a passing
@@ -50,8 +50,8 @@ the affected crates that declare the platform, with only the client's library te
 runs catch platform-only breakage reached through another crate's API. Packaging,
 physics-bootstrap, and PowerShell-harness jobs run when their inputs change.
 
-The full three-platform matrix runs on `dev` every six hours and can be requested
-with `gh workflow run ci.yml --ref <branch>`. `ci-cache.yml` tests `dev` on Linux
+The full three-platform matrix runs on `main` every six hours and can be requested
+with `gh workflow run ci.yml --ref <branch>`. `ci-cache.yml` tests `main` on Linux
 hourly. Fix failing scheduled checks promptly.
 
 ### Offloaded checks
@@ -63,7 +63,7 @@ hosted runner:
 gh workflow run offload.yml --ref <branch> -f command='cargo nextest run --workspace -E "package(render-scene)" --locked'
 ```
 
-`offload.yml` restores `dev`'s CI caches, never saves one, and prints the command's output and
+`offload.yml` restores `main`'s CI caches, never saves one, and prints the command's output and
 exit status between `=== offload begin ===` and `=== offload exit N ===` in the job log. `-f os=`
 selects `windows-latest` or `macos-latest`. A run takes a few minutes to start and builds on a
 small runner, so quick rechecks stay local; `--workspace` forms reuse the cache best. The
@@ -84,7 +84,7 @@ during the build prevents saving artifacts against the wrong input snapshot.
 Directories with untracked inputs keep their current timestamps.
 
 Cache keys separate OS, architecture, compiler settings, and CI/release profiles.
-Each run gets a new key with a compatible fallback. Only runs on `dev`
+Each run gets a new key with a compatible fallback. Only runs on `main`
 save caches; PR and tag runs restore them. Go workflows use `stable`, with the
 resolved compiler version included in cache keys. Go uses the same restore/save
 ownership, without timestamp restoration.

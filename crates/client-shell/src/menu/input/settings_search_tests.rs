@@ -30,6 +30,7 @@ fn search_result_slider_releases_text_input_before_keyboard_adjustment() {
                     true,
                     true,
                     false,
+                    false,
                 );
                 assert_eq!(menu.settings_input.slider_drag, Some(index));
             }

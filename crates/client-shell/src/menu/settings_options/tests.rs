@@ -25,8 +25,17 @@ fn server_list_actions_save_preferences_without_changing_selection_or_gameplay()
     use launcher::menu::server_list::{ServerGroup, ServerListAction};
     use {crate::menu::MenuRuntime, launcher::menu::MenuAction};
     let mut menu = MenuRuntime::new(true, 2, "Server list test".into());
+    menu.featured.push(launcher::menu::MenuServerCard {
+        name: "Catalog".into(),
+        address: "catalog.test".into(),
+        caption: String::new(),
+        image_path: String::new(),
+        icon: None,
+    });
     menu.feeds.select_saved(2);
     menu.settings_apply = false;
+    menu.activate(MenuAction::ToggleCatalogPin(menu.featured.len() - 1));
+    assert!(menu.settings_dirty);
     menu.activate(MenuAction::ServerList(ServerListAction::Toggle(
         ServerGroup::Featured,
     )));
@@ -41,6 +50,7 @@ fn server_list_actions_save_preferences_without_changing_selection_or_gameplay()
     assert!(!menu.settings_dirty);
     menu.flush_user_settings().unwrap();
     let saved = SettingsOptions::load(&menu.config_path.with_file_name(SETTINGS_FILE));
+    assert!(saved.server_list().catalog_pinned("catalog.test"));
     assert!(saved.server_list().collapsed(ServerGroup::Featured));
     assert_eq!(
         saved.server_list().order(),

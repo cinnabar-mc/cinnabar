@@ -70,6 +70,10 @@ pub use glint::{
     LEGACY_COMBAT_MATERIAL_FLAG, legacy_glint_uv,
 };
 
+/// The layer of an actor's closing depth-only draw, such as a boat's water hole. The renderer
+/// draws it after all opaque geometry and before water.
+pub const ACTOR_LAYER_CLOSING_MASK: u8 = u8::MAX;
+
 pub use frame::{
     ACTOR_BONE_MATRIX_BYTES, ACTOR_GPU_INSTANCE_WORDS, ACTOR_LAYER_BODY, ACTOR_LAYER_FLAME,
     ACTOR_LAYER_SKIN_BASE, ActorDrawManifestEntry, ActorGpuInstance, ActorMaterial,

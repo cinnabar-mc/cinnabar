@@ -312,6 +312,12 @@ impl MovePlayerMode {
     pub const fn is_teleport(self) -> bool {
         matches!(self, Self::Teleport)
     }
+
+    /// Whether the move only turns the player and leaves every spatial state alone.
+    #[must_use]
+    pub const fn is_rotation_only(self) -> bool {
+        matches!(self, Self::Rotation)
+    }
 }
 
 impl From<MovePlayerPacketPositionMode> for MovePlayerMode {
@@ -507,6 +513,8 @@ pub enum WorldEvent {
     /// Advertised vertical definitions admitted by the session's world authority.
     DimensionHeights(Vec<super::DimensionHeightDiagnostic>),
     Experience(crate::ExperienceMessage),
+    /// A complete snapshot, committed only when its revision is newer.
+    ServerPolicy(crate::ServerPolicy),
     Abilities(crate::AbilitiesUpdate),
     BiomeDefinitions(BiomeDefinitionsEvent),
     LevelChunk(LevelChunkEvent),

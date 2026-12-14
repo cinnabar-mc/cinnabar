@@ -180,6 +180,10 @@ impl WorldStream {
     pub fn take_committed_controls(&mut self) -> Vec<CommittedControlEvent> {
         self.authority.take_committed_controls()
     }
+    /// Drains the mods disabled by any server policy committed since the last call.
+    pub fn take_disabled_mods(&mut self) -> std::collections::BTreeSet<String> {
+        self.authority.take_disabled_mods()
+    }
     pub fn take_committed_ui(&mut self) -> Vec<CommittedUiEvent> {
         self.authority.take_committed_ui()
     }
