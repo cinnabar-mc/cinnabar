@@ -269,3 +269,17 @@ fn distinct_smithing_batches_preserve_earlier_matches() {
     }
     assert_eq!(catalog.screen_recipe(1).unwrap().ingredients.len(), 3);
 }
+
+/// Full overlapping refreshes reserve both indexes before dropping duplicate IDs.
+#[test]
+fn a_queued_refresh_has_space_for_all_three_pre_deduplication_views() {
+    let owner = Credits::isolated(RECIPE_OWNED_BYTES);
+    let _updates = owner.reserve(8 * MAX_UPDATE_BYTES).unwrap();
+    let entries = MAX_RECORDS * 2;
+    let view = entries * (size_of::<Entry>() + size_of::<RecipeIdentityHandle>())
+        + MAX_RECORDS * size_of::<ScreenRecipe>()
+        + MERGE_METADATA_BYTES;
+    let _snapshot = owner.reserve(view).unwrap();
+    let _partial = owner.reserve(view).unwrap();
+    assert!(owner.reserve(view).is_some());
+}
