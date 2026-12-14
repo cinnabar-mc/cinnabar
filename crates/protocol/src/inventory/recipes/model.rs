@@ -124,15 +124,16 @@ impl Recipe {
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::inventory) struct Record {
     pub(in crate::inventory) id: u32,
-    pub(in crate::inventory) recipe: Option<Recipe>,
-    pub(super) identity_index: Option<usize>,
+    // Station recipes and tombstones share this index but need no crafting grid.
+    pub(in crate::inventory) recipe: Option<Box<Recipe>>,
+    pub(super) identity_index: Option<u32>,
 }
 
 /// Decoded crafting and station storage share one lifetime credit.
 #[derive(Debug)]
 pub(in crate::inventory) struct Batch {
     pub(in crate::inventory) records: Vec<Record>,
-    pub(super) screen: super::screen::ScreenRecipes,
+    pub(super) screen: Arc<super::screen::ScreenRecipes>,
     pub(super) brewing: Vec<super::brewing::BrewingMix>,
     pub(super) identities: Vec<super::identity::RecipeIdentity>,
     pub(in crate::inventory) clear: bool,
@@ -197,7 +198,7 @@ impl RecipeHandle {
     pub fn identity(&self) -> Option<&super::identity::RecipeIdentity> {
         self.batch.records[self.index]
             .identity_index
-            .and_then(|index| self.batch.identities.get(index))
+            .and_then(|index| self.batch.identities.get(index as usize))
     }
 
     /// Owners of this handle's decoded batch, so tests can prove a cache released it.
