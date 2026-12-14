@@ -503,71 +503,25 @@ impl Fixture {
 
 /// Checks reference pixels per record row, or observable admission without requiring the new varying in both.
 fn render_fixture(cache_admission: bool) {
-    let Some(gpu) = Gpu::for_fixture("uniform cube tint raster") else {
+    let Some(mut gpu) = Gpu::for_fixture("uniform cube tint raster") else {
         return;
     };
-    let fixture = Fixture::new(gpu, [16, 8]);
-    let gpu = &fixture.gpu;
-    let bindings = fixture.bindings(LIGHTMAP_BINDING);
-    let draw = |fragment| Draw {
-        fragment,
-        vertices: 0..CASES as u32 * 6,
-        bindings: &bindings,
-        blend: None,
-        write_depth: true,
-    };
-    let reference = source(true);
-    let candidate = source(false);
     if !cache_admission {
-        for fragment in ["fragment", "fragment_solid"] {
-            let expected = gpu.render_srgb(&reference, "tint_cube_vertex", &[draw(fragment)]);
-            let actual = gpu.render_srgb(&candidate, "tint_cube_vertex", &[draw(fragment)]);
-            // Rows are the fixture records in order: normal uniform, swamp uniform, mixed,
-            // invalid magic, out-of-range uniform index, absent record. The mesher never
-            // emits wide mixed faces (they mesh one block wide for the vertex blend), so
-            // only that synthetic row may differ from the per-fragment reference.
-            let side = gpu_snapshot::SNAPSHOT_SIDE as usize;
-            let mut mismatched_by_row = [0usize; ROWS];
-            for (pixel, (left, right)) in expected
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .zip(actual.as_chunks::<4>().0.iter())
-                .enumerate()
-            {
-                if left != right {
-                    // Pixel centres own the fractional cell bands, as in the marker sampling.
-                    mismatched_by_row[((pixel / side * 2 + 1) * ROWS) / (2 * side)] += 1;
-                }
-            }
-            for (row, mismatched) in mismatched_by_row.iter().enumerate() {
-                if row == 2 {
-                    assert!(
-                        *mismatched > 0,
-                        "{fragment}: wide mixed faces must drop the fragment blend"
-                    );
-                } else {
-                    assert_eq!(
-                        *mismatched, 0,
-                        "{fragment}: row {row} tint must match the fragment reference"
-                    );
-                }
-            }
-            assert!(
-                actual
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .any(|pixel| pixel != &actual[..4]),
-                "fixture must draw coloured terrain"
-            );
+        // Wide faces take the fragment residue; one-block faces, the vertex blend mixed records mesh as.
+        for extent in [[16, 8], [1, 1]] {
+            let fixture = Fixture::new(gpu, extent);
+            match_fragment_reference(&fixture, extent != [1, 1]);
+            gpu = fixture.gpu;
         }
         return;
     }
+    let fixture = Fixture::new(gpu, [16, 8]);
+    let gpu = &fixture.gpu;
+    let bindings = fixture.bindings(LIGHTMAP_BINDING);
     let markers = gpu.render_srgb(
-        &format!("{candidate}\n{MARKER}"),
+        &format!("{}\n{MARKER}", source(false)),
         "tint_cube_vertex",
-        &[draw("cache_marker")],
+        &[draw(&bindings, "cache_marker")],
     );
     let side = gpu_snapshot::SNAPSHOT_SIDE as usize;
     for case in 0..CASES {
@@ -581,6 +535,68 @@ fn render_fixture(cache_admission: bool) {
             markers[offset + 3],
             if cached { 255 } else { 0 },
             "case {case}: uniform admission and fallback"
+        );
+    }
+}
+
+/// Every fixture quad drawn through `fragment` with `bindings`.
+fn draw<'a>(bindings: &'a [wgpu::BindGroupEntry<'a>], fragment: &'a str) -> Draw<'a> {
+    Draw {
+        fragment,
+        vertices: 0..CASES as u32 * 6,
+        bindings,
+        blend: None,
+        write_depth: true,
+    }
+}
+
+/// Requires every record row to draw the per-fragment reference pixels, except that wide mixed
+/// faces, which the mesher never emits, must differ when `wide`.
+fn match_fragment_reference(fixture: &Fixture, wide: bool) {
+    let gpu = &fixture.gpu;
+    let bindings = fixture.bindings(LIGHTMAP_BINDING);
+    let reference = source(true);
+    let candidate = source(false);
+    for fragment in ["fragment", "fragment_solid"] {
+        let expected =
+            gpu.render_srgb(&reference, "tint_cube_vertex", &[draw(&bindings, fragment)]);
+        let actual = gpu.render_srgb(&candidate, "tint_cube_vertex", &[draw(&bindings, fragment)]);
+        // Rows are the fixture records in order: normal uniform, swamp uniform, mixed,
+        // invalid magic, out-of-range uniform index, absent record.
+        let side = gpu_snapshot::SNAPSHOT_SIDE as usize;
+        let mut mismatched_by_row = [0usize; ROWS];
+        for (pixel, (left, right)) in expected
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(actual.as_chunks::<4>().0.iter())
+            .enumerate()
+        {
+            if left != right {
+                // Pixel centres own the fractional cell bands, as in the marker sampling.
+                mismatched_by_row[((pixel / side * 2 + 1) * ROWS) / (2 * side)] += 1;
+            }
+        }
+        for (row, mismatched) in mismatched_by_row.iter().enumerate() {
+            if wide && row == 2 {
+                assert!(
+                    *mismatched > 0,
+                    "{fragment}: wide mixed faces must drop the fragment blend"
+                );
+            } else {
+                assert_eq!(
+                    *mismatched, 0,
+                    "{fragment}: row {row} tint must match the fragment reference (wide: {wide})"
+                );
+            }
+        }
+        assert!(
+            actual
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel != &actual[..4]),
+            "fixture must draw coloured terrain"
         );
     }
 }
