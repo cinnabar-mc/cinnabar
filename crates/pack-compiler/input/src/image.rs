@@ -90,7 +90,12 @@ pub fn decode_static_texture(path: &Path, key: &str) -> Result<Box<[u8]>, AssetE
 }
 
 pub fn decode_texture(path: &Path, key: &str) -> Result<DecodedTexture, AssetError> {
-    decode_texture_file(path, key)
+    decode_texture_file(path, key, false)
+}
+
+/// Bounds source bytes while allowing decoder scratch space for model artwork.
+pub fn decode_bounded_model_texture(path: &Path, key: &str) -> Result<DecodedTexture, AssetError> {
+    decode_texture_file(path, key, true)
 }
 
 /// Streams model artwork with a dimension-derived decode budget and optionally retains the
@@ -121,7 +126,11 @@ pub fn decode_model_texture(
 }
 
 /// Reads a bounded texture source with the allocation policy of its consumer.
-fn decode_texture_file(path: &Path, key: &str) -> Result<DecodedTexture, AssetError> {
+fn decode_texture_file(
+    path: &Path,
+    key: &str,
+    model_budget: bool,
+) -> Result<DecodedTexture, AssetError> {
     static_texture_format(path, key)?;
     let file = File::open(path).map_err(|source| AssetError::TextureIo {
         key: key.into(),
@@ -136,7 +145,7 @@ fn decode_texture_file(path: &Path, key: &str) -> Result<DecodedTexture, AssetEr
             path: path.to_path_buf(),
             source,
         })?;
-    decode_texture_bytes(path, key, &bytes)
+    decode_bounded_bytes(path, key, &bytes, model_budget)
 }
 
 /// Reads the header with the same format detection as the pixel decoder.
@@ -165,6 +174,15 @@ pub fn decode_texture_bytes(
     key: &str,
     bytes: &[u8],
 ) -> Result<DecodedTexture, AssetError> {
+    decode_bounded_bytes(path, key, bytes, false)
+}
+
+fn decode_bounded_bytes(
+    path: &Path,
+    key: &str,
+    bytes: &[u8],
+    model_budget: bool,
+) -> Result<DecodedTexture, AssetError> {
     if bytes.len() > MAX_TEXTURE_BYTES {
         return Err(AssetError::TextureTooLarge {
             key: key.into(),
@@ -174,7 +192,7 @@ pub fn decode_texture_bytes(
         });
     }
 
-    decode_texture_reader(path, key, Cursor::new(bytes), false)
+    decode_texture_reader(path, key, Cursor::new(bytes), model_budget)
 }
 
 /// Validates dimensions before decoding either bounded flat art or streamed model art.

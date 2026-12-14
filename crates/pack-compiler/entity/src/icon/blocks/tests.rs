@@ -732,6 +732,20 @@ fn flat_flipbook_icons_show_their_first_frame() {
 }
 
 #[test]
+fn extensionless_high_depth_model_art_uses_the_model_budget() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("head");
+    let side = crate::block_entity::MAX_TEXTURE_SIDE;
+    image::ImageBuffer::from_pixel(side, side, image::Rgba([65535u16, 0, 0, 65535]))
+        .save_with_format(&file, image::ImageFormat::Png)
+        .unwrap();
+    let sprite = IconBlocks::model_texture(root.path(), "head")
+        .unwrap()
+        .unwrap();
+    assert_eq!(&sprite.rgba8[..4], &[255, 0, 0, 255]);
+}
+
+#[test]
 fn over_budget_extensionless_model_art_does_not_abort_the_carrier() {
     let root = tempfile::tempdir().unwrap();
     let file = root.path().join("head");

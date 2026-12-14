@@ -722,8 +722,9 @@ impl IconBlocks {
         if pack_compile_input::image::texture_dimensions(&file).is_ok_and(oversized) {
             return Ok(None);
         }
-        let decoded = match decode_texture(&file, path) {
+        let decoded = match pack_compile_input::image::decode_bounded_model_texture(&file, path) {
             Err(AssetError::TextureTooLarge { .. }) => return Ok(None),
+            Err(AssetError::TextureDecode { .. }) if file.extension().is_none() => return Ok(None),
             result => result?,
         };
         if oversized((decoded.width, decoded.height)) {
