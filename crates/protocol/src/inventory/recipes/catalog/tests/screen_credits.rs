@@ -216,7 +216,8 @@ fn distinct_smithing_batches_preserve_earlier_matches() {
         aux_value: wire::ZigZag32(0),
         stack_size: wire::ZigZag32(1),
     };
-    for batch in 0..4u32 {
+    for sequence in 1..=8u32 {
+        let batch = (sequence - 1) % 4;
         let body = CraftingData {
             smithing_transform_recipes: (1..=12_000)
                 .map(|offset| {
@@ -244,7 +245,7 @@ fn distinct_smithing_batches_preserve_earlier_matches() {
         .unwrap();
         let update = decode_with_credits(&body, &owner).unwrap();
         assert!(!update.is_unavailable());
-        assert!(catalog.apply_with_credits(1, u64::from(batch) + 1, &update, &owner));
+        assert!(catalog.apply_with_credits(1, u64::from(sequence), &update, &owner));
         assert_eq!(
             catalog.screen_recipe_entries().len(),
             (batch as usize + 1) * 12_000

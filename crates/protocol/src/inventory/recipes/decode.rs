@@ -64,18 +64,24 @@ pub(super) fn decode_with_credits(
                 Ok(())
             },
         )?;
-        // The per-name allowance covers allocation metadata, including the shared
-        // ingredient slice header. Every station recipe has at least one input.
-        let retained_names = retained_names
-            .checked_add(screen_names)
-            .ok_or(Refusal::Policy)?;
+        // Station names and ingredient slices each have two Arc counters plus
+        // allocation overhead. The reader charges the string payload separately.
+        const STATION_ALLOCATION: usize = 2 * size_of::<usize>() + 16;
         let charge = record_count
             .checked_mul(size_of::<Record>())
             .and_then(|n| n.checked_add(recipe_count.checked_mul(size_of::<Recipe>())?))
             .and_then(|n| n.checked_add(retained_names.checked_mul(128)?))
             .and_then(|n| n.checked_add(extra_outputs.checked_mul(size_of::<Output>() + 16)?))
-            .and_then(|n| n.checked_add(screen_names.checked_mul(size_of::<ScreenIngredient>())?))
-            .and_then(|n| n.checked_add(screen_count.checked_mul(size_of::<ScreenRecipe>())?))
+            .and_then(|n| {
+                n.checked_add(
+                    screen_names.checked_mul(size_of::<ScreenIngredient>() + STATION_ALLOCATION)?,
+                )
+            })
+            .and_then(|n| {
+                n.checked_add(
+                    screen_count.checked_mul(size_of::<ScreenRecipe>() + STATION_ALLOCATION)?,
+                )
+            })
             .and_then(|n| n.checked_add(multi_count.checked_mul(size_of::<MultiRecipe>())?))
             .and_then(|n| n.checked_add(brewing_count.checked_mul(size_of::<BrewingMix>())?))
             .and_then(|n| {
