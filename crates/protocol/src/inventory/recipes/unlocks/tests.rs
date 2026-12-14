@@ -283,7 +283,7 @@ fn malformed_refused_and_unknown_operations_preserve_the_boundary() {
     );
     drop(occupied);
     let mut oversized = vec![1, 0, 0, 0];
-    oversized.extend([0x81, 0x40]);
+    oversized.extend([0x81, 0x80, 0x04]);
     assert!(
         wire::decode_with_credits(&oversized, &credits)
             .unwrap()
@@ -341,15 +341,18 @@ fn membership_cardinality_is_bounded_across_catalog_replacements() {
     let mut state = RecipeUnlockState::default();
     state.apply_with_credits(&catalog, &update(1, &["test:old"], &credits), &credits);
     let snapshot = state.clone();
-    let names: Vec<_> = (0..super::super::budget::MAX_RECORDS)
+    // One name past the record bound: the update is refused atomically at
+    // admission, so no partial membership replaces the retained snapshot.
+    let names: Vec<_> = (0..=super::super::budget::MAX_RECORDS)
         .map(|index| format!("test:next_{index}"))
         .collect();
-    let recipes = names
-        .iter()
-        .enumerate()
-        .map(|(index, name)| recipe(name, index as u32 + 1))
-        .collect();
-    install(&mut catalog, 2, recipes, true, &credits);
+    install(
+        &mut catalog,
+        2,
+        vec![recipe("test:next_0", 1)],
+        true,
+        &credits,
+    );
     let names: Vec<_> = names.iter().map(String::as_str).collect();
     state.apply_with_credits(&catalog, &update(1, &names, &credits), &credits);
     assert!(!state.contains("test:old"));

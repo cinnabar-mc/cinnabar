@@ -457,7 +457,7 @@ mod tests {
 
     #[test]
     fn oversized_merged_catalog_releases_reserved_scratch_on_policy_return() {
-        let owner = Credits::isolated(4 * 1024 * 1024);
+        let owner = Credits::isolated(MAX_RECORDS * size_of::<Record>() + 8 * 1024 * 1024);
         let mut catalog = RecipeCatalog::default();
         catalog.begin_session(1);
         let first = update(&owner, true);
@@ -492,12 +492,14 @@ mod tests {
 
     /// A server may resend the largest catalog the update limit admits; the resent update and
     /// its index must fit beside the ones in use instead of emptying the recipe book.
+    /// 8,192 recipes with thirteen results each fill the update byte charge
+    /// without depending on the record-count bound.
     #[test]
     fn resending_a_full_catalog_replaces_it() {
         use crate::test_support::recipes::{
             CraftingDataFixture, IngredientFixture, OutputFixture, RecipeFixture,
         };
-        let recipes = (1..=MAX_RECORDS as u32)
+        let recipes = (1..=8192u32)
             .map(|id| RecipeFixture {
                 net_id: id,
                 ..RecipeFixture::shapeless(
@@ -520,7 +522,7 @@ mod tests {
             assert!(catalog.apply_with_credits(1, sequence, &update, &owner));
             assert!(catalog.is_available(), "update {sequence}");
         }
-        assert_eq!(catalog.crafting_recipes().count(), MAX_RECORDS);
+        assert_eq!(catalog.crafting_recipes().count(), 8192);
     }
 
     #[test]

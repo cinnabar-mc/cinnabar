@@ -141,7 +141,7 @@ fn refusal_is_atomic_and_truncation_or_trailing_wire_is_not_semantic() {
     catalog.begin_session(1);
     catalog.apply(1, 1, &update(vec![recipe(1)], true));
     // No traversal/allocation of this declared vector occurs.
-    let refused = decode_recipe_update(&[0x81, 0x40]).unwrap();
+    let refused = decode_recipe_update(&[0x81, 0x80, 0x04]).unwrap();
     assert!(refused.is_unavailable());
     catalog.apply(1, 2, &refused);
     assert!(!catalog.is_available());
@@ -191,9 +191,49 @@ fn descriptors_dimensions_and_complex_outputs_are_unavailable_not_fatal() {
 fn every_top_level_family_is_bounded_before_its_declared_entries() {
     for family in 0..11 {
         let mut body = vec![0; family];
-        body.extend_from_slice(&[0x81, 0x40]); // 8193 entries, no materialization.
+        body.extend_from_slice(&[0x81, 0x80, 0x04]); // 65537 entries, no materialization.
         assert!(decode_recipe_update(&body).unwrap().is_unavailable());
     }
+}
+
+/// A world whose addons push one CraftingData past the old 8,192-record
+/// total across its shaped and shapeless vectors must still admit its
+/// catalog; refusing the whole update left manual crafting with no recipes.
+#[test]
+fn catalog_exceeding_the_old_total_across_families_is_admitted() {
+    let shaped: Vec<_> = (1..=4100).map(recipe).collect();
+    let shapeless: Vec<_> = (4101..=8200)
+        .map(|id| ShapelessRecipe {
+            recipe_id: "test:one".into(),
+            ingredients: vec![recipe(1).ingredients[0].clone()],
+            results: vec![NetworkItemInstanceDescriptorSerializedData {
+                id: wire::ZigZag32(7),
+                stack_size: wire::U16LE(4),
+                aux_value: wire::VarUInt(0),
+                block_runtime_id: wire::ZigZag32(0),
+                user_data_buffer: vec![0; 10].into(),
+            }],
+            tag: "crafting_table".into(),
+            net_id: RecipeNetID(id),
+            ..Default::default()
+        })
+        .collect();
+    let body = CraftingData {
+        shaped_recipes: shaped,
+        shapeless_recipes: shapeless,
+        clear_recipes: true,
+        ..Default::default()
+    }
+    .encode_to_vec()
+    .unwrap();
+    let update = decode_recipe_update(&body).unwrap();
+    assert!(!update.is_unavailable());
+    let mut catalog = RecipeCatalog::default();
+    catalog.begin_session(1);
+    assert!(catalog.apply(1, 1, &update));
+    assert!(catalog.is_available());
+    assert!(catalog.recipe(1).is_some());
+    assert!(catalog.recipe(8200).is_some());
 }
 
 #[test]
