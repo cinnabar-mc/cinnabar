@@ -2236,8 +2236,8 @@ Flathub submission remain incomplete.
   Translated code is cached for the matching server and packaged runtime, with later starts
   loading it without rewriting it at each stop.
   Android asset setup downloads the server and prepares reusable startup code in an isolated
-  temporary world before reporting Ready. The first saved-world open uses that prepared code;
-  the same server and runtime reuse it across worlds, and updates invalidate it. Missing game
+  temporary world. Low memory defers code generation without consuming a producer attempt.
+  Worlds reuse prepared code until the server or runtime changes. Missing game
   assets and cancellation still block client startup. Local-world preparation failures are logged
   and allow the client to start for remote play; BDS opens can run uncached without
   another scratch preparation. Cache writes are skipped before creating a file if

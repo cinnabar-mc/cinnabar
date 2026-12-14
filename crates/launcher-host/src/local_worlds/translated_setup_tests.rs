@@ -271,6 +271,25 @@ fn a_new_server_build_needs_preparation_again() {
 }
 
 #[test]
+fn first_setup_installs_the_guest_without_starting_a_low_memory_producer() {
+    let mut fixture = Fixture::new();
+    let guest = fixture.pin.guest_path(&fixture.runtime);
+    fs::remove_file(&guest).unwrap();
+    fixture.translation.available_memory = || Some(0);
+    let translation = Arc::new(fixture.translation);
+    crate::local_worlds::android_setup::configure_preparation(&fixture.provisioner, &translation);
+
+    let installed = fixture
+        .provisioner
+        .ensure_prepared(&Cancel::never())
+        .unwrap();
+    assert_eq!(installed, fixture.server);
+    assert_eq!(fs::read(guest).unwrap(), LIBRARY);
+    assert!(!translation.is_prepared(&installed));
+    assert!(!fixture.control.join("runs").exists());
+}
+
+#[test]
 fn deferred_cache_skips_setup_until_memory_recovers_but_still_repairs_the_library() {
     let fixture = Fixture::new();
     let needs_setup = |memory| fixture.translation.needs_setup(&fixture.server, memory);
