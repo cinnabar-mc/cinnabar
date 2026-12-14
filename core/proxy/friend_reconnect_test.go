@@ -14,7 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/hashimthearab/rust-mcbe/core/internal/testwait"
 	"github.com/hashimthearab/rust-mcbe/core/localworld"
-	"github.com/pion/webrtc/v4"
+	"github.com/pion/webrtc/v5"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
@@ -95,7 +95,7 @@ func startFriendHostFixture(t *testing.T, failCloses int) *friendHostFixture {
 	go f.serveWorld(server)
 	var settings webrtc.SettingEngine
 	settings.SetIncludeLoopbackCandidate(true)
-	settings.SetIPFilter(func(ip net.IP) bool { return ip.IsLoopback() && ip.To4() != nil })
+	settings.SetIPFilter(func(info webrtc.IPFilterInfo) bool { return info.IP.IsLoopback() && info.IP.To4() != nil })
 	f.api = webrtc.NewAPI(webrtc.WithSettingEngine(settings))
 	f.host = newFriendHost("host", log, func(ctx context.Context) (*friendEndpoint, error) {
 		f.mu.Lock()
