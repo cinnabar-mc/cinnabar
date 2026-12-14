@@ -91,7 +91,7 @@ pub(in crate::chunk) struct TintInputs {
 
 struct TintCache {
     buffer: Buffer,
-    /// Entries the buffer holds, at most the arena's quad capacity.
+    /// Entries cover the arena, with at least one for an empty buffer.
     entries: u64,
     quad_capacity: usize,
     inputs: TintInputs,
@@ -206,7 +206,9 @@ impl TintCacheState {
             return;
         }
         let entries = plan::entry_count(quad_capacity, &device.limits());
-        let buffer = create(device, "terrain tint cache", entries * ENTRY_BYTES);
+        let buffer = (entries >= quad_capacity as u64)
+            .then(|| create(device, "terrain tint cache", entries * ENTRY_BYTES))
+            .flatten();
         let jobs = buffer.as_ref().and_then(|_| {
             create(
                 device,
@@ -361,15 +363,23 @@ impl TintCacheState {
         self.cache.as_ref().map(|cache| cache.buffer.id())
     }
 
-    /// Whether a cache is bound that can hold an entry for every one of `quad_capacity`
-    /// quads. The cached vertex program draws a miss untinted, so draws may select it only
-    /// while this holds; a missing cache (the never-valid alias below), a failed allocation
-    /// and a capacity past what one buffer may hold all select the uncached program instead,
-    /// whose quads beyond the cache still compute their blend.
-    pub(in crate::chunk) fn covers(&self, quad_capacity: usize) -> bool {
-        self.cache
-            .as_ref()
-            .is_some_and(|cache| cache.entries >= quad_capacity as u64)
+    /// Queue runs before binding. Only reuse a complete bake whose inputs cannot trigger replacement.
+    pub(in crate::chunk) fn covers(
+        &self,
+        quad_capacity: usize,
+        table: ChunkBiomeTintResourceIdentity,
+        sources: &BakeSources<'_>,
+    ) -> bool {
+        !self.has_work()
+            && self.cache.as_ref().is_some_and(|cache| {
+                cache.quad_capacity == quad_capacity
+                    && cache.inputs.biome_tint_table == table
+                    && cache.output_group.is_some()
+                    && cache
+                        .source_group
+                        .as_ref()
+                        .is_some_and(|(ids, _)| *ids == sources.ids())
+            })
     }
 
     /// The cache, or else the fallback record at the head of `biome_buffer` as one entry that is
@@ -599,9 +609,7 @@ pub(in crate::chunk) fn tint_bake_owed(arena: Option<Res<crate::chunk::ChunkGpuA
     arena.is_some_and(|arena| arena.tint_cache.has_work())
 }
 
-/// Bakes the owed entries one dispatch and the job buffer reach ahead of every camera pass,
-/// and clears the rest and any whose bake cannot be recorded, so they draw untinted until they
-/// bake. It only writes jobs into the persistent buffer and records the dispatch.
+/// Records one batch and clears deferred entries. Draws use the uncached shader until every batch completes.
 pub(in crate::chunk) fn record_tint_bake(
     arena: Option<ResMut<crate::chunk::ChunkGpuArena>>,
     pipeline: Option<Res<TintBakePipeline>>,

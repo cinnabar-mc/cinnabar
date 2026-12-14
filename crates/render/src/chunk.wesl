@@ -405,20 +405,13 @@ fn tint_cache_entry(quad_index: u32, metadata_index: u32) -> vec4<u32> {
     return vec4(bitcast<vec3<u32>>(one_block_blend(material.flags, record, cube.local_origin, cube.chunk_origin.xyz)), 1u);
 }
 
-/// The one-block blend of packed quad `quad_index`, read from its baked cache entry when there
-/// is one, which holds the bits this same code computes. The cached program is selected only
-/// while a complete cache is bound, so its misses are always entries still waiting to bake.
+/// Pending bakes use the uncached program for the entire frame.
 fn one_block_tint_gamma(quad_index: u32, material_flags: u32, record: u32, local_origin: vec3<f32>, chunk_origin: vec3<i32>) -> vec3<f32> {
     @if(TERRAIN_TINT_CACHE) {
         if (quad_index < arrayLength(&tint_cache)) {
             let entry = tint_cache[quad_index];
             if (entry.w == 1u) { return bitcast<vec3<f32>>(entry.xyz); }
         }
-        // The bake records ahead of every camera pass and reaches all but a
-        // streamed backlog in the frame its allocation uploads, so a miss here
-        // is transient; compiling the lattice blend into the vertex shader for
-        // it costs more than the flash. Draws without a complete cache bind
-        // take the uncached program below, which keeps the blend.
         return vec3(1.0);
     }
     return one_block_blend(material_flags, record, local_origin, chunk_origin);

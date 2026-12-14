@@ -282,41 +282,29 @@ fn growth_is_owed_only_while_the_backlog_exceeds_the_job_buffer() {
 }
 
 #[test]
-fn only_a_complete_cache_covers_the_arena() {
+fn cached_draws_require_a_completed_bake_over_the_current_sources() {
     let fixture = BakeFixture::new();
-    let absent = TintCacheState::default();
-    assert!(
-        !absent.covers(0),
-        "without a cache the alias binds and draws take the uncached program"
-    );
-    let state = fixture.state();
-    assert!(state.covers(64), "one entry per prepared quad");
-    assert!(
-        !state.covers(65),
-        "a quad past the last entry can never bake and must stay uncached"
-    );
-    let capped = plan::entry_count(usize::MAX, &fixture.device.limits());
-    let mut clipped = TintCacheState::default();
-    clipped.prepare(
-        &fixture.device,
-        usize::MAX,
-        TintInputs {
-            materials: fixture.tables[2].id(),
-            biome_tints: fixture.tables[4].id(),
-            biome_tint_table: ChunkBiomeTintResourceIdentity {
-                pointer: 1,
-                table: meshing::ChunkBiomeTintIdentity::new(1, 1),
-            },
-        },
-    );
-    assert!(
-        clipped.covers(capped as usize),
-        "the entries one buffer may hold cover that many quads"
-    );
-    assert!(
-        !clipped.covers(usize::MAX),
-        "a capacity past the buffer limit leaves quads uncovered"
-    );
+    let mut state = fixture.state();
+    let inputs = state.cache.as_ref().unwrap().inputs;
+    let table = inputs.biome_tint_table;
+    let sources = fixture.sources(None);
+    fixture.prepare(&mut state, true, None);
+    assert!(!state.covers(64, table, &sources));
+    state.bake_all = false;
+    assert!(state.covers(64, table, &sources));
+    assert!(!state.covers(65, table, &sources));
+    let refreshed = ChunkBiomeTintResourceIdentity {
+        pointer: 2,
+        ..table
+    };
+    assert!(!state.covers(64, refreshed, &sources));
+    let quads = create(&fixture.device, "new quads", 64).unwrap();
+    assert!(!state.covers(64, table, &fixture.sources(Some(&quads))));
+    state.queue_bake(entity(1));
+    assert!(!state.covers(64, table, &sources));
+    state.prepare(&fixture.device, usize::MAX, inputs);
+    assert_eq!(state.capacity_bytes(), 0);
+    assert!(!state.has_work());
 }
 
 #[test]

@@ -46,7 +46,11 @@ pub(in crate::chunk) fn queue_chunks(
         ResMut<RetainedTerrainBatches>,
         ResMut<pipeline::units::TerrainUnitBatches>,
     ),
-    biome_tints: Res<ChunkBiomeTints>,
+    (biome_tints, textures, gpu_tints): (
+        Res<ChunkBiomeTints>,
+        Res<ChunkGpuTextureAssets>,
+        Res<ChunkGpuBiomeTints>,
+    ),
     mut model_witness_resources: ParamSet<(
         Res<PresentedFrameGate>,
         Res<ModelWitnessRequest>,
@@ -199,10 +203,25 @@ pub(in crate::chunk) fn queue_chunks(
             }),
     );
     let frame_probe = &frame_probe.scope();
-    // Cached cube programs draw a cache miss untinted, so they are selected only while the
-    // bind group prepared above binds a cache holding every quad the arena can address;
-    // a missing, failed or incomplete cache draws the program that computes the blend.
-    let tint_cache = pipeline.tint_cache && arena.tint_cache.covers(arena.quad_capacity);
+    let tint_cache = pipeline.tint_cache
+        && textures
+            .prepared
+            .as_ref()
+            .zip(gpu_tints.prepared.as_ref())
+            .is_some_and(|(textures, tints)| {
+                arena.tint_cache.covers(
+                    arena.quad_capacity,
+                    tints.identity,
+                    &gpu::tint_cache::BakeSources {
+                        quads: &arena.quad_buffer,
+                        origins: &arena.origin_buffer,
+                        materials: &textures.material_buffer,
+                        biome_records: &arena.biome_buffer,
+                        biome_tints: &tints.buffer,
+                        query_tables: &tints.query_tables,
+                    },
+                )
+            });
     for (view_entity, view_main_entity, view, visible_entities, msaa, enhanced, extracted_camera) in
         &views
     {
@@ -295,8 +314,20 @@ pub(in crate::chunk) fn queue_chunks(
             }
             // Retain CPU commands and their buffer offsets without queueing their draws.
             indirect_views.push(view_entity);
+            // Depth has no colour writes. Keep one derivative across tint cache transitions.
+            let early_solid = if raster {
+                let Ok(id) = pipeline
+                    .solid_variants
+                    .specialize(&pipeline_cache, plain_key)
+                else {
+                    continue;
+                };
+                id
+            } else {
+                solid_pipeline_id
+            };
             let pipelines = [
-                solid_pipeline_id,
+                early_solid,
                 pipeline_id,
                 model_pipeline_id,
                 depth_liquid_pipeline_id,
