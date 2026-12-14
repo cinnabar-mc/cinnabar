@@ -262,9 +262,17 @@ fn a_carried_override_keeps_the_default_opaque_world_material() {
     let (root, records) = write_fixture("1.26.0", material);
     write(
         root.path().join("resource_pack/blocks.json"),
-        r#"{"polished_calcite":{"carried_textures":"dirt"},"dirt":{"textures":"dirt"}}"#,
+        r#"{"polished_calcite":{"carried_textures":"dirt"},"dirt":{"textures":"dirt"},"seaLantern":{"carried_textures":"sea_lantern_art"}}"#,
     );
     let pack = read(&root, &records).unwrap();
+    let lantern = records
+        .iter()
+        .find(|r| r.name.as_ref() == "minecraft:sea_lantern")
+        .unwrap();
+    assert_eq!(
+        resolve_carried_down_key(&pack.blocks, lantern).as_deref(),
+        Some("sea_lantern_art")
+    );
     let block = records
         .iter()
         .find(|r| r.name.as_ref() == "minecraft:polished_calcite")

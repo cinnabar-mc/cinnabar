@@ -425,7 +425,11 @@ fn carried_or_world_key<'a>(
             .entries
             .get(legacy_resource_pack_block_alias(block_name)?)
     });
-    if let Some(carried) = blocks.carried_only.get(block_name) {
+    if let Some(carried) = blocks.carried_only.get(block_name).or_else(|| {
+        blocks
+            .carried_only
+            .get(legacy_resource_pack_block_alias(block_name)?)
+    }) {
         let key = match carried {
             TextureValue::Key(key) => key.as_str(),
             TextureValue::Faces(faces) => faces.resolve(face)?,

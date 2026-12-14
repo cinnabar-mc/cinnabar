@@ -599,7 +599,7 @@ fn furnace_inventory_faces_show_the_unrotated_front() {
         assert!(!states.is_empty(), "registered block {name}");
         for record in states {
             let tiles = blocks
-                .carried_cube_tiles(root.path(), BlockVisualId(record.sequential_id))
+                .carried_cube_tiles(root.path(), BlockVisualId(record.sequential_id), None)
                 .unwrap()
                 .unwrap();
             assert_eq!(
@@ -646,7 +646,7 @@ fn barrel_inventory_faces_use_the_closed_south_facing_pose() {
         .filter(|record| record.name.as_ref() == "minecraft:barrel")
     {
         let tiles = blocks
-            .carried_cube_tiles(root.path(), BlockVisualId(record.sequential_id))
+            .carried_cube_tiles(root.path(), BlockVisualId(record.sequential_id), None)
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -685,7 +685,7 @@ fn partial_furnace_carried_faces_keep_the_world_fallback() {
         .filter(|r| r.name.as_ref() == "minecraft:furnace")
     {
         let tiles = blocks
-            .carried_cube_tiles(root.path(), BlockVisualId(record.sequential_id))
+            .carried_cube_tiles(root.path(), BlockVisualId(record.sequential_id), None)
             .unwrap()
             .expect("missing carried faces fall back independently");
         for face in BlockFace::ALL {
@@ -742,5 +742,39 @@ fn oversized_model_textures_are_skipped() {
         IconBlocks::model_texture(root.path(), "head")
             .unwrap()
             .is_none()
+    );
+}
+
+#[test]
+fn partial_carried_art_preserves_compiled_cube_faces() {
+    let root = tempfile::tempdir().unwrap();
+    write_pack(
+        root.path(),
+        r#"{"polished_calcite":{"carried_textures":{"up":"top"}}}"#,
+        r#"{"texture_data":{"top":{"textures":"textures/blocks/top"}}}"#,
+        "[]",
+    );
+    image::RgbaImage::from_pixel(16, 16, image::Rgba([19u8, 31, 47, 255]))
+        .save(root.path().join("textures/blocks/top.png"))
+        .unwrap();
+    let blocks = IconBlocks::read(root.path()).unwrap();
+    let block = blocks
+        .records
+        .iter()
+        .find(|r| r.name.as_ref() == "minecraft:polished_calcite")
+        .unwrap();
+    let tile = [125u8; super::super::cube::PIXEL_BYTES];
+    let tiles = blocks
+        .carried_cube_tiles(
+            root.path(),
+            BlockVisualId(block.sequential_id),
+            Some([&tile; 6]),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(tiles[BlockFace::Down as usize].rgba8.as_ref(), tile);
+    assert_eq!(
+        &tiles[BlockFace::Up as usize].rgba8[..4],
+        &[19, 31, 47, 255]
     );
 }

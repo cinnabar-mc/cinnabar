@@ -78,7 +78,7 @@ impl IconBlocks {
         ) {
             return Ok(None);
         }
-        self.tiles(root, visual, true, true)
+        self.tiles(root, visual, true, true, None)
     }
 
     pub(super) fn read(root: &Path) -> Result<Self, AssetError> {
@@ -308,8 +308,9 @@ impl IconBlocks {
         &self,
         root: &Path,
         visual: BlockVisualId,
+        compiled: Option<[&[u8]; 6]>,
     ) -> Result<Option<[IconSprite; 6]>, AssetError> {
-        self.tiles(root, self.icon_state(visual), true, true)
+        self.tiles(root, self.icon_state(visual), true, true, compiled)
     }
 
     /// Loads cube artwork for the GUI independently of the held sheet.
@@ -368,7 +369,7 @@ impl IconBlocks {
         root: &Path,
         visual: BlockVisualId,
     ) -> Result<Option<[IconSprite; 6]>, AssetError> {
-        self.tiles(root, visual, false, true)
+        self.tiles(root, visual, false, true, None)
     }
 
     /// Resolves the placed face artwork without replacing it with carried-only attachments.
@@ -377,7 +378,7 @@ impl IconBlocks {
         root: &Path,
         visual: BlockVisualId,
     ) -> Result<Option<[IconSprite; 6]>, AssetError> {
-        self.tiles(root, visual, true, false)
+        self.tiles(root, visual, true, false, None)
     }
 
     fn tiles(
@@ -386,6 +387,7 @@ impl IconBlocks {
         visual: BlockVisualId,
         world_fallback: bool,
         carried: bool,
+        compiled: Option<[&[u8]; 6]>,
     ) -> Result<Option<[IconSprite; 6]>, AssetError> {
         let (Some(pack), Some(record)) = (self.pack.as_ref(), self.records.get(visual.0 as usize))
         else {
@@ -457,6 +459,18 @@ impl IconBlocks {
             else {
                 return Ok(None);
             };
+            // Behavior-only materials live in the compiled world, outside blocks.json.
+            if key.as_ref() == pack_compile_input::pack::MISSING_TILE_TEXTURE_KEY
+                && let Some(faces) = compiled
+                && resolve_carried_face_key(&pack.blocks, record, source_face).is_none()
+            {
+                tiles.push(IconSprite {
+                    width: assets::BLOCK_ITEM_FACE_SIDE,
+                    height: assets::BLOCK_ITEM_FACE_SIDE,
+                    rgba8: Arc::from(faces[source_face as usize]),
+                });
+                continue;
+            }
             let Some((path, overlay)) = pack.terrain.get_clamped_carried(&key, variant) else {
                 return Ok(None);
             };
