@@ -37,6 +37,19 @@ pub fn static_texture_path(root: &Path, source: &str, key: &str) -> Result<PathB
             return Ok(path);
         }
     }
+    // A source without an extension may itself name the stored file; some packs
+    // ship the image under that extensionless name. Suffixed images win first.
+    let literal = root.join(source);
+    if literal
+        .try_exists()
+        .map_err(|source| AssetError::TextureIo {
+            key: key.into(),
+            path: literal.clone(),
+            source,
+        })?
+    {
+        return Ok(literal);
+    }
     Ok(root.join(format!("{source}.png")))
 }
 
@@ -68,6 +81,21 @@ mod tests {
         assert_eq!(
             static_texture_path(root.path(), "grass.png", "grass").unwrap(),
             root.path().join("grass.png")
+        );
+    }
+
+    #[test]
+    fn extensionless_literal_file_is_selected_after_suffixed_images() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("guide_book"), b"png").unwrap();
+        assert_eq!(
+            static_texture_path(root.path(), "guide_book", "guide_book").unwrap(),
+            root.path().join("guide_book")
+        );
+        std::fs::write(root.path().join("guide_book.png"), b"png").unwrap();
+        assert_eq!(
+            static_texture_path(root.path(), "guide_book", "guide_book").unwrap(),
+            root.path().join("guide_book.png")
         );
     }
 }

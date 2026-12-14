@@ -187,6 +187,7 @@ pub fn texture_image_paths(path: &str) -> Vec<String> {
             .into_iter()
             .find(|(known, _)| extension.eq_ignore_ascii_case(known))
     });
+    let literal_first = named.is_some();
     named
         .into_iter()
         .map(|_| path.to_owned())
@@ -195,6 +196,10 @@ pub fn texture_image_paths(path: &str) -> Vec<String> {
                 .into_iter()
                 .map(|(extension, _)| format!("{path}.{extension}")),
         )
+        // A path without a known image extension may itself name the stored
+        // file: some packs ship the image under the extensionless name their
+        // catalogs reference. Suffixed images keep priority, as before.
+        .chain((!literal_first).then(|| path.to_owned()))
         .collect()
 }
 

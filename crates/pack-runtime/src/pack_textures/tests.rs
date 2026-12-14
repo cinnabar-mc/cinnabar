@@ -385,6 +385,30 @@ fn extensionless_texture_decodes_tga_ahead_of_darker_png() {
 }
 
 #[test]
+fn texture_stored_without_an_extension_decodes_by_content() {
+    let view = LayeredPackView::new(crate::test_support::stack(&[(
+        "textures/simply/bag/items/guide_book",
+        &png(16, 16),
+    )]));
+    let policy = TexturePolicy::for_device(assets::texture::policy::MAX_TEXTURE_SIDE);
+    let resolved = resolve_pack_texture_with_policy(
+        &view,
+        "textures/simply/bag/items/guide_book",
+        policy,
+        false,
+    )
+    .expect("PNG bytes stored without an extension decode");
+    assert_eq!(
+        resolved.image_path,
+        image_identity(0, "textures/simply/bag/items/guide_book")
+    );
+    assert_eq!(
+        indexed_image_candidate(&view, "textures/simply/bag/items/guide_book"),
+        Some(image_identity(0, "textures/simply/bag/items/guide_book"))
+    );
+}
+
+#[test]
 fn invalid_texture_sets_fall_back_to_the_plain_image_and_valid_sets_win() {
     let red = red_png();
     let view = LayeredPackView::new(crate::test_support::stack(&[
