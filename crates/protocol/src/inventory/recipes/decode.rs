@@ -255,7 +255,7 @@ pub(super) fn decode_with_credits(
             batch: Some(Arc::new(Batch {
                 records,
                 identities,
-                screen: screens,
+                screen: Arc::new(screens),
                 brewing,
                 clear,
                 _permit: permit,
@@ -392,9 +392,14 @@ mod tests {
         let mut catalog = crate::RecipeCatalog::default();
         catalog.begin_session(1);
         for sequence in 1..=2 {
+            // The inventory ledger holds the previous catalog through replacement.
+            let previous = catalog.clone();
             let update = decode_with_credits(&body, &owner).unwrap();
             assert!(!update.is_unavailable());
             assert!(catalog.apply_with_credits(1, sequence, &update, &owner));
+            if sequence == 2 {
+                assert!(previous.screen_recipe(24_000).is_some());
+            }
             assert_eq!(catalog.screen_recipe_entries().len(), 24_000);
             assert!(catalog.screen_recipe(24_000).is_some());
         }

@@ -20,7 +20,7 @@ struct Entry {
 #[derive(Debug)]
 struct CatalogEntries {
     // Drop merged views before their source owners can release decoded-name credits.
-    screen: ScreenRecipes,
+    screen: Arc<ScreenRecipes>,
     identities: Vec<RecipeIdentityHandle>,
     entries: Vec<Entry>,
     _permit: Permit,
@@ -213,9 +213,14 @@ impl RecipeCatalog {
             .storage
             .as_ref()
             .map_or(&empty, |storage| &storage.screen);
+        // A station entry retains its batch credit, so a replacement can reuse the decoded vectors.
+        let share_screen = self.storage.is_none() && !batch.screen.recipes.is_empty();
         let charge = capacity
             .checked_mul(size_of::<Entry>())
             .and_then(|n| {
+                if share_screen {
+                    return Some(n);
+                }
                 n.checked_add(screens::merged_charge(
                     old_screen,
                     &batch.screen,
@@ -272,7 +277,11 @@ impl RecipeCatalog {
             self.retire();
             return true;
         }
-        let Some(screen) = screens::merge(old_screen, &batch.screen, &batch.records) else {
+        let screen = if share_screen {
+            Arc::clone(&batch.screen)
+        } else if let Some(screen) = screens::merge(old_screen, &batch.screen, &batch.records) {
+            Arc::new(screen)
+        } else {
             self.retire();
             return true;
         };
@@ -304,7 +313,7 @@ mod tests {
             batch: Some(Arc::new(Batch {
                 brewing: Vec::new(),
                 identities: Vec::new(),
-                screen: ScreenRecipes::default(),
+                screen: Default::default(),
                 records: vec![Record {
                     identity_index: None,
                     id: 17,
@@ -460,7 +469,7 @@ mod tests {
             batch: Some(Arc::new(Batch {
                 brewing: Vec::new(),
                 identities: Vec::new(),
-                screen: ScreenRecipes::default(),
+                screen: Default::default(),
                 records: (100..100 + MAX_RECORDS as u32)
                     .map(|id| Record {
                         id,

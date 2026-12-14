@@ -133,7 +133,7 @@ pub(in crate::inventory) struct Record {
 #[derive(Debug)]
 pub(in crate::inventory) struct Batch {
     pub(in crate::inventory) records: Vec<Record>,
-    pub(super) screen: super::screen::ScreenRecipes,
+    pub(super) screen: Arc<super::screen::ScreenRecipes>,
     pub(super) brewing: Vec<super::brewing::BrewingMix>,
     pub(super) identities: Vec<super::identity::RecipeIdentity>,
     pub(in crate::inventory) clear: bool,
