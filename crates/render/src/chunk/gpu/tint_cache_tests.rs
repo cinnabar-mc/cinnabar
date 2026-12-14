@@ -162,7 +162,7 @@ fn refused_bake_bindings_release_the_cache_or_keep_the_current_jobs() {
     let fixture = BakeFixture::new();
     for refused in ["terrain tint bake sources", "terrain tint bake output"] {
         let mut state = fixture.state();
-        state.queue_bake(entity(1));
+        state.queue_bake(entity(1), &(0..4));
         fixture.prepare_refusing(&mut state, refused);
         assert!(
             state.cache.is_none(),
@@ -300,8 +300,13 @@ fn cached_draws_require_a_completed_bake_over_the_current_sources() {
     assert!(!state.covers(64, refreshed, &sources));
     let quads = create(&fixture.device, "new quads", 64).unwrap();
     assert!(!state.covers(64, table, &fixture.sources(Some(&quads))));
-    state.queue_bake(entity(1));
+    state.queue_bake(entity(1), &(0..4));
     assert!(!state.covers(64, table, &sources));
+    state.queue_bake(entity(1), &(0..0));
+    assert!(
+        state.covers(64, table, &sources),
+        "liquid-only replacement has no cube tints"
+    );
     state.prepare(&fixture.device, usize::MAX, inputs);
     assert_eq!(state.capacity_bytes(), 0);
     assert!(!state.has_work());

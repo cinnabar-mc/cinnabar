@@ -327,7 +327,7 @@ pub(in crate::chunk) fn queue_chunks(
                 solid_pipeline_id
             };
             let pipelines = [
-                early_solid,
+                solid_pipeline_id,
                 pipeline_id,
                 model_pipeline_id,
                 depth_liquid_pipeline_id,
@@ -339,7 +339,7 @@ pub(in crate::chunk) fn queue_chunks(
                     continue;
                 }
                 let pipeline = if raster {
-                    gpu_culling.raster_depth_pipeline(&pipeline_cache, pipeline)
+                    gpu_culling.raster_depth_pipeline(&pipeline_cache, early_solid)
                 } else {
                     pipeline
                 };

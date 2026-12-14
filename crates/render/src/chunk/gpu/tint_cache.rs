@@ -171,9 +171,13 @@ struct Batch {
 
 impl TintCacheState {
     /// Records that `entity`'s allocation was uploaded and must be baked from its first quad.
-    pub(in crate::chunk) fn queue_bake(&mut self, entity: Entity) {
+    pub(in crate::chunk) fn queue_bake(&mut self, entity: Entity, quads: &std::ops::Range<u32>) {
         if self.cache.is_some() && !self.bake_all {
-            self.pending.insert(entity, Owed::default());
+            if quads.is_empty() {
+                self.pending.remove(&entity);
+            } else {
+                self.pending.insert(entity, Owed::default());
+            }
         }
     }
 
