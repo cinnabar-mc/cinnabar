@@ -6,7 +6,7 @@ use std::{sync::Arc, thread};
 
 use super::*;
 use crate::local_worlds::{
-    bds::BdsRunner,
+    bds::{BdsRunner, MIN_BDS_VIEW},
     cancel_pair,
     code_cache::PRODUCER_ATTEMPTS,
     process::Runner,
@@ -455,4 +455,15 @@ fn a_world_start_before_setup_produces_with_its_own_create_run() {
     instance.stop(test_time::DEFAULT_TIMEOUT).unwrap();
     assert_eq!(fixture.modes(), ["1", "2"], "no separate setup run");
     assert!(fixture.prepared());
+}
+
+#[test]
+fn the_scratch_setup_server_uses_the_smallest_view_distance() {
+    let spec = scratch_spec(PathBuf::from("scratch"));
+    assert_eq!(spec.view_distance, Some(MIN_BDS_VIEW));
+    let properties = server_properties(&spec, 19132, 1, false);
+    assert!(
+        properties.contains(&format!("view-distance={MIN_BDS_VIEW}\n")),
+        "scratch properties:\n{properties}"
+    );
 }

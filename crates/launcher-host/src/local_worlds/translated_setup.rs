@@ -194,7 +194,7 @@ fn scratch_spec(dir: PathBuf) -> StartSpec {
             size_bytes: 0,
         },
         dir,
-        view_distance: None,
+        view_distance: Some(super::bds::MIN_BDS_VIEW),
         options_unapplied: true,
         host_xuid: None,
     }
