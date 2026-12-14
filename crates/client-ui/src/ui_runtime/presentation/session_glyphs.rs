@@ -180,9 +180,8 @@ pub(super) fn font(runtime: &UiPresentationRuntime) -> Arc<assets::RuntimeFontCa
     let font = prepared.map_or_else(
         || runtime.base_font.clone(),
         |atlas| {
-            let default = runtime
-                .base_font
-                .with_glyphs(&shifted(&atlas.glyphs), |_| true);
+            let mut glyphs = shifted(&atlas.glyphs);
+            let default = runtime.base_font.with_glyphs(&glyphs, |_| true);
             let mut named: std::collections::BTreeMap<_, _> = atlas
                 .named
                 .iter()
@@ -195,11 +194,14 @@ pub(super) fn font(runtime: &UiPresentationRuntime) -> Arc<assets::RuntimeFontCa
                 .collect();
             // Immutable carrier aliases keep their own pages across server glyph updates.
             named.extend(runtime.base_font.named_fonts().clone());
+            // Empty cells on sparse sheets must not shadow a named face's fallback.
+            glyphs
+                .retain(|glyph| glyph.metrics.advance_64 != 0 || !glyph.draw_size_64.contains(&0));
             let sheets = Arc::new(
                 runtime
                     .base_font
                     .subset(|_| false)
-                    .with_glyphs(&shifted(&atlas.glyphs), |_| true),
+                    .with_glyphs(&glyphs, |_| true),
             );
             if !sheets.glyphs().is_empty() {
                 for face in named.values_mut() {
