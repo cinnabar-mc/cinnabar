@@ -156,19 +156,21 @@ pub(crate) fn normalize_chat(packet: Chat) -> Result<UiEvent, UiPacketError> {
     let message_prefix = formatting_part(formatting.message_prefix)?;
     let message_postfix = formatting_part(formatting.message_postfix)?;
     let author = bounded_text(signed.author_name)?;
-    let source = if author.is_empty() {
-        Arc::from("[Unverified]")
+    // Keep the warning in the literal line, independent of the pack's chat template.
+    let label = if author.is_empty() {
+        "[Unverified]".to_owned()
     } else {
-        Arc::from(format!("[Unverified] {name_prefix}{author}{name_postfix}"))
+        format!("[Unverified] <{name_prefix}{author}{name_postfix}>")
     };
     let scanned = bounded_message(signed.scan_text)?;
     let redacted = bounded_message(signed.redacted_text)?;
-    let decorate = |text: &str| Arc::from(format!("{message_prefix}{text}{message_postfix}"));
+    let decorate =
+        |text: &str| Arc::from(format!("{label} {message_prefix}{text}{message_postfix}"));
     Ok(UiEvent::Text(TextEvent {
         category: TextCategory::Authored,
         kind: TextKind::Chat,
         needs_translation: false,
-        source: Some(source),
+        source: None,
         message: decorate(&scanned),
         parameters: Arc::from([]),
         xuid: Arc::from(""),
