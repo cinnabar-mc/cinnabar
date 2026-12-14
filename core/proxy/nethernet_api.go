@@ -2,9 +2,11 @@ package proxy
 
 import (
 	"net"
+	"slices"
 	"strings"
 
 	"github.com/pion/webrtc/v4"
+	"github.com/wlynxg/anet"
 )
 
 // vanillaSCTPReceiveWindow is the SCTP receive buffer of vanilla's NetherNet transport: libwebrtc's
@@ -13,22 +15,27 @@ import (
 // from a server, which vanilla receives, stalls the connection with the association still open.
 const vanillaSCTPReceiveWindow = 5 << 20
 
-// vanillaIgnoredInterfacePrefixes name the VMware and VirtualBox host adapters that libwebrtc's
-// BasicNetworkManager never gathers candidates on.
-var vanillaIgnoredInterfacePrefixes = []string{"vmnet", "vnic", "vboxnet"}
-
 // netherNetSettings is the WebRTC configuration shared by every NetherNet connection the core makes.
 // It gathers host candidates only where vanilla's libwebrtc does: an offer that also lists every
 // stopped bridge and hardware-derived IPv6 address of a busy host goes unanswered by some servers.
 func netherNetSettings() webrtc.SettingEngine {
 	var settings webrtc.SettingEngine
 	settings.SetSCTPMaxReceiveBufferSize(vanillaSCTPReceiveWindow)
-	settings.SetInterfaceFilter(func(name string) bool {
-		iface, err := net.InterfaceByName(name)
-		return err == nil && vanillaGathersOnInterface(*iface)
-	})
+	settings.SetInterfaceFilter(vanillaInterfaceFilter(anet.Interfaces))
 	settings.SetIPFilter(vanillaGathersOnAddress)
 	return settings
+}
+
+// vanillaInterfaceFilter keeps the interface named name when interfaces lists it and libwebrtc
+// gathers on it. Callers pass anet.Interfaces, which pion also enumerates with, because Android
+// denies the netlink request behind net.InterfaceByName.
+func vanillaInterfaceFilter(interfaces func() ([]net.Interface, error)) func(name string) bool {
+	return func(name string) bool {
+		ifaces, err := interfaces()
+		return err == nil && slices.ContainsFunc(ifaces, func(iface net.Interface) bool {
+			return iface.Name == name && vanillaGathersOnInterface(iface)
+		})
+	}
 }
 
 // vanillaGathersOnInterface reports whether libwebrtc gathers on iface: it must be running, which
@@ -37,7 +44,7 @@ func vanillaGathersOnInterface(iface net.Interface) bool {
 	if iface.Flags&net.FlagRunning == 0 {
 		return false
 	}
-	for _, prefix := range vanillaIgnoredInterfacePrefixes {
+	for _, prefix := range []string{"vmnet", "vnic", "vboxnet"} {
 		if strings.HasPrefix(iface.Name, prefix) {
 			return false
 		}
@@ -51,9 +58,6 @@ func vanillaGathersOnInterface(iface net.Interface) bool {
 func vanillaGathersOnAddress(ip net.IP) bool {
 	if v4 := ip.To4(); v4 != nil {
 		return v4[0] != 0
-	}
-	if ip = ip.To16(); ip == nil {
-		return false
 	}
 	return ip[8]&0x02 == 0 || ip[11] != 0xff || ip[12] != 0xfe
 }

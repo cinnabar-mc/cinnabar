@@ -1,9 +1,33 @@
 package proxy
 
 import (
+	"errors"
 	"net"
 	"testing"
 )
+
+func TestNetherNetInterfaceFilterUsesTheGivenEnumeration(t *testing.T) {
+	running := net.FlagUp | net.FlagRunning
+	listed := []net.Interface{
+		{Name: "cinnabar-test-wlan0", Flags: running},
+		{Name: "cinnabar-test-br0", Flags: net.FlagUp},
+	}
+	keep := vanillaInterfaceFilter(func() ([]net.Interface, error) { return listed, nil })
+	cases := map[string]bool{
+		"cinnabar-test-wlan0":  true,
+		"cinnabar-test-br0":    false,
+		"cinnabar-test-absent": false,
+	}
+	for name, want := range cases {
+		if got := keep(name); got != want {
+			t.Errorf("interface %s: kept %v, want %v", name, got, want)
+		}
+	}
+	failing := vanillaInterfaceFilter(func() ([]net.Interface, error) { return nil, errors.New("netlink denied") })
+	if failing("cinnabar-test-wlan0") {
+		t.Error("interface kept although enumeration failed")
+	}
+}
 
 func TestNetherNetGathersOnlyOnInterfacesVanillaUses(t *testing.T) {
 	running := net.FlagUp | net.FlagRunning
