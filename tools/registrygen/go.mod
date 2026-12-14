@@ -30,4 +30,4 @@ replace github.com/sandertv/gophertunnel => github.com/hashimthearab/gophertunne
 
 replace github.com/sandertv/go-raknet => github.com/hashimthearab/go-raknet v1.15.1-0.20261108113906-d4f2a990a702
 
-replace github.com/df-mc/go-nethernet => github.com/hashimthearab/go-nethernet v0.0.0-20261214213109-2436a8170cd4
+replace github.com/df-mc/go-nethernet => github.com/hashimthearab/go-nethernet v0.0.0-20261214220222-1d6bd031943a
