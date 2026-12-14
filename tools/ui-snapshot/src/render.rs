@@ -25,7 +25,6 @@ mod panorama;
 mod saturation_overlap;
 #[cfg(feature = "test-support")]
 mod settings_draft;
-mod smooth_font;
 mod sprite_outline;
 mod tiled_image;
 #[cfg(feature = "test-support")]
@@ -217,7 +216,6 @@ fn png_fixture(
         | Fixture::SpriteOutline { .. }
         | Fixture::Toast { .. }
         | Fixture::BackupFont
-        | Fixture::SmoothFont
         | Fixture::CreativeCatalogDelete
         | Fixture::TiledImage { .. }
         | Fixture::ModPanel(..)
@@ -238,10 +236,7 @@ fn png_fixture(
         | Fixture::CosmeticParticles { .. }
         | Fixture::ArmorTrims { .. } => false,
     };
-    let mut carriers = carriers::load(
-        dir,
-        menu || matches!(&fixture, Fixture::BackupFont | Fixture::SmoothFont),
-    )?;
+    let mut carriers = carriers::load(dir, menu || matches!(&fixture, Fixture::BackupFont))?;
     #[cfg(feature = "test-support")]
     let craft_icons = matches!(
         &fixture,
@@ -282,10 +277,6 @@ fn png_fixture(
         Fixture::BackupFont => {
             let engine = json_engine(&carriers)?;
             backup_font::paint(&engine, &mut frame)?;
-        }
-        Fixture::SmoothFont => {
-            let engine = json_engine(&carriers)?;
-            smooth_font::paint(&engine, &mut frame)?;
         }
         Fixture::SpriteOutline { .. }
         | Fixture::CrosshairCoverage { .. }

@@ -153,6 +153,11 @@ fn missing_optional_carriers_use_the_default_font() {
     for face in OreUiFont::ALL {
         assert!(std::ptr::eq(fonts.font_named(face.name()), fonts.as_ref()));
     }
+    let smooth = assets::carriers::FONT_SMOOTH.font_face.unwrap();
+    assert!(std::ptr::eq(
+        fonts.font_named(smooth.json_ui_alias.unwrap()),
+        fonts.as_ref()
+    ));
 }
 
 #[test]
