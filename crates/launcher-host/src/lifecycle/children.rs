@@ -285,9 +285,9 @@ impl Children {
         drop(live);
         drop(sweep);
         // Even a save that used its entire budget gets a grace period for its seal.
-        let seal_deadline = Instant::now() + EXIT_GRACE;
+        let reaped = Instant::now();
         for (done, budget) in finalizers {
-            let _ = done.recv_deadline(seal_deadline.max(started + budget));
+            let _ = done.recv_deadline(seal_deadline(started, budget, reaped));
         }
     }
 
@@ -309,6 +309,11 @@ impl Children {
     fn tracked(&self) -> usize {
         lock(&self.live).entries.len()
     }
+}
+
+/// Keep unused save time without charging the producer budget twice.
+fn seal_deadline(started: Instant, budget: Duration, reaped: Instant) -> Instant {
+    (reaped + EXIT_GRACE).max(started + budget)
 }
 
 impl Default for Children {
@@ -868,6 +873,18 @@ mod tests {
             Some(7)
         );
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn sealing_keeps_its_grace_when_the_save_exhausts_its_budget() {
+        let start = Instant::now();
+        let budget = EXIT_GRACE * 4;
+        let deadline = start + budget;
+        assert_eq!(seal_deadline(start, budget, start), deadline);
+        assert_eq!(
+            seal_deadline(start, budget, deadline),
+            deadline + EXIT_GRACE
+        );
     }
 
     #[test]
