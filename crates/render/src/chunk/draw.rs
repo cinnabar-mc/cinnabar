@@ -314,12 +314,15 @@ pub(in crate::chunk) fn queue_chunks(
             }
             // Retain CPU commands and their buffer offsets without queueing their draws.
             indirect_views.push(view_entity);
-            // Depth has no colour writes. Keep one derivative across tint cache transitions.
-            let early_solid = if raster {
-                let Ok(id) = pipeline
-                    .solid_variants
-                    .specialize(&pipeline_cache, plain_key)
-                else {
+            // Depth ignores tint. Even the fallback binding can use the cheaper cached shader.
+            let early_solid = if raster && pipeline.tint_cache && !key.tint_cache {
+                let Ok(id) = pipeline.solid_variants.specialize(
+                    &pipeline_cache,
+                    ChunkPipelineKey {
+                        tint_cache: true,
+                        ..key
+                    },
+                ) else {
                     continue;
                 };
                 id
