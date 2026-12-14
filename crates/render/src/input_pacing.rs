@@ -46,7 +46,7 @@ const MEDIAN: usize = HISTORY / 2;
 /// background windows check less often.
 const SERVICE_SLICE: Duration = Duration::from_millis(1);
 const BACKGROUND_SERVICE_SLICE: Duration = Duration::from_millis(4);
-/// Spin before a focused deadline: starts here, then covers recent sleep overshoot.
+/// Spin before a focused desktop deadline: starts here, then covers recent sleep overshoot.
 const INITIAL_SPIN: Duration = Duration::from_micros(200);
 const MIN_SPIN: Duration = Duration::from_micros(50);
 const MAX_SPIN: Duration = Duration::from_micros(500);
@@ -65,7 +65,7 @@ use crate::{FrameEnd, FrameStart};
 pub struct FramePacing {
     /// At most one frame samples input per slot of this rate; `None` paces on rendering alone.
     pub rate: Option<FrameRate>,
-    /// Spins briefly before each deadline for precision; only worth a core while focused.
+    /// Spins briefly before each desktop deadline for precision; only worth a core while focused.
     pub precise: bool,
     /// Display-synchronized presentation owns GPU backpressure instead of queue prediction.
     pub display_sync: bool,
@@ -75,7 +75,7 @@ pub struct FramePacing {
 pub(crate) trait PacingClock: Send + Sync + 'static {
     fn now(&self) -> Instant;
     /// Blocks until `deadline` or until `done` returns true; `done` also runs main-thread tasks.
-    /// `precise` permits a short spin so the wake lands on the deadline.
+    /// `precise` permits a short spin on desktop so the wake lands on the deadline.
     fn wait_until(&self, deadline: Instant, precise: bool, done: &mut dyn FnMut() -> bool);
 }
 
@@ -155,14 +155,21 @@ fn nth_largest(samples: &[Duration], skipped: usize) -> Duration {
     largest[skipped]
 }
 
+/// The spin a focused wait ends with. Phones never spin: a busy core heats a device that
+/// throttles, to save at most one late timer wake.
+const fn focused_spin(mobile: bool, measured: Duration) -> Duration {
+    if mobile { Duration::ZERO } else { measured }
+}
+
 impl PacingClock for SystemClock {
     fn now(&self) -> Instant {
         Instant::now()
     }
 
     fn wait_until(&self, deadline: Instant, precise: bool, done: &mut dyn FnMut() -> bool) {
+        let mobile = cfg!(any(target_os = "android", target_os = "ios"));
         let (spin, slice) = if precise {
-            (self.spin(), SERVICE_SLICE)
+            (focused_spin(mobile, self.spin()), SERVICE_SLICE)
         } else {
             (Duration::ZERO, BACKGROUND_SERVICE_SLICE)
         };

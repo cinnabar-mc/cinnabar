@@ -114,9 +114,23 @@ pub struct CompiledPacketMod {
     ticker: Arc<execution::EpochTicker>,
     program: Program,
     current_frame_wire: bool,
+    id: Option<Arc<str>>,
 }
 
 impl CompiledPacketMod {
+    /// The stable identifier servers address this mod by, as [`crate::ModHost::id`] gives for a
+    /// frame component.
+    pub fn id(&self) -> Option<&str> {
+        self.id.as_deref()
+    }
+
+    /// Replaces the declared identity with that of the signed release it was admitted from.
+    #[must_use]
+    pub fn with_signed_id(mut self, id: Option<Arc<str>>) -> Self {
+        self.id = id.or(self.id);
+        self
+    }
+
     /// Reads a bounded local file without following a linked final entry, then compiles it,
     /// reusing an admitted program retained in this process when available.
     pub fn load(path: &Path, grants: &ModGrants) -> Result<Self> {
@@ -149,6 +163,9 @@ impl CompiledPacketMod {
                     ticker: Arc::new(ticker),
                     program,
                     current_frame_wire: native_observation::current_wire(bytes)?,
+                    id: crate::declarations::bounded_declarations(bytes)
+                        .ok()
+                        .and_then(|declarations| declarations.id),
                 },
                 image_bytes,
             ))

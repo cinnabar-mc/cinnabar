@@ -227,3 +227,52 @@ fn enabled_entries_are_reused_until_their_inputs_or_the_marketplace_window_chang
         "a marketplace change computes the list again"
     );
 }
+
+/// Servers address a managed mod by its signed slug, whatever its file or component says.
+#[test]
+fn a_managed_source_takes_its_stable_id_from_the_signed_release() {
+    let root = tempfile::tempdir().unwrap();
+    let managed = root.path().join(format!(
+        "{}11-fixture.wasm",
+        launcher::mods::MARKETPLACE_FILE_PREFIX
+    ));
+    let guard = signed(&managed, "{}");
+    let local = root.path().join("local.wasm");
+    fs::copy(&managed, &local).unwrap();
+    for (component, expected) in [(managed, Some("fixture-mod")), (local, None)] {
+        let mut entry = Entry {
+            component,
+            enabled: true,
+            ..Default::default()
+        };
+        let snapshot = worker::capture(
+            &mut source::Observer::default(),
+            &mut entry,
+            &guard,
+            &BTreeMap::new(),
+            std::time::Instant::now(),
+            5_000,
+        )
+        .unwrap();
+        assert_eq!(snapshot.signed_id.as_deref(), expected);
+    }
+
+    let path = root.path().join("packet.wasm");
+    fs::write(&path, packet_bytes()).unwrap();
+    let mut snapshot = source_snapshot(Entry {
+        component: path,
+        enabled: true,
+        grants: ModGrants {
+            packets: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+    .unwrap();
+    snapshot.signed_id = Some("fixture-relay".into());
+    let candidate = build_candidate(snapshot).unwrap();
+    let CandidateRuntime::Packet(program) = &candidate.runtime else {
+        panic!("fixture must compile as a packet program");
+    };
+    assert_eq!(program.id(), Some("fixture-relay"));
+}

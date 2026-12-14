@@ -98,14 +98,18 @@ fn inspect_executed_frame(world: &mut World) {
         let mut prepared = *prepared;
         prepared.previous_bone_base = source.previous_bone_base;
         prepared.current_bone_base = source.current_bone_base;
-        prepared.material &= !crate::actor::material::LATE_DISSOLVE_COLOR;
+        prepared.material &= !(crate::actor::material::LATE_DISSOLVE_COLOR
+            | crate::actor::material::CLOSING_MASK
+            | crate::actor::material::BEFORE_CLOSING_MASKS);
         assert_eq!(&prepared, source);
     }
     assert!(gpu.bind_group.is_some(), "bindings are ready for execution");
     let expected_ranges = (0..gpu.sorted.ranges.len())
         .map(|index| index as u32..index as u32 + 1)
         .collect::<Vec<_>>();
-    assert_eq!(queued_ranges, expected_ranges);
+    let mut each_range_once = queued_ranges.clone();
+    each_range_once.sort_by_key(|range| range.start);
+    assert_eq!(each_range_once, expected_ranges);
     let has_opaque = world
         .resource::<ViewBinnedRenderPhases<Opaque3d>>()
         .get(&retained)
@@ -621,6 +625,128 @@ fn a_depth_writing_blend_cannot_split_a_sorted_dissolve_pair() {
         [0, 2, 1],
         "the color finishes before the intervening blend can write depth"
     );
+}
+
+/// Instances drawn by the opaque pass, then the ones its transparent pass draws in order.
+fn drawn_order(world: &mut World) -> (Vec<u32>, Vec<u32>) {
+    let retained = world
+        .query::<&ExtractedView>()
+        .single(world)
+        .unwrap()
+        .retained_view_entity;
+    let gpu = world.resource::<ActorGpu>();
+    let opaque = gpu
+        .spans
+        .iter()
+        .filter(|span| !super::super::phase::sorted(span.material, &span.raster))
+        .flat_map(|span| span.first..span.first + span.count)
+        .collect();
+    let sorted = world.resource::<ViewSortedRenderPhases<Transparent3d>>()[&retained]
+        .items
+        .values()
+        .flat_map(|item| {
+            let PhaseItemExtraIndex::IndirectParametersIndex { range, .. } = &item.extra_index
+            else {
+                panic!("missing draw span");
+            };
+            gpu.sorted.indices[gpu.sorted.ranges[range.start as usize].clone()]
+                .iter()
+                .map(|&index| gpu.spans[index].first)
+        })
+        .collect();
+    (opaque, sorted)
+}
+
+/// Makes instance `index` a closing depth-only layer, as a boat's water hole is.
+fn close(frame: &mut ActorRenderFrame, index: usize) {
+    let mask = crate::actor::test_material::TestMaterial {
+        disable_color_write: true,
+        ..Default::default()
+    };
+    assign(
+        frame,
+        index,
+        mask.word(assets::EntityRenderMaterial::Default),
+        mask.raster(),
+    );
+    Arc::make_mut(&mut frame.rig.manifest)[index].identity.layer =
+        render_model::ACTOR_LAYER_CLOSING_MASK;
+}
+
+/// Terrain, dropped items and block entities draw in the opaque pass, so the mask leaves it
+/// whatever layer another actor's opaque draws use.
+#[test]
+fn a_closing_mask_draws_after_the_opaque_pass() {
+    let mut app = render_app();
+    let world = app.sub_app_mut(RenderApp).world_mut();
+    let mut frame = frame(&[false; 3]);
+    close(&mut frame, 1);
+    Arc::make_mut(&mut frame.rig.manifest)[2].identity.layer =
+        render_model::ACTOR_LAYER_CLOSING_MASK;
+    world.insert_resource(frame);
+    world.run_schedule(Render);
+    assert_eq!(drawn_order(world), (vec![0, 2], vec![1]));
+}
+
+/// The mask draws before every transparent draw, so water meets its depth, and blended actors
+/// that ride nothing masked still sort by distance against other transparency.
+#[test]
+fn a_closing_mask_draws_before_transparency_that_keeps_its_distance_order() {
+    let mut app = render_app();
+    let world = app.sub_app_mut(RenderApp).world_mut();
+    let mut frame = frame(&[true, true, false]);
+    close(&mut frame, 2);
+    for (instance, z) in Arc::make_mut(&mut frame.rig.instances)
+        .iter_mut()
+        .zip([-2.0, -100.0, 0.0])
+    {
+        instance.world_from_actor[2][3] = z;
+    }
+    world.insert_resource(frame);
+    world.run_schedule(Render);
+    assert_eq!(drawn_order(world), (vec![], vec![2, 1, 0]));
+}
+
+/// Vanilla draws every actor before any water hole, so the blended layers of a boat's
+/// passengers draw before the boat's mask, back to front, and the mask cannot cut them.
+#[test]
+fn a_riders_blended_layers_draw_before_the_closing_mask() {
+    let mut app = render_app();
+    let world = app.sub_app_mut(RenderApp).world_mut();
+    let mut frame = frame(&[true, true, true, false]);
+    close(&mut frame, 3);
+    for (instance, z) in Arc::make_mut(&mut frame.rig.instances)
+        .iter_mut()
+        .zip([-2.0, -100.0, -50.0, 0.0])
+    {
+        instance.world_from_actor[2][3] = z;
+    }
+    frame.closing_mask_riders = Arc::from([10, 12]);
+    world.insert_resource(frame);
+    world.run_schedule(Render);
+    assert_eq!(drawn_order(world), (vec![], vec![2, 0, 3, 1]));
+}
+
+/// Vanilla draws a boat's hull before its water hole, so a blended hull draws before its own
+/// mask while other blended actors keep their distance order.
+#[test]
+fn a_masked_actors_blended_layers_draw_before_its_closing_mask() {
+    let mut app = render_app();
+    let world = app.sub_app_mut(RenderApp).world_mut();
+    let mut frame = frame(&[true, true, false]);
+    close(&mut frame, 2);
+    Arc::make_mut(&mut frame.rig.manifest)[2]
+        .identity
+        .runtime_id = 10;
+    for (instance, z) in Arc::make_mut(&mut frame.rig.instances)
+        .iter_mut()
+        .zip([-2.0, -100.0, 0.0])
+    {
+        instance.world_from_actor[2][3] = z;
+    }
+    world.insert_resource(frame);
+    world.run_schedule(Render);
+    assert_eq!(drawn_order(world), (vec![], vec![0, 2, 1]));
 }
 
 #[test]

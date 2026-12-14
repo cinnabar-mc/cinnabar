@@ -395,6 +395,7 @@ fn admit_groups(groups: &mut Vec<&mod_render::masks::Mask>, bytes: Option<u64>) 
 }
 
 /// Selects only admitted draw spans, splitting shared spans at authorized entity boundaries.
+/// A closing mask draws nothing visible, so it adds no coverage.
 fn selection(
     mask: &mod_render::masks::Mask,
     gpu: &ActorGpu,
@@ -409,6 +410,9 @@ fn selection(
     } else {
         &gpu.mask_spans
     } {
+        if span.material & crate::actor::material::CLOSING_MASK != 0 {
+            continue;
+        }
         for first in span.first..span.first.checked_add(span.count)? {
             let entry = gpu.manifest.get(first as usize)?;
             if !selected(mask, &entry.identity) {

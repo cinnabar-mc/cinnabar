@@ -250,3 +250,49 @@ fn duplicate_behavior_full_block_definitions_are_rejected() {
         Err(AssetError::DuplicateBlockKey { ref key, .. }) if &**key == "minecraft:polished_calcite"
     ));
 }
+
+#[test]
+fn a_carried_override_keeps_the_default_opaque_world_material() {
+    use pack_compile_input::pack::{resolve_carried_down_key, resolve_texture_key};
+    let mut material = components();
+    material["minecraft:material_instances"]["*"]
+        .as_object_mut()
+        .unwrap()
+        .remove("render_method");
+    let (root, records) = write_fixture("1.26.0", material);
+    write(
+        root.path().join("resource_pack/blocks.json"),
+        r#"{"polished_calcite":{"carried_textures":"dirt"},"dirt":{"textures":"dirt"}}"#,
+    );
+    let pack = read(&root, &records).unwrap();
+    let block = records
+        .iter()
+        .find(|r| r.name.as_ref() == "minecraft:polished_calcite")
+        .unwrap();
+    assert_eq!(
+        resolve_carried_down_key(&pack.blocks, block).as_deref(),
+        Some("dirt")
+    );
+    assert_eq!(
+        resolve_texture_key(&pack.blocks, block, BlockFace::Down)
+            .key
+            .as_deref(),
+        Some("polished_calcite")
+    );
+}
+
+#[test]
+fn offset_geometry_cannot_use_a_fixed_cube() {
+    let mut material = components();
+    material["minecraft:random_offset"] = serde_json::json!({"x":{"range":{"min":-2, "max":2}}});
+    let (compiled, records) = fixture("1.26.0", material);
+    let runtime = RuntimeAssets::decode(&assets::encode_blob(&compiled).unwrap()).unwrap();
+    let block = records
+        .iter()
+        .find(|r| r.name.as_ref() == "minecraft:polished_calcite")
+        .unwrap();
+    assert_eq!(
+        face_pixel(&runtime, block, NetworkIdMode::Hashed, BlockFace::Down),
+        MISSING_PIXEL
+    );
+}

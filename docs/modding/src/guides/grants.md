@@ -1,6 +1,6 @@
 # Grants
 
-Every capability beyond the ungated basics is off until the player grants it. A personal mod with no grants can still run `init` and `frame`, set a HUD label, read the demo action, exchange cues and read its own remaining fuel. Gated imports check their grants, but denial is not always an error: some reads return none or an empty list. Others return an error such as `"clock capability denied"`. A personal mod can load with fewer grants than it requested and handle those denials.
+Every capability beyond the ungated basics is off until the player grants it. A personal mod with no grants can still run `init` and `frame`, set a HUD label, read the demo action, exchange cues, and read its own remaining fuel and the [server policy](how-mods-run.md#server-policy). Gated imports check their grants, but denial is not always an error: some reads return none or an empty list. Others return an error such as `"clock capability denied"`. A personal mod can load with fewer grants than it requested and handle those denials.
 
 ## How a grant is given
 
@@ -12,7 +12,7 @@ The flow is the player's, not the mod's:
 
 Some capabilities are marked sensitive in the permission list because they can change combat, movement or gameplay input: `camera`, `item_use`, `interaction`, `packet_delay`, `packets`, `controls`, `movement`, `commands`, `keys` and `inventory`. Expect players to read those twice.
 
-Server consent does not control personal-mod grants. A personal mod runs under its player's grants in local and remote worlds alike. Paired mods are different: the server offers the client part, and its permissions are declared in the project — see [Paired mods](paired-mods.md).
+Server consent does not control personal-mod grants. A personal mod runs under its player's grants in local and remote worlds alike. A server can stop a mod on its connection through its [policy](how-mods-run.md#server-policy), but it can never add, remove or change a grant. Paired mods are different: the server offers the client part, and its permissions are declared in the project — see [Paired mods](paired-mods.md).
 
 ### Declaring the request
 

@@ -41,9 +41,7 @@ pub(super) fn install(
                 ![Some(name), legacy_resource_pack_block_alias(name)]
                     .into_iter()
                     .flatten()
-                    .any(|key| {
-                        blocks.entries.contains_key(key) || blocks.carried_only.contains_key(key)
-                    })
+                    .any(|key| blocks.entries.contains_key(key))
             }
             _ => false,
         })
@@ -163,8 +161,14 @@ fn full_block_texture<'a>(document: &Value, block: &'a Value) -> Option<&'a str>
     if (version.next()??, version.next()??) < (1, 26) {
         return None;
     }
+    if block["components"].get("minecraft:random_offset").is_some() {
+        return None;
+    }
     let (texture, instance) = single_instance(block, "minecraft:geometry.full_block")?;
-    let method = BlockRenderMethod::from_name(instance.get("render_method")?.as_str()?)?;
+    let method = match instance.get("render_method") {
+        None => BlockRenderMethod::Opaque,
+        Some(value) => BlockRenderMethod::from_name(value.as_str()?)?,
+    };
     let ao = instance.get("ambient_occlusion").map(Value::as_f64);
     let dimming = instance.get("face_dimming").map(Value::as_bool);
     (method == BlockRenderMethod::Opaque
@@ -175,7 +179,7 @@ fn full_block_texture<'a>(document: &Value, block: &'a Value) -> Option<&'a str>
 
 /// Rejects cross material features this compiler cannot represent.
 fn material(block: &Value) -> Option<(&str, CrossMaterial)> {
-    let (texture, instance) = single_instance(block, "minecraft:geometry.cross")?;
+    let (texture, instance) = single_instance(block, crate::CROSS_IDENTIFIER)?;
     let method = BlockRenderMethod::from_name(instance.get("render_method")?.as_str()?)?;
     if !matches!(
         method,

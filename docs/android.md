@@ -170,8 +170,8 @@ test. This runtime test does not establish acceptance of the complete client APK
 Android asset setup acquires the official Linux server and pinned guest runtime after
 Minecraft EULA acceptance. It prepares reusable startup code before starting the client, using
 an isolated temporary world and the installed server binary. Saved worlds are never opened by
-setup. The first saved-world open and later starts load the prepared code without rewriting it
-at every stop. A changed server or packaged runtime needs preparation again. Preparation failures
+setup. Low available memory defers code generation until a later launch. Worlds can run
+uncached in the meantime. A changed server or packaged runtime needs preparation again. Preparation failures
 are recorded in the setup log and leave remote play available. BDS world opens
 continue without cached code when it is unavailable; they never run another scratch preparation.
 No server binaries or game assets ship in the APK. The guest runtime downloads only the required library, checks

@@ -14,7 +14,7 @@ use super::{
     super::{SourceDocuments, molang::MolangCompiler},
     clip::{read_json, required_object},
     environment::{unique_by_definition, unique_geometry_indices},
-    selection::{Selector, selection_condition},
+    selection::{Selector, is_texture_variable, selection_condition},
 };
 
 /// Texture expressions a controller draws with: the native render controller evaluates
@@ -263,6 +263,10 @@ pub(super) fn compile_render(
                 }
                 let count = candidates.len() - first_candidate;
                 if count == 0 {
+                    // Later textures only sample beside a base the engine supplies at runtime.
+                    if slots.len() == first_slot && is_texture_variable(expression) {
+                        break;
+                    }
                     continue;
                 }
                 slots.push(EntityRenderSlot {

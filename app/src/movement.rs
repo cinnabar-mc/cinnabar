@@ -29,4 +29,4 @@ pub(crate) fn collision_world<'a>(
 #[cfg(test)]
 mod integration_tests;
 #[cfg(test)]
-mod teleport_ack_wiring_tests;
+pub(crate) mod teleport_ack_wiring_tests;

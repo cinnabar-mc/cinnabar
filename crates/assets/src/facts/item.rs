@@ -57,6 +57,14 @@ pub fn has_bucket_name(identifier: &str) -> bool {
         .split_once(':')
         .is_some_and(|(_, name)| identifier.ends_with(name))
 }
+
+/// Matches vanilla's boat and raft items, with or without a chest.
+pub fn is_boat_item(identifier: &str) -> bool {
+    identifier
+        .strip_prefix("minecraft:")
+        .is_some_and(|name| name.ends_with("_boat") || name.ends_with("_raft"))
+}
+
 /// Canonical banner identity used by stack-aware loom admission.
 pub const BANNER_IDENTIFIER: &str = "minecraft:banner";
 
@@ -596,6 +604,21 @@ mod presentation_tests {
                 record.identifier.as_ref() == "minecraft:banner"
             );
         }
+    }
+
+    #[test]
+    fn boat_items_match_the_native_boat_tag() {
+        let facts = super::super::ItemFacts::builtin().unwrap();
+        let tag = facts.tag("minecraft:boat").expect("pinned boat tag");
+        for record in &facts.payload().records {
+            assert_eq!(
+                is_boat_item(&record.identifier),
+                record.fact.tags.contains(tag),
+                "{}",
+                record.identifier
+            );
+        }
+        assert!(!is_boat_item("fixture:oak_boat"));
     }
 }
 

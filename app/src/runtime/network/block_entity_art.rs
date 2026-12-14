@@ -121,13 +121,10 @@ mod tests {
         let mut changes = Changes::all();
         changes.block_entity_art = false;
         changes.entities = false;
-        for contents in [false, true] {
-            changes.contents = contents;
-            let paired = base
-                .with_entities(Some(previous.clone()), None, &changes)
-                .unwrap();
-            assert!(Arc::ptr_eq(&previous, &paired));
-        }
+        let paired = base
+            .with_entities(Some(previous.clone()), None, &changes)
+            .unwrap();
+        assert!(Arc::ptr_eq(&previous, &paired));
     }
 
     #[test]

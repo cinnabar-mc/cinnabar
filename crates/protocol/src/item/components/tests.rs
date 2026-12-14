@@ -290,6 +290,15 @@ fn scalar_components_payload_is_not_admitted_as_empty_facts() {
     assert!(parse_components(&root).is_none());
 }
 
+#[test]
+fn a_repairable_component_is_reported_as_declared() {
+    let facts = |components: &[Vec<u8>]| {
+        parse_components(&compound("", &[compound("components", components)])).unwrap()
+    };
+    assert!(!facts(&[]).repairable_declared);
+    assert!(facts(&[compound("minecraft:repairable", &[])]).repairable_declared);
+}
+
 // Dragonfly's custom-item layout: properties nested under item_properties.
 #[test]
 fn fuel_duration_distinguishes_zero_missing_and_malformed_data() {

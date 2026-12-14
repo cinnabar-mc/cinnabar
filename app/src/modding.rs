@@ -51,6 +51,7 @@ mod packet_render;
 pub(crate) mod packets;
 mod pointer;
 pub(crate) mod registration;
+pub(crate) mod server_policy;
 mod teleport_handler;
 pub(crate) use teleport_handler::handle_move_player_rotation;
 mod terrain;
@@ -469,12 +470,7 @@ fn configure_systems(app: &mut App, watching: bool) {
     if watching {
         configure_registration_systems(app);
     }
-    app.add_systems(
-        Update,
-        (begin_mod_frame, input::prepare_mod_input)
-            .chain()
-            .before(ClientFrameSet::RawInput),
-    );
+    app.add_systems(Update, mod_frame_start());
     app.add_systems(
         Update,
         drive_mod
@@ -491,9 +487,24 @@ fn configure_systems(app: &mut App, watching: bool) {
         .add_systems(Update, bindings::apply_binding_writes.after(drive_mod));
 }
 
-/// Starts the shared callback allowance before any input or event reaches a guest.
+/// The mod frame begins before world reconciliation, whose teleports reach handlers. Input is
+/// routed after it, so a mod that a just-committed policy stops claims none of this frame's.
+fn mod_frame_start() -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem> {
+    use crate::runtime::world::reconcile_world_stream_before_physics;
+    (
+        begin_mod_frame.before(reconcile_world_stream_before_physics),
+        input::prepare_mod_input
+            .after(reconcile_world_stream_before_physics)
+            .before(ClientFrameSet::RawInput),
+    )
+        .chain()
+}
+
+/// Applies the server's policy and starts the shared callback allowance before any input or
+/// event reaches a guest.
 fn begin_mod_frame(
-    extension: Option<ResMut<ModRuntime>>,
+    mut extension: Option<ResMut<ModRuntime>>,
+    mut interaction: Option<ResMut<interaction::ModInteraction>>,
     gameplay: gameplay::GameplayContext,
     actors: Option<Res<render_scene::ActorRenderFrame>>,
     mut drawing: ResMut<packet_render::Drawing>,
@@ -506,8 +517,20 @@ fn begin_mod_frame(
                 .unwrap_or_default(),
         );
     }
-    if let Some(mut extension) = extension {
+    if let Some(extension) = extension.as_deref_mut() {
         drawing_policy::bind(&mut extension.hosts, &gameplay);
+    }
+    let disconnected = protocol::ServerPolicy::default();
+    server_policy::apply(
+        extension.as_deref_mut(),
+        interaction.as_deref_mut(),
+        gameplay
+            .world
+            .as_ref()
+            .and_then(|world| world.stream.as_ref())
+            .map_or(&disconnected, |stream| stream.authority().server_policy()),
+    );
+    if let Some(mut extension) = extension {
         anchors::reconcile(&mut extension.hosts, &gameplay);
         let needs_targets = (0..extension.hosts.host_count())
             .any(|index| extension.hosts.host(index).grants().entity_highlight);

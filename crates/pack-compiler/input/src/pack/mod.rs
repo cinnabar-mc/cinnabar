@@ -54,7 +54,7 @@ pub fn read_pack(root: &Path) -> Result<PackSources, AssetError> {
     })
 }
 
-/// Adds supported behavior-pack cross materials before validating their terrain keys.
+/// Adds supported cross and full-block materials before validating their terrain keys.
 pub fn read_pack_with_behavior(
     root: &Path,
     behavior: &Path,

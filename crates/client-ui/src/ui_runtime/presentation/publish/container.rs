@@ -64,11 +64,18 @@ fn capture_titles(
     // Actor-backed server menus carry their title on the owning actor, preferring its filtered name.
     // Keep formatting markers intact: resource-pack layouts use them.
     let stated_title = ledger
-        .trading()
-        .map(|trade| {
+        .virtual_container_title()
+        .map(|title| {
             runtime
-                .translation(&trade.title)
-                .map_or_else(|| trade.title.to_string(), |title| title.to_string())
+                .translation(title)
+                .map_or_else(|| title.to_string(), |translated| translated.to_string())
+        })
+        .or_else(|| {
+            ledger.trading().map(|trade| {
+                runtime
+                    .translation(&trade.title)
+                    .map_or_else(|| trade.title.to_string(), |title| title.to_string())
+            })
         })
         .or_else(|| {
             ledger

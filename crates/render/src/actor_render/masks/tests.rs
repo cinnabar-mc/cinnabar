@@ -52,21 +52,9 @@ fn mask_raster_viewport_clips_to_attachments_and_handles_empty_views() {
     );
 }
 
-#[test]
-fn mask_selection_keeps_the_dissolve_companion() {
-    let mut app = fixture();
-    let mut frame = publication(1, &[20, 20], 1);
-    let instances = std::sync::Arc::make_mut(&mut frame.rig.instances);
-    instances[0].material = assets::EntityRenderMaterial::DissolveDepth as u32;
-    instances[1].material = assets::EntityRenderMaterial::DissolveColor as u32;
-    let manifest = std::sync::Arc::make_mut(&mut frame.rig.manifest);
-    manifest[1].identity = render_model::ActorRenderIdentity {
-        layer: 1,
-        ..manifest[0].identity
-    };
-    draw_frame(&mut app, &frame);
-    let identity = frame.rig.manifest[0].identity;
-    let mask = mod_render::masks::Mask {
+/// A whole-silhouette mask of one actor.
+fn coverage_of(identity: &render_model::ActorRenderIdentity) -> mod_render::masks::Mask {
+    mod_render::masks::Mask {
         position: None,
         handle: DrawingHandle {
             owner: 1,
@@ -87,12 +75,59 @@ fn mask_selection_keeps_the_dissolve_companion() {
             runtime_id: identity.runtime_id,
             spawn_revision: identity.spawn_revision.get(),
         }],
+    }
+}
+
+#[test]
+fn mask_selection_keeps_the_dissolve_companion() {
+    let mut app = fixture();
+    let mut frame = publication(1, &[20, 20], 1);
+    let instances = std::sync::Arc::make_mut(&mut frame.rig.instances);
+    instances[0].material = assets::EntityRenderMaterial::DissolveDepth as u32;
+    instances[1].material = assets::EntityRenderMaterial::DissolveColor as u32;
+    let manifest = std::sync::Arc::make_mut(&mut frame.rig.manifest);
+    manifest[1].identity = render_model::ActorRenderIdentity {
+        layer: 1,
+        ..manifest[0].identity
     };
+    draw_frame(&mut app, &frame);
+    let mask = coverage_of(&frame.rig.manifest[0].identity);
     let spans = selection(&mask, app.sub_app(RenderApp).world().resource::<ActorGpu>()).unwrap();
     assert_eq!(
         spans.len(),
         2,
         "the color layer needs its rejecting depth companion"
+    );
+}
+
+/// A boat's water hole draws nothing visible, so highlighting the boat leaves it out.
+#[test]
+fn mask_selection_leaves_out_a_closing_depth_only_layer() {
+    let mut app = fixture();
+    let mut frame = publication(1, &[20, 20], 1);
+    let hole = crate::actor::test_material::TestMaterial {
+        disable_color_write: true,
+        ..Default::default()
+    };
+    frame.rig.rasters = std::sync::Arc::from([
+        assets::entity::material::UNAUTHORED_RENDER_STATE,
+        hole.raster(),
+    ]);
+    let instances = std::sync::Arc::make_mut(&mut frame.rig.instances);
+    instances[1].material = hole.word(assets::EntityRenderMaterial::Default);
+    instances[1].raster = 1;
+    let manifest = std::sync::Arc::make_mut(&mut frame.rig.manifest);
+    manifest[1].identity = render_model::ActorRenderIdentity {
+        layer: render_model::ACTOR_LAYER_CLOSING_MASK,
+        ..manifest[0].identity
+    };
+    let mask = coverage_of(&frame.rig.manifest[0].identity);
+    draw_frame(&mut app, &frame);
+    let spans = selection(&mask, app.sub_app(RenderApp).world().resource::<ActorGpu>()).unwrap();
+    assert_eq!(
+        spans.iter().map(|span| span.first).collect::<Vec<_>>(),
+        [0],
+        "only the visible body adds coverage"
     );
 }
 

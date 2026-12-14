@@ -445,7 +445,7 @@ fn resolve_frame(
             let actor = world.actor(hit.runtime_id)?;
             Some(gameplay::entity_hover::HoveredActor {
                 unique_id: actor.unique_id,
-                runtime_id: hit.runtime_id,
+                identity: frame.actors[frame.index[&hit.runtime_id]].identity,
                 point: hit.point,
                 metadata_revision: actor.metadata_revision,
             })

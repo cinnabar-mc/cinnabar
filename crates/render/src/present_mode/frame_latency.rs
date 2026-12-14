@@ -93,17 +93,19 @@ const fn frame_latency(vsync: bool, held_drawable: bool) -> NonZeroU32 {
 
 /// Whether synchronized presentation holds one drawable beyond the queued frame. A macOS display
 /// link prefetches one; iOS keeps each presented drawable until a later refresh, so with one
-/// queued frame (two drawables) an iPhone presents at half its refresh rate.
+/// queued frame (two drawables) an iPhone presents at half its refresh rate. Android's compositor
+/// likewise holds the image on screen, so with one queued frame (two images) a frame slightly
+/// over one refresh period waits out the next.
 fn presentation_holds_a_drawable() -> bool {
     #[cfg(target_os = "macos")]
     {
         wgpu::hal::metal::display_link_delivery_supported()
     }
-    #[cfg(target_os = "ios")]
+    #[cfg(any(target_os = "ios", target_os = "android"))]
     {
         true
     }
-    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
     {
         false
     }

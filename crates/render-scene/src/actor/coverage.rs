@@ -8,6 +8,12 @@ impl ActorRenderScene {
         self.set_mask_only_except(runtime_ids, &[])
     }
 
+    /// Records the actors riding an actor with a closing depth-only layer.
+    pub fn set_closing_mask_riders(&mut self, runtime_ids: Vec<u64>) -> &ActorRenderFrame {
+        self.frame.closing_mask_riders = runtime_ids.into();
+        &self.frame
+    }
+
     /// Keeps explicitly independent runtime/layer pairs in the main pass when their owner is masked.
     pub fn set_mask_only_except(
         &mut self,

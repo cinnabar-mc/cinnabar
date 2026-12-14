@@ -184,7 +184,7 @@ mod tests {
 
     use super::*;
 
-    const KINDS: [WindowKind; 17] = [
+    const KINDS: [WindowKind; 18] = [
         WindowKind::Furnace,
         WindowKind::BlastFurnace,
         WindowKind::Smoker,
@@ -202,6 +202,7 @@ mod tests {
         WindowKind::Cartography,
         WindowKind::Smithing,
         WindowKind::Crafter,
+        WindowKind::VirtualContainer,
     ];
 
     /// Every screen lists each hit once and keeps all slots inside its panel.

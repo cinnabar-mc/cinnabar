@@ -455,6 +455,30 @@ interface budget {
     remaining-fuel: func() -> u64;
 }
 
+/// What the connected server asks this mod to turn off. A mod that has the listed modules or
+/// features turns them off while they are listed and restores its own settings afterwards.
+/// The host applies neither list to mods: it only stops a whole mod the server disables by ID.
+/// Grants: None; only entries for this mod's own ID and shared feature IDs are exposed.
+interface server-policy {
+    /// The current complete snapshot. The default, revision 0, disables nothing.
+    record policy {
+        /// Changes with every snapshot within this guest's lifetime. Compare it for equality.
+        revision: u64,
+        /// Module IDs the server listed under this mod's own ID, sorted. Always empty for a mod
+        /// without a stable ID. The mod defines its module IDs.
+        disabled-modules: list<string>,
+        /// Behavior IDs shared by the client and every mod, such as `cinnabar:freelook`, sorted.
+        disabled-features: list<string>,
+        /// Server-written plain text explaining the policy, at most 256 bytes. Untrusted.
+        reason: option<string>,
+    }
+    /// Reads the snapshot as of this callback's start. Revision 0 during an off-frame `init`,
+    /// outside a connection and until the server sends one.
+    read: func() -> policy;
+    /// Reads only the snapshot's revision, to skip `read` while nothing changed.
+    revision: func() -> u64;
+}
+
 /// Settings belong to the selected component's fixed companion file.
 /// Grants: `settings`.
 interface settings {
@@ -718,7 +742,7 @@ interface gameplay {
     set-movement-intents: func(intents: option<movement-intents>) -> result<_, string>;
     /// The game's own control modes, turned on in addition to the player's toggle sprint, toggle
     /// sneak and always sprint settings while renewed; false leaves the player's own setting.
-    /// Always sprint applies only to keyboard and mouse.
+    /// Always sprint applies to keyboard and mouse and to touch, not to gamepads.
     record control-modes { toggle-sprint: bool, toggle-sneak: bool, always-sprint: bool }
     /// Renew every focused gameplay frame; omission restores the player's own settings, and a
     /// frame whose callback the host defers keeps the modes. Requires movement authority. With
@@ -1125,6 +1149,7 @@ world extension {
     import render;
     import budget;
     import permissions;
+    import server-policy;
     import cinnabar:world-draw/drawing@0.2.0;
     /// Creates the initial retained UI state.
     export init: func();

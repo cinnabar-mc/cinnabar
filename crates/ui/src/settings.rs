@@ -289,7 +289,7 @@ pub struct GameplaySettings {
     pub default_perspective: PerspectiveMode,
     /// Sprint key toggles a persistent sprint instead of requiring hold.
     pub toggle_sprint: bool,
-    /// Automatically requests sprint while keyboard/mouse forward movement is eligible.
+    /// Automatically requests sprint while keyboard/mouse or touch forward movement is eligible.
     pub always_sprint: bool,
     /// Sneak key toggles a persistent sneak instead of requiring hold.
     pub toggle_sneak: bool,

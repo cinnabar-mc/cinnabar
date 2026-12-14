@@ -14,8 +14,8 @@ use protocol::{
     ActorAttribute, ActorEvent, ActorHandedness, AudioEvent, BiomeDefinitionEvent, BlockCrackEvent,
     ChangeDimensionEvent, CustomBlocks, DaylightCycleUpdateEvent, DimensionHeightDiagnostic,
     DimensionRange, MAX_DIMENSION_DEFINITIONS, MovePlayerEvent, OVERWORLD_DIMENSION_ID,
-    PlayerMovementCorrectionEvent, PrimitiveShapesEvent, RespawnEvent, SetTimeEvent, UiEvent,
-    WeatherUpdateEvent, WorldBootstrap, WorldEvent, vanilla_dimension_range,
+    PlayerMovementCorrectionEvent, PrimitiveShapesEvent, RespawnEvent, ServerPolicy, SetTimeEvent,
+    UiEvent, WeatherUpdateEvent, WorldBootstrap, WorldEvent, vanilla_dimension_range,
 };
 #[cfg(test)]
 use protocol::{
@@ -64,6 +64,8 @@ mod primitive_shape_tests;
 mod queues;
 #[cfg(test)]
 mod server_fog_tests;
+#[cfg(test)]
+mod server_policy_tests;
 mod sign_edit;
 #[cfg(test)]
 mod synchronized_audio_tests;
@@ -132,6 +134,10 @@ pub struct WorldAuthority {
     world_spawn: [i32; 3],
     /// The server's fog stack, lowest first.
     server_fog: Arc<[Arc<str>]>,
+    /// The newest policy snapshot this connection received.
+    server_policy: ServerPolicy,
+    /// Mods disabled by any snapshot since [`Self::take_disabled_mods`].
+    disabled_mods: BTreeSet<String>,
     dimension_ranges: std::collections::BTreeMap<i32, (Arc<str>, DimensionRange)>,
     frozen_dimension_ranges: BTreeSet<i32>,
     /// StartGame's generator-selected overworld, used without a server overworld definition.
@@ -240,6 +246,8 @@ impl WorldAuthority {
             current_dimension: bootstrap.dimension,
             world_spawn: bootstrap.world_spawn_position,
             server_fog: Arc::from([]),
+            server_policy: ServerPolicy::default(),
+            disabled_mods: BTreeSet::new(),
             dimension_ranges: std::collections::BTreeMap::new(),
             frozen_dimension_ranges: BTreeSet::new(),
             start_game_overworld_range: protocol::MODERN_OVERWORLD_RANGE,
@@ -268,7 +276,8 @@ impl WorldAuthority {
     }
     /// Applies an actor move before any local-player retention work.
     pub fn apply_player_move(&mut self, sequence: u64, movement: MovePlayerEvent) {
-        if movement.runtime_id == self.local_player_runtime_id {
+        if movement.runtime_id == self.local_player_runtime_id && !movement.mode.is_rotation_only()
+        {
             self.retain_local_actor_position(sequence, movement.position.map(Some));
         }
         let _ = self.actors.apply_player_move(

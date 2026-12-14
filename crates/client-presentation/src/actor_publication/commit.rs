@@ -29,6 +29,7 @@ impl PreparedActorPublication {
 pub(super) struct PendingActorPublication {
     pub(super) batch: ActorPresentationBatch,
     pub(super) mask_only_runtime_ids: Vec<u64>,
+    pub(super) closing_mask_riders: Vec<u64>,
     pub(super) independent_layers: Vec<(u64, u8)>,
     pub(super) session_id: Option<u64>,
     pub(super) partial_tick: f32,
@@ -49,6 +50,7 @@ impl PendingActorPublication {
         let (session_id, local_runtime_id) = local_actor;
         Self {
             mask_only_runtime_ids: Vec::new(),
+            closing_mask_riders: Vec::new(),
             independent_layers: Vec::new(),
             batch,
             session_id,
@@ -88,8 +90,8 @@ pub fn publish_actor_render_frame(
         .as_deref()
         .map(|profiler| profiler.time(render_scene::RuntimeStage::ActorRigBuild));
     update_actor_rig_scene(&mut scene, prepared.partial_tick, prepared.batch);
-    let published =
-        scene.set_mask_only_except(prepared.mask_only_runtime_ids, &prepared.independent_layers);
+    scene.set_mask_only_except(prepared.mask_only_runtime_ids, &prepared.independent_layers);
+    let published = scene.set_closing_mask_riders(prepared.closing_mask_riders);
     // Assigning marks the frame changed for extraction and every render-side consumer, so an
     // equal frame that draws nothing stays as it was.
     if !frame.same_empty_frame(published) {

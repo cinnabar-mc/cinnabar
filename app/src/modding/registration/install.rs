@@ -150,7 +150,7 @@ fn already_admitted(world: &World, candidate: &Candidate) -> bool {
     };
     let runtime = world.resource::<ModRuntime>();
     let host = runtime.hosts.host(index);
-    host.is_active()
+    host.is_admitted()
         && Some(host.drawing_session()) == candidate.frame_host().map(ModHost::drawing_session)
         && runtime.metadata[index]
             .registration
@@ -443,11 +443,15 @@ pub(super) fn apply(world: &mut World, update: Update) {
             },
             Err(error) => error,
         };
-        let running = index(world, &component)
-            .is_some_and(|index| world.resource::<ModRuntime>().hosts.host(index).is_active())
-            || world
-                .get_resource::<crate::modding::packets::PacketMods>()
-                .is_some_and(|packets| packets.admitted(&component));
+        let running = index(world, &component).is_some_and(|index| {
+            world
+                .resource::<ModRuntime>()
+                .hosts
+                .host(index)
+                .is_admitted()
+        }) || world
+            .get_resource::<crate::modding::packets::PacketMods>()
+            .is_some_and(|packets| packets.admitted(&component));
         statuses.push(Status::new(
             component,
             if running { "reload-error" } else { "error" },

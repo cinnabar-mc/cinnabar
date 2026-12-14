@@ -31,6 +31,7 @@ mod primitive_shapes;
 mod raw_packet;
 mod raw_text;
 mod respawn;
+mod server_policy;
 mod settings;
 mod skin_change;
 pub use skin_change::{
@@ -43,7 +44,6 @@ mod transfer;
 mod translation_parameter;
 mod ui;
 mod world;
-
 pub use experience::{
     EXPERIENCE_CHANNEL, ExperienceMessage, MAX_EXPERIENCE_CONTROL_BYTES,
     MAX_EXPERIENCE_ENVELOPE_BYTES, experience_packet, experience_world_ack, is_experience_packet,
@@ -135,26 +135,26 @@ pub use inventory::{
     ArmorDamage, ArmorDamageEvent, CONTAINER_NAME_ARMOR,
     CONTAINER_NAME_COMBINED_HOTBAR_AND_INVENTORY, CONTAINER_NAME_CRAFT_INPUT,
     CONTAINER_NAME_CURSOR, CONTAINER_NAME_DYNAMIC, CONTAINER_NAME_INVENTORY,
-    CONTAINER_NAME_LEVEL_ENTITY, CONTAINER_NAME_OFFHAND, CanonicalCell, ContainerCloseEvent,
-    ContainerDataEvent, ContainerIdentity, ContainerOpenEvent, DYNAMIC_STORAGE_WINDOW_ID,
-    InventoryAuthority, InventoryContentEvent, InventoryEvent, InventoryPacketError,
+    CONTAINER_NAME_LEVEL_ENTITY, CONTAINER_NAME_OFFHAND, CONTAINER_NAME_VIRTUAL_CONTAINER,
+    CanonicalCell, ContainerCloseEvent, ContainerDataEvent, ContainerIdentity, ContainerOpenEvent,
+    CraftingRules, CreativeCategory, CreativeContentEvent, CreativeGroup, CreativeItem,
+    DYNAMIC_STORAGE_WINDOW_ID, FurnaceKind, FurnaceLayout, FurnaceOptions, FurnaceOptionsEvent,
+    FurnaceTab, InventoryAuthority, InventoryContentEvent, InventoryEvent, InventoryPacketError,
     InventorySlotEvent, InventoryTransactionEvent, ItemStackResponseEvent, MAX_CONTAINER_SLOTS,
-    MAX_FILTER_STRINGS, MAX_ITEM_NBT_BYTES, MAX_RESPONSE_CONTAINERS, MAX_RESPONSE_NAME_BYTES,
-    MAX_STACK_RESPONSES, NormalInventoryChange, NormalInventorySource, OFFHAND_WINDOW_ID,
+    MAX_CREATIVE_GROUPS, MAX_CREATIVE_ITEMS, MAX_FILTER_STRINGS, MAX_ITEM_NBT_BYTES,
+    MAX_RESPONSE_CONTAINERS, MAX_RESPONSE_NAME_BYTES, MAX_STACK_RESPONSES,
+    MAX_VIRTUAL_CONTAINER_SLOTS, NormalInventoryChange, NormalInventorySource, OFFHAND_WINDOW_ID,
     PLAYER_INVENTORY_SLOTS, PLAYER_INVENTORY_WINDOW_ID, SelectedSlotEvent, SlotIdentity,
     StackRequestAction, StackRequestContainer, StackRequestSlot, StackResponse,
     StackResponseContainer, StackResponseSlot, StackResponseStatus, UI_INVENTORY_WINDOW_ID,
-    VerifiedNetworkItemStack, container_close_packet, inventory_drop_transaction_packet,
+    VerifiedNetworkItemStack, VirtualContainerCloseCause, VirtualContainerCloseEvent,
+    VirtualContainerCloseKind, VirtualContainerOpenEvent, WINDOW_TYPE_VIRTUAL_CONTAINER,
+    container_close_packet, furnace_options_packet, inventory_drop_transaction_packet,
     is_legacy_request_id, item_stack_request_batch, item_stack_request_packet,
     item_stack_request_packet_filtered, next_legacy_request_id,
     normal_inventory_transaction_packet, normalize_authority, open_inventory_packet,
     personal_craft_content_indices, personal_craft_slot_index, project_container_cell,
-    repeated_container_open_warning_packet, validate_item_nbt_size,
-};
-pub use inventory::{
-    CraftingRules, CreativeCategory, CreativeContentEvent, CreativeGroup, CreativeItem,
-    FurnaceKind, FurnaceLayout, FurnaceOptions, FurnaceOptionsEvent, FurnaceTab,
-    MAX_CREATIVE_GROUPS, MAX_CREATIVE_ITEMS, furnace_options_packet,
+    repeated_container_open_warning_packet, validate_item_nbt_size, virtual_container_close_packet,
 };
 pub use inventory::{
     EnchantOption, EnchantOptionsEvent, IngredientObservation, InventoryLayout, InventoryOptions,
@@ -193,6 +193,7 @@ pub use item::{
 };
 pub use item_capacity::{ITEM_DEFAULT_MAX_STACK_SIZE, vanilla_item_capacity};
 pub use respawn::{respawn_ready_packet, respawn_request_packet};
+pub use server_policy::{ServerPolicy, is_server_policy_id};
 
 pub use login::{
     BaseGameVersion, ClientCape, ClientRandomId, ClientSkin, ClientSkinGeometry, GAME_VERSION,
@@ -276,7 +277,6 @@ pub use world::{
     WorldSpawnEvent, WorldWireError, air_network_id, block_name_sort_key, block_state_network_hash,
     into_world_event, request_sub_chunk_column, request_sub_chunks, vanilla_dimension_range,
 };
-
 mod movement_transport;
 pub use movement_transport::{BatchSendError, InteractionPacketGuard, PhysicsSendIdentity};
 

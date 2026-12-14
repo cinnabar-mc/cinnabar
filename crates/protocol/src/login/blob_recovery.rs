@@ -9,7 +9,7 @@ use super::PlaySession;
 
 /// Cinnabar's recovery interval for unresolved cached SubChunk replies. Expiry retries terrain rather
 /// than rejecting late bodies; this is an internal liveness policy.
-const BLOB_RECOVERY_INTERVAL: Duration = Duration::from_secs(5);
+pub(super) const BLOB_RECOVERY_INTERVAL: Duration = Duration::from_secs(5);
 
 /// One host timer covers the replayable replies present when it starts. Newer transactions
 /// receive their own interval after this group resolves or recovers.

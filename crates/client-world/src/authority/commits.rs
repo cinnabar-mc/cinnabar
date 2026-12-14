@@ -48,6 +48,13 @@ impl WorldAuthority {
             }
             WorldEvent::WorldSpawn(update) => self.world_spawn = update.position,
             WorldEvent::ServerFog(identifiers) => self.server_fog = identifiers,
+            WorldEvent::ServerPolicy(policy) => {
+                if policy.revision > self.server_policy.revision {
+                    self.disabled_mods
+                        .extend(policy.disabled_mods.iter().cloned());
+                    self.server_policy = policy;
+                }
+            }
             WorldEvent::SetTime(update) => {
                 let sequence = sequence.expect("sequenced SetTime commits through submit");
                 self.push_committed_control(CommittedControlEvent::SetTime { sequence, update });

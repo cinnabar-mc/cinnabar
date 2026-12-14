@@ -425,13 +425,14 @@ fn carried_or_world_key<'a>(
             .entries
             .get(legacy_resource_pack_block_alias(block_name)?)
     });
-    let Some(entry) = entry else {
-        let key = match blocks.carried_only.get(block_name)? {
+    if let Some(carried) = blocks.carried_only.get(block_name) {
+        let key = match carried {
             TextureValue::Key(key) => key.as_str(),
             TextureValue::Faces(faces) => faces.resolve(face)?,
         };
         return (!key.is_empty()).then_some(key.into());
-    };
+    }
+    let entry = entry?;
     let carried = carried_textures(&entry.extra);
     let key: std::borrow::Cow<'a, str> = match carried {
         Some(TextureValue::Key(key)) => key.into(),

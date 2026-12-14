@@ -112,7 +112,6 @@ fn declared_icon_keys(view: &LayeredPackView) -> Vec<(Arc<str>, Arc<str>)> {
 /// Only `pick`'s subscribers compile; the rest keep their empty defaults.
 fn only(pick: impl FnOnce(&mut Changes)) -> Changes {
     let mut changes = Changes::all();
-    changes.contents = false;
     changes.blocks = false;
     changes.block_entity_art = false;
     changes.icons = false;

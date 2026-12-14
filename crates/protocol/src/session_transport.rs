@@ -238,7 +238,7 @@ impl<R: bridge::FrameRead> SessionTransport<R> {
         let next = match poll_fn(|cx| self.poll_next_frame(cx)).await {
             IncomingFrame::Core(next) => next,
             IncomingFrame::Injected(body) => {
-                self.receive_relayed(body, 0);
+                self.receive_relayed(Bytes::new(), body, 0);
                 return Ok(());
             }
         };
@@ -325,9 +325,12 @@ impl<R: bridge::FrameRead> SessionTransport<R> {
         Poll::Pending
     }
 
-    /// Queues a relay-produced body, logging malformed relay output instead of ending the session.
+    /// Queues a relay-produced body in place of the `server` body it replaces, if any, keeping
+    /// that body's policy packets and logging malformed relay output instead of ending the session.
+    /// The server's own body is queued when its policy and the replacement exceed the batch limit.
     /// Synthetic injections have frame 0 because they have no upstream frame position.
-    fn receive_relayed(&mut self, body: Bytes, frame: u64) {
+    fn receive_relayed(&mut self, server: Bytes, body: Bytes, frame: u64) {
+        let body = crate::server_policy::keep_server_policy(server, body, MAX_SESSION_BATCH_BYTES);
         if let Err(error) = self.split_batch(body, frame) {
             tracing::warn!(%error, "dropping a relayed batch that does not decode");
         }
@@ -340,7 +343,7 @@ impl<R: bridge::FrameRead> SessionTransport<R> {
             .as_ref()
             .and_then(|relay| relay.inbound(&body, self.joining));
         match replaced {
-            Some(replaced) => self.receive_relayed(replaced, frame),
+            Some(replaced) => self.receive_relayed(body, replaced, frame),
             None => self.split_batch(body, frame)?,
         }
         Ok(())

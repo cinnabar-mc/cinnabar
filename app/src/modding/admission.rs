@@ -29,7 +29,7 @@ impl DrawingContext {
             session,
             readiness: if host.needs_drawing_restart() {
                 GuestReadiness::Restarting
-            } else if host.is_active() {
+            } else if host.is_admitted() {
                 GuestReadiness::Active
             } else {
                 GuestReadiness::Stopped

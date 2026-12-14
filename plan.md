@@ -31,7 +31,8 @@ evidence; the [workspace map](docs/architecture/workspace.md) explains code owne
    Desktop VSync defaults to Off, preferring Immediate, then Mailbox, then FIFO, the same
    order as the `--no-vsync` session lock; Off (no tearing) prefers Mailbox, then Immediate,
    then FIFO. Mailbox can be bounded at refresh × frame latency on some Windows setups.
-   Android defaults to On.
+   Android defaults to On and queues two frames, so a frame slightly over one refresh period
+   does not halve the rate.
    Menus use a display-refresh ceiling. In-game frame-rate limits default to Unlimited; fixed player caps remain authoritative, and VSync or Variable Refresh Rate may lower the rate.
    Capped input admission wakes at its own deadline before considering a later render
    prediction, so completed rendering cannot hide the requested cadence.
@@ -515,6 +516,15 @@ acceptance remain incomplete; see the [backend contract](crates/render/src/frame
   expired shared misses again. This interval is an internal liveness policy. Recovery of a
   permanently missing full-column body and sustained high-speed hardware qualification
   remain open.
+  On a cold first column, an unanswered cache miss can block initialization when
+  the server defers bodies until the client initializes. After the cache recovery
+  interval the writer can send the one-shot loading completion while presentation
+  and movement still wait for terrain. A dimension change restarts that wait, an
+  answer that completes a column while others remain pending restarts the interval,
+  and only one that leaves no column pending ends it. The interval starts when the miss is
+  selected rather than flushed, and a decode backlog delays the answer that ends it,
+  so a stalled writer or reader can still initialize early. This timing is provisional
+  and remains unverified for parity.
   Sparse startup can complete without a publisher update after terrain decodes, stream
   and render work drain, and a later GPU frame completes. Empty-world initialization is
   verified; complete server-form and gameplay acceptance remains open.
@@ -630,6 +640,10 @@ Interaction rotation retains picked aim independently of body, head and camera i
 Active assistance publishes its target direction, or body facing when no target is found,
 to the matching unsent tick. Ordinary crosshair input uses the direction lookup table.
 The touch and classic control modes aim interactions along the ray through the finger and report their interaction model; picking from the camera origin in third person, the idle selection between touches and camera-actor substitution remain incomplete.
+Once a world hold starts mining, dragging turns the view from its first movement and aims through
+the mining finger until release, including while passing over air. Incomplete: other world fingers
+turn only past a travel threshold and a use hold ends there, while vanilla turns from the first
+movement and keeps either hold pressed until the finger lifts.
 Each finger landing on a touch control is its own press, including before a frame saw it
 released. As vanilla's touch buttons follow one finger at a time, a finger landing on a control
 that an earlier finger still holds does not press it. Incomplete: a control pressed twice within
@@ -643,6 +657,13 @@ Incomplete: vanilla rewinds a vehicle correction and replays the recorded inputs
 Cinnabar restarts prediction from the corrected state and snaps the rider like a teleport.
 Server motion of a predicted boat replaces its predicted motion; vanilla's handling is
 unverified. Horse prediction and boat-to-boat collision remain open.
+Native boat hulls draw vanilla's depth-only box after all opaque geometry and before water, so
+water stays out of the hull; rafts have none, as in vanilla. The blended layers of the boat and
+its riders draw before the box, as vanilla draws every actor before it. Incomplete: vanilla drops the
+box while the block above the boat is liquid, and Cinnabar does not yet. A shader pack that draws
+water draws it before the box, so water still shows in the hull. Authored hulls get no box, which
+is unverified against vanilla. Depth-tested mod highlights of a boat or its riders test against
+the scene depth the box wrote, so they leave out the parts of the hull and riders under it.
 
 The block climber rewrites its contact flags after each movement tick; the descent
 action reads the retained contact before movement. Prediction sync reports those values
@@ -860,6 +881,14 @@ own `icon_trim` mask (an item atlas key) is not resolved, so such icons stay pla
 palettes outside `textures/trims/` are not retained by the pack catalog. Full native trim
 visual qualification remains incomplete.
 Multi-pass body equipment and matched native visual qualification remain incomplete.
+Baby mobs that publish `variable.use_dedicated_baby_armor` draw the pack's dedicated baby armor
+models and textures. The startup compiler fills the pinned attachables' missing branch with
+owner-conditioned variants that use those assets; session collection completes the same
+variants. The exact native selection rule remains unverified.
+A worn trim shows only where the render controller, reading `variable.has_trim`, selects
+`variable.trim_path`, drawn as the trim over the definition's default texture. The dedicated baby
+models accept no trim, as the sample's `armor.v2` controller prefers the baby texture to a trim.
+Native visual qualification remains incomplete.
 Inventory and HUD player models draw prepared block headgear on the captured head pose,
 using the world renderer's shared placement. Headgear scale, vertical placement and held
 pumpkin orientation still need native visual qualification; other player previews remain
@@ -1359,6 +1388,10 @@ for desktop, controller and touch input. Live testing confirmed the Hive shop
 behavior on Windows.
 The interaction association, native distance, tick timing and missing-entity behavior
 remain unverified and do not close the inventory parity gate.
+Virtual containers open, refresh and close through the storage window, with slot and
+title bounds taken from the vendored 1.26.70 codec. Native close-handshake causes,
+duplicate-session handling and live server qualification remain unverified and do
+not close the inventory parity gate.
 
 Implemented: [chat, HUD and scoreboard state](crates/ui/src/lib.rs),
 [UI runtime and server forms](crates/client-ui/src/ui_runtime.rs),
@@ -1607,6 +1640,11 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   and result declarations. Advertised banner application recipes match current workbench inputs
   and preserve their output data. Patterned rendering, matched input/packet timing and broader
   crafting and container acceptance remain incomplete.
+  Two damaged, plain copies of one durable item in the grid preview and craft a fresh repaired
+  copy through the advertised repair recipe when no other recipe matches. Undamaged pairs,
+  enchanted or named copies, copies differing in metadata and items declaring
+  `minecraft:repairable` still craft nothing locally; the predicted result shows no durability
+  bar. Matched native behavior for these remains incomplete.
   Shift-double-click transfers keep the cursor unchanged within one stack-request batch.
   Transfers exceeding the wire action budget still need deferred multi-batch handling;
   matched transfer timing and broad custom-container acceptance remain incomplete.
@@ -1615,6 +1653,9 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   Actor rays use loaded collision defaults, authoritative dimensions and scale, and
   constructor pick radii. Attack, use and hover preserve the selected world intercept.
   Ordinary actor picks retain the frame's ticked camera-actor position for the final pick-range trim.
+  Remote actors share local simulation ticks. Advancing on elapsed time during local
+  pauses is provisional. Parity across pauses and resumption remains incomplete.
+  Hover precedes held equipment and movement for its tick.
   Matched server-box packet acceptance remains incomplete. The survival
   block-versus-miss bands at that cap, the creative cap's shortening by the pick ray and
   actor occlusion of the block outline remain incomplete.
@@ -1831,6 +1872,13 @@ native deadline remains due. Locked-line support does not receive a second centr
 filter. Ordinary and liquid queries retain their availability independently. Refreshed
 indirect support can become a direct top-face hit. Placement shares the same upcoming-tick
 item category cooldowns with air use and starts them only after transport admission.
+Like native, boat and raft use selects the liquid-aware ray, which hits source liquid and
+passes through flowing liquid. Native uses the ordinary hit first and takes the liquid hit only
+when that use fails, so a chest, door, charged respawn anchor or other block with a verified
+local use wins for every liquid-targeting item, including on held repeats. Incomplete: other
+uses that depend on the held item or block state, such as a cauldron or dry ground seen through
+water by a boat, still go to the liquid.
+Native also predicts a successful boat use.
 Regression coverage includes buffered aims, bounded float segments, same-tick retries,
 category expiry and actor lifetime/streaming boundaries. The focused app and domain
 suites pass. A headless local-server bridge comparison reproduces the old fall and keeps
@@ -1854,6 +1902,10 @@ acceptance still covers authenticated
 server/Realm/friend-world joins, transfers, reconnect/disconnect, account switching,
 presence, invites and required-pack failures. Preserve transport/session identity
 and keep actual account details out of captures and reports published with PRs.
+If ICE fails to connect while a signed-in addressed join sets up NetherNet, before the
+player has been asked to trust the server's identity, the join tries RakNet once at the
+same address. Parity
+and live acceptance of this recovery remain unverified.
 Signed-in addressed NetherNet joins, and transfers from any signed-in target, gather ICE
 candidates through the STUN URL of the account's Player Messaging relay config, as vanilla
 does; signed-out joins gather local candidates only. The config is requested once per account
@@ -2196,6 +2248,15 @@ Flathub submission remain incomplete.
   while constraining the storage budget. Proprietary Adreno Vulkan drivers use direct terrain
   draws after indirect draws produced empty frames on Adreno 619 and 750. Both devices pass the
   coverage, occlusion and reupload fixtures with this fallback; PowerVR GE8320 also passes.
+  On an Adreno 650 phone the batched unit path draws 20% more frames than the per-section
+  fallback once its solid and cutout sections draw nearest first (26.0 against 21.6 fps, and
+  38.3 against 45.4 ms median GPU frame), so disabling batching there is a regression; both
+  paths still trail vanilla's 113 fps. Sampling the frame's passes puts solid terrain at
+  15.1 ms of a 25.0 ms GPU frame at full resolution, about 13 ms of it pixel-dependent, and
+  half resolution still measures 52.7 fps against vanilla's 113.1, so parity needs a cheaper
+  terrain shading path and cheaper fixed passes rather than another submission change. Which
+  shader feature dominates is unverified
+  ([evidence](docs/evidence/android-terrain-draw-path.md)).
   Mali-G57, Mali-G78, Mali-G715 and PowerVR DXT fixture pipeline compilation failed before
   completed frames. Shader translation now separates logical Function/Private allocations from
   host buffer layouts and preserves either advertised image-robustness feature. Composed terrain
@@ -2236,8 +2297,8 @@ Flathub submission remain incomplete.
   Translated code is cached for the matching server and packaged runtime, with later starts
   loading it without rewriting it at each stop.
   Android asset setup downloads the server and prepares reusable startup code in an isolated
-  temporary world before reporting Ready. The first saved-world open uses that prepared code;
-  the same server and runtime reuse it across worlds, and updates invalidate it. Missing game
+  temporary world. Low memory defers code generation without consuming a producer attempt.
+  Worlds reuse prepared code until the server or runtime changes. Missing game
   assets and cancellation still block client startup. Local-world preparation failures are logged
   and allow the client to start for remote play; BDS opens can run uncached without
   another scratch preparation. Cache writes are skipped before creating a file if
@@ -2255,7 +2316,11 @@ Flathub submission remain incomplete.
   Android and iOS start with one coverage sample, as Bedrock does on its Mobile platform type, and
   read physical memory so the render-distance levels and resource-pack memory tiers use the
   device's RAM. Android raises the main, render and frame-worker threads, starts threads they spawn
-  at normal priority and lowers lighting workers. On Mobile, Bedrock halves the rendered distance
+  at normal priority and lowers lighting workers. Android 11 and later are asked to run the
+  display at its highest rate for the current resolution, or at a lower frame-rate limit the
+  player set; the system can still choose a lower rate. The frame pacer sleeps to its deadlines on
+  Android and iOS instead of spinning. Displayed cadence, temperatures and clocks at 90 to 144 Hz
+  are unmeasured on phones. On Mobile, Bedrock halves the rendered distance
   while the top screen shows a menu; that is not implemented because terrain drawing does not yet
   stop at the rendered distance, so only fog would move. Bedrock's dynamic resolution is
   unverified outside Vibrant Visuals. Physical-phone performance acceptance remains incomplete.
@@ -2294,9 +2359,11 @@ Flathub submission remain incomplete.
   reduces the UI viewport; a background tap dismisses the focused field or chat draft.
   Shader packs compile on a background thread on iOS, with cooperative heap and
   time checks; compiler faults can terminate the app. Device acceptance of this path remains open.
+  Links open through UIKit; opening the device-code page from Accounts → Sign in → Open link
+  has no device evidence yet.
   The game window attaches to a single UIKit scene to support iPhone Duo display changes.
   On-device first-run preparation,
-  native crash capture, clipboard, link opening, local worlds and mods (no JIT) remain
+  native crash capture, clipboard, local worlds and mods (no JIT) remain
   unavailable.
 - Local mods and server experiences still need runtime/input isolation, reload/reorder/
   removal, consent, custom screen transitions and media qualification. Unmeasured shared
@@ -2529,6 +2596,14 @@ Flathub submission remain incomplete.
   pointer and wheel) have host and adapter regression coverage. The tilt's sign
   follows the native damage shake. Populated-world and displayed-frame acceptance
   remain pending.
+- A connected server can send a policy that stops whole personal mods by stable ID, lists
+  modules and shared features for mods to turn off themselves through the ungated
+  `server-policy` read, and stops native freelook while its key is held. It clears with the
+  connection and never changes settings, grants or bindings. A stopped packet mod stays
+  stopped until the next join. Offline regressions cover stopping, restoring, late loads,
+  reconnects and identity. The client does not show the policy or its reason to the player;
+  the official mod's use of the lists, an author command that embeds a mod ID and live
+  acceptance against a server remain incomplete.
 - Native extension UI and HUD APIs (JSON-UI surfaces, text metrics,
   projected values and bounded camera overrides) still need
   displayed-frame pacing and complete rendering acceptance. Packet extensions now

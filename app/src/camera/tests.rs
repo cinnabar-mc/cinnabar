@@ -34,6 +34,7 @@ use {
 };
 
 mod cursor_changes;
+mod feature_policy;
 use cursor_changes::track_test_focus;
 mod front_input;
 mod projection;

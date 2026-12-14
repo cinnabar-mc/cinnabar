@@ -165,6 +165,14 @@ impl SettingsOptions {
         self.server_list.apply(action)
     }
 
+    /// Toggles a featured or creator server without changing the catalog order.
+    pub fn toggle_catalog_pin(&mut self, address: &str) {
+        let pins = &mut self.server_list.pinned_catalog;
+        if !pins.remove(address) {
+            pins.insert(address.to_owned());
+        }
+    }
+
     pub fn exact_server_ping(&self) -> bool {
         self.value(SettingId::ShowExactServerPing) != 0
     }

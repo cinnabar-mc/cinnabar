@@ -175,13 +175,13 @@ pub mod spawner;
 pub mod viewmodel;
 pub mod weather;
 pub use actor::{
-    ACTOR_BONE_MATRIX_BYTES, ACTOR_GPU_INSTANCE_WORDS, ACTOR_LAYER_BODY, ACTOR_LAYER_FLAME,
-    ACTOR_LAYER_SKIN_BASE, ActorDrawManifestEntry, ActorGpuInstance, ActorMaterial,
-    ActorRenderIdentity, ActorRigFrameBuilder, ActorRigGeometrySpan, ActorRigRejects,
-    ActorRigRenderFrame, ActorRigRenderInput, ActorRigRoute, ActorRigSubmission, IDENTITY_UV_ANIM,
-    MAX_ACTOR_BONE_ARENA_BYTES, MAX_ACTOR_RENDER_INSTANCES, actor_bounds_are_visible,
-    actor_rig_submission_is_visible, pack_actor_light, pack_actor_light_without_lightmap,
-    pack_overlay_rgba8,
+    ACTOR_BONE_MATRIX_BYTES, ACTOR_GPU_INSTANCE_WORDS, ACTOR_LAYER_BODY, ACTOR_LAYER_CLOSING_MASK,
+    ACTOR_LAYER_FLAME, ACTOR_LAYER_SKIN_BASE, ActorDrawManifestEntry, ActorGpuInstance,
+    ActorMaterial, ActorRenderIdentity, ActorRigFrameBuilder, ActorRigGeometrySpan,
+    ActorRigRejects, ActorRigRenderFrame, ActorRigRenderInput, ActorRigRoute, ActorRigSubmission,
+    IDENTITY_UV_ANIM, MAX_ACTOR_BONE_ARENA_BYTES, MAX_ACTOR_RENDER_INSTANCES,
+    actor_bounds_are_visible, actor_rig_submission_is_visible, pack_actor_light,
+    pack_actor_light_without_lightmap, pack_overlay_rgba8,
 };
 pub use actor::{ACTOR_CANDIDATE_RADIUS_BLOCKS, ActorCullView, MAX_ACTOR_RENDER_DISTANCE_BLOCKS};
 pub use actor::{

@@ -21,7 +21,7 @@ impl RemoteSource for Offline {
 }
 
 /// Supplies the carrier labels while retaining the production chat panel and factory.
-fn engine(server_content: bool) -> FormEngine {
+pub(super) fn engine(server_content: bool) -> FormEngine {
     let bytes = encode_ui_catalog(
         [1; 32],
         &[UiAtlasPage {

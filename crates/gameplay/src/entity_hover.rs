@@ -5,7 +5,7 @@ use simulation_clock::identity::SessionGeneration;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HoveredActor {
     pub unique_id: i64,
-    pub runtime_id: u64,
+    pub identity: actor_animation::ActorLifetimeId,
     pub point: [f32; 3],
     pub metadata_revision: u64,
 }
@@ -55,7 +55,9 @@ impl EntityHover {
         );
         if self.reported != Some(key) {
             send(protocol::entity_hover_packet(
-                snapshot.actor.map(|actor| (actor.runtime_id, actor.point)),
+                snapshot
+                    .actor
+                    .map(|actor| (actor.identity.runtime_id, actor.point)),
             ))?;
             self.reported = Some(key);
         }
@@ -74,7 +76,12 @@ mod tests {
         HoverSnapshot {
             actor: Some(HoveredActor {
                 unique_id: -12,
-                runtime_id: 99,
+                identity: actor_animation::ActorLifetimeId {
+                    session_id: 3,
+                    dimension: 0,
+                    runtime_id: 99,
+                    spawn_revision: 1,
+                },
                 point: [4.5, 2.6, 7.9],
                 metadata_revision: 5,
             }),

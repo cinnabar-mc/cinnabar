@@ -313,6 +313,11 @@ impl MenuRuntime {
         launcher::menu::settings_sections::SettingSection::from_index(self.settings.section)
     }
 
+    /// Whether a pointer holds a settings slider's thumb, so its value is still changing.
+    pub fn settings_slider_held(&self) -> bool {
+        self.settings.slider_pointer.is_some()
+    }
+
     pub fn player_skin(&self) -> &crate::player_skin::LocalPlayerSkin {
         &self.player_skin
     }
@@ -655,6 +660,13 @@ impl MenuRuntime {
                     } else {
                         self.request_connect(target);
                     }
+                }
+            }
+            MenuAction::ToggleCatalogPin(index) => {
+                if let Some(server) = self.featured.get(index) {
+                    std::sync::Arc::make_mut(&mut self.settings_options)
+                        .toggle_catalog_pin(&server.address);
+                    self.settings_dirty = true;
                 }
             }
             MenuAction::ToggleFavorite(index) => {

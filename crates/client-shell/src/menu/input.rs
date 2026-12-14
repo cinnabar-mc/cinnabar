@@ -721,6 +721,7 @@ pub fn drive_menu_input(
         pointer,
         pointer_pressed,
         pointer_just_pressed,
+        gui_scale_drag.touch_slider.is_some(),
         native_settings,
     );
     if pointer_just_pressed

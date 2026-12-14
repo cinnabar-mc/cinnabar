@@ -170,7 +170,7 @@ fn a_dismount_wait_keeps_buffered_picks_for_the_next_tick() {
 }
 
 /// Observes the production target without committing packets or modifying the placement line.
-fn target(world: &mut World) -> Option<FrozenBlockObservation> {
+pub(super) fn target(world: &mut World) -> Option<FrozenBlockObservation> {
     target_for_mode(world, PlayerInputMode::Mouse, true)
 }
 
@@ -257,13 +257,22 @@ fn a_locked_line_uses_its_bounded_segment() {
 
 /// Applies changed world geometry without publishing another frame pick.
 pub(super) fn update(world: &mut World, position: [i32; 3], name: &str) {
+    update_state(world, position, |block| block.name.as_ref() == name);
+}
+
+/// Like [`update`], for the first registry state that `matches`.
+pub(super) fn update_state(
+    world: &mut World,
+    position: [i32; 3],
+    matches: impl Fn(&assets::RegistryRecord) -> bool,
+) {
     let block = assets::read_registry_for_protocol(
         assets::pinned_block_registry_bytes(),
         assets::active_content_registry_protocol(),
     )
     .unwrap()
     .iter()
-    .find(|block| block.name.as_ref() == name)
+    .find(|block| matches(block))
     .unwrap()
     .sequential_id;
     let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
