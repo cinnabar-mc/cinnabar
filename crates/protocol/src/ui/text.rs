@@ -146,52 +146,31 @@ pub(crate) fn normalize_text(packet: Text) -> Result<UiEvent, UiPacketError> {
     })
 }
 
-/// Normalizes a Managed Chat packet onto the authored chat row a Text chat message produces:
-/// the signed author name as the source and the message text that the feed presents under it.
-/// The server's optional formatting wraps each part around the signed name and message. The
-/// redacted form is shown when the Chat Service supplied one; an empty redaction means nothing
-/// needed redacting, so the scanned text stands. A message with no resolved author name shows
-/// without a source. Signature verification, room visibility and signing outbound messages are
-/// separate incomplete work; see `plan.md`.
+/// Normalizes a Managed Chat packet onto the authored chat row a Text chat message produces, with
+/// the Chat Service's redaction as the filtered form. Signatures are unchecked; see `plan.md`.
 pub(crate) fn normalize_chat(packet: Chat) -> Result<UiEvent, UiPacketError> {
     let signed = packet.signed_chat;
+    let formatting = packet.formatting.unwrap_or_default();
+    let name_prefix = formatting_part(formatting.name_prefix)?;
+    let name_postfix = formatting_part(formatting.name_postfix)?;
+    let message_prefix = formatting_part(formatting.message_prefix)?;
+    let message_postfix = formatting_part(formatting.message_postfix)?;
+    let author = bounded_text(signed.author_name)?;
+    let source =
+        (!author.is_empty()).then(|| Arc::from(format!("{name_prefix}{author}{name_postfix}")));
     let scanned = bounded_message(signed.scan_text)?;
     let redacted = bounded_message(signed.redacted_text)?;
-    let text = if redacted.is_empty() {
-        scanned
-    } else {
-        redacted
-    };
-    let (name_prefix, name_postfix, message_prefix, message_postfix) = match packet.formatting {
-        Some(formatting) => (
-            formatting_part(formatting.name_prefix)?,
-            formatting_part(formatting.name_postfix)?,
-            formatting_part(formatting.message_prefix)?,
-            formatting_part(formatting.message_postfix)?,
-        ),
-        None => (Arc::from(""), Arc::from(""), Arc::from(""), Arc::from("")),
-    };
-    let author = bounded_text(signed.author_name)?;
-    let source = if author.is_empty() {
-        None
-    } else {
-        Some(Arc::from(format!("{name_prefix}{author}{name_postfix}")))
-    };
-    let message = if message_prefix.is_empty() && message_postfix.is_empty() {
-        text
-    } else {
-        Arc::from(format!("{message_prefix}{text}{message_postfix}"))
-    };
     Ok(UiEvent::Text(TextEvent {
         category: TextCategory::Authored,
         kind: TextKind::Chat,
         needs_translation: false,
         source,
-        message,
+        message: Arc::from(format!("{message_prefix}{scanned}{message_postfix}")),
         parameters: Arc::from([]),
         xuid: bounded_text(signed.sender_id)?,
         platform_chat_id: Arc::from(""),
-        filtered_message: None,
+        filtered_message: (!redacted.is_empty())
+            .then(|| Arc::from(format!("{message_prefix}{redacted}{message_postfix}"))),
     }))
 }
 

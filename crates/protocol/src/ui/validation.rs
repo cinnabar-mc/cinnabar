@@ -158,19 +158,16 @@ pub(crate) fn validate_ui_packet(packet: &packets::Packet) -> Result<(), UiPacke
             utf8(&packet.signed_chat.redacted_text, "chat.redacted_text")?;
             utf8(&packet.signed_chat.author_name, "chat.author_name")?;
             utf8(&packet.signed_chat.sender_id, "chat.sender_id")?;
-            if let Some(formatting) = &packet.formatting {
-                if let Some(prefix) = &formatting.name_prefix {
-                    utf8(prefix, "chat.name_prefix")?;
-                }
-                if let Some(postfix) = &formatting.name_postfix {
-                    utf8(postfix, "chat.name_postfix")?;
-                }
-                if let Some(prefix) = &formatting.message_prefix {
-                    utf8(prefix, "chat.message_prefix")?;
-                }
-                if let Some(postfix) = &formatting.message_postfix {
-                    utf8(postfix, "chat.message_postfix")?;
-                }
+            let formatting = packet.formatting.iter().flat_map(|formatting| {
+                [
+                    &formatting.name_prefix,
+                    &formatting.name_postfix,
+                    &formatting.message_prefix,
+                    &formatting.message_postfix,
+                ]
+            });
+            for part in formatting.flatten() {
+                utf8(part, "chat.formatting")?;
             }
             Ok(())
         }

@@ -46,9 +46,15 @@ fn managed_chat_reaches_the_chat_feed_as_an_authored_row() {
 }
 
 #[test]
-fn managed_chat_shows_the_redacted_form_when_the_service_supplied_one() {
-    let event = normalize(Packet::new(chat("a bad hello", "a **** hello", "Steve")));
-    assert_eq!(event.message.as_ref(), "a **** hello");
+fn managed_chat_keeps_the_scanned_text_and_offers_the_redaction_as_the_filtered_form() {
+    let mut packet = chat("a bad hello", "a **** hello", "Steve");
+    packet.formatting = Some(ChatFormatting {
+        message_prefix: Some("§7".into()),
+        ..ChatFormatting::default()
+    });
+    let event = normalize(Packet::new(packet));
+    assert_eq!(event.message.as_ref(), "§7a bad hello");
+    assert_eq!(event.filtered_message.as_deref(), Some("§7a **** hello"));
 }
 
 #[test]

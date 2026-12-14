@@ -26,9 +26,7 @@ pub(super) fn command_targets() -> Fixture {
     }
 }
 
-/// Shows the authored rows a Managed Chat packet normalizes to: the signed author
-/// name and message, each wrapped in the server's formatting decorations, and the
-/// redacted form a message carries when the Chat Service supplied one.
+/// Shows Managed Chat rows, with and without the server's formatting decorations.
 pub(super) fn managed_chat() -> Fixture {
     let messages = [
         ui::ChatMessage {
@@ -44,7 +42,7 @@ pub(super) fn managed_chat() -> Fixture {
             received_millis: 0,
             kind: ui::ChatMessageKind::Chat,
             source: Some("Alex".into()),
-            message: "a **** hello".into(),
+            message: "hello back".into(),
             parameters: Arc::from([]),
         },
     ]
