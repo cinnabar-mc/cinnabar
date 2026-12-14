@@ -317,7 +317,7 @@ mod tests {
                 records: vec![Record {
                     identity_index: None,
                     id: 17,
-                    recipe: Some(Recipe {
+                    recipe: Some(Box::new(Recipe {
                         width: 1,
                         height: 1,
                         shapeless: false,
@@ -332,7 +332,7 @@ mod tests {
                             user_data: crate::RecipeOutputData::Absent,
                         },
                         extra_outputs: Box::new([]),
-                    }),
+                    })),
                 }],
                 clear,
                 _permit: owner.reserve(512).unwrap(),
@@ -492,8 +492,6 @@ mod tests {
 
     /// A server may resend the largest catalog the update limit admits; the resent update and
     /// its index must fit beside the ones in use instead of emptying the recipe book.
-    /// 8,192 recipes with thirteen results each fill the update byte charge
-    /// without depending on the record-count bound.
     #[test]
     fn resending_a_full_catalog_replaces_it() {
         use crate::test_support::recipes::{

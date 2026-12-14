@@ -6,9 +6,6 @@ use std::sync::Arc;
 
 use super::crafting::RecipeOutput;
 
-/// Retained screen recipes; extras are dropped.
-pub(super) const MAX_SCREEN_RECIPES: usize = 8_192;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScreenRecipeKind {
     Stonecutter,

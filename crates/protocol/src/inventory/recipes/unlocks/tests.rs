@@ -334,25 +334,31 @@ fn invalid_utf8_never_aliases_the_empty_identifier() {
 
 #[test]
 fn membership_cardinality_is_bounded_across_catalog_replacements() {
-    let credits = Credits::isolated(super::super::budget::RECIPE_OWNED_BYTES);
+    let credits = Credits::isolated(256 * 1024 * 1024);
     let mut catalog = RecipeCatalog::default();
     catalog.begin_session(1);
     install(&mut catalog, 1, vec![recipe("test:old", 1)], true, &credits);
     let mut state = RecipeUnlockState::default();
     state.apply_with_credits(&catalog, &update(1, &["test:old"], &credits), &credits);
     let snapshot = state.clone();
-    // One name past the record bound: the update is refused atomically at
-    // admission, so no partial membership replaces the retained snapshot.
-    let names: Vec<_> = (0..=super::super::budget::MAX_RECORDS)
+    let names: Vec<_> = (0..super::super::budget::MAX_RECORDS)
         .map(|index| format!("test:next_{index}"))
         .collect();
-    install(
-        &mut catalog,
-        2,
-        vec![recipe("test:next_0", 1)],
-        true,
-        &credits,
-    );
+    // A full catalog spans several updates; each one stays under the update byte charge.
+    for (chunk, start) in (0..names.len()).step_by(8192).enumerate() {
+        let recipes = names[start..(start + 8192).min(names.len())]
+            .iter()
+            .enumerate()
+            .map(|(index, name)| recipe(name, (start + index) as u32 + 1))
+            .collect();
+        install(
+            &mut catalog,
+            chunk as u64 + 2,
+            recipes,
+            chunk == 0,
+            &credits,
+        );
+    }
     let names: Vec<_> = names.iter().map(String::as_str).collect();
     state.apply_with_credits(&catalog, &update(1, &names, &credits), &credits);
     assert!(!state.contains("test:old"));

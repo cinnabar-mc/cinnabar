@@ -124,7 +124,8 @@ impl Recipe {
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::inventory) struct Record {
     pub(in crate::inventory) id: u32,
-    pub(in crate::inventory) recipe: Option<Recipe>,
+    // Station recipes and tombstones share this index but need no crafting grid.
+    pub(in crate::inventory) recipe: Option<Box<Recipe>>,
     pub(super) identity_index: Option<usize>,
 }
 

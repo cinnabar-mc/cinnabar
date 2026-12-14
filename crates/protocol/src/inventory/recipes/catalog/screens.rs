@@ -4,10 +4,7 @@ use std::mem::size_of;
 
 use super::super::{
     model::Record,
-    screen::{
-        BrewingRecipe, MAX_SCREEN_RECIPES, MultiRecipe, ScreenIngredient, ScreenRecipe,
-        ScreenRecipes,
-    },
+    screen::{BrewingRecipe, MultiRecipe, ScreenIngredient, ScreenRecipe, ScreenRecipes},
 };
 
 /// Whether a record needs a decoded owner after its update leaves the queue.
@@ -29,7 +26,6 @@ pub(super) fn merged_charge(
     records: &[Record],
 ) -> Option<usize> {
     let recipes = merged_views(&old.recipes, &incoming.recipes, records, |recipe| recipe.id)
-        .take(MAX_SCREEN_RECIPES)
         .try_fold(0usize, |bytes, recipe| {
             bytes.checked_add(size_of::<ScreenRecipe>())?.checked_add(
                 recipe
@@ -51,14 +47,10 @@ pub(super) fn merge(
     incoming: &ScreenRecipes,
     records: &[Record],
 ) -> Option<ScreenRecipes> {
-    let count = merged_views(&old.recipes, &incoming.recipes, records, |recipe| recipe.id)
-        .take(MAX_SCREEN_RECIPES)
-        .count();
+    let count = merged_views(&old.recipes, &incoming.recipes, records, |recipe| recipe.id).count();
     let mut recipes = Vec::new();
     recipes.try_reserve_exact(count).ok()?;
-    for recipe in merged_views(&old.recipes, &incoming.recipes, records, |recipe| recipe.id)
-        .take(MAX_SCREEN_RECIPES)
-    {
+    for recipe in merged_views(&old.recipes, &incoming.recipes, records, |recipe| recipe.id) {
         let mut ingredients = Vec::new();
         ingredients
             .try_reserve_exact(recipe.ingredients.len())

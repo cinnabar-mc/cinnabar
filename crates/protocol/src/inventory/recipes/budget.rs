@@ -8,12 +8,7 @@ use std::sync::{
 /// while the update it replaces is in use.
 pub const RECIPE_OWNED_BYTES: usize = 2 * (MAX_UPDATE_BYTES + 2 * 1024 * 1024);
 pub(super) const MAX_UPDATE_BYTES: usize = 10 * 1024 * 1024;
-/// Records one CraftingData update, merged catalog, identity set or unlock
-/// update may declare and retain. A captured Bedrock world sent 11,229
-/// records across the eleven CraftingData vectors in one packet (10,593 of
-/// them retained records), so the bound sits well above observed catalogs;
-/// the byte budgets above and in the reader remain the binding limits for
-/// the allocations a full-bound update would charge.
+/// Records one update, catalog, identity set or unlock state may hold; byte budgets bind first.
 pub(super) const MAX_RECORDS: usize = 65536;
 /// Maximum bytes in one recipe string and all strings in one update.
 pub(super) const MAX_STRING_BYTES: usize = 16384;

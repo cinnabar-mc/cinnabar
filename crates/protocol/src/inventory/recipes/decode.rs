@@ -6,10 +6,7 @@ use super::{
     identity::{RecipeIdentity, RecipeUnlockingContext},
     model::{Batch, Ingredient, MAX_INGREDIENTS, Output, Recipe, RecipeUpdate, Record},
     reader::{Reader, Refusal},
-    screen::{
-        BrewingRecipe, MAX_SCREEN_RECIPES, MultiRecipe, ScreenIngredient, ScreenRecipe,
-        ScreenRecipes,
-    },
+    screen::{BrewingRecipe, MultiRecipe, ScreenIngredient, ScreenRecipe, ScreenRecipes},
 };
 use std::{mem::size_of, sync::Arc};
 
@@ -30,13 +27,15 @@ pub(super) fn decode_with_credits(
         let mut multi_count = 0usize;
         let mut brewing_count = 0usize;
         let mut screen_brewing_count = 0usize;
+        let mut record_count = 0usize;
         let mut recipe_count = 0usize;
         let mut identities_count = 0usize;
         let mut extra_outputs = 0usize;
         let (clear, _) = grammar::walk(
             &mut reader,
             |_, candidate, identity| {
-                recipe_count += 1;
+                record_count += 1;
+                recipe_count += usize::from(candidate.is_some());
                 identities_count += usize::from(identity.is_some());
                 retained_names += candidate.as_ref().map_or(0, |candidate| {
                     candidate
@@ -50,17 +49,13 @@ pub(super) fn decode_with_credits(
             },
             |item| {
                 match item {
-                    grammar::ScreenItem::Recipe(record) if screen_count < MAX_SCREEN_RECIPES => {
+                    grammar::ScreenItem::Recipe(record) => {
                         screen_count += 1;
                         screen_names += record.len;
                     }
                     grammar::ScreenItem::Multi { .. } => multi_count += 1,
-                    grammar::ScreenItem::Brewing(_)
-                        if screen_brewing_count < MAX_SCREEN_RECIPES =>
-                    {
-                        screen_brewing_count += 1;
-                    }
-                    _ => {}
+                    grammar::ScreenItem::Brewing(_) => screen_brewing_count += 1,
+                    grammar::ScreenItem::Skipped => {}
                 }
                 Ok(())
             },
@@ -75,8 +70,9 @@ pub(super) fn decode_with_credits(
         let retained_names = retained_names
             .checked_add(screen_names)
             .ok_or(Refusal::Policy)?;
-        let charge = recipe_count
+        let charge = record_count
             .checked_mul(size_of::<Record>())
+            .and_then(|n| n.checked_add(recipe_count.checked_mul(size_of::<Recipe>())?))
             .and_then(|n| n.checked_add(retained_names.checked_mul(128)?))
             .and_then(|n| n.checked_add(extra_outputs.checked_mul(size_of::<Output>() + 16)?))
             .and_then(|n| n.checked_add(screen_names.checked_mul(size_of::<ScreenIngredient>())?))
@@ -99,7 +95,7 @@ pub(super) fn decode_with_credits(
         let permit = credits.reserve(charge).ok_or(Refusal::Policy)?;
         let mut records = Vec::new();
         records
-            .try_reserve_exact(recipe_count)
+            .try_reserve_exact(record_count)
             .map_err(|_| Refusal::Policy)?;
         let mut reader = Reader::new(body)?;
         let mut brewing = Vec::new();
@@ -156,7 +152,7 @@ pub(super) fn decode_with_credits(
                             count: item.count as u8,
                         });
                     }
-                    Some(Recipe {
+                    Some(Box::new(Recipe {
                         width: candidate.width,
                         height: candidate.height,
                         shapeless: candidate.shapeless,
@@ -165,7 +161,7 @@ pub(super) fn decode_with_credits(
                         ingredients,
                         output: candidate.output.owned()?,
                         extra_outputs: candidate.extra.read()?.into_boxed_slice(),
-                    })
+                    }))
                 } else {
                     None
                 };
@@ -179,44 +175,36 @@ pub(super) fn decode_with_credits(
             |item| {
                 match item {
                     grammar::ScreenItem::Skipped => screens.skipped += 1,
-                    grammar::ScreenItem::Brewing(recipe) => {
-                        if screens.brewing.len() < MAX_SCREEN_RECIPES {
-                            screens.brewing.push(recipe);
-                        }
-                    }
+                    grammar::ScreenItem::Brewing(recipe) => screens.brewing.push(recipe),
                     grammar::ScreenItem::Multi { uuid, id } => {
                         screens.multi.push(MultiRecipe { uuid, id })
                     }
                     grammar::ScreenItem::Recipe(record) => {
-                        if screens.recipes.len() < MAX_SCREEN_RECIPES {
-                            let mut ingredients = Vec::new();
-                            ingredients
-                                .try_reserve_exact(record.len)
-                                .map_err(|_| Refusal::Policy)?;
-                            ingredients.extend(record.ingredients[..record.len].iter().map(
-                                |item| ScreenIngredient {
-                                    name: Arc::from(item.name),
-                                    tag: item.tag,
-                                    aux: item.aux as u16,
+                        let mut ingredients = Vec::new();
+                        ingredients
+                            .try_reserve_exact(record.len)
+                            .map_err(|_| Refusal::Policy)?;
+                        ingredients.extend(record.ingredients[..record.len].iter().map(|item| {
+                            ScreenIngredient {
+                                name: Arc::from(item.name),
+                                tag: item.tag,
+                                aux: item.aux as u16,
+                            }
+                        }));
+                        screens.recipes.push(ScreenRecipe {
+                            id: record.id,
+                            kind: record.kind,
+                            ingredients,
+                            output: record.output.map(|output| output.owned()).transpose()?.map(
+                                |output| RecipeOutput {
+                                    network_id: output.id,
+                                    aux: output.aux,
+                                    count: output.count,
+                                    block_runtime_id: output.block,
+                                    user_data: output.user_data,
                                 },
-                            ));
-                            screens.recipes.push(ScreenRecipe {
-                                id: record.id,
-                                kind: record.kind,
-                                ingredients,
-                                output: record
-                                    .output
-                                    .map(|output| output.owned())
-                                    .transpose()?
-                                    .map(|output| RecipeOutput {
-                                        network_id: output.id,
-                                        aux: output.aux,
-                                        count: output.count,
-                                        block_runtime_id: output.block,
-                                        user_data: output.user_data,
-                                    }),
-                            });
-                        }
+                            ),
+                        });
                     }
                 }
                 Ok(())
