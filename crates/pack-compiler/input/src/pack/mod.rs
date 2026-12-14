@@ -61,11 +61,20 @@ pub fn read_pack_with_behavior(
     behavior: &Path,
     records: &[assets::RegistryRecord],
 ) -> Result<PackSources, AssetError> {
-    let mut pack = read_pack(root)?;
+    let mut pack = read_pack_for_registry(root, records)?;
     component_cross::install(&mut pack.blocks, behavior, records)?;
-    crystal_texture::install(&mut pack.blocks, &pack.terrain, records)?;
     component_models::install(root, behavior, &mut pack, records)?;
     validate_block_keys(&pack.blocks, &pack.terrain)?;
+    Ok(pack)
+}
+
+/// Applies native block textures shared by the world and inventory compilers.
+pub fn read_pack_for_registry(
+    root: &Path,
+    records: &[assets::RegistryRecord],
+) -> Result<PackSources, AssetError> {
+    let mut pack = read_pack(root)?;
+    crystal_texture::install(&mut pack.blocks, &pack.terrain, records)?;
     Ok(pack)
 }
 
