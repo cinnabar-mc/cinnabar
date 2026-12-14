@@ -762,6 +762,55 @@ fn flat_flipbook_icons_show_their_first_frame() {
     assert_eq!(size("textures/blocks/tall"), [16, 64]);
 }
 
+#[test]
+fn extensionless_invalid_dimensions_skip_optional_model_art() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("head"),
+        b"GIF89a\x00\x00\x01\x00\x00\x00\x00\x3b",
+    )
+    .unwrap();
+    assert!(
+        IconBlocks::model_texture(root.path(), "head")
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn extensionless_high_depth_model_art_uses_the_model_budget() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("head");
+    let side = crate::block_entity::MAX_TEXTURE_SIDE;
+    image::ImageBuffer::from_pixel(side, side, image::Rgba([65535u16, 0, 0, 65535]))
+        .save_with_format(&file, image::ImageFormat::Png)
+        .unwrap();
+    let sprite = IconBlocks::model_texture(root.path(), "head")
+        .unwrap()
+        .unwrap();
+    assert_eq!(&sprite.rgba8[..4], &[255, 0, 0, 255]);
+}
+
+#[test]
+fn over_budget_extensionless_model_art_does_not_abort_the_carrier() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("head");
+    image::RgbImage::new(512, 512)
+        .save_with_format(&file, image::ImageFormat::Jpeg)
+        .unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(file)
+        .unwrap()
+        .set_len(2 << 20)
+        .unwrap();
+    assert!(
+        IconBlocks::model_texture(root.path(), "head")
+            .unwrap()
+            .is_none()
+    );
+}
+
 /// A model texture past the carrier's side is skipped rather than failing its decode.
 #[test]
 fn oversized_model_textures_are_skipped() {
@@ -769,6 +818,12 @@ fn oversized_model_textures_are_skipped() {
     image::RgbaImage::new(512, 512)
         .save(root.path().join("head.png"))
         .unwrap();
+    assert!(
+        IconBlocks::model_texture(root.path(), "head")
+            .unwrap()
+            .is_none()
+    );
+    std::fs::rename(root.path().join("head.png"), root.path().join("head")).unwrap();
     assert!(
         IconBlocks::model_texture(root.path(), "head")
             .unwrap()

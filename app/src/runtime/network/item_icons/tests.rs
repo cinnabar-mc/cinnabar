@@ -306,6 +306,32 @@ fn catalog_paths_with_an_image_extension_resolve() {
     assert_eq!(icons.icons.len(), 2);
 }
 
+// A catalog path naming a file stored without an extension resolves its bytes,
+// as the Simply Bags guide book does on the retail client.
+#[test]
+fn catalog_paths_naming_extensionless_files_resolve() {
+    let catalog =
+        br#"{"texture_data":{"simply_bag_guide_book":{"textures":"textures/simply/bag/items/guide_book"}}}"#
+            .to_vec();
+    let view = stack(&[&[
+        ("textures/item_texture.json", catalog),
+        ("textures/simply/bag/items/guide_book", png(16, 16)),
+    ]]);
+    let icons = compile_session_icons(
+        &view,
+        &[(
+            Arc::from("simply_bag:guide_book"),
+            Arc::from("simply_bag_guide_book"),
+        )],
+        BlockIcons::default(),
+    )
+    .expect("icons");
+    assert!(icons.misses.is_empty(), "{:?}", icons.misses);
+    assert_eq!(icons.icons.len(), 1);
+    assert_eq!(icons.icons[0].identifier.as_ref(), "simply_bag:guide_book");
+    assert_eq!([icons.icons[0].width, icons.icons[0].height], [16, 16]);
+}
+
 // A custom block item draws as its block even when a short-name guess would resolve.
 #[test]
 fn block_items_beat_short_name_guesses() {

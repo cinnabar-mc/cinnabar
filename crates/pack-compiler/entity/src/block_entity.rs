@@ -219,13 +219,16 @@ fn list(directory: &Path) -> Result<Vec<PathBuf>, AssetError> {
     Ok(paths)
 }
 
-/// Pack-relative logical name of a `.png`/`.tga` color texture; `None` for anything else.
+/// Stored image names share a key. Sorted suffixed files replace the literal fallback.
 fn texture_name(path: &Path, pack: &Path) -> Option<String> {
-    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
-    if extension != "png" && extension != "tga" {
-        return None;
-    }
-    let relative = path.strip_prefix(pack).ok()?.with_extension("");
+    let relative = path.strip_prefix(pack).ok()?;
+    let relative = match path.extension() {
+        None => relative.to_owned(),
+        Some(ext) if ext.eq_ignore_ascii_case("png") || ext.eq_ignore_ascii_case("tga") => {
+            relative.with_extension("")
+        }
+        _ => return None,
+    };
     let name = relative.to_str()?.replace('\\', "/");
     (!name.ends_with("_mers")).then_some(name)
 }
@@ -241,7 +244,26 @@ fn resolve_texture(pack: &Path, name: &str) -> Result<Option<PathBuf>, AssetErro
             return Ok(Some(path));
         }
     }
-    Ok(None)
+    let path = pack.join(name);
+    Ok(path.is_file().then_some(path))
+}
+
+/// Uses the placed model's size and decode limits for its inventory artwork.
+pub(crate) fn model_sprite(
+    path: &Path,
+    name: &str,
+) -> Result<Option<assets::IconSprite>, AssetError> {
+    let Outcome::Texture(texture) = decode(path, name)? else {
+        return Ok(None);
+    };
+    if texture.height > MAX_TEXTURE_SIDE {
+        return Ok(None);
+    }
+    Ok(Some(assets::IconSprite {
+        width: texture.width as u16,
+        height: texture.height as u16,
+        rgba8: texture.rgba8.into(),
+    }))
 }
 
 fn decode(path: &Path, name: &str) -> Result<Outcome, AssetError> {
@@ -482,6 +504,23 @@ mod tests {
             .write_to(&mut Cursor::new(&mut buffer), ::image::ImageFormat::Png)
             .unwrap();
         fs::write(path, buffer).unwrap();
+    }
+
+    #[test]
+    fn extensionless_banner_shares_the_atlas_fallback_with_its_icon() {
+        let pack = tempfile::tempdir().unwrap();
+        let name = "textures/entity/banner/banner_base";
+        write_png(&pack.path().join(name), 64, 64, 19);
+        for expected in [19, 31] {
+            if expected == 31 {
+                write_png(&pack.path().join(format!("{name}.png")), 64, 64, expected);
+            }
+            let compiled = compile_block_entity_assets(pack.path(), b"{}").unwrap();
+            let runtime = assets::RuntimeBlockEntityAssets::decode(&compiled.bytes).unwrap();
+            let placement = runtime.placement(name).unwrap();
+            let offset = ((placement.y * ATLAS_WIDTH + placement.x) * 4) as usize;
+            assert_eq!(runtime.atlas_rgba8()[offset], expected);
+        }
     }
 
     #[test]

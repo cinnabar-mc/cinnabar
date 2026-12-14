@@ -739,21 +739,7 @@ impl IconBlocks {
         if !file.is_file() {
             return Ok(None);
         }
-        // Bound the size before decoding, whose allocation limit only fits carrier-sized art.
-        let oversized =
-            |(width, height): (u32, u32)| width.max(height) > crate::block_entity::MAX_TEXTURE_SIDE;
-        if image::image_dimensions(&file).is_ok_and(oversized) {
-            return Ok(None);
-        }
-        let decoded = decode_texture(&file, path)?;
-        if oversized((decoded.width, decoded.height)) {
-            return Ok(None);
-        }
-        Ok(Some(IconSprite {
-            width: decoded.width as u16,
-            height: decoded.height as u16,
-            rgba8: decoded.rgba8.into(),
-        }))
+        crate::block_entity::model_sprite(&file, path)
     }
 }
 
