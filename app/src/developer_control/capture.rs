@@ -103,10 +103,12 @@ impl Recording {
 struct FixedClock(FixedStepClock);
 
 pub(super) fn configure(app: &mut App) {
-    app.add_systems(
+    app.init_resource::<PendingScreenshots>().add_systems(
         Last,
-        (record_frame, step_fixed_clock)
-            .chain()
+        (
+            (record_frame, step_fixed_clock).chain(),
+            request_screenshots.before(bevy::diagnostic::update_frame_count),
+        )
             .before(FrameCaptureSet),
     );
 }
@@ -126,16 +128,39 @@ fn step_fixed_clock(
     }
 }
 
-/// Saves the next rendered frame as a PNG, replying once it is on disk.
+/// Screenshots asked for this frame, held until its movement ticks have run.
+#[derive(Resource, Default)]
+struct PendingScreenshots(Vec<(PathBuf, Reply)>);
+
+/// Saves this frame as a PNG, replying once it is on disk.
 pub(super) fn screenshot(world: &mut World, path: PathBuf, reply: Reply) {
-    world.resource_mut::<FrameCapture>().request(move |image| {
-        let image = image.clone();
-        std::thread::spawn(move || {
-            let outcome =
-                crate::hud_tools::write_png(image, &path).map(|_| json!({ "path": path }));
-            reply.send(outcome);
+    world
+        .resource_mut::<PendingScreenshots>()
+        .0
+        .push((path, reply));
+}
+
+/// Requests this frame's readback for every pending screenshot. Each reply names the frame by
+/// the `frame_count` that `state` reports during it, and the last movement tick its pixels show.
+fn request_screenshots(
+    mut pending: ResMut<PendingScreenshots>,
+    mut capture: ResMut<FrameCapture>,
+    frame: Option<Res<bevy::diagnostic::FrameCount>>,
+    movement: Option<Res<client_interaction::movement::MovementTicker>>,
+) {
+    let frame_count = frame.map(|frame| frame.0);
+    let client_tick = movement.map(|movement| movement.completed_tick());
+    for (path, reply) in pending.0.drain(..) {
+        capture.request(move |image| {
+            let image = image.clone();
+            std::thread::spawn(move || {
+                let outcome = crate::hud_tools::write_png(image, &path).map(|_| {
+                    json!({ "path": path, "frame_count": frame_count, "client_tick": client_tick })
+                });
+                reply.send(outcome);
+            });
         });
-    });
+    }
 }
 
 pub(super) fn start(world: &mut World, settings: &RecordSettings) -> Result<Value, String> {
@@ -501,42 +526,47 @@ mod tests {
     #[test]
     fn concurrent_captures_share_one_readback() {
         let mut app = App::new();
-        app.add_plugins(TimePlugin);
+        app.add_plugins((TimePlugin, bevy::diagnostic::FrameCountPlugin));
         super::configure(&mut app);
         crate::hud_tools::configure_frame_capture(&mut app);
+        let mut ticker = client_interaction::movement::MovementTicker::default();
+        ticker.reset(1, 40, [0.0; 3]);
+        app.insert_resource(ticker);
         let dir = std::env::temp_dir().join(format!("cinnabar-capture-{}", std::process::id()));
-        let mut replies = Vec::new();
-        for name in ["a.png", "b.png"] {
-            let (reply, outcome) = developer_control::server::Reply::channel();
-            super::screenshot(app.world_mut(), dir.join(name), reply);
-            replies.push(outcome);
+        let mut frames = Vec::new();
+        for (round, names) in [["a.png", "b.png"], ["c.png", "d.png"]].iter().enumerate() {
+            let mut replies = Vec::new();
+            for name in names {
+                let (reply, outcome) = developer_control::server::Reply::channel();
+                super::screenshot(app.world_mut(), dir.join(name), reply);
+                replies.push(outcome);
+            }
+            let state_frame = app.world().resource::<bevy::diagnostic::FrameCount>().0;
+            app.update();
+            let mut shots = app.world_mut().query::<(Entity, &Screenshot)>();
+            let entities: Vec<Entity> = shots.iter(app.world()).map(|(entity, _)| entity).collect();
+            assert_eq!(entities.len(), 1, "one frame, one readback");
+            app.world_mut().trigger(ScreenshotCaptured {
+                entity: entities[0],
+                image: red_image(),
+            });
+            app.world_mut().entity_mut(entities[0]).despawn();
+            for outcome in replies {
+                let saved = outcome
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap()
+                    .unwrap();
+                assert!(std::path::Path::new(saved["path"].as_str().unwrap()).is_file());
+                assert_eq!(saved["frame_count"].as_u64(), Some(state_frame));
+                assert_eq!(saved["client_tick"].as_u64(), Some(40 + round as u64));
+                frames.push(state_frame);
+            }
+            app.world_mut()
+                .resource_mut::<client_interaction::movement::MovementTicker>()
+                .reset(1, 41, [0.0; 3]);
         }
-        app.update();
-        let mut shots = app.world_mut().query::<(Entity, &Screenshot)>();
-        let entities: Vec<Entity> = shots.iter(app.world()).map(|(entity, _)| entity).collect();
-        assert_eq!(entities.len(), 1, "one frame, one readback");
-        let image = Image::new_fill(
-            bevy::render::render_resource::Extent3d {
-                width: 2,
-                height: 2,
-                depth_or_array_layers: 1,
-            },
-            bevy::render::render_resource::TextureDimension::D2,
-            &[255, 0, 0, 255],
-            TextureFormat::Rgba8UnormSrgb,
-            default(),
-        );
-        app.world_mut().trigger(ScreenshotCaptured {
-            entity: entities[0],
-            image,
-        });
-        for outcome in replies {
-            let saved = outcome
-                .recv_timeout(Duration::from_secs(5))
-                .unwrap()
-                .unwrap();
-            assert!(std::path::Path::new(saved["path"].as_str().unwrap()).is_file());
-        }
+        assert_eq!(frames[0], frames[1], "one frame, one number");
+        assert!(frames[2] > frames[1], "later frames count up");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -604,6 +634,8 @@ mod tests {
             let mut recording =
                 super::Recording::new(recorder, 10, fixed_clock, None, Duration::ZERO);
             let mut app = App::new();
+            app.add_plugins(TimePlugin);
+            super::configure(&mut app);
             crate::hud_tools::configure_frame_capture(&mut app);
             for round in 0..rounds {
                 super::capture_frame(app.world_mut(), &mut recording, 1);

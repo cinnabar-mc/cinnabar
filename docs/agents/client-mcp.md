@@ -63,6 +63,9 @@ schemas document every argument. Agents drive the client only through this endpo
   waits for a lagging encoder: frames it has no room for are dropped and repeat the previous
   frame, and `record_stop` reports them as `dropped_frames`. A fixed-clock recording instead
   holds the game until the encoder catches up. Screenshots answer during either.
+- A `screenshot` reply also names its frame: `frame_count` is the counter `state` reports during
+  that frame, so screenshots served on one frame share it, and `client_tick` is the last movement
+  tick simulated before the frame was drawn, or null before the movement runtime exists.
 
 ```json
 { "mcpServers": { "cinnabar": { "command": "target/debug/cinnabar-mcp", "args": ["--repo", "."] } } }
