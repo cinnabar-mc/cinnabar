@@ -146,6 +146,7 @@ struct Registry {
     shutting_down: bool,
     hooks: Vec<(u64, ExitHook)>,
     next_hook: u64,
+    finalizers: Vec<crossbeam_channel::Receiver<()>>,
 }
 
 /// Unregisters its exit hook when dropped.
@@ -174,6 +175,7 @@ impl Children {
                 shutting_down: false,
                 hooks: Vec::new(),
                 next_hook: 0,
+                finalizers: Vec::new(),
             }),
         }
     }
@@ -243,6 +245,14 @@ impl Children {
         ExitHookGuard { children: self, id }
     }
 
+    /// A reaper disconnects this channel after publishing its result, even on unwind.
+    fn track_finalizer(&self, done: crossbeam_channel::Receiver<()>) {
+        let mut live = lock(&self.live);
+        live.finalizers
+            .retain(|rx| matches!(rx.try_recv(), Err(crossbeam_channel::TryRecvError::Empty)));
+        live.finalizers.push(done);
+    }
+
     /// Ends every tracked child except those that outlive this process: run the exit hooks,
     /// close stdin and wait `graceful`, then SIGTERM, then SIGKILL.
     pub fn stop_all(&self, graceful: Duration) {
@@ -265,6 +275,13 @@ impl Children {
         escalate(&stopping, graceful);
         live.entries
             .retain(|entry| running(&mut lock(&entry.child)));
+        // Every sweep observes the same completions, including a concurrent watchdog.
+        let finalizers = live.finalizers.clone();
+        drop(live);
+        let deadline = Instant::now() + EXIT_GRACE;
+        for done in finalizers {
+            let _ = done.recv_deadline(deadline);
+        }
     }
 
     /// Allows an installer handoff only after every owned worker has actually exited.
@@ -307,7 +324,14 @@ pub fn spawn(command: &mut Command) -> io::Result<Spawned> {
 
 /// [`spawn`] for a child that saves after its stop request: exit sweeps wait up to `save_budget`
 /// for it to exit before signalling it.
-pub fn spawn_saving(command: &mut Command, save_budget: Duration) -> io::Result<Spawned> {
+pub fn spawn_saving(
+    command: &mut Command,
+    save_budget: Duration,
+    finalizer: Option<crossbeam_channel::Receiver<()>>,
+) -> io::Result<Spawned> {
+    if let Some(done) = finalizer {
+        CHILDREN.track_finalizer(done);
+    }
     command.env(PARENT_ENV, std::process::id().to_string());
     CHILDREN.spawn(command, save_budget, false)
 }
@@ -837,6 +861,22 @@ mod tests {
             Some(7)
         );
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn overlapping_sweeps_both_wait_for_finalization() {
+        let children = Children::new();
+        let (tx, rx) = crossbeam_channel::bounded(0);
+        children.track_finalizer(rx);
+        std::thread::scope(|scope| {
+            let first = scope.spawn(|| children.stop_all(Duration::ZERO));
+            let second = scope.spawn(|| children.stop_all(Duration::ZERO));
+            for _ in 0..2 {
+                tx.send_timeout((), EXIT_GRACE).unwrap();
+            }
+            first.join().unwrap();
+            second.join().unwrap();
+        });
     }
 
     #[test]

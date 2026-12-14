@@ -201,7 +201,9 @@ fn spawn(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let started = Instant::now();
-    let child = match children::spawn_saving(&mut command, save_budget) {
+    let (exit_sender, exited) = crossbeam_channel::bounded::<()>(0);
+    let finalizer = (save_budget > SAVE_BUDGET).then(|| exited.clone());
+    let child = match children::spawn_saving(&mut command, save_budget, finalizer) {
         Ok(child) => child,
         Err(error) => {
             if let Some(hook) = on_exit {
@@ -216,7 +218,6 @@ fn spawn(
     let status = Arc::new(Mutex::new(None));
     let start_cancelled = Arc::new(AtomicBool::new(false));
     let (ready_sender, ready) = crossbeam_channel::bounded(1);
-    let (exit_sender, exited) = crossbeam_channel::bounded::<()>(0);
     let output_ack = Arc::new(OutputAck::default());
     let mut readers = Vec::new();
     if let Some(stdout) = stdout {
@@ -285,7 +286,6 @@ fn spawn(
             children::on_exit(move || {
                 if let Some(process) = weak.upgrade() {
                     process.request_stop();
-                    let _ = process.exited.recv_timeout(save_budget);
                 }
             })
         });
