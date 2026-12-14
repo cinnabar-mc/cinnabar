@@ -386,7 +386,7 @@ fn failed_video_choice_falls_back_to_auto_without_that_api_and_reports_why() {
             false,
             saved,
             None,
-            Platform::Windows.backends(),
+            Platform::Windows.automatic_backends(),
             |video, excluded| {
                 attempts.push((video, excluded.to_vec()));
                 if video.is_none() && auto_succeeds {
@@ -424,7 +424,7 @@ fn video_choice_that_crashed_an_earlier_startup_goes_straight_to_auto() {
         false,
         Some(Backend::Dx12),
         Some(Backend::Dx12),
-        Platform::Windows.backends(),
+        Platform::Windows.automatic_backends(),
         |video, excluded| {
             attempts.push((video, excluded.to_vec()));
             Ok(Backend::Vulkan)
@@ -439,7 +439,7 @@ fn video_choice_that_crashed_an_earlier_startup_goes_straight_to_auto() {
         false,
         Some(Backend::Dx12),
         Some(Backend::Vulkan),
-        Platform::Windows.backends(),
+        Platform::Windows.automatic_backends(),
         |video, _| Ok(video),
     )
     .unwrap();
@@ -447,21 +447,21 @@ fn video_choice_that_crashed_an_earlier_startup_goes_straight_to_auto() {
 }
 
 #[test]
-fn a_platform_with_one_api_always_tries_it_even_after_it_crashed() {
+fn a_single_automatic_api_is_retried_even_after_it_crashed() {
     for platform in [
         Platform::Macos,
         Platform::Ios,
         Platform::Linux,
         Platform::Android,
     ] {
-        let only = platform.backends()[0];
+        let only = platform.automatic_backends()[0];
         for (crashed, succeeds) in [(Some(only), true), (Some(only), false), (None, false)] {
             let mut attempts = Vec::new();
             let result = with_video_fallback(
                 false,
                 Some(only),
                 crashed,
-                platform.backends(),
+                platform.automatic_backends(),
                 |video, excluded| {
                     attempts.push((video, excluded.to_vec()));
                     if succeeds {
@@ -495,7 +495,7 @@ fn environment_is_strict_and_successful_video_choices_do_not_retry() {
                 environment,
                 video,
                 crashed,
-                Platform::Windows.backends(),
+                Platform::Windows.automatic_backends(),
                 |choice, excluded| {
                     attempts.push((choice, excluded.to_vec()));
                     if succeeds {

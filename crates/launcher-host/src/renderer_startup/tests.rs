@@ -47,7 +47,7 @@ fn successful_fallback_clears_the_sentinel_and_survives_relaunch() {
     assert_eq!(third.recovery.failed_backends(), [Backend::Dx12]);
     assert_eq!(
         launcher::graphics_backend::candidates(
-            launcher::graphics_backend::Platform::Windows.backends(),
+            launcher::graphics_backend::Platform::Windows.automatic_backends(),
             launcher::graphics_backend::Platform::Windows.backends(),
             None,
             None,

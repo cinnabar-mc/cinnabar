@@ -32,7 +32,7 @@ fn device_loss_survives_orderly_exit_before_or_after_presentation() {
                 assert_eq!(next.recovery.failed_backends(), [Backend::Dx12]);
                 assert_eq!(
                     launcher::graphics_backend::candidates(
-                        launcher::graphics_backend::Platform::Windows.backends(),
+                        launcher::graphics_backend::Platform::Windows.automatic_backends(),
                         launcher::graphics_backend::Platform::Windows.backends(),
                         None,
                         None,

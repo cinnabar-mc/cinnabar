@@ -34,7 +34,7 @@ macro_rules! backends {
         #[serde(rename_all = "lowercase")]
         pub enum Backend { $($variant),+ }
         impl Backend {
-            /// Every backend, without imposing a platform preference.
+            /// Every backend in persisted Video choice order. Append new entries.
             pub const ALL: &'static [Self] = &[$(Self::$variant),+];
             /// The wgpu environment spelling for a single API.
             pub const fn name(self) -> &'static str { match self { $(Self::$variant => $name),+ } }
@@ -46,12 +46,9 @@ macro_rules! backends {
         }
     };
 }
-backends!(Vulkan => ("vulkan", "Vulkan"), Dx12 => ("dx12", "DX12"), Gl => ("gl", "GL"), Metal => ("metal", "Metal"));
+backends!(Vulkan => ("vulkan", "Vulkan"), Dx12 => ("dx12", "DX12"), Metal => ("metal", "Metal"), Gl => ("gl", "OpenGL"));
 
 impl Backend {
-    /// Renderer-supported APIs shared by the Video choices and native candidate discovery.
-    pub const AVAILABLE: &'static [Self] = &[Self::Vulkan, Self::Dx12, Self::Metal];
-
     /// Parses a single backend, rejecting lists and unsupported spellings.
     pub fn parse(value: &str) -> Option<Self> {
         Self::ALL
@@ -91,9 +88,18 @@ impl Platform {
     /// The platform subset of available APIs in default order.
     pub const fn backends(self) -> &'static [Backend] {
         match self {
-            Self::Windows => &[Backend::Dx12, Backend::Vulkan],
+            Self::Windows => &[Backend::Dx12, Backend::Vulkan, Backend::Gl],
+            Self::Linux if !cfg!(target_arch = "wasm32") => &[Backend::Vulkan, Backend::Gl],
             Self::Linux | Self::Android => &[Backend::Vulkan],
             Self::Macos | Self::Ios => &[Backend::Metal],
+        }
+    }
+
+    /// Auto keeps the established driver order and leaves OpenGL opt-in.
+    pub fn automatic_backends(self) -> &'static [Backend] {
+        match self.backends() {
+            [automatic @ .., Backend::Gl] => automatic,
+            all => all,
         }
     }
 }
