@@ -146,8 +146,9 @@ pub(crate) fn normalize_text(packet: Text) -> Result<UiEvent, UiPacketError> {
     })
 }
 
-/// Normalizes a Managed Chat packet onto the authored chat row a Text chat message produces, with
-/// the Chat Service's redaction as the filtered form. Signatures are unchecked; see `plan.md`.
+/// Normalizes a Managed Chat packet onto the authored chat row a Text chat message produces,
+/// showing the Chat Service's redaction when it supplied one. Signatures are unchecked; see
+/// `plan.md`.
 pub(crate) fn normalize_chat(packet: Chat) -> Result<UiEvent, UiPacketError> {
     let signed = packet.signed_chat;
     let formatting = packet.formatting.unwrap_or_default();
@@ -160,17 +161,22 @@ pub(crate) fn normalize_chat(packet: Chat) -> Result<UiEvent, UiPacketError> {
         (!author.is_empty()).then(|| Arc::from(format!("{name_prefix}{author}{name_postfix}")));
     let scanned = bounded_message(signed.scan_text)?;
     let redacted = bounded_message(signed.redacted_text)?;
+    // An empty redaction means nothing needed redacting.
+    let text = if redacted.is_empty() {
+        scanned
+    } else {
+        redacted
+    };
     Ok(UiEvent::Text(TextEvent {
         category: TextCategory::Authored,
         kind: TextKind::Chat,
         needs_translation: false,
         source,
-        message: Arc::from(format!("{message_prefix}{scanned}{message_postfix}")),
+        message: Arc::from(format!("{message_prefix}{text}{message_postfix}")),
         parameters: Arc::from([]),
         xuid: bounded_text(signed.sender_id)?,
         platform_chat_id: Arc::from(""),
-        filtered_message: (!redacted.is_empty())
-            .then(|| Arc::from(format!("{message_prefix}{redacted}{message_postfix}"))),
+        filtered_message: None,
     }))
 }
 

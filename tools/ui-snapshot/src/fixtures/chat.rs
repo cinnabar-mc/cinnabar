@@ -26,7 +26,8 @@ pub(super) fn command_targets() -> Fixture {
     }
 }
 
-/// Shows Managed Chat rows, with and without the server's formatting decorations.
+/// Shows Managed Chat rows, with and without the server's formatting decorations, and one
+/// showing the Chat Service's redaction.
 pub(super) fn managed_chat() -> Fixture {
     let messages = [
         ui::ChatMessage {
@@ -42,7 +43,7 @@ pub(super) fn managed_chat() -> Fixture {
             received_millis: 0,
             kind: ui::ChatMessageKind::Chat,
             source: Some("Alex".into()),
-            message: "hello back".into(),
+            message: "a **** hello".into(),
             parameters: Arc::from([]),
         },
     ]
