@@ -124,6 +124,9 @@ impl Runner for BdsRunner {
                 }
                 None => (Command::new(binary.as_os_str()), None),
             };
+            let stop_budget = code_cache
+                .as_ref()
+                .map_or(super::process::SAVE_BUDGET, |used| used.stop_budget());
             command
                 .current_dir(install)
                 .env("LD_LIBRARY_PATH", ".")
@@ -132,6 +135,7 @@ impl Runner for BdsRunner {
                 command,
                 Launch {
                     address: loopback(port),
+                    save_budget: stop_budget,
                     timeout: self.start_timeout.unwrap_or(BDS_START_TIMEOUT),
                     ready: |line| line.contains(BDS_READY_MARKER),
                     label: format!("{label} {}", spec.world.id),

@@ -13,18 +13,23 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::Mutex,
+    time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{create_private_dir, lock, process::Ending, write_private};
+use super::{
+    create_private_dir, lock,
+    process::{Ending, SAVE_BUDGET},
+    write_private,
+};
 
 /// The largest generation kept, in MiB, passed as the translator's folder limit. The packaged
 /// translator skips writing a cache file that would take its folder past this limit or leave less
 /// than this much free space, so its own pruning never drops part of a generation this module
-/// then seals.
-pub(super) const LIMIT_MIB: u64 = 512;
+/// then seals. Must exceed the bundled server's ~1 GiB cache file.
+pub(super) const LIMIT_MIB: u64 = 2048;
 /// The free space, in MiB, a producer launch leaves for world saves beyond a full generation; the
 /// translator applies its limit as this reserve.
 pub(super) const RESERVE_MIB: u64 = LIMIT_MIB;
@@ -32,6 +37,8 @@ pub(super) const RESERVE_MIB: u64 = LIMIT_MIB;
 pub(super) const PRODUCE_MIN_BYTES: u64 = 2560 << 20;
 /// How many producer launches a generation gets before its cache stays off.
 pub(super) const PRODUCER_ATTEMPTS: u32 = 2;
+/// The slowest storage write rate, in MiB/s, a producer's stop waits out for a full generation.
+pub(super) const SLOWEST_WRITE_MIB_PER_SEC: u64 = 16;
 /// The translator's setting for uncompressed blocks. The packaged native runtime ships no
 /// compressor, so it would write them uncompressed anyway.
 pub(super) const UNCOMPRESSED: &str = "0";
@@ -258,6 +265,17 @@ impl Use {
     /// Why this launch runs with its cache off; `None` when it reads or writes it.
     pub(crate) fn off_reason(&self) -> Option<&Off> {
         self.off.as_ref()
+    }
+
+    /// How long stopping this launch may wait before killing it; a producer writes up to a full
+    /// generation after its world save.
+    pub(crate) fn stop_budget(&self) -> Duration {
+        match self.mode {
+            Mode::Produce => {
+                SAVE_BUDGET + Duration::from_secs(LIMIT_MIB / SLOWEST_WRITE_MIB_PER_SEC)
+            }
+            Mode::Off | Mode::Load => SAVE_BUDGET,
+        }
     }
 
     /// Sets this launch's translator cache settings explicitly, clearing inherited ones, so no
@@ -490,8 +508,14 @@ fn return_attempt(dir: &Path) -> io::Result<()> {
     write_private(&dir.join(ATTEMPTS), attempts.to_string().as_bytes())
 }
 
+/// Fake translators write only fixture bytes, independent of the host disk.
+#[cfg(test)]
+pub(crate) fn available_bytes(_dir: &Path) -> io::Result<u64> {
+    Ok((LIMIT_MIB + RESERVE_MIB) << 20)
+}
+
 /// Free bytes for unprivileged writers on the file system holding `dir`.
-#[cfg(unix)]
+#[cfg(all(unix, not(test)))]
 pub(crate) fn available_bytes(dir: &Path) -> io::Result<u64> {
     let stats = rustix::fs::statvfs(dir)?;
     Ok(stats.f_bavail.saturating_mul(stats.f_frsize))
@@ -520,7 +544,7 @@ pub(crate) fn available_memory() -> Option<u64> {
 }
 
 /// Free space is not measured here, so the cache stays off; only Android translates the server.
-#[cfg(not(unix))]
+#[cfg(all(not(unix), not(test)))]
 pub(crate) fn available_bytes(_dir: &Path) -> io::Result<u64> {
     Err(io::Error::from(io::ErrorKind::Unsupported))
 }

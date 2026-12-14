@@ -2301,8 +2301,9 @@ Flathub submission remain incomplete.
   Worlds reuse prepared code until the server or runtime changes. Missing game
   assets and cancellation still block client startup. Local-world preparation failures are logged
   and allow the client to start for remote play; BDS opens can run uncached without
-  another scratch preparation. Cache writes are skipped before creating a file if
-  they would exceed the 512 MiB cache budget or leave less than 512 MiB free. Physical-phone timing, shutdown, storage
+  another scratch preparation. Producing startup code needs twice the cache budget free; cache writes are
+  skipped before creating a file if they would exceed that budget or leave less free space than
+  it. Physical-phone timing, shutdown, storage
   and executable-cache acceptance remain incomplete.
   Pipeline loading prepares single-sample coverage before switching to Performance.
   An Anti-Aliasing change keeps the world camera at its old sample count until every warm-up
