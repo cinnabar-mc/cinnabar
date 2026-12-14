@@ -79,6 +79,28 @@ fn station_only_catalogs_hold_batch_credit_until_the_last_snapshot_drops() {
 }
 
 #[test]
+fn adding_a_large_station_batch_preserves_both_halves_of_the_catalog() {
+    let owner = Credits::isolated(RECIPE_OWNED_BYTES);
+    let mut catalog = RecipeCatalog::default();
+    catalog.begin_session(1);
+    for sequence in 1..=2 {
+        let start = (sequence - 1) * 25_000 + 1;
+        let ids: Vec<_> = (start..start + 25_000).collect();
+        let update = stations(&owner, sequence == 1, &ids, "stonecutter");
+        assert!(!update.is_unavailable());
+        let previous = catalog.clone();
+        assert!(catalog.apply_with_credits(1, u64::from(sequence), &update, &owner));
+        assert_eq!(previous.screen_recipe_entries().len(), (start - 1) as usize);
+        assert_eq!(
+            catalog.screen_recipe_entries().len(),
+            sequence as usize * 25_000
+        );
+    }
+    assert!(catalog.screen_recipe(1).is_some());
+    assert!(catalog.screen_recipe(50_000).is_some());
+}
+
+#[test]
 fn cow_station_merges_share_old_storage_and_release_each_owner_once() {
     let owner = Credits::isolated(LIMIT);
     let mut catalog = RecipeCatalog::default();
