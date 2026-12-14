@@ -1939,10 +1939,11 @@ VirtualBox host adapters, skipping 0.0.0.0/8 and MAC-derived (EUI-64) IPv6 addre
 version-matched comparison against the host candidates a retail client offers is unverified.
 Lifeboat ignored connectivity checks from a host whose offer also listed many stopped bridges.
 Confirmed gaps: deprecated IPv6 addresses are still gathered, and vanilla's cap on IPv6 networks
-per session is not applied because its configured value is unverified. Setting these filters also makes pion send a STUN probe from each kept
-address instead of one wildcard socket; offers that wait for gathering to finish are delayed up
-to pion's 5 s STUN timeout by a kept address that cannot reach the STUN server. Vanilla's
-server-reflexive gathering and offer timing on such hosts are unverified.
+per session is not applied because its configured value is unverified. Setting these filters
+also makes pion send a STUN probe from each kept address instead of one wildcard socket; offers
+that wait for gathering to finish are delayed up to pion's 5 s STUN timeout by a kept address
+that cannot reach the STUN server. Vanilla's server-reflexive gathering and offer timing on such
+hosts are unverified.
 Leaving closes old ingress immediately and releases buffered session payloads off the
 menu frame. Uploaded panorama faces remain ready during gameplay while their CPU pixels
 are released. `CINNABAR_LEAVE` records menu GPU completion separately from background
