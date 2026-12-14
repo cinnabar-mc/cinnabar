@@ -899,16 +899,19 @@ mod tests {
         let (tx, rx) = crossbeam_channel::bounded(0);
         children.track_finalizer(rx, EXIT_GRACE);
         let started = Instant::now() - EXIT_GRACE;
-        let mut first = true;
+        let mut samples = 0;
         thread::scope(|scope| {
             children.stop_all_with_clock(EXIT_GRACE, || {
-                if std::mem::take(&mut first) {
+                samples += 1;
+                if samples == 1 {
+                    assert!(child.try_wait().unwrap().is_none());
                     return started;
                 }
                 assert!(child.try_wait().unwrap().is_some());
                 scope.spawn(|| tx.send_timeout((), EXIT_GRACE).unwrap());
                 started + EXIT_GRACE
             });
+            assert_eq!(samples, 2);
         });
     }
 
