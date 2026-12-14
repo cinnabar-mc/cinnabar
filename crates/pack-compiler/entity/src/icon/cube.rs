@@ -44,7 +44,7 @@ pub(super) fn validate_world(
 }
 
 pub(super) struct Cube<'a> {
-    pub(super) tiles: [&'a [u8]; 6],
+    tiles: [&'a [u8]; 6],
     locations: [(u32, u32); 6],
     digest: [u8; 32],
 }

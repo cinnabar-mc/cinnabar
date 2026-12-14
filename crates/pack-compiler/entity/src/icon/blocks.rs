@@ -39,6 +39,8 @@ const FLAT_FAMILIES: [ModelFamily; 10] = [
 /// the carried texture flat: barrier and the light blocks.
 const FLAT_TRAITS: BlockTraits = BlockTraits::INVISIBLE.union(BlockTraits::LIGHT_BLOCK);
 
+type CompiledFace<'a> = dyn Fn(BlockVisualId, BlockFace) -> Option<([u32; 2], Box<[u8]>)> + 'a;
+
 pub(super) struct IconBlocks {
     records: Box<[RegistryRecord]>,
     /// `None` when the pack lacks the block and terrain catalogs.
@@ -308,7 +310,7 @@ impl IconBlocks {
         &self,
         root: &Path,
         visual: BlockVisualId,
-        compiled: Option<[&[u8]; 6]>,
+        compiled: Option<&CompiledFace<'_>>,
     ) -> Result<Option<[IconSprite; 6]>, AssetError> {
         self.tiles(root, self.icon_state(visual), true, true, compiled)
     }
@@ -387,7 +389,7 @@ impl IconBlocks {
         visual: BlockVisualId,
         world_fallback: bool,
         carried: bool,
-        compiled: Option<[&[u8]; 6]>,
+        compiled: Option<&CompiledFace<'_>>,
     ) -> Result<Option<[IconSprite; 6]>, AssetError> {
         let (Some(pack), Some(record)) = (self.pack.as_ref(), self.records.get(visual.0 as usize))
         else {
@@ -461,13 +463,19 @@ impl IconBlocks {
             };
             // Behavior-only materials live in the compiled world, outside blocks.json.
             if key.as_ref() == pack_compile_input::pack::MISSING_TILE_TEXTURE_KEY
-                && let Some(faces) = compiled
+                && let Some(texels) = compiled
                 && resolve_carried_face_key(&pack.blocks, record, source_face).is_none()
+                && let Some(([width, height], pixels)) = texels(visual, source_face)
+                && width == height
             {
                 tiles.push(IconSprite {
                     width: assets::BLOCK_ITEM_FACE_SIDE,
                     height: assets::BLOCK_ITEM_FACE_SIDE,
-                    rgba8: Arc::from(faces[source_face as usize]),
+                    rgba8: Arc::from(pack_compile_input::image::normalize_texture_tile(
+                        pixels,
+                        width,
+                        &record.name,
+                    )?),
                 });
                 continue;
             }

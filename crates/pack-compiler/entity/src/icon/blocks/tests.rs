@@ -768,7 +768,7 @@ fn partial_carried_art_preserves_compiled_cube_faces() {
         .carried_cube_tiles(
             root.path(),
             BlockVisualId(block.sequential_id),
-            Some([&tile; 6]),
+            Some(&|_, _| Some(([16, 16], Box::new(tile)))),
         )
         .unwrap()
         .unwrap();

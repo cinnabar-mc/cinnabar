@@ -304,3 +304,21 @@ fn offset_geometry_cannot_use_a_fixed_cube() {
         MISSING_PIXEL
     );
 }
+
+#[test]
+fn exact_carried_art_wins_over_a_carried_only_alias() {
+    let (root, records) = write_fixture("1.26.0", components());
+    write(
+        root.path().join("resource_pack/blocks.json"),
+        r#"{"seaLantern":{"carried_textures":"dirt"},"sea_lantern":{"textures":"dirt","carried_textures":"sea_lantern_art"}}"#,
+    );
+    let pack = read(&root, &records).unwrap();
+    let lantern = records
+        .iter()
+        .find(|r| r.name.as_ref() == "minecraft:sea_lantern")
+        .unwrap();
+    assert_eq!(
+        pack_compile_input::pack::resolve_carried_down_key(&pack.blocks, lantern).as_deref(),
+        Some("sea_lantern_art")
+    );
+}

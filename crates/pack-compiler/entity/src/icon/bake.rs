@@ -110,7 +110,10 @@ pub(super) fn run(
                 && let Some(tiles) = blocks.carried_cube_tiles(
                     root,
                     id,
-                    block_plan[&visual].as_ref().ok().map(|cube| cube.tiles),
+                    Some(&|visual, face| {
+                        let block = world.resolve(NetworkIdMode::Sequential, visual.0);
+                        world.material_texels(block.face(face).material_id())
+                    }),
                 )?
             {
                 carried_tiles.insert(visual, tiles);
