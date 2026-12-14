@@ -76,7 +76,11 @@ pub(super) fn decode_with_credits(
             .and_then(|n| n.checked_add(retained_names.checked_mul(128)?))
             .and_then(|n| n.checked_add(extra_outputs.checked_mul(size_of::<Output>() + 16)?))
             .and_then(|n| n.checked_add(screen_names.checked_mul(size_of::<ScreenIngredient>())?))
-            .and_then(|n| n.checked_add(screen_count.checked_mul(size_of::<ScreenRecipe>())?))
+            .and_then(|n| {
+                n.checked_add(
+                    screen_count.checked_mul(size_of::<ScreenRecipe>() + 2 * size_of::<usize>())?,
+                )
+            })
             .and_then(|n| n.checked_add(multi_count.checked_mul(size_of::<MultiRecipe>())?))
             .and_then(|n| n.checked_add(brewing_count.checked_mul(size_of::<BrewingMix>())?))
             .and_then(|n| {
@@ -194,7 +198,7 @@ pub(super) fn decode_with_credits(
                         screens.recipes.push(ScreenRecipe {
                             id: record.id,
                             kind: record.kind,
-                            ingredients,
+                            ingredients: ingredients.into(),
                             output: record.output.map(|output| output.owned()).transpose()?.map(
                                 |output| RecipeOutput {
                                     network_id: output.id,

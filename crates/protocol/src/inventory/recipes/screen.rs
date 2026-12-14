@@ -31,7 +31,7 @@ pub struct ScreenRecipe {
     pub kind: ScreenRecipeKind,
     /// Furnaces and stonecutter: the input. Cartography: map then modifier. Smithing:
     /// template, base, addition.
-    pub ingredients: Vec<ScreenIngredient>,
+    pub ingredients: Arc<[ScreenIngredient]>,
     /// Absent for smithing trims, which decorate the base item.
     pub output: Option<RecipeOutput>,
 }

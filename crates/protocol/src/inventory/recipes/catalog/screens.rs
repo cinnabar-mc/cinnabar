@@ -4,7 +4,7 @@ use std::mem::size_of;
 
 use super::super::{
     model::Record,
-    screen::{BrewingRecipe, MultiRecipe, ScreenIngredient, ScreenRecipe, ScreenRecipes},
+    screen::{BrewingRecipe, MultiRecipe, ScreenRecipe, ScreenRecipes},
 };
 
 /// Whether a record needs a decoded owner after its update leaves the queue.
@@ -26,14 +26,8 @@ pub(super) fn merged_charge(
     records: &[Record],
 ) -> Option<usize> {
     let recipes = merged_views(&old.recipes, &incoming.recipes, records, |recipe| recipe.id)
-        .try_fold(0usize, |bytes, recipe| {
-            bytes.checked_add(size_of::<ScreenRecipe>())?.checked_add(
-                recipe
-                    .ingredients
-                    .len()
-                    .checked_mul(size_of::<ScreenIngredient>())?,
-            )
-        })?;
+        .count()
+        .checked_mul(size_of::<ScreenRecipe>())?;
     let multi = merged_views(&old.multi, &incoming.multi, records, |recipe| recipe.id).count();
     let brewing = brewing(old, incoming).len();
     recipes
@@ -50,19 +44,9 @@ pub(super) fn merge(
     let count = merged_views(&old.recipes, &incoming.recipes, records, |recipe| recipe.id).count();
     let mut recipes = Vec::new();
     recipes.try_reserve_exact(count).ok()?;
-    for recipe in merged_views(&old.recipes, &incoming.recipes, records, |recipe| recipe.id) {
-        let mut ingredients = Vec::new();
-        ingredients
-            .try_reserve_exact(recipe.ingredients.len())
-            .ok()?;
-        ingredients.extend_from_slice(&recipe.ingredients);
-        recipes.push(ScreenRecipe {
-            id: recipe.id,
-            kind: recipe.kind,
-            ingredients,
-            output: recipe.output.clone(),
-        });
-    }
+    recipes.extend(
+        merged_views(&old.recipes, &incoming.recipes, records, |recipe| recipe.id).cloned(),
+    );
     let count = merged_views(&old.multi, &incoming.multi, records, |recipe| recipe.id).count();
     let mut multi = Vec::new();
     multi.try_reserve_exact(count).ok()?;

@@ -204,3 +204,51 @@ fn numeric_tombstones_retire_station_entries_but_keep_named_batch_credit() {
         assert_eq!(owner.used(), 0);
     }
 }
+
+#[test]
+fn distinct_smithing_batches_preserve_earlier_matches() {
+    use bedrock_protocol_1_26_70::types::SmithingTransformRecipe;
+    let owner = Credits::isolated(RECIPE_OWNED_BYTES);
+    let mut catalog = RecipeCatalog::default();
+    catalog.begin_session(1);
+    let ingredient = |name: &str| RecipeIngredientSerializedData {
+        descriptor: vec![("name".into(), name.into())],
+        aux_value: wire::ZigZag32(0),
+        stack_size: wire::ZigZag32(1),
+    };
+    for batch in 0..4u32 {
+        let body = CraftingData {
+            smithing_transform_recipes: (1..=12_000)
+                .map(|offset| {
+                    let id = batch * 12_000 + offset;
+                    SmithingTransformRecipe {
+                        recipe_id: format!("test:smith_{id}").into(),
+                        template_ingredient: ingredient("minecraft:template"),
+                        base_ingredient: ingredient("minecraft:iron_sword"),
+                        addition_ingredient: ingredient("minecraft:netherite_ingot"),
+                        result: NetworkItemInstanceDescriptorSerializedData {
+                            id: wire::ZigZag32(11),
+                            stack_size: wire::U16LE(1),
+                            user_data_buffer: vec![0; 10].into(),
+                            ..Default::default()
+                        },
+                        tag: "smithing_table".into(),
+                        net_id: RecipeNetID(id),
+                    }
+                })
+                .collect(),
+            clear_recipes: batch == 0,
+            ..Default::default()
+        }
+        .encode_to_vec()
+        .unwrap();
+        let update = decode_with_credits(&body, &owner).unwrap();
+        assert!(!update.is_unavailable());
+        assert!(catalog.apply_with_credits(1, u64::from(batch) + 1, &update, &owner));
+        assert_eq!(
+            catalog.screen_recipe_entries().len(),
+            (batch as usize + 1) * 12_000
+        );
+    }
+    assert_eq!(catalog.screen_recipe(1).unwrap().ingredients.len(), 3);
+}
