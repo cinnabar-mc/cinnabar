@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use launcher::menu::settings_options::ExpandedTextTooLarge;
+use launcher::menu::settings_options::{ExpandedTextTooLarge, SettingId};
 use protocol::{
     CommandOutputEvent, HudEvent, TextEvent, TextKind, TitleAction, TitleEvent, UiEvent,
 };
@@ -184,6 +184,15 @@ impl UiRuntime {
         fifo_sequence: u64,
         event_millis: u64,
     ) -> Result<UiApplyOutcome, UiRuntimeError> {
+        if event.kind == TextKind::Chat
+            && self.control_settings.value(SettingId::FilterProfanity) != 0
+            && let Some(filtered) = event
+                .filtered_message
+                .take()
+                .filter(|text| !text.is_empty())
+        {
+            event.message = filtered;
+        }
         if event.needs_translation && event.kind != TextKind::Translation {
             let translate = |key: &str| self.translation(key);
             let template = json_ui::localize_text_chars(&event.message, &translate);

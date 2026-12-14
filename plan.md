@@ -1403,7 +1403,11 @@ moves and gathers. A pinned Gophertunnel wire check covers partial moves only.
 Gather wire evidence and live shift-move, gather and follow-up drop qualification
 remain incomplete.
 Outgoing chat uses the session's login name and XUID. Server-authored actor names
-remain available for local presentation and text resolution.
+remain available for local presentation and text resolution. Incoming 26.70 Managed
+Chat rows mark supplied names as unverified and omit account IDs. Filter Profanity
+selects the decorated redaction when available. Signature verification, room visibility
+and matched filter behavior remain incomplete. Signing outbound chat on a managed session, and dropping legacy Text chat
+there as vanilla does, remain incomplete; sending still uses authored Text packets.
 Open chat follows incoming messages while at the bottom and preserves a surviving
 message's position while reading history, including wrapped rows and history eviction.
 Version-matched native scroll acceptance remains unverified.
