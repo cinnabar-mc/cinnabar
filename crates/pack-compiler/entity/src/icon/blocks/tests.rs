@@ -1,6 +1,37 @@
 use super::*;
 
 #[test]
+fn crystal_icons_use_the_native_world_binding_unless_carried_art_is_present() {
+    for (entry, expected) in [
+        (r#"{"sound":"ice_crystal"}"#, "textures/blocks/ice"),
+        (
+            r#"{"carried_textures":"carried"}"#,
+            "textures/blocks/carried",
+        ),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        write_pack(
+            root.path(),
+            &format!(r#"{{"ice_crystal":{entry}}}"#),
+            r#"{"texture_data":{"ice_crystal":{"textures":"textures/blocks/ice"},"carried":{"textures":"textures/blocks/carried"}}}"#,
+            "[]",
+        );
+        let blocks = IconBlocks::read(root.path()).unwrap();
+        let crystal = blocks
+            .records
+            .iter()
+            .find(|record| record.name.as_ref() == "minecraft:ice_crystal")
+            .unwrap();
+        assert_eq!(
+            blocks
+                .texture_path(BlockVisualId(crystal.sequential_id))
+                .as_deref(),
+            Some(expected)
+        );
+    }
+}
+
+#[test]
 fn nether_vine_icons_use_stems_instead_of_growing_tips() {
     let root = tempfile::tempdir().unwrap();
     write_pack(

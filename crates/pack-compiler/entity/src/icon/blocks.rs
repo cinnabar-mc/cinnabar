@@ -16,7 +16,7 @@ use assets::{
 
 use pack_compile_input::image::decode_texture;
 use pack_compile_input::pack::{
-    PackSources, read_pack, resolve_carried_down_key, resolve_carried_face_key,
+    PackSources, read_pack_for_registry, resolve_carried_down_key, resolve_carried_face_key,
     resolve_carried_fallback_key, resolve_texture_key,
 };
 use pack_compile_input::static_texture_path;
@@ -87,10 +87,10 @@ impl IconBlocks {
         let records = read_registry_for_protocol(assets::pinned_block_registry_bytes(), 2259)?;
         let has_catalogs = root.join("blocks.json").is_file()
             && root.join("textures/terrain_texture.json").is_file();
-        Ok(Self {
-            records,
-            pack: has_catalogs.then(|| read_pack(root)).transpose()?,
-        })
+        let pack = has_catalogs
+            .then(|| read_pack_for_registry(root, &records))
+            .transpose()?;
+        Ok(Self { records, pack })
     }
 
     pub(super) fn is_flat(&self, world: &RuntimeAssets, visual: BlockVisualId) -> bool {

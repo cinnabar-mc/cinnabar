@@ -207,7 +207,7 @@ fn respawn_anchor_short_arrays_fall_back_to_first_face_and_scalar_overrides_surv
         json!(["textures/blocks/side0", "textures/blocks/side1"]);
     fs::write(catalog, document.to_string()).unwrap();
     let world = world(directory.path(), &records, &lights, protocol);
-    let pack = read_pack(directory.path()).unwrap();
+    let pack = pack_compile_input::read_pack(directory.path()).unwrap();
     for record in records
         .iter()
         .filter(|r| pack_compile_input::respawn_anchor::is_record(r))

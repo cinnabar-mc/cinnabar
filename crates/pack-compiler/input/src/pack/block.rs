@@ -200,6 +200,37 @@ impl TextureValue {
             Self::Faces(faces) => faces.keys().into_iter().flatten().next().is_some(),
         }
     }
+
+    /// The JSON form `carried_textures` deserializes from, for preserving a
+    /// carried-only texture when a world binding is installed beside it.
+    pub(super) fn to_value(&self) -> Value {
+        match self {
+            Self::Key(key) => Value::String(key.clone()),
+            Self::Faces(faces) => {
+                let mut object = Map::new();
+                for (field, key) in [
+                    ("west", &faces.west),
+                    ("east", &faces.east),
+                    ("down", &faces.down),
+                    ("up", &faces.up),
+                    ("north", &faces.north),
+                    ("south", &faces.south),
+                    ("side", &faces.side),
+                ] {
+                    if let Some(key) = key {
+                        object.insert(field.to_owned(), Value::String(key.clone()));
+                    }
+                }
+                object.extend(
+                    faces
+                        .extra
+                        .iter()
+                        .map(|(key, value)| (key.clone(), value.clone())),
+                );
+                Value::Object(object)
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
