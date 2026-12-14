@@ -1933,19 +1933,16 @@ NetherNet connections keep a 5 MiB SCTP receive window, the default libwebrtc's 
 transport keeps, so one server message up to that size completes as it does in vanilla;
 pion's 1 MiB default stalled such a message with the association open. The value comes from
 libwebrtc source and BDS's dcsctp build; the client binary's window is unverified.
-NetherNet host-candidate gathering uses go-nethernet's setting engine, which lists interfaces
-afresh for each gathering and applies the filters read from the 26.30 client's libwebrtc network
-manager: it gathers on running interfaces other than VMware and VirtualBox host adapters and
-skips 0.0.0.0/8. Server-reflexive gathering asks each STUN server from one socket, so an address
-that cannot reach the server no longer holds the offer. Lifeboat ignored connectivity checks from
-a host whose offer also listed many stopped bridges. Confirmed gaps: that client skips every
-MAC-derived (EUI-64) IPv6 address, while Cinnabar keeps one that is its interface's only address
-in its /64, so a host with no other IPv6 address there offers a candidate vanilla does not;
-deprecated IPv6 addresses are still gathered; and vanilla's cap on IPv6 networks per session is
-not applied because its configured value is unverified. On Windows, VMware host adapters are
-skipped by their default connection name; the Windows client's own rule is unverified, and a
-renamed adapter is still gathered. A version-matched comparison against the host candidates a
-retail client offers is unverified, as are vanilla's server-reflexive gathering and offer timing.
+NetherNet host-candidate gathering uses go-nethernet's setting engine, which applies the
+interface and address filters read from the 26.30 client's libwebrtc network manager and asks
+each STUN server from one socket, so an address that cannot reach the server no longer holds the
+offer. Lifeboat ignored connectivity checks from a host whose offer also listed many stopped
+bridges. Confirmed gaps: that client skips every MAC-derived (EUI-64) IPv6 address, while
+Cinnabar keeps one that is its interface's only address in its /64; deprecated IPv6 addresses are
+still gathered; and vanilla's cap on IPv6 networks per session is not applied because its
+configured value is unverified. A version-matched comparison against the host candidates a retail
+client offers is unverified, as are the Windows client's adapter rule and vanilla's
+server-reflexive gathering and offer timing.
 The local server tool and the Dragonfly extension example still build the previous NetherNet
 transport, because their Dragonfly listener is built on WebRTC v4.
 Leaving closes old ingress immediately and releases buffered session payloads off the
