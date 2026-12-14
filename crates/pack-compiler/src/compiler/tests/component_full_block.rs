@@ -309,6 +309,7 @@ fn offset_geometry_cannot_use_a_fixed_cube() {
 fn exact_carried_art_wins_over_a_carried_only_alias() {
     let (root, records) = write_fixture("1.26.0", components());
     for source in [
+        r#"{"seaLantern":{"textures":"dirt","carried_textures":"dirt"},"sea_lantern":{"textures":"sea_lantern_art"}}"#,
         r#"{"seaLantern":{"carried_textures":"dirt"},"sea_lantern":{"textures":"dirt","carried_textures":"sea_lantern_art"}}"#,
         r#"{"seaLantern":{"textures":"dirt","carried_textures":"dirt"},"sea_lantern":{"carried_textures":"sea_lantern_art"}}"#,
     ] {

@@ -96,6 +96,14 @@ pub(super) fn install(
                 key: identifier.into(),
             });
         }
+        // Preserve a carried-only legacy key when installing the canonical world entry.
+        if cross.is_none()
+            && !blocks.carried_only.contains_key(name)
+            && let Some(alias) = legacy_resource_pack_block_alias(name)
+            && let Some(art) = blocks.carried_only.get(alias).cloned()
+        {
+            blocks.carried_only.insert(name.into(), art);
+        }
         blocks.entries.insert(
             name.into(),
             BlockSourceEntry {

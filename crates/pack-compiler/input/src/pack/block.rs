@@ -437,6 +437,9 @@ fn carried_or_world_key<'a>(
             };
             return (!key.is_empty()).then(|| key.into());
         }
+        if blocks.entries.contains_key(name) {
+            break;
+        }
     }
     if !world_fallback {
         return None;
