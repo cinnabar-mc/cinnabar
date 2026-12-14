@@ -960,3 +960,97 @@ fn named_label_faces_draw_builtin_emoticons_like_the_default_font() {
         );
     }
 }
+
+/// A pack sheet glyph a startup face lacks draws in that face ahead of its shipped fallback,
+/// as it does in default-font labels.
+#[test]
+fn startup_faces_draw_pack_sheet_glyphs_before_their_shipped_fallback() {
+    let icon = '\u{26cf}';
+    let base = independent_font(&[64]);
+    let line_metrics = assets::FontLineMetrics {
+        em_64: 40 * 64,
+        ascent_64: 30 * 64,
+        descent_64: 10 * 64,
+    };
+    // The shipped fallback also maps the icon, but only as a blank cell on the base page.
+    let blank = assets::SheetGlyph {
+        metrics: GlyphMetrics {
+            codepoint: icon,
+            page: 0,
+            uv: [0, 0, 8, 16],
+            bearing: [0, -14],
+            advance_64: 8 * 64,
+        },
+        draw_size_64: [8 * 64, 16 * 64],
+    };
+    let fallback = Arc::new(
+        base.with_glyphs(&[blank], |_| true)
+            .with_line_metrics(line_metrics)
+            .unwrap(),
+    );
+    let face = (*independent_font(&[32]))
+        .clone()
+        .with_line_metrics(line_metrics)
+        .unwrap();
+    let startup = Arc::new(
+        base.with_named_face("smooth", &face, &Default::default(), Some(&fallback))
+            .unwrap(),
+    );
+    let mut presentation = UiPresentationRuntime::new(startup).unwrap();
+    let cell = assets::CellGlyph {
+        codepoint: icon,
+        size: [8, 8],
+        rgba8: vec![255; 8 * 8 * 4].into(),
+        bearing: [0, 0],
+        advance_64: 8 * 64,
+        draw_size_64: [8 * 64, 8 * 64],
+    };
+    let sheets = Arc::new(SessionGlyphSheets::new(vec![cell]));
+    session_glyphs::observe(&mut presentation, Some(&sheets));
+    let first_glyph_page =
+        presentation.textures.dynamic_start() + ui_engine::pages::FIRST_GLYPH_PAGE;
+    let (_, drawn) = presentation
+        .font
+        .font_named("smooth")
+        .glyph_source(icon)
+        .unwrap();
+    assert_eq!(usize::from(drawn.page), first_glyph_page);
+    assert_eq!(
+        presentation.font.glyph(icon).map(|glyph| glyph.page),
+        Some(drawn.page)
+    );
+}
+
+/// A pack font named after the smooth face's family keeps its own glyphs.
+#[test]
+fn pack_font_named_noto_sans_is_not_shadowed_by_the_shipped_smooth_face() {
+    let smooth = assets::carriers::FONT_SMOOTH.font_face.unwrap();
+    let base = independent_font(&[64]);
+    let startup = Arc::new(
+        base.with_named_font(smooth.name, &independent_font(&[32]))
+            .unwrap(),
+    );
+    let mut presentation = UiPresentationRuntime::new(startup).unwrap();
+    let cell = assets::CellGlyph {
+        codepoint: 'A',
+        size: [4, 4],
+        rgba8: vec![200; 4 * 4 * 4].into(),
+        bearing: [0, 0],
+        advance_64: 4 * 64,
+        draw_size_64: [4 * 64, 4 * 64],
+    };
+    let sheets = Arc::new(SessionGlyphSheets::with_named(
+        Vec::new(),
+        std::collections::BTreeMap::from([("Noto Sans".into(), vec![cell])]),
+    ));
+    session_glyphs::observe(&mut presentation, Some(&sheets));
+    let first_glyph_page =
+        presentation.textures.dynamic_start() + ui_engine::pages::FIRST_GLYPH_PAGE;
+    let drawn = presentation
+        .font
+        .font_named("Noto Sans")
+        .glyph('A')
+        .unwrap();
+    assert!(usize::from(drawn.page) >= first_glyph_page);
+    assert_eq!(drawn.advance_64, 4 * 64);
+}

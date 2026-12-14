@@ -12,11 +12,9 @@ fn installed_shipped_carriers_fit_the_real_ui_and_keep_unicode_glyphs() {
         .unwrap_or_else(|| {
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.local/assets/compiled")
         });
-    let smooth_carrier = &assets::carriers::FONT_SMOOTH;
     if OreUiFont::ALL
         .iter()
         .any(|face| !directory.join(face.carrier().output).is_file())
-        || !directory.join(smooth_carrier.output).is_file()
     {
         eprintln!(
             "skipping installed_shipped_carriers_fit_the_real_ui_and_keep_unicode_glyphs: missing shipped semantic font carrier fixtures; make assets"
@@ -36,6 +34,15 @@ fn installed_shipped_carriers_fit_the_real_ui_and_keep_unicode_glyphs() {
                 face.name()
             );
         }
+    }
+    UiPresentationRuntime::new(std::sync::Arc::clone(&base)).unwrap();
+    let smooth_carrier = &assets::carriers::FONT_SMOOTH;
+    if !directory.join(smooth_carrier.output).is_file() {
+        eprintln!(
+            "skipping the smooth face checks: missing optional {} fixture; make {}-assets",
+            smooth_carrier.output, smooth_carrier.name
+        );
+        return;
     }
     let smooth_profile = smooth_carrier.font_face.unwrap();
     let smooth_alias = smooth_profile.json_ui_alias.unwrap();
@@ -60,5 +67,4 @@ fn installed_shipped_carriers_fit_the_real_ui_and_keep_unicode_glyphs() {
     };
     assert!(advance("AutoReconnect") > advance("ProjectilePath"));
     assert!(advance("Java") < advance("ProjectilePath"));
-    UiPresentationRuntime::new(base).unwrap();
 }

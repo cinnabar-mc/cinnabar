@@ -347,10 +347,11 @@ pub const FONT_FIVE_BOLD: Carrier = Carrier {
 };
 /// The JSON-UI `smooth` face: Bedrock's smooth font is Noto Sans, so this
 /// carrier serves that alias with the shipped OFL face under `assets/fonts`.
+/// Its catalog name differs from the family so a pack font named `Noto Sans` keeps its own face.
 pub const FONT_SMOOTH: Carrier = Carrier {
     font_face: Some(FontFace {
         native_raster: true,
-        name: "Noto Sans",
+        name: "Noto Sans (smooth)",
         json_ui_alias: Some("smooth"),
         ascii_bearing: None,
         space_em_1000: None,

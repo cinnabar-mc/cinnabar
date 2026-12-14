@@ -1507,15 +1507,15 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   emoticons. Vanilla reads its emoticon list from the game's own `font/emoticons` file and
   draws it from built-in glyph pages, neither of which the fetched pack has. Cinnabar lists
   only the 16 Xbox and 3 mouse emoticons and draws them with original art on page E0 beneath
-  pack glyph pages. Named label faces draw private-use glyphs they lack from the default
-  font at its size; whether vanilla's named fonts do is unverified. The code points follow
+  pack glyph pages. Named label faces draw pack sheet glyphs they lack, ahead of their
+  shipped fallback, at the default font's size; whether vanilla's named fonts do is unverified. The code points follow
   community documentation and are unverified against the game's list. Other vanilla emoticons, a pack's own `font/emoticons.json` (its
   code-point key is unverified), left-stick direction tokens, the light-variant tokens, touch
   icons (touch still names the keyboard bindings with text) and the vanilla key-name table
   are not implemented. These remain incomplete.
   JSON-UI `font_type: "smooth"` labels now select the shipped Noto Sans carrier
-  (`make font-smooth-assets`) instead of the default face, with Sans fallback for
-  characters it lacks; a missing carrier keeps the default. Smooth sizing has no
+  (`make font-smooth-assets`) instead of the default face, with pack sheet glyphs and then
+  Sans for characters it lacks; a missing carrier keeps the default. Smooth sizing has no
   matched native capture yet, so live acceptance remains open.
   The HUD paper doll retains its source geometry and samples its own GPU bone palette while
   a screen shows another player renderer. Animation keeps the HUD topology and texture pages;
