@@ -20,7 +20,9 @@ use super::{
 /// only a sound and its behavior pack carries no block definition, so the
 /// terrain texture of the same name is the art it draws. A pack that already
 /// textures the block keeps its own entry, and a crystal with no same-named
-/// terrain texture keeps the missing-tile fallback.
+/// terrain texture keeps the missing-tile fallback. A carried-only texture is
+/// kept as the installed entry's `carried_textures`, so item artwork still
+/// resolves it while the world resolver finds the terrain binding.
 pub(super) fn install(
     blocks: &mut BlockTextureMap,
     terrain: &TerrainTextureMap,
@@ -41,10 +43,7 @@ pub(super) fn install(
         // in `resolve_texture_key`, which prefers the bare name.
         let alias = legacy_resource_pack_block_alias(name);
         let bound = blocks.entries.contains_key(name)
-            || blocks.carried_only.contains_key(name)
-            || alias.is_some_and(|alias| {
-                blocks.entries.contains_key(alias) || blocks.carried_only.contains_key(alias)
-            });
+            || alias.is_some_and(|alias| blocks.entries.contains_key(alias));
         if bound {
             continue;
         }
@@ -54,12 +53,23 @@ pub(super) fn install(
                 max: MAX_TEXTURE_KEYS,
             });
         }
+        let carried = blocks
+            .carried_only
+            .remove(name)
+            .or_else(|| alias.and_then(|alias| blocks.carried_only.remove(alias)));
+        let extra = carried
+            .map(|texture| {
+                [("carried_textures".to_owned(), texture.to_value())]
+                    .into_iter()
+                    .collect()
+            })
+            .unwrap_or_default();
         blocks.entries.insert(
             name.into(),
             BlockSourceEntry {
                 textures: TextureValue::Key(name.into()),
                 sound: None,
-                extra: Default::default(),
+                extra,
             },
         );
     }
