@@ -195,8 +195,9 @@ pub(super) fn font(runtime: &UiPresentationRuntime) -> Arc<assets::RuntimeFontCa
             // Immutable carrier aliases keep their own pages across server glyph updates.
             named.extend(runtime.base_font.named_fonts().clone());
             // Empty cells on sparse sheets must not shadow a named face's fallback.
-            glyphs
-                .retain(|glyph| glyph.metrics.advance_64 != 0 || !glyph.draw_size_64.contains(&0));
+            glyphs.retain(|glyph| {
+                glyph.metrics.codepoint.is_whitespace() || !glyph.draw_size_64.contains(&0)
+            });
             let sheets = Arc::new(
                 runtime
                     .base_font

@@ -983,10 +983,12 @@ fn startup_faces_draw_pack_sheet_glyphs_before_their_shipped_fallback() {
         },
         draw_size_64: [8 * 64, 16 * 64],
     };
+    let mut symbol = blank;
+    symbol.metrics.codepoint = '≥';
     let mut ideograph = blank;
     ideograph.metrics.codepoint = '中';
     let fallback = Arc::new(
-        base.with_glyphs(&[blank, ideograph], |_| true)
+        base.with_glyphs(&[blank, ideograph, symbol], |_| true)
             .with_line_metrics(line_metrics)
             .unwrap(),
     );
@@ -1015,7 +1017,15 @@ fn startup_faces_draw_pack_sheet_glyphs_before_their_shipped_fallback() {
         advance_64: 0,
         draw_size_64: [0, 0],
     };
-    let sheets = Arc::new(SessionGlyphSheets::new(vec![cell, empty]));
+    let spacing = assets::CellGlyph {
+        codepoint: '≥',
+        size: [0, 0],
+        rgba8: Box::default(),
+        bearing: [0, 0],
+        advance_64: 64,
+        draw_size_64: [0, 0],
+    };
+    let sheets = Arc::new(SessionGlyphSheets::new(vec![cell, empty, spacing]));
     session_glyphs::observe(&mut presentation, Some(&sheets));
     let first_glyph_page =
         presentation.textures.dynamic_start() + ui_engine::pages::FIRST_GLYPH_PAGE;
@@ -1030,6 +1040,12 @@ fn startup_faces_draw_pack_sheet_glyphs_before_their_shipped_fallback() {
         .font_named("smooth")
         .glyph_source('中')
         .unwrap();
+    let (_, mapped) = presentation
+        .font
+        .font_named("smooth")
+        .glyph_source('≥')
+        .unwrap();
+    assert_eq!(mapped.advance_64, symbol.metrics.advance_64);
     assert_eq!(fallback_glyph.page, ideograph.metrics.page);
     assert_eq!(fallback_glyph.advance_64, ideograph.metrics.advance_64);
     assert_eq!(
