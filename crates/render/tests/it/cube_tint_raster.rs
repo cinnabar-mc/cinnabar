@@ -543,6 +543,21 @@ fn cell_centre(case: usize) -> usize {
     (((row * 2 + 1) * side / (ROWS * 2)) * side + (column * 2 + 1) * side / (COLUMNS * 2)) * 4
 }
 
+/// Byte offsets of the pixels whose centres lie in the middle 80% of `case`'s cell on each axis.
+fn cell_interior(case: usize) -> impl Iterator<Item = usize> {
+    let side = gpu_snapshot::SNAPSHOT_SIDE as usize;
+    let inside = move |pixel: usize, cells: usize, cell: usize| {
+        let at = (pixel as f32 + 0.5) * cells as f32 / side as f32 - cell as f32;
+        (0.1..0.9).contains(&at)
+    };
+    (0..side * side)
+        .filter(move |pixel| {
+            inside(pixel % side, COLUMNS, case % COLUMNS)
+                && inside(pixel / side, ROWS, case / COLUMNS)
+        })
+        .map(|pixel| pixel * 4)
+}
+
 /// Every fixture quad drawn through `fragment` with `bindings`.
 fn draw<'a>(bindings: &'a [wgpu::BindGroupEntry<'a>], fragment: &'a str) -> Draw<'a> {
     Draw {
@@ -575,12 +590,18 @@ fn match_fragment_reference(fixture: &Fixture, wide: bool) {
         );
         if !wide {
             // The identity view puts some face edges along the view ray, so seam seals reach
-            // 1/64 block into the neighbour the reference samples; compare each face's centre.
+            // 1/64 block into the neighbour the reference samples; compare each face's interior.
             for case in 0..CASES {
-                let at = cell_centre(case);
-                assert_eq!(
-                    expected[at..at + 4],
-                    actual[at..at + 4],
+                let pixels: Vec<_> = cell_interior(case)
+                    .map(|at| (&expected[at..at + 4], &actual[at..at + 4]))
+                    .collect();
+                // Cutout texels alternate, so a fully discarded interior would draw one colour.
+                assert!(
+                    pixels.iter().any(|(_, pixel)| pixel != &pixels[0].1),
+                    "{fragment}: one-block case {case} must draw visible texels"
+                );
+                assert!(
+                    pixels.iter().all(|(left, right)| left == right),
                     "{fragment}: one-block case {case} must match the fragment reference"
                 );
             }
