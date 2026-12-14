@@ -523,20 +523,24 @@ fn render_fixture(cache_admission: bool) {
         "tint_cube_vertex",
         &[draw(&bindings, "cache_marker")],
     );
-    let side = gpu_snapshot::SNAPSHOT_SIDE as usize;
     for case in 0..CASES {
         let row = case / COLUMNS;
         let column = case % COLUMNS;
-        let offset = (((row * 2 + 1) * side / (ROWS * 2)) * side
-            + (column * 2 + 1) * side / (COLUMNS * 2))
-            * 4;
         let cached = row == 0 || (row == 1 && column >= 2) || row == 4;
         assert_eq!(
-            markers[offset + 3],
+            markers[cell_centre(case) + 3],
             if cached { 255 } else { 0 },
             "case {case}: uniform admission and fallback"
         );
     }
+}
+
+/// Byte offset of the pixel at the centre of `case`'s cell.
+fn cell_centre(case: usize) -> usize {
+    let side = gpu_snapshot::SNAPSHOT_SIDE as usize;
+    let row = case / COLUMNS;
+    let column = case % COLUMNS;
+    (((row * 2 + 1) * side / (ROWS * 2)) * side + (column * 2 + 1) * side / (COLUMNS * 2)) * 4
 }
 
 /// Every fixture quad drawn through `fragment` with `bindings`.
@@ -561,6 +565,27 @@ fn match_fragment_reference(fixture: &Fixture, wide: bool) {
         let expected =
             gpu.render_srgb(&reference, "tint_cube_vertex", &[draw(&bindings, fragment)]);
         let actual = gpu.render_srgb(&candidate, "tint_cube_vertex", &[draw(&bindings, fragment)]);
+        assert!(
+            actual
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel != &actual[..4]),
+            "fixture must draw coloured terrain"
+        );
+        if !wide {
+            // The identity view puts some face edges along the view ray, so seam seals reach
+            // 1/64 block into the neighbour the reference samples; compare each face's centre.
+            for case in 0..CASES {
+                let at = cell_centre(case);
+                assert_eq!(
+                    expected[at..at + 4],
+                    actual[at..at + 4],
+                    "{fragment}: one-block case {case} must match the fragment reference"
+                );
+            }
+            continue;
+        }
         // Rows are the fixture records in order: normal uniform, swamp uniform, mixed,
         // invalid magic, out-of-range uniform index, absent record.
         let side = gpu_snapshot::SNAPSHOT_SIDE as usize;
@@ -578,7 +603,7 @@ fn match_fragment_reference(fixture: &Fixture, wide: bool) {
             }
         }
         for (row, mismatched) in mismatched_by_row.iter().enumerate() {
-            if wide && row == 2 {
+            if row == 2 {
                 assert!(
                     *mismatched > 0,
                     "{fragment}: wide mixed faces must drop the fragment blend"
@@ -586,18 +611,10 @@ fn match_fragment_reference(fixture: &Fixture, wide: bool) {
             } else {
                 assert_eq!(
                     *mismatched, 0,
-                    "{fragment}: row {row} tint must match the fragment reference (wide: {wide})"
+                    "{fragment}: row {row} tint must match the fragment reference"
                 );
             }
         }
-        assert!(
-            actual
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .any(|pixel| pixel != &actual[..4]),
-            "fixture must draw coloured terrain"
-        );
     }
 }
 
