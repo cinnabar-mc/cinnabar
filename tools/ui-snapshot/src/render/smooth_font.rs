@@ -36,6 +36,22 @@ pub(super) fn paint(engine: &FormEngine, frame: &mut PaintFrame<'_>) -> Result<(
         .iter()
         .enumerate()
         .map(|(index, name)| {
+            let label = serde_json::json!({
+                "type": "label",
+                "offset": [-5, 0],
+                "anchor_from": "top_right",
+                "anchor_to": "top_right",
+                "text_alignment": "right",
+                "font_type": alias,
+                "font_size": "normal",
+                "font_scale_factor": 1.2,
+                "color": [0.94, 0.5, 1.0],
+                "shadow": false,
+                "layer": 2,
+                "size": ["default", "default"],
+                "text": name,
+                "localize": false
+            });
             let panel = serde_json::json!({
                 "type": "panel",
                 "size": [200, 11.4],
@@ -55,31 +71,10 @@ pub(super) fn paint(engine: &FormEngine, frame: &mut PaintFrame<'_>) -> Result<(
                             "alpha": 0.94
                         }
                     },
-                    {
-                        "text": {
-                            "type": "label",
-                            "offset": [-5, 0],
-                            "anchor_from": "top_right",
-                            "anchor_to": "top_right",
-                            "text_alignment": "right",
-                            "font_type": alias,
-                            "font_size": "normal",
-                            "font_scale_factor": 1.2,
-                            "color": [0.94, 0.5, 1.0],
-                            "shadow": false,
-                            "layer": 2,
-                            "size": ["default", "default"],
-                            "text": name,
-                            "localize": false
-                        }
-                    }
+                    { "text": label }
                 ]
             });
-            serde_json::Value::Object(
-                [(format!("module_row_{index:03}"), panel)]
-                    .into_iter()
-                    .collect(),
-            )
+            serde_json::json!({ (format!("module_row_{index:03}")): panel })
         })
         .collect();
     let json = serde_json::json!({
