@@ -65,7 +65,7 @@ schemas document every argument. Agents drive the client only through this endpo
   holds the game until the encoder catches up. Screenshots answer during either.
 - A `screenshot` reply also names its frame: `frame_count` is the counter `state` reports during
   that frame, so screenshots served on one frame share it, and `client_tick` is the last movement
-  tick simulated before the frame was drawn, or null before the movement runtime exists.
+  tick simulated before the frame was drawn; outside a world it is 0 or the last session's tick.
 
 ```json
 { "mcpServers": { "cinnabar": { "command": "target/debug/cinnabar-mcp", "args": ["--repo", "."] } } }

@@ -145,11 +145,11 @@ pub(super) fn screenshot(world: &mut World, path: PathBuf, reply: Reply) {
 fn request_screenshots(
     mut pending: ResMut<PendingScreenshots>,
     mut capture: ResMut<FrameCapture>,
-    frame: Option<Res<bevy::diagnostic::FrameCount>>,
-    movement: Option<Res<client_interaction::movement::MovementTicker>>,
+    frame: Res<bevy::diagnostic::FrameCount>,
+    movement: Res<client_interaction::movement::MovementTicker>,
 ) {
-    let frame_count = frame.map(|frame| frame.0);
-    let client_tick = movement.map(|movement| movement.completed_tick());
+    let frame_count = frame.0;
+    let client_tick = movement.completed_tick();
     for (path, reply) in pending.0.drain(..) {
         capture.request(move |image| {
             let image = image.clone();
@@ -557,7 +557,7 @@ mod tests {
                     .unwrap()
                     .unwrap();
                 assert!(std::path::Path::new(saved["path"].as_str().unwrap()).is_file());
-                assert_eq!(saved["frame_count"].as_u64(), Some(state_frame));
+                assert_eq!(saved["frame_count"].as_u64(), Some(u64::from(state_frame)));
                 assert_eq!(saved["client_tick"].as_u64(), Some(40 + round as u64));
                 frames.push(state_frame);
             }
@@ -634,7 +634,8 @@ mod tests {
             let mut recording =
                 super::Recording::new(recorder, 10, fixed_clock, None, Duration::ZERO);
             let mut app = App::new();
-            app.add_plugins(TimePlugin);
+            app.add_plugins((TimePlugin, bevy::diagnostic::FrameCountPlugin))
+                .init_resource::<client_interaction::movement::MovementTicker>();
             super::configure(&mut app);
             crate::hud_tools::configure_frame_capture(&mut app);
             for round in 0..rounds {
