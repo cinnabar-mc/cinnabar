@@ -1925,10 +1925,10 @@ does; signed-out joins gather local candidates only. The config is requested onc
 and reused until its expiry (a week), as vanilla holds it from sign-in. A refused relay request,
 or one past the 10 s implementation bound, leaves the join on local candidates; that bound is
 unverified. Realm, friend and raw NetherNet joins likewise keep only the STUN URLs of their
-signaling's ICE servers. Confirmed gap: the relay config's TURN server answers allocations with
-300 Try Alternate, which pion's TURN client does not follow, so Cinnabar drops the TURN URL
-(trying it held every offer about 8 s for no candidate) and never relays a join; vanilla can
-relay when no direct path exists. NAT and relay-only join acceptance remain open.
+signaling's ICE servers. Confirmed gap: Cinnabar still drops the relay config's TURN URL and
+never relays a join, although it now builds the `lunar-bedrock/turn/v6` fork (`lunar-v6`) that
+follows 300 Try Alternate; vanilla can relay when no direct path exists. Live Xbox TURN
+allocation, NAT and relay-only join acceptance remain open.
 NetherNet connections keep a 5 MiB SCTP receive window, the default libwebrtc's dcsctp
 transport keeps, so one server message up to that size completes as it does in vanilla;
 pion's 1 MiB default stalled such a message with the association open. The value comes from
@@ -1938,12 +1938,12 @@ interface and address filters read from the 26.30 client's libwebrtc network man
 each STUN server from one socket per address family, so a single local address that cannot reach
 the server no longer holds the offer; a family that resolves the server but cannot reach it still
 holds the offer for pion's 5 s STUN timeout. Lifeboat ignored connectivity checks from a host whose offer also listed many stopped
-bridges. Confirmed gaps: that client skips every MAC-derived (EUI-64) IPv6 address, while
-Cinnabar keeps one that is its interface's only address in its /64; deprecated IPv6 addresses are
-still gathered; and vanilla's cap on IPv6 networks per session is not applied because its
-configured value is unverified. A version-matched comparison against the host candidates a retail
-client offers is unverified, as are the Windows client's adapter rule and vanilla's
-server-reflexive gathering and offer timing.
+bridges. Confirmed gaps: deprecated IPv6 addresses are still gathered; an IPv6 STUN server can
+still reflect a filtered MAC-derived (EUI-64) address as a server-reflexive candidate; and
+vanilla's cap on IPv6 networks per session is not applied because its configured value is
+unverified. A version-matched comparison against the host candidates a retail client offers is
+unverified, as are the Windows client's adapter rule and vanilla's server-reflexive gathering
+and offer timing.
 Leaving closes old ingress immediately and releases buffered session payloads off the
 menu frame. Uploaded panorama faces remain ready during gameplay while their CPU pixels
 are released. `CINNABAR_LEAVE` records menu GPU completion separately from background
