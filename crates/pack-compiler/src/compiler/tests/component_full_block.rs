@@ -270,6 +270,12 @@ fn a_carried_override_keeps_the_default_opaque_world_material() {
         .find(|r| r.name.as_ref() == "minecraft:sea_lantern")
         .unwrap();
     assert_eq!(
+        pack_compile_input::pack::runtime_binding_identity(&pack.blocks, lantern)
+            .0
+            .as_ref(),
+        "seaLantern"
+    );
+    assert_eq!(
         resolve_carried_down_key(&pack.blocks, lantern).as_deref(),
         Some("sea_lantern_art")
     );
