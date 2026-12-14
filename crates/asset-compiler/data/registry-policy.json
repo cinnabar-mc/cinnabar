@@ -7638,6 +7638,7 @@
     "item_visuals": {
       "minecraft:banner": "BlockModel",
       "minecraft:bed": "Sprite",
+      "minecraft:ice_crystal": "Sprite",
       "minecraft:nether_wart": "Sprite",
       "minecraft:straw_bed": "Sprite"
     },
