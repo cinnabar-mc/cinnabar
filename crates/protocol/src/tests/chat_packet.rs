@@ -37,24 +37,24 @@ fn managed_chat_reaches_the_chat_feed_as_an_authored_row() {
     assert_eq!(event.category, TextCategory::Authored);
     assert_eq!(event.kind, TextKind::Chat);
     assert!(!event.needs_translation);
-    assert_eq!(event.source.as_deref(), Some("Steve"));
+    assert_eq!(event.source.as_deref(), Some("[Unverified] Steve"));
     assert_eq!(event.message.as_ref(), "hello server");
     assert!(event.parameters.is_empty());
-    assert_eq!(event.xuid.as_ref(), "2535501234");
+    assert!(event.xuid.is_empty());
     assert!(event.platform_chat_id.is_empty());
     assert_eq!(event.filtered_message, None);
 }
 
 #[test]
-fn managed_chat_shows_the_redaction_when_the_service_supplied_one() {
+fn managed_chat_preserves_both_decorated_forms() {
     let mut packet = chat("a bad hello", "a **** hello", "Steve");
     packet.formatting = Some(ChatFormatting {
         message_prefix: Some("§7".into()),
         ..ChatFormatting::default()
     });
     let event = normalize(Packet::new(packet));
-    assert_eq!(event.message.as_ref(), "§7a **** hello");
-    assert_eq!(event.filtered_message, None);
+    assert_eq!(event.message.as_ref(), "§7a bad hello");
+    assert_eq!(event.filtered_message.as_deref(), Some("§7a **** hello"));
 }
 
 #[test]
@@ -67,12 +67,12 @@ fn managed_chat_renders_server_formatting_around_the_signed_name_and_message() {
         message_postfix: Some("!".into()),
     });
     let event = normalize(Packet::new(packet));
-    assert_eq!(event.source.as_deref(), Some("[VIP] Steve§r"));
+    assert_eq!(event.source.as_deref(), Some("[Unverified] [VIP] Steve§r"));
     assert_eq!(event.message.as_ref(), "§7hello!");
 }
 
 #[test]
-fn managed_chat_without_an_author_name_shows_only_the_message() {
+fn managed_chat_without_an_author_name_omits_name_decorations() {
     let mut packet = chat("server announcement", "", "");
     packet.formatting = Some(ChatFormatting {
         name_prefix: Some("[VIP] ".into()),
@@ -81,7 +81,7 @@ fn managed_chat_without_an_author_name_shows_only_the_message() {
         message_postfix: None,
     });
     let event = normalize(Packet::new(packet));
-    assert_eq!(event.source, None);
+    assert_eq!(event.source.as_deref(), Some("[Unverified]"));
     assert_eq!(event.message.as_ref(), "§7server announcement");
 }
 
@@ -95,6 +95,6 @@ fn managed_chat_survives_the_wire_receive_path() {
         .pop()
         .expect("one packet");
     let event = normalize(decoded);
-    assert_eq!(event.source.as_deref(), Some("Steve"));
+    assert_eq!(event.source.as_deref(), Some("[Unverified] Steve"));
     assert_eq!(event.message.as_ref(), "hello server");
 }

@@ -1375,11 +1375,9 @@ Gather wire evidence and live shift-move, gather and follow-up drop qualificatio
 remain incomplete.
 Outgoing chat uses the session's login name and XUID. Server-authored actor names
 remain available for local presentation and text resolution. Incoming 26.70 Managed
-Chat packets present as authored chat rows — the signed author name and message, the
-redacted form when the Chat Service supplied one, and the server's formatting around
-each — without signature verification or room/channel visibility. Chat does not read
-the Filter Profanity setting, and which form vanilla shows for each setting is
-unverified. Signing outbound chat on a managed session, and dropping legacy Text chat
+Chat rows mark supplied names as unverified and omit account IDs. Filter Profanity
+selects the decorated redaction when available. Signature verification, room visibility
+and matched filter behavior remain incomplete. Signing outbound chat on a managed session, and dropping legacy Text chat
 there as vanilla does, remain incomplete; sending still uses authored Text packets.
 Open chat follows incoming messages while at the bottom and preserves a surviving
 message's position while reading history, including wrapped rows and history eviction.

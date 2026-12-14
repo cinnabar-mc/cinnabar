@@ -146,9 +146,8 @@ pub(crate) fn normalize_text(packet: Text) -> Result<UiEvent, UiPacketError> {
     })
 }
 
-/// Normalizes a Managed Chat packet onto the authored chat row a Text chat message produces,
-/// showing the Chat Service's redaction when it supplied one. Signatures are unchecked; see
-/// `plan.md`.
+/// Until signature verification is available, show the supplied name as unverified
+/// and never attach the claimed account identity.
 pub(crate) fn normalize_chat(packet: Chat) -> Result<UiEvent, UiPacketError> {
     let signed = packet.signed_chat;
     let formatting = packet.formatting.unwrap_or_default();
@@ -157,26 +156,24 @@ pub(crate) fn normalize_chat(packet: Chat) -> Result<UiEvent, UiPacketError> {
     let message_prefix = formatting_part(formatting.message_prefix)?;
     let message_postfix = formatting_part(formatting.message_postfix)?;
     let author = bounded_text(signed.author_name)?;
-    let source =
-        (!author.is_empty()).then(|| Arc::from(format!("{name_prefix}{author}{name_postfix}")));
+    let source = if author.is_empty() {
+        Arc::from("[Unverified]")
+    } else {
+        Arc::from(format!("[Unverified] {name_prefix}{author}{name_postfix}"))
+    };
     let scanned = bounded_message(signed.scan_text)?;
     let redacted = bounded_message(signed.redacted_text)?;
-    // An empty redaction means nothing needed redacting.
-    let text = if redacted.is_empty() {
-        scanned
-    } else {
-        redacted
-    };
+    let decorate = |text: &str| Arc::from(format!("{message_prefix}{text}{message_postfix}"));
     Ok(UiEvent::Text(TextEvent {
         category: TextCategory::Authored,
         kind: TextKind::Chat,
         needs_translation: false,
-        source,
-        message: Arc::from(format!("{message_prefix}{text}{message_postfix}")),
+        source: Some(source),
+        message: decorate(&scanned),
         parameters: Arc::from([]),
-        xuid: bounded_text(signed.sender_id)?,
+        xuid: Arc::from(""),
         platform_chat_id: Arc::from(""),
-        filtered_message: None,
+        filtered_message: (!redacted.is_empty()).then(|| decorate(&redacted)),
     }))
 }
 
