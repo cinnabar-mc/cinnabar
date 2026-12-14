@@ -31,7 +31,20 @@ pub(super) fn install(
         .iter()
         .filter(|record| match record.model_family {
             ModelFamily::Cross => record.canonical_state.as_ref() == "{}",
-            ModelFamily::Cube => true,
+            // Cubes take a behavior material only where the resource pack is silent; a
+            // legacy-alias binding (sea_lantern's `seaLantern`) already textures the block.
+            ModelFamily::Cube => {
+                let name = record
+                    .name
+                    .strip_prefix("minecraft:")
+                    .unwrap_or(&record.name);
+                ![Some(name), legacy_resource_pack_block_alias(name)]
+                    .into_iter()
+                    .flatten()
+                    .any(|key| {
+                        blocks.entries.contains_key(key) || blocks.carried_only.contains_key(key)
+                    })
+            }
             _ => false,
         })
         .map(|record| (record.name.as_ref(), record.model_family))
@@ -60,15 +73,7 @@ pub(super) fn install(
             };
             (texture, Some(material))
         } else {
-            // Cubes take a behavior material only where the resource pack is silent; a
-            // legacy-alias binding (sea_lantern's `seaLantern`) already textures the block.
-            let bound = [Some(name), legacy_resource_pack_block_alias(name)]
-                .into_iter()
-                .flatten()
-                .any(|key| {
-                    blocks.entries.contains_key(key) || blocks.carried_only.contains_key(key)
-                });
-            let Some(texture) = full_block_texture(block).filter(|_| !bound) else {
+            let Some(texture) = full_block_texture(&document, block) else {
                 continue;
             };
             (texture, None)
@@ -79,12 +84,15 @@ pub(super) fn install(
                 max: MAX_TEXTURE_KEYS,
             });
         }
-        if let Some(material) = cross
-            && blocks
+        // Eligible cubes have no resource binding, so an existing entry is an earlier definition.
+        let duplicate = match cross {
+            Some(material) => blocks
                 .component_crosses
                 .insert(identifier.into(), material)
-                .is_some()
-        {
+                .is_some(),
+            None => blocks.entries.contains_key(name),
+        };
+        if duplicate {
             return Err(AssetError::DuplicateBlockKey {
                 path,
                 key: identifier.into(),
@@ -144,8 +152,17 @@ fn single_instance<'a>(
     (!texture.is_empty()).then_some((texture, instance))
 }
 
-/// An opaque full-block texture with default ambient occlusion and face dimming.
-fn full_block_texture(block: &Value) -> Option<&str> {
+/// An opaque full-block texture with default ambient occlusion and face dimming, only from
+/// format 1.26.0 on: older formats keep a down face rotated 180° from scalar cube textures.
+fn full_block_texture<'a>(document: &Value, block: &'a Value) -> Option<&'a str> {
+    let mut version = document
+        .get("format_version")?
+        .as_str()?
+        .split('.')
+        .map(|part| part.parse::<u32>().ok());
+    if (version.next()??, version.next()??) < (1, 26) {
+        return None;
+    }
     let (texture, instance) = single_instance(block, "minecraft:geometry.full_block")?;
     let method = BlockRenderMethod::from_name(instance.get("render_method")?.as_str()?)?;
     let ao = instance.get("ambient_occlusion").map(Value::as_f64);

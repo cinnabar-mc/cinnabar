@@ -1,5 +1,7 @@
 use super::*;
-use assets::{BlockFace, CompiledBiomeAssets, ModelFamily, NetworkIdMode, RuntimeAssets};
+use assets::{
+    AssetError, BlockFace, CompiledBiomeAssets, ModelFamily, NetworkIdMode, RuntimeAssets,
+};
 
 const POLISHED_PIXEL: [u8; 4] = [230, 230, 225, 255];
 const DIRT_PIXEL: [u8; 4] = [120, 85, 58, 255];
@@ -7,9 +9,12 @@ const MISSING_PIXEL: [u8; 4] = [255, 0, 255, 255];
 const SEA_LANTERN_RESOURCE_PIXEL: [u8; 4] = [180, 220, 190, 255];
 const SEA_LANTERN_BEHAVIOR_PIXEL: [u8; 4] = [40, 60, 200, 255];
 
-/// Builds a pack whose `blocks.json` names polished calcite with only a sound, while its
+/// Writes a pack whose `blocks.json` names polished calcite with only a sound, while its
 /// behavior definition carries the opaque full-block material vanilla draws it with.
-fn fixture(components: serde_json::Value) -> (assets::CompiledAssets, Vec<RegistryRecord>) {
+fn write_fixture(
+    format_version: &str,
+    components: serde_json::Value,
+) -> (tempfile::TempDir, Vec<RegistryRecord>) {
     let protocol = assets::active_content_registry_protocol();
     let records =
         assets::read_registry_for_protocol(assets::pinned_block_registry_bytes(), protocol)
@@ -61,6 +66,7 @@ fn fixture(components: serde_json::Value) -> (assets::CompiledAssets, Vec<Regist
     write(
         behavior.join("blocks/polished_calcite.block.json"),
         serde_json::to_vec(&serde_json::json!({
+            "format_version": format_version,
             "minecraft:block": {"description":{"identifier":"minecraft:polished_calcite"},"components": components}
         }))
         .unwrap(),
@@ -70,6 +76,7 @@ fn fixture(components: serde_json::Value) -> (assets::CompiledAssets, Vec<Regist
     write(
         behavior.join("blocks/sea_lantern.block.json"),
         serde_json::to_vec(&serde_json::json!({
+            "format_version": "1.26.0",
             "minecraft:block": {"description":{"identifier":"minecraft:sea_lantern"},"components": {
                 "minecraft:geometry":{"identifier":"minecraft:geometry.full_block"},
                 "minecraft:material_instances":{"*":{"texture":"sea_lantern_behavior","render_method":"opaque"}}
@@ -77,8 +84,27 @@ fn fixture(components: serde_json::Value) -> (assets::CompiledAssets, Vec<Regist
         }))
         .unwrap(),
     );
-    let pack =
-        pack_compile_input::pack::read_pack_with_behavior(&resource, &behavior, &records).unwrap();
+    (root, records)
+}
+
+fn read(
+    root: &tempfile::TempDir,
+    records: &[RegistryRecord],
+) -> Result<pack_compile_input::PackSources, AssetError> {
+    pack_compile_input::pack::read_pack_with_behavior(
+        &root.path().join("resource_pack"),
+        &root.path().join("behavior_pack"),
+        records,
+    )
+}
+
+fn fixture(
+    format_version: &str,
+    components: serde_json::Value,
+) -> (assets::CompiledAssets, Vec<RegistryRecord>) {
+    let (root, records) = write_fixture(format_version, components);
+    let pack = read(&root, &records).unwrap();
+    let resource = root.path().join("resource_pack");
     let count = records
         .iter()
         .map(|record| record.sequential_id as usize + 1)
@@ -90,7 +116,7 @@ fn fixture(components: serde_json::Value) -> (assets::CompiledAssets, Vec<Regist
         &records,
         &vec![assets::LightProperties::default(); count],
         CompiledBiomeAssets::diagnostic(),
-        protocol,
+        assets::active_content_registry_protocol(),
     )
     .unwrap();
     (compiled, records)
@@ -128,7 +154,7 @@ fn face_pixel(
 
 #[test]
 fn behavior_full_block_material_textures_a_sound_only_block() {
-    let (compiled, records) = fixture(components());
+    let (compiled, records) = fixture("1.26.0", components());
     let runtime = RuntimeAssets::decode(&assets::encode_blob(&compiled).unwrap()).unwrap();
     let polished = records
         .iter()
@@ -171,7 +197,7 @@ fn unsupported_behavior_full_block_material_keeps_the_missing_tile() {
     let mut unsupported = components();
     unsupported["minecraft:material_instances"]["*"]["render_method"] =
         serde_json::json!("alpha_test_single_sided");
-    let (compiled, records) = fixture(unsupported);
+    let (compiled, records) = fixture("1.26.0", unsupported);
     let runtime = RuntimeAssets::decode(&assets::encode_blob(&compiled).unwrap()).unwrap();
     let polished = records
         .iter()
@@ -184,4 +210,43 @@ fn unsupported_behavior_full_block_material_keeps_the_missing_tile() {
             "unsupported material face {face:?}"
         );
     }
+}
+
+/// Before format 1.26.0 the full-block down face keeps an orientation scalar cube art cannot carry.
+#[test]
+fn pre_1_26_behavior_full_block_material_keeps_the_missing_tile() {
+    let (compiled, records) = fixture("1.21.0", components());
+    let runtime = RuntimeAssets::decode(&assets::encode_blob(&compiled).unwrap()).unwrap();
+    let polished = records
+        .iter()
+        .find(|record| record.name.as_ref() == "minecraft:polished_calcite")
+        .unwrap();
+    for face in BlockFace::ALL {
+        assert_eq!(
+            face_pixel(&runtime, polished, NetworkIdMode::Hashed, face),
+            MISSING_PIXEL,
+            "pre-1.26 full block face {face:?}"
+        );
+    }
+}
+
+/// A second definition of one cube must not let traversal order pick its texture.
+#[test]
+fn duplicate_behavior_full_block_definitions_are_rejected() {
+    let (root, records) = write_fixture("1.26.0", components());
+    let mut other = components();
+    other["minecraft:material_instances"]["*"]["texture"] = serde_json::json!("dirt");
+    write(
+        root.path()
+            .join("behavior_pack/blocks/old/polished_calcite.block.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "format_version": "1.26.0",
+            "minecraft:block": {"description":{"identifier":"minecraft:polished_calcite"},"components": other}
+        }))
+        .unwrap(),
+    );
+    assert!(matches!(
+        read(&root, &records),
+        Err(AssetError::DuplicateBlockKey { ref key, .. }) if &**key == "minecraft:polished_calcite"
+    ));
 }
