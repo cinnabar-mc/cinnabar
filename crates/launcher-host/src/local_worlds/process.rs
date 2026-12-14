@@ -3,7 +3,7 @@ use std::{
     path::PathBuf,
     process::{ChildStdin, Command, ExitStatus, Stdio},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -128,6 +128,7 @@ pub(crate) struct Process {
     /// Tracked so the client's exit sweep ends it even when no destructor runs.
     child: Arc<Spawned>,
     extra_write_time: Duration,
+    cache_exit: OnceLock<children::ExitHookGuard<'static>>,
     stdin: Mutex<Option<ChildStdin>>,
     /// Serializes acknowledged commands while output readers can independently deliver a reply.
     console: Mutex<()>,
@@ -267,6 +268,7 @@ fn spawn(
     let process = Arc::new(Process {
         child,
         extra_write_time: save_budget.saturating_sub(SAVE_BUDGET),
+        cache_exit: OnceLock::new(),
         stdin: Mutex::new(stdin),
         console: Mutex::new(()),
         output_ack,
@@ -276,6 +278,18 @@ fn spawn(
         stop_requested: AtomicBool::new(false),
         start_cancelled,
     });
+    // The OS child exits before the reaper publishes the cache seal.
+    if !process.extra_write_time.is_zero() {
+        let weak = Arc::downgrade(&process);
+        process.cache_exit.get_or_init(|| {
+            children::on_exit(move || {
+                if let Some(process) = weak.upgrade() {
+                    process.request_stop();
+                    let _ = process.exited.recv_timeout(save_budget);
+                }
+            })
+        });
+    }
     Ok(Spawn { process, ready })
 }
 

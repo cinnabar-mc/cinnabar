@@ -490,15 +490,21 @@ fn return_attempt(dir: &Path) -> io::Result<()> {
     write_private(&dir.join(ATTEMPTS), attempts.to_string().as_bytes())
 }
 
+/// Fake translators write only fixture bytes, independent of the host disk.
+#[cfg(test)]
+pub(crate) fn available_bytes(_dir: &Path) -> io::Result<u64> {
+    Ok((LIMIT_MIB + RESERVE_MIB) << 20)
+}
+
 /// Free bytes for unprivileged writers on the file system holding `dir`.
-#[cfg(unix)]
+#[cfg(all(unix, not(test)))]
 pub(crate) fn available_bytes(dir: &Path) -> io::Result<u64> {
     let stats = rustix::fs::statvfs(dir)?;
     Ok(stats.f_bavail.saturating_mul(stats.f_frsize))
 }
 
 /// Free space is not measured here, so the cache stays off; only Android translates the server.
-#[cfg(not(unix))]
+#[cfg(all(not(unix), not(test)))]
 pub(crate) fn available_bytes(_dir: &Path) -> io::Result<u64> {
     Err(io::Error::from(io::ErrorKind::Unsupported))
 }
