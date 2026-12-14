@@ -258,19 +258,13 @@ pub(super) fn texture_from_set(
     })
 }
 
-/// Decodes bounded bytes using their resolved filename and required channel counts.
-pub(super) fn image_bytes(bytes: &[u8], path: &Path, channels: &[u8]) -> Result<RgbaImage, String> {
+/// Decodes bounded surface data and checks the required channel count.
+pub(super) fn image_bytes(bytes: &[u8], channels: &[u8]) -> Result<RgbaImage, String> {
     if bytes.len() as u64 > IMAGE_BYTES_LIMIT {
         return Err("image exceeds authored texture byte limit".to_owned());
     }
-    let format = if path.extension().is_none() {
-        pack_compile_input::texture_path::detect_image_format(bytes)
-    } else {
-        image::ImageFormat::from_path(path).map_err(|error| error.to_string())?
-    };
+    let format = pack_compile_input::texture_path::detect_image_format(bytes);
     let image = image::ImageReader::with_format(std::io::Cursor::new(bytes), format)
-        .with_guessed_format()
-        .map_err(|error| error.to_string())?
         .decode()
         .map_err(|error| error.to_string())?;
     if !channels.contains(&image.color().channel_count()) {

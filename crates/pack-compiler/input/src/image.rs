@@ -143,6 +143,19 @@ fn decode_texture_file(path: &Path, key: &str) -> Result<DecodedTexture, AssetEr
 pub fn texture_dimensions(path: &Path) -> ::image::ImageResult<(u32, u32)> {
     let mut input = BufReader::new(File::open(path)?);
     let format = detect_image_format(input.fill_buf()?);
+    // The JPEG decoder buffers the entire input, even for a dimension probe.
+    if format == ImageFormat::Jpeg {
+        let mut bytes = Vec::new();
+        input
+            .take(MAX_TEXTURE_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() > MAX_TEXTURE_BYTES {
+            return Err(
+                std::io::Error::new(std::io::ErrorKind::InvalidData, "oversized JPEG").into(),
+            );
+        }
+        return ImageReader::with_format(Cursor::new(bytes), format).into_dimensions();
+    }
     ImageReader::with_format(input, format).into_dimensions()
 }
 
@@ -306,6 +319,23 @@ mod tests {
     use sha2::{Digest, Sha256};
 
     use super::{build_texture_mip_chain, decode_texture_bytes, normalize_texture_tile};
+
+    #[test]
+    fn extensionless_jpeg_probe_obeys_the_source_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("icon");
+        ::image::RgbImage::new(16, 16)
+            .save_with_format(&path, ::image::ImageFormat::Jpeg)
+            .unwrap();
+        assert_eq!(super::texture_dimensions(&path).unwrap(), (16, 16));
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(super::MAX_TEXTURE_BYTES as u64 + 1)
+            .unwrap();
+        assert!(super::texture_dimensions(&path).is_err());
+    }
 
     #[test]
     fn png_pixels_in_a_tga_path_decode_by_content() {

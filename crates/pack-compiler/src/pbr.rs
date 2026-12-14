@@ -369,7 +369,7 @@ pub fn pbr_texture_from_texture_set(
             TextureSetLayer::Image(name) => {
                 let (path, bytes) =
                     image(name).ok_or_else(|| format!("texture set cannot find {name}"))?;
-                let decoded = sources::image_bytes(&bytes, Path::new(&path), channels)?;
+                let decoded = sources::image_bytes(&bytes, channels)?;
                 *source = Some(path.into());
                 Ok(decoded)
             }
