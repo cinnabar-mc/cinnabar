@@ -731,6 +731,26 @@ fn flat_flipbook_icons_show_their_first_frame() {
     assert_eq!(size("textures/blocks/tall"), [16, 64]);
 }
 
+#[test]
+fn over_budget_extensionless_model_art_does_not_abort_the_carrier() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("head");
+    image::RgbImage::new(512, 512)
+        .save_with_format(&file, image::ImageFormat::Jpeg)
+        .unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(file)
+        .unwrap()
+        .set_len(2 << 20)
+        .unwrap();
+    assert!(
+        IconBlocks::model_texture(root.path(), "head")
+            .unwrap()
+            .is_none()
+    );
+}
+
 /// A model texture past the carrier's side is skipped rather than failing its decode.
 #[test]
 fn oversized_model_textures_are_skipped() {
