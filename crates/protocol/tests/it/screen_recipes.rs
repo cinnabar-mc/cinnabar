@@ -104,31 +104,6 @@ fn furnace_recipes_reach_the_screen_catalog_without_entering_the_crafting_grid()
     }
 }
 
-/// Every admitted station recipe stays offered; none past a fixed count is dropped.
-#[test]
-fn large_station_catalog_retains_every_recipe() {
-    let update = update(CraftingData {
-        shapeless_recipes: (1..=15_000)
-            .map(|id| ShapelessRecipe {
-                recipe_id: format!("test:cut_{id}").into(),
-                ..stonecutter(id)
-            })
-            .collect(),
-        clear_recipes: true,
-        ..Default::default()
-    });
-    let mut catalog = RecipeCatalog::default();
-    catalog.begin_session(1);
-    assert!(catalog.apply(1, 1, &update));
-    assert_eq!(
-        catalog
-            .screen_recipes(ScreenRecipeKind::Stonecutter)
-            .count(),
-        15_000
-    );
-    assert!(catalog.screen_recipe(15_000).is_some());
-}
-
 /// A later clearing update drops every screen recipe with the rest.
 #[test]
 fn a_clearing_update_replaces_screen_recipes() {

@@ -126,7 +126,7 @@ pub(in crate::inventory) struct Record {
     pub(in crate::inventory) id: u32,
     // Station recipes and tombstones share this index but need no crafting grid.
     pub(in crate::inventory) recipe: Option<Box<Recipe>>,
-    pub(super) identity_index: Option<usize>,
+    pub(super) identity_index: Option<u32>,
 }
 
 /// Decoded crafting and station storage share one lifetime credit.
@@ -198,7 +198,7 @@ impl RecipeHandle {
     pub fn identity(&self) -> Option<&super::identity::RecipeIdentity> {
         self.batch.records[self.index]
             .identity_index
-            .and_then(|index| self.batch.identities.get(index))
+            .and_then(|index| self.batch.identities.get(index as usize))
     }
 
     /// Owners of this handle's decoded batch, so tests can prove a cache released it.

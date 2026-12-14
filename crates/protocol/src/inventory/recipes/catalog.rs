@@ -189,13 +189,14 @@ impl RecipeCatalog {
             self.retire();
             return true;
         };
-        let old = if batch.clear {
-            &[][..]
-        } else {
-            self.storage
-                .as_ref()
-                .map_or(&[][..], |storage| &storage.entries[..])
-        };
+        // A clearing update retires the old catalog even if the new reservation fails.
+        if batch.clear {
+            self.storage = None;
+        }
+        let old = self
+            .storage
+            .as_ref()
+            .map_or(&[][..], |storage| &storage.entries[..]);
         let capacity = match old.len().checked_add(batch.records.len()) {
             Some(n) if n <= MAX_RECORDS * 2 => n,
             _ => {
@@ -203,25 +204,23 @@ impl RecipeCatalog {
                 return true;
             }
         };
-        let old_identities = if batch.clear {
-            &[][..]
-        } else {
-            self.storage
-                .as_ref()
-                .map_or(&[][..], |storage| &storage.identities[..])
-        };
+        let old_identities = self
+            .storage
+            .as_ref()
+            .map_or(&[][..], |storage| &storage.identities[..]);
+        let empty = ScreenRecipes::default();
+        let old_screen = self
+            .storage
+            .as_ref()
+            .map_or(&empty, |storage| &storage.screen);
         let charge = capacity
             .checked_mul(size_of::<Entry>())
             .and_then(|n| {
-                let empty = ScreenRecipes::default();
-                let old = if batch.clear {
-                    &empty
-                } else {
-                    self.storage
-                        .as_ref()
-                        .map_or(&empty, |storage| &storage.screen)
-                };
-                n.checked_add(screens::merged_charge(old, &batch.screen, &batch.records)?)
+                n.checked_add(screens::merged_charge(
+                    old_screen,
+                    &batch.screen,
+                    &batch.records,
+                )?)
             })
             .and_then(|n| {
                 n.checked_add(
@@ -273,14 +272,6 @@ impl RecipeCatalog {
             self.retire();
             return true;
         }
-        let empty = ScreenRecipes::default();
-        let old_screen = if batch.clear {
-            &empty
-        } else {
-            self.storage
-                .as_ref()
-                .map_or(&empty, |storage| &storage.screen)
-        };
         let Some(screen) = screens::merge(old_screen, &batch.screen, &batch.records) else {
             self.retire();
             return true;

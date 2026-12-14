@@ -123,7 +123,7 @@ pub(super) fn decode_with_credits(
             &mut reader,
             |id, candidate, identity| {
                 let identity_index = if let Some(identity) = identity {
-                    let index = identities.len();
+                    let index = u32::try_from(identities.len()).map_err(|_| Refusal::Policy)?;
                     identities.push(RecipeIdentity {
                         name: owned_text(identity.name)?,
                         tag: owned_text(identity.tag)?,
@@ -365,6 +365,52 @@ mod tests {
                     "test:tagged",
                     vec![IngredientFixture::named("minecraft:stone", 0)],
                     vec![output.clone(); 40],
+                )
+            })
+            .collect();
+        let body = CraftingDataFixture::clearing(recipes).encode();
+        let owner = Credits::isolated(MAX_UPDATE_BYTES);
+        let update = decode_with_credits(&body, &owner).unwrap();
+        assert!(!update.is_unavailable());
+    }
+
+    #[test]
+    fn large_station_catalog_retains_every_recipe_on_resend() {
+        let recipes = (1..=24_000)
+            .map(|net_id| RecipeFixture {
+                net_id,
+                tag: "stonecutter".into(),
+                ..RecipeFixture::shapeless(
+                    &format!("test:cut_{net_id}"),
+                    vec![IngredientFixture::named("minecraft:stone", 0)],
+                    vec![OutputFixture::new(9, 1)],
+                )
+            })
+            .collect();
+        let body = CraftingDataFixture::clearing(recipes).encode();
+        let owner = Credits::isolated(crate::RECIPE_OWNED_BYTES);
+        let mut catalog = crate::RecipeCatalog::default();
+        catalog.begin_session(1);
+        for sequence in 1..=2 {
+            let update = decode_with_credits(&body, &owner).unwrap();
+            assert!(!update.is_unavailable());
+            assert!(catalog.apply_with_credits(1, sequence, &update, &owner));
+            assert_eq!(catalog.screen_recipe_entries().len(), 24_000);
+            assert!(catalog.screen_recipe(24_000).is_some());
+        }
+    }
+
+    #[test]
+    fn dense_crafting_grids_still_fit_the_update_budget() {
+        let recipes = (1..=5630)
+            .map(|net_id| RecipeFixture {
+                net_id,
+                ..RecipeFixture::shaped(
+                    &format!("test:crafted_product_{net_id:04}"),
+                    3,
+                    3,
+                    vec![IngredientFixture::named("minecraft:stone", 0); 9],
+                    vec![OutputFixture::new(9, 1)],
                 )
             })
             .collect();
