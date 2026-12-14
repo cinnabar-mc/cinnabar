@@ -1,15 +1,16 @@
-//! Behavior-pack materials for the built-in cross geometry.
+//! Behavior-pack materials for the built-in cross and full-block geometries.
 
-use std::{collections::BTreeSet, fs, path::Path};
+use std::{collections::BTreeMap, path::Path};
 
-use assets::{AssetError, ModelFamily, RegistryRecord};
+use assets::{AssetError, ModelFamily, RegistryRecord, legacy_resource_pack_block_alias};
 use protocol_ids::BlockRenderMethod;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use super::{
     BlockTextureMap,
     block::{BlockSourceEntry, TextureValue},
-    parse::{MAX_TEXTURE_KEYS, read_json},
+    component_models::documents,
+    parse::MAX_TEXTURE_KEYS,
 };
 
 /// Material properties shared by the cross model and its terrain texture.
@@ -19,7 +20,8 @@ pub struct CrossMaterial {
     pub single_sided: bool,
 }
 
-/// Imports only stateless registry crosses with supported geometry and material semantics.
+/// Imports stateless registry crosses, and opaque full blocks the resource pack leaves
+/// textureless, with supported geometry and material semantics.
 pub(super) fn install(
     blocks: &mut BlockTextureMap,
     behavior: &Path,
@@ -27,112 +29,100 @@ pub(super) fn install(
 ) -> Result<(), AssetError> {
     let eligible = records
         .iter()
-        .filter(|record| {
-            record.model_family == ModelFamily::Cross && record.canonical_state.as_ref() == "{}"
+        .filter(|record| match record.model_family {
+            ModelFamily::Cross => record.canonical_state.as_ref() == "{}",
+            ModelFamily::Cube => true,
+            _ => false,
         })
-        .map(|record| record.name.as_ref())
-        .collect::<BTreeSet<_>>();
-    let mut pending = vec![behavior.join("blocks")];
-    let mut budget = MAX_TEXTURE_KEYS;
-    while let Some(directory) = pending.pop() {
-        let entries = match fs::read_dir(&directory) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(source) => {
-                return Err(AssetError::Io {
-                    path: directory,
-                    source,
-                });
-            }
+        .map(|record| (record.name.as_ref(), record.model_family))
+        .collect::<BTreeMap<_, _>>();
+    for (path, document) in documents(&behavior.join("blocks"))? {
+        let Some(block) = document.get("minecraft:block") else {
+            continue;
         };
-        for entry in entries {
-            let entry = entry.map_err(|source| AssetError::Io {
-                path: directory.clone(),
-                source,
-            })?;
-            budget = budget
-                .checked_sub(1)
-                .ok_or_else(|| AssetError::InvalidCompiledAssets {
-                    detail: "behavior cross input exceeds its traversal bound".into(),
-                })?;
-            let path = entry.path();
-            let kind = entry.file_type().map_err(|source| AssetError::Io {
-                path: path.clone(),
-                source,
-            })?;
-            if kind.is_dir() {
-                pending.push(path);
-                continue;
-            }
-            if !kind.is_file()
-                || path.extension().and_then(|extension| extension.to_str()) != Some("json")
-            {
-                continue;
-            }
-            let value: Value = read_json(&path)?;
-            let Some(block) = value.get("minecraft:block") else {
-                continue;
-            };
-            let Some(identifier) = block
-                .pointer("/description/identifier")
-                .and_then(Value::as_str)
-            else {
-                continue;
-            };
-            if !eligible.contains(identifier) || block.get("permutations").is_some() {
-                continue;
-            }
+        let Some(identifier) = block
+            .pointer("/description/identifier")
+            .and_then(Value::as_str)
+        else {
+            continue;
+        };
+        let Some(&family) = eligible.get(identifier) else {
+            continue;
+        };
+        if block.get("permutations").is_some() {
+            continue;
+        }
+        let name = identifier.strip_prefix("minecraft:").unwrap_or(identifier);
+        let (texture, cross) = if family == ModelFamily::Cross {
+            // Component materials own this binding, even when blocks.json only supplies a sound.
             let Some((texture, material)) = material(block) else {
                 continue;
             };
-            // Component materials own this binding, even when blocks.json only supplies a sound.
-            let name = identifier.strip_prefix("minecraft:").unwrap_or(identifier);
-            if !blocks.entries.contains_key(name) && blocks.entries.len() >= MAX_TEXTURE_KEYS {
-                return Err(AssetError::TooManyTextureKeys {
-                    count: blocks.entries.len() + 1,
-                    max: MAX_TEXTURE_KEYS,
+            (texture, Some(material))
+        } else {
+            // Cubes take a behavior material only where the resource pack is silent; a
+            // legacy-alias binding (sea_lantern's `seaLantern`) already textures the block.
+            let bound = [Some(name), legacy_resource_pack_block_alias(name)]
+                .into_iter()
+                .flatten()
+                .any(|key| {
+                    blocks.entries.contains_key(key) || blocks.carried_only.contains_key(key)
                 });
-            }
-            if blocks
+            let Some(texture) = full_block_texture(block).filter(|_| !bound) else {
+                continue;
+            };
+            (texture, None)
+        };
+        if !blocks.entries.contains_key(name) && blocks.entries.len() >= MAX_TEXTURE_KEYS {
+            return Err(AssetError::TooManyTextureKeys {
+                count: blocks.entries.len() + 1,
+                max: MAX_TEXTURE_KEYS,
+            });
+        }
+        if let Some(material) = cross
+            && blocks
                 .component_crosses
                 .insert(identifier.into(), material)
                 .is_some()
-            {
-                return Err(AssetError::DuplicateBlockKey {
-                    path,
-                    key: identifier.into(),
-                });
-            }
-            blocks.entries.insert(
-                name.into(),
-                BlockSourceEntry {
-                    textures: TextureValue::Key(texture.into()),
-                    sound: None,
-                    extra: Default::default(),
-                },
-            );
+        {
+            return Err(AssetError::DuplicateBlockKey {
+                path,
+                key: identifier.into(),
+            });
         }
+        blocks.entries.insert(
+            name.into(),
+            BlockSourceEntry {
+                textures: TextureValue::Key(texture.into()),
+                sound: None,
+                extra: Default::default(),
+            },
+        );
     }
     Ok(())
 }
 
-/// Rejects geometry transforms and material features this compiler cannot represent.
-fn material(block: &Value) -> Option<(&str, CrossMaterial)> {
+/// The texture and `*` instance of a definition's single material on `geometry`, rejecting
+/// transforms and instance keys this compiler cannot represent.
+fn single_instance<'a>(
+    block: &'a Value,
+    geometry: &str,
+) -> Option<(&'a str, &'a Map<String, Value>)> {
     let components = block.get("components")?.as_object()?;
     if components.contains_key("minecraft:transformation") {
         return None;
     }
-    let geometry = components.get("minecraft:geometry")?;
-    let identifier = if let Some(identifier) = geometry.as_str() {
+    let declared = components.get("minecraft:geometry")?;
+    let identifier = if let Some(identifier) = declared.as_str() {
         identifier
     } else {
-        let geometry = geometry.as_object()?;
-        if geometry.len() != 1 {
+        let declared = declared.as_object()?;
+        if declared.len() != 1 {
             return None;
         }
-        geometry.get("identifier")?.as_str()?
+        declared.get("identifier")?.as_str()?
     };
-    if identifier != "minecraft:geometry.cross" {
+    if identifier != geometry {
         return None;
     }
     let instances = components
@@ -150,6 +140,25 @@ fn material(block: &Value) -> Option<(&str, CrossMaterial)> {
     }) {
         return None;
     }
+    let texture = instance.get("texture")?.as_str()?.trim();
+    (!texture.is_empty()).then_some((texture, instance))
+}
+
+/// An opaque full-block texture with default ambient occlusion and face dimming.
+fn full_block_texture(block: &Value) -> Option<&str> {
+    let (texture, instance) = single_instance(block, "minecraft:geometry.full_block")?;
+    let method = BlockRenderMethod::from_name(instance.get("render_method")?.as_str()?)?;
+    let ao = instance.get("ambient_occlusion").map(Value::as_f64);
+    let dimming = instance.get("face_dimming").map(Value::as_bool);
+    (method == BlockRenderMethod::Opaque
+        && ao.is_none_or(|ao| ao == Some(1.0))
+        && dimming.is_none_or(|dimming| dimming == Some(true)))
+    .then_some(texture)
+}
+
+/// Rejects cross material features this compiler cannot represent.
+fn material(block: &Value) -> Option<(&str, CrossMaterial)> {
+    let (texture, instance) = single_instance(block, "minecraft:geometry.cross")?;
     let method = BlockRenderMethod::from_name(instance.get("render_method")?.as_str()?)?;
     if !matches!(
         method,
@@ -173,8 +182,7 @@ fn material(block: &Value) -> Option<(&str, CrossMaterial)> {
     {
         flags |= assets::MATERIAL_FLAG_DISABLE_FACE_DIMMING;
     }
-    let texture = instance.get("texture")?.as_str()?.trim();
-    (!texture.is_empty()).then_some((
+    Some((
         texture,
         CrossMaterial {
             flags,
