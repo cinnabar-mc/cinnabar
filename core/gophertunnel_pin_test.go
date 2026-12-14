@@ -31,12 +31,6 @@ func TestModulesPinTheCoreTransportForks(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// A library that builds its NetherNet listener on another WebRTC major holds its
-		// module to the transport of that major until the library moves.
-		if major := regexp.MustCompile(`(?m)^\s*(github\.com/pion/webrtc/v\d+)\s+v`).FindSubmatch(data); major != nil && core[string(major[1])] == "" {
-			t.Logf("%s builds %s, not the core's WebRTC; its pins are not compared", module, major[1])
-			continue
-		}
 		pins := replacements(t, module)
 		// A module on the go-nethernet fork also needs each replacement the fork relies on.
 		forked := pins["github.com/df-mc/go-nethernet"] != ""

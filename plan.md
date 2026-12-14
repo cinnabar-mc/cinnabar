@@ -1944,8 +1944,6 @@ still gathered; and vanilla's cap on IPv6 networks per session is not applied be
 configured value is unverified. A version-matched comparison against the host candidates a retail
 client offers is unverified, as are the Windows client's adapter rule and vanilla's
 server-reflexive gathering and offer timing.
-The local server tool and the Dragonfly extension example still build the previous NetherNet
-transport, because their Dragonfly listener is built on WebRTC v4.
 Leaving closes old ingress immediately and releases buffered session payloads off the
 menu frame. Uploaded panorama faces remain ready during gameplay while their CPU pixels
 are released. `CINNABAR_LEAVE` records menu GPU completion separately from background
