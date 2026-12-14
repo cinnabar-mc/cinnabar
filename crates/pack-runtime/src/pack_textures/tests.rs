@@ -409,6 +409,28 @@ fn texture_stored_without_an_extension_decodes_by_content() {
 }
 
 #[test]
+fn extensionless_image_does_not_hide_a_lower_texture_set() {
+    let view = layered(
+        &[
+            ("textures/g.png", &png(8, 8)),
+            (
+                "textures/g.texture_set.json",
+                br#"{"format_version":"1.16.100","minecraft:texture_set":{"color":[1,2,3,255]}}"#,
+            ),
+        ],
+        &[("textures/g", &png(16, 16))],
+    );
+    let policy = TexturePolicy::for_device(assets::texture::policy::MAX_TEXTURE_SIDE);
+    let resolved = resolve_pack_texture_with_policy(&view, "textures/g", policy, false).unwrap();
+    assert_eq!([resolved.texture.width, resolved.texture.height], [1, 1]);
+    assert_eq!(&resolved.texture.rgba8[..], &[1, 2, 3, 255]);
+    assert_eq!(
+        indexed_image_candidate(&view, "textures/g").as_ref(),
+        Some(&resolved.image_path)
+    );
+}
+
+#[test]
 fn invalid_texture_sets_fall_back_to_the_plain_image_and_valid_sets_win() {
     let red = red_png();
     let view = LayeredPackView::new(crate::test_support::stack(&[

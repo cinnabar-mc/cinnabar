@@ -258,7 +258,11 @@ fn static_texture_format(path: &Path, key: &str) -> Result<ImageFormat, AssetErr
     match path.extension().and_then(|extension| extension.to_str()) {
         Some(extension) if extension.eq_ignore_ascii_case("png") => Ok(ImageFormat::Png),
         Some(extension) if extension.eq_ignore_ascii_case("tga") => Ok(ImageFormat::Tga),
-        _ => Err(AssetError::UnsupportedTextureFormat {
+        // No extension: the bytes decide, as everywhere else. The reader
+        // overrides this TGA fallback with content detection when it can
+        // peek, exactly like `detect_image_format` itself.
+        None => Ok(ImageFormat::Tga),
+        Some(_) => Err(AssetError::UnsupportedTextureFormat {
             key: key.into(),
             path: path.to_path_buf(),
         }),
@@ -305,6 +309,21 @@ mod tests {
         let decoded = decode_texture_bytes(
             std::path::Path::new("textures/blocks/tread_plate.tga"),
             "tread_plate",
+            png.get_ref(),
+        )
+        .unwrap();
+        assert_eq!((decoded.width, decoded.height), (16, 16));
+    }
+
+    #[test]
+    fn png_pixels_in_an_extensionless_path_decode_by_content() {
+        let mut png = std::io::Cursor::new(Vec::new());
+        ::image::RgbaImage::from_pixel(16, 16, ::image::Rgba([1, 2, 3, 255]))
+            .write_to(&mut png, ::image::ImageFormat::Png)
+            .unwrap();
+        let decoded = decode_texture_bytes(
+            std::path::Path::new("textures/simply/bag/items/guide_book"),
+            "guide_book",
             png.get_ref(),
         )
         .unwrap();
