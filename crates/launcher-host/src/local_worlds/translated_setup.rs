@@ -24,7 +24,7 @@ use super::{
     code_cache::{Mode, Off},
     create_private_dir,
     ports::{free_bds_port, loopback},
-    process::{Ending, ExitHook, Instance, Launch, SAVE_BUDGET, StartSpec, launch},
+    process::{Ending, ExitHook, Instance, Launch, StartSpec, launch},
     provision::{Provisioner, install_dir},
     translated::Translation,
     world::{WorldError, failed},
@@ -129,6 +129,7 @@ impl Translation {
             }
         }
         command.current_dir(&scratch.0).env("LD_LIBRARY_PATH", ".");
+        let stop_budget = used.stop_budget();
         let (ended, ending) = crossbeam_channel::bounded(1);
         let on_exit: ExitHook = Box::new(move |end| {
             used.finish(end);
@@ -149,7 +150,7 @@ impl Translation {
             WorldError::Cancelled => error,
             error => failed(format!("start the translated server setup run: {error}")),
         })?;
-        let stopped = process.stop(SAVE_BUDGET);
+        let stopped = process.stop(stop_budget);
         // The exit hook has run once the stop returns, so its ending and seal are settled.
         let ending = ending.recv().unwrap_or(Ending::Failed);
         stopped

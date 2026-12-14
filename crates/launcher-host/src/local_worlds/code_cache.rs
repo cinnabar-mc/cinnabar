@@ -13,12 +13,17 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::Mutex,
+    time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{create_private_dir, lock, process::Ending, write_private};
+use super::{
+    create_private_dir, lock,
+    process::{Ending, SAVE_BUDGET},
+    write_private,
+};
 
 /// The largest generation kept, in MiB, passed as the translator's folder limit. The packaged
 /// translator skips writing a cache file that would take its folder past this limit or leave less
@@ -30,6 +35,8 @@ pub(super) const LIMIT_MIB: u64 = 2048;
 pub(super) const RESERVE_MIB: u64 = LIMIT_MIB;
 /// How many producer launches a generation gets before its cache stays off.
 pub(super) const PRODUCER_ATTEMPTS: u32 = 2;
+/// The slowest storage write rate, in MiB/s, a producer's stop waits out for a full generation.
+pub(super) const SLOWEST_WRITE_MIB_PER_SEC: u64 = 16;
 /// The translator's setting for uncompressed blocks. The packaged native runtime ships no
 /// compressor, so it would write them uncompressed anyway.
 pub(super) const UNCOMPRESSED: &str = "0";
@@ -246,6 +253,17 @@ impl Use {
     /// Why this launch runs with its cache off; `None` when it reads or writes it.
     pub(crate) fn off_reason(&self) -> Option<&Off> {
         self.off.as_ref()
+    }
+
+    /// How long stopping this launch may wait before killing it; a producer writes up to a full
+    /// generation after its world save.
+    pub(crate) fn stop_budget(&self) -> Duration {
+        match self.mode {
+            Mode::Produce => {
+                SAVE_BUDGET + Duration::from_secs(LIMIT_MIB / SLOWEST_WRITE_MIB_PER_SEC)
+            }
+            Mode::Off | Mode::Load => SAVE_BUDGET,
+        }
     }
 
     /// Sets this launch's translator cache settings explicitly, clearing inherited ones, so no
