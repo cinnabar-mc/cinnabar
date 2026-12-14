@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TryRecvError};
+use crossbeam_channel::{Receiver, Sender, TryRecvError};
 use launcher::local_worlds::world::World;
 
 use crate::lifecycle::children::{self, Spawned};
@@ -115,6 +115,7 @@ pub(crate) type ExitHook = Box<dyn FnOnce(Ending) + Send>;
 pub(crate) struct Launch {
     pub address: String,
     pub timeout: Duration,
+    pub save_budget: Duration,
     pub ready: fn(&str) -> bool,
     /// Prefixes the server's log lines.
     pub label: String,
@@ -126,6 +127,7 @@ pub(crate) struct Launch {
 pub(crate) struct Process {
     /// Tracked so the client's exit sweep ends it even when no destructor runs.
     child: Arc<Spawned>,
+    extra_write_time: Duration,
     stdin: Mutex<Option<ChildStdin>>,
     /// Serializes acknowledged commands while output readers can independently deliver a reply.
     console: Mutex<()>,
@@ -166,7 +168,14 @@ pub(crate) fn launch(
     spec: Launch,
     cancel: &Cancel,
 ) -> Result<Arc<Process>, WorldError> {
-    let spawned = spawn(command, spec.address, spec.ready, spec.label, spec.on_exit)?;
+    let spawned = spawn(
+        command,
+        spec.address,
+        spec.ready,
+        spec.label,
+        spec.on_exit,
+        spec.save_budget,
+    )?;
     await_ready(spawned, spec.timeout, cancel)
 }
 
@@ -184,13 +193,14 @@ fn spawn(
     is_ready: fn(&str) -> bool,
     label: String,
     on_exit: Option<ExitHook>,
+    save_budget: Duration,
 ) -> Result<Spawn, WorldError> {
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let started = Instant::now();
-    let child = match children::spawn_saving(&mut command, SAVE_BUDGET) {
+    let child = match children::spawn_saving(&mut command, save_budget) {
         Ok(child) => child,
         Err(error) => {
             if let Some(hook) = on_exit {
@@ -256,6 +266,7 @@ fn spawn(
     }
     let process = Arc::new(Process {
         child,
+        extra_write_time: save_budget.saturating_sub(SAVE_BUDGET),
         stdin: Mutex::new(stdin),
         console: Mutex::new(()),
         output_ack,
@@ -392,6 +403,30 @@ impl Process {
         pipe.flush()
     }
 
+    /// Only disposable setup worlds may abandon their write on cancellation.
+    pub(super) fn stop_scratch(&self, cancel: &Cancel) -> Result<(), WorldError> {
+        let stopped = self.stop_inner(SAVE_BUDGET, cancel);
+        if cancel.is_cancelled() {
+            return Err(WorldError::Cancelled);
+        }
+        stopped.map_err(|error| failed(format!("stop the translated server setup run: {error}")))
+    }
+
+    fn stop_inner(&self, timeout: Duration, cancel: &Cancel) -> Result<(), String> {
+        if self.has_exited() {
+            return Ok(());
+        }
+        self.request_stop();
+        crossbeam_channel::select! {
+            recv(self.exited) -> _ => return Ok(()),
+            recv(cancel.receiver()) -> _ => self.start_cancelled.store(true, Ordering::SeqCst),
+            default(timeout.saturating_add(self.extra_write_time)) => {}
+        }
+        self.kill();
+        let _ = self.exited.recv();
+        Err("local server killed after shutdown timeout".to_owned())
+    }
+
     fn kill(&self) {
         self.child.kill();
     }
@@ -417,16 +452,7 @@ impl Instance for Process {
     }
 
     fn stop(&self, timeout: Duration) -> Result<(), String> {
-        if self.has_exited() {
-            return Ok(());
-        }
-        self.request_stop();
-        if self.exited.recv_timeout(timeout) != Err(RecvTimeoutError::Timeout) {
-            return Ok(());
-        }
-        self.kill();
-        let _ = self.exited.recv();
-        Err("local server killed after shutdown timeout".to_owned())
+        self.stop_inner(timeout, &Cancel::never())
     }
 
     fn exited(&self) -> Receiver<()> {

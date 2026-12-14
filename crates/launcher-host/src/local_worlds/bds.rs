@@ -131,10 +131,11 @@ impl Runner for BdsRunner {
                 .current_dir(install)
                 .env("LD_LIBRARY_PATH", ".")
                 .envs(self.env.iter().map(|(key, value)| (key, value)));
-            let process = launch(
+            launch(
                 command,
                 Launch {
                     address: loopback(port),
+                    save_budget: stop_budget,
                     timeout: self.start_timeout.unwrap_or(BDS_START_TIMEOUT),
                     ready: |line| line.contains(BDS_READY_MARKER),
                     label: format!("{label} {}", spec.world.id),
@@ -144,14 +145,13 @@ impl Runner for BdsRunner {
                         .map(|used| Box::new(move |ending| used.finish(ending)) as ExitHook),
                 },
                 cancel,
-            )?;
-            Ok((process, stop_budget))
+            )
         };
         let id = &spec.world.id;
         let created = timed_create(id, || {
             create_world(&world_dir, || {
-                let (process, stop_budget) = run("bds create")?;
-                Ok(move || process.stop(stop_budget))
+                let process = run("bds create")?;
+                Ok(move || process.stop(super::process::SAVE_BUDGET))
             })
         });
         if let Err(error) = created.and_then(|created| {
@@ -163,9 +163,7 @@ impl Runner for BdsRunner {
             unlink_world(&link);
             return Err(error);
         }
-        let launched = timed("bds final run", id, || {
-            run("bds").map(|(process, _)| process)
-        });
+        let launched = timed("bds final run", id, || run("bds"));
         let process = match launched {
             Ok(process) => process,
             Err(error) => {

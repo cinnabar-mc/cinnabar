@@ -24,7 +24,7 @@ use super::{
     code_cache::{Mode, Off},
     create_private_dir,
     ports::{free_bds_port, loopback},
-    process::{Ending, ExitHook, Instance, Launch, StartSpec, launch},
+    process::{Ending, ExitHook, Launch, StartSpec, launch},
     provision::{Provisioner, install_dir},
     translated::Translation,
     world::{WorldError, failed},
@@ -139,6 +139,7 @@ impl Translation {
             command,
             Launch {
                 address: loopback(port),
+                save_budget: stop_budget,
                 timeout: BDS_START_TIMEOUT,
                 ready: |line| line.contains(BDS_READY_MARKER),
                 label: "bds setup".to_owned(),
@@ -150,11 +151,8 @@ impl Translation {
             WorldError::Cancelled => error,
             error => failed(format!("start the translated server setup run: {error}")),
         })?;
-        let stopped = process.stop(stop_budget);
-        // The exit hook has run once the stop returns, so its ending and seal are settled.
+        process.stop_scratch(cancel)?;
         let ending = ending.recv().unwrap_or(Ending::Failed);
-        stopped
-            .map_err(|error| failed(format!("stop the translated server setup run: {error}")))?;
         if ending != Ending::Clean {
             return Err(failed(format!(
                 "the translated server setup run ended {ending:?}"

@@ -275,6 +275,7 @@ impl BdsRunner {
                 command,
                 Launch {
                     address: loopback(port),
+                    save_budget: super::process::SAVE_BUDGET,
                     timeout: self.start_timeout.unwrap_or(CONTAINER_START_TIMEOUT),
                     ready: |line| line.contains(BDS_READY_MARKER),
                     label: format!("{label} {}", spec.world.id),
