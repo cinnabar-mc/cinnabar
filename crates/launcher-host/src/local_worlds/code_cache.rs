@@ -23,9 +23,7 @@ use super::{create_private_dir, lock, process::Ending, write_private};
 /// The largest generation kept, in MiB, passed as the translator's folder limit. The packaged
 /// translator skips writing a cache file that would take its folder past this limit or leave less
 /// than this much free space, so its own pruning never drops part of a generation this module
-/// then seals. The bundled server's own cache file alone measures ~1 GiB uncompressed (1.26.70
-/// on a Galaxy S20 FE 5G), so a limit below that can never seal a generation; this matches the
-/// translator's own default.
+/// then seals. Must exceed the bundled server's ~1 GiB cache file.
 pub(super) const LIMIT_MIB: u64 = 2048;
 /// The free space, in MiB, a producer launch leaves for world saves beyond a full generation; the
 /// translator applies its limit as this reserve.
