@@ -6,7 +6,7 @@ use std::{sync::Arc, thread};
 
 use super::*;
 use crate::local_worlds::{
-    bds::BdsRunner,
+    bds::{BdsRunner, MIN_BDS_VIEW},
     cancel_pair,
     code_cache::PRODUCER_ATTEMPTS,
     process::Runner,
@@ -463,7 +463,7 @@ fn the_scratch_setup_server_uses_the_smallest_view_distance() {
     assert_eq!(spec.view_distance, Some(MIN_BDS_VIEW));
     let properties = server_properties(&spec, 19132, 1, false);
     assert!(
-        properties.contains("view-distance=5\n"),
+        properties.contains(&format!("view-distance={MIN_BDS_VIEW}\n")),
         "scratch properties:\n{properties}"
     );
 }
