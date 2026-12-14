@@ -258,6 +258,11 @@ impl Children {
     /// Ends every tracked child except those that outlive this process: run the exit hooks,
     /// close stdin and wait `graceful`, then SIGTERM, then SIGKILL.
     pub fn stop_all(&self, graceful: Duration) {
+        self.stop_all_with_clock(graceful, Instant::now);
+    }
+
+    /// Samples both ends of escalation to preserve the remaining save budget.
+    fn stop_all_with_clock(&self, graceful: Duration, mut now: impl FnMut() -> Instant) {
         let hooks: Vec<ExitHook> = {
             let mut live = lock(&self.live);
             live.shutting_down = true;
@@ -267,7 +272,7 @@ impl Children {
         for hook in hooks {
             hook();
         }
-        let started = Instant::now();
+        let started = now();
         let sweep = lock(&self.escalation);
         // A server still starting must be able to register its stop command during escalation.
         let stopping: Vec<Entry> = lock(&self.live)
@@ -285,7 +290,7 @@ impl Children {
         drop(live);
         drop(sweep);
         // Even a save that used its entire budget gets a grace period for its seal.
-        let reaped = Instant::now();
+        let reaped = now();
         for (done, budget) in finalizers {
             let _ = done.recv_deadline(seal_deadline(started, budget, reaped));
         }
@@ -885,6 +890,26 @@ mod tests {
             seal_deadline(start, budget, deadline),
             deadline + EXIT_GRACE
         );
+    }
+
+    #[test]
+    fn saving_child_is_reaped_before_the_seal_grace_starts() {
+        let children = Children::new();
+        let child = children.track_with(holds_stdin(), EXIT_GRACE);
+        let (tx, rx) = crossbeam_channel::bounded(0);
+        children.track_finalizer(rx, EXIT_GRACE);
+        let started = Instant::now() - EXIT_GRACE;
+        let mut first = true;
+        thread::scope(|scope| {
+            children.stop_all_with_clock(EXIT_GRACE, || {
+                if std::mem::take(&mut first) {
+                    return started;
+                }
+                assert!(child.try_wait().unwrap().is_some());
+                scope.spawn(|| tx.send_timeout((), EXIT_GRACE).unwrap());
+                started + EXIT_GRACE
+            });
+        });
     }
 
     #[test]
