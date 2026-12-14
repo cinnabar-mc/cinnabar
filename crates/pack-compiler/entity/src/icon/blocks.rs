@@ -464,8 +464,9 @@ impl IconBlocks {
             // Behavior-only materials live in the compiled world, outside blocks.json.
             if key.as_ref() == pack_compile_input::pack::MISSING_TILE_TEXTURE_KEY
                 && let Some(texels) = compiled
+                && resolve_carried_fallback_key(&pack.blocks, record, source_face).is_none()
                 && resolve_carried_face_key(&pack.blocks, record, source_face).is_none()
-                && let Some(([width, height], pixels)) = texels(visual, source_face)
+                && let Some(([width, height], pixels)) = texels(visual, face)
                 && width == height
             {
                 tiles.push(IconSprite {

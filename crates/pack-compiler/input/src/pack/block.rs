@@ -420,36 +420,36 @@ fn carried_or_world_key<'a>(
         .name
         .strip_prefix("minecraft:")
         .unwrap_or(&record.name);
-    let entry = blocks.entries.get(block_name).or_else(|| {
-        blocks
-            .entries
-            .get(legacy_resource_pack_block_alias(block_name)?)
-    });
-    let carried = entry.and_then(|entry| carried_textures(&entry.extra));
-    if carried.is_none()
-        && let Some(carried) = blocks.carried_only.get(block_name).or_else(|| {
-            blocks
-                .carried_only
-                .get(legacy_resource_pack_block_alias(block_name)?)
-        })
-    {
-        let key = match carried {
-            TextureValue::Key(key) => key.as_str(),
-            TextureValue::Faces(faces) => faces.resolve(face)?,
-        };
-        return (!key.is_empty()).then_some(key.into());
+    let names = [
+        Some(block_name),
+        legacy_resource_pack_block_alias(block_name),
+    ];
+    for name in names.into_iter().flatten() {
+        let carried = blocks
+            .carried_only
+            .get(name)
+            .cloned()
+            .or_else(|| carried_textures(&blocks.entries.get(name)?.extra));
+        if let Some(carried) = carried {
+            let key = match carried {
+                TextureValue::Key(key) => key,
+                TextureValue::Faces(faces) => faces.resolve(face)?.to_owned(),
+            };
+            return (!key.is_empty()).then(|| key.into());
+        }
     }
-    let entry = entry?;
-    let key: std::borrow::Cow<'a, str> = match carried {
-        Some(TextureValue::Key(key)) => key.into(),
-        Some(TextureValue::Faces(faces)) => faces.resolve(face)?.to_owned().into(),
-        None if world_fallback => match &entry.textures {
-            TextureValue::Key(key) => key.as_str().into(),
-            TextureValue::Faces(faces) => faces.resolve(face)?.into(),
-        },
-        None => return None,
+    if !world_fallback {
+        return None;
+    }
+    let entry = names
+        .into_iter()
+        .flatten()
+        .find_map(|name| blocks.entries.get(name))?;
+    let key = match &entry.textures {
+        TextureValue::Key(key) => key.as_str(),
+        TextureValue::Faces(faces) => faces.resolve(face)?,
     };
-    (!key.is_empty()).then_some(key)
+    (!key.is_empty()).then_some(key.into())
 }
 
 /// A block entry's `carried_textures`; `None` when absent or not a texture description.
