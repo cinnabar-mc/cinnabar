@@ -271,6 +271,17 @@ fn a_new_server_build_needs_preparation_again() {
 }
 
 #[test]
+fn deferred_cache_skips_setup_until_memory_recovers_but_still_repairs_the_library() {
+    let fixture = Fixture::new();
+    let needs_setup = |memory| fixture.translation.needs_setup(&fixture.server, memory);
+    assert!(!needs_setup(Some(0)));
+    assert!(needs_setup(None));
+    assert!(needs_setup(Some(u64::MAX)));
+    fs::remove_file(fixture.pin.guest_path(&fixture.runtime)).unwrap();
+    assert!(needs_setup(Some(0)));
+}
+
+#[test]
 fn a_damaged_guest_library_is_redownloaded_without_relaunching_the_server() {
     let fixture = Fixture::new();
     fixture.prepare(&Cancel::never()).unwrap();

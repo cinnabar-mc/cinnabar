@@ -13,7 +13,7 @@ use crossbeam_channel::RecvTimeoutError;
 use launcher::{install_layout::InstallLayout, local_worlds::world::SetupState};
 
 use super::{
-    cancel_pair,
+    cancel_pair, code_cache,
     provision::{Platform, Provisioner},
     server_pin,
     translated::Translation,
@@ -31,7 +31,7 @@ pub fn android_server_needs_preparation(layout: &InstallLayout) -> bool {
     };
     provisioner
         .installed()
-        .is_none_or(|(binary, _)| !translation.is_prepared(&binary))
+        .is_none_or(|(binary, _)| translation.needs_setup(&binary, code_cache::available_memory()))
 }
 
 /// Downloads and prepares Android local worlds after the caller resolves Minecraft EULA

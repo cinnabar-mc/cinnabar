@@ -21,7 +21,7 @@ use super::{
         BDS_READY_MARKER, BDS_START_TIMEOUT, PERMISSIONS_FILE, PROPERTIES_FILE, WORLDS_DIR,
         server_properties, timed, world_player_limit, write_host_permissions,
     },
-    code_cache::{Mode, Off},
+    code_cache::{self, Mode, Off},
     create_private_dir,
     ports::{free_bds_port, loopback},
     process::{Ending, ExitHook, Instance, Launch, SAVE_BUDGET, StartSpec, launch},
@@ -53,7 +53,14 @@ impl Translation {
     /// server executable's own cache file and all its files present. Only reads: it launches
     /// nothing, takes no cache lease and uses no producer attempt.
     pub(crate) fn is_prepared(&self, server: &Path) -> bool {
-        self.library_ready() && self.code_cache(server).is_some_and(|cache| cache.ready())
+        !self.needs_setup(server, None)
+    }
+
+    /// Low memory can defer cache production, but never a missing guest library.
+    pub(super) fn needs_setup(&self, server: &Path, memory: Option<u64>) -> bool {
+        !self.library_ready()
+            || (code_cache::low_memory(memory).is_none()
+                && !self.code_cache(server).is_some_and(|cache| cache.ready()))
     }
 
     /// Starts a new setup attempt after an earlier failure disabled startup code. This removes

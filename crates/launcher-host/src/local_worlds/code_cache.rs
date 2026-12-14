@@ -29,7 +29,7 @@ pub(super) const LIMIT_MIB: u64 = 512;
 /// translator applies its limit as this reserve.
 pub(super) const RESERVE_MIB: u64 = LIMIT_MIB;
 /// Available memory, in MiB, a producer launch needs; producing measured 2.3 GB peak RSS.
-pub(super) const PRODUCE_MIN_MIB: u64 = 2560;
+pub(super) const PRODUCE_MIN_BYTES: u64 = 2560 << 20;
 /// How many producer launches a generation gets before its cache stays off.
 pub(super) const PRODUCER_ATTEMPTS: u32 = 2;
 /// The translator's setting for uncompressed blocks. The packaged native runtime ships no
@@ -343,8 +343,8 @@ fn choose(
         tracing::info!("translated code cache off: {free} bytes free, {needed} needed");
         return Ok(Err(Off::LowSpace { free, needed }));
     }
-    let needed = PRODUCE_MIN_MIB << 20;
-    if let Some(available) = memory.filter(|available| *available < needed) {
+    if let Some(available) = low_memory(memory) {
+        let needed = PRODUCE_MIN_BYTES;
         tracing::info!("translated code cache off: {available} bytes available, {needed} needed");
         return Ok(Err(Off::LowMemory { available, needed }));
     }
@@ -495,6 +495,11 @@ fn return_attempt(dir: &Path) -> io::Result<()> {
 pub(crate) fn available_bytes(dir: &Path) -> io::Result<u64> {
     let stats = rustix::fs::statvfs(dir)?;
     Ok(stats.f_bavail.saturating_mul(stats.f_frsize))
+}
+
+/// Returns a reading only when it rules out a producer run.
+pub(super) fn low_memory(memory: Option<u64>) -> Option<u64> {
+    memory.filter(|available| *available < PRODUCE_MIN_BYTES)
 }
 
 /// Available memory in bytes from `/proc/meminfo`; `None` where it cannot be read.

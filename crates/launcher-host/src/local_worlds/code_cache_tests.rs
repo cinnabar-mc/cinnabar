@@ -454,7 +454,7 @@ fn a_new_setup_attempt_can_repair_a_disabled_cache_without_automatic_retry() {
 /// Unknown memory never gates; at the floor produces and below it defers.
 #[test]
 fn low_memory_only_blocks_below_the_producer_floor() {
-    let needed = PRODUCE_MIN_MIB << 20;
+    let needed = PRODUCE_MIN_BYTES;
     for memory in [None, Some(needed)] {
         let root = tempfile::tempdir().unwrap();
         let used = new_cache(root.path()).prepare(|_| Ok(PLENTY), memory);
@@ -482,7 +482,7 @@ fn a_low_memory_launch_runs_uncached_without_spending_an_attempt() {
         used.off_reason(),
         Some(&Off::LowMemory {
             available: 0,
-            needed: PRODUCE_MIN_MIB << 20,
+            needed: PRODUCE_MIN_BYTES,
         })
     );
     assert_eq!(read_attempts(&cache.generation()), 0);
