@@ -1933,6 +1933,12 @@ NetherNet connections keep a 5 MiB SCTP receive window, the default libwebrtc's 
 transport keeps, so one server message up to that size completes as it does in vanilla;
 pion's 1 MiB default stalled such a message with the association open. The value comes from
 libwebrtc source and BDS's dcsctp build; the client binary's window is unverified.
+NetherNet gathers host candidates only where the 26.30 client's libwebrtc network manager does:
+on running interfaces other than VMware and VirtualBox host adapters, skipping 0.0.0.0/8 and
+MAC-derived (EUI-64) IPv6 addresses. Lifeboat ignored connectivity checks from a host whose
+offer also listed many stopped bridges. Confirmed gaps: deprecated IPv6 addresses are still
+gathered, and vanilla's cap on IPv6 networks per session is not applied because its configured
+value is unverified.
 Leaving closes old ingress immediately and releases buffered session payloads off the
 menu frame. Uploaded panorama faces remain ready during gameplay while their CPU pixels
 are released. `CINNABAR_LEAVE` records menu GPU completion separately from background
