@@ -24,7 +24,7 @@ require (
 	golang.org/x/text v0.38.0 // indirect
 )
 
-replace github.com/df-mc/dragonfly => github.com/cinnabar-mc/dragonfly v0.0.0-20261209132939-2a610f0bca19
+replace github.com/df-mc/dragonfly => github.com/cinnabar-mc/dragonfly v0.0.0-20261214170737-b57eb7185eef
 
 replace github.com/sandertv/gophertunnel => github.com/hashimthearab/gophertunnel v1.25.3-0.20261214035435-e7b7fc41c22c
 
