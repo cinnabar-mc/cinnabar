@@ -3,10 +3,9 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-/// The ledger can retain the old catalog alongside a new batch and both indexes.
-/// Additive updates also materialize a merged station view.
-pub const RECIPE_OWNED_BYTES: usize =
-    2 * (MAX_UPDATE_BYTES + super::catalog::MAX_INDEX_BYTES) + MAX_UPDATE_BYTES;
+/// The ledger can retain both generations during a merge. Each gets one update,
+/// one index and one update-sized allowance for merged station vectors.
+pub const RECIPE_OWNED_BYTES: usize = 2 * (2 * MAX_UPDATE_BYTES + super::catalog::MAX_INDEX_BYTES);
 pub(super) const MAX_UPDATE_BYTES: usize = 10 * 1024 * 1024;
 /// Records one update, catalog, identity set or unlock state may hold; byte budgets bind first.
 pub(super) const MAX_RECORDS: usize = 65536;

@@ -79,25 +79,23 @@ fn station_only_catalogs_hold_batch_credit_until_the_last_snapshot_drops() {
 }
 
 #[test]
-fn adding_a_large_station_batch_preserves_both_halves_of_the_catalog() {
+fn station_batches_reach_the_record_limit_with_a_live_snapshot() {
     let owner = Credits::isolated(RECIPE_OWNED_BYTES);
     let mut catalog = RecipeCatalog::default();
     catalog.begin_session(1);
-    for sequence in 1..=2 {
-        let start = (sequence - 1) * 25_000 + 1;
-        let ids: Vec<_> = (start..start + 25_000).collect();
-        let update = stations(&owner, sequence == 1, &ids, "stonecutter");
+    let ids: Vec<_> = (1..=MAX_RECORDS as u32).collect();
+    for (index, chunk) in ids.chunks(25_000).enumerate() {
+        let update = stations(&owner, index == 0, chunk, "stonecutter");
         assert!(!update.is_unavailable());
         let previous = catalog.clone();
-        assert!(catalog.apply_with_credits(1, u64::from(sequence), &update, &owner));
-        assert_eq!(previous.screen_recipe_entries().len(), (start - 1) as usize);
+        assert!(catalog.apply_with_credits(1, index as u64 + 1, &update, &owner));
         assert_eq!(
             catalog.screen_recipe_entries().len(),
-            sequence as usize * 25_000
+            previous.screen_recipe_entries().len() + chunk.len()
         );
     }
     assert!(catalog.screen_recipe(1).is_some());
-    assert!(catalog.screen_recipe(50_000).is_some());
+    assert!(catalog.screen_recipe(MAX_RECORDS as u32).is_some());
 }
 
 #[test]
