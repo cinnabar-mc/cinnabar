@@ -89,16 +89,16 @@ impl Platform {
     pub const fn backends(self) -> &'static [Backend] {
         match self {
             Self::Windows => &[Backend::Dx12, Backend::Vulkan, Backend::Gl],
-            Self::Linux if !cfg!(target_arch = "wasm32") => &[Backend::Vulkan, Backend::Gl],
-            Self::Linux | Self::Android => &[Backend::Vulkan],
+            Self::Linux if cfg!(target_arch = "wasm32") => &[Backend::Vulkan],
+            Self::Linux | Self::Android => &[Backend::Vulkan, Backend::Gl],
             Self::Macos | Self::Ios => &[Backend::Metal],
         }
     }
 
-    /// Auto keeps the established driver order and leaves OpenGL opt-in.
+    /// Desktop OpenGL is opt-in. Android also tries GLES on devices without usable Vulkan.
     pub fn automatic_backends(self) -> &'static [Backend] {
         match self.backends() {
-            [automatic @ .., Backend::Gl] => automatic,
+            [automatic @ .., Backend::Gl] if self != Self::Android => automatic,
             all => all,
         }
     }

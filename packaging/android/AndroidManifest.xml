@@ -5,7 +5,8 @@
     android:versionCode="@VERSION_CODE@"
     android:versionName="@VERSION_NAME@">
     <uses-permission android:name="android.permission.INTERNET" />
-    <uses-feature android:name="android.hardware.vulkan.version" android:version="0x400003" android:required="true" />
+    <uses-feature android:name="android.hardware.vulkan.version" android:version="0x400003" android:required="false" />
+    <uses-feature android:glEsVersion="0x00030002" android:required="false" />
     <!-- The ownership gate reads the game's and Google Play's signers and the game's installer;
          Android 11+ hides packages, and installers, the manifest doesn't name. -->
     <queries>

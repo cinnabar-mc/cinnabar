@@ -750,7 +750,7 @@ executed locally. No existing completion entry is advanced.
 The shared backend policy, driver blocklist, crash sentinel and restart-only Video override
 are implemented. Linux and Windows offer OpenGL as an explicit choice. Auto keeps its existing
 order, and legacy GL preferences still read as Auto. OpenGL startup requires the wgpu texture
-view patch and awaits hardware verification. Android requires Vulkan.
+view patch and awaits hardware verification. Android Auto also considers GLES after Vulkan. GLES needs texture views and device verification.
 A saved Video choice that fails, or that crashed an earlier
 startup under the same setting, retries Auto without that API for the current launch and opens a
 menu notice naming both APIs and the reason, while WGPU_BACKEND stays strict. The startup log

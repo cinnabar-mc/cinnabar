@@ -448,12 +448,7 @@ fn video_choice_that_crashed_an_earlier_startup_goes_straight_to_auto() {
 
 #[test]
 fn a_single_automatic_api_is_retried_even_after_it_crashed() {
-    for platform in [
-        Platform::Macos,
-        Platform::Ios,
-        Platform::Linux,
-        Platform::Android,
-    ] {
+    for platform in [Platform::Macos, Platform::Ios, Platform::Linux] {
         let only = platform.automatic_backends()[0];
         for (crashed, succeeds) in [(Some(only), true), (Some(only), false), (None, false)] {
             let mut attempts = Vec::new();

@@ -9,8 +9,8 @@ use std::sync::Arc;
 /// A native renderer with exactly the storage and indirect features under test.
 fn fixture(features: WgpuFeatures, storage: u32) -> Option<(App, Entity, Handle<Image>)> {
     eprintln!("terrain fixture device: storage {storage}, features {features:?}");
-    let render =
-        render_plugin_with_storage_limit(wgpu::Backends::PRIMARY, features, Some(storage))?;
+    let backends = wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY);
+    let render = render_plugin_with_storage_limit(backends, features, Some(storage))?;
     eprintln!("terrain fixture installing app");
     let (mut app, camera) =
         app_tests::chunk_app_with(render, Msaa::Off, camera_views()[0], |app| {
