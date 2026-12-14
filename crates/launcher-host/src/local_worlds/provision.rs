@@ -536,8 +536,6 @@ impl Provisioner {
                 return Err(self.fail_with("local world preparation failed", error));
             }
             if !self.prepared(&binary) {
-                // Preparation itself succeeded, so this is a deferral (such as low memory), not
-                // a failure: startup code is optional and must never keep worlds from opening.
                 tracing::warn!(
                     "local world preparation deferred; starting without prepared startup code"
                 );

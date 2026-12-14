@@ -138,9 +138,6 @@ pub(crate) struct Translation {
     helper: PathBuf,
     cache: PathBuf,
     pin: TranslationPin,
-    /// Whether producer launches check available memory before running; only detection enables
-    /// it, so fixtures built directly never depend on the host's memory.
-    memory_gated: bool,
     /// The helper's digest, hashed once per process; `None` when it could not be read.
     helper_digest: OnceLock<Option<String>>,
 }
@@ -153,7 +150,6 @@ impl Translation {
             helper,
             cache,
             pin,
-            memory_gated: false,
             helper_digest: OnceLock::new(),
         }
     }
@@ -165,18 +161,13 @@ impl Translation {
         }
         let helper = core.with_file_name(&android_runtime().bds_translation.helper_library);
         let pin = &android_runtime().bds_translation;
-        if !(helper.is_file()
+        (helper.is_file()
             && pin
                 .native_runtime
                 .libraries
                 .iter()
                 .all(|library| helper.with_file_name(&library.packaged).is_file()))
-        {
-            return None;
-        }
-        let mut translation = Self::new(helper, cache, android_runtime().bds_translation.clone());
-        translation.memory_gated = true;
-        Some(translation)
+        .then(|| Self::new(helper, cache, android_runtime().bds_translation.clone()))
     }
 
     /// A complete packaged runtime makes BDS available as the default backend.
@@ -240,14 +231,7 @@ impl Translation {
         }
         let used = self.code_cache(server).map_or_else(
             || CodeCache::off(code_cache::Off::Unidentified),
-            |cache| {
-                cache.prepare_with_memory(
-                    code_cache::available_bytes,
-                    self.memory_gated
-                        .then(code_cache::available_memory)
-                        .flatten(),
-                )
-            },
+            |cache| cache.prepare(code_cache::available_bytes, code_cache::available_memory()),
         );
         used.apply(&mut command);
         Ok((command, used))
