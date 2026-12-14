@@ -211,6 +211,19 @@ fn an_oversized_generation_is_deleted_and_never_sealed() {
     assert_eq!(prepare(&cache).mode(), Mode::Off);
 }
 
+/// The limit must admit the bundled server's measured cache file, or no generation ever seals.
+#[test]
+fn a_generation_of_the_bundled_servers_size_seals() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = new_cache(root.path());
+    let used = prepare(&cache);
+    publish(&used, SERVER_CACHE, 998_395_904);
+    publish(&used, LIBRARY_CACHE, 4096);
+    used.finish(Ending::Clean);
+    assert!(cache.ready());
+    assert_eq!(prepare(&cache).mode(), Mode::Load);
+}
+
 #[test]
 fn a_failure_while_loading_turns_only_its_generation_off() {
     let root = tempfile::tempdir().unwrap();
