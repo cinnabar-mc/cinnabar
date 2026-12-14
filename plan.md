@@ -1935,8 +1935,9 @@ pion's 1 MiB default stalled such a message with the association open. The value
 libwebrtc source and BDS's dcsctp build; the client binary's window is unverified.
 NetherNet host-candidate gathering uses go-nethernet's setting engine, which applies the
 interface and address filters read from the 26.30 client's libwebrtc network manager and asks
-each STUN server from one socket, so an address that cannot reach the server no longer holds the
-offer. Lifeboat ignored connectivity checks from a host whose offer also listed many stopped
+each STUN server from one socket per address family, so a single local address that cannot reach
+the server no longer holds the offer; a family that resolves the server but cannot reach it still
+holds the offer for pion's 5 s STUN timeout. Lifeboat ignored connectivity checks from a host whose offer also listed many stopped
 bridges. Confirmed gaps: that client skips every MAC-derived (EUI-64) IPv6 address, while
 Cinnabar keeps one that is its interface's only address in its /64; deprecated IPv6 addresses are
 still gathered; and vanilla's cap on IPv6 networks per session is not applied because its
