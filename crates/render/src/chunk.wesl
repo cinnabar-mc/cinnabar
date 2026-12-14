@@ -855,21 +855,23 @@ fn sample_cube_texture(in: VertexOutput, uv_dx: vec2<f32>, uv_dy: vec2<f32>) -> 
     return sampled;
 }
 
-// Tint is resolved in the vertex stage: position-independent uniform records and the
-// one-block faces mixed records mesh into both arrive with alpha set. The residue is the
-// cheap positional-uniform lookup (swamp grass, invalid records); the lattice blend stays
-// in the vertex stage and the enhanced path, never per fragment.
+// Mixed records mesh one-block faces the vertex blend owns, so fragments skip the lattice.
 @if(!ENHANCED)
 fn ordinary_cube_tint_gamma(@if(!ENHANCED)
 in: VertexOutput) -> vec3<f32> {
     if (in.uniform_tint_gamma.a != 0.0) { return in.uniform_tint_gamma.rgb; }
-    return positional_uniform_tint_gamma(
-        in.material_flags & 0x30u,
-        in.material_flags,
-        in.biome_record,
-        in.local_position - quad_shape_normal(in.quad_shape) * 0.001,
-        in.world_position - in.local_position,
-    );
+    var tint_gamma = vec3(1.0);
+    let tint_kind = in.material_flags & 0x30u;
+    if (tint_kind != 0u) {
+        tint_gamma = positional_uniform_tint_gamma(
+            tint_kind,
+            in.material_flags,
+            in.biome_record,
+            in.local_position - quad_shape_normal(in.quad_shape) * 0.001,
+            in.world_position - in.local_position,
+        ).rgb;
+    }
+    return tint_gamma;
 }
 
 // `uv_dx` and `uv_dy` come from the fragment entry, before any discard.
