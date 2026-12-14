@@ -74,59 +74,59 @@ fn geometry_component_keeps_terrain_texture_materials() {
 #[test]
 fn builtin_full_block_geometry_without_materials_uses_legacy_textures() {
     // Servers auto-add the built-in full-block geometry to legacy cube blocks
-    // whose definitions carry no material_instances; their textures still
-    // come from the pack's blocks.json entry under the block identifier.
+    // whose definitions carry no material_instances, or an empty materials
+    // table; their textures still come from the pack's blocks.json entry.
     for geometry in [
         "minecraft:geometry.full_block",
         "minecraft:geometry.full_block_v1",
     ] {
-        let view = legacy_view(&[json!({"test:brick": {"textures": {
-            "up": "up", "down": "down", "side": "side"
-        }}})]);
-        let blocks = CustomBlocks {
-            blocks: vec![block(
-                "test:brick",
-                1,
-                CustomBlockVisuals {
-                    base: CustomVisualComponents {
-                        geometry: Some(geometry.into()),
+        for materials in [None, Some(Box::default())] {
+            let case = format!("{geometry} {materials:?}");
+            let view = legacy_view(&[json!({"test:brick": {"textures": {
+                "up": "up", "down": "down", "side": "side"
+            }}})]);
+            let blocks = CustomBlocks {
+                blocks: vec![block(
+                    "test:brick",
+                    1,
+                    CustomBlockVisuals {
+                        base: CustomVisualComponents {
+                            geometry: Some(geometry.into()),
+                            materials,
+                            ..Default::default()
+                        },
                         ..Default::default()
                     },
-                    ..Default::default()
-                },
-            )]
-            .into(),
-            ..Default::default()
-        };
-        let compiled = compile_block_overlay(&view, &blocks, false, None).unwrap();
-        assert_eq!(compiled.gaps.missing_textures, 0, "{geometry}");
-        assert_eq!(
-            compiled.overlay.visuals[0].kind,
-            VisualKind::Cube,
-            "{geometry}"
-        );
-        assert!(
-            compiled.overlay.visuals[0]
-                .faces
-                .into_iter()
-                .all(|face| face != 0),
-            "{geometry}"
-        );
-        assert_eq!(
-            face_color(&compiled.overlay, 0, BlockFace::Up),
-            COLORS[3].1,
-            "{geometry}"
-        );
-        assert_eq!(
-            face_color(&compiled.overlay, 0, BlockFace::Down),
-            COLORS[2].1,
-            "{geometry}"
-        );
-        assert_eq!(
-            face_color(&compiled.overlay, 0, BlockFace::North),
-            COLORS[6].1,
-            "{geometry}"
-        );
+                )]
+                .into(),
+                ..Default::default()
+            };
+            let compiled = compile_block_overlay(&view, &blocks, false, None).unwrap();
+            assert_eq!(compiled.gaps.missing_textures, 0, "{case}");
+            assert_eq!(compiled.overlay.visuals[0].kind, VisualKind::Cube, "{case}");
+            assert!(
+                compiled.overlay.visuals[0]
+                    .faces
+                    .into_iter()
+                    .all(|face| face != 0),
+                "{case}"
+            );
+            assert_eq!(
+                face_color(&compiled.overlay, 0, BlockFace::Up),
+                COLORS[3].1,
+                "{case}"
+            );
+            assert_eq!(
+                face_color(&compiled.overlay, 0, BlockFace::Down),
+                COLORS[2].1,
+                "{case}"
+            );
+            assert_eq!(
+                face_color(&compiled.overlay, 0, BlockFace::North),
+                COLORS[6].1,
+                "{case}"
+            );
+        }
     }
 }
 
