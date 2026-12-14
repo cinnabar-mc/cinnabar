@@ -101,7 +101,7 @@ fn piston_inventory_uses_carried_faces_ahead_of_the_placed_fallback() {
             record.canonical_state
         );
         let tiles = blocks
-            .carried_cube_tiles(root.path(), visual)
+            .carried_cube_tiles(root.path(), visual, None)
             .unwrap()
             .unwrap();
         let expected = if record.name.as_ref() == "minecraft:sticky_piston" {

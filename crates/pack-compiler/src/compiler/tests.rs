@@ -34,6 +34,8 @@ mod chorus_flower;
 mod command_block;
 #[path = "tests/component_cross.rs"]
 mod component_cross;
+#[path = "tests/component_full_block.rs"]
+mod component_full_block;
 #[path = "tests/coral.rs"]
 mod coral;
 #[path = "tests/crop_families.rs"]
