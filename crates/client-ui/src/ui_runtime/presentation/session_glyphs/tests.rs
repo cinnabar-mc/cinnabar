@@ -5,6 +5,7 @@ fn cell(codepoint: char, index: usize) -> assets::CellGlyph {
     let mut rgba8 = vec![255; 16 * 16 * 4];
     rgba8[..8].copy_from_slice(&(index as u64).to_le_bytes());
     assets::CellGlyph {
+        authored: false,
         codepoint,
         size: [16, 16],
         rgba8: rgba8.into(),
@@ -20,6 +21,7 @@ fn complete_item_font_keeps_its_small_spacing_glyphs() {
         .map(|index| cell(char::from_u32(0xe000 + index as u32).unwrap(), index))
         .collect();
     cells.push(assets::CellGlyph {
+        authored: false,
         codepoint: '\u{f800}',
         size: [1, 1],
         rgba8: vec![255; 4].into(),

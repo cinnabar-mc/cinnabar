@@ -24,7 +24,9 @@ glyph edges to device pixels; face rasters draw filtered at their semantic size.
 No game fonts are read by the client.
 
 Five and Five Bold are registered as optional OreUI roles for future screens. Build them with
-`make font-five-assets` and `make font-five-bold-assets`. Regenerate the reviewed faces using
+`make font-five-assets` and `make font-five-bold-assets`. JSON-UI `font_type: "smooth"` labels
+use the optional Noto Sans face (`make font-smooth-assets`), then pack sheet glyphs and Sans; without it
+they keep the default font. Regenerate the reviewed faces using
 Python 3.14, numpy, scipy and fontTools:
 
 ```sh

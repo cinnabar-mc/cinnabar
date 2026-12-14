@@ -157,6 +157,7 @@ fn review_open_form_remeasures_after_a_late_font_swap() {
     super::snapshot::write(&before, "late-font-before");
     runtime.set_session_glyphs(Some(Arc::new(super::super::SessionGlyphSheets::new(vec![
         assets::CellGlyph {
+            authored: false,
             codepoint: 'A',
             size: [16, 16],
             rgba8: vec![255; 16 * 16 * 4].into_boxed_slice(),
