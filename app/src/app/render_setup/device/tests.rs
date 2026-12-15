@@ -124,3 +124,14 @@ fn dx12_retries_with_fxc_only_when_its_dxc_cannot_load() {
     assert!(dxc_failed(Backend::Dx12, &missing, &without_dxc));
     assert!(!dxc_failed(Backend::Vulkan, &missing, &without_dxc));
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn opengl_windows_require_native_rendering_and_window_surfaces() {
+    const EGL_PBUFFER_BIT: i32 = 0x0001;
+    assert!(check_window_config(1, EGL_WINDOW_BIT).is_ok());
+    assert!(check_window_config(1, EGL_WINDOW_BIT | EGL_PBUFFER_BIT).is_ok());
+    assert!(check_window_config(0, EGL_WINDOW_BIT).is_err());
+    assert!(check_window_config(1, EGL_PBUFFER_BIT).is_err());
+    assert!(check_window_config(0, EGL_PBUFFER_BIT).is_err());
+}
