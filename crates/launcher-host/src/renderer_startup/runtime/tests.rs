@@ -186,3 +186,20 @@ fn failed_environment_override_preserves_video_crash_history() {
         }
     }
 }
+
+#[test]
+fn failed_recovery_update_keeps_the_rejected_choice_through_shutdown() {
+    let root = tempfile::tempdir().unwrap();
+    let mut guard = StartupGuard::open(root.path()).unwrap();
+    guard.begin(attempt(Backend::Gl, true)).unwrap();
+    let choice = root.path().join(CHOICE_FILE);
+    let saved = fs::read(&choice).unwrap();
+    fs::write(&choice, b"{").unwrap();
+    assert!(guard.device_lost().is_err());
+    guard.cancel().unwrap();
+    fs::write(choice, saved).unwrap();
+
+    let next = StartupGuard::open(root.path()).unwrap();
+    assert_eq!(next.recovery.crashed_choice(), Some(Backend::Gl));
+    assert!(next.recovery.failed_backends().is_empty());
+}

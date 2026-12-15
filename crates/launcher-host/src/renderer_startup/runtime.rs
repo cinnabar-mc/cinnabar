@@ -8,14 +8,14 @@ impl StartupGuard {
     /// driver rejected.
     pub fn device_lost(&mut self) -> Result<()> {
         let _active = termination::active()?;
-        let Some(attempt) = self.pending.as_ref().or(self.completed.as_ref()).cloned() else {
+        let pending = self.pending.take();
+        let Some(attempt) = pending.as_ref().or(self.completed.as_ref()) else {
             return Ok(());
         };
-        // First presentation releases the lease; runtime failures must acquire it again.
-        let _lease = if self.lock.is_none() {
-            Some(lease(&self.root)?)
-        } else {
-            None
+        // Hold the lease through the update, leaving no pending startup for exit to cancel on error.
+        let _lease = match self.lock.take() {
+            Some(lock) => lock,
+            None => lease(&self.root)?,
         };
         let mut recovery = Self::saved(&self.root)?;
         if recovery.version != self.recovery.version
@@ -23,17 +23,15 @@ impl StartupGuard {
         {
             return Ok(());
         }
-        recovery.recover_attempt(&attempt, self.environment_override);
+        recovery.recover_attempt(attempt, self.environment_override);
         save(&self.root.join(CHOICE_FILE), &recovery)?;
-        if self.pending.is_some() {
+        if pending.is_some() {
             fs::remove_file(self.root.join(SENTINEL_FILE))
                 .context("clear lost renderer startup sentinel")?;
         }
-        crash_state::set_renderer(&self.root, Some(&attempt));
+        crash_state::set_renderer(&self.root, Some(attempt));
         self.recovery = recovery;
-        self.pending = None;
         self.completed = None;
-        self.lock = None;
         Ok(())
     }
 }
