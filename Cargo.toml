@@ -202,13 +202,13 @@ wit-parser = "=0.247.0"
 minidump-writer = { git = "https://github.com/cinnabar-mc/minidump-writer", rev = "389d34092fb3323f2253010615eda402212e534f" }
 # Mobile input support; patches live on `cinnabar-v0.30`.
 winit = { git = "https://github.com/cinnabar-mc/winit", rev = "06434978ab6110d74c8308c17b548aa49765f388" }
-naga = { git = "https://github.com/cinnabar-mc/wgpu", rev = "31322617c122d01b53f71ba9417ce21002feda7b" }
-wgpu = { git = "https://github.com/cinnabar-mc/wgpu", rev = "31322617c122d01b53f71ba9417ce21002feda7b" }
-wgpu-core = { git = "https://github.com/cinnabar-mc/wgpu", rev = "31322617c122d01b53f71ba9417ce21002feda7b" }
-wgpu-hal = { git = "https://github.com/cinnabar-mc/wgpu", rev = "31322617c122d01b53f71ba9417ce21002feda7b" }
-wgpu-types = { git = "https://github.com/cinnabar-mc/wgpu", rev = "31322617c122d01b53f71ba9417ce21002feda7b" }
+naga = { git = "https://github.com/cinnabar-mc/wgpu", rev = "c178c56ab4c8df10f1931df7d5055c685ad8dea9" }
+wgpu = { git = "https://github.com/cinnabar-mc/wgpu", rev = "c178c56ab4c8df10f1931df7d5055c685ad8dea9" }
+wgpu-core = { git = "https://github.com/cinnabar-mc/wgpu", rev = "c178c56ab4c8df10f1931df7d5055c685ad8dea9" }
+wgpu-hal = { git = "https://github.com/cinnabar-mc/wgpu", rev = "c178c56ab4c8df10f1931df7d5055c685ad8dea9" }
+wgpu-types = { git = "https://github.com/cinnabar-mc/wgpu", rev = "c178c56ab4c8df10f1931df7d5055c685ad8dea9" }
 
-wgpu-naga-bridge = { git = "https://github.com/cinnabar-mc/wgpu", rev = "31322617c122d01b53f71ba9417ce21002feda7b" }
+wgpu-naga-bridge = { git = "https://github.com/cinnabar-mc/wgpu", rev = "c178c56ab4c8df10f1931df7d5055c685ad8dea9" }
 
 # Keep every Bevy crate on the same renderer fork revision. CI checks the locked graph.
 bevy = { git = "https://github.com/cinnabar-mc/bevy", rev = "4d967c1d4a097d01f8cd90044b8143467b1f3faf" }

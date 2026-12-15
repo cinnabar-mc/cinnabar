@@ -16,18 +16,18 @@ fn adapter(vendor: u32, integrated: bool) -> Adapter {
 #[test]
 fn windows_defaults_to_dx12_then_vulkan() {
     assert_eq!(
-        Platform::Windows.backends(),
+        Platform::Windows.automatic_backends(),
         [Backend::Dx12, Backend::Vulkan]
     );
     for platform in [Platform::Linux, Platform::Android] {
-        assert_eq!(platform.backends(), [Backend::Vulkan]);
+        assert_eq!(platform.automatic_backends(), [Backend::Vulkan]);
     }
-    assert_eq!(Platform::Macos.backends(), [Backend::Metal]);
+    assert_eq!(Platform::Macos.automatic_backends(), [Backend::Metal]);
 }
 
 #[test]
 fn precedence_respects_overrides_defaults_and_sentinel() {
-    let defaults = Platform::Windows.backends();
+    let defaults = Platform::Windows.automatic_backends();
     assert_eq!(candidates(defaults, defaults, None, None, &[]), defaults);
     assert_eq!(
         candidates(defaults, defaults, None, None, &[Backend::Dx12]),
@@ -122,26 +122,29 @@ fn older_intel_windows_vulkan_rule_ends_at_the_known_working_driver() {
 }
 
 #[test]
-fn available_registry_matches_all_platform_candidates_without_gl() {
-    assert!(!Backend::AVAILABLE.contains(&Backend::Gl));
-    let platforms = [
+fn windows_gl_is_explicit_and_other_platforms_reject_it() {
+    for platform in [
         Platform::Windows,
         Platform::Linux,
         Platform::Android,
         Platform::Macos,
         Platform::Ios,
-    ];
-    for platform in platforms {
+    ] {
         let supported = platform.backends();
-        assert!(supported.iter().all(|api| Backend::AVAILABLE.contains(api)));
-        assert_eq!(candidates(supported, supported, None, None, &[]), supported);
-        assert!(!supported.contains(&Backend::Gl));
-    }
-    for api in Backend::ALL {
-        assert_eq!(Backend::AVAILABLE.contains(api), *api != Backend::Gl);
+        let defaults = platform.automatic_backends();
+        let expected = match platform {
+            Platform::Windows => &[Backend::Gl][..],
+            _ => &[],
+        };
+        assert!(!defaults.contains(&Backend::Gl));
+        assert_eq!(candidates(defaults, supported, None, None, &[]), defaults);
         assert_eq!(
-            Backend::AVAILABLE.contains(api),
-            platforms.iter().any(|p| p.backends().contains(api))
+            candidates(defaults, supported, None, Some(Backend::Gl), &[]),
+            expected
+        );
+        assert_eq!(
+            candidates(defaults, supported, Some(&[Backend::Gl]), None, &[]),
+            expected
         );
     }
 }
