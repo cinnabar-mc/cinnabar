@@ -1048,6 +1048,8 @@ const VERTEX: &str = r#"
     let quad = index / 6u;
     let corner = indices[index % 6u];
     var out = cube_vertex(quad * 4u + corner, quad);
+    let interpolation_error = 1.0 / 32768.0;
+    out.world_position.x += interpolation_error;
     let cell = vec2(f32(quad % u32(COLUMNS)), f32(quad / u32(COLUMNS)));
     let position = (cell + corners[corner]) / vec2(COLUMNS, ROWS);
     out.clip_position = vec4(position * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.5, 1.0);
@@ -1066,7 +1068,7 @@ fn shade_cube(in: VertexOutput, sampled: vec4<f32>, uv_dx: vec2<f32>, uv_dy: vec
             in.material_flags,
             in.biome_record,
             in.local_position - quad_shape_normal(in.quad_shape) * 0.001,
-            round(in.world_position - in.local_position),
+            vec3<f32>(chunk_origins(0u).value.xyz),
         ).rgb;
     }
     let native_colour = native_cube_colour(
