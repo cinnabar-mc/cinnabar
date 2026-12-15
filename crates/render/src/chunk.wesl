@@ -868,7 +868,7 @@ in: VertexOutput) -> vec3<f32> {
             in.material_flags,
             in.biome_record,
             in.local_position - quad_shape_normal(in.quad_shape) * 0.001,
-            in.world_position - in.local_position,
+            round(in.world_position - in.local_position),
         ).rgb;
     }
     return tint_gamma;
@@ -883,7 +883,7 @@ fn shade_cube(in: VertexOutput, sampled: vec4<f32>, uv_dx: vec2<f32>, uv_dy: vec
         in.biome_record,
         in.local_position,
         quad_shape_normal(in.quad_shape),
-        in.world_position - in.local_position,
+        round(in.world_position - in.local_position),
     );
     @if(ENHANCED)
     let shaded = shade_surface(
