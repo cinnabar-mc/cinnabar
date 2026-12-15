@@ -195,6 +195,8 @@ acceptance remain incomplete; see the [backend contract](crates/render/src/frame
   coverage. Matched-background and complete replacement-pack acceptance remain open.
 - [ ] `P2.5-NATIVE-BIOME` — Qualify existing biome palettes and grass/foliage/water tinting
   against native output while preserving packed storage and the shared quad contract.
+  Cube tint lookups round the interpolated chunk origin to the nearest block. Matching
+  colour at negative coordinates against a retail capture remains unverified.
   Terrain particles use the dimension biome fallback until their column is published;
   initial-join rendered colour acceptance remains incomplete.
 - [ ] Confirm or replace provisional biome blending using version-matched radius and
