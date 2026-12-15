@@ -6,10 +6,30 @@ use crate::render_test_support::scene_raster::read_pixels;
 use bevy::{asset::Handle, camera::RenderTarget, core_pipeline::tonemapping::Tonemapping};
 use std::sync::Arc;
 
+/// Selects backends that can produce pixels without overriding an explicit request.
+fn pixel_backends(requested: Option<Backends>) -> Option<Backends> {
+    let backends = requested.unwrap_or(Backends::PRIMARY) & (Backends::PRIMARY | Backends::GL);
+    (!backends.is_empty()).then_some(backends)
+}
+
+#[test]
+fn terrain_pixels_require_a_rendering_backend() {
+    assert_eq!(pixel_backends(None), Some(Backends::PRIMARY));
+    assert_eq!(pixel_backends(Some(Backends::NOOP)), None);
+    assert_eq!(
+        pixel_backends(Some(Backends::NOOP | Backends::GL)),
+        Some(Backends::GL)
+    );
+    assert_eq!(
+        pixel_backends(Some(Backends::VULKAN)),
+        Some(Backends::VULKAN)
+    );
+}
+
 /// A native renderer with exactly the storage and indirect features under test.
 fn fixture(features: WgpuFeatures, storage: u32) -> Option<(App, Entity, Handle<Image>)> {
     eprintln!("terrain fixture device: storage {storage}, features {features:?}");
-    let backends = wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY);
+    let backends = pixel_backends(Backends::from_env())?;
     let render = render_plugin_with_storage_limit(backends, features, Some(storage))?;
     eprintln!("terrain fixture installing app");
     let (mut app, camera) =
