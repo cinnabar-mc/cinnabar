@@ -13,6 +13,7 @@ use super::selection::{
     Candidate, VideoFallback, eligible, probe_backend, rank, summary, try_candidates,
     with_recovery, with_video_fallback,
 };
+use crate::runtime::shutdown::FatalError;
 use anyhow::{Context, Result};
 use bevy::{
     app::OnAppExitSystems,
@@ -22,6 +23,7 @@ use bevy::{
     },
     render::{
         RenderPlugin,
+        error_handler::ErrorType,
         renderer::{RenderAdapter, RenderAdapterInfo, RenderDevice, RenderInstance, RenderQueue},
         settings::{RenderCreation, WgpuSettings},
     },
@@ -216,6 +218,8 @@ pub(super) fn render_plugin(
     install_guard(app, guard);
     if let Some(fallback) = fallback {
         install_notice(app, notice(&fallback, chosen, platform));
+    } else if environment.is_none() && video.is_some() {
+        install_choice_recovery(app);
     }
     Ok(RenderPlugin {
         render_creation: creation,
@@ -318,6 +322,45 @@ fn record_device_loss(
     if let Err(error) = guard.settled(StartupGuard::device_lost) {
         log(format_args!(
             "Renderer could not save device-loss recovery: {error:#}"
+        ));
+    }
+}
+
+/// Watches a saved Video choice for driver failures that appear only after it was selected.
+fn install_choice_recovery(app: &mut App) {
+    app.add_systems(
+        Last,
+        record_rejected_choice
+            .in_set(OnAppExitSystems)
+            .before(cancel_on_exit),
+    );
+}
+
+/// Persists a saved choice the driver rejected, so the next launch falls back to Auto. Rejected
+/// shaders are internal errors at any time. Validation errors and panics count only before the
+/// first presentation, when they come from a window the driver cannot configure; a render thread
+/// panic arrives as an error exit without a recorded cause.
+fn record_rejected_choice(
+    mut exits: MessageReader<AppExit>,
+    failure: Option<Res<render::GpuFailure>>,
+    session_failure: Option<Res<FatalError>>,
+    feedback: Res<render_scene::startup_presentation::StartupPresentation>,
+    mut guard: ResMut<RendererGuard>,
+) {
+    if !exits.read().any(AppExit::is_error) {
+        return;
+    }
+    let rejected = match failure.and_then(|failure| failure.kind()) {
+        Some(ErrorType::Internal) => true,
+        Some(ErrorType::Validation) => !feedback.has_presented(),
+        Some(ErrorType::DeviceLost | ErrorType::OutOfMemory) => false,
+        None => {
+            !feedback.has_presented() && session_failure.is_none_or(|failure| failure.0.is_none())
+        }
+    };
+    if rejected && let Err(error) = guard.settled(StartupGuard::device_lost) {
+        log(format_args!(
+            "Renderer could not save the rejected Graphics API: {error:#}"
         ));
     }
 }

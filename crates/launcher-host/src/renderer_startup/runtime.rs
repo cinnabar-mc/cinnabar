@@ -1,10 +1,11 @@
-//! Reuses startup recovery when a running renderer reports a lost device.
+//! Reuses startup recovery when a selected renderer fails while it runs.
 
 use super::*;
 
 impl StartupGuard {
-    /// Excludes this session's lost device API on restart, without changing newer settings
-    /// or another client's live startup. Call only for a confirmed device loss.
+    /// Excludes this session's API on restart, without changing newer settings or another
+    /// client's live startup. Call only for a confirmed device loss or a saved choice the
+    /// driver rejected.
     pub fn device_lost(&mut self) -> Result<()> {
         let _active = termination::active()?;
         let Some(attempt) = self.pending.as_ref().or(self.completed.as_ref()).cloned() else {
