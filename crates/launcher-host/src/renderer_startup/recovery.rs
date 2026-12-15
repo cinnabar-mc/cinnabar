@@ -6,12 +6,20 @@ impl Recovery {
     /// Records a backend crash without tying recovery to adapter identity; an explicit crash
     /// marks only that choice, leaving automatic order untouched.
     pub fn recover(&mut self, pending: &Attempt) {
+        self.recover_attempt(pending, false);
+    }
+
+    /// A forced backend can invalidate a working adapter without changing the saved choice.
+    pub(super) fn recover_attempt(&mut self, pending: &Attempt, environment_override: bool) {
         if self
             .working
             .as_ref()
             .is_some_and(|working| working.backend == pending.backend)
         {
             self.working = None;
+        }
+        if environment_override {
+            return;
         }
         if pending.explicit {
             self.crashed_choice = Some(pending.backend);

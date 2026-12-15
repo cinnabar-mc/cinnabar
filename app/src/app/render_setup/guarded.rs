@@ -93,6 +93,9 @@ pub(super) fn render_plugin(
         .collect();
     let environment =
         std::env::var_os("WGPU_BACKEND").map(|_| backends(settings.backends.unwrap_or_default()));
+    if environment.is_some() {
+        guard.use_environment_override();
+    }
     let defaults = platform.automatic_backends();
     let requested_name = requested_adapter_name(&settings);
     let software = force_fallback(&settings);
