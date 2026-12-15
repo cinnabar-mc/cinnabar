@@ -250,5 +250,38 @@ pub(super) fn meets_requirements(adapter: impl Into<AdapterCapabilities>) -> Res
     Ok(())
 }
 
+/// Rejects a Linux OpenGL adapter whose EGL configuration cannot draw to windows. Its surfaces
+/// offer no formats, which would otherwise panic on the first frame, after API fallback.
+#[cfg(target_os = "linux")]
+pub(super) fn draws_to_windows(instance: &wgpu::Instance, adapter: &wgpu::Adapter) -> Result<()> {
+    type Gles = wgpu::hal::api::Gles;
+    const EGL_NATIVE_RENDERABLE: i32 = 0x302D;
+    const EGL_SURFACE_TYPE: i32 = 0x3033;
+    const EGL_WINDOW_BIT: i32 = 0x0004;
+    // SAFETY: The handles are only read while the instance and adapter are borrowed.
+    let (Some(instance), Some(adapter)) =
+        (unsafe { (instance.as_hal::<Gles>(), adapter.as_hal::<Gles>()) })
+    else {
+        return Ok(());
+    };
+    let Some(egl) = adapter.adapter_context().egl_instance() else {
+        return Ok(());
+    };
+    let attribute =
+        |name| egl.get_config_attrib(instance.raw_display(), instance.egl_config(), name);
+    anyhow::ensure!(
+        attribute(EGL_NATIVE_RENDERABLE)? != 0
+            && attribute(EGL_SURFACE_TYPE)? & EGL_WINDOW_BIT != 0,
+        "OpenGL driver cannot draw to windows"
+    );
+    Ok(())
+}
+
+/// Other platforms' adapters are not limited by an EGL configuration.
+#[cfg(not(target_os = "linux"))]
+pub(super) fn draws_to_windows(_: &wgpu::Instance, _: &wgpu::Adapter) -> Result<()> {
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests;

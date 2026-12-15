@@ -147,6 +147,19 @@ mod tests {
     }
 
     #[test]
+    fn unknown_saved_choices_read_as_auto() {
+        for choice in [-1, CHOICES.len() as i32, i32::MAX] {
+            let saved = serde_json::json!({
+                "schema": super::super::SETTINGS_SCHEMA,
+                "values": {"graphics_api": choice}
+            });
+            let loaded = SettingsOptions::decode(&serde_json::to_vec(&saved).unwrap()).unwrap();
+            assert_eq!(loaded.graphics_api(), None, "{choice}");
+            assert_eq!(loaded.value(OPTION.id), 0, "{choice}");
+        }
+    }
+
+    #[test]
     fn legacy_gl_reads_as_auto_and_metal_keeps_its_meaning() {
         for schema in [None, Some(1)] {
             for (old, expected) in [(3, None), (4, Some(Backend::Metal))] {

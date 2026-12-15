@@ -124,3 +124,23 @@ fn dx12_retries_with_fxc_only_when_its_dxc_cannot_load() {
     assert!(dxc_failed(Backend::Dx12, &missing, &without_dxc));
     assert!(!dxc_failed(Backend::Vulkan, &missing, &without_dxc));
 }
+
+/// A surfaceless EGL display has no window configurations, like drivers that only present through
+/// a copy, so startup must reject its adapter while API fallback can still run.
+#[cfg(target_os = "linux")]
+#[test]
+fn opengl_adapters_that_cannot_draw_to_windows_are_not_candidates() {
+    let instance = instance(
+        Backend::Gl,
+        &WgpuSettings::default(),
+        wgpu::Dx12Compiler::Fxc,
+        None,
+    );
+    let adapters = bevy::tasks::block_on(instance.enumerate_adapters(wgpu::Backends::GL));
+    let Some(adapter) = adapters.first() else {
+        eprintln!("skipping: missing EGL OpenGL driver");
+        return;
+    };
+    let error = draws_to_windows(&instance, adapter).unwrap_err();
+    assert!(error.to_string().contains("cannot draw to windows"));
+}
