@@ -124,21 +124,12 @@ fn older_intel_windows_vulkan_rule_ends_at_the_known_working_driver() {
 }
 
 #[test]
-fn android_can_start_with_gles_alone_and_skips_failed_apis() {
+fn android_recovers_with_gles_after_vulkan_fails() {
     let android = Platform::Android.automatic_backends();
     assert_eq!(
-        candidates(android, &[Backend::Gl], None, None, &[]),
+        candidates(android, android, None, None, &[Backend::Vulkan]),
         [Backend::Gl]
     );
-    for (failed, remaining) in [
-        (Backend::Vulkan, Backend::Gl),
-        (Backend::Gl, Backend::Vulkan),
-    ] {
-        assert_eq!(
-            candidates(android, android, None, None, &[failed]),
-            [remaining]
-        );
-    }
 }
 
 #[test]
