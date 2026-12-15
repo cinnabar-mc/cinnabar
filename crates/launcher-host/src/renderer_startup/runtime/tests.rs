@@ -157,7 +157,7 @@ fn device_loss_after_controlled_shutdown_does_not_change_recovery() {
 
 #[test]
 fn failed_environment_override_preserves_video_crash_history() {
-    for saved in [None, Some(Backend::Vulkan)] {
+    for saved in [None, Some(Backend::Vulkan), Some(Backend::Gl)] {
         for (presented, lost) in [(false, false), (false, true), (true, true)] {
             let root = tempfile::tempdir().unwrap();
             if let Some(backend) = saved {
@@ -185,6 +185,27 @@ fn failed_environment_override_preserves_video_crash_history() {
             assert_eq!(retry.recovery.crashed_choice(), Some(Backend::Vulkan));
         }
     }
+}
+
+#[test]
+fn forced_presentation_preserves_automatic_exclusions_until_a_normal_success() {
+    let root = tempfile::tempdir().unwrap();
+    let mut first = StartupGuard::open(root.path()).unwrap();
+    first.begin(attempt(Backend::Vulkan, false)).unwrap();
+    drop(first);
+
+    let mut forced = StartupGuard::open(root.path()).unwrap();
+    forced.use_environment_override();
+    forced.begin(attempt(Backend::Vulkan, true)).unwrap();
+    forced.presented().unwrap();
+    assert_eq!(forced.recovery.failed_backends(), [Backend::Vulkan]);
+    forced.device_lost().unwrap();
+
+    let mut normal = StartupGuard::open(root.path()).unwrap();
+    assert_eq!(normal.recovery.failed_backends(), [Backend::Vulkan]);
+    normal.begin(attempt(Backend::Vulkan, true)).unwrap();
+    normal.presented().unwrap();
+    assert!(normal.recovery.failed_backends().is_empty());
 }
 
 #[test]

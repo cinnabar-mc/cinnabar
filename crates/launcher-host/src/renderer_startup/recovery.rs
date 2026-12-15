@@ -45,12 +45,14 @@ impl Recovery {
         self.crashed_choice = None;
     }
 
-    /// Remembers a completed choice while retaining exclusions for other crashed APIs.
-    pub(super) fn succeeded(&mut self, mut attempt: Attempt) {
+    /// Only an unforced success clears crash exclusions for the working API.
+    pub(super) fn succeeded(&mut self, mut attempt: Attempt, environment_override: bool) {
         attempt.stage = Stage::Ready;
-        self.failed.retain(|backend| *backend != attempt.backend);
-        self.crashed_choice
-            .take_if(|backend| *backend == attempt.backend);
+        if !environment_override {
+            self.failed.retain(|backend| *backend != attempt.backend);
+            self.crashed_choice
+                .take_if(|backend| *backend == attempt.backend);
+        }
         self.working = Some(attempt);
     }
 }

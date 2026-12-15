@@ -200,7 +200,7 @@ impl StartupGuard {
             return Ok(());
         };
         self.require_lease()?;
-        self.recovery.succeeded(attempt);
+        self.recovery.succeeded(attempt, self.environment_override);
         save(&self.root.join(CHOICE_FILE), &self.recovery)?;
         fs::remove_file(self.root.join(SENTINEL_FILE))
             .context("clear renderer startup sentinel")?;
