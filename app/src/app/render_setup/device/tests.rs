@@ -143,11 +143,15 @@ fn opengl_without_window_surfaces_is_rejected() {
         .first()
         .and_then(|adapter| unsafe { adapter.as_hal::<wgpu::hal::api::Gles>() })
         .is_some_and(|adapter| {
-            let egl = adapter.adapter_context().egl_instance().unwrap();
-            let extensions = egl.query_string(None, EGL_EXTENSIONS).unwrap();
-            extensions
-                .to_string_lossy()
-                .contains("EGL_MESA_platform_surfaceless")
+            adapter
+                .adapter_context()
+                .egl_instance()
+                .and_then(|egl| egl.query_string(None, EGL_EXTENSIONS).ok())
+                .is_some_and(|extensions| {
+                    extensions
+                        .to_string_lossy()
+                        .contains("EGL_MESA_platform_surfaceless")
+                })
         });
     if !surfaceless {
         eprintln!("missing fixture: a surfaceless EGL OpenGL driver");
