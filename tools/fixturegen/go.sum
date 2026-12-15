@@ -20,8 +20,8 @@ github.com/go-jose/go-jose/v4 v4.1.9 h1:pKfeQkig1NmgK4hJrZYXLEYURXfoJB61Larw0uIW
 github.com/go-jose/go-jose/v4 v4.1.9/go.mod h1:x4oUasVrzR7071A4TnHLGSPpNOm2a21K9Kf04k1rs08=
 github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=
 github.com/google/uuid v1.6.0/go.mod h1:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+yHo=
-github.com/hashimthearab/go-nethernet v0.0.0-20261214154845-1972a1536d79 h1:mDx7kO+yoN0+n5fDhLZgfyrQp4MdtjXBG0XCgJPZ3J8=
-github.com/hashimthearab/go-nethernet v0.0.0-20261214154845-1972a1536d79/go.mod h1:c+Qko0rolB7Y5awXwTOkeWw/St1Am+BH/mGLjpPv/yo=
+github.com/hashimthearab/go-nethernet v0.0.0-20261214220222-1d6bd031943a h1:iczQMbMbs4g/TF8qh47iMLq5DZRsX9wieBCU95LMrds=
+github.com/hashimthearab/go-nethernet v0.0.0-20261214220222-1d6bd031943a/go.mod h1:jTUVJ+cchAtYrb3XRV+0jBRuWySHnfNQaYV+W0P97DE=
 github.com/hashimthearab/go-raknet v1.15.1-0.20261108113906-d4f2a990a702 h1:iXA/TjdMo+4vx3mLNQEOoXsR02id74k6aavfpSbWLX0=
 github.com/hashimthearab/go-raknet v1.15.1-0.20261108113906-d4f2a990a702/go.mod h1:/yysjwfCXm2+2OY8mBazLzcxJ3irnylKCyG3FLgUPVU=
 github.com/hashimthearab/gophertunnel v1.25.3-0.20261214035435-e7b7fc41c22c h1:kfpsAy5z6FY4qVhDCVRSkrdkGVTWFcY2dOEGFdhJois=
@@ -32,8 +32,8 @@ github.com/lunar-bedrock/dtls/v4 v4.0.3-0.20261213183133-ba62b78c9d9f h1:+Odwfh0
 github.com/lunar-bedrock/dtls/v4 v4.0.3-0.20261213183133-ba62b78c9d9f/go.mod h1:IjY9kBnxuLa5h4ONAb+uf7fkFe108xwiwyaP1qsLVeQ=
 github.com/lunar-bedrock/sctp v1.12.2-0.20261213055653-bf1bba54f4eb h1:P46wWg5iMdTWhmc74fWiCKfOO8RPzkfVoJuHhezkaRs=
 github.com/lunar-bedrock/sctp v1.12.2-0.20261213055653-bf1bba54f4eb/go.mod h1:+lrF9pgQonc0JWC3FU9pzFJAl33eJY24uf0chnDY/38=
-github.com/lunar-bedrock/turn/v6 v6.0.0-20261213182449-0896bbe69f22 h1:2hItihNwdyfw9grABhfcXbwoMrpudDV2obYw69yRJNU=
-github.com/lunar-bedrock/turn/v6 v6.0.0-20261213182449-0896bbe69f22/go.mod h1:O+uvimBvazEUhRu9jIhuDq8V52JzNXArnyXQDwFKtyo=
+github.com/lunar-bedrock/turn/v6 v6.0.0-20261213213509-5b27251cf78a h1:rQLyuq0xSgVjuO1bhoBxJfi++0rsN6e7CcJhiy0f1WY=
+github.com/lunar-bedrock/turn/v6 v6.0.0-20261213213509-5b27251cf78a/go.mod h1:O+uvimBvazEUhRu9jIhuDq8V52JzNXArnyXQDwFKtyo=
 github.com/lunar-bedrock/webrtc/v5 v5.0.0-20261213200412-3183ae15d5b9 h1:ULiTonhbcoB9STckaH7Tu2xT1cyIeNISXjD/70lA8BA=
 github.com/lunar-bedrock/webrtc/v5 v5.0.0-20261213200412-3183ae15d5b9/go.mod h1:Ah06+KpFlAU8kKr+Whd+X7DnqTAWbYxvJgjUWXssZj4=
 github.com/pion/datachannel v1.6.4 h1:yFynqnFQ2Z+R01+kJmcU6SAMemRst972ZjKJVtb8/4Y=
