@@ -87,14 +87,13 @@ fn unfinished_startup_without_an_exit_message_remains_recoverable() {
     assert_eq!(next.recovery.failed_backends(), [Backend::Vulkan]);
 }
 
-/// Delivers a renderer error through the installed policy and the application's exit systems.
-fn restart_after_render_error(
-    kind: bevy::render::error_handler::ErrorType,
+/// Runs an application until `fail` ends it with an error, then reads what the next launch would.
+fn restart_after_failure(
     presented: bool,
     explicit: bool,
+    saved_choice: bool,
+    fail: impl FnOnce(&mut App),
 ) -> launcher_host::renderer_startup::Recovery {
-    use bevy::render::error_handler::{RenderError, RenderErrorHandler};
-
     let dir = tempfile::tempdir().unwrap();
     let mut guard = StartupGuard::open(dir.path()).unwrap();
     guard
@@ -103,25 +102,21 @@ fn restart_after_render_error(
             ..pending_attempt(Backend::Dx12)
         })
         .unwrap();
+    let feedback = StartupPresentation::default();
     if presented {
         guard.presented().unwrap();
+        feedback.record_completed_frame();
     }
     let mut app = App::new();
-    app.init_resource::<StartupPresentation>();
+    app.insert_resource(feedback);
     render::install_error_policy(&mut app);
     install_guard(&mut app, guard);
+    if saved_choice {
+        install_choice_recovery(&mut app);
+    }
     crate::runtime::shutdown::TerminalCause::install(&mut app);
     app.add_systems(Update, crate::runtime::shutdown::exit_on_gpu_failure);
-    let handler = app.world().resource::<RenderErrorHandler>().0;
-    handler(
-        &RenderError {
-            ty: kind,
-            description: "driver failure".into(),
-            source: None,
-        },
-        app.world_mut(),
-        &mut bevy::ecs::world::World::new(),
-    );
+    fail(&mut app);
     app.update();
     assert!(app.should_exit().is_some_and(|exit| exit.is_error()));
     drop(app);
@@ -129,14 +124,33 @@ fn restart_after_render_error(
     StartupGuard::open(dir.path()).unwrap().recovery
 }
 
+/// Delivers a renderer error through the installed policy and the application's exit systems.
+fn restart_after_render_error(
+    kind: ErrorType,
+    presented: bool,
+    explicit: bool,
+    saved_choice: bool,
+) -> launcher_host::renderer_startup::Recovery {
+    use bevy::render::error_handler::{RenderError, RenderErrorHandler};
+
+    restart_after_failure(presented, explicit, saved_choice, |app| {
+        let handler = app.world().resource::<RenderErrorHandler>().0;
+        handler(
+            &RenderError {
+                ty: kind,
+                description: "driver failure".into(),
+                source: None,
+            },
+            app.world_mut(),
+            &mut bevy::ecs::world::World::new(),
+        );
+    })
+}
+
 /// A completed first frame must not make a later lost device look like a healthy renderer.
 #[test]
 fn device_loss_after_presentation_uses_another_api_on_restart() {
-    let recovery = restart_after_render_error(
-        bevy::render::error_handler::ErrorType::DeviceLost,
-        true,
-        false,
-    );
+    let recovery = restart_after_render_error(ErrorType::DeviceLost, true, false, false);
     assert_eq!(recovery.failed_backends(), [Backend::Dx12]);
     assert!(recovery.working.is_none());
     assert_eq!(
@@ -153,11 +167,7 @@ fn device_loss_after_presentation_uses_another_api_on_restart() {
 
 #[test]
 fn device_loss_before_presentation_survives_orderly_shutdown() {
-    let recovery = restart_after_render_error(
-        bevy::render::error_handler::ErrorType::DeviceLost,
-        false,
-        false,
-    );
+    let recovery = restart_after_render_error(ErrorType::DeviceLost, false, false, false);
     assert_eq!(recovery.failed_backends(), [Backend::Dx12]);
     assert!(recovery.working.is_none());
 }
@@ -174,10 +184,9 @@ fn device_loss_with_first_frame_feedback_keeps_the_api_excluded() {
     app.world()
         .resource::<StartupPresentation>()
         .record_completed_frame();
-    app.world_mut().resource_mut::<render::GpuFailure>().record(
-        bevy::render::error_handler::ErrorType::DeviceLost,
-        "driver failure",
-    );
+    app.world_mut()
+        .resource_mut::<render::GpuFailure>()
+        .record(ErrorType::DeviceLost, "driver failure");
     app.update();
     drop(app);
 
@@ -189,11 +198,7 @@ fn device_loss_with_first_frame_feedback_keeps_the_api_excluded() {
 
 #[test]
 fn device_loss_under_a_saved_api_uses_the_existing_video_fallback() {
-    let recovery = restart_after_render_error(
-        bevy::render::error_handler::ErrorType::DeviceLost,
-        true,
-        true,
-    );
+    let recovery = restart_after_render_error(ErrorType::DeviceLost, true, true, true);
     assert!(recovery.working.is_none());
     let (chosen, fallback) = with_video_fallback(
         false,
@@ -211,10 +216,9 @@ fn device_loss_under_a_saved_api_uses_the_existing_video_fallback() {
     assert_eq!(fallback.unwrap().requested, Backend::Dx12);
 }
 
+/// Automatic selection and an environment override keep their API after these errors.
 #[test]
 fn other_gpu_errors_do_not_exclude_a_graphics_api_on_restart() {
-    use bevy::render::error_handler::ErrorType;
-
     for kind in [
         ErrorType::OutOfMemory,
         ErrorType::Validation,
@@ -222,11 +226,53 @@ fn other_gpu_errors_do_not_exclude_a_graphics_api_on_restart() {
     ] {
         for presented in [false, true] {
             for explicit in [false, true] {
-                let recovery = restart_after_render_error(kind, presented, explicit);
+                let recovery = restart_after_render_error(kind, presented, explicit, false);
                 assert!(recovery.failed_backends().is_empty());
                 assert_eq!(recovery.crashed_choice(), None);
             }
         }
+    }
+}
+
+/// The driver compiles OpenGL shaders and configures the window after selection has succeeded.
+#[test]
+fn saved_choice_the_driver_rejects_falls_back_on_restart() {
+    for (kind, presented, rejected) in [
+        (ErrorType::Validation, false, true),
+        (ErrorType::Validation, true, false),
+        (ErrorType::Internal, false, true),
+        (ErrorType::Internal, true, true),
+        (ErrorType::OutOfMemory, false, false),
+        (ErrorType::OutOfMemory, true, false),
+    ] {
+        let recovery = restart_after_render_error(kind, presented, true, true);
+        assert_eq!(
+            recovery.crashed_choice(),
+            rejected.then_some(Backend::Dx12),
+            "{kind:?} presented: {presented}"
+        );
+        assert!(recovery.failed_backends().is_empty());
+    }
+}
+
+/// Acquiring a window that failed to configure panics on the render thread, which the app sees
+/// only as a bare error exit.
+#[test]
+fn saved_choice_falls_back_after_a_render_thread_panic_before_presentation() {
+    for (presented, session_failure, rejected) in [
+        (false, None, true),
+        (false, Some("network session failed"), false),
+        (true, None, false),
+    ] {
+        let recovery = restart_after_failure(presented, true, true, |app| {
+            app.insert_resource(FatalError(session_failure.map(str::to_owned)));
+            app.world_mut().write_message(AppExit::error());
+        });
+        assert_eq!(
+            recovery.crashed_choice(),
+            rejected.then_some(Backend::Dx12),
+            "presented: {presented}, session failure: {session_failure:?}"
+        );
     }
 }
 

@@ -19,9 +19,14 @@ impl GpuFailure {
         self.0.as_ref().map(|(_, description)| description.as_str())
     }
 
+    /// The category of the first failure.
+    pub fn kind(&self) -> Option<ErrorType> {
+        self.0.as_ref().map(|(kind, _)| *kind)
+    }
+
     /// Whether the first failure reported a lost device.
     pub fn is_device_lost(&self) -> bool {
-        matches!(self.0, Some((ErrorType::DeviceLost, _)))
+        self.kind() == Some(ErrorType::DeviceLost)
     }
 
     /// Keeps the first failure; Bevy repeats a stopped renderer's error every frame.
