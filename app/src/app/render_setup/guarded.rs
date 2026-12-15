@@ -152,16 +152,12 @@ pub(super) fn render_plugin(
                             native =
                                 bevy::tasks::block_on(instance.enumerate_adapters(flags(backend)));
                         }
+                        if windowed {
+                            draws_to_windows(&instance, &native)?;
+                        }
                         let mut found = Vec::new();
                         for adapter in native {
-                            let usable = meets_requirements(&adapter).and_then(|()| {
-                                if windowed {
-                                    draws_to_windows(&instance, &adapter)
-                                } else {
-                                    Ok(())
-                                }
-                            });
-                            if let Err(error) = usable {
+                            if let Err(error) = meets_requirements(&adapter) {
                                 failures.push(format!(
                                     "{} ({backend:?}): {error:#}",
                                     adapter.get_info().name
@@ -311,23 +307,29 @@ fn show_fallback_notice(
 /// Tracks presentation and device loss before cancelling controlled exits during teardown.
 fn install_guard(app: &mut App, guard: StartupGuard) {
     app.insert_resource(RendererGuard::new(guard))
-        .add_systems(Update, (mark_presented, record_device_loss).chain())
+        .add_systems(Update, (mark_presented, record_gpu_failure).chain())
         .add_systems(Last, cancel_on_exit.in_set(OnAppExitSystems));
 }
 
-/// Persists confirmed device loss before orderly shutdown clears a pending startup.
-fn record_device_loss(
+/// Persists confirmed device loss, or any failure that kept an explicit API from presenting,
+/// before orderly shutdown clears a pending startup.
+fn record_gpu_failure(
     failure: Option<Res<render::GpuFailure>>,
     mut guard: ResMut<RendererGuard>,
     mut recorded: Local<bool>,
 ) {
-    if *recorded || !failure.is_some_and(|failure| failure.is_device_lost()) {
+    let Some(failure) = failure.filter(|failure| !*recorded && failure.message().is_some()) else {
         return;
-    }
+    };
     *recorded = true;
-    if let Err(error) = guard.settled(StartupGuard::device_lost) {
+    let record = if failure.is_device_lost() {
+        StartupGuard::device_lost
+    } else {
+        StartupGuard::explicit_startup_failed
+    };
+    if let Err(error) = guard.settled(record) {
         log(format_args!(
-            "Renderer could not save device-loss recovery: {error:#}"
+            "Renderer could not save GPU failure recovery: {error:#}"
         ));
     }
 }

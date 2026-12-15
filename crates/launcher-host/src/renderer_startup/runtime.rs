@@ -35,6 +35,20 @@ impl StartupGuard {
         self.lock = None;
         Ok(())
     }
+
+    /// Excludes an explicit API whose renderer failed before its first presentation, so a saved
+    /// choice cannot repeat the failure. Automatic order and presented renderers are unchanged.
+    pub fn explicit_startup_failed(&mut self) -> Result<()> {
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|pending| pending.explicit)
+        {
+            self.device_lost()
+        } else {
+            Ok(())
+        }
+    }
 }
 
 #[cfg(test)]

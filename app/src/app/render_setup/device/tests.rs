@@ -125,13 +125,21 @@ fn dx12_retries_with_fxc_only_when_its_dxc_cannot_load() {
     assert!(!dxc_failed(Backend::Vulkan, &missing, &without_dxc));
 }
 
+/// Without a display connection EGL only offers off-screen configurations.
 #[cfg(target_os = "linux")]
 #[test]
-fn opengl_windows_require_native_rendering_and_window_surfaces() {
-    const EGL_PBUFFER_BIT: i32 = 0x0001;
-    assert!(check_window_config(1, EGL_WINDOW_BIT).is_ok());
-    assert!(check_window_config(1, EGL_WINDOW_BIT | EGL_PBUFFER_BIT).is_ok());
-    assert!(check_window_config(0, EGL_WINDOW_BIT).is_err());
-    assert!(check_window_config(1, EGL_PBUFFER_BIT).is_err());
-    assert!(check_window_config(0, EGL_PBUFFER_BIT).is_err());
+fn opengl_without_window_surfaces_is_rejected() {
+    let offscreen = instance(
+        Backend::Gl,
+        &WgpuSettings::default(),
+        wgpu::Dx12Compiler::Fxc,
+        None,
+    );
+    let adapters = bevy::tasks::block_on(offscreen.enumerate_adapters(wgpu::Backends::GL));
+    if adapters.is_empty() {
+        eprintln!("missing fixture: an EGL OpenGL driver");
+        return;
+    }
+    let error = draws_to_windows(&offscreen, &adapters).unwrap_err();
+    assert!(error.to_string().contains("cannot draw to windows"));
 }
