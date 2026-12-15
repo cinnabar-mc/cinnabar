@@ -753,9 +753,8 @@ order, and legacy GL preferences still read as Auto. OpenGL startup requires the
 view patch and awaits hardware verification. Android requires Vulkan.
 A saved Video choice that fails, or that crashed an earlier
 startup under the same setting, retries Auto without that API for the current launch and opens a
-menu notice naming both APIs and the reason, while WGPU_BACKEND stays strict. A GPU error before
-an explicit choice presents its first frame counts as such a crash, and a crashed choice is tried
-again when Auto finds no renderer. The startup log
+menu notice naming both APIs and the reason, while WGPU_BACKEND stays strict. A crashed choice
+is tried again, without a notice, when Auto finds no renderer. The startup log
 states the requested API, the API in use and why. Each API is enumerated under its own sentinel before eligible adapters are
 ranked by power preference, device type and platform backend order (Windows: DX12, then Vulkan, for every GPU vendor), with unclassified hardware
 ahead of software. Device failures advance through all candidates;

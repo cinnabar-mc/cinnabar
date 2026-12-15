@@ -125,7 +125,8 @@ fn dx12_retries_with_fxc_only_when_its_dxc_cannot_load() {
     assert!(!dxc_failed(Backend::Vulkan, &missing, &without_dxc));
 }
 
-/// Without a display connection EGL only offers off-screen configurations.
+/// Surfaceless EGL only offers off-screen configurations. Drivers without it open the default
+/// display instead, which can be window-capable.
 #[cfg(target_os = "linux")]
 #[test]
 fn opengl_without_window_surfaces_is_rejected() {
@@ -136,8 +137,20 @@ fn opengl_without_window_surfaces_is_rejected() {
         None,
     );
     let adapters = bevy::tasks::block_on(offscreen.enumerate_adapters(wgpu::Backends::GL));
-    if adapters.is_empty() {
-        eprintln!("missing fixture: an EGL OpenGL driver");
+    const EGL_EXTENSIONS: i32 = 0x3055;
+    // SAFETY: The adapter is only read while it is borrowed.
+    let surfaceless = adapters
+        .first()
+        .and_then(|adapter| unsafe { adapter.as_hal::<wgpu::hal::api::Gles>() })
+        .is_some_and(|adapter| {
+            let egl = adapter.adapter_context().egl_instance().unwrap();
+            let extensions = egl.query_string(None, EGL_EXTENSIONS).unwrap();
+            extensions
+                .to_string_lossy()
+                .contains("EGL_MESA_platform_surfaceless")
+        });
+    if !surfaceless {
+        eprintln!("missing fixture: a surfaceless EGL OpenGL driver");
         return;
     }
     let error = draws_to_windows(&offscreen, &adapters).unwrap_err();

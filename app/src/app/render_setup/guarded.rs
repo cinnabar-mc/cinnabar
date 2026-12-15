@@ -307,29 +307,23 @@ fn show_fallback_notice(
 /// Tracks presentation and device loss before cancelling controlled exits during teardown.
 fn install_guard(app: &mut App, guard: StartupGuard) {
     app.insert_resource(RendererGuard::new(guard))
-        .add_systems(Update, (mark_presented, record_gpu_failure).chain())
+        .add_systems(Update, (mark_presented, record_device_loss).chain())
         .add_systems(Last, cancel_on_exit.in_set(OnAppExitSystems));
 }
 
-/// Persists confirmed device loss, or any failure that kept an explicit API from presenting,
-/// before orderly shutdown clears a pending startup.
-fn record_gpu_failure(
+/// Persists confirmed device loss before orderly shutdown clears a pending startup.
+fn record_device_loss(
     failure: Option<Res<render::GpuFailure>>,
     mut guard: ResMut<RendererGuard>,
     mut recorded: Local<bool>,
 ) {
-    let Some(failure) = failure.filter(|failure| !*recorded && failure.message().is_some()) else {
+    if *recorded || !failure.is_some_and(|failure| failure.is_device_lost()) {
         return;
-    };
+    }
     *recorded = true;
-    let record = if failure.is_device_lost() {
-        StartupGuard::device_lost
-    } else {
-        StartupGuard::explicit_startup_failed
-    };
-    if let Err(error) = guard.settled(record) {
+    if let Err(error) = guard.settled(StartupGuard::device_lost) {
         log(format_args!(
-            "Renderer could not save GPU failure recovery: {error:#}"
+            "Renderer could not save device-loss recovery: {error:#}"
         ));
     }
 }

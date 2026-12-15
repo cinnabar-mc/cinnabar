@@ -211,26 +211,8 @@ fn device_loss_under_a_saved_api_uses_the_existing_video_fallback() {
     assert_eq!(fallback.unwrap().requested, Backend::Dx12);
 }
 
-/// An incompatible window reports its validation error after startup selection has succeeded.
 #[test]
-fn saved_api_that_never_presented_falls_back_on_restart() {
-    use bevy::render::error_handler::ErrorType;
-
-    for kind in [
-        ErrorType::OutOfMemory,
-        ErrorType::Validation,
-        ErrorType::Internal,
-    ] {
-        let failed = restart_after_render_error(kind, false, true);
-        assert_eq!(failed.crashed_choice(), Some(Backend::Dx12));
-        assert!(failed.failed_backends().is_empty());
-        let presented = restart_after_render_error(kind, true, true);
-        assert_eq!(presented.crashed_choice(), None);
-    }
-}
-
-#[test]
-fn other_gpu_errors_do_not_exclude_an_automatic_api_on_restart() {
+fn other_gpu_errors_do_not_exclude_a_graphics_api_on_restart() {
     use bevy::render::error_handler::ErrorType;
 
     for kind in [
