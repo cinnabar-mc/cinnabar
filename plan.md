@@ -2159,7 +2159,8 @@ the Android source on Play and sideloaded devices across API 26–35, with the s
 large font scales.
 Bootstrap windows initialize only the platform-preferred graphics API by default, preserving explicit `WGPU_BACKEND` overrides, so unused Windows Vulkan drivers are not loaded before setup can fall back to system dialogs. Affected Intel driver and dual-GPU acceptance remain incomplete.
 Desktop OpenGL is opt-in on Linux and Windows. It needs desktop GL 4.3 texture views and the
-same renderer capabilities as the other APIs. Integration awaits the wgpu release-branch pin.
+same renderer capabilities as the other APIs. The pinned wgpu fork supplies texture views,
+depth reads and distinct samplers for shared textures.
 Window presentation and in-world rendering on physical Linux and Windows GPUs remain unverified.
 Particle atlas updates scope dynamic tile staging as well as base allocation. A failed tile update drops its partial atlas, keeps the generation uncommitted and retries the base plus current patches after retirement. Repeated failures keep exponential backoff until both the base and tiles upload successfully. Low-memory desktop GPU acceptance remains incomplete.
 
