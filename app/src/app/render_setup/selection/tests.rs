@@ -446,6 +446,42 @@ fn video_choice_that_crashed_an_earlier_startup_goes_straight_to_auto() {
     assert_eq!((chosen, fallback), (Some(Backend::Dx12), None));
 }
 
+/// A GPU that only runs the crashed choice must not be locked out of the menu that changes it.
+#[test]
+fn crashed_video_choice_is_retried_when_auto_finds_no_renderer() {
+    for retry_succeeds in [true, false] {
+        let mut attempts = Vec::new();
+        let result = with_video_fallback(
+            false,
+            Some(Backend::Gl),
+            Some(Backend::Gl),
+            Platform::Windows.automatic_backends(),
+            |video, excluded| {
+                attempts.push((video, excluded.to_vec()));
+                match video {
+                    Some(api) if retry_succeeds => Ok(api),
+                    Some(_) => bail!("OpenGL rejected"),
+                    None => bail!("no DX12 or Vulkan driver"),
+                }
+            },
+        );
+        assert_eq!(
+            attempts,
+            [(None, vec![Backend::Gl]), (Some(Backend::Gl), vec![])]
+        );
+        match result {
+            Ok(selected) => assert_eq!(selected, (Backend::Gl, None)),
+            Err(error) => {
+                assert!(!retry_succeeds);
+                let error = format!("{error:#}");
+                assert!(
+                    error.contains("no DX12 or Vulkan driver") && error.contains("OpenGL rejected")
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn a_single_automatic_api_is_retried_even_after_it_crashed() {
     for platform in [Platform::Macos, Platform::Ios, Platform::Linux] {

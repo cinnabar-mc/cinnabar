@@ -89,8 +89,8 @@ impl Platform {
     pub const fn backends(self) -> &'static [Backend] {
         match self {
             Self::Windows => &[Backend::Dx12, Backend::Vulkan, Backend::Gl],
-            Self::Linux if cfg!(target_arch = "wasm32") => &[Backend::Vulkan],
-            Self::Linux | Self::Android => &[Backend::Vulkan, Backend::Gl],
+            Self::Linux => &[Backend::Vulkan],
+            Self::Android => &[Backend::Vulkan, Backend::Gl],
             Self::Macos | Self::Ios => &[Backend::Metal],
         }
     }

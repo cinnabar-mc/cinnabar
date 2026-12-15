@@ -154,7 +154,6 @@ fn gl_overrides_follow_platform_support_and_only_android_tries_gl_automatically(
         let defaults = platform.automatic_backends();
         let expected = match platform {
             Platform::Windows | Platform::Android => &[Backend::Gl][..],
-            Platform::Linux if !cfg!(target_arch = "wasm32") => &[Backend::Gl][..],
             _ => &[],
         };
         assert_eq!(

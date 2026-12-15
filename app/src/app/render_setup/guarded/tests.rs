@@ -221,9 +221,11 @@ fn other_gpu_errors_do_not_exclude_a_graphics_api_on_restart() {
         ErrorType::Internal,
     ] {
         for presented in [false, true] {
-            let recovery = restart_after_render_error(kind, presented, false);
-            assert!(recovery.failed_backends().is_empty());
-            assert_eq!(recovery.crashed_choice(), None);
+            for explicit in [false, true] {
+                let recovery = restart_after_render_error(kind, presented, explicit);
+                assert!(recovery.failed_backends().is_empty());
+                assert_eq!(recovery.crashed_choice(), None);
+            }
         }
     }
 }
