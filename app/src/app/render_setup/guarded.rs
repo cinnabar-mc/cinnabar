@@ -6,8 +6,8 @@ use std::{
 };
 
 use super::device::{
-    backends, draws_to_windows, dxc_failed, flags, force_fallback, identity, instance, log,
-    meets_requirements, request_device, requested_adapter_name,
+    backends, dxc_failed, flags, force_fallback, identity, instance, log, meets_requirements,
+    request_device, requested_adapter_name,
 };
 use super::selection::{
     Candidate, VideoFallback, eligible, probe_backend, rank, summary, try_candidates,
@@ -94,9 +94,6 @@ pub(super) fn render_plugin(
     let defaults = platform.automatic_backends();
     let requested_name = requested_adapter_name(&settings);
     let software = force_fallback(&settings);
-    let windowed = app
-        .world()
-        .contains_resource::<bevy::winit::DisplayHandleWrapper>();
     let crashed = guard.recovery.crashed_choice();
     let automatic = candidates(defaults, &supported, None, None, &[]);
     let ((creation, chosen), fallback) = with_video_fallback(
@@ -151,9 +148,6 @@ pub(super) fn render_plugin(
                             instance = create(wgpu::Dx12Compiler::Fxc);
                             native =
                                 bevy::tasks::block_on(instance.enumerate_adapters(flags(backend)));
-                        }
-                        if windowed {
-                            draws_to_windows(&instance, &native)?;
                         }
                         let mut found = Vec::new();
                         for adapter in native {

@@ -53,6 +53,7 @@ fn adapters_must_support_every_renderer_capability_and_storage_limit() {
 fn adapters_without_alternate_texture_views_are_not_candidates() {
     let view_formats = wgpu::DownlevelFlags::VIEW_FORMATS;
     assert!(REQUIRED_DOWNLEVEL_FLAGS.contains(view_formats));
+    // Keep every other capability, isolating the missing GL/GLES texture-view support.
     let adapter = capabilities(
         wgpu::DownlevelFlags::all() - view_formats,
         render::required_vertex_storage_buffers(),
@@ -123,40 +124,4 @@ fn dx12_retries_with_fxc_only_when_its_dxc_cannot_load() {
     let without_dxc = instance(Backend::Dx12, &settings, missing.clone(), None);
     assert!(dxc_failed(Backend::Dx12, &missing, &without_dxc));
     assert!(!dxc_failed(Backend::Vulkan, &missing, &without_dxc));
-}
-
-/// Surfaceless EGL only offers off-screen configurations. Drivers without it open the default
-/// display instead, which can be window-capable.
-#[cfg(target_os = "linux")]
-#[test]
-fn opengl_without_window_surfaces_is_rejected() {
-    let offscreen = instance(
-        Backend::Gl,
-        &WgpuSettings::default(),
-        wgpu::Dx12Compiler::Fxc,
-        None,
-    );
-    let adapters = bevy::tasks::block_on(offscreen.enumerate_adapters(wgpu::Backends::GL));
-    const EGL_EXTENSIONS: i32 = 0x3055;
-    // SAFETY: The adapter is only read while it is borrowed.
-    let surfaceless = adapters
-        .first()
-        .and_then(|adapter| unsafe { adapter.as_hal::<wgpu::hal::api::Gles>() })
-        .is_some_and(|adapter| {
-            adapter
-                .adapter_context()
-                .egl_instance()
-                .and_then(|egl| egl.query_string(None, EGL_EXTENSIONS).ok())
-                .is_some_and(|extensions| {
-                    extensions
-                        .to_string_lossy()
-                        .contains("EGL_MESA_platform_surfaceless")
-                })
-        });
-    if !surfaceless {
-        eprintln!("missing fixture: a surfaceless EGL OpenGL driver");
-        return;
-    }
-    let error = draws_to_windows(&offscreen, &adapters).unwrap_err();
-    assert!(error.to_string().contains("cannot draw to windows"));
 }

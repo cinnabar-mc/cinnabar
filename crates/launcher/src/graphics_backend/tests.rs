@@ -122,7 +122,7 @@ fn older_intel_windows_vulkan_rule_ends_at_the_known_working_driver() {
 }
 
 #[test]
-fn desktop_gl_is_explicit_and_other_platforms_reject_it() {
+fn windows_gl_is_explicit_and_other_platforms_reject_it() {
     for platform in [
         Platform::Windows,
         Platform::Linux,
@@ -134,7 +134,6 @@ fn desktop_gl_is_explicit_and_other_platforms_reject_it() {
         let defaults = platform.automatic_backends();
         let expected = match platform {
             Platform::Windows => &[Backend::Gl][..],
-            Platform::Linux if !cfg!(target_arch = "wasm32") => &[Backend::Gl][..],
             _ => &[],
         };
         assert!(!defaults.contains(&Backend::Gl));

@@ -455,13 +455,13 @@ fn crashed_video_choice_is_retried_when_auto_finds_no_renderer() {
             false,
             Some(Backend::Gl),
             Some(Backend::Gl),
-            Platform::Linux.automatic_backends(),
+            Platform::Windows.automatic_backends(),
             |video, excluded| {
                 attempts.push((video, excluded.to_vec()));
                 match video {
                     Some(api) if retry_succeeds => Ok(api),
                     Some(_) => bail!("OpenGL rejected"),
-                    None => bail!("no Vulkan driver"),
+                    None => bail!("no DX12 or Vulkan driver"),
                 }
             },
         );
@@ -474,7 +474,9 @@ fn crashed_video_choice_is_retried_when_auto_finds_no_renderer() {
             Err(error) => {
                 assert!(!retry_succeeds);
                 let error = format!("{error:#}");
-                assert!(error.contains("no Vulkan driver") && error.contains("OpenGL rejected"));
+                assert!(
+                    error.contains("no DX12 or Vulkan driver") && error.contains("OpenGL rejected")
+                );
             }
         }
     }

@@ -2160,10 +2160,11 @@ Java-only, child, non-owner), the Windows source against a current Store or Xbox
 the Android source on Play and sideloaded devices across API 26–35, with the setup screens at
 large font scales.
 Bootstrap windows initialize only the platform-preferred graphics API by default, preserving explicit `WGPU_BACKEND` overrides, so unused Windows Vulkan drivers are not loaded before setup can fall back to system dialogs. Affected Intel driver and dual-GPU acceptance remain incomplete.
-Desktop OpenGL is opt-in on Linux and Windows. It needs desktop GL 4.3 texture views and the
+OpenGL is opt-in on Windows. It needs desktop GL 4.3 texture views and the
 same renderer capabilities as the other APIs. The pinned wgpu fork supplies texture views,
 depth reads and distinct samplers for shared textures.
-Window presentation and in-world rendering on physical Linux and Windows GPUs remain unverified.
+Windows hardware presentation and in-world rendering remain unverified. Linux still uses Vulkan.
+[Linux OpenGL](https://github.com/cinnabar-mc/cinnabar/issues/3345) needs window surface recovery.
 Particle atlas updates scope dynamic tile staging as well as base allocation. A failed tile update drops its partial atlas, keeps the generation uncommitted and retries the base plus current patches after retirement. Repeated failures keep exponential backoff until both the base and tiles upload successfully. Low-memory desktop GPU acceptance remains incomplete.
 
 Menu launches validate required startup artwork before entering the event loop. Static interface preparation overlaps renderer setup. World CPU assets prepare after the first completed menu frame, while GPU owners and world pipelines prepare on workers during the idle menu. Vulkan persists its driver pipeline cache. Before joins are admitted, the retained local appearance and pending catalog results adopt the validated default skin when no player or catalog image was selected. Native launch latency and the first ten frames' hitch budgets still need hardware acceptance.

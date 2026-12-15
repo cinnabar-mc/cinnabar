@@ -748,13 +748,14 @@ executed locally. No existing completion entry is advanced.
 ## Graphics API startup recovery
 
 The shared backend policy, driver blocklist, crash sentinel and restart-only Video override
-are implemented. Linux and Windows offer OpenGL as an explicit choice. Auto keeps its existing
-order, and legacy GL preferences still read as Auto. OpenGL startup requires the wgpu texture
-view patch and awaits hardware verification. Android requires Vulkan.
-A saved Video choice that fails, or that crashed an earlier
-startup under the same setting, retries Auto without that API for the current launch and opens a
-menu notice naming both APIs and the reason, while WGPU_BACKEND stays strict. A crashed choice
-is tried again, without a notice, when Auto finds no renderer. The startup log
+are implemented. Windows offers OpenGL as an explicit choice. Auto tries DX12 then Vulkan.
+Legacy GL preferences still read as Auto. Windows OpenGL needs hardware verification.
+Linux and Android require Vulkan.
+If a saved Video choice fails or previously crashed under the same setting, startup tries
+Auto without that API when another API is available. If Auto selects a replacement,
+a menu notice names both APIs and explains the switch. If Auto finds no renderer,
+startup retries a previously crashed choice without showing a replacement notice.
+`WGPU_BACKEND` stays strict. The startup log
 states the requested API, the API in use and why. Each API is enumerated under its own sentinel before eligible adapters are
 ranked by power preference, device type and platform backend order (Windows: DX12, then Vulkan, for every GPU vendor), with unclassified hardware
 ahead of software. Device failures advance through all candidates;
