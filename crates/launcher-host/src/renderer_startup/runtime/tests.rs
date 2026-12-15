@@ -154,3 +154,35 @@ fn device_loss_after_controlled_shutdown_does_not_change_recovery() {
         Backend::Dx12
     );
 }
+
+#[test]
+fn failed_environment_override_preserves_video_crash_history() {
+    for saved in [None, Some(Backend::Vulkan)] {
+        for (presented, lost) in [(false, false), (false, true), (true, true)] {
+            let root = tempfile::tempdir().unwrap();
+            if let Some(backend) = saved {
+                let mut first = StartupGuard::open(root.path()).unwrap();
+                first.begin(attempt(backend, true)).unwrap();
+            }
+            let mut forced = StartupGuard::open(root.path()).unwrap();
+            forced.use_environment_override();
+            forced.begin(attempt(Backend::Gl, true)).unwrap();
+            if presented {
+                forced.presented().unwrap();
+            }
+            if lost {
+                forced.device_lost().unwrap();
+            }
+            drop(forced);
+
+            let mut next = StartupGuard::open(root.path()).unwrap();
+            assert_eq!(next.recovery.crashed_choice(), saved);
+            assert!(next.recovery.failed_backends().is_empty());
+            assert!(next.recovery.working.is_none());
+            next.begin(attempt(Backend::Vulkan, true)).unwrap();
+            drop(next);
+            let retry = StartupGuard::open(root.path()).unwrap();
+            assert_eq!(retry.recovery.crashed_choice(), Some(Backend::Vulkan));
+        }
+    }
+}

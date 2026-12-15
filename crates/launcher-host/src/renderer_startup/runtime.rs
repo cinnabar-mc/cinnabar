@@ -23,7 +23,7 @@ impl StartupGuard {
         {
             return Ok(());
         }
-        recovery.recover(&attempt);
+        recovery.recover_attempt(&attempt, self.environment_override);
         save(&self.root.join(CHOICE_FILE), &recovery)?;
         if self.pending.is_some() {
             fs::remove_file(self.root.join(SENTINEL_FILE))
