@@ -339,10 +339,9 @@ fn install_choice_recovery(app: &mut App) {
     );
 }
 
-/// Persists a saved choice the driver rejected, so the next launch falls back to Auto. Rejected
-/// shaders are internal errors at any time. Validation errors and panics count only before the
-/// first presentation, when they come from a window the driver cannot configure; a render thread
-/// panic arrives as an error exit without a recorded cause.
+/// Persists a saved choice the driver rejected, so the next launch falls back to Auto.
+/// A failed swap can still complete its GPU work during startup. Other validation errors and
+/// render-thread panics count only before the first completed frame.
 fn record_rejected_choice(
     mut exits: MessageReader<AppExit>,
     failure: Option<Res<render::GpuFailure>>,
@@ -353,9 +352,13 @@ fn record_rejected_choice(
     if !exits.read().any(AppExit::is_error) {
         return;
     }
-    let rejected = match failure.and_then(|failure| failure.kind()) {
+    let rejected = match failure.as_deref().and_then(render::GpuFailure::kind) {
         Some(ErrorType::Internal) => true,
-        Some(ErrorType::Validation) => !feedback.has_presented(),
+        Some(ErrorType::Validation) => {
+            !feedback.has_presented()
+                || (!feedback.is_complete()
+                    && failure.is_some_and(|failure| failure.presentation_failed()))
+        }
         Some(ErrorType::DeviceLost | ErrorType::OutOfMemory) => false,
         None => {
             !feedback.has_presented() && session_failure.is_none_or(|failure| failure.0.is_none())
