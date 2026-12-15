@@ -4,8 +4,8 @@ use super::*;
 
 impl StartupGuard {
     /// Excludes this session's API on restart, without changing newer settings or another
-    /// client's live startup. Call only for a confirmed device loss or a saved choice the
-    /// driver rejected.
+    /// client's live startup. Call only for a confirmed device loss or an API the driver
+    /// rejected.
     pub fn device_lost(&mut self) -> Result<()> {
         let _active = termination::active()?;
         let pending = self.pending.take();
