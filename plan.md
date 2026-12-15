@@ -1938,8 +1938,7 @@ interface and address filters read from the 26.30 client's libwebrtc network man
 each STUN server from one socket per address family, so a single local address that cannot reach
 the server no longer holds the offer; a family that resolves the server but cannot reach it still
 holds the offer for pion's 5 s STUN timeout. Lifeboat ignored connectivity checks from a host whose offer also listed many stopped
-bridges. Confirmed gaps: an IPv6 STUN server can still reflect a filtered MAC-derived (EUI-64)
-address as a server-reflexive candidate; deprecated IPv6 addresses are
+bridges. Confirmed gaps: deprecated IPv6 addresses are
 still gathered; and vanilla's cap on IPv6 networks per session is not applied because its
 configured value is unverified. A version-matched comparison against the host candidates a retail
 client offers is unverified, as are the Windows client's adapter rule and vanilla's
