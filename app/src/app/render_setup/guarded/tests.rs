@@ -89,6 +89,7 @@ fn unfinished_startup_without_an_exit_message_remains_recoverable() {
 
 /// Runs an application until `fail` ends it with an error, then reads what the next launch would.
 fn restart_after_failure(
+    backend: Backend,
     presented: bool,
     explicit: bool,
     saved_choice: bool,
@@ -96,10 +97,13 @@ fn restart_after_failure(
 ) -> launcher_host::renderer_startup::Recovery {
     let dir = tempfile::tempdir().unwrap();
     let mut guard = StartupGuard::open(dir.path()).unwrap();
+    if explicit && !saved_choice {
+        guard.use_environment_override();
+    }
     guard
         .begin(Attempt {
             explicit,
-            ..pending_attempt(Backend::Dx12)
+            ..pending_attempt(backend)
         })
         .unwrap();
     let feedback = StartupPresentation::default();
@@ -133,7 +137,7 @@ fn restart_after_render_error(
 ) -> launcher_host::renderer_startup::Recovery {
     use bevy::render::error_handler::{RenderError, RenderErrorHandler};
 
-    restart_after_failure(presented, explicit, saved_choice, |app| {
+    restart_after_failure(Backend::Dx12, presented, explicit, saved_choice, |app| {
         let handler = app.world().resource::<RenderErrorHandler>().0;
         handler(
             &RenderError {
@@ -255,6 +259,51 @@ fn saved_choice_the_driver_rejects_falls_back_on_restart() {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn failed_swap_rejects_saved_gl_even_if_the_gpu_finished_the_frame() {
+    use bevy::render::error_handler::{RenderError, RenderErrorHandler, WgpuErrorSource};
+    use wgpu::wgc::{error::ContextError, present::SurfaceError};
+
+    for (cause, frames, saved, rejected) in [
+        (SurfaceError::Invalid, 1, true, true),
+        (SurfaceError::Invalid, 1, false, false),
+        (SurfaceError::NothingToPresent, 1, true, false),
+        (
+            SurfaceError::Invalid,
+            StartupPresentation::REQUIRED_FRAMES,
+            true,
+            false,
+        ),
+    ] {
+        let recovery = restart_after_failure(Backend::Gl, false, true, saved, |app| {
+            let feedback = app.world().resource::<StartupPresentation>();
+            for _ in 0..frames {
+                feedback.record_completed_frame();
+            }
+            let handler = app.world().resource::<RenderErrorHandler>().0;
+            handler(
+                &RenderError {
+                    ty: ErrorType::Validation,
+                    description: "presentation failed".into(),
+                    source: Some(WgpuErrorSource::new(Box::new(ContextError {
+                        fn_ident: "Queue::present",
+                        label: String::new(),
+                        source: Box::new(cause),
+                    }))),
+                },
+                app.world_mut(),
+                &mut bevy::ecs::world::World::new(),
+            );
+        });
+        assert_eq!(recovery.crashed_choice(), rejected.then_some(Backend::Gl));
+        assert!(recovery.failed_backends().is_empty());
+        if rejected {
+            assert!(recovery.working.is_none());
+        }
+    }
+}
+
 /// Acquiring a window that failed to configure panics on the render thread, which the app sees
 /// only as a bare error exit.
 #[test]
@@ -264,7 +313,7 @@ fn saved_choice_falls_back_after_a_render_thread_panic_before_presentation() {
         (false, Some("network session failed"), false),
         (true, None, false),
     ] {
-        let recovery = restart_after_failure(presented, true, true, |app| {
+        let recovery = restart_after_failure(Backend::Dx12, presented, true, true, |app| {
             app.insert_resource(FatalError(session_failure.map(str::to_owned)));
             app.world_mut().write_message(AppExit::error());
         });
