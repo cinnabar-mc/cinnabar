@@ -27,7 +27,7 @@ use client_shell::ui_resources::UiRuntimeResource;
 mod offscreen;
 
 type SaveResult = Result<String, String>;
-type CaptureConsumer = Box<dyn FnOnce(&Image) + Send + Sync>;
+type CaptureConsumer = Box<dyn FnOnce(&ScreenshotCaptured) + Send + Sync>;
 
 /// Everything that wants this frame's pixels. Bevy silently drops a second capture of one
 /// window in a frame, so a single readback serves every consumer.
@@ -37,6 +37,15 @@ pub(crate) struct FrameCapture(Vec<CaptureConsumer>);
 impl FrameCapture {
     /// Queues a consumer of this frame's shared readback.
     pub(crate) fn request(&mut self, consumer: impl FnOnce(&Image) + Send + Sync + 'static) {
+        self.request_captured(move |captured| consumer(&captured.image));
+    }
+
+    /// Queues a consumer that also learns which frame the readback holds, which is later than
+    /// the requesting frame when the renderer could not capture right away.
+    pub(crate) fn request_captured(
+        &mut self,
+        consumer: impl FnOnce(&ScreenshotCaptured) + Send + Sync + 'static,
+    ) {
         self.0.push(Box::new(consumer));
     }
 
@@ -81,7 +90,7 @@ fn spawn_frame_capture(
         .spawn(screenshot)
         .observe(move |captured: On<ScreenshotCaptured>| {
             for consumer in consumers.drain(..) {
-                consumer(&captured.image);
+                consumer(captured.event());
             }
         });
 }
@@ -305,7 +314,11 @@ mod tests {
             true,
             Default::default(),
         );
-        capture.0.pop().unwrap()(&frame);
+        capture.0.pop().unwrap()(&ScreenshotCaptured {
+            entity: bevy::prelude::Entity::PLACEHOLDER,
+            frame_count: 0,
+            image: frame,
+        });
         let mut result = None;
         test_time::eventually("off-thread image encoding", || {
             result = receiver.try_recv().ok();

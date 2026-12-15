@@ -1066,7 +1066,7 @@ fn shade_cube(in: VertexOutput, sampled: vec4<f32>, uv_dx: vec2<f32>, uv_dy: vec
             in.material_flags,
             in.biome_record,
             in.local_position - quad_shape_normal(in.quad_shape) * 0.001,
-            in.world_position - in.local_position,
+            round(in.world_position - in.local_position),
         ).rgb;
     }
     let native_colour = native_cube_colour(
