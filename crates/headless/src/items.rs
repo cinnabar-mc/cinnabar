@@ -50,14 +50,18 @@ impl Items {
     }
 
     pub fn flush(&mut self, net: &NetworkHandle<usize>) -> Result<()> {
-        self.session
+        match self
+            .session
             .flush_inventory_send(self.start.elapsed().as_millis() as u64, |packet| {
                 net.send_inventory_packet(packet)
-            })
-            .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+            }) {
+            Ok(_) => {}
+            Err(PacketSendError::Full(_)) => return Ok(()),
+            Err(error) => bail!(error),
+        }
         if let Some((slot, packet)) = self
             .session
-            .pending_hotbar_packet(Some(self.mode))
+            .changed_held_equipment_packet(Some(self.mode))
             .map_err(|e| anyhow::anyhow!("{e:?}"))?
         {
             match net.send_hotbar_packet(packet) {
@@ -159,6 +163,26 @@ mod tests {
         ));
         assert_eq!(items.snapshot()["selected_hotbar_slot"], 1);
         assert!(items.session.pending_hotbar_selection().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn open_survives_a_full_queue_until_transport_accepts_it() -> Result<()> {
+        let (full, _receiver) = NetworkHandle::with_command_capacity(1);
+        let mut session = InventorySession::new(1);
+        session.publish_local_runtime_id(1, 42).unwrap();
+        assert!(session.publish_bootstrap_inventory(
+            None,
+            protocol::InventoryEvent::Authority(protocol::InventoryAuthority::Server)
+        ));
+        let mut items = Items::new(session, PlayerGameMode::Survival);
+        items.select(2, &full)?;
+        items.open()?;
+        items.flush(&full)?;
+        assert!(!items.session.ledger().screen_accepts_gestures());
+        let (empty, _receiver) = NetworkHandle::with_command_capacity(4);
+        items.flush(&empty)?;
+        assert!(items.session.ledger().screen_accepts_gestures());
         Ok(())
     }
 }

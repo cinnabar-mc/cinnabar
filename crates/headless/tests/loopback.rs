@@ -23,13 +23,18 @@ fn reconnect_after_held_input() {
         eprintln!("skipping loopback test without CINNABAR_HEADLESS_FIXTURE");
         return;
     };
+    let binary = std::path::Path::new(env!("CARGO_BIN_EXE_cinnabar-headless"));
+    if !binary.with_file_name("bedrock-core").try_exists().unwrap() {
+        eprintln!("skipping loopback test without sibling bedrock-core");
+        return;
+    }
     let runs = env::var("CINNABAR_HEADLESS_RECONNECTS").map_or(1, |n| n.parse::<u32>().unwrap());
     assert!(runs > 0);
     let root = tempfile::tempdir().unwrap();
     let endpoint = root.path().join("endpoint.json");
     let start = Instant::now();
     let mut process = Process(
-        Launch::new(env!("CARGO_BIN_EXE_cinnabar-headless"))
+        Launch::new(binary)
             .env("CINNABAR_USER_ROOT", root.path())
             .env(developer_control::ENDPOINT_ENV, &endpoint)
             .spawn()

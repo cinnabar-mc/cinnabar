@@ -1,7 +1,8 @@
 use crate::{items::Items, motion::Motion, terrain::Terrain};
 use anyhow::{Context, Result, bail, ensure};
 use client_session::{
-    NetworkConfig, NetworkControlEvent as Control, NetworkHandle, PreparedSession, WorldIngress,
+    BatchSendError, NetworkConfig, NetworkControlEvent as Control, NetworkHandle, PreparedSession,
+    WorldIngress,
 };
 use developer_control::protocol::Command as Request;
 use gameplay::movement::PhysicsCollisionRegistries;
@@ -176,10 +177,6 @@ impl Session {
             Request::InventoryOpen => {
                 items.open()?;
                 items.flush(net)?;
-                ensure!(
-                    items.session.ledger().screen_accepts_gestures(),
-                    "inventory unavailable"
-                );
                 reply = self.state();
             }
             Request::InventoryClose => {
@@ -202,6 +199,11 @@ impl Session {
         }
         self.network.flush_frame();
         Ok(reply)
+    }
+    pub fn inventory_ready(&self) -> bool {
+        self.items
+            .as_ref()
+            .is_some_and(|items| items.session.ledger().screen_accepts_gestures())
     }
     pub fn state(&self) -> Value {
         match &self.terrain {
@@ -315,6 +317,11 @@ impl Session {
         let items = self.items.as_mut().context("missing inventory")?;
         let session = &mut items.session;
         for _ in 0..256 {
+            match net.flush_latency_reply() {
+                Ok(()) => {}
+                Err(BatchSendError::Full) => break,
+                Err(error) => bail!("{error:?}"),
+            }
             let Ok(ingress) = net.world_events_mut().try_recv() else {
                 break;
             };

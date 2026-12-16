@@ -57,6 +57,11 @@ impl Controls {
             plan.text.is_none() && plan.pointer.is_none() && plan.wheel.is_none(),
             "screen input unsupported"
         );
+        if plan.release_control {
+            self.keys.clear();
+            self.look = None;
+            return Ok(());
+        }
         let mut keys = self.keys.clone();
         if plan.release_all {
             keys.clear();
@@ -68,7 +73,7 @@ impl Controls {
             keys.insert(key(control)?, None);
         }
         for control in &plan.tap {
-            keys.entry(key(control)?).or_insert(Some(plan.tap_frames));
+            keys.insert(key(control)?, Some(plan.tap_frames));
         }
         if let Some(mut look) = plan.look {
             if look.relative {
@@ -170,6 +175,46 @@ mod tests {
         )?;
         assert_eq!(controls.frame(&mut rotation)?.movement, [0.; 2]);
         assert!(!controls.driven());
+        Ok(())
+    }
+
+    #[test]
+    fn repeated_press_refreshes_frames_and_release_control_is_final() -> Result<()> {
+        let mut controls = Controls::default();
+        let mut rotation = [0., 0.];
+        let mut command = InputCommand {
+            press: vec!["key.forward".into()],
+            press_frames: Some(2),
+            ..Default::default()
+        };
+        controls.apply(&command, rotation)?;
+        controls.frame(&mut rotation)?;
+        controls.apply(&command, rotation)?;
+        controls.frame(&mut rotation)?;
+        assert!(controls.driven());
+        command.release_control = true;
+        controls.apply(&command, rotation)?;
+        assert!(!controls.driven());
+        Ok(())
+    }
+    #[test]
+    fn extreme_finite_turn_stays_finite() -> Result<()> {
+        let mut controls = Controls::default();
+        let mut rotation = [0., -3e38];
+        controls.apply(
+            &InputCommand {
+                look: Some(Look {
+                    yaw: 3e38,
+                    pitch: 0.,
+                    relative: false,
+                    frames: 1,
+                }),
+                ..Default::default()
+            },
+            rotation,
+        )?;
+        controls.frame(&mut rotation)?;
+        assert!(rotation[1].is_finite());
         Ok(())
     }
 }

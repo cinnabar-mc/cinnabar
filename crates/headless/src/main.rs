@@ -7,12 +7,17 @@ mod terrain;
 use anyhow::{Context, Result, bail, ensure};
 use developer_control::{
     protocol::{Command, InputCommand},
-    server::ControlServer,
+    server::{ControlServer, Reply},
 };
 use gameplay::movement::PhysicsCollisionRegistries;
 use serde_json::{Value, json};
 use session::Session;
-use std::{env, path::PathBuf, thread, time::Duration};
+use std::{
+    env,
+    path::PathBuf,
+    thread,
+    time::{Duration, Instant},
+};
 
 struct Client {
     physics: PhysicsCollisionRegistries,
@@ -83,23 +88,58 @@ fn main() -> Result<()> {
         failure: None,
     };
     let server = ControlServer::start(&endpoint)?;
+    let mut opening: Option<(Reply, Instant)> = None;
     loop {
         for pending in server.drain() {
             if matches!(pending.command, Command::Quit) {
                 pending.reply.send(Ok(json!({})));
                 return Ok(());
             }
-            pending.reply.send(
-                client
-                    .command(pending.command)
-                    .map_err(|e| format!("{e:#}")),
-            );
+            if matches!(
+                pending.command,
+                Command::InventoryClose | Command::Disconnect
+            ) && let Some((reply, _)) = opening.take()
+            {
+                reply.send(Err("inventory open cancelled".into()));
+            }
+            let open = matches!(pending.command, Command::InventoryOpen);
+            if open && opening.is_some() {
+                pending.reply.send(Err("inventory opening".into()));
+                continue;
+            }
+            let result = client
+                .command(pending.command)
+                .map_err(|e| format!("{e:#}"));
+            if open
+                && result.is_ok()
+                && !client
+                    .session
+                    .as_ref()
+                    .is_some_and(Session::inventory_ready)
+            {
+                opening = Some((pending.reply, Instant::now() + Duration::from_secs(5)));
+            } else {
+                pending.reply.send(result);
+            }
         }
         if let Some(session) = &mut client.session
             && let Err(error) = session.pump(&mut client.physics)
         {
             client.failure = Some(format!("{error:#}"));
             client.session = None;
+        }
+        if let Some((reply, deadline)) = opening.take() {
+            match client.session.as_ref() {
+                Some(session) if session.inventory_ready() => reply.send(Ok(session.state())),
+                Some(_) if Instant::now() < deadline => opening = Some((reply, deadline)),
+                _ => {
+                    client.session = None;
+                    client
+                        .failure
+                        .get_or_insert_with(|| "inventory unavailable".into());
+                    reply.send(Err("inventory unavailable".into()));
+                }
+            }
         }
         thread::sleep(Duration::from_millis(5));
     }

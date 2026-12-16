@@ -6,6 +6,7 @@ use gameplay::movement::PhysicsCollisionRegistries;
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 use protocol::{DimensionRange, LevelChunkEvent, LevelChunkMode, SubChunkResult, WorldEvent};
@@ -36,10 +37,19 @@ impl BlockIds for Palette {
     }
 }
 
+struct ColumnReplies {
+    pending: BTreeSet<i32>,
+    retired: bool,
+    deadline: Instant,
+}
+
+const MAX_QUEUED_COLUMNS: usize = 4096;
+
 pub struct Terrain {
     pub authority: WorldAuthority,
     requests: BTreeMap<ChunkKey, VecDeque<i32>>,
     order: VecDeque<ChunkKey>,
+    replies: BTreeMap<ChunkKey, ColumnReplies>,
     ids: Palette,
     pub motion: Motion,
     pub packs: usize,
@@ -72,6 +82,7 @@ impl Terrain {
             authority,
             requests: Default::default(),
             order: Default::default(),
+            replies: Default::default(),
             motion,
             packs,
         })
@@ -87,6 +98,13 @@ impl Terrain {
         let height = range.sub_chunk_count;
         if self.requests.remove(&key).is_some() {
             self.order.retain(|k| *k != key);
+        }
+        if let Some(replies) = self.replies.get_mut(&key) {
+            if replies.pending.is_empty() {
+                self.replies.remove(&key);
+            } else {
+                replies.retired = true;
+            }
         }
         if let LevelChunkMode::Inline { count } = event.mode {
             self.authority.commit_level_chunk(
@@ -112,7 +130,7 @@ impl Terrain {
 
     fn queue(&mut self, key: ChunkKey, ys: impl IntoIterator<Item = i32>) -> Result<()> {
         ensure!(
-            self.requests.contains_key(&key) || self.requests.len() < 4096,
+            self.requests.contains_key(&key) || self.requests.len() < MAX_QUEUED_COLUMNS,
             "terrain request backlog exceeded"
         );
         self.requests
@@ -129,10 +147,20 @@ impl Terrain {
         &mut self,
         mut send: impl FnMut(protocol::Packet) -> Result<(), PacketSendError>,
     ) -> Result<()> {
-        for _ in 0..16 {
-            let Some(&key) = self.order.front() else {
-                break;
-            };
+        let now = Instant::now();
+        if let Some((key, _)) = self.replies.iter().find(|(_, col)| now >= col.deadline) {
+            bail!("timed out waiting for terrain in {key:?}");
+        }
+        for _ in 0..self.order.len().min(16) {
+            let key = self.order[0];
+            if self.replies.get(&key).is_some_and(|col| col.retired) {
+                self.order.rotate_left(1);
+                continue;
+            }
+            ensure!(
+                self.replies.contains_key(&key) || self.replies.len() < MAX_QUEUED_COLUMNS,
+                "terrain reply backlog exceeded"
+            );
             let ys = self.requests.get_mut(&key).expect("queued request");
             let first = ys[0];
             let count = ys
@@ -147,7 +175,12 @@ impl Terrain {
             match send(packet) {
                 Ok(()) => {
                     self.order.pop_front();
-                    ys.drain(..count);
+                    let replies = self.replies.entry(key).or_insert_with(|| ColumnReplies {
+                        pending: BTreeSet::new(),
+                        retired: false,
+                        deadline: now + Duration::from_secs(5),
+                    });
+                    replies.pending.extend(ys.drain(..count));
                     if ys.is_empty() {
                         self.requests.remove(&key);
                     } else {
@@ -186,12 +219,31 @@ impl Terrain {
                 for entry in batch.entries {
                     let [x, y, z] = entry.position;
                     let key = SubChunkKey::new(batch.dimension, x, y, z);
-                    if self.authority.terrain().is_sub_chunk_loaded(key)
-                        || self
-                            .requests
-                            .get(&key.chunk())
-                            .is_some_and(|ys| ys.contains(&y))
+                    let column = key.chunk();
+                    let Some(replies) = self.replies.get_mut(&column) else {
+                        continue;
+                    };
+                    if !replies.pending.remove(&y) {
+                        continue;
+                    }
+                    let retired = replies.retired;
+                    let empty = replies.pending.is_empty();
+                    if !retired
+                        && matches!(
+                            entry.result,
+                            SubChunkResult::Unavailable(
+                                protocol::SubChunkUnavailable::ChunkNotFound
+                                    | protocol::SubChunkUnavailable::PlayerNotFound
+                            )
+                        )
                     {
+                        self.queue(column, [y])?;
+                        continue;
+                    }
+                    if empty && (retired || !self.requests.contains_key(&column)) {
+                        self.replies.remove(&column);
+                    }
+                    if retired || self.authority.terrain().is_sub_chunk_loaded(key) {
                         continue;
                     }
                     match entry.result {
@@ -205,13 +257,15 @@ impl Terrain {
                             self.authority.apply_all_air(key)?;
                         }
                         SubChunkResult::Unavailable(
-                            protocol::SubChunkUnavailable::ChunkNotFound
-                            | protocol::SubChunkUnavailable::PlayerNotFound,
+                            protocol::SubChunkUnavailable::YIndexOutOfBounds,
                         ) => {
-                            self.queue(key.chunk(), [y])?;
-                            continue;
+                            if self.authority.terrain().sub_chunk_ref(key).is_none() {
+                                self.authority.apply_all_air(key)?;
+                            }
                         }
-                        SubChunkResult::Unavailable(_) => continue,
+                        SubChunkResult::Unavailable(reason) => {
+                            bail!("section {key:?} unavailable: {reason:?}")
+                        }
                     }
                     self.authority.mark_sub_chunk_loaded(key)?;
                 }
@@ -533,12 +587,17 @@ mod tests {
         let mut terrain = fixture()?;
         let physics = registries()?;
         let key = SubChunkKey::new(0, 0, -1, 0);
+        terrain.queue(key.chunk(), [key.y])?;
+        terrain.dispatch(|_| Ok(()))?;
         for (result, known) in [
             (
                 SubChunkResult::Unavailable(SubChunkUnavailable::ChunkNotFound),
                 false,
             ),
-            (SubChunkResult::AllAir, true),
+            (
+                SubChunkResult::Unavailable(SubChunkUnavailable::YIndexOutOfBounds),
+                true,
+            ),
         ] {
             terrain.apply(
                 WorldEvent::SubChunks(SubChunkBatchEvent {
@@ -557,6 +616,107 @@ mod tests {
                 terrain.dispatch(|_| Ok(()))?;
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_retired_reply_cannot_complete_the_replacement() -> Result<()> {
+        let mut terrain = fixture()?;
+        let physics = registries()?;
+        let key = SubChunkKey::new(0, 0, -4, 0);
+        let reply = || {
+            WorldEvent::SubChunks(SubChunkBatchEvent {
+                dimension: 0,
+                entries: vec![SubChunkEntryEvent {
+                    position: [0, -4, 0],
+                    result: SubChunkResult::AllAir,
+                    diagnostics: None,
+                }],
+            })
+        };
+        let replacement = LevelChunkEvent {
+            mode: LevelChunkMode::LimitedRequests { highest: 1 },
+            ..column()
+        };
+        terrain.column(&replacement, &[])?;
+        terrain.dispatch(|_| Ok(()))?;
+        terrain.column(&replacement, &[])?;
+        terrain.dispatch(|_| Ok(()))?;
+        terrain.apply(reply(), &physics)?;
+        assert!(!terrain.authority.terrain().is_sub_chunk_loaded(key));
+        terrain.dispatch(|_| Ok(()))?;
+        terrain.apply(reply(), &physics)?;
+        assert!(terrain.authority.terrain().is_sub_chunk_loaded(key));
+        Ok(())
+    }
+
+    #[test]
+    fn unsolicited_air_cannot_load_an_unknown_section() -> Result<()> {
+        let mut terrain = fixture()?;
+        let physics = registries()?;
+        terrain.apply(
+            WorldEvent::SubChunks(SubChunkBatchEvent {
+                dimension: 0,
+                entries: vec![SubChunkEntryEvent {
+                    position: [0, -4, 0],
+                    result: SubChunkResult::AllAir,
+                    diagnostics: None,
+                }],
+            }),
+            &physics,
+        )?;
+        assert!(
+            !terrain
+                .authority
+                .terrain()
+                .is_sub_chunk_loaded(SubChunkKey::new(0, 0, -4, 0))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn an_unanswered_section_fails_the_fixture() -> Result<()> {
+        let mut terrain = fixture()?;
+        terrain.column(&column(), &[])?;
+        terrain.dispatch(|_| Ok(()))?;
+        terrain.replies.values_mut().next().unwrap().deadline = Instant::now();
+        assert!(terrain.dispatch(|_| Ok(())).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_custom_run_before_air_shifts_only_incoming_ids() {
+        let air = protocol::air_network_id(false);
+        let ids = Palette {
+            air,
+            remap: assets::SequentialIdRemap::new([(0, 1, 90000)]),
+        };
+        assert_eq!(ids.resolve(air + 1), ids.air());
+    }
+
+    #[test]
+    fn a_full_physics_queue_retains_the_unsent_input() -> Result<()> {
+        let mut terrain = fixture()?;
+        let physics = registries()?;
+        for x in -1..=1 {
+            for z in -1..=1 {
+                terrain.column(
+                    &LevelChunkEvent {
+                        x,
+                        z,
+                        mode: LevelChunkMode::LimitedRequests { highest: 0 },
+                        ..column()
+                    },
+                    &[],
+                )?;
+            }
+        }
+        let (full, _receiver) = NetworkHandle::with_command_capacity(1);
+        terrain.step(&physics, &full)?;
+        full.send_latency_reply(1).unwrap();
+        terrain.step(&physics, &full)?;
+        assert!(terrain.motion.ticker.has_unsent_inputs());
+        assert!(terrain.motion.ticker.physics_is_authorized());
         Ok(())
     }
 }

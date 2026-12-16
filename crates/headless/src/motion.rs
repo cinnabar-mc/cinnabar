@@ -1,9 +1,9 @@
 use crate::controls::Controls;
 use anyhow::{Result, ensure};
-use client_session::NetworkHandle;
+use client_session::{NetworkHandle, PacketSendError};
 use gameplay::movement::{
     LocalMovementEffectTimeline, LocalMovementSpeedAuthority, LocalPhysicsController,
-    LocomotionState, MovementTicker, PhysicsAuthorityGate, PhysicsFrameInput,
+    LocomotionState, MovementSendError, MovementTicker, PhysicsAuthorityGate, PhysicsFrameInput,
     PhysicsTickEvidenceContext, bootstrap::StartGamePhysics, flush_player_auth_inputs_guarded,
     send_movement_prediction_sync_for_actor,
 };
@@ -34,6 +34,8 @@ impl Motion {
         let mut physics = LocalPhysicsController::default();
         let mut effects = LocalMovementEffectTimeline::default();
         effects.begin_session(start.session_generation);
+        let mut speed = LocalMovementSpeedAuthority::default();
+        speed.begin_session(start.session_generation, 0);
         start
             .apply(
                 PhysicsAuthorityGate::ProductionEnabled,
@@ -49,7 +51,7 @@ impl Motion {
             locomotion: Default::default(),
             effects,
             controls: Default::default(),
-            speed: Default::default(),
+            speed,
             time: Duration::ZERO,
             air_drag: None,
         })
@@ -172,14 +174,41 @@ impl Motion {
             outbox_drops: self.ticker.dropped_tick_count(),
             free_camera_packet_count: self.ticker.sent_free_camera_packet_count(),
         };
-        flush_player_auth_inputs_guarded(
+        match flush_player_auth_inputs_guarded(
             &mut self.ticker,
             1,
             Some(context),
             |identity, packet, guard, _| net.send_physics_packet(identity, packet, guard),
-        )
-        .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        ) {
+            Ok(_) | Err(MovementSendError::Transport(PacketSendError::Full(_))) => {}
+            Err(error) => anyhow::bail!("{error:?}"),
+        }
         let _ = self.ticker.take_tick_evidence();
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn initial_actor_accepts_speed_updates() -> Result<()> {
+        let start = StartGamePhysics {
+            session_generation: 7,
+            position: [0.5, 1.62, 0.5],
+            rewind_history_size: 0,
+            base_game_version: Default::default(),
+            auto_fly: false,
+            collision_registry_complete: true,
+        };
+        let mut motion = Motion::new(&NetworkHandle::disconnected(), start, [0.; 2])?;
+        motion.speed.apply(
+            7,
+            1,
+            0,
+            client_world::MovementSpeedAttribute::unmodified(0.25),
+        );
+        assert_eq!(motion.speed.reported_current(), Some(0.25));
         Ok(())
     }
 }
