@@ -24,7 +24,8 @@ fn reconnect_after_held_input() {
         return;
     };
     let binary = std::path::Path::new(env!("CARGO_BIN_EXE_cinnabar-headless"));
-    if !binary.with_file_name("bedrock-core").try_exists().unwrap() {
+    let core = binary.with_file_name(format!("bedrock-core{}", env::consts::EXE_SUFFIX));
+    if !core.try_exists().unwrap() {
         eprintln!("skipping loopback test without sibling bedrock-core");
         return;
     }
