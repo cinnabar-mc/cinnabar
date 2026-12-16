@@ -5,7 +5,7 @@
 
 use bevy::{
     input::{ButtonState, keyboard::KeyboardInput},
-    prelude::{DetectChangesMut, Entity, Local, MessageReader, Mut, Query, Res, ResMut, With},
+    prelude::{Entity, Local, MessageReader, Query, Res, ResMut, With},
     window::{MonitorSelection, PrimaryWindow, Window, WindowMode},
 };
 use launcher::menu::settings_options::BindingId;
@@ -26,6 +26,7 @@ pub fn toggle_fullscreen_hotkey(
     mut settings: ResMut<RuntimeSettings>,
     mut menu: ResMut<MenuRuntime>,
     mut transition: Option<ResMut<FullscreenTransition>>,
+    native: Option<Res<NativeFullscreen>>,
 ) {
     let Ok((entity, mut window)) = windows.single_mut() else {
         keyboard.clear();
@@ -55,7 +56,9 @@ pub fn toggle_fullscreen_hotkey(
         transition
             .as_ref()
             .and_then(|transition| transition.requested())
-            .unwrap_or_else(|| is_fullscreen(&window))
+            .unwrap_or_else(|| {
+                is_fullscreen(&window) || native.is_some_and(|native| native.borderless)
+            })
     });
     set_fullscreen(&mut window, fullscreen, transition.as_deref_mut());
     record_fullscreen(&mut settings, fullscreen);
@@ -64,16 +67,18 @@ pub fn toggle_fullscreen_hotkey(
 
 /// Apply menu presses and retained settings before the UI publishes its next
 /// frame, so the checkbox and the native primary window always agree.
+#[cfg_attr(target_os = "macos", allow(clippy::too_many_arguments))]
 pub fn apply_runtime_fullscreen_setting(
-    mut windows: Query<&mut Window, With<PrimaryWindow>>,
+    mut windows: Query<(Entity, &mut Window), With<PrimaryWindow>>,
     mut settings: ResMut<RuntimeSettings>,
     mut menu: ResMut<MenuRuntime>,
     mut observed_generation: Local<u64>,
     mut transition: Option<ResMut<FullscreenTransition>>,
     feedback: Option<Res<StartupPresentation>>,
-    native: Option<Res<NativeFullscreen>>,
+    mut native: Option<ResMut<NativeFullscreen>>,
+    #[cfg(target_os = "macos")] _main_thread: bevy::ecs::system::NonSendMarker,
 ) {
-    let Ok(mut window) = windows.single_mut() else {
+    let Ok((_entity, mut window)) = windows.single_mut() else {
         return;
     };
     // A hidden capture window keeps its requested size and leaves the saved preference alone.
@@ -93,36 +98,40 @@ pub fn apply_runtime_fullscreen_setting(
             );
         }
     }
+    let mut fallback = NativeFullscreen::default();
+    let native = native.as_deref_mut().unwrap_or(&mut fallback);
     if let Some(transition) = transition.as_deref_mut() {
-        update_transition(
-            &mut window,
-            transition,
+        let fullscreen = is_fullscreen(&window) || native.borderless;
+        transition.update(
+            fullscreen,
             feedback.as_deref(),
-            native.and_then(|native| native.0),
+            native.settled,
+            |fullscreen| {
+                #[cfg(target_os = "macos")]
+                if (native.borderless || fullscreen && menu.prefers_borderless_fullscreen())
+                    && let Some(applied) =
+                        native::set_borderless(_entity, fullscreen, native.settled)
+                {
+                    if applied {
+                        native.borderless = fullscreen;
+                    }
+                    return applied;
+                }
+                let mode = window_mode(fullscreen);
+                if window.mode != mode {
+                    window.mode = mode;
+                }
+                true
+            },
         );
     }
     let fullscreen = transition
         .as_ref()
         .and_then(|transition| transition.requested())
-        .unwrap_or_else(|| is_fullscreen(&window));
+        .unwrap_or_else(|| is_fullscreen(&window) || native.borderless);
     record_fullscreen(&mut settings, fullscreen);
     *observed_generation = settings.user_settings_update().0;
     menu.sync_fullscreen(fullscreen);
-}
-
-/// Advances a guarded mode change. This runs every frame and rarely writes, and a changed window
-/// costs a full sync with the native one, so only a new mode marks the window changed.
-fn update_transition(
-    window: &mut Mut<Window>,
-    transition: &mut FullscreenTransition,
-    feedback: Option<&StartupPresentation>,
-    native: Option<bool>,
-) {
-    let mode = window.mode;
-    transition.update(window.bypass_change_detection(), feedback, native);
-    if window.mode != mode {
-        window.set_changed();
-    }
 }
 
 /// Reports the primary window's requested native mode.
@@ -171,18 +180,6 @@ mod tests {
     #[derive(Default, Resource)]
     struct WindowChanges(u32);
 
-    fn advance_transition(
-        mut windows: Query<&mut Window, With<PrimaryWindow>>,
-        mut transition: ResMut<FullscreenTransition>,
-    ) {
-        update_transition(
-            &mut windows.single_mut().unwrap(),
-            &mut transition,
-            None,
-            None,
-        );
-    }
-
     fn count_window_changes(
         changed: Query<(), (Changed<Window>, With<PrimaryWindow>)>,
         mut changes: ResMut<WindowChanges>,
@@ -194,8 +191,13 @@ mod tests {
     fn only_a_new_mode_from_a_transition_marks_the_window_changed() {
         let mut app = App::new();
         app.init_resource::<WindowChanges>()
+            .init_resource::<RuntimeSettings>()
             .init_resource::<FullscreenTransition>()
-            .add_systems(Update, (advance_transition, count_window_changes).chain());
+            .insert_resource(MenuRuntime::new(true, 2, "Fullscreen".into()))
+            .add_systems(
+                Update,
+                (apply_runtime_fullscreen_setting, count_window_changes).chain(),
+            );
         let window = app
             .world_mut()
             .spawn((Window::default(), PrimaryWindow))

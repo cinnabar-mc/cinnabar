@@ -9,7 +9,10 @@ use bevy::{
 
 /// The primary window's platform-confirmed fullscreen state; `None` while unknown or in transition.
 #[derive(Default, Resource)]
-pub struct NativeFullscreen(pub(super) Option<bool>);
+pub struct NativeFullscreen {
+    pub(super) settled: Option<bool>,
+    pub(super) borderless: bool,
+}
 
 /// Leaves the state untouched while no native window exists, as in headless adapters.
 pub(super) fn sample(
@@ -20,11 +23,48 @@ pub(super) fn sample(
     let Ok(entity) = windows.single() else {
         return;
     };
-    if let Some(state) = WINIT_WINDOWS
-        .with_borrow(|windows| windows.get_window(entity).map(|window| settled(window)))
-    {
-        native.0 = state;
+    if let Some((settled, borderless)) = WINIT_WINDOWS.with_borrow(|windows| {
+        windows.get_window(entity).map(|window| {
+            let borderless = is_borderless(window);
+            let settled = if borderless {
+                Some(true)
+            } else {
+                settled(window)
+            };
+            (settled, borderless)
+        })
+    }) {
+        native.settled = settled;
+        native.borderless = borderless;
     }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn is_borderless(_: &winit::window::Window) -> bool {
+    false
+}
+
+#[cfg(target_os = "macos")]
+fn is_borderless(window: &winit::window::Window) -> bool {
+    use winit::platform::macos::WindowExtMacOS;
+    window.simple_fullscreen()
+}
+
+/// Applies an in-place macOS transition when a native window exists.
+#[cfg(target_os = "macos")]
+pub(super) fn set_borderless(
+    entity: Entity,
+    fullscreen: bool,
+    settled: Option<bool>,
+) -> Option<bool> {
+    use winit::platform::macos::WindowExtMacOS;
+    WINIT_WINDOWS.with_borrow(|windows| {
+        let window = windows.get_window(entity)?;
+        if fullscreen && (settled != Some(false) || window.current_monitor().is_none()) {
+            return Some(false);
+        }
+        Some(window.set_simple_fullscreen(fullscreen))
+    })
 }
 
 /// Wayland reports the compositor's last configure and Windows applies requests synchronously.

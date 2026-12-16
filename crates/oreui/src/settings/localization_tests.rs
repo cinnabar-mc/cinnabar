@@ -9,7 +9,9 @@ use std::{collections::HashMap, sync::Arc};
 #[test]
 fn french_option_descriptions_precede_english_catalog_fallbacks() {
     let translate = |key: &str| match key {
-        "options.fullscreen.description" => Some(Arc::<str>::from("English fullscreen help")),
+        "options.borderlessFullscreen.description" => {
+            Some(Arc::<str>::from("English borderless fullscreen help"))
+        }
         _ => None,
     };
     for locale in ["fr_FR", "fr_CA", "en_US"] {
@@ -25,13 +27,19 @@ fn french_option_descriptions_precede_english_catalog_fallbacks() {
                 translate: &translate,
                 nested: false,
             };
-            let (_, description) = content.option_text(SettingId::FullScreen);
+            let (title, description) = content.option_text(SettingId::BorderlessFullscreen);
             let expected = if locale.starts_with("fr") {
-                "Activer ou désactiver l'affichage plein écran"
+                (
+                    "Plein écran sans bordure",
+                    "Restez sur le bureau actuel la prochaine fois que vous passez en plein écran.",
+                )
             } else {
-                "English fullscreen help"
+                (
+                    "Borderless Fullscreen",
+                    "English borderless fullscreen help",
+                )
             };
-            assert_eq!(description, expected, "{locale}");
+            assert_eq!((title.as_str(), description.as_str()), expected, "{locale}");
         });
     }
 }
