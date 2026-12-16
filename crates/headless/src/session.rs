@@ -41,6 +41,7 @@ pub struct Session {
     items: Option<Items>,
     identity: protocol::session_wire::SessionIdentity,
     chat_sequence: u64,
+    chat: std::collections::VecDeque<String>,
     _core: Core,
     _dir: tempfile::TempDir,
 }
@@ -104,12 +105,7 @@ impl Session {
                 let prep = pack_runtime::prepare_session_packs(handoff, data, 0);
                 let count = match &prep.admission {
                     resource_pack::PackAdmission::None => 0,
-                    resource_pack::PackAdmission::Validated(stack)
-                        if stack.rejections().is_empty() =>
-                    {
-                        stack.packs().len()
-                    }
-                    _ => return Some(Err("resource pack rejected".into())),
+                    resource_pack::PackAdmission::Validated(stack) => stack.packs().len(),
                 };
                 prep.prepare_application(
                     |_| {
@@ -132,6 +128,7 @@ impl Session {
             items: None,
             identity: Default::default(),
             chat_sequence: 0,
+            chat: Default::default(),
             next: Instant::now(),
             _core: core,
             _dir: dir,
@@ -172,9 +169,14 @@ impl Session {
                 reply = self.state();
             }
             Request::InventoryClose => {
-                items.session.ledger_mut().request_personal_close();
+                let ledger = items.session.ledger_mut();
+                if ledger.window_kind().is_some() {
+                    ledger.request_storage_close();
+                } else {
+                    ledger.request_personal_close();
+                }
                 items.flush(net)?;
-                reply = json!({"closed":true,"inventory":items.snapshot()});
+                reply = json!({"closed":!items.is_open(),"inventory":items.snapshot()});
             }
             Request::InventoryClick(click) => {
                 let id = items.click(click)?;
@@ -193,13 +195,14 @@ impl Session {
                 json!({
                     "session_active": true,
                     "in_world": true,
-                    "screens": if self.items.as_ref().is_some_and(|i| i.session.ledger().personal_inventory_desired_open()) {vec!["Inventory"]} else {vec!["Gameplay"]},
+                    "screens": if self.items.as_ref().is_some_and(Items::is_open) {vec!["Inventory"]} else {vec!["Gameplay"]},
                     "driven": t.motion.controls.driven(),
                     "feet": t.motion.physics.render_feet_position(),
                     "eye": t.motion.physics.render_eye_position(),
                     "rotation": {"yaw":t.motion.rotation[1],"pitch":t.motion.rotation[0]},
                     "inventory":self.items.as_ref().map(Items::snapshot),
-                    "server_position": t.motion.physics.network_position(),
+                    "server_position": t.authority.resolved_server_position().position,
+                    "chat":self.chat,
                     "tick": t.motion.ticker.sent_physics_packet_count(),
                     "grounded": t.motion.physics.state().is_some_and(|s|s.on_ground),
                     "packs": t.packs
@@ -304,7 +307,7 @@ impl Session {
             t.motion.sequence = ingress.identity().1;
             match ingress {
                 WorldIngress::LevelChunk { event, payload, .. } => {
-                    t.column(&event, &payload, net)?;
+                    t.column(&event, &payload)?;
                     net.record_level_chunk_consumed();
                 }
                 WorldIngress::Event(item) => {
@@ -335,17 +338,28 @@ impl Session {
                         {
                             session.retain_local_selected_equipment(t.motion.sequence, event);
                         }
-                        WorldEvent::ActorEffect(event)
-                            if Some(event.actor_runtime_id) == session.local_runtime_id() =>
-                        {
-                            t.motion
-                                .effects
-                                .apply(session.session_id(), t.motion.sequence, event);
+                        WorldEvent::Ui(event) => {
+                            let mut append = |text: &str| {
+                                if self.chat.len() == 16 {
+                                    self.chat.pop_front();
+                                }
+                                self.chat.push_back(text.chars().take(1024).collect());
+                            };
+                            match event {
+                                protocol::UiEvent::Text(text) => append(&text.message),
+                                protocol::UiEvent::RawText(raw) => append(&raw.text.message),
+                                protocol::UiEvent::CommandOutput(output) => {
+                                    for msg in output.messages.iter() {
+                                        append(&msg.message_id);
+                                    }
+                                }
+                                _ => {}
+                            }
                         }
                         WorldEvent::NetworkStackLatency(time) => net
                             .send_latency_reply(time)
                             .map_err(|e| anyhow::anyhow!("{e:?}"))?,
-                        event => t.apply(event, net, physics)?,
+                        event => t.apply(event, physics)?,
                     }
                 }
                 WorldIngress::FastTransferBarrier { .. } => bail!("transfer unsupported"),

@@ -19,7 +19,10 @@ with a numeric loopback address and port. Wait for `state` to report
 
 The client runs overworld terrain and movement simulation, accepts look and
 movement bindings, sends chat, selects hotbar slots and supports personal
-inventory open, click and close. State is a subset of the graphical snapshot.
+inventory open, click and close. The inventory snapshot reports a zero-based
+`selected_hotbar_slot`. State separates the last authoritative `server_position`
+from predicted feet and eye positions. Its `chat` list holds up to 16 recent
+messages or command message IDs, truncated to 1,024 characters each.
 A nonzero pack count reports admission only. There is no audio, window, camera,
 screenshot or recording output. Unsupported commands fail. A transfer, respawn
 or dimension change ends the session with an error.
@@ -28,3 +31,20 @@ Disconnect before reuse. The session, core process, input and world are dropped.
 Check for `session_active=false`, `in_world=false`, `driven=false` and no
 server position. A new session can reuse the registry and downloaded pack
 archives. Send `quit` to stop the process.
+
+## Reconnect check and timing
+
+Start an offline overworld fixture on an unused loopback port that accepts
+successive joins. Build the two executables above, then run the test with its
+address. The test skips when no address is configured.
+
+```sh
+export CINNABAR_HEADLESS_FIXTURE="127.0.0.1:$fixture_port"
+CINNABAR_HEADLESS_RECONNECTS=100 cargo test --locked --profile play \
+  -p cinnabar-headless --test loopback -- --nocapture
+```
+
+The cold measurement includes process startup. Each warm session reconnects,
+waits for the first physics tick, holds forward for at least six ticks, and
+disconnects with input still held. The test checks the idle snapshot and input
+state on rejoin. The default is one reconnect.

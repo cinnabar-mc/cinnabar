@@ -13,6 +13,7 @@ anyhow.workspace = true
 assets = { path = "../assets" }
 bridge = { path = "../bridge" }
 client-session = { path = "../client-session" }
+client-world = { path = "../client-world" }
 developer-control = { path = "../developer-control" }
 gameplay = { path = "../gameplay" }
 inventory = { path = "../inventory" }
@@ -25,6 +26,9 @@ sim = { path = "../sim" }
 simulation-clock = { path = "../simulation-clock" }
 tempfile = "3"
 world = { path = "../world" }
+
+[dev-dependencies]
+test-time = { path = "../test-time" }
 
 [lints]
 workspace = true

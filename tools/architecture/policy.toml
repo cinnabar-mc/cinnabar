@@ -381,7 +381,7 @@ forbidden_dependencies = ["asset-compiler", "bevy", "wgpu"]
 [[crates]]
 name = "cinnabar-headless"
 path = "crates/headless"
-allowed_dependencies = ["assets", "bridge", "client-session", "developer-control", "gameplay", "inventory", "pack-runtime", "protocol", "resource-pack", "semantic-input", "sim", "simulation-clock", "world"]
+allowed_dependencies = ["assets", "bridge", "client-session", "client-world", "developer-control", "gameplay", "inventory", "pack-runtime", "protocol", "resource-pack", "semantic-input", "sim", "simulation-clock", "test-time", "world"]
 forbidden_transitive_dependencies = ["app", "bevy", "bevy_*", "wgpu*", "winit", "render", "meshing", "client-audio", "client-ui"]
 
 # Control wire, auth and recording primitives shared by the client glue and controllers.

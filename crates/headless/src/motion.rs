@@ -4,8 +4,8 @@ use client_session::NetworkHandle;
 use gameplay::movement::{
     LocalMovementEffectTimeline, LocalMovementSpeedAuthority, LocalPhysicsController,
     LocomotionState, MovementTicker, PhysicsAuthorityGate, PhysicsFrameInput,
-    PhysicsTickEvidenceContext, ServerTeleportKind, bootstrap::StartGamePhysics,
-    flush_player_auth_inputs_guarded,
+    PhysicsTickEvidenceContext, bootstrap::StartGamePhysics, flush_player_auth_inputs_guarded,
+    send_movement_prediction_sync_for_actor,
 };
 use semantic_input::Action;
 use simulation_clock::TICK_DURATION;
@@ -21,6 +21,7 @@ pub struct Motion {
     pub controls: Controls,
     speed: LocalMovementSpeedAuthority,
     time: Duration,
+    air_drag: Option<f32>,
 }
 
 impl Motion {
@@ -50,24 +51,50 @@ impl Motion {
             controls: Default::default(),
             speed: Default::default(),
             time: Duration::ZERO,
+            air_drag: None,
         })
     }
-    pub fn anchor(&mut self, position: [f32; 3], grounded: bool, kind: Option<ServerTeleportKind>) {
-        let tick = self.ticker.next_tick().saturating_sub(1);
-        self.ticker.reanchor_surface_spawn(tick, position);
-        self.physics
-            .reanchor_network_position(position, tick, grounded);
-        if let Some(kind) = kind {
-            self.ticker.note_server_teleport(kind)
-        } else {
-            self.ticker.note_unmarked_local_move_player()
+    pub fn apply(
+        &mut self,
+        control: client_world::CommittedControlEvent,
+        world: &sim::PaletteWorld<'_>,
+    ) {
+        use client_world::CommittedControlEvent;
+        match control {
+            CommittedControlEvent::MovePlayer { movement, .. } => {
+                self.rotation = [movement.pitch, movement.yaw]
+            }
+            CommittedControlEvent::LocalMovementSpeed {
+                air_drag_modifier: Some(value),
+                ..
+            } if value.is_finite() => self.air_drag = Some(value),
+            _ => {}
         }
+        gameplay::committed_control::CommittedGameplayState {
+            session_generation: self.ticker.session_generation(),
+            movement: &mut self.ticker,
+            physics: &mut self.physics,
+            effects: &mut self.effects,
+            speed: &mut self.speed,
+            dimension: 0,
+            dimension_transfer_active: false,
+        }
+        .apply(control, world, |_| {});
     }
+
     pub fn step(
         &mut self,
         world: &sim::PaletteWorld<'_>,
+        authority: &client_world::WorldAuthority,
         net: &NetworkHandle<usize>,
     ) -> Result<()> {
+        ensure!(
+            self.ticker.physics_is_authorized(),
+            "lost physics authority"
+        );
+        if !self.ticker.can_advance_physics_frame() {
+            return self.flush(net);
+        }
         let actions = self.controls.frame(&mut self.rotation)?;
         let [pitch, yaw] = self.rotation;
         let v = sim::view_direction(pitch, yaw);
@@ -98,18 +125,30 @@ impl Motion {
             item_use_modifier: None,
             hold: None,
         };
-        self.locomotion.advance(
-            input,
-            &mut self.physics,
-            &mut self.ticker,
-            &mut self.effects,
-            &mut self.speed,
-            world,
-        );
         ensure!(
-            self.ticker.physics_is_authorized(),
+            self.locomotion.advance(
+                input,
+                &mut self.physics,
+                &mut self.ticker,
+                &mut self.effects,
+                &mut self.speed,
+                world,
+            ),
             "lost physics authority"
         );
+        self.flush(net)?;
+        let using_item = self.physics.live_using_item();
+        send_movement_prediction_sync_for_actor(
+            &mut self.physics,
+            || Some((authority.local_actor()?, authority.local_player_unique_id())),
+            self.air_drag,
+            self.speed.reported_current(),
+            Some(using_item),
+            |packet| net.send_movement_packet(packet).is_ok(),
+        );
+        Ok(())
+    }
+    fn flush(&mut self, net: &NetworkHandle<usize>) -> Result<()> {
         let context = PhysicsTickEvidenceContext {
             fifo_sequence: self.sequence,
             pose_generation: self.ticker.session_generation(),

@@ -1,11 +1,15 @@
 use crate::motion::Motion;
 use anyhow::{Result, bail, ensure};
-use assets::NetworkIdMode;
-use client_session::NetworkHandle;
+use client_session::{NetworkHandle, PacketSendError};
+use client_world::WorldAuthority;
 use gameplay::movement::PhysicsCollisionRegistries;
-use gameplay::movement::{ServerTeleportKind, reconcile_prediction_correction};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+
 use protocol::{DimensionRange, LevelChunkEvent, LevelChunkMode, SubChunkResult, WorldEvent};
-use world::{BlockIds, ChunkKey, ChunkStore, SubChunkKey};
+use world::{BlockIds, ChunkKey, SubChunkKey};
 
 pub fn registries() -> Result<PhysicsCollisionRegistries> {
     let bytes = assets::pinned_block_registry_bytes();
@@ -33,11 +37,9 @@ impl BlockIds for Palette {
 }
 
 pub struct Terrain {
-    store: ChunkStore,
+    pub authority: WorldAuthority,
+    requests: BTreeMap<ChunkKey, BTreeSet<i32>>,
     ids: Palette,
-    mode: NetworkIdMode,
-    range: DimensionRange,
-    id: u64,
     pub motion: Motion,
     pub packs: usize,
 }
@@ -54,135 +56,185 @@ impl Terrain {
             world.dimension == 0,
             "only overworld fixtures are supported"
         );
+        let air = world.air_network_id;
+        let position = world.player_position;
+        let mut authority = WorldAuthority::new(
+            world,
+            Arc::new(assets::RuntimeAssets::diagnostic()),
+            None,
+            position,
+            None,
+        );
+        authority.set_start_game_overworld_range(range);
         Ok(Self {
-            store: ChunkStore::new(),
-            ids: Palette {
-                air: world.air_network_id,
-                remap,
-            },
-            mode: if world.block_network_ids_are_hashes {
-                NetworkIdMode::Hashed
-            } else {
-                NetworkIdMode::Sequential
-            },
-            range,
-            id: world.local_player_runtime_id,
+            ids: Palette { air, remap },
+            authority,
+            requests: Default::default(),
             motion,
             packs,
         })
     }
-    pub fn column(
-        &mut self,
-        event: &LevelChunkEvent,
-        payload: &[u8],
-        net: &NetworkHandle<usize>,
-    ) -> Result<()> {
+    pub fn column(&mut self, event: &LevelChunkEvent, payload: &[u8]) -> Result<()> {
         let key = ChunkKey::new(event.dimension, event.x, event.z);
-        let base = self.range.base_sub_chunk_y;
-        let height = self.range.sub_chunk_count;
+        ensure!(key.dimension == 0, "unexpected column outside overworld");
+        let range = self
+            .authority
+            .admit_dimension_range(key.dimension)
+            .expect("overworld range");
+        let base = range.base_sub_chunk_y;
+        let height = range.sub_chunk_count;
+        self.requests.remove(&key);
         if let LevelChunkMode::Inline { count } = event.mode {
-            self.store
-                .apply_level_chunk(key, base, count, payload, &self.ids)?;
-            self.store.mark_chunk_loaded(key)?;
+            self.authority.commit_level_chunk(
+                key,
+                world::DecodedLevelChunk::decode(base, count, payload, &self.ids),
+            )?;
+            self.authority.mark_chunk_loaded(key)?;
             return Ok(());
         }
         let (count, _) = event.mode.requests(height).expect("handled inline column");
+        self.authority.detach_chunks(&BTreeSet::from([key]));
         for offset in count..height {
             let section =
                 SubChunkKey::new(key.dimension, key.x, base + i32::try_from(offset)?, key.z);
-            self.store.apply_request_mode_air(section)?;
-            self.store.mark_sub_chunk_loaded(section)?;
+            self.authority.apply_request_mode_air(section)?;
+            self.authority.mark_sub_chunk_loaded(section)?;
         }
         if count > 0 {
-            let packet =
-                protocol::request_sub_chunk_column(key.dimension, key.x, key.z, base, count)?;
-            net.send_movement_packet(packet)
-                .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+            self.queue(key, base..base + i32::try_from(count)?)?;
         }
         Ok(())
     }
-    pub fn apply(
+
+    fn queue(&mut self, key: ChunkKey, ys: impl IntoIterator<Item = i32>) -> Result<()> {
+        ensure!(
+            self.requests.contains_key(&key) || self.requests.len() < 4096,
+            "terrain request backlog exceeded"
+        );
+        self.requests.entry(key).or_default().extend(ys);
+        Ok(())
+    }
+
+    fn dispatch(
         &mut self,
-        event: WorldEvent,
-        net: &NetworkHandle<usize>,
-        physics: &PhysicsCollisionRegistries,
+        mut send: impl FnMut(protocol::Packet) -> Result<(), PacketSendError>,
     ) -> Result<()> {
+        for _ in 0..16 {
+            let Some(entry) = self.requests.first_entry() else {
+                break;
+            };
+            let key = *entry.key();
+            let packet = protocol::request_sub_chunks(
+                key.dimension,
+                [key.x, 0, key.z],
+                entry.get().iter().map(|&y| [key.x, y, key.z]),
+            )?;
+            match send(packet) {
+                Ok(()) => {
+                    entry.remove();
+                }
+                Err(PacketSendError::Full(_)) => break,
+                Err(e) => bail!(e),
+            }
+        }
+        Ok(())
+    }
+
+    fn update(&mut self, update: protocol::BlockUpdateEvent) -> Result<()> {
+        let [x, y, z] = update.position;
+        let key = SubChunkKey::new(update.dimension, x >> 4, y >> 4, z >> 4);
+        if self.authority.terrain().is_sub_chunk_loaded(key) {
+            self.authority.update_block(
+                key,
+                world::BlockUpdate {
+                    x: (x & 15) as u8,
+                    y: (y & 15) as u8,
+                    z: (z & 15) as u8,
+                    layer: update.layer.try_into()?,
+                    runtime_id: self.ids.resolve(update.network_id),
+                },
+                self.ids.air,
+            )?;
+        }
+        Ok(())
+    }
+    pub fn apply(&mut self, event: WorldEvent, physics: &PhysicsCollisionRegistries) -> Result<()> {
         match event {
-            WorldEvent::LevelChunk(event) => self.column(&event, &event.payload, net)?,
+            WorldEvent::LevelChunk(event) => self.column(&event, &event.payload)?,
             WorldEvent::SubChunks(batch) => {
                 for entry in batch.entries {
                     let [x, y, z] = entry.position;
                     let key = SubChunkKey::new(batch.dimension, x, y, z);
                     match entry.result {
                         SubChunkResult::Success { payload } => {
-                            self.store.apply_sub_chunk(key, &payload, &self.ids)?;
+                            self.authority.commit_sub_chunk(
+                                key,
+                                world::SubChunk::decode(&payload, &self.ids),
+                            )?;
                         }
                         SubChunkResult::AllAir => {
-                            self.store.apply_all_air(key)?;
+                            self.authority.apply_all_air(key)?;
+                        }
+                        SubChunkResult::Unavailable(
+                            protocol::SubChunkUnavailable::ChunkNotFound
+                            | protocol::SubChunkUnavailable::PlayerNotFound,
+                        ) => {
+                            if !self.authority.terrain().is_sub_chunk_loaded(key) {
+                                self.queue(key.chunk(), [y])?;
+                            }
+                            continue;
                         }
                         SubChunkResult::Unavailable(_) => continue,
                     }
-                    self.store.mark_sub_chunk_loaded(key)?;
+                    if let Some(ys) = self.requests.get_mut(&key.chunk()) {
+                        ys.remove(&y);
+                        if ys.is_empty() {
+                            self.requests.remove(&key.chunk());
+                        }
+                    }
+                    self.authority.mark_sub_chunk_loaded(key)?;
                 }
             }
             WorldEvent::BlockUpdates(updates) => {
                 for update in updates {
-                    let [x, y, z] = update.position;
-                    let key = SubChunkKey::new(update.dimension, x >> 4, y >> 4, z >> 4);
-                    if self.store.is_sub_chunk_loaded(key) {
-                        self.store.update_block(
-                            key,
-                            world::BlockUpdate {
-                                x: (x & 15) as u8,
-                                y: (y & 15) as u8,
-                                z: (z & 15) as u8,
-                                layer: update.layer.try_into()?,
-                                runtime_id: self.ids.resolve(update.network_id),
-                            },
-                            self.ids.air,
-                        )?;
-                    }
+                    self.update(update)?;
                 }
             }
-            WorldEvent::MovePlayer(m) if m.runtime_id == self.id => {
-                self.motion.rotation = [m.pitch, m.yaw];
-                if m.mode.is_rotation_only() {
-                    return Ok(());
+            WorldEvent::SyncedBlockUpdates(updates) => {
+                for update in updates {
+                    self.update(update.update)?;
                 }
-                self.motion.anchor(
-                    m.position,
-                    m.on_ground,
-                    m.teleported.then_some(ServerTeleportKind::MovePlayer),
-                );
             }
-            WorldEvent::PlayerMovementCorrection(m) if m.subject.is_player() => {
-                let world = sim::PaletteWorld::new(
-                    &self.store,
-                    physics.registry(self.mode),
-                    0,
-                    Default::default(),
-                )
-                .with_dimension_floor(self.range.base_sub_chunk_y * 16);
-                if let Some(outcome) = reconcile_prediction_correction(
-                    &mut self.motion.ticker,
-                    &mut self.motion.physics,
-                    m.position,
-                    m.tick,
-                    m.on_ground,
-                    m.delta,
-                    &world,
-                )
-                .map_err(|e| anyhow::anyhow!("{e:?}"))?
-                {
-                    self.motion
-                        .ticker
-                        .note_committed_correction_outcome(outcome);
+            WorldEvent::MovePlayer(movement) => {
+                let sequence = self.motion.sequence;
+                self.authority.apply_player_move(sequence, movement);
+                if movement.runtime_id == self.authority.local_player_runtime_id() {
+                    self.authority
+                        .commit_local_player_move(sequence, movement, None);
                 }
+            }
+            event @ (WorldEvent::PlayerMovementCorrection(_)
+            | WorldEvent::ActorMotion(_)
+            | WorldEvent::MovementEffect(_)
+            | WorldEvent::ActorEffect(_)
+            | WorldEvent::DimensionHeights(_)
+            | WorldEvent::Actor(_)) => {
+                self.authority
+                    .apply_ordered_event(event, Some(self.motion.sequence))
+                    .expect("ordered control event");
+                self.authority.take_committed_ui();
+                self.authority.take_committed_particles();
+                self.authority.take_committed_audio();
+                self.authority.take_committed_camera();
             }
             WorldEvent::ChangeDimension(_) | WorldEvent::Respawn(_) => {
                 bail!("world transition unsupported")
             }
             _ => {}
+        }
+        for control in self.authority.take_committed_controls() {
+            self.motion
+                .apply(control, &collision_world(&self.authority, physics));
         }
         Ok(())
     }
@@ -191,15 +243,24 @@ impl Terrain {
         physics: &PhysicsCollisionRegistries,
         net: &NetworkHandle<usize>,
     ) -> Result<()> {
-        let world = sim::PaletteWorld::new(
-            &self.store,
-            physics.registry(self.mode),
-            0,
-            Default::default(),
-        )
-        .with_dimension_floor(self.range.base_sub_chunk_y * 16);
-        self.motion.step(&world, net)
+        let world = collision_world(&self.authority, physics);
+        self.motion.step(&world, &self.authority, net)?;
+        self.dispatch(|packet| net.send_movement_packet(packet))
     }
+}
+
+fn collision_world<'a>(
+    authority: &'a WorldAuthority,
+    physics: &'a PhysicsCollisionRegistries,
+) -> sim::PaletteWorld<'a> {
+    let range = authority.dimension_range(0).expect("overworld range");
+    sim::PaletteWorld::new(
+        authority.terrain(),
+        physics.registry(authority.network_id_mode()),
+        0,
+        Default::default(),
+    )
+    .with_dimension_floor(range.base_sub_chunk_y * 16)
 }
 
 #[cfg(test)]
@@ -208,8 +269,7 @@ mod tests {
     use gameplay::movement::bootstrap::StartGamePhysics;
     use protocol::{SubChunkBatchEvent, SubChunkEntryEvent, SubChunkUnavailable};
 
-    #[test]
-    fn unavailable_sections_stay_unknown_until_air_is_confirmed() -> Result<()> {
+    fn fixture() -> Result<Terrain> {
         let network = NetworkHandle::disconnected();
         let start = StartGamePhysics {
             session_generation: 1,
@@ -220,18 +280,162 @@ mod tests {
             collision_registry_complete: true,
         };
         let motion = Motion::new(&network, start, [0.; 2])?;
-        let mut terrain = Terrain {
-            store: ChunkStore::new(),
-            ids: Palette {
-                air: 0,
-                remap: Default::default(),
+        Terrain::new(
+            protocol::WorldBootstrap {
+                local_player_unique_id: 1,
+                local_player_runtime_id: 1,
+                dimension: 0,
+                player_position: [0.5, 1.62, 0.5],
+                world_spawn_position: [0; 3],
+                air_network_id: 0,
+                block_network_ids_are_hashes: false,
             },
-            mode: NetworkIdMode::Sequential,
-            range: protocol::MODERN_OVERWORLD_RANGE,
-            id: 1,
             motion,
-            packs: 0,
-        };
+            protocol::MODERN_OVERWORLD_RANGE,
+            0,
+            Default::default(),
+        )
+    }
+
+    fn column() -> LevelChunkEvent {
+        LevelChunkEvent {
+            dimension: 0,
+            x: 0,
+            z: 0,
+            mode: LevelChunkMode::LimitlessRequests,
+            payload: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_fenced_frame_does_not_consume_an_input_edge() -> Result<()> {
+        let mut terrain = fixture()?;
+        let physics = registries()?;
+        let network = NetworkHandle::disconnected();
+        let motion = &mut terrain.motion;
+        motion.controls.apply(
+            &developer_control::protocol::InputCommand {
+                press: vec!["key.jump".into()],
+                press_frames: Some(1),
+                ..Default::default()
+            },
+            motion.rotation,
+        )?;
+        motion.ticker.set_control_fence_pending(true);
+        terrain.step(&physics, &network)?;
+        assert!(terrain.motion.controls.driven());
+        assert!(terrain.motion.ticker.physics_is_authorized());
+        terrain.motion.ticker.set_control_fence_pending(false);
+        assert!(terrain.motion.ticker.can_advance_physics_frame());
+        Ok(())
+    }
+
+    #[test]
+    fn column_requests_survive_backpressure_and_replace_stale_collision() -> Result<()> {
+        let mut terrain = fixture()?;
+        let physics = registries()?;
+        terrain.apply(
+            WorldEvent::DimensionHeights(vec![protocol::DimensionHeightDiagnostic {
+                name: Arc::from("minecraft:overworld"),
+                dimension: 0,
+                minimum_y: 0,
+                maximum_y: 256,
+                generator: 1,
+            }]),
+            &physics,
+        )?;
+        let key = SubChunkKey::new(0, 0, 0, 0);
+        terrain.authority.apply_all_air(key)?;
+        terrain.authority.mark_sub_chunk_loaded(key)?;
+        terrain.apply(
+            WorldEvent::SyncedBlockUpdates(vec![protocol::SyncedBlockUpdateEvent {
+                update: protocol::BlockUpdateEvent {
+                    dimension: 0,
+                    position: [0; 3],
+                    layer: 0,
+                    network_id: 12,
+                },
+                flags: 0,
+                sync: protocol::ActorBlockSyncMessage {
+                    actor_unique_id: 1,
+                    message: 0,
+                },
+            }]),
+            &physics,
+        )?;
+        assert_eq!(
+            terrain
+                .authority
+                .terrain()
+                .sub_chunk_ref(key)
+                .unwrap()
+                .runtime_id(0, 0, 0, 0),
+            Some(12)
+        );
+        terrain.column(&column(), &[])?;
+        assert!(!terrain.authority.terrain().is_sub_chunk_loaded(key));
+        assert!(terrain.authority.terrain().sub_chunk_ref(key).is_none());
+        terrain.dispatch(|packet| Err(PacketSendError::Full(packet)))?;
+        assert_eq!(terrain.requests[&key.chunk()], (0..16).collect());
+        let mut sent = 0;
+        terrain.dispatch(|_| {
+            sent += 1;
+            Ok(())
+        })?;
+        assert_eq!(sent, 1);
+        assert!(terrain.requests.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn stale_corrections_and_rotation_leave_the_last_server_position_intact() -> Result<()> {
+        let mut terrain = fixture()?;
+        let physics = registries()?;
+        for (tick, x) in [(10, 4.5), (9, 2.5)] {
+            terrain.motion.sequence += 1;
+            terrain.apply(
+                WorldEvent::PlayerMovementCorrection(protocol::PlayerMovementCorrectionEvent {
+                    subject: protocol::MovementCorrectionSubject::Player,
+                    tick,
+                    position: [x, 1.62, 0.5],
+                    on_ground: false,
+                    yaw: 0.,
+                    pitch: 0.,
+                    delta: [0.; 3],
+                    vehicle_angular_velocity: None,
+                }),
+                &physics,
+            )?;
+        }
+        terrain.motion.sequence += 1;
+        terrain.apply(
+            WorldEvent::MovePlayer(protocol::MovePlayerEvent {
+                runtime_id: 1,
+                position: [0.; 3],
+                mode: protocol::MovePlayerMode::Rotation,
+                pitch: 4.,
+                yaw: 16.,
+                head_yaw: 16.,
+                on_ground: true,
+                teleported: false,
+                source_tick: 11,
+                riding_runtime_id: 0,
+                teleport_cause: None,
+            }),
+            &physics,
+        )?;
+        assert_eq!(
+            terrain.authority.resolved_server_position().position,
+            [4.5, 1.62, 0.5]
+        );
+        assert_eq!(terrain.motion.rotation, [4., 16.]);
+        assert!(terrain.motion.physics.state().unwrap().on_ground);
+        Ok(())
+    }
+
+    #[test]
+    fn unavailable_sections_stay_unknown_until_air_is_confirmed() -> Result<()> {
+        let mut terrain = fixture()?;
         let physics = registries()?;
         let key = SubChunkKey::new(0, 0, -1, 0);
         for (result, known) in [
@@ -250,10 +454,10 @@ mod tests {
                         diagnostics: None,
                     }],
                 }),
-                &network,
                 &physics,
             )?;
-            assert_eq!(terrain.store.is_sub_chunk_loaded(key), known);
+            assert_eq!(terrain.authority.terrain().is_sub_chunk_loaded(key), known);
+            assert_eq!(terrain.requests.is_empty(), known);
         }
         Ok(())
     }

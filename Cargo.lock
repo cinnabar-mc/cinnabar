@@ -2408,6 +2408,7 @@ dependencies = [
  "assets",
  "bridge",
  "client-session",
+ "client-world",
  "developer-control",
  "gameplay",
  "inventory 0.3.5",
@@ -2419,6 +2420,7 @@ dependencies = [
  "sim",
  "simulation-clock",
  "tempfile",
+ "test-time",
  "world",
 ]
 

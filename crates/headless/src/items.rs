@@ -31,6 +31,15 @@ impl Items {
         );
         self.session
             .queue_local_hotbar_selection(slot - 1, Some(self.mode));
+        self.flush(net)
+    }
+
+    pub fn flush(&mut self, net: &NetworkHandle<usize>) -> Result<()> {
+        self.session
+            .flush_inventory_send(self.start.elapsed().as_millis() as u64, |packet| {
+                net.send_inventory_packet(packet)
+            })
+            .map_err(|e| anyhow::anyhow!("{e:?}"))?;
         if let Some((slot, packet)) = self
             .session
             .pending_hotbar_packet(Some(self.mode))
@@ -40,15 +49,6 @@ impl Items {
                 .map_err(|e| anyhow::anyhow!("{e:?}"))?;
             self.session.clear_pending_hotbar_selection(slot);
         }
-        Ok(())
-    }
-
-    pub fn flush(&mut self, net: &NetworkHandle<usize>) -> Result<()> {
-        self.session
-            .flush_inventory_send(self.start.elapsed().as_millis() as u64, |packet| {
-                net.send_inventory_packet(packet)
-            })
-            .map_err(|e| anyhow::anyhow!("{e:?}"))?;
         Ok(())
     }
 
@@ -94,15 +94,24 @@ impl Items {
             .map_err(|e| anyhow::anyhow!("{e:?}"))
     }
 
+    pub fn is_open(&self) -> bool {
+        let ledger = self.session.ledger();
+        ledger.personal_inventory_desired_open() || ledger.window_kind().is_some()
+    }
+
     pub fn snapshot(&self) -> Value {
         let ledger = self.session.ledger();
         let item = |stack: Option<&NetworkItemStack>| {
-            stack.filter(|s| s.count>0).map(|s| {
-            json!({"identifier":ledger.negotiated_item_entry(s.network_id).map(|e| e.identifier.as_ref()), "count":s.count})
-        })
+            stack.filter(|s| s.count > 0).map(|s| {
+                let identifier = ledger
+                    .negotiated_item_entry(s.network_id)
+                    .map(|e| e.identifier.as_ref());
+                json!({"identifier":identifier,"count":s.count})
+            })
         };
         json!({
-            "open":ledger.personal_inventory_desired_open(),
+            "open":self.is_open(),
+            "selected_hotbar_slot":self.session.selected_hotbar_slot(Some(self.mode)),
             "ready":ledger.screen_accepts_gestures(),
             "cursor":item(ledger.cursor_stack()),
             "pending_requests":ledger.pending_request_count(),

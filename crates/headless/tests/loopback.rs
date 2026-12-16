@@ -1,0 +1,89 @@
+use developer_control::{
+    client::Controller,
+    protocol::{Command, InputCommand},
+};
+use std::{
+    env,
+    process::{Child, Command as Launch},
+    time::{Duration, Instant},
+};
+
+struct Process(Child);
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn reconnect_after_held_input() {
+    let Ok(address) = env::var("CINNABAR_HEADLESS_FIXTURE") else {
+        eprintln!("skipping loopback test without CINNABAR_HEADLESS_FIXTURE");
+        return;
+    };
+    let runs = env::var("CINNABAR_HEADLESS_RECONNECTS").map_or(1, |n| n.parse::<u32>().unwrap());
+    assert!(runs > 0);
+    let root = tempfile::tempdir().unwrap();
+    let endpoint = root.path().join("endpoint.json");
+    let start = Instant::now();
+    let mut process = Process(
+        Launch::new(env!("CARGO_BIN_EXE_cinnabar-headless"))
+            .env("CINNABAR_USER_ROOT", root.path())
+            .env(developer_control::ENDPOINT_ENV, &endpoint)
+            .spawn()
+            .unwrap(),
+    );
+    let timeout = Duration::from_secs(60);
+    test_time::eventually_within(timeout, "developer endpoint", || {
+        assert!(process.0.try_wait().unwrap().is_none());
+        endpoint.exists()
+    });
+    let mut controller = Controller::connect(&endpoint).unwrap();
+    let mut call = |cmd| controller.call(&cmd, timeout).unwrap();
+    let mut warm = Duration::ZERO;
+    for cycle in 0..=runs {
+        let join = Instant::now();
+        call(Command::Connect {
+            address: address.clone(),
+            auth_cache: None,
+        });
+        test_time::eventually_within(timeout, "first physics tick", || {
+            let state = call(Command::State);
+            state["in_world"] == true && state["tick"].as_u64().is_some_and(|t| t > 0)
+        });
+        let state = call(Command::State);
+        assert_eq!(state["driven"], false);
+        assert!(state["server_position"].is_array());
+        let tick = state["tick"].as_u64().unwrap();
+        call(Command::Input(InputCommand {
+            hold: vec!["key.forward".into()],
+            ..Default::default()
+        }));
+        test_time::eventually("six more input ticks", || {
+            let state = call(Command::State);
+            state["driven"] == true && state["tick"].as_u64().is_some_and(|t| t >= tick + 6)
+        });
+        call(Command::Disconnect);
+        let state = call(Command::State);
+        for field in ["session_active", "in_world", "driven"] {
+            assert_eq!(state[field], false);
+        }
+        assert!(state["server_position"].is_null());
+        if cycle == 0 {
+            eprintln!("cold launch and session {:?}", start.elapsed());
+        } else {
+            warm += join.elapsed();
+        }
+    }
+    eprintln!("{runs} warm sessions, mean {:?}", warm / runs);
+    call(Command::Quit);
+    test_time::eventually("graceful exit", || {
+        process
+            .0
+            .try_wait()
+            .unwrap()
+            .is_some_and(|status| status.success())
+    });
+}
