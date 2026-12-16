@@ -1,0 +1,30 @@
+[package]
+name = "cinnabar-headless"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[package.metadata.cinnabar]
+reads = ["crates/assets/data/*"]
+
+[dependencies]
+anyhow.workspace = true
+assets = { path = "../assets" }
+bridge = { path = "../bridge" }
+client-session = { path = "../client-session" }
+developer-control = { path = "../developer-control" }
+gameplay = { path = "../gameplay" }
+inventory = { path = "../inventory" }
+pack-runtime = { path = "../pack-runtime" }
+protocol = { path = "../protocol" }
+resource-pack = { path = "../resource-pack" }
+semantic-input = { path = "../input" }
+serde_json = "1"
+sim = { path = "../sim" }
+simulation-clock = { path = "../simulation-clock" }
+tempfile = "3"
+world = { path = "../world" }
+
+[lints]
+workspace = true

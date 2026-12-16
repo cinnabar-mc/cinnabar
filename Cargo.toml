@@ -24,6 +24,7 @@ members = [
     "crates/client-extensions",
     "crates/gameplay",
     "crates/client-session",
+    "crates/headless",
     "crates/chunk-pipeline",
     "crates/pack-json",
     "crates/pack-compiler",

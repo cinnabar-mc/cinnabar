@@ -722,15 +722,10 @@ impl WorldStream {
         };
         self.record_required_level_chunk(&event);
         self.record_column_arrival(key, Instant::now());
-        let (count, has_authoritative_upper_air) = match event.mode {
-            LevelChunkMode::LimitedRequests { highest } => {
-                (usize::from(highest).min(range.sub_chunk_count), true)
-            }
-            LevelChunkMode::LimitlessRequests => (range.sub_chunk_count, false),
-            LevelChunkMode::Inline { .. } => {
-                unreachable!("inline LevelChunk packets are prepared on workers")
-            }
-        };
+        let (count, has_authoritative_upper_air) = event
+            .mode
+            .requests(range.sub_chunk_count)
+            .expect("inline LevelChunk packets are prepared on workers");
         let (biomes, block_entities) = decoded;
         let biome_dirty = {
             #[cfg(feature = "tracy")]

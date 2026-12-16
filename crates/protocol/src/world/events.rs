@@ -82,6 +82,18 @@ pub enum LevelChunkMode {
     LimitlessRequests,
 }
 
+impl LevelChunkMode {
+    /// Request count and whether sections above it are known air. Inline columns need no request.
+    #[must_use]
+    pub fn requests(self, height: usize) -> Option<(usize, bool)> {
+        match self {
+            Self::LimitedRequests { highest } => Some((usize::from(highest).min(height), true)),
+            Self::LimitlessRequests => Some((height, false)),
+            Self::Inline { .. } => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LevelChunkEvent {
     pub dimension: i32,
