@@ -89,7 +89,7 @@ fn unfinished_startup_without_an_exit_message_remains_recoverable() {
 
 /// Runs an application until `fail` ends it with an error, then reads what the next launch would.
 fn restart_after_failure(
-    backend: Backend,
+    (platform, backend): (Platform, Backend),
     presented: bool,
     explicit: bool,
     saved_choice: bool,
@@ -115,8 +115,8 @@ fn restart_after_failure(
     app.insert_resource(feedback);
     render::install_error_policy(&mut app);
     install_guard(&mut app, guard);
-    if saved_choice {
-        install_choice_recovery(&mut app);
+    if saved_choice || !explicit {
+        install_choice_recovery(&mut app, saved_choice.then_some(backend), platform);
     }
     crate::runtime::shutdown::TerminalCause::install(&mut app);
     app.add_systems(Update, crate::runtime::shutdown::exit_on_gpu_failure);
@@ -128,8 +128,11 @@ fn restart_after_failure(
     StartupGuard::open(dir.path()).unwrap().recovery
 }
 
+const WINDOWS_DX12: (Platform, Backend) = (Platform::Windows, Backend::Dx12);
+
 /// Delivers a renderer error through the installed policy and the application's exit systems.
 fn restart_after_render_error(
+    api: (Platform, Backend),
     kind: ErrorType,
     presented: bool,
     explicit: bool,
@@ -137,7 +140,7 @@ fn restart_after_render_error(
 ) -> launcher_host::renderer_startup::Recovery {
     use bevy::render::error_handler::{RenderError, RenderErrorHandler};
 
-    restart_after_failure(Backend::Dx12, presented, explicit, saved_choice, |app| {
+    restart_after_failure(api, presented, explicit, saved_choice, |app| {
         let handler = app.world().resource::<RenderErrorHandler>().0;
         handler(
             &RenderError {
@@ -154,7 +157,8 @@ fn restart_after_render_error(
 /// A completed first frame must not make a later lost device look like a healthy renderer.
 #[test]
 fn device_loss_after_presentation_uses_another_api_on_restart() {
-    let recovery = restart_after_render_error(ErrorType::DeviceLost, true, false, false);
+    let recovery =
+        restart_after_render_error(WINDOWS_DX12, ErrorType::DeviceLost, true, false, false);
     assert_eq!(recovery.failed_backends(), [Backend::Dx12]);
     assert!(recovery.working.is_none());
     assert_eq!(
@@ -171,7 +175,8 @@ fn device_loss_after_presentation_uses_another_api_on_restart() {
 
 #[test]
 fn device_loss_before_presentation_survives_orderly_shutdown() {
-    let recovery = restart_after_render_error(ErrorType::DeviceLost, false, false, false);
+    let recovery =
+        restart_after_render_error(WINDOWS_DX12, ErrorType::DeviceLost, false, false, false);
     assert_eq!(recovery.failed_backends(), [Backend::Dx12]);
     assert!(recovery.working.is_none());
 }
@@ -202,7 +207,8 @@ fn device_loss_with_first_frame_feedback_keeps_the_api_excluded() {
 
 #[test]
 fn device_loss_under_a_saved_api_uses_the_existing_video_fallback() {
-    let recovery = restart_after_render_error(ErrorType::DeviceLost, true, true, true);
+    let recovery =
+        restart_after_render_error(WINDOWS_DX12, ErrorType::DeviceLost, true, true, true);
     assert!(recovery.working.is_none());
     let (chosen, fallback) = with_video_fallback(
         false,
@@ -230,11 +236,28 @@ fn other_gpu_errors_do_not_exclude_a_graphics_api_on_restart() {
     ] {
         for presented in [false, true] {
             for explicit in [false, true] {
-                let recovery = restart_after_render_error(kind, presented, explicit, false);
+                let recovery =
+                    restart_after_render_error(WINDOWS_DX12, kind, presented, explicit, false);
                 assert!(recovery.failed_backends().is_empty());
                 assert_eq!(recovery.crashed_choice(), None);
             }
         }
+    }
+}
+
+/// Vulkan can create a device and still fail to configure the first Android window.
+#[test]
+fn android_auto_tries_gles_after_the_driver_rejects_the_first_vulkan_window() {
+    let vulkan = (Platform::Android, Backend::Vulkan);
+    let automatic = Platform::Android.automatic_backends();
+    for (presented, next) in [(false, &[Backend::Gl][..]), (true, automatic)] {
+        let recovery =
+            restart_after_render_error(vulkan, ErrorType::Validation, presented, false, false);
+        assert_eq!(
+            candidates(automatic, automatic, None, None, recovery.failed_backends()),
+            next,
+            "presented: {presented}"
+        );
     }
 }
 
@@ -249,7 +272,7 @@ fn saved_choice_the_driver_rejects_falls_back_on_restart() {
         (ErrorType::OutOfMemory, false, false),
         (ErrorType::OutOfMemory, true, false),
     ] {
-        let recovery = restart_after_render_error(kind, presented, true, true);
+        let recovery = restart_after_render_error(WINDOWS_DX12, kind, presented, true, true);
         assert_eq!(
             recovery.crashed_choice(),
             rejected.then_some(Backend::Dx12),
@@ -265,6 +288,7 @@ fn failed_swap_rejects_saved_gl_even_if_the_gpu_finished_the_frame() {
     use bevy::render::error_handler::{RenderError, RenderErrorHandler, WgpuErrorSource};
     use wgpu::wgc::{error::ContextError, present::SurfaceError};
 
+    let windows_gl = (Platform::Windows, Backend::Gl);
     for (cause, frames, saved, rejected) in [
         (SurfaceError::Invalid, 1, true, true),
         (SurfaceError::Invalid, 1, false, false),
@@ -276,7 +300,7 @@ fn failed_swap_rejects_saved_gl_even_if_the_gpu_finished_the_frame() {
             false,
         ),
     ] {
-        let recovery = restart_after_failure(Backend::Gl, false, true, saved, |app| {
+        let recovery = restart_after_failure(windows_gl, false, true, saved, |app| {
             let feedback = app.world().resource::<StartupPresentation>();
             for _ in 0..frames {
                 feedback.record_completed_frame();
@@ -313,7 +337,7 @@ fn saved_choice_falls_back_after_a_render_thread_panic_before_presentation() {
         (false, Some("network session failed"), false),
         (true, None, false),
     ] {
-        let recovery = restart_after_failure(Backend::Dx12, presented, true, true, |app| {
+        let recovery = restart_after_failure(WINDOWS_DX12, presented, true, true, |app| {
             app.insert_resource(FatalError(session_failure.map(str::to_owned)));
             app.world_mut().write_message(AppExit::error());
         });

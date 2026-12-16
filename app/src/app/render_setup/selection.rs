@@ -99,6 +99,22 @@ pub(super) fn with_recovery<T>(
     }
 }
 
+/// Tries APIs together so their adapters rank against each other, except on Android: a faulty EGL
+/// driver can end the process while it is probed, so each API waits until the earlier ones fail.
+pub(super) fn try_apis<T>(
+    platform: Platform,
+    order: &[Backend],
+    mut attempt: impl FnMut(&[Backend]) -> Result<T>,
+) -> Result<T> {
+    let (first, rest) = match platform {
+        Platform::Android => order.split_at(order.len().min(1)),
+        _ => (order, &[][..]),
+    };
+    rest.chunks(1).fold(attempt(first), |result, next| {
+        result.or_else(|_| attempt(next))
+    })
+}
+
 /// An enumerated adapter and the native resources needed to try it.
 pub(super) struct Candidate<T> {
     pub backend: Backend,

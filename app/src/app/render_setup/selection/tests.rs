@@ -350,6 +350,44 @@ fn excluded_vulkan_retries_once_when_gl_has_no_usable_adapter_or_device() {
 }
 
 #[test]
+fn android_leaves_gles_unprobed_while_vulkan_works() {
+    use Backend::{Dx12, Gl, Vulkan};
+    let android = Platform::Android;
+    for (platform, order, working, expected) in [
+        (android, vec![Vulkan, Gl], Some(Vulkan), vec![vec![Vulkan]]),
+        (
+            android,
+            vec![Vulkan, Gl],
+            Some(Gl),
+            vec![vec![Vulkan], vec![Gl]],
+        ),
+        (
+            android,
+            vec![Vulkan, Gl],
+            None,
+            vec![vec![Vulkan], vec![Gl]],
+        ),
+        (android, vec![], None, vec![vec![]]),
+        (
+            Platform::Windows,
+            vec![Dx12, Vulkan],
+            Some(Vulkan),
+            vec![vec![Dx12, Vulkan]],
+        ),
+    ] {
+        let mut probed = Vec::new();
+        let result = try_apis(platform, &order, |apis| {
+            probed.push(apis.to_vec());
+            working
+                .filter(|api| apis.contains(api))
+                .context("no usable adapter")
+        });
+        assert_eq!(probed, expected, "{platform:?} {working:?}");
+        assert_eq!(result.ok(), working);
+    }
+}
+
+#[test]
 fn working_fallback_and_explicit_selection_do_not_reset_exclusions() {
     for explicit in [false, true] {
         let root = tempfile::tempdir().unwrap();
@@ -484,12 +522,7 @@ fn crashed_video_choice_is_retried_when_auto_finds_no_renderer() {
 
 #[test]
 fn a_single_automatic_api_is_retried_even_after_it_crashed() {
-    for platform in [
-        Platform::Macos,
-        Platform::Ios,
-        Platform::Linux,
-        Platform::Android,
-    ] {
+    for platform in [Platform::Macos, Platform::Ios, Platform::Linux] {
         let only = platform.automatic_backends()[0];
         for (crashed, succeeds) in [(Some(only), true), (Some(only), false), (None, false)] {
             let mut attempts = Vec::new();

@@ -19,9 +19,11 @@ fn windows_defaults_to_dx12_then_vulkan() {
         Platform::Windows.automatic_backends(),
         [Backend::Dx12, Backend::Vulkan]
     );
-    for platform in [Platform::Linux, Platform::Android] {
-        assert_eq!(platform.automatic_backends(), [Backend::Vulkan]);
-    }
+    assert_eq!(Platform::Linux.automatic_backends(), [Backend::Vulkan]);
+    assert_eq!(
+        Platform::Android.automatic_backends(),
+        [Backend::Vulkan, Backend::Gl]
+    );
     assert_eq!(Platform::Macos.automatic_backends(), [Backend::Metal]);
 }
 
@@ -122,7 +124,16 @@ fn older_intel_windows_vulkan_rule_ends_at_the_known_working_driver() {
 }
 
 #[test]
-fn windows_gl_is_explicit_and_other_platforms_reject_it() {
+fn android_recovers_with_gles_after_vulkan_fails() {
+    let android = Platform::Android.automatic_backends();
+    assert_eq!(
+        candidates(android, android, None, None, &[Backend::Vulkan]),
+        [Backend::Gl]
+    );
+}
+
+#[test]
+fn gl_overrides_follow_platform_support_and_only_android_tries_gl_automatically() {
     for platform in [
         Platform::Windows,
         Platform::Linux,
@@ -133,10 +144,13 @@ fn windows_gl_is_explicit_and_other_platforms_reject_it() {
         let supported = platform.backends();
         let defaults = platform.automatic_backends();
         let expected = match platform {
-            Platform::Windows => &[Backend::Gl][..],
+            Platform::Windows | Platform::Android => &[Backend::Gl][..],
             _ => &[],
         };
-        assert!(!defaults.contains(&Backend::Gl));
+        assert_eq!(
+            defaults.contains(&Backend::Gl),
+            platform == Platform::Android
+        );
         assert_eq!(candidates(defaults, supported, None, None, &[]), defaults);
         assert_eq!(
             candidates(defaults, supported, None, Some(Backend::Gl), &[]),

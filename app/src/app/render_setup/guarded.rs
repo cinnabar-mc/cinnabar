@@ -10,7 +10,7 @@ use super::device::{
     request_device, requested_adapter_name,
 };
 use super::selection::{
-    Candidate, VideoFallback, eligible, probe_backend, rank, summary, try_candidates,
+    Candidate, VideoFallback, eligible, probe_backend, rank, summary, try_apis, try_candidates,
     with_recovery, with_video_fallback,
 };
 use crate::runtime::shutdown::FatalError;
@@ -121,9 +121,10 @@ pub(super) fn render_plugin(
                 log(format_args!(
                     "Renderer trying {order:?} (allowed {allowed:?}; excluded after renderer failures: {failed:?})"
                 ));
-                let mut adapters = Vec::new();
                 let mut failures = Vec::new();
-                for backend in order {
+                try_apis(platform, &order, |apis| {
+                let mut adapters = Vec::new();
+                for &backend in apis {
                     let found = probe_backend(guard, backend, explicit, || {
                         let compiler = dx12_shader_compiler.borrow().clone();
                         log(format_args!(
@@ -201,6 +202,7 @@ pub(super) fn render_plugin(
                     bevy::tasks::block_on(create_renderer(instance, adapter, &settings))
                         .map(|creation| (creation, backend))
                 })
+                })
                 .with_context(|| {
                     if failures.is_empty() {
                         "No compatible graphics adapter could be initialized".to_owned()
@@ -221,8 +223,8 @@ pub(super) fn render_plugin(
     install_guard(app, guard);
     if let Some(fallback) = fallback {
         install_notice(app, notice(&fallback, chosen, platform));
-    } else if environment.is_none() && video.is_some() {
-        install_choice_recovery(app);
+    } else if environment.is_none() {
+        install_choice_recovery(app, video, platform);
     }
     Ok(RenderPlugin {
         render_creation: creation,
@@ -329,8 +331,12 @@ fn record_device_loss(
     }
 }
 
-/// Watches a saved Video choice for driver failures that appear only after it was selected.
-fn install_choice_recovery(app: &mut App) {
+/// Watches a saved Video choice, or Auto on Android, for driver failures that appear only after
+/// selection. Auto elsewhere keeps its API unless the device is lost.
+fn install_choice_recovery(app: &mut App, video: Option<Backend>, platform: Platform) {
+    if video.is_none() && platform != Platform::Android {
+        return;
+    }
     app.add_systems(
         Last,
         record_rejected_choice
@@ -339,7 +345,7 @@ fn install_choice_recovery(app: &mut App) {
     );
 }
 
-/// Persists a saved choice the driver rejected, so the next launch falls back to Auto.
+/// Persists an API the driver rejected, so the next launch tries another.
 /// A failed swap can still complete its GPU work during startup. Other validation errors and
 /// render-thread panics count only before the first completed frame.
 fn record_rejected_choice(
