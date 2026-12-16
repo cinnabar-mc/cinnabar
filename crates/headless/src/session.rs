@@ -19,6 +19,20 @@ use std::{
 
 struct Core(Child);
 
+#[cfg(unix)]
+fn core_ready(dir: &Path) -> bool {
+    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+    // The core sets 0600 after listen. The socket path is visible as early as bind.
+    bridge::session_endpoint_path(dir)
+        .symlink_metadata()
+        .is_ok_and(|metadata| {
+            metadata.file_type().is_socket() && metadata.permissions().mode() & 0o777 == 0o600
+        })
+}
+
+#[cfg(not(unix))]
+use bridge::bridge_endpoint_exists as core_ready;
+
 impl Drop for Core {
     fn drop(&mut self) {
         drop(self.0.stdin.take());
@@ -69,7 +83,7 @@ impl Session {
                 .spawn()?,
         );
         let end = Instant::now() + bridge::CORE_START_TIMEOUT;
-        while !bridge::bridge_endpoint_exists(dir.path()) {
+        while !core_ready(dir.path()) {
             ensure!(core.0.try_wait()?.is_none(), "core exited before startup");
             ensure!(Instant::now() < end, "core startup timed out");
             thread::sleep(Duration::from_millis(5));
@@ -373,6 +387,27 @@ impl Session {
             net.advance_simulation(TICK_DURATION);
         }
         net.flush_frame();
+        Ok(())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::{
+        fs::{Permissions, set_permissions},
+        os::unix::{fs::PermissionsExt, net::UnixListener},
+    };
+
+    #[test]
+    fn socket_path_alone_does_not_publish_a_ready_core() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = bridge::session_endpoint_path(dir.path());
+        let _listener = UnixListener::bind(&path)?;
+        set_permissions(&path, Permissions::from_mode(0o700))?;
+        assert!(!core_ready(dir.path()));
+        set_permissions(&path, Permissions::from_mode(0o600))?;
+        assert!(core_ready(dir.path()));
         Ok(())
     }
 }
