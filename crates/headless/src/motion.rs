@@ -121,7 +121,13 @@ impl Motion {
             toggle_sprint: false,
             always_sprint: false,
             toggle_sneak: false,
-            facts: Default::default(),
+            facts: gameplay::movement::local_facts::LocalMovementFacts {
+                vertical_physics: sim::VerticalPhysics {
+                    air_drag_modifier: self.air_drag.map(f64::from),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
             item_use_modifier: None,
             hold: None,
         };

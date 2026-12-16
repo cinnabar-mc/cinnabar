@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, bail, ensure};
-use client_session::NetworkHandle;
+use client_session::{NetworkHandle, PacketSendError};
 use developer_control::protocol::{ClickButton, InventoryClick, InventoryContainer};
 use inventory::{
     InventorySession,
@@ -45,9 +45,13 @@ impl Items {
             .pending_hotbar_packet(Some(self.mode))
             .map_err(|e| anyhow::anyhow!("{e:?}"))?
         {
-            net.send_hotbar_packet(packet)
-                .map_err(|e| anyhow::anyhow!("{e:?}"))?;
-            self.session.clear_pending_hotbar_selection(slot);
+            match net.send_hotbar_packet(packet) {
+                Ok(()) => {
+                    self.session.clear_pending_hotbar_selection(slot);
+                }
+                Err(PacketSendError::Full(_)) => {}
+                Err(e) => bail!(e),
+            }
         }
         Ok(())
     }

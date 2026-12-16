@@ -4,7 +4,7 @@ use client_session::{NetworkHandle, PacketSendError};
 use client_world::WorldAuthority;
 use gameplay::movement::PhysicsCollisionRegistries;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     sync::Arc,
 };
 
@@ -38,7 +38,8 @@ impl BlockIds for Palette {
 
 pub struct Terrain {
     pub authority: WorldAuthority,
-    requests: BTreeMap<ChunkKey, BTreeSet<i32>>,
+    requests: BTreeMap<ChunkKey, VecDeque<i32>>,
+    order: VecDeque<ChunkKey>,
     ids: Palette,
     pub motion: Motion,
     pub packs: usize,
@@ -70,6 +71,7 @@ impl Terrain {
             ids: Palette { air, remap },
             authority,
             requests: Default::default(),
+            order: Default::default(),
             motion,
             packs,
         })
@@ -83,7 +85,9 @@ impl Terrain {
             .expect("overworld range");
         let base = range.base_sub_chunk_y;
         let height = range.sub_chunk_count;
-        self.requests.remove(&key);
+        if self.requests.remove(&key).is_some() {
+            self.order.retain(|k| *k != key);
+        }
         if let LevelChunkMode::Inline { count } = event.mode {
             self.authority.commit_level_chunk(
                 key,
@@ -111,7 +115,13 @@ impl Terrain {
             self.requests.contains_key(&key) || self.requests.len() < 4096,
             "terrain request backlog exceeded"
         );
-        self.requests.entry(key).or_default().extend(ys);
+        self.requests
+            .entry(key)
+            .or_insert_with(|| {
+                self.order.push_back(key);
+                VecDeque::new()
+            })
+            .extend(ys);
         Ok(())
     }
 
@@ -120,18 +130,29 @@ impl Terrain {
         mut send: impl FnMut(protocol::Packet) -> Result<(), PacketSendError>,
     ) -> Result<()> {
         for _ in 0..16 {
-            let Some(entry) = self.requests.first_entry() else {
+            let Some(&key) = self.order.front() else {
                 break;
             };
-            let key = *entry.key();
+            let ys = self.requests.get_mut(&key).expect("queued request");
+            let first = ys[0];
+            let count = ys
+                .iter()
+                .take_while(|y| i8::try_from(y.abs_diff(first)).is_ok())
+                .count();
             let packet = protocol::request_sub_chunks(
                 key.dimension,
-                [key.x, 0, key.z],
-                entry.get().iter().map(|&y| [key.x, y, key.z]),
+                [key.x, first, key.z],
+                ys.iter().take(count).map(|&y| [key.x, y, key.z]),
             )?;
             match send(packet) {
                 Ok(()) => {
-                    entry.remove();
+                    self.order.pop_front();
+                    ys.drain(..count);
+                    if ys.is_empty() {
+                        self.requests.remove(&key);
+                    } else {
+                        self.order.push_back(key);
+                    }
                 }
                 Err(PacketSendError::Full(_)) => break,
                 Err(e) => bail!(e),
@@ -165,6 +186,13 @@ impl Terrain {
                 for entry in batch.entries {
                     let [x, y, z] = entry.position;
                     let key = SubChunkKey::new(batch.dimension, x, y, z);
+                    if self
+                        .requests
+                        .get(&key.chunk())
+                        .is_some_and(|ys| ys.contains(&y))
+                    {
+                        continue;
+                    }
                     match entry.result {
                         SubChunkResult::Success { payload } => {
                             self.authority.commit_sub_chunk(
@@ -185,12 +213,6 @@ impl Terrain {
                             continue;
                         }
                         SubChunkResult::Unavailable(_) => continue,
-                    }
-                    if let Some(ys) = self.requests.get_mut(&key.chunk()) {
-                        ys.remove(&y);
-                        if ys.is_empty() {
-                            self.requests.remove(&key.chunk());
-                        }
                     }
                     self.authority.mark_sub_chunk_loaded(key)?;
                 }
@@ -375,8 +397,23 @@ mod tests {
         terrain.column(&column(), &[])?;
         assert!(!terrain.authority.terrain().is_sub_chunk_loaded(key));
         assert!(terrain.authority.terrain().sub_chunk_ref(key).is_none());
+        terrain.apply(
+            WorldEvent::SubChunks(SubChunkBatchEvent {
+                dimension: 0,
+                entries: vec![SubChunkEntryEvent {
+                    position: [0; 3],
+                    result: SubChunkResult::AllAir,
+                    diagnostics: None,
+                }],
+            }),
+            &physics,
+        )?;
+        assert!(!terrain.authority.terrain().is_sub_chunk_loaded(key));
         terrain.dispatch(|packet| Err(PacketSendError::Full(packet)))?;
-        assert_eq!(terrain.requests[&key.chunk()], (0..16).collect());
+        assert_eq!(
+            terrain.requests[&key.chunk()],
+            (0..16).collect::<VecDeque<_>>()
+        );
         let mut sent = 0;
         terrain.dispatch(|_| {
             sent += 1;
@@ -384,6 +421,29 @@ mod tests {
         })?;
         assert_eq!(sent, 1);
         assert!(terrain.requests.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn tall_columns_and_retries_yield_to_waiting_columns() -> Result<()> {
+        let mut terrain = fixture()?;
+        let last = ChunkKey::new(0, 16, 0);
+        for x in 0..17 {
+            terrain.queue(ChunkKey::new(0, x, 0), -4..252)?;
+        }
+        terrain.dispatch(|_| Ok(()))?;
+        assert_eq!(terrain.order.front(), Some(&last));
+        for x in 0..16 {
+            terrain.queue(ChunkKey::new(0, x, 0), [-4])?;
+        }
+        let mut sent = 0;
+        terrain.dispatch(|_| {
+            sent += 1;
+            Ok(())
+        })?;
+        assert_eq!(sent, 16);
+        assert_eq!(terrain.requests[&last], (124..252).collect::<VecDeque<_>>());
+        assert_eq!(terrain.requests[&ChunkKey::new(0, 0, 0)], [-4]);
         Ok(())
     }
 
@@ -458,6 +518,9 @@ mod tests {
             )?;
             assert_eq!(terrain.authority.terrain().is_sub_chunk_loaded(key), known);
             assert_eq!(terrain.requests.is_empty(), known);
+            if !known {
+                terrain.dispatch(|_| Ok(()))?;
+            }
         }
         Ok(())
     }
