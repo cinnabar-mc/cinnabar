@@ -186,10 +186,11 @@ impl Terrain {
                 for entry in batch.entries {
                     let [x, y, z] = entry.position;
                     let key = SubChunkKey::new(batch.dimension, x, y, z);
-                    if self
-                        .requests
-                        .get(&key.chunk())
-                        .is_some_and(|ys| ys.contains(&y))
+                    if self.authority.terrain().is_sub_chunk_loaded(key)
+                        || self
+                            .requests
+                            .get(&key.chunk())
+                            .is_some_and(|ys| ys.contains(&y))
                     {
                         continue;
                     }
@@ -207,9 +208,7 @@ impl Terrain {
                             protocol::SubChunkUnavailable::ChunkNotFound
                             | protocol::SubChunkUnavailable::PlayerNotFound,
                         ) => {
-                            if !self.authority.terrain().is_sub_chunk_loaded(key) {
-                                self.queue(key.chunk(), [y])?;
-                            }
+                            self.queue(key.chunk(), [y])?;
                             continue;
                         }
                         SubChunkResult::Unavailable(_) => continue,
@@ -421,6 +420,42 @@ mod tests {
         })?;
         assert_eq!(sent, 1);
         assert!(terrain.requests.is_empty());
+        terrain.column(
+            &LevelChunkEvent {
+                mode: LevelChunkMode::LimitedRequests { highest: 1 },
+                ..column()
+            },
+            &[],
+        )?;
+        terrain.apply(
+            WorldEvent::BlockUpdates(vec![protocol::BlockUpdateEvent {
+                dimension: 0,
+                position: [0, 32, 0],
+                layer: 0,
+                network_id: 12,
+            }]),
+            &physics,
+        )?;
+        terrain.apply(
+            WorldEvent::SubChunks(SubChunkBatchEvent {
+                dimension: 0,
+                entries: vec![SubChunkEntryEvent {
+                    position: [0, 2, 0],
+                    result: SubChunkResult::AllAir,
+                    diagnostics: None,
+                }],
+            }),
+            &physics,
+        )?;
+        assert_eq!(
+            terrain
+                .authority
+                .terrain()
+                .sub_chunk_ref(SubChunkKey::new(0, 0, 2, 0))
+                .unwrap()
+                .runtime_id(0, 0, 0, 0),
+            Some(12)
+        );
         Ok(())
     }
 

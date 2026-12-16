@@ -64,6 +64,9 @@ impl Motion {
             CommittedControlEvent::MovePlayer { movement, .. } => {
                 self.rotation = [movement.pitch, movement.yaw]
             }
+            CommittedControlEvent::LocalMovementFlags {
+                replacement: true, ..
+            } => self.air_drag = None,
             CommittedControlEvent::LocalMovementSpeed {
                 air_drag_modifier: Some(value),
                 ..

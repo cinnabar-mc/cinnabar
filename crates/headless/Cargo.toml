@@ -28,6 +28,7 @@ tempfile = "3"
 world = { path = "../world" }
 
 [dev-dependencies]
+client-session = { path = "../client-session", features = ["test-support"] }
 test-time = { path = "../test-time" }
 
 [lints]

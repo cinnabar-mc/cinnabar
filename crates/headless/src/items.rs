@@ -29,9 +29,24 @@ impl Items {
             (1..=protocol::HOTBAR_SLOT_COUNT).contains(&slot),
             "invalid hotbar slot"
         );
+        let target = slot - 1;
+        if self.session.selected_hotbar_slot(Some(self.mode)) == Some(target) {
+            return Ok(());
+        }
+        let packet = self
+            .session
+            .hotbar_packet(target)
+            .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        let ready = packet.is_some();
+        if let Some(packet) = packet {
+            net.send_hotbar_packet(packet)?;
+        }
         self.session
-            .queue_local_hotbar_selection(slot - 1, Some(self.mode));
-        self.flush(net)
+            .queue_local_hotbar_selection(target, Some(self.mode));
+        if ready {
+            self.session.clear_pending_hotbar_selection(target);
+        }
+        Ok(())
     }
 
     pub fn flush(&mut self, net: &NetworkHandle<usize>) -> Result<()> {
@@ -123,5 +138,27 @@ impl Items {
             "armor":(0..protocol::ARMOR_SLOTS).map(|i| item(ledger.target_stack(InventoryTarget::Armor(i)))).collect::<Vec<_>>(),
             "offhand":item(ledger.target_stack(InventoryTarget::Offhand)),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rejected_hotbar_command_does_not_leave_a_prediction() -> Result<()> {
+        let (net, _receiver) = NetworkHandle::with_command_capacity(1);
+        let mut session = InventorySession::new(1);
+        session.publish_local_runtime_id(1, 42).unwrap();
+        let mut items = Items::new(session, PlayerGameMode::Survival);
+        items.select(2, &net)?;
+        let err = items.select(3, &net).unwrap_err();
+        assert!(matches!(
+            err.downcast_ref::<PacketSendError>(),
+            Some(PacketSendError::Full(_))
+        ));
+        assert_eq!(items.snapshot()["selected_hotbar_slot"], 1);
+        assert!(items.session.pending_hotbar_selection().is_none());
+        Ok(())
     }
 }
