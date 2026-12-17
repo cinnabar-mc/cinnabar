@@ -180,9 +180,11 @@ pub(super) fn recommendation(goal: Goal, readings: &[Reading]) -> ResultSummary 
             qualifying,
             target.is_some_and(|fps| display_limited(after, fps)),
         ) {
-            (Some(_), true) => "Client cadence met the target. Last refresh reading was below it.",
+            (Some(_), true) => {
+                "Client cadence met the target. This profile reported lower refresh."
+            }
             (Some(_), false) => "Target cadence met in this run.",
-            (None, true) => "Target missed. Last refresh reading was below it.",
+            (None, true) => "Target missed. This profile reported refresh below the target.",
             (None, false) => "The tested profiles fell short of the target cadence.",
         },
         Goal::BatterySaver => {

@@ -32,15 +32,20 @@ fn stable_goal_uses_the_highest_resolution_that_meets_average_and_tail_budgets()
 }
 
 #[test]
-fn the_last_refresh_reading_is_reported_separately_from_client_cadence() {
+fn the_selected_profile_refresh_is_reported_separately_from_client_cadence() {
     let readings = [
         reading(profile(100, 60), 60.0, 17.0, 60_000),
         reading(profile(75, 120), 120.0, 8.4, 60_000),
+        reading(profile(50, 120), 120.0, 8.4, 120_000),
     ];
     let result = recommendation(Goal::Stable120, &readings);
     assert_eq!(result.after.profile, profile(75, 120));
     assert!(result.can_apply);
-    assert!(result.outcome.contains("Last refresh reading was below"));
+    assert!(
+        result
+            .outcome
+            .contains("This profile reported lower refresh")
+    );
     assert!(result.outcome.contains("Client cadence met"));
 }
 
