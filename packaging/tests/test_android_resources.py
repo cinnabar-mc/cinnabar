@@ -17,6 +17,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class AndroidResourcesTests(unittest.TestCase):
     def test_dex_is_stored_and_native_libraries_are_compressed(self):
+        if not shutil.which("zip"):
+            self.skipTest("missing fixture: zip")
         with tempfile.TemporaryDirectory() as directory:
             stage = Path(directory)
             dex = b"dex fixture" * 1024
