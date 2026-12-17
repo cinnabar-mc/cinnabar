@@ -8,17 +8,19 @@ mod tests {
         SettingId, SettingsGroup, SettingsOptions, video_presets::VideoPreset,
     };
 
+    const EXPECTED_SCALE: u8 = if cfg!(target_os = "android") { 75 } else { 100 };
+
     #[test]
-    fn native_resolution_defaults_for_new_and_existing_settings() {
+    fn platform_resolution_defaults_for_new_and_existing_settings() {
         assert_eq!(
             ui::VideoSettings::default().render_scale_percent,
-            ui::DEFAULT_RENDER_SCALE_PERCENT
+            EXPECTED_SCALE
         );
         for bytes in [b"{}".as_slice(), br#"{"values":{"msaa":4}}"#] {
             let saved = SettingsOptions::decode(bytes).unwrap();
             assert_eq!(
                 saved.user_settings().video.render_scale_percent,
-                ui::DEFAULT_RENDER_SCALE_PERCENT
+                EXPECTED_SCALE
             );
         }
     }
@@ -75,7 +77,7 @@ mod tests {
     }
 
     #[test]
-    fn video_reset_restores_native_resolution_and_presets_preserve_the_players_choice() {
+    fn video_reset_restores_platform_resolution_and_presets_preserve_the_players_choice() {
         let mut saved = SettingsOptions::default();
         saved.set(SettingId::RenderResolution.index(), 37);
         for preset in VideoPreset::ALL {
@@ -85,7 +87,7 @@ mod tests {
         assert!(saved.reset_group(SettingsGroup::Video));
         assert_eq!(
             saved.user_settings().video.render_scale_percent,
-            ui::DEFAULT_RENDER_SCALE_PERCENT
+            EXPECTED_SCALE
         );
     }
     #[test]
@@ -103,7 +105,7 @@ mod tests {
         loaded.reset_group(SettingsGroup::Video);
         assert_eq!(
             loaded.user_settings().video.render_scale_percent,
-            ui::DEFAULT_RENDER_SCALE_PERCENT
+            EXPECTED_SCALE
         );
         assert_eq!(
             loaded.user_settings().video.render_scale_sharpen,

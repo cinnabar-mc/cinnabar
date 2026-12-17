@@ -326,7 +326,7 @@ fn dispatch_batch_publishes_independent_jobs_together() {
 ))]
 #[test]
 fn borrowed_world_cores_run_as_wide_as_the_world_pool_at_normal_priority() {
-    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let cores = logical_cores();
     let (threads, lowered) = on_idle_world_cores(|| {
         (
             rayon::current_num_threads(),
