@@ -163,6 +163,13 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "options.framerateLimit.max" => "Illimité",
         "options.fullscreen" => "Plein écran",
         "options.fullscreen.description" => "Activer ou désactiver l'affichage plein écran",
+        "options.borderlessFullscreen" => "Plein écran sans bordure",
+        "options.borderlessFullscreen.description" => {
+            "Restez sur le bureau actuel la prochaine fois que vous passez en plein écran."
+        }
+        "options.borderlessFullscreen.displayDescription" => {
+            "Remplit l’écran actuel sans changer sa résolution."
+        }
         "options.guiScale.optionName.name" => "Taille de l'interface",
         "options.guiScale.optionName.description" => {
             "Ajustez la taille du HUD et des éléments de l'interface pour faciliter leur utilisation."
@@ -386,6 +393,13 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
 /// Returns built-in English text when the active catalog has no settings entry.
 pub(super) fn fallback(key: &str) -> &str {
     match key {
+        "options.borderlessFullscreen" => "Borderless Fullscreen",
+        "options.borderlessFullscreen.description" => {
+            "Stay on the current desktop the next time you enter fullscreen."
+        }
+        "options.borderlessFullscreen.displayDescription" => {
+            "Fill the current display without changing its resolution."
+        }
         "options.cloudDistance" | "options.cloudDistance.name" => "Cloud Distance",
         "options.cloudDistance.description" => {
             "Adjust how far clouds render in chunks (up to 128 chunks) with smooth distance fog fade."
