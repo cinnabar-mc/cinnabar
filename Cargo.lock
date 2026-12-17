@@ -2401,6 +2401,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "cinnabar-headless"
+version = "0.3.5"
+dependencies = [
+ "anyhow",
+ "assets",
+ "bridge",
+ "client-session",
+ "client-world",
+ "developer-control",
+ "gameplay",
+ "inventory 0.3.5",
+ "pack-runtime",
+ "protocol",
+ "resource-pack",
+ "semantic-input",
+ "serde_json",
+ "sim",
+ "simulation-clock",
+ "tempfile",
+ "test-time",
+ "world",
+]
+
+[[package]]
 name = "cinnabar-ios"
 version = "0.3.5"
 dependencies = [
