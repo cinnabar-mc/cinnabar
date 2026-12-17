@@ -1,7 +1,7 @@
 # Live testing, capture, and performance evidence
 
-Read this before capturing rendered frames, profiling the client, or closing a
-visual or performance acceptance gate.
+Read this before changing Bedrock behavior, capturing frames, profiling the client
+or closing a visual or performance acceptance gate.
 
 ## Scripted client sessions
 
@@ -43,9 +43,35 @@ taken at a known counter value. Iris has no such option; its counter starts at 0
 the pipeline, so read the reference's value back from the pack (for example a stamp the pack
 writes into a corner pixel).
 
-Server compatibility tests can establish connection, transfer, or server-authority
-behavior. They do not by themselves establish version-matched Bedrock parity.
-Choose a reproducible scenario and distinguish server behavior from client output.
+## Vanilla comparison
+
+1. Pick a reproducible action and a boundary case. Record the retail Bedrock build,
+   Cinnabar commit, platform, input mode and relevant settings. For multiplayer,
+   record the server build and protocol version. Use the same local test server
+   and reset the world and player state before each run.
+2. Run vanilla twice to identify natural variation. Repeat the inputs in Cinnabar
+   with the [client MCP](client-mcp.md). Compare the resulting state transitions,
+   events and visible output at the same checkpoints. Use the visual checks below
+   for rendered behavior.
+3. For network behavior, record every run at the same point on the test server.
+   Capture the original packet bodies after decompression and before decoding.
+   Re-encoding can hide differences. Compare packet IDs and bodies byte for byte.
+   Separately check counts, order and tick offsets from a shared event.
+4. Map only session-specific values whose variation the vanilla runs explain.
+   Report each mapping and compare the remaining bytes exactly. Label mapped
+   results separately from exact matches. Preserve differences in coordinates,
+   optional fields and relative timing.
+
+Report the builds, scenario, checks and result in the PR. For a mismatch, give the
+first differing event, field or byte offset and add a regression test in the owning
+crate. If a recording has gaps or vanilla is the wrong version, mark the comparison
+unverified and name the missing check. For Cinnabar-only features or documented deviations,
+identify the exception and still check any shared Bedrock behavior.
+
+Synthetic fixtures and server acceptance alone cannot establish client parity.
+[Packet capture](#packet-capture) helps diagnose Cinnabar runs.
+[`bedrock-replay`](../../tools/bedrock-replay/README.md#fidelity-and-report-interpretation)
+ignores outgoing packets. Keep raw recordings outside Git and delete them after use.
 
 ## Visual acceptance
 

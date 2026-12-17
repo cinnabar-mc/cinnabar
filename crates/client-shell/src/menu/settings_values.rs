@@ -56,6 +56,13 @@ impl MenuRuntime {
     pub fn sync_fullscreen(&mut self, fullscreen: bool) {
         self.fullscreen = fullscreen;
     }
+
+    /// Selects in-place fullscreen for the next entry on macOS.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn prefers_borderless_fullscreen(&self) -> bool {
+        use launcher::menu::settings_options::SettingId;
+        self.settings_options.value(SettingId::BorderlessFullscreen) != 0
+    }
 }
 
 #[cfg(test)]

@@ -24,10 +24,10 @@ fn pinned_dropped_item_classification_matches_the_retail_registry() {
         digest.update(if sprite { b"\t1\n" } else { b"\t0\n" });
     }
     // Freeze the complete classification, including every default block route.
-    assert_eq!((registry.len(), sprites), (1651, 89));
+    assert_eq!((registry.len(), sprites), (1651, 90));
     assert_eq!(
         format!("{:x}", digest.finalize()),
-        "7d4634fab7bd4abffb246d01ed9e6e36881765bb0ccc46963566ab86321f58e3"
+        "a9e9720ab7c0221ce467adb50c6baf02620d81990aa5bd55bbf27247b64f6e0e"
     );
 }
 

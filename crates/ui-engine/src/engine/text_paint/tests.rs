@@ -14,7 +14,7 @@ use crate::{
     caret::{TextSpot, nearest_boundary},
     engine::{
         FormEngine, ScreenArt,
-        screen::{PaintFrame, ScreenRegistry},
+        screen::{CustomDraw, CustomRenderer, PaintFrame, ScreenRegistry},
     },
     frame::EngineFrame,
     sources::{ImageWork, RemoteImage, RemoteSource},
@@ -297,7 +297,7 @@ fn paint_fixture(
     metrics: TextMetrics,
     json: &str,
 ) -> (EngineFrame, Vec<UiNode>) {
-    paint_fixture_selection(font, metrics, json, None)
+    paint_fixture_selection(font, metrics, json, None, None)
 }
 
 #[test]
@@ -325,12 +325,35 @@ fn long_form_label_paints_a_visible_prefix() {
     assert!(!tree.build_draw_list().unwrap().vertices.is_empty());
 }
 
+struct InvertedArtwork;
+
+impl CustomRenderer for InvertedArtwork {
+    fn paint(
+        &mut self,
+        draw: &CustomDraw<'_>,
+        canvas: &mut Canvas<'_>,
+    ) -> Result<bool, PaintError> {
+        if draw.renderer != "fixture_invert" {
+            return Ok(false);
+        }
+        canvas.push(
+            UiVisual::InvertedSprite {
+                texture_page: 0,
+                uv: [0, 0, 1, 1],
+            },
+            draw.dest,
+        )?;
+        Ok(true)
+    }
+}
+
 /// Paints a focused root edit box with the host's actual selection feedback.
 fn paint_fixture_selection(
     font: &RuntimeFontCatalog,
     metrics: TextMetrics,
     json: &str,
     selection: Option<[usize; 2]>,
+    opacity_scale: Option<f32>,
 ) -> (EngineFrame, Vec<UiNode>) {
     static REGISTRY: std::sync::OnceLock<ScreenRegistry> = std::sync::OnceLock::new();
     let registry = REGISTRY.get_or_init(|| ScreenRegistry::new(Context::desktop()));
@@ -373,6 +396,7 @@ fn paint_fixture_selection(
     let frame = engine
         .draw(
             ScreenArt {
+                opacity_scale,
                 view: selection.map(|_| &view),
                 edit: selection.map(|range| super::super::host_edit::Feedback::new(Some(range))),
                 ..Default::default()
@@ -389,7 +413,7 @@ fn paint_fixture_selection(
                 now: 0.0,
                 nodes: &mut nodes,
                 next: &mut next,
-                renderers: &mut [],
+                renderers: &mut [&mut InvertedArtwork],
             },
             |env, root| {
                 let render = render_bound(bound, root, env, &view);
@@ -746,7 +770,7 @@ fn named_descender_selection_covers_the_painted_glyph() {
                 .iter()
                 .all(|node| !matches!(node.visual(), UiVisual::InvertedSprite { .. }))
         );
-        let (_, nodes) = paint_fixture_selection(&font, metrics, &json, Some([0, 1]));
+        let (_, nodes) = paint_fixture_selection(&font, metrics, &json, Some([0, 1]), None);
         let (bounds, layout) = nodes
             .iter()
             .find_map(|node| match node.visual() {
@@ -785,7 +809,8 @@ fn multi_line_selection_skips_formatting_codes_and_highlights_each_line_box() {
     .to_string();
     let metrics = TextMetrics::for_viewport([1280, 720], DpiScale::new(1.0).unwrap(), Some(2));
     let highlights = |selection| {
-        let (_, nodes) = paint_fixture_selection(&fixture_font(), metrics, &json, Some(selection));
+        let (_, nodes) =
+            paint_fixture_selection(&fixture_font(), metrics, &json, Some(selection), None);
         let text = nodes
             .iter()
             .find_map(|node| match node.visual() {
@@ -831,7 +856,8 @@ fn centered_single_line_selection_covers_the_selected_glyphs_where_they_are_pain
     .to_string();
     let metrics = TextMetrics::for_viewport([1280, 720], DpiScale::new(1.0).unwrap(), Some(2));
     for (selection, glyphs) in [([1, 2], 1..2), ([0, 3], 0..3)] {
-        let (_, nodes) = paint_fixture_selection(&fixture_font(), metrics, &json, Some(selection));
+        let (_, nodes) =
+            paint_fixture_selection(&fixture_font(), metrics, &json, Some(selection), None);
         let (bounds, layout) = nodes
             .iter()
             .find_map(|node| match node.visual() {
@@ -855,7 +881,45 @@ fn centered_single_line_selection_covers_the_selected_glyphs_where_they_are_pain
         assert_eq!(boxes[0].max().x(), bounds.min().x() + last as f32 / 64.0);
         assert_eq!(boxes[0].min().y(), bounds.min().y());
         assert_eq!(boxes[0].max().y(), bounds.max().y());
+
+        let (_, faded) =
+            paint_fixture_selection(&fixture_font(), metrics, &json, Some(selection), Some(0.4));
+        let mut tree = UiTree::new(faded).unwrap();
+        tree.layout(
+            rect(0.0, 0.0, 1280.0, 720.0).unwrap(),
+            UiScale::default(),
+            SafeArea::ZERO,
+        )
+        .unwrap();
+        let draw = tree.build_draw_list().unwrap();
+        let highlight = draw
+            .batches
+            .iter()
+            .find(|batch| batch.blend == ui::UiBlendMode::Invert)
+            .expect("the faded selection still inverts the selected glyphs");
+        assert!(!highlight.index_range.is_empty());
+        for index in highlight.index_range.clone() {
+            let vertex = draw.vertices[draw.indices[index as usize] as usize];
+            assert_eq!(vertex.color[3], 102);
+        }
     }
+}
+
+#[test]
+fn screen_opacity_does_not_change_custom_invert_artwork() {
+    let json = serde_json::json!({ "namespace": "fixture", "screen": {
+        "type": "screen", "controls": [{ "artwork": {
+            "type": "custom", "renderer": "fixture_invert", "size": [16, 16]
+        }}]
+    }})
+    .to_string();
+    let metrics = TextMetrics::for_viewport([1280, 720], DpiScale::new(1.0).unwrap(), Some(2));
+    let (_, nodes) = paint_fixture_selection(&fixture_font(), metrics, &json, None, Some(0.4));
+    assert!(
+        nodes
+            .iter()
+            .any(|node| matches!(node.visual(), UiVisual::InvertedSprite { .. }))
+    );
 }
 
 /// Smooth outline faces retain fractional placement; pixel faces keep their physical grid.
@@ -969,6 +1033,97 @@ fn unavailable_primary_uses_backup_for_label_measurement_and_paint() {
         px,
     );
     assert_eq!(request.font.identity(), font.font_named(alias).identity());
+}
+
+/// A `smooth` label measures with the installed smooth face, so a list sorted by that
+/// face's widths stays sorted on screen.
+#[test]
+fn smooth_labels_measure_with_the_smooth_face_advances() {
+    // Noto Sans advances in thousandths of an em for the measured glyphs.
+    let advances = [
+        ('A', 639),
+        ('J', 273),
+        ('P', 605),
+        ('R', 622),
+        ('a', 561),
+        ('c', 480),
+        ('e', 564),
+        ('h', 618),
+        ('i', 258),
+        ('j', 258),
+        ('l', 258),
+        ('n', 618),
+        ('o', 605),
+        ('r', 413),
+        ('t', 361),
+        ('u', 618),
+        ('v', 508),
+        ('\u{fffd}', 600),
+    ];
+    let em: u32 = 26;
+    let pixels: Arc<[u8]> = vec![255; (em * em) as usize].into();
+    let page = FontTexturePage {
+        source_path: "font/smooth-label-fixture.png".into(),
+        source_bytes: pixels.len() as u32,
+        source_sha256: [3; 32],
+        pixels_sha256: Sha256::digest(&pixels).into(),
+        width: em,
+        height: em,
+        pixels: FontPixels::Coverage(pixels),
+    };
+    let profile = assets::carriers::FONT_SMOOTH.font_face.unwrap();
+    let alias = profile.json_ui_alias.unwrap();
+    let pec = |units: u32| (units * em * 64 / profile.units_per_em) as i16;
+    let glyphs = advances
+        .iter()
+        .map(|&(codepoint, advance)| GlyphMetrics {
+            codepoint,
+            page: 0,
+            uv: [0, 0, em as u16, em as u16],
+            bearing: [0, -pec(profile.ascent)],
+            advance_64: pec(advance as u32),
+        })
+        .collect::<Vec<_>>();
+    let manifest = [4; 32];
+    let bytes = encode_font_catalog(manifest, &glyphs, &[page]).unwrap();
+    let face = RuntimeFontCatalog::decode(&bytes, manifest)
+        .unwrap()
+        .with_rendering(FontRendering::NativeSdf)
+        .with_line_metrics(assets::FontLineMetrics {
+            em_64: em * 64,
+            ascent_64: pec(profile.ascent) as u32,
+            descent_64: pec(profile.descent) as u32,
+        })
+        .unwrap();
+    let font = fixture_font().with_named_font(profile.name, &face).unwrap();
+    let metrics = TextMetrics::for_viewport([1280, 720], DpiScale::new(1.0).unwrap(), Some(2));
+    let px = metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
+    let options = TextOptions {
+        font_type: Some(alias.into()),
+        ..Default::default()
+    };
+    let mut layouts = TextLayoutCache::new(8, 1 << 20);
+    let mut width = |text: &str| {
+        let request = painted_label_request(
+            metrics,
+            text,
+            [0.0, 0.0, 8000.0, 40.0],
+            &font,
+            1.0,
+            &options,
+            TextAlign::Left,
+            px,
+        );
+        assert_eq!(
+            request.font.identity(),
+            font.font_named(alias).identity(),
+            "{text} must lay out in the smooth face"
+        );
+        layouts.layout(request).unwrap().size_64()[0]
+    };
+    // By character count ProjectilePath is longer; by Noto Sans advances it is narrower.
+    assert!(width("AutoReconnect") > width("ProjectilePath"));
+    assert!(width("Java") < width("ProjectilePath"));
 }
 
 #[test]

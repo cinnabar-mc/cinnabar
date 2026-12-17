@@ -350,6 +350,44 @@ fn excluded_vulkan_retries_once_when_gl_has_no_usable_adapter_or_device() {
 }
 
 #[test]
+fn android_leaves_gles_unprobed_while_vulkan_works() {
+    use Backend::{Dx12, Gl, Vulkan};
+    let android = Platform::Android;
+    for (platform, order, working, expected) in [
+        (android, vec![Vulkan, Gl], Some(Vulkan), vec![vec![Vulkan]]),
+        (
+            android,
+            vec![Vulkan, Gl],
+            Some(Gl),
+            vec![vec![Vulkan], vec![Gl]],
+        ),
+        (
+            android,
+            vec![Vulkan, Gl],
+            None,
+            vec![vec![Vulkan], vec![Gl]],
+        ),
+        (android, vec![], None, vec![vec![]]),
+        (
+            Platform::Windows,
+            vec![Dx12, Vulkan],
+            Some(Vulkan),
+            vec![vec![Dx12, Vulkan]],
+        ),
+    ] {
+        let mut probed = Vec::new();
+        let result = try_apis(platform, &order, |apis| {
+            probed.push(apis.to_vec());
+            working
+                .filter(|api| apis.contains(api))
+                .context("no usable adapter")
+        });
+        assert_eq!(probed, expected, "{platform:?} {working:?}");
+        assert_eq!(result.ok(), working);
+    }
+}
+
+#[test]
 fn working_fallback_and_explicit_selection_do_not_reset_exclusions() {
     for explicit in [false, true] {
         let root = tempfile::tempdir().unwrap();
@@ -386,7 +424,7 @@ fn failed_video_choice_falls_back_to_auto_without_that_api_and_reports_why() {
             false,
             saved,
             None,
-            Platform::Windows.backends(),
+            Platform::Windows.automatic_backends(),
             |video, excluded| {
                 attempts.push((video, excluded.to_vec()));
                 if video.is_none() && auto_succeeds {
@@ -424,7 +462,7 @@ fn video_choice_that_crashed_an_earlier_startup_goes_straight_to_auto() {
         false,
         Some(Backend::Dx12),
         Some(Backend::Dx12),
-        Platform::Windows.backends(),
+        Platform::Windows.automatic_backends(),
         |video, excluded| {
             attempts.push((video, excluded.to_vec()));
             Ok(Backend::Vulkan)
@@ -439,29 +477,60 @@ fn video_choice_that_crashed_an_earlier_startup_goes_straight_to_auto() {
         false,
         Some(Backend::Dx12),
         Some(Backend::Vulkan),
-        Platform::Windows.backends(),
+        Platform::Windows.automatic_backends(),
         |video, _| Ok(video),
     )
     .unwrap();
     assert_eq!((chosen, fallback), (Some(Backend::Dx12), None));
 }
 
+/// A GPU that only runs the crashed choice must not be locked out of the menu that changes it.
 #[test]
-fn a_platform_with_one_api_always_tries_it_even_after_it_crashed() {
-    for platform in [
-        Platform::Macos,
-        Platform::Ios,
-        Platform::Linux,
-        Platform::Android,
-    ] {
-        let only = platform.backends()[0];
+fn crashed_video_choice_is_retried_when_auto_finds_no_renderer() {
+    for retry_succeeds in [true, false] {
+        let mut attempts = Vec::new();
+        let result = with_video_fallback(
+            false,
+            Some(Backend::Gl),
+            Some(Backend::Gl),
+            Platform::Windows.automatic_backends(),
+            |video, excluded| {
+                attempts.push((video, excluded.to_vec()));
+                match video {
+                    Some(api) if retry_succeeds => Ok(api),
+                    Some(_) => bail!("OpenGL rejected"),
+                    None => bail!("no DX12 or Vulkan driver"),
+                }
+            },
+        );
+        assert_eq!(
+            attempts,
+            [(None, vec![Backend::Gl]), (Some(Backend::Gl), vec![])]
+        );
+        match result {
+            Ok(selected) => assert_eq!(selected, (Backend::Gl, None)),
+            Err(error) => {
+                assert!(!retry_succeeds);
+                let error = format!("{error:#}");
+                assert!(
+                    error.contains("no DX12 or Vulkan driver") && error.contains("OpenGL rejected")
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_single_automatic_api_is_retried_even_after_it_crashed() {
+    for platform in [Platform::Macos, Platform::Ios, Platform::Linux] {
+        let only = platform.automatic_backends()[0];
         for (crashed, succeeds) in [(Some(only), true), (Some(only), false), (None, false)] {
             let mut attempts = Vec::new();
             let result = with_video_fallback(
                 false,
                 Some(only),
                 crashed,
-                platform.backends(),
+                platform.automatic_backends(),
                 |video, excluded| {
                     attempts.push((video, excluded.to_vec()));
                     if succeeds {
@@ -495,7 +564,7 @@ fn environment_is_strict_and_successful_video_choices_do_not_retry() {
                 environment,
                 video,
                 crashed,
-                Platform::Windows.backends(),
+                Platform::Windows.automatic_backends(),
                 |choice, excluded| {
                     attempts.push((choice, excluded.to_vec()));
                     if succeeds {

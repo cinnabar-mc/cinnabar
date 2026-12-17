@@ -538,7 +538,7 @@ fn furnace_recipe_transfer_skips_an_incompatible_accepted_variant() {
         }));
     }
     let mut recipe = inventory.furnace_recipes(true)[0].clone();
-    recipe.ingredients[0].aux = ::protocol::RECIPE_ANY_AUX;
+    std::sync::Arc::make_mut(&mut recipe.ingredients)[0].aux = ::protocol::RECIPE_ANY_AUX;
     inventory
         .ledger_mut()
         .begin_furnace_recipe(&recipe)
@@ -569,7 +569,7 @@ fn furnace_recipe_transfer_tops_up_after_an_incompatible_first_variant() {
         }));
     }
     let mut recipe = inventory.furnace_recipes(true)[0].clone();
-    recipe.ingredients[0].aux = ::protocol::RECIPE_ANY_AUX;
+    std::sync::Arc::make_mut(&mut recipe.ingredients)[0].aux = ::protocol::RECIPE_ANY_AUX;
     inventory
         .ledger_mut()
         .begin_furnace_recipe(&recipe)

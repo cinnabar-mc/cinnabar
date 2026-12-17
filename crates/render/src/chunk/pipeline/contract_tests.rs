@@ -11,6 +11,7 @@ fn cutout_cube_offset_does_not_move_adjacent_opaque_models_or_liquids() {
                 msaa,
                 hdr,
                 enhanced: false,
+                tint_cache: false,
             };
             for (variants, cutout) in [
                 (&mut pipelines.variants, true),
@@ -56,6 +57,7 @@ fn vanilla_base_pipeline_construction_matches_baseline() {
                 msaa,
                 hdr,
                 enhanced: false,
+                tint_cache: false,
             };
             for (variants, shader, source, blended) in [
                 (
@@ -247,6 +249,7 @@ fn solid_cube_pipeline_culls_back_faces_without_fragment_discards() {
                 msaa,
                 hdr,
                 enhanced: false,
+                tint_cache: false,
             };
             let solid = pipelines.solid_variants.specialize(&cache, key).unwrap();
             let solid = crate::queue_review_support::queued_descriptor(&mut cache, solid).clone();
@@ -310,6 +313,7 @@ fn cutout_pipeline_warmup_covers_every_sample_count() {
                     msaa,
                     hdr,
                     enhanced: false,
+                    tint_cache: false,
                 };
                 for variants in [&mut pipelines.variants, &mut pipelines.model_variants] {
                     assert!(ids.contains(&variants.specialize(cache, key).unwrap()));
@@ -323,4 +327,55 @@ fn cutout_pipeline_warmup_covers_every_sample_count() {
             }
         }
     }
+}
+
+/// The tint-cache bit keeps the cached cube program only while a complete cache is bound;
+/// programs that never read the cache never gain its definition.
+#[test]
+fn tint_cache_key_selects_the_cached_cube_program_only_when_bound() {
+    let (mut app, _) = crate::queue_review_support::app();
+    let mut cache = app.world_mut().remove_resource::<PipelineCache>().unwrap();
+    let def = crate::chunk::gpu::tint_cache::SHADER_DEF;
+    let key = |tint_cache| ChunkPipelineKey {
+        msaa: Msaa::Off,
+        hdr: false,
+        enhanced: false,
+        tint_cache,
+    };
+    let cached_descriptors = descriptors::build(false, true);
+    for index in [0, 1] {
+        let mut variants =
+            Variants::new(ChunkPipelineSpecializer, cached_descriptors[index].clone());
+        let cached = variants.specialize(&cache, key(true)).unwrap();
+        let descriptor = crate::queue_review_support::queued_descriptor(&mut cache, cached);
+        assert!(
+            descriptor.vertex.shader_defs.contains(&def.into()),
+            "a bound cache keeps the cached cube program"
+        );
+        let uncached = variants.specialize(&cache, key(false)).unwrap();
+        let descriptor = crate::queue_review_support::queued_descriptor(&mut cache, uncached);
+        assert!(
+            !descriptor.vertex.shader_defs.contains(&def.into()),
+            "without a complete cache the cube program computes the blend"
+        );
+    }
+    let mut model = Variants::new(ChunkPipelineSpecializer, cached_descriptors[2].clone());
+    for bound in [true, false] {
+        let id = model.specialize(&cache, key(bound)).unwrap();
+        let descriptor = crate::queue_review_support::queued_descriptor(&mut cache, id);
+        assert!(
+            !descriptor.vertex.shader_defs.contains(&def.into()),
+            "programs that never read the cache never gain its definition"
+        );
+    }
+    let mut uncached_cube = Variants::new(
+        ChunkPipelineSpecializer,
+        descriptors::build(false, false)[0].clone(),
+    );
+    let id = uncached_cube.specialize(&cache, key(true)).unwrap();
+    let descriptor = crate::queue_review_support::queued_descriptor(&mut cache, id);
+    assert!(
+        !descriptor.vertex.shader_defs.contains(&def.into()),
+        "a descriptor built without the cache has no cached program to select"
+    );
 }

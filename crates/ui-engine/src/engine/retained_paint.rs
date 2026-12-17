@@ -49,6 +49,7 @@ pub(super) struct PaintInputs {
     language: [usize; 3],
     font: assets::FontCatalogIdentity,
     nearest_sampling: bool,
+    opacity_scale: Option<f32>,
     pixel_snap_offset: [f64; 2],
     clocks: Option<BTreeMap<String, f64>>,
 }
@@ -65,6 +66,7 @@ impl PaintInputs {
             language: frame.language,
             font: frame.font.identity(),
             nearest_sampling: art.nearest_sampling,
+            opacity_scale: art.opacity_scale,
             pixel_snap_offset: art.pixel_snap_offset,
             clocks: art.clocks.cloned(),
         }
@@ -79,6 +81,7 @@ impl PaintInputs {
             && self.language == frame.language
             && self.font == frame.font.identity()
             && self.nearest_sampling == art.nearest_sampling
+            && self.opacity_scale == art.opacity_scale
             && self.pixel_snap_offset == art.pixel_snap_offset
             && self.clocks.as_ref() == art.clocks
     }

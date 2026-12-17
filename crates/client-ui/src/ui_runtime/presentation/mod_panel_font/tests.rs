@@ -174,6 +174,7 @@ fn late_font_replaces_one_page_without_reallocating_static_or_server_slots() {
 fn late_font_and_unload_keep_live_server_glyphs_and_other_named_fonts() {
     let mut runtime = UiPresentationRuntime::new(fixture_font()).unwrap();
     let cell = assets::CellGlyph {
+        authored: false,
         codepoint: 'A',
         size: [3, 4],
         bearing: [0, 0],

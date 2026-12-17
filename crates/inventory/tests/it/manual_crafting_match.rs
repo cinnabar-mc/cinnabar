@@ -174,7 +174,7 @@ fn ambiguous_or_retired_candidates_never_choose_a_recipe() {
         match_manual_grid(&catalog, 1, &registry, &grid),
         ManualCraftMatch::NoMatch
     );
-    let unavailable = decode_recipe_update(&[0x81, 0x40]).unwrap();
+    let unavailable = decode_recipe_update(&[0x81, 0x80, 0x04]).unwrap();
     catalog.apply(1, 3, &unavailable);
     assert_eq!(
         match_manual_grid(&catalog, 1, &registry, &grid),

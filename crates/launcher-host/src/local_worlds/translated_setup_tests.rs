@@ -6,7 +6,7 @@ use std::{sync::Arc, thread};
 
 use super::*;
 use crate::local_worlds::{
-    bds::BdsRunner,
+    bds::{BdsRunner, MIN_BDS_VIEW},
     cancel_pair,
     code_cache::PRODUCER_ATTEMPTS,
     process::Runner,
@@ -271,6 +271,36 @@ fn a_new_server_build_needs_preparation_again() {
 }
 
 #[test]
+fn first_setup_installs_the_guest_without_starting_a_low_memory_producer() {
+    let mut fixture = Fixture::new();
+    let guest = fixture.pin.guest_path(&fixture.runtime);
+    fs::remove_file(&guest).unwrap();
+    fixture.translation.available_memory = || Some(0);
+    let translation = Arc::new(fixture.translation);
+    crate::local_worlds::android_setup::configure_preparation(&fixture.provisioner, &translation);
+
+    let installed = fixture
+        .provisioner
+        .ensure_prepared(&Cancel::never())
+        .unwrap();
+    assert_eq!(installed, fixture.server);
+    assert_eq!(fs::read(guest).unwrap(), LIBRARY);
+    assert!(!translation.is_prepared(&installed));
+    assert!(!fixture.control.join("runs").exists());
+}
+
+#[test]
+fn deferred_cache_skips_setup_until_memory_recovers_but_still_repairs_the_library() {
+    let fixture = Fixture::new();
+    let needs_setup = |memory| fixture.translation.needs_setup(&fixture.server, memory);
+    assert!(!needs_setup(Some(0)));
+    assert!(needs_setup(None));
+    assert!(needs_setup(Some(u64::MAX)));
+    fs::remove_file(fixture.pin.guest_path(&fixture.runtime)).unwrap();
+    assert!(needs_setup(Some(0)));
+}
+
+#[test]
 fn a_damaged_guest_library_is_redownloaded_without_relaunching_the_server() {
     let fixture = Fixture::new();
     fixture.prepare(&Cancel::never()).unwrap();
@@ -455,4 +485,15 @@ fn a_world_start_before_setup_produces_with_its_own_create_run() {
     instance.stop(test_time::DEFAULT_TIMEOUT).unwrap();
     assert_eq!(fixture.modes(), ["1", "2"], "no separate setup run");
     assert!(fixture.prepared());
+}
+
+#[test]
+fn the_scratch_setup_server_uses_the_smallest_view_distance() {
+    let spec = scratch_spec(PathBuf::from("scratch"));
+    assert_eq!(spec.view_distance, Some(MIN_BDS_VIEW));
+    let properties = server_properties(&spec, 19132, 1, false);
+    assert!(
+        properties.contains(&format!("view-distance={MIN_BDS_VIEW}\n")),
+        "scratch properties:\n{properties}"
+    );
 }

@@ -662,6 +662,13 @@ impl MenuRuntime {
                     }
                 }
             }
+            MenuAction::ToggleCatalogPin(index) => {
+                if let Some(server) = self.featured.get(index) {
+                    std::sync::Arc::make_mut(&mut self.settings_options)
+                        .toggle_catalog_pin(&server.address);
+                    self.settings_dirty = true;
+                }
+            }
             MenuAction::ToggleFavorite(index) => {
                 if let Some(server) = self.servers.get_mut(index) {
                     server.favorite = !server.favorite;

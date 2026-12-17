@@ -65,17 +65,19 @@ pub(crate) struct ActorObservations<'w> {
     account: Option<Res<'w, client_shell::menu::launcher_account::LauncherAccount>>,
 }
 
-/// Predicts remote actors from elapsed frame time, independently of local transport pauses.
+/// Shares simulated ticks with remote actors while local prediction is running.
 pub(crate) fn advance_actor_motion(
     mut world: ResMut<ClientWorld>,
     mut state: ResMut<client_presentation::actor_publication::ActorFrameState>,
     physics: Option<Res<LocalPhysicsController>>,
+    effects: Option<Res<client_interaction::movement::LocalMovementEffectTimeline>>,
     time: Res<Time<Real>>,
 ) {
     client_presentation::actor_publication::advance_actor_motion(
         &mut state,
         world.stream.as_mut(),
         time.delta().min(simulation_clock::MAX_FRAME_ELAPSED),
+        effects.and_then(|effects| effects.simulation_step()),
         physics.and_then(|physics| physics.predicted_vehicle_feed()),
     );
 }

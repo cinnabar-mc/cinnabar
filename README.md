@@ -33,13 +33,18 @@ EULA.
 ## Download
 
 - **Stable:** [latest release](https://github.com/cinnabar-mc/cinnabar/releases/latest)
-- **Nightly:** daily builds of `dev` for macOS, Windows and Linux ([nightly](https://github.com/cinnabar-mc/cinnabar/releases/tag/nightly))
+- **Nightly:** daily builds of `main` for macOS, Windows and Linux ([nightly](https://github.com/cinnabar-mc/cinnabar/releases/tag/nightly))
 
 Linux downloads include x86_64 and Raspberry Pi Linux (64-bit ARM). Raspberry Pi Linux targets
 64-bit Raspberry Pi OS Bookworm or newer, with Vulkan graphics drivers.
 
 The release notes explain how to open unsigned builds.
 No sound? See [docs/audio-troubleshooting.md](docs/audio-troubleshooting.md).
+
+On Windows, choose **Settings → Video → Graphics API → OpenGL** and restart to try
+desktop OpenGL 4.3 or newer. Auto keeps the existing platform defaults. If the driver lacks
+required features, the saved choice falls back to Auto on startup. Set `WGPU_BACKEND=gl`
+to require OpenGL for a launch and report any startup failure instead.
 
 ## Build and run
 
@@ -100,11 +105,11 @@ Roadmap: [plan.md](plan.md). Change history: [CHANGELOG.md](CHANGELOG.md).
 
 ## Contributing
 
-Open pull requests against `dev`, the default and release branch. Before pushing, check only what
+Open pull requests against `main`, the default and release branch. Before pushing, check only what
 your change affects:
 
 ```sh
-cargo run -p devtool --locked -- verify-affected --base origin/dev
+cargo run -p devtool --locked -- verify-affected --base origin/main
 ```
 
 Contributor rules are in [AGENTS.md](AGENTS.md) and [docs/agents/](docs/agents/).

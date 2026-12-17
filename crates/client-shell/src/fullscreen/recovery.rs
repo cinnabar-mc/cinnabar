@@ -46,7 +46,7 @@ pub(crate) fn configure(app: &mut App) {
         .add_systems(Startup, initialize)
         .add_systems(
             Update,
-            super::native::sample.before(apply_runtime_fullscreen_setting),
+            super::native::sample.before(toggle_fullscreen_hotkey),
         )
         .add_systems(Last, cancel_on_exit.in_set(OnAppExitSystems));
 }
@@ -213,18 +213,19 @@ impl FullscreenTransition {
     }
 
     /// Applies only journaled entry, and clears it only after the platform settled and a
-    /// presentation extracted afterwards completed. `native` is the platform's settled state.
+    /// presentation extracted afterwards completed. A deferred application retains its request.
     pub(super) fn update(
         &mut self,
-        window: &mut Window,
+        current: bool,
         feedback: Option<&StartupPresentation>,
         native: Option<bool>,
+        apply: impl FnOnce(bool) -> bool,
     ) {
         if self.root.is_none() {
-            if let Some(fullscreen) = self.requested.take()
-                && fullscreen != is_fullscreen(window)
+            if let Some(fullscreen) = self.requested
+                && (fullscreen == current || apply(fullscreen))
             {
-                window.mode = window_mode(fullscreen);
+                self.requested = None;
             }
             return;
         }
@@ -242,25 +243,30 @@ impl FullscreenTransition {
             return;
         }
         if self.blocked || self.guard.is_none() {
-            if self.requested == Some(false) {
-                window.mode = window_mode(false);
+            if self.requested == Some(false) && (!current || apply(false)) {
                 self.requested = None;
             }
             return;
         }
         if let Some(fullscreen) = self.requested {
-            if fullscreen && !self.armed && !is_fullscreen(window) {
+            if fullscreen && !self.armed && !current {
                 self.save(true);
                 return;
             }
-            self.requested = None;
-            if fullscreen != is_fullscreen(window) {
-                window.mode = window_mode(fullscreen);
+            if fullscreen != current {
+                if !apply(fullscreen) {
+                    return;
+                }
+                self.requested = None;
                 if self.armed {
                     // This frame's native sample predates the request, so it cannot confirm it.
                     self.completion = Some(Completion::Native(fullscreen));
-                    return;
                 }
+                return;
+            }
+            self.requested = None;
+            if fullscreen && self.armed && self.completion.is_none() {
+                self.completion = Some(Completion::Native(true));
             }
         }
         if !self.armed {
@@ -277,7 +283,7 @@ impl FullscreenTransition {
             {
                 self.completion = Some(Completion::Done);
             }
-            None if !is_fullscreen(window) => self.completion = Some(Completion::Done),
+            None if !current => self.completion = Some(Completion::Done),
             _ => {}
         }
         if self.completion == Some(Completion::Done) {

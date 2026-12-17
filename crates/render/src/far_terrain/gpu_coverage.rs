@@ -9,54 +9,62 @@ impl FarTerrainGpu {
         mask: &NearMask,
     ) -> Result<(), crate::gpu_allocation::TerrainWriteError> {
         let [x, z] = mask.origin();
-        let mut words = vec![x as u32, z as u32, mask.side(), 0];
+        let mut words = std::mem::take(&mut self.scratch.mask_words);
+        words.clear();
+        words.extend_from_slice(&[x as u32, z as u32, mask.side(), 0]);
         words.extend_from_slice(mask.words());
-        if words.len() as u64 > self.mask_words {
-            let mask_words = (words.len() as u64).next_power_of_two();
+        let word_count = words.len() as u64;
+        if word_count > self.mask_words {
+            let mask_words = word_count.next_power_of_two();
             let Some(buffer) = checked_storage_buffer(
                 device,
                 "far terrain near columns",
                 mask_words * 4,
                 Requirement::Required,
             ) else {
+                self.scratch.mask_words = words;
                 return Err(crate::gpu_allocation::TerrainWriteError);
             };
             self.mask_words = mask_words;
             self.mask = buffer;
         }
-        crate::gpu_allocation::terrain_write(
+        let result = crate::gpu_allocation::terrain_write(
             device,
             "far terrain mask upload",
-            words.len() as u64 * 4,
+            word_count * 4,
             || {
                 queue.profiled_write_buffer(&self.mask, 0, bytemuck::cast_slice(&words));
             },
-        )
+        );
+        self.scratch.mask_words = words;
+        result
     }
 
     /// Invalidates retained coverage when CPU-ready empty selections change.
     pub(super) fn set_empty_coverage(&mut self, empty: Option<&HashSet<ColumnPos>>) {
         let unchanged = empty.map_or(self.empty_far.is_empty(), |empty| self.empty_far == *empty);
         if !unchanged {
-            self.empty_far = empty.cloned().unwrap_or_default();
+            match empty {
+                Some(empty) => self.empty_far.clone_from(empty),
+                None => self.empty_far.clear(),
+            }
             self.applied_tiles = None;
         }
     }
 
     /// Pins far coverage while near resources are staged or retiring behind the far drawer.
     pub(crate) fn protect_coverage(&mut self, columns: impl Iterator<Item = ColumnPos>) {
-        let columns = columns.collect();
-        if self.protected != columns {
+        self.scratch.protected.clear();
+        self.scratch.protected.extend(columns);
+        if self.protected != self.scratch.protected {
             self.applied_tiles = None;
+            std::mem::swap(&mut self.protected, &mut self.scratch.protected);
         }
-        self.protected = columns;
     }
 
     /// Whether the tile covers a column whose near drawer is suppressed.
     pub(super) fn protects(&self, key: TileKey) -> bool {
-        self.protected
-            .iter()
-            .any(|column| contains_column(key, *column))
+        protects_columns(&self.protected, key)
     }
 
     /// Requires current replacements over both the selected area and pinned outgoing columns.
@@ -133,6 +141,11 @@ impl FarTerrainGpu {
     pub(crate) fn publication_revision(&self) -> u64 {
         self.publication_revision
     }
+}
+
+/// Whether any column in `protected` falls inside `key`.
+pub(super) fn protects_columns(protected: &HashSet<ColumnPos>, key: TileKey) -> bool {
+    protected.iter().any(|column| contains_column(key, *column))
 }
 
 /// Tests column containment using the same tile key mapping as selection and receipts.

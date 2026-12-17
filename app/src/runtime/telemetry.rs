@@ -269,7 +269,7 @@ pub(crate) fn send_player_auth_inputs(
     mut held_equipment: Local<HeldEquipmentSchedule>,
     mut item_use: Option<ResMut<client_interaction::item_use::ItemUseRuntime>>,
     target: Option<Res<crate::melee::MeleeTarget>>,
-    mut hover: bevy::prelude::Local<gameplay::entity_hover::EntityHover>,
+    mut hover: Local<crate::melee::hover::HoverSender>,
     client_world: Res<ClientWorld>,
     mut fatal_error: ResMut<FatalError>,
     real_time: Option<Res<Time<Real>>>,
@@ -334,7 +334,6 @@ pub(crate) fn send_player_auth_inputs(
         .stream
         .as_ref()
         .map(|stream| stream.local_player_runtime_id());
-    let hover_snapshot = target.as_ref().and_then(|target| target.hover);
     let game_mode = player_runtime.facts.player_game_mode();
     let mut equipment = match player_runtime
         .inventory
@@ -381,6 +380,9 @@ pub(crate) fn send_player_auth_inputs(
                     |packet| network.send_inventory_packet(packet),
                 )?;
             }
+            hover.send_tick(identity, target.as_deref(), &client_world, |packet| {
+                network.send_inventory_packet(packet)
+            })?;
             if held_equipment.mainhand_due(identity.tick.get())
                 && let Some((slot, packet)) = equipment.as_ref()
             {
@@ -399,7 +401,7 @@ pub(crate) fn send_player_auth_inputs(
                 offhand = None;
                 held_equipment.offhand_admitted();
             }
-            let sent = match trace {
+            match trace {
                 Some(trace) => {
                     let sampled = real_time
                         .as_deref()
@@ -412,27 +414,7 @@ pub(crate) fn send_player_auth_inputs(
                     )
                 }
                 None => network.send_physics_packet(identity, packet, mining_guard),
-            };
-            // Servers step remote actors on PlayerAuthInput, so the already-stepped hover point
-            // follows it. A failed hover send retries next tick without restoring the input.
-            if sent.is_ok()
-                && let Some((first_tick, snapshot)) = hover_snapshot
-                && identity.tick.get() >= first_tick
-            {
-                let _ = hover.send_tick(session, identity.tick.get(), snapshot, |mut packet| {
-                    if let Some(mut state) = target.as_ref().and_then(|t| t.hover_capture) {
-                        state.transaction_frame = input.snapshot().map_or([0; 2], |input| {
-                            [
-                                input.authority_generation.get().get(),
-                                input.frame_sequence.get(),
-                            ]
-                        });
-                        packet.capture_pick(state);
-                    }
-                    network.send_inventory_packet(packet)
-                });
             }
-            sent
         },
     );
     match result {

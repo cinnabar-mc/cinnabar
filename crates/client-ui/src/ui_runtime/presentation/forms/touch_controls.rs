@@ -43,9 +43,19 @@ const UTILITY_ACTIONS: &[(&str, u16)] = &[
     ("dismiss_utilities", touch::DISMISS_UTILITIES),
 ];
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct TouchOpacityPercent(u8);
+
+impl Default for TouchOpacityPercent {
+    fn default() -> Self {
+        Self(ui::DEFAULT_TOUCH_CONTROLS_OPACITY_PERCENT)
+    }
+}
+
 #[derive(Default)]
 pub(in super::super) struct TouchControls {
     enabled: bool,
+    opacity: TouchOpacityPercent,
     mode: TouchControlMode,
     utilities_open: bool,
     debug_toggle_pending: bool,
@@ -104,6 +114,19 @@ impl UiPresentationRuntime {
 
     pub fn touch_controls_enabled(&self) -> bool {
         self.screens.touch.enabled
+    }
+
+    /// Sets on-screen touch control opacity as a bounded percentage (`15..=100`).
+    pub(super) fn set_touch_controls_opacity(&mut self, percent: u8) -> bool {
+        let opacity = TouchOpacityPercent(percent.clamp(
+            ui::MIN_TOUCH_CONTROLS_OPACITY_PERCENT,
+            ui::MAX_TOUCH_CONTROLS_OPACITY_PERCENT,
+        ));
+        if self.screens.touch.opacity == opacity {
+            return false;
+        }
+        self.screens.touch.opacity = opacity;
+        true
     }
 
     /// The touch control mode the overlay and world gestures follow.
@@ -334,8 +357,10 @@ impl UiPresentationRuntime {
         }
         utilities::place_dropdown(state.base.as_ref(), &mut view, &scales, content, px);
         let screen = &mut state.screen;
+        let opacity = f32::from(state.opacity.0) / 100.0;
         let art = ScreenArt {
             view: Some(&view),
+            opacity_scale: (opacity < 1.0).then_some(opacity),
             ..ScreenArt::default()
         };
         state.frame = renderer.draw(art, &mut paint, |env, root| {

@@ -10,9 +10,10 @@ use super::device::{
     request_device, requested_adapter_name,
 };
 use super::selection::{
-    Candidate, VideoFallback, eligible, probe_backend, rank, summary, try_candidates,
+    Candidate, VideoFallback, eligible, probe_backend, rank, summary, try_apis, try_candidates,
     with_recovery, with_video_fallback,
 };
+use crate::runtime::shutdown::FatalError;
 use anyhow::{Context, Result};
 use bevy::{
     app::OnAppExitSystems,
@@ -22,6 +23,7 @@ use bevy::{
     },
     render::{
         RenderPlugin,
+        error_handler::ErrorType,
         renderer::{RenderAdapter, RenderAdapterInfo, RenderDevice, RenderInstance, RenderQueue},
         settings::{RenderCreation, WgpuSettings},
     },
@@ -91,7 +93,10 @@ pub(super) fn render_plugin(
         .collect();
     let environment =
         std::env::var_os("WGPU_BACKEND").map(|_| backends(settings.backends.unwrap_or_default()));
-    let defaults = platform.backends();
+    if environment.is_some() {
+        guard.use_environment_override();
+    }
+    let defaults = platform.automatic_backends();
     let requested_name = requested_adapter_name(&settings);
     let software = force_fallback(&settings);
     let crashed = guard.recovery.crashed_choice();
@@ -116,9 +121,10 @@ pub(super) fn render_plugin(
                 log(format_args!(
                     "Renderer trying {order:?} (allowed {allowed:?}; excluded after renderer failures: {failed:?})"
                 ));
-                let mut adapters = Vec::new();
                 let mut failures = Vec::new();
-                for backend in order {
+                try_apis(platform, &order, |apis| {
+                let mut adapters = Vec::new();
+                for &backend in apis {
                     let found = probe_backend(guard, backend, explicit, || {
                         let compiler = dx12_shader_compiler.borrow().clone();
                         log(format_args!(
@@ -196,6 +202,7 @@ pub(super) fn render_plugin(
                     bevy::tasks::block_on(create_renderer(instance, adapter, &settings))
                         .map(|creation| (creation, backend))
                 })
+                })
                 .with_context(|| {
                     if failures.is_empty() {
                         "No compatible graphics adapter could be initialized".to_owned()
@@ -216,6 +223,8 @@ pub(super) fn render_plugin(
     install_guard(app, guard);
     if let Some(fallback) = fallback {
         install_notice(app, notice(&fallback, chosen, platform));
+    } else if environment.is_none() {
+        install_choice_recovery(app, video, platform);
     }
     Ok(RenderPlugin {
         render_creation: creation,
@@ -318,6 +327,52 @@ fn record_device_loss(
     if let Err(error) = guard.settled(StartupGuard::device_lost) {
         log(format_args!(
             "Renderer could not save device-loss recovery: {error:#}"
+        ));
+    }
+}
+
+/// Watches a saved Video choice, or Auto on Android, for driver failures that appear only after
+/// selection. Auto elsewhere keeps its API unless the device is lost.
+fn install_choice_recovery(app: &mut App, video: Option<Backend>, platform: Platform) {
+    if video.is_none() && platform != Platform::Android {
+        return;
+    }
+    app.add_systems(
+        Last,
+        record_rejected_choice
+            .in_set(OnAppExitSystems)
+            .before(cancel_on_exit),
+    );
+}
+
+/// Persists an API the driver rejected, so the next launch tries another.
+/// A failed swap can still complete its GPU work during startup. Other validation errors and
+/// render-thread panics count only before the first completed frame.
+fn record_rejected_choice(
+    mut exits: MessageReader<AppExit>,
+    failure: Option<Res<render::GpuFailure>>,
+    session_failure: Option<Res<FatalError>>,
+    feedback: Res<render_scene::startup_presentation::StartupPresentation>,
+    mut guard: ResMut<RendererGuard>,
+) {
+    if !exits.read().any(AppExit::is_error) {
+        return;
+    }
+    let rejected = match failure.as_deref().and_then(render::GpuFailure::kind) {
+        Some(ErrorType::Internal) => true,
+        Some(ErrorType::Validation) => {
+            !feedback.has_presented()
+                || (!feedback.is_complete()
+                    && failure.is_some_and(|failure| failure.presentation_failed()))
+        }
+        Some(ErrorType::DeviceLost | ErrorType::OutOfMemory) => false,
+        None => {
+            !feedback.has_presented() && session_failure.is_none_or(|failure| failure.0.is_none())
+        }
+    };
+    if rejected && let Err(error) = guard.settled(StartupGuard::device_lost) {
+        log(format_args!(
+            "Renderer could not save the rejected Graphics API: {error:#}"
         ));
     }
 }

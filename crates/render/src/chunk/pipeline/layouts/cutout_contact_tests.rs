@@ -12,6 +12,7 @@ fn depth_biases(units: bool, msaa: Msaa) -> [bevy::render::render_resource::Dept
         msaa,
         hdr: false,
         enhanced: false,
+        tint_cache: false,
     };
     [2, 1].map(|stream| {
         let variants = if units {

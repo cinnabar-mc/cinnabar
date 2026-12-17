@@ -428,13 +428,18 @@ impl Canvas<'_> {
             } else {
                 [top + line_top, top + line_bottom]
             };
-            self.push(
-                UiVisual::InvertedSprite {
-                    texture_page: self.solid_page,
-                    uv: [0, 0, 1, 1],
-                },
-                [left + from, line_top, left + to, line_bottom],
-            )?;
+            let mut selection = UiVisual::InvertedSprite {
+                texture_page: self.solid_page,
+                uv: [0, 0, 1, 1],
+            };
+            if let Some(scale) = self.art.opacity_scale {
+                selection = super::fragment::faded(
+                    &selection,
+                    scale.clamp(0.0, 1.0),
+                    &mut Default::default(),
+                );
+            }
+            self.push(selection, [left + from, line_top, left + to, line_bottom])?;
         }
         Ok(())
     }

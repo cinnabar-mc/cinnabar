@@ -496,13 +496,13 @@ impl Content<'_, '_> {
 
     /// Applies the same device and host availability to normal rows and search results.
     pub(super) fn option_available(&self, id: SettingId) -> bool {
+        use launcher::graphics_backend::Platform;
         use launcher::menu::settings_options::layout::SettingPanel;
-        if id == SettingId::GraphicsApi
-            && launcher::graphics_backend::Platform::current()
-                .backends()
-                .len()
-                < 2
-        {
+        let platform = Platform::current();
+        if id == SettingId::BorderlessFullscreen && platform != Platform::Macos {
+            return false;
+        }
+        if id == SettingId::GraphicsApi && platform.backends().len() < 2 {
             return false;
         }
         id.definition()
@@ -521,8 +521,7 @@ impl Content<'_, '_> {
         }
         if id == SettingId::FullScreen {
             let action = MenuAction::SettingsFullscreen(!self.view.fullscreen);
-            let title = self.word("options.fullscreen");
-            let description = self.word("options.fullscreen.description");
+            let (title, description) = self.option_text(id);
             return self.boolean(&title, &description, self.view.fullscreen, action, true);
         }
         if id == SettingId::GuiScale {

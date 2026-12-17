@@ -194,7 +194,7 @@ public final class CinnabarActivity extends NativeActivity {
         });
     }
 
-    /** Publishes UI obstructions while leaving the Vulkan surface at full size. */
+    /** Publishes UI obstructions while leaving the rendering surface at full size. */
     private void updateWindowGeometry(View decor, WindowInsets insets) {
         if (insets == null) return;
         final int bottomObstruction;

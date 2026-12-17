@@ -162,11 +162,7 @@ pub(super) fn observe(
 /// Reconstructs current server fonts and the private alias without moving atlas ownership.
 pub(super) fn font(runtime: &UiPresentationRuntime) -> Arc<assets::RuntimeFontCatalog> {
     let first_page = runtime.textures.dynamic_start() + FIRST_GLYPH_PAGE;
-    let prepared = runtime
-        .session_glyphs
-        .source
-        .as_ref()
-        .map(|sheets| sheets.prepared());
+    let prepared = runtime.session_glyphs.source.as_ref();
     let shifted = |glyphs: &[assets::SheetGlyph]| {
         glyphs
             .iter()
@@ -179,10 +175,10 @@ pub(super) fn font(runtime: &UiPresentationRuntime) -> Arc<assets::RuntimeFontCa
     };
     let font = prepared.map_or_else(
         || runtime.base_font.clone(),
-        |atlas| {
-            let default = runtime
-                .base_font
-                .with_glyphs(&shifted(&atlas.glyphs), |_| true);
+        |source| {
+            let atlas = source.prepared();
+            let mut glyphs = shifted(&atlas.glyphs);
+            let default = runtime.base_font.with_glyphs(&glyphs, |_| true);
             let mut named: std::collections::BTreeMap<_, _> = atlas
                 .named
                 .iter()
@@ -195,11 +191,33 @@ pub(super) fn font(runtime: &UiPresentationRuntime) -> Arc<assets::RuntimeFontCa
                 .collect();
             // Immutable carrier aliases keep their own pages across server glyph updates.
             named.extend(runtime.base_font.named_fonts().clone());
-            let private_use = Arc::new(default.private_use_subset());
-            if !private_use.glyphs().is_empty() {
+            // Bitmap holes fall through. An outline font may intentionally provide only spacing.
+            let authored: std::collections::BTreeSet<_> = source
+                .cells()
+                .iter()
+                .filter(|cell| cell.authored && cell.draw_size_64.contains(&0))
+                .map(|cell| cell.codepoint)
+                .collect();
+            glyphs.retain_mut(|glyph| {
+                let ch = glyph.metrics.codepoint;
+                if !glyph.draw_size_64.contains(&0) || authored.contains(&ch) {
+                    return true;
+                }
+                if ch == '\u{3000}' {
+                    glyph.metrics.advance_64 = assets::texel_size_64(0, 1) as i16;
+                    return true;
+                }
+                ch.is_whitespace() && glyph.metrics.advance_64 > 0
+            });
+            let sheets = Arc::new(
+                runtime
+                    .base_font
+                    .subset(|_| false)
+                    .with_glyphs(&glyphs, |_| true),
+            );
+            if !sheets.glyphs().is_empty() {
                 for face in named.values_mut() {
-                    *face =
-                        face.with_last_fallback(&|face| private_use_fallback(&private_use, face));
+                    *face = face.with_first_fallback(&|face| sheet_fallback(&sheets, face));
                 }
             }
             Arc::new(default.with_named_fonts(named))
@@ -214,18 +232,19 @@ pub(super) fn font(runtime: &UiPresentationRuntime) -> Arc<assets::RuntimeFontCa
     }
 }
 
-/// The default font's private-use glyphs as the last fallback of named `face`, so server text
-/// icons such as emoticons draw in every face at the size they have in the default font.
-fn private_use_fallback(
-    private_use: &Arc<assets::RuntimeFontCatalog>,
+/// The session's sheet glyphs as the first fallback of named `face`, so server text icons and
+/// pack-drawn characters the face lacks draw at the size they have in the default font, ahead
+/// of the face's shipped fallback.
+fn sheet_fallback(
+    sheets: &Arc<assets::RuntimeFontCatalog>,
     face: &assets::RuntimeFontCatalog,
 ) -> Option<Arc<assets::RuntimeFontCatalog>> {
     let Some(metrics) = face.line_metrics() else {
         // Faces without em metrics already measure in default-font texels.
-        return Some(Arc::clone(private_use));
+        return Some(Arc::clone(sheets));
     };
     let metrics = ui_engine::engine::text_paint::default_texel_fallback_metrics(metrics)?;
-    (**private_use)
+    (**sheets)
         .clone()
         .with_line_metrics(metrics)
         .ok()

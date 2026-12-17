@@ -140,6 +140,7 @@ pub(crate) struct Translation {
     pin: TranslationPin,
     /// The helper's digest, hashed once per process; `None` when it could not be read.
     helper_digest: OnceLock<Option<String>>,
+    pub(super) available_memory: fn() -> Option<u64>,
 }
 
 impl Translation {
@@ -151,6 +152,7 @@ impl Translation {
             cache,
             pin,
             helper_digest: OnceLock::new(),
+            available_memory: code_cache::available_memory,
         }
     }
 
@@ -231,7 +233,7 @@ impl Translation {
         }
         let used = self.code_cache(server).map_or_else(
             || CodeCache::off(code_cache::Off::Unidentified),
-            |cache| cache.prepare(code_cache::available_bytes),
+            |cache| cache.prepare(code_cache::available_bytes, (self.available_memory)()),
         );
         used.apply(&mut command);
         Ok((command, used))

@@ -485,6 +485,28 @@ fn stalled_render_frame_runs_two_ticks_and_leaves_no_backlog() {
     assert_eq!(physics.dropped_tick_count(), 0);
 }
 
+/// A remainder just short of a tick must not reach other actors as a whole tick.
+#[test]
+fn shared_tick_remainder_stays_below_one_tick() {
+    let (mut physics, mut ticker) = walked_physics(0);
+    let mut locals = super::LocomotionState::default();
+    let mut speed = super::LocalMovementSpeedAuthority::default();
+    let mut effects = super::LocalMovementEffectTimeline::default();
+    let mut frame = speed_frame(Default::default());
+    frame.delta = Duration::from_nanos(49_999_999);
+    assert!(locals.advance(
+        frame,
+        &mut physics,
+        &mut ticker,
+        &mut effects,
+        &mut speed,
+        &VersionedFloor(1),
+    ));
+    let (ticks, remainder) = effects.simulation_step().unwrap();
+    assert_eq!(ticks, 0);
+    assert!(remainder < simulation_clock::TICK_DURATION, "{remainder:?}");
+}
+
 /// The default item-use slowdown sends the forward axis scaled by 0.35 squared.
 #[test]
 fn item_use_slowdown_scales_the_wire_move_vector_by_its_square() {

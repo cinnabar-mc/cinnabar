@@ -34,12 +34,16 @@ mod chorus_flower;
 mod command_block;
 #[path = "tests/component_cross.rs"]
 mod component_cross;
+#[path = "tests/component_full_block.rs"]
+mod component_full_block;
 #[path = "tests/coral.rs"]
 mod coral;
 #[path = "tests/crop_families.rs"]
 mod crop_families;
 #[path = "tests/crops.rs"]
 mod crops;
+#[path = "tests/crystal_texture.rs"]
+mod crystal_texture;
 #[path = "tests/dragon_egg.rs"]
 mod dragon_egg;
 #[path = "tests/dried_ghast.rs"]

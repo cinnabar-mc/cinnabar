@@ -77,6 +77,7 @@ pub fn rasterize_outline_font(
             }
         }
         cells.push(CellGlyph {
+            authored: true,
             codepoint,
             size,
             rgba8: rgba8.into(),

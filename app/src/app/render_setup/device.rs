@@ -16,7 +16,7 @@ pub(super) fn flags(backend: Backend) -> wgpu::Backends {
 
 /// Filters the single policy order by the compiled or explicitly requested backend mask.
 pub(super) fn backends(mask: wgpu::Backends) -> Vec<Backend> {
-    Backend::AVAILABLE
+    Backend::ALL
         .iter()
         .copied()
         .filter(|backend| mask.contains(flags(*backend)))

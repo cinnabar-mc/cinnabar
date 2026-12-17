@@ -200,3 +200,29 @@ fn oversized_expansions_are_skipped() {
         .unwrap();
     assert_eq!(runtime.hud().actionbar().unwrap().text.as_ref(), flood);
 }
+
+#[test]
+fn chat_records_the_selected_form_at_receipt() {
+    use launcher::menu::settings_options::{SettingId, SettingsOptions};
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = UiRuntime::new(1);
+    for (seq, enabled, filtered) in [(1, 0, "****"), (2, 1, "****"), (3, 1, "")] {
+        let mut settings = SettingsOptions::default();
+        settings.set(SettingId::FilterProfanity.index(), enabled);
+        runtime.set_control_settings(Arc::new(settings));
+        let UiEvent::Text(mut event) = text(protocol::TextKind::Chat, "word") else {
+            unreachable!()
+        };
+        event.filtered_message = Some(filtered.into());
+        runtime
+            .apply(&mut player, envelope(1, seq, UiEvent::Text(event)))
+            .unwrap();
+    }
+    let rows: Vec<_> = runtime
+        .chat()
+        .messages()
+        .iter()
+        .map(|row| row.message.as_ref())
+        .collect();
+    assert_eq!(rows, ["word", "****", "word"]);
+}

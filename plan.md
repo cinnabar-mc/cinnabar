@@ -22,7 +22,10 @@ evidence; the [workspace map](docs/architecture/workspace.md) explains code owne
 ## Current priorities
 
 1. Identify and resolve confirmed terrain, actor, movement and UI behavior gaps with version-matched evidence.
-   Bedrock 26.70 terrain parity is incomplete for disc presses, ice crystals and icicles.
+   Bedrock 26.70 terrain parity is incomplete for disc presses and icicles.
+   Ice crystals project through the amethyst-cluster twin with exact catalog
+   collision and light; their retail rendering and interaction acceptance
+   remains incomplete.
    Brittle ice uses the pinned collision and friction data and still needs a movement parity check.
 2. Qualify frame pacing, streaming, joining and retained memory on the reference hardware.
    Windows VSync queue depth uses coarse work estimates to try one queued frame and
@@ -92,7 +95,7 @@ stonecutter selection, cursor dragging, block passengers and registered audio pa
 are decoded, counted and skipped until their client features are implemented.
 The target catalog includes fire and wire connection states with empty collision;
 collision, selection and connection-rendering acceptance for those states remains incomplete.
-Disc presses, ice crystals and icicles remain reserved because their
+Disc presses and icicles remain reserved because their
 new state geometry is unverified. Their collision, selection and rendering acceptance
 remains incomplete. Reserved states, including education blocks such as underwater TNT,
 draw full cubes of the pack's `missing_tile`, which is what the game draws for blocks its
@@ -192,6 +195,8 @@ acceptance remain incomplete; see the [backend contract](crates/render/src/frame
   coverage. Matched-background and complete replacement-pack acceptance remain open.
 - [ ] `P2.5-NATIVE-BIOME` — Qualify existing biome palettes and grass/foliage/water tinting
   against native output while preserving packed storage and the shared quad contract.
+  Cube tint lookups round the interpolated chunk origin to the nearest block. Matching
+  colour at negative coordinates against a retail capture remains unverified.
   Terrain particles use the dimension biome fallback until their column is published;
   initial-join rendered colour acceptance remains incomplete.
 - [ ] Confirm or replace provisional biome blending using version-matched radius and
@@ -516,6 +521,15 @@ acceptance remain incomplete; see the [backend contract](crates/render/src/frame
   expired shared misses again. This interval is an internal liveness policy. Recovery of a
   permanently missing full-column body and sustained high-speed hardware qualification
   remain open.
+  On a cold first column, an unanswered cache miss can block initialization when
+  the server defers bodies until the client initializes. After the cache recovery
+  interval the writer can send the one-shot loading completion while presentation
+  and movement still wait for terrain. A dimension change restarts that wait, an
+  answer that completes a column while others remain pending restarts the interval,
+  and only one that leaves no column pending ends it. The interval starts when the miss is
+  selected rather than flushed, and a decode backlog delays the answer that ends it,
+  so a stalled writer or reader can still initialize early. This timing is provisional
+  and remains unverified for parity.
   Sparse startup can complete without a publisher update after terrain decodes, stream
   and render work drain, and a later GPU frame completes. Empty-world initialization is
   verified; complete server-form and gameplay acceptance remains open.
@@ -1394,7 +1408,11 @@ moves and gathers. A pinned Gophertunnel wire check covers partial moves only.
 Gather wire evidence and live shift-move, gather and follow-up drop qualification
 remain incomplete.
 Outgoing chat uses the session's login name and XUID. Server-authored actor names
-remain available for local presentation and text resolution.
+remain available for local presentation and text resolution. Incoming 26.70 Managed
+Chat rows mark supplied names as unverified and omit account IDs. Filter Profanity
+selects the decorated redaction when available. Signature verification, room visibility
+and matched filter behavior remain incomplete. Signing outbound chat on a managed session, and dropping legacy Text chat
+there as vanilla does, remain incomplete; sending still uses authored Text packets.
 Open chat follows incoming messages while at the bottom and preserves a surviving
 message's position while reading history, including wrapped rows and history eviction.
 Version-matched native scroll acceptance remains unverified.
@@ -1527,12 +1545,16 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   emoticons. Vanilla reads its emoticon list from the game's own `font/emoticons` file and
   draws it from built-in glyph pages, neither of which the fetched pack has. Cinnabar lists
   only the 16 Xbox and 3 mouse emoticons and draws them with original art on page E0 beneath
-  pack glyph pages. Named label faces draw private-use glyphs they lack from the default
-  font at its size; whether vanilla's named fonts do is unverified. The code points follow
+  pack glyph pages. Named label faces draw pack sheet glyphs they lack, ahead of their
+  shipped fallback, at the default font's size; whether vanilla's named fonts do is unverified. The code points follow
   community documentation and are unverified against the game's list. Other vanilla emoticons, a pack's own `font/emoticons.json` (its
   code-point key is unverified), left-stick direction tokens, the light-variant tokens, touch
   icons (touch still names the keyboard bindings with text) and the vanilla key-name table
   are not implemented. These remain incomplete.
+  JSON-UI `font_type: "smooth"` labels now select the shipped Noto Sans carrier
+  (`make font-smooth-assets`) instead of the default face, with pack sheet glyphs and then
+  Sans for characters it lacks; a missing carrier keeps the default. Smooth sizing has no
+  matched native capture yet, so live acceptance remains open.
   The HUD paper doll retains its source geometry and samples its own GPU bone palette while
   a screen shows another player renderer. Animation keeps the HUD topology and texture pages;
   broader HUD and hardware frame-work acceptance remain open.
@@ -1644,6 +1666,9 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   Actor rays use loaded collision defaults, authoritative dimensions and scale, and
   constructor pick radii. Attack, use and hover preserve the selected world intercept.
   Ordinary actor picks retain the frame's ticked camera-actor position for the final pick-range trim.
+  Remote actors share local simulation ticks. Advancing on elapsed time during local
+  pauses is provisional. Parity across pauses and resumption remains incomplete.
+  Hover precedes held equipment and movement for its tick.
   Matched server-box packet acceptance remains incomplete. The survival
   block-versus-miss bands at that cap, the creative cap's shortening by the pick ray and
   actor occlusion of the block outline remain incomplete.
@@ -1772,6 +1797,8 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
 - [ ] `P5.7-PARITY-PERF` — Qualify combined chat, scoreboard, boss bars, inventory and
   forms at supported scales/aspects and devices, with bounded memory and stable frame work.
   Recipe-book projections validate each occupied ingredient source once across the catalog.
+  Large recipe catalogs retain station entries across updates. Record and memory limits
+  remain provisional pending comparison with matching Bedrock builds.
   A container screen's data change splices the controls it left unchanged from the last
   layout, so a drag-split step on the creative catalog places only the changed slots; a
   screen whose scroll content fits (bar panel suppressed) still lays out in full on each
@@ -1890,20 +1917,34 @@ acceptance still covers authenticated
 server/Realm/friend-world joins, transfers, reconnect/disconnect, account switching,
 presence, invites and required-pack failures. Preserve transport/session identity
 and keep actual account details out of captures and reports published with PRs.
+If ICE fails to connect while a signed-in addressed join sets up NetherNet, before the
+player has been asked to trust the server's identity, the join tries RakNet once at the
+same address. Parity
+and live acceptance of this recovery remain unverified.
 Signed-in addressed NetherNet joins, and transfers from any signed-in target, gather ICE
 candidates through the STUN URL of the account's Player Messaging relay config, as vanilla
 does; signed-out joins gather local candidates only. The config is requested once per account
 and reused until its expiry (a week), as vanilla holds it from sign-in. A refused relay request,
 or one past the 10 s implementation bound, leaves the join on local candidates; that bound is
 unverified. Realm, friend and raw NetherNet joins likewise keep only the STUN URLs of their
-signaling's ICE servers. Confirmed gap: the relay config's TURN server answers allocations with
-300 Try Alternate, which pion's TURN client does not follow, so Cinnabar drops the TURN URL
-(trying it held every offer about 8 s for no candidate) and never relays a join; vanilla can
+signaling's ICE servers. Confirmed gap: Cinnabar still drops the relay config's TURN URL and
+never relays a join, although it now builds the `lunar-bedrock/turn/v6` fork (`lunar-v6`) that
+follows 300 Try Alternate, unverified against live Xbox TURN allocation; vanilla can
 relay when no direct path exists. NAT and relay-only join acceptance remain open.
 NetherNet connections keep a 5 MiB SCTP receive window, the default libwebrtc's dcsctp
 transport keeps, so one server message up to that size completes as it does in vanilla;
 pion's 1 MiB default stalled such a message with the association open. The value comes from
 libwebrtc source and BDS's dcsctp build; the client binary's window is unverified.
+NetherNet host-candidate gathering uses go-nethernet's setting engine, which applies the
+interface and address filters read from the 26.30 client's libwebrtc network manager and asks
+each STUN server from one socket per address family, so a single local address that cannot reach
+the server no longer holds the offer; a family that resolves the server but cannot reach it still
+holds the offer for pion's 5 s STUN timeout. Lifeboat ignored connectivity checks from a host whose offer also listed many stopped
+bridges. Confirmed gaps: deprecated IPv6 addresses are
+still gathered; and vanilla's cap on IPv6 networks per session is not applied because its
+configured value is unverified. A version-matched comparison against the host candidates a retail
+client offers is unverified, as are the Windows client's adapter rule and vanilla's
+server-reflexive gathering and offer timing.
 Leaving closes old ingress immediately and releases buffered session payloads off the
 menu frame. Uploaded panorama faces remain ready during gameplay while their CPU pixels
 are released. `CINNABAR_LEAVE` records menu GPU completion separately from background
@@ -2119,6 +2160,11 @@ Java-only, child, non-owner), the Windows source against a current Store or Xbox
 the Android source on Play and sideloaded devices across API 26–35, with the setup screens at
 large font scales.
 Bootstrap windows initialize only the platform-preferred graphics API by default, preserving explicit `WGPU_BACKEND` overrides, so unused Windows Vulkan drivers are not loaded before setup can fall back to system dialogs. Affected Intel driver and dual-GPU acceptance remain incomplete.
+Android Auto tries Vulkan before GLES 3.2 with texture views. Installation no longer requires
+Vulkan. Startup, resume and terrain rendering on physical Android devices remain unverified.
+Remaining gaps: closing the app during its first load can keep Auto on GLES until the next update,
+and the EGL backend can panic after a failed swap or when another thread holds its context past 6 s.
+Opt-in Windows OpenGL remains unverified on hardware, both presentation and in-world rendering. [Linux OpenGL](https://github.com/cinnabar-mc/cinnabar/issues/3345) needs window surface recovery.
 Particle atlas updates scope dynamic tile staging as well as base allocation. A failed tile update drops its partial atlas, keeps the generation uncommitted and retries the base plus current patches after retirement. Repeated failures keep exponential backoff until both the base and tiles upload successfully. Low-memory desktop GPU acceptance remains incomplete.
 
 Menu launches validate required startup artwork before entering the event loop. Static interface preparation overlaps renderer setup. World CPU assets prepare after the first completed menu frame, while GPU owners and world pipelines prepare on workers during the idle menu. Vulkan persists its driver pipeline cache. Before joins are admitted, the retained local appearance and pending catalog results adopt the validated default skin when no player or catalog image was selected. Native launch latency and the first ten frames' hitch budgets still need hardware acceptance.
@@ -2232,6 +2278,15 @@ Flathub submission remain incomplete.
   while constraining the storage budget. Proprietary Adreno Vulkan drivers use direct terrain
   draws after indirect draws produced empty frames on Adreno 619 and 750. Both devices pass the
   coverage, occlusion and reupload fixtures with this fallback; PowerVR GE8320 also passes.
+  On an Adreno 650 phone the batched unit path draws 20% more frames than the per-section
+  fallback once its solid and cutout sections draw nearest first (26.0 against 21.6 fps, and
+  38.3 against 45.4 ms median GPU frame), so disabling batching there is a regression; both
+  paths still trail vanilla's 113 fps. Sampling the frame's passes puts solid terrain at
+  15.1 ms of a 25.0 ms GPU frame at full resolution, about 13 ms of it pixel-dependent, and
+  half resolution still measures 52.7 fps against vanilla's 113.1, so parity needs a cheaper
+  terrain shading path and cheaper fixed passes rather than another submission change. Which
+  shader feature dominates is unverified
+  ([evidence](docs/evidence/android-terrain-draw-path.md)).
   Mali-G57, Mali-G78, Mali-G715 and PowerVR DXT fixture pipeline compilation failed before
   completed frames. Shader translation now separates logical Function/Private allocations from
   host buffer layouts and preserves either advertised image-robustness feature. Composed terrain
@@ -2272,12 +2327,13 @@ Flathub submission remain incomplete.
   Translated code is cached for the matching server and packaged runtime, with later starts
   loading it without rewriting it at each stop.
   Android asset setup downloads the server and prepares reusable startup code in an isolated
-  temporary world before reporting Ready. The first saved-world open uses that prepared code;
-  the same server and runtime reuse it across worlds, and updates invalidate it. Missing game
+  temporary world. Low memory defers code generation without consuming a producer attempt.
+  Worlds reuse prepared code until the server or runtime changes. Missing game
   assets and cancellation still block client startup. Local-world preparation failures are logged
   and allow the client to start for remote play; BDS opens can run uncached without
-  another scratch preparation. Cache writes are skipped before creating a file if
-  they would exceed the 512 MiB cache budget or leave less than 512 MiB free. Physical-phone timing, shutdown, storage
+  another scratch preparation. Producing startup code needs twice the cache budget free; cache writes are
+  skipped before creating a file if they would exceed that budget or leave less free space than
+  it. Physical-phone timing, shutdown, storage
   and executable-cache acceptance remain incomplete.
   Pipeline loading prepares single-sample coverage before switching to Performance.
   An Anti-Aliasing change keeps the world camera at its old sample count until every warm-up

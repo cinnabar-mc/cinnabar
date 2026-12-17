@@ -14,9 +14,9 @@ pub(super) struct VideoFallback {
 }
 
 /// Tries a saved Video choice, then Auto without that API for this launch; the environment is
-/// strict. A `crashed` choice is skipped until the setting changes. A choice with no other
-/// `automatic` API to fall back to is always tried. `attempt` receives the Video choice and the
-/// APIs this launch excludes.
+/// strict. A `crashed` choice is skipped until the setting changes, unless Auto fails too. A choice
+/// with no other `automatic` API to fall back to is always tried. `attempt` receives the Video
+/// choice and the APIs this launch excludes.
 pub(super) fn with_video_fallback<T>(
     environment: bool,
     video: Option<Backend>,
@@ -41,10 +41,20 @@ pub(super) fn with_video_fallback<T>(
         "WARNING: Graphics API {requested:?} from the Video setting cannot be used: {reason}; \
          trying Auto without it for this launch"
     ));
-    let renderer = attempt(None, &[requested]).with_context(|| {
-        format!("Graphics API {requested:?} cannot be used ({reason}), and Auto also failed")
-    })?;
-    Ok((renderer, Some(VideoFallback { requested, reason })))
+    match attempt(None, &[requested]) {
+        Ok(renderer) => Ok((renderer, Some(VideoFallback { requested, reason }))),
+        Err(error) if crashed == Some(requested) => {
+            log(format_args!(
+                "WARNING: Auto also failed: {error:#}; retrying {requested:?}"
+            ));
+            attempt(video, &[])
+                .map(|renderer| (renderer, None))
+                .with_context(|| format!("Auto also failed ({error:#})"))
+        }
+        Err(error) => Err(error).with_context(|| {
+            format!("Graphics API {requested:?} cannot be used ({reason}), and Auto also failed")
+        }),
+    }
 }
 
 /// States the requested API, the API in use and why, for the startup log.
@@ -87,6 +97,22 @@ pub(super) fn with_recovery<T>(
             }
         }
     }
+}
+
+/// Tries APIs together so their adapters rank against each other, except on Android: a faulty EGL
+/// driver can end the process while it is probed, so each API waits until the earlier ones fail.
+pub(super) fn try_apis<T>(
+    platform: Platform,
+    order: &[Backend],
+    mut attempt: impl FnMut(&[Backend]) -> Result<T>,
+) -> Result<T> {
+    let (first, rest) = match platform {
+        Platform::Android => order.split_at(order.len().min(1)),
+        _ => (order, &[][..]),
+    };
+    rest.chunks(1).fold(attempt(first), |result, next| {
+        result.or_else(|_| attempt(next))
+    })
 }
 
 /// An enumerated adapter and the native resources needed to try it.

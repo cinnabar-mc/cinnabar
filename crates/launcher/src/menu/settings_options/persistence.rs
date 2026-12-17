@@ -64,10 +64,10 @@ impl SettingsOptions {
                 continue;
             }
             if let Some(value) = saved.values.get(option.name) {
-                if option.id == SettingId::MaxFramerate
+                if matches!(option.id, SettingId::MaxFramerate | SettingId::GraphicsApi)
                     && !(option.min..=option.max).contains(value)
                 {
-                    // Unsupported FPS values keep the default instead of clamping to one FPS.
+                    // Clamping would pick one FPS or a graphics API the user never chose.
                     continue;
                 }
                 if option.id == SettingId::RenderDistance && *value == 4 {
