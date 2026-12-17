@@ -109,6 +109,9 @@ pub(super) fn configure(app: &mut App) {
             (record_frame, step_fixed_clock)
                 .chain()
                 .before(FrameCaptureSet),
+            super::screen_samples::sample_frame
+                .before(FrameCaptureSet)
+                .before(bevy::diagnostic::update_frame_count),
             record_frame_tick.before(bevy::diagnostic::update_frame_count),
         ),
     );
@@ -576,12 +579,16 @@ mod tests {
         let mut shots = app.world_mut().query_filtered::<Entity, With<Screenshot>>();
         let entities: Vec<Entity> = shots.iter(app.world()).collect();
         assert_eq!(entities.len(), 1, "one frame, one readback");
+        deliver_image(app, entities[0], frame, red_image());
+    }
+
+    fn deliver_image(app: &mut App, entity: Entity, frame: u32, image: Image) {
         app.world_mut().trigger(ScreenshotCaptured {
-            entity: entities[0],
+            entity,
             frame_count: frame,
-            image: red_image(),
+            image,
         });
-        app.world_mut().entity_mut(entities[0]).despawn();
+        app.world_mut().entity_mut(entity).despawn();
     }
 
     fn request(app: &mut App, path: std::path::PathBuf) -> crossbeam_channel::Receiver<Outcome> {
@@ -663,6 +670,8 @@ mod tests {
     }
 
     type Outcome = Result<serde_json::Value, String>;
+
+    mod screen_samples;
 
     /// Captures `rounds` frames while the encoder is stalled, requesting a screenshot into
     /// `dir` with the last; yields the screenshot's outcome receiver once requested and, after

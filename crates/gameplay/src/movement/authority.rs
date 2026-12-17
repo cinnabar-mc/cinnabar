@@ -2,6 +2,13 @@ use sim::SimulationError;
 
 use super::{LocalPhysicsController, MovementSource, MovementTicker};
 
+impl MovementTicker {
+    #[must_use]
+    pub const fn is_session_active(&self) -> bool {
+        self.session_active
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum PhysicsAuthorityGate {
     #[default]
