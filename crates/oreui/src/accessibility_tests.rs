@@ -632,7 +632,7 @@ fn extra_large_ui_resizes_real_menu_text_controls_and_pointer_targets() {
     for (physical, gui) in [([1280, 720], 2), ([1920, 1080], 4)] {
         for dpi in [1.0, 2.0] {
             for (route, title) in [
-                (MenuScreen::Settings, "SETTINGS"),
+                (MenuScreen::Settings, "SETTINGS  /  VIDEO"),
                 (MenuScreen::Profile, "Your Profile"),
             ] {
                 let mut view = crate::test_support::settings_view("video_forced_index");
@@ -677,4 +677,84 @@ fn extra_large_ui_resizes_real_menu_text_controls_and_pointer_targets() {
             }
         }
     }
+}
+
+#[test]
+fn extra_large_video_keeps_tabs_content_and_search_reachable_in_short_windows() {
+    use launcher::menu::settings_options::layout::VideoTab;
+    for size in [ui::MIN_WINDOW_LOGICAL_SIZE, [400.0, 180.0], [180.0, 720.0]] {
+        for dpi in [1.0, 2.0] {
+            let metrics = TextMetrics::for_viewport(
+                size.map(|v| (v * dpi) as u32),
+                DpiScale::new(dpi).unwrap(),
+                Some(2),
+            );
+            let mut screen = OreUiScreen::default();
+            let mut view = crate::test_support::settings_view("video_forced_index");
+            Arc::make_mut(&mut view.settings_options).set(option_index(EXTRA_LARGE_UI), 1);
+            for tab in VideoTab::ALL {
+                view.settings.video_tab = tab;
+                let frame = paint(&mut screen, &view, metrics, size);
+                for item in VideoTab::ALL {
+                    assert!(
+                        frame
+                            .hits
+                            .iter()
+                            .any(|(action, b)| *action == MenuAction::SettingsTab(item)
+                                && b.max().y() < size[1])
+                    );
+                }
+                let areas = screen.take_paint().unwrap().scrolls;
+                assert!(
+                    areas
+                        .iter()
+                        .any(|area| area.key != crate::SETTINGS_SIDEBAR_SCROLL_KEY
+                            && area.viewport.height() > 0.0)
+                );
+            }
+            view.settings_query = "fps".into();
+            let frame = paint(&mut screen, &view, metrics, size);
+            for target in [MenuAction::SearchSettings, MenuAction::ClearSettingsSearch] {
+                let (_, b) = frame
+                    .hits
+                    .iter()
+                    .find(|(action, _)| *action == target)
+                    .unwrap();
+                assert!(b.width() > b.height() && b.min().x() >= 0.0 && b.max().x() <= size[0]);
+            }
+        }
+    }
+}
+
+#[test]
+fn extra_large_ui_resizes_real_binding_highlights_with_the_revealed_key() {
+    use launcher::menu::settings_options::BindingId;
+    let mut screen = OreUiScreen::default();
+    let mut view = crate::test_support::settings_view("keyboard_and_mouse_forced_index");
+    Arc::make_mut(&mut view.settings_options).set(option_index(EXTRA_LARGE_UI), 1);
+    let index = BindingId::Jump.row(false).unwrap() as u16;
+    view.settings
+        .record_activation(MenuAction::SettingsLocateKey(index), false);
+    let metrics = TextMetrics::for_viewport([1280, 400], DpiScale::new(1.0).unwrap(), Some(2));
+    let frame = paint(&mut screen, &view, metrics, [1280.0, 400.0]);
+    let (_, key) = frame
+        .hits
+        .iter()
+        .find(|(a, _)| *a == MenuAction::SettingsKey(index))
+        .unwrap();
+    assert!(screen.transitions.settings_highlight(0.0));
+    assert!(!screen.transitions.settings_highlight(5.0));
+    assert!(frame.nodes.iter().any(|node| {
+        if !matches!(node.visual(), ui::UiVisual::Solid { color, .. } if *color == crate::theme::SUCCESS_TINT)
+            || node.bounds().width() < key.width() {
+            return false;
+        }
+        let mut y = node.bounds().max().y();
+        let mut parent = node.parent();
+        while let Some(ancestor) = parent.and_then(|id| frame.nodes.iter().find(|n| n.id() == id)) {
+            y += ancestor.bounds().min().y();
+            parent = ancestor.parent();
+        }
+        (key.max().y() - y).abs() < 0.01
+    }));
 }

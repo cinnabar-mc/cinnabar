@@ -10,6 +10,7 @@ impl MenuRuntime {
     pub(in crate::menu) fn focus_settings_search(&mut self) -> bool {
         if self.screen != launcher::menu::MenuScreen::Settings
             || self.dialog.is_some()
+            || self.join_request_prompted()
             || self.has_shader_option_work()
             || self.settings.key_remap.is_some()
             || self.global_resources.settings.is_some()
@@ -60,7 +61,8 @@ impl MenuRuntime {
                 self.settings_dirty = true;
             }
             MenuAction::SettingsResetOption(id) => self.reset_option(id),
-            MenuAction::SettingsLocate(panel, id) => {
+            MenuAction::SettingsLocate(..) | MenuAction::SettingsLocateKey(_) => {
+                let (panel, target) = action.settings_destination().unwrap();
                 self.activate_settings_section(panel.section().definition().index);
                 if let Some(tab) = panel.video_tab() {
                     self.settings.video_tab = tab;
@@ -68,7 +70,7 @@ impl MenuRuntime {
                 if panel == launcher::menu::settings_options::layout::SettingPanel::VideoAdvanced {
                     self.settings.advanced_graphics = true;
                 }
-                self.settings_input.actions = vec![MenuAction::SettingsFavorite(id)];
+                self.settings_input.actions = vec![target];
                 self.focused = 0;
             }
             MenuAction::ClearSettingsSearch => {

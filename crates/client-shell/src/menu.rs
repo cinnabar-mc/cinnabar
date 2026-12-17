@@ -792,6 +792,7 @@ impl MenuRuntime {
             | MenuAction::SettingsResetOption(_)
             | MenuAction::SettingsFilter(_)
             | MenuAction::SettingsLocate(..)
+            | MenuAction::SettingsLocateKey(_)
             | MenuAction::ClearSettingsSearch
             | MenuAction::SettingsFullscreen(_)
             | MenuAction::SettingsOption(..)

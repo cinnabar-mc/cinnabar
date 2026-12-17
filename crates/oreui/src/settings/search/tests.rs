@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::test_support::settings_view;
-use launcher::menu::settings_options::SettingId;
+use launcher::menu::settings_options::{KEY_BINDINGS, SettingId};
 use std::collections::HashMap;
 
 /// Paints a full settings screen with translated labels, retaining all published controls.
@@ -281,4 +281,100 @@ fn settings_search_ranks_an_exact_label_above_an_alias() {
         .collect();
     assert_eq!(order.first(), Some(&SettingId::Vsync));
     assert!(order.contains(&SettingId::FieldOfView));
+}
+
+#[test]
+fn modified_slider_stays_editable_while_crossing_default() {
+    let mut view = settings_view("video_forced_index");
+    view.settings.filter = SettingsFilter::Modified;
+    let id = SettingId::Gamma;
+    let index = id.index() as u16;
+    for pointer in [true, false] {
+        view.settings.slider_pointer =
+            pointer.then_some(launcher::menu::view::SettingsSliderPointer {
+                option: index,
+                fraction: 0.5,
+                mouse_input: true,
+            });
+        view.settings.slider_selected = (!pointer).then_some(index);
+        for value in [75, 50, 25, 50] {
+            std::sync::Arc::make_mut(&mut view.settings_options).set(id.index(), value);
+            let actions = rendered_actions(&view, &|_| None);
+            assert!(
+                actions.contains(&MenuAction::SettingsOption(index, 25)),
+                "{value}"
+            );
+            assert_eq!(
+                actions.contains(&MenuAction::SettingsResetOption(id)),
+                value != 50
+            );
+        }
+    }
+    view.settings.slider_selected = None;
+    assert!(!rendered_actions(&view, &|_| None).contains(&MenuAction::SettingsFavorite(id)));
+}
+
+#[test]
+fn modified_bindings_keep_their_edit_and_reset_actions() {
+    let mut view = settings_view("video_forced_index");
+    view.settings.filter = SettingsFilter::Modified;
+    let jump = KEY_BINDINGS
+        .iter()
+        .position(|(_, label)| *label == "key.jump")
+        .unwrap();
+    assert!(std::sync::Arc::make_mut(&mut view.settings_options).unbind_key(jump));
+    let pad = launcher::menu::settings_options::BindingId::Jump
+        .row(true)
+        .unwrap();
+    assert!(
+        std::sync::Arc::make_mut(&mut view.settings_options)
+            .remap(pad, semantic_input::PhysicalControl::GamepadButton(3))
+    );
+    let actions = rendered_actions(&view, &|_| None);
+    for index in [jump, pad] {
+        assert!(actions.contains(&MenuAction::SettingsLocateKey(index as u16)));
+        assert!(actions.contains(&MenuAction::SettingsKey(index as u16)));
+        assert!(actions.contains(&MenuAction::SettingsResetKey(index as u16)));
+    }
+    assert!(
+        !actions
+            .iter()
+            .any(|a| matches!(a, MenuAction::SettingsSearchSection(_)))
+    );
+    view.settings_query = "not-a-binding".into();
+    assert!(!rendered_actions(&view, &|_| None).contains(&MenuAction::SettingsKey(jump as u16)));
+}
+
+#[test]
+fn jump_reveals_the_bottom_of_a_modified_slider() {
+    use super::super::{State, draw, page_key};
+    use launcher::menu::settings_options::layout::VideoTab;
+    let mut state = State::default();
+    let mut scrolls = ui_engine::menu_scroll::MenuScrolls::default();
+    let mut view = settings_view("video_forced_index");
+    view.settings.video_tab = VideoTab::Graphics;
+    let id = SettingId::CloudDistance;
+    std::sync::Arc::make_mut(&mut view.settings_options).set(id.index(), 32);
+    view.settings.record_activation(
+        MenuAction::SettingsLocate(SettingPanel::VideoClouds, id),
+        false,
+    );
+    let key = page_key(&view, SettingSection::Video);
+    crate::review_tests::paint(HashMap::new(), |canvas| {
+        let focus = state.prepare(canvas, &view, &mut scrolls, SettingSection::Video);
+        draw(canvas, &view, [1280.0, 400.0], &|_| None, None, &mut state).unwrap();
+        assert!(crate::scroll_focus::reveal_action(
+            canvas,
+            &mut scrolls,
+            &view,
+            focus
+        ));
+        let reset = canvas
+            .focus_hits
+            .iter()
+            .find(|(a, _)| *a == MenuAction::SettingsResetOption(id))
+            .unwrap()
+            .1;
+        assert!(reset.max().y() - scrolls.offsets()[&key] <= 400.01);
+    });
 }

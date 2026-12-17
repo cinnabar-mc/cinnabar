@@ -7,7 +7,11 @@ Press Ctrl+F to search. Select a result’s path to jump to its category, or adj
 Hover over a setting or focus it to reveal its star. On touchscreens the star is always visible.
 Select the star to add the setting to Favorites. Saved stars stay gold until you select them again.
 Modified only shows changed options with
-an arrow to restore each default. The other routes below retain their documented selection policy. OreUI is drawn in our
+an arrow to restore each default. Favorites live in `settings.json.favorites.json` beside
+`settings.json` so that saving preferences with an older release keeps your favorites.
+Back up both files when moving profiles.
+
+The other routes below retain their documented selection policy. OreUI is drawn in our
 own code with vanilla component geometry, states, spacing and type metrics, using shipped original
 artwork. Text uses shipped Cinnangles faces; Minecraft content is never
 bundled or committed.

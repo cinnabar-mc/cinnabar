@@ -9,10 +9,9 @@ use super::{Content, sections, services};
 use launcher::menu::{
     MenuAction, MenuField, MenuView,
     settings_options::{
-        COMMAND_MACRO_COUNT, EXTRA_GAMEPAD, EXTRA_KEYS, GAMEPAD_BINDINGS, GAMEPAD_OFFSET,
-        KEY_BINDINGS, SETTINGS_OPTIONS, SettingId, SettingsOptions,
+        COMMAND_MACRO_COUNT, SETTINGS_OPTIONS, SettingId, SettingsOptions,
         layout::{SettingPanel, SettingsFilter},
-        macro_title,
+        macro_row_index, macro_title,
     },
     settings_sections::{SECTION_DEFINITIONS, SettingSection},
 };
@@ -35,7 +34,8 @@ pub(super) fn field(
     let clear_label =
         translate("gui.clear").map_or_else(|| "Clear".to_owned(), |text| text.to_string());
     let clear_width = (canvas.measure(&clear_label, super::super::theme::BODY)? + canvas.r(3.2))
-        .max(canvas.r(8.0));
+        .max(canvas.r(8.0))
+        .min((bounds[2] - bounds[0]) * 0.5);
     let right = if clear {
         bounds[2] - clear_width - canvas.r(0.8)
     } else {
@@ -96,10 +96,9 @@ fn path(content: &Content<'_, '_>, panel: SettingPanel) -> String {
 fn breadcrumb(
     content: &mut Content<'_, '_>,
     panel: SettingPanel,
-    id: SettingId,
+    action: MenuAction,
 ) -> Result<(), PaintError> {
     use super::{CAPTION, EDGE, TEXT, theme};
-    let action = MenuAction::SettingsLocate(panel, id);
     let [left, right] = content.inset();
     let text = format!(
         "{}   >   {}",
@@ -159,9 +158,18 @@ pub(super) fn results(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
     let mut results = Vec::new();
     for option in SETTINGS_OPTIONS.iter() {
         let id = option.id;
+        let row = id.index() as u16;
+        let editing = content.view.settings.slider_selected == Some(row)
+            || content
+                .view
+                .settings
+                .slider_pointer
+                .is_some_and(|pointer| pointer.option == row)
+            || id == SettingId::GuiScale
+                && matches!(content.view.pressed, Some(MenuAction::SettingsScale(_)));
         if !content.option_available(id)
             || filter == SettingsFilter::Favorites && !content.view.settings_options.favorite(id)
-            || filter == SettingsFilter::Modified && !content.modified(id)
+            || filter == SettingsFilter::Modified && !editing && !content.modified(id)
         {
             continue;
         }
@@ -201,72 +209,66 @@ pub(super) fn results(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
     results.sort_by_key(|(rank, panel, _)| (*rank, panel.section().definition().index));
     let mut found = !results.is_empty();
     for (_, panel, id) in results {
-        breadcrumb(content, panel, id)?;
+        breadcrumb(content, panel, MenuAction::SettingsLocate(panel, id))?;
         content.option(id)?;
     }
+    let defaults = SettingsOptions::default();
     for section in SECTION_DEFINITIONS.iter().filter(|section| {
-        filter == SettingsFilter::All
+        filter != SettingsFilter::Favorites
             && section.tab_title.is_some()
             && content.view.settings_section_shown(section.id)
     }) {
         let title = content.word(section.tab_title.unwrap());
-        let category_match = matches(&terms, &title);
-        let mut bindings = Vec::new();
-        let gamepad = section.id == SettingSection::ControllerAndSwitch;
-        if gamepad || section.id == SettingSection::KeyboardAndMouse {
-            let labels: Vec<_> = if gamepad {
-                GAMEPAD_BINDINGS
-                    .iter()
-                    .map(|(_, label)| *label)
-                    .chain(EXTRA_GAMEPAD.iter().map(|(label, _)| *label))
-                    .collect()
-            } else {
-                KEY_BINDINGS
-                    .iter()
-                    .map(|(_, label)| *label)
-                    .chain(EXTRA_KEYS.iter().map(|(label, _)| *label))
-                    .collect()
-            };
-            for (index, key) in labels.into_iter().enumerate() {
-                if matches(&terms, &format!("{title} {}", content.word(key))) {
-                    bindings.push((
-                        if gamepad {
-                            GAMEPAD_OFFSET + index
-                        } else {
-                            index
-                        },
-                        key,
-                    ));
-                }
+        if filter == SettingsFilter::All && matches(&terms, &title) {
+            found = true;
+            services::action_row_text(
+                content,
+                &title,
+                "",
+                "Open category",
+                Some(MenuAction::SettingsSearchSection(section.index)),
+            )?;
+        }
+        let panel = match section.id {
+            SettingSection::KeyboardAndMouse => SettingPanel::Keyboard,
+            SettingSection::ControllerAndSwitch => SettingPanel::Controller,
+            _ => continue,
+        };
+        let options = &content.view.settings_options;
+        for (index, key) in sections::binding_rows(panel == SettingPanel::Controller) {
+            if filter == SettingsFilter::Modified
+                && options.key_control(index) == defaults.key_control(index)
+            {
+                continue;
+            }
+            if matches(&terms, &format!("{title} {}", content.word(key))) {
+                found = true;
+                breadcrumb(content, panel, MenuAction::SettingsLocateKey(index as u16))?;
+                sections::binding(content, &defaults, index, key)?;
             }
         }
-        let macros: Vec<_> = (0..COMMAND_MACRO_COUNT)
-            .filter(|slot| {
-                section.id == SettingSection::KeyboardAndMouse
-                    && matches(
-                        &terms,
-                        &format!("{title} {}", content.word(&macro_title(*slot))),
-                    )
-            })
-            .collect();
-        if !category_match && bindings.is_empty() && macros.is_empty() {
-            continue;
-        }
-        found = true;
-        services::action_row_text(
-            content,
-            &title,
-            "",
-            "Open category",
-            Some(MenuAction::SettingsSearchSection(section.index)),
-        )?;
-
-        let defaults = SettingsOptions::default();
-        for (index, key) in bindings {
-            sections::binding(content, &defaults, index, key)?;
-        }
-        for slot in macros {
-            sections::draw_macro_slot(content, slot)?;
+        if panel == SettingPanel::Keyboard {
+            for slot in 0..COMMAND_MACRO_COUNT {
+                if filter == SettingsFilter::Modified
+                    && options.macro_control(slot).is_none()
+                    && options.macro_command(slot).is_empty()
+                    && content.view.field != Some(MenuField::MacroCommand(slot))
+                {
+                    continue;
+                }
+                if matches(
+                    &terms,
+                    &format!("{title} {}", content.word(&macro_title(slot))),
+                ) {
+                    found = true;
+                    breadcrumb(
+                        content,
+                        panel,
+                        MenuAction::SettingsLocateKey(macro_row_index(slot) as u16),
+                    )?;
+                    sections::draw_macro_slot(content, slot)?;
+                }
+            }
         }
     }
     if !found && terms.is_empty() && filter == SettingsFilter::Favorites {

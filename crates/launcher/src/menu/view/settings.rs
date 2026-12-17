@@ -22,6 +22,26 @@ pub struct SettingsInteraction {
 }
 
 impl MenuAction {
+    /// Resolves a search link to its owning panel and focus target.
+    pub fn settings_destination(
+        self,
+    ) -> Option<(crate::menu::settings_options::layout::SettingPanel, Self)> {
+        use crate::menu::settings_options::{GAMEPAD_OFFSET, layout::SettingPanel, macro_row};
+        match self {
+            Self::SettingsLocate(panel, id) => Some((panel, Self::SettingsFavorite(id))),
+            Self::SettingsLocateKey(index) => {
+                let row = usize::from(index);
+                let panel = if row >= GAMEPAD_OFFSET && macro_row(row).is_none() {
+                    SettingPanel::Controller
+                } else {
+                    SettingPanel::Keyboard
+                };
+                Some((panel, Self::SettingsKey(index)))
+            }
+            _ => None,
+        }
+    }
+
     /// The settings row whose slider this step belongs to, as kept in
     /// [`SettingsInteraction`]'s slider fields: an option's own index, or
     /// [`SettingId::GuiScale`]'s for a GUI-scale step.

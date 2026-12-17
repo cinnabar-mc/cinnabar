@@ -180,6 +180,7 @@ pub enum MenuAction {
     SettingsFilter(settings_options::layout::SettingsFilter),
     SettingsFavorite(settings_options::SettingId),
     SettingsResetOption(settings_options::SettingId),
+    SettingsLocateKey(u16),
     SettingsLocate(
         settings_options::layout::SettingPanel,
         settings_options::SettingId,
