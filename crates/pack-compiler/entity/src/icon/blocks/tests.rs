@@ -1,6 +1,250 @@
 use super::*;
 
 #[test]
+fn crystal_icons_use_the_native_world_binding_unless_carried_art_is_present() {
+    for (entry, expected) in [
+        (r#"{"sound":"ice_crystal"}"#, "textures/blocks/ice"),
+        (
+            r#"{"carried_textures":"carried"}"#,
+            "textures/blocks/carried",
+        ),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        write_pack(
+            root.path(),
+            &format!(r#"{{"ice_crystal":{entry}}}"#),
+            r#"{"texture_data":{"ice_crystal":{"textures":"textures/blocks/ice"},"carried":{"textures":"textures/blocks/carried"}}}"#,
+            "[]",
+        );
+        let blocks = IconBlocks::read(root.path()).unwrap();
+        let crystal = blocks
+            .records
+            .iter()
+            .find(|record| record.name.as_ref() == "minecraft:ice_crystal")
+            .unwrap();
+        assert_eq!(
+            blocks
+                .texture_path(BlockVisualId(crystal.sequential_id))
+                .as_deref(),
+            Some(expected)
+        );
+    }
+}
+
+#[test]
+fn nether_vine_icons_use_stems_instead_of_growing_tips() {
+    let root = tempfile::tempdir().unwrap();
+    write_pack(
+        root.path(),
+        r#"{
+            "weeping_vines":{"textures":{"down":"tip","north":"stem","south":"south","east":"east","west":"west","up":"up"}},
+            "twisting_vines":{"textures":{"down":"tip","north":"stem","south":"south","east":"east","west":"west","up":"up"}}
+        }"#,
+        r#"{"texture_data":{
+            "tip":{"textures":"textures/blocks/tip"},
+            "stem":{"textures":"textures/blocks/stem"},
+            "south":{"textures":"textures/blocks/south"},
+            "east":{"textures":"textures/blocks/east"},
+            "west":{"textures":"textures/blocks/west"},
+            "up":{"textures":"textures/blocks/up"}
+        }}"#,
+        "[]",
+    );
+    let blocks = IconBlocks::read(root.path()).unwrap();
+    let mut seen = std::collections::BTreeSet::new();
+    for record in blocks.records.iter().filter(|record| {
+        matches!(
+            record.name.as_ref(),
+            "minecraft:weeping_vines" | "minecraft:twisting_vines"
+        )
+    }) {
+        seen.insert(record.name.as_ref());
+        assert_eq!(
+            blocks
+                .texture_path(BlockVisualId(record.sequential_id))
+                .as_deref(),
+            Some("textures/blocks/stem"),
+            "{} {}",
+            record.name,
+            record.canonical_state
+        );
+        assert_eq!(
+            resolve_texture_key(
+                &blocks.pack.as_ref().unwrap().blocks,
+                record,
+                BlockFace::Down,
+            )
+            .key
+            .as_deref(),
+            Some("tip"),
+            "the world keeps its growing-tip texture"
+        );
+    }
+    assert_eq!(seen.len(), 2);
+}
+
+#[test]
+fn spike_icons_select_the_north_tip_face_for_every_placement_state() {
+    let records = read_registry_for_protocol(
+        assets::pinned_block_registry_bytes(),
+        assets::active_content_registry_protocol(),
+    )
+    .unwrap();
+    let spikes: Vec<_> = records
+        .iter()
+        .filter(|record| record.traits.contains(BlockTraits::DRIPSTONE_OFFSET))
+        .collect();
+    assert!(!spikes.is_empty());
+    let mut catalog = serde_json::Map::new();
+    for record in &spikes {
+        catalog.insert(
+            record.name.strip_prefix("minecraft:").unwrap().into(),
+            serde_json::json!({"textures": {
+                "north": "tip", "down": "frustum", "up": "base",
+                "south": "middle", "east": "base", "west": "merge"
+            }}),
+        );
+    }
+    let root = tempfile::tempdir().unwrap();
+    write_pack(
+        root.path(),
+        &serde_json::Value::Object(catalog).to_string(),
+        r#"{"texture_data":{
+            "tip":{"textures":["textures/blocks/down_tip","textures/blocks/up_tip"]},
+            "frustum":{"textures":"textures/blocks/frustum"},
+            "base":{"textures":"textures/blocks/base"},
+            "middle":{"textures":"textures/blocks/middle"},
+            "merge":{"textures":"textures/blocks/merge"}
+        }}"#,
+        "[]",
+    );
+    let blocks = IconBlocks::read(root.path()).unwrap();
+    for record in spikes {
+        assert_eq!(
+            blocks
+                .texture_path(BlockVisualId(record.sequential_id))
+                .as_deref(),
+            Some("textures/blocks/down_tip"),
+            "{} {}",
+            record.name,
+            record.canonical_state
+        );
+        assert_eq!(
+            resolve_carried_down_key(&blocks.pack.as_ref().unwrap().blocks, record).as_deref(),
+            Some("frustum"),
+            "the placed texture catalog remains unchanged"
+        );
+    }
+}
+
+#[test]
+fn redstone_torch_icons_use_lit_artwork_independently_of_placement_power() {
+    let root = tempfile::tempdir().unwrap();
+    write_pack(
+        root.path(),
+        r#"{
+            "redstone_torch":{"textures":"on"},
+            "unlit_redstone_torch":{"textures":"off"},
+            "torch":{"textures":"ordinary"}
+        }"#,
+        r#"{"texture_data":{
+            "on":{"textures":"textures/blocks/lit"},
+            "off":{"textures":"textures/blocks/unlit"},
+            "ordinary":{"textures":"textures/blocks/ordinary"}
+        }}"#,
+        "[]",
+    );
+    let blocks = IconBlocks::read(root.path()).unwrap();
+    let mut states = 0;
+    for record in blocks.records.iter() {
+        let expected = match record.name.as_ref() {
+            "minecraft:unlit_redstone_torch" => {
+                states += 1;
+                assert_eq!(
+                    resolve_texture_key(
+                        &blocks.pack.as_ref().unwrap().blocks,
+                        record,
+                        BlockFace::Down,
+                    )
+                    .key
+                    .as_deref(),
+                    Some("off"),
+                    "placement state retains unlit artwork"
+                );
+                "textures/blocks/lit"
+            }
+            "minecraft:redstone_torch" => "textures/blocks/lit",
+            "minecraft:torch" => "textures/blocks/ordinary",
+            _ => continue,
+        };
+        assert_eq!(
+            blocks
+                .texture_path(BlockVisualId(record.sequential_id))
+                .as_deref(),
+            Some(expected),
+            "{} {}",
+            record.name,
+            record.canonical_state
+        );
+    }
+    assert!(states > 0);
+}
+
+#[test]
+fn redstone_torch_icons_use_diagnostic_artwork_when_lit_material_is_absent() {
+    for has_lit_block in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let mut catalog = serde_json::json!({
+            "unlit_redstone_torch": {"textures": "off"},
+        });
+        if has_lit_block {
+            catalog["redstone_torch"] = serde_json::json!({
+                "textures": "off", "carried_textures": "absent",
+            });
+        }
+        let terrain = serde_json::json!({"texture_data": {
+            "off": {"textures": "textures/blocks/unlit"},
+            (pack_compile_input::pack::MISSING_TILE_TEXTURE_KEY): {
+                "textures": "textures/blocks/unlisted",
+            },
+            (PackTexture::Missing.key()): {"textures": "textures/blocks/missing"},
+        }});
+        write_pack(
+            root.path(),
+            &catalog.to_string(),
+            &terrain.to_string(),
+            "[]",
+        );
+        let blocks = IconBlocks::read(root.path()).unwrap();
+        let expected = if has_lit_block {
+            "textures/blocks/missing"
+        } else {
+            "textures/blocks/unlisted"
+        };
+        for name in ["minecraft:redstone_torch", "minecraft:unlit_redstone_torch"] {
+            let mut states = 0;
+            for record in blocks
+                .records
+                .iter()
+                .filter(|record| record.name.as_ref() == name)
+            {
+                states += 1;
+                assert_eq!(
+                    blocks
+                        .texture_path(BlockVisualId(record.sequential_id))
+                        .as_deref(),
+                    Some(expected),
+                    "{} {} (lit block present: {has_lit_block})",
+                    record.name,
+                    record.canonical_state,
+                );
+            }
+            assert!(states > 0, "{name}");
+        }
+    }
+}
+
+#[test]
 fn glass_panes_are_models_while_metal_bars_remain_flat() {
     let blocks = IconBlocks::read(tempfile::tempdir().unwrap().path()).unwrap();
     let world = RuntimeAssets::diagnostic();
@@ -18,6 +262,29 @@ fn glass_panes_are_models_while_metal_bars_remain_flat() {
             record.name
         );
     }
+}
+
+#[test]
+fn glass_pane_player_previews_keep_the_unprojected_texture() {
+    let root = tempfile::tempdir().unwrap();
+    write_pack(
+        root.path(),
+        r#"{"glass_pane":{"textures":"glass"}}"#,
+        r#"{"texture_data":{"glass":{"textures":"textures/blocks/glass"}}}"#,
+        "[]",
+    );
+    let blocks = IconBlocks::read(root.path()).unwrap();
+    let pane = blocks
+        .records
+        .iter()
+        .find(|record| record.name.as_ref() == "minecraft:glass_pane")
+        .unwrap();
+    assert_eq!(
+        blocks
+            .held_texture_path(BlockVisualId(pane.sequential_id))
+            .as_deref(),
+        Some("textures/blocks/glass")
+    );
 }
 
 #[test]
@@ -363,7 +630,7 @@ fn furnace_inventory_faces_show_the_unrotated_front() {
         assert!(!states.is_empty(), "registered block {name}");
         for record in states {
             let tiles = blocks
-                .carried_cube_tiles(root.path(), BlockVisualId(record.sequential_id))
+                .carried_cube_tiles(root.path(), BlockVisualId(record.sequential_id), None)
                 .unwrap()
                 .unwrap();
             assert_eq!(
@@ -410,7 +677,7 @@ fn barrel_inventory_faces_use_the_closed_south_facing_pose() {
         .filter(|record| record.name.as_ref() == "minecraft:barrel")
     {
         let tiles = blocks
-            .carried_cube_tiles(root.path(), BlockVisualId(record.sequential_id))
+            .carried_cube_tiles(root.path(), BlockVisualId(record.sequential_id), None)
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -449,7 +716,7 @@ fn partial_furnace_carried_faces_keep_the_world_fallback() {
         .filter(|r| r.name.as_ref() == "minecraft:furnace")
     {
         let tiles = blocks
-            .carried_cube_tiles(root.path(), BlockVisualId(record.sequential_id))
+            .carried_cube_tiles(root.path(), BlockVisualId(record.sequential_id), None)
             .unwrap()
             .expect("missing carried faces fall back independently");
         for face in BlockFace::ALL {
@@ -495,6 +762,55 @@ fn flat_flipbook_icons_show_their_first_frame() {
     assert_eq!(size("textures/blocks/tall"), [16, 64]);
 }
 
+#[test]
+fn extensionless_invalid_dimensions_skip_optional_model_art() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("head"),
+        b"GIF89a\x00\x00\x01\x00\x00\x00\x00\x3b",
+    )
+    .unwrap();
+    assert!(
+        IconBlocks::model_texture(root.path(), "head")
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn extensionless_high_depth_model_art_uses_the_model_budget() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("head");
+    let side = crate::block_entity::MAX_TEXTURE_SIDE;
+    image::ImageBuffer::from_pixel(side, side, image::Rgba([65535u16, 0, 0, 65535]))
+        .save_with_format(&file, image::ImageFormat::Png)
+        .unwrap();
+    let sprite = IconBlocks::model_texture(root.path(), "head")
+        .unwrap()
+        .unwrap();
+    assert_eq!(&sprite.rgba8[..4], &[255, 0, 0, 255]);
+}
+
+#[test]
+fn over_budget_extensionless_model_art_does_not_abort_the_carrier() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("head");
+    image::RgbImage::new(512, 512)
+        .save_with_format(&file, image::ImageFormat::Jpeg)
+        .unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(file)
+        .unwrap()
+        .set_len(2 << 20)
+        .unwrap();
+    assert!(
+        IconBlocks::model_texture(root.path(), "head")
+            .unwrap()
+            .is_none()
+    );
+}
+
 /// A model texture past the carrier's side is skipped rather than failing its decode.
 #[test]
 fn oversized_model_textures_are_skipped() {
@@ -506,5 +822,45 @@ fn oversized_model_textures_are_skipped() {
         IconBlocks::model_texture(root.path(), "head")
             .unwrap()
             .is_none()
+    );
+    std::fs::rename(root.path().join("head.png"), root.path().join("head")).unwrap();
+    assert!(
+        IconBlocks::model_texture(root.path(), "head")
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn partial_carried_art_preserves_compiled_cube_faces() {
+    let root = tempfile::tempdir().unwrap();
+    write_pack(
+        root.path(),
+        r#"{"polished_calcite":{"carried_textures":{"up":"top"}}}"#,
+        r#"{"texture_data":{"top":{"textures":"textures/blocks/top"}}}"#,
+        "[]",
+    );
+    image::RgbaImage::from_pixel(16, 16, image::Rgba([19u8, 31, 47, 255]))
+        .save(root.path().join("textures/blocks/top.png"))
+        .unwrap();
+    let blocks = IconBlocks::read(root.path()).unwrap();
+    let block = blocks
+        .records
+        .iter()
+        .find(|r| r.name.as_ref() == "minecraft:polished_calcite")
+        .unwrap();
+    let tile = [125u8; super::super::cube::PIXEL_BYTES];
+    let tiles = blocks
+        .carried_cube_tiles(
+            root.path(),
+            BlockVisualId(block.sequential_id),
+            Some(&|_, _| Some(([16, 16], Box::new(tile)))),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(tiles[BlockFace::Down as usize].rgba8.as_ref(), tile);
+    assert_eq!(
+        &tiles[BlockFace::Up as usize].rgba8[..4],
+        &[19, 31, 47, 255]
     );
 }

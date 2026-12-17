@@ -17,6 +17,9 @@ pub struct CachedScreen {
     library: ResolveCache,
     /// The screen's live bindings across data refreshes.
     binding: BindState,
+    /// Keeps the live bindings, and what they latched, when only the context changes. For contexts
+    /// that place controls without changing their property bags or bindings.
+    pub keeps_bindings: bool,
     /// Fixed native grids retain their admission settings when the catalog changes.
     virtual_grids: std::collections::BTreeMap<String, usize>,
     laid: Option<Laid>,
@@ -193,6 +196,15 @@ impl CachedScreen {
                     .control
                     .map(Arc::new)
                 });
+                let moved = self.resolved.as_ref().is_some_and(|resolved| {
+                    resolved.reference == reference && Arc::ptr_eq(&resolved.catalog, catalog)
+                });
+                if !(self.keeps_bindings && moved) {
+                    self.binding = BindState::new().with_node_limit(self.binding.node_limit());
+                    for (name, initial) in &self.virtual_grids {
+                        self.binding.virtualize_clipped_grid(name, *initial);
+                    }
+                }
                 self.resolved = Some(ResolvedScreen {
                     reference: reference.to_owned(),
                     catalog: Arc::clone(catalog),
@@ -200,10 +212,6 @@ impl CachedScreen {
                     tree,
                 });
                 self.library = ResolveCache::default().with_node_limit(self.binding.node_limit());
-                self.binding = BindState::new().with_node_limit(self.binding.node_limit());
-                for (name, initial) in &self.virtual_grids {
-                    self.binding.virtualize_clipped_grid(name, *initial);
-                }
             }
             let tree = self.resolved.as_ref()?.tree.as_ref()?;
             let library = CachedLibrary {

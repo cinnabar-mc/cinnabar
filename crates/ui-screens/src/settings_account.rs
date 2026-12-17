@@ -18,9 +18,10 @@ pub(super) fn bind(view: &MenuView, data: &mut DataSource) {
 }
 
 /// Route the pack's account button names to the existing launcher operations.
-pub(super) fn action(region: &HitRegion) -> Option<MenuAction> {
+pub(super) fn action(view: &MenuView, region: &HitRegion) -> Option<MenuAction> {
     Some(match region.pressed.as_deref()? {
-        "sign_in_button" | "button.switch_accounts" => MenuAction::StartSignIn,
+        "sign_in_button" => view.sign_in_action(),
+        "button.switch_accounts" => MenuAction::OpenAccounts,
         "sign_out_button" | "button.sign_out" => MenuAction::SignOut,
         "realms_invites_button" => MenuAction::Navigate(MenuScreen::Social),
         _ => return None,

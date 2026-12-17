@@ -57,8 +57,8 @@ pub use controls::{auto_fly_offset, update_movement};
 pub use fov::{CameraFovInputs, CameraFovState, SPYGLASS_FOV_MODIFIER};
 pub use hurt::{CameraHurtState, LocalHurtEvent};
 pub use overlay::{
-    HeadMedium, OverlayKind, OverlayLayer, PortalProgress, ScreenEffectInputs, ScreenOverlays,
-    VisionEffects, compute_overlays,
+    HeadMedium, HeadMediumCache, OverlayKind, OverlayLayer, PortalProgress, ScreenEffectInputs,
+    ScreenOverlays, VisionEffects, compute_overlays,
 };
 pub use portal_projection::{first_person_hand_fov, set_camera_projection_fov, update_camera_fov};
 pub use presentation::{FirstPersonHandMotion, ScreenEffectFacts};
@@ -68,8 +68,8 @@ pub use rig::{
 };
 pub use server_view::{ActorView, ServerCameraSkips, ServerCameraView, ViewContext};
 pub use settings::{
-    CameraFeelSettings, CameraRig, CameraSettingsAuthority, CameraSettingsError, PresentedView,
-    ViewTilt, next_perspective,
+    CameraFeelSettings, CameraRig, CameraSettingsAuthority, CameraSettingsError, FREELOOK_FEATURE,
+    PresentedView, ViewTilt, next_perspective,
 };
 pub use vehicle_look::{VehicleLookFollow, predicted_heading};
 
@@ -210,10 +210,14 @@ impl Plugin for CameraPresentationPlugin {
 #[cfg(test)]
 #[path = "camera/rig_tests.rs"]
 mod rig_tests;
+#[cfg(test)]
+#[path = "camera/yaw_offset_tests.rs"]
+mod yaw_offset_tests;
 
 /// Whether first-person hands draw: the rendered perspective is first person and no server camera
 /// takes the view. The animated hand rig, the CPU hand carriers and hand particles all read this one
-/// decision, so they never disagree. Without settings, first person is assumed.
+/// decision, so they never disagree. Off-axis mod views also hide the body-aligned hand.
+/// Without settings, first person is assumed.
 pub fn hand_first_person(
     settings: Option<&CameraSettingsAuthority>,
     server: Option<&ServerCameraView>,
@@ -222,5 +226,6 @@ pub fn hand_first_person(
         semantic_input::PerspectiveMode::FirstPerson,
         CameraSettingsAuthority::rendered_perspective,
     ) == semantic_input::PerspectiveMode::FirstPerson;
-    server.map_or(fallback, |camera| camera.renders_first_person(fallback))
+    settings.is_none_or(CameraSettingsAuthority::view_aligned)
+        && server.map_or(fallback, |camera| camera.renders_first_person(fallback))
 }

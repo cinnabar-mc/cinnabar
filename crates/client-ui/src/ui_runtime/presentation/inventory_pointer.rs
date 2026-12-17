@@ -183,6 +183,28 @@ impl UiPresentationRuntime {
             .map(|button| InventoryCellHit::Widget(Widget::Reader(button)))
     }
 
+    /// Whether a GUI point is on an editable book's page or title text while it is open.
+    pub fn inventory_reader_text_hit(
+        &self,
+        gui: [f32; 2],
+        physical_size: [u32; 2],
+        dpi_scale: f32,
+        signing: bool,
+    ) -> bool {
+        if let Some(frame) = self.engine_container_frame() {
+            return json_ui::hit_test(&frame.hits, gui.map(f64::from))
+                .is_some_and(|region| region.kind == json_ui::HitKind::EditBox);
+        }
+        self.inventory_geometry(physical_size, dpi_scale)
+            .is_some_and(|geometry| {
+                let origin = screens::panel_origin(
+                    InventoryScreen::Book,
+                    [geometry.gui_width, geometry.gui_height],
+                );
+                screens::reader_text_hit([gui[0] - origin[0], gui[1] - origin[1]], signing)
+            })
+    }
+
     /// What a press at a GUI point that reaches no slot does with the held stack: it drops
     /// off every part of the open screen that takes presses, and an engine-drawn item grid
     /// may destroy it.

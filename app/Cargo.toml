@@ -13,10 +13,13 @@ reads = [
     "assets/vanilla-source.json",
     "crates/assets/data/*",
     "crates/mod-api/wit/extension.wit",
+    "crates/client-extensions/src/modding/scroll_probe.wat",
     "crates/mod-host/src/tests/gameplay.wat",
     "crates/mod-host/src/tests/guest.wat",
+    "crates/launcher-host/src/marketplace/fixtures/*.json",
     "crates/mod-host/src/packet_mod/tests/guest.wat",
     "crates/mod-host/src/tests/render.wat",
+    "crates/mod-host/src/tests/teleport.wat",
     "crates/protocol/fixtures/crafting_data_manual_named_1x1.bin",
     "crates/protocol/fixtures/start_game.bin",
     "crates/render/src/atmosphere.wesl",
@@ -154,7 +157,7 @@ crash-monitor = { path = "../crates/crash-monitor" }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wgpu = { workspace = true, features = ["webgpu"] }
 
-[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+[target.'cfg(any(windows, target_os = "linux", target_os = "android"))'.dependencies]
 wgpu = { workspace = true, features = ["gles"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -180,6 +183,7 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
+base64 = "0.22"
 resource-pack = { path = "../crates/resource-pack", features = ["test-support"] }
 mimalloc.workspace = true
 render-model = { path = "../crates/render-model", features = ["test-support"] }

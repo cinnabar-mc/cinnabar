@@ -1,5 +1,10 @@
 //! Account status reported to launcher screens.
 
+use super::{
+    MenuAction,
+    view::{MenuFeeds, MenuView},
+};
+
 /// An interactive account request consumed by the host that owns sign-in.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AccountIntent {
@@ -48,6 +53,29 @@ pub fn select_auth<'a>(
     }
 }
 
+impl MenuFeeds {
+    /// Opens the account picker when signed out with stored accounts. Starts a direct sign-in over
+    /// a world, where the picker is unavailable, when the active account's check failed, so it can
+    /// be retried, and when no account is stored.
+    pub fn sign_in_action(&self, auth_state: &AuthState, over_world: bool) -> MenuAction {
+        let stored = !self.accounts.is_empty() || self.license_account;
+        let retry_active =
+            matches!(auth_state, AuthState::Failed(_)) && self.account_active_id.is_some();
+        if stored && !over_world && !retry_active {
+            MenuAction::OpenAccounts
+        } else {
+            MenuAction::StartSignIn
+        }
+    }
+}
+
+impl MenuView {
+    /// The sign-in entry's action for this view; see [`MenuFeeds::sign_in_action`].
+    pub fn sign_in_action(&self) -> MenuAction {
+        self.feeds.sign_in_action(&self.auth_state, self.over_world)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -78,5 +106,32 @@ mod tests {
             &AuthState::Authenticated
         );
         assert_eq!(select_auth(None, None), &AuthState::SignedOut);
+    }
+
+    #[test]
+    fn sign_in_action_opens_account_picker_when_saved_accounts_exist() {
+        let mut view = MenuView::new(true, "Player".into());
+        assert_eq!(view.sign_in_action(), MenuAction::StartSignIn);
+
+        view.feeds.accounts.push(crate::accounts::AccountProfile {
+            id: "1".into(),
+            gamertag: "One".into(),
+            picture_path: None,
+        });
+        assert_eq!(view.sign_in_action(), MenuAction::OpenAccounts);
+
+        view.over_world = true;
+        assert_eq!(view.sign_in_action(), MenuAction::StartSignIn);
+        view.over_world = false;
+
+        view.auth_state = AuthState::Failed("expired".into());
+        view.feeds.account_active_id = Some("1".into());
+        assert_eq!(view.sign_in_action(), MenuAction::StartSignIn);
+        view.feeds.account_active_id = None;
+        assert_eq!(view.sign_in_action(), MenuAction::OpenAccounts);
+
+        view.feeds.accounts.clear();
+        view.feeds.license_account = true;
+        assert_eq!(view.sign_in_action(), MenuAction::OpenAccounts);
     }
 }

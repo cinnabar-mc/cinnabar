@@ -21,15 +21,18 @@ use json_ui::{TextureMeta, parse_texture_meta};
 use render_model::UiTexturePage;
 
 use crate::revision::{AtlasRevision, Revision};
-use crate::sources::{ImageWork, LocalPack, RemoteImage, RemoteSource, is_remote};
+use crate::sources::{ImageWork, LocalPack, RemoteSource, is_remote};
 
+mod fallbacks;
 pub(crate) mod fitted;
 mod frame_sidecars;
+pub(crate) mod gui_sheet;
 pub mod jobs;
 mod local_sources;
 mod outlines;
 mod oversized;
-pub use oversized::OversizedTextures;
+mod pending_work;
+pub use oversized::{OversizedFrame, OversizedTextures};
 mod client_rasters;
 pub use client_rasters::LOCAL_PLAYER_HEAD;
 pub mod native_sheets;
@@ -70,14 +73,14 @@ impl PackTextures {
         let paths = view.list("");
         for &path in &paths {
             if let Some(stem) = path.strip_suffix(".json") {
-                sidecars.insert(stem.to_owned(), path.to_owned());
+                sidecars.insert(gui_sheet::canonical_key(stem).to_owned(), path.to_owned());
             }
         }
         // `.png` wins over `.tga` and `.jpg`, so it inserts last.
         for extension in IMAGE_EXTENSIONS.iter().rev() {
             for &path in &paths {
                 if let Some(stem) = path.strip_suffix(extension) {
-                    images.insert(stem.to_owned(), path.to_owned());
+                    images.insert(gui_sheet::canonical_key(stem).to_owned(), path.to_owned());
                 }
             }
         }
@@ -288,6 +291,9 @@ pub struct ServerAtlas {
     pack: Option<PackTextures>,
     /// Vanilla images and downloaded URLs, found on first use; `None` when absent.
     extra: RefCell<BTreeMap<String, Option<Source>>>,
+    /// Hotbar pieces sliced lazily from the pack's `textures/gui/gui`.
+    gui_sheet_crops: RefCell<BTreeMap<String, Option<Source>>>,
+    gui_sheet_slices: gui_sheet::GuiSheetSlices,
     local_reads: source_reads::SourceReads,
     /// Local vanilla sidecars inherit independently from the texture image.
     extra_sidecars: RefCell<BTreeMap<String, Option<TextureMeta>>>,
@@ -297,6 +303,11 @@ pub struct ServerAtlas {
     carrier: Option<Arc<assets::RuntimeUiAssets>>,
     builtin: BuiltinImages,
     remote: Option<Arc<dyn RemoteSource>>,
+    /// Downloaded URLs a paint asked for while they were still loading.
+    loading_remote: RefCell<std::collections::BTreeSet<String>>,
+    /// Whether a paint this frame asked for a loading URL [`Self::loading_remote`] had no room
+    /// to track, so its completion cannot be noticed.
+    untracked_remote: std::cell::Cell<bool>,
     resident: BTreeMap<String, ServerTexture>,
     pages: Vec<Page>,
     images: Vec<UiTexturePage>,
@@ -306,7 +317,7 @@ pub struct ServerAtlas {
     metadata_revision: u64,
     metadata_dirty: bool,
     /// Drawn textures too big for a page, for the full-resolution art pages.
-    oversized: OversizedTextures,
+    oversized: oversized::Registry,
     decodes: Decodes,
     native_enabled: bool,
     native: native_sheets::NativeSheets,
@@ -314,6 +325,8 @@ pub struct ServerAtlas {
     work: ImageWork,
     /// Changes whenever what a sprite lookup or residency check reads changes.
     revision: Revision,
+    /// When set, pack images and sidecars for vanilla hotbar sprites are ignored.
+    skip_hotbar_pack_overrides: bool,
 }
 
 /// Decode time a frame spends inline before spilling misses to workers or a later frame.
@@ -332,6 +345,8 @@ struct Decodes {
     bytes: usize,
     failed: VecDeque<String>,
     jobs: fitted::FittedDecodes,
+    /// A miss of this frame's requires was left for a later frame's inline budget.
+    deferred: bool,
 }
 
 /// Where a missing texture's decode runs this frame.
@@ -357,11 +372,14 @@ impl DecodeOn {
 }
 
 impl Decodes {
-    /// Files finished worker decodes.
-    fn collect(&mut self) {
+    /// Files finished worker decodes; whether any finished.
+    fn collect(&mut self) -> bool {
+        let mut collected = false;
         while let Some((key, pixels)) = self.jobs.collect() {
             self.store(key, pixels);
+            collected = true;
         }
+        collected
     }
 
     fn store(&mut self, key: String, pixels: Option<Vec<u8>>) {
@@ -398,7 +416,10 @@ impl Decodes {
                 self.store(key.to_owned(), decode(&source.bytes, source.packed));
                 return self.pixels.get(key).cloned();
             }
-            DecodeOn::Later => return None,
+            DecodeOn::Later => {
+                self.deferred = true;
+                return None;
+            }
             DecodeOn::Worker => {}
         }
         self.jobs.request(key, source);
@@ -417,7 +438,7 @@ impl ServerAtlas {
         let sidecars = files
             .iter()
             .filter_map(|(path, bytes)| {
-                let stem = path.strip_suffix(".json")?;
+                let stem = gui_sheet::canonical_key(path.strip_suffix(".json")?);
                 let value = pack_json::parse_jsonc(bytes).ok()?;
                 Some((stem.to_owned(), parse_texture_meta(&value)?))
             })
@@ -430,7 +451,10 @@ impl ServerAtlas {
                 .filter_map(move |(path, bytes)| Some((path.strip_suffix(extension)?, bytes)))
         });
         let sources = ranked
-            .filter_map(|(stem, bytes)| Some((stem.to_owned(), source(bytes.as_slice().into())?)))
+            .filter_map(|(stem, bytes)| {
+                let key = gui_sheet::canonical_key(stem).to_owned();
+                Some((key, source(bytes.as_slice().into())?))
+            })
             .collect::<BTreeMap<_, _>>();
         let frames = frame_sidecars::FrameSidecars::new(files, view.clone());
         let pack = view.map(PackTextures::index);
@@ -566,7 +590,8 @@ impl ServerAtlas {
             .pack
             .as_ref()
             .is_some_and(|pack| pack.collect_capped(|| self.source_read_limit()))
-            | self.collect_local_source();
+            | self.collect_local_source()
+            | self.collect_gui_sheet_slices();
         if ready {
             self.metadata_revision = self.metadata_revision.wrapping_add(1);
             self.metadata_dirty = true;
@@ -599,24 +624,26 @@ impl ServerAtlas {
         self.native.pages()
     }
 
+    /// Whether pack overrides on `key` are disabled by the custom pack hotbar setting.
+    fn hotbar_pack_blocked(&self, key: &str) -> bool {
+        self.skip_hotbar_pack_overrides && assets::HudTextureRole::is_hotbar_texture_key(key)
+    }
+
     /// Whether the pack has an image at `key`, without reading it.
     pub fn has_image(&self, key: &str) -> bool {
-        self.sources.contains_key(key)
-            || self
-                .pack
-                .as_ref()
-                .is_some_and(|pack| pack.images.contains_key(key))
+        !self.hotbar_pack_blocked(key)
+            && (self.has_direct_image(key) || self.has_gui_hotbar_fallback(key))
     }
 
     /// The pack's image at `key`, read on first use.
     fn image(&self, key: &str) -> Option<Source> {
-        match self.sources.get(key) {
-            Some(source) => Some(source.clone()),
-            None => self
-                .pack
-                .as_ref()?
-                .image_capped(key, self.work.workers, || self.source_read_limit()),
+        if self.hotbar_pack_blocked(key) {
+            return None;
         }
+        if self.has_direct_image(key) {
+            return self.direct_image(key);
+        }
+        self.gui_hotbar_image(key)
     }
 
     /// A declared server source waits for its read instead of caching a lower layer under its key.
@@ -636,6 +663,9 @@ impl ServerAtlas {
     /// The pack's sidecar for `key`, which overrides a lower layer's whether or
     /// not the pack also replaces the image, as in vanilla.
     pub fn sidecar(&self, key: &str) -> Option<TextureMeta> {
+        if self.hotbar_pack_blocked(key) {
+            return None;
+        }
         self.sidecars
             .get(key)
             .copied()
@@ -643,7 +673,7 @@ impl ServerAtlas {
     }
 
     pub fn aseprite_frames(&self, key: &str) -> Option<Arc<[json_ui::AsepriteFrame]>> {
-        self.frames.get(key)
+        self.frames.get(key, !self.hotbar_pack_blocked(key))
     }
 
     /// Pixel size of a vanilla image or a downloaded URL, reading or requesting
@@ -686,38 +716,8 @@ impl ServerAtlas {
         found
     }
 
-    /// The vanilla image or downloaded URL behind `key`. A vanilla miss is
-    /// remembered; a URL still loading is asked again next time.
-    fn fallback(&self, key: &str) -> Option<Source> {
-        if let Some(found) = self.extra.borrow().get(key) {
-            return found.clone();
-        }
-        let (found, settled) = if is_remote(key) {
-            match self.remote.as_ref()?.load(key) {
-                RemoteImage::Ready(bytes) => (source(bytes), true),
-                RemoteImage::Failed => (None, true),
-                RemoteImage::Loading | RemoteImage::ReadyWithoutBody => (None, false),
-            }
-        } else {
-            self.local_source(key)
-        };
-        if settled {
-            let mut extra = self.extra.borrow_mut();
-            if extra.len() >= MAX_EXTRA {
-                extra.pop_first();
-            }
-            extra.insert(key.to_owned(), found.clone());
-        }
-        found
-    }
-
     pub fn placement(&self, key: &str) -> Option<ServerTexture> {
         self.resident.get(key).copied()
-    }
-
-    /// Drawn textures a page had to shrink, by key, with their source bytes.
-    pub fn oversized(&self) -> OversizedTextures {
-        self.oversized.clone()
     }
 
     /// Page images in order, for the reserved dynamic pages.
@@ -740,7 +740,10 @@ impl ServerAtlas {
 
     /// Adds prepared artwork without making earlier draws in this paint eligible for eviction.
     pub(crate) fn require_current<'a>(&mut self, keys: impl IntoIterator<Item = &'a str>) {
-        self.decodes.collect();
+        // A finished decode changes what a paint resolves, even before its texture is placed.
+        if self.decodes.collect() {
+            self.revision.bump();
+        }
         self.poll_native_images();
         // Mark what is already resident first, so a miss never evicts a page
         // this frame still draws.
@@ -758,7 +761,10 @@ impl ServerAtlas {
                 }
             }
             match self.resident.get(key) {
-                Some(texture) => self.pages[usize::from(texture.page)].used = self.clock,
+                Some(texture) => {
+                    self.pages[usize::from(texture.page)].used = self.clock;
+                    self.oversized.draw_resident(key);
+                }
                 None => missing.push(key),
             }
         }
@@ -809,22 +815,27 @@ impl ServerAtlas {
     /// Pack `key`'s decoded pixels, returning the page it landed on; `None`
     /// while its decode is still on a worker or waits for a later frame.
     fn place(&mut self, key: &str, within_budget: bool) -> Option<usize> {
-        let (size, rgba) = if let Some(image) = self.client_rasters.get(key) {
-            (image.dimensions(), Arc::new(image.pixels().to_vec()))
+        let (size, rgba, fitted) = if let Some(image) = self.client_rasters.get(key) {
+            (image.dimensions(), Arc::new(image.pixels().to_vec()), None)
         } else {
             let source = match self.image(key) {
                 Some(source) => source,
+                None if self.gui_sheet_read_pending(key) => return None,
                 None => self.fallback(key)?,
             };
-            if source.packed != source.size {
-                self.oversized.insert(key, &source.bytes);
+            let fitted = (source.packed != source.size).then(|| Arc::clone(&source.bytes));
+            if let Some(bytes) = &fitted {
+                self.oversized.draw(key, bytes);
             }
             let size = source.packed;
             let decode_on = DecodeOn::choose(self.work.workers, within_budget, source.bytes.len());
             let rgba = self.decodes.get(key, &source, decode_on)?;
-            (size, rgba)
+            (size, rgba, fitted)
         };
         let (index, origin) = self.slot(size)?;
+        if let Some(bytes) = fitted {
+            self.oversized.fitted(key, &bytes);
+        }
         let page = &mut self.pages[index];
         let row_bytes = PAGE_SIDE as usize * 4;
         let width = size[0] as usize * 4;
@@ -875,6 +886,7 @@ impl ServerAtlas {
                 .is_some_and(|slot| usize::from(slot.page) == index)
             {
                 self.resident.remove(&key);
+                self.oversized.evicted(&key);
             }
         }
         self.revision.bump();
@@ -894,9 +906,6 @@ fn source(bytes: std::sync::Arc<[u8]>) -> Option<Source> {
         packed: fitted(size),
     })
 }
-
-/// Oversized textures remembered for the art pages.
-const MAX_OVERSIZED: usize = 16;
 
 /// Largest source side decoded, as a desktop texture allows; bigger images are skipped.
 const MAX_SOURCE_SIDE: u32 = render_model::MAX_UI_NATIVE_SHEET_SIDE;

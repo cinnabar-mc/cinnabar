@@ -5,7 +5,7 @@
 ordinary resources and generated messages. `mod run --project <name>` starts the
 local development loop; `mod install <file.cmod> --server <world>` installs it. See [the author guide](../../docs/modding/src/appendix/paired-mods.md).
 
-`cargo run -p devtool --locked -- verify-affected --base origin/dev` selects
+`cargo run -p devtool --locked -- verify-affected --base origin/main` selects
 checks for the files changed since the base. It runs every selected check and
 reports all failures. A failure is accepted only when complete diagnostics show
 that the same failure also occurs on the resolved base commit. Unknown output,

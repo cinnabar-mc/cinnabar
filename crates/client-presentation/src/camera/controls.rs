@@ -147,7 +147,7 @@ pub fn update_perspective(
         settings.set_death_view(death_view.then_some(body_rotation));
     }
     if !input.phase(Action::CyclePerspective).pressed
-        || input.phase(Action::Freelook).held
+        || (input.phase(Action::Freelook).held && !settings.freelook_denied)
         || settings.death_view()
     {
         return;
@@ -185,7 +185,8 @@ pub fn update_look(
 ) {
     let death_view = settings.death_view();
     let camera_locked = input_locks.blocks(protocol::ClientInputLock::Camera);
-    let held = (input.phase(Action::Freelook).held || settings.captures_look())
+    let user_held = input.phase(Action::Freelook).held && !settings.freelook_denied;
+    let held = (user_held || settings.captures_look())
         && (!camera_locked || settings.freelook)
         && !auto_fly.presentation_paused()
         && !death_view;

@@ -228,11 +228,12 @@ fn owner_selection_observes_the_rendered_item_use_inputs() {
 }
 
 #[test]
-fn an_unplaceable_armour_bone_keeps_controller_texture_and_other_bones() {
+fn an_expression_bound_armour_bone_follows_its_slot_and_keeps_controller_texture() {
+    // `q.item_slot_to_bone_name(c.item_slot)` names the worn slot's bone, so the bound bone draws there.
     let mut files = coat_pack("v.coat=1;");
     let mut geometry: serde_json::Value = serde_json::from_slice(&files[1].1).unwrap();
     geometry["minecraft:geometry"][0]["bones"].as_array_mut().unwrap().extend([
-        serde_json::json!({"name":"unplaceable", "binding":"q.item_slot_to_bone_name(c.item_slot)", "pivot":[0,24,0], "cubes":[{"origin":[-4,24,-4],"size":[8,8,8],"uv":[0,0]}]}),
+        serde_json::json!({"name":"slot_bound", "binding":"q.item_slot_to_bone_name(c.item_slot)", "pivot":[0,24,0], "cubes":[{"origin":[-4,24,-4],"size":[8,8,8],"uv":[0,0]}]}),
         serde_json::json!({"name":"hidden_shell", "pivot":[0,24,0], "cubes":[{"origin":[-4,24,-4],"size":[8,8,8],"uv":[0,0]}]}),
     ]);
     files[1].1 = serde_json::to_vec(&geometry).unwrap();
@@ -248,7 +249,10 @@ fn an_unplaceable_armour_bone_keeps_controller_texture_and_other_bones() {
     let poses = &drawn[0].submission.input.current_bones;
     assert_eq!(poses.len(), 3);
     assert!(poses[0].translation_scale[3] > 0.0);
-    assert_eq!(poses[1].translation_scale[3], 0.0);
+    assert!(
+        poses[1].translation_scale[3] > 0.0,
+        "the expression-bound bone draws on the slot bone"
+    );
     assert_eq!(poses[2].translation_scale[3], 0.0);
 }
 

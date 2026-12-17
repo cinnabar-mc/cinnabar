@@ -14,7 +14,7 @@ use client_runtime::network::NetworkHandle;
 use semantic_input::Action;
 
 pub(crate) mod crosshair;
-mod hover;
+pub(crate) mod hover;
 pub(crate) mod ordered;
 mod requested_breaks;
 pub(crate) mod server_swings;
@@ -46,8 +46,9 @@ pub(crate) struct MeleeTarget {
         simulation_clock::identity::PositionAuthorityGeneration,
     )>,
     pub(crate) attack: Option<crosshair::ResolvedTarget>,
-    pub(crate) hover: Option<(u64, gameplay::entity_hover::HoverSnapshot)>,
-    pub(crate) hover_capture: Option<protocol::capture::PickState>,
+    /// What this frame's ray found, whether or not an attack may press on it.
+    pub(crate) crosshair: Option<gameplay::melee::Crosshair>,
+    hover: Option<hover::HoverReport>,
 }
 
 impl MeleeTarget {
@@ -102,6 +103,16 @@ pub(crate) struct LocalCues<'w> {
     attack: bevy::prelude::MessageWriter<'w, client_audio::audio::predicted::LocalAttackCue>,
 }
 
+/// State shared by attack admission and held mining.
+#[derive(SystemParam)]
+struct AttackState<'w> {
+    runtime: ResMut<'w, MeleeRuntime>,
+    mining: ResMut<'w, client_interaction::survival_mining::SurvivalMiningRuntime>,
+    swings: ResMut<'w, SwingTracker>,
+    item_use: Res<'w, client_interaction::item_use::ItemUseRuntime>,
+    block_use: Option<ResMut<'w, client_interaction::block_use::BlockUseRuntime>>,
+}
+
 /// Publishes frame inputs and resolves presses through the single published-frame pick.
 /// Open screens, spectator mode and an item in use cancel the press.
 pub(crate) fn prepare_melee(
@@ -129,7 +140,6 @@ pub(crate) fn prepare_melee(
     }
     target.attack = None;
     target.hover = None;
-    target.hover_capture = None;
     target
         .frames
         .publish(&context, movement.position_authority_identity().1);
@@ -140,19 +150,20 @@ pub(crate) fn prepare_melee(
         movement.position_authority_identity().1,
     );
     target.prepared = picked.and(identity);
+    target.crosshair = picked.map(|picked| picked.crosshair);
     if let Some(picked) = picked {
         // Earlier queued movement must drain before this frame's first local tick.
         let first_tick = movement
             .completed_tick()
             .saturating_sub((context.effects.recent_tick_count() as u64).saturating_sub(1));
-        target.hover_capture = picked.capture;
-        target.hover = Some((
+        target.hover = Some(hover::HoverReport {
             first_tick,
-            gameplay::entity_hover::HoverSnapshot {
+            capture: picked.capture,
+            snapshot: gameplay::entity_hover::HoverSnapshot {
                 actor: picked.hover,
                 held_item: hover::held_item_key(&player_runtime, &context.client_world),
             },
-        ));
+        });
     }
     let item_timing = selected_attack_timing(&player_runtime, &context.client_world);
     swings.sync_ticks_for_item(
@@ -179,7 +190,11 @@ pub(crate) fn prepare_melee(
     if let Err(reason) = press_admission(
         focused && !context.focus.ui_focused,
         player_runtime.facts.player_game_mode(),
-        item_use.vetoes_attack(&player_runtime, context.client_world.stream.as_ref()),
+        item_use.vetoes_build_action(
+            &player_runtime,
+            &context.ui,
+            context.client_world.stream.as_ref(),
+        ),
     ) {
         drop(reason);
         runtime.cancel();
@@ -250,17 +265,18 @@ fn maintain_attacks(
     mut player: ResMut<client_state::PlayerRuntime>,
     mut context: MeleeContext,
     target: Res<MeleeTarget>,
-    state: (
-        ResMut<MeleeRuntime>,
-        ResMut<client_interaction::survival_mining::SurvivalMiningRuntime>,
-        ResMut<SwingTracker>,
-        Res<client_interaction::item_use::ItemUseRuntime>,
-    ),
+    state: AttackState,
     mut movement: ResMut<MovementTicker>,
     mut view: ResMut<client_presentation::local_player::LocalViewPose>,
     mut cues: LocalCues,
 ) {
-    let (mut runtime, mut mining, mut swings, item_use) = state;
+    let AttackState {
+        mut runtime,
+        mut mining,
+        mut swings,
+        item_use,
+        mut block_use,
+    } = state;
     let now_millis = u64::try_from(context.time.elapsed().as_millis()).unwrap_or(u64::MAX);
     let mut attack = (|| {
         if context
@@ -331,7 +347,11 @@ fn maintain_attacks(
     // An item in use ignores a held Attack as it ignores a press, so no held mining starts or
     // continues; queued work already accepted still drains and an existing destroy aborts.
     let attack_held = active
-        && !item_use.vetoes_attack(&player, context.client_world.stream.as_ref())
+        && !item_use.vetoes_build_action(
+            &player,
+            &context.ui,
+            context.client_world.stream.as_ref(),
+        )
         && (context
             .mod_interaction
             .as_ref()
@@ -378,7 +398,14 @@ fn maintain_attacks(
             crate::survival_mining::observe_destroy_target(
                 &player,
                 &context,
-                &mining_origin,
+                crate::survival_mining::DestroyPick {
+                    origin: &mining_origin,
+                    ticked: context
+                        .physics
+                        .as_deref()
+                        .and_then(|physics| physics.network_position()),
+                    held: mining.destroying_target().map(|(position, _)| position),
+                },
                 caps,
                 input.input_mode,
                 (input.authority_generation, input.frame_sequence),
@@ -462,10 +489,20 @@ fn maintain_attacks(
             },
         },
     );
-    for request in admitted.cancelled_mining_requests {
-        player.inventory.ledger_mut().cancel_mining_request(request);
+    // An empty settlement leaves the player, and the UI frame reading it, unchanged.
+    if !admitted.mining.is_empty() {
+        admitted
+            .mining
+            .settle_inventory(player.inventory.ledger_mut());
     }
     if let Some(hit) = admitted.actor_attack {
+        if let Some(block_use) = block_use.as_deref_mut() {
+            block_use.record_actor_use(
+                context.ui.session_id(),
+                hit.runtime_id,
+                context.time.elapsed(),
+            );
+        }
         cues.attack.write(attack_cue(&context, hit.runtime_id));
     }
     requested_breaks::apply(&player, &mut context, &mut movement, active);

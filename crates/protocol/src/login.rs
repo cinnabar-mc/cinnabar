@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 
-use bedrock_protocol_1_26_60::packets::{self, PacketId};
-use bedrock_protocol_1_26_60::wire;
+use bedrock_protocol_1_26_70::packets::{self, PacketId};
+use bedrock_protocol_1_26_70::wire;
 use bytes::Bytes;
 
 use crate::blob_cache::ResolverReady;
@@ -662,13 +662,24 @@ impl<R: bridge::FrameRead> PlaySession<R> {
                     self.cache_status.lock().expect("cache status lock").reset();
                 }
                 if let packets::Packet::ClientCacheMissResponse(response) = *packet.data {
-                    match self
+                    let resolver = self
                         .blob_cache
                         .as_mut()
-                        .expect("enabled path owns a resolver")
-                        .accept_miss_response(response)
-                    {
-                        Ok(true) => {}
+                        .expect("enabled path owns a resolver");
+                    let before = resolver.stats();
+                    match resolver.accept_miss_response(response) {
+                        Ok(true) => {
+                            let after = resolver.stats();
+                            if after.pending_transactions < before.pending_transactions
+                                && after.abandoned_cached_transactions
+                                    == before.abandoned_cached_transactions
+                            {
+                                self.cache_status
+                                    .lock()
+                                    .expect("cache status lock")
+                                    .record_startup_answer(after.pending_transactions == 0);
+                            }
+                        }
                         Ok(false) => self.transport.reject_current(PacketOutcome::Skipped),
                         Err(error) => {
                             self.transport.reject_current(PacketOutcome::Failed);

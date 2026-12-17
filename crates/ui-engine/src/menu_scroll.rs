@@ -103,7 +103,8 @@ impl<F: PartialEq> MenuScrolls<F> {
         }
     }
 
-    /// Reveals newly focused or growing controls without overriding later wheel movement.
+    /// Reveals newly focused or growing controls, and keeps a visible focused control in view
+    /// when the layout moves it, without overriding later wheel movement.
     pub fn reveal_focus(
         &mut self,
         key: &str,
@@ -118,9 +119,14 @@ impl<F: PartialEq> MenuScrolls<F> {
             .copied()
             .unwrap_or(0.0)
             .clamp(0.0, max);
-        let grew = bounds
+        let shifted = bounds
             .zip(self.focused_bounds)
-            .is_some_and(|(current, previous)| current.height() > previous.height() + 0.5);
+            .is_some_and(|(current, previous)| {
+                current.height() > previous.height() + 0.5
+                    || ((current.min().y() - previous.min().y()).abs() > 0.5
+                        && previous.min().y() - offset >= viewport.min().y()
+                        && previous.max().y() - offset <= viewport.max().y())
+            });
         let geometry = [
             viewport.min().x(),
             viewport.min().y(),
@@ -131,7 +137,7 @@ impl<F: PartialEq> MenuScrolls<F> {
         let viewport_changed = self.focused_viewport != Some(geometry);
         self.focused_viewport = Some(geometry);
         self.focused_bounds = bounds;
-        if self.focused != action || grew || viewport_changed {
+        if self.focused != action || shifted || viewport_changed {
             self.focused = action;
             if let Some(bounds) = bounds {
                 let top = bounds.min().y() - offset;
@@ -269,6 +275,16 @@ impl<F: PartialEq> MenuScrolls<F> {
         if let Some(area) = self.areas.iter().find(|area| area.key == key) {
             self.set(key, area.offset - pixels / area.scale);
         }
+    }
+
+    /// The offset the view under `point` is heading to and its largest offset.
+    pub fn extent_at(&self, point: UiPoint) -> Option<(f32, f32)> {
+        let area = self.at(point)?;
+        let offset = self
+            .motion
+            .get(&area.key)
+            .map_or(area.offset, |motion| motion.target);
+        Some((offset, area.max))
     }
 
     /// Scrolls the view under `point` by `notches` (lines) or window pixels.
@@ -448,6 +464,32 @@ mod tests {
         assert_eq!(
             scrolls.reveal_focus("list", Some(1), Some(bounds), short, 150.0),
             40.0
+        );
+    }
+
+    /// A visible focused control that the layout moves, such as a pinned server row, stays in
+    /// view, while one the wheel already scrolled away keeps that scroll position.
+    #[test]
+    fn moved_focus_is_followed_only_while_it_was_visible() {
+        let mut scrolls = MenuScrolls::default();
+        let row = |top: f32| UiRect::new(point(0.0, top), point(80.0, top + 20.0)).unwrap();
+        let full = area().viewport;
+        assert_eq!(
+            scrolls.reveal_focus("list", Some(1), Some(row(20.0)), full, 150.0),
+            0.0
+        );
+        assert_eq!(
+            scrolls.reveal_focus("list", Some(1), Some(row(120.0)), full, 150.0),
+            40.0
+        );
+        scrolls.offsets.insert("list".into(), 150.0);
+        assert_eq!(
+            scrolls.reveal_focus("list", Some(1), Some(row(60.0)), full, 150.0),
+            150.0
+        );
+        assert_eq!(
+            scrolls.reveal_focus("list", Some(1), Some(row(60.0)), full, 150.0),
+            150.0
         );
     }
 

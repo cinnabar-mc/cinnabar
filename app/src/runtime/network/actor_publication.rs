@@ -28,7 +28,7 @@ pub(crate) fn publish_local_actor_damage(
     fatal_error: Res<FatalError>,
     mut ui: Option<ResMut<UiRuntimeResource>>,
 ) {
-    let Some(ui) = ui.as_deref_mut() else {
+    let Some(ui) = ui.as_mut() else {
         return;
     };
     let actor = world
@@ -36,7 +36,7 @@ pub(crate) fn publish_local_actor_damage(
         .as_ref()
         .filter(|_| fatal_error.0.is_none() && world.transfer_notice.is_none())
         .and_then(|stream| stream.authority().actor(stream.local_player_runtime_id()));
-    ui.publish_local_actor_health(actor);
+    client_shell::ui_resources::update(ui, |ui| ui.publish_local_actor_health(actor));
 }
 
 /// App-owned inputs borrowed only while this frame's presentation is prepared.
@@ -65,17 +65,19 @@ pub(crate) struct ActorObservations<'w> {
     account: Option<Res<'w, client_shell::menu::launcher_account::LauncherAccount>>,
 }
 
-/// Predicts remote actors from elapsed frame time, independently of local transport pauses.
+/// Shares simulated ticks with remote actors while local prediction is running.
 pub(crate) fn advance_actor_motion(
     mut world: ResMut<ClientWorld>,
     mut state: ResMut<client_presentation::actor_publication::ActorFrameState>,
     physics: Option<Res<LocalPhysicsController>>,
+    effects: Option<Res<client_interaction::movement::LocalMovementEffectTimeline>>,
     time: Res<Time<Real>>,
 ) {
     client_presentation::actor_publication::advance_actor_motion(
         &mut state,
         world.stream.as_mut(),
         time.delta().min(simulation_clock::MAX_FRAME_ELAPSED),
+        effects.and_then(|effects| effects.simulation_step()),
         physics.and_then(|physics| physics.predicted_vehicle_feed()),
     );
 }
@@ -103,6 +105,7 @@ pub(crate) fn advance_actor_frame(
     mut java_blocking: Local<bool>,
     #[cfg(not(target_arch = "wasm32"))] mut shared_state: Local<shared_players::State>,
     mut fluids: Local<client_presentation::actor_sampling::ActorFluidSampler>,
+    mut equipment_cache: Local<client_presentation::presentation::equipment::LocalInputCache>,
 ) {
     let ActorObservations {
         mut world,
@@ -132,7 +135,8 @@ pub(crate) fn advance_actor_frame(
         .map(|profiler| profiler.time(render_scene::RuntimeStage::ActorPublication));
     let stream = world.stream.as_ref();
     let local_equipment = stream.map_or_else(Default::default, |stream| {
-        client_presentation::presentation::equipment::local_input(
+        client_presentation::presentation::equipment::local_input_cached(
+            &mut equipment_cache,
             &player,
             stream,
             ui.as_deref().map(|ui| &ui.0),

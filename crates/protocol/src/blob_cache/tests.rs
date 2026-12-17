@@ -1,4 +1,4 @@
-use bedrock_protocol_1_26_60::types;
+use bedrock_protocol_1_26_70::types;
 
 use super::*;
 

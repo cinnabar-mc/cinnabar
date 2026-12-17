@@ -108,14 +108,7 @@ impl EquipmentRuntime {
         let catalog = Arc::clone(self.catalog.as_ref().ok_or(())?);
         let binding = &catalog.bindings()[index];
         let render = match self.worn_render(
-            item,
-            slot,
-            equipment,
-            animation,
-            false,
-            binding.attachable_identifier(),
-            body,
-            bones,
+            item, slot, equipment, animation, false, binding, body, bones,
         ) {
             Ok(None) => return Ok(None),
             Ok(render) => render,

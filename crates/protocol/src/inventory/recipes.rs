@@ -51,6 +51,10 @@ pub fn empty_recipe_extra(extra: &[u8]) -> bool {
     canonical_empty_extra(extra)
 }
 
+/// Length of an item-data envelope with no tags and empty restriction lists; only longer data
+/// is copied into a decoded recipe.
+const EMPTY_ITEM_DATA_LEN: usize = 10;
+
 fn canonical_empty_extra(extra: &[u8]) -> bool {
     if extra.is_empty() {
         return super::validate_item_user_data(extra).is_ok();

@@ -1,4 +1,4 @@
-//! Bedrock 1.26.60 (protocol 2225) packets, coded by the generated contract crate.
+//! Bedrock packets encoded with the generated wire contract.
 
 mod actor;
 mod audio;
@@ -31,6 +31,7 @@ mod primitive_shapes;
 mod raw_packet;
 mod raw_text;
 mod respawn;
+mod server_policy;
 mod settings;
 mod skin_change;
 pub use skin_change::{
@@ -43,7 +44,6 @@ mod transfer;
 mod translation_parameter;
 mod ui;
 mod world;
-
 pub use experience::{
     EXPERIENCE_CHANNEL, ExperienceMessage, MAX_EXPERIENCE_CONTROL_BYTES,
     MAX_EXPERIENCE_ENVELOPE_BYTES, experience_packet, experience_world_ack, is_experience_packet,
@@ -104,13 +104,14 @@ pub use codec::{
 };
 pub use disconnect::ServerDisconnectEvent;
 pub use interaction::{
-    ActorUseAction, ActorUsePacketError, ActorUseRequest, BlockUsePacketError, BlockUseRequest,
-    HeldItemRequest, ItemUseHand, ItemUseTrigger, PredictedSlotChange, SwingSource,
-    click_air_packet, click_block_packet, click_block_transaction_packet,
-    creative_destroy_block_packet, deny_destroy_block_packet, destroy_block_packet,
-    entity_hover_packet, is_actor_attack, is_aim_assist_rotation_action, release_item_packet,
-    start_item_use_on_packet, stop_item_use_on_packet, stop_riding_packet, stop_sleeping_packet,
-    swing_arm_packet, use_actor_packet, use_item_as_attack_packet, writable_book_init_change,
+    ActorUseAction, ActorUsePacketError, ActorUseRequest, ArmorEquipChange, BlockUsePacketError,
+    BlockUseRequest, HeldItemRequest, ItemUseHand, ItemUseTrigger, PredictedSlotChange,
+    SwingSource, click_air_equip_packet, click_air_packet, click_block_packet,
+    click_block_transaction_packet, creative_destroy_block_packet, deny_destroy_block_packet,
+    destroy_block_packet, entity_hover_packet, is_actor_attack, is_aim_assist_rotation_action,
+    release_item_packet, start_item_use_on_packet, stop_item_use_on_packet, stop_riding_packet,
+    stop_sleeping_packet, swing_arm_packet, use_actor_packet, use_item_as_attack_packet,
+    writable_book_init_change,
 };
 pub use inventory::recipes::{
     BrewingItem, BrewingMix, BrewingMixItem, BrewingRecipe, MAX_RECIPE_INGREDIENTS, MultiRecipe,
@@ -122,77 +123,77 @@ pub use inventory::recipes::{
     recipe_binding_supported, vanilla_tag_contains,
 };
 pub use inventory::{
-    ARMOR_SLOTS, ARMOR_WINDOW_ID, AutoCraftIngredient, CONTAINER_NAME_CREATED_OUTPUT,
+    ARMOR_SLOTS, ARMOR_WINDOW_ID, AutoCraftIngredient, BookEdit, CONTAINER_NAME_CREATED_OUTPUT,
     CONTAINER_NAME_HOTBAR, CRAFTING_INPUT_SLOTS, CREATED_OUTPUT_SLOT, ContainerWindow, CraftResult,
-    LAST_CONTAINER_NAME, LEGACY_TRADE_SLOTS, MAX_STACK_REQUEST_ACTIONS, MAX_STACK_REQUEST_AMOUNT,
-    MODERN_TRADE_SLOTS, NO_CONTAINER_WINDOW_TYPE, StackItemDescriptor, TradeEvent, TradeItem,
-    TradeOffer, WINDOW_TYPE_TRADE, container_window, is_personal_ui_inventory,
+    LAST_CONTAINER_NAME, LEGACY_TRADE_SLOTS, MAX_BOOK_PAGE_BYTES, MAX_STACK_REQUEST_ACTIONS,
+    MAX_STACK_REQUEST_AMOUNT, MODERN_TRADE_SLOTS, NO_CONTAINER_WINDOW_TYPE, StackItemDescriptor,
+    TradeEvent, TradeItem, TradeOffer, TrimRegistry, WINDOW_TYPE_TRADE, actor_pick_request_packet,
+    block_pick_request_packet, book_edit_packet, container_window, crafter_slot_toggle_packet,
+    is_personal_ui_inventory, lectern_update_packet,
 };
 pub use inventory::{
-    BookEdit, MAX_BOOK_PAGE_BYTES, actor_pick_request_packet, block_pick_request_packet,
-    book_edit_packet, crafter_slot_toggle_packet, lectern_update_packet,
-};
-pub use inventory::{
-    CONTAINER_NAME_ARMOR, CONTAINER_NAME_COMBINED_HOTBAR_AND_INVENTORY, CONTAINER_NAME_CRAFT_INPUT,
+    ArmorDamage, ArmorDamageEvent, CONTAINER_NAME_ARMOR,
+    CONTAINER_NAME_COMBINED_HOTBAR_AND_INVENTORY, CONTAINER_NAME_CRAFT_INPUT,
     CONTAINER_NAME_CURSOR, CONTAINER_NAME_DYNAMIC, CONTAINER_NAME_INVENTORY,
-    CONTAINER_NAME_LEVEL_ENTITY, CONTAINER_NAME_OFFHAND, CanonicalCell, ContainerCloseEvent,
-    ContainerDataEvent, ContainerIdentity, ContainerOpenEvent, DYNAMIC_STORAGE_WINDOW_ID,
-    InventoryAuthority, InventoryContentEvent, InventoryEvent, InventoryPacketError,
+    CONTAINER_NAME_LEVEL_ENTITY, CONTAINER_NAME_OFFHAND, CONTAINER_NAME_VIRTUAL_CONTAINER,
+    CanonicalCell, ContainerCloseEvent, ContainerDataEvent, ContainerIdentity, ContainerOpenEvent,
+    CraftingRules, CreativeCategory, CreativeContentEvent, CreativeGroup, CreativeItem,
+    DYNAMIC_STORAGE_WINDOW_ID, FurnaceKind, FurnaceLayout, FurnaceOptions, FurnaceOptionsEvent,
+    FurnaceTab, InventoryAuthority, InventoryContentEvent, InventoryEvent, InventoryPacketError,
     InventorySlotEvent, InventoryTransactionEvent, ItemStackResponseEvent, MAX_CONTAINER_SLOTS,
-    MAX_FILTER_STRINGS, MAX_ITEM_NBT_BYTES, MAX_RESPONSE_CONTAINERS, MAX_RESPONSE_NAME_BYTES,
-    MAX_STACK_RESPONSES, NormalInventoryChange, NormalInventorySource, OFFHAND_WINDOW_ID,
+    MAX_CREATIVE_GROUPS, MAX_CREATIVE_ITEMS, MAX_FILTER_STRINGS, MAX_ITEM_NBT_BYTES,
+    MAX_RESPONSE_CONTAINERS, MAX_RESPONSE_NAME_BYTES, MAX_STACK_RESPONSES,
+    MAX_VIRTUAL_CONTAINER_SLOTS, NormalInventoryChange, NormalInventorySource, OFFHAND_WINDOW_ID,
     PLAYER_INVENTORY_SLOTS, PLAYER_INVENTORY_WINDOW_ID, SelectedSlotEvent, SlotIdentity,
     StackRequestAction, StackRequestContainer, StackRequestSlot, StackResponse,
     StackResponseContainer, StackResponseSlot, StackResponseStatus, UI_INVENTORY_WINDOW_ID,
-    VerifiedNetworkItemStack, container_close_packet, inventory_drop_transaction_packet,
+    VerifiedNetworkItemStack, VirtualContainerCloseCause, VirtualContainerCloseEvent,
+    VirtualContainerCloseKind, VirtualContainerOpenEvent, WINDOW_TYPE_VIRTUAL_CONTAINER,
+    container_close_packet, furnace_options_packet, inventory_drop_transaction_packet,
     is_legacy_request_id, item_stack_request_batch, item_stack_request_packet,
     item_stack_request_packet_filtered, next_legacy_request_id,
     normal_inventory_transaction_packet, normalize_authority, open_inventory_packet,
     personal_craft_content_indices, personal_craft_slot_index, project_container_cell,
-    repeated_container_open_warning_packet, validate_item_nbt_size,
+    repeated_container_open_warning_packet, validate_item_nbt_size, virtual_container_close_packet,
 };
 pub use inventory::{
-    CraftingRules, CreativeCategory, CreativeContentEvent, CreativeGroup, CreativeItem,
-    FurnaceKind, FurnaceLayout, FurnaceOptions, FurnaceOptionsEvent, FurnaceTab,
-    MAX_CREATIVE_GROUPS, MAX_CREATIVE_ITEMS, furnace_options_packet,
-};
-pub use inventory::{
-    EnchantOption, EnchantOptionsEvent, MAX_ENCHANT_OPTIONS, MAX_GENERIC_STORAGE_SLOTS, OpenCells,
-    UI_SLOT_COUNT, WINDOW_TYPE_ANVIL, WINDOW_TYPE_BEACON, WINDOW_TYPE_BLAST_FURNACE,
-    WINDOW_TYPE_BREWING_STAND, WINDOW_TYPE_CARTOGRAPHY, WINDOW_TYPE_COMMAND_BLOCK,
-    WINDOW_TYPE_CONTAINER, WINDOW_TYPE_CRAFTER, WINDOW_TYPE_DISPENSER, WINDOW_TYPE_DROPPER,
-    WINDOW_TYPE_ENCHANTMENT, WINDOW_TYPE_FURNACE, WINDOW_TYPE_GRINDSTONE, WINDOW_TYPE_HOPPER,
-    WINDOW_TYPE_HORSE, WINDOW_TYPE_LECTERN, WINDOW_TYPE_LOOM, WINDOW_TYPE_SMITHING_TABLE,
-    WINDOW_TYPE_SMOKER, WINDOW_TYPE_STONECUTTER, WINDOW_TYPE_WORKBENCH, WindowKind, WindowSegment,
-    is_chest_like_name, is_open_window_name, is_result_preview_name, open_cell_request,
-    open_name_first_cell, ui_slot_container_name, ui_slot_for_name, ui_slot_request_container,
-};
-pub use inventory::{
-    IngredientObservation, InventoryLayout, InventoryOptions, InventoryRightTab, InventoryTab,
-    MAX_RECIPE_OBSERVATIONS, MineBlockRequest, MineBlockRequestError, RecipeObservation,
-    RecipeObservations, RecipeRegistryError, RecipeRegistrySnapshot, inventory_options_packet,
+    EnchantOption, EnchantOptionsEvent, IngredientObservation, InventoryLayout, InventoryOptions,
+    InventoryRightTab, InventoryTab, MAX_ENCHANT_OPTIONS, MAX_GENERIC_STORAGE_SLOTS,
+    MAX_RECIPE_OBSERVATIONS, MineBlockRequest, MineBlockRequestError, OpenCells, RecipeObservation,
+    RecipeObservations, RecipeRegistryError, RecipeRegistrySnapshot, UI_SLOT_COUNT,
+    WINDOW_TYPE_ANVIL, WINDOW_TYPE_BEACON, WINDOW_TYPE_BLAST_FURNACE, WINDOW_TYPE_BREWING_STAND,
+    WINDOW_TYPE_CARTOGRAPHY, WINDOW_TYPE_COMMAND_BLOCK, WINDOW_TYPE_CONTAINER, WINDOW_TYPE_CRAFTER,
+    WINDOW_TYPE_DISPENSER, WINDOW_TYPE_DROPPER, WINDOW_TYPE_ENCHANTMENT, WINDOW_TYPE_FURNACE,
+    WINDOW_TYPE_GRINDSTONE, WINDOW_TYPE_HOPPER, WINDOW_TYPE_HORSE, WINDOW_TYPE_LECTERN,
+    WINDOW_TYPE_LOOM, WINDOW_TYPE_SMITHING_TABLE, WINDOW_TYPE_SMOKER, WINDOW_TYPE_STONECUTTER,
+    WINDOW_TYPE_WORKBENCH, WindowKind, WindowSegment, inventory_options_packet, is_chest_like_name,
+    is_open_window_name, is_result_preview_name, open_cell_request, open_name_first_cell,
+    ui_slot_container_name, ui_slot_for_name, ui_slot_request_container,
 };
 pub use item::{
-    ActorActionEvent, ActorActionKind, ActorHandedness, ArmorEquipmentEvent, DiggerBlock,
-    DiggerSpeed, DiggerStates, EquipmentEvent, FoodProperties, HOTBAR_SLOT_COUNT, ItemActorEvent,
-    ItemAnvilData, ItemAttackCooldown, ItemAttackTiming, ItemBlockList, ItemBook, ItemComponents,
-    ItemDigger, ItemDisplay, ItemNbtEdit, ItemPacketError, ItemRegistryEntry, ItemRegistryEvent,
-    ItemRegistryVersion, ItemSeed, ItemShooter, ItemStackFacts, ItemStackFactsCache,
-    ItemUseCooldown, KineticWeaponTiming, MAX_ACTION_IDENTIFIER_BYTES, MAX_ANIMATE_ENTITY_IDS,
-    MAX_ANIMATION_IDENTIFIER_BYTES, MAX_BOOK_PAGES, MAX_ITEM_EXTRA_BYTES,
-    MAX_ITEM_REGISTRY_ENTRIES, NetworkItemStack, apply_banner_to_shield, book_init_extra,
+    ActorActionEvent, ActorActionKind, ActorHandedness, ArmorEquipmentEvent, CustomArmorTrim,
+    DiggerBlock, DiggerSpeed, DiggerStates, EquipmentEvent, FireworkExplosion, FoodProperties,
+    HOTBAR_SLOT_COUNT, ItemActorEvent, ItemAnvilData, ItemAttackCooldown, ItemAttackTiming,
+    ItemBlockList, ItemBook, ItemComponents, ItemDigger, ItemDisplay, ItemFireworks, ItemNbtEdit,
+    ItemPacketError, ItemRegistryEntry, ItemRegistryEvent, ItemRegistryVersion, ItemSeed,
+    ItemShooter, ItemStackFacts, ItemStackFactsCache, ItemUseCooldown, KineticWeaponTiming,
+    MAX_ACTION_IDENTIFIER_BYTES, MAX_ANIMATE_ENTITY_IDS, MAX_ANIMATION_IDENTIFIER_BYTES,
+    MAX_BOOK_PAGES, MAX_ITEM_EXTRA_BYTES, MAX_ITEM_REGISTRY_ENTRIES, NetworkItemStack,
+    TRIMMABLE_ARMORS_TAG, apply_banner_to_shield, apply_item_trim, book_init_extra,
     book_needs_init, edit_item_extra, held_items_match, item_anvil_data, item_banner_patterns,
     item_banner_type, item_block_list, item_book, item_bundle_id, item_charged_projectile,
     item_custom_color, item_custom_name, item_display, item_enchantment_level,
     item_enchantment_level_value, item_enchantment_mask, item_extra_damage,
     item_extra_damage_integer, item_extra_damage_value, item_extra_lock, item_extra_slot_locked,
-    item_extra_unbreakable, item_filtered_custom_name, item_has_enchantment_list, item_has_trim,
-    item_id_aux, item_map_id, item_repair_cost, item_shield_pattern, item_stack_damage,
-    item_use_progress_packet, item_user_data_equal, offhand_equipment_packet,
-    select_hotbar_slot_packet, vanilla_item_registry,
+    item_extra_unbreakable, item_filtered_custom_name, item_firework_star, item_fireworks,
+    item_has_enchantment_list, item_has_trim, item_id_aux, item_map_id, item_repair_cost,
+    item_shield_pattern, item_stack_damage, item_trim, item_use_progress_packet,
+    item_user_data_equal, map_id_from_decimal, offhand_equipment_packet, select_hotbar_slot_packet,
+    vanilla_item_registry,
 };
 pub use item_capacity::{ITEM_DEFAULT_MAX_STACK_SIZE, vanilla_item_capacity};
 pub use respawn::{respawn_ready_packet, respawn_request_packet};
+pub use server_policy::{ServerPolicy, is_server_policy_id};
 
 pub use login::{
     BaseGameVersion, ClientCape, ClientRandomId, ClientSkin, ClientSkinGeometry, GAME_VERSION,
@@ -205,8 +206,8 @@ pub use movement::{
     BlockAction, BlockActionKind, BlockActions, BlockItemInteraction, InteractionEncodeError,
     MovementPredictionSync, PlayerAuthInputError, PlayerAuthInputInteractions,
     PlayerAuthInputSnapshot, PlayerAuthInputTraceSample, PlayerInputFlags, PlayerInputMode,
-    PredictedVehicleInput, client_movement_prediction_sync, player_auth_input,
-    player_auth_input_trace_sample, player_auth_input_with_interactions,
+    PlayerInteractionModel, PredictedVehicleInput, client_movement_prediction_sync,
+    player_auth_input, player_auth_input_trace_sample, player_auth_input_with_interactions,
     player_auth_input_with_mining_request,
 };
 pub use packet::{Packet, PacketKind};
@@ -241,10 +242,11 @@ pub use ui::{
     CommandSpec, CommandTreeEvent, CompletionContext, CustomForm, CustomFormElement,
     CustomFormValue, DeathInfoEvent, DeathRules, ElementMenuForm, FormButtonImage, FormControlLock,
     FormKind, FormNumber, FormRequestEvent, FormText, GameModeEvent, GameModeUpdate, HudEvent,
-    HudRules, MAX_BOSS_EVENTS, MAX_CHAT_AUTOCOMPLETE, MAX_CHAT_AUTOCOMPLETE_BYTES,
-    MAX_CHAT_PARAMETERS, MAX_COMMAND_OUTPUT_MESSAGES, MAX_CUSTOM_FORM_ITEMS, MAX_FORM_JSON_BYTES,
-    MAX_OUTBOUND_CHAT_BYTES, MAX_SCORE_ENTRIES_PER_PACKET, MAX_UI_TEXT_BYTES, MenuElement,
-    ModalDialogForm, ModalFormResponseSelection, NPC_DIALOGUE_FORM_ID, NpcButton, NpcDialogueForm,
+    HudRules, LocatorEvent, LocatorWaypointUpdate, MAX_BOSS_EVENTS, MAX_CHAT_AUTOCOMPLETE,
+    MAX_CHAT_AUTOCOMPLETE_BYTES, MAX_CHAT_PARAMETERS, MAX_COMMAND_OUTPUT_MESSAGES,
+    MAX_CUSTOM_FORM_ITEMS, MAX_FORM_JSON_BYTES, MAX_OUTBOUND_CHAT_BYTES,
+    MAX_SCORE_ENTRIES_PER_PACKET, MAX_UI_TEXT_BYTES, MenuElement, ModalDialogForm,
+    ModalFormResponseSelection, NPC_DIALOGUE_FORM_ID, NpcActorDialogue, NpcButton, NpcDialogueForm,
     NpcRequestKind, ObjectiveEvent, PlayerStatus, RawTextEvent, ScoreAction, ScoreEntry,
     ScoreEvent, ScoreIdentity, ServerFormModel, SleepStatusEvent, TextCategory, TextEvent,
     TextKind, TextMenuForm, TitleAction, TitleEvent, UiEvent, UiPacketError, UnsupportedForm,
@@ -255,26 +257,26 @@ pub use ui::{
 pub use world::{
     ActorBlockSyncMessage, ActorMotionEvent, ActorPropertySyncEvent, BiomeDefinitionEvent,
     BiomeDefinitionsEvent, BlockEntityUpdateEvent, BlockEventEvent, BlockUpdateEvent,
-    ChangeDimensionEvent, ChunkResyncEvent, CustomBlock, CustomBlockMining, CustomBlockPhysics,
-    CustomBlockVisuals, CustomBlocks, CustomBox, CustomCollision, CustomHashedState,
-    CustomMaterialInstance, CustomMiningItem, CustomMiningSpeed, CustomPermutation,
-    CustomPhysicalComponents, CustomPlacement, CustomSelection, CustomStateAxis, CustomStateValue,
-    CustomTransformation, CustomVisualComponents, DaylightCycleUpdateEvent,
-    DimensionHeightDiagnostic, DimensionRange, GameRulesEvent, HeightmapDiagnostic,
-    LevelChunkEvent, LevelChunkMode, MAP_IMAGE_SIDE, MAX_BIOME_DEFINITIONS, MAX_BIOME_NAME_BYTES,
-    MAX_DIMENSION_DEFINITIONS, MapDataEvent, MovePlayerEvent, MovePlayerMode,
+    CLASSIC_OVERWORLD_RANGE, ChangeDimensionEvent, ChunkResyncEvent, CustomBlock,
+    CustomBlockMining, CustomBlockPhysics, CustomBlockVisuals, CustomBlocks, CustomBox,
+    CustomCollision, CustomHashedState, CustomMaterialInstance, CustomMiningItem,
+    CustomMiningSpeed, CustomPermutation, CustomPhysicalComponents, CustomPlacement,
+    CustomSelection, CustomStateAxis, CustomStateValue, CustomTransformation,
+    CustomVisualComponents, DaylightCycleUpdateEvent, DimensionHeightDiagnostic, DimensionRange,
+    GameRulesEvent, HeightmapDiagnostic, LEGACY_OVERWORLD_RANGE, LevelChunkEvent, LevelChunkMode,
+    MAP_IMAGE_SIDE, MAX_BIOME_DEFINITIONS, MAX_BIOME_NAME_BYTES, MAX_DIMENSION_DEFINITIONS,
+    MODERN_OVERWORLD_RANGE, MapDataEvent, MovePlayerEvent, MovePlayerMode,
     MovementCorrectionSubject, MovementEffectEvent, MovementEffectKind, NETHER_DIMENSION_ID,
-    OVERWORLD_CLOCK_ID, OVERWORLD_CLOCK_NAME, OpenCommandBlockEvent, OpenSignEvent,
-    PLAYER_NETWORK_OFFSET, PlayerGameMode, PlayerMovementCorrectionEvent, PublisherUpdateEvent,
-    RespawnEvent, STANDING_PLAYER_EYE_HEIGHT, SetTimeEvent, SubChunkBatchEvent, SubChunkDiagnostic,
-    SubChunkEntryEvent, SubChunkReplyAdmissionEvent, SubChunkResult, SubChunkUnavailable,
-    SyncedBlockUpdateEvent, WeatherChannel, WeatherUpdateEvent, WorldBootstrap,
-    WorldClockDefinition, WorldClockState, WorldClockUpdateEvent, WorldEnvironmentBootstrap,
-    WorldEvent, WorldPacketError, WorldSpawnEvent, WorldWireError, air_network_id,
-    block_name_sort_key, block_state_network_hash, into_world_event, request_sub_chunk_column,
-    request_sub_chunks, vanilla_dimension_range,
+    OVERWORLD_CLOCK_ID, OVERWORLD_CLOCK_NAME, OVERWORLD_DIMENSION_ID, OpenCommandBlockEvent,
+    OpenSignEvent, PLAYER_NETWORK_OFFSET, PlayerGameMode, PlayerMovementCorrectionEvent,
+    PublisherUpdateEvent, RespawnEvent, STANDING_PLAYER_EYE_HEIGHT, SetTimeEvent,
+    SubChunkBatchEvent, SubChunkDiagnostic, SubChunkEntryEvent, SubChunkReplyAdmissionEvent,
+    SubChunkResult, SubChunkUnavailable, SyncedBlockUpdateEvent, WeatherChannel,
+    WeatherUpdateEvent, WorldBootstrap, WorldClockDefinition, WorldClockState,
+    WorldClockUpdateEvent, WorldEnvironmentBootstrap, WorldEvent, WorldPacketError,
+    WorldSpawnEvent, WorldWireError, air_network_id, block_name_sort_key, block_state_network_hash,
+    into_world_event, request_sub_chunk_column, request_sub_chunks, vanilla_dimension_range,
 };
-
 mod movement_transport;
 pub use movement_transport::{BatchSendError, InteractionPacketGuard, PhysicsSendIdentity};
 

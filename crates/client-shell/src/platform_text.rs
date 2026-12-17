@@ -1,8 +1,12 @@
-//! Platform keyboard requests and keyboard obstruction geometry.
+//! Platform keyboard requests, window obstruction geometry and display refresh.
 
 use std::collections::HashSet;
 
 use bevy::{ecs::system::NonSendMarker, prelude::*, winit::WINIT_WINDOWS};
+#[cfg(any(target_os = "android", test))]
+use ui::DpiScale;
+#[cfg(any(target_os = "android", target_os = "ios", test))]
+use ui::SafeArea;
 
 /// Explicit editor activations, including retaps after the OS dismissed its keyboard.
 #[derive(Resource, Default)]
@@ -41,35 +45,131 @@ pub(crate) fn show_keyboard_requests(
     }
 }
 
-/// Bottom system-window obstruction in physical surface pixels; desktop windows resize themselves.
-pub fn bottom_obstruction_pixels() -> f32 {
-    #[cfg(target_os = "android")]
+/// Reads the keyboard guide from the rendered view on UIKit's main thread before UI layout.
+#[cfg(target_os = "ios")]
+pub(crate) fn update_safe_area(
+    windows: Query<(&Window, &bevy::window::RawHandleWrapper), With<bevy::window::PrimaryWindow>>,
+    presentation: Option<ResMut<crate::ui_resources::UiPresentationResource>>,
+    _main_thread: NonSendMarker,
+) {
+    use winit::raw_window_handle::RawWindowHandle;
+    let Some(mut presentation) = presentation else {
+        return;
+    };
+    let bottom = windows
+        .single()
+        .ok()
+        .and_then(|(window, handle)| {
+            let RawWindowHandle::UiKit(native) = handle.get_window_handle() else {
+                return None;
+            };
+            // SAFETY: the primary window owns this view, accessed on UIKit's main thread.
+            let view = unsafe { native.ui_view.cast::<objc2_ui_kit::UIView>().as_ref() };
+            let bounds = view.bounds();
+            if bounds.is_empty() || view.window().is_none() {
+                return None;
+            }
+            let guide = view.keyboardLayoutGuide();
+            if guide.usesBottomSafeArea() {
+                guide.setUsesBottomSafeArea(false);
+            }
+            let frame = guide.layoutFrame();
+            // A hidden guide can retain the home-indicator strip. A floating keyboard
+            // does not obstruct the entire bottom of the game.
+            let overlap = bounds.max().y - frame.min().y.max(bounds.min().y);
+            if frame.is_empty()
+                || frame.max().y < bounds.max().y - 1.0
+                || overlap <= view.safeAreaInsets().bottom
+            {
+                return None;
+            }
+            Some((overlap / bounds.size.height) as f32 * window.height())
+        })
+        .unwrap_or_default();
+    let safe = SafeArea::new(0.0, 0.0, 0.0, bottom).unwrap_or(SafeArea::ZERO);
+    crate::ui_resources::update(&mut presentation, |view| view.set_safe_area(safe));
+}
+
+/// The touch driving the UI pointer, as delivered to screens this frame.
+#[derive(Resource, Default)]
+pub struct PointerGesture {
+    /// A press or queued event is still to be delivered, which can outlast the finger when a whole
+    /// tap arrives in one batch.
+    pub busy: bool,
+    /// The finger lifted without ever leaving the tap radius.
+    pub tapped: bool,
+}
+
+/// Whether every touch gesture is over: a keyboard moving the layout must not shift one.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub(crate) fn no_touch_held(
+    touches: Option<Res<Touches>>,
+    pointer: Option<Res<PointerGesture>>,
+) -> bool {
+    touches.is_none_or(|touches| touches.iter().next().is_none())
+        && pointer.is_none_or(|pointer| !pointer.busy)
+}
+
+/// Publishes the window's cutouts and keyboard before UI layout.
+#[cfg(target_os = "android")]
+pub(crate) fn update_safe_area(
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    presentation: Option<ResMut<crate::ui_resources::UiPresentationResource>>,
+) {
+    if let Some(mut presentation) = presentation
+        && let Ok(window) = windows.single()
+        && let Ok(dpi) = DpiScale::new(window.scale_factor())
     {
         static WARNING: std::sync::Once = std::sync::Once::new();
-        obstruction_or_warn_once(android::bottom_obstruction_pixels(), &WARNING, |error| {
-            warn!(
-                "CinnabarActivity.bottomObstructionPixels() failed; keyboard avoidance is unavailable: {error}"
-            );
+        let safe = insets_or_warn_once(
+            android::safe_area_insets_pixels(),
+            dpi,
+            &WARNING,
+            |error| {
+                warn!(
+                    "CinnabarActivity.safeAreaInsetsPixels() failed; UI obstruction avoidance is unavailable: {error}"
+                );
+            },
+        );
+        crate::ui_resources::update(&mut presentation, |view| view.set_safe_area(safe));
+    }
+}
+
+/// The activity display's current refresh rate, which winit does not report on Android; other
+/// platforms return `None`.
+pub fn display_refresh_millihertz() -> Option<u32> {
+    #[cfg(target_os = "android")]
+    {
+        crate::mobile_input::android::with_activity(|env, activity| {
+            env.call_method(activity, "displayRefreshMillihertz", "()I", &[])?
+                .i()
         })
+        .inspect_err(|error| warn_once!("Android display refresh rate is unavailable: {error}"))
+        .ok()
+        .and_then(|millihertz| u32::try_from(millihertz).ok())
     }
     #[cfg(not(target_os = "android"))]
     {
-        0.0
+        None
     }
 }
 
 /// Preserves valid geometry and reports a failed read only once before falling back to zero.
 #[cfg(any(target_os = "android", test))]
-fn obstruction_or_warn_once<E>(
-    result: Result<i32, E>,
+fn insets_or_warn_once<E>(
+    result: Result<[i32; 4], E>,
+    dpi: DpiScale,
     warning: &std::sync::Once,
     report: impl FnOnce(E),
-) -> f32 {
+) -> SafeArea {
     match result {
-        Ok(pixels) => pixels as f32,
+        Ok(pixels) => {
+            let [left, top, right, bottom] = pixels.map(|pixels| pixels.max(0) as f32);
+            SafeArea::from_physical(left, top, right, bottom, dpi).unwrap_or(SafeArea::ZERO)
+        }
         Err(error) => {
             warning.call_once(|| report(error));
-            0.0
+            SafeArea::ZERO
         }
     }
 }
@@ -77,7 +177,7 @@ fn obstruction_or_warn_once<E>(
 #[cfg(target_os = "android")]
 mod android {
     /// Reads geometry published by the activity's UI thread without resizing the render surface.
-    pub(super) fn bottom_obstruction_pixels() -> jni::errors::Result<i32> {
+    pub(super) fn safe_area_insets_pixels() -> jni::errors::Result<[i32; 4]> {
         let app = bevy::android::ANDROID_APP
             .get()
             .ok_or(jni::errors::Error::NullPtr(
@@ -87,31 +187,61 @@ mod android {
         let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast())? };
         let mut env = vm.attach_current_thread()?;
         let activity = unsafe { jni::objects::JObject::from_raw(app.activity_as_ptr().cast()) };
-        let result = env.call_method(&activity, "bottomObstructionPixels", "()I", &[]);
+        let result = env.with_local_frame(1, |env| -> jni::errors::Result<[i32; 4]> {
+            let array = jni::objects::JIntArray::from(
+                env.call_method(&activity, "safeAreaInsetsPixels", "()[I", &[])?
+                    .l()?,
+            );
+            let mut pixels = [0; 4];
+            env.get_int_array_region(&array, 0, &mut pixels)?;
+            Ok(pixels)
+        });
         if result.is_err() && env.exception_check()? {
             env.exception_clear()?;
         }
-        result?.i()
+        result
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::obstruction_or_warn_once;
+    use super::*;
+
+    #[test]
+    fn cutout_insets_follow_rotation_and_window_dpi() {
+        let warning = std::sync::Once::new();
+        let dpi = DpiScale::new(2.0).unwrap();
+        for (pixels, expected) in [
+            ([96, 24, 0, 12], [48.0, 12.0, 0.0, 6.0]),
+            ([0, 24, 96, 360], [0.0, 12.0, 48.0, 180.0]),
+            ([0, 24, 96, 12], [0.0, 12.0, 48.0, 6.0]),
+            ([0; 4], [0.0; 4]),
+        ] {
+            let safe = insets_or_warn_once(Ok::<_, ()>(pixels), dpi, &warning, |_| {
+                panic!("valid window geometry")
+            });
+            assert_eq!(
+                [safe.left(), safe.top(), safe.right(), safe.bottom()],
+                expected
+            );
+        }
+    }
 
     #[test]
     fn failed_obstruction_reads_warn_once_and_allow_later_geometry() {
         let warning = std::sync::Once::new();
+        let dpi = DpiScale::new(1.0).unwrap();
         let mut errors = Vec::new();
         for (result, expected) in [
-            (Ok(280), 280.0),
-            (Err("missing activity method"), 0.0),
-            (Err("missing activity method"), 0.0),
-            (Ok(360), 360.0),
-            (Ok(0), 0.0),
+            (Ok([96, 0, 0, 280]), [96.0, 0.0, 0.0, 280.0]),
+            (Err("missing activity method"), [0.0; 4]),
+            (Err("missing activity method"), [0.0; 4]),
+            (Ok([0, 0, 96, 360]), [0.0, 0.0, 96.0, 360.0]),
+            (Ok([0; 4]), [0.0; 4]),
         ] {
+            let safe = insets_or_warn_once(result, dpi, &warning, |error| errors.push(error));
             assert_eq!(
-                obstruction_or_warn_once(result, &warning, |error| errors.push(error)),
+                [safe.left(), safe.top(), safe.right(), safe.bottom()],
                 expected,
             );
         }

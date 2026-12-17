@@ -5,6 +5,7 @@ use super::*;
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ActorPositionUpdate {
     feet: Vec3,
+    pub(super) height: movement_lerp::NetworkHeight,
     on_ground: bool,
 }
 
@@ -18,21 +19,21 @@ impl ActorPositionUpdate {
 
     /// Replaces spatial authority without replacing the correction's velocity authority.
     pub(super) fn replace_anchor_position(self, anchor: &mut super::super::PhysicsAnchor) {
-        anchor.network_position = [
-            self.feet.x as f32,
-            self.feet.y as f32 + PLAYER_NETWORK_OFFSET,
-            self.feet.z as f32,
-        ];
+        anchor.network_position =
+            movement_lerp::NetworkHeight::position(Some(self.height), self.feet);
         anchor.on_ground = self.on_ground;
     }
 }
 
 impl LocalPhysicsController {
-    /// Explicit teleports supersede prior placements while preserving the other replay controls.
+    /// Explicit teleports supersede prior placements and ground writes while preserving the
+    /// other replay controls.
     pub(in crate::movement) fn discard_server_actor_positions(&mut self) {
         self.actor_position_pending = None;
+        self.server_ground_pending = None;
         for frame in &mut self.controller_history {
             frame.actor_position = None;
+            frame.server_ground = None;
         }
     }
 
@@ -52,7 +53,24 @@ impl LocalPhysicsController {
         })
     }
 
-    /// Adopts a marked server actor position and retains its next-tick replay boundary.
+    /// Finds the latest retained ground write after a correction, including the unrecorded next
+    /// frame.
+    pub(super) fn server_ground_after(&self, tick: u64) -> Option<(u64, bool)> {
+        let pending = self.server_ground_pending.zip(self.state.as_ref());
+        pending
+            .map(|(on_ground, state)| (state.tick.saturating_add(1), on_ground))
+            .into_iter()
+            .chain(
+                self.controller_history
+                    .iter()
+                    .rev()
+                    .filter_map(|frame| Some((frame.tick, frame.server_ground?))),
+            )
+            .find(|(boundary, _)| *boundary > tick)
+    }
+
+    /// Adopts a marked server actor position, or the position a dismount places the player at,
+    /// and retains its next-tick replay boundary.
     pub fn apply_server_actor_position(&mut self, position: [f32; 3], on_ground: Option<bool>) {
         if !position.into_iter().all(f32::is_finite) {
             return;
@@ -61,6 +79,7 @@ impl LocalPhysicsController {
             return;
         };
         let update = ActorPositionUpdate {
+            height: movement_lerp::NetworkHeight::new(position[1]),
             feet: Vec3::new(
                 f64::from(position[0]),
                 f64::from(position[1] - PLAYER_NETWORK_OFFSET),
@@ -69,9 +88,40 @@ impl LocalPhysicsController {
             on_ground: on_ground.unwrap_or(state.on_ground),
         };
         update.apply(state);
+        self.network_height = Some(update.height);
+        self.server_ground_pending = None;
         self.previous_position = update.feet;
         self.actor_position_pending = Some(update);
         self.anchor_state.note_hard_anchor();
+    }
+
+    /// Adopts the ground flag of a server move that places nothing at once, and retains its
+    /// next-tick replay boundary.
+    pub fn apply_server_ground(&mut self, on_ground: bool) {
+        let Some(state) = self.state.as_mut() else {
+            return;
+        };
+        state.on_ground = on_ground;
+        self.server_ground_pending = Some(on_ground);
+    }
+
+    /// Drops the ground writes that arrived before a server move at `tick` and would replay
+    /// after it, returning the live flag to its predicted value. Returns whether a completed
+    /// tick already used one, so the prediction must replay without it.
+    pub(crate) fn supersede_server_ground(&mut self, tick: u64) -> bool {
+        if self.server_ground_pending.take().is_some()
+            && let Some(state) = self.state.as_mut()
+            && let Some(predicted) = self.history.state_at(state.tick)
+        {
+            state.on_ground = predicted.on_ground;
+        }
+        let mut used = false;
+        for frame in &mut self.controller_history {
+            if frame.tick > tick {
+                used |= frame.server_ground.take().is_some();
+            }
+        }
+        used
     }
 }
 
@@ -88,6 +138,102 @@ mod tests {
             _: sim::Aabb,
         ) -> Result<sim::CollisionQuery<Vec<sim::Aabb>>, sim::WorldQueryError> {
             Ok(sim::CollisionQuery::synthetic(Vec::new()))
+        }
+    }
+
+    /// Keeps the packet ground state when a correction arrives before its first tick.
+    #[test]
+    fn pending_lerp_ground_survives_correction() {
+        for ground in [true, false] {
+            let mut physics = LocalPhysicsController::default();
+            physics.reanchor_network_position([0.0, 12.0, 0.0], 100, false);
+            let input = MovementInput {
+                jumping: true,
+                ..Default::default()
+            };
+            let anchor = physics
+                .advance(simulation_clock::TICK_DURATION, input, &Air)
+                .samples
+                .remove(0);
+            assert!(physics.start_server_movement_lerp(anchor.position, ground, &Air));
+            physics
+                .apply_correction(
+                    super::super::super::PhysicsAnchor {
+                        network_position: anchor.position,
+                        tick: anchor.tick,
+                        on_ground: !ground,
+                        velocity: Some(anchor.velocity),
+                    },
+                    PhysicsCorrectionMode::ReplayIfRetained,
+                    None,
+                    &Air,
+                )
+                .unwrap();
+            assert_eq!(physics.state().unwrap().on_ground, ground);
+            let live = physics
+                .advance(simulation_clock::TICK_DURATION, input, &Air)
+                .samples
+                .remove(0);
+            assert_eq!(live.processed.jump_initiated, ground);
+        }
+    }
+
+    /// Replayed jump decisions retain the last packet's ground state in either arrival order.
+    #[test]
+    fn replay_lerp_and_actor_ground_in_arrival_order() {
+        for actor_last in [true, false] {
+            for final_ground in [false, true] {
+                let mut physics = LocalPhysicsController::default();
+                physics.reanchor_network_position([0.0, 12.0, 0.0], 100, false);
+                let input = MovementInput {
+                    jumping: true,
+                    ..Default::default()
+                };
+                let anchor = physics
+                    .advance(simulation_clock::TICK_DURATION, input, &Air)
+                    .samples
+                    .remove(0);
+                if actor_last {
+                    assert!(physics.start_server_movement_lerp(
+                        anchor.position,
+                        !final_ground,
+                        &Air
+                    ));
+                    physics.apply_server_actor_position(anchor.position, Some(final_ground));
+                } else {
+                    physics.apply_server_actor_position(anchor.position, Some(!final_ground));
+                    assert!(physics.start_server_movement_lerp(
+                        anchor.position,
+                        final_ground,
+                        &Air
+                    ));
+                }
+                let live = physics
+                    .advance(simulation_clock::TICK_DURATION, input, &Air)
+                    .samples
+                    .remove(0);
+                assert_eq!(live.processed.jump_initiated, final_ground);
+                physics
+                    .apply_correction(
+                        super::super::super::PhysicsAnchor {
+                            network_position: anchor.position,
+                            tick: anchor.tick,
+                            on_ground: !final_ground,
+                            velocity: Some(anchor.velocity),
+                        },
+                        PhysicsCorrectionMode::ReplayIfRetained,
+                        None,
+                        &Air,
+                    )
+                    .unwrap();
+                let replayed = physics.sample_at(live.tick).unwrap();
+                assert_eq!(
+                    replayed.processed.jump_initiated, live.processed.jump_initiated,
+                    "actor_last={actor_last}, final_ground={final_ground}"
+                );
+                assert_eq!(replayed.position, live.position);
+                assert_eq!(replayed.velocity, live.velocity);
+            }
         }
     }
 

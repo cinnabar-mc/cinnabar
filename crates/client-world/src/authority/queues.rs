@@ -36,7 +36,7 @@ impl WorldAuthority {
         self.push_committed_ui(CommittedUiEvent::LocalSpawn {
             sequence,
             health,
-            ridden_unique_id: self.actors.ridden_unique_id(self.local_player_unique_id),
+            ridden_unique_id: self.actors.linked_unique_id(self.local_player_unique_id),
         });
         true
     }
@@ -96,6 +96,11 @@ impl WorldAuthority {
     /// Drains committed particle events in their original order.
     pub fn take_committed_particles(&mut self) -> Vec<CommittedParticleEvent> {
         self.committed_particles.drain(..).collect()
+    }
+    /// Drains the mods that snapshots committed since the last call disabled, including those a
+    /// newer snapshot already allows again.
+    pub fn take_disabled_mods(&mut self) -> BTreeSet<String> {
+        std::mem::take(&mut self.disabled_mods)
     }
     /// Removes the next shape packet without allocating a per-frame collection.
     pub fn pop_primitive_shapes(&mut self) -> Option<PrimitiveShapesEvent> {

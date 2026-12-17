@@ -12,6 +12,7 @@ mod entity;
 #[path = "support/fixture_input.rs"]
 mod fixture_input;
 mod hud;
+mod lang;
 mod public_font_api;
 mod public_outline_font_api;
 mod registry_policy;

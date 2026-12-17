@@ -2,12 +2,12 @@
 
 use json_ui::{Draw, DrawNode};
 use ui::mod_hud::{ElementState, ElementStates, VanillaElement};
-use ui_screens::hud_renderers::{
-    CURSOR_RENDERER, HUNGER_RENDERER, JAVA_MOB_EFFECTS_RENDERER, MOB_EFFECTS_RENDERER,
-};
+use ui_screens::hud_renderers::{CURSOR_RENDERER, HUNGER_RENDERER};
 
 /// The vanilla control holding the scoreboard sidebar.
 const SIDEBAR_CONTROL: &str = json_ui::vanilla::Control::ScoreboardSidebar.as_str();
+/// The vanilla control holding the position line.
+const POSITION_CONTROL: &str = json_ui::vanilla::Control::PlayerPosition.as_str();
 
 /// Element states of the last painted HUD and crosshair screens.
 #[derive(Default)]
@@ -21,21 +21,21 @@ pub(in crate::ui_runtime::presentation) struct Drawn {
     pub effects: bool,
     /// Whether the scoreboard sidebar draws.
     pub sidebar: bool,
+    /// Whether the position line draws.
+    pub position: bool,
     /// The hunger row's cells as `[left, top, right, bottom]` from its renderer's top left,
     /// or none while vanilla draws no hunger row.
     pub hunger: Option<[f32; 4]>,
-    /// The Java effect rows' cells from their renderer's top right.
-    pub java_effects: Option<[f32; 4]>,
 }
 
 impl Drawn {
     /// Captures the drawn rows of `paint`; call before hiding anything.
-    pub fn of(paint: &ui_screens::hud_renderers::HudPaint, sidebar: bool) -> Self {
+    pub fn of(paint: &ui_screens::hud_renderers::HudPaint, sidebar: bool, position: bool) -> Self {
         Self {
             effects: !paint.effects.icons.is_empty() || !paint.java_effects.is_empty(),
             sidebar,
+            position,
             hunger: cells(paint.hunger.cells(0)),
-            java_effects: cells(paint.java_effects.iter().cloned()),
         }
     }
 }
@@ -63,26 +63,17 @@ fn cells(cells: impl Iterator<Item = ui_screens::hud_renderers::Cell>) -> Option
 impl HudElements {
     /// Records the HUD screen's elements: whether vanilla draws each this frame, ignoring
     /// hiding, and where in GUI units. Hunger covers the drawn row of shanks, effects the
-    /// vanilla column's renderer and the drawn Java rows, and the sidebar its laid-out draws.
-    pub fn observe_hud(&mut self, nodes: &[DrawNode], drawn: &Drawn) {
+    /// painted artwork `effects` as `[left, top, right, bottom]`, and the sidebar and position
+    /// line their laid-out draws; hidden effects, sidebars and position lines have none.
+    pub fn observe_hud(&mut self, nodes: &[DrawNode], drawn: &Drawn, effects: Option<[f32; 4]>) {
         let custom = |name: &str| {
             nodes.iter().find(
                 |node| matches!(&node.draw, Draw::Custom { renderer, .. } if renderer == name),
             )
         };
-        let column = union(
-            nodes,
-            |node| matches!(&node.draw, Draw::Custom { renderer, .. } if renderer == MOB_EFFECTS_RENDERER),
-        );
-        let rows = custom(JAVA_MOB_EFFECTS_RENDERER)
-            .zip(drawn.java_effects)
-            .map(|(node, extent)| {
-                let right = node.dest.x + node.dest.w;
-                offset(extent, [right as f32, node.dest.y as f32])
-            });
         self.states[VanillaElement::StatusEffects.index()] = ElementState {
             visible: drawn.effects,
-            bounds: merge(column, rows),
+            bounds: effects.map(|extent| offset(extent, [0.; 2])),
         };
         self.states[VanillaElement::Hunger.index()] = ElementState {
             visible: drawn.hunger.is_some(),
@@ -97,16 +88,28 @@ impl HudElements {
                 .then(|| union(nodes, |node| under(node, SIDEBAR_CONTROL)))
                 .flatten(),
         };
+        self.states[VanillaElement::Position.index()] = ElementState {
+            visible: drawn.position,
+            bounds: drawn
+                .position
+                .then(|| union(nodes, |node| under(node, POSITION_CONTROL)))
+                .flatten(),
+        };
     }
 
-    /// Records the crosshair overlay: whether vanilla draws it and where.
-    pub fn observe_crosshair(&mut self, nodes: &[DrawNode], visible: bool) {
+    /// Records the crosshair overlay with the HUD root's GUI-unit origin removed.
+    pub fn observe_crosshair(&mut self, nodes: &[DrawNode], visible: bool, hud_origin: [f32; 2]) {
         self.states[VanillaElement::Crosshair.index()] = ElementState {
             visible,
             bounds: union(
                 nodes,
                 |node| matches!(&node.draw, Draw::Custom { renderer, .. } if renderer == CURSOR_RENDERER),
-            ),
+            )
+            .map(|mut bounds| {
+                bounds[0] -= hud_origin[0];
+                bounds[1] -= hud_origin[1];
+                bounds
+            }),
         };
     }
 
@@ -126,20 +129,6 @@ fn offset(extent: [f32; 4], origin: [f32; 2]) -> [f32; 4] {
         extent[2] - extent[0],
         extent[3] - extent[1],
     ]
-}
-
-/// The union of two optional `[x, y, width, height]` rectangles.
-fn merge(a: Option<[f32; 4]>, b: Option<[f32; 4]>) -> Option<[f32; 4]> {
-    match (a, b) {
-        (Some(a), Some(b)) => {
-            let left = a[0].min(b[0]);
-            let top = a[1].min(b[1]);
-            let right = (a[0] + a[2]).max(b[0] + b[2]);
-            let bottom = (a[1] + a[3]).max(b[1] + b[3]);
-            Some([left, top, right - left, bottom - top])
-        }
-        (a, b) => a.or(b),
-    }
 }
 
 /// Whether `node` lies under a control named `control`.
@@ -192,23 +181,24 @@ mod tests {
     fn elements_report_vanilla_visibility_and_the_union_of_their_draws() {
         let nodes = [
             node("root/hud/hunger", HUNGER_RENDERER, [100., 200., 81., 9.]),
-            node("root/effects", MOB_EFFECTS_RENDERER, [300., 10., 24., 24.]),
-            node(
-                "root/effects2",
-                JAVA_MOB_EFFECTS_RENDERER,
-                [276., 10., 24., 24.],
-            ),
             node("root/scoreboard_sidebar/row[1]", "x", [500., 100., 60., 9.]),
             node("root/scoreboard_sidebar/title", "x", [490., 90., 80., 10.]),
+            node("root/player_position", "x", [2., 2., 100., 12.]),
+            node(
+                "root/player_position/player_position_text",
+                "x",
+                [3., 3., 90., 9.],
+            ),
+            node("root/number_of_days_played", "x", [2., 14., 90., 12.]),
         ];
         let mut elements = HudElements::default();
         let drawn = Drawn {
             effects: true,
             sidebar: true,
+            position: true,
             hunger: Some([-80., 0., 1., 9.]),
-            java_effects: None,
         };
-        elements.observe_hud(&nodes, &drawn);
+        elements.observe_hud(&nodes, &drawn, Some([300., 10., 324., 34.]));
         let state =
             |elements: &HudElements, element: VanillaElement| elements.states[element.index()];
         assert_eq!(
@@ -228,26 +218,47 @@ mod tests {
             &nodes,
             &Drawn {
                 hunger: None,
-                java_effects: Some([-18., 0., 0., 18.]),
                 ..drawn
             },
+            None,
         );
         assert_eq!(
             state(&elements, VanillaElement::Hunger),
             ElementState::default()
         );
-        assert_eq!(
-            state(&elements, VanillaElement::StatusEffects).bounds,
-            Some([282., 10., 42., 24.]),
-            "rows drawn left of the Java renderer's top right join the column"
-        );
+        assert_eq!(state(&elements, VanillaElement::StatusEffects).bounds, None);
         assert_eq!(
             state(&elements, VanillaElement::Sidebar).bounds,
             Some([490., 90., 80., 19.])
         );
+        assert_eq!(
+            state(&elements, VanillaElement::Position),
+            ElementState {
+                visible: true,
+                bounds: Some([2., 2., 100., 12.])
+            },
+            "the line and its background, without the days-played line"
+        );
+        elements.observe_hud(
+            &nodes[..3],
+            &Drawn {
+                position: true,
+                ..drawn
+            },
+            None,
+        );
+        assert_eq!(
+            state(&elements, VanillaElement::Position),
+            ElementState {
+                visible: true,
+                bounds: None
+            },
+            "a hidden line still shows natively but is laid out nowhere"
+        );
         elements.observe_crosshair(
             &[node("cross", CURSOR_RENDERER, [312., 172., 16., 16.])],
             true,
+            [0., 0.],
         );
         assert_eq!(
             state(&elements, VanillaElement::Crosshair).bounds,

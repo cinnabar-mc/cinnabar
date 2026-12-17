@@ -4,6 +4,9 @@ use bevy::prelude::{EulerRot, Quat, Resource, Vec3};
 use semantic_input::PerspectiveMode;
 use ui::UserSettings;
 
+/// The server-policy feature ID of the player's freelook binding.
+pub const FREELOOK_FEATURE: &str = "cinnabar:freelook";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CameraSettingsError {
     StaleGeneration { previous: u64, actual: u64 },
@@ -21,7 +24,11 @@ pub struct CameraSettingsAuthority {
     smaa_mode: ui::SmaaMode,
     perspective: PerspectiveMode,
     configured_perspective: PerspectiveMode,
+    mod_perspective: Option<PerspectiveMode>,
+    view_yaw_offset: f32,
     pub(super) freelook: bool,
+    /// The connected server's policy disables the player's freelook binding.
+    pub(super) freelook_denied: bool,
     presented_view: Option<PresentedView>,
     death_rotation: Option<Quat>,
     feel: CameraFeelSettings,
@@ -137,7 +144,10 @@ impl Default for CameraSettingsAuthority {
             smaa_mode: settings.video.smaa_mode,
             perspective: settings.gameplay.default_perspective,
             configured_perspective: settings.gameplay.default_perspective,
+            mod_perspective: None,
+            view_yaw_offset: 0.0,
             freelook: false,
+            freelook_denied: false,
             presented_view: None,
             death_rotation: None,
             feel: CameraFeelSettings::from_settings(&settings),
@@ -164,8 +174,20 @@ impl CameraSettingsAuthority {
         self.set_presented_view(presented);
         let capture = self.captures_look();
         if capture || previous {
-            view.set_freelook(capture || user_freelook && self.freelook);
+            view.set_freelook(capture || user_freelook && self.freelook && !self.freelook_denied);
         }
+    }
+
+    /// Stops the player's freelook, even while held, until the server allows it again. The
+    /// binding and saved settings are untouched, and a mod's own presented view is unaffected.
+    pub const fn set_freelook_denied(&mut self, denied: bool) {
+        self.freelook_denied = denied;
+    }
+
+    /// Whether the connected server currently denies the player's freelook.
+    #[must_use]
+    pub const fn freelook_denied(&self) -> bool {
+        self.freelook_denied
     }
 
     /// Atomically accepts newer settings after validating their FOV.
@@ -235,15 +257,19 @@ impl CameraSettingsAuthority {
     /// shows; a chosen third-person mode is kept.
     #[must_use]
     pub const fn perspective(&self) -> PerspectiveMode {
+        let perspective = match self.mod_perspective {
+            Some(view) => view,
+            None => self.perspective,
+        };
         if self.presented_view.is_some()
             || self.rig.is_some()
             || self.freelook
             || (self.death_rotation.is_some()
-                && matches!(self.perspective, PerspectiveMode::FirstPerson))
+                && matches!(perspective, PerspectiveMode::FirstPerson))
         {
             PerspectiveMode::ThirdPersonBack
         } else {
-            self.perspective
+            perspective
         }
     }
 
@@ -388,6 +414,35 @@ impl CameraSettingsAuthority {
         self.game_sensitivity.value()
     }
 
+    /// Sets a frame-local presented heading offset without mutating player look.
+    pub fn set_view_yaw_offset(&mut self, degrees: Option<f32>) {
+        self.view_yaw_offset = degrees
+            .filter(|v| v.is_finite() && (-180.0..=180.0).contains(v))
+            .unwrap_or(0.0);
+    }
+
+    /// Whether a body-aligned first-person viewmodel belongs in the presented view.
+    pub fn view_aligned(&self) -> bool {
+        self.view_yaw_offset == 0.0
+    }
+
+    /// Turns only the presented orientation around world up, leaving the camera position intact.
+    pub fn offset_view_rotation(&self, rotation: Quat) -> Quat {
+        Quat::from_rotation_y(self.view_yaw_offset.to_radians()) * rotation
+    }
+
+    /// The player's own cycled perspective, before mod, freelook, rig, scripted and death
+    /// overrides.
+    #[must_use]
+    pub const fn player_perspective(&self) -> PerspectiveMode {
+        self.perspective
+    }
+
+    /// Selects a temporary ordinary view without changing the player's perspective cycle.
+    pub fn set_mod_perspective(&mut self, view: Option<PerspectiveMode>) {
+        self.mod_perspective = view;
+    }
+
     /// Advances the configured first-person and third-person camera cycle.
     pub fn cycle_perspective(&mut self) {
         self.perspective = next_perspective(self.perspective);
@@ -399,6 +454,8 @@ impl CameraSettingsAuthority {
         self.freelook = false;
         self.presented_view = None;
         self.death_rotation = None;
+        self.mod_perspective = None;
+        self.view_yaw_offset = 0.0;
         self.view_scale = [1.0, 1.0];
         self.view_tilt = None;
     }
@@ -450,5 +507,36 @@ mod tests {
         settings.video.show_other_player_cosmetics = true;
         camera.replace(2, &settings).unwrap();
         assert!(camera.feel().show_other_player_cosmetics);
+    }
+}
+
+#[cfg(test)]
+mod perspective_tests {
+    use super::*;
+
+    /// Clearing the override reveals even a perspective cycled while it was held.
+    #[test]
+    fn temporary_perspective_preserves_player_choice() {
+        let mut camera = CameraSettingsAuthority::default();
+        camera.set_mod_perspective(Some(PerspectiveMode::ThirdPersonFront));
+        assert_eq!(camera.perspective(), PerspectiveMode::ThirdPersonFront);
+        camera.cycle_perspective();
+        assert_eq!(camera.perspective(), PerspectiveMode::ThirdPersonFront);
+        camera.set_mod_perspective(None);
+        assert_eq!(camera.perspective(), PerspectiveMode::ThirdPersonBack);
+    }
+
+    /// The player's own perspective follows only their cycle, never a temporary override.
+    #[test]
+    fn player_perspective_ignores_overrides() {
+        let mut camera = CameraSettingsAuthority::default();
+        assert_eq!(camera.player_perspective(), PerspectiveMode::FirstPerson);
+        camera.set_mod_perspective(Some(PerspectiveMode::ThirdPersonFront));
+        assert_eq!(camera.player_perspective(), PerspectiveMode::FirstPerson);
+        camera.cycle_perspective();
+        assert_eq!(
+            camera.player_perspective(),
+            PerspectiveMode::ThirdPersonBack
+        );
     }
 }

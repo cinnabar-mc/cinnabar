@@ -1,7 +1,9 @@
 # Cinnabar
 
-> An independent, unofficial client compatible with Minecraft: Bedrock Edition. Not approved by
-> or associated with Mojang or Microsoft. Minecraft is a trademark of Microsoft Corporation.
+> NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.
+> Cinnabar is an independent client compatible with Minecraft: Bedrock Edition. Minecraft is a
+> trademark of Microsoft Corporation; its code and assets belong to Mojang and Microsoft under the
+> [Minecraft EULA](https://www.minecraft.net/eula).
 
 > [!WARNING]
 > Cinnabar is a non-vanilla client and still in development. Its movement and combat may not yet
@@ -22,13 +24,27 @@ client.
 | <img alt="Sunset with a shader pack" src="https://github.com/user-attachments/assets/25a2e8fa-23d8-4aeb-8e80-aca9d09dcee3" /> | <img alt="Moonlit river with a shader pack" src="https://github.com/user-attachments/assets/c0a8cdd8-03f2-4188-ae3c-36f516260060" /> |
 | <img alt="Light shafts in a cave with a shader pack" src="https://github.com/user-attachments/assets/1622104f-7ea2-4dde-a433-219a5f09103b" /> | <img alt="PvP on iOS" src="https://github.com/user-attachments/assets/b6135da0-ff6a-4b75-ade0-56439be56ca0" /> |
 
+## What you need
+
+**Your own copy of Minecraft.** Cinnabar is for players who own the game. It ships no Minecraft
+files: on first launch it downloads Mojang's public resource pack after you accept the Minecraft
+EULA.
+
 ## Download
 
 - **Stable:** [latest release](https://github.com/cinnabar-mc/cinnabar/releases/latest)
-- **Nightly:** daily builds of `dev` for macOS, Windows and Linux ([nightly](https://github.com/cinnabar-mc/cinnabar/releases/tag/nightly))
+- **Nightly:** daily builds of `main` for macOS, Windows and Linux ([nightly](https://github.com/cinnabar-mc/cinnabar/releases/tag/nightly))
 
-On first launch, Cinnabar downloads the vanilla resource pack after you accept the Minecraft EULA.
-No Mojang assets are bundled. The release notes explain how to open unsigned builds.
+Linux downloads include x86_64 and Raspberry Pi Linux (64-bit ARM). Raspberry Pi Linux targets
+64-bit Raspberry Pi OS Bookworm or newer, with Vulkan graphics drivers.
+
+The release notes explain how to open unsigned builds.
+No sound? See [docs/audio-troubleshooting.md](docs/audio-troubleshooting.md).
+
+On Windows, choose **Settings → Video → Graphics API → OpenGL** and restart to try
+desktop OpenGL 4.3 or newer. Auto keeps the existing platform defaults. If the driver lacks
+required features, the saved choice falls back to Auto on startup. Set `WGPU_BACKEND=gl`
+to require OpenGL for a launch and report any startup failure instead.
 
 ## Build and run
 
@@ -81,7 +97,7 @@ Built on these libraries:
 | [go-nethernet](https://github.com/df-mc/go-nethernet) | WebRTC transport for Realms and friend worlds. |
 | [go-xsapi](https://github.com/df-mc/go-xsapi) | Xbox Live identity, friends, presence and signaling. |
 | [go-playfab](https://github.com/df-mc/go-playfab) | PlayFab sign-in and the menu catalog (featured servers). |
-| [dragonfly](https://github.com/df-mc/dragonfly) | The built-in local-world server in `tools/localserver`. |
+| [dragonfly](https://github.com/df-mc/dragonfly) | Checkout-only server and mod development tools in `tools/localserver`; player worlds use BDS. |
 
 Crate-by-crate layout: [docs/architecture/workspace.md](docs/architecture/workspace.md).
 Benchmarks: [docs/benchmarks.md](docs/benchmarks.md).
@@ -89,11 +105,11 @@ Roadmap: [plan.md](plan.md). Change history: [CHANGELOG.md](CHANGELOG.md).
 
 ## Contributing
 
-Open pull requests against `dev`, the default and release branch. Before pushing, check only what
+Open pull requests against `main`, the default and release branch. Before pushing, check only what
 your change affects:
 
 ```sh
-cargo run -p devtool --locked -- verify-affected --base origin/dev
+cargo run -p devtool --locked -- verify-affected --base origin/main
 ```
 
 Contributor rules are in [AGENTS.md](AGENTS.md) and [docs/agents/](docs/agents/).

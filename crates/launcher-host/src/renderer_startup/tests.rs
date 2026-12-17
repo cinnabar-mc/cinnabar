@@ -22,10 +22,10 @@ fn crash_guard_accumulates_finite_failures_and_overrides_do_not_poison_auto() {
     recovery.recover(&attempt(Backend::Vulkan, true));
     assert!(recovery.failed_backends().is_empty());
     recovery.recover(&attempt(Backend::Vulkan, false));
-    recovery.succeeded(attempt(Backend::Dx12, false));
+    recovery.succeeded(attempt(Backend::Dx12, false), false);
     assert_eq!(recovery.failed_backends(), [Backend::Vulkan]);
     assert_eq!(recovery.working.as_ref().unwrap().backend, Backend::Dx12);
-    recovery.succeeded(attempt(Backend::Vulkan, true));
+    recovery.succeeded(attempt(Backend::Vulkan, true), false);
     assert!(recovery.failed_backends().is_empty());
 }
 
@@ -47,7 +47,7 @@ fn successful_fallback_clears_the_sentinel_and_survives_relaunch() {
     assert_eq!(third.recovery.failed_backends(), [Backend::Dx12]);
     assert_eq!(
         launcher::graphics_backend::candidates(
-            launcher::graphics_backend::Platform::Windows.backends(),
+            launcher::graphics_backend::Platform::Windows.automatic_backends(),
             launcher::graphics_backend::Platform::Windows.backends(),
             None,
             None,

@@ -27,7 +27,7 @@ fi
 
 printf '## Installing\n\n'
 printf 'First launch asks you to accept the Minecraft EULA, then downloads Mojang'"'"'s public sample resource pack and converts it locally; the installers themselves contain no Mojang assets.\n\n'
-printf -- '- Linux: `chmod +x Cinnabar-x86_64.AppImage`, then run it.\n'
+printf -- '- Linux: choose the x86_64 or Raspberry Pi Linux (64-bit ARM) AppImage, mark it executable with `chmod +x`, then run it.\n'
 if [[ "${MACOS_SIGNED:-}" != true ]]; then
     printf -- '- macOS (unsigned build): drag Cinnabar to Applications, then run `xattr -dr com.apple.quarantine /Applications/Cinnabar.app` once (System Settings → Privacy & Security → Open Anyway also works, but setup helpers may then be blocked). Use the arm64 DMG on Apple silicon and x86_64 on Intel.\n'
 else
@@ -38,5 +38,5 @@ if [[ "${WINDOWS_SIGNED:-}" != true ]]; then
 else
     printf -- '- Windows: run `Cinnabar-x64-setup.exe`.\n'
 fi
-printf -- '- Android (experimental): download the arm64-v8a APK and open it on an Android 8+ device with Vulkan. Allow installation from that download source when prompted. Uninstall earlier CI test builds first (this clears app data); release APKs can update earlier release APKs.\n'
+printf -- '- Android (experimental): download the arm64-v8a APK and open it on an Android 8+ device with Vulkan or compatible OpenGL ES 3.2 drivers. Allow installation from that download source when prompted. Uninstall earlier CI test builds first (this clears app data); release APKs can update earlier release APKs.\n'
 printf '\nVerify downloads against `SHA256SUMS.txt`.\n'

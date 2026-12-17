@@ -3,10 +3,15 @@
 pub mod discord_presence;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod fullscreen;
+pub mod input_activity;
+#[cfg(target_os = "ios")]
+mod ios_scene;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod local_worlds;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod menu;
+#[cfg(not(target_arch = "wasm32"))]
+mod mobile_input;
 pub mod physical_input;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod platform_text;
@@ -19,6 +24,8 @@ pub mod presence_target;
 pub mod screen_policy;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod settings_runtime;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod touch_travel;
 pub mod ui_resources;
 #[cfg(not(target_arch = "wasm32"))]
 pub use plugin::ClientShellPlugin;

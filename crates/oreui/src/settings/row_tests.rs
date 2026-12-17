@@ -40,6 +40,47 @@ fn video_section_omits_an_empty_advanced_heading() {
 }
 
 #[test]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn desktop_video_draws_the_borderless_fullscreen_label() {
+    for (locale, title) in [
+        ("en_US", "Borderless Fullscreen"),
+        ("fr_FR", "Plein écran sans bordure"),
+        ("fr_CA", "Plein écran sans bordure"),
+    ] {
+        let mut view = MenuView::new(true, "Player".into());
+        assert!(std::sync::Arc::make_mut(&mut view.settings_options).set_language(locale));
+        let (_, hits, nodes) = paint(HashMap::new(), |canvas| {
+            let mut content = Content {
+                canvas,
+                view: &view,
+                span: [100.0, 1100.0],
+                column_width: 1000.0,
+                y: 100.0,
+                translate: &|_| None,
+                nested: false,
+            };
+            sections::draw(&mut content, SettingSection::Video).unwrap();
+        });
+        assert!(
+            nodes.iter().any(|node| {
+                matches!(node.visual(), ui::UiVisual::Text { layout, .. } if layout
+                    .glyphs()
+                    .iter()
+                    .map(|glyph| glyph.codepoint)
+                    .filter(|codepoint| !codepoint.is_whitespace())
+                    .eq(title.chars().filter(|codepoint| !codepoint.is_whitespace())))
+                    && hits.iter().any(|(action, row)| {
+                        matches!(action, MenuAction::SettingsFullscreen(_))
+                            && row.contains(node.bounds().min())
+                            && row.contains(node.bounds().max())
+                    })
+            }),
+            "Video fullscreen label for {locale} must be {title}"
+        );
+    }
+}
+
+#[test]
 fn keyboard_rows_display_observed_layout_labels() {
     use launcher::menu::settings_options::KEY_BINDINGS;
     use semantic_input::{Action, PhysicalControl};
@@ -463,6 +504,29 @@ fn cloud_option_has_a_readable_title_and_description_without_locale_data() {
         assert!(readable.iter().any(|text| text == "Showcloudsinthesky."));
         assert!(!texts.iter().any(|text| text.starts_with("options.")));
     });
+}
+
+#[test]
+fn dynamic_lights_option_has_a_readable_description_without_locale_data() {
+    let view = MenuView::new(true, "Player".into());
+    let (_, _, nodes) = paint(HashMap::new(), |canvas| {
+        let mut content = Content {
+            canvas,
+            view: &view,
+            span: [20.0, 1000.0],
+            column_width: 980.0,
+            y: 100.0,
+            translate: &|_| None,
+            nested: false,
+        };
+        content
+            .option(launcher::menu::settings_options::SettingId::DynamicLights)
+            .unwrap();
+    });
+    let labels = rendered_text(&nodes);
+    assert!(labels.contains("DynamicLights"));
+    assert!(labels.contains("Addssmoothclient-sidelight"));
+    assert!(labels.contains("Existingblockandskylightingstayunchanged."));
 }
 
 #[test]

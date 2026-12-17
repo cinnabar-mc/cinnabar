@@ -17,6 +17,52 @@ A mod targeting the `player-mod` world gets optional event callbacks on top of `
 
 Input edges expire, while the latest layout and session changes wait for a callback lane. That is, a key press is a fact about one frame, but a screen layout change is delivered when there is budget to deliver it rather than dropped.
 
+## Server policy
+
+A server can turn things off for its own connection. It sends complete snapshots; each newer one replaces the last, so anything it no longer lists is allowed again. A dimension change keeps the snapshot, and disconnecting or transferring to another server clears it. A policy only ever turns things off, and your mod's settings file, grants and registration are never changed by it.
+
+A snapshot has three lists, and each is enforced differently:
+
+| List | Who applies it |
+| --- | --- |
+| Whole mods, by mod ID | The client. It stops the mod before its next frame callback and removes its HUD, drawing, camera, environment and input output, its event handlers and the input it held. |
+| Modules, by mod ID and module ID | Your mod. The host only passes on the entries listed under your mod's own ID. |
+| Features, by shared ID | The client for its own `cinnabar:freelook`, which stops even while its key is held and keeps its binding. Your mod for every feature it implements itself. |
+
+When the server allows a stopped mod again, the host starts a fresh guest: memory resets, `init` runs again, and the settings file is the one the player left. A mod the player disabled or that a trap quarantined stays that way.
+
+Follow the two lists your mod applies with the ungated [`server-policy`](../reference/server-policy.md) interface. Compare the revision each frame and read the lists only when it changes:
+
+```rust
+use mod_api::bindings::cinnabar::extension::server_policy;
+
+let revision = server_policy::revision();
+if revision != self.policy_revision {
+    self.policy_revision = revision;
+    let policy = server_policy::read();
+    self.zoom_denied = policy.disabled_modules.iter().any(|id| id == "zoom")
+        || policy.disabled_features.iter().any(|id| id == "cinnabar:zoom");
+}
+```
+
+Treat a denial as a separate condition next to the player's own setting, as above, and check it where the module acts. Do not save it: the module then returns by itself when the denial ends. Shared feature IDs such as `cinnabar:freelook`, `cinnabar:snaplook` and `cinnabar:zoom` name a behavior whichever mod provides it. Module IDs are yours to choose; publish them with your mod's ID so servers can use them.
+
+### Your mod's ID
+
+Servers address a mod by one stable ID, never by its file name or display name. The first of these that exists is used:
+
+1. the marketplace slug of a signed release;
+2. the `id` in a directory package's `mod.toml`;
+3. the ID the component declares: the official client mod's package name, or the `cinnabar:extension/mod-id@1` section described in [Single-file resources](../appendix/personal-mods.md#single-file-resources).
+
+A mod with none of these cannot be stopped by ID and always reads an empty module list. It still reads the shared features.
+
+### What a policy does not guarantee
+
+A policy is cooperation between a server, an unmodified client and honest mods. It is not an anticheat. A locally imported component declares its own ID, so it can omit it or change it, and a mod can ignore the module and feature lists. The client does not report which mods are installed, running or stopped. Server-side checks remain necessary.
+
+[Packet mods](packet-mods.md#server-policy) follow different timing.
+
 ## Suspension and publication
 
 Frame callbacks without decision exports run cooperatively. The host checks elapsed time between roughly 25,000-fuel slices, sharing a soft target of about 1 ms across runnable mods. Mandatory synchronous callbacks count against that total. Owners receive equal shares, carry overshoot debt across frames, and pass unused shares to other runnable owners. A host import or one fuel slice can overshoot the target.
@@ -37,7 +83,7 @@ Guest execution is metered in fuel, roughly WebAssembly instructions. Each callb
 
 The [generated limits reference](../reference/limits.md#execution-and-packages) gives the current values of `FRAME_FUEL`, `WORLD_ENTRY_FRAME_FUEL`, `CALLBACK_FUEL`, `LOAD_FUEL` and the shared `TOTAL_MOD_FRAME_FUEL` pool. Ordinary `frame` callbacks get `FRAME_FUEL`. Events get `CALLBACK_FUEL`, except `data-changed`, which gets `LOAD_FUEL`. An `init` that exports `data-changed` gets `LOAD_FUEL`; any other `init` shares the frame allowance.
 
-Frame callbacks reserve their full allowance and refund unused fuel. When the pool cannot pay a full ordinary allowance, the callback waits for a later frame. Each update rotates which runnable mod executes first so later mods eventually run, without withholding fuel from other callbacks. Input reservations are sampled in load order before execution, and output authority and collection follow load order. Deferred frame callbacks keep terrain subscriptions, touch taps and text input batches for the callback that eventually runs. Suspended invocations keep their original fuel without refilling it. Each serviced frame conservatively reserves a share. Completion or cancellation settles cumulative consumption and refunds unused current-frame capacity; unused shares from earlier frames expire. World-entry borrowing is charged only after its actual consumption is known.
+Frame callbacks reserve their full allowance and refund unused fuel. When the pool cannot pay a full ordinary allowance, the callback waits for a later frame. Each update rotates which runnable mod executes first so later mods eventually run, without withholding fuel from other callbacks. Input reservations are sampled in load order before execution, and output authority and collection follow load order. Deferred frame callbacks keep terrain subscriptions, touch taps and text input batches for the callback that eventually runs. Movement input, sprint and sneak intents and control modes stay as the last callback that completed in its frame left them until a callback completes in its frame again, so a deferred, suspended or recovering frame does not release them; leaving focused gameplay still does. Suspended invocations keep their original fuel without refilling it. Each serviced frame conservatively reserves a share. Completion or cancellation settles cumulative consumption and refunds unused current-frame capacity; unused shares from earlier frames expire. World-entry borrowing is charged only after its actual consumption is known.
 
 Camera and environment writes are staged independently, then the earliest active mod supplying output wins after all callbacks finish. A successful write can therefore lose precedence to another mod's output. This also lets a later mod take over in the same update when an earlier mod releases its output or is quarantined. When several mods request opening a panel in one update, the last requesting mod in load order wins; separate requests from other runtimes retain their global ordering.
 

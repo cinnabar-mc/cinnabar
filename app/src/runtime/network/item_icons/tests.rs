@@ -13,21 +13,25 @@ fn png(width: u32, height: u32) -> Vec<u8> {
 }
 
 pub(super) fn view() -> LayeredPackView {
-    let id = "00000000-0000-0000-0000-000000000002";
-    let manifest = format!(
-        r#"{{"format_version":2,"header":{{"uuid":"{id}","version":[1,0,0]}},"modules":[{{"type":"resources"}}]}}"#
-    );
     let catalog = r#"{"texture_data": {"test:gem": {"textures": "textures/items/gem"},
         "test:strip": {"textures": ["textures/items/strip"]},
         "test:huge": {"textures": "textures/items/huge"}}}"#;
-    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    for (path, bytes) in [
-        ("manifest.json", manifest.into_bytes()),
+    view_with(vec![
         ("textures/item_texture.json", catalog.as_bytes().to_vec()),
         ("textures/items/gem.png", png(16, 16)),
         ("textures/items/strip.png", png(16, 48)),
         ("textures/items/huge.png", png(128, 96)),
-    ] {
+    ])
+}
+
+/// A one-pack stack holding `files` beside its manifest.
+pub(super) fn view_with(files: Vec<(&str, Vec<u8>)>) -> LayeredPackView {
+    let id = "00000000-0000-0000-0000-000000000002";
+    let manifest = format!(
+        r#"{{"format_version":2,"header":{{"uuid":"{id}","version":[1,0,0]}},"modules":[{{"type":"resources"}}]}}"#
+    );
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (path, bytes) in std::iter::once(("manifest.json", manifest.into_bytes())).chain(files) {
         writer
             .start_file(path, zip::write::SimpleFileOptions::default())
             .unwrap();
@@ -149,7 +153,65 @@ fn browser_startup_item_alias_inherits_base_sprite_without_pack_raster() {
     assert_eq!(inherited.rgba8.as_ref(), sprite.rgba8.as_ref());
 }
 
-fn stack(packs: &[&[(&str, Vec<u8>)]]) -> LayeredPackView {
+// A pack's grey leather art draws in the default leather colour everywhere an icon's pixels are
+// read, and keeps its untinted source for a dye to mask; other items keep their pixels.
+#[test]
+fn pack_leather_icons_are_tinted_and_keep_an_untinted_source() {
+    let grey = image::RgbaImage::from_pixel(1, 1, image::Rgba([237, 237, 237, 255]));
+    let mut grey_png = std::io::Cursor::new(Vec::new());
+    grey.write_to(&mut grey_png, image::ImageFormat::Png)
+        .unwrap();
+    let grey_png = grey_png.into_inner();
+    let view = view_with(vec![
+        (
+            "textures/item_texture.json",
+            br#"{"texture_data":{"leather_helmet":{"textures":"textures/items/leather_helmet"},"iron_helmet":{"textures":"textures/items/iron_helmet"}}}"#.to_vec(),
+        ),
+        ("textures/items/leather_helmet.png", grey_png.clone()),
+        ("textures/items/iron_helmet.png", grey_png),
+    ]);
+    let key = |identifier: &str| {
+        (
+            Arc::<str>::from(identifier),
+            Arc::<str>::from(&identifier[10..]),
+        )
+    };
+    let icons = compile_session_icons(
+        &view,
+        &[
+            key("minecraft:leather_helmet"),
+            key("minecraft:iron_helmet"),
+        ],
+        BlockIcons::default(),
+    )
+    .expect("icons");
+    let pixels = |identifier: &str| {
+        icons
+            .icons
+            .iter()
+            .find(|icon| icon.identifier.as_ref() == identifier)
+            .unwrap_or_else(|| panic!("{identifier} icon"))
+            .rgba8
+            .to_vec()
+    };
+    let tint = assets::DEFAULT_LEATHER_RGB;
+    let expected = assets::color_mask_texel(
+        [237, 237, 237, 255],
+        [(tint >> 16) as u8, (tint >> 8) as u8, tint as u8],
+    );
+    assert_ne!(expected, [237, 237, 237, 255]);
+    assert_eq!(pixels("minecraft:leather_helmet"), expected);
+    assert_eq!(
+        pixels(&client_ui::ui_runtime::presentation::dye_source_identifier(
+            "minecraft:leather_helmet"
+        )),
+        [237, 237, 237, 255],
+        "the dye source keeps the pack's pixels"
+    );
+    assert_eq!(pixels("minecraft:iron_helmet"), [237, 237, 237, 255]);
+}
+
+pub(super) fn stack(packs: &[&[(&str, Vec<u8>)]]) -> LayeredPackView {
     let archives = packs
         .iter()
         .enumerate()
@@ -242,6 +304,32 @@ fn catalog_paths_with_an_image_extension_resolve() {
     .expect("icons");
     assert!(icons.misses.is_empty(), "{:?}", icons.misses);
     assert_eq!(icons.icons.len(), 2);
+}
+
+// A catalog path naming a file stored without an extension resolves its bytes,
+// as the Simply Bags guide book does on the retail client.
+#[test]
+fn catalog_paths_naming_extensionless_files_resolve() {
+    let catalog =
+        br#"{"texture_data":{"simply_bag_guide_book":{"textures":"textures/simply/bag/items/guide_book"}}}"#
+            .to_vec();
+    let view = stack(&[&[
+        ("textures/item_texture.json", catalog),
+        ("textures/simply/bag/items/guide_book", png(16, 16)),
+    ]]);
+    let icons = compile_session_icons(
+        &view,
+        &[(
+            Arc::from("simply_bag:guide_book"),
+            Arc::from("simply_bag_guide_book"),
+        )],
+        BlockIcons::default(),
+    )
+    .expect("icons");
+    assert!(icons.misses.is_empty(), "{:?}", icons.misses);
+    assert_eq!(icons.icons.len(), 1);
+    assert_eq!(icons.icons[0].identifier.as_ref(), "simply_bag:guide_book");
+    assert_eq!([icons.icons[0].width, icons.icons[0].height], [16, 16]);
 }
 
 // A custom block item draws as its block even when a short-name guess would resolve.
@@ -462,8 +550,58 @@ fn array_variants_keep_metadata_and_pack_item_declarations_override_registry_key
             .iter()
             .map(|icon| (icon.identifier.as_ref(), icon.metadata, icon.width))
             .collect::<Vec<_>>(),
-        [("test:variant", 0, 8), ("test:variant", 2, 16)]
+        [
+            ("test:variant", 0, 8),
+            ("test:variant", 2, 16),
+            ("variant", 0, 8),
+            ("variant", 2, 16)
+        ]
     );
+}
+
+#[test]
+fn pack_item_short_aliases_follow_the_winning_declaration() {
+    let view = stack(&[
+        &[
+            ("items/a.json", br#"{"minecraft:item":{"description":{"identifier":"t:a"},"components":{"minecraft:icon":"lower_a"}}}"#.to_vec()),
+            ("attachables/a.json", br#"{"minecraft:attachable":{"description":{"identifier":"t:a"}}}"#.to_vec()),
+            ("textures/item_texture.json", br#"{"texture_data":{"lower_a":{"textures":"textures/items/lower"},"upper_a":{"textures":"textures/items/upper"}}}"#.to_vec()),
+            ("textures/items/lower.png", png(8, 8)),
+            ("textures/items/upper.png", png(16, 16)),
+        ],
+        &[("items/a.json", br#"{"minecraft:item":{"description":{"identifier":"t:a"},"components":{"minecraft:icon":"upper_a"}}}"#.to_vec())],
+    ]);
+    let registry = [(Arc::from("t:a"), Arc::from("registry_a"))];
+    let keys = super::catalog::icon_keys(&view, &registry)
+        .into_iter()
+        .collect::<std::collections::BTreeMap<_, _>>();
+    assert_eq!(keys["t:a"].as_ref(), "upper_a");
+    assert_eq!(keys["a"].as_ref(), "upper_a");
+    let icons = compile_session_icons(&view, &registry, BlockIcons::default()).unwrap();
+    for identifier in ["t:a", "a"] {
+        let icon = icons
+            .icons
+            .iter()
+            .find(|icon| icon.identifier.as_ref() == identifier)
+            .unwrap();
+        assert_eq!([icon.width, icon.height], [16, 16]);
+    }
+}
+
+#[test]
+fn generated_short_aliases_preserve_explicit_pack_and_registry_identifiers() {
+    let view = stack(&[&[
+        ("items/custom_a.json", br#"{"minecraft:item":{"description":{"identifier":"t:a"},"components":{"minecraft:icon":"custom_a"}}}"#.to_vec()),
+        ("items/custom_b.json", br#"{"minecraft:item":{"description":{"identifier":"t:b"},"components":{"minecraft:icon":"custom_b"}}}"#.to_vec()),
+        ("items/a.json", br#"{"minecraft:item":{"description":{"identifier":"a"},"components":{"minecraft:icon":"explicit_a"}}}"#.to_vec()),
+    ]]);
+    let keys = super::catalog::icon_keys(&view, &[(Arc::from("b"), Arc::from("registry_b"))])
+        .into_iter()
+        .collect::<std::collections::BTreeMap<_, _>>();
+    assert_eq!(keys["t:a"].as_ref(), "custom_a");
+    assert_eq!(keys["t:b"].as_ref(), "custom_b");
+    assert_eq!(keys["a"].as_ref(), "explicit_a");
+    assert_eq!(keys["b"].as_ref(), "registry_b");
 }
 
 #[test]
@@ -529,11 +667,17 @@ fn review_item_declaration_priority_survives_moves_between_files() {
         ],
     ]);
     let keys = super::catalog::icon_keys(&view, &[]);
+    // Short-name aliases follow the same winning declaration.
     assert_eq!(
         keys.iter()
             .map(|(id, key)| (id.as_ref(), key.as_ref()))
             .collect::<Vec<_>>(),
-        [("t:a", "upper_a"), ("t:b", "upper_b")]
+        [
+            ("a", "upper_a"),
+            ("b", "upper_b"),
+            ("t:a", "upper_a"),
+            ("t:b", "upper_b")
+        ]
     );
 }
 
@@ -605,4 +749,111 @@ fn oversized_item_strips_resolve_to_valid_first_frame_icons() {
             });
         }
     }
+}
+
+/// A vertical strip of `frames` square frames whose red channel is the frame index.
+fn dial_strip_png(side: u32, frames: u32) -> Vec<u8> {
+    let image = image::RgbaImage::from_fn(side, side * frames, |_, y| {
+        image::Rgba([(y / side) as u8, 9, 9, 255])
+    });
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+    bytes.into_inner()
+}
+
+/// The pack's frames of the strip carried under `identifier`, as `(frame, side, red)`.
+fn carried_frames(
+    icons: &client_ui::ui_runtime::presentation::SessionIcons,
+    identifier: &str,
+) -> Vec<(u32, u32, u8)> {
+    icons
+        .icons
+        .iter()
+        .filter(|icon| icon.identifier.as_ref() == identifier)
+        .map(|icon| (icon.metadata, icon.width, icon.rgba8[0]))
+        .collect()
+}
+
+fn dial_icons(
+    files: Vec<(&str, Vec<u8>)>,
+) -> Option<Arc<client_ui::ui_runtime::presentation::SessionIcons>> {
+    compile_session_icons(&view_with(files), &[], BlockIcons::default())
+}
+
+// A pack's compass and clock strips animate, so each frame is carried and none is a still icon.
+#[test]
+fn pack_dial_atlases_carry_every_native_frame() {
+    let icons = dial_icons(vec![
+        ("textures/items/compass_atlas.png", dial_strip_png(16, 32)),
+        ("textures/items/watch_atlas.png", dial_strip_png(8, 64)),
+    ])
+    .expect("icons");
+    let compass = carried_frames(&icons, "minecraft:compass_atlas");
+    assert_eq!(compass.len(), 32);
+    assert!(
+        compass
+            .iter()
+            .all(|&(frame, side, red)| side == 16 && red == frame as u8)
+    );
+    assert_eq!(compass.first().map(|c| c.0), Some(0));
+    let clock = carried_frames(&icons, "minecraft:watch_atlas");
+    assert_eq!(clock.len(), 64);
+    assert!(
+        clock
+            .iter()
+            .all(|&(frame, side, red)| side == 8 && red == frame as u8)
+    );
+    assert!(carried_frames(&icons, "minecraft:recovery_compass_atlas").is_empty());
+}
+
+// A Java-named strip in a Bedrock pack is the same animation; only an exact frame count is one.
+#[test]
+fn java_named_strips_carry_frames_only_at_the_native_count() {
+    let icons = dial_icons(vec![
+        ("textures/items/compass.png", dial_strip_png(16, 32)),
+        ("textures/items/clock.png", dial_strip_png(16, 32)),
+    ])
+    .expect("icons");
+    assert_eq!(carried_frames(&icons, "minecraft:compass_atlas").len(), 32);
+    assert!(
+        carried_frames(&icons, "minecraft:watch_atlas").is_empty(),
+        "a clock strip needs 64 frames"
+    );
+    assert!(dial_icons(vec![("textures/items/compass.png", dial_strip_png(16, 64))]).is_none());
+    assert!(dial_icons(vec![("textures/items/compass.png", png(16, 16))]).is_none());
+}
+
+#[test]
+fn partial_or_oversized_atlases_never_mix_with_base_frames() {
+    assert!(
+        dial_icons(vec![(
+            "textures/items/compass_atlas.png",
+            dial_strip_png(16, 31)
+        )])
+        .is_none()
+    );
+    let icons = dial_icons(vec![(
+        "textures/items/compass_atlas.png",
+        dial_strip_png(16, 40),
+    )])
+    .expect("icons");
+    assert_eq!(
+        carried_frames(&icons, "minecraft:compass_atlas").len(),
+        32,
+        "native count only"
+    );
+}
+
+#[test]
+fn an_atlas_outranks_a_java_named_strip() {
+    let named = image::RgbaImage::from_pixel(16, 16 * 32, image::Rgba([200, 9, 9, 255]));
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    named.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+    let icons = dial_icons(vec![
+        ("textures/items/compass.png", bytes.into_inner()),
+        ("textures/items/compass_atlas.png", dial_strip_png(16, 32)),
+    ])
+    .expect("icons");
+    let frames = carried_frames(&icons, "minecraft:compass_atlas");
+    assert!(frames.iter().all(|&(frame, _, red)| red == frame as u8));
 }

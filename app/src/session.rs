@@ -31,11 +31,13 @@ use {
 
 use std::{path::PathBuf, time::Instant};
 
+mod address;
 #[cfg(all(test, unix))]
 mod cache_tests;
 mod client_id;
 mod startup;
 
+use address::login_server_address;
 use client_session::MAX_TRANSFER_CHAIN_HOPS;
 
 type BlobCache = client_runtime::blob_cache::ClientBlobCacheOwner;
@@ -271,6 +273,7 @@ pub(crate) struct SessionResources<'w> {
     startup_actor_artwork: Option<Res<'w, StartupActorArtwork>>,
     block_entity_scene: Option<ResMut<'w, render_scene::BlockEntitySceneResource>>,
     ui_catalog: Option<Res<'w, crate::runtime::network::PackUiCatalog>>,
+    pack_reload: Option<Res<'w, crate::runtime::network::PackReload>>,
     input: Option<Res<'w, client_state::SemanticInputSnapshot>>,
     far_terrain: Option<ResMut<'w, crate::far_terrain::FarTerrain>>,
     packet_mods: Option<Res<'w, crate::modding::packets::PacketMods>>,
@@ -310,7 +313,7 @@ impl SessionResources<'_> {
             self.block_entity_scene.as_mut(),
             crate::runtime::network::block_entity_art::base(),
         ) {
-            scene.0.reload_prepared_assets(startup);
+            scene.0.install_prepared_assets(startup);
         }
     }
 
@@ -522,7 +525,7 @@ fn poll_join(
         }
     };
     let attempt = controller.join.take().expect("pending join");
-    let server_address = attempt.address.clone();
+    let server_address = login_server_address(&attempt.address, attempt.local_world);
     use client_session::connection::JoinPoll;
     match attempt.poll(
         controller.generation,
@@ -566,6 +569,10 @@ fn poll_join(
                 client_random_id,
                 session.actor_artwork.as_deref().map(|artwork| &artwork.0),
                 session.ui_catalog.as_deref(),
+                session
+                    .pack_reload
+                    .as_deref()
+                    .map(|reload| reload.globals().clone()),
                 session.packet_mods.as_ref().and_then(|mods| {
                     mods.session_relay(controller.blob_cache.enables_upstream_client_cache())
                 }),
@@ -631,6 +638,7 @@ fn start_network(
     client_random_id: protocol::ClientRandomId,
     actor_artwork: Option<&render_model::ActorArtworkPages>,
     ui_catalog: Option<&crate::runtime::network::PackUiCatalog>,
+    globals: Option<std::sync::Arc<resource_pack::ValidatedPackStack>>,
     packet_relay: Option<std::sync::Arc<dyn protocol::PacketRelay>>,
     registry_base: crate::runtime::network::session_registries::RegistryBase,
 ) -> Result<(), String> {
@@ -649,6 +657,7 @@ fn start_network(
             login_settings,
             actor_artwork: actor_artwork.cloned(),
             ui_catalog: ui_catalog.map(|base| base.0.clone()),
+            globals,
             log_dir: menu.layout().log_dir(),
             record_session: menu.settings_snapshot().0.record_network_session(),
         },

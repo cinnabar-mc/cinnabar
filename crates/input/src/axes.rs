@@ -17,26 +17,16 @@ pub(crate) fn touch_control_strength(
             .iter()
             .any(|contact| contact.hit_id == Some(hit_id)) as u8
             as f32,
-        TouchControlKind::LookAxis(axis) => {
-            let has_look_surface = frame
-                .touches
-                .iter()
-                .any(|contact| contact.hit_id == Some(crate::touch::LOOK_SURFACE));
-            frame
-                .touches
-                .iter()
-                .filter(|contact| {
-                    contact.hit_id == Some(hit_id)
-                        || contact.hit_id == Some(crate::touch::LOOK_SURFACE)
-                        || (!has_look_surface
-                            && contact
-                                .hit_id
-                                .is_some_and(crate::touch::is_drag_look_button))
-                })
-                .map(|contact| touch_axis_strength(contact.delta, axis))
-                .sum::<f32>()
-                .clamp(0.0, MAX_LOOK_DELTA_PER_FRAME)
-        }
+        TouchControlKind::LookAxis(axis) => frame
+            .touches
+            .iter()
+            .filter(|contact| {
+                contact.hit_id == Some(hit_id)
+                    || contact.hit_id.is_some_and(crate::touch::is_look_source)
+            })
+            .map(|contact| touch_axis_strength(contact.delta, axis))
+            .sum::<f32>()
+            .clamp(0.0, MAX_LOOK_DELTA_PER_FRAME),
     }
 }
 
@@ -90,7 +80,7 @@ pub(crate) fn merged_touch_movement(frame: &DeviceFrame) -> [f32; 2] {
     let mut movement = [0.0_f32; 2];
     for contact in &frame.touches {
         let candidate = match contact.hit_id {
-            Some(crate::touch::JOYSTICK) => contact.delta,
+            Some(crate::touch::JOYSTICK | crate::touch::DPAD) => contact.delta,
             None if contact.position[0] <= 0.5 && contact.position[1] >= 0.5 => [
                 (contact.position[0] - 0.25) * 4.0,
                 (0.75 - contact.position[1]) * 4.0,

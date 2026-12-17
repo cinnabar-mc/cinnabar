@@ -192,7 +192,6 @@ pub(crate) struct ActorGpu {
     artwork: GpuArtwork,
     player_material: Buffer,
     neutral_material: Buffer,
-    color_mask_material: Buffer,
     multitexture_material: Buffer,
     spans: Vec<crate::actor::gpu::ActorDrawSpan>,
     mask_spans: Vec<crate::actor::gpu::ActorDrawSpan>,
@@ -283,13 +282,6 @@ fn create_actor_gpu(render_device: &RenderDevice, render_queue: &RenderQueue) ->
             render_queue,
             "neutral binary-alpha material class",
             bytemuck::cast_slice(&[1u32, 0, 0, 0]),
-            BufferUsages::UNIFORM,
-        )?,
-        color_mask_material: gpu_allocation::buffer_with_data(
-            render_device,
-            render_queue,
-            "native actor color-mask material",
-            bytemuck::cast_slice(&[0u32, 1, 0, 0]),
             BufferUsages::UNIFORM,
         )?,
         multitexture_material: gpu_allocation::buffer_with_data(
@@ -465,7 +457,12 @@ fn prepare_actor_resources(
         let prepared = structurally_valid
             .then(|| {
                 gpu.bones.prepare(rig, |instances| {
-                    dissolve::instances(instances, &rig.manifest)
+                    dissolve::instances(
+                        instances,
+                        &rig.manifest,
+                        &rig.rasters,
+                        &frame.closing_mask_riders,
+                    )
                 })
             })
             .flatten();
@@ -533,6 +530,7 @@ fn prepare_actor_resources(
                 &frame.instance_pages,
                 &prepared.instances,
                 &rig.geometry_spans,
+                &rig.rasters,
                 prepared.manifest.iter().map(|entry| entry.identity.layer),
             );
             gpu.mask_spans.clear();
@@ -555,8 +553,10 @@ fn prepare_actor_resources(
             }
             {
                 gpu.pack_depth_dependency = prepared.instances.iter().any(|instance| {
-                    crate::actor::material::state(instance.material)
-                        .is_some_and(|state| state.depth_equal && !state.depth_always)
+                    crate::actor::material::instance_raster(&frame.rig.rasters, instance)
+                        .depth
+                        .compare
+                        == Some(render_api::render_state::CompareFunction::Equal)
                 });
             }
             gpu.bones.recycle(prepared.previous, prepared.current);
@@ -726,8 +726,6 @@ pub(crate) fn prepare_actor_bind_group(
                                 binding: 8,
                                 resource: if page.multitexture {
                                     gpu.multitexture_material.as_entire_binding()
-                                } else if page.color_mask {
-                                    gpu.color_mask_material.as_entire_binding()
                                 } else {
                                     gpu.neutral_material.as_entire_binding()
                                 },
@@ -849,7 +847,7 @@ pub(crate) fn prepare_actor_bind_group(
 }
 
 fn submit_actor_presented_frame(
-    render_queue: Res<RenderQueue>,
+    completion: crate::device_poll::FrameCompletion,
     tracker: Res<ActorDrawTracker>,
     gate: Res<ActorPresentationGate>,
     witness: Res<ActorRuntimeWitness>,
@@ -882,7 +880,7 @@ fn submit_actor_presented_frame(
     let present_returned_at = web_time::Instant::now();
     let callback_gate = gate.clone();
     let callback_witness = witness.clone();
-    crate::device_poll::on_frame_complete(&render_queue, move || {
+    completion.on_frame_complete(move || {
         #[cfg(feature = "tracy")]
         let _span = bevy::log::info_span!("actor.completion_callback").entered();
         let acknowledged =

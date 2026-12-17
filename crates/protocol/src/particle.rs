@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use bedrock_protocol_1_26_60::packets::{LevelEvent, SpawnParticleEffect};
+use bedrock_protocol_1_26_70::packets::{LevelEvent, SpawnParticleEffect};
 use protocol_ids::LevelEvent as LevelEventId;
 
 /// Longest effect identifier accepted from the wire.
@@ -11,7 +11,7 @@ pub const MAX_PARTICLE_NAME_BYTES: usize = 256;
 pub const MAX_PARTICLE_VARIABLES_BYTES: usize = 16 * 1024;
 
 /// Level events at or above this bit carry a legacy particle type in the low bits.
-const LEVEL_EVENT_PARTICLE_FLAG: i32 = 0x4000;
+const LEVEL_EVENT_PARTICLE_FLAG: i32 = protocol_ids::LevelEvent::ParticleLegacyEvent.wire_value();
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ParticleEvent {
@@ -98,7 +98,7 @@ pub(crate) fn normalize_spawn(packet: SpawnParticleEffect) -> Option<ParticleEve
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bedrock_protocol_1_26_60::wire;
+    use bedrock_protocol_1_26_70::wire;
 
     fn level(event_id: i32, x: f32) -> LevelEvent {
         LevelEvent {

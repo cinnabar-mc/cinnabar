@@ -326,6 +326,8 @@ members use confirmed despawns rather than candidate absence, and publication us
 resource revisions and allocation identity without mesh or shader content comparisons. Decision-exporting instances
 remain synchronous. The new deterministic regressions have not been executed. Revocation is distinct
 from quarantine, so unrelated registration changes do not restart trapped guests.
+A connected server's policy can stop a mod by stable ID for that connection; clearing it
+restarts only the mods it stopped. Its offline regressions pass; live acceptance is pending.
 These extension changes close no vanilla parity gate. Their native execution and visual
 acceptance remain incomplete until CI and owner review, as recorded in `plan.md`.
 
@@ -412,6 +414,15 @@ execution of this move are unverified, and it adds no parity evidence.
 Session custom-item regressions cover scalar legacy facts and stack limits,
 shared held/preview/dropped block geometry, carried tint and owner-selected
 external armor models. Broader item-action and custom-content parity stays open.
+Trim stack identifiers feed inventory icons, player previews and worn armor compositions
+from pack masks and palettes. Startup collection retains unreferenced trim artwork;
+authored pattern and palette aliases retain precedence. Worn and preview compositions
+retain their admitted definition; regression cases cover owner-specific palettes, held
+session sprites and authored controller color and opacity. Dropped and framed armor draw the
+stack's trimmed icon; regression cases cover both drawers and pack catalog release. Server
+armor tagged `minecraft:trimmable_armors` takes trims on worn armor, held icons, inventory
+icons and world drawers; regression cases cover tag admission, icon palette aliases and the
+absent darker palette. Custom `icon_trim` masks and native trim visual qualification remain open.
 Shield decoration tests cover metadata, ordered texture composition, stack-specific icons,
 selected artwork and pack replacement. Inventory, preview and held routes retain banner layers;
 dropped/frame models retain their authored geometry and decoration. Custom model-part trees,
@@ -541,6 +552,9 @@ Ordinary actor picks retain the frame's ticked camera-actor position for the fin
 trim. Knockback regressions cover preserved world intercepts beyond three blocks
 from the transaction source, rejected picks beyond the broader pick range, and
 presses after a later movement tick. Live comparison remains incomplete.
+Smithing trim recipe selection and preview retain the base stack's tags and use the
+server-advertised ingredient mappings. Regression cases cover identical trims, re-trimming,
+input consumption and rejected-request rollback. Native workstation timing remains open.
 
 Held placement now retains complete frame picks in arrival order, consumes each batch once,
 and permits due retries within that batch. Stored-hit refresh preserves the original bounded
@@ -642,6 +656,12 @@ The standalone setup window belongs to `first-run`. Its preparation tests move w
 menu integration tests stay in `app`. Account, process and persistence tests belong to
 `launcher-host`. These ownership changes do not close the settings parity gate.
 
+Local-world creation and import use BDS exclusively. Legacy Dragonfly saves remain listed,
+editable, with opening blocked before any server starts. Desktop folder access allows manual
+backups; Android export and conversion remain unavailable. The checkout-only
+server remains available to mod authors. This updates host ownership and closes no existing
+settings, offline-play or platform acceptance gate; see `docs/local-worlds.md` and `plan.md`.
+
 ## Xbox presence follow-up
 
 The account core publishes menu, world-default, Realm and generic featured/Experience activity.
@@ -728,11 +748,15 @@ executed locally. No existing completion entry is advanced.
 ## Graphics API startup recovery
 
 The shared backend policy, driver blocklist, crash sentinel and restart-only Video override
-are implemented. GL/GLES is absent from choices and candidates; older saved GL choices read
-as Auto. Android requires Vulkan. A saved Video choice that fails, or that crashed an earlier
-startup under the same setting, retries Auto without that API for the current launch and opens a
-menu notice naming both APIs and the reason, while WGPU_BACKEND stays strict. The startup log
-states the requested API, the API in use and why. Each API is enumerated under its own sentinel before eligible adapters are
+are implemented. Windows offers OpenGL as an explicit choice, unverified on hardware; older saved
+GL choices read as Auto. Linux requires Vulkan. Android Auto tries Vulkan before GLES with texture views.
+When another API is available, a failed saved
+choice falls back to Auto without that API. If the same choice previously crashed or the driver
+rejected it, startup tries Auto first and retries the saved choice only if Auto fails. Without
+an alternative, startup tries the saved choice directly. A successful fallback shows a menu
+notice naming both APIs and the reason for the switch. `WGPU_BACKEND` stays strict. The startup log
+states the requested API, the API in use and why. Android opens GLES only when Vulkan finds no
+usable device, and Auto there also skips an API whose driver rejected the first window. Each API is enumerated under its own sentinel before eligible adapters are
 ranked by power preference, device type and platform backend order (Windows: DX12, then Vulkan, for every GPU vendor), with unclassified hardware
 ahead of software. Device failures advance through all candidates;
 named GPU selection restricts every API. Exclusions are keyed only by backend and reset on a

@@ -19,12 +19,12 @@ impl Fixture {
     /// Creates a stream and scene with embedded fixtures and no book readers.
     fn new() -> Self {
         let breg = assets::pinned_block_registry_bytes();
-        let records = assets::read_registry_for_protocol(breg, 2225).unwrap();
+        let records = assets::read_registry_for_protocol(breg, 2259).unwrap();
         let collisions = PhysicsCollisionRegistries::from_assets(
             breg,
             &records,
-            include_bytes!("../../../../crates/assets/data/block-physics-v2225.bin"),
-            2225,
+            include_bytes!("../../../../crates/assets/data/block-physics-v2259.bin"),
+            2259,
         )
         .unwrap();
         let atlas = assets::encode_block_entity_catalog(
@@ -422,6 +422,7 @@ fn framed_filled_maps_wait_for_pixels_without_drawing_the_inventory_icon() {
                 },
                 item: Some(HeldItem {
                     shield_pattern: None,
+                    trim: None,
                     identifier: assets::facts::FILLED_MAP_IDENTIFIER.into(),
                     metadata: 0,
                 }),
@@ -481,6 +482,7 @@ fn framed_ordinary_items_keep_their_icon_without_map_data() {
             },
             item: Some(HeldItem {
                 shield_pattern: None,
+                trim: None,
                 identifier: identifier.into(),
                 metadata: 0,
             }),
@@ -510,6 +512,7 @@ fn signs_hidden_from_their_first_frame_reveal_with_resident_text() {
                     0xFF00_0000_u32 as i32,
                     false,
                     false,
+                    client_ui::ui_runtime::sign_editor::STANDING_WRAP_PIXELS,
                 )),
                 back: None,
             };
@@ -596,6 +599,7 @@ fn hidden_stateless_models_and_held_items_submit_no_geometry() {
     let mut fixture = Fixture::new();
     let item = HeldItem {
         shield_pattern: None,
+        trim: None,
         identifier: Arc::from("minecraft:apple"),
         metadata: 0,
     };

@@ -18,6 +18,8 @@ pub mod inventory_router;
 mod item_permissions;
 mod manual_craft;
 mod matching;
+#[cfg(test)]
+mod repair_tests;
 mod screen_recipes;
 mod selection;
 mod session;
@@ -50,10 +52,12 @@ pub use selection::{
 pub use session::{InventorySession, MAX_PENDING_INVENTORY_EVENTS};
 
 mod item_icon;
-pub use item_icon::{crossbow_animation_frame, held_animation_frame, ranged_animation_frame};
+pub use item_icon::{
+    crossbow_animation_frame, elytra_icon_variant, held_animation_frame, ranged_animation_frame,
+};
 
 mod dial;
 pub use dial::{
     CLOCK_FRAMES, COMPASS_FRAMES, ClockReading, CompassReading, DialFrames, DialNeedle,
-    natural_dimension,
+    natural_dimension, strip_frame_side, strip_frames,
 };
