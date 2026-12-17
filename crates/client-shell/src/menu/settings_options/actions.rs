@@ -84,11 +84,15 @@ impl MenuRuntime {
                         .actions
                         .iter()
                         .copied()
-                        .find(|action| match action {
-                            MenuAction::SettingsFullscreen(_) => id == SettingId::FullScreen,
-                            MenuAction::SettingsScale(_) => id == SettingId::GuiScale,
-                            MenuAction::SettingsDropdown(row) => *row == index,
-                            _ => *action == edit,
+                        .find_map(|action| match action {
+                            MenuAction::SettingsFullscreen(_) if id == SettingId::FullScreen => {
+                                Some(self.live_settings_action(action))
+                            }
+                            MenuAction::SettingsScale(_) if id == SettingId::GuiScale => {
+                                Some(action)
+                            }
+                            MenuAction::SettingsDropdown(row) if row == index => Some(action),
+                            _ => crate::menu::focus::same_control(action, edit).then_some(edit),
                         })
                         .unwrap_or(MenuAction::SettingsSection(self.settings.section))
                 } else {

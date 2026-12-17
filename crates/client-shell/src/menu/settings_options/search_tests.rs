@@ -289,3 +289,24 @@ fn confirming_a_toggle_search_jump_edits_the_setting_instead_of_pinning_it() {
         assert!(!menu.view().settings_options.favorite(id));
     }
 }
+
+#[test]
+fn jumping_after_an_edit_in_the_same_frame_uses_the_live_toggle() {
+    use launcher::menu::settings_options::{SettingId, layout::SettingPanel};
+    let id = SettingId::HideHand;
+    let mut menu = MenuRuntime::new(true, 2, "Player".into());
+    menu.activate(MenuAction::Navigate(MenuScreen::Settings));
+    menu.activate(MenuAction::SearchSettings);
+    menu.edit_text("hide hand");
+    let mut presentation = client_ui::test_support::mini_engine_presentation();
+    let player = player_state::PlayerState::new(1);
+    client_ui::test_support::draw_menu_actions(&player, &mut presentation, &menu.view());
+    menu.refresh_presented_focus(&presentation);
+    let row = id.index() as u16;
+    menu.activate(MenuAction::SettingsOption(row, 1));
+    menu.activate(MenuAction::SettingsLocate(SettingPanel::VideoHud, id));
+    assert_eq!(
+        menu.view().focused_action,
+        Some(MenuAction::SettingsOption(row, 0))
+    );
+}
