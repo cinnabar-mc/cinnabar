@@ -14,7 +14,7 @@ use crate::{
     caret::{TextSpot, nearest_boundary},
     engine::{
         FormEngine, ScreenArt,
-        screen::{PaintFrame, ScreenRegistry},
+        screen::{CustomDraw, CustomRenderer, PaintFrame, ScreenRegistry},
     },
     frame::EngineFrame,
     sources::{ImageWork, RemoteImage, RemoteSource},
@@ -325,6 +325,28 @@ fn long_form_label_paints_a_visible_prefix() {
     assert!(!tree.build_draw_list().unwrap().vertices.is_empty());
 }
 
+struct InvertedArtwork;
+
+impl CustomRenderer for InvertedArtwork {
+    fn paint(
+        &mut self,
+        draw: &CustomDraw<'_>,
+        canvas: &mut Canvas<'_>,
+    ) -> Result<bool, PaintError> {
+        if draw.renderer != "fixture_invert" {
+            return Ok(false);
+        }
+        canvas.push(
+            UiVisual::InvertedSprite {
+                texture_page: 0,
+                uv: [0, 0, 1, 1],
+            },
+            draw.dest,
+        )?;
+        Ok(true)
+    }
+}
+
 /// Paints a focused root edit box with the host's actual selection feedback.
 fn paint_fixture_selection(
     font: &RuntimeFontCatalog,
@@ -391,7 +413,7 @@ fn paint_fixture_selection(
                 now: 0.0,
                 nodes: &mut nodes,
                 next: &mut next,
-                renderers: &mut [],
+                renderers: &mut [&mut InvertedArtwork],
             },
             |env, root| {
                 let render = render_bound(bound, root, env, &view);
@@ -881,6 +903,23 @@ fn centered_single_line_selection_covers_the_selected_glyphs_where_they_are_pain
             assert_eq!(vertex.color[3], 102);
         }
     }
+}
+
+#[test]
+fn screen_opacity_does_not_change_custom_invert_artwork() {
+    let json = serde_json::json!({ "namespace": "fixture", "screen": {
+        "type": "screen", "controls": [{ "artwork": {
+            "type": "custom", "renderer": "fixture_invert", "size": [16, 16]
+        }}]
+    }})
+    .to_string();
+    let metrics = TextMetrics::for_viewport([1280, 720], DpiScale::new(1.0).unwrap(), Some(2));
+    let (_, nodes) = paint_fixture_selection(&fixture_font(), metrics, &json, None, Some(0.4));
+    assert!(
+        nodes
+            .iter()
+            .any(|node| matches!(node.visual(), UiVisual::InvertedSprite { .. }))
+    );
 }
 
 /// Smooth outline faces retain fractional placement; pixel faces keep their physical grid.
