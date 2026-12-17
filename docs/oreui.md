@@ -7,7 +7,9 @@ Press Ctrl+F to search. Select a result’s path to jump to its category, or adj
 Use the pin beside a setting to add it to Favorites. Modified only shows changed options with
 an arrow to restore each default. Favorites live in `settings.json.favorites.json` beside
 `settings.json` so that saving preferences with an older release keeps your favorites.
-Back up both files when moving profiles.
+Back up both files when moving profiles. Include the `.cinnabar-favorites` directory
+if present. It holds pins for custom profiles and preserves new pins when the
+original Favorites file contains invalid JSON.
 
 The other routes below retain their documented selection policy. OreUI is drawn in our
 own code with vanilla component geometry, states, spacing and type metrics, using shipped original

@@ -31,7 +31,10 @@ impl SettingsOptions {
     }
 
     pub fn reset_one(&mut self, id: SettingId) -> bool {
-        if matches!(id, SettingId::RenderDistance | SettingId::RenderResolution) {
+        if matches!(
+            id,
+            SettingId::RenderDistance | SettingId::RenderResolution | SettingId::Msaa
+        ) {
             self.values.remove(id.name()).is_some()
         } else {
             self.set(id.index(), id.definition().default)
@@ -42,13 +45,9 @@ impl SettingsOptions {
         if matches!(id, SettingId::RenderDistance | SettingId::RenderResolution) {
             return self.values.contains_key(id.name());
         }
-        let default = self.option_default(&id.definition());
-        let default = if id == SettingId::Msaa {
-            self.anti_aliasing_support.select(default as u32) as i32
-        } else {
-            default
-        };
-        self.value(id) != default
+        self.values
+            .get(id.name())
+            .is_some_and(|value| *value != self.option_default(&id.definition()))
     }
 }
 
@@ -77,7 +76,7 @@ mod tests {
         let mut options =
             SettingsOptions::decode(br#"{"favorites":["gamma","removed_setting"]}"#).unwrap();
         assert!(options.favorite(SettingId::Gamma));
-        assert_eq!(options.favorites.len(), 1);
+        assert_eq!(options.favorites.as_ref().unwrap().len(), 1);
         options.toggle_favorite(SettingId::GuiScale);
         let retained = change(&mut options, SettingId::FieldOfView);
         for id in [
@@ -135,5 +134,27 @@ mod tests {
             assert_eq!(options.value(unrelated), retained);
             assert_eq!(options.key_control(0), key);
         }
+    }
+
+    #[test]
+    fn modified_msaa_tracks_the_saved_choice_when_the_device_clamps_it() {
+        let mut options = SettingsOptions::default();
+        options.set(SettingId::Msaa.index(), 8);
+        options.set_anti_aliasing_support(ui::AntiAliasingSupport::from_counts([1]));
+        assert!(options.modified(SettingId::Msaa));
+    }
+
+    #[test]
+    fn resetting_msaa_restores_the_default_on_the_next_device() {
+        let mut options = SettingsOptions::default();
+        options.set_anti_aliasing_support(ui::AntiAliasingSupport::from_counts([1, 4]));
+        options.set(SettingId::Msaa.index(), 4);
+        assert!(options.reset_one(SettingId::Msaa));
+        let loaded = SettingsOptions::decode(&serde_json::to_vec(&options).unwrap()).unwrap();
+        assert_eq!(
+            loaded.value(SettingId::Msaa),
+            SettingsOptions::default().value(SettingId::Msaa)
+        );
+        assert!(!loaded.modified(SettingId::Msaa));
     }
 }

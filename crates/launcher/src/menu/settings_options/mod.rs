@@ -30,7 +30,7 @@ mod registry_tests;
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -87,8 +87,8 @@ pub struct SettingsOptions {
     #[serde(default = "persistence::legacy_schema")]
     schema: u32,
     values: BTreeMap<String, i32>,
-    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
-    favorites: std::collections::BTreeSet<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    favorites: Option<BTreeSet<String>>,
     /// Increments on Graphics API selections so choosing Auto can reset crash recovery.
     graphics_api_revision: u64,
     #[serde(skip)]
@@ -130,12 +130,15 @@ impl Default for SettingsOptions {
 
 impl SettingsOptions {
     pub fn favorite(&self, id: SettingId) -> bool {
-        self.favorites.contains(id.name())
+        self.favorites
+            .as_ref()
+            .is_some_and(|pins| pins.contains(id.name()))
     }
 
     pub fn toggle_favorite(&mut self, id: SettingId) {
-        if !self.favorites.remove(id.name()) {
-            self.favorites.insert(id.name().into());
+        let pins = self.favorites.get_or_insert_default();
+        if !pins.remove(id.name()) {
+            pins.insert(id.name().into());
         }
     }
 
