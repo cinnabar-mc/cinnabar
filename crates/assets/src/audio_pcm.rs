@@ -161,9 +161,9 @@ pub fn reviewed_audio_pcm_identity() -> AudioPcmExpectedIdentity {
     AudioPcmExpectedIdentity::new(
         "ambient.underwater.loop",
         "sounds/ambient/underwater/loop/underwater_ambience.fsb",
-        hash("6257771e16831f3d96281c5b04b860575777893ebfb815c13e22ff9457b4e9bb"),
+        hash("336b8a46975ff4fb6cec2fbce515d97f8e89b58ecac367c79af1e0d83a465c82"),
         crate::vanilla_source_manifest_sha256(),
-        hash("f6ebf5fe07d67355698a4fa2d138217753b3b7da2b94e3162c94da48f9a69fe6"),
+        hash("c3ec1bc22d7c9da4f0b269d98912bef5555ee51d06b62cc50e15f0a4c6ebc6c8"),
         hash("528126e3702b196e6116bcc8ec3f8dfd9fb4fe716842eca854016eb0a57f86ec"),
         hash("91f8716fe45282ee412c4c1964c9cae1a5e6fef3e48458bcb602e711635a300e"),
         869792,

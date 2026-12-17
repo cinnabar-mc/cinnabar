@@ -97,6 +97,33 @@ fn public_pcm_api_roundtrip_and_catalog_route_rejection() {
     }
 }
 
+/// A new sample-pack pin must keep the reviewed sound linked to its compiled catalog.
+#[test]
+#[expect(
+    clippy::print_stderr,
+    reason = "names the missing local catalog fixture"
+)]
+fn reviewed_pcm_matches_the_prepared_sound_catalog() {
+    use assets::carriers::startup::{DEFAULT_ASSET_PATH, audio_asset_path, load_audio_assets};
+
+    let world = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(DEFAULT_ASSET_PATH);
+    let Some(catalog) = load_audio_assets(&world).unwrap() else {
+        eprintln!(
+            "skipping missing fixture: {}",
+            audio_asset_path(&world).display()
+        );
+        return;
+    };
+    validate_audio_pcm_catalog(
+        catalog.runtime(),
+        catalog.identity(),
+        &assets::reviewed_audio_pcm_identity(),
+    )
+    .unwrap();
+}
+
 #[test]
 fn reviewed_profile_is_finite_and_oracle_pinned_not_self_declared() {
     let expected = assets::reviewed_audio_pcm_identity();
