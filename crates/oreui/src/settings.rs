@@ -210,15 +210,15 @@ pub(super) fn draw(
             canvas.focus_landmarks.len(),
             canvas.slider_tracks.len(),
         );
+        let content_right = panel[2] - canvas.r(EDGE);
         let body_focus = canvas.begin_focus_region(
             tab + 1,
-            viewport,
+            [viewport[0], viewport[1], content_right, viewport[3]],
             Some(SettingsFocusAxis::Vertical),
             true,
         )?;
         let scroll = canvas.begin_scroll(&key, viewport)?;
         let offset = scroll.offset;
-        let content_right = panel[2] - canvas.r(EDGE);
         let mut content = Content {
             canvas,
             view,
@@ -610,15 +610,18 @@ impl Content<'_, '_> {
                 false,
             )?;
         }
-        let x = left + self.canvas.measure(title, BODY)? + self.canvas.r(0.7);
+        let (title_width, layout) = self.canvas.measured(title, BODY)?;
+        let x = left + title_width + self.canvas.r(0.7);
         let end = x + self.canvas.r(3.6);
         let line = self.canvas.r(BODY.line);
-        Ok((end <= left + width && title_height <= line).then_some([
-            x,
-            top - self.canvas.r(1.0),
-            end,
-            top + line + self.canvas.r(EDGE),
-        ]))
+        Ok(
+            (end <= left + width && layout.line_count() == 1).then_some([
+                x,
+                top - self.canvas.r(1.0),
+                end,
+                top + line + self.canvas.r(EDGE),
+            ]),
+        )
     }
 
     /// Applies the same device and host availability to normal rows and search results.

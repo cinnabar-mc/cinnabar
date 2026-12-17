@@ -168,11 +168,27 @@ pub(super) fn drive(
         menu.pressed = None;
     }
     if let Some((id, mut action, start)) = capture.touch_press {
+        let hit = |point| {
+            use launcher::menu::{MenuAction, settings_options::SettingKind};
+            let hovered = presentation.hit_test_menu(point)?;
+            if let MenuAction::SettingsFavorite(id) = hovered
+                && match action {
+                    MenuAction::SettingsOption(index, _) => {
+                        id.index() == usize::from(index)
+                            && matches!(id.definition().kind, SettingKind::Toggle)
+                    }
+                    MenuAction::SettingsFullscreen(_) => id == SettingId::FullScreen,
+                    _ => false,
+                }
+                && presentation.hit_test_menu(start) == Some(hovered)
+            {
+                return Some(action);
+            }
+            Some(hovered)
+        };
         if let Some(touch) = touches.get_released(id) {
             let position = touch.position();
-            let hovered = UiPoint::new(position.x, position.y)
-                .ok()
-                .and_then(|point| presentation.hit_test_menu(point));
+            let hovered = UiPoint::new(position.x, position.y).ok().and_then(hit);
             if !UiPoint::new(position.x, position.y)
                 .ok()
                 .is_some_and(|point| {
@@ -201,9 +217,7 @@ pub(super) fn drive(
                 presentation.play_menu_press_sound(action);
             }
             let position = touch.position();
-            let hovered = UiPoint::new(position.x, position.y)
-                .ok()
-                .and_then(|point| presentation.hit_test_menu(point));
+            let hovered = UiPoint::new(position.x, position.y).ok().and_then(hit);
             let shader_dragged = UiPoint::new(position.x, position.y)
                 .ok()
                 .is_some_and(|point| {

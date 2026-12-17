@@ -8,7 +8,7 @@ pub struct SettingsInteraction {
     pub video_tab: crate::menu::settings_options::layout::VideoTab,
     pub filter: crate::menu::settings_options::layout::SettingsFilter,
     pub dropdown: Option<u16>,
-    pub pointer: Option<[f32; 2]>,
+    pub hovered_row: Option<SettingId>,
     /// Last interactive activation and its monotonic input revision.
     pub control_activation: Option<(MenuAction, u64)>,
     pub control_activation_navigation: bool,

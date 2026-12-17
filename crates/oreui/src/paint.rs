@@ -602,7 +602,7 @@ impl<'a> Canvas<'a> {
     }
 
     /// `value`'s unwrapped width and layout in `style`.
-    fn measured(
+    pub(super) fn measured(
         &mut self,
         value: &str,
         style: Type,
@@ -725,9 +725,9 @@ impl<'a> Canvas<'a> {
         self.pointer_hit(action, b)
     }
 
-    /// Intersects window bounds with the current scroll viewport.
-    pub(super) fn clipped(&self, b: Bounds) -> Bounds {
-        match self.clip {
+    /// Publishes a clipped pointer target without changing the authored focus order.
+    pub(super) fn pointer_hit(&mut self, action: MenuAction, b: Bounds) -> Result<(), PaintError> {
+        let b = match self.clip {
             Some((_, c)) => [
                 b[0].max(c[0]),
                 b[1].max(c[1]),
@@ -735,12 +735,7 @@ impl<'a> Canvas<'a> {
                 b[3].min(c[3]),
             ],
             None => b,
-        }
-    }
-
-    /// Publishes a clipped pointer target without changing the authored focus order.
-    pub(super) fn pointer_hit(&mut self, action: MenuAction, b: Bounds) -> Result<(), PaintError> {
-        let b = self.clipped(b);
+        };
         if b[2] <= b[0] || b[3] <= b[1] {
             return Ok(());
         }

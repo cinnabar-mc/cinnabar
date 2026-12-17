@@ -840,11 +840,11 @@ fn favorite_star_reveals_without_moving_the_setting_and_stays_gold_when_saved() 
     let mut view = MenuView::new(true, "Player".into());
     let (idle, ink) = render(&view);
     assert!(ink.is_none());
-    view.settings.pointer = Some([110.0, 120.0]);
+    view.settings.hovered_row = Some(id);
     let (hover, outline) = render(&view);
     assert_eq!(idle, hover);
     assert!(outline.as_ref().unwrap().contains(&TEXT));
-    view.settings.pointer = None;
+    view.settings.hovered_row = None;
     view.touch_input = true;
     assert_eq!(render(&view).1, outline);
     view.touch_input = false;
@@ -928,4 +928,39 @@ fn inline_star_does_not_take_clicks_from_vsync_choices() {
         star.max().y() <= choice.min().y(),
         "{star:?} overlaps {choice:?}"
     );
+}
+
+#[test]
+fn favorite_star_stays_inline_when_a_single_line_rounds_up() {
+    let id = SettingId::Gamma;
+    let mut view = MenuView::new(true, "Player".into());
+    std::sync::Arc::make_mut(&mut view.settings_options).toggle_favorite(id);
+    let (_, hits, _) = paint(HashMap::new(), |canvas| {
+        canvas.metrics = ui_engine::text_metrics::TextMetrics::for_viewport(
+            [1366, 768],
+            ui::DpiScale::new(1.0).unwrap(),
+            None,
+        );
+        canvas.rem = canvas.metrics.gui_scale * theme::GUI_PIXELS_PER_REM;
+        let pitch = canvas.r(BODY.line);
+        canvas.metrics.line_height_64 = (pitch * 64.0 / canvas.metrics.scale.get()) as u32 + 1;
+        assert!(canvas.measure_height("Brightness", 800.0, BODY).unwrap() > pitch);
+        Content {
+            canvas,
+            view: &view,
+            span: [0.0, 800.0],
+            column_width: 800.0,
+            y: 0.0,
+            translate: &|_| None,
+            nested: false,
+        }
+        .option(id)
+        .unwrap();
+    });
+    let star = hits
+        .iter()
+        .find(|(a, _)| *a == MenuAction::SettingsFavorite(id))
+        .unwrap()
+        .1;
+    assert!(star.max().x() < 400.0, "{star:?}");
 }

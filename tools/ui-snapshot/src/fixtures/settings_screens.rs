@@ -26,7 +26,7 @@ pub(super) const SEARCH_STATES: &[State] = &[
             let options = Arc::make_mut(&mut view.settings_options);
             options.toggle_favorite(SettingId::FieldOfView);
             options.set(SettingId::Gamma.index(), 75);
-            view.settings.pointer = Some([500.0, 480.0]);
+            view.settings.hovered_row = Some(SettingId::RenderDistance);
             Fixture::Menu(Box::new(view))
         },
     },
