@@ -124,6 +124,9 @@ pub(super) fn draw(
     let scale = (size[0] / canvas.r(width))
         .min(size[1] / canvas.r(height))
         .min(1.0);
+    if canvas.r(scale) < 1.0 {
+        return Err(PaintError::Geometry(ui::GeometryError::OutOfRange));
+    }
     canvas.with_scale(scale, |canvas| {
         draw_fitted(canvas, view, size, translate, gamerpic, description)
     })?;
