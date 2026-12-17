@@ -237,6 +237,9 @@ pub struct VideoSettings {
     pub damage_bob: f32,
     /// Java Edition 1.7 player animations instead of vanilla Bedrock's.
     pub java_animations: bool,
+    /// Bedrock's Fancy Graphics: server packs load `materials/fancy.json` as their entity
+    /// material list, and `materials/sad.json` with it off.
+    pub fancy_graphics: bool,
     /// Draws server-pack custom held-item models instead of their ordinary item icons.
     pub show_custom_item_models: bool,
     /// Draws other players' catalog cosmetics and their effects.
@@ -276,6 +279,7 @@ impl Default for VideoSettings {
             outline_selection: DEFAULT_OUTLINE_SELECTION,
             damage_bob: 1.0,
             java_animations: false,
+            fancy_graphics: true,
             show_custom_item_models: DEFAULT_SHOW_CUSTOM_ITEM_MODELS,
             show_other_player_cosmetics: DEFAULT_SHOW_OTHER_PLAYER_COSMETICS,
             native_skybox_offset: assets::DEFAULT_NATIVE_SKYBOX_OFFSET,
@@ -291,11 +295,13 @@ pub struct GameplaySettings {
     pub default_perspective: PerspectiveMode,
     /// Sprint key toggles a persistent sprint instead of requiring hold.
     pub toggle_sprint: bool,
-    /// Automatically requests sprint while keyboard/mouse forward movement is eligible.
+    /// Automatically requests sprint while keyboard/mouse or touch forward movement is eligible.
     pub always_sprint: bool,
     /// Sneak key toggles a persistent sneak instead of requiring hold.
     pub toggle_sneak: bool,
-    /// Opacity of on-screen touch controls as a percentage (`15..=100`).
+    /// How touch controls move and interact.
+    pub touch_control_mode: semantic_input::TouchControlMode,
+    /// Opacity of on-screen touch controls as a percentage.
     pub touch_controls_opacity: u8,
 }
 
@@ -306,6 +312,7 @@ impl Default for GameplaySettings {
             toggle_sprint: false,
             always_sprint: false,
             toggle_sneak: false,
+            touch_control_mode: semantic_input::TouchControlMode::default(),
             touch_controls_opacity: DEFAULT_TOUCH_CONTROLS_OPACITY_PERCENT,
         }
     }

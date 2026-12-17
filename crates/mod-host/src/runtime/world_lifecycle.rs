@@ -53,6 +53,7 @@ impl State {
             presentation_epoch: _,
             asset_files: _,
             declared: _,
+            server_policy: _,
             layout: _,
             session: _,
             screens: _,

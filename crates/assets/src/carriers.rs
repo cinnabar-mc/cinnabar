@@ -16,14 +16,15 @@ pub const FONT_TEN_MANIFEST: &str = "assets/cinnangles-ten-source.json";
 pub const FONT_SEVEN_MANIFEST: &str = "assets/cinnangles-seven-source.json";
 pub const FONT_FIVE_MANIFEST: &str = "assets/cinnangles-five-source.json";
 pub const FONT_FIVE_BOLD_MANIFEST: &str = "assets/cinnangles-five-bold-source.json";
+pub const FONT_SMOOTH_MANIFEST: &str = "assets/noto-sans-source.json";
 pub const OREUI_ICONS_MANIFEST: &str = "assets/oreui-icons-source.json";
 
 mod fonts;
 pub use fonts::{AsciiBearing, FontFace};
-const HUD_MANIFEST: &str = "assets/hud-source-v2225.json";
-const BLOCK_REGISTRY: &str = "crates/assets/data/block-registry-v2225.bin";
-const LIGHT_REGISTRY: &str = "crates/assets/data/block-light-registry-v2225.bin";
-const BIOME_REGISTRY: &str = "crates/assets/data/biome-registry-v2225.bin";
+const HUD_MANIFEST: &str = "assets/hud-source-v2259.json";
+const BLOCK_REGISTRY: &str = "crates/assets/data/block-registry-v2259.bin";
+const LIGHT_REGISTRY: &str = "crates/assets/data/block-light-registry-v2259.bin";
+const BIOME_REGISTRY: &str = "crates/assets/data/biome-registry-v2259.bin";
 
 /// The physics carrier filename shared by packaged and development installs.
 #[must_use]
@@ -132,7 +133,7 @@ pub const WORLD: Carrier = Carrier {
         "world",
         "Compiling world assets",
         Recipe::World,
-        "vanilla-v2225.mcbea",
+        "vanilla-v2259.mcbea",
         None,
         true,
     )
@@ -164,13 +165,13 @@ const fn item_facts_inputs() -> [Input; crate::facts::ITEM_FACTS_INPUTS.len()] {
 pub const BLOCK_PHYSICS: Carrier = Carrier {
     inputs: &[
         Input::File(BLOCK_REGISTRY),
-        Input::File("crates/assets/data/block-physics-seed-v2225.bin"),
+        Input::File("crates/assets/data/block-physics-seed-v2259.bin"),
     ],
     ..carrier(
         "physics",
         "Compiling block geometry",
         Recipe::BlockPhysics,
-        "block-physics-v2225.bin",
+        "block-physics-v2259.bin",
         None,
         true,
     )
@@ -341,6 +342,35 @@ pub const FONT_FIVE_BOLD: Carrier = Carrier {
         Recipe::Font,
         "ui-cinnangles-five-bold-v3.mcbeface",
         Some("ui-cinnangles-five-bold-font-assets.json"),
+        false,
+    )
+};
+/// The JSON-UI `smooth` face: Bedrock's smooth font is Noto Sans, so this
+/// carrier serves that alias with the shipped OFL face under `assets/fonts`.
+/// Its catalog name differs from the family so a pack font named `Noto Sans` keeps its own face.
+pub const FONT_SMOOTH: Carrier = Carrier {
+    font_face: Some(FontFace {
+        native_raster: true,
+        name: "Noto Sans (smooth)",
+        json_ui_alias: Some("smooth"),
+        ascii_bearing: None,
+        space_em_1000: None,
+        manifest: include_bytes!("../../../assets/noto-sans-source.json"),
+        units_per_em: 1000,
+        raster_em: 20,
+        ascent: 1069,
+        descent: 293,
+    }),
+    inputs: &[
+        Input::Manifest(FONT_SMOOTH_MANIFEST),
+        Input::FontFile(FONT_SMOOTH_MANIFEST),
+    ],
+    ..carrier(
+        "font-smooth",
+        "Compiling Noto Sans",
+        Recipe::Font,
+        "ui-noto-sans-v1.mcbeface",
+        Some("ui-noto-sans-font-assets.json"),
         false,
     )
 };
@@ -529,6 +559,7 @@ pub const CARRIERS: &[Carrier] = &[
     FONT_SEVEN,
     FONT_FIVE,
     FONT_FIVE_BOLD,
+    FONT_SMOOTH,
     OREUI_ICONS,
     HUD,
     LANG,
@@ -703,12 +734,12 @@ mod tests {
         for (input, parts) in [
             (
                 BLOCK_REGISTRY,
-                &["crates", "assets", "data", "block-registry-v2225.bin"][..],
+                &["crates", "assets", "data", "block-registry-v2259.bin"][..],
             ),
             (VANILLA_MANIFEST, &["assets", "vanilla-source.json"][..]),
             (
                 crate::item::retail::INPUT_PATH,
-                &["crates", "protocol", "data", "retail_items_1_26_60.tsv"][..],
+                &["crates", "protocol", "data", "retail_items_1_26_70.tsv"][..],
             ),
         ] {
             // Byte equality: `Path` equality would accept mixed separators on Windows.

@@ -43,7 +43,8 @@ pub(in crate::chunk) fn noop_gpu_publication_app(
         .insert_resource(TransparentSortRuntime::default())
         .insert_resource(TransparentWitnessRequest::default())
         .insert_resource(TransparentWitnessEvidence::default())
-        .insert_resource(GpuUpdateFairness::default());
+        .insert_resource(GpuUpdateFairness::default())
+        .init_resource::<render_scene::ChunkInstanceChanges>();
     app.world_mut()
         .run_system_once(init_chunk_gpu_arena)
         .unwrap();
@@ -967,17 +968,17 @@ fn identical_indirect_commands_are_not_rewritten() {
     let mut arena = app.world_mut().resource_mut::<ChunkGpuArena>();
     let bytes = 4 * INDEXED_INDIRECT_BYTES;
     assert_eq!(
-        upload_indirect_commands_if_changed(&mut arena, &device, &queue, &commands),
+        upload_indirect_commands_if_changed(&mut arena, &device, &queue, &commands).unwrap(),
         bytes
     );
     assert_eq!(
-        upload_indirect_commands_if_changed(&mut arena, &device, &queue, &commands),
+        upload_indirect_commands_if_changed(&mut arena, &device, &queue, &commands).unwrap(),
         0
     );
     let mut changed = commands;
     changed[1].instance_count = 4;
     assert_eq!(
-        upload_indirect_commands_if_changed(&mut arena, &device, &queue, &changed),
+        upload_indirect_commands_if_changed(&mut arena, &device, &queue, &changed).unwrap(),
         bytes
     );
 }

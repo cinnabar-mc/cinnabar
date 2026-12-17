@@ -1,7 +1,7 @@
 # Paired mod reference
 
 Start with [the first-hour guide](paired-mods.md). Full code lives in
-[`examples/mods/cosmic`](https://github.com/cinnabar-mc/cinnabar/tree/dev/examples/mods/cosmic).
+[`examples/mods/cosmic`](https://github.com/cinnabar-mc/cinnabar/tree/main/examples/mods/cosmic).
 
 ## Entry points
 
@@ -122,8 +122,10 @@ covered by this repository's license. Game assets are not included.
 `cinnabar-cxb`.
 
 The first build creates `.local/publisher.seed`; keep it private and stable.
-Install with `cinnabar-cxb mod install <file.cmod> --server <world>`. Start
-`bedrock-local-server -dir <world> -addr 127.0.0.1:19132`; it discovers installed mods.
+Install with `cinnabar-cxb mod install <file.cmod> --server <world>`. From a Cinnabar checkout,
+run `make local-server`, then `target/release/bedrock-local-server -dir <world> -addr 127.0.0.1:19132`;
+it discovers installed mods. This development server is built from `tools/localserver` and is
+not included in player packages. `cinnabar-cxb mod run` builds it from the checkout automatically.
 Keep `experience-runtime` and `cinnabar-cxb` beside the server, or set
 `-experience-runtime` and `CINNABAR_CXB_BIN`. To replace an installation, stop the
 server and remove `<world>/mods/<id>` first. Preserve saved block identities.
@@ -144,7 +146,7 @@ receivers get `(uuid.UUID, T)`; world access belongs in Dragonfly transactions.
 
 Current low-level `OnClientMessage`/`OnEpoch` hooks also receive the originating
 `cinnabarext.PlayerSession`; match it to the admitted session before routing input.
-The [generated helper pin](https://github.com/cinnabar-mc/cinnabar/blob/dev/crates/experience-sdk/src/project/go.rs) predates these
+The [generated helper pin](https://github.com/cinnabar-mc/cinnabar/blob/main/crates/experience-sdk/src/project/go.rs) predates these
 signatures. To use them, update the main server module's helper dependency to the
 Cinnabar revision deployed with the host; regenerating bindings alone is insufficient.
 

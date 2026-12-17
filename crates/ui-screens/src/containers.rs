@@ -223,6 +223,19 @@ impl ContainerScreen {
                 for flag in kind.flags {
                     context = context.with_flag(flag, true);
                 }
+                if source.player().inventory.ledger().window_kind()
+                    == Some(protocol::WindowKind::VirtualContainer)
+                {
+                    context = virtual_container_context(
+                        context,
+                        source
+                            .player()
+                            .inventory
+                            .ledger()
+                            .storage_slot_count()
+                            .unwrap_or(1),
+                    );
+                }
                 if furnace_book::active(source.player()) {
                     context = furnace_book::context(context);
                 }
@@ -278,12 +291,20 @@ impl ContainerScreen {
             pointer,
             &mut icons,
         );
+        // A selection in the search box, anvil name box or book field draws highlighted.
+        let edit = screen
+            .search_caret
+            .or(screen.anvil_caret)
+            .or(screen.book.as_ref().and_then(|book| book.caret))
+            .and_then(|caret| caret.selection)
+            .map(|selection| ui_engine::engine::host_edit::Feedback::new(Some(selection)));
         let art = ScreenArt {
             view: Some(&view),
             tooltip,
             pointer,
             clocks: Some(clocks),
             overlay: &overlay,
+            edit,
             ..ScreenArt::default()
         };
         let mut item_renderer = ItemRenderer {
@@ -587,14 +608,21 @@ impl ScreenCache {
     }
 }
 
-/// A stack's hover text: its name, then each lore line after `\n§5§o`, as
-/// `ItemStackBase::getFormattedHovertext` appends them. Server packs read lore out of this text.
-fn hover_text(mut name: String, extra_data: &[u8]) -> String {
-    for line in protocol::item_display(extra_data).lore {
-        name.push_str("\n§5§o");
-        name.push_str(&line);
+/// A stack's hover text: its custom name or its item's entry in `names`, then each lore line
+/// after `\n§5§o`, as `ItemStackBase::getFormattedHovertext` appends them. Server packs read
+/// lore out of this text.
+pub(crate) fn hover_text(
+    names: &std::collections::HashMap<(i32, u32), Arc<str>>,
+    stack: &NetworkItemStack,
+) -> String {
+    let mut text = protocol::item_custom_name(&stack.extra_data)
+        .or_else(|| names.get(&(stack.network_id, stack.metadata)).cloned())
+        .map_or_else(String::new, |name| name.to_string());
+    for line in protocol::item_display(&stack.extra_data).lore {
+        text.push_str("\n§5§o");
+        text.push_str(&line);
     }
-    name
+    text
 }
 
 /// Builds collections with one icon-table entry per cell, keeping later bindings stable.
@@ -625,13 +653,7 @@ impl Cells<'_> {
             item = item.with("#item_renderer_data", Scalar::Num(index as f64));
         }
         let count = stack.map_or(0, |stack| stack.count);
-        let name = stack
-            .and_then(|stack| {
-                protocol::item_custom_name(&stack.extra_data)
-                    .or_else(|| self.names.get(&(stack.network_id, stack.metadata)).cloned())
-            })
-            .map_or_else(String::new, |name| name.to_string());
-        let hover = stack.map_or_else(String::new, |stack| hover_text(name, &stack.extra_data));
+        let hover = stack.map_or_else(String::new, |stack| hover_text(self.names, stack));
         item.with(
             "#inventory_stack_count",
             Scalar::Text(if count > 1 {
@@ -755,7 +777,14 @@ pub fn screen_data(
                 .map(|index| {
                     let slot = first + index as u8;
                     match ledger.target_stack(InventoryTarget::Craft(slot)) {
-                        Some(stack) => cells.cell(Some(stack), icon(index), None),
+                        Some(stack) => {
+                            let bar = frame
+                                .ui_durability
+                                .get(usize::from(slot))
+                                .copied()
+                                .flatten();
+                            cells.cell(Some(stack), icon(index), bar)
+                        }
                         None => match ledger.crafting_ghost_stack(slot) {
                             Some(ghost) => ghost_cell(cells.cell(Some(ghost), icon(index), None)),
                             None => cells.cell(None, icon(index), None),
@@ -829,6 +858,8 @@ pub fn screen_data(
 #[cfg(test)]
 mod auto_place_tests;
 #[cfg(test)]
+mod crafting_grid_tests;
+#[cfg(test)]
 mod empty_cells_tests;
 #[cfg(test)]
 mod press_drop_tests;
@@ -872,12 +903,15 @@ fn station_cell<'a>(
             }
             let index = usize::from(protocol::CREATED_OUTPUT_SLOT);
             match (ledger.created_output_stack(), frame.recipe_output) {
-                // Anvil and grindstone results are the client's prediction until the server
-                // states one.
+                // Station predictions fill the result until the server states one.
                 (None, Some(output))
                     if matches!(
                         ledger.window_kind(),
-                        Some(protocol::WindowKind::Anvil | protocol::WindowKind::Grindstone)
+                        Some(
+                            protocol::WindowKind::Anvil
+                                | protocol::WindowKind::Grindstone
+                                | protocol::WindowKind::Smithing
+                        )
                     ) =>
                 {
                     (Some(&output.stack), output.icon, output.durability)
@@ -894,6 +928,28 @@ fn station_cell<'a>(
 
 /// The button the pack's close (X) controls press, as `$close_button_to_button_id`.
 const CLOSE_BUTTON: &str = "button.menu_exit";
+
+/// Context flags (`$container_size` and `$container_rows_1..6`) that `virtual_container_screen`
+/// reads to size its desktop panel and grid. Every row flag is set explicitly because an unset
+/// `$flag` is truthy in JSON-UI `requires` blocks.
+fn virtual_container_context(mut context: json_ui::Context, slots: usize) -> json_ui::Context {
+    use json_ui::vanilla::Variable;
+    const ROW_FLAGS: [Variable; 6] = [
+        Variable::ContainerRows1,
+        Variable::ContainerRows2,
+        Variable::ContainerRows3,
+        Variable::ContainerRows4,
+        Variable::ContainerRows5,
+        Variable::ContainerRows6,
+    ];
+    let slots = slots.clamp(1, protocol::MAX_VIRTUAL_CONTAINER_SLOTS);
+    let rows = slots.div_ceil(9).clamp(1, ROW_FLAGS.len());
+    context = context.with_var(Variable::ContainerSize.key(), Value::from(slots));
+    for (index, variable) in ROW_FLAGS.iter().enumerate() {
+        context = context.with_flag(variable.key(), index + 1 == rows);
+    }
+    context
+}
 
 /// The classic survival layout on desktop: no recipe book, no creative tabs.
 fn survival_globals(data: &mut DataSource, title: &str) {

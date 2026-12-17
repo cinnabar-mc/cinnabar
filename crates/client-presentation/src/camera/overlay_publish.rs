@@ -8,7 +8,8 @@ use std::{
 use bevy::{
     log::warn,
     prelude::{
-        Commands, Local, Mat4, Projection, Query, Res, ResMut, Resource, Time, Transform, With,
+        Commands, DetectChangesMut, Local, Mat4, Projection, Query, Res, ResMut, Resource, Time,
+        Transform, With,
     },
 };
 use render_scene::{
@@ -73,7 +74,7 @@ fn load_rgba(paths: &[PathBuf]) -> Option<Vec<u8>> {
     Some(image.into_raw())
 }
 
-/// Loads available startup masks independently, preserving absent procedural layers.
+/// Loads the available startup masks independently, preserving absent procedural layers.
 pub fn load_textures(resource_root: &Path) -> Option<ScreenOverlayTextures> {
     let pumpkin = load_rgba(&candidates(resource_root, PUMPKIN_MASK_PATH));
     let spyglass = load_rgba(&candidates(resource_root, SPYGLASS_MASK_PATH));
@@ -111,9 +112,13 @@ pub fn publish_screen_overlays(
     textures: Option<Res<ChunkTextureAssets>>,
     mut fire_source: Local<Option<(ChunkTextureAssetIdentity, u32)>>,
 ) {
-    let Some(mut scene) = scene else {
+    let Some(mut published) = scene else {
         return;
     };
+    // The scene is extracted whenever it counts as changed, so it is marked only when what the
+    // renderer reads from it differs.
+    let before = published.clone();
+    let scene = published.bypass_change_detection();
     if let Some(textures) = textures.filter(|textures| !textures.assets().is_diagnostic()) {
         let identity = textures.identity();
         if fire_source
@@ -144,11 +149,15 @@ pub fn publish_screen_overlays(
             Mat4::from_quat(transform.rotation) * projection.get_clip_from_view().inverse(),
         );
     }
+    if !published.publishes_same(&before) {
+        published.set_changed();
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::prelude::{App, DetectChanges, IntoScheduleConfigs, Update};
 
     #[test]
     fn camera_fire_binding_uses_the_active_pinned_registry_protocol() {
@@ -190,8 +199,64 @@ mod tests {
 
     #[test]
     fn candidates_prefer_the_shipped_carrier() {
-        let paths = candidates(Path::new("root"), PUMPKIN_MASK_PATH);
-        assert!(paths[0].ends_with("overlays/pumpkinblur.png"));
-        assert!(paths[1].ends_with("textures/misc/pumpkinblur.png"));
+        let paths = candidates(Path::new("root"), SPYGLASS_MASK_PATH);
+        let name = SPYGLASS_MASK_PATH.rsplit('/').next().unwrap();
+        assert!(paths[0].ends_with(Path::new("overlays").join(name)));
+        assert!(paths[1].ends_with(SPYGLASS_MASK_PATH));
+    }
+
+    #[test]
+    fn pumpkin_mask_loads_without_a_spyglass_and_prefers_the_carrier() {
+        let root = tempfile::tempdir().unwrap();
+        let write = |path: &Path, color| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            image::RgbaImage::from_pixel(4, 4, image::Rgba(color))
+                .save(path)
+                .unwrap();
+        };
+        let [carrier, vanilla] = candidates(root.path(), PUMPKIN_MASK_PATH);
+        let expected = [10, 20, 30, 255];
+        write(&vanilla, expected);
+        let textures = load_textures(root.path()).expect("the installed pumpkin mask loads");
+        assert_eq!(&textures.pumpkin().unwrap()[..4], &expected);
+        assert!(textures.spyglass().is_none());
+        let preferred = [40, 50, 60, 255];
+        write(&carrier, preferred);
+        let textures = load_textures(root.path()).expect("the pumpkin carrier loads");
+        assert_eq!(&textures.pumpkin().unwrap()[..4], &preferred);
+        assert_eq!(
+            textures.pumpkin().unwrap().len(),
+            (SCREEN_OVERLAY_TEXTURE_SIDE * SCREEN_OVERLAY_TEXTURE_SIDE * 4) as usize
+        );
+    }
+
+    /// The scene is extracted whenever it counts as changed; with no layer drawn, a running clock
+    /// must not mark it.
+    #[test]
+    fn steady_frames_without_layers_leave_the_scene_unchanged() {
+        #[derive(Resource, Default)]
+        struct Seen(Vec<bool>);
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<ScreenOverlays>()
+            .init_resource::<ScreenOverlayScene>()
+            .init_resource::<Seen>()
+            .add_systems(
+                Update,
+                (
+                    publish_screen_overlays,
+                    |scene: Res<ScreenOverlayScene>, mut seen: ResMut<Seen>| {
+                        seen.0.push(scene.is_changed());
+                    },
+                )
+                    .chain(),
+            );
+        for _ in 0..3 {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(std::time::Duration::from_millis(16));
+            app.update();
+        }
+        assert_eq!(app.world().resource::<Seen>().0, [true, false, false]);
     }
 }

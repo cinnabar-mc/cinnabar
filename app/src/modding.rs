@@ -42,6 +42,7 @@ mod drive;
 use drive::drive_mod;
 mod environment_loader;
 mod library;
+mod marketplace;
 mod native_camera;
 mod native_input;
 mod packet_highlights;
@@ -50,6 +51,7 @@ mod packet_render;
 pub(crate) mod packets;
 mod pointer;
 pub(crate) mod registration;
+pub(crate) mod server_policy;
 mod teleport_handler;
 pub(crate) use teleport_handler::handle_move_player_rotation;
 mod terrain;
@@ -58,8 +60,8 @@ mod terrain;
 #[derive(Resource, Default)]
 pub(crate) struct ModCueFeed(pub Vec<mod_host::ModCue>);
 
-/// Mods' control modes for this frame, replacing the player's toggle sprint, toggle sneak and
-/// always sprint settings while present.
+/// Mods' control modes for this frame, turned on in addition to the player's toggle sprint,
+/// toggle sneak and always sprint settings while present.
 #[derive(Default, Resource)]
 pub(crate) struct ModControlModes(pub(crate) Option<mod_host::GameplayControlModes>);
 
@@ -259,6 +261,7 @@ pub(crate) fn configure_from_environment(app: &mut App) {
                     layout.mods_dir(),
                     layout.user_config_root,
                     watcher.removal_client(),
+                    watcher.marketplace.clone(),
                 );
                 app.insert_resource(watcher);
                 if configured {
@@ -459,6 +462,7 @@ fn configure_systems(app: &mut App, watching: bool) {
             .before(ClientFrameSet::UiPublication),
     );
     fullbright::configure(app);
+    terrain_surfaces::configure(app);
     app.init_resource::<crate::item_use::ModItemUsePolicy>()
         .init_resource::<ModCueFeed>()
         .add_plugins(::render::ModRenderPlugin)
@@ -466,12 +470,7 @@ fn configure_systems(app: &mut App, watching: bool) {
     if watching {
         configure_registration_systems(app);
     }
-    app.add_systems(
-        Update,
-        (begin_mod_frame, input::prepare_mod_input)
-            .chain()
-            .before(ClientFrameSet::RawInput),
-    );
+    app.add_systems(Update, mod_frame_start());
     app.add_systems(
         Update,
         drive_mod
@@ -484,12 +483,28 @@ fn configure_systems(app: &mut App, watching: bool) {
     );
     app.init_resource::<packet_delay::RealPositionSnapshot>()
         .add_systems(Update, packet_delay::publish_packet_delay.after(drive_mod))
-        .add_systems(Update, inventory::apply_inventory_requests.after(drive_mod));
+        .add_systems(Update, inventory::apply_inventory_requests.after(drive_mod))
+        .add_systems(Update, bindings::apply_binding_writes.after(drive_mod));
 }
 
-/// Starts the shared callback allowance before any input or event reaches a guest.
+/// The mod frame begins before world reconciliation, whose teleports reach handlers. Input is
+/// routed after it, so a mod that a just-committed policy stops claims none of this frame's.
+fn mod_frame_start() -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem> {
+    use crate::runtime::world::reconcile_world_stream_before_physics;
+    (
+        begin_mod_frame.before(reconcile_world_stream_before_physics),
+        input::prepare_mod_input
+            .after(reconcile_world_stream_before_physics)
+            .before(ClientFrameSet::RawInput),
+    )
+        .chain()
+}
+
+/// Applies the server's policy and starts the shared callback allowance before any input or
+/// event reaches a guest.
 fn begin_mod_frame(
-    extension: Option<ResMut<ModRuntime>>,
+    mut extension: Option<ResMut<ModRuntime>>,
+    mut interaction: Option<ResMut<interaction::ModInteraction>>,
     gameplay: gameplay::GameplayContext,
     actors: Option<Res<render_scene::ActorRenderFrame>>,
     mut drawing: ResMut<packet_render::Drawing>,
@@ -502,8 +517,20 @@ fn begin_mod_frame(
                 .unwrap_or_default(),
         );
     }
-    if let Some(mut extension) = extension {
+    if let Some(extension) = extension.as_deref_mut() {
         drawing_policy::bind(&mut extension.hosts, &gameplay);
+    }
+    let disconnected = protocol::ServerPolicy::default();
+    server_policy::apply(
+        extension.as_deref_mut(),
+        interaction.as_deref_mut(),
+        gameplay
+            .world
+            .as_ref()
+            .and_then(|world| world.stream.as_ref())
+            .map_or(&disconnected, |stream| stream.authority().server_policy()),
+    );
+    if let Some(mut extension) = extension {
         anchors::reconcile(&mut extension.hosts, &gameplay);
         let needs_targets = (0..extension.hosts.host_count())
             .any(|index| extension.hosts.host(index).grants().entity_highlight);
@@ -665,11 +692,12 @@ mod time_changer_tests;
 pub(super) mod fullbright;
 mod gameplay;
 mod input;
+mod terrain_surfaces;
 use crate::interaction_override as interaction;
 mod inventory;
 mod module_observations;
 pub(crate) mod packet_delay;
-mod render;
+pub(crate) mod render;
 mod screens;
 
 mod presentation_facts;

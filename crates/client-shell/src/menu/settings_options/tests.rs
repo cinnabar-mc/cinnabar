@@ -3,8 +3,8 @@ use launcher::menu::settings_options::SettingId;
 use semantic_input::{InputContext, PhysicalControl};
 use {
     crate::menu::settings_options::control_bindings::{
-        binding_key, binding_macro_command, binding_mouse, binding_pressed, gamepad_button,
-        hotbar_control_slots,
+        binding_key, binding_macro_command, binding_mouse, binding_pressed,
+        binding_pressed_unless_typing, gamepad_button, hotbar_control_slots,
     },
     launcher::menu::settings_options::{
         EXTRA_KEYS, GAMEPAD_BINDINGS, GAMEPAD_OFFSET, KEY_BINDINGS, SETTINGS_FILE,
@@ -25,8 +25,17 @@ fn server_list_actions_save_preferences_without_changing_selection_or_gameplay()
     use launcher::menu::server_list::{ServerGroup, ServerListAction};
     use {crate::menu::MenuRuntime, launcher::menu::MenuAction};
     let mut menu = MenuRuntime::new(true, 2, "Server list test".into());
+    menu.featured.push(launcher::menu::MenuServerCard {
+        name: "Catalog".into(),
+        address: "catalog.test".into(),
+        caption: String::new(),
+        image_path: String::new(),
+        icon: None,
+    });
     menu.feeds.select_saved(2);
     menu.settings_apply = false;
+    menu.activate(MenuAction::ToggleCatalogPin(menu.featured.len() - 1));
+    assert!(menu.settings_dirty);
     menu.activate(MenuAction::ServerList(ServerListAction::Toggle(
         ServerGroup::Featured,
     )));
@@ -41,6 +50,7 @@ fn server_list_actions_save_preferences_without_changing_selection_or_gameplay()
     assert!(!menu.settings_dirty);
     menu.flush_user_settings().unwrap();
     let saved = SettingsOptions::load(&menu.config_path.with_file_name(SETTINGS_FILE));
+    assert!(saved.server_list().catalog_pinned("catalog.test"));
     assert!(saved.server_list().collapsed(ServerGroup::Featured));
     assert_eq!(
         saved.server_list().order(),
@@ -97,6 +107,40 @@ fn supplemental_bindings_drive_production_keyboard_and_mouse_helpers() {
         &keys,
         &mouse
     ));
+}
+
+/// A text key bound to Screenshot must not fire while the player types into chat, but a key that
+/// types nothing still does.
+#[test]
+fn a_screenshot_key_bound_to_a_letter_stays_silent_while_typing() {
+    use bevy::prelude::{ButtonInput, KeyCode};
+
+    let mut menu = crate::menu::MenuRuntime::new(true, 2, "Typing".to_owned());
+    let index = KEY_BINDINGS.len()
+        + EXTRA_KEYS
+            .iter()
+            .position(|(name, _)| *name == "key.screenshot")
+            .unwrap();
+    let press = |control: PhysicalControl,
+                 key: KeyCode,
+                 typing: bool,
+                 menu: &mut crate::menu::MenuRuntime| {
+        assert!(std::sync::Arc::make_mut(&mut menu.settings_options).remap(index, control));
+        let mut keys = ButtonInput::default();
+        keys.press(key);
+        binding_pressed_unless_typing(
+            Some(menu),
+            BindingId::Screenshot,
+            &keys,
+            &ButtonInput::default(),
+            typing,
+        )
+    };
+    let letter_m = PhysicalControl::KeyboardUsage(0x10);
+    assert!(press(letter_m, KeyCode::KeyM, false, &mut menu));
+    assert!(!press(letter_m, KeyCode::KeyM, true, &mut menu));
+    let f2 = PhysicalControl::KeyboardUsage(0x3b);
+    assert!(press(f2, KeyCode::F2, true, &mut menu));
 }
 
 /// An Alt+key macro resolves its stored command, and only while it is armed.

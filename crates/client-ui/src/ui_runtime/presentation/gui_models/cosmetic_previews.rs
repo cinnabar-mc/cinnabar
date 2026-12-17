@@ -137,7 +137,13 @@ impl UiPresentationRuntime {
                 }
             }
         }
-        self.gui_models.cosmetics.sync(&active, self.menu_seconds);
+        // Without an active preview nothing animates, so no time is read.
+        let now = if active.is_empty() {
+            0.0
+        } else {
+            self.clock.seconds()
+        };
+        self.gui_models.cosmetics.sync(&active, now);
         self.gui_models.cosmetics.active = active;
     }
 
@@ -196,6 +202,7 @@ fn gallery_mesh(item: Item, source: &[ActorVertex], icon: IconRef) -> Option<Arc
             let [width, height] = hats::thumbnail::SIZE;
             let [x, y, z] = frame.project(vertex.position, center, width, height);
             UiMeshVertex {
+                terrain_mips: false,
                 position: [x, y],
                 clip_z: z,
                 clip_w: 1.0,

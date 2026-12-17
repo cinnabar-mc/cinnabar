@@ -109,9 +109,9 @@ fn vsync_latency_follows_the_backend_delivery_path() {
     };
     assert_eq!(frame_latency_for_vsync(true).get(), expected);
     assert_eq!(frame_latency_for_vsync(false).get(), 2);
-    #[cfg(target_os = "ios")]
+    #[cfg(any(target_os = "ios", target_os = "android"))]
     assert!(presentation_holds_a_drawable());
-    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
     assert!(!presentation_holds_a_drawable());
 }
 

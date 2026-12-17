@@ -89,6 +89,7 @@ impl Plugin for ChunkRenderPlugin {
                 ),
             );
         super::visibility::install(app);
+        super::markers::install(app);
 
         if app.get_sub_app(RenderApp).is_none() {
             return;
@@ -166,6 +167,8 @@ impl Plugin for ChunkRenderPlugin {
             .add_systems(
                 RenderStartup,
                 (
+                    bevy::render::init_gpu_resource::<super::gpu::tint_cache::TintBakePipeline>
+                        .after(bevy::render::init_gpu_resource::<ChunkPipeline>),
                     init_chunk_gpu_arena,
                     init_chunk_gpu_animation_clock,
                     super::gpu::compact::install,
@@ -174,6 +177,13 @@ impl Plugin for ChunkRenderPlugin {
             .add_systems(
                 Render,
                 (
+                    super::recovery::begin_recovery
+                        .in_set(ChunkPublicationStage::CoverageBegin)
+                        .before(super::coverage::begin_terrain_coverage),
+                    super::recovery::finish_publication
+                        .after(crate::upload_staging::UploadGrowth)
+                        .after(RenderSystems::PrepareBindGroups)
+                        .before(RenderSystems::Render),
                     super::coverage::begin_terrain_coverage
                         .in_set(ChunkPublicationStage::CoverageBegin),
                     super::coverage::publish_terrain_coverage
@@ -188,6 +198,9 @@ impl Plugin for ChunkRenderPlugin {
                     queue_transparent_chunks
                         .in_set(crate::world_passes::WorldPassSystems)
                         .in_set(RenderSystems::Queue),
+                    transparent::batching::batch_adjacent_water
+                        .in_set(RenderSystems::PhaseSort)
+                        .after(crate::transparent_phase::sort),
                     prepare_chunk_texture_assets
                         .in_set(ChunkPublicationStage::Attributes)
                         .run_if(render_scene::startup_work::world_work_allowed),
@@ -216,7 +229,26 @@ impl Plugin for ChunkRenderPlugin {
     fn finish(&self, app: &mut App) {
         install_atmosphere(app);
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+            let _ = render_app.world_mut().try_schedule_scope(
+                bevy::render::renderer::RenderGraph,
+                |_, schedule| {
+                    schedule.add_systems(
+                        super::gpu::tint_cache::record_tint_bake
+                            .run_if(super::gpu::tint_cache::tint_bake_owed)
+                            .after(crate::upload_staging::BufferUploads)
+                            .before(bevy::core_pipeline::schedule::camera_driver)
+                            .in_set(bevy::render::renderer::RenderGraphSystems::Render),
+                    );
+                },
+            );
+        }
+        if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             transparent::gamma_pass::install_graph(render_app.world_mut());
+        }
+        if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+            let device = render_app.world().resource::<RenderDevice>();
+            let recovery = super::recovery::TerrainGpuRecovery::new(device);
+            render_app.insert_resource(recovery);
         }
         gpu_cull::install(app);
     }
@@ -284,6 +316,15 @@ pub(crate) fn load_shaders(app: &mut App) {
         "../liquid.wesl",
         |source, path| crate::shader_safety::from_wesl(
             crate::material_shader::source(source),
+            path
+        )
+    );
+    load_internal_asset!(
+        app,
+        TINT_BAKE_SHADER_HANDLE,
+        "../terrain_tint_bake.wesl",
+        |source, path| crate::shader_safety::from_wesl(
+            super::gpu::tint_bake_plan::shader_source(source),
             path
         )
     );

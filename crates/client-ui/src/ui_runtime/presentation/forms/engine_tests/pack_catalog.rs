@@ -15,6 +15,7 @@ fn layer_pack_catalog(base: &Catalog, layers: &[Vec<(String, Vec<u8>)>]) -> Cata
 mod admitted_titles;
 mod effects;
 mod large_animation;
+mod mob_effects;
 mod native_precedence;
 mod nested_titles;
 mod retained_titles;
@@ -115,11 +116,15 @@ fn hotbar_top(render: &ScreenRender) -> f64 {
         .nodes
         .iter()
         .filter_map(|node| match &node.draw {
-            Draw::Custom { renderer, .. } if renderer == "hotbar_renderer" => Some(node.dest.y),
+            Draw::Custom { renderer, .. }
+                if renderer == json_ui::vanilla::Renderer::HotbarSlotsRenderer.as_str() =>
+            {
+                Some(node.dest.y)
+            }
             _ => None,
         })
         .min_by(f64::total_cmp)
-        .expect("hotbar cells")
+        .expect("hotbar slots")
 }
 
 #[test]

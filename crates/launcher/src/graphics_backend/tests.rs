@@ -16,18 +16,20 @@ fn adapter(vendor: u32, integrated: bool) -> Adapter {
 #[test]
 fn windows_defaults_to_dx12_then_vulkan() {
     assert_eq!(
-        Platform::Windows.backends(),
+        Platform::Windows.automatic_backends(),
         [Backend::Dx12, Backend::Vulkan]
     );
-    for platform in [Platform::Linux, Platform::Android] {
-        assert_eq!(platform.backends(), [Backend::Vulkan]);
-    }
-    assert_eq!(Platform::Macos.backends(), [Backend::Metal]);
+    assert_eq!(Platform::Linux.automatic_backends(), [Backend::Vulkan]);
+    assert_eq!(
+        Platform::Android.automatic_backends(),
+        [Backend::Vulkan, Backend::Gl]
+    );
+    assert_eq!(Platform::Macos.automatic_backends(), [Backend::Metal]);
 }
 
 #[test]
 fn precedence_respects_overrides_defaults_and_sentinel() {
-    let defaults = Platform::Windows.backends();
+    let defaults = Platform::Windows.automatic_backends();
     assert_eq!(candidates(defaults, defaults, None, None, &[]), defaults);
     assert_eq!(
         candidates(defaults, defaults, None, None, &[Backend::Dx12]),
@@ -122,26 +124,41 @@ fn older_intel_windows_vulkan_rule_ends_at_the_known_working_driver() {
 }
 
 #[test]
-fn available_registry_matches_all_platform_candidates_without_gl() {
-    assert!(!Backend::AVAILABLE.contains(&Backend::Gl));
-    let platforms = [
+fn android_recovers_with_gles_after_vulkan_fails() {
+    let android = Platform::Android.automatic_backends();
+    assert_eq!(
+        candidates(android, android, None, None, &[Backend::Vulkan]),
+        [Backend::Gl]
+    );
+}
+
+#[test]
+fn gl_overrides_follow_platform_support_and_only_android_tries_gl_automatically() {
+    for platform in [
         Platform::Windows,
         Platform::Linux,
         Platform::Android,
         Platform::Macos,
         Platform::Ios,
-    ];
-    for platform in platforms {
+    ] {
         let supported = platform.backends();
-        assert!(supported.iter().all(|api| Backend::AVAILABLE.contains(api)));
-        assert_eq!(candidates(supported, supported, None, None, &[]), supported);
-        assert!(!supported.contains(&Backend::Gl));
-    }
-    for api in Backend::ALL {
-        assert_eq!(Backend::AVAILABLE.contains(api), *api != Backend::Gl);
+        let defaults = platform.automatic_backends();
+        let expected = match platform {
+            Platform::Windows | Platform::Android => &[Backend::Gl][..],
+            _ => &[],
+        };
         assert_eq!(
-            Backend::AVAILABLE.contains(api),
-            platforms.iter().any(|p| p.backends().contains(api))
+            defaults.contains(&Backend::Gl),
+            platform == Platform::Android
+        );
+        assert_eq!(candidates(defaults, supported, None, None, &[]), defaults);
+        assert_eq!(
+            candidates(defaults, supported, None, Some(Backend::Gl), &[]),
+            expected
+        );
+        assert_eq!(
+            candidates(defaults, supported, Some(&[Backend::Gl]), None, &[]),
+            expected
         );
     }
 }

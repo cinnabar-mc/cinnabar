@@ -237,10 +237,12 @@ fn dropped_and_framed_shields_keep_the_authored_model() {
         identifier: assets::gui_item::SHIELD_IDENTIFIER.into(),
         metadata: 0,
         shield_pattern: None,
+        trim: None,
         potted_block: None,
         carried_block: None,
         allow_block_models: true,
         world_from_item: render_model::item_frame_item_transform([0; 3], 2, 0.0),
+        world_from_block: None,
         light: None,
     };
     let model = DroppedItemPublisher::placement_model(
@@ -353,10 +355,12 @@ fn refused_world_shield_retains_patterns_and_plain_icon_fallbacks() {
             identifier: assets::gui_item::SHIELD_IDENTIFIER.into(),
             metadata: 0,
             shield_pattern: views[0].item.shield_pattern.clone(),
+            trim: None,
             potted_block: None,
             carried_block: None,
             allow_block_models: true,
             world_from_item: render_model::item_frame_item_transform([0; 3], 2, 0.0),
+            world_from_block: None,
             light: None,
         };
         let framed = DroppedItemPublisher::placement_model(

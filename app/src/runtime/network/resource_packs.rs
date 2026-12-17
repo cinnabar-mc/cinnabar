@@ -35,7 +35,11 @@ pub struct PackApplication {
     /// Inert metadata only; accepting a pack does not authorize execution.
     pub(crate) extension_marker: Option<Arc<[u8]>>,
     pub(crate) admission: PackAdmission,
+    /// The server's own layers; a join compiles the player's packs into `admission` too.
+    pub(super) server: PackAdmission,
     pub(super) inputs: Arc<pack_runtime::PackInputs>,
+    /// Graphics mode used to resolve this application's materials.
+    pub(super) fancy_graphics: bool,
     pub(crate) server_lang: Option<Arc<assets::ServerLangOverlay>>,
     pub(crate) block_overlay: Option<Arc<CompiledBlockOverlay>>,
     pub(crate) item_icons: Option<Arc<SessionIcons>>,
@@ -63,7 +67,9 @@ impl Default for PackApplication {
             terrain_identity: [0; 32],
             extension_marker: None,
             admission: PackAdmission::None,
+            server: PackAdmission::None,
             inputs: Arc::default(),
+            fancy_graphics: pack_runtime::graphics::fancy_graphics(),
             server_lang: None,
             block_overlay: None,
             item_icons: None,
@@ -130,11 +136,13 @@ impl PackApplication {
 #[cfg(test)]
 use pack_runtime::required_packs_applied;
 
-/// The carrier snapshots a join's presentation is prepared over on the session worker.
+/// The carrier snapshots and player packs a join is prepared over on the session worker.
 #[derive(Clone, Copy, Default)]
 pub(super) struct JoinBases<'a> {
     pub(super) actor_artwork: Option<&'a render_model::ActorArtworkPages>,
     pub(super) ui_catalog: Option<&'a Arc<json_ui::Catalog>>,
+    /// The player's active packs, which lie below the server's.
+    pub(super) globals: Option<&'a resource_pack::ValidatedPackStack>,
 }
 
 /// Prepares a validated join on idle world cores, reusing an equivalent recent stack.
@@ -150,7 +158,7 @@ pub(super) fn prepare_join(
         profile.run(|| prepare_join_with(&reuse::LATEST, preparation, game_data, cancelled, bases))
     };
     #[cfg(not(target_arch = "wasm32"))]
-    if preparation.has_packs() {
+    if preparation.has_packs() || bases.globals.is_some_and(|stack| !stack.packs().is_empty()) {
         return chunk_pipeline::on_idle_world_cores(prepare);
     }
     prepare()
@@ -165,21 +173,47 @@ fn prepare_join_with(
     bases: JoinBases<'_>,
 ) -> Option<Result<PackApplication, pack_runtime::RequiredPackRejected>> {
     let environment = reuse::CompileEnvironment::current();
+    let server = match &preparation.admission {
+        PackAdmission::None => resource_pack::validate_handoff(Default::default()),
+        PackAdmission::Validated(stack) => Arc::clone(stack),
+    };
+    // Packs that together exceed the stack bounds are left to the reload, which reports it.
+    let stack = bases
+        .globals
+        .and_then(|globals| resource_pack::ValidatedPackStack::compose(globals, &server).ok())
+        .map_or_else(|| Arc::clone(&server), Arc::new);
+    let composed = !Arc::ptr_eq(&stack, &server);
     let packs = preparation.prepare_application(
-        |preparation| match &preparation.admission {
-            PackAdmission::None => Some(PackApplication {
-                inputs: Arc::clone(&preparation.inputs),
-                ..Default::default()
-            }),
-            PackAdmission::Validated(stack) => reuse::compile_reusing(
-                kept,
-                Arc::clone(stack),
-                Arc::clone(&preparation.inputs),
-                &environment,
-                cancelled,
-            ),
+        |preparation| {
+            let inputs = Arc::clone(&preparation.inputs);
+            if stack.packs().is_empty() && stack.rejections().is_empty() {
+                return Some(PackApplication {
+                    inputs,
+                    ..Default::default()
+                });
+            }
+            reuse::compile_reusing(kept, Arc::clone(&stack), inputs, &environment, cancelled)
         },
         |packs| {
+            // A reused compile holds its own copy of the server's archives; keep only that one.
+            packs.server = match &packs.admission {
+                PackAdmission::Validated(compiled)
+                    if composed && !Arc::ptr_eq(compiled, &stack) =>
+                {
+                    PackAdmission::Validated(Arc::new(compiled.top_layers_of(&server)))
+                }
+                _ if composed => preparation.admission.clone(),
+                admission => admission.clone(),
+            };
+            // Only the server may offer an experience or declare entity property defaults.
+            let view = LayeredPackView::new(server);
+            packs.extension_marker = view
+                .read_capped(
+                    server_experience::policy::MARKER_PATH,
+                    server_experience::policy::MAX_MARKER_BYTES as u64,
+                )
+                .map(Arc::from);
+            packs.property_defaults = super::entity_pack::pack_property_defaults(&view);
             packs.item_components =
                 client_ui::ui_runtime::item_facts::SessionItemComponents::from_game_data(game_data);
         },
@@ -298,7 +332,7 @@ fn compile_application(
     stack: Arc<resource_pack::ValidatedPackStack>,
     inputs: Arc<pack_runtime::PackInputs>,
     previous: Option<&PackApplication>,
-    changes: pack_runtime::reload_diff::Changes,
+    mut changes: pack_runtime::reload_diff::Changes,
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Option<PackApplication> {
     use pack_runtime::reload_diff::{Subscriber, compile_part};
@@ -316,7 +350,13 @@ fn compile_application(
         );
     }
     let max_layers = overlay_texture_layer_limit();
-    let view = LayeredPackView::new(Arc::clone(&stack));
+    // Read once, so every block and icon compile and its cache key agree.
+    let fancy_graphics = pack_runtime::graphics::fancy_graphics();
+    if previous.is_some_and(|old| old.fancy_graphics != fancy_graphics) {
+        changes.blocks = true;
+        changes.icons = true;
+        changes.entities = true;
+    }
     let fingerprint = stack.fingerprint();
     let (mut blocks, mut icons, mut language, mut glyphs) = (None, None, None, None);
     let (mut entities, mut artwork, mut ui, mut sounds) = (None, None, None, None);
@@ -366,6 +406,7 @@ fn compile_application(
                         custom_blocks,
                         hashed_block_ids,
                         max_layers,
+                        fancy_graphics,
                         || {
                             super::block_overlay::compile_block_overlay_with_textures(
                                 view,
@@ -375,6 +416,7 @@ fn compile_application(
                                 max_layers,
                                 base_world_assets(),
                                 Some(&textures),
+                                fancy_graphics,
                             )
                             .map(Arc::new)
                         },
@@ -393,7 +435,7 @@ fn compile_application(
                 changes.icons || changes.blocks,
                 previous.and_then(|old| old.item_icons.clone()),
                 icon_keys,
-                disk_cache::icon_key(&stack, &inputs, max_layers),
+                disk_cache::icon_key(&stack, &inputs, max_layers, fancy_graphics),
                 |view| {
                     let item_overlay = super::block_overlay::compile_block_item_overlay(
                         view,
@@ -402,6 +444,7 @@ fn compile_application(
                         max_layers,
                         base_world_assets(),
                         Some(&textures),
+                        fancy_graphics,
                     );
                     let grass = super::item_icons::carried_grass_tint(
                         view,
@@ -556,27 +599,17 @@ fn compile_application(
         return None;
     }
     #[cfg(feature = "developer-control")]
-    capture::write(&view, server_ui.as_deref());
-    // Whole-stack facts read every layer, so they carry over only from identical contents.
-    let (extension_marker, property_defaults) = match previous {
-        Some(old) if !changes.contents => {
-            (old.extension_marker.clone(), old.property_defaults.clone())
-        }
-        _ => (
-            view.read_capped(
-                server_experience::policy::MARKER_PATH,
-                server_experience::policy::MAX_MARKER_BYTES as u64,
-            )
-            .map(Arc::from),
-            super::entity_pack::pack_property_defaults(&view),
-        ),
-    };
+    capture::write(
+        &LayeredPackView::new(Arc::clone(&stack)),
+        server_ui.as_deref(),
+    );
     Some(PackApplication {
         registries: None,
-        extension_marker,
-        property_defaults,
+        extension_marker: None,
+        property_defaults: Vec::new(),
         prepared_actor_artwork: previous.and_then(|old| old.prepared_actor_artwork.clone()),
         inputs,
+        fancy_graphics,
         server_lang,
         item_icons,
         item_components: None,
@@ -587,6 +620,7 @@ fn compile_application(
         server_ui,
         server_sounds,
         aim_assist_textures,
+        server: PackAdmission::Validated(Arc::clone(&stack)),
         admission: PackAdmission::Validated(stack),
         block_overlay,
         dependencies: Arc::new(dependencies),
@@ -745,6 +779,8 @@ struct CachedOverlay {
     readers: Vec<[u8; 32]>,
     hashed: bool,
     max_layers: u32,
+    /// The graphics mode material bindings resolved their bases through.
+    fancy_graphics: bool,
     blocks: protocol::CustomBlocks,
     /// Weak, so an overlay outlives its session only while a kept stack owns it; `None` when the
     /// stack compiled no blocks.
@@ -776,6 +812,7 @@ fn cached_block_overlay(
     blocks: &protocol::CustomBlocks,
     hashed: bool,
     max_layers: u32,
+    fancy_graphics: bool,
     compile: impl FnOnce() -> Option<Arc<CompiledBlockOverlay>>,
 ) -> Option<Arc<CompiledBlockOverlay>> {
     let readers: Vec<_> = view
@@ -791,6 +828,7 @@ fn cached_block_overlay(
     if let Some(index) = cache.iter().position(|cached| {
         cached.hashed == hashed
             && cached.max_layers == max_layers
+            && cached.fancy_graphics == fancy_graphics
             && cached.stack == *fingerprint
             && cached.readers == readers
             && cached.blocks == *blocks
@@ -807,7 +845,7 @@ fn cached_block_overlay(
     }
     let overlay = disk_cache::compile(
         view,
-        disk_cache::block_key(view.stack(), blocks, hashed, max_layers),
+        disk_cache::block_key(view.stack(), blocks, hashed, max_layers, fancy_graphics),
         compile,
     );
     cache.push_front(CachedOverlay {
@@ -818,6 +856,7 @@ fn cached_block_overlay(
         readers,
         hashed,
         max_layers,
+        fancy_graphics,
         blocks: blocks.clone(),
         overlay: overlay.as_ref().map(Arc::downgrade),
     });

@@ -212,18 +212,22 @@ fn pillar_mapping_retains_uv_rotation_independently_of_the_original_scalar_bindi
         .unwrap();
         let source = &keys.block_sources()[0];
         for face in BlockFace::ALL {
-            assert!(
-                !pack_compile_input::pack::resolve_texture_key(&pack.blocks, &record, face)
-                    .rotate_uv
+            assert_eq!(
+                pack_compile_input::pack::resolve_texture_key(&pack.blocks, &record, face)
+                    .uv_rotation,
+                0
             );
             assert_eq!(
-                source.source_rotations[face as usize],
+                u32::from(source.source_rotations[face as usize]),
                 pack_compile_input::pack::resolve_texture_key(&per_face.blocks, &record, face)
-                    .rotate_uv
+                    .uv_rotation
             );
         }
         assert_eq!(
-            source.source_rotations.iter().any(|&rotate| rotate),
+            source
+                .source_rotations
+                .iter()
+                .any(|&rotation| rotation != 0),
             axis != "y"
         );
     }
@@ -258,6 +262,26 @@ fn fixed_atlas_tint_is_retained_only_on_the_baked_material_copy() {
     assert_eq!(keys.material_source(1).unwrap().baked_tint, None);
     assert_eq!(keys.material_source(2).unwrap().baked_tint, Some(tint));
     assert_eq!(keys.material_source(3).unwrap().baked_tint, Some(tint));
+}
+
+#[test]
+fn extensionless_terrain_raster_retains_its_dimensions() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("textures")).unwrap();
+    image::RgbaImage::new(16, 16)
+        .save_with_format(root.path().join("textures/world"), image::ImageFormat::Png)
+        .unwrap();
+    let keys = retain(
+        MaterialKeys::default(),
+        (&pack(false), root.path()),
+        &BTreeMap::new(),
+        &[Material::unvaried()],
+        (&[], &[]),
+        &[(0, "world".into())],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(keys.raster_size("textures/world"), Some([16, 16]));
 }
 
 #[test]

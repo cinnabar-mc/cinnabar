@@ -8,6 +8,7 @@ use bevy::{
 };
 use ui::DpiScale;
 
+use super::mode::MenuInputMode;
 use super::*;
 use client_ui::ui_runtime::UiRuntime;
 use launcher::menu::settings_options::SettingId;
@@ -178,6 +179,66 @@ fn accessibility_fixture() -> (App, Entity, SettingId, i32, ui::UiRect) {
         .menu_action_bounds(MenuAction::SettingsOption(option.index() as u16, 1 - value))
         .unwrap();
     (app, window, option, value, bounds)
+}
+
+/// A row scrolled out from under a finger publishes no track, but its thumb stays held.
+#[test]
+fn a_touched_slider_stays_held_while_its_row_is_scrolled_out_of_view() {
+    let (mut app, window, ..) = accessibility_fixture();
+    let index = SettingId::MaxFramerate.index() as u16;
+    let option = &SETTINGS_OPTIONS[usize::from(index)];
+    let value = (option.min + option.max) / 2 / option.step * option.step;
+    let action = MenuAction::SettingsOption(index, value);
+    {
+        let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
+        menu.activate(MenuAction::SettingsSection(
+            launcher::menu::settings_sections::SettingSection::Video
+                .definition()
+                .index,
+        ));
+        menu.set_option(index, value);
+    }
+    build(&mut app);
+    let pane = UiPoint::new(PHYSICAL[0] as f32 * 0.75, PHYSICAL[1] as f32 * 0.6).unwrap();
+    let scroll = |app: &mut App, notches| {
+        assert!(
+            app.world_mut()
+                .resource_mut::<UiPresentationResource>()
+                .scroll_menu(pane, notches, false)
+        );
+        build(app);
+    };
+    let bounds = |app: &App| {
+        app.world()
+            .resource::<UiPresentationResource>()
+            .menu_action_bounds(action)
+    };
+    let held = |app: &App| app.world().resource::<MenuRuntime>().settings_slider_held();
+    let shown = (0..64)
+        .find_map(|_| {
+            bounds(&app).or_else(|| {
+                scroll(&mut app, -2.0);
+                None
+            })
+        })
+        .expect("scrolling shows the frame-rate slider");
+    let thumb = Vec2::new(
+        (shown.min().x() + shown.max().x()) * 0.5,
+        (shown.min().y() + shown.max().y()) * 0.5,
+    );
+    touch(&mut app, window, thumb, TouchPhase::Started);
+    assert!(held(&app));
+    for notches in [-1000.0, 1000.0] {
+        scroll(&mut app, notches);
+        if bounds(&app).is_none() {
+            break;
+        }
+    }
+    assert!(bounds(&app).is_none(), "the row leaves the viewport");
+    app.update();
+    assert!(held(&app), "the finger still holds the thumb");
+    touch(&mut app, window, thumb, TouchPhase::Ended);
+    assert!(!held(&app));
 }
 
 /// Retained focus can reject input even while the window remains focused.

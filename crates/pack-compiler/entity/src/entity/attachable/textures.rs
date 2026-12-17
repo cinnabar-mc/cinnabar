@@ -1,6 +1,7 @@
 //! Every frame referenced by an attachable's compiled render controllers, not just standby.
 
 use pack_compile_input::source::read_bounded_source;
+use pack_compile_input::texture_path::detect_image_format;
 
 use super::invalid;
 use assets::{
@@ -77,6 +78,16 @@ pub(super) fn compile_texture_identifiers_with_priorities(
         .map(str::to_owned)
         .chain(assets::entity::shared_equipment_textures().map(str::to_owned))
         .chain(assets::item::shield::pattern_paths())
+        .chain(sources.iter().filter_map(|source| {
+            source
+                .path
+                .strip_prefix(assets::item::trim::TEXTURE_DIRECTORY)?;
+            let path = source
+                .path
+                .strip_suffix(".png")
+                .or_else(|| source.path.strip_suffix(".tga"))?;
+            (!path.ends_with("_mers")).then(|| path.to_owned())
+        }))
         .collect();
     let mut seen = std::collections::HashSet::new();
     let mut ordered = Vec::with_capacity(priorities.len() + identifiers.len());
@@ -103,17 +114,12 @@ pub(super) fn compile_texture_identifiers_with_priorities(
         let Some(source) = ["png", "tga"].into_iter().find_map(|extension| {
             by_path
                 .get(format!("{identifier}.{extension}").as_str())
-                .map(|source| (*source, extension))
+                .copied()
         }) else {
             continue;
         };
-        let (source, extension) = source;
         let bytes = read(source)?;
-        let format = if extension == "png" {
-            ImageFormat::Png
-        } else {
-            ImageFormat::Tga
-        };
+        let format = detect_image_format(&bytes);
         let (width, height, rgba8) = match decode_raster(&bytes, format, pixel_budget - pixel_bytes)
         {
             Ok(raster) => raster,
@@ -296,6 +302,27 @@ mod tests {
     }
 
     #[test]
+    fn png_pixels_in_a_tga_equipment_source_decode_by_content() {
+        let raster = png(2, 2);
+        let sources = [EntityAssetSource {
+            path: "textures/models/wearable/vest_6b3.tga".into(),
+            source_bytes: raster.len() as u32,
+            source_sha256: [0; 32],
+        }];
+        let textures = compile_texture_identifiers_with(
+            &sources,
+            vec!["textures/models/wearable/vest_6b3"],
+            &mut |_| Ok(raster.clone()),
+        )
+        .unwrap();
+        assert_eq!(textures.len(), 1);
+        assert_eq!(
+            textures[0].identifier.as_ref(),
+            "textures/models/wearable/vest_6b3"
+        );
+    }
+
+    #[test]
     fn equipment_texture_decoder_refuses_an_image_past_remaining_pixel_budget() {
         let image = png(2, 2);
         assert_eq!(
@@ -308,6 +335,37 @@ mod tests {
         assert_eq!(
             decode_raster(b"not an image", ImageFormat::Png, 16).unwrap_err(),
             EquipmentRasterRefusal::Undecodable
+        );
+    }
+
+    #[test]
+    fn trim_patterns_and_palettes_are_kept_without_a_render_controller_reference() {
+        let raster = png(2, 1);
+        let sources = [
+            "textures/trims/sentry.png",
+            "textures/trims/color_palettes/gold.png",
+            "textures/trims/items/chestplate_trim.png",
+            "textures/trims/sentry_mers.tga",
+        ]
+        .map(|path| EntityAssetSource {
+            path: path.into(),
+            source_bytes: raster.len() as u32,
+            source_sha256: [0; 32],
+        });
+        let textures =
+            compile_texture_identifiers_with(&sources, Vec::new(), &mut |_| Ok(raster.clone()))
+                .unwrap();
+        let paths: Vec<_> = textures
+            .iter()
+            .map(|texture| texture.identifier.as_ref())
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                "textures/trims/color_palettes/gold",
+                "textures/trims/items/chestplate_trim",
+                "textures/trims/sentry"
+            ]
         );
     }
 

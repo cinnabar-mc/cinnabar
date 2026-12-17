@@ -242,7 +242,9 @@ impl FullViewTeleportTracker {
                 }
                 false
             }
-            protocol::WorldEvent::MovePlayer(movement) if self.pending.is_none() => {
+            protocol::WorldEvent::MovePlayer(movement)
+                if self.pending.is_none() && !movement.mode.is_rotation_only() =>
+            {
                 if self.local_player_runtime_id != Some(movement.runtime_id) {
                     return false;
                 }

@@ -24,7 +24,9 @@ glyph edges to device pixels; face rasters draw filtered at their semantic size.
 No game fonts are read by the client.
 
 Five and Five Bold are registered as optional OreUI roles for future screens. Build them with
-`make font-five-assets` and `make font-five-bold-assets`. Regenerate the reviewed faces using
+`make font-five-assets` and `make font-five-bold-assets`. JSON-UI `font_type: "smooth"` labels
+use the optional Noto Sans face (`make font-smooth-assets`), then pack sheet glyphs and Sans; without it
+they keep the default font. Regenerate the reviewed faces using
 Python 3.14, numpy, scipy and fontTools:
 
 ```sh
@@ -93,9 +95,12 @@ use a generic label. Terrain and dimension cards use a neutral edge and shadow. 
 treatment. Unknown progress uses the OreUI
 cube loader; pack downloads show their actual completion fraction. Pause has no decorative green
 stripe above its logo.
-OreUI controls play no click sound, at the owner's request; see `plan.md` for the open vanilla
-question. JSON-UI and container screens play the sounds their controls declare. Other authored
-interface feedback and gameplay sounds keep their existing playback path.
+OreUI buttons, toggles, links and dropdowns play vanilla's `random.click` at volume and pitch 1;
+sliders and text fields stay silent. The sound follows the theme's timing: a primary mouse button
+going down, a keyboard or gamepad selection, a finger resting 150 ms or a tap completing sooner.
+Disabled controls have no target and stay silent. JSON-UI and container screens play the sounds
+their controls declare. Other authored interface feedback and gameplay sounds keep their existing
+playback path.
 
 The owner-requested home layout places the shipped logo above the Play and interactive character
 panels. Servers and Settings are secondary; Realms remains a quiet text action. Compact utility buttons group account, friends, inbox and quit below the panels.

@@ -33,7 +33,11 @@ pub(in crate::chunk) fn queue_chunks(
     mut pipeline: ResMut<ChunkPipeline>,
     mut opaque_phases: ResMut<ViewBinnedRenderPhases<Opaque3d>>,
     draw_functions: Res<DrawFunctions<Opaque3d>>,
-    (render_adapter, render_device): (Res<RenderAdapter>, Res<RenderDevice>),
+    (render_adapter, adapter_info, render_device): (
+        Res<RenderAdapter>,
+        Res<RenderAdapterInfo>,
+        Res<RenderDevice>,
+    ),
     views: Query<ChunkViewQuery>,
     instances: Query<(Entity, &ChunkRenderInstance)>,
     allocations: Query<&GpuChunkAllocation>,
@@ -42,7 +46,11 @@ pub(in crate::chunk) fn queue_chunks(
         ResMut<RetainedTerrainBatches>,
         ResMut<pipeline::units::TerrainUnitBatches>,
     ),
-    biome_tints: Res<ChunkBiomeTints>,
+    (biome_tints, textures, gpu_tints): (
+        Res<ChunkBiomeTints>,
+        Res<ChunkGpuTextureAssets>,
+        Res<ChunkGpuBiomeTints>,
+    ),
     mut model_witness_resources: ParamSet<(
         Res<PresentedFrameGate>,
         Res<ModelWitnessRequest>,
@@ -72,8 +80,8 @@ pub(in crate::chunk) fn queue_chunks(
     let draw_mode = select_chunk_draw_mode(
         render_adapter.get_downlevel_capabilities().flags,
         render_device.features(),
-        Backends::from(render_adapter.get_info().backend),
-        direct_draws_required(&render_adapter.get_info()),
+        Backends::from(adapter_info.backend),
+        direct_draws_required(&adapter_info),
     );
     let diagnostic_timer = probes
         .profiler
@@ -195,6 +203,25 @@ pub(in crate::chunk) fn queue_chunks(
             }),
     );
     let frame_probe = &frame_probe.scope();
+    let tint_cache = pipeline.tint_cache
+        && textures
+            .prepared
+            .as_ref()
+            .zip(gpu_tints.prepared.as_ref())
+            .is_some_and(|(textures, tints)| {
+                arena.tint_cache.covers(
+                    arena.quad_capacity,
+                    tints.identity,
+                    &gpu::tint_cache::BakeSources {
+                        quads: &arena.quad_buffer,
+                        origins: &arena.origin_buffer,
+                        materials: &textures.material_buffer,
+                        biome_records: &arena.biome_buffer,
+                        biome_tints: &tints.buffer,
+                        query_tables: &tints.query_tables,
+                    },
+                )
+            });
     for (view_entity, view_main_entity, view, visible_entities, msaa, enhanced, extracted_camera) in
         &views
     {
@@ -208,6 +235,12 @@ pub(in crate::chunk) fn queue_chunks(
             msaa: *msaa,
             hdr: extracted_camera.hdr,
             enhanced: enhanced.is_some(),
+            tint_cache,
+        };
+        // Model and liquid programs never read the cache and keep one pipeline either way.
+        let plain_key = ChunkPipelineKey {
+            tint_cache: false,
+            ..key
         };
         let Ok(pipeline_id) = pipeline.variants.specialize(&pipeline_cache, key) else {
             continue;
@@ -215,12 +248,15 @@ pub(in crate::chunk) fn queue_chunks(
         let Ok(solid_pipeline_id) = pipeline.solid_variants.specialize(&pipeline_cache, key) else {
             continue;
         };
-        let Ok(model_pipeline_id) = pipeline.model_variants.specialize(&pipeline_cache, key) else {
+        let Ok(model_pipeline_id) = pipeline
+            .model_variants
+            .specialize(&pipeline_cache, plain_key)
+        else {
             continue;
         };
         let Ok(depth_liquid_pipeline_id) = pipeline
             .depth_liquid_variants
-            .specialize(&pipeline_cache, key)
+            .specialize(&pipeline_cache, plain_key)
         else {
             continue;
         };
@@ -278,6 +314,21 @@ pub(in crate::chunk) fn queue_chunks(
             }
             // Retain CPU commands and their buffer offsets without queueing their draws.
             indirect_views.push(view_entity);
+            // Depth ignores tint. Even the fallback binding can use the cheaper cached shader.
+            let early_solid = if raster && pipeline.tint_cache && !key.tint_cache {
+                let Ok(id) = pipeline.solid_variants.specialize(
+                    &pipeline_cache,
+                    ChunkPipelineKey {
+                        tint_cache: true,
+                        ..key
+                    },
+                ) else {
+                    continue;
+                };
+                id
+            } else {
+                solid_pipeline_id
+            };
             let pipelines = [
                 solid_pipeline_id,
                 pipeline_id,
@@ -291,7 +342,7 @@ pub(in crate::chunk) fn queue_chunks(
                     continue;
                 }
                 let pipeline = if raster {
-                    gpu_culling.raster_depth_pipeline(&pipeline_cache, pipeline)
+                    gpu_culling.raster_depth_pipeline(&pipeline_cache, early_solid)
                 } else {
                     pipeline
                 };
@@ -415,10 +466,17 @@ pub(in crate::chunk) fn queue_chunks(
                 draw_functions.id::<pipeline::units::commands::DrawTerrainUnits<2>>(),
                 draw_functions.id::<pipeline::units::commands::DrawTerrainUnits<3>>(),
             ];
-            let [Ok(solid), Ok(cutout), Ok(model), Ok(liquid)] = pipeline
-                .unit_variants
-                .each_mut()
-                .map(|variants| variants.specialize(&pipeline_cache, key))
+            // The solid and cutout streams are cube programs; model and liquid are not.
+            let Ok(solid) = pipeline.unit_variants[0].specialize(&pipeline_cache, key) else {
+                continue;
+            };
+            let Ok(cutout) = pipeline.unit_variants[1].specialize(&pipeline_cache, key) else {
+                continue;
+            };
+            let Ok(model) = pipeline.unit_variants[2].specialize(&pipeline_cache, plain_key) else {
+                continue;
+            };
+            let Ok(liquid) = pipeline.unit_variants[3].specialize(&pipeline_cache, plain_key)
             else {
                 continue;
             };
@@ -604,8 +662,11 @@ pub(in crate::chunk) fn queue_transparent_chunks(
     mut pipeline: ResMut<ChunkPipeline>,
     mut transparent_phases: ResMut<ViewSortedRenderPhases<Transparent3d>>,
     draw_functions: Res<DrawFunctions<Transparent3d>>,
-    render_adapter: Res<RenderAdapter>,
-    render_device: Res<RenderDevice>,
+    (render_adapter, adapter_info, render_device): (
+        Res<RenderAdapter>,
+        Res<RenderAdapterInfo>,
+        Res<RenderDevice>,
+    ),
     views: Query<ChunkViewQuery>,
     allocations: Query<&GpuChunkAllocation>,
     runtime: Res<TransparentSortRuntime>,
@@ -630,8 +691,8 @@ pub(in crate::chunk) fn queue_transparent_chunks(
     let draw_mode = select_chunk_draw_mode(
         render_adapter.get_downlevel_capabilities().flags,
         render_device.features(),
-        Backends::from(render_adapter.get_info().backend),
-        direct_draws_required(&render_adapter.get_info()),
+        Backends::from(adapter_info.backend),
+        direct_draws_required(&adapter_info),
     );
     if draw_mode == ChunkDrawMode::Unsupported {
         return;
@@ -654,6 +715,8 @@ pub(in crate::chunk) fn queue_transparent_chunks(
             msaa: *msaa,
             hdr: extracted_camera.hdr,
             enhanced: enhanced.is_some(),
+            // The transparent program never reads the tint cache.
+            tint_cache: false,
         };
         let rangefinder = view.rangefinder3d();
         let Ok(pipeline_id) = pipeline

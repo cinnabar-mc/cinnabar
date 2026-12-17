@@ -2,7 +2,7 @@
 use super::{super::UiPresentationRuntime, live_player::ModelGeometry};
 use actor_animation::{
     AttachableAnimationInput,
-    attachment::{compose_parent, parent_for_root},
+    attachment::{OwnerSkeleton, compose_parent, parent_for_root},
 };
 use render_model::{ActorRigGeometry, EntityRigId, UiTexturePage};
 use std::sync::Arc;
@@ -10,7 +10,7 @@ use ui::IconRef;
 
 #[derive(Default)]
 pub(in super::super) struct LiveEquipment {
-    pub(super) input: Option<AttachableAnimationInput<'static>>,
+    pub(in super::super) input: Option<AttachableAnimationInput<'static>>,
     /// A successful inactive draw suppresses the ordinary preview fallback.
     pub(super) hands: [Option<Vec<HeldLayer>>; 2],
     pub(in super::super) pages: Vec<UiTexturePage>,
@@ -50,7 +50,11 @@ impl UiPresentationRuntime {
             let item = hands[hand].as_ref()?;
             let local = local?;
             let actor = local.actor()?;
-            let rig = local.ui_rig()?;
+            // The preview draws only the body, so roots bind to and follow its bones alone.
+            let rig = actor_animation::ActorRigSnapshot {
+                render: &[],
+                ..local.ui_rig()?
+            };
             let enchantment = [(
                 assets::entity::EngineVariable::IsEnchanted.name(),
                 f32::from(item.glint.unwrap_or(false)),
@@ -83,6 +87,17 @@ impl UiPresentationRuntime {
                 &mut budget,
             )?;
             if selected.from_pack && !self.player_preview_gear.show_custom_item_models {
+                return None;
+            }
+            // A held helmet draws as its item, not as the armor it would be when worn. A
+            // declared wearable slot makes the model armor, as it does in the world.
+            let wearable = self.gui_models.trim_icons.wearable_slot(&item.identifier);
+            if !selected
+                .binding
+                .category
+                .with_wearable_slot(wearable)
+                .draws_in_hand()
+            {
                 return None;
             }
             let assets = self
@@ -153,9 +168,7 @@ impl UiPresentationRuntime {
                     .map(|(index, bone)| {
                         compose_parent(
                             parent_for_root(
-                                &live.bones,
-                                &live.bones,
-                                rig.bone_names,
+                                OwnerSkeleton::body(&live.bones, &live.bones, rig.bone_names),
                                 input,
                                 evaluated.bone_parent(geometry, index)?,
                                 scale,

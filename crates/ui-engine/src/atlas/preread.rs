@@ -28,22 +28,37 @@ impl std::fmt::Debug for PrereadTextures {
 }
 
 impl PrereadTextures {
-    /// Reads `keys` from `view` as an atlas over it reads them on first use.
+    /// Reads `keys` from `view` under the spelling an atlas over it looks up on first use.
     pub fn read(view: &resource_pack::LayeredPackView, keys: &BTreeSet<String>) -> Self {
+        let keys: BTreeSet<&str> = keys
+            .iter()
+            .map(|key| super::gui_sheet::canonical_key(key))
+            .collect();
         let pack = PackTextures::index(view.clone());
         let frames = FrameSidecars::new(&[], Some(view.clone()));
+        let mut images: BTreeMap<String, Option<Source>> = keys
+            .iter()
+            .map(|&key| (key.to_owned(), pack.read_image(key)))
+            .collect();
+        if pack.images.contains_key(super::gui_sheet::KEY)
+            && keys.iter().any(|key| {
+                assets::HudTextureRole::is_hotbar_texture_key(key)
+                    && !pack.images.contains_key(*key)
+            })
+        {
+            images
+                .entry(super::gui_sheet::KEY.to_owned())
+                .or_insert_with(|| pack.read_image(super::gui_sheet::KEY));
+        }
         Self {
-            images: keys
-                .iter()
-                .map(|key| (key.clone(), pack.read_image(key)))
-                .collect(),
+            images,
             sidecars: keys
                 .iter()
-                .map(|key| (key.clone(), pack.sidecar(key)))
+                .map(|&key| (key.to_owned(), pack.sidecar(key)))
                 .collect(),
             frames: keys
                 .iter()
-                .filter_map(|key| Some((key.clone(), frames.get(key)?)))
+                .filter_map(|&key| Some((key.to_owned(), frames.get(key, true)?)))
                 .collect(),
         }
     }

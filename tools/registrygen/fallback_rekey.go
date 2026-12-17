@@ -11,12 +11,12 @@ import (
 	"strings"
 )
 
-// The protocol-2225 fallback rekey re-keys the provisional vanilla-fallback
-// identity table from protocol-1001 network hashes to protocol-2225 network
+// The protocol-2259 fallback rekey re-keys the provisional vanilla-fallback
+// identity table from protocol-1001 network hashes to protocol-2259 network
 // hashes without touching any visual payload. Entries join across the two
 // checked-in registries by the exact canonical name+state key the projection
 // pipeline uses, every entry must carry the identity fingerprint its joined
-// record derives, and an entry landing on a cinnabar:reserved v2225 record is
+// record derives, and an entry landing on a cinnabar:reserved v2259 record is
 // defensively excluded and counted. Network hashes are content-derived from
 // the canonical identity, so a vanilla identity that survives a protocol bump
 // keeps its hash while a genuinely re-keyed one moves; joining through the
@@ -65,7 +65,7 @@ type fallbackRekeyStats struct {
 }
 
 // rekeyedFallbackEntry is one emitted inventory row keyed by its new
-// protocol-2225 network hash with the source payload preserved verbatim.
+// protocol-2259 network hash with the source payload preserved verbatim.
 type rekeyedFallbackEntry struct {
 	networkHash uint32
 	bytes       [fallbackEntryBytes]byte
@@ -181,11 +181,11 @@ func writeRekeyedFallback(inputPath, legacyBREGPath, newBREGPath, outputPath, ma
 	if err != nil {
 		return fallbackRekeyStats{}, err
 	}
-	_, currentRecords, err := decodeBREGRecords(currentBytes, v2225BlockProtocol)
+	_, currentRecords, err := decodeBREGRecords(currentBytes, v2259BlockProtocol)
 	if err != nil {
 		return fallbackRekeyStats{}, err
 	}
-	sourceRecords, err := v2225SourceRecords()
+	sourceRecords, err := v2259SourceRecords()
 	if err != nil {
 		return fallbackRekeyStats{}, err
 	}
@@ -208,7 +208,7 @@ func writeRekeyedFallback(inputPath, legacyBREGPath, newBREGPath, outputPath, ma
 	}
 	manifest := vanillaFallbackSourceManifest{
 		Schema:              fallbackRekeySchema,
-		Protocol:            v2225BlockProtocol,
+		Protocol:            v2259BlockProtocol,
 		States:              stats.OutputEntries,
 		Names:               stats.DistinctNames,
 		ZeroVolumeEnvelopes: stats.ZeroVolume,
@@ -275,7 +275,7 @@ func reservedFallbackKeys(current, source []Record) (map[string]struct{}, error)
 		if original.SequentialID != record.SequentialID {
 			return nil, fmt.Errorf("reserved fallback record %d does not match its source", record.SequentialID)
 		}
-		reduced, err := v2225ReducedState(original.StateJSON)
+		reduced, err := v2259ReducedState(original.Name, original.StateJSON)
 		if err != nil {
 			return nil, err
 		}
@@ -285,7 +285,7 @@ func reservedFallbackKeys(current, source []Record) (map[string]struct{}, error)
 	return keys, nil
 }
 
-// rekeyFallbackInventory rewrites every input entry under its protocol-2225
+// rekeyFallbackInventory rewrites every input entry under its protocol-2259
 // network hash. It fails closed naming each entry whose stored fingerprint
 // disagrees with its joined identity, or whose legacy or current identity is
 // unmatched, and excludes entries that land on reserved records while counting
@@ -320,7 +320,7 @@ func rekeyFallbackInventory(input []byte, legacyRecords, currentRecords, sourceR
 		if record.Name == retailReservedName {
 			continue
 		}
-		reduced, err := v2225ReducedState(record.StateJSON)
+		reduced, err := v2259ReducedState(record.Name, record.StateJSON)
 		if err != nil {
 			return nil, fallbackRekeyStats{}, fmt.Errorf("current fallback BREG record %d: %w", record.SequentialID, err)
 		}

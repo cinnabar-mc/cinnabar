@@ -3,10 +3,10 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 
-use bedrock_protocol_1_26_60::enums::ItemVersion;
-use bedrock_protocol_1_26_60::packets::{ItemRegistry, StartGame};
-use bedrock_protocol_1_26_60::types::ItemData;
-use bedrock_protocol_1_26_60::wire;
+use bedrock_protocol_1_26_70::enums::ItemVersion;
+use bedrock_protocol_1_26_70::packets::{ItemRegistry, StartGame};
+use bedrock_protocol_1_26_70::types::ItemData;
+use bedrock_protocol_1_26_70::wire;
 
 use super::{MAX_ITEM_REGISTRY_ENTRIES, registry_properties::CANONICAL_EMPTY_COMPONENT_DATA};
 use crate::nbt_tree::{Nbt, read_root};
@@ -64,11 +64,14 @@ pub(crate) fn with_block_items<'a>(
 
 /// The item network ID of a definition's `vanilla_block_data.block_id`, if it declares a valid one.
 fn block_item_network_id(definition: &[u8]) -> Option<i16> {
-    let root = read_root(definition)?;
-    let Some(Nbt::Int(block_id)) = root.field("vanilla_block_data")?.field("block_id") else {
+    let document = read_root(definition)?;
+    let Some(Nbt::Int(block_id)) = document
+        .root()
+        .field("vanilla_block_data")?
+        .field("block_id")
+    else {
         return None;
     };
-    let block_id = *block_id;
     if block_id < 0 {
         return None;
     }
@@ -84,7 +87,7 @@ fn block_item_network_id(definition: &[u8]) -> Option<i16> {
 mod tests {
     use super::*;
     use crate::GameData;
-    use bedrock_protocol_1_26_60::types::ServerBlockProperty;
+    use bedrock_protocol_1_26_70::types::ServerBlockProperty;
 
     /// Network NBT for a definition that holds only `vanilla_block_data.block_id`.
     fn definition(block_id: i32) -> Vec<u8> {

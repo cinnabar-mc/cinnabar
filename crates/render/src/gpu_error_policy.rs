@@ -11,17 +11,38 @@ pub fn install_error_policy(app: &mut bevy::app::App) {
 
 /// The first terminal GPU failure; the app stops and shows the driver's report.
 #[derive(bevy::prelude::Resource, Default)]
-pub struct GpuFailure(Option<String>);
+pub struct GpuFailure {
+    first: Option<(ErrorType, String)>,
+    presentation_failed: bool,
+}
 
 impl GpuFailure {
     /// The driver's description once rendering cannot safely continue.
     pub fn message(&self) -> Option<&str> {
-        self.0.as_deref()
+        self.first
+            .as_ref()
+            .map(|(_, description)| description.as_str())
+    }
+
+    /// The category of the first failure.
+    pub fn kind(&self) -> Option<ErrorType> {
+        self.first.as_ref().map(|(kind, _)| *kind)
+    }
+
+    /// Whether the driver failed to present a submitted frame.
+    pub fn presentation_failed(&self) -> bool {
+        self.presentation_failed
+    }
+
+    /// Whether the first failure reported a lost device.
+    pub fn is_device_lost(&self) -> bool {
+        self.kind() == Some(ErrorType::DeviceLost)
     }
 
     /// Keeps the first failure; Bevy repeats a stopped renderer's error every frame.
-    pub fn record(&mut self, description: &str) {
-        self.0.get_or_insert_with(|| description.to_owned());
+    pub fn record(&mut self, kind: ErrorType, description: &str) {
+        self.first
+            .get_or_insert_with(|| (kind, description.to_owned()));
     }
 }
 
@@ -31,8 +52,20 @@ fn error_policy(
     main_world: &mut bevy::ecs::world::World,
     _render_world: &mut bevy::ecs::world::World,
 ) -> RenderErrorPolicy {
-    let failure = main_world.get_resource_or_init::<GpuFailure>();
+    let mut failure = main_world.get_resource_or_init::<GpuFailure>();
     if failure.message().is_none() {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use wgpu::wgc::present::SurfaceError;
+            failure.presentation_failed = matches!(
+                error
+                    .source
+                    .as_ref()
+                    .and_then(|source| source.source())
+                    .and_then(|cause| cause.downcast_ref::<SurfaceError>()),
+                Some(SurfaceError::Invalid)
+            );
+        }
         // The source can contain validation context absent from the short description.
         bevy::log::error!(target: "cinnabar::render", ?error, "Renderer stopped after a GPU error");
     }
@@ -46,7 +79,7 @@ fn error_policy(
     } else {
         &error.description
     };
-    main_world.resource_mut::<GpuFailure>().record(description);
+    failure.record(error.ty, description);
     // Extraction follows the main update. An immediate exit here would skip cause capture.
     RenderErrorPolicy::StopRendering
 }
@@ -79,6 +112,26 @@ mod tests {
                 main_world.resource::<GpuFailure>().message(),
                 Some("first driver report")
             );
+            assert_eq!(
+                main_world.resource::<GpuFailure>().is_device_lost(),
+                matches!(ty, ErrorType::DeviceLost)
+            );
+        }
+    }
+
+    /// A later device-loss callback must not turn another failure into an API exclusion.
+    #[test]
+    fn failure_classification_keeps_the_first_error() {
+        for kind in [
+            ErrorType::OutOfMemory,
+            ErrorType::Validation,
+            ErrorType::Internal,
+        ] {
+            let mut failure = GpuFailure::default();
+            failure.record(kind, "first failure");
+            failure.record(ErrorType::DeviceLost, "later device loss");
+            assert!(!failure.is_device_lost());
+            assert_eq!(failure.message(), Some("first failure"));
         }
     }
 
@@ -124,6 +177,7 @@ mod tests {
                 main_world.resource::<GpuFailure>().message(),
                 Some("driver report")
             );
+            assert!(!main_world.resource::<GpuFailure>().is_device_lost());
         }
     }
 }

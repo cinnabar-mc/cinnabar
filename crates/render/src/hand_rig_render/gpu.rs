@@ -7,13 +7,20 @@ use {
 
 use super::*;
 use crate::actor::gpu::ArtworkRawViews;
+mod pose;
 use bevy::prelude::Entity;
+use pose::PoseStreams;
+pub(super) use pose::upload_pose;
+
+const PIPELINE_SAMPLE_VARIANTS: usize = 4;
+const PIPELINE_VARIANTS: usize = PIPELINE_SAMPLE_VARIANTS * 2 * 2;
 
 pub(super) struct HandRigDepth {
     pub(super) _texture: Texture,
     pub(super) view: TextureView,
     pub(super) size: [u32; 2],
     pub(super) samples: u32,
+    pub(super) cleared: super::erase::DepthCleared,
 }
 
 pub(super) struct HandRigAtlas {
@@ -56,6 +63,12 @@ pub(super) struct HandRigGpu {
     pub(super) spans: Option<Buffer>,
     pub(super) previous_bones: Option<Buffer>,
     pub(super) current_bones: Option<Buffer>,
+    /// The pose streams the buffers hold, so a publication that keeps a stream's allocation
+    /// does not rewrite it.
+    uploaded_pose: Option<PoseStreams>,
+    /// Queue writes into existing pose buffers.
+    #[cfg(test)]
+    pub(super) pose_writes: u64,
     /// Reused only by the compact layout to upload both pose endpoints together.
     compact_pose: Vec<u8>,
     pub(super) skin: Option<HandRigSkin>,
@@ -70,14 +83,23 @@ pub(super) struct HandRigGpu {
     failed_depth: crate::gpu_allocation::FailedRequests<([u32; 2], u32)>,
     pub(super) bind_group: Option<BindGroup>,
     pub(super) pipeline: Option<CachedRenderPipelineId>,
-    pub(super) pipeline_variants: [Option<CachedRenderPipelineId>; 8],
+    /// The depth erase matching `pipeline`, on adapters `erase::admitted` accepts.
+    pub(super) erase_pipeline: Option<CachedRenderPipelineId>,
+    erase_admitted: bool,
+    erase_variants: [Option<CachedRenderPipelineId>; PIPELINE_VARIANTS],
+    pub(super) pipeline_variants: [Option<CachedRenderPipelineId>; PIPELINE_VARIANTS],
     pub(super) geometry_revision: Option<u64>,
-    pub(super) revision: Option<u64>,
+    /// The scene publication whose pose and instances the buffers hold.
+    pub(super) publication: Option<u64>,
     pub(super) maximum_vertex_count: u32,
 }
 
 /// Allocates persistent rig buffers, layouts and nearest-sampled artwork bindings.
-pub(super) fn init_gpu(mut commands: Commands, device: Res<RenderDevice>) {
+pub(super) fn init_gpu(
+    mut commands: Commands,
+    device: Res<RenderDevice>,
+    adapter: Option<Res<bevy::render::renderer::RenderAdapterInfo>>,
+) {
     let mut layout = hand_rig_layout();
     if device.limits().max_storage_buffers_per_shader_stage
         < crate::device_settings::vertex_storage_buffers(&layout)
@@ -118,6 +140,9 @@ pub(super) fn init_gpu(mut commands: Commands, device: Res<RenderDevice>) {
         spans: None,
         previous_bones: None,
         current_bones: None,
+        uploaded_pose: None,
+        #[cfg(test)]
+        pose_writes: 0,
         compact_pose: Vec::new(),
         skin: None,
         atlases: [None, None, None],
@@ -136,9 +161,12 @@ pub(super) fn init_gpu(mut commands: Commands, device: Res<RenderDevice>) {
         failed_depth: default(),
         bind_group: None,
         pipeline: None,
-        pipeline_variants: [None; 8],
+        erase_pipeline: None,
+        erase_admitted: adapter.is_some_and(|adapter| super::erase::admitted(adapter.backend)),
+        erase_variants: [None; PIPELINE_VARIANTS],
+        pipeline_variants: [None; PIPELINE_VARIANTS],
         geometry_revision: None,
-        revision: None,
+        publication: None,
         maximum_vertex_count: 0,
     });
 }
@@ -165,7 +193,7 @@ pub(super) fn prepare(
         deactivate(&mut gpu);
         return;
     }
-    let Some(frame) = &scene.frame else {
+    let Some(frame) = scene.frame() else {
         deactivate(&mut gpu);
         return;
     };
@@ -203,9 +231,18 @@ pub(super) fn prepare(
     build_bind_group(&mut gpu, &uploads.device, &cache);
     let gpu = &mut *gpu;
     let layout = gpu.layout.clone();
-    gpu.pipeline = memoized_pipeline(&mut gpu.pipeline_variants, samples, hdr, || {
-        cache.queue_render_pipeline(specialized_pipeline(layout.clone(), samples, hdr))
+    let encoded = bindings::hand_uses_encoded_color(&frame.light, hdr);
+    gpu.pipeline = memoized_pipeline(&mut gpu.pipeline_variants, samples, hdr, encoded, || {
+        cache.queue_render_pipeline(specialized_pipeline(layout.clone(), samples, hdr, encoded))
     });
+    gpu.erase_pipeline = if gpu.erase_admitted {
+        memoized_pipeline(&mut gpu.erase_variants, samples, hdr, encoded, || {
+            let draw = specialized_pipeline(layout.clone(), samples, hdr, encoded);
+            cache.queue_render_pipeline(super::erase::erase_pipeline(draw))
+        })
+    } else {
+        None
+    };
     if gpu.bind_group.is_none() || gpu.pipeline.is_none() {
         gpu.maximum_vertex_count = 0;
     }
@@ -251,7 +288,7 @@ pub(super) fn deactivate(gpu: &mut HandRigGpu) {
     gpu.bind_group = None;
     gpu.maximum_vertex_count = 0;
     gpu.instance_count = 0;
-    gpu.revision = None;
+    gpu.publication = None;
 }
 
 /// Replaces geometry storage only when the admitted geometry changes.
@@ -290,110 +327,6 @@ pub(super) fn upload_geometry(
     true
 }
 
-/// Uploads the current rig pose and instance stream into retained buffers; false when out of
-/// memory kept the previous pose.
-#[must_use]
-pub(super) fn upload_pose(
-    gpu: &mut HandRigGpu,
-    uploads: &crate::upload_staging::FrameUploads<'_>,
-    frame: &HandRigFrame,
-) -> bool {
-    if gpu.revision == Some(frame.revision) && gpu.instances.is_some() {
-        return true;
-    }
-    let compact = !gpu.layout.entries.iter().any(|entry| entry.binding == 5);
-    if compact {
-        if frame.rig.previous_bones.len() != frame.rig.current_bones.len() {
-            return false;
-        }
-        gpu.compact_pose.clear();
-        gpu.compact_pose
-            .extend_from_slice(bytemuck::cast_slice(&frame.rig.previous_bones));
-        gpu.compact_pose
-            .extend_from_slice(bytemuck::cast_slice(&frame.rig.current_bones));
-    }
-    let stream_count = if compact { 2 } else { 3 };
-    // The pose changes every frame; same-sized buffers are rewritten so the bind group survives.
-    let streams = [
-        (
-            "first-person rig instance",
-            bytemuck::cast_slice::<_, u8>(&frame.rig.instances),
-        ),
-        (
-            "first-person rig previous bones",
-            if compact {
-                &gpu.compact_pose
-            } else {
-                bytemuck::cast_slice::<_, u8>(&frame.rig.previous_bones)
-            },
-        ),
-        (
-            "first-person rig current bones",
-            bytemuck::cast_slice::<_, u8>(&frame.rig.current_bones),
-        ),
-    ];
-    let slots = [&gpu.instances, &gpu.previous_bones, &gpu.current_bones];
-    // Resized streams are all allocated before any write, so out of memory keeps the last
-    // consistent pose and retries next frame.
-    let mut replacements: [Option<Buffer>; 3] = [None, None, None];
-    for ((slot, (label, bytes)), replacement) in slots
-        .iter()
-        .zip(streams)
-        .zip(&mut replacements)
-        .take(stream_count)
-    {
-        if slot
-            .as_ref()
-            .is_some_and(|buffer| buffer.size() == bytes.len() as u64)
-        {
-            continue;
-        }
-        let Some(buffer) = crate::gpu_allocation::buffer_with_data(
-            &uploads.device,
-            &uploads.queue,
-            label,
-            bytes,
-            BufferUsages::STORAGE,
-        ) else {
-            return false;
-        };
-        *replacement = Some(buffer);
-    }
-    let recreated = replacements.iter().any(Option::is_some);
-    let slots = [
-        &mut gpu.instances,
-        &mut gpu.previous_bones,
-        &mut gpu.current_bones,
-    ];
-    for ((slot, (_label, bytes)), replacement) in slots
-        .into_iter()
-        .zip(streams)
-        .zip(replacements)
-        .take(stream_count)
-    {
-        #[cfg(feature = "tracy")]
-        let _span = bevy::log::info_span!(
-            "hand.pose_upload",
-            label = _label,
-            revision = frame.revision,
-            bytes = bytes.len()
-        )
-        .entered();
-        match (replacement, slot.as_ref()) {
-            (Some(buffer), _) => *slot = Some(buffer),
-            (None, Some(buffer)) => uploads.write(buffer, 0, bytes),
-            (None, None) => unreachable!("a missing stream is always replaced"),
-        }
-    }
-    gpu.maximum_vertex_count = frame.rig.maximum_vertex_count;
-    gpu.instance_count = u32::try_from(frame.rig.instances.len()).unwrap_or(0);
-    gpu.revision = Some(frame.revision);
-    if recreated {
-        gpu.bind_group = None;
-    }
-    true
-}
-
 /// Reuses the skin texture until its artwork changes.
 pub(super) fn upload_skin(
     gpu: &mut HandRigGpu,
@@ -401,11 +334,12 @@ pub(super) fn upload_skin(
     queue: &RenderQueue,
     frame: &HandRigFrame,
 ) {
-    if gpu
-        .skin
-        .as_ref()
-        .is_some_and(|skin| skin.pixels == frame.skin && skin.raw_views == gpu.raw_views)
-    {
+    let format = bindings::hand_artwork_format(&frame.light);
+    if gpu.skin.as_ref().is_some_and(|skin| {
+        skin.pixels == frame.skin
+            && skin.raw_views == gpu.raw_views
+            && skin._texture.format() == format
+    }) {
         return;
     }
     let side = render_model::actor_skin_side(&frame.skin).expect("admitted hand skin") as u32;
@@ -421,9 +355,13 @@ pub(super) fn upload_skin(
             mip_level_count: 1,
             sample_count: 1,
             dimension: TextureDimension::D2,
-            format: TextureFormat::Rgba8UnormSrgb,
+            format,
             usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
-            view_formats: gpu.raw_views.view_formats(),
+            view_formats: if format.is_srgb() {
+                gpu.raw_views.view_formats()
+            } else {
+                &[]
+            },
         },
         TextureDataOrder::LayerMajor,
         &frame.skin,
@@ -450,6 +388,7 @@ pub(super) fn upload_atlas(
     frame: &HandRigFrame,
 ) {
     let raw_views = gpu.raw_views;
+    let format = bindings::hand_artwork_format(&frame.light);
     for (slot, atlas) in gpu.atlases.iter_mut().zip(&frame.item_atlases) {
         let Some(atlas) = atlas else {
             if slot.take().is_some() {
@@ -471,6 +410,7 @@ pub(super) fn upload_atlas(
         if slot.as_ref().is_some_and(|current| {
             current.pixels.ptr_eq(&atlas.rgba8)
                 && current.raw_views == raw_views
+                && current._texture.format() == format
                 && current.size
                     == [
                         u32::from(atlas.width),
@@ -492,9 +432,13 @@ pub(super) fn upload_atlas(
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: TextureDimension::D2,
-                format: TextureFormat::Rgba8UnormSrgb,
+                format,
                 usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
-                view_formats: raw_views.view_formats(),
+                view_formats: if format.is_srgb() {
+                    raw_views.view_formats()
+                } else {
+                    &[]
+                },
             },
             TextureDataOrder::LayerMajor,
             &atlas.rgba8.joined(),
@@ -629,6 +573,7 @@ pub(super) fn ensure_depth(
         view,
         size,
         samples,
+        cleared: default(),
     });
 }
 
@@ -710,11 +655,12 @@ pub(super) fn build_bind_group(gpu: &mut HandRigGpu, device: &RenderDevice, cach
     ));
 }
 
-/// Keeps one pipeline per supported sample count and colour format.
+/// Keeps each supported sample count, colour format and blend space independently.
 pub(super) fn memoized_pipeline<T: Copy>(
-    entries: &mut [Option<T>; 8],
+    entries: &mut [Option<T>; PIPELINE_VARIANTS],
     samples: u32,
     hdr: bool,
+    encoded: bool,
     create: impl FnOnce() -> T,
 ) -> Option<T> {
     let sample = match samples {
@@ -724,7 +670,9 @@ pub(super) fn memoized_pipeline<T: Copy>(
         8 => 3,
         _ => return None,
     };
-    let entry = &mut entries[sample + usize::from(hdr) * 4];
+    let entry = &mut entries[sample
+        + usize::from(hdr) * PIPELINE_SAMPLE_VARIANTS
+        + usize::from(encoded) * PIPELINE_SAMPLE_VARIANTS * 2];
     Some(*entry.get_or_insert_with(create))
 }
 
@@ -733,6 +681,7 @@ pub(super) fn specialized_pipeline(
     layout: BindGroupLayoutDescriptor,
     samples: u32,
     hdr: bool,
+    encoded: bool,
 ) -> RenderPipelineDescriptor {
     let mut descriptor = pipeline_descriptor(layout);
     descriptor.multisample.count = samples;
@@ -744,6 +693,12 @@ pub(super) fn specialized_pipeline(
     } else {
         render_scene::SCENE_COLOR_FORMAT
     };
+    if encoded {
+        let fragment = descriptor.fragment.as_mut().unwrap();
+        let target = fragment.targets[0].as_mut().unwrap();
+        target.format = target.format.remove_srgb_suffix();
+        fragment.shader_defs.push("ENCODED_HAND_COLOR".into());
+    }
     descriptor
 }
 
@@ -919,11 +874,27 @@ impl crate::pipeline_warmup::PrewarmPipelines for HandRigGpu {
     ) -> Result<(), BevyError> {
         let layout = &self.layout;
         let samples = view.msaa.samples();
-        let id = memoized_pipeline(&mut self.pipeline_variants, samples, view.hdr, || {
-            cache.queue_render_pipeline(specialized_pipeline(layout.clone(), samples, view.hdr))
-        })
-        .ok_or("unsupported hand rig pipeline sample count")?;
-        ids.push(id);
+        for encoded in [false, true]
+            .into_iter()
+            .filter(|encoded| !encoded || !view.hdr)
+        {
+            let id = memoized_pipeline(
+                &mut self.pipeline_variants,
+                samples,
+                view.hdr,
+                encoded,
+                || {
+                    cache.queue_render_pipeline(specialized_pipeline(
+                        layout.clone(),
+                        samples,
+                        view.hdr,
+                        encoded,
+                    ))
+                },
+            )
+            .ok_or("unsupported hand rig pipeline sample count")?;
+            ids.push(id);
+        }
         Ok(())
     }
 }

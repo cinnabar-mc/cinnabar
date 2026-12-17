@@ -3,7 +3,7 @@
 use crate::{ModGrants, SourceKind, packet_mod::native_capabilities, read_source};
 use anyhow::{Result, anyhow, ensure};
 use std::{io::Cursor, path::Path, sync::Arc};
-use ui::mod_metadata::{GitHubModAsset, GitHubRepository, MAX_VERSION_BYTES, ModMetadata};
+use ui::mod_metadata::{MAX_VERSION_BYTES, ModMetadata};
 use wasmparser::{ComponentName, KnownCustom, Name, Parser, Payload};
 
 /// The optional top-level component custom section containing a JSON grant request.
@@ -23,6 +23,9 @@ pub struct Declarations {
     pub requested: Result<Option<ModGrants>>,
     /// Malformed or oversized fields and icons are left empty.
     pub metadata: ModMetadata,
+    /// The stable identifier servers may address the mod by: the official update package, or
+    /// one valid [`mod_api::MOD_ID_SECTION`]. Never derived from a display name or a path.
+    pub id: Option<Arc<str>>,
 }
 
 /// Reads a component's declarations in one bounded read, without instantiating or granting it.
@@ -35,12 +38,18 @@ pub fn declarations(path: &Path) -> Result<Declarations> {
 /// Parses declarations from the exact bytes selected for admission.
 pub fn declarations_snapshot(bytes: &[u8]) -> Result<Declarations> {
     crate::source::check_size(bytes)?;
+    bounded_declarations(bytes)
+}
+
+/// Parses declarations from bytes the caller has already held to its own host's ceiling.
+pub(crate) fn bounded_declarations(bytes: &[u8]) -> Result<Declarations> {
     let mut metadata = ModMetadata::default();
     // Developer text fixtures do not contain binary custom sections.
     if !bytes.starts_with(b"\0asm") {
         return Ok(Declarations {
             requested: Ok(None),
             metadata,
+            id: None,
         });
     }
     let mut depth = 0usize;
@@ -48,9 +57,8 @@ pub fn declarations_snapshot(bytes: &[u8]) -> Result<Declarations> {
     let mut icons = Vec::new();
     let packet = SourceKind::of(bytes) == SourceKind::Packet;
     let mut native = native_capabilities::Metadata::default();
-    let mut update_repositories = Vec::new();
-    let mut update_urls = Vec::new();
     let mut revision_updates = Vec::new();
+    let mut ids = Vec::new();
     for payload in Parser::new(0).parse_all(bytes) {
         let payload = payload?;
         if packet && depth == 0 {
@@ -99,32 +107,16 @@ pub fn declarations_snapshot(bytes: &[u8]) -> Result<Declarations> {
             ("licenses", _) => metadata.licenses = text(data, MAX_LICENSES_BYTES),
             (REQUESTED_GRANTS_SECTION, _) => grants.push(data),
             (mod_api::ICON_SECTION, _) => icons.push(data),
-            (mod_api::UPDATE_REPOSITORY_SECTION, _) => update_repositories.push(data),
-            (mod_api::UPDATE_URL_SECTION, _) => update_urls.push(data),
             (mod_api::REVISION_UPDATE_SECTION, _) => revision_updates.push(data),
+            (mod_api::MOD_ID_SECTION, _) => ids.push(data),
             _ => {}
         }
     }
     if let [icon] = icons.as_slice() {
         metadata.icon = valid_icon(icon).then(|| Arc::from(*icon));
     }
-    if let [repository] = update_repositories.as_slice() {
-        metadata.update_repository = std::str::from_utf8(repository)
-            .ok()
-            .and_then(GitHubRepository::parse);
-    }
-    if let [url] = update_urls.as_slice() {
-        metadata.update_url = std::str::from_utf8(url)
-            .ok()
-            .and_then(GitHubModAsset::parse);
-    }
-    if !revision_updates.is_empty() {
-        // The presence of this declaration disables every legacy latest-release fallback.
-        metadata.update_url = None;
-        metadata.update_repository = None;
-        if let [data] = revision_updates.as_slice() {
-            metadata.revision_update = ui::mod_metadata::RevisionModUpdate::parse(data);
-        }
+    if let [data] = revision_updates.as_slice() {
+        metadata.revision_update = ui::mod_metadata::RevisionModUpdate::parse(data);
     }
     let requested = match grants.as_slice() {
         [] if packet => Ok(Some(ModGrants {
@@ -136,9 +128,22 @@ pub fn declarations_snapshot(bytes: &[u8]) -> Result<Declarations> {
         [data] => requested(data).map(Some),
         _ => Err(anyhow!("duplicate requested grants section")),
     };
+    let declared_id = match ids.as_slice() {
+        [data] => std::str::from_utf8(data)
+            .ok()
+            .filter(|id| mod_api::is_mod_id(id)),
+        _ => None,
+    };
+    let id = metadata
+        .revision_update
+        .as_ref()
+        .map(|update| update.package.as_str())
+        .or(declared_id)
+        .map(Arc::from);
     Ok(Declarations {
         requested,
         metadata,
+        id,
     })
 }
 

@@ -49,6 +49,8 @@ use {
 mod camera_policy;
 #[path = "teleport_ack_wiring_tests/correction_presentation.rs"]
 mod correction_presentation;
+#[path = "teleport_ack_wiring_tests/dismount.rs"]
+mod dismount;
 #[path = "teleport_ack_wiring_tests/respawn.rs"]
 mod respawn;
 
@@ -94,7 +96,7 @@ fn completed_sample(tick: u64, position: [f32; 3]) -> gameplay::movement::Physic
 
 /// An authorized session fixture with the settle window lifted before the
 /// reconciliation under test re-engages it through its snap anchor.
-fn authorized_ticker(enabled: bool) -> MovementTicker {
+pub(crate) fn authorized_ticker(enabled: bool) -> MovementTicker {
     let mut ticker = MovementTicker::default();
     ticker.testing_set_teleport_ack(enabled);
     ticker.reset(7, 100, [0.0, 70.0, 0.0]);
@@ -104,9 +106,9 @@ fn authorized_ticker(enabled: bool) -> MovementTicker {
 
 /// Loads the compiled collision facts used by production reconciliation.
 fn fixture_registries() -> PhysicsCollisionRegistries {
-    let breg = include_bytes!("../../../crates/assets/data/block-registry-v2225.bin");
-    let records = read_registry_for_protocol(breg, 2225).expect("checked-in protocol-2225 BREG");
-    let preg = include_bytes!("../../../crates/assets/data/block-physics-v2225.bin");
+    let breg = include_bytes!("../../../crates/assets/data/block-registry-v2259.bin");
+    let records = read_registry_for_protocol(breg, 2259).expect("checked-in protocol-2259 BREG");
+    let preg = include_bytes!("../../../crates/assets/data/block-physics-v2259.bin");
     PhysicsCollisionRegistries::from_assets(
         breg,
         &records,
@@ -135,7 +137,7 @@ fn fixture_stream_in_dimension(dimension: i32) -> WorldStream {
 
 /// Minimal production-shaped app running exactly the real world-stream
 /// reconciliation system over a real connected client world.
-fn wiring_app(ticker: MovementTicker, physics: LocalPhysicsController) -> App {
+pub(crate) fn wiring_app(ticker: MovementTicker, physics: LocalPhysicsController) -> App {
     let mut app = App::new();
     app.add_message::<client_audio::audio_ingress::SequencedAudioEvent>()
         .insert_resource(ClientWorld {

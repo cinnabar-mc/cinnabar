@@ -1,5 +1,6 @@
 //! Search editing yields keyboard input when pointer focus moves to a result control.
 
+use super::mode::MenuInputMode;
 use super::*;
 use launcher::menu::{MenuAction, MenuScreen, settings_options::SettingId};
 
@@ -28,6 +29,7 @@ fn search_result_slider_releases_text_input_before_keyboard_adjustment() {
                     None,
                     true,
                     true,
+                    false,
                     false,
                 );
                 assert_eq!(menu.settings_input.slider_drag, Some(index));

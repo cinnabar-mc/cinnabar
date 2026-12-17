@@ -15,6 +15,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 mod animation;
+pub use animation::roots::has_entity_animation_roots;
 mod attachable;
 pub(crate) mod collect;
 mod geometry;
@@ -26,7 +27,8 @@ mod item;
 mod item_bindings;
 mod legacy_block_geometry;
 mod legacy_icons;
-mod materials;
+pub(crate) mod materials;
+use assets::EntityMaterialDiagnostics;
 mod molang;
 mod mount;
 mod native_bind_pose;
@@ -41,9 +43,14 @@ mod sample_omissions;
 mod sanitize;
 mod vanilla_refs;
 mod versions;
+pub use item::spawn_eggs::{GenericSpawnEggSelector, generic_spawn_egg_selectors};
 pub use molang::{BlockMolang, BlockStateValue, ItemTagMolang, compile_molang_expression};
 pub use sample_omissions::missing_equipment_bindings;
 pub use vanilla_refs::compile_vanilla_entity_refs;
+pub use versions::{
+    Version as EngineVersion, load_vanilla_entity_definitions, minimum_engine_version,
+    target_engine_version,
+};
 
 pub(crate) use pack::compile_entity_pack_unless;
 pub use pack::{
@@ -80,8 +87,14 @@ pub struct EntityAssetCompilation {
     pub assets: CompiledEntityAssets,
     pub reference_outcomes: Box<[CompileReferenceOutcome<u32>]>,
     pub equipment_bindings: Box<[EquipmentBinding]>,
+    /// Materials left unresolved past their bounds; they draw as layers without one.
+    pub unresolved_materials: u32,
     /// Attachables a lenient compile left out because they could not be read.
     pub unusable_attachables: u32,
+    /// Entity material counts the pack compile reports once.
+    pub material_diagnostics: EntityMaterialDiagnostics,
+    /// How each material actors draw was declared and draws.
+    pub material_provenance: Box<[assets::entity::material_report::EntityMaterialProvenance]>,
 }
 
 const MAX_ENTITY_SOURCE_DIRECTORY_DEPTH: usize = 32;
@@ -170,6 +183,11 @@ fn compile_with_behavior(
     collect_family(root, "animation_controllers", &["json"], &mut selected)?;
     collect_family(root, "render_controllers", &["json"], &mut selected)?;
     collect_optional_family(root, "materials", &["material"], &mut selected)?;
+    collect_optional_file(
+        root,
+        materials::list::ENTITY_MATERIAL_LIST_PATH,
+        &mut selected,
+    )?;
     collect_family(
         root,
         "textures/entity",
@@ -191,6 +209,12 @@ fn compile_with_behavior(
     collect_optional_family(root, "attachables", &["json"], &mut selected)?;
     collect_optional_family(
         root,
+        assets::item::trim::TEXTURE_DIRECTORY.trim_end_matches('/'),
+        &["png", "tga"],
+        &mut selected,
+    )?;
+    collect_optional_family(
+        root,
         "textures/models/armor",
         &["json", "png", "tga"],
         &mut selected,
@@ -201,9 +225,7 @@ fn compile_with_behavior(
             collect_optional_file(root, &path, &mut selected)?;
         }
     }
-    collect_optional_file(root, "textures/item_texture.json", &mut selected)?;
-    collect::collect_atlas_block_rasters(root, &mut selected)?;
-    collect_optional_file(root, "manifest.json", &mut selected)?;
+    collect::collect_root_documents(root, &mut selected)?;
     if let Some(behavior) = behavior {
         let mut definitions = Vec::new();
         collect_family(behavior, "entities", &["json"], &mut definitions)?;
@@ -314,7 +336,7 @@ fn compile_with_behavior(
     {
         return Err(invalid("entity source-byte total or count exceeds bound"));
     }
-    let route_path: Box<str> = "registry/block-item-routes-v2225.json".into();
+    let route_path: Box<str> = "registry/block-item-routes-v2259.json".into();
     sources.push(EntityAssetSource {
         path: route_path.clone(),
         source_bytes: route_bytes.len() as u32,
@@ -540,6 +562,9 @@ fn assemble(
         }
     };
     let reference_outcomes = animation.outcomes;
+    let unresolved_materials = animation.unresolved_materials;
+    let material_diagnostics = animation.material_diagnostics;
+    let material_provenance = animation.material_provenance;
     let mut interaction_traits = assets::interactions::compile(&symbols);
     let mut offered_uses = offered_use::compile(&symbols, &sources, source_payloads)?;
     for entry in &mut interaction_traits {
@@ -585,7 +610,10 @@ fn assemble(
         assets,
         reference_outcomes,
         equipment_bindings,
+        unresolved_materials,
         unusable_attachables,
+        material_diagnostics,
+        material_provenance,
     })
 }
 
@@ -598,7 +626,10 @@ fn parse_source(
 ) -> Result<(), AssetError> {
     if matches!(
         relative_path,
-        "textures/item_texture.json" | "manifest.json"
+        "textures/item_texture.json"
+            | "manifest.json"
+            | materials::extension::MATERIAL_BINDINGS_PATH
+            | materials::list::ENTITY_MATERIAL_LIST_PATH
     ) {
         parse_unique_json(absolute_path, bytes)?;
         return Ok(());

@@ -18,7 +18,7 @@ import (
 	"github.com/df-mc/go-nethernet"
 	"github.com/df-mc/go-nethernet/endpoint"
 	"github.com/hashimthearab/rust-mcbe/core/localworld"
-	"github.com/pion/webrtc/v4"
+	"github.com/pion/webrtc/v5"
 )
 
 // Mojang's HTTP exchange is a single full-ICE offer/answer. This in-process listener refuses
@@ -28,7 +28,7 @@ func TestLocalNetherNetOfflineHTTPDialCarriesCompleteSDPAndData(t *testing.T) {
 	handler := endpoint.HandlerConfig{Logger: log}.New()
 	var settings webrtc.SettingEngine
 	settings.SetIncludeLoopbackCandidate(true)
-	settings.SetIPFilter(func(ip net.IP) bool { return ip.IsLoopback() && ip.To4() != nil })
+	settings.SetIPFilter(func(info webrtc.IPFilterInfo) bool { return info.IP.IsLoopback() && info.IP.To4() != nil })
 	listener, err := (nethernet.ListenConfig{
 		API: webrtc.NewAPI(webrtc.WithSettingEngine(settings)), Log: log, DisableTrickleICE: true,
 	}).Listen(handler)

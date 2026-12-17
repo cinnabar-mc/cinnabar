@@ -15,9 +15,10 @@ use super::{InventoryGestureError, PlayerInventoryLedger, WORKBENCH_WINDOW_TYPE,
 
 mod extra_outputs;
 mod output;
+mod repair;
 mod shield;
 pub(super) use extra_outputs::{ExtraDestination, created_stack};
-pub use shield::ShieldCraft;
+pub use shield::SpecialCraft;
 mod placement;
 pub(super) use placement::{OutputPlanner, action_amounts};
 mod recipe_fill;
@@ -329,7 +330,7 @@ impl PlayerInventoryLedger {
             .filter(|total| *total <= capacity)
             .ok_or(InventoryGestureError::InvalidRequest)?;
         let request_id = self.peek_request_id()?;
-        let created = created_stack(output, u16::from(total), request_id);
+        let created = created_stack(&output, u16::from(total), request_id);
         self.finish_craft_submission(
             output::CraftSubmissionPlan {
                 id: recipe.network_id(),

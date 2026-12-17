@@ -16,6 +16,7 @@ use ui::{IconRef, LoadingStage, UiNode, UiPoint, UiRect};
 
 use super::super::player_preview::MenuPreviewConfig;
 use super::super::{UiPresentationError, UiPresentationRuntime};
+use super::menu_sounds::MenuSounds;
 use crate::ui_runtime::UiRuntime;
 use ui_engine::engine::screen::{PaintFrame, Screen, Translate};
 use ui_engine::text_metrics::TextMetrics;
@@ -47,7 +48,7 @@ impl UiPresentationRuntime {
         let screen = view.screen;
         self.menu_scrolls.configure_motion(
             view.settings_options.value(SettingId::ScreenAnimations) != 0,
-            self.menu_seconds,
+            self.clock.seconds(),
         );
         let title_artwork = if screen == MenuScreen::Home && !progress {
             self.home_title_icon()
@@ -83,7 +84,7 @@ impl UiPresentationRuntime {
             content: size,
             translate,
             language: [0; 3],
-            now: self.menu_seconds,
+            now: self.clock.seconds(),
             nodes: &mut *nodes,
             next: &mut *next,
             renderers: &mut [],
@@ -162,7 +163,7 @@ impl UiPresentationRuntime {
                     content: size,
                     translate,
                     language: [0; 3],
-                    now: self.menu_seconds,
+                    now: self.clock.seconds(),
                     nodes: &mut *nodes,
                     next: &mut *next,
                     renderers: &mut [],
@@ -187,7 +188,7 @@ impl UiPresentationRuntime {
         } else {
             paint.apply_entrance(nodes, size)?;
         }
-        self.screens.menu_sounds.clear();
+        self.screens.menu_sounds = MenuSounds::OreUi;
         Ok(Some(hits))
     }
 
@@ -211,7 +212,7 @@ impl UiPresentationRuntime {
             content: size,
             translate: &|_| None,
             language: [0; 3],
-            now: self.menu_seconds,
+            now: self.clock.seconds(),
             nodes,
             next,
             renderers: &mut [],
@@ -224,7 +225,7 @@ impl UiPresentationRuntime {
         let scrolls = self.window_scrolls(scrolls)?;
         let hits = self.window_hits(output.hits)?;
         self.menu_scrolls.set_areas(scrolls);
-        self.screens.menu_sounds.clear();
+        self.screens.menu_sounds = MenuSounds::OreUi;
         Ok(hits)
     }
 
@@ -246,7 +247,7 @@ impl UiPresentationRuntime {
             content: size,
             translate: &|_| None,
             language: [0; 3],
-            now: self.menu_seconds,
+            now: self.clock.seconds(),
             nodes,
             next,
             renderers: &mut [],
@@ -282,7 +283,7 @@ impl UiPresentationRuntime {
             content: size,
             translate,
             language: [0; 3],
-            now: self.menu_seconds,
+            now: self.clock.seconds(),
             nodes,
             next,
             renderers: &mut [],
@@ -314,7 +315,7 @@ impl UiPresentationRuntime {
             content: size,
             translate: &|_| None,
             language: [0; 3],
-            now: self.menu_seconds,
+            now: self.clock.seconds(),
             nodes,
             next,
             renderers: &mut [],
@@ -339,10 +340,11 @@ impl UiPresentationRuntime {
         next: &mut u32,
         size: [f32; 2],
     ) -> Result<(), UiPresentationError> {
+        let clock = &self.clock;
         Ok(self
             .screens
             .oreui
-            .finish_motion(nodes, next, self.menu_seconds, size)?)
+            .finish_motion(nodes, next, &|| clock.seconds(), size)?)
     }
 
     pub(in super::super) fn append_oreui_loading(
@@ -379,7 +381,7 @@ impl UiPresentationRuntime {
             content: size,
             translate: &|_| None,
             language: [0; 3],
-            now: self.menu_seconds,
+            now: self.clock.seconds(),
             nodes,
             next,
             renderers: &mut [],
@@ -413,7 +415,7 @@ impl UiPresentationRuntime {
             content: size,
             translate: &|_| None,
             language: [0; 3],
-            now: self.menu_seconds,
+            now: self.clock.seconds(),
             nodes,
             next,
             renderers: &mut [],
@@ -427,8 +429,9 @@ impl UiPresentationRuntime {
     }
 
     /// Track the pointer for next frame's hover state.
-    pub fn set_bed_pointer(&mut self, position: Option<UiPoint>) {
-        self.screens.bed.set_pointer(position);
+    /// Whether the pointer changed.
+    pub fn set_bed_pointer(&mut self, position: Option<UiPoint>) -> bool {
+        self.screens.bed.set_pointer(position)
     }
 
     /// The bed screen's hit rects from the last frame.
@@ -437,8 +440,9 @@ impl UiPresentationRuntime {
         self.screens.bed.hits()
     }
 
-    pub fn cancel_menu_server_list_input(&mut self) {
-        self.screens.oreui.cancel_server_list_input();
+    /// Whether a capture was dropped.
+    pub fn cancel_menu_server_list_input(&mut self) -> bool {
+        self.screens.oreui.cancel_server_list_input()
     }
 
     /// Section capture suppresses click activation until release, including outside the list.
@@ -453,12 +457,17 @@ impl UiPresentationRuntime {
             screen,
             pointer,
             (held, pressed),
-            self.menu_seconds,
+            self.clock.seconds(),
         );
         if scroll != 0.0 {
             self.menu_scrolls.scroll_by("servers.side_menu", scroll);
         }
         (captured, action)
+    }
+
+    /// Returns the capacity for additional fixed artwork, including all reserved UI pages.
+    pub fn remaining_fixed_texture_bytes(&self) -> usize {
+        render_model::MAX_UI_FIXED_TEXTURE_BYTES.saturating_sub(self.textures.fixed_budget_bytes())
     }
 
     /// Registers the installed artwork as immutable static texture pages.

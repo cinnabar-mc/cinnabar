@@ -132,21 +132,10 @@ fn registered(identifier: &str) -> ItemRegistryEntry {
         .clone()
 }
 
-#[test]
-fn registered_filled_maps_admit_manual_and_quick_move_offhand_placement() {
-    let identifier = assets::facts::FILLED_MAP_IDENTIFIER;
-    assert!(assets::item::names::serialization_ids(identifier).is_some());
-    assert!(
-        assets::facts::ItemFacts::builtin()
-            .unwrap()
-            .by_identifier(identifier)
-            .is_none()
-    );
-    let mut entry = registered("minecraft:empty_map");
-    entry.identifier = identifier.into();
-    entry.network_id += 10_000;
+/// Places one entry into an empty offhand by a manual click and by a quick move.
+fn assert_offhand_placement(entry: &ItemRegistryEntry) {
     for quick_move in [false, true] {
-        let mut ledger = equipment_ledger(&entry);
+        let mut ledger = equipment_ledger(entry);
         ledger.apply(&content(
             ContainerIdentity::window(protocol::OFFHAND_WINDOW_ID),
             vec![NetworkItemStack::empty()],
@@ -162,7 +151,7 @@ fn registered_filled_maps_admit_manual_and_quick_move_offhand_placement() {
                 .offhand_provisional
         );
         if quick_move {
-            assert_quick_move(&mut ledger, &entry, InventoryTarget::Offhand);
+            assert_quick_move(&mut ledger, entry, InventoryTarget::Offhand);
         } else {
             ledger.begin_click(SOURCE_SLOT).unwrap();
             ledger
@@ -175,6 +164,33 @@ fn registered_filled_maps_admit_manual_and_quick_move_offhand_placement() {
             assert_eq!(moved.count, 1);
         }
     }
+}
+
+#[test]
+fn registered_filled_maps_admit_manual_and_quick_move_offhand_placement() {
+    let identifier = assets::facts::FILLED_MAP_IDENTIFIER;
+    assert!(assets::item::names::serialization_ids(identifier).is_some());
+    assert!(
+        assets::facts::ItemFacts::builtin()
+            .unwrap()
+            .by_identifier(identifier)
+            .is_some()
+    );
+    let mut entry = registered("minecraft:empty_map");
+    entry.identifier = identifier.into();
+    entry.network_id += 10_000;
+    assert_offhand_placement(&entry);
+}
+
+/// BDS marks vanilla items component-based without restating the native offhand permission;
+/// arrows must still enter the offhand from a manual click and a quick move.
+#[test]
+fn component_based_arrow_admits_manual_and_quick_move_offhand_placement() {
+    let mut entry = registered("minecraft:arrow");
+    entry.component_based = true;
+    entry.version = protocol::ItemRegistryVersion::None;
+    assert!(entry.components.is_none() && entry.canonical_empty_component_data);
+    assert_offhand_placement(&entry);
 }
 
 /// Admits a server-defined item with a known role tag and an optional wearable slot.

@@ -14,6 +14,8 @@ mod rotation;
 pub(super) mod sampling;
 mod schedule;
 mod visibility;
+#[cfg(test)]
+pub(crate) use visibility::{take_memo_hits, without_memo};
 
 use motion_endpoint::{MotionEndpoint, MotionEndpointState};
 
@@ -70,15 +72,16 @@ impl<'a> ActorRenderFrame<'a> {
             .is_some_and(|actor| self.store.samples_rig_scale(actor))
     }
 
-    fn may_use_always_depth_material(&self, runtime_id: u64) -> bool {
+    /// Checks inactive material branches before spending the frame's sampling budget.
+    fn may_use_occlusion_bypass_material(&self, runtime_id: u64) -> bool {
         self.actors
             .animated_actor(runtime_id)
-            .is_some_and(|actor| self.store.may_use_always_depth_material(actor))
+            .is_some_and(|actor| self.store.may_use_occlusion_bypass_material(actor))
     }
 
     /// Whether admission can spend this actor's frame budget before its body is sampled.
     pub fn samples_during_admission(&self, runtime_id: u64) -> bool {
-        self.samples_rig_scale(runtime_id) || self.may_use_always_depth_material(runtime_id)
+        self.samples_rig_scale(runtime_id) || self.may_use_occlusion_bypass_material(runtime_id)
     }
 
     /// Whether any controller branch can replace the base mesh, including frame selections.
@@ -229,15 +232,16 @@ impl<'a> ActorRenderFrame<'a> {
             .map(|layers| layers.render.clone())
     }
 
-    /// Samples possible Always rigs and retains the same frame layers for the eventual draw.
+    /// Samples rigs that can pass behind terrain and retains their frame layers for drawing.
     /// Ordinary materials do not spend the shared frame budget during occlusion checks.
-    pub fn has_always_depth_material(&mut self, runtime_id: u64) -> bool {
-        self.may_use_always_depth_material(runtime_id)
+    pub fn has_occlusion_bypass_material(&mut self, runtime_id: u64) -> bool {
+        self.may_use_occlusion_bypass_material(runtime_id)
             && self.cached_layers(runtime_id).is_some_and(|layers| {
-                layers
-                    .render
-                    .iter()
-                    .any(|layer| layer.material_state.is_some_and(|state| state.depth_always))
+                layers.render.iter().any(|layer| {
+                    layer
+                        .render_state
+                        .is_some_and(|raster| raster.may_pass_behind_terrain())
+                })
             })
     }
 
@@ -551,12 +555,41 @@ impl MotionPoses {
 
 impl ActorAnimationStore {
     /// Checks the resolved rig's compiled layers, including inactive controller branches.
-    pub fn may_use_always_depth_material(&self, actor: &dyn AnimatedActor) -> bool {
+    pub fn may_use_occlusion_bypass_material(&self, actor: &dyn AnimatedActor) -> bool {
         self.runtime_to_lifetime
             .get(&actor.runtime_id())
             .filter(|lifetime| lifetime.spawn_revision == actor.spawn_revision())
             .and_then(|lifetime| self.rigs.get(lifetime))
-            .is_some_and(|state| state.may_use_always_depth_material)
+            .is_some_and(|state| state.may_use_occlusion_bypass_material)
+    }
+
+    /// Whether the rig's sampled visibility, read alone from a fresh [`ActorRenderFrame`], may
+    /// differ between frames that share its [`PresentationRevision`] and both have a positive
+    /// frame fraction, for instance with that fraction or the camera. A zero fraction may draw
+    /// the completed tick's visibility instead. Unknown counts as differing; a rig proves
+    /// otherwise when it never samples its frame, or once a sample has planned gates that read
+    /// only its tick state and certainly finish within the rig's frame budget.
+    pub fn visibility_reads_frame(&self, actor: &dyn AnimatedActor) -> bool {
+        let Some(state) = self
+            .runtime_to_lifetime
+            .get(&actor.runtime_id())
+            .filter(|lifetime| lifetime.spawn_revision == actor.spawn_revision())
+            .and_then(|lifetime| self.rigs.get(lifetime))
+        else {
+            return true;
+        };
+        let assets = if state.pack {
+            self.pack.as_ref().map(|pack| pack.assets.as_ref())
+        } else {
+            self.assets.as_deref()
+        };
+        let Some(assets) = assets else {
+            return true;
+        };
+        // The budget the layer sampler gives one rig in a fresh frame.
+        let budget = (FRAME_PASSES_PER_ACTOR * molang_tick_budget(assets, state.rig_binding))
+            .min(MAX_MOLANG_OPS_PER_RENDER_FRAME);
+        visibility::reads_frame(state, actor, budget)
     }
 
     /// Whether admission needs a frame scale rather than the completed tick's scale.

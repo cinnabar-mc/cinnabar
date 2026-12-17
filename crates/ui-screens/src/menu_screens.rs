@@ -65,7 +65,7 @@ pub(super) fn flags(data: &mut DataSource, on: &[&str]) {
     }
 }
 
-use launcher::menu::menu_reference;
+use launcher::menu::flow::menu_reference;
 
 /// The in-session screen for `view`, or `None` for states without one (the
 /// programmatic launcher then draws them). `now_unix` is the wall-clock time in seconds.
@@ -527,7 +527,7 @@ fn settings_context(context: Context) -> Context {
 pub fn action_for(view: &MenuView, region: &HitRegion) -> Option<MenuAction> {
     if view.screen == MenuScreen::Settings
         && let Some(action) = super::settings_language::action(region)
-            .or_else(|| super::settings_account::action(region))
+            .or_else(|| super::settings_account::action(view, region))
             .or_else(|| super::settings_storage::action(region))
             .or_else(|| super::settings_support::action(region))
             .or_else(|| super::settings_reset::action(view, region))
@@ -591,7 +591,7 @@ pub fn action_for(view: &MenuView, region: &HitRegion) -> Option<MenuAction> {
         "button.menu_play" => MenuAction::Navigate(MenuScreen::Play),
         "button.menu_realms" => MenuAction::Navigate(MenuScreen::Social),
         "button.menu_servers" => MenuAction::Navigate(MenuScreen::Servers),
-        "button.signin" => MenuAction::StartSignIn,
+        "button.signin" => view.sign_in_action(),
         "button.sign_out" => MenuAction::SignOut,
         "button.menu_profile" if view.screen == MenuScreen::Home => MenuAction::OpenAccounts,
         "button.to_profile_screen" => MenuAction::Navigate(MenuScreen::DressingRoom),
@@ -624,6 +624,9 @@ pub fn action_for(view: &MenuView, region: &HitRegion) -> Option<MenuAction> {
         "button.description_read_toggle" => MenuAction::ToggleReadMore(0),
         "button.news_read_toggle" => MenuAction::ToggleReadMore(1),
         "button.menu_start_realms_world" => return play_screen::realm_action(view, region),
+        "button.menu_realms_world_item_remove" => {
+            return play_screen::realm_leave_action(view, region);
+        }
         "button.menu_start_local_world" => MenuAction::PlayLocalWorld(index?),
         _ => return None,
     })

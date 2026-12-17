@@ -1,7 +1,29 @@
-//! Bucket targets through the production interaction producer and negotiated item registry.
+//! Bucket and bottle targets through the production interaction producer and negotiated item registry.
 
 use super::*;
-use assets::facts::EMPTY_BUCKET_IDENTIFIER;
+use assets::facts::{EMPTY_BUCKET_IDENTIFIER, FROG_SPAWN_IDENTIFIER, GLASS_BOTTLE_IDENTIFIER};
+
+/// Replays the server's block runtime id on the held block item descriptor.
+fn set_held_block_runtime_id(world: &mut World, block_runtime_id: u32) {
+    world.resource_scope(|world, mut ui: Mut<UiRuntimeResource>| {
+        let mut player = world.resource_mut::<client_state::PlayerRuntime>();
+        let mut stack = player.selected_stack().unwrap().clone();
+        stack.block_runtime_id = i32::try_from(block_runtime_id).unwrap();
+        ui.inventory_ledger_mut(&mut player)
+            .apply(&InventoryEvent::Slot(InventorySlotEvent {
+                identity: SlotIdentity {
+                    container: ContainerIdentity {
+                        window_id: Some(0),
+                        slot_type: None,
+                        dynamic_id: None,
+                    },
+                    slot: 0,
+                },
+                stack,
+                storage_item: None,
+            }));
+    });
+}
 
 /// Replaces the chest with a liquid and puts an ordinary block behind it.
 fn liquid_fixture(
@@ -10,6 +32,25 @@ fn liquid_fixture(
     liquid: &str,
     depth: u8,
     obstructed: bool,
+) -> (World, client_session::CapturedPackets) {
+    liquid_fixture_before(
+        identifier,
+        metadata,
+        liquid,
+        depth,
+        obstructed,
+        "minecraft:stone",
+    )
+}
+
+/// Puts `behind` on the far side of the liquid.
+fn liquid_fixture_before(
+    identifier: &str,
+    metadata: u32,
+    liquid: &str,
+    depth: u8,
+    obstructed: bool,
+    behind: &str,
 ) -> (World, client_session::CapturedPackets) {
     let (mut world, captured) = fixture();
     item_use_tests::hold_air_item(&mut world, identifier, 1, std::sync::Arc::from([]));
@@ -49,11 +90,23 @@ fn liquid_fixture(
         })
         .unwrap()
         .sequential_id;
-    let stone = records
-        .iter()
-        .find(|record| record.name.as_ref() == "minecraft:stone")
-        .unwrap()
-        .sequential_id;
+    let id = |name: &str| {
+        records
+            .iter()
+            .find(|record| record.name.as_ref() == name)
+            .unwrap()
+            .sequential_id
+    };
+    if identifier == FROG_SPAWN_IDENTIFIER {
+        set_held_block_runtime_id(
+            &mut world,
+            records
+                .iter()
+                .find(|record| record.name.as_ref() == FROG_SPAWN_IDENTIFIER)
+                .unwrap()
+                .sequential_id,
+        );
+    }
     let mut updates = vec![
         protocol::BlockUpdateEvent {
             dimension: 0,
@@ -65,7 +118,7 @@ fn liquid_fixture(
             dimension: 0,
             position: [4, 2, 5],
             layer: 0,
-            network_id: stone,
+            network_id: id(behind),
         },
     ];
     if obstructed {
@@ -73,7 +126,7 @@ fn liquid_fixture(
             dimension: 0,
             position: [4, 2, 7],
             layer: 0,
-            network_id: stone,
+            network_id: id("minecraft:stone"),
         });
     }
     {
@@ -113,6 +166,73 @@ fn empty_bucket_clicks_the_liquid_source_instead_of_the_block_behind_it() {
 }
 
 #[test]
+fn frogspawn_uses_the_liquid_aware_pick_for_water_sources() {
+    let (mut world, mut captured) =
+        liquid_fixture(FROG_SPAWN_IDENTIFIER, 0, "minecraft:water", 0, false);
+    let eye = Vec3::new(4.5, 4.0, 8.5);
+    let rotation = Quat::from_rotation_x(-0.42);
+    let origin = frame_origin(&world, eye, rotation);
+    world.resource_mut::<BlockUseRuntime>().clear_picks();
+    retain_pick(&mut world, &origin);
+    world.insert_resource(origin);
+    world.insert_resource(LocalViewPose::new(eye, rotation));
+    let pick = world
+        .resource::<BlockUseRuntime>()
+        .pick(world.resource::<MovementTicker>())
+        .expect("frogspawn should retain a frame pick");
+    assert!(matches!(
+        pick.hits.liquid,
+        Some(gameplay::block_use::PickResult::Block(hit)) if hit.position == [4, 2, 6]
+    ));
+    world.run_system_cached(produce_block_use).unwrap();
+    let uses = captured
+        .drain()
+        .iter()
+        .filter_map(item_use)
+        .collect::<Vec<_>>();
+    assert_eq!(uses.len(), 1);
+    assert!(uses[0].predicted_success);
+    // The transaction keeps the clicked water position; the placement
+    // destination sent in the preceding start-use packet is the cell above.
+    assert_eq!(uses[0].position, [4, 2, 6]);
+    assert_eq!(uses[0].face, 1);
+    assert_eq!(
+        world
+            .resource::<BlockUseRuntime>()
+            .last_success_destination(),
+        Some([4, 3, 6])
+    );
+}
+
+#[test]
+fn glass_bottle_clicks_the_water_source_instead_of_the_block_behind_it() {
+    assert!(
+        protocol::vanilla_item_registry()
+            .iter()
+            .any(|entry| entry.identifier.as_ref() == GLASS_BOTTLE_IDENTIFIER)
+    );
+    let (mut world, mut captured) =
+        liquid_fixture(GLASS_BOTTLE_IDENTIFIER, 0, "minecraft:water", 0, false);
+    world.run_system_cached(produce_block_use).unwrap();
+    assert_eq!(transaction_targets(&mut captured), [[4, 2, 6]]);
+    let player = world.resource::<client_state::PlayerRuntime>();
+    assert_eq!(player.selected_stack().unwrap().count, 1);
+}
+
+#[test]
+fn boats_target_water_instead_of_the_block_behind_it() {
+    for item in [
+        "minecraft:oak_boat",
+        "minecraft:oak_chest_boat",
+        "minecraft:bamboo_raft",
+    ] {
+        let (mut world, mut captured) = liquid_fixture(item, 0, "minecraft:water", 0, false);
+        world.run_system_cached(produce_block_use).unwrap();
+        assert_eq!(transaction_targets(&mut captured), [[4, 2, 6]], "{item}");
+    }
+}
+
+#[test]
 fn liquid_pick_keeps_flowing_liquids_other_items_and_solid_occluders_distinct() {
     for (item, metadata, depth, obstructed, expected) in [
         (EMPTY_BUCKET_IDENTIFIER, 0, 1, false, [4, 2, 5]),
@@ -121,6 +241,12 @@ fn liquid_pick_keeps_flowing_liquids_other_items_and_solid_occluders_distinct() 
         ("minecraft:diamond_sword", 0, 0, false, [4, 2, 5]),
         ("fixture:bucket", 0, 0, false, [4, 2, 5]),
         (EMPTY_BUCKET_IDENTIFIER, 0, 0, true, [4, 2, 7]),
+        (GLASS_BOTTLE_IDENTIFIER, 0, 1, false, [4, 2, 5]),
+        (GLASS_BOTTLE_IDENTIFIER, 0, 0, true, [4, 2, 7]),
+        ("minecraft:oak_boat", 0, 1, false, [4, 2, 5]),
+        ("minecraft:oak_boat", 8, 0, false, [4, 2, 6]),
+        ("minecraft:oak_boat", 0, 0, true, [4, 2, 7]),
+        ("fixture:oak_boat", 0, 0, false, [4, 2, 5]),
     ] {
         let (mut world, mut captured) =
             liquid_fixture(item, metadata, "minecraft:water", depth, obstructed);
@@ -131,6 +257,104 @@ fn liquid_pick_keeps_flowing_liquids_other_items_and_solid_occluders_distinct() 
             "{item} {depth} {obstructed}"
         );
     }
+}
+
+/// Vanilla uses the ordinary hit first, so a chest behind water opens; a sneaking press or a
+/// block whose use fails falls back to the water.
+#[test]
+fn a_block_that_takes_the_use_wins_over_the_liquid_in_front_of_it() {
+    for item in ["minecraft:oak_boat", EMPTY_BUCKET_IDENTIFIER] {
+        for (behind, sneaking, expected) in [
+            ("minecraft:chest", false, [4, 2, 5]),
+            ("minecraft:chest", true, [4, 2, 6]),
+            ("minecraft:jukebox", false, [4, 2, 6]),
+        ] {
+            let (mut world, mut captured) =
+                liquid_fixture_before(item, 0, "minecraft:water", 0, false, behind);
+            if sneaking {
+                let mut sample = gameplay::test_support::survival_mining::completed(102);
+                sample.position = [4.5, 2.620_01, 8.5];
+                sample.input.sneak_down = true;
+                world
+                    .resource_mut::<MovementTicker>()
+                    .enqueue_completed_physics(sample)
+                    .unwrap();
+            }
+            world.run_system_cached(produce_block_use).unwrap();
+            assert_eq!(
+                transaction_targets(&mut captured),
+                [expected],
+                "{item} {behind} {sneaking}"
+            );
+        }
+    }
+}
+
+/// A charged respawn anchor takes the use from a boat; an empty one leaves it to the water.
+#[test]
+fn a_charged_respawn_anchor_wins_over_the_liquid_in_front_of_it() {
+    let property = assets::facts::BlockProperty::RespawnAnchorCharge.name();
+    for (charge, expected) in [(0, [4, 2, 6]), (1, [4, 2, 5])] {
+        let (mut world, mut captured) =
+            liquid_fixture("minecraft:oak_boat", 0, "minecraft:water", 0, false);
+        frame_picks::update_state(&mut world, [4, 2, 5], |block| {
+            block.name.as_ref() == "minecraft:respawn_anchor"
+                && serde_json::from_str::<serde_json::Value>(&block.canonical_state).unwrap()
+                    [property]["value"]
+                    == charge
+        });
+        world.run_system_cached(produce_block_use).unwrap();
+        assert_eq!(transaction_targets(&mut captured), [expected], "{charge}");
+    }
+}
+
+/// Only a placement tests actor boxes, so aiming at the liquid collects none.
+#[test]
+fn aiming_at_the_liquid_does_not_collect_actor_boxes() {
+    let (mut world, _) = liquid_fixture("minecraft:oak_boat", 0, "minecraft:water", 0, false);
+    let aim = |world: &mut World| {
+        let (observed, allocations) = test_alloc::measure(|| frame_picks::target(world));
+        assert_eq!(observed.unwrap().target.position, [4, 2, 6]);
+        allocations
+    };
+    aim(&mut world);
+    let alone = aim(&mut world);
+    actor_use_tests::spawn_without_pick(
+        &mut world,
+        7.5,
+        protocol::ActorKind::Player {
+            uuid: [7; 16],
+            username: "bystander".into(),
+        },
+    );
+    assert_eq!(aim(&mut world), alone);
+}
+
+/// A held repeat uses a chest that appeared behind the water after its pick was taken.
+#[test]
+fn a_held_repeat_uses_a_chest_placed_after_the_saved_pick() {
+    let (mut world, mut captured) = liquid_fixture_before(
+        "minecraft:oak_boat",
+        0,
+        "minecraft:water",
+        0,
+        false,
+        "minecraft:air",
+    );
+    frame_picks::update(&mut world, [4, 2, 4], "minecraft:stone");
+    let state = world
+        .resource::<MovementTicker>()
+        .build_action_state()
+        .unwrap();
+    let mut physics = client_interaction::movement::LocalPhysicsController::default();
+    physics.reanchor_network_position(state.position, state.tick, true);
+    world.insert_resource(physics);
+    hold_use(&mut world);
+    world.resource_mut::<BlockUseRuntime>().clear_picks();
+    frame_picks::retain(&mut world, [4.5, 2.5, 8.5], Quat::IDENTITY);
+    frame_picks::update(&mut world, [4, 2, 5], "minecraft:chest");
+    world.run_system_cached(produce_block_use).unwrap();
+    assert_eq!(transaction_targets(&mut captured), [[4, 2, 5]]);
 }
 
 /// A streaming gap beyond a loaded source cannot erase the independently available liquid pick.

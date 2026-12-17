@@ -1,18 +1,21 @@
 use std::sync::Arc;
 
-use bedrock_protocol_1_26_60::enums::{ContainerEnumName, ItemStackNetResult};
-use bedrock_protocol_1_26_60::packets::{
+use bedrock_protocol_1_26_70::enums::{ContainerEnumName, ItemStackNetResult};
+use bedrock_protocol_1_26_70::packets::{
     ContainerClose, ContainerOpen, ContainerRegistryCleanup, ContainerSetData, InventoryContent,
     InventorySlot, ItemStackResponse, MobArmorEquipment, PlayerEnchantOptions, PlayerHotbar,
 };
-use bedrock_protocol_1_26_60::types::FullContainerName;
-use bedrock_protocol_1_26_60::wire;
+use bedrock_protocol_1_26_70::types::FullContainerName;
+use bedrock_protocol_1_26_70::wire;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use crate::item::{ArmorEquipmentEvent, NetworkItemStack};
 
 mod address;
+mod armor_damage;
+pub(crate) use armor_damage::normalize_armor_damage;
+pub use armor_damage::{ArmorDamage, ArmorDamageEvent};
 mod container_policy;
 mod creative;
 pub use container_policy::{
@@ -46,20 +49,30 @@ mod raw_scan;
 pub mod recipes;
 mod request;
 mod trade;
+pub(crate) mod trims;
+pub use trims::TrimRegistry;
 mod transaction;
 mod validation;
+mod virtual_container;
 mod windows;
 pub(crate) use trade::normalize_trade;
 pub use trade::{TradeEvent, TradeItem, TradeOffer};
+pub use virtual_container::{
+    MAX_VIRTUAL_CONTAINER_SLOTS, VirtualContainerCloseCause, VirtualContainerCloseEvent,
+    VirtualContainerCloseKind, VirtualContainerOpenEvent, virtual_container_close_packet,
+};
+pub(crate) use virtual_container::{
+    normalize_virtual_container_close, normalize_virtual_container_open,
+};
 #[cfg(test)]
 mod trade_tests;
 pub use address::{
     ARMOR_WINDOW_ID, CONTAINER_NAME_ARMOR, CONTAINER_NAME_COMBINED_HOTBAR_AND_INVENTORY,
     CONTAINER_NAME_CRAFT_INPUT, CONTAINER_NAME_CURSOR, CONTAINER_NAME_DYNAMIC,
-    CONTAINER_NAME_INVENTORY, CONTAINER_NAME_LEVEL_ENTITY, CONTAINER_NAME_OFFHAND, CanonicalCell,
-    DYNAMIC_STORAGE_WINDOW_ID, OFFHAND_WINDOW_ID, PLAYER_INVENTORY_WINDOW_ID,
-    UI_INVENTORY_WINDOW_ID, is_personal_ui_inventory, personal_craft_content_indices,
-    personal_craft_slot_index, project_container_cell,
+    CONTAINER_NAME_INVENTORY, CONTAINER_NAME_LEVEL_ENTITY, CONTAINER_NAME_OFFHAND,
+    CONTAINER_NAME_VIRTUAL_CONTAINER, CanonicalCell, DYNAMIC_STORAGE_WINDOW_ID, OFFHAND_WINDOW_ID,
+    PLAYER_INVENTORY_WINDOW_ID, UI_INVENTORY_WINDOW_ID, is_personal_ui_inventory,
+    personal_craft_content_indices, personal_craft_slot_index, project_container_cell,
 };
 pub use client_packets::{
     BookEdit, MAX_BOOK_PAGE_BYTES, actor_pick_request_packet, block_pick_request_packet,
@@ -75,10 +88,10 @@ pub use windows::{
     WINDOW_TYPE_CONTAINER, WINDOW_TYPE_CRAFTER, WINDOW_TYPE_DISPENSER, WINDOW_TYPE_DROPPER,
     WINDOW_TYPE_ENCHANTMENT, WINDOW_TYPE_FURNACE, WINDOW_TYPE_GRINDSTONE, WINDOW_TYPE_HOPPER,
     WINDOW_TYPE_HORSE, WINDOW_TYPE_LECTERN, WINDOW_TYPE_LOOM, WINDOW_TYPE_SMITHING_TABLE,
-    WINDOW_TYPE_SMOKER, WINDOW_TYPE_STONECUTTER, WINDOW_TYPE_TRADE, WINDOW_TYPE_WORKBENCH,
-    WindowKind, WindowSegment, is_chest_like_name, is_open_window_name, is_result_preview_name,
-    open_cell_request, open_name_first_cell, ui_slot_container_name, ui_slot_for_name,
-    ui_slot_request_container,
+    WINDOW_TYPE_SMOKER, WINDOW_TYPE_STONECUTTER, WINDOW_TYPE_TRADE, WINDOW_TYPE_VIRTUAL_CONTAINER,
+    WINDOW_TYPE_WORKBENCH, WindowKind, WindowSegment, is_chest_like_name, is_open_window_name,
+    is_result_preview_name, open_cell_request, open_name_first_cell, ui_slot_container_name,
+    ui_slot_for_name, ui_slot_request_container,
 };
 mod registry_snapshot;
 pub use recipes::{
@@ -94,6 +107,7 @@ pub use request::{
     repeated_container_open_warning_packet,
 };
 use validation::validate_item_user_data;
+mod retained_digest;
 pub const MAX_CONTAINER_SLOTS: usize = 4_096;
 pub const MAX_ITEM_NBT_BYTES: usize = 1_048_576;
 pub const MAX_STACK_RESPONSES: usize = 512;
@@ -246,6 +260,7 @@ pub const MAX_ENCHANT_OPTIONS: usize = 8;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InventoryEvent {
+    Trims(TrimRegistry),
     Recipes(recipes::RecipeUpdate),
     RecipeUnlocks(recipes::RecipeUnlockUpdate),
     CraftingRules(CraftingRules),
@@ -257,6 +272,8 @@ pub enum InventoryEvent {
     Response(ItemStackResponseEvent),
     Open(ContainerOpenEvent),
     Close(ContainerCloseEvent),
+    VirtualOpen(VirtualContainerOpenEvent),
+    VirtualClose(VirtualContainerCloseEvent),
     /// Retire only the named entries in the dynamic container registry.
     RegistryCleanup(Arc<[ContainerIdentity]>),
     Data(ContainerDataEvent),
@@ -265,6 +282,8 @@ pub enum InventoryEvent {
     FurnaceOptions(FurnaceOptionsEvent),
     Options(InventoryOptions),
     Creative(CreativeContentEvent),
+    /// New absolute damage for worn armor pieces, from `PlayerArmorDamage`.
+    ArmorDamage(ArmorDamageEvent),
 }
 
 impl InventoryEvent {
@@ -303,6 +322,12 @@ pub enum InventoryPacketError {
     InvalidInventoryTargetRuntimeId,
     #[error("container close window ID {0} is outside 0..=255")]
     InvalidContainerCloseWindowId(i32),
+    #[error("virtual container session ID must be nonzero")]
+    InvalidVirtualContainerSessionId,
+    #[error("virtual container slot count {0} is outside 1..={MAX_VIRTUAL_CONTAINER_SLOTS}")]
+    InvalidVirtualContainerSlotCount(usize),
+    #[error("virtual container close kind {0} is not a server request or confirmation")]
+    UnexpectedVirtualContainerCloseKind(u8),
     #[error("armor equipment actor runtime ID {0} is invalid")]
     InvalidArmorRuntimeId(u64),
     #[error("inventory slot {0} is outside 0..{MAX_CONTAINER_SLOTS}")]
@@ -363,7 +388,7 @@ impl VerifiedNetworkItemStack {
         expected_digest: [u8; 32],
     ) -> Result<Self, InventoryPacketError> {
         validate_stack_shape(&stack)?;
-        let actual: [u8; 32] = Sha256::digest(&stack.extra_data).into();
+        let actual = retained_digest::retained_digest(&stack.extra_data);
         if actual != stack.nbt_digest || actual != expected_digest {
             return Err(InventoryPacketError::DigestMismatch);
         }
@@ -420,6 +445,31 @@ impl VerifiedNetworkItemStack {
         self
     }
 
+    /// The stack after a use wore it to `damage`, carrying `legacy_request_id` as its net id.
+    /// Damage beyond `maximum` breaks one item, so a single tool becomes empty. `None` when the
+    /// user data cannot be edited.
+    #[must_use]
+    pub fn worn(&self, damage: i32, maximum: Option<i32>, legacy_request_id: i32) -> Option<Self> {
+        if maximum.is_some_and(|maximum| damage > maximum) {
+            return Some(self.less_one(legacy_request_id));
+        }
+        let extra_data = crate::edit_item_extra(
+            self.extra_data(),
+            &crate::ItemNbtEdit {
+                damage: Some(damage),
+                ..crate::ItemNbtEdit::default()
+            },
+        )?;
+        let nbt_digest: [u8; 32] = Sha256::digest(&extra_data).into();
+        let inner = NetworkItemStack {
+            extra_data,
+            nbt_digest,
+            stack_network_id: legacy_request_id,
+            ..self.inner.clone()
+        };
+        Self::try_new(inner, nbt_digest).ok()
+    }
+
     /// The stack less one item, carrying `legacy_request_id` as its net id; empty when none
     /// remain, as a throw leaves it.
     #[must_use]
@@ -468,7 +518,7 @@ impl VerifiedNetworkItemStack {
 
 /// The single item shape 1.26.40 puts on the wire. See `crate::item`.
 type ItemStackDescriptor =
-    bedrock_protocol_1_26_60::types::NetworkItemStackDescriptorSerializedData;
+    bedrock_protocol_1_26_70::types::NetworkItemStackDescriptorSerializedData;
 
 #[must_use]
 pub const fn normalize_authority(server_authoritative: bool) -> InventoryEvent {

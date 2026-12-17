@@ -3,9 +3,9 @@ use semantic_input::identity::InputAuthorityGeneration;
 
 use semantic_input::{
     Action, ActionBinding, AxisDirection, BindingError, ControlSettings, ControllerFrame,
-    DeviceFrame, FrameError, InputChord, InputContext, KeyboardMouseFrame, MAX_CONTROLLERS,
-    MAX_LOOK_DELTA_PER_FRAME, MAX_TOUCH_CONTROLS, ModifierChord, PhysicalControl, ReleaseReason,
-    RouterError, SemanticInputRouter, TouchAxis, TouchControl, TouchControlKind,
+    DeviceFrame, FrameError, InputChord, InputContext, InputMode, KeyboardMouseFrame,
+    MAX_CONTROLLERS, MAX_LOOK_DELTA_PER_FRAME, MAX_TOUCH_CONTROLS, ModifierChord, PhysicalControl,
+    ReleaseReason, RouterError, SemanticInputRouter, TouchAxis, TouchControl, TouchControlKind,
     TouchControlLayout, TouchLayoutError,
 };
 
@@ -58,12 +58,14 @@ fn assert_global_activity_contract(seed: DeviceFrame, source: fn(u64) -> DeviceF
 
 include!("router/core_and_sampling.rs");
 include!("router/player_list.rs");
+include!("router/touch_presses.rs");
 include!("router/bindings_and_activity.rs");
 include!("router/authority_and_neutrality.rs");
 include!("router/controller_arbitration.rs");
 include!("router/movement_lanes.rs");
 
 include!("router/control_consumption.rs");
+include!("router/mode_fallback.rs");
 
 #[path = "router/ordered_desktop.rs"]
 mod ordered_desktop;

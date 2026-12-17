@@ -234,8 +234,9 @@ impl EquipmentRuntime {
                     (index, MeshKey::SessionBlock(index), placement, location)
                 }
                 ItemArtwork::SessionSprite => {
+                    let (identifier, metadata) = runtime.session_icon_key(item);
                     let (index, placement, location) =
-                        runtime.session_sprite(&item.identifier, item.metadata)?;
+                        runtime.session_sprite(identifier, metadata)?;
                     (index, MeshKey::Session(index), placement, location)
                 }
                 ItemArtwork::StartupCube => {
@@ -273,9 +274,8 @@ impl EquipmentRuntime {
         &mut self,
         item: &WornItem,
     ) -> Option<(EntityRigId, ActorArtworkLocation, [f32; 2])> {
-        if let Some((index, placement, location)) =
-            self.session_sprite(&item.identifier, item.metadata)
-        {
+        let (identifier, metadata) = self.session_icon_key(item);
+        if let Some((index, placement, location)) = self.session_sprite(identifier, metadata) {
             let mesh = self.mesh_for(MeshKey::Session(index), index, placement)?;
             return Some((mesh, location, glint_span(placement.uv_rect(), false)));
         }
@@ -330,8 +330,9 @@ impl EquipmentRuntime {
 
     /// Texel size of the sprite `held_icon_mesh` draws for this item.
     pub(super) fn held_icon_dimensions(&self, item: &WornItem) -> Option<[u16; 2]> {
+        let (identifier, metadata) = self.session_icon_key(item);
         let sprite = self
-            .session_sprite(&item.identifier, item.metadata)
+            .session_sprite(identifier, metadata)
             .and_then(|(index, _, _)| self.session_sprite_pixels(index))
             .or_else(|| {
                 self.held_icon_index(item)
@@ -438,25 +439,20 @@ impl EquipmentRuntime {
         }
         let selected = match animation.map(|animation| {
             self.worn_render(
-                item,
-                slot,
-                equipment,
-                animation,
-                from_pack,
-                binding.attachable_identifier(),
-                body,
-                bones,
+                item, slot, equipment, animation, from_pack, binding, body, bones,
             )
         }) {
             Some(Ok(None)) => return,
             Some(Ok(selected)) => selected,
             _ => None,
         };
+        let shows_trim =
+            accepts_trim(item, binding) && selected.as_ref().is_none_or(|worn| worn.layer.trimmed);
         let texture = selected
             .as_ref()
             .map(|selected| selected.texture.as_ref())
             .unwrap_or(&binding.texture.identifier);
-        let Some((_, _, location)) = self.draw_artwork(texture, &source) else {
+        let Some((artwork, texture_index, location)) = self.draw_artwork(texture, &source) else {
             return;
         };
         let geometry_identifier = selected
@@ -594,16 +590,10 @@ impl EquipmentRuntime {
             && binding.color_mask == assets::EquipmentColorMask::Dye;
         presentation.submission.material.color_mask = color_mask;
         if profile == render_api::CombatVisuals::Legacy112 {
-            presentation.submission.material.kind = if item.has_glint() {
-                assets::EntityRenderMaterial::Glint
-            } else {
-                assets::EntityRenderMaterial::Default
-            };
-            presentation.submission.material.state = Some(assets::EntityRenderMaterialState {
-                alpha_test: true,
-                cull: false,
-                ..Default::default()
-            });
+            presentation.submission.material = presentation
+                .submission
+                .material
+                .legacy_worn(item.has_glint());
         }
         if profile == render_api::CombatVisuals::Legacy112
             && from_pack
@@ -615,6 +605,17 @@ impl EquipmentRuntime {
             };
             super::style::LayerStyle::from_layer(&selected.layer)
                 .apply(&mut presentation.submission);
+        }
+        if shows_trim {
+            self.trims.remember_worn(
+                presentation.submission.input.identity,
+                trims::WornSource {
+                    catalog: Arc::clone(catalog),
+                    binding: index,
+                    artwork,
+                    texture: texture_index,
+                },
+            );
         }
         layers.push(presentation);
     }
@@ -628,14 +629,20 @@ impl EquipmentRuntime {
         equipment: &ActorEquipmentInput,
         animation: EquipmentAnimation<'_>,
         from_pack: bool,
-        attachable_identifier: &str,
+        binding: &assets::EquipmentBinding,
         body: &ActorRigSubmission,
         bones: &BodyBones,
     ) -> Result<Option<types::WornRender>, ()> {
-        let variables = [(
-            assets::entity::EngineVariable::IsEnchanted.name(),
-            f32::from(item.has_glint()),
-        )];
+        let variables = [
+            (
+                assets::entity::EngineVariable::IsEnchanted.name(),
+                f32::from(item.has_glint()),
+            ),
+            (
+                assets::entity::EngineVariable::HasTrim.name(),
+                f32::from(accepts_trim(item, binding)),
+            ),
+        ];
         let input = animation.worn_input(equipment, slot, &variables);
         let (assets, runtime) = if from_pack {
             let pack = self.pack.as_mut().ok_or(())?;
@@ -644,7 +651,12 @@ impl EquipmentRuntime {
             (Arc::clone(&self.assets), &mut self.attachables)
         };
         let evaluated = runtime
-            .evaluate(attachable_identifier, animation.owner, animation.rig, input)
+            .evaluate(
+                binding.attachable_identifier(),
+                animation.owner,
+                animation.rig,
+                input,
+            )
             .ok_or(())?;
         let Some(layer) = evaluated
             .render
@@ -675,6 +687,7 @@ impl EquipmentRuntime {
                     assets: &assets,
                     bones,
                     owner_names: animation.rig.bone_names,
+                    owner_layers: animation.rig.render,
                     geometry: (geometry_index, evaluated.geometry),
                     local,
                     paired: false,
@@ -682,6 +695,7 @@ impl EquipmentRuntime {
                     scale: evaluated.axis_scale.map(|axis| axis * evaluated.scale),
                     alpha: placement_cache::alpha(
                         body,
+                        animation.rig.render,
                         &evaluated,
                         geometry_index,
                         local.len(),
@@ -704,13 +718,13 @@ impl EquipmentRuntime {
                     let Some(root) = evaluated.bone_parent(geometry_index, index) else {
                         return Some(hidden_bone());
                     };
-                    if root == actor_animation::AttachableBoneParent::BindingExpression {
-                        return Some(hidden_bone());
-                    }
                     let Some(parent) = actor_animation::attachment::parent_for_root(
-                        &body.input.previous_bones,
-                        &body.input.current_bones,
-                        &bones.names,
+                        actor_animation::attachment::OwnerSkeleton::body(
+                            &body.input.previous_bones,
+                            &body.input.current_bones,
+                            &bones.names,
+                        )
+                        .with_layers(animation.rig),
                         input,
                         root,
                         evaluated.axis_scale.map(|axis| axis * evaluated.scale),
@@ -725,12 +739,15 @@ impl EquipmentRuntime {
             )
             .ok_or(())?[0]
             .clone();
-        let path = &assets.sources().get(layer.source as usize).ok_or(())?.path;
-        let texture = path
-            .strip_suffix(".png")
-            .or_else(|| path.strip_suffix(".tga"))
-            .ok_or(())?
-            .into();
+        let texture = if layer.trimmed {
+            binding.texture.identifier.clone()
+        } else {
+            let path = &assets.sources().get(layer.source as usize).ok_or(())?.path;
+            path.strip_suffix(".png")
+                .or_else(|| path.strip_suffix(".tga"))
+                .ok_or(())?
+                .into()
+        };
         Ok(Some(types::WornRender {
             texture,
             geometry,
@@ -835,6 +852,16 @@ pub(super) fn held_sprite_placement(item: &WornItem, block: bool) -> render_api:
     } else {
         item.use_facts.held_placement
     }
+}
+
+/// Whether a worn piece may show its trim. Trim patterns follow the adult layout, so the dedicated
+/// baby models draw their plain texture.
+fn accepts_trim(item: &WornItem, binding: &assets::EquipmentBinding) -> bool {
+    item.trim.is_some()
+        && !binding
+            .geometry
+            .identifier
+            .starts_with(assets::equipment::BABY_ARMOUR_GEOMETRY)
 }
 
 #[cfg(test)]

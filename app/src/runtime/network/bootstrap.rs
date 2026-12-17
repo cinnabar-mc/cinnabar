@@ -96,6 +96,7 @@ pub(super) fn apply(
         server_authoritative_block_breaking,
         rewind_history_size,
         base_game_version,
+        overworld_range,
         hardcore,
         hud_rules,
         death_rules,
@@ -191,7 +192,7 @@ pub(super) fn apply(
     }
     resource_pack_admission.replace_for_generation(
         session_generation,
-        std::mem::replace(&mut packs.admission, resource_pack::PackAdmission::None),
+        std::mem::replace(&mut packs.server, resource_pack::PackAdmission::None),
     );
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -231,6 +232,7 @@ pub(super) fn apply(
             world_default_game_mode,
             player_game_mode_uses_world_default,
             terrain_before_spawn,
+            overworld_range,
         },
         &packs,
         registries,

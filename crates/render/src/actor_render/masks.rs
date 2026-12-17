@@ -124,7 +124,7 @@ impl Specializer<RenderPipeline> for MaskSpecializer {
         }
         fragment.shader_defs.push(bevy::shader::ShaderDefVal::Bool(
             "MASK_BLEND".into(),
-            crate::actor::material::state(key.actor.material).is_some_and(|state| state.blend),
+            key.actor.raster().blend.is_some(),
         ));
         let component = wgpu::BlendComponent {
             src_factor: wgpu::BlendFactor::One,
@@ -303,6 +303,7 @@ pub(super) fn install(app: &mut SubApp) {
     .add_systems(
         Render,
         prepare
+            .run_if(masks_due)
             .in_set(RenderSystems::PrepareBindGroups)
             .after(prepare_actor_bind_group),
     );
@@ -312,6 +313,21 @@ pub(super) fn install(app: &mut SubApp) {
 #[derive(Resource)]
 struct Installed;
 
+/// Runs mask preparation while the scene requests masks, and while any attachment or charge
+/// remains so the pass that retires them still runs once the last mask leaves.
+fn masks_due(
+    scene: Option<Res<render_scene::ModRenderScene>>,
+    masks: Option<Res<MaskGpu>>,
+) -> bool {
+    masks.is_none_or(|masks| !masks.targets.is_empty() || masks.attachment_bytes != 0)
+        || scene.is_some_and(|scene| !scene.masks.is_empty())
+}
+
+/// Encodes mask passes only for retained attachments; the draw visits nothing otherwise.
+fn masks_retained(masks: Option<Res<MaskGpu>>) -> bool {
+    masks.is_some_and(|masks| !masks.targets.is_empty())
+}
+
 /// Draws masks after the world and hand, before any mod post effect or UI consumes them.
 pub(crate) fn install_graph(world: &mut World) {
     if world.contains_resource::<Installed>() {
@@ -320,7 +336,8 @@ pub(crate) fn install_graph(world: &mut World) {
     if world
         .try_schedule_scope(Core3d, |_, schedule| {
             schedule.add_systems(
-                draw.in_set(MaskLabel)
+                draw.run_if(masks_retained)
+                    .in_set(MaskLabel)
                     .after(Core3dSystems::PostProcess)
                     .before(crate::mod_render::ModPassLabel)
                     .before(crate::ui_render::UiOverlayLabel)
@@ -378,6 +395,7 @@ fn admit_groups(groups: &mut Vec<&mod_render::masks::Mask>, bytes: Option<u64>) 
 }
 
 /// Selects only admitted draw spans, splitting shared spans at authorized entity boundaries.
+/// A closing mask draws nothing visible, so it adds no coverage.
 fn selection(
     mask: &mod_render::masks::Mask,
     gpu: &ActorGpu,
@@ -392,6 +410,9 @@ fn selection(
     } else {
         &gpu.mask_spans
     } {
+        if span.material & crate::actor::material::CLOSING_MASK != 0 {
+            continue;
+        }
         for first in span.first..span.first.checked_add(span.count)? {
             let entry = gpu.manifest.get(first as usize)?;
             if !selected(mask, &entry.identity) {
@@ -546,6 +567,7 @@ pub(crate) fn prepare(
                     hdr: false,
                     enhanced: false,
                     material: span.material,
+                    raster: span.raster,
                 };
                 let Ok(id) = masks.variants.specialize(
                     &cache,

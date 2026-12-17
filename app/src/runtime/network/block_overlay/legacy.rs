@@ -101,10 +101,15 @@ impl TextureBindings {
 
     /// Applies the legacy binding to blocks without a geometry component.
     /// `blocks.json` is the fallback for that shape, even when a server adds an
-    /// automatic `material_instances` component. A geometry component instead
-    /// keeps its terrain-texture material instances.
+    /// automatic `material_instances` component. Servers also auto-add the
+    /// built-in full-block geometry to legacy cubes, so that geometry keeps the
+    /// fallback while it has no materials.
     pub(super) fn apply(&self, name: &str, components: &mut CustomVisualComponents) {
-        if components.geometry.is_some() {
+        let auto_cube = matches!(
+            components.geometry.as_deref(),
+            Some(super::FULL_BLOCK | super::FULL_BLOCK_V1)
+        ) && components.materials.as_deref().is_none_or(<[_]>::is_empty);
+        if components.geometry.is_some() && !auto_cube {
             return;
         }
         if let Some(materials) = self.materials.get(name).or_else(|| {
@@ -133,12 +138,5 @@ fn parse_textures(textures: &Value) -> Option<Box<[CustomMaterialInstance]>> {
 }
 
 fn material(name: &str, texture: &str) -> CustomMaterialInstance {
-    CustomMaterialInstance {
-        name: name.into(),
-        texture: texture.into(),
-        render_method: None,
-        tint_method: None,
-        ambient_occlusion: None,
-        face_dimming: None,
-    }
+    CustomMaterialInstance::with_authored_defaults(name, texture)
 }

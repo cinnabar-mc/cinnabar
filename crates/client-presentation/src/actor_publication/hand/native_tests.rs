@@ -101,10 +101,11 @@ fn fixture_with_binding(
     ),
     Arc<assets::RuntimeEntityAssets>,
 ) {
-    fixture_with_visibility(main, clock, animated, bound, turning, hide_body, None)
+    fixture_with_visibility(main, clock, animated, bound, turning, hide_body, None, None)
 }
 
-/// Adds a frame-dependent visibility expression to the original authored player fixture.
+/// Adds a frame-dependent held-item visibility expression, or a condition on the player's render
+/// controller, to the original authored player fixture.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn fixture_with_visibility(
     main: Option<&str>,
@@ -114,6 +115,7 @@ pub(super) fn fixture_with_visibility(
     turning: bool,
     hide_body: bool,
     visibility: Option<&str>,
+    controller_condition: Option<&str>,
 ) -> (
     (
         WorldStream,
@@ -234,6 +236,16 @@ pub(super) fn fixture_with_visibility(
         value["minecraft:client_entity"]["description"]["hide_held_items"] = expression.into();
         *document = serde_json::to_vec(&value).unwrap();
     }
+    if let Some(condition) = controller_condition {
+        let (_, document) = files
+            .iter_mut()
+            .find(|(name, _)| name.as_ref() == "entity/player.json")
+            .unwrap();
+        let mut value: serde_json::Value = serde_json::from_slice(document).unwrap();
+        value["minecraft:client_entity"]["description"]["render_controllers"] =
+            serde_json::json!([{ "controller.render.test": condition }]);
+        *document = serde_json::to_vec(&value).unwrap();
+    }
     let compiled = pack_entity_compiler::compile_actor_pack(files)
         .unwrap()
         .unwrap();
@@ -331,6 +343,7 @@ pub(super) fn fixture_with_visibility(
     stream.advance_actor_interpolation_frame(6);
     let input = ActorEquipmentInput {
         main: main.map(|identifier| crate::presentation::equipment::WornItem {
+            trim: None,
             variant: Default::default(),
             map_id: None,
             shield_pattern: None,
@@ -505,6 +518,7 @@ fn native_hand_unbound_attachables_keep_actor_frame_during_owner_swing() {
             );
             if off_hand {
                 input.off = Some(crate::presentation::equipment::WornItem {
+                    trim: None,
                     variant: Default::default(),
                     map_id: None,
                     shield_pattern: None,
@@ -670,6 +684,7 @@ fn assert_java_native_parent(main: Option<&str>, off: bool, degrees: f32) {
     let (mut stream, mut equipment, artwork, mut input) = fixture(main);
     if off {
         input.off = Some(crate::presentation::equipment::WornItem {
+            trim: None,
             variant: Default::default(),
             map_id: None,
             shield_pattern: None,
@@ -793,7 +808,7 @@ fn assert_attachable_readiness_clock(changed: bool) {
             local_feed: None,
             predicted_eye: Some([0.0, 65.62, 0.0]),
             predicted_feet: Some([0.0, 64.0, 0.0]),
-            local_equipment: input.clone(),
+            local_equipment: (input.clone()).into(),
             swing_progress: None,
             renders_game: true,
             hide_hand: false,

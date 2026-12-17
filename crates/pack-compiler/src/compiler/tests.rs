@@ -34,12 +34,16 @@ mod chorus_flower;
 mod command_block;
 #[path = "tests/component_cross.rs"]
 mod component_cross;
+#[path = "tests/component_full_block.rs"]
+mod component_full_block;
 #[path = "tests/coral.rs"]
 mod coral;
 #[path = "tests/crop_families.rs"]
 mod crop_families;
 #[path = "tests/crops.rs"]
 mod crops;
+#[path = "tests/crystal_texture.rs"]
+mod crystal_texture;
 #[path = "tests/dragon_egg.rs"]
 mod dragon_egg;
 #[path = "tests/dried_ghast.rs"]
@@ -385,8 +389,8 @@ fn non_canonical_air_flagged_decoys_keep_the_stripped_diagnostic_route() {
 #[test]
 fn every_current_registry_button_uses_the_family_route() {
     let records = assets::read_registry_for_protocol(
-        include_bytes!("../../../assets/data/block-registry-v2225.bin"),
-        2225,
+        include_bytes!("../../../assets/data/block-registry-v2259.bin"),
+        2259,
     )
     .unwrap();
     let unsupported = records
@@ -400,7 +404,7 @@ fn every_current_registry_button_uses_the_family_route() {
 
 #[test]
 fn current_heads_never_emit_terrain_geometry_over_the_block_actor() {
-    let bytes = include_bytes!("../../../assets/data/block-registry-v2225.bin");
+    let bytes = include_bytes!("../../../assets/data/block-registry-v2259.bin");
     let protocol = assets::registry_header_protocol(bytes).unwrap();
     let records = assets::read_registry_for_protocol(bytes, protocol).unwrap();
     let fallback = super::visuals::fallback::inventory(protocol).unwrap();
@@ -427,15 +431,15 @@ fn current_heads_never_emit_terrain_geometry_over_the_block_actor() {
     }
 }
 
-/// The v2225 fallback inventory carries cube envelopes for these blocks; they must not win.
+/// The v2259 fallback inventory carries cube envelopes for these blocks; they must not win.
 #[test]
 fn render_invisible_blocks_compile_invisible_even_with_a_fallback_entry() {
     let records = assets::read_registry_for_protocol(
-        include_bytes!("../../../assets/data/block-registry-v2225.bin"),
-        2225,
+        include_bytes!("../../../assets/data/block-registry-v2259.bin"),
+        2259,
     )
     .unwrap();
-    let fallback = super::visuals::fallback::inventory(2225).expect("v2225 fallback inventory");
+    let fallback = super::visuals::fallback::inventory(2259).expect("v2259 fallback inventory");
     let (visuals, _, _, _) = super::visuals::dispatcher::compile_visuals(
         &records,
         &empty_pack_sources(),
@@ -445,7 +449,7 @@ fn render_invisible_blocks_compile_invisible_even_with_a_fallback_entry() {
         &Default::default(),
         no_exact_admissions(),
     )
-    .expect("compile the pinned v2225 registry");
+    .expect("compile the pinned v2259 registry");
     let invisible = records
         .iter()
         .filter(|record| super::visuals::literal::is_default_invisible(&record.name))

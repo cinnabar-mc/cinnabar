@@ -36,7 +36,7 @@ fn catalog(count: usize) -> RecipeCatalog {
                 .map(|index| Record {
                     identity_index: None,
                     id: index as u32 + 1,
-                    recipe: Some(Recipe {
+                    recipe: Some(Box::new(Recipe {
                         width: 1,
                         height: 1,
                         shapeless: false,
@@ -58,7 +58,7 @@ fn catalog(count: usize) -> RecipeCatalog {
                             user_data: crate::RecipeOutputData::Empty,
                         },
                         extra_outputs: Box::new([]),
-                    }),
+                    })),
                 })
                 .collect(),
             clear: true,

@@ -41,6 +41,17 @@ impl SessionGlyphSheets {
         Self::with_named(cells, Default::default())
     }
 
+    /// The built-in emoticon glyphs alone, for sessions whose packs carry no glyph sheets.
+    pub fn builtin() -> &'static Arc<Self> {
+        static BUILTIN: std::sync::LazyLock<Arc<SessionGlyphSheets>> =
+            std::sync::LazyLock::new(|| {
+                Arc::new(SessionGlyphSheets::new(
+                    assets::emoticons::builtin_emoticon_cells(),
+                ))
+            });
+        &BUILTIN
+    }
+
     /// Returns the immutable source cells used to prepare this font.
     pub fn cells(&self) -> &[CellGlyph] {
         &self.cells
@@ -125,14 +136,14 @@ pub(super) struct SessionGlyphPages {
 pub(super) fn observe(
     runtime: &mut UiPresentationRuntime,
     sheets: Option<&Arc<SessionGlyphSheets>>,
-) {
+) -> bool {
     let unchanged = match (&runtime.session_glyphs.source, sheets) {
         (Some(current), Some(next)) => Arc::ptr_eq(current, next),
         (None, None) => true,
         _ => false,
     };
     if unchanged {
-        return;
+        return false;
     }
     let prepared = sheets.map(|sheets| sheets.prepared());
     let pages = prepared
@@ -145,16 +156,13 @@ pub(super) fn observe(
     runtime.font = font(runtime);
     runtime.nametag_atlas.reset();
     dynamic_textures::rebuild(runtime);
+    true
 }
 
 /// Reconstructs current server fonts and the private alias without moving atlas ownership.
 pub(super) fn font(runtime: &UiPresentationRuntime) -> Arc<assets::RuntimeFontCatalog> {
     let first_page = runtime.textures.dynamic_start() + FIRST_GLYPH_PAGE;
-    let prepared = runtime
-        .session_glyphs
-        .source
-        .as_ref()
-        .map(|sheets| sheets.prepared());
+    let prepared = runtime.session_glyphs.source.as_ref();
     let shifted = |glyphs: &[assets::SheetGlyph]| {
         glyphs
             .iter()
@@ -167,10 +175,10 @@ pub(super) fn font(runtime: &UiPresentationRuntime) -> Arc<assets::RuntimeFontCa
     };
     let font = prepared.map_or_else(
         || runtime.base_font.clone(),
-        |atlas| {
-            let default = runtime
-                .base_font
-                .with_glyphs(&shifted(&atlas.glyphs), |_| true);
+        |source| {
+            let atlas = source.prepared();
+            let mut glyphs = shifted(&atlas.glyphs);
+            let default = runtime.base_font.with_glyphs(&glyphs, |_| true);
             let mut named: std::collections::BTreeMap<_, _> = atlas
                 .named
                 .iter()
@@ -183,6 +191,35 @@ pub(super) fn font(runtime: &UiPresentationRuntime) -> Arc<assets::RuntimeFontCa
                 .collect();
             // Immutable carrier aliases keep their own pages across server glyph updates.
             named.extend(runtime.base_font.named_fonts().clone());
+            // Bitmap holes fall through. An outline font may intentionally provide only spacing.
+            let authored: std::collections::BTreeSet<_> = source
+                .cells()
+                .iter()
+                .filter(|cell| cell.authored && cell.draw_size_64.contains(&0))
+                .map(|cell| cell.codepoint)
+                .collect();
+            glyphs.retain_mut(|glyph| {
+                let ch = glyph.metrics.codepoint;
+                if !glyph.draw_size_64.contains(&0) || authored.contains(&ch) {
+                    return true;
+                }
+                if ch == '\u{3000}' {
+                    glyph.metrics.advance_64 = assets::texel_size_64(0, 1) as i16;
+                    return true;
+                }
+                ch.is_whitespace() && glyph.metrics.advance_64 > 0
+            });
+            let sheets = Arc::new(
+                runtime
+                    .base_font
+                    .subset(|_| false)
+                    .with_glyphs(&glyphs, |_| true),
+            );
+            if !sheets.glyphs().is_empty() {
+                for face in named.values_mut() {
+                    *face = face.with_first_fallback(&|face| sheet_fallback(&sheets, face));
+                }
+            }
             Arc::new(default.with_named_fonts(named))
         },
     );
@@ -193,6 +230,25 @@ pub(super) fn font(runtime: &UiPresentationRuntime) -> Arc<assets::RuntimeFontCa
     } else {
         font
     }
+}
+
+/// The session's sheet glyphs as the first fallback of named `face`, so server text icons and
+/// pack-drawn characters the face lacks draw at the size they have in the default font, ahead
+/// of the face's shipped fallback.
+fn sheet_fallback(
+    sheets: &Arc<assets::RuntimeFontCatalog>,
+    face: &assets::RuntimeFontCatalog,
+) -> Option<Arc<assets::RuntimeFontCatalog>> {
+    let Some(metrics) = face.line_metrics() else {
+        // Faces without em metrics already measure in default-font texels.
+        return Some(Arc::clone(sheets));
+    };
+    let metrics = ui_engine::engine::text_paint::default_texel_fallback_metrics(metrics)?;
+    (**sheets)
+        .clone()
+        .with_line_metrics(metrics)
+        .ok()
+        .map(Arc::new)
 }
 
 impl SessionGlyphPages {
