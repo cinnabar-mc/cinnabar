@@ -210,15 +210,15 @@ pub(super) fn draw(
             canvas.focus_landmarks.len(),
             canvas.slider_tracks.len(),
         );
-        let content_right = panel[2] - canvas.r(EDGE);
         let body_focus = canvas.begin_focus_region(
             tab + 1,
-            [viewport[0], viewport[1], content_right, viewport[3]],
+            viewport,
             Some(SettingsFocusAxis::Vertical),
             true,
         )?;
         let scroll = canvas.begin_scroll(&key, viewport)?;
         let offset = scroll.offset;
+        let content_right = panel[2] - canvas.r(EDGE);
         let mut content = Content {
             canvas,
             view,

@@ -4,27 +4,6 @@ use launcher::{
     shader_options::{Action, Input},
 };
 
-/// Matches each favorite's full row height within its scroll pane in window coordinates.
-pub(super) fn hovered_row(
-    presentation: &UiPresentationRuntime,
-    point: UiPoint,
-) -> Option<super::SettingId> {
-    let (targets, landmarks) = presentation.settings_focus_geometry();
-    targets.iter().find_map(|target| {
-        let MenuAction::SettingsFavorite(id) = target.action else {
-            return None;
-        };
-        if point.y() < target.bounds.min().y() || point.y() >= target.bounds.max().y() {
-            return None;
-        }
-        let parent = target.landmark?;
-        landmarks
-            .iter()
-            .any(|pane| pane.id == parent && pane.bounds.contains(point))
-            .then_some(id)
-    })
-}
-
 /// The action a press on the thumb of slider `row` (by
 /// [`MenuAction::settings_slider_row`]) starts, at the slider's current value.
 pub(super) fn slider_thumb_action(menu: &MenuRuntime, row: u16) -> MenuAction {

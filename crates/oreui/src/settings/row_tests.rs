@@ -840,11 +840,11 @@ fn favorite_star_reveals_without_moving_the_setting_and_stays_gold_when_saved() 
     let mut view = MenuView::new(true, "Player".into());
     let (idle, ink) = render(&view);
     assert!(ink.is_none());
-    view.settings.hovered_row = Some(id);
+    view.settings.pointer = Some([110.0, 120.0]);
     let (hover, outline) = render(&view);
     assert_eq!(idle, hover);
     assert!(outline.as_ref().unwrap().contains(&TEXT));
-    view.settings.hovered_row = None;
+    view.settings.pointer = None;
     view.touch_input = true;
     assert_eq!(render(&view).1, outline);
     view.touch_input = false;

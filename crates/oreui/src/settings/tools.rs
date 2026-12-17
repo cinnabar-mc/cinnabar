@@ -30,7 +30,12 @@ impl Content<'_, '_> {
         let action = MenuAction::SettingsFavorite(id);
         let reset = MenuAction::SettingsResetOption(id);
         let saved = self.view.settings_options.favorite(id);
-        let hovered = self.view.settings.hovered_row == Some(id);
+        let [x0, y0, x1, y1] = self.canvas.clipped([self.span[0], top, right, self.y]);
+        let hovered = self
+            .view
+            .settings
+            .pointer
+            .is_some_and(|[x, y]| x >= x0 && x < x1 && y >= y0 && y < y1);
         let focused = self.view.navigation_focus_visible
             && self.view.focused_action.is_some_and(|focus| {
                 focus == action
