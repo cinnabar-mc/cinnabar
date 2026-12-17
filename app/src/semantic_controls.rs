@@ -306,7 +306,9 @@ impl SemanticTouchTargets {
 
     /// Routes a contact that lifted this frame once, so a tap shorter than a frame still lands.
     pub(crate) fn pulse(&mut self, sample: TouchContact) {
-        self.1.push(sample);
+        if sample.hit_id != Some(semantic_input::touch::LOOK_SURFACE) || sample.delta != [0.0; 2] {
+            self.1.push(sample);
+        }
     }
 
     pub(crate) fn take_pulses(&mut self) -> Vec<TouchContact> {
