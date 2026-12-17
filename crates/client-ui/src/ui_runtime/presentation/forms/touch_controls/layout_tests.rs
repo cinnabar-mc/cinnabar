@@ -374,6 +374,19 @@ fn touch_controls_opacity_scales_rendered_node_alpha() {
 
     let runtime = UiRuntime::new(1);
     let size = [854, 480];
+    let textures = [
+        "textures/gui/controls/jump_dpad",
+        "textures/ui/attack",
+        "textures/ui/jump",
+    ]
+    .map(|path| assets::UiTexturePlacement {
+        path: path.into(),
+        page: 0,
+        x: 0,
+        y: 0,
+        width: 4,
+        height: 4,
+    });
     let node_alphas = |nodes: &[UiNode]| -> Vec<u8> {
         nodes
             .iter()
@@ -391,6 +404,8 @@ fn touch_controls_opacity_scales_rendered_node_alpha() {
         let mut settings = Arc::new(SettingsOptions::default());
         Arc::make_mut(&mut settings).set(SettingId::TouchControlMode.index(), index as i32);
         let mut p = crate::test_support::mini_engine_presentation();
+        p.enable_json_ui_inline(crate::test_support::mini_carrier_with_textures(&textures))
+            .unwrap();
         p.enable_touch_controls(true);
         p.set_chat_settings_snapshot((Arc::clone(&settings), None));
         let (control, action) = match mode {
@@ -401,7 +416,13 @@ fn touch_controls_opacity_scales_rendered_node_alpha() {
             TouchControlMode::Classic => (touch::DPAD, touch::JUMP),
             TouchControlMode::Crosshair => (touch::ATTACK, touch::ATTACK),
         };
-        let full_alphas = node_alphas(&paint_touch(&mut p, &runtime, size));
+        let full_nodes = paint_touch(&mut p, &runtime, size);
+        assert!(full_nodes.iter().any(|node| matches!(
+            node.visual(),
+            ui::UiVisual::Sprite { color, .. } | ui::UiVisual::StyledSprite { color, .. }
+                if color[3] > 0
+        )));
+        let full_alphas = node_alphas(&full_nodes);
         assert_eq!(p.touch_control_mode(), mode);
         let hits = Arc::clone(&p.screens.touch.frame.as_ref().unwrap().hits);
         let region = hit_center(&p, control, size);
