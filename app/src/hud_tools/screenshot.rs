@@ -95,6 +95,11 @@ fn spawn_frame_capture(
         });
 }
 
+#[cfg(feature = "developer-control")]
+pub(crate) fn has_offscreen_target(world: &bevy::prelude::World) -> bool {
+    world.resource::<offscreen::FrameTarget>().0.is_some()
+}
+
 #[derive(Resource)]
 struct ScreenshotChannel {
     dir: PathBuf,

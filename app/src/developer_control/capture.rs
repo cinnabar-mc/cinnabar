@@ -671,6 +671,24 @@ mod tests {
 
     type Outcome = Result<serde_json::Value, String>;
 
+    fn hidden_capture_app() -> App {
+        let mut app = capture_app();
+        let world = app.world_mut();
+        world.init_resource::<Assets<Image>>();
+        world.spawn((
+            bevy::window::PrimaryWindow,
+            Window {
+                visible: false,
+                ..default()
+            },
+        ));
+        world.spawn((
+            client_presentation::camera::FlyCamera::default(),
+            bevy::camera::RenderTarget::Window(bevy::window::WindowRef::Primary),
+        ));
+        app
+    }
+
     fn start_screen_samples(app: &mut App) -> crossbeam_channel::Receiver<Outcome> {
         let (reply, outcome) = developer_control::server::Reply::channel();
         super::super::screen_samples::start(app.world_mut(), [50, 0, 100, 100], 8, 8, None, reply);
@@ -679,7 +697,7 @@ mod tests {
 
     #[test]
     fn screen_samples_keep_a_single_swing_frame_with_late_readbacks() {
-        let mut app = capture_app();
+        let mut app = hidden_capture_app();
         run_frame(&mut app, 40);
         let outcome = start_screen_samples(&mut app);
         let frames = [41, 44, 44, 48].map(|tick| run_frame(&mut app, tick));
@@ -717,7 +735,7 @@ mod tests {
 
     #[test]
     fn screen_samples_fail_if_the_renderer_substitutes_a_later_frame() {
-        let mut app = capture_app();
+        let mut app = hidden_capture_app();
         run_frame(&mut app, 40);
         let outcome = start_screen_samples(&mut app);
         let scheduled = run_frame(&mut app, 44);
@@ -729,6 +747,33 @@ mod tests {
                 .unwrap()
                 .unwrap_err()
                 .contains("missed screen sample")
+        );
+    }
+
+    #[test]
+    fn screen_samples_refuse_visible_or_retired_sessions() {
+        let mut visible = capture_app();
+        run_frame(&mut visible, 40);
+        assert_eq!(
+            start_screen_samples(&mut visible).try_recv().unwrap(),
+            Err("sample_screen needs a hidden render target".into())
+        );
+
+        let mut retired = hidden_capture_app();
+        run_frame(&mut retired, 40);
+        let active = start_screen_samples(&mut retired);
+        retired
+            .world_mut()
+            .resource_mut::<MovementTicker>()
+            .deactivate();
+        retired.update();
+        assert_eq!(
+            active.try_recv().unwrap(),
+            Err("movement session changed during screen sampling".into())
+        );
+        assert_eq!(
+            start_screen_samples(&mut retired).try_recv().unwrap(),
+            Err("sample_screen needs an active movement session".into())
         );
     }
 

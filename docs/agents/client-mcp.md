@@ -68,7 +68,8 @@ schemas document every argument. Agents drive the client only through this endpo
   last movement tick simulated before the frame was drawn; outside a world it is 0 or the last
   session's tick. A window that cannot be captured yet, such as a minimized one, serves the
   request on a later frame, and the reply names that frame.
-- The developer-control socket also accepts `sample_screen` with `rect: [left, top, right, bottom]`
+- In a hidden client with an active movement session, the developer-control socket accepts
+  `sample_screen` with `rect: [left, top, right, bottom]`
   in whole percentages, `min_delta` in 8-bit color levels, and `ticks` from 1 to 120. An optional
   `input` object uses the same fields as the input command. It applies in the update that starts
   sampling. The reply includes `start_tick` and `end_tick` and, for each rendered frame through

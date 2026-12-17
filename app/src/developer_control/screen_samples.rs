@@ -70,8 +70,10 @@ fn prepare(
         Some("sample_screen needs a nonempty percentage rectangle and a positive min_delta")
     } else if !(1..=MAX_TICKS).contains(&ticks) {
         Some("sample_screen ticks must be in 1..=120")
-    } else if session == 0 {
-        Some("sample_screen needs a movement session")
+    } else if !movement.is_session_active() {
+        Some("sample_screen needs an active movement session")
+    } else if !crate::hud_tools::has_offscreen_target(world) {
+        Some("sample_screen needs a hidden render target")
     } else {
         None
     };
@@ -107,9 +109,15 @@ pub(super) fn sample_frame(world: &mut World) {
         return;
     };
     let movement = world.resource::<MovementTicker>();
+    if !movement.is_session_active() || movement.session_generation() != samples.session {
+        samples
+            .reply
+            .send(Err("movement session changed during screen sampling".into()));
+        return;
+    }
     let tick = movement.completed_tick();
     let frame = world.resource::<FrameCount>().0;
-    match samples.advance(movement.session_generation(), tick, frame, world) {
+    match samples.advance(tick, frame, world) {
         Ok(None) => world.insert_resource(samples),
         Ok(Some(result)) => samples.reply.send(Ok(result)),
         Err(error) => samples.reply.send(Err(error)),
@@ -119,12 +127,11 @@ pub(super) fn sample_frame(world: &mut World) {
 impl ScreenSamples {
     fn advance(
         &mut self,
-        session: u64,
         tick: u64,
         frame_count: u32,
         world: &mut World,
     ) -> Result<Option<Value>, String> {
-        if session != self.session || tick < self.start_tick {
+        if tick < self.start_tick {
             return Err("movement session changed during screen sampling".into());
         }
         for (index, result) in self.receiver.try_iter() {
@@ -148,6 +155,9 @@ impl ScreenSamples {
             ));
         }
         if tick <= self.end_tick {
+            if !crate::hud_tools::has_offscreen_target(world) {
+                return Err("hidden render target disappeared during screen sampling".into());
+            }
             if self.frames.len() == MAX_FRAMES || self.pending == MAX_PENDING {
                 return Err("screen sampling exceeded its frame or readback limit".into());
             }
