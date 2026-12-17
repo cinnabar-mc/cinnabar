@@ -851,27 +851,38 @@ fn settings_native_font_keeps_css_line_boxes_and_pointer_caret_in_sync() {
 #[test]
 fn settings_header_reads_the_active_pack_language() {
     let view = settings_view("accessibility_forced_index");
-    let title = "EINSTELLUNGEN";
-    let translate =
-        |key: &str| (key == "menu.settings.caps").then(|| std::sync::Arc::<str>::from(title));
-    let (_, _, nodes) = super::review_tests::paint(HashMap::new(), |canvas| {
-        settings::draw(
-            canvas,
-            &view,
-            [1280.0, 720.0],
-            &translate,
-            None,
-            &mut Default::default(),
-        )
-        .unwrap();
-    });
-    assert!(
-        nodes.iter().any(
-            |node| matches!(node.visual(), ui::UiVisual::Text { layout, .. }
-            if layout.glyphs().iter().map(|glyph| glyph.codepoint).collect::<String>().starts_with(title))
-        ),
-        "the native title uses the installed language when the OreUI string is absent"
-    );
+    let translate = |key: &str| match key {
+        "menu.settings.caps" => Some(std::sync::Arc::<str>::from("Einstellungen")),
+        "menu.accessibility.tab.title" => Some("Barrierefreiheit".into()),
+        _ => None,
+    };
+    for (width, expected) in [
+        (1280.0, "EINSTELLUNGEN  /  BARRIEREFREIHEIT"),
+        (400.0, "EINSTELLUNGEN"),
+    ] {
+        let (_, _, nodes) = super::review_tests::paint(HashMap::new(), |canvas| {
+            settings::draw(
+                canvas,
+                &view,
+                [width, 720.0],
+                &translate,
+                None,
+                &mut Default::default(),
+            )
+            .unwrap();
+        });
+        let title = nodes.iter().find_map(|node| match node.visual() {
+            ui::UiVisual::Text { layout, .. } => Some(
+                layout
+                    .glyphs()
+                    .iter()
+                    .map(|glyph| glyph.codepoint)
+                    .collect::<String>(),
+            ),
+            _ => None,
+        });
+        assert_eq!(title.as_deref(), Some(expected), "width {width}");
+    }
 }
 
 #[test]

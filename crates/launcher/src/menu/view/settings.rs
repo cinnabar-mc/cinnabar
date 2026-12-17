@@ -22,13 +22,13 @@ pub struct SettingsInteraction {
 }
 
 impl MenuAction {
-    /// Resolves a search link to its owning panel and focus target.
+    /// Resolves a search link to its owning panel and reveal target.
     pub fn settings_destination(
         self,
     ) -> Option<(crate::menu::settings_options::layout::SettingPanel, Self)> {
         use crate::menu::settings_options::{GAMEPAD_OFFSET, layout::SettingPanel, macro_row};
         match self {
-            Self::SettingsLocate(panel, id) => Some((panel, Self::SettingsFavorite(id))),
+            Self::SettingsLocate(panel, _) => Some((panel, self)),
             Self::SettingsLocateKey(index) => {
                 let row = usize::from(index);
                 let panel = if row >= GAMEPAD_OFFSET && macro_row(row).is_none() {

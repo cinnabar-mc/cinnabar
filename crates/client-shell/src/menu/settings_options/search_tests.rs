@@ -256,3 +256,36 @@ fn settings_search_shortcut_leaves_standalone_sign_in_focused() {
     assert!(menu.view().settings_query.is_empty());
     assert_eq!(menu.view().focused_action, Some(MenuAction::OpenSignInLink));
 }
+
+#[test]
+fn confirming_a_toggle_search_jump_edits_the_setting_instead_of_pinning_it() {
+    use crate::menu::input::mode::MenuInputMode;
+    use launcher::menu::settings_options::{SettingId, layout::SettingPanel};
+    let id = SettingId::HideHand;
+    for mode in [MenuInputMode::Keyboard, MenuInputMode::Gamepad] {
+        let mut menu = MenuRuntime::new(true, 2, "Player".into());
+        menu.input_mode = mode;
+        menu.activate(MenuAction::Navigate(MenuScreen::Settings));
+        menu.activate(MenuAction::SearchSettings);
+        menu.edit_text("hide hand");
+        let mut presentation = client_ui::test_support::mini_engine_presentation();
+        let player = player_state::PlayerState::new(1);
+        client_ui::test_support::draw_menu_actions(&player, &mut presentation, &menu.view());
+        menu.refresh_presented_focus(&presentation);
+        let link = MenuAction::SettingsLocate(SettingPanel::VideoHud, id);
+        menu.focus_pointer(link);
+        assert_eq!(menu.view().focused_action, Some(link));
+        menu.activate_focused();
+        let view = menu.view();
+        let edit = MenuAction::SettingsOption(id.index() as u16, 1);
+        assert_eq!(view.focused_action, Some(edit));
+        assert!(
+            client_ui::test_support::draw_menu_actions(&player, &mut presentation, &view)
+                .contains(&edit)
+        );
+        menu.refresh_presented_focus(&presentation);
+        menu.activate_focused();
+        assert_eq!(menu.view().settings_options.value(id), 1);
+        assert!(!menu.view().settings_options.favorite(id));
+    }
+}

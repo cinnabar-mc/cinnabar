@@ -473,3 +473,29 @@ fn compact_jump_keeps_the_switch_in_view_when_help_wraps() {
         );
     });
 }
+
+#[test]
+fn hovering_a_visible_pin_above_a_clipped_reset_keeps_the_pin_under_the_pointer() {
+    let mut view = settings_view("video_forced_index");
+    let id = SettingId::Gamma;
+    std::sync::Arc::make_mut(&mut view.settings_options).set(id.index(), 75);
+    let pin = MenuAction::SettingsFavorite(id);
+    view.hovered = Some(pin);
+    view.focused_action = Some(pin);
+    let mut scrolls = ui_engine::menu_scroll::MenuScrolls::default();
+    crate::review_tests::paint(HashMap::new(), |canvas| {
+        canvas.capture_focus = true;
+        let scroll = canvas
+            .begin_scroll("row", [0.0, 0.0, 800.0, 200.0])
+            .unwrap();
+        canvas.hit(pin, [750.0, 160.0, 800.0, 200.0]).unwrap();
+        canvas
+            .hit(
+                MenuAction::SettingsResetOption(id),
+                [750.0, 200.0, 800.0, 240.0],
+            )
+            .unwrap();
+        canvas.end_scroll(scroll, 400.0).unwrap();
+        assert!(!crate::scroll_focus::reveal(canvas, &mut scrolls, &view));
+    });
+}
