@@ -32,7 +32,7 @@ fn stable_goal_uses_the_highest_resolution_that_meets_average_and_tail_budgets()
 }
 
 #[test]
-fn an_end_of_pass_refresh_limit_is_reported_separately_from_client_cadence() {
+fn the_last_refresh_reading_is_reported_separately_from_client_cadence() {
     let readings = [
         reading(profile(100, 60), 60.0, 17.0, 60_000),
         reading(profile(75, 120), 120.0, 8.4, 60_000),
@@ -40,7 +40,7 @@ fn an_end_of_pass_refresh_limit_is_reported_separately_from_client_cadence() {
     let result = recommendation(Goal::Stable120, &readings);
     assert_eq!(result.after.profile, profile(75, 120));
     assert!(result.can_apply);
-    assert!(result.outcome.contains("Display refresh ended below"));
+    assert!(result.outcome.contains("Last refresh reading was below"));
     assert!(result.outcome.contains("Client cadence met"));
 }
 
@@ -103,14 +103,27 @@ fn pass_waits_for_applied_settings_and_keeps_stalls_after_warmup() {
 }
 
 #[test]
-fn a_one_fps_baseline_still_produces_a_comparison_sample() {
+fn a_one_fps_baseline_with_a_stall_still_produces_a_comparison_sample() {
     let second = Duration::from_secs(1);
     let mut pass = Pass::new(profile(75, 1), Duration::ZERO);
-    let mut reading = None;
-    for elapsed in 0..=5 {
-        reading = pass.update(elapsed * second, second, true, None).unwrap();
+    for elapsed in 0..=3 {
+        assert!(
+            pass.update(elapsed * second, second, true, None)
+                .unwrap()
+                .is_none()
+        );
     }
-    assert_eq!(reading.unwrap().measurement.average_fps, 1.0);
+    assert!(
+        pass.update(5 * second, 2 * second, true, None)
+            .unwrap()
+            .is_none()
+    );
+    let reading = pass
+        .update(6 * second, second, true, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(reading.measurement.average_fps, 0.75);
+    assert_eq!(reading.measurement.p99_ms, 2_000.0);
 }
 
 #[test]

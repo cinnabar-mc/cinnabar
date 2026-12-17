@@ -62,10 +62,12 @@ impl Pass {
         if !delta.is_zero() {
             self.intervals.push(delta.as_secs_f64() * 1_000.0);
         }
-        if now - sample_at < SAMPLE && self.intervals.len() < MAX_INTERVALS {
+        if (now - sample_at < SAMPLE || self.intervals.len() < 3)
+            && self.intervals.len() < MAX_INTERVALS
+        {
             return Ok(None);
         }
-        if self.intervals.len() < 3 || now - sample_at < SAMPLE {
+        if now - sample_at < SAMPLE {
             return Err("Boost could not collect enough usable frame intervals.");
         }
         let frames = Frames::new("Boost", &self.intervals)
@@ -178,9 +180,9 @@ pub(super) fn recommendation(goal: Goal, readings: &[Reading]) -> ResultSummary 
             qualifying,
             target.is_some_and(|fps| display_limited(after, fps)),
         ) {
-            (Some(_), true) => "Client cadence met the target. Display refresh ended below it.",
+            (Some(_), true) => "Client cadence met the target. Last refresh reading was below it.",
             (Some(_), false) => "Target cadence met in this run.",
-            (None, true) => "Target missed. Display refresh ended below it.",
+            (None, true) => "Target missed. Last refresh reading was below it.",
             (None, false) => "The tested profiles fell short of the target cadence.",
         },
         Goal::BatterySaver => {

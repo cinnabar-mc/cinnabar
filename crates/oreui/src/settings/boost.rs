@@ -43,7 +43,7 @@ pub(super) fn draw(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
     if let Status::Result(result) = view.status {
         content.label_text(result.goal.label(), "Client frame cadence in this scene")?;
         let changed = result.before.profile != result.after.profile;
-        let before = if changed { "Before" } else { "Current" };
+        let before = if changed { "Before" } else { "Baseline" };
         content.label_text(
             &format!("{before} · {}", result.before.profile.label()),
             &result.before.label(),

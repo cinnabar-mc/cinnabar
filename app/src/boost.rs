@@ -167,11 +167,9 @@ impl Frame<'_, '_> {
             if video.render_mode != ui::RenderMode::Vanilla {
                 return Err("Boost is available with the built-in renderer.");
             }
-            if matches!(action, Some(Action::Start(_)))
-                && !self.presentation.as_ref().is_some_and(|presentation| {
-                    presentation.renders_game_behind(player, ui, Some(&**menu))
-                })
-            {
+            if !self.presentation.as_ref().is_some_and(|presentation| {
+                presentation.renders_game_behind(player, ui, Some(&**menu))
+            }) {
                 return Err("Boost needs the game view to keep rendering behind settings.");
             }
             Ok(scene)
@@ -180,7 +178,7 @@ impl Frame<'_, '_> {
         let now = clock.elapsed();
         let boost = &mut *self.boost;
         if let Some(result) = boost.result.as_mut()
-            && (!scene.is_ok_and(|current| result.scene.matches(current))
+            && (scene.is_ok_and(|current| !result.scene.matches(current))
                 || video != &result.video
                 || !same_video_options(&options, &result.settings))
         {
@@ -222,7 +220,8 @@ impl Frame<'_, '_> {
                     Err(reason) => boost.notice = Some(reason),
                 },
                 Action::Apply => {
-                    if let Some(result) = boost.result.as_mut()
+                    if scene.is_ok()
+                        && let Some(result) = boost.result.as_mut()
                         && result.summary.can_apply
                     {
                         menu.apply_boost(

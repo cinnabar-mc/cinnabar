@@ -121,7 +121,7 @@ impl ResultSummary {
         };
         let settings = if self.before.profile == self.after.profile {
             format!(
-                "Current · {} ({})",
+                "Baseline · {} ({})",
                 self.before.label(),
                 self.before.profile.label()
             )
