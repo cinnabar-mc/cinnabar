@@ -210,23 +210,24 @@ pub(super) fn attach(
                 let equipment = equipment.as_deref_mut()?;
                 let location = location?;
                 let remote;
-                let input = if draw.input.identity.runtime_id == local_runtime_id {
-                    poses.local_equipment
+                let item = if draw.input.identity.runtime_id == local_runtime_id {
+                    let input = poses.local_equipment;
+                    match layer {
+                        LAYER_MAIN_HAND => input.main.as_ref(),
+                        LAYER_OFF_HAND => input.off.as_ref(),
+                        _ => input
+                            .armor
+                            .get(armor_slot_index(layer)?)
+                            .and_then(Option::as_ref),
+                    }?
                 } else {
-                    remote = crate::presentation::equipment::remote_input(
+                    remote = crate::presentation::equipment::remote_decoration(
                         stream,
                         draw.input.identity.runtime_id,
-                    );
+                        layer,
+                    )?;
                     &remote
                 };
-                let item = match layer {
-                    LAYER_MAIN_HAND => input.main.as_ref(),
-                    LAYER_OFF_HAND => input.off.as_ref(),
-                    _ => input
-                        .armor
-                        .get(armor_slot_index(layer)?)
-                        .and_then(Option::as_ref),
-                }?;
                 if let Some(raster) =
                     equipment.trim_draw(item, artwork, location, draw, is_armor_layer(layer))
                 {

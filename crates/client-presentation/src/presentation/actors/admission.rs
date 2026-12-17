@@ -1,3 +1,8 @@
+use super::{
+    ActorCullView, ActorRigSnapshot, ActorSnapshot, ModelFrame, actor_bounds_are_visible,
+    interpolated_position, sampled_rig_placement,
+};
+
 /// Admits non-player actors inside vanilla's camera-centred candidate cube, including its edge.
 pub fn within_actor_candidate_cube(position: [f32; 3], camera: [f32; 3]) -> bool {
     !(0..3).any(|axis| {
@@ -35,12 +40,83 @@ pub(crate) fn sample_candidate_scale<'a>(
 }
 
 /// Reads cached geometry choices without evaluating controllers or spending their frame budget.
-pub(crate) fn rig_may_replace_geometry(
+fn rig_may_replace_geometry(
     rig: &actor_animation::ActorRigSnapshot<'_>,
     frame: Option<&actor_animation::ActorRenderFrame<'_>>,
 ) -> bool {
     rig.render.iter().any(|layer| layer.geometry.is_some())
         || frame.is_some_and(|frame| frame.may_replace_body_geometry(rig.actor.runtime_id))
+}
+
+/// Tests a distance-admitted actor. Finish older queued samples only if the occlusion
+/// decision actually needs this rig's material, preserving the order of the shared budget.
+pub(crate) fn candidate_is_visible<'a>(
+    rig: &ActorRigSnapshot<'_>,
+    actor: &ActorSnapshot,
+    partial_tick: f32,
+    view: Option<ActorCullView>,
+    frame: Option<&mut actor_animation::ActorRenderFrame<'a>>,
+    before_material: impl FnOnce(&mut actor_animation::ActorRenderFrame<'a>),
+    occluded: impl Fn([f32; 3], [f32; 3]) -> bool,
+) -> bool {
+    let Some(view) = view else {
+        return true;
+    };
+    // The base box cannot prove exclusion for replacement or persona geometry.
+    // Feet-based candidate and distance admission still apply above.
+    if !rig.skin_layers.is_empty() || rig_may_replace_geometry(rig, frame.as_deref()) {
+        return true;
+    }
+    let Some(feet) = interpolated_position(actor, partial_tick.clamp(0.0, 1.0)) else {
+        return true;
+    };
+    // Per-axis scale and the death tilt never lengthen the up axis past the largest axis scale.
+    let largest_axis = rig
+        .axis_scale
+        .iter()
+        .fold(1.0_f32, |largest, axis| largest.max(axis.abs()));
+    let scale = rig.scale * actor.render_scale() * largest_axis;
+    let culling_bounds = actor_animation::actor_culling_bounds(rig.culling_bounds(), actor, scale);
+    // Culling places the model frame's box at the model origin, as the drawn submission does.
+    let (origin, bounds) = if ModelFrame::of(actor) == ModelFrame::Upright
+        && actor.entity_fact.native_class != assets::facts::entity::NativeEntityClass::Boat
+    {
+        // Yaw and tilts leave the upright origin at the feet. A boat rocks about a raised pivot.
+        (feet, culling_bounds)
+    } else {
+        sampled_rig_placement(
+            rig,
+            actor,
+            partial_tick,
+            [
+                rig.scale,
+                rig.axis_scale[0],
+                rig.axis_scale[1],
+                rig.axis_scale[2],
+            ],
+        )
+        .map_or((feet, culling_bounds), |placement| {
+            (
+                placement.model_origin(),
+                placement.frame.culling_bounds(culling_bounds),
+            )
+        })
+    };
+    if !actor_bounds_are_visible(origin, scale, bounds, Some(view)) {
+        return false;
+    }
+    let (low, high) = bounds.at(origin, scale);
+    !occluded(low, high)
+        || frame.map_or_else(
+            || {
+                rig.render.iter().any(|layer| {
+                    layer
+                        .render_state
+                        .is_some_and(|raster| raster.may_pass_behind_terrain())
+                })
+            },
+            |frame| frame.occlusion_bypass_after(rig.actor.runtime_id, before_material),
+        )
 }
 
 /// Admits a placed remote before skin registration using conservative frame-selected boxes.

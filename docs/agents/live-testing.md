@@ -270,6 +270,10 @@ The shared Rayon pool gets one worker per four logical processors, bounded to
 one through four. Render sampling scales its helpers with the number of rigs
 that need replay. The calling thread participates and can finish the batch
 when all helpers are busy.
+On Windows, main, render and frame compute threads request above-normal
+priority only when the logical processor budget can also fit the Rayon pool.
+Explicit thread priorities stay in effect. When comparing crowds, record the
+processor budget and use the same player population, camera path and pack.
 On Windows, compare thread CPU totals across many frames in the offline lobby
 benchmarks. The native clock can charge several frames to one sample, so use
 wall time for individual spikes.

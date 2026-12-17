@@ -1,7 +1,87 @@
-use super::super::nametags::{build_nametag_scene, tests::anchor};
-use super::eviction_tests::seed_cell;
+use super::super::nametags::{
+    MAX_PRESENTED_NAMETAGS, NametagAnchor, build_nametag_scene, style::style_scene, tests::anchor,
+};
+use super::eviction_tests::{full_atlas, seed_cell};
 use super::*;
 use std::cell::Cell;
+
+#[test]
+fn moving_a_warm_crowd_keeps_pixels_and_bounds_publication_allocations() {
+    let font = ui_engine::test_support::fixture_font();
+    let mut atlas = NametagAtlas::default();
+    let mut layouts = TextLayoutCache::new(256, 1 << 20);
+    let mut anchors: Vec<_> = (1..=MAX_PRESENTED_NAMETAGS)
+        .map(|id| {
+            let mut tag = anchor(&format!("Player {id}"));
+            tag.runtime_id = id as u64;
+            tag.view_depth = id as f32;
+            tag
+        })
+        .collect();
+    let style = ui::mod_presentation::NametagStyle {
+        shadow: true,
+        ..Default::default()
+    };
+    let mut build = |tags: &[NametagAnchor]| {
+        let mut scene = build_nametag_scene(
+            tags,
+            Some(&style),
+            &font,
+            &mut layouts,
+            &mut atlas,
+            &|page| font_page(&font, page),
+        );
+        style_scene(&mut scene, &style, None);
+        scene
+    };
+    let original = build(&anchors);
+    let (_, single) = test_alloc::count(|| build(&anchors[..1]));
+    for tag in &mut anchors {
+        tag.position.x += 1.0;
+    }
+    let (moved, crowd) = test_alloc::count(|| build(&anchors));
+    // The depth sorts may need scratch space, but line requests should not grow in stages.
+    assert!(
+        crowd <= single + 2,
+        "{crowd} crowd allocations, {single} for one player"
+    );
+    assert!(Arc::ptr_eq(&original.atlas, &moved.atlas));
+    assert_eq!(original.atlas_revision, moved.atlas_revision);
+    assert_eq!(moved.labels.len(), anchors.len());
+    assert_eq!(original.labels, moved.labels);
+    let mut expected = original.records;
+    for record in &mut expected {
+        record.anchor[0] += 1.0;
+    }
+    assert_eq!(expected, moved.records);
+}
+
+#[test]
+fn first_and_later_reclamations_protect_predicted_and_late_lines() {
+    let mut atlas = full_atlas();
+    let font = ui_engine::test_support::fixture_font();
+    let mut layouts = TextLayoutCache::new(4, 1 << 20);
+    let pages = |page| font_page(&font, page);
+    let before = atlas.publish().0;
+    let predicted = Arc::from("C");
+    atlas.begin_frame(std::iter::once(&predicted));
+    // B was admitted beyond the prediction before A needs a free slot.
+    for name in ["B", "A", "unused 1"] {
+        atlas
+            .line(&name.into(), &font, &mut layouts, &pages)
+            .unwrap();
+    }
+    // The second shelf's last hit arrived after the first eviction.
+    assert!(!atlas.reclaim_shelf(None));
+    let after = atlas.publish().0;
+    for old in [&before[0], &before[2], &before[3]] {
+        assert!(
+            after
+                .iter()
+                .any(|cell| cell.cell == old.cell && Arc::ptr_eq(&cell.rgba8, &old.rgba8))
+        );
+    }
+}
 
 #[test]
 fn changing_one_line_in_a_full_atlas_rasterizes_only_that_line() {
@@ -16,7 +96,7 @@ fn changing_one_line_in_a_full_atlas_rasterizes_only_that_line() {
     };
     let mut layouts = TextLayoutCache::new(512, 8 << 20);
     let mut atlas = NametagAtlas::default();
-    atlas.prepare_frame(&texts, false, &font, &mut layouts, &pages);
+    atlas.prepare_frame(texts.iter(), false, &font, &mut layouts, &pages);
     let mut before = atlas.publish().0;
     assert!(
         atlas.cells.len() < texts.len(),
@@ -25,7 +105,7 @@ fn changing_one_line_in_a_full_atlas_rasterizes_only_that_line() {
     for tick in 1..=3 {
         texts[0] = format!("{}{}", "B".repeat(320), "§r".repeat(tick)).into();
         reads.set(0);
-        atlas.prepare_frame(&texts, false, &font, &mut layouts, &pages);
+        atlas.prepare_frame(texts.iter(), false, &font, &mut layouts, &pages);
         let after = atlas.publish().0;
         assert_eq!(reads.get(), 320, "only the changed line samples its glyphs");
         assert_eq!(NametagAtlasRect::updates(&after, &before).count(), 1);

@@ -1,6 +1,40 @@
 //! Samples ordinary remote bodies between ordered admission-budget barriers.
 use super::*;
 
+/// Prepares adjacent mandatory scale samples before the first player's bounds are tested.
+/// The caller has already drained pending body work. Stop at any candidate whose sample
+/// might depend on visibility, so the frame budget is consumed in the same order.
+pub(super) fn sample_scales<'a>(
+    first: actor_animation::ActorRigSnapshot<'a>,
+    rigs: &mut std::iter::Peekable<impl Iterator<Item = actor_animation::ActorRigSnapshot<'a>>>,
+    scaled: &mut std::collections::VecDeque<actor_animation::ActorRigSnapshot<'a>>,
+    frame: &mut actor_animation::ActorRenderFrame<'a>,
+    stream: &WorldStream,
+    partial_tick: f32,
+    view: Option<ActorCullView>,
+) {
+    while let Some(next) = rigs.next_if(|rig| {
+        let id = rig.actor.runtime_id;
+        frame.samples_rig_scale(id)
+            && stream.authority().actor(id).is_some_and(|actor| {
+                actor.painting.is_none()
+                    && crate::presentation::actors::actor_is_render_candidate(
+                        actor,
+                        partial_tick,
+                        view,
+                    )
+            })
+    }) {
+        scaled.push_back(next);
+    }
+    if !scaled.is_empty() {
+        frame.sample_ordered_iter(
+            std::iter::once(first.actor.runtime_id)
+                .chain(scaled.iter().map(|rig| rig.actor.runtime_id)),
+        );
+    }
+}
+
 pub(super) struct RemoteBody<'a> {
     pub rig: actor_animation::ActorRigSnapshot<'a>,
     pub actor: &'a client_world::ActorSnapshot,

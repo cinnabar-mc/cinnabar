@@ -103,25 +103,66 @@ fn retained_block_kind(stream: &WorldStream, identifier: &str, block_runtime_id:
     }
 }
 
+/// Preserves the armor dye and leaves hand-only use and casting facts unset.
+fn armor_piece(stream: &WorldStream, piece: &client_world::ActorArmorPiece) -> Option<WornItem> {
+    stream_worn_item(
+        stream,
+        &piece.item,
+        piece.dye_rgb,
+        Default::default(),
+        false,
+    )
+}
+
 fn armor_slots(stream: &WorldStream, armor: Option<&ActorArmorSnapshot>) -> [Option<WornItem>; 4] {
     let Some(armor) = armor else {
         return [None, None, None, None];
     };
-    [
-        &armor.helmet,
-        &armor.chestplate,
-        &armor.leggings,
-        &armor.boots,
-    ]
-    .map(|piece| {
-        stream_worn_item(
-            stream,
-            &piece.item,
-            piece.dye_rgb,
-            Default::default(),
-            false,
-        )
-    })
+    let pieces = armor.pieces();
+    std::array::from_fn(|index| armor_piece(stream, pieces[index]))
+}
+
+/// Resolves only the replicated slot needing a second raster pass. A plain stack
+/// needs neither its block palette lookup nor any of its owner's other items.
+pub(crate) fn remote_decoration(
+    stream: &WorldStream,
+    runtime_id: u64,
+    layer: u8,
+) -> Option<WornItem> {
+    let plain = |item: &CanonicalItemStack| item.trim.is_none() && item.shield_pattern.is_none();
+    let hand = match layer {
+        super::LAYER_MAIN_HAND => ActorHandedness::Right,
+        super::LAYER_OFF_HAND => ActorHandedness::Left,
+        _ => {
+            let slot = super::armor_slot_index(layer)?;
+            let piece = stream.authority().actor_armor(runtime_id)?.pieces()[slot];
+            if plain(&piece.item) {
+                return None;
+            }
+            return armor_piece(stream, piece);
+        }
+    };
+    let item = &stream
+        .authority()
+        .actor_equipment_in_hand(runtime_id, hand)?
+        .item;
+    if plain(item) {
+        return None;
+    }
+    remote_held(stream, item, fishing_rod_cast(stream, runtime_id))
+}
+
+/// Resolves a replicated hand with the active registry and cast texture.
+fn remote_held(stream: &WorldStream, item: &CanonicalItemStack, cast: bool) -> Option<WornItem> {
+    stream_worn_item(
+        stream,
+        item,
+        None,
+        stream
+            .authority()
+            .item_use_profile(item.identity.network_id),
+        cast,
+    )
 }
 
 /// Selects cast artwork while the actor owns a tracked hook.
@@ -166,17 +207,7 @@ pub fn remote_input(stream: &WorldStream, runtime_id: u64) -> ActorEquipmentInpu
         stream
             .authority()
             .actor_equipment_in_hand(runtime_id, hand)
-            .and_then(|equipment| {
-                stream_worn_item(
-                    stream,
-                    &equipment.item,
-                    None,
-                    stream
-                        .authority()
-                        .item_use_profile(equipment.item.identity.network_id),
-                    fishing_rod_cast,
-                )
-            })
+            .and_then(|equipment| remote_held(stream, &equipment.item, fishing_rod_cast))
     };
     let actor = stream.authority().actor(runtime_id);
     let armor = stream.authority().actor_armor(runtime_id);
@@ -185,15 +216,7 @@ pub fn remote_input(stream: &WorldStream, runtime_id: u64) -> ActorEquipmentInpu
         main: held(ActorHandedness::Right),
         off: held(ActorHandedness::Left),
         armor: armor_slots(stream, armor),
-        body: armor.and_then(|armor| {
-            stream_worn_item(
-                stream,
-                &armor.body.item,
-                armor.body.dye_rgb,
-                Default::default(),
-                false,
-            )
-        }),
+        body: armor.and_then(|armor| armor_piece(stream, &armor.body)),
         sneaking: actor.is_some_and(|actor| actor.is_sneaking()),
         sleeping: actor.is_some_and(|actor| actor.is_sleeping()),
         java: None,
@@ -898,6 +921,9 @@ mod body_tests {
                     .unwrap();
                 let input = remote_input(&stream, 2);
                 assert_eq!(has_remote_equipment(&stream, 2), occupied);
+                for layer in [super::super::LAYER_MAIN_HAND, super::super::LAYER_OFF_HAND] {
+                    assert!(remote_decoration(&stream, 2, layer).is_none());
+                }
                 for (side, item) in [
                     (ActorHandedness::Right, input.main),
                     (ActorHandedness::Left, input.off),

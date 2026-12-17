@@ -66,7 +66,8 @@ impl<'a> ActorRenderFrame<'a> {
         }
     }
 
-    fn samples_rig_scale(&self, runtime_id: u64) -> bool {
+    /// Whether this candidate must sample its frame before the first bounds check.
+    pub fn samples_rig_scale(&self, runtime_id: u64) -> bool {
         self.actors
             .animated_actor(runtime_id)
             .is_some_and(|actor| self.store.samples_rig_scale(actor))
@@ -236,14 +237,28 @@ impl<'a> ActorRenderFrame<'a> {
     /// Samples rigs that can pass behind terrain and retains their frame layers for drawing.
     /// Ordinary materials do not spend the shared frame budget during occlusion checks.
     pub fn has_occlusion_bypass_material(&mut self, runtime_id: u64) -> bool {
-        self.may_use_occlusion_bypass_material(runtime_id)
-            && self.cached_layers(runtime_id).is_some_and(|layers| {
-                layers.render.iter().any(|layer| {
-                    layer
-                        .render_state
-                        .is_some_and(|raster| raster.may_pass_behind_terrain())
-                })
+        self.occlusion_bypass_after(runtime_id, |_| {})
+    }
+
+    /// Completes earlier requests only when a material lookup could spend the frame budget.
+    pub fn occlusion_bypass_after(
+        &mut self,
+        runtime_id: u64,
+        before_sample: impl FnOnce(&mut Self),
+    ) -> bool {
+        if !self.may_use_occlusion_bypass_material(runtime_id) {
+            return false;
+        }
+        if !self.sampled_layers.contains_key(&runtime_id) {
+            before_sample(self);
+        }
+        self.cached_layers(runtime_id).is_some_and(|layers| {
+            layers.render.iter().any(|layer| {
+                layer
+                    .render_state
+                    .is_some_and(|raster| raster.may_pass_behind_terrain())
             })
+        })
     }
 
     /// Shares the frame's visibility without copying its pose or texture layers.

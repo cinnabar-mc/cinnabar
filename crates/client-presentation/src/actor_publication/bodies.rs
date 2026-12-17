@@ -135,7 +135,9 @@ pub(super) fn sample<'a>(
                 let mut canonical_local = None;
                 let mut rigged = 0;
                 let mut pending = Vec::new();
-                for rig in stream.authority().actor_rigs() {
+                let mut rigs = stream.authority().actor_rigs().peekable();
+                let mut scaled = std::collections::VecDeque::new();
+                while let Some(rig) = scaled.pop_front().or_else(|| rigs.next()) {
                     rigged += 1;
                     let Some(actor) = stream.authority().actor(rig.actor.runtime_id) else {
                         continue;
@@ -144,21 +146,22 @@ pub(super) fn sample<'a>(
                         continue;
                     }
                     let coverage = coverage.contains(&rig.actor.runtime_id);
+                    let needs_scale = render_frame
+                        .as_ref()
+                        .is_some_and(|frame| frame.samples_rig_scale(rig.actor.runtime_id));
                     let batch_body = !coverage
                         && rig.actor.runtime_id != local_runtime_id
+                        && !needs_scale
                         && matches!(actor.kind, protocol::ActorKind::Player { .. })
                         && (!java_mode || !java::supports_pose(&rig))
                         && !input.remote_emotes.iter().any(|emote| {
                             emote.runtime_id == rig.actor.runtime_id
                                 && emote.spawn_revision == actor.spawn_revision
-                        })
-                        && render_frame.as_ref().is_some_and(|frame| {
-                            !frame.samples_during_admission(rig.actor.runtime_id)
                         });
-                    if !batch_body {
+                    let mut flush = |frame: Option<&mut actor_animation::ActorRenderFrame<'a>>| {
                         parallel::publish(
                             &mut pending,
-                            render_frame.as_mut(),
+                            frame,
                             cull_view,
                             combat_visuals,
                             skin_rigs,
@@ -167,11 +170,27 @@ pub(super) fn sample<'a>(
                             &mut remote_skin_layers,
                             &mut remotes,
                         );
+                    };
+                    if !batch_body {
+                        flush(render_frame.as_mut());
                     }
                     let mut sample_scale = |rig| {
-                        render_frame
-                            .as_mut()
-                            .map_or(rig, |frame| frame.sample_rig_scale(rig))
+                        if needs_scale && let Some(frame) = render_frame.as_mut() {
+                            if scaled.is_empty() {
+                                parallel::sample_scales(
+                                    rig,
+                                    &mut rigs,
+                                    &mut scaled,
+                                    frame,
+                                    stream,
+                                    partial_tick,
+                                    cull_view,
+                                );
+                            }
+                            frame.sample_rig_scale(rig)
+                        } else {
+                            rig
+                        }
                     };
                     let rig = if rig.actor.runtime_id == local_runtime_id || coverage {
                         sample_scale(rig)
@@ -192,27 +211,34 @@ pub(super) fn sample<'a>(
                     occlusion_work.candidates +=
                         u32::from(rig.actor.runtime_id != local_runtime_id);
                     let visible = rig.actor.runtime_id == local_runtime_id
-                        || crate::presentation::actors::rig_may_be_visible(
-                            &rig,
-                            actor,
-                            partial_tick,
-                            cull_view,
-                            render_frame.as_mut(),
-                            |low, high| {
-                                cull_view.is_some_and(|view| {
-                                    let (low, high) = occlusion::body_and_shadow_bounds(
-                                        stream,
-                                        &rig,
-                                        partial_tick,
-                                        low,
-                                        high,
-                                    );
-                                    let hidden = hides_box(stream, view, low, high);
-                                    occluded.set(hidden);
-                                    hidden
-                                })
-                            },
-                        );
+                        || (!coverage
+                            || crate::presentation::actors::actor_is_render_candidate(
+                                actor,
+                                partial_tick,
+                                cull_view,
+                            ))
+                            && crate::presentation::actors::candidate_is_visible(
+                                &rig,
+                                actor,
+                                partial_tick,
+                                cull_view,
+                                render_frame.as_mut(),
+                                |frame| flush(Some(frame)),
+                                |low, high| {
+                                    cull_view.is_some_and(|view| {
+                                        let (low, high) = occlusion::body_and_shadow_bounds(
+                                            stream,
+                                            &rig,
+                                            partial_tick,
+                                            low,
+                                            high,
+                                        );
+                                        let hidden = hides_box(stream, view, low, high);
+                                        occluded.set(hidden);
+                                        hidden
+                                    })
+                                },
+                            );
                     if !visible && !coverage {
                         occlusion_work.hidden_by_occlusion += u32::from(occluded.get());
                         continue;

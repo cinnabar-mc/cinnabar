@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::presentation::actors::ActorPresentationBatch;
-use crate::presentation::equipment::remote_input;
+use crate::presentation::equipment::{has_remote_equipment, remote_input};
 
 /// Adds held and worn layers using the local actor identity and inventory facts.
 /// Cape artwork is applied afterward and may replace a worn wing texture.
@@ -26,6 +26,18 @@ pub(super) fn attach(
         equipment,
         |equipment, body, runtime_skin| {
             let runtime_id = body.input.identity.runtime_id;
+            if runtime_id != poses.local_runtime_id
+                && runtime_skin.is_some()
+                && poses.emote(runtime_id).is_none()
+                && !has_remote_equipment(stream, runtime_id)
+            {
+                // An admitted, non-emoting remote would sample its controller for styling
+                // here. Keep that sample in frame-budget order even when no item needs it.
+                if let Some(frame) = render_frame.as_deref_mut() {
+                    frame.cached_layers(runtime_id);
+                }
+                return &mut [];
+            }
             let mut input = if runtime_id == poses.local_runtime_id {
                 local_equipment(stream, runtime_id, poses.local_equipment)
             } else {
@@ -71,15 +83,21 @@ pub(super) fn attach(
                         .map_or(rig, |pose| pose.snapshot(rig))
                 }),
             );
-            let mut styled_body = body.clone();
-            if let Some(style) = runtime_skin
+            let mut styled;
+            let body = if let Some(style) = runtime_skin
                 .and_then(|runtime_skin| style_of(body, runtime_skin, render_frame.as_deref_mut()))
-            {
-                styled_body.overlay_rgba8 = style.overlay_rgba8;
-                styled_body.light = style.light;
-            }
+                .filter(|style| {
+                    style.light != body.light || style.overlay_rgba8 != body.overlay_rgba8
+                }) {
+                styled = body.clone();
+                styled.overlay_rgba8 = style.overlay_rgba8;
+                styled.light = style.light;
+                &styled
+            } else {
+                body
+            };
             let selected = equipment.layers_for_profile(
-                &styled_body,
+                body,
                 &input,
                 poses.combat_visuals,
                 animation.as_ref().map(|(owner, rig)| {

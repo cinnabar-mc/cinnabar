@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use bevy::platform::collections::{HashMap, hash_map::Entry};
+use bevy::platform::collections::{HashMap, HashSet};
 
 use actor_animation::ActorRigSnapshot;
 use render_model::ActorRigGeometry;
@@ -34,8 +34,8 @@ pub struct ActorLayerCache {
     packed: bool,
     rasters: Vec<EquipmentRaster>,
     desired: Vec<EquipmentRaster>,
-    desired_index: HashMap<ImageKey, (EquipmentRaster, usize)>,
-    image_index: HashMap<ImageKey, (EquipmentRaster, usize)>,
+    desired_index: HashSet<ImageKey>,
+    image_index: HashMap<ImageKey, usize>,
     locations: Vec<Option<ActorArtworkLocation>>,
     pages: Option<ActorArtworkPages>,
     poses: LayerPoseCache,
@@ -98,8 +98,7 @@ impl ActorLayerCache {
         if self.desired.is_empty() {
             self.desired_index.clear();
         }
-        if let Entry::Vacant(entry) = self.desired_index.entry(ImageKey::new(&raster)) {
-            entry.insert((raster.clone(), self.desired.len()));
+        if self.desired_index.insert(ImageKey::new(&raster)) {
             self.desired.push(raster);
         }
     }
@@ -110,7 +109,7 @@ impl ActorLayerCache {
         tests::record_probe();
         self.image_index
             .get(&ImageKey::new(raster))
-            .and_then(|(_, index)| self.locations[*index])
+            .and_then(|index| self.locations[*index])
     }
 
     /// Retains bounded immutable page slots across camera turns and empty views.
@@ -128,7 +127,7 @@ impl ActorLayerCache {
         if self.desired.iter().all(|raster| {
             self.image_index
                 .get(&ImageKey::new(raster))
-                .is_some_and(|(retained, _)| same_image(retained, raster))
+                .is_some_and(|index| same_image(&self.rasters[*index], raster))
         }) {
             return (base_changed && had_pages).then(|| base.clone());
         }
@@ -140,7 +139,7 @@ impl ActorLayerCache {
             .iter()
             .enumerate()
             .filter_map(|(index, raster)| {
-                (!self.desired_index.contains_key(&ImageKey::new(raster))).then_some(index)
+                (!self.desired_index.contains(&ImageKey::new(raster))).then_some(index)
             })
             .rev()
             .collect();
@@ -207,7 +206,7 @@ impl ActorLayerCache {
             self.rasters
                 .iter()
                 .enumerate()
-                .map(|(index, image)| (ImageKey::new(image), (image.clone(), index))),
+                .map(|(index, image)| (ImageKey::new(image), index)),
         );
     }
 
@@ -247,7 +246,8 @@ impl ActorLayerCache {
                     .push((index, draw.input.identity, raster, rig));
             }
         }
-        for body in &batch.submissions {
+        let mut first_skin = None;
+        for (index, body) in batch.submissions.iter().enumerate() {
             if body.input.identity.layer != ACTOR_LAYER_BODY || body.route == ActorRigRoute::NoDraw
             {
                 continue;
@@ -259,6 +259,7 @@ impl ActorLayerCache {
                 let Some(raster) = image_raster(&layer.image) else {
                     continue;
                 };
+                first_skin.get_or_insert(index);
                 self.retain_image(raster);
             }
         }
@@ -272,7 +273,11 @@ impl ActorLayerCache {
                 batch.artwork.insert(*identity, location);
             }
         }
-        for body in &batch.submissions {
+        // Most bodies have no persona layers. Decorations alone never need a second rig lookup.
+        let Some(first_skin) = first_skin else {
+            return changed;
+        };
+        for body in &batch.submissions[first_skin..] {
             if body.input.identity.layer != ACTOR_LAYER_BODY || body.route == ActorRigRoute::NoDraw
             {
                 continue;

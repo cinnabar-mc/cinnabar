@@ -540,43 +540,29 @@ pub fn build_nametag_scene<'p>(
     });
     let mut available_records = MAX_NAMETAG_RECORDS;
     // Any deferred atlas rebuild must finish before this frame captures its first cell UVs.
-    let requested: Vec<_> = ordered
-        .iter()
-        .flat_map(|anchor| {
-            let badge_records = usize::from(anchor.cinnabar_badge) * text_cost;
-            let counter_records = anchor
-                .annotation
-                .as_ref()
-                .map_or(0, |spans| annotation::record_budget(spans, style));
-            let count = anchor
-                .lines
-                .len()
-                .min(available_records.saturating_sub(badge_records + counter_records) / line_cost);
-            available_records -=
-                count * line_cost + usize::from(count != 0) * (badge_records + counter_records);
-            anchor.lines.iter().take(count).chain(
-                anchor
-                    .annotation
-                    .as_ref()
-                    .filter(|_| count != 0)
-                    .into_iter()
-                    .flat_map(|spans| annotation::texts(spans)),
-            )
-        })
-        .cloned()
-        .collect();
-    atlas.prepare_frame(
-        &requested,
-        ordered.iter().any(|anchor| anchor.cinnabar_badge),
-        font,
-        layouts,
-        pages,
-    );
-    let badge = ordered
-        .iter()
-        .any(|anchor| anchor.cinnabar_badge)
-        .then(|| atlas.badge())
-        .flatten();
+    let mut requested: Vec<&Arc<str>> = Vec::with_capacity(ordered.len());
+    for anchor in &ordered {
+        let badge_records = usize::from(anchor.cinnabar_badge) * text_cost;
+        let counter_records = anchor
+            .annotation
+            .as_ref()
+            .map_or(0, |spans| annotation::record_budget(spans, style));
+        let count = anchor
+            .lines
+            .len()
+            .min(available_records.saturating_sub(badge_records + counter_records) / line_cost);
+        if count == 0 {
+            continue;
+        }
+        available_records -= count * line_cost + badge_records + counter_records;
+        requested.extend(anchor.lines.iter().take(count));
+        if let Some(spans) = &anchor.annotation {
+            requested.extend(annotation::texts(spans));
+        }
+    }
+    let needs_badge = ordered.iter().any(|anchor| anchor.cinnabar_badge);
+    atlas.prepare_frame(requested.iter().copied(), needs_badge, font, layouts, pages);
+    let badge = needs_badge.then(|| atlas.badge()).flatten();
     let side = NAMETAG_ATLAS_SIDE as f32;
     let texels = FONT_DESIGN_PIXEL_TEXELS as f32;
     let mut records = Vec::with_capacity(MAX_NAMETAG_RECORDS - available_records);

@@ -264,6 +264,28 @@ fn through_terrain_depth_comparisons_keep_distance_and_frustum_culling() {
 }
 
 #[test]
+fn material_sampling_waits_for_occlusion_and_only_drains_pending_work_once() {
+    let world = world_with_frame_layer("1", false, [0.0, 0.0, -5.0], true);
+    let mut frame = world.actor_render_frame(0.5);
+    let actor = world.actor(1).unwrap();
+    let rig = world.actor_rig(1).unwrap();
+    let view = Some(overlap_view(Vec3::Y));
+    let mut drains = 0;
+    for (occluded, expected) in [(false, 0), (true, 1), (true, 1)] {
+        assert!(candidate_is_visible(
+            &rig,
+            actor,
+            0.5,
+            view,
+            Some(&mut frame),
+            |_| drains += 1,
+            |_, _| occluded,
+        ));
+        assert_eq!(drains, expected);
+    }
+}
+
+#[test]
 fn frame_selected_depth_comparisons_control_terrain_occlusion() {
     let camera = Vec3::new(0.0, 1.0, 0.0);
     let view = Some(ActorCullView {

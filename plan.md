@@ -28,9 +28,10 @@ evidence; the [workspace map](docs/architecture/workspace.md) explains code owne
    remains incomplete.
    Brittle ice uses the pinned collision and friction data and still needs a movement parity check.
 2. Qualify frame pacing, streaming, joining and retained memory on the reference hardware.
-   Actor sampling scales with the replay workload. Stable bone layouts reuse GPU
-   slots, and hidden HUD elements skip camera-driven invalidation. The effect on
-   Windows frame time and presentation still needs a matched release capture.
+   Actor sampling batches scale and pose work in frame-budget order. Empty gear
+   slots skip styling, stable bone layouts reuse GPU slots, and cached nametags
+   defer eviction work. Windows frame scheduling and crowded views still need
+   matched release captures with the same player population and camera path.
    Windows VSync queue depth uses coarse work estimates to try one queued frame and
    observed acquisition cadence to restore two. Failed probes back off exponentially;
    missing GPU samples leave the cadence policy running.

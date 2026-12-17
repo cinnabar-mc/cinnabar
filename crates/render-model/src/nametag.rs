@@ -128,7 +128,7 @@ impl NametagRecord {
 }
 
 /// Immutable pixels for one non-overlapping atlas cell.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NametagAtlasRect {
     /// Atlas x, y, width and height in texels.
     pub cell: [u32; 4],

@@ -160,11 +160,11 @@ impl Board {
 fn sample_one<'a>(sample: &mut Sample<'a>, frame: &ActorRenderFrame<'a>) {
     let allowance = sample.allowance;
     let mut left = allowance;
-    sample.layers = ActorRenderFrame::sample(
-        frame.store,
-        frame.actors,
-        (frame.camera_rotation, frame.camera_position, frame.alpha),
-        sample.id,
+    sample.layers = frame.store.render_layers(
+        sample.actor,
+        frame.alpha,
+        frame.camera_rotation,
+        frame.camera_position,
         &mut left,
         true,
     );

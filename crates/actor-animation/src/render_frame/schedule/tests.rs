@@ -3,6 +3,38 @@ use assets::*;
 
 mod pool;
 
+/// Scheduling and sampling share a single actor lookup, including across budget batches.
+#[test]
+fn a_crowd_resolves_each_actor_once_per_frame() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountedActors<'a>(&'a dyn AnimatedActors, AtomicUsize);
+
+    impl AnimatedActors for CountedActors<'_> {
+        fn animated_actor(&self, id: u64) -> Option<&dyn AnimatedActor> {
+            self.1.fetch_add(1, Ordering::Relaxed);
+            self.0.animated_actor(id)
+        }
+    }
+
+    let (store, actors) = crowd(48, 0);
+    let counted = CountedActors(&actors, AtomicUsize::new(0));
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .unwrap();
+    pool.install(|| {
+        let mut frame = ActorRenderFrame::new(&store, &counted, [0.0; 2], [0.0; 3], 0.37);
+        let mut ids: Vec<_> = (1..=48).collect();
+        ids.extend([1, 12, 999, 999]);
+        frame.sample_ordered(&ids);
+        let budget = frame.remaining_ops();
+        frame.sample_ordered(&ids);
+        assert_eq!(frame.remaining_ops(), budget);
+        assert_eq!(counted.1.load(Ordering::Relaxed), actors.len() + 1);
+    });
+}
+
 /// Small batches stay inline and large batches leave shared workers for other work.
 #[test]
 fn sampling_scales_with_replayed_rigs_and_available_workers() {

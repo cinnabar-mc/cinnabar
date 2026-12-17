@@ -7,11 +7,16 @@ use std::sync::{
 /// Creates independent slots for each uniquely claimed actor.
 fn samples<'a>(count: usize, frame: &ActorRenderFrame<'a>) -> Vec<Sample<'a>> {
     (1..=count)
-        .map(|id| Sample {
-            id: id as u64,
-            layers: None,
-            allowance: frame.sample_budget(id as u64),
-            used: 0,
+        .map(|id| {
+            let id = id as u64;
+            let actor = frame.actors.animated_actor(id).unwrap();
+            Sample {
+                id,
+                actor,
+                layers: None,
+                allowance: frame.reservation(actor).0,
+                used: 0,
+            }
         })
         .collect()
 }

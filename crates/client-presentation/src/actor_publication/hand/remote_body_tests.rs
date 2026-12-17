@@ -138,6 +138,37 @@ fn spawn_remotes(stream: &mut WorldStream) {
 }
 
 #[test]
+fn sampled_remote_body_allocates_only_its_drawable_endpoints() {
+    let ((mut stream, _, _, _), _) = super::native_tests::fixture_with_rotation(false);
+    spawn_remotes(&mut stream);
+    let world = stream.authority();
+    let rig = world.actor_rig(2).unwrap();
+    let mut body = crate::presentation::actors::actor_rig_presentation(
+        &rig,
+        world.actor(2).unwrap(),
+        world.actor_player_profile(2),
+        0.75,
+    )
+    .unwrap();
+    let mut frame = world.actor_render_frame(0.75);
+    let sampled = frame.cached_layers(2).unwrap();
+    assert!(matches!(&sampled.render, std::borrow::Cow::Owned(_)));
+    let layer = sampled
+        .render
+        .iter()
+        .find(|layer| layer.geometry.is_none())
+        .unwrap();
+    let endpoints = 1 + usize::from(!Arc::ptr_eq(&layer.previous_pose, &layer.pose));
+    let (expected, per_endpoint) =
+        test_alloc::count(|| crate::presentation::actors::convert_bones(&layer.pose).unwrap());
+    let (skin, allocations) =
+        test_alloc::count(|| NativePoseCache::apply_frame_body(&mut frame, &mut body));
+    assert!(skin.is_none());
+    assert_eq!(body.submission.input.current_bones, expected);
+    assert_eq!(allocations, endpoints * per_endpoint);
+}
+
+#[test]
 fn remote_body_and_persona_publish_sampled_clamps_and_preserve_java_overrides() {
     for animated in [false, true] {
         let ((mut stream, mut equipment, artwork, local_equipment), entities) =

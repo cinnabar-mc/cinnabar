@@ -169,6 +169,118 @@ fn equipped_stream(entities: Arc<RuntimeEntityAssets>, state: &mut ActorFrameSta
     stream
 }
 
+#[test]
+fn plain_remote_body_needs_no_item_style_or_second_skin_pass() {
+    let entities = fixture(true);
+    let mut world = stream(Arc::clone(&entities));
+    world.advance_actor_interpolation_ticks(1);
+    let (mut runtime, pages) = build_runtime(&entities, None);
+    let authority = world.authority();
+    let rig = authority.actor_rig(2).unwrap();
+    assert!(rig.skin_layers.is_empty());
+    let body = crate::presentation::actors::actor_rig_presentation(
+        &rig,
+        authority.actor(2).unwrap(),
+        None,
+        1.0,
+    )
+    .unwrap();
+    let mut batch = crate::presentation::actors::select_actor_presentations(1, false, None, [body]);
+    let original = batch.submissions.clone();
+    let mut frame = authority.actor_render_frame(1.0);
+    let mut state = ActorFrameState::default();
+    let wings = equipment_layers::attach(
+        &mut batch,
+        &mut runtime,
+        &world,
+        Some(&mut frame),
+        &layers::LayerPoses {
+            local_runtime_id: 1,
+            local_equipment: &Default::default(),
+            java_posed: &Default::default(),
+            combat_visuals: render_api::DEFAULT_COMBAT_VISUALS,
+            local_emote_pose: None,
+            remote_emote_poses: &Default::default(),
+            native_body_sampled: false,
+            local_coverage: false,
+            remote_skin_layers: &Default::default(),
+            native_pose: &state.java_hand.native_pose,
+        },
+        (1.0, 0.05, None, false),
+        |_, _, _| panic!("no equipment inherits a controller style"),
+    );
+    assert!(wings.is_empty());
+    let remaining = frame.remaining_ops();
+    assert!(frame.cached_layers(2).is_some());
+    assert_eq!(frame.remaining_ops(), remaining);
+    let reads = std::cell::Cell::new(0);
+    let pages = state.skin_layers.apply(
+        &mut batch,
+        &pages,
+        |id| {
+            reads.set(reads.get() + 1);
+            authority.actor_rig(id)
+        },
+        &mut state.skin_rigs,
+        |_| panic!("no skin layers to register"),
+        |_, _| None,
+    );
+    assert!(pages.is_none());
+    assert_eq!(reads.get(), 1);
+    assert_eq!(batch.submissions, original);
+}
+
+#[test]
+fn remote_decoration_tracks_the_selected_slot_and_removal() {
+    use sha2::{Digest, Sha256};
+    let entities = fixture(false);
+    let mut world = equipped_stream(entities, &mut ActorFrameState::default());
+    let id = world
+        .authority()
+        .actor_armor(2)
+        .unwrap()
+        .chestplate
+        .item
+        .identity
+        .network_id;
+    let trim = render_api::ItemTrim {
+        material: "gold".into(),
+        pattern: "sentry".into(),
+    };
+    let layer = equipment::ELYTRA_LAYER;
+    assert!(equipment::remote_decoration(&world, 2, layer).is_none());
+    for (sequence, decorated) in [(4, true), (5, false)] {
+        let mut chest = protocol::NetworkItemStack {
+            network_id: id,
+            count: 1,
+            ..Default::default()
+        };
+        if decorated {
+            chest.extra_data = protocol::apply_item_trim(&[], &trim).unwrap();
+            chest.nbt_digest = Sha256::digest(chest.extra_data.as_ref()).into();
+        }
+        world
+            .submit(
+                sequence,
+                WorldEvent::ArmorEquipment(Box::new(protocol::ArmorEquipmentEvent {
+                    actor_runtime_id: 2,
+                    helmet: Default::default(),
+                    chestplate: chest,
+                    leggings: Default::default(),
+                    boots: Default::default(),
+                    body: Default::default(),
+                })),
+            )
+            .unwrap();
+        let selected = equipment::remote_decoration(&world, 2, layer);
+        assert_eq!(
+            selected.as_ref().and_then(|item| item.trim.as_ref()),
+            decorated.then_some(&trim)
+        );
+        assert!(equipment::remote_decoration(&world, 2, equipment::LAYER_MAIN_HAND).is_none());
+    }
+}
+
 /// Runs actual local or remote layer assembly, including cape suppression and texture replacement.
 fn publish(
     stream: &WorldStream,

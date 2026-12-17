@@ -23,7 +23,7 @@ pub(crate) const LAYER_MAIN_HAND: u8 = 1;
 pub use input::{
     LocalInputCache, local_held_map_ids, local_input, local_input_cached, remote_input,
 };
-pub(crate) use input::{has_remote_equipment, remote_hand_identifier};
+pub(crate) use input::{has_remote_equipment, remote_decoration, remote_hand_identifier};
 pub use runtime::{
     ActorEquipmentInput, EquipmentAnimation, EquipmentLayers, EquipmentPresentation, HeldKind,
     JavaGrip, WornItem, java_draws_attachable,
