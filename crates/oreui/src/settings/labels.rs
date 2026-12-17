@@ -55,7 +55,11 @@ impl Content<'_, '_> {
         .map(str::to_owned)
         .or_else(|| (self.translate)(&description_key).map(|text| text.to_string()))
         .unwrap_or_default();
-        let description = if id == SettingId::ChunkOcclusionCulling {
+        let description = if id == SettingId::Vsync && self.view.vsync_override.is_some() {
+            self.word(
+                "Controlled by the launch options. Remove the VSync override to change it here.",
+            )
+        } else if id == SettingId::ChunkOcclusionCulling {
             "Skip terrain hidden behind other blocks. Visible terrain stays available.".to_owned()
         } else if id == SettingId::DynamicLights {
             launcher::menu::settings_options::DYNAMIC_LIGHTS_DESCRIPTION.to_owned()

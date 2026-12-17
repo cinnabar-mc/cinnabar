@@ -77,7 +77,7 @@ fn check_now_respects_worker_progress_and_the_home_menu_boundary() {
         for setting in [SettingId::ModUpdateChecks, SettingId::ModAutoUpdate] {
             assert!(actions.contains(&MenuAction::SettingsOption(setting.index() as u16, 0)));
         }
-        assert!(actions.iter().all(|action| matches!(action,
+        assert!(actions.iter().all(|action| matches!(action, MenuAction::SettingsFavorite(SettingId::ModUpdateChecks | SettingId::ModAutoUpdate)) || matches!(action,
             MenuAction::SettingsOption(index, _)
                 if matches!(launcher::menu::settings_options::SETTINGS_OPTIONS[usize::from(*index)].id,
                     SettingId::ModUpdateChecks | SettingId::ModAutoUpdate)
@@ -220,7 +220,14 @@ fn flatpak_updates_keep_mod_preferences_without_app_update_actions() {
     view.settings.section = SettingSection::Updates.definition().index;
     view.updates.managed = true;
     let expected = [SettingId::ModUpdateChecks, SettingId::ModAutoUpdate]
-        .map(|setting| MenuAction::SettingsOption(setting.index() as u16, 0));
+        .into_iter()
+        .flat_map(|setting| {
+            [
+                MenuAction::SettingsOption(setting.index() as u16, 0),
+                MenuAction::SettingsFavorite(setting),
+            ]
+        })
+        .collect::<Vec<_>>();
     for active in [false, true] {
         view.updates.active = active;
         for width in [320.0, 800.0] {

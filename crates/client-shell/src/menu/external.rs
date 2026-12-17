@@ -92,7 +92,18 @@ impl MenuRuntime {
         }
     }
 
-    /// Takes the current durable subset after a menu edit; the host reports write failures.
+    /// Restores the host's saved pins before the first external menu frame.
+    pub fn restore_external_favorites(
+        &mut self,
+        saved: &launcher::menu::settings_options::SettingsOptions,
+    ) {
+        if self.external.is_some() {
+            std::sync::Arc::make_mut(&mut self.settings_options).retain_favorites_from(saved);
+        }
+    }
+
+    /// Signals a preference edit. Save the favorites from `settings_snapshot` alongside this pair.
+    /// The host reports write failures.
     pub fn take_external_preferences(&mut self) -> Option<(Vec<SavedServer>, i8)> {
         let external = self.external.as_mut()?;
         external.preferences_dirty |= external.gui_scale_offset != self.gui_scale_offset;

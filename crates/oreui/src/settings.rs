@@ -8,6 +8,7 @@ mod labels;
 mod layout;
 mod localization;
 mod mods;
+mod navigation;
 pub(super) mod picker;
 mod presets;
 mod renderer;
@@ -17,6 +18,7 @@ mod sections;
 mod services;
 mod shader_options;
 mod sidebar;
+mod tools;
 mod updates;
 mod world;
 
@@ -52,12 +54,90 @@ pub(super) fn section_index(name: &str) -> u8 {
 /// Retains settings search scrolling and the described shader option between frames.
 #[derive(Default)]
 pub(super) struct State {
-    pub(super) query: String,
+    query: String,
+    filter: launcher::menu::settings_options::layout::SettingsFilter,
+    positions: std::collections::HashMap<String, f32>,
+    jump: Option<u64>,
     screen: Option<(String, u32)>,
     index: Option<usize>,
 }
 
+fn page_key(view: &MenuView, section: SettingSection) -> String {
+    let selector = section.definition().name;
+    if section == SettingSection::Video {
+        format!("oreui_settings/{selector}/{:?}", view.settings.video_tab)
+    } else {
+        format!("oreui_settings/{selector}")
+    }
+}
+
+impl State {
+    pub(super) fn prepare(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        view: &MenuView,
+        scrolls: &mut ui_engine::menu_scroll::MenuScrolls<MenuAction>,
+        section: SettingSection,
+    ) -> Option<MenuAction> {
+        if self.query != view.settings_query || self.filter != view.settings.filter {
+            self.query.clone_from(&view.settings_query);
+            self.filter = view.settings.filter;
+            scrolls.scroll_to_start(SEARCH_SCROLL_KEY);
+            canvas.offsets.insert(SEARCH_SCROLL_KEY.to_owned(), 0.0);
+        }
+        for key in [
+            crate::SETTINGS_SIDEBAR_SCROLL_KEY.to_owned(),
+            page_key(view, section),
+        ] {
+            if let Some(&offset) = scrolls.offsets().get(&key) {
+                self.positions.insert(key, offset);
+            } else if let Some(&offset) = self.positions.get(&key) {
+                scrolls.restore_offset(&key, offset);
+                canvas.offsets.insert(key, offset);
+            }
+        }
+        if let Some((action, rev)) = view.settings.control_activation
+            && let Some((_, target)) = action.settings_destination()
+            && self.jump != Some(rev)
+        {
+            self.jump = Some(rev);
+            scrolls.observe_focus(None);
+            return Some(target);
+        }
+        view.focused_action
+    }
+}
+
 pub(super) fn draw(
+    canvas: &mut Canvas<'_>,
+    view: &MenuView,
+    size: [f32; 2],
+    translate: Translate<'_>,
+    gamerpic: Option<IconRef>,
+    description: &mut State,
+) -> Result<(), PaintError> {
+    let [width, height] = if view.settings_options.extra_large_ui() {
+        [36.0, 28.0]
+    } else {
+        [40.0, 32.0]
+    };
+    let scale = (size[0] / canvas.r(width))
+        .min(size[1] / canvas.r(height))
+        .min(1.0);
+    if canvas.r(scale) < 1.0 {
+        return Err(PaintError::Geometry(ui::GeometryError::OutOfRange));
+    }
+    canvas.with_scale(scale, |canvas| {
+        draw_fitted(canvas, view, size, translate, gamerpic, description)
+    })?;
+    if resources::draw_picker(canvas, view, size)? {
+        return Ok(());
+    }
+    picker::draw(canvas, view, size, translate)
+}
+
+/// Keeps two rows of tabs and a usable scrolling area below the search field.
+fn draw_fitted(
     canvas: &mut Canvas<'_>,
     view: &MenuView,
     size: [f32; 2],
@@ -75,7 +155,7 @@ pub(super) fn draw(
     let columns = layout::Columns::new(canvas.rem, size[0]);
     let (nav, body) = (columns.navigation, columns.content);
     let search_top = header + canvas.r(0.8);
-    let searching = !view.settings_query.trim().is_empty() && view.shader_options.is_none();
+    let searching = search::active(view);
     let top = search_top
         + canvas.r(if view.shader_options.is_none() {
             5.6
@@ -86,7 +166,7 @@ pub(super) fn draw(
     let content_focus =
         canvas.begin_focus_region(focus::CONTENT, [0.0, header, size[0], bottom], None, true)?;
     if view.shader_options.is_none() {
-        search::field(
+        navigation::search_bar(
             canvas,
             view,
             [
@@ -119,9 +199,14 @@ pub(super) fn draw(
         .as_deref()
         .filter(|_| section == SettingSection::Shaders);
     let footer = options.map_or(0.0, |_| shader_options::footer_height(canvas));
+    let content_top = if section == SettingSection::Video && !searching {
+        navigation::tabs(canvas, view, panel, translate)?
+    } else {
+        top
+    };
     let viewport = [
         panel[0] + canvas.r(EDGE),
-        top + canvas.r(EDGE),
+        content_top + canvas.r(EDGE),
         body[1],
         bottom - footer,
     ];
@@ -132,7 +217,7 @@ pub(super) fn draw(
             "oreui_settings/{selector}/shader_options/{}",
             options.screen
         ),
-        None => format!("oreui_settings/{selector}"),
+        None => page_key(view, section),
     };
     let tab = if searching {
         focus::SEARCH_RESULTS
@@ -178,11 +263,30 @@ pub(super) fn draw(
             None if searching => search::results(&mut content)?,
             None => sections::draw(&mut content, section)?,
         }
+        if let Some((action, rev)) = view.settings.control_activation
+            && let Some((_, target)) = action.settings_destination()
+            && description.jump == Some(rev)
+            && content
+                .canvas
+                .transitions
+                .as_deref()
+                .is_some_and(|transitions| transitions.settings_highlight(content.canvas.seconds))
+            && let Some(rect) = crate::scroll_focus::target_bounds(content.canvas, target)
+        {
+            content.canvas.frame(
+                [viewport[0], rect.min().y(), content_right, rect.max().y()],
+                EDGE * 2.0,
+                theme::SUCCESS_TINT,
+            )?;
+        }
         let height = content.y + offset - viewport[1];
         content.canvas.end_scroll(scroll, height)?;
         content.canvas.end_focus_region(body_focus);
         let max = (height - (viewport[3] - viewport[1])).max(0.0);
         if offset <= max || attempt == 1 {
+            if !searching && options.is_none() {
+                description.positions.insert(key, offset.min(max));
+            }
             break;
         }
         canvas.nodes.truncate(rollback.0);
@@ -230,11 +334,7 @@ pub(super) fn draw(
     canvas.end_focus_region(detail_focus);
     canvas.end_focus_region(content_focus);
     canvas.end_focus_region(screen_focus);
-    canvas.end_entrance(entrance, size)?;
-    if resources::draw_picker(canvas, view, size)? {
-        return Ok(());
-    }
-    picker::draw(canvas, view, size, translate)
+    canvas.end_entrance(entrance, size)
 }
 
 fn header(
@@ -264,8 +364,26 @@ fn header(
                 .or_else(|| translate("menu.settings"))
                 .map_or_else(|| "Settings".to_owned(), |text| text.to_string())
         });
+    let section = SettingSection::from_index(view.settings.section)
+        .filter(|s| view.settings_section_shown(*s))
+        .unwrap_or(SettingSection::Accessibility);
+    let name = localization::word(
+        if search::active(view) {
+            view.settings.filter.label()
+        } else {
+            section.definition().tab_title.unwrap_or(section.title())
+        },
+        view.settings_options.language(),
+        translate,
+    );
+    let path = format!("{title}  /  {name}").to_uppercase();
+    let title = if canvas.measure(&path, theme::HEADER5)? < width - canvas.r(9.6) {
+        path
+    } else {
+        title.to_uppercase()
+    };
     canvas.text_centred(
-        &title.to_uppercase(),
+        &title,
         [canvas.r(4.4), 0.0, width - canvas.r(4.4), height],
         theme::HEADER5,
         role.text,
@@ -326,30 +444,46 @@ impl Content<'_, '_> {
         let title = self.word(title).to_uppercase();
         let description = self.word(description);
         let [left, right] = self.inset();
-        let mut top = self.y + self.canvas.r(2.4);
-        let height = self.canvas.text(
-            &title,
-            [left, top],
-            (right - left).max(1.0),
-            theme::SECTION_HEADER,
-            TEXT,
-            false,
+        let width = (right - left).max(1.0);
+        let title_height = self
+            .canvas
+            .measure_height(&title, width, theme::HEADER5)?
+            .max(self.canvas.r(theme::HEADER5.line));
+        let start = self.y + self.canvas.r(1.2);
+        let mut top = start + self.canvas.r(1.2);
+        let bottom = top + title_height + self.canvas.r(1.2);
+        self.canvas.fill(
+            [self.span[0], start, self.span[1], bottom],
+            theme::NEUTRAL80.fill,
         )?;
-        top += height.max(self.canvas.r(theme::SECTION_HEADER.line));
+        self.canvas.fill(
+            [
+                self.span[0],
+                start,
+                self.span[0] + self.canvas.r(0.4),
+                bottom,
+            ],
+            theme::SUCCESS_TINT,
+        )?;
+        self.canvas
+            .text(&title, [left, top], width, theme::HEADER5, TEXT, false)?;
+        top = bottom;
         if !description.is_empty() {
+            top += self.canvas.r(0.8);
             top += self
                 .canvas
                 .text(
                     &description,
                     [left, top],
-                    (right - left).max(1.0),
+                    width,
                     CAPTION,
                     TEXT_DIMMER,
                     false,
                 )?
                 .max(self.canvas.r(CAPTION.line));
+            top += self.canvas.r(0.8);
         }
-        self.y = top + self.canvas.r(0.8);
+        self.y = top;
         Ok(())
     }
 
@@ -510,7 +644,7 @@ impl Content<'_, '_> {
             .iter()
             .all(|(panel, _)| match panel {
                 SettingPanel::Touch => self.view.touch_available,
-                SettingPanel::Updates => self.view.updates.active,
+                SettingPanel::Updates => self.view.updates.active && !self.view.updates.managed,
                 _ => true,
             })
     }
@@ -519,6 +653,10 @@ impl Content<'_, '_> {
         if !self.option_available(id) {
             return Ok(());
         }
+        self.option_with_tools(id)
+    }
+
+    fn option_control(&mut self, id: SettingId) -> Result<(), PaintError> {
         if id == SettingId::FullScreen {
             let action = MenuAction::SettingsFullscreen(!self.view.fullscreen);
             let (title, description) = self.option_text(id);

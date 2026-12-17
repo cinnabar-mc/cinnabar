@@ -1828,9 +1828,11 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   image-decode budgets are presentation fallbacks, not pack admission limits. Localized names
   currently use the English pack fallback. Live Windows input and matched native storage
   acceptance remain incomplete.
-  Settings search filters translated option labels, help text and input bindings across
-  categories, with editable results and category shortcuts. Desktop live input acceptance
-  remains open.
+  Video groups controls in six tabs and keeps scroll positions during the session.
+  Appearance groups menu and cosmetic options. Settings search ranks translated labels,
+  aliases and help text, with editable results, category jumps and input bindings.
+  Registered options support saved favorites, a modified filter and individual resets.
+  Desktop live input acceptance remains open.
   Social → Chat exposes the existing chat preferences, shared opacity, duration and
   position controls, and one reset for all displayed Chat settings. Chat uses the bundled
   Cinnangles Sans font without a typeface selector; font sizing applies directly and

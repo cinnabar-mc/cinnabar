@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use super::super::super::UiPresentationRuntime;
-use launcher::menu::settings_options::{SETTINGS_OPTIONS, SettingsGroup};
+use launcher::menu::settings_options::{SETTINGS_OPTIONS, SettingsGroup, layout::VideoTab};
 use launcher::menu::{MenuAction, MenuView};
 use oreui::test_support::{centre, option_index, settings_view};
 use ui::UiPoint;
@@ -35,11 +35,15 @@ fn native_video_settings_exposes_animation_choices_and_hud_toggles() {
         ] {
             Arc::make_mut(&mut view.settings_options).set(index(option.name), value);
         }
+        view.settings.video_tab = VideoTab::Camera;
         present(&mut presentation, &view, [1280.0, 720.0]);
         let actions: Vec<_> = presentation.visible_menu_actions().collect();
         for choice in ANIMATIONS_OPTION.min..=ANIMATIONS_OPTION.max {
             assert!(actions.contains(&MenuAction::SettingsOption(animation as u16, choice)));
         }
+        view.settings.video_tab = VideoTab::Hud;
+        present(&mut presentation, &view, [1280.0, 720.0]);
+        let actions: Vec<_> = presentation.visible_menu_actions().collect();
         for option in [
             THIRD_PERSON_CROSSHAIR_OPTION,
             INVERT_CROSSHAIR_OPTION,
@@ -360,6 +364,7 @@ fn selecting_a_category_keeps_the_sidebar_where_it_was_scrolled() {
 fn settings_picker_close_focus_preserves_the_scrolled_choice_list() {
     let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
     let mut view = settings_view("video_forced_index");
+    view.settings.video_tab = VideoTab::Camera;
     let index = option_index("motion_blur");
     let option = &SETTINGS_OPTIONS[index];
     view.settings.dropdown = Some(index as u16);

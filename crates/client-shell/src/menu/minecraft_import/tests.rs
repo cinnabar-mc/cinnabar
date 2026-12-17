@@ -330,9 +330,11 @@ fn servers_only_import_and_revert_preserve_fixed_gui_scale_and_saved_offset() {
     assert_eq!(menu.gui_scale_preference(), Some(3));
     assert_eq!(menu.gui_scale_offset(), -1);
     menu.gui_scale_offset = 0;
+    Arc::make_mut(&mut menu.settings_options).toggle_favorite(SettingId::GuiScale);
     perform(&mut menu, &mut service, &mut library, Action::Revert);
     perform(&mut menu, &mut service, &mut library, Action::ConfirmRevert);
     assert!(menu.servers.is_empty());
+    assert!(menu.view().settings_options.favorite(SettingId::GuiScale));
     assert_eq!(menu.gui_scale_preference(), Some(3));
     assert_eq!(menu.gui_scale_offset(), -1);
 }

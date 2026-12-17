@@ -1,8 +1,17 @@
 # OreUI screens
 
 Vanilla draws some screens with OreUI (a web UI bundle, `data/gui/dist/hbui`) instead of JSON-UI.
-Cinnabar uses the target's OreUI Settings layout, including its category sidebar and grouped
-controls. The other routes below retain their documented selection policy. OreUI is drawn in our
+Cinnabar organizes Settings into sidebar groups. Video opens on Overview, with tabs for
+Display, Performance, Graphics, Camera and HUD. Appearance groups menu and cosmetic settings.
+Press Ctrl+F to search. Select a result’s path to jump to its category, or adjust it in place.
+Use the pin beside a setting to add it to Favorites. Modified only shows changed options with
+an arrow to restore each default. Favorites live in the `.cinnabar-favorites` directory
+beside `settings.json` so that saving preferences with an older release keeps your favorites.
+Back up the file and both Favorites directories when moving profiles. If
+`.cinnabar-favorites-recovery` contains a list for the profile, the client uses
+that list. It preserves pin changes when the primary list cannot be replaced.
+
+The other routes below retain their documented selection policy. OreUI is drawn in our
 own code with vanilla component geometry, states, spacing and type metrics, using shipped original
 artwork. Text uses shipped Cinnangles faces; Minecraft content is never
 bundled or committed.
@@ -120,7 +129,7 @@ Inbox uses native category faces, independent sidebar/message scrolling and illu
 category-specific empty cards. Its category changes animate only the message pane; message views,
 maintenance pages and deletion dialogs use the same finite transitions. Background dimming eases in 100 ms and out in 80 ms. World tabs animate their content;
 joining stages animate on semantic changes without replaying for download progress updates.
-Click targets stay fixed and input remains immediate. Settings → Video → Screen animations
+Click targets stay fixed and input remains immediate. Settings → Appearance → Screen animations
 disables these transitions; toggling it settles active motion immediately. Settled controls keep
 their native artwork. Live animation review remains open.
 

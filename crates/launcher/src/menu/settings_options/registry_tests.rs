@@ -181,11 +181,11 @@ fn shaders_tab_is_visible() {
     };
     assert_eq!(
         position(SettingSection::Shaders),
-        position(SettingSection::GlobalTexturePack) + 1
+        position(SettingSection::Video) + 1
     );
     assert_eq!(
         position(SettingSection::Mods),
-        position(SettingSection::Shaders) + 1
+        position(SettingSection::GlobalTexturePack) + 1
     );
 }
 

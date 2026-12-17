@@ -38,12 +38,19 @@ impl MenuRuntime {
         }
         if self.screen == launcher::menu::MenuScreen::Settings
             && self.dialog.is_none()
-            && !self.settings_query.as_str().is_empty()
+            && (!self.settings_query.as_str().is_empty()
+                || self.settings.filter != Default::default())
             && self.settings.slider_selected.is_none()
             && self.settings.key_remap.is_none()
             && self.settings.dropdown.is_none()
         {
-            self.activate(launcher::menu::MenuAction::ClearSettingsSearch);
+            if self.settings_query.as_str().is_empty() {
+                self.activate(launcher::menu::MenuAction::SettingsFilter(
+                    self.settings.filter,
+                ));
+            } else {
+                self.activate(launcher::menu::MenuAction::ClearSettingsSearch);
+            }
             return;
         }
         if self.screen == launcher::menu::MenuScreen::Settings

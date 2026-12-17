@@ -162,7 +162,7 @@ fn dark_mode_setting_has_a_label_description_and_reachable_toggle() {
     view.screen = MenuScreen::Settings;
     view.settings.section = launcher::menu::settings_sections::SETTINGS_SECTIONS
         .iter()
-        .find_map(|(name, index)| (*name == "video_forced_index").then_some(*index))
+        .find_map(|(name, index)| (*name == "cinnabar_appearance_index").then_some(*index))
         .unwrap();
     set_dark(&mut view, true);
     draw(&mut runtime, &view);
