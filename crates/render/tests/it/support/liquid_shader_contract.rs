@@ -222,7 +222,7 @@ fn parse_side_scale_operator(shader: &str) -> f32 {
     }
 }
 
-/// Reads the two coordinate masks from the shader's vector literal.
+/// Reads the coordinate masks and checks the shader's decode against the CPU for every corner.
 fn parse_corner_masks(shader: &str, name: &str) -> [u32; 2] {
     let prefix = format!("const {name}: vec2<u32> = vec2(");
     let (_, declaration) = shader
@@ -232,14 +232,41 @@ fn parse_corner_masks(shader: &str, name: &str) -> [u32; 2] {
         .split_once(");")
         .expect("mask vector must close");
     let (first, second) = values.split_once(',').expect("mask vector must be a pair");
-    [first, second].map(|value| {
+    let masks = [first, second].map(|value| {
         let digits = value
             .trim()
             .strip_prefix("0x")
             .and_then(|value| value.strip_suffix('u'))
             .expect("mask must be a hexadecimal u32 literal");
         u32::from_str_radix(digits, 16).expect("invalid coordinate mask")
-    })
+    });
+    let decode = shader
+        .split_once(
+            "fn liquid_corner_bits(coordinates: vec2<u32>, face: u32, corner: u32) -> vec2<f32> {",
+        )
+        .and_then(|(_, body)| body.split_once('}'))
+        .and_then(|(body, _)| body.trim().strip_prefix("return "))
+        .and_then(|expression| expression.strip_suffix(';'))
+        .expect("expected a single coordinate expression for (coordinates, face, corner)");
+    for face in meshing::Face::ALL.map(|face| face as usize) {
+        for corner in 0..4 {
+            let [x, y] = corner_bits(masks, face, corner);
+            let check = format!(
+                "const coordinates = vec2({values});
+                 const face = {face}u;
+                 const corner = {corner}u;
+                 const actual = {decode};
+                 const_assert actual.x == {x:?} && actual.y == {y:?};"
+            );
+            naga::front::wgsl::parse_str(&check).unwrap_or_else(|error| {
+                panic!(
+                    "{name} face {face} corner {corner}: {}",
+                    error.emit_to_string(&check)
+                )
+            });
+        }
+    }
+    masks
 }
 
 /// Decodes the coordinates for one packed face and corner.
@@ -295,6 +322,10 @@ mod tests {
 
     #[test]
     fn decoder_rejects_shader_address_mask_height_and_flow_wiring_mutations() {
+        assert_rejects_mutation("face: u32, corner: u32", "corner: u32, face: u32");
+        assert_rejects_mutation("face * 4u + corner", "corner * 4u + face");
+        assert_rejects_mutation("face * 4u + corner", "face * 3u + corner");
+        assert_rejects_mutation("& vec2(1u)", "& vec2(3u)");
         assert_rejects_mutation(
             "liquid_corner_bits(LIQUID_FACE_XZ, face, corner)",
             "liquid_corner_bits(LIQUID_FACE_XZ, corner, face)",
