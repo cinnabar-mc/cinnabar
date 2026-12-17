@@ -129,14 +129,10 @@ impl Default for SettingsOptions {
 }
 
 impl SettingsOptions {
-    /// Import and restore operations do not own the player's navigation preferences.
-    pub fn retain_favorites_from(&mut self, current: &Self) {
-        self.favorites.clone_from(&current.favorites);
-    }
-
     pub fn favorite(&self, id: SettingId) -> bool {
         self.favorites.contains(id.name())
     }
+
     pub fn toggle_favorite(&mut self, id: SettingId) {
         if !self.favorites.remove(id.name()) {
             self.favorites.insert(id.name().into());

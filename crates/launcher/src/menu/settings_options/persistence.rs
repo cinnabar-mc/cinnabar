@@ -23,6 +23,11 @@ pub(super) fn legacy_schema() -> u32 {
 }
 
 impl SettingsOptions {
+    /// Import and restore operations do not own the player's navigation preferences.
+    pub fn retain_favorites_from(&mut self, current: &Self) {
+        self.favorites.clone_from(&current.favorites);
+    }
+
     /// Loads known settings and rejects malformed values without losing defaults.
     pub fn load(path: &Path) -> Self {
         let mut settings = read_document(path)
