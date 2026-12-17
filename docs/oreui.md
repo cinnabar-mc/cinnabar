@@ -5,7 +5,11 @@ Cinnabar organizes Settings into sidebar groups. Video opens on Overview, with t
 Display, Performance, Graphics, Camera and HUD. Appearance groups menu and cosmetic settings.
 Press Ctrl+F to search. Select a result’s path to jump to its category, or adjust it in place.
 Use the pin beside a setting to add it to Favorites. Modified only shows changed options with
-an arrow to restore each default. The other routes below retain their documented selection policy. OreUI is drawn in our
+an arrow to restore each default. Favorites live in `settings.json.favorites.json` beside
+`settings.json` so that saving preferences with an older release keeps your favorites.
+Back up both files when moving profiles.
+
+The other routes below retain their documented selection policy. OreUI is drawn in our
 own code with vanilla component geometry, states, spacing and type metrics, using shipped original
 artwork. Text uses shipped Cinnangles faces; Minecraft content is never
 bundled or committed.

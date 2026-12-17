@@ -174,3 +174,50 @@ fn fixed_gui_scale_keeps_its_individual_reset() {
     menu.activate(reset);
     assert_eq!(menu.gui_scale_preference(), None);
 }
+
+#[test]
+fn modified_scale_reset_clears_the_saved_offset_when_the_window_clamps_it() {
+    use launcher::menu::settings_options::{SettingId, layout::SettingsFilter};
+    let mut menu = MenuRuntime::new(true, 2, "Player".into());
+    menu.activate(MenuAction::Navigate(MenuScreen::Settings));
+    let desktop = ui::DesktopGuiScale::for_window([2560, 1440]);
+    menu.sync_gui_scale(0, desktop.choices().collect());
+    menu.activate(MenuAction::SettingsScale(-1));
+    assert_eq!(menu.gui_scale_offset(), -1);
+    menu.sync_gui_scale(
+        menu.gui_scale_offset(),
+        ui::DesktopGuiScale::for_window([640, 360])
+            .choices()
+            .collect(),
+    );
+    menu.activate(MenuAction::SettingsFilter(SettingsFilter::Modified));
+    let mut presentation = client_ui::test_support::mini_engine_presentation();
+    let player = player_state::PlayerState::new(1);
+    let reset = MenuAction::SettingsResetOption(SettingId::GuiScale);
+    let view = menu.view();
+    assert_eq!(view.gui_scale_offset, 0);
+    assert!(
+        client_ui::test_support::draw_menu_actions(&player, &mut presentation, &view)
+            .contains(&reset)
+    );
+    menu.activate(reset);
+    assert_eq!(menu.gui_scale_offset(), 0);
+    menu.sync_gui_scale(0, desktop.choices().collect());
+    assert!(
+        !client_ui::test_support::draw_menu_actions(&player, &mut presentation, &menu.view())
+            .contains(&reset)
+    );
+}
+
+#[test]
+fn join_request_keeps_keyboard_focus_until_dismissed() {
+    let mut menu = MenuRuntime::new(true, 2, "Player".into());
+    menu.activate(MenuAction::Navigate(MenuScreen::Settings));
+    menu.push_join_request(42, "Alex".into(), std::time::Duration::ZERO);
+    assert_eq!(menu.view().join_request_prompt(), Some("Alex"));
+    assert!(!menu.focus_settings_search());
+    assert_ne!(menu.view().field, Some(MenuField::SettingsQuery));
+    menu.activate(MenuAction::JoinRequest(false));
+    assert!(menu.focus_settings_search());
+    assert_eq!(menu.view().field, Some(MenuField::SettingsQuery));
+}

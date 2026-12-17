@@ -10,6 +10,7 @@ impl MenuRuntime {
     pub(in crate::menu) fn focus_settings_search(&mut self) -> bool {
         if self.screen != launcher::menu::MenuScreen::Settings
             || self.dialog.is_some()
+            || self.join_request_prompted()
             || self.has_shader_option_work()
             || self.settings.key_remap.is_some()
             || self.global_resources.settings.is_some()

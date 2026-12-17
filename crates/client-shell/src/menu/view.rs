@@ -56,6 +56,7 @@ impl MenuRuntime {
             death_presentation: self.death_presentation,
             death_controls_visible: self.death_controls_ready(),
             gui_scale_offset: self.gui_scale_display_offset,
+            saved_gui_scale_offset: self.gui_scale_offset,
             gui_scale_choices: self.gui_scale_choices.clone(),
             fullscreen: self.fullscreen,
             render_mode: self.render_mode,
