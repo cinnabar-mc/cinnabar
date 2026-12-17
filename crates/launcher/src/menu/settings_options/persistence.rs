@@ -200,17 +200,18 @@ impl SettingsOptions {
         }
         let (destination, saved) = read_favorites(path)?;
         let missing = saved.is_none();
+        let migrate_legacy = missing && (destination == favorites_path(path) || !names.is_empty());
         let mut updated = saved.unwrap_or(names);
-        let mut changed = false;
+        let mut changed = migrate_legacy && !updated.is_empty();
         for (name, choice) in choices {
             changed |= match choice {
                 Favorite::Stored => false,
-                Favorite::Legacy if !missing => false,
+                Favorite::Legacy if !migrate_legacy => false,
                 Favorite::Pin | Favorite::Legacy => updated.insert(name.to_owned()),
-                Favorite::Unpin => updated.remove(name),
+                Favorite::Unpin => updated.remove(name) || missing,
             };
         }
-        if changed || missing {
+        if changed {
             write_favorites(path, &destination, &updated)?;
         }
         self.favorites.acknowledge();
@@ -221,7 +222,7 @@ impl SettingsOptions {
 fn favorites_from_names(names: BTreeSet<String>, value: Favorite) -> Favorites {
     let choices: BTreeMap<_, _> = names
         .into_iter()
-        .filter(|name| SettingId::from_name(name).is_some())
+        .filter(|name| value == Favorite::Legacy || SettingId::from_name(name).is_some())
         .map(|name| (name, value))
         .collect();
     choices.into()
@@ -304,7 +305,7 @@ fn read_favorites(path: &Path) -> io::Result<(PathBuf, Option<BTreeSet<String>>)
                     | io::ErrorKind::InvalidData
                     | io::ErrorKind::IsADirectory
                     | io::ErrorKind::NotADirectory
-            ) => {}
+            ) || fs::metadata(&recovery).is_ok_and(|entry| entry.is_dir()) => {}
         Err(error) => return Err(error),
     }
     let primary = favorites_path(path);
@@ -850,7 +851,7 @@ mod persistence_tests {
         fs::write(&path, br#"{"favorites":["gamma"]}"#).unwrap();
         fs::write(
             path.with_added_extension("favorites.json"),
-            br#"["gui_scale","main_volume"]"#,
+            br#"["gui_scale","main_volume","future_setting"]"#,
         )
         .unwrap();
         let mut settings = SettingsOptions::load_user_profile(&layout);
@@ -864,7 +865,31 @@ mod persistence_tests {
         assert!(loaded.favorite(SettingId::Gamma));
         assert!(!loaded.favorite(SettingId::GuiScale));
         assert!(loaded.favorite(SettingId::MainVolume));
+        let saved = persisted_favorites(&path).unwrap();
+        assert!(saved.contains("future_setting"));
         fs::remove_dir_all(layout.user_config_root).unwrap();
+    }
+
+    #[test]
+    fn a_stale_legacy_snapshot_does_not_create_a_recovery_list() {
+        let root = crate::test_support::scratch("favorite-legacy-after-removal").user_config_root;
+        let path = root.join(SETTINGS_FILE);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(&path, br#"{"favorites":["gamma"]}"#).unwrap();
+        let mut stale = SettingsOptions::load(&path);
+        let mut current = SettingsOptions::load(&path);
+        current.toggle_favorite(SettingId::Gamma);
+        current.save(&path).unwrap();
+        let pins = favorites_path(&path);
+        fs::write(&pins, b"invalid").unwrap();
+        stale.set(SettingId::MainVolume.index(), 45);
+        stale.save(&path).unwrap();
+        assert!(!recovery_path(&path).exists());
+        fs::write(&pins, b"[]").unwrap();
+        let saved = SettingsOptions::load(&path);
+        assert!(!saved.favorite(SettingId::Gamma));
+        assert_eq!(saved.value(SettingId::MainVolume), 45);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
