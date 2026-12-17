@@ -540,6 +540,7 @@ pub fn bake_template_lighting_with_sampler<S: MeshLightSampler + ?Sized>(
     template_id: u32,
     rotation: u32,
 ) -> Option<Vec<PackedQuadLighting>> {
+    let mut lighting = Vec::new();
     bake_template(
         &DirectInputs {
             classifier,
@@ -554,9 +555,15 @@ pub fn bake_template_lighting_with_sampler<S: MeshLightSampler + ?Sized>(
         rotation,
         u32::MAX,
         surface_emits(classifier, assets, network_id_mode, neighbourhood, block),
+        &mut lighting,
     )
+    .then_some(lighting)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal helper extends template parameters with the caller's reusable output vector"
+)]
 pub(crate) fn bake_template<I: LightingInputs + ?Sized>(
     inputs: &I,
     assets: &RuntimeAssets,
@@ -565,11 +572,18 @@ pub(crate) fn bake_template<I: LightingInputs + ?Sized>(
     rotation: u32,
     visible: u32,
     emitting_block: bool,
-) -> Option<Vec<PackedQuadLighting>> {
-    let template = assets.model_templates().get(template_id as usize)?;
+    output: &mut Vec<PackedQuadLighting>,
+) -> bool {
+    let Some(template) = assets.model_templates().get(template_id as usize) else {
+        return false;
+    };
     let start = template.quad_start as usize;
-    let end = start.checked_add(template.quad_count as usize)?;
-    let quads = assets.model_quads().get(start..end)?;
+    let Some(end) = start.checked_add(template.quad_count as usize) else {
+        return false;
+    };
+    let Some(quads) = assets.model_quads().get(start..end) else {
+        return false;
+    };
     // Lily pads, bubble columns and torches read light at their own cell.
     // Neither neighbor AO nor terrain's underside face coefficient is applied.
     if template.flags
@@ -578,30 +592,32 @@ pub(crate) fn bake_template<I: LightingInputs + ?Sized>(
             | assets::MODEL_TEMPLATE_FLAG_TORCH)
         != 0
     {
-        return Some(vec![lighting_at(inputs.sample(block)); quads.len()]);
+        output.extend(std::iter::repeat_n(
+            lighting_at(inputs.sample(block)),
+            quads.len(),
+        ));
+        return true;
     }
-    let mut lighting: Vec<_> = quads
-        .iter()
-        .map(|quad| {
-            model_quad_face(*quad, rotation).map_or_else(
-                || lighting_at(inputs.sample(block)),
-                |face| {
-                    bake_quad_with(
-                        inputs,
-                        block,
-                        face,
-                        quad.positions.map(|position| {
-                            crate::overlays::turn_model_position(position, rotation)
-                        }),
-                        true,
-                        emitting_block,
-                    )
-                },
-            )
-        })
-        .collect();
-    detail::inherit_detail_lighting(quads, rotation, visible, &mut lighting);
-    Some(lighting)
+    let base = output.len();
+    output.reserve(quads.len());
+    for quad in quads {
+        output.push(model_quad_face(*quad, rotation).map_or_else(
+            || lighting_at(inputs.sample(block)),
+            |face| {
+                bake_quad_with(
+                    inputs,
+                    block,
+                    face,
+                    quad.positions
+                        .map(|position| crate::overlays::turn_model_position(position, rotation)),
+                    true,
+                    emitting_block,
+                )
+            },
+        ));
+    }
+    detail::inherit_detail_lighting(quads, rotation, visible, &mut output[base..]);
+    true
 }
 
 /// Nether portals take vanilla's flat lighting path: boundary-adjacent light, own light
@@ -612,38 +628,42 @@ pub(crate) fn bake_portal_template<I: LightingInputs + ?Sized>(
     block: [i32; 3],
     template_id: u32,
     emission: u8,
-) -> Option<Vec<PackedQuadLighting>> {
-    let template = assets.model_templates().get(template_id as usize)?;
+    output: &mut Vec<PackedQuadLighting>,
+) -> bool {
+    let Some(template) = assets.model_templates().get(template_id as usize) else {
+        return false;
+    };
     let start = template.quad_start as usize;
-    let end = start.checked_add(template.quad_count as usize)?;
-    let quads = assets.model_quads().get(start..end)?;
-    Some(
-        quads
-            .iter()
-            .map(|quad| {
-                let sample_position = model_quad_face(*quad, 0).map_or(block, |face| {
-                    let (normal, _, _) = face_basis(face);
-                    let axis = normal.iter().position(|&n| n != 0).expect("face axis");
-                    let boundary = quad.positions.iter().all(|position| {
-                        if normal[axis] < 0 {
-                            position[axis] <= 0
-                        } else {
-                            position[axis] >= 256
-                        }
-                    });
-                    if boundary {
-                        add_normal(block, normal)
-                    } else {
-                        block
-                    }
-                });
-                let sample = inputs.sample(sample_position);
-                let packed = pack_sample(sample.block().max(emission), sample.sky(), 0)
-                    | (u16::from(emission > 0) << 11);
-                PackedQuadLighting::new([packed; 4])
-            })
-            .collect(),
-    )
+    let Some(end) = start.checked_add(template.quad_count as usize) else {
+        return false;
+    };
+    let Some(quads) = assets.model_quads().get(start..end) else {
+        return false;
+    };
+    output.reserve(quads.len());
+    for quad in quads {
+        let sample_position = model_quad_face(*quad, 0).map_or(block, |face| {
+            let (normal, _, _) = face_basis(face);
+            let axis = normal.iter().position(|&n| n != 0).expect("face axis");
+            let boundary = quad.positions.iter().all(|position| {
+                if normal[axis] < 0 {
+                    position[axis] <= 0
+                } else {
+                    position[axis] >= 256
+                }
+            });
+            if boundary {
+                add_normal(block, normal)
+            } else {
+                block
+            }
+        });
+        let sample = inputs.sample(sample_position);
+        let packed = pack_sample(sample.block().max(emission), sample.sky(), 0)
+            | (u16::from(emission > 0) << 11);
+        output.push(PackedQuadLighting::new([packed; 4]));
+    }
+    true
 }
 
 /// Computes diagonal sampling requirements directly from storage palettes.
