@@ -13,20 +13,21 @@ use std::{
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(super) enum Favorite {
     Stored,
+    Legacy,
     Pin,
     Unpin,
 }
 
 #[derive(Debug)]
 struct Choice {
-    pinned: bool,
+    edit: Favorite,
     pending: AtomicBool,
 }
 
 impl From<Favorite> for Choice {
     fn from(value: Favorite) -> Self {
         Self {
-            pinned: value != Favorite::Unpin,
+            edit: value,
             pending: AtomicBool::new(value != Favorite::Stored),
         }
     }
@@ -49,11 +50,12 @@ impl From<BTreeMap<String, Favorite>> for Favorites {
 impl Favorites {
     pub(super) fn choices(&self) -> impl Iterator<Item = (&str, Favorite)> {
         self.0.iter().filter_map(|(name, choice)| {
-            let value = match (choice.pinned, choice.pending.load(Ordering::Acquire)) {
-                (true, true) => Favorite::Pin,
-                (false, true) => Favorite::Unpin,
-                (true, false) => Favorite::Stored,
-                (false, false) => return None,
+            let value = if choice.pending.load(Ordering::Acquire) {
+                choice.edit
+            } else if choice.edit != Favorite::Unpin {
+                Favorite::Stored
+            } else {
+                return None;
             };
             Some((name.as_str(), value))
         })
@@ -100,7 +102,7 @@ impl SettingsOptions {
         self.favorites
             .0
             .get(id.name())
-            .is_some_and(|choice| choice.pinned)
+            .is_some_and(|choice| choice.edit != Favorite::Unpin)
     }
 
     pub fn toggle_favorite(&mut self, id: SettingId) {
