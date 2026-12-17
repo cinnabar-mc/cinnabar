@@ -40,6 +40,47 @@ fn video_section_omits_an_empty_advanced_heading() {
 }
 
 #[test]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn desktop_video_draws_the_borderless_fullscreen_label() {
+    for (locale, title) in [
+        ("en_US", "Borderless Fullscreen"),
+        ("fr_FR", "Plein écran sans bordure"),
+        ("fr_CA", "Plein écran sans bordure"),
+    ] {
+        let mut view = MenuView::new(true, "Player".into());
+        assert!(std::sync::Arc::make_mut(&mut view.settings_options).set_language(locale));
+        let (_, hits, nodes) = paint(HashMap::new(), |canvas| {
+            let mut content = Content {
+                canvas,
+                view: &view,
+                span: [100.0, 1100.0],
+                column_width: 1000.0,
+                y: 100.0,
+                translate: &|_| None,
+                nested: false,
+            };
+            sections::draw(&mut content, SettingSection::Video).unwrap();
+        });
+        assert!(
+            nodes.iter().any(|node| {
+                matches!(node.visual(), ui::UiVisual::Text { layout, .. } if layout
+                    .glyphs()
+                    .iter()
+                    .map(|glyph| glyph.codepoint)
+                    .filter(|codepoint| !codepoint.is_whitespace())
+                    .eq(title.chars().filter(|codepoint| !codepoint.is_whitespace())))
+                    && hits.iter().any(|(action, row)| {
+                        matches!(action, MenuAction::SettingsFullscreen(_))
+                            && row.contains(node.bounds().min())
+                            && row.contains(node.bounds().max())
+                    })
+            }),
+            "Video fullscreen label for {locale} must be {title}"
+        );
+    }
+}
+
+#[test]
 fn keyboard_rows_display_observed_layout_labels() {
     use launcher::menu::settings_options::KEY_BINDINGS;
     use semantic_input::{Action, PhysicalControl};

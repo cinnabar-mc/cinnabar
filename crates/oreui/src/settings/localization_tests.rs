@@ -40,12 +40,6 @@ fn french_option_descriptions_precede_english_catalog_fallbacks() {
                 )
             };
             assert_eq!((title.as_str(), description.as_str()), expected, "{locale}");
-            #[cfg(any(target_os = "linux", target_os = "windows"))]
-            assert_eq!(
-                content.option_text(SettingId::FullScreen).0,
-                expected.0,
-                "{locale}"
-            );
         });
     }
 }
