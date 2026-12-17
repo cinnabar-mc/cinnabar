@@ -20,3 +20,10 @@ link_apk_resources() {
         -0 .ttf \
         --min-sdk-version "$min_sdk" --target-sdk-version "$(pin target_sdk)"
 }
+
+# Append mmap-ready dex and native libraries that Android extracts during install.
+append_apk_code() (
+    local apk="$2"
+    cd "$1" || return
+    zip -q -0 "$apk" classes.dex && zip -q -r "$apk" lib
+)

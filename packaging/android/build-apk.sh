@@ -94,13 +94,7 @@ cp "$out/dex/classes.dex" "$stage/classes.dex"
 # shellcheck source=resources.sh
 source "$here/resources.sh"
 link_apk_resources "$out/AndroidManifest.xml" "$stage/assets" "$out"
-(
-    cd "$stage"
-    # Keep classes.dex uncompressed so ART can mmap it directly from the aligned APK;
-    # native libraries stay compressed because extractNativeLibs=true extracts them on install.
-    zip -q -0 "$out/unsigned.apk" classes.dex
-    zip -q -r "$out/unsigned.apk" lib
-)
+append_apk_code "$stage" "$out/unsigned.apk"
 "$build_tools/zipalign" -P 16 -f 4 "$out/unsigned.apk" "$out/aligned.apk"
 
 keystore="${CINNABAR_ANDROID_KEYSTORE:-$out/test.keystore}"

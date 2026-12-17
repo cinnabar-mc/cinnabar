@@ -16,6 +16,29 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class AndroidResourcesTests(unittest.TestCase):
+    def test_dex_is_stored_and_native_libraries_are_compressed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stage = Path(directory)
+            dex = b"dex fixture" * 1024
+            library = b"native fixture" * 1024
+            (stage / "classes.dex").write_bytes(dex)
+            (stage / "lib").mkdir()
+            (stage / "lib" / "fixture.so").write_bytes(library)
+            apk = stage / "unsigned.apk"
+            with zipfile.ZipFile(apk, "w") as archive:
+                archive.writestr("AndroidManifest.xml", b"manifest fixture")
+            subprocess.run(
+                ["bash", "-ec", 'source "$1"; append_apk_code "$2" "$3"',
+                 "android-code-test", str(ROOT / "packaging/android/resources.sh"),
+                 str(stage), str(apk)],
+                check=True,
+            )
+            with zipfile.ZipFile(apk) as archive:
+                self.assertEqual(archive.read("classes.dex"), dex)
+                self.assertEqual(archive.read("lib/fixture.so"), library)
+                self.assertEqual(archive.getinfo("classes.dex").compress_type, zipfile.ZIP_STORED)
+                self.assertEqual(archive.getinfo("lib/fixture.so").compress_type, zipfile.ZIP_DEFLATED)
+
     def test_launcher_and_application_resolve_to_a_packaged_product_icon(self):
         """Android's package metadata must resolve the launcher icon to a real PNG in the APK."""
         sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
