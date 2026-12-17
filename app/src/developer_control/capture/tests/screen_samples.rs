@@ -142,6 +142,22 @@ fn screen_samples_keep_exact_counts_with_late_readbacks_after_a_tick_rewind() {
 }
 
 #[test]
+fn screen_samples_reject_a_tick_rewind_while_still_capturing() {
+    let mut app = hidden_capture_app();
+    run_frame(&mut app, 40);
+    let outcome = start_screen_samples(&mut app, 8, None);
+    run_frame(&mut app, 44);
+    app.world_mut()
+        .resource_mut::<MovementTicker>()
+        .snap_non_authoritative_anchor(43, [0.0; 3]);
+    app.update();
+    assert_eq!(
+        outcome.try_recv().unwrap(),
+        Err("movement tick went backwards during screen sampling".into())
+    );
+}
+
+#[test]
 fn screen_samples_fail_if_the_renderer_substitutes_a_later_frame() {
     let mut app = hidden_capture_app();
     run_frame(&mut app, 40);

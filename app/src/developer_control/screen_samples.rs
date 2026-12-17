@@ -157,6 +157,13 @@ impl ScreenSamples {
             ));
         }
         if capture_frame {
+            if self
+                .frames
+                .last()
+                .is_some_and(|last| tick < last.client_tick)
+            {
+                return Err("movement tick went backwards during screen sampling".into());
+            }
             if !crate::hud_tools::has_offscreen_target(world) {
                 return Err("hidden render target disappeared during screen sampling".into());
             }

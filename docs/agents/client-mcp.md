@@ -77,8 +77,8 @@ schemas document every argument. Agents drive the client only through this endpo
   The reply includes `start_tick`, `end_tick` and each frame's `frame_count`, `client_tick` and
   `dominant_rgb` counts for pixels where that channel exceeds both others by at least
   `min_delta`. Separate frames can share a tick.
-  The command uses the live render cadence and saves no PNGs. A missed readback or a window that
-  cannot complete within eight seconds yields an error.
+  The command uses the live render cadence and saves no PNGs. A rewind while sampling, a missed
+  readback, or a window that cannot complete within eight seconds yields an error.
 
 ```json
 { "mcpServers": { "cinnabar": { "command": "target/debug/cinnabar-mcp", "args": ["--repo", "."] } } }
