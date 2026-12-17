@@ -115,11 +115,13 @@ pub(crate) fn configure(app: &mut App) {
     camera::configure(app);
     capture::configure(app);
     state::configure(app);
-    app.add_systems(First, dispatch);
+    app.add_systems(First, |world: &mut World| {
+        let pending: Vec<_> = world.resource::<Control>().server.drain().collect();
+        dispatch(world, pending);
+    });
 }
 
-fn dispatch(world: &mut World) {
-    let pending: Vec<Pending> = world.resource::<Control>().server.drain().collect();
+fn dispatch(world: &mut World, pending: impl IntoIterator<Item = Pending>) {
     for Pending { command, reply } in pending {
         let outcome = match command {
             Command::Connect {

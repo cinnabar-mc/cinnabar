@@ -138,10 +138,8 @@ impl ScreenSamples {
             self.frames[index] = Some(result?);
             self.pending -= 1;
         }
-        if tick > self.end_tick && self.pending == 0 {
-            if self.frames.is_empty() {
-                return Err("no frame was rendered inside the screen sampling window".into());
-            }
+        let capture_frame = self.frames.is_empty() || tick <= self.end_tick;
+        if !capture_frame && self.pending == 0 {
             return Ok(Some(json!({
                 "start_tick": self.start_tick,
                 "end_tick": self.end_tick,
@@ -154,7 +152,7 @@ impl ScreenSamples {
                 self.end_tick, self.pending,
             ));
         }
-        if tick <= self.end_tick {
+        if capture_frame {
             if !crate::hud_tools::has_offscreen_target(world) {
                 return Err("hidden render target disappeared during screen sampling".into());
             }
