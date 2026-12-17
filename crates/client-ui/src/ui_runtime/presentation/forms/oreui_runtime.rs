@@ -528,6 +528,35 @@ impl UiPresentationRuntime {
         [self.safe_area.left(), self.safe_area.top()]
     }
 
+    /// Converts window input into the local coordinates used to paint Settings.
+    pub fn settings_pointer(&self, point: UiPoint) -> [f32; 2] {
+        let [left, top] = self.oreui_origin();
+        [point.x() - left, point.y() - top]
+    }
+
+    /// Only crossing a visible row boundary changes a favorite outline on a stationary layout.
+    pub(in crate::ui_runtime::presentation) fn favorite_at(
+        &self,
+        pointer: Option<[f32; 2]>,
+    ) -> Option<MenuAction> {
+        let [x, y] = pointer?;
+        let [left, top] = self.oreui_origin();
+        let (x, y) = (x + left, y + top);
+        let (targets, panes) = self.settings_focus_geometry();
+        targets.iter().find_map(|target| {
+            if !matches!(target.action, MenuAction::SettingsFavorite(_))
+                || y < target.bounds.min().y()
+                || y >= target.bounds.max().y()
+            {
+                return None;
+            }
+            let parent = target.landmark?;
+            let pane = panes.iter().find(|pane| pane.id == parent)?.bounds;
+            (x >= pane.min().x() && x < pane.max().x() && y >= pane.min().y() && y < pane.max().y())
+                .then_some(target.action)
+        })
+    }
+
     fn window_rect(&self, rect: UiRect) -> Result<UiRect, UiPresentationError> {
         rect.translated(self.oreui_origin())
             .map_err(UiPresentationError::Geometry)

@@ -1,7 +1,7 @@
 //! The GUI-scale slider steps through viewport-derived percentages and commits signed modifiers.
 
 use super::super::theme::{BODY, TEXT};
-use super::{Content, controls};
+use super::{Bounds, Content, controls};
 use launcher::menu::MenuAction;
 use ui_engine::engine::screen::PaintError;
 use ui_engine::engine::screen::Translate;
@@ -19,7 +19,7 @@ fn label(percentage: u16, translate: Translate<'_>) -> String {
 
 /// Draws the GUI-scale row as a stepped slider, one stop per available modifier. A window
 /// with a single modifier shows the slider disabled at that value.
-pub(super) fn draw(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
+pub(super) fn draw(content: &mut Content<'_, '_>) -> Result<Option<Bounds>, PaintError> {
     let view = content.view;
     let choices = &view.gui_scale_choices;
     let title = content.word("options.guiScale.optionName.name");
@@ -45,7 +45,7 @@ pub(super) fn draw(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
     let width = (right - left - amount - content.canvas.r(1.6)).max(1.0);
     let extra = content.canvas.r(4.0);
     let b = content.row(&title, &description, width, None, extra)?;
-    content.texts(b, &title, &description, width, extra)?;
+    let star = content.texts(b, &title, &description, width, extra)?;
     content.canvas.text(
         &shown,
         [right - amount, b[1] + content.canvas.r(1.2)],
@@ -66,7 +66,8 @@ pub(super) fn draw(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
         &actions,
         selected,
         true,
-    )
+    )?;
+    Ok(star)
 }
 
 #[cfg(test)]

@@ -55,7 +55,9 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "Interface" => "Interface",
         "Go to setting" => "Accéder au réglage",
         "No favorites yet" => "Aucun favori",
-        "Pin a setting to find it here." => "Épinglez un réglage pour le retrouver ici.",
+        "Select the star beside a setting to find it here." => {
+            "Sélectionnez l’étoile à côté d’un réglage pour le retrouver ici."
+        }
         "No modified settings" => "Aucun réglage modifié",
         "Show" => "Afficher",
         "Hide" => "Masquer",

@@ -18,6 +18,19 @@ pub fn settings(section: &str) -> MenuView {
 /// and the compact settings viewport.
 pub(super) const SEARCH_STATES: &[State] = &[
     State {
+        name: "settings-video-stars",
+        size: [1280, 920],
+        gui_scale: GUI_SCALE,
+        fixture: || {
+            let mut view = settings(SettingSection::Video.definition().name);
+            let options = Arc::make_mut(&mut view.settings_options);
+            options.toggle_favorite(SettingId::FieldOfView);
+            options.set(SettingId::Gamma.index(), 75);
+            view.settings.pointer = Some([500.0, 480.0]);
+            Fixture::Menu(Box::new(view))
+        },
+    },
+    State {
         name: "settings-favorites",
         size: [1280, 800],
         gui_scale: GUI_SCALE,

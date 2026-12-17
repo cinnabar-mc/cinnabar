@@ -4,7 +4,7 @@ use std::{collections::HashMap, sync::Arc};
 use {super::super::*, launcher::menu::MenuView};
 
 pub(in crate::ui_runtime::presentation) struct RetainedMenu {
-    view: Arc<MenuView>,
+    pub(in crate::ui_runtime::presentation) view: Arc<MenuView>,
     frame: ([u32; 2], f32, SafeArea),
     font: Arc<RuntimeFontCatalog>,
     textures: Arc<UiRenderTextureArray>,

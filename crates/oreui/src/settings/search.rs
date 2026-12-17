@@ -269,7 +269,10 @@ pub(super) fn results(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
         }
     }
     if !found && terms.is_empty() && filter == SettingsFilter::Favorites {
-        content.label("No favorites yet", "Pin a setting to find it here.")?;
+        content.label(
+            "No favorites yet",
+            "Select the star beside a setting to find it here.",
+        )?;
     } else if !found && terms.is_empty() && filter == SettingsFilter::Modified {
         content.label("No modified settings", "")?;
     } else if !found {

@@ -240,15 +240,15 @@ fn draw_fitted(
             canvas.focus_landmarks.len(),
             canvas.slider_tracks.len(),
         );
+        let content_right = panel[2] - canvas.r(EDGE);
         let body_focus = canvas.begin_focus_region(
             tab + 1,
-            viewport,
+            [viewport[0], viewport[1], content_right, viewport[3]],
             Some(SettingsFocusAxis::Vertical),
             true,
         )?;
         let scroll = canvas.begin_scroll(&key, viewport)?;
         let offset = scroll.offset;
-        let content_right = panel[2] - canvas.r(EDGE);
         let mut content = Content {
             canvas,
             view,
@@ -569,6 +569,15 @@ impl Content<'_, '_> {
         } else {
             self.canvas.interaction(self.view, action)
         };
+        self.row_background(b)?;
+        if interaction.focused && !is_switch {
+            self.canvas.frame(b, EDGE, theme::OUTLINE)?;
+        }
+        self.y = b[3];
+        Ok(b)
+    }
+
+    fn row_background(&mut self, b: Bounds) -> Result<(), PaintError> {
         let role = if self.nested {
             theme::NEUTRAL80
         } else {
@@ -583,11 +592,7 @@ impl Content<'_, '_> {
         let edge = self.canvas.r(EDGE);
         self.canvas.fill([b[0], b[1], b[2], b[1] + edge], upper)?;
         self.canvas.fill([b[0], b[3] - edge, b[2], b[3]], lower)?;
-        if interaction.focused && !is_switch {
-            self.canvas.frame(b, EDGE, theme::OUTLINE)?;
-        }
-        self.y = b[3];
-        Ok(b)
+        Ok(())
     }
 
     fn texts(
@@ -597,7 +602,7 @@ impl Content<'_, '_> {
         description: &str,
         width: f32,
         extra: f32,
-    ) -> Result<(), PaintError> {
+    ) -> Result<Option<Bounds>, PaintError> {
         let left = self.inset()[0];
         let title_height = self.title_height(title, width)?;
         let description_height = if description.is_empty() {
@@ -625,7 +630,18 @@ impl Content<'_, '_> {
                 false,
             )?;
         }
-        Ok(())
+        let (title_width, layout) = self.canvas.measured(title, BODY)?;
+        let x = left + title_width + self.canvas.r(0.7);
+        let end = x + self.canvas.r(3.6);
+        let line = self.canvas.r(BODY.line);
+        Ok(
+            (end <= left + width && layout.line_count() == 1).then_some([
+                x,
+                top - self.canvas.r(1.0),
+                end,
+                top + line + self.canvas.r(EDGE),
+            ]),
+        )
     }
 
     /// Applies the same device and host availability to normal rows and search results.
@@ -656,7 +672,7 @@ impl Content<'_, '_> {
         self.option_with_tools(id)
     }
 
-    fn option_control(&mut self, id: SettingId) -> Result<(), PaintError> {
+    fn option_control(&mut self, id: SettingId) -> Result<Option<Bounds>, PaintError> {
         if id == SettingId::FullScreen {
             let action = MenuAction::SettingsFullscreen(!self.view.fullscreen);
             let (title, description) = self.option_text(id);
@@ -680,13 +696,14 @@ impl Content<'_, '_> {
                 false,
             );
         }
+        let star;
         match option.kind {
             SettingKind::Host => {
                 unreachable!("host controls are dispatched before option rendering")
             }
             SettingKind::Toggle => {
                 let (on, enabled) = (value != 0, true);
-                self.boolean(
+                star = self.boolean(
                     &title,
                     &description,
                     on,
@@ -718,7 +735,7 @@ impl Content<'_, '_> {
                 let amount = self.canvas.measure(&shown, BODY)?;
                 let width = (right - left - amount - self.canvas.r(1.6)).max(1.0);
                 let b = self.row(&title, &description, width, None, self.canvas.r(4.0))?;
-                self.texts(b, &title, &description, width, self.canvas.r(4.0))?;
+                star = self.texts(b, &title, &description, width, self.canvas.r(4.0))?;
                 self.canvas.text(
                     &shown,
                     [right - amount, b[1] + self.canvas.r(1.2)],
@@ -792,7 +809,7 @@ impl Content<'_, '_> {
                 };
                 let extra = control_height + self.canvas.r(if picker { 0.8 } else { 0.4 });
                 let b = self.row(&title, &description, right - left, None, extra)?;
-                self.texts(b, &title, &description, right - left, extra)?;
+                star = self.texts(b, &title, &description, right - left, extra)?;
                 let current = self.word(choices[value as usize].label);
                 let control = [
                     left,
@@ -841,7 +858,7 @@ impl Content<'_, '_> {
                 }
             }
         }
-        Ok(())
+        Ok(star)
     }
 
     fn boolean(
@@ -851,11 +868,11 @@ impl Content<'_, '_> {
         on: bool,
         action: MenuAction,
         enabled: bool,
-    ) -> Result<(), PaintError> {
+    ) -> Result<Option<Bounds>, PaintError> {
         let [left, right] = self.inset();
         let width = (right - left - self.canvas.r(7.6)).max(1.0);
         let b = self.row(title, description, width, enabled.then_some(action), 0.0)?;
-        self.texts(b, title, description, width, 0.0)?;
+        let star = self.texts(b, title, description, width, 0.0)?;
         controls::toggle_control(
             self.canvas,
             self.view,
@@ -870,6 +887,6 @@ impl Content<'_, '_> {
         if enabled {
             self.canvas.hit(action, b)?;
         }
-        Ok(())
+        Ok(star)
     }
 }

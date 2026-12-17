@@ -35,6 +35,8 @@ pub(super) enum Icon {
     Info,
     Pin,
     Pinned,
+    Star,
+    StarFilled,
 }
 
 impl Icon {
@@ -48,7 +50,7 @@ impl Icon {
             Self::Pencil => ACTION_ICONS[4],
             Self::Check => ACTION_ICONS[5],
             Self::Filter => ACTION_ICONS[6],
-            Self::Pin | Self::Pinned => return None,
+            Self::Pin | Self::Pinned | Self::Star | Self::StarFilled => return None,
             Self::Lock | Self::Trash | Self::Sun | Self::Off | Self::Reload | Self::Info => {
                 return None;
             }
@@ -58,6 +60,30 @@ impl Icon {
     /// Our pixel art: one row per string, `#` for a lit texel.
     fn pixels(self) -> &'static [&'static str] {
         match self {
+            Self::Star => &[
+                ".....#.....",
+                "....#.#....",
+                "....#.#....",
+                "####...####",
+                ".#.......#.",
+                "..#.....#..",
+                "...#...#...",
+                "..#.###.#..",
+                ".#.#...#.#.",
+                ".##.....##.",
+            ],
+            Self::StarFilled => &[
+                ".....#.....",
+                "....###....",
+                "....###....",
+                "###########",
+                ".#########.",
+                "..#######..",
+                "..#######..",
+                "..#######..",
+                ".###...###.",
+                ".#.......#.",
+            ],
             Self::Pin => &[
                 ".#######.",
                 "..#...#..",
@@ -319,6 +345,8 @@ mod tests {
             Icon::Info,
             Icon::Pin,
             Icon::Pinned,
+            Icon::Star,
+            Icon::StarFilled,
         ] {
             let width = icon.pixels()[0].len();
             assert!(

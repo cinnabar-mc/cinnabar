@@ -219,6 +219,7 @@ fn flatpak_updates_keep_mod_preferences_without_app_update_actions() {
     let mut view = MenuView::new(true, "Player".into());
     view.settings.section = SettingSection::Updates.definition().index;
     view.updates.managed = true;
+    view.touch_input = true;
     let expected = [SettingId::ModUpdateChecks, SettingId::ModAutoUpdate]
         .into_iter()
         .flat_map(|setting| {
