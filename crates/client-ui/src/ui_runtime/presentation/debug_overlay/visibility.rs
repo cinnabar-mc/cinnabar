@@ -18,6 +18,10 @@ impl UiPresentationRuntime {
         SceneHost {
             menu: self.menu_view.as_ref().map(|view| view.screen),
             over_world: self.menu_view.as_ref().is_none_or(|view| view.over_world),
+            shader_comparison: self
+                .menu_view
+                .as_ref()
+                .is_some_and(|view| view.shader_catalog.preview.is_some()),
             loading: self.loading_stage,
         }
     }

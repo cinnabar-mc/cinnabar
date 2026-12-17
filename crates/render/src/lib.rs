@@ -125,7 +125,7 @@ pub use self::shaderpack::geometry::{
 #[path = "../tests/it/support/shader_source.rs"]
 mod shader_source;
 mod shaderpack;
-pub use self::shaderpack::ShaderPackRenderPlugin;
+pub use self::shaderpack::{ShaderPackRenderPlugin, validate_shader_pack_device};
 mod surface_capabilities;
 mod surface_lifecycle;
 mod transparent_phase;

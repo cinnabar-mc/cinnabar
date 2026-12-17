@@ -39,6 +39,7 @@ pub(super) fn configure(app: &mut App) {
                     .before(super::apply_menu_render_mode),
                 (
                     sync_shader_pack_request,
+                    sync_catalog,
                     status::sync_shader_pack_status,
                     reload::report_reload,
                 )
@@ -204,26 +205,92 @@ pub(super) fn refresh_shader_packs(
     *settings_open = open;
 }
 
-/// The request for the [`selected_pack`].
-fn desired_request(config: &RenderModeConfig, video: &ui::VideoSettings) -> ShaderPackRequest {
-    let selected = selected_pack(config, video);
-    ShaderPackRequest {
-        pack: selected.as_ref().map(|pack| pack.path.clone()),
-        cache_dir: config.shader_packs.as_ref().map(|dirs| dirs.cache.clone()),
-        options: selected.and_then(|pack| pack.options),
-        revision: config.shader_pack_revision,
-    }
-}
-
-/// Keeps [`ShaderPackRequest`] following the settings, writing it only when it changes.
+/// Keeps the preview request separate from the saved renderer selection.
 pub(super) fn sync_shader_pack_request(
     config: Res<RenderModeConfig>,
     settings: Res<RuntimeSettings>,
     mut request: ResMut<ShaderPackRequest>,
+    menu: Option<Res<MenuRuntime>>,
+    mut previous_preview: Local<Option<(u16, u64, bool)>>,
 ) {
-    if !config.is_changed() && !settings.is_changed() && !request.is_added() {
+    let preview = menu.as_deref().and_then(MenuRuntime::shader_preview);
+    let key = preview.map(|(_, view)| (view.index, view.revision, view.after));
+    let changed = *previous_preview != key;
+    *previous_preview = key;
+    if !changed && !config.is_changed() && !settings.is_changed() && !request.is_added() {
         return;
     }
-    let next = desired_request(&config, &settings.user_settings_update().1.video);
-    request.set_if_neq(next);
+    let (pack, options) = match preview {
+        Some((name, view)) if view.after => {
+            let dirs = config.shader_packs.as_ref();
+            (
+                dirs.and_then(|dirs| dirs.pack_path(name)),
+                dirs.and_then(|dirs| option_file(&dirs.packs.join(name))),
+            )
+        }
+        Some(_) => (None, None),
+        None => {
+            let selected = selected_pack(&config, &settings.user_settings_update().1.video);
+            (
+                selected.as_ref().map(|pack| pack.path.clone()),
+                selected.and_then(|pack| pack.options),
+            )
+        }
+    };
+    request.set_if_neq(ShaderPackRequest {
+        pack,
+        cache_dir: config.shader_packs.as_ref().map(|dirs| dirs.cache.clone()),
+        options,
+        revision: config.shader_pack_revision,
+    });
+}
+
+/// Reports the current device prerequisite and the exact preview request's pipeline state.
+fn sync_catalog(
+    menu: Option<ResMut<MenuRuntime>>,
+    device: Option<Res<bevy::render::renderer::RenderDevice>>,
+    request: Res<ShaderPackRequest>,
+    status: Option<Res<render_scene::shaderpack::ShaderPackStatus>>,
+    mut capability: Local<Option<launcher::menu::shader_catalog::Device>>,
+) {
+    use launcher::menu::shader_catalog::{Device, PreviewLoad};
+    use render_scene::shaderpack::ShaderPackStatus;
+
+    let Some(mut menu) = menu.filter(|menu| menu.takes_shader_pack_drops()) else {
+        return;
+    };
+    let current = match device {
+        None => Device::Unknown,
+        Some(device)
+            if device.is_changed()
+                || capability.is_none()
+                || *capability == Some(Device::Unknown) =>
+        {
+            if render::validate_shader_pack_device(&device.limits()).is_ok() {
+                Device::MeetsMinimum
+            } else {
+                Device::Blocked
+            }
+        }
+        Some(_) => capability.unwrap_or_default(),
+    };
+    if capability.replace(current) != Some(current) {
+        menu.sync_shader_catalog_device(current);
+    }
+    if let Some((_, preview)) = menu.shader_preview()
+        && preview.after
+    {
+        let load = match (status.as_deref(), request.pack.as_ref()) {
+            (Some(ShaderPackStatus::Ready(path)), Some(wanted)) if path == wanted => {
+                PreviewLoad::Ready
+            }
+            (Some(ShaderPackStatus::Failed { pack, .. }), Some(wanted)) if pack == wanted => {
+                PreviewLoad::Failed
+            }
+            _ => PreviewLoad::Loading,
+        };
+        if load != preview.load {
+            menu.sync_shader_preview_load(load);
+        }
+    }
 }

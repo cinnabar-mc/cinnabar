@@ -2788,6 +2788,12 @@ Flathub submission remain incomplete.
   desktop, takes dropped zips and folders. Android shows an Import shader pack button and
   passes the loader's archive size bound to the document picker. The selected pack's card shows
   its load state and holds settings, reload and confirmed removal of imported copies and their saved settings.
+  Discover categorizes creator-listed Java packs by their intended style, checks the current
+  GPU against the shader renderer's baseline requirement, and imports pinned, verified releases
+  from the creator's CDN where available. Other packs link to the creator's download and gallery.
+  In a world, comparison switches between shaders off and the selected installed pack without
+  saving the temporary choice. Pack rendering, Android input and lifecycle, and hardware results
+  remain unverified. The catalog does not publish FPS estimates or device-specific rankings.
   Incomplete: Android can add only `.zip` packs, because its document picker selects files
   and folder packs need a folder picker.
   Incomplete: matched shader-feature-off versus feature-on/no-pack startup, frame-time,

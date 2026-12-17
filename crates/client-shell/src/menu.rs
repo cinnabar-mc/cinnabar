@@ -39,6 +39,7 @@ pub mod screen_focus;
 #[cfg(test)]
 mod server_input_tests;
 mod services;
+mod shader_catalog;
 mod shader_options;
 pub use services::sync_cinnabar_players;
 pub mod settings_options;
@@ -152,6 +153,7 @@ pub struct MenuRuntime {
     shader_pack_removing: Option<std::sync::Arc<str>>,
     shader_pack_remove_request: Option<String>,
     shader_pack_import: renderer::PackImport,
+    shader_catalog: shader_catalog::State,
     vsync_override: Option<bool>,
     display_name: String,
     launcher: bool,
@@ -345,6 +347,7 @@ impl MenuRuntime {
 
     pub fn set_visible(&mut self, visible: bool) {
         if !visible {
+            self.clear_shader_preview();
             self.apply_global_resources_on_leave();
         }
         self.visible = visible;
@@ -740,6 +743,7 @@ impl MenuRuntime {
             MenuAction::SelectRenderer(choice) => self.select_renderer(choice),
             MenuAction::ReloadShaders => self.activate_shader_reload(),
             MenuAction::ImportShaderPacks => self.request_shader_pack_import(),
+            MenuAction::ShaderCatalog(action) => self.activate_shader_catalog(action),
             MenuAction::RemoveShaderPackDialog(index, revision) => {
                 self.remove_shader_pack_dialog(index, revision)
             }

@@ -13,7 +13,7 @@ static REQUIRED_STORAGE_BUFFERS: std::sync::LazyLock<u32> = std::sync::LazyLock:
 });
 
 /// Rejects devices whose per-stage storage budget cannot run the optional helper kernels.
-pub(super) fn validate_device(limits: &wgpu::Limits) -> Result<(), String> {
+pub fn validate_device(limits: &wgpu::Limits) -> Result<(), String> {
     let required = *REQUIRED_STORAGE_BUFFERS;
     let available = limits.max_storage_buffers_per_shader_stage;
     if available < required {

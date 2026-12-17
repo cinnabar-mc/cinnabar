@@ -343,12 +343,29 @@ fn apply_render_mode_to_cameras(
     mut commands: Commands,
     settings: Res<RuntimeSettings>,
     status: Option<Res<ShaderPackStatus>>,
+    menu: Option<Res<MenuRuntime>>,
+    request: Option<Res<ShaderPackRequest>>,
     mut cameras: Query<RenderModeCameraQuery, With<FlyCamera>>,
 ) {
-    let mode = effective_render_mode(
-        settings.user_settings_update().1.video.render_mode,
-        status.as_deref(),
-    );
+    let preview = menu
+        .as_deref()
+        .and_then(MenuRuntime::shader_preview)
+        .map(|(_, preview)| preview.after);
+    let mode = match preview {
+        Some(false) => RenderMode::Vanilla,
+        Some(true) => match (status.as_deref(), request.as_deref()) {
+            (Some(ShaderPackStatus::Ready(path)), Some(request))
+                if request.pack.as_ref() == Some(path) =>
+            {
+                RenderMode::ShaderPack
+            }
+            _ => RenderMode::Vanilla,
+        },
+        None => effective_render_mode(
+            settings.user_settings_update().1.video.render_mode,
+            status.as_deref(),
+        ),
+    };
     let enhanced = mode == RenderMode::Enhanced;
     let shader_pack =
         mode == RenderMode::ShaderPack && status.as_deref().is_some_and(ShaderPackStatus::is_ready);

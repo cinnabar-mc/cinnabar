@@ -20,6 +20,7 @@ pub mod settings_options;
 pub mod settings_sections;
 pub mod settings_storage;
 pub mod settings_support;
+pub mod shader_catalog;
 pub mod shader_pack_status;
 pub mod sign_in;
 mod text_fields;
@@ -265,6 +266,7 @@ pub enum MenuAction {
     JoinRequest(bool),
     /// A press on the Shader Pack Settings screen or its Shaders-tab button.
     ShaderOptions(crate::shader_options::Action),
+    ShaderCatalog(shader_catalog::Action),
 }
 
 /// The default Bedrock server port displayed by launcher address fields.

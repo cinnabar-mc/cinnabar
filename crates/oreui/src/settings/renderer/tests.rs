@@ -571,3 +571,59 @@ fn graphics_view() -> MenuView {
     view.settings.video_tab = launcher::menu::settings_options::layout::VideoTab::Graphics;
     view
 }
+
+#[test]
+fn discovery_filters_packs_and_offers_actions_for_the_right_release() {
+    use launcher::menu::shader_catalog::{Action, Category, Device, PackId, Page};
+
+    let mut view = settings_view(SettingSection::Shaders.definition().name);
+    view.shader_catalog.page = Page::Discover(Category::Mobile);
+    let (actions, _) = controls(&view);
+    assert!(actions.contains(&MenuAction::ShaderCatalog(Action::Detail(
+        Category::Mobile,
+        PackId::Mobileshader,
+    ))));
+    assert!(!actions.iter().any(|action| matches!(
+        action,
+        MenuAction::ShaderCatalog(Action::Detail(_, PackId::Makeup))
+    )));
+
+    let id = PackId::Makeup;
+    view.shader_catalog.page = Page::Detail(Category::All, id);
+    let install = MenuAction::ShaderCatalog(Action::Install(id));
+    assert!(controls(&view).0.contains(&install));
+    view.shader_catalog.device = Device::Blocked;
+    assert!(controls(&view).0.contains(&install));
+    assert!(
+        controls(&view)
+            .0
+            .contains(&MenuAction::ShaderCatalog(Action::Creator(id, false)))
+    );
+
+    let id = PackId::Unbound;
+    view.shader_catalog.page = Page::Detail(Category::All, id);
+    let (actions, _) = controls(&view);
+    assert!(actions.contains(&MenuAction::ShaderCatalog(Action::Creator(id, false))));
+    assert!(
+        !actions
+            .iter()
+            .any(|action| matches!(action, MenuAction::ShaderCatalog(Action::Install(_))))
+    );
+}
+
+#[test]
+fn an_imported_pack_can_be_compared_before_activation() {
+    use launcher::menu::shader_catalog::Action;
+    let mut view = settings_view(SettingSection::Shaders.definition().name);
+    view.over_world = true;
+    view.shader_packs = Arc::from(["Imported.zip".to_owned()]);
+    view.renderer = Some(RendererChoice::Vanilla);
+    assert!(
+        controls(&view)
+            .0
+            .contains(&MenuAction::ShaderCatalog(Action::Compare(
+                0,
+                view.shader_packs_revision,
+            )))
+    );
+}

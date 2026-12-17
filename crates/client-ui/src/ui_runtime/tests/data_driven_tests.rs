@@ -560,6 +560,7 @@ fn screen_requests_answer_busy_while_any_menu_screen_shows() {
             session.runtime.observe_host_screens(SceneHost {
                 menu: Some(MenuScreen::Pause),
                 over_world: true,
+                shader_comparison: false,
                 loading: None,
             });
         }),

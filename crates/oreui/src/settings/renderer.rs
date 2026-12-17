@@ -60,7 +60,11 @@ pub(super) fn draw(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
 
 /// Draws Off and every pack as one pick-one list, ending in the host's import controls.
 pub(super) fn shaders(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
+    use launcher::menu::shader_catalog::{Action as CatalogAction, Category, Page};
     let view = content.view;
+    if view.shader_catalog.page != Page::Library {
+        return super::shader_catalog::draw(content, view.shader_catalog.page);
+    }
     content.heading(
         "Shader pack",
         "Change your world's lighting with Java shader packs.",
@@ -69,6 +73,17 @@ pub(super) fn shaders(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
         content,
         "Shader packs are experimental. If a pack can't load, the game uses Vanilla rendering.",
     )?;
+    super::resources::actions(
+        content,
+        &[(
+            "Discover shaders",
+            Variant::Primary,
+            Some(MenuAction::ShaderCatalog(CatalogAction::Discover(
+                Category::All,
+            ))),
+        )],
+    )?;
+    content.y += content.canvas.r(1.2);
     let active = view.render_mode == ui::RenderMode::ShaderPack;
     let removing = view.shader_pack_removing.as_deref();
     let status = if let Some(issue) = &view.renderer_issue {
@@ -91,6 +106,7 @@ pub(super) fn shaders(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
             selected: !active,
             select: Some(MenuAction::SelectRenderer(RendererChoice::Vanilla)),
             remove: None,
+            compare: None,
             controls: false,
         },
     )?;
@@ -106,6 +122,7 @@ pub(super) fn shaders(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
                 selected: true,
                 select: None,
                 remove: None,
+                compare: None,
                 controls: true,
             },
         )?;
@@ -149,6 +166,7 @@ pub(super) fn shaders(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
                     index,
                     view.shader_packs_revision,
                 )),
+                compare: super::shader_catalog::compare_action(view, index),
                 controls: selected,
             },
         )?;
@@ -245,6 +263,7 @@ struct Entry<'a> {
     selected: bool,
     select: Option<MenuAction>,
     remove: Option<MenuAction>, // shown in the card's corner; locked while a removal runs
+    compare: Option<MenuAction>,
     controls: bool,
 }
 
@@ -336,6 +355,12 @@ fn entry(content: &mut Content<'_, '_>, entry: Entry<'_>) -> Result<(), PaintErr
             controls.push((Control::Delete(remove), button));
         }
     }
+    if let Some(compare) = entry.compare {
+        controls.push((
+            Control::Compare(compare),
+            canvas.measure("Compare", BODY)? + canvas.r(6.4),
+        ));
+    }
     let row_width = controls.iter().map(|(_, width)| width + gap).sum::<f32>() - gap;
     let inner = if right - pad - text_left >= row_width {
         [text_left, right - pad]
@@ -400,7 +425,13 @@ fn entry(content: &mut Content<'_, '_>, entry: Entry<'_>) -> Result<(), PaintErr
             canvas.hit(action, [left, top, select_right, top + header])?;
         }
     } else {
-        widgets::row(canvas, view, card, false, entry.select)?;
+        widgets::row(
+            canvas,
+            view,
+            [left, top, right, top + header],
+            false,
+            entry.select,
+        )?;
     }
     let middle = top + header * 0.5;
     let text_top = top + (header - stack) * 0.5;
@@ -505,6 +536,14 @@ fn entry(content: &mut Content<'_, '_>, entry: Entry<'_>) -> Result<(), PaintErr
                 "Settings",
                 (!locked).then_some(MenuAction::ShaderOptions(Action::Open)),
             )?,
+            Control::Compare(action) => widgets::button(
+                canvas,
+                view,
+                bounds,
+                Variant::Secondary,
+                "Compare",
+                Some(action),
+            )?,
             Control::Reload => widgets::icon_button(
                 canvas,
                 view,
@@ -532,6 +571,7 @@ fn entry(content: &mut Content<'_, '_>, entry: Entry<'_>) -> Result<(), PaintErr
 enum Control {
     Settings,
     Reload,
+    Compare(MenuAction),
     Delete(MenuAction),
 }
 

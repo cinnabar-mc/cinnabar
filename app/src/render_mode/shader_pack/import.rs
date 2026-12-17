@@ -36,6 +36,7 @@ enum Finished {
     Dropped(DropOutcome),
     /// The import target's picker: nothing when cancelled, or the picker's error.
     Picked(Result<Option<DropOutcome>, String>),
+    Catalog(Result<DropOutcome, String>),
 }
 
 /// Outcomes of import workers and the picker they open.
@@ -88,7 +89,12 @@ fn configure_with(app: &mut App, pick: Pick) {
     app.insert_resource(ShaderPackImports::new(pick))
         .add_systems(
             Update,
-            (start_imports, start_picked_import, finish_imports)
+            (
+                start_imports,
+                start_picked_import,
+                start_catalog_install,
+                finish_imports,
+            )
                 .chain()
                 .in_set(super::ShaderPackUiSystems),
         );
@@ -168,6 +174,49 @@ fn start_picked_import(
     }
 }
 
+/// Downloads a pinned release off-frame, then uses the same validated import as the picker.
+fn start_catalog_install(
+    menu: Option<ResMut<MenuRuntime>>,
+    config: Res<RenderModeConfig>,
+    imports: Res<ShaderPackImports>,
+) {
+    let Some(mut menu) = menu else {
+        return;
+    };
+    let Some(id) = menu.take_shader_catalog_install() else {
+        return;
+    };
+    let Some((dirs, release)) = config.shader_packs.as_ref().zip(id.pack().release) else {
+        menu.finish_shader_catalog_install();
+        return;
+    };
+    let dir = dirs.packs.clone();
+    let cache = dirs.cache.clone();
+    let sender = imports.sender();
+    let completion = sender.clone();
+    let spawned = std::thread::Builder::new()
+        .name("shader catalog install".into())
+        .spawn(move || {
+            let result = (|| -> anyhow::Result<_> {
+                std::fs::create_dir_all(&cache)?;
+                let staging = tempfile::tempdir_in(cache)?;
+                launcher_host::shader_catalog::download_pack(
+                    id,
+                    staging.path(),
+                    shaderpack::MAX_ARCHIVE_BYTES,
+                )?;
+                Ok(shaderpack::add_dropped_packs(
+                    &[staging.path().join(release.filename)],
+                    &dir,
+                ))
+            })();
+            let _ = sender.send(Finished::Catalog(result.map_err(|error| error.to_string())));
+        });
+    if let Err(error) = spawned {
+        let _ = completion.send(Finished::Catalog(Err(error.to_string())));
+    }
+}
+
 /// Re-lists the pack folder and toasts each finished import.
 fn finish_imports(
     imports: Res<ShaderPackImports>,
@@ -187,6 +236,17 @@ fn finish_imports(
                     menu.finish_shader_pack_import();
                 }
                 picked.transpose()
+            }
+            Finished::Catalog(result) => {
+                if let Some(menu) = menu.as_deref_mut() {
+                    menu.finish_shader_catalog_install();
+                }
+                if let Err(error) = &result {
+                    warn!(%error, "shader catalog installation failed");
+                }
+                Some(result.map_err(|_| {
+                    "Could not download shader pack. Try again or open the creator download.".into()
+                }))
             }
         };
         let Some(message) = message else {

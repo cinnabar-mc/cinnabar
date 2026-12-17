@@ -4,6 +4,7 @@ use launcher::menu::{
     MenuAction, MenuView, RendererChoice,
     settings_options::SettingId,
     settings_sections::SettingSection,
+    shader_catalog::{Category, Device, PackId, Page},
     shader_pack_status::{
         LOADING_TOAST_DELAY, PackIssue, PackLoad, PackNotices, PackToast, failure_description,
         warning_description,
@@ -211,6 +212,22 @@ pub(super) fn settings_video() -> Fixture {
 }
 
 /// Shader-pack load toasts and the library's selected, loading and failed states.
+/// The Discover screen and its default category.
+fn discover() -> Fixture {
+    let mut view = super::settings(SettingSection::Shaders.definition().name);
+    view.shader_catalog.page = Page::Discover(Category::All);
+    Fixture::Menu(Box::new(view))
+}
+
+/// A pinned catalog release on the narrow touch layout.
+fn discover_detail() -> Fixture {
+    let mut view = super::settings(SettingSection::Shaders.definition().name);
+    view.shader_catalog.page = Page::Detail(Category::Lightweight, PackId::Makeup);
+    view.shader_catalog.device = Device::MeetsMinimum;
+    view.touch_input = true;
+    Fixture::Menu(Box::new(view))
+}
+
 pub(super) const STATES: &[State] = &[
     State {
         name: "settings-video",
@@ -241,6 +258,18 @@ pub(super) const STATES: &[State] = &[
         size: SIZE,
         gui_scale: GUI_SCALE,
         fixture: failed,
+    },
+    State {
+        name: "settings-shaders-discover",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: discover,
+    },
+    State {
+        name: "settings-shaders-discover-touch",
+        size: [740, 360],
+        gui_scale: GUI_SCALE,
+        fixture: discover_detail,
     },
     State {
         name: "settings-shaders-selected",

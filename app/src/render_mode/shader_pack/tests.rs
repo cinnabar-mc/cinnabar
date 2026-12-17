@@ -360,3 +360,34 @@ fn off_withdraws_loading_feedback_before_settings_become_idle() {
     );
     assert_eq!(frame_executions(&mut app), 0);
 }
+
+#[test]
+fn comparing_uses_a_transient_pack_then_restores_the_saved_request() {
+    use launcher::menu::{MenuAction, shader_catalog::Action};
+
+    let mut app = app(config(None));
+    let mut menu = MenuRuntime::new(true, 2, "Steve".into());
+    menu.show_world();
+    menu.open_pause();
+    menu.activate(MenuAction::PauseSettings);
+    menu.activate(MenuAction::SettingsShaders);
+    menu.sync_shader_packs(vec!["Nested".into()]);
+    let revision = menu.view().shader_packs_revision;
+    app.insert_resource(menu);
+    select(&mut app, RenderMode::ShaderPack, Some("Dusk.zip"));
+    app.update();
+    assert_eq!(requested(&app), Some(packs().join("Dusk.zip")));
+
+    let run = |app: &mut App, action| {
+        app.world_mut()
+            .resource_mut::<MenuRuntime>()
+            .activate(MenuAction::ShaderCatalog(action));
+        app.update();
+    };
+    run(&mut app, Action::Compare(0, revision));
+    assert_eq!(requested(&app), None);
+    run(&mut app, Action::ShowShader(true));
+    assert_eq!(requested(&app), Some(packs().join("Nested").join("Inner")));
+    run(&mut app, Action::EndCompare);
+    assert_eq!(requested(&app), Some(packs().join("Dusk.zip")));
+}

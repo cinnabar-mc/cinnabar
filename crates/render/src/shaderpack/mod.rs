@@ -43,6 +43,7 @@ mod geometry_shader_tests;
 mod host_pipelines;
 mod ids;
 mod kernels;
+pub use kernels::validate_device as validate_shader_pack_device;
 mod lightmap;
 mod load_driver;
 mod load_failures;

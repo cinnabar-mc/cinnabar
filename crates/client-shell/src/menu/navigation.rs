@@ -62,6 +62,7 @@ impl MenuRuntime {
 
     /// The session is live: the menu gives way to the world.
     pub fn show_world(&mut self) {
+        self.clear_shader_preview();
         self.apply_global_resources_on_leave();
         self.reset_death();
         self.visible = false;
@@ -203,6 +204,7 @@ impl MenuRuntime {
     pub(super) fn show_top(&mut self) {
         let screen = self.history.top().unwrap_or(MenuScreen::Home);
         if screen != MenuScreen::Settings {
+            self.clear_shader_preview();
             self.apply_global_resources_on_leave();
         }
         self.close_realm_membership();
@@ -315,7 +317,7 @@ impl MenuRuntime {
             }
             return;
         }
-        if self.shader_options_back() {
+        if self.shader_catalog_back() || self.shader_options_back() {
             return;
         }
         match self.screen {

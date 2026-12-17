@@ -135,6 +135,8 @@ pub struct SceneHost {
     pub menu: Option<MenuScreen>,
     /// The menu opened over the session's world (pause, death) rather than the launcher's.
     pub over_world: bool,
+    /// The built-in shader comparison temporarily owns the Settings surface.
+    pub shader_comparison: bool,
     /// The world-loading cover's stage, while it is up.
     pub loading: Option<ui::LoadingStage>,
 }
@@ -145,6 +147,7 @@ impl SceneHost {
         Self {
             menu: menu.and_then(MenuScene::scene),
             over_world: menu.is_none_or(MenuScene::over_world),
+            shader_comparison: menu.is_some_and(MenuScene::shader_comparison_open),
             loading: runtime.loading_screen,
         }
     }
