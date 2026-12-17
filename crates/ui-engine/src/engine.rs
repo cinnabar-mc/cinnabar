@@ -676,6 +676,11 @@ impl Canvas<'_> {
         let Some((clip, parent)) = self.clip else {
             return Ok(());
         };
+        if let Some(scale) = self.art.opacity_scale
+            && matches!(visual, UiVisual::InvertedSprite { .. })
+        {
+            visual = fragment::faded(&visual, scale.clamp(0.0, 1.0), &mut Default::default());
+        }
         if self.art.nearest_sampling {
             match &mut visual {
                 UiVisual::StyledSprite { style, .. } => *style &= !ui::UI_STYLE_BILINEAR,

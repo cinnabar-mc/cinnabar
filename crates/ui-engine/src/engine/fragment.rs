@@ -333,7 +333,11 @@ fn replay(
 }
 
 /// Fades every visual kind while keeping immutable text and unchanged mesh artwork shared.
-fn faded(visual: &UiVisual, opacity: f32, meshes: &mut BTreeMap<usize, Arc<UiMesh>>) -> UiVisual {
+pub(super) fn faded(
+    visual: &UiVisual,
+    opacity: f32,
+    meshes: &mut BTreeMap<usize, Arc<UiMesh>>,
+) -> UiVisual {
     let mut visual = visual.clone();
     if opacity == 1.0 {
         return visual;
