@@ -63,7 +63,11 @@ impl MenuRuntime {
             }
             MenuAction::SettingsFavorite(id) => {
                 Arc::make_mut(&mut self.settings_options).toggle_favorite(id);
-                self.settings_dirty = true;
+                if let Some(external) = &mut self.external {
+                    external.preferences_dirty = true;
+                } else {
+                    self.settings_dirty = true;
+                }
             }
             MenuAction::SettingsResetOption(id) => self.reset_option(id),
             MenuAction::SettingsLocate(..) | MenuAction::SettingsLocateKey(_) => {
