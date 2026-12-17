@@ -2162,6 +2162,8 @@ large font scales.
 Bootstrap windows initialize only the platform-preferred graphics API by default, preserving explicit `WGPU_BACKEND` overrides, so unused Windows Vulkan drivers are not loaded before setup can fall back to system dialogs. Affected Intel driver and dual-GPU acceptance remain incomplete.
 Android Auto tries Vulkan before GLES 3.2 with texture views. Installation no longer requires
 Vulkan. Startup, resume and terrain rendering on physical Android devices remain unverified.
+GLES shaders now keep position invariance on the vertex output only. On a Xiaomi Pad 6,
+recheck that the depth-writing liquid pipeline compiles at startup and water renders in a world.
 Remaining gaps: closing the app during its first load can keep Auto on GLES until the next update,
 and the EGL backend can panic after a failed swap or when another thread holds its context past 6 s.
 Opt-in Windows OpenGL remains unverified on hardware, both presentation and in-world rendering. [Linux OpenGL](https://github.com/cinnabar-mc/cinnabar/issues/3345) needs window surface recovery.
