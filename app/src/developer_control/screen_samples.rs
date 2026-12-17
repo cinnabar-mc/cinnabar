@@ -222,7 +222,7 @@ fn count_dominant(image: &Image, rect: [u8; 4], min_delta: u8) -> Result<[usize;
     }
     let mut counts = [0; 3];
     for row in data.chunks_exact(stride).skip(top).take(bottom - top) {
-        for pixel in row[left * 4..right * 4].chunks_exact(4) {
+        for pixel in row[left * 4..right * 4].as_chunks::<4>().0 {
             let [r, g, b] = layout.map(|index| pixel[index]);
             counts[0] += usize::from(r.saturating_sub(g.max(b)) >= min_delta);
             counts[1] += usize::from(g.saturating_sub(r.max(b)) >= min_delta);
