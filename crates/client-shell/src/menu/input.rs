@@ -590,9 +590,9 @@ pub fn drive_menu_input(
     let native_settings = presentation.uses_oreui_settings();
     let cursor_position = window.cursor_position();
     let pointer = cursor_position.and_then(|p| UiPoint::new(p.x, p.y).ok());
-    menu.settings.pointer = cursor_position
+    menu.settings.pointer = pointer
         .filter(|_| native_settings)
-        .map(|p| p.to_array());
+        .map(|point| presentation.settings_pointer(point));
     let pointer_moved = cursor_position != gui_scale_drag.previous_pointer;
     gui_scale_drag.previous_pointer = cursor_position;
     menu.hovered = pointer.and_then(|position| presentation.hit_test_menu(position));

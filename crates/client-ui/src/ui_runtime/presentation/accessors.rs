@@ -36,12 +36,30 @@ impl UiPresentationRuntime {
         {
             changed = self.close_touch_editor();
         }
-        match (&self.menu_view, &view) {
-            (Some(current), Some(incoming)) if current.as_ref() == incoming => return changed,
-            (None, None) => return changed,
-            _ => {}
+        let Some(mut incoming) = view else {
+            return self.menu_view.take().is_some() || changed;
+        };
+        if let Some(current) = &self.menu_view {
+            let before = current.settings.pointer;
+            let after = incoming.settings.pointer;
+            incoming.settings.pointer = before;
+            let same = current.as_ref() == &incoming;
+            incoming.settings.pointer = after;
+            if same && before == after {
+                return changed;
+            }
+            if same && self.favorite_at(before) == self.favorite_at(after) {
+                let updated = Arc::new(incoming);
+                if let Some(saved) = &mut self.retained_menu
+                    && Arc::ptr_eq(&saved.view, current)
+                {
+                    saved.view = Arc::clone(&updated);
+                }
+                self.menu_view = Some(updated);
+                return changed;
+            }
         }
-        self.menu_view = view.map(Arc::new);
+        self.menu_view = Some(Arc::new(incoming));
         true
     }
 
