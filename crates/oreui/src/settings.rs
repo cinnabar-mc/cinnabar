@@ -96,18 +96,40 @@ impl State {
                 canvas.offsets.insert(key, offset);
             }
         }
-        if let Some((MenuAction::SettingsLocate(_, id), rev)) = view.settings.control_activation
+        if let Some((action, rev)) = view.settings.control_activation
+            && let Some((_, target)) = action.settings_destination()
             && self.jump != Some(rev)
         {
             self.jump = Some(rev);
             scrolls.observe_focus(None);
-            return Some(MenuAction::SettingsFavorite(id));
+            return Some(target);
         }
         view.focused_action
     }
 }
 
 pub(super) fn draw(
+    canvas: &mut Canvas<'_>,
+    view: &MenuView,
+    size: [f32; 2],
+    translate: Translate<'_>,
+    gamerpic: Option<IconRef>,
+    description: &mut State,
+) -> Result<(), PaintError> {
+    let scale = (size[0] / canvas.r(40.0))
+        .min(size[1] / canvas.r(32.0))
+        .min(1.0);
+    canvas.with_scale(scale, |canvas| {
+        draw_fitted(canvas, view, size, translate, gamerpic, description)
+    })?;
+    if resources::draw_picker(canvas, view, size)? {
+        return Ok(());
+    }
+    picker::draw(canvas, view, size, translate)
+}
+
+/// Keeps two rows of tabs and a usable scrolling area below the search field.
+fn draw_fitted(
     canvas: &mut Canvas<'_>,
     view: &MenuView,
     size: [f32; 2],
@@ -233,27 +255,18 @@ pub(super) fn draw(
             None if searching => search::results(&mut content)?,
             None => sections::draw(&mut content, section)?,
         }
-        if let Some((MenuAction::SettingsLocate(_, id), rev)) = view.settings.control_activation
+        if let Some((action, rev)) = view.settings.control_activation
+            && let Some((_, target)) = action.settings_destination()
             && description.jump == Some(rev)
             && content
                 .canvas
                 .transitions
                 .as_deref()
                 .is_some_and(|transitions| transitions.settings_highlight(content.canvas.seconds))
-            && let Some((_, rect)) = content
-                .canvas
-                .focus_hits
-                .iter()
-                .find(|(action, _)| *action == MenuAction::SettingsFavorite(id))
+            && let Some(rect) = crate::scroll_focus::target_bounds(content.canvas, target)
         {
-            let bottom = content
-                .canvas
-                .focus_hits
-                .iter()
-                .find(|(action, _)| *action == MenuAction::SettingsResetOption(id))
-                .map_or(rect.max().y(), |(_, r)| r.max().y());
             content.canvas.frame(
-                [viewport[0], rect.min().y(), content_right, bottom],
+                [viewport[0], rect.min().y(), content_right, rect.max().y()],
                 EDGE * 2.0,
                 theme::SUCCESS_TINT,
             )?;
@@ -310,11 +323,7 @@ pub(super) fn draw(
     canvas.end_focus_region(detail_focus);
     canvas.end_focus_region(content_focus);
     canvas.end_focus_region(screen_focus);
-    canvas.end_entrance(entrance, size)?;
-    if resources::draw_picker(canvas, view, size)? {
-        return Ok(());
-    }
-    picker::draw(canvas, view, size, translate)
+    canvas.end_entrance(entrance, size)
 }
 
 fn header(

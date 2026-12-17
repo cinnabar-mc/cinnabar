@@ -100,11 +100,9 @@ fn tab_memory_uses_distinct_scopes_for_shared_settings_controls() {
         [1280.0, 720.0],
     );
     let accessibility = parent_for(&presentation);
-    paint(
-        &mut presentation,
-        &view("video_forced_index"),
-        [1280.0, 720.0],
-    );
+    let mut camera_view = view("video_forced_index");
+    camera_view.settings.video_tab = launcher::menu::settings_options::layout::VideoTab::Camera;
+    paint(&mut presentation, &camera_view, [1280.0, 720.0]);
     let video = parent_for(&presentation);
     assert_ne!(
         accessibility, video,
@@ -129,6 +127,7 @@ fn tab_memory_uses_distinct_scopes_for_shared_settings_controls() {
 fn native_picker_isolates_focus_and_slider_capture_and_delegates_selected_value() {
     let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
     let mut view = view("video_forced_index");
+    view.settings.video_tab = launcher::menu::settings_options::layout::VideoTab::Camera;
     let camera = setting("third_person");
     view.settings.dropdown = Some(camera);
     paint(&mut presentation, &view, [600.0, 420.0]);

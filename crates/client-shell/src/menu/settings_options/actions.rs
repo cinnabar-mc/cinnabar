@@ -60,7 +60,8 @@ impl MenuRuntime {
                 self.settings_dirty = true;
             }
             MenuAction::SettingsResetOption(id) => self.reset_option(id),
-            MenuAction::SettingsLocate(panel, id) => {
+            MenuAction::SettingsLocate(..) | MenuAction::SettingsLocateKey(_) => {
+                let (panel, target) = action.settings_destination().unwrap();
                 self.activate_settings_section(panel.section().definition().index);
                 if let Some(tab) = panel.video_tab() {
                     self.settings.video_tab = tab;
@@ -68,7 +69,7 @@ impl MenuRuntime {
                 if panel == launcher::menu::settings_options::layout::SettingPanel::VideoAdvanced {
                     self.settings.advanced_graphics = true;
                 }
-                self.settings_input.actions = vec![MenuAction::SettingsFavorite(id)];
+                self.settings_input.actions = vec![target];
                 self.focused = 0;
             }
             MenuAction::ClearSettingsSearch => {

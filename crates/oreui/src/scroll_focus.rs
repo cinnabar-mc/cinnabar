@@ -13,6 +13,29 @@ pub(super) fn reveal(
     reveal_action(canvas, scrolls, view, view.focused_action)
 }
 
+/// Includes the lower reset control when a favorite button anchors a settings row.
+pub(super) fn target_bounds(canvas: &Canvas<'_>, action: MenuAction) -> Option<ui::UiRect> {
+    let find = |action| {
+        canvas
+            .focus_hits
+            .iter()
+            .find_map(|(a, b)| (*a == action).then_some(*b))
+    };
+    let bounds = find(action)?;
+    if let MenuAction::SettingsFavorite(id) = action
+        && let Some(reset) = find(MenuAction::SettingsResetOption(id))
+    {
+        return rect(
+            bounds.min().x(),
+            bounds.min().y(),
+            bounds.max().x(),
+            reset.max().y(),
+        )
+        .ok();
+    }
+    Some(bounds)
+}
+
 pub(super) fn reveal_action(
     canvas: &mut Canvas<'_>,
     scrolls: &mut MenuScrolls<MenuAction>,
@@ -20,7 +43,7 @@ pub(super) fn reveal_action(
     focused: Option<MenuAction>,
 ) -> bool {
     let target =
-        focused.and_then(|action| canvas.focus_hits.iter().find(|(found, _)| *found == action));
+        focused.and_then(|action| target_bounds(canvas, action).map(|bounds| (action, bounds)));
     let Some((action, bounds)) = target else {
         scrolls.observe_focus(focused);
         return false;
@@ -28,7 +51,7 @@ pub(super) fn reveal_action(
     // Controls outside the scroll view whose columns they share, such as the Shader Pack
     // Settings footer: revealing one would scroll that view to its end.
     let fixed = matches!(
-        *action,
+        action,
         MenuAction::AddBack
             | MenuAction::SettingsTab(_)
             | MenuAction::SettingsFilter(_)
@@ -36,7 +59,7 @@ pub(super) fn reveal_action(
             | MenuAction::ClearSettingsSearch
     ) || (view.screen == launcher::menu::MenuScreen::AddServer
         && matches!(action, MenuAction::AddSave | MenuAction::AddSaveConnect))
-        || matches!(action, MenuAction::SettingsDropdown(index) if view.settings.dropdown == Some(*index))
+        || matches!(action, MenuAction::SettingsDropdown(index) if view.settings.dropdown == Some(index))
         || matches!(
             action,
             MenuAction::ShaderOptions(
@@ -58,17 +81,23 @@ pub(super) fn reveal_action(
     };
     let min = bounds.min();
     let max = bounds.max();
-    let Ok(unscrolled) = rect(
-        min.x(),
-        min.y() + area.offset,
-        max.x(),
-        max.y() + area.offset,
-    ) else {
+    let top = if matches!(action, MenuAction::SettingsFavorite(_))
+        && view
+            .settings
+            .control_activation
+            .and_then(|(link, _)| link.settings_destination())
+            .is_some_and(|(_, target)| target == action)
+    {
+        min.y().max(max.y() - area.viewport.height())
+    } else {
+        min.y()
+    };
+    let Ok(unscrolled) = rect(min.x(), top + area.offset, max.x(), max.y() + area.offset) else {
         return false;
     };
     let offset = scrolls.reveal_focus(
         &area.key,
-        Some(*action),
+        Some(action),
         Some(unscrolled),
         area.viewport,
         area.max,

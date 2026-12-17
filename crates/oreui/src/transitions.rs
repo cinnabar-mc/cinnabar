@@ -269,7 +269,7 @@ impl Transitions {
         }
         if activation != self.last_activation {
             self.settings_highlight_end =
-                if matches!(activation, Some((MenuAction::SettingsLocate(..), _))) {
+                if activation.is_some_and(|(action, _)| action.settings_destination().is_some()) {
                     seconds + 1.4
                 } else {
                     0.0

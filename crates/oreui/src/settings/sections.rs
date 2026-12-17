@@ -381,26 +381,30 @@ fn controller(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
     )
 }
 
+/// Uses the same device row indices for section controls and search links.
+pub(super) fn binding_rows(gamepad: bool) -> impl Iterator<Item = (usize, &'static str)> {
+    let (rows, extras, offset) = if gamepad {
+        (GAMEPAD_BINDINGS, EXTRA_GAMEPAD.len(), GAMEPAD_OFFSET)
+    } else {
+        (KEY_BINDINGS, EXTRA_KEYS.len(), 0)
+    };
+    rows.iter()
+        .map(|(_, label)| *label)
+        .chain((0..extras).map(move |i| {
+            if gamepad {
+                EXTRA_GAMEPAD[i].0
+            } else {
+                EXTRA_KEYS[i].0
+            }
+        }))
+        .enumerate()
+        .map(move |(i, label)| (offset + i, label))
+}
+
 fn bindings(content: &mut Content<'_, '_>, gamepad: bool) -> Result<(), PaintError> {
     let defaults = SettingsOptions::default();
-    if gamepad {
-        for (index, label) in GAMEPAD_BINDINGS
-            .iter()
-            .map(|(_, label)| *label)
-            .chain(EXTRA_GAMEPAD.iter().map(|(label, _)| *label))
-            .enumerate()
-        {
-            binding(content, &defaults, GAMEPAD_OFFSET + index, label)?;
-        }
-    } else {
-        for (index, label) in KEY_BINDINGS
-            .iter()
-            .map(|(_, label)| *label)
-            .chain(EXTRA_KEYS.iter().map(|(label, _)| *label))
-            .enumerate()
-        {
-            binding(content, &defaults, index, label)?;
-        }
+    for (index, label) in binding_rows(gamepad) {
+        binding(content, &defaults, index, label)?;
     }
     Ok(())
 }
