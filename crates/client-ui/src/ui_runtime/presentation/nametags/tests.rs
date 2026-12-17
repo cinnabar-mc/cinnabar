@@ -677,15 +677,67 @@ fn synced_below_name_score_uses_the_native_ten_block_gate() {
         .metadata
         .insert(METADATA_SCORE, ActorMetadataValue::String("7 wins".into()));
     let boards = ui::ScoreboardStore::default();
-    assert_eq!(
-        &*tag_text(&actor, "AB".into(), 99.0, Some(&boards)),
-        "AB\n7 wins"
-    );
-    assert_eq!(&*tag_text(&actor, "AB".into(), 100.0, Some(&boards)), "AB");
+    let text = |actor: &ActorSnapshot, distance| {
+        tag_lines(actor, "AB".into(), distance, Some(&boards)).join("\n")
+    };
+    assert_eq!(text(&actor, 99.0), "AB\n7 wins");
+    assert_eq!(text(&actor, 100.0), "AB");
     actor
         .metadata
         .insert(METADATA_SCORE, ActorMetadataValue::String("".into()));
-    assert_eq!(&*tag_text(&actor, "AB".into(), 99.0, Some(&boards)), "AB");
+    assert_eq!(text(&actor, 99.0), "AB");
+}
+
+#[test]
+fn fresh_single_line_names_and_scores_allocate_only_the_line_list() {
+    let mut actor = actor();
+    let boards = ui::ScoreboardStore::default();
+    let name: Arc<str> = "§aPlayer".into();
+    for score in ["", "7 wins", "8 wins"] {
+        let score: Arc<str> = score.into();
+        actor.metadata.insert(
+            METADATA_SCORE,
+            ActorMetadataValue::String(Arc::clone(&score)),
+        );
+        let (tag, allocations) = test_alloc::count(|| {
+            extract_nametag(
+                &actor,
+                view(Vec3::ZERO),
+                None,
+                Arc::clone(&name),
+                &boards,
+                0.5,
+            )
+            .unwrap()
+        });
+        assert_eq!(allocations, 1);
+        assert!(Arc::ptr_eq(&tag.lines[0], &name));
+        assert_eq!(tag.lines.len(), 1 + usize::from(!score.is_empty()));
+        if !score.is_empty() {
+            assert!(Arc::ptr_eq(&tag.lines[1], &score));
+        }
+    }
+}
+
+#[test]
+fn multiline_scores_share_the_metadata_byte_limit_at_utf8_boundaries() {
+    let mut actor = actor();
+    actor
+        .metadata
+        .insert(METADATA_SCORE, ActorMetadataValue::String("7❤\n+2".into()));
+    let boards = ui::ScoreboardStore::default();
+    let prefix = "§aPlayer";
+    for (remaining, expected) in [
+        (0, "§aPlayer"),
+        (3, "§aPlayer\n7"),
+        (4, "§aPlayer\n7❤"),
+        (6, "§aPlayer\n7❤\n+"),
+    ] {
+        let padding = protocol::MAX_ACTOR_METADATA_STRING_BYTES - prefix.len() - 1 - remaining;
+        let name = format!("{prefix}{}", "\n".repeat(padding));
+        let lines = tag_lines(&actor, name.into(), 1.0, Some(&boards));
+        assert_eq!(lines.join("\n"), expected);
+    }
 }
 
 #[test]
@@ -868,7 +920,10 @@ fn huge_tags_allocate_only_the_scene_consumable_nonempty_lines() {
         "\n".repeat(MAX_NAMETAG_LINES),
         "A\n".repeat(MAX_NAMETAG_LINES)
     );
-    assert_eq!(nametag_lines(&text).len(), MAX_NAMETAG_LINES);
+    assert_eq!(
+        tag_lines(&actor, text.into(), 1.0, None).len(),
+        MAX_NAMETAG_LINES
+    );
 }
 
 #[test]

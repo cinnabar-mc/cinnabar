@@ -149,21 +149,25 @@ pub(super) fn sample<'a>(
                     let needs_scale = render_frame
                         .as_ref()
                         .is_some_and(|frame| frame.samples_rig_scale(rig.actor.runtime_id));
+                    let remote_emote = || {
+                        input.remote_emotes.iter().find(|emote| {
+                            emote.runtime_id == rig.actor.runtime_id
+                                && emote.spawn_revision == actor.spawn_revision
+                        })
+                    };
                     let batch_body = !coverage
                         && rig.actor.runtime_id != local_runtime_id
                         && !needs_scale
                         && matches!(actor.kind, protocol::ActorKind::Player { .. })
                         && (!java_mode || !java::supports_pose(&rig))
-                        && !input.remote_emotes.iter().any(|emote| {
-                            emote.runtime_id == rig.actor.runtime_id
-                                && emote.spawn_revision == actor.spawn_revision
-                        });
+                        && remote_emote().is_none();
                     let mut flush = |frame: Option<&mut actor_animation::ActorRenderFrame<'a>>| {
                         parallel::publish(
                             &mut pending,
                             frame,
                             cull_view,
                             combat_visuals,
+                            poses,
                             skin_rigs,
                             equipment.as_deref_mut(),
                             new_geometries,
@@ -243,20 +247,18 @@ pub(super) fn sample<'a>(
                         occlusion_work.hidden_by_occlusion += u32::from(occluded.get());
                         continue;
                     }
-                    let remote_emote_pose = (rig.actor.runtime_id != local_runtime_id)
-                        .then(|| {
-                            let emote = input.remote_emotes.iter().find(|emote| {
-                                emote.runtime_id == rig.actor.runtime_id
-                                    && emote.spawn_revision == actor.spawn_revision
-                            })?;
+                    let remote_emote_pose = (!batch_body
+                        && rig.actor.runtime_id != local_runtime_id)
+                        .then(remote_emote)
+                        .flatten()
+                        .and_then(|emote| {
                             actor_animation::sample_custom_emote(
                                 &rig,
                                 emote.emote,
                                 emote.elapsed,
                                 emote.elapsed,
                             )
-                        })
-                        .flatten();
+                        });
                     let sampled_rig = remote_emote_pose
                         .as_ref()
                         .map_or(rig, |pose| pose.snapshot(rig));
@@ -320,6 +322,7 @@ pub(super) fn sample<'a>(
                                 && let Some(skin) = hand::NativePoseCache::apply_frame_body(
                                     frame,
                                     &mut presentation,
+                                    poses,
                                 )
                             {
                                 remote_skin_layers.insert(rig.actor.runtime_id, skin);
@@ -394,6 +397,7 @@ pub(super) fn sample<'a>(
                     render_frame.as_mut(),
                     cull_view,
                     combat_visuals,
+                    poses,
                     skin_rigs,
                     equipment,
                     new_geometries,

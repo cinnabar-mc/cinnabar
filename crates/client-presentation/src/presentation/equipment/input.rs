@@ -149,11 +149,17 @@ pub(crate) fn remote_decoration(
     if plain(item) {
         return None;
     }
-    remote_held(stream, item, fishing_rod_cast(stream, runtime_id))
+    remote_held(stream, item, runtime_id)
 }
 
 /// Resolves a replicated hand with the active registry and cast texture.
-fn remote_held(stream: &WorldStream, item: &CanonicalItemStack, cast: bool) -> Option<WornItem> {
+fn remote_held(
+    stream: &WorldStream,
+    item: &CanonicalItemStack,
+    runtime_id: u64,
+) -> Option<WornItem> {
+    let cast = worn_identifier(item)?.as_ref() == FISHING_ROD_IDENTIFIER
+        && fishing_rod_cast(stream, runtime_id);
     stream_worn_item(
         stream,
         item,
@@ -202,12 +208,11 @@ pub(crate) fn has_remote_equipment(stream: &WorldStream, runtime_id: u64) -> boo
 
 /// A remote actor's equipment from its replicated equipment and armor events.
 pub fn remote_input(stream: &WorldStream, runtime_id: u64) -> ActorEquipmentInput {
-    let fishing_rod_cast = fishing_rod_cast(stream, runtime_id);
     let held = |hand| {
         stream
             .authority()
             .actor_equipment_in_hand(runtime_id, hand)
-            .and_then(|equipment| remote_held(stream, &equipment.item, fishing_rod_cast))
+            .and_then(|equipment| remote_held(stream, &equipment.item, runtime_id))
     };
     let actor = stream.authority().actor(runtime_id);
     let armor = stream.authority().actor_armor(runtime_id);

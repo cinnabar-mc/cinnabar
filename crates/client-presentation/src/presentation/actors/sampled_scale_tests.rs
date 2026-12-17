@@ -603,7 +603,31 @@ fn replacement_geometry_can_cross_the_frustum_while_its_base_box_is_outside() {
             1,
             "resolved replacement bounds survive bounded selection"
         );
+        let combined = presentation.submission.culling_bounds;
+        assert_ne!(combined, base_bounds);
         presentation.submission.culling_bounds = base_bounds;
+        // Seeing the base must still sample the controller and include its wider geometry.
+        let centered = Some(overlap_view(Vec3::new(feet[0], 1.0, 0.0)));
+        assert!(actor_rig_submission_is_visible(
+            &presentation.submission,
+            centered
+        ));
+        let mut centered_body = presentation.clone();
+        let mut centered_frame = world.actor_render_frame(0.5);
+        assert!(admit_frame_bounds(
+            &mut centered_body,
+            &rig,
+            world.actor(1).unwrap(),
+            centered,
+            Some(&mut centered_frame)
+        ));
+        assert_eq!(centered_body.submission.culling_bounds, combined);
+        let remaining = centered_frame.remaining_ops();
+        assert_eq!(
+            centered_frame.cached_layers(1).unwrap().render[0].geometry,
+            Some(geometry)
+        );
+        assert_eq!(centered_frame.remaining_ops(), remaining);
         assert!(
             select_actor_presentations_for_view(999, false, None, [presentation], view)
                 .submissions

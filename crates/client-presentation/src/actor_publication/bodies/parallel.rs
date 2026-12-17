@@ -48,6 +48,7 @@ pub(super) fn publish(
     frame: Option<&mut actor_animation::ActorRenderFrame<'_>>,
     cull_view: Option<ActorCullView>,
     combat_visuals: render_api::CombatVisuals,
+    poses: &mut PoseConversions,
     skin_rigs: &mut SkinRigCache,
     mut equipment: Option<&mut EquipmentRuntime>,
     new_geometries: &mut Vec<render_model::ActorRigGeometry>,
@@ -67,10 +68,7 @@ pub(super) fn publish(
         mut presentation,
     } in pending.drain(..)
     {
-        let skin = hand::NativePoseCache::apply_frame_body(frame, &mut presentation);
-        if let Some(skin) = &skin {
-            remote_skin_layers.insert(rig.actor.runtime_id, Arc::clone(skin));
-        }
+        let skin = hand::NativePoseCache::apply_frame_body(frame, &mut presentation, poses);
         let admission_rig = emote_geometry::skin_layer_snapshot(rig, None, None, skin.as_deref());
         if !crate::presentation::actors::admit_frame_bounds(
             &mut presentation,
@@ -80,6 +78,9 @@ pub(super) fn publish(
             Some(frame),
         ) {
             continue;
+        }
+        if let Some(skin) = skin {
+            remote_skin_layers.insert(rig.actor.runtime_id, skin);
         }
         preparation::register_player_skin(
             &mut presentation,

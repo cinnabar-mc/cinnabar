@@ -131,7 +131,6 @@ pub(crate) fn admit_frame_bounds(
     frame: Option<&mut actor_animation::ActorRenderFrame<'_>>,
 ) -> bool {
     use actor_animation::actor_culling_bounds;
-    use render_model::actor_rig_submission_is_visible;
 
     if view.is_none() {
         return true;
@@ -141,21 +140,22 @@ pub(crate) fn admit_frame_bounds(
         return false;
     }
     let scale = presentation.submission.culling_scale();
-    let mut visible = actor_rig_submission_is_visible(&presentation.submission, view);
-    let mut bounds = presentation.submission.culling_bounds;
-    for layer in rig.skin_layers {
-        let Some(selected) = layer.geometry.visible_bounds else {
-            presentation.submission.culling_bounds = bounds;
-            return true;
-        };
+    let bounds = &mut presentation.submission.culling_bounds;
+    let mut visible = actor_bounds_are_visible(feet, scale, *bounds, view);
+    // Once any box is visible, the remaining boxes still contribute to the submitted bounds.
+    let mut include = |selected| {
         let selected = presentation
             .model_frame
             .culling_bounds(actor_culling_bounds(selected, actor, scale));
-        presentation.submission.culling_bounds = selected;
-        visible |= actor_rig_submission_is_visible(&presentation.submission, view);
-        bounds = bounds.union(selected);
+        visible = visible || actor_bounds_are_visible(feet, scale, selected, view);
+        *bounds = bounds.union(selected);
+    };
+    for layer in rig.skin_layers {
+        let Some(selected) = layer.geometry.visible_bounds else {
+            return true;
+        };
+        include(selected);
     }
-    presentation.submission.culling_bounds = bounds;
     // A runtime player skin also draws its controllers' own models beside the body.
     if (presentation.artwork.is_none() && presentation.skin_rgba8.is_none())
         || !rig_may_replace_geometry(rig, frame.as_deref())
@@ -177,16 +177,9 @@ pub(crate) fn admit_frame_bounds(
             continue;
         };
         let Some(selected) = assets.geometry_visible_bounds(geometry as usize) else {
-            presentation.submission.culling_bounds = bounds;
             return true;
         };
-        let selected = presentation
-            .model_frame
-            .culling_bounds(actor_culling_bounds(selected, actor, scale));
-        presentation.submission.culling_bounds = selected;
-        visible |= actor_rig_submission_is_visible(&presentation.submission, view);
-        bounds = bounds.union(selected);
+        include(selected);
     }
-    presentation.submission.culling_bounds = bounds;
     visible
 }

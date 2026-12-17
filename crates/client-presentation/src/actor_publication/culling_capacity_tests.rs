@@ -701,7 +701,7 @@ fn check_remote_body_batches(java_mode: bool) {
                 &mut conversions,
             )
             .unwrap();
-            hand::NativePoseCache::apply_frame_body(&mut frame, &mut body);
+            hand::NativePoseCache::apply_frame_body(&mut frame, &mut body, &mut conversions);
             expected.push((
                 body.submission.input.identity.runtime_id,
                 body.submission.input.previous_bones,

@@ -38,6 +38,7 @@ impl GroundEffectWearers {
         };
         let local = stream.local_player_runtime_id();
         if local_visible
+            && !input.cosmetics.is_empty()
             && visible(local)
             && let Some(actor) = stream.authority().actor(local)
         {
@@ -45,12 +46,16 @@ impl GroundEffectWearers {
                 self.push(local, actor.spawn_revision, item);
             }
         }
-        for &RemoteHat {
-            runtime_id,
-            spawn_revision,
-            hat,
-        } in &input.remote_hats
+        // Each loadout arrives together. Preserve input order even across repeated loadouts.
+        for items in input
+            .remote_hats
+            .chunk_by(|a, b| a.runtime_id == b.runtime_id && a.spawn_revision == b.spawn_revision)
         {
+            let RemoteHat {
+                runtime_id,
+                spawn_revision,
+                ..
+            } = items[0];
             if runtime_id != local
                 && visible(runtime_id)
                 && stream
@@ -58,7 +63,9 @@ impl GroundEffectWearers {
                     .actor(runtime_id)
                     .is_some_and(|a| a.spawn_revision == spawn_revision && !a.is_invisible())
             {
-                self.push(runtime_id, spawn_revision, hat);
+                for item in items {
+                    self.push(runtime_id, spawn_revision, item.hat);
+                }
             }
         }
     }

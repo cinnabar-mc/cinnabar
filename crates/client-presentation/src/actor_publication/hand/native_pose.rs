@@ -237,12 +237,13 @@ impl NativePoseCache {
     pub(in super::super) fn apply_frame_body(
         frame: &mut actor_animation::ActorRenderFrame<'_>,
         presentation: &mut ActorRigPresentation,
+        poses: &mut crate::presentation::actors::PoseConversions,
     ) -> Option<Arc<[actor_animation::SkinRenderLayer]>> {
         let runtime_id = presentation.submission.input.identity.runtime_id;
         let NativeBodyPose {
             bones: [previous, current],
             skin,
-        } = body_pose(presentation, frame.cached_layers(runtime_id)?)?;
+        } = body_pose(presentation, frame.cached_layers(runtime_id)?, poses)?;
         presentation.submission.input.previous_bones = previous;
         presentation.submission.input.current_bones = current;
         skin
@@ -292,7 +293,7 @@ impl NativePoseCache {
         let pose = sampled
             .render
             .as_deref()
-            .and_then(|layers| body_bones(presentation, layers));
+            .and_then(|layers| body_bones(presentation, layers, None));
         #[cfg(test)]
         {
             self.sample_work.0 += 1;
@@ -308,11 +309,12 @@ impl NativePoseCache {
 fn body_pose(
     presentation: &ActorRigPresentation,
     sampled: &actor_animation::ActorRenderLayers<'_>,
+    poses: &mut crate::presentation::actors::PoseConversions,
 ) -> Option<NativeBodyPose> {
     let Cow::Owned(layers) = &sampled.render else {
         return None;
     };
-    let bones = body_bones(presentation, layers)?;
+    let bones = body_bones(presentation, layers, Some(poses))?;
     let skin = match &sampled.skin {
         Cow::Owned(skin) => Some(Arc::from(skin.as_slice())),
         Cow::Borrowed(_) => None,
@@ -324,6 +326,7 @@ fn body_pose(
 fn body_bones(
     presentation: &ActorRigPresentation,
     layers: &[actor_animation::RenderTextureLayer],
+    poses: Option<&mut crate::presentation::actors::PoseConversions>,
 ) -> Option<[RenderPose; 2]> {
     let layer = layers.iter().find(|layer| {
         layer.geometry.is_none()
@@ -331,11 +334,9 @@ fn body_bones(
             && layer.previous_pose.len() == presentation.submission.input.previous_bones.len()
             && !layer.pose.is_empty()
     })?;
-    let current = crate::presentation::actors::convert_bones(&layer.pose)?;
-    let previous = if Arc::ptr_eq(&layer.previous_pose, &layer.pose) {
-        Arc::clone(&current)
-    } else {
-        crate::presentation::actors::convert_bones(&layer.previous_pose)?
-    };
-    Some([previous, current])
+    crate::presentation::actors::PoseConversions::sampled_body(
+        poses,
+        presentation.submission.input.identity.runtime_id,
+        layer,
+    )
 }

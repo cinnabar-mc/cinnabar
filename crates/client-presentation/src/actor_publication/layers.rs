@@ -107,22 +107,27 @@ pub(super) fn attach(
     } else {
         Default::default()
     };
-    let mut layers_of = |runtime_id| {
-        let render_frame = render_frame.as_mut()?;
-        let mut layers = if local_coverage && runtime_id == local_runtime_id {
-            stream?.authority().actor_ui_layers(runtime_id)?
-        } else {
-            render_frame.layers_with_skin(runtime_id)?
-        };
-        if let Some(pose) = poses.emote(runtime_id) {
-            layers.render = std::borrow::Cow::Borrowed(pose.render.as_slice());
-        }
-        Some(layers)
-    };
     // Equipment inherits animation poses before body-only visibility masks are applied.
-    crate::presentation::entity_layers::apply_render_layers_cached(
+    crate::presentation::entity_layers::apply_borrowed_layers(
         batch,
-        &mut layers_of,
+        |runtime_id, visit| {
+            let Some(frame) = render_frame.as_deref_mut() else {
+                return;
+            };
+            let ui;
+            let layers = if local_coverage && runtime_id == local_runtime_id {
+                ui = stream.and_then(|s| s.authority().actor_ui_layers(runtime_id));
+                ui.as_ref()
+            } else {
+                frame.cached_layers(runtime_id)
+            };
+            if let Some(layers) = layers {
+                let render = poses
+                    .emote(runtime_id)
+                    .map_or(layers.render.as_ref(), |pose| pose.render.as_slice());
+                visit(render, layers.visibility);
+            }
+        },
         artwork,
         layer_poses,
     );

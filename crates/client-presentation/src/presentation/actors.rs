@@ -544,25 +544,16 @@ pub fn select_actor_presentations_for_view(
         .then_some(local)
         .flatten()
         .filter(|local| local.submission.input.identity.runtime_id == local_runtime_id);
-    let mut selected = Vec::with_capacity(latest.len() + usize::from(local.is_some()));
-    if let Some(local) = local {
-        selected.push(local);
-    }
-    for remote in latest {
-        if remote.submission.route == ActorRigRoute::NoDraw {
-            selected.push(remote);
-            continue;
-        }
-        if !actor_rig_submission_is_visible(&remote.submission, view) {
-            continue;
-        }
-        selected.push(remote);
-    }
-
-    let mut artwork = HashMap::with_capacity(selected.len());
+    let capacity = latest.len() + usize::from(local.is_some());
+    let selected = local.into_iter().chain(latest.into_iter().filter(|remote| {
+        view.is_none()
+            || remote.submission.route == ActorRigRoute::NoDraw
+            || actor_rig_submission_is_visible(&remote.submission, view)
+    }));
+    let mut artwork = HashMap::with_capacity(capacity);
     let mut skin_families = Vec::<SkinRgba8>::new();
     let mut skin_layer_of = bevy::platform::collections::HashMap::<SkinRgba8, usize>::default();
-    let mut submissions = Vec::with_capacity(selected.len());
+    let mut submissions = Vec::with_capacity(capacity);
     for mut presentation in selected {
         if presentation.submission.route == ActorRigRoute::NoDraw {
             presentation.submission.texture_layer = u32::MAX;
