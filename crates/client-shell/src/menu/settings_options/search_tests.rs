@@ -152,27 +152,32 @@ fn binding_search_links_reveal_the_matching_control_without_starting_capture() {
 #[test]
 fn fixed_gui_scale_keeps_its_individual_reset() {
     use launcher::menu::settings_options::{SettingId, layout::SettingsFilter};
-    let mut menu = MenuRuntime::new(true, 3, "Player".into());
-    menu.activate(MenuAction::Navigate(MenuScreen::Settings));
-    let physical = [2560, 1440];
-    let desktop = ui::DesktopGuiScale::for_window(physical);
-    let scale = ui::gui_scale(physical, menu.gui_scale_preference()) as i8;
-    menu.sync_gui_scale(
-        scale - desktop.scale_for_offset(0) as i8,
-        desktop.choices().collect(),
-    );
-    assert_eq!(menu.gui_scale_offset(), 0);
-    assert_eq!(menu.view().gui_scale_offset, -2);
-    menu.activate(MenuAction::SettingsFilter(SettingsFilter::Modified));
-    let mut presentation = client_ui::test_support::mini_engine_presentation();
-    let player = player_state::PlayerState::new(1);
-    let reset = MenuAction::SettingsResetOption(SettingId::GuiScale);
-    assert!(
-        client_ui::test_support::draw_menu_actions(&player, &mut presentation, &menu.view())
-            .contains(&reset)
-    );
-    menu.activate(reset);
-    assert_eq!(menu.gui_scale_preference(), None);
+    for (fixed, physical, offset) in [(3, [2560, 1440], -2), (2, [1280, 720], 0)] {
+        let mut menu = MenuRuntime::new(true, fixed, "Player".into());
+        menu.activate(MenuAction::Navigate(MenuScreen::Settings));
+        let desktop = ui::DesktopGuiScale::for_window(physical);
+        let scale = ui::gui_scale(physical, menu.gui_scale_preference()) as i8;
+        menu.sync_gui_scale(
+            scale - desktop.scale_for_offset(0) as i8,
+            desktop.choices().collect(),
+        );
+        assert_eq!(menu.gui_scale_offset(), 0);
+        assert_eq!(menu.view().gui_scale_offset, offset);
+        menu.activate(MenuAction::SettingsFilter(SettingsFilter::Modified));
+        let mut presentation = client_ui::test_support::mini_engine_presentation();
+        let player = player_state::PlayerState::new(1);
+        let reset = MenuAction::SettingsResetOption(SettingId::GuiScale);
+        assert!(
+            client_ui::test_support::draw_menu_actions(&player, &mut presentation, &menu.view())
+                .contains(&reset)
+        );
+        menu.activate(reset);
+        assert_eq!(menu.gui_scale_preference(), None);
+        assert!(
+            !client_ui::test_support::draw_menu_actions(&player, &mut presentation, &menu.view())
+                .contains(&reset)
+        );
+    }
 }
 
 #[test]
@@ -220,4 +225,34 @@ fn join_request_keeps_keyboard_focus_until_dismissed() {
     menu.activate(MenuAction::JoinRequest(false));
     assert!(menu.focus_settings_search());
     assert_eq!(menu.view().field, Some(MenuField::SettingsQuery));
+}
+
+#[test]
+fn settings_search_shortcut_leaves_the_picker_open() {
+    let mut menu = MenuRuntime::new(true, 2, "Player".into());
+    menu.activate(MenuAction::Navigate(MenuScreen::Settings));
+    let index = launcher::menu::settings_options::SettingId::Vsync.index() as u16;
+    menu.activate(MenuAction::SettingsDropdown(index));
+    assert!(!menu.focus_settings_search());
+    assert_eq!(menu.view().settings.dropdown, Some(index));
+    assert_ne!(menu.view().field, Some(MenuField::SettingsQuery));
+}
+
+#[test]
+fn settings_search_shortcut_leaves_standalone_sign_in_focused() {
+    let mut menu = MenuRuntime::new(true, 2, "Player".into());
+    menu.activate(MenuAction::Navigate(MenuScreen::Settings));
+    menu.activate(MenuAction::SettingsSection(
+        SettingSection::Account.definition().index,
+    ));
+    menu.apply_control_auth(launcher::menu::auth::AuthState::AwaitingCode {
+        uri: "https://example.org".into(),
+        code: "TEST".into(),
+    });
+    assert!(menu.view().sign_in_prompt_open());
+    assert_eq!(menu.view().dialog, None);
+    assert!(!menu.focus_settings_search());
+    menu.edit_text("hidden");
+    assert!(menu.view().settings_query.is_empty());
+    assert_eq!(menu.view().focused_action, Some(MenuAction::OpenSignInLink));
 }

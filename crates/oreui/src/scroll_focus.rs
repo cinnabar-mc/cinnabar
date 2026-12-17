@@ -1,7 +1,10 @@
 //! Focus reveals a control once, preserving later wheel movement.
 
 use super::paint::Canvas;
-use launcher::menu::{MenuAction, MenuView};
+use launcher::menu::{
+    MenuAction, MenuView,
+    settings_options::{SettingId, SettingKind},
+};
 use launcher::shader_options::Action as ShaderOptionsAction;
 use ui_engine::{engine::rect, menu_scroll::MenuScrolls};
 
@@ -81,18 +84,26 @@ pub(super) fn reveal_action(
     };
     let min = bounds.min();
     let max = bounds.max();
-    let top = if matches!(action, MenuAction::SettingsFavorite(_))
+    let (top, bottom) = if let MenuAction::SettingsFavorite(id) = action
         && view
             .settings
             .control_activation
             .and_then(|(link, _)| link.settings_destination())
             .is_some_and(|(_, target)| target == action)
     {
-        min.y().max(max.y() - area.viewport.height())
+        let overflow = (bounds.height() - area.viewport.height()).max(0.0);
+        if matches!(id.definition().kind, SettingKind::Toggle)
+            || id == SettingId::FullScreen
+            || id == SettingId::Vsync && view.vsync_override.is_some()
+        {
+            (min.y() + overflow * 0.5, max.y() - overflow * 0.5)
+        } else {
+            (min.y() + overflow, max.y())
+        }
     } else {
-        min.y()
+        (min.y(), max.y())
     };
-    let Ok(unscrolled) = rect(min.x(), top + area.offset, max.x(), max.y() + area.offset) else {
+    let Ok(unscrolled) = rect(min.x(), top + area.offset, max.x(), bottom + area.offset) else {
         return false;
     };
     let offset = scrolls.reveal_focus(

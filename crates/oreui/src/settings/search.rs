@@ -9,7 +9,7 @@ use super::{Content, sections, services};
 use launcher::menu::{
     MenuAction, MenuField, MenuView,
     settings_options::{
-        COMMAND_MACRO_COUNT, SETTINGS_OPTIONS, SettingId, SettingsOptions,
+        COMMAND_MACRO_COUNT, SETTINGS_OPTIONS, SettingId,
         layout::{SettingPanel, SettingsFilter},
         macro_row_index, macro_title,
     },
@@ -212,7 +212,6 @@ pub(super) fn results(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
         breadcrumb(content, panel, MenuAction::SettingsLocate(panel, id))?;
         content.option(id)?;
     }
-    let defaults = SettingsOptions::default();
     for section in SECTION_DEFINITIONS.iter().filter(|section| {
         filter != SettingsFilter::Favorites
             && section.tab_title.is_some()
@@ -236,15 +235,13 @@ pub(super) fn results(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
         };
         let options = &content.view.settings_options;
         for (index, key) in sections::binding_rows(panel == SettingPanel::Controller) {
-            if filter == SettingsFilter::Modified
-                && options.key_control(index) == defaults.key_control(index)
-            {
+            if filter == SettingsFilter::Modified && !options.key_modified(index) {
                 continue;
             }
             if matches(&terms, &format!("{title} {}", content.word(key))) {
                 found = true;
                 breadcrumb(content, panel, MenuAction::SettingsLocateKey(index as u16))?;
-                sections::binding(content, &defaults, index, key)?;
+                sections::binding(content, index, key)?;
             }
         }
         if panel == SettingPanel::Keyboard {

@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::test_support::settings_view;
-use launcher::menu::settings_options::{KEY_BINDINGS, SettingId};
+use launcher::menu::settings_options::{KEY_BINDINGS, SettingId, SettingsOptions};
 use std::collections::HashMap;
 
 /// Paints a full settings screen with translated labels, retaining all published controls.
@@ -376,5 +376,100 @@ fn jump_reveals_the_bottom_of_a_modified_slider() {
             .unwrap()
             .1;
         assert!(reset.max().y() - scrolls.offsets()[&key] <= 400.01);
+    });
+}
+
+#[test]
+fn modified_bindings_include_removed_secondary_keys() {
+    use launcher::menu::settings_options::BindingId;
+    let mut view = settings_view("keyboard_and_mouse_forced_index");
+    for id in [BindingId::Chat, BindingId::Sneak, BindingId::Sprint] {
+        let index = id.row(false).unwrap();
+        let options = std::sync::Arc::make_mut(&mut view.settings_options);
+        let primary = options.key_control(index).unwrap();
+        assert!(options.remap(index, primary));
+        let reset = MenuAction::SettingsResetKey(index as u16);
+        view.settings.filter = SettingsFilter::Modified;
+        assert!(
+            rendered_actions(&view, &|_| None).contains(&reset),
+            "{id:?}"
+        );
+        view.settings.filter = SettingsFilter::All;
+        assert!(rendered_actions(&view, &|_| None).contains(&reset));
+        assert!(std::sync::Arc::make_mut(&mut view.settings_options).reset_key(index));
+        assert!(!rendered_actions(&view, &|_| None).contains(&reset));
+    }
+}
+
+#[test]
+fn modified_bindings_exclude_global_controller_swaps() {
+    let mut view = settings_view("video_forced_index");
+    view.settings.filter = SettingsFilter::Modified;
+    for id in [
+        SettingId::SwapGamepadAbButtons,
+        SettingId::SwapGamepadXyButtons,
+    ] {
+        assert!(std::sync::Arc::make_mut(&mut view.settings_options).set(id.index(), 1));
+        let actions = rendered_actions(&view, &|_| None);
+        assert!(actions.contains(&MenuAction::SettingsResetOption(id)));
+        assert!(!actions.iter().any(|action| matches!(
+            action,
+            MenuAction::SettingsKey(_) | MenuAction::SettingsResetKey(_)
+        )));
+    }
+    let index = launcher::menu::settings_options::BindingId::Jump
+        .row(true)
+        .unwrap();
+    let reset = MenuAction::SettingsResetKey(index as u16);
+    let options = std::sync::Arc::make_mut(&mut view.settings_options);
+    let original = SettingsOptions::default().key_control(index).unwrap();
+    assert_ne!(options.key_control(index), Some(original));
+    assert!(options.remap(index, original));
+    assert!(rendered_actions(&view, &|_| None).contains(&reset));
+    assert!(std::sync::Arc::make_mut(&mut view.settings_options).reset_key(index));
+    assert!(!rendered_actions(&view, &|_| None).contains(&reset));
+}
+
+#[test]
+fn compact_jump_keeps_the_switch_in_view_when_help_wraps() {
+    use super::super::{State, draw, page_key};
+    use launcher::menu::settings_options::layout::VideoTab;
+    let mut state = State::default();
+    let mut scrolls = ui_engine::menu_scroll::MenuScrolls::default();
+    let mut view = settings_view("video_forced_index");
+    view.settings.video_tab = VideoTab::Performance;
+    let id = SettingId::RenderScaleSharpen;
+    view.settings.record_activation(
+        MenuAction::SettingsLocate(SettingPanel::VideoPerformance, id),
+        false,
+    );
+    let key = page_key(&view, SettingSection::Video);
+    crate::review_tests::paint(HashMap::new(), |canvas| {
+        let focus = state.prepare(canvas, &view, &mut scrolls, SettingSection::Video);
+        canvas
+            .with_scale(1.5, |canvas| {
+                draw(canvas, &view, [480.0, 384.0], &|_| None, None, &mut state)
+            })
+            .unwrap();
+        assert!(crate::scroll_focus::reveal_action(
+            canvas,
+            &mut scrolls,
+            &view,
+            focus
+        ));
+        let viewport = canvas
+            .scrolls
+            .iter()
+            .find(|area| area.key == key)
+            .unwrap()
+            .viewport;
+        let row = canvas.focus_hits.iter().find(|(a, _)| {
+            matches!(a, MenuAction::SettingsOption(i, _) if usize::from(*i) == id.index())
+        }).unwrap().1;
+        let switch_y = (row.min().y() + row.max().y()) * 0.5 - scrolls.offsets()[&key];
+        assert!(
+            (viewport.min().y()..=viewport.max().y()).contains(&switch_y),
+            "{switch_y} outside {viewport:?}"
+        );
     });
 }

@@ -8,8 +8,8 @@ use launcher::menu::{
     MenuAction, MenuField,
     settings_options::{
         COMMAND_MACRO_COUNT, EXTRA_GAMEPAD, EXTRA_KEYS, GAMEPAD_BINDINGS, GAMEPAD_OFFSET,
-        KEY_BINDINGS, SettingsGroup, SettingsOptions, key_name, layout::SettingPanel,
-        macro_message, macro_row, macro_row_index, macro_title,
+        KEY_BINDINGS, SettingsGroup, key_name, layout::SettingPanel, macro_message, macro_row,
+        macro_row_index, macro_title,
     },
     settings_support::{SupportAction, SupportDialog, SupportLink},
 };
@@ -402,9 +402,8 @@ pub(super) fn binding_rows(gamepad: bool) -> impl Iterator<Item = (usize, &'stat
 }
 
 fn bindings(content: &mut Content<'_, '_>, gamepad: bool) -> Result<(), PaintError> {
-    let defaults = SettingsOptions::default();
     for (index, label) in binding_rows(gamepad) {
-        binding(content, &defaults, index, label)?;
+        binding(content, index, label)?;
     }
     Ok(())
 }
@@ -412,14 +411,13 @@ fn bindings(content: &mut Content<'_, '_>, gamepad: bool) -> Result<(), PaintErr
 /// Draws one binding with its existing capture and reset actions.
 pub(super) fn binding(
     content: &mut Content<'_, '_>,
-    defaults: &SettingsOptions,
     index: usize,
     key: &str,
 ) -> Result<(), PaintError> {
     let action = MenuAction::SettingsKey(index as u16);
     let capturing = content.view.settings.key_remap == Some(index as u16);
     let control = content.view.settings_options.key_control(index);
-    let changed = control != defaults.key_control(index);
+    let changed = content.view.settings_options.key_modified(index);
     let title = content.word(key);
     let [left, right] = content.inset();
     let field_width = ((right - left) * 0.5).min(content.canvas.r(24.0));
