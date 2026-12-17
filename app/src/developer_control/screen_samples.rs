@@ -17,7 +17,7 @@ const TIMEOUT: Duration = Duration::from_secs(8);
 #[derive(Resource)]
 pub(super) struct ScreenSamples {
     reply: Reply,
-    started: Instant,
+    pub(super) deadline: Instant,
     session: u64,
     start_tick: u64,
     end_tick: u64,
@@ -91,7 +91,7 @@ fn prepare(
     let (sender, receiver) = crossbeam_channel::bounded(MAX_PENDING);
     Ok(ScreenSamples {
         reply,
-        started: Instant::now(),
+        deadline: Instant::now() + TIMEOUT,
         session,
         start_tick,
         end_tick,
@@ -131,12 +131,15 @@ impl ScreenSamples {
         frame_count: u32,
         world: &mut World,
     ) -> Result<Option<Value>, String> {
-        if tick < self.start_tick {
-            return Err("movement session changed during screen sampling".into());
-        }
         for (index, result) in self.receiver.try_iter() {
             self.frames[index].dominant_rgb = Some(result?);
             self.pending -= 1;
+        }
+        if Instant::now() >= self.deadline {
+            return Err(format!(
+                "screen sampling timed out at tick {tick} (end {}, {} readbacks pending)",
+                self.end_tick, self.pending,
+            ));
         }
         let capture_frame = self.frames.last().is_none_or(|last| {
             last.client_tick <= self.end_tick
@@ -150,18 +153,12 @@ impl ScreenSamples {
                 "frames": self.frames,
             })));
         }
-        if self.started.elapsed() >= TIMEOUT {
-            return Err(format!(
-                "screen sampling timed out at tick {tick} (end {}, {} readbacks pending)",
-                self.end_tick, self.pending,
-            ));
-        }
         if capture_frame {
-            if self
+            let previous_tick = self
                 .frames
                 .last()
-                .is_some_and(|last| tick < last.client_tick)
-            {
+                .map_or(self.start_tick, |last| last.client_tick);
+            if tick < previous_tick {
                 return Err("movement tick went backwards during screen sampling".into());
             }
             if !crate::hud_tools::has_offscreen_target(world) {

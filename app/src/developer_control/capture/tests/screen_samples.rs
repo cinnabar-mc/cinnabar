@@ -1,12 +1,15 @@
 use bevy::{prelude::*, render::view::screenshot::Screenshot};
 use client_interaction::movement::MovementTicker;
 use developer_control::{
+    client::Controller,
     protocol::{Command, InputCommand},
-    server::{Pending, Reply},
+    server::{ControlServer, Pending, Reply},
 };
 
 use super::{Outcome, capture_app, deliver, deliver_image, red_image, run_frame};
-use crate::developer_control::{dispatch_pending, input};
+use crate::developer_control::{
+    configure_dispatch, dispatch_pending, input, screen_samples::ScreenSamples,
+};
 
 fn hidden_capture_app() -> App {
     let mut app = capture_app();
@@ -32,18 +35,22 @@ fn hidden_capture_app() -> App {
     app
 }
 
+fn sample_command(ticks: u32, input: Option<InputCommand>) -> Command {
+    Command::SampleScreen {
+        rect: [50, 0, 100, 100],
+        min_delta: 8,
+        ticks,
+        input,
+    }
+}
+
 fn start_screen_samples(
     app: &mut App,
     ticks: u32,
     input: Option<InputCommand>,
 ) -> crossbeam_channel::Receiver<Outcome> {
     let (reply, outcome) = Reply::channel();
-    let command = Command::SampleScreen {
-        rect: [50, 0, 100, 100],
-        min_delta: 8,
-        ticks,
-        input,
-    };
+    let command = sample_command(ticks, input);
     dispatch_pending(app.world_mut(), vec![Pending { command, reply }]);
     outcome
 }
@@ -58,11 +65,29 @@ fn attack_tap() -> InputCommand {
 
 #[test]
 fn screen_samples_keep_the_input_frame_when_movement_passes_the_end_tick() {
-    for next_tick in [42, 41] {
+    for next_tick in [42, 41, 39] {
+        let dir = tempfile::tempdir().unwrap();
+        let endpoint = dir.path().join("endpoint.json");
         let mut app = hidden_capture_app();
+        configure_dispatch(&mut app, ControlServer::start(&endpoint).unwrap());
         run_frame(&mut app, 40);
-        let outcome = start_screen_samples(&mut app, 1, Some(attack_tap()));
-        let frame = run_frame(&mut app, 42);
+        app.add_systems(Update, |mut movement: ResMut<MovementTicker>| {
+            if movement.completed_tick() == 40 {
+                movement.snap_non_authoritative_anchor(42, [0.0; 3]);
+            }
+        });
+        let mut controller = Controller::connect(&endpoint).unwrap();
+        let outcome = std::thread::spawn(move || {
+            controller.call(
+                &sample_command(1, Some(attack_tap())),
+                test_time::DEFAULT_TIMEOUT,
+            )
+        });
+        let mut frame = 0;
+        test_time::eventually("sample_screen reaches the game loop", || {
+            frame = run_frame(&mut app, 40);
+            app.world().contains_resource::<ScreenSamples>()
+        });
         assert!(
             app.world()
                 .resource::<ButtonInput<MouseButton>>()
@@ -79,7 +104,7 @@ fn screen_samples_keep_the_input_frame_when_movement_passes_the_end_tick() {
                 .just_released(MouseButton::Left)
         );
         assert_eq!(
-            outcome.try_recv().unwrap().unwrap(),
+            outcome.join().unwrap().unwrap(),
             serde_json::json!({
                 "start_tick": 40,
                 "end_tick": 41,
@@ -106,11 +131,13 @@ fn screen_samples_keep_exact_counts_with_late_readbacks_after_a_tick_rewind() {
     });
     run_frame(&mut app, 49);
     assert!(outcome.is_empty());
-    app.world_mut()
-        .resource_mut::<MovementTicker>()
-        .snap_non_authoritative_anchor(47, [0.0; 3]);
-    app.update();
-    assert!(outcome.is_empty());
+    for tick in [47, 39] {
+        app.world_mut()
+            .resource_mut::<MovementTicker>()
+            .snap_non_authoritative_anchor(tick, [0.0; 3]);
+        app.update();
+        assert!(outcome.is_empty());
+    }
 
     let mut screenshots = app.world_mut().query_filtered::<Entity, With<Screenshot>>();
     let entities: Vec<_> = screenshots.iter(app.world()).collect();
@@ -143,18 +170,46 @@ fn screen_samples_keep_exact_counts_with_late_readbacks_after_a_tick_rewind() {
 
 #[test]
 fn screen_samples_reject_a_tick_rewind_while_still_capturing() {
-    let mut app = hidden_capture_app();
-    run_frame(&mut app, 40);
-    let outcome = start_screen_samples(&mut app, 8, None);
-    run_frame(&mut app, 44);
-    app.world_mut()
-        .resource_mut::<MovementTicker>()
-        .snap_non_authoritative_anchor(43, [0.0; 3]);
-    app.update();
-    assert_eq!(
-        outcome.try_recv().unwrap(),
-        Err("movement tick went backwards during screen sampling".into())
-    );
+    for (first_frame, tick) in [(None, 39), (Some(44), 43)] {
+        let mut app = hidden_capture_app();
+        run_frame(&mut app, 40);
+        let outcome = start_screen_samples(&mut app, 8, None);
+        if let Some(previous_tick) = first_frame {
+            run_frame(&mut app, previous_tick);
+        }
+        app.world_mut()
+            .resource_mut::<MovementTicker>()
+            .snap_non_authoritative_anchor(tick, [0.0; 3]);
+        app.update();
+        assert_eq!(
+            outcome.try_recv().unwrap(),
+            Err("movement tick went backwards during screen sampling".into())
+        );
+    }
+}
+
+#[test]
+fn screen_samples_time_out_with_a_missing_or_late_final_readback() {
+    for late_readback in [false, true] {
+        let mut app = hidden_capture_app();
+        run_frame(&mut app, 40);
+        let outcome = start_screen_samples(&mut app, 1, None);
+        let frame = run_frame(&mut app, 41);
+        run_frame(&mut app, 42);
+        assert!(outcome.is_empty());
+        app.world_mut().resource_mut::<ScreenSamples>().deadline = std::time::Instant::now();
+        if late_readback {
+            deliver(&mut app, frame);
+        }
+        app.update();
+        assert!(
+            outcome
+                .try_recv()
+                .unwrap()
+                .unwrap_err()
+                .contains("screen sampling timed out")
+        );
+    }
 }
 
 #[test]

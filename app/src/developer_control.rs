@@ -110,10 +110,14 @@ pub(crate) fn configure(app: &mut App) {
         }
     };
     info!("developer control listening; endpoint {}", path.display());
-    app.insert_resource(Control { server });
     input::configure(app);
     camera::configure(app);
     capture::configure(app);
+    configure_dispatch(app, server);
+}
+
+fn configure_dispatch(app: &mut App, server: ControlServer) {
+    app.insert_resource(Control { server });
     state::configure(app);
     app.add_systems(First, dispatch);
 }
