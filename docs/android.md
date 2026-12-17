@@ -2,7 +2,7 @@
 
 The Android client is the desktop client built for arm64-v8a Android 8+ devices.
 Auto considers Vulkan first and also supports OpenGL ES 3.2. Select **GLES** in
-**Settings → Video → Graphics API** and restart to request it explicitly. GLES requires
+**Settings → Video → Display → Advanced → Graphics API** and restart to request it explicitly. GLES requires
 `GL_OES_texture_view` or `GL_EXT_texture_view` plus sufficient vertex and fragment storage.
 The APK cannot express that choice of drivers as a single install requirement. Startup
 checks the available drivers and reports an error if neither can run the renderer.

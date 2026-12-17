@@ -61,3 +61,42 @@ fn category_search_shortcuts_retarget_focus_before_results_disappear() {
         assert!(!menu.settings_dirty);
     }
 }
+
+#[test]
+fn search_shortcut_pin_locate_and_reset_use_one_live_value() {
+    use launcher::menu::settings_options::{
+        SettingId,
+        layout::{SettingPanel, SettingsFilter, VideoTab},
+    };
+    let mut menu = MenuRuntime::new(true, 2, "Player".into());
+    assert!(!menu.focus_settings_search());
+    menu.activate(MenuAction::Navigate(MenuScreen::Settings));
+    assert!(menu.focus_settings_search());
+    menu.edit_text("brightness");
+    let id = SettingId::Gamma;
+    menu.settings_apply = false;
+    menu.activate(MenuAction::SettingsFavorite(id));
+    assert!(menu.settings_dirty && !menu.settings_apply);
+    menu.activate(MenuAction::SettingsFilter(SettingsFilter::Favorites));
+    menu.activate(MenuAction::SettingsOption(id.index() as u16, 75));
+    menu.activate_from_input(MenuAction::SettingsLocate(SettingPanel::VideoGraphics, id));
+    let view = menu.view();
+    assert_eq!(
+        view.settings.section,
+        SettingSection::Video.definition().index
+    );
+    assert_eq!(view.settings.video_tab, VideoTab::Graphics);
+    assert_eq!(view.settings.filter, SettingsFilter::All);
+    assert!(view.settings_query.is_empty());
+    assert_eq!(view.settings_options.value(id), 75);
+    menu.activate(MenuAction::SettingsResetOption(id));
+    assert!(!menu.view().settings_options.modified(id));
+    assert!(menu.view().settings_options.favorite(id));
+    menu.activate(MenuAction::SettingsSection(
+        SettingSection::Sound.definition().index,
+    ));
+    menu.activate(MenuAction::SettingsSection(
+        SettingSection::Video.definition().index,
+    ));
+    assert_eq!(menu.view().settings.video_tab, VideoTab::Graphics);
+}

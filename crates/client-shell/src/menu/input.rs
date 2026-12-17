@@ -862,6 +862,9 @@ pub fn drive_menu_input(
         ) {
             menu.input_mode = MenuInputMode::Keyboard;
         }
+        if input.key_code == KeyCode::KeyF && modifiers.shortcut() && menu.focus_settings_search() {
+            continue;
+        }
         // Caret and deletion keys come first: Backspace and Delete carry control
         // text that the shortcut guard below would otherwise swallow.
         if menu.edit_key(input.key_code, modifiers.shift(), modifiers.shortcut()) {

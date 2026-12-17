@@ -3,7 +3,6 @@
 use super::super::theme::{self, BODY, CAPTION, EDGE, NEUTRAL80, TEXT, TEXT_DIMMER};
 use super::super::widgets::{self, Interaction};
 use super::{Content, button};
-use launcher::menu::settings_options::SettingId;
 use launcher::menu::settings_sections::SettingSection;
 use launcher::menu::{
     MenuAction, MenuField,
@@ -26,6 +25,10 @@ pub(super) fn draw(
     match section {
         SettingSection::Accessibility => accessibility(content),
         SettingSection::Video => video(content),
+        SettingSection::Appearance => {
+            content.heading("Appearance", "")?;
+            options(content, SettingPanel::Appearance)
+        }
         SettingSection::Shaders => super::renderer::shaders(content),
         SettingSection::Sound => audio(content),
         SettingSection::KeyboardAndMouse => keyboard(content),
@@ -75,47 +78,64 @@ fn accessibility(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
 }
 
 fn video(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
-    content.heading("menu.video.tab.title", "menu.video.tab.description")?;
-    super::presets::draw(content)?;
-    options(content, SettingPanel::VideoBackend)?;
-    content.heading(
-        "menu.video.group.general",
-        "menu.video.group.general.description",
-    )?;
-    options(content, SettingPanel::VideoGeneral)?;
-    content.heading(
-        "menu.video.group.performance",
-        "menu.video.group.performance.description",
-    )?;
-    super::renderer::draw(content)?;
-    options(content, SettingPanel::VideoPerformance)?;
-    let graphics = if content.view.settings_options.value(SettingId::GraphicsMode) == 0 {
-        "options.graphicsModeOptions.simple"
-    } else {
-        "options.graphicsModeOptions.fancy"
-    };
-    content.heading(graphics, "")?;
+    use launcher::menu::settings_options::layout::VideoTab;
+    let tab = content.view.settings.video_tab;
+    if tab == VideoTab::Overview {
+        super::presets::draw(content)?;
+    }
+    if tab == VideoTab::Graphics {
+        super::renderer::draw(content)?;
+    }
+    for &panel in SettingPanel::ALL
+        .iter()
+        .filter(|panel| panel.video_tab() == Some(tab))
     {
-        content.nested = true;
-        options(content, SettingPanel::VideoGraphics)?;
-        content.nested = false;
+        if !panel
+            .options()
+            .any(|option| content.option_available(option.id))
+        {
+            continue;
+        }
+        if panel == SettingPanel::VideoAdvanced {
+            let expanded = content.view.settings.advanced_graphics;
+            let title = content.word("options.cinnabar.advanced");
+            super::services::action_row_text(
+                content,
+                &title,
+                "",
+                &content.word(if expanded { "Hide" } else { "Show" }),
+                Some(MenuAction::SettingsAdvancedGraphics),
+            )?;
+            if !expanded {
+                continue;
+            }
+        } else {
+            let heading = match panel {
+                SettingPanel::VideoOverview => "Quick settings",
+                SettingPanel::VideoClouds => "Sky & terrain",
+                SettingPanel::VideoCrosshair => "Crosshair & names",
+                SettingPanel::VideoAccessibility => "Motion",
+                SettingPanel::VideoGraphics => "Quality",
+                SettingPanel::VideoDisplay => "Window & refresh rate",
+                SettingPanel::VideoPerformance => "Frame rate & rendering",
+                SettingPanel::VideoCamera => "Perspective",
+                SettingPanel::VideoHud => "Interface",
+                _ => unreachable!(),
+            };
+            content.heading(heading, "")?;
+        }
+        options(content, panel)?;
     }
-    options(content, SettingPanel::VideoClouds)?;
-    content.heading(
-        "menu.video.group.customization",
-        "menu.video.group.customization.description",
-    )?;
-    options(content, SettingPanel::VideoCustomization)?;
-    content.heading(
-        "menu.video.group.accessibility",
-        "menu.video.group.accessibility.description",
-    )?;
-    options(content, SettingPanel::VideoAccessibility)?;
-    if SettingPanel::VideoAdvanced.options().next().is_some() {
-        content.heading("options.cinnabar.advanced", "")?;
-        options(content, SettingPanel::VideoAdvanced)?;
+    if tab == VideoTab::Overview {
+        super::services::action_row(
+            content,
+            "options.video.resetSettings",
+            "Restore Video and Appearance settings to their defaults.",
+            "options.video.resetSettings.buttonLabel",
+            Some(MenuAction::SettingsResetGroup(SettingsGroup::Video)),
+        )?;
     }
-    reset(content, SettingsGroup::Video, "options.video.resetSettings")
+    Ok(())
 }
 
 fn audio(content: &mut Content<'_, '_>) -> Result<(), PaintError> {

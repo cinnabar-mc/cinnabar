@@ -1,6 +1,7 @@
 //! Settings screens at fixed, anonymous states.
 
 use super::*;
+use launcher::menu::settings_options::layout::{SettingsFilter, VideoTab};
 
 /// Opens a settings category by its registered name rather than a copied index.
 pub fn settings(section: &str) -> MenuView {
@@ -16,6 +17,24 @@ pub fn settings(section: &str) -> MenuView {
 /// Global resources while applying and with an empty library, search results, an empty result
 /// and the compact settings viewport.
 pub(super) const SEARCH_STATES: &[State] = &[
+    State {
+        name: "settings-favorites",
+        size: [1280, 800],
+        gui_scale: GUI_SCALE,
+        fixture: || filtered(SettingsFilter::Favorites),
+    },
+    State {
+        name: "settings-modified",
+        size: [1280, 720],
+        gui_scale: GUI_SCALE,
+        fixture: || filtered(SettingsFilter::Modified),
+    },
+    State {
+        name: "settings-search-fps",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || settings_search("fps"),
+    },
     State {
         name: "settings-global-resources-applying",
         size: SIZE,
@@ -174,7 +193,7 @@ fn settings_world_game(cheats: bool) -> Fixture {
 pub(super) const PAGE_STATES: &[State] = &[
     State {
         name: "settings-video-french-page",
-        size: [1280, 2600],
+        size: [1280, 1050],
         gui_scale: GUI_SCALE,
         fixture: settings_video_french,
     },
@@ -209,12 +228,76 @@ pub(super) const PAGE_STATES: &[State] = &[
         fixture: || settings_page(SettingSection::Account, true),
     },
     State {
+        name: "settings-appearance",
+        size: [1280, 800],
+        gui_scale: GUI_SCALE,
+        fixture: || settings_page(SettingSection::Appearance, false),
+    },
+    State {
+        name: "settings-video-display",
+        size: [1280, 720],
+        gui_scale: GUI_SCALE,
+        fixture: || video_tab(VideoTab::Display),
+    },
+    State {
+        name: "settings-video-performance",
+        size: [1280, 800],
+        gui_scale: GUI_SCALE,
+        fixture: || video_tab(VideoTab::Performance),
+    },
+    State {
+        name: "settings-video-camera",
+        size: [1280, 1150],
+        gui_scale: GUI_SCALE,
+        fixture: || video_tab(VideoTab::Camera),
+    },
+    State {
+        name: "settings-video-graphics",
+        size: [1280, 1370],
+        gui_scale: GUI_SCALE,
+        fixture: || video_tab(VideoTab::Graphics),
+    },
+    State {
+        name: "settings-video-hud",
+        size: [1280, 1300],
+        gui_scale: GUI_SCALE,
+        fixture: || video_tab(VideoTab::Hud),
+    },
+    State {
         name: "settings-video-page",
-        size: [1280, 4600],
+        size: [1280, 950],
         gui_scale: GUI_SCALE,
         fixture: || settings_page(SettingSection::Video, false),
     },
 ];
+
+fn filtered(filter: SettingsFilter) -> Fixture {
+    let mut view = settings(SettingSection::Video.definition().name);
+    view.settings.filter = filter;
+    if filter == SettingsFilter::Modified {
+        view.hovered = Some(MenuAction::SettingsResetOption(SettingId::Gamma));
+    }
+    let options = Arc::make_mut(&mut view.settings_options);
+    for id in [
+        SettingId::FieldOfView,
+        SettingId::MaxFramerate,
+        SettingId::MainVolume,
+        SettingId::Gamma,
+    ] {
+        options.toggle_favorite(id);
+    }
+    options.set(SettingId::FieldOfView.index(), 85);
+    options.set(SettingId::MainVolume.index(), 60);
+    options.set(SettingId::Gamma.index(), 75);
+    Fixture::Menu(Box::new(view))
+}
+
+fn video_tab(tab: VideoTab) -> Fixture {
+    let mut view = settings(SettingSection::Video.definition().name);
+    view.settings.video_tab = tab;
+    view.settings.advanced_graphics = tab == VideoTab::Display;
+    Fixture::Menu(Box::new(view))
+}
 
 /// Shows French video labels and help text with their accented glyphs.
 fn settings_video_french() -> Fixture {
@@ -306,6 +389,7 @@ pub(super) fn settings_gui_scale() -> Fixture {
 /// Focuses the occlusion toggle at its saved value in the Video settings viewport.
 pub(super) fn settings_video_culling(enabled: bool) -> Fixture {
     let mut view = settings("video_forced_index");
+    view.settings.video_tab = VideoTab::Performance;
     Arc::make_mut(&mut view.settings_options)
         .set(SettingId::ChunkOcclusionCulling.index(), i32::from(enabled));
     view.focused_action = Some(MenuAction::SettingsOption(

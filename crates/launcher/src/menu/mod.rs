@@ -176,6 +176,14 @@ pub enum MenuAction {
     ClearSettingsSearch,
     /// Opens a matching category and clears its search query.
     SettingsSearchSection(u8),
+    SettingsTab(settings_options::layout::VideoTab),
+    SettingsFilter(settings_options::layout::SettingsFilter),
+    SettingsFavorite(settings_options::SettingId),
+    SettingsResetOption(settings_options::SettingId),
+    SettingsLocate(
+        settings_options::layout::SettingPanel,
+        settings_options::SettingId,
+    ),
     AddSave,
     AddSaveConnect,
     AddBack,

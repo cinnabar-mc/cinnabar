@@ -25,16 +25,30 @@ impl SettingsOptions {
     pub fn reset_group(&mut self, group: SettingsGroup) -> bool {
         let mut changed = false;
         for option in group.options() {
-            if matches!(
-                option.id,
-                SettingId::RenderDistance | SettingId::RenderResolution
-            ) {
-                changed |= self.values.remove(option.name).is_some();
-            } else {
-                changed |= self.set(option.id.index(), option.default);
-            }
+            changed |= self.reset_one(option.id);
         }
         changed
+    }
+
+    pub fn reset_one(&mut self, id: SettingId) -> bool {
+        if matches!(id, SettingId::RenderDistance | SettingId::RenderResolution) {
+            self.values.remove(id.name()).is_some()
+        } else {
+            self.set(id.index(), id.definition().default)
+        }
+    }
+
+    pub fn modified(&self, id: SettingId) -> bool {
+        if matches!(id, SettingId::RenderDistance | SettingId::RenderResolution) {
+            return self.values.contains_key(id.name());
+        }
+        let default = self.option_default(&id.definition());
+        let default = if id == SettingId::Msaa {
+            self.anti_aliasing_support.select(default as u32) as i32
+        } else {
+            default
+        };
+        self.value(id) != default
     }
 }
 
@@ -56,6 +70,36 @@ mod tests {
         };
         assert!(options.set(index, value));
         value
+    }
+
+    #[test]
+    fn single_reset_preserves_other_values_and_pins_across_reload() {
+        let mut options =
+            SettingsOptions::decode(br#"{"favorites":["gamma","removed_setting"]}"#).unwrap();
+        assert!(options.favorite(SettingId::Gamma));
+        assert_eq!(options.favorites.len(), 1);
+        options.toggle_favorite(SettingId::GuiScale);
+        let retained = change(&mut options, SettingId::FieldOfView);
+        for id in [
+            SettingId::Gamma,
+            SettingId::RenderDistance,
+            SettingId::RenderResolution,
+        ] {
+            assert!(!options.modified(id));
+            change(&mut options, id);
+            assert!(options.modified(id));
+            assert!(options.reset_one(id));
+            assert!(!options.modified(id));
+        }
+        let loaded = SettingsOptions::decode(&serde_json::to_vec(&options).unwrap()).unwrap();
+        assert!(loaded.favorite(SettingId::Gamma));
+        assert!(loaded.favorite(SettingId::GuiScale));
+        assert_eq!(loaded.value(SettingId::FieldOfView), retained);
+        assert!(
+            !SettingsOptions::decode(b"{}")
+                .unwrap()
+                .favorite(SettingId::Gamma)
+        );
     }
 
     #[test]

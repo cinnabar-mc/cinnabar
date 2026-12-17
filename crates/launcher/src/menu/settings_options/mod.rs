@@ -87,6 +87,8 @@ pub struct SettingsOptions {
     #[serde(default = "persistence::legacy_schema")]
     schema: u32,
     values: BTreeMap<String, i32>,
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    favorites: std::collections::BTreeSet<String>,
     /// Increments on Graphics API selections so choosing Auto can reset crash recovery.
     graphics_api_revision: u64,
     #[serde(skip)]
@@ -111,6 +113,7 @@ impl Default for SettingsOptions {
         Self {
             schema: SETTINGS_SCHEMA,
             values: BTreeMap::new(),
+            favorites: Default::default(),
             graphics_api_revision: 0,
             anti_aliasing_support: ui::AntiAliasingSupport::default(),
             render_distance_defaults: ui::RenderDistanceDefaults::default(),
@@ -126,6 +129,15 @@ impl Default for SettingsOptions {
 }
 
 impl SettingsOptions {
+    pub fn favorite(&self, id: SettingId) -> bool {
+        self.favorites.contains(id.name())
+    }
+    pub fn toggle_favorite(&mut self, id: SettingId) {
+        if !self.favorites.remove(id.name()) {
+            self.favorites.insert(id.name().into());
+        }
+    }
+
     /// Captures an option's stored choice without resolving runtime defaults or device limits.
     pub fn option_preference(&self, index: usize) -> Option<OptionPreference> {
         let option = SETTINGS_OPTIONS.get(index)?;

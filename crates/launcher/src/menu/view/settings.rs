@@ -5,6 +5,8 @@ use crate::menu::settings_options::SettingId;
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SettingsInteraction {
     pub section: u8,
+    pub video_tab: crate::menu::settings_options::layout::VideoTab,
+    pub filter: crate::menu::settings_options::layout::SettingsFilter,
     pub dropdown: Option<u16>,
     /// Last interactive activation and its monotonic input revision.
     pub control_activation: Option<(MenuAction, u64)>,

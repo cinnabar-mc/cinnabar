@@ -46,6 +46,7 @@ pub(super) const STATES: &[State] = &[
 fn settings_video_bedrock_hotbar() -> Fixture {
     let id = SettingId::CinnabarBedrockHotbar;
     let mut view = settings("video_forced_index");
+    view.settings.video_tab = launcher::menu::settings_options::layout::VideoTab::Hud;
     Arc::make_mut(&mut view.settings_options).set(id.index(), 1);
     view.focused_action = Some(MenuAction::SettingsOption(id.index() as u16, 0));
     Fixture::Menu(Box::new(view))

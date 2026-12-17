@@ -38,7 +38,7 @@ fn mods_follow_resource_packs_in_the_same_group() {
     let position = |section: &str| TABS.iter().position(|tab| tab.section == section).unwrap();
     let packs = position("global_texture_pack_forced_index");
     let mods = position(launcher::mods::SECTION);
-    assert_eq!(mods, packs + 2);
+    assert_eq!(mods, packs + 1);
     assert!(TABS[mods].group.is_none());
     assert_ne!(section_index(launcher::mods::SECTION), 0);
 }
@@ -71,6 +71,7 @@ fn category_group_divider_has_two_full_width_edges_and_its_own_flow_slot() {
     assert_eq!(
         solids(&nodes),
         [
+            ([20.0, 100.0, 300.0, 146.0], theme::BORDER),
             ([20.0, 146.0, 300.0, 148.0], [0, 0, 0, 102]),
             ([20.0, 148.0, 300.0, 150.0], [255, 255, 255, 26]),
         ]
@@ -170,7 +171,7 @@ fn category_bevels_follow_selection_hover_and_press() {
         let mut edge = 0.0;
         let (_, hits, nodes) = paint(HashMap::new(), |canvas| {
             edge = canvas.r(EDGE);
-            draw(canvas, &view, [20.0, 20.0, 420.0, 720.0], &|_| None, None).unwrap();
+            draw(canvas, &view, [20.0, 20.0, 420.0, 1800.0], &|_| None, None).unwrap();
         });
         let row = hits.iter().find(|(found, _)| *found == action).unwrap().1;
         let [left, top, right, bottom] =
@@ -352,12 +353,12 @@ fn focused_category_outline_stays_clipped_to_its_sidebar_viewport() {
 }
 
 #[test]
-fn account_is_followed_by_resources_without_an_empty_category_row() {
+fn account_is_followed_by_language_without_an_empty_category_row() {
     use crate::review_tests::paint;
     let mut view = MenuView::new(true, "Player".into());
     view.over_world = true;
     let (_, hits, _) = paint(HashMap::new(), |canvas| {
-        draw(canvas, &view, [20.0, 20.0, 420.0, 1100.0], &|_| None, None).unwrap();
+        draw(canvas, &view, [20.0, 20.0, 420.0, 2200.0], &|_| None, None).unwrap();
     });
     let row = |section| {
         hits.iter()
@@ -366,8 +367,8 @@ fn account_is_followed_by_resources_without_an_empty_category_row() {
             .1
     };
     let account = row("account_forced_index");
-    let resources = row("global_texture_pack_forced_index");
-    assert_eq!(account.max().y(), resources.min().y());
+    let language = row("language_forced_index");
+    assert_eq!(account.max().y(), language.min().y());
     let actions: Vec<_> = hits
         .iter()
         .filter_map(|(action, _)| match action {
@@ -386,22 +387,15 @@ fn account_is_followed_by_resources_without_an_empty_category_row() {
     assert_eq!(actions, shown);
 }
 
-/// Updates is visible immediately below Accessibility without scrolling.
 #[test]
-fn updates_is_visible_below_accessibility() {
+fn updates_follows_storage_in_system() {
     use launcher::menu::settings_sections::SettingSection;
-    let view = MenuView::new(true, "Player".into());
-    let (_, hits, _) = crate::review_tests::paint(HashMap::new(), |canvas| {
-        draw(canvas, &view, [20.0, 20.0, 420.0, 400.0], &|_| None, None).unwrap();
-    });
-    let updates = SettingSection::Updates.definition().index;
-    assert_ne!(updates, SettingSection::General.definition().index);
+    let updates = at(SettingSection::Updates.definition().name);
     assert_eq!(
-        hits[0].0,
-        MenuAction::SettingsSection(SettingSection::Accessibility.definition().index)
+        updates,
+        at(SettingSection::StorageManagement.definition().name) + 1
     );
-    assert_eq!(hits[1].0, MenuAction::SettingsSection(updates));
-    assert_eq!(hits[0].1.max().y(), hits[1].1.min().y());
+    assert!(TABS[updates].group.is_none());
 }
 
 /// The final tab remains fully clickable after scrolling to the sidebar's end.

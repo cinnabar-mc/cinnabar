@@ -9,9 +9,10 @@ use {
 /// Omits the Advanced heading when the Video section has no advanced rows.
 #[test]
 fn video_section_omits_an_empty_advanced_heading() {
-    let view = MenuView::new(true, "Player".into());
+    let mut view = MenuView::new(true, "Player".into());
+    view.settings.video_tab = launcher::menu::settings_options::layout::VideoTab::Display;
     for width in [400.0, 800.0] {
-        let (_, _, nodes) = paint(HashMap::new(), |canvas| {
+        let (_, hits, _) = paint(HashMap::new(), |canvas| {
             let mut content = Content {
                 canvas,
                 view: &view,
@@ -23,18 +24,18 @@ fn video_section_omits_an_empty_advanced_heading() {
             };
             sections::draw(&mut content, SettingSection::Video).unwrap();
         });
-        let advanced = nodes.iter().any(|node| match node.visual() {
-            ui::UiVisual::Text { layout, .. } => layout
-                .glyphs()
-                .iter()
-                .map(|glyph| glyph.codepoint)
-                .collect::<String>()
-                .eq_ignore_ascii_case("Advanced"),
-            _ => false,
-        });
         assert_eq!(
-            advanced,
-            SettingPanel::VideoAdvanced.options().next().is_some()
+            hits.iter()
+                .any(|(action, _)| *action == MenuAction::SettingsAdvancedGraphics),
+            launcher::graphics_backend::Platform::current()
+                .backends()
+                .len()
+                >= 2
+        );
+        assert!(
+            !hits
+                .iter()
+                .any(|(action, _)| *action == MenuAction::SettingsFavorite(SettingId::GraphicsApi))
         );
     }
 }
@@ -48,6 +49,7 @@ fn desktop_video_draws_the_borderless_fullscreen_label() {
         ("fr_CA", "Plein écran sans bordure"),
     ] {
         let mut view = MenuView::new(true, "Player".into());
+        view.settings.video_tab = launcher::menu::settings_options::layout::VideoTab::Display;
         assert!(std::sync::Arc::make_mut(&mut view.settings_options).set_language(locale));
         let (_, hits, nodes) = paint(HashMap::new(), |canvas| {
             let mut content = Content {
@@ -322,6 +324,7 @@ fn graphics_group_rows_keep_the_same_horizontal_gutters_as_regular_rows() {
     for graphics in [0, 1] {
         for width in [400.0, 800.0] {
             let mut view = MenuView::new(true, "Player".into());
+            view.settings.video_tab = launcher::menu::settings_options::layout::VideoTab::Graphics;
             std::sync::Arc::make_mut(&mut view.settings_options)
                 .set(index("graphics_mode"), graphics);
             let mut tracks = HashMap::new();
@@ -340,6 +343,7 @@ fn graphics_group_rows_keep_the_same_horizontal_gutters_as_regular_rows() {
                     launcher::menu::settings_sections::SettingSection::Video,
                 )
                 .unwrap();
+                content.option(SettingId::FieldOfView).unwrap();
                 assert_eq!(content.span, [100.0, 100.0 + width]);
                 assert!(!content.nested);
                 tracks.extend(content.canvas.slider_tracks.iter().filter_map(
@@ -365,7 +369,10 @@ fn graphics_group_rows_keep_the_same_horizontal_gutters_as_regular_rows() {
             let regular = tracks[&(index("field_of_view") as u16)];
             assert_eq!(nested.min().x(), regular.min().x());
             assert_eq!(nested.max().x(), regular.max().x());
-            assert_eq!(nested.min().x() - 100.0, 100.0 + width - nested.max().x());
+            assert_eq!(
+                nested.min().x() - 100.0,
+                row("smooth_lighting").max().x() - nested.max().x()
+            );
         }
     }
 }

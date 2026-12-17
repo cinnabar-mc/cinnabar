@@ -9,10 +9,14 @@ use std::collections::HashMap;
 fn actions(query: &str, translate: Translate<'_>) -> Vec<MenuAction> {
     let mut view = settings_view("accessibility_forced_index");
     view.settings_query = query.to_owned();
+    rendered_actions(&view, translate)
+}
+
+fn rendered_actions(view: &MenuView, translate: Translate<'_>) -> Vec<MenuAction> {
     let (_, hits, _) = crate::review_tests::paint(HashMap::new(), |canvas| {
         super::super::draw(
             canvas,
-            &view,
+            view,
             [1280.0, 20000.0],
             translate,
             None,
@@ -120,4 +124,159 @@ fn panel_categories_match_the_controls_rendered_by_each_section() {
             );
         }
     }
+}
+
+#[test]
+fn aliases_link_to_the_detailed_tab_once() {
+    for (query, panel, id) in [
+        ("zoom", SettingPanel::VideoCamera, SettingId::FieldOfView),
+        ("brightness", SettingPanel::VideoGraphics, SettingId::Gamma),
+        (
+            "fps",
+            SettingPanel::VideoPerformance,
+            SettingId::MaxFramerate,
+        ),
+        (
+            "lag",
+            SettingPanel::VideoPerformance,
+            SettingId::RenderDistance,
+        ),
+        (
+            "ui size",
+            SettingPanel::AccessibilityUi,
+            SettingId::GuiScale,
+        ),
+    ] {
+        let actions = actions(query, &|_| None);
+        assert!(
+            actions.contains(&MenuAction::SettingsLocate(panel, id)),
+            "{query}"
+        );
+        assert_eq!(
+            actions
+                .iter()
+                .filter(|action| **action == MenuAction::SettingsFavorite(id))
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn filters_intersect_the_query_and_offer_reset_only_for_edits() {
+    let mut view = settings_view("video_forced_index");
+    let options = std::sync::Arc::make_mut(&mut view.settings_options);
+    options.toggle_favorite(SettingId::Gamma);
+    options.set(SettingId::FieldOfView.index(), 80);
+    view.settings.filter = SettingsFilter::Favorites;
+    let favorites = rendered_actions(&view, &|_| None);
+    assert!(favorites.contains(&MenuAction::SettingsFavorite(SettingId::Gamma)));
+    assert!(!favorites.iter().any(|action| matches!(
+        action,
+        MenuAction::SettingsResetOption(_) | MenuAction::SettingsKey(_)
+    )));
+    view.settings.filter = SettingsFilter::Modified;
+    let modified = rendered_actions(&view, &|_| None);
+    assert!(modified.contains(&MenuAction::SettingsResetOption(SettingId::FieldOfView)));
+    assert!(!modified.contains(&MenuAction::SettingsFavorite(SettingId::Gamma)));
+    view.settings_query = "brightness".into();
+    assert!(
+        !rendered_actions(&view, &|_| None)
+            .iter()
+            .any(|action| matches!(action, MenuAction::SettingsFavorite(_)))
+    );
+}
+
+#[test]
+fn every_available_video_row_can_be_reached_from_its_tab() {
+    use launcher::menu::settings_options::layout::VideoTab;
+    let mut view = settings_view("video_forced_index");
+    view.settings.advanced_graphics = true;
+    for tab in VideoTab::ALL {
+        view.settings.video_tab = tab;
+        let rows = rendered_actions(&view, &|_| None);
+        for other in VideoTab::ALL {
+            assert!(rows.contains(&MenuAction::SettingsTab(other)));
+        }
+        for option in SETTINGS_OPTIONS
+            .iter()
+            .filter(|option| option.section.iter().any(|(p, _)| p.video_tab().is_some()))
+        {
+            if matches!(
+                option.id,
+                SettingId::BorderlessFullscreen | SettingId::GraphicsApi
+            ) {
+                continue;
+            }
+            assert_eq!(
+                rows.contains(&MenuAction::SettingsFavorite(option.id)),
+                option
+                    .section
+                    .iter()
+                    .any(|(p, _)| p.video_tab() == Some(tab)),
+                "{:?} on {tab:?}",
+                option.id
+            );
+        }
+    }
+}
+
+#[test]
+fn settings_jump_reveals_the_row_once_and_restores_each_tab_after_leaving() {
+    use super::super::{State, draw, page_key};
+    use launcher::menu::settings_options::layout::VideoTab;
+    let mut state = State::default();
+    let mut scrolls = ui_engine::menu_scroll::MenuScrolls::default();
+    let mut view = settings_view("video_forced_index");
+    let section = SettingSection::Video;
+    let key = page_key(&view, section);
+    scrolls.begin_frame("settings".to_owned());
+    scrolls.restore_offset(&key, 80.0);
+    crate::review_tests::paint(HashMap::new(), |canvas| {
+        state.prepare(canvas, &view, &mut scrolls, section);
+        view.settings.video_tab = VideoTab::Hud;
+        let hud = page_key(&view, section);
+        let id = SettingId::ShowExactServerPing;
+        view.settings.record_activation(
+            MenuAction::SettingsLocate(SettingPanel::VideoHud, id),
+            false,
+        );
+        let focus = state.prepare(canvas, &view, &mut scrolls, section);
+        draw(canvas, &view, [1280.0, 400.0], &|_| None, None, &mut state).unwrap();
+        assert!(crate::scroll_focus::reveal_action(
+            canvas,
+            &mut scrolls,
+            &view,
+            focus
+        ));
+        let offset = scrolls.offsets()[&hud];
+        assert!(offset > 0.0);
+        assert_eq!(
+            state.prepare(canvas, &view, &mut scrolls, section),
+            view.focused_action
+        );
+        scrolls.begin_frame("home".to_owned());
+        scrolls.begin_frame("settings".to_owned());
+        state.prepare(canvas, &view, &mut scrolls, section);
+        assert_eq!(scrolls.offsets()[&hud], offset);
+        view.settings.video_tab = VideoTab::Overview;
+        state.prepare(canvas, &view, &mut scrolls, section);
+        assert_eq!(scrolls.offsets()[&key], 80.0);
+    });
+}
+
+#[test]
+fn settings_search_ranks_an_exact_label_above_an_alias() {
+    let matches = actions("zoom", &|key| {
+        (key == "options.vsync").then(|| "Zoom".into())
+    });
+    let order: Vec<_> = matches
+        .into_iter()
+        .filter_map(|action| match action {
+            MenuAction::SettingsLocate(_, id) => Some(id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(order.first(), Some(&SettingId::Vsync));
+    assert!(order.contains(&SettingId::FieldOfView));
 }

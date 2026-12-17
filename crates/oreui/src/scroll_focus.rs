@@ -10,18 +10,30 @@ pub(super) fn reveal(
     scrolls: &mut MenuScrolls<MenuAction>,
     view: &MenuView,
 ) -> bool {
-    let target = view
-        .focused_action
-        .and_then(|action| canvas.focus_hits.iter().find(|(found, _)| *found == action));
+    reveal_action(canvas, scrolls, view, view.focused_action)
+}
+
+pub(super) fn reveal_action(
+    canvas: &mut Canvas<'_>,
+    scrolls: &mut MenuScrolls<MenuAction>,
+    view: &MenuView,
+    focused: Option<MenuAction>,
+) -> bool {
+    let target =
+        focused.and_then(|action| canvas.focus_hits.iter().find(|(found, _)| *found == action));
     let Some((action, bounds)) = target else {
-        scrolls.observe_focus(view.focused_action);
+        scrolls.observe_focus(focused);
         return false;
     };
     // Controls outside the scroll view whose columns they share, such as the Shader Pack
     // Settings footer: revealing one would scroll that view to its end.
     let fixed = matches!(
         *action,
-        MenuAction::AddBack | MenuAction::SearchSettings | MenuAction::ClearSettingsSearch
+        MenuAction::AddBack
+            | MenuAction::SettingsTab(_)
+            | MenuAction::SettingsFilter(_)
+            | MenuAction::SearchSettings
+            | MenuAction::ClearSettingsSearch
     ) || (view.screen == launcher::menu::MenuScreen::AddServer
         && matches!(action, MenuAction::AddSave | MenuAction::AddSaveConnect))
         || matches!(action, MenuAction::SettingsDropdown(index) if view.settings.dropdown == Some(*index))
@@ -41,7 +53,7 @@ pub(super) fn reveal(
         .iter()
         .find(|area| centre >= area.viewport.min().x() && centre <= area.viewport.max().x());
     let Some(area) = area.filter(|_| !fixed) else {
-        scrolls.observe_focus(view.focused_action);
+        scrolls.observe_focus(focused);
         return false;
     };
     let min = bounds.min();

@@ -787,6 +787,11 @@ impl MenuRuntime {
             }
             action @ (MenuAction::SettingsScale(_)
             | MenuAction::SearchSettings
+            | MenuAction::SettingsTab(_)
+            | MenuAction::SettingsFavorite(_)
+            | MenuAction::SettingsResetOption(_)
+            | MenuAction::SettingsFilter(_)
+            | MenuAction::SettingsLocate(..)
             | MenuAction::ClearSettingsSearch
             | MenuAction::SettingsFullscreen(_)
             | MenuAction::SettingsOption(..)

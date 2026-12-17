@@ -60,6 +60,9 @@ impl SettingsOptions {
         }
         let mut validated = Self::default();
         for (index, option) in SETTINGS_OPTIONS.iter().enumerate() {
+            if saved.favorite(option.id) {
+                validated.toggle_favorite(option.id);
+            }
             if matches!(option.kind, super::SettingKind::Host) {
                 continue;
             }
