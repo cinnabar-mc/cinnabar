@@ -44,7 +44,7 @@ fn start_screen_samples(
         ticks,
         input,
     };
-    dispatch(app.world_mut(), [Pending { command, reply }]);
+    dispatch(app.world_mut(), vec![Pending { command, reply }]);
     outcome
 }
 

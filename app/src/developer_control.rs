@@ -116,12 +116,12 @@ pub(crate) fn configure(app: &mut App) {
     capture::configure(app);
     state::configure(app);
     app.add_systems(First, |world: &mut World| {
-        let pending: Vec<_> = world.resource::<Control>().server.drain().collect();
+        let pending = world.resource::<Control>().server.drain().collect();
         dispatch(world, pending);
     });
 }
 
-fn dispatch(world: &mut World, pending: impl IntoIterator<Item = Pending>) {
+fn dispatch(world: &mut World, pending: Vec<Pending>) {
     for Pending { command, reply } in pending {
         let outcome = match command {
             Command::Connect {
