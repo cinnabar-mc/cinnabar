@@ -54,6 +54,7 @@ macro_rules! sections {
 
 sections! {
     Accessibility => "accessibility_forced_index", 2, Some("options.accessibility.title"), Some("menu.accessibility.tab.title"), Some(SettingsGroup::Accessibility);
+    Updates => "cinnabar_updates_index", 45, Some("Updates"), Some("Updates"), None;
     General => "general_forced_index", 18, Some("options.generalTitle"), Some("menu.general.tab.title"), None;
     Game => "game_forced_index", 4, Some("createWorldScreen.game.settings"), Some("options.category.game"), None;
     Server => "server_forced_index", 1, Some("Server Settings"), Some("Server Settings"), None;
@@ -71,7 +72,6 @@ sections! {
     Account => "account_forced_index", 19, Some("options.accountTitle"), Some("menu.account.tab.title"), None;
     Language => "language_forced_index", 27, Some("options.language"), Some("menu.language.tab.title"), None;
     StorageManagement => "storage_management_forced_index", 25, Some("menu.storageManagement"), Some("menu.storage.tab.title"), None;
-    Updates => "cinnabar_updates_index", 45, Some("Updates"), Some("Updates"), None;
     Creator => "creator_forced_index", 20, Some("options.creatorTitle"), Some("menu.creator.tab.title"), None;
     Party => "party_forced_index", 17, None, None, None;
     HowToPlay => "how_to_play_index", 3, None, None, None;

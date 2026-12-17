@@ -100,14 +100,16 @@ impl SettingsOptions {
         Some(validated)
     }
 
-    /// Replaces the file only after a complete JSON document has been written.
+    /// Replaces a complete settings document. The standard profile reserves
+    /// `settings.json.favorites.json` and custom profiles reserve `<path>.cinnabar-favorites.json`.
+    /// If that document is not a list of names, pins stay in the profile itself.
     pub fn save(&self, path: &Path) -> io::Result<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
         let pins = self.save_favorites(path);
         let mut ordinary;
-        let settings = if self.favorites.is_empty() || pins.is_err() {
+        let settings = if self.favorites.is_empty() || !matches!(pins, Ok(true)) {
             self
         } else {
             ordinary = self.clone();
@@ -116,14 +118,14 @@ impl SettingsOptions {
         };
         let bytes = serde_json::to_vec_pretty(settings).map_err(io::Error::other)?;
         replace(path, &bytes)?;
-        pins
+        pins.map(|_| ())
     }
 
-    /// Edits only this registry's pins, preserving names from newer releases.
-    fn save_favorites(&self, path: &Path) -> io::Result<()> {
+    /// Edits only known pins and returns whether the sidecar holds the result.
+    fn save_favorites(&self, path: &Path) -> io::Result<bool> {
         let stored = match read_favorites(path) {
-            Ok(stored) => stored.unwrap_or_default(),
-            Err(_) if self.favorites.is_empty() => return Ok(()),
+            Ok(Some(stored)) => stored,
+            Ok(None) => return Ok(false),
             Err(error) if error.kind() == io::ErrorKind::NotFound => BTreeSet::new(),
             Err(error) => return Err(error),
         };
@@ -135,19 +137,24 @@ impl SettingsOptions {
                 .cloned(),
         );
         if pins == stored {
-            return Ok(());
+            return Ok(true);
         }
         let bytes = serde_json::to_vec(&pins).map_err(io::Error::other)?;
         if bytes.len() as u64 > MAX_SETTINGS_BYTES {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        replace(&favorites_path(path), &bytes)
+        replace(&favorites_path(path), &bytes)?;
+        Ok(true)
     }
 }
 
 /// Older clients rewrite the main document without unknown fields.
 fn favorites_path(path: &Path) -> std::path::PathBuf {
-    path.with_added_extension("favorites.json")
+    path.with_added_extension(if path.file_name() == Some(SETTINGS_FILE.as_ref()) {
+        "favorites.json"
+    } else {
+        "cinnabar-favorites.json"
+    })
 }
 
 /// Reads one settings document within the same limit as the main file.
@@ -227,6 +234,7 @@ mod persistence_tests {
         loaded.toggle_favorite(SettingId::GuiScale);
         loaded.save(&path).unwrap();
         assert!(SettingsOptions::load(&path).favorite(SettingId::GuiScale));
+        assert_eq!(fs::read(&pins).unwrap(), b"invalid");
         fs::remove_file(&pins).unwrap();
         fs::create_dir(&pins).unwrap();
         assert!(options.save(&path).is_err());
@@ -258,6 +266,46 @@ mod persistence_tests {
                 serde_json::from_slice(&fs::read(&pins).unwrap()).unwrap();
             assert!(stored.contains("future_setting"));
         }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn saving_a_pin_preserves_an_unrelated_sibling_document() {
+        let root = crate::test_support::scratch("favorite-sibling").user_config_root;
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("profile.json");
+        let sibling = root.join("profile.json.favorites.json");
+        let document = br#"{"items":["server"]}"#;
+        fs::write(&sibling, document).unwrap();
+        let mut settings = SettingsOptions::load(&path);
+        settings.toggle_favorite(SettingId::Gamma);
+        settings.save(&path).unwrap();
+        assert_eq!(fs::read(&sibling).unwrap(), document);
+        fs::write(&path, b"{}").unwrap();
+        assert!(SettingsOptions::load(&path).favorite(SettingId::Gamma));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn removing_the_last_pin_retries_a_failed_read_without_losing_other_edits() {
+        let root = crate::test_support::scratch("favorite-retry").user_config_root;
+        let path = root.join(SETTINGS_FILE);
+        let pins = favorites_path(&path);
+        let mut settings = SettingsOptions::default();
+        settings.toggle_favorite(SettingId::GuiScale);
+        settings.save(&path).unwrap();
+        let mut loaded = SettingsOptions::load(&path);
+        loaded.toggle_favorite(SettingId::GuiScale);
+        loaded.set(SettingId::Gamma.index(), 79);
+        let saved = root.join("saved");
+        fs::rename(&pins, &saved).unwrap();
+        fs::create_dir(&pins).unwrap();
+        assert!(loaded.save(&path).is_err());
+        assert_eq!(SettingsOptions::load(&path).value(SettingId::Gamma), 79);
+        fs::remove_dir(&pins).unwrap();
+        fs::rename(saved, pins).unwrap();
+        loaded.save(&path).unwrap();
+        assert!(!SettingsOptions::load(&path).favorite(SettingId::GuiScale));
         fs::remove_dir_all(root).unwrap();
     }
 }

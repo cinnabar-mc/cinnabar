@@ -3,7 +3,10 @@
 use std::sync::Arc;
 use {
     crate::menu::MenuRuntime,
-    launcher::menu::{MenuAction, MenuField, settings_options::macro_row},
+    launcher::menu::{
+        MenuAction, MenuField,
+        settings_options::{SettingId, macro_row},
+    },
 };
 
 impl MenuRuntime {
@@ -72,6 +75,25 @@ impl MenuRuntime {
                 if panel == launcher::menu::settings_options::layout::SettingPanel::VideoAdvanced {
                     self.settings.advanced_graphics = true;
                 }
+                let target = if let MenuAction::SettingsLocate(_, id) = target {
+                    let index = id.index() as u16;
+                    let current = self.settings_options.value(id);
+                    let edit =
+                        self.live_settings_action(MenuAction::SettingsOption(index, current));
+                    self.settings_input
+                        .actions
+                        .iter()
+                        .copied()
+                        .find(|action| match action {
+                            MenuAction::SettingsFullscreen(_) => id == SettingId::FullScreen,
+                            MenuAction::SettingsScale(_) => id == SettingId::GuiScale,
+                            MenuAction::SettingsDropdown(row) => *row == index,
+                            _ => *action == edit,
+                        })
+                        .unwrap_or(MenuAction::SettingsSection(self.settings.section))
+                } else {
+                    target
+                };
                 self.settings_input.actions = vec![target];
                 self.focused = 0;
             }

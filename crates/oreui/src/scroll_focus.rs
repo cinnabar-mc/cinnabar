@@ -16,7 +16,7 @@ pub(super) fn reveal(
     reveal_action(canvas, scrolls, view, view.focused_action)
 }
 
-/// Includes the lower reset control when a favorite button anchors a settings row.
+/// Only an explicit search jump spans both tools on a modified row.
 pub(super) fn target_bounds(canvas: &Canvas<'_>, action: MenuAction) -> Option<ui::UiRect> {
     let find = |action| {
         canvas
@@ -24,10 +24,14 @@ pub(super) fn target_bounds(canvas: &Canvas<'_>, action: MenuAction) -> Option<u
             .iter()
             .find_map(|(a, b)| (*a == action).then_some(*b))
     };
-    let bounds = find(action)?;
-    if let MenuAction::SettingsFavorite(id) = action
-        && let Some(reset) = find(MenuAction::SettingsResetOption(id))
-    {
+    if let Some(bounds) = find(action) {
+        return Some(bounds);
+    }
+    let MenuAction::SettingsLocate(_, id) = action else {
+        return None;
+    };
+    let bounds = find(MenuAction::SettingsFavorite(id))?;
+    if let Some(reset) = find(MenuAction::SettingsResetOption(id)) {
         return rect(
             bounds.min().x(),
             bounds.min().y(),
@@ -53,15 +57,22 @@ pub(super) fn reveal_action(
     };
     // Controls outside the scroll view whose columns they share, such as the Shader Pack
     // Settings footer: revealing one would scroll that view to its end.
-    let fixed = matches!(
-        action,
-        MenuAction::AddBack
-            | MenuAction::SettingsTab(_)
-            | MenuAction::SettingsFilter(_)
-            | MenuAction::SearchSettings
-            | MenuAction::ClearSettingsSearch
-    ) || (view.screen == launcher::menu::MenuScreen::AddServer
-        && matches!(action, MenuAction::AddSave | MenuAction::AddSaveConnect))
+    let hovered_tool = view.hovered == Some(action)
+        && matches!(
+            action,
+            MenuAction::SettingsFavorite(_) | MenuAction::SettingsResetOption(_)
+        );
+    let fixed = hovered_tool
+        || matches!(
+            action,
+            MenuAction::AddBack
+                | MenuAction::SettingsTab(_)
+                | MenuAction::SettingsFilter(_)
+                | MenuAction::SearchSettings
+                | MenuAction::ClearSettingsSearch
+        )
+        || (view.screen == launcher::menu::MenuScreen::AddServer
+            && matches!(action, MenuAction::AddSave | MenuAction::AddSaveConnect))
         || matches!(action, MenuAction::SettingsDropdown(index) if view.settings.dropdown == Some(index))
         || matches!(
             action,
@@ -84,24 +95,19 @@ pub(super) fn reveal_action(
     };
     let min = bounds.min();
     let max = bounds.max();
-    let (top, bottom) = if let MenuAction::SettingsFavorite(id) = action
-        && view
-            .settings
-            .control_activation
-            .and_then(|(link, _)| link.settings_destination())
-            .is_some_and(|(_, target)| target == action)
-    {
-        let overflow = (bounds.height() - area.viewport.height()).max(0.0);
-        if matches!(id.definition().kind, SettingKind::Toggle)
-            || id == SettingId::FullScreen
-            || id == SettingId::Vsync && view.vsync_override.is_some()
+    let overflow = (bounds.height() - area.viewport.height()).max(0.0);
+    let (top, bottom) = match action {
+        MenuAction::SettingsLocate(_, id)
+            if !matches!(id.definition().kind, SettingKind::Toggle)
+                && id != SettingId::FullScreen
+                && !(id == SettingId::Vsync && view.vsync_override.is_some()) =>
         {
-            (min.y() + overflow * 0.5, max.y() - overflow * 0.5)
-        } else {
             (min.y() + overflow, max.y())
         }
-    } else {
-        (min.y(), max.y())
+        MenuAction::SettingsLocate(..)
+        | MenuAction::SettingsFullscreen(_)
+        | MenuAction::SettingsOption(..) => (min.y() + overflow * 0.5, max.y() - overflow * 0.5),
+        _ => (min.y(), max.y()),
     };
     let Ok(unscrolled) = rect(min.x(), top + area.offset, max.x(), bottom + area.offset) else {
         return false;

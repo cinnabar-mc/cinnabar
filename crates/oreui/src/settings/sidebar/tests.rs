@@ -388,14 +388,25 @@ fn account_is_followed_by_language_without_an_empty_category_row() {
 }
 
 #[test]
-fn updates_follows_storage_in_system() {
+fn updates_is_visible_below_accessibility() {
     use launcher::menu::settings_sections::SettingSection;
-    let updates = at(SettingSection::Updates.definition().name);
-    assert_eq!(
-        updates,
-        at(SettingSection::StorageManagement.definition().name) + 1
+    let view = MenuView::new(true, "Player".into());
+    let (_, hits, _) = crate::review_tests::paint(HashMap::new(), |canvas| {
+        draw(canvas, &view, [20.0, 20.0, 420.0, 400.0], &|_| None, None).unwrap();
+    });
+    let updates = SettingSection::Updates.definition().index;
+    assert!(
+        TABS[at(SettingSection::Updates.definition().name)]
+            .group
+            .is_none()
     );
-    assert!(TABS[updates].group.is_none());
+    assert_ne!(updates, SettingSection::General.definition().index);
+    assert_eq!(
+        hits[0].0,
+        MenuAction::SettingsSection(SettingSection::Accessibility.definition().index)
+    );
+    assert_eq!(hits[1].0, MenuAction::SettingsSection(updates));
+    assert_eq!(hits[0].1.max().y(), hits[1].1.min().y());
 }
 
 /// The final tab remains fully clickable after scrolling to the sidebar's end.
