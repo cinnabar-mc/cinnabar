@@ -57,7 +57,7 @@ pub fn toggle_fullscreen_hotkey(
             .as_ref()
             .and_then(|transition| transition.requested())
             .unwrap_or_else(|| {
-                is_fullscreen(&window) || native.is_some_and(|native| native.borderless)
+                is_fullscreen(&window) || native.is_some_and(|native| native.active())
             })
     });
     set_fullscreen(&mut window, fullscreen, transition.as_deref_mut());
@@ -101,7 +101,7 @@ pub fn apply_runtime_fullscreen_setting(
     let mut fallback = NativeFullscreen::default();
     let native = native.as_deref_mut().unwrap_or(&mut fallback);
     if let Some(transition) = transition.as_deref_mut() {
-        let fullscreen = is_fullscreen(&window) || native.borderless;
+        let fullscreen = is_fullscreen(&window) || native.active();
         transition.update(
             fullscreen,
             feedback.as_deref(),
@@ -117,6 +117,13 @@ pub fn apply_runtime_fullscreen_setting(
                     }
                     return applied;
                 }
+                if !fullscreen && native.space {
+                    #[cfg(target_os = "macos")]
+                    if !is_fullscreen(&window) {
+                        native::exit_space(_entity);
+                    }
+                    native.space = false;
+                }
                 let mode = window_mode(fullscreen);
                 if window.mode != mode {
                     window.mode = mode;
@@ -128,7 +135,7 @@ pub fn apply_runtime_fullscreen_setting(
     let fullscreen = transition
         .as_ref()
         .and_then(|transition| transition.requested())
-        .unwrap_or_else(|| is_fullscreen(&window) || native.borderless);
+        .unwrap_or_else(|| is_fullscreen(&window) || native.active());
     record_fullscreen(&mut settings, fullscreen);
     *observed_generation = settings.user_settings_update().0;
     menu.sync_fullscreen(fullscreen);

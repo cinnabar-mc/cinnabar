@@ -265,6 +265,9 @@ impl FullscreenTransition {
                 return;
             }
             self.requested = None;
+            if fullscreen && self.armed && self.completion.is_none() {
+                self.completion = Some(Completion::Native(true));
+            }
         }
         if !self.armed {
             return;
