@@ -89,3 +89,25 @@ fn undo_preserves_unset_resolution_and_a_later_manual_fps_cap() {
     assert_eq!(menu.settings_options.value(SettingId::Gamma), 70);
     assert!(!menu.undo_boost());
 }
+
+#[test]
+fn undo_keeps_the_fps_cap_explicitly_selected_by_a_later_preset() {
+    let mut menu = menu("boost-preset-undo");
+    menu.set_named_option(SettingId::MaxFramerate, 60);
+    let before = Profile::from_video(&menu.settings_options.user_settings().video);
+    menu.apply_boost(
+        before,
+        Profile {
+            resolution: 50,
+            cap: frame_rate_limit(FRAME_RATE_UNLIMITED),
+        },
+    );
+    menu.activate(launcher::menu::MenuAction::SettingsVideoPreset(
+        VideoPreset::Quality,
+    ));
+    assert!(menu.undo_boost());
+    assert_eq!(
+        menu.settings_options.value(SettingId::MaxFramerate),
+        FRAME_RATE_UNLIMITED
+    );
+}

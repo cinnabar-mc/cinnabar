@@ -4,12 +4,13 @@ use bevy::{ecs::system::SystemParam, prelude::*, window::PrimaryWindow};
 use client_presentation::camera::FlyCamera;
 use client_shell::{
     menu::MenuRuntime,
-    ui_resources::{UiPresentationResource, UiRuntimeResource},
+    ui_resources::{FrameInputOwner, UiPresentationResource, UiRuntimeResource},
 };
 use client_state::RuntimeSettings;
 use launcher::menu::{
+    MenuScreen,
     boost::{Action, Goal, Profile, ResultSummary, Status},
-    settings_options::SettingsOptions,
+    settings_options::{SettingsGroup, SettingsOptions},
 };
 
 use crate::{
@@ -47,32 +48,44 @@ impl Scene {
 }
 
 #[derive(SystemParam)]
-pub(crate) struct Environment<'w, 's> {
-    world: Res<'w, ClientWorld>,
-    ui: Res<'w, UiRuntimeResource>,
-    presentation: Res<'w, UiPresentationResource>,
-    player: Res<'w, client_state::PlayerRuntime>,
-    pacing: Res<'w, crate::frame_pacing::FramePacingRuntime>,
+pub(crate) struct Frame<'w, 's> {
+    boost: Local<'s, Boost>,
+    scale_locked: Local<'s, Option<bool>>,
+    clock: Option<Res<'w, Time<Real>>>,
+    presentation: Option<Res<'w, UiPresentationResource>>,
+    input_owner: Option<Res<'w, FrameInputOwner>>,
+    pacing: Option<Res<'w, crate::frame_pacing::FramePacingRuntime>>,
     windows: Query<'w, 's, (Entity, &'static Window), With<PrimaryWindow>>,
     cameras: Query<'w, 's, (Entity, &'static Camera, &'static Transform), With<FlyCamera>>,
-    display: Res<'w, DisplayRefresh>,
-    present_mode: Res<'w, PresentModeRuntime>,
+    display: Option<Res<'w, DisplayRefresh>>,
+    present_mode: Option<Res<'w, PresentModeRuntime>>,
 }
 
-impl Environment<'_, '_> {
-    fn scene(&self, menu: &MenuRuntime) -> Result<Scene, &'static str> {
-        if self.pacing.window_occluded() {
+impl Frame<'_, '_> {
+    fn scene(&self, world: &ClientWorld, ui: &UiRuntimeResource) -> Result<Scene, &'static str> {
+        if self
+            .pacing
+            .as_ref()
+            .is_some_and(|pacing| pacing.window_occluded())
+        {
             return Err("Keep the game window visible and focused to run Boost.");
         }
-        let stream = self
-            .world
+        let session = ui.session_id();
+        let stream = world
             .stream
             .as_ref()
             .filter(|_| {
-                self.presentation.loading_stage().is_none()
-                    && !self.world.dimension_transfer.active()
+                self.presentation.as_ref().is_some_and(|presentation| {
+                    presentation.loading_stage().is_none()
+                        && presentation.startup().is_released_for(session)
+                }) && !world.dimension_transfer.active()
             })
             .ok_or("Open Video settings from a loaded world to run Boost.")?;
+        if !self.input_owner.as_ref().is_some_and(|owner| {
+            owner.0 == client_ui::ui_runtime::scene_stack::Scene::Menu(MenuScreen::Settings)
+        }) {
+            return Err("Boost needs Video settings in front of the game view.");
+        }
         let (window, surface) = self
             .windows
             .single()
@@ -90,14 +103,8 @@ impl Environment<'_, '_> {
             .ok()
             .filter(|(_, camera, _)| camera.is_active && camera.viewport.is_none())
             .ok_or("Boost needs a single full-window game view.")?;
-        if !self
-            .presentation
-            .renders_game_behind(&self.player, &self.ui, Some(menu))
-        {
-            return Err("Boost needs the game view to keep rendering behind settings.");
-        }
         Ok(Scene {
-            session: self.ui.session_id(),
+            session,
             dimension: stream.current_dimension(),
             window,
             pixels: [surface.physical_width(), surface.physical_height()],
@@ -117,124 +124,155 @@ struct Run {
     pass: Pass,
 }
 
+struct Completed {
+    summary: ResultSummary,
+    scene: Scene,
+    settings: Arc<SettingsOptions>,
+    video: ui::VideoSettings,
+}
+
 #[derive(Default)]
-pub(crate) struct Boost {
+struct Boost {
     run: Option<Run>,
-    result: Option<(ResultSummary, Arc<SettingsOptions>)>,
+    result: Option<Completed>,
     notice: Option<&'static str>,
 }
 
-pub(crate) fn drive_boost(
-    mut boost: Local<Boost>,
-    mut menu: ResMut<MenuRuntime>,
-    clock: Res<Time<Real>>,
-    settings: Res<RuntimeSettings>,
-    environment: Environment,
-    mut scale_locked: Local<Option<bool>>,
-) {
-    if !menu.boost_page() && boost.run.is_none() {
-        menu.bypass_change_detection().close_boost();
-        return;
-    }
-    let video = &settings.user_settings_update().1.video;
-    let scale_locked = *scale_locked
-        .get_or_insert_with(|| crate::camera::render_scale::configured_override().is_some());
-    let scene = environment.scene(&menu).and_then(|scene| {
-        if scale_locked
-            || environment.present_mode.launch_cap_set()
-            || menu.boost_settings_overridden()
+impl Frame<'_, '_> {
+    pub(crate) fn drive(
+        &mut self,
+        menu: &mut ResMut<MenuRuntime>,
+        world: &ClientWorld,
+        ui: &UiRuntimeResource,
+        player: &client_state::PlayerRuntime,
+        settings: &RuntimeSettings,
+    ) {
+        if !menu.boost_open() && self.boost.run.is_none() {
+            menu.bypass_change_detection().close_boost();
+            return;
+        }
+        let (Some(clock), Some(present_mode)) = (self.clock.as_ref(), self.present_mode.as_ref())
+        else {
+            return;
+        };
+        let video = &settings.user_settings_update().1.video;
+        let scale_locked = *self
+            .scale_locked
+            .get_or_insert_with(|| crate::camera::render_scale::configured_override().is_some());
+        let action = menu.bypass_change_detection().take_boost_action();
+        let scene = self.scene(world, ui).and_then(|scene| {
+            if scale_locked || present_mode.launch_cap_set() || menu.boost_settings_overridden() {
+                return Err("Boost is unavailable while render resolution or FPS is forced for this session.");
+            }
+            if video.render_mode != ui::RenderMode::Vanilla {
+                return Err("Boost is available with the built-in renderer.");
+            }
+            if matches!(action, Some(Action::Start(_)))
+                && !self.presentation.as_ref().is_some_and(|presentation| {
+                    presentation.renders_game_behind(player, ui, Some(&**menu))
+                })
+            {
+                return Err("Boost needs the game view to keep rendering behind settings.");
+            }
+            Ok(scene)
+        });
+        let (options, _) = menu.settings_snapshot();
+        let now = clock.elapsed();
+        let boost = &mut *self.boost;
+        if let Some(result) = boost.result.as_mut()
+            && (!scene.is_ok_and(|current| result.scene.matches(current))
+                || video != &result.video
+                || !same_video_options(&options, &result.settings))
         {
-            return Err(
-                "Boost is unavailable while render resolution or FPS is forced for this session.",
+            result.summary.can_apply = false;
+        }
+        if let Some(run) = boost.run.take() {
+            boost.advance(
+                run,
+                menu,
+                action,
+                scene,
+                &options,
+                video,
+                now,
+                clock.delta(),
+                present_mode.limit(),
+                self.display
+                    .as_ref()
+                    .and_then(|display| display.0.refresh)
+                    .map(|rate| rate.millihertz()),
             );
+        } else if let Some(action) = action {
+            boost.notice = None;
+            match action {
+                Action::Start(goal) => match scene {
+                    Ok(scene) => {
+                        let baseline = Profile::from_video(video);
+                        boost.result = None;
+                        boost.run = Some(Run {
+                            goal,
+                            scene,
+                            settings: options,
+                            video: video.clone(),
+                            profiles: profiles(goal, baseline),
+                            readings: Vec::new(),
+                            pass: Pass::new(baseline, now),
+                        });
+                    }
+                    Err(reason) => boost.notice = Some(reason),
+                },
+                Action::Apply => {
+                    if let Some(result) = boost.result.as_mut()
+                        && result.summary.can_apply
+                    {
+                        menu.apply_boost(
+                            result.summary.before.profile,
+                            result.summary.after.profile,
+                        );
+                        result.summary.can_apply = false;
+                        boost.notice = Some("Boost settings applied.");
+                    }
+                }
+                Action::Undo => {
+                    if menu.undo_boost() {
+                        boost.result = None;
+                        boost.notice = Some("Previous graphics settings restored.");
+                    }
+                }
+                Action::Share => {
+                    if let Some(result) = boost.result.as_ref() {
+                        boost.notice = Some(share(result.summary.report()));
+                    }
+                }
+                _ => {}
+            }
         }
-        if video.render_mode != ui::RenderMode::Vanilla {
-            return Err("Boost is available with the built-in renderer.");
-        }
-        Ok(scene)
-    });
-    let action = menu.bypass_change_detection().take_boost_action();
-    let (options, _) = menu.settings_snapshot();
-    let now = clock.elapsed();
-    if let Some(run) = boost.run.take() {
-        boost.advance(
-            run,
-            &mut menu,
-            action,
-            scene,
-            &options,
-            video,
-            now,
-            clock.delta(),
-            &environment,
-        );
-    } else if let Some(action) = action {
-        boost.notice = None;
-        match action {
-            Action::Start(goal) => match scene {
-                Ok(scene) => {
-                    let baseline = Profile::from_video(video);
-                    boost.result = None;
-                    boost.run = Some(Run {
-                        goal,
-                        scene,
-                        settings: options,
-                        video: video.clone(),
-                        profiles: profiles(goal, baseline),
-                        readings: Vec::new(),
-                        pass: Pass::new(baseline, now),
-                    });
-                }
-                Err(reason) => boost.notice = Some(reason),
-            },
-            Action::Apply => {
-                if scene.is_ok()
-                    && let Some((result, measured_settings)) = boost.result.as_mut()
-                    && result.can_apply
-                    && Arc::ptr_eq(&options, measured_settings)
-                {
-                    menu.apply_boost(result.before.profile, result.after.profile);
-                    result.can_apply = false;
-                    boost.notice = Some("Boost settings applied.");
-                }
+        let status = if let Some(run) = &boost.run {
+            Status::Sampling {
+                goal: run.goal,
+                pass: run.readings.len() + 1,
+                total: run.profiles.len(),
             }
-            Action::Undo => {
-                if menu.undo_boost() {
-                    boost.result = None;
-                    boost.notice = Some("Previous graphics settings restored.");
-                }
-            }
-            Action::Share => {
-                if let Some((result, _)) = boost.result.as_ref() {
-                    boost.notice = Some(share(result.report()));
-                }
-            }
-            _ => {}
+        } else {
+            boost
+                .result
+                .as_ref()
+                .map_or(Status::Idle, |result| Status::Result(result.summary))
+        };
+        if menu
+            .bypass_change_detection()
+            .publish_boost(status, scene.err(), boost.notice)
+        {
+            menu.set_changed();
         }
     }
-    if let Some((result, measured_settings)) = boost.result.as_mut()
-        && !Arc::ptr_eq(&menu.settings_snapshot().0, measured_settings)
-    {
-        result.can_apply = false;
-    }
-    let status = if let Some(run) = &boost.run {
-        Status::Sampling {
-            goal: run.goal,
-            pass: run.readings.len() + 1,
-            total: run.profiles.len(),
-        }
-    } else {
-        boost
-            .result
-            .as_ref()
-            .map_or(Status::Idle, |(result, _)| Status::Result(*result))
-    };
-    if menu
-        .bypass_change_detection()
-        .publish_boost(status, scene.err(), boost.notice)
-    {
-        menu.set_changed();
-    }
+}
+
+fn same_video_options(left: &Arc<SettingsOptions>, right: &Arc<SettingsOptions>) -> bool {
+    Arc::ptr_eq(left, right)
+        || SettingsGroup::Video
+            .options()
+            .all(|option| left.value(option.id) == right.value(option.id))
 }
 
 impl Boost {
@@ -249,12 +287,13 @@ impl Boost {
         video: &ui::VideoSettings,
         now: std::time::Duration,
         delta: std::time::Duration,
-        environment: &Environment,
+        effective_cap: render_api::FrameRateLimit,
+        refresh_millihertz: Option<u32>,
     ) {
         let mut observed = video.clone();
         Profile::from_video(&run.video).apply(&mut observed);
         let invalid = !scene.is_ok_and(|scene| run.scene.matches(scene))
-            || !Arc::ptr_eq(options, &run.settings)
+            || !same_video_options(options, &run.settings)
             || observed != run.video;
         if action == Some(Action::Cancel) || !menu.boost_open() || invalid {
             menu.preview_boost(None);
@@ -265,10 +304,9 @@ impl Boost {
             });
             return;
         }
-        let applied = Profile::from_video(video) == run.pass.profile
-            && environment.present_mode.limit() == run.pass.profile.cap;
-        let refresh = environment.display.0.refresh.map(|rate| rate.millihertz());
-        match run.pass.update(now, delta, applied, refresh) {
+        let applied =
+            Profile::from_video(video) == run.pass.profile && effective_cap == run.pass.profile.cap;
+        match run.pass.update(now, delta, applied, refresh_millihertz) {
             Ok(None) => self.run = Some(run),
             Ok(Some(reading)) => {
                 run.readings.push(reading);
@@ -278,7 +316,12 @@ impl Boost {
                     self.run = Some(run);
                 } else {
                     menu.preview_boost(None);
-                    self.result = Some((recommendation(run.goal, &run.readings), run.settings));
+                    self.result = Some(Completed {
+                        summary: recommendation(run.goal, &run.readings),
+                        scene: run.scene,
+                        settings: run.settings,
+                        video: run.video,
+                    });
                 }
             }
             Err(reason) => {

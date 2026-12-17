@@ -3,7 +3,10 @@ use std::sync::Arc;
 use launcher::menu::{
     MenuScreen,
     boost::{Action, Profile, Status, View},
-    settings_options::{FRAME_RATE_UNLIMITED, OptionPreference, SettingId, layout::VideoTab},
+    settings_options::{
+        FRAME_RATE_UNLIMITED, OptionPreference, SETTINGS_OPTIONS, SettingId, layout::VideoTab,
+        video_presets::VideoPreset,
+    },
     settings_sections::SettingSection,
 };
 
@@ -11,7 +14,7 @@ use super::MenuRuntime;
 
 const OPTIONS: [SettingId; 2] = [SettingId::RenderResolution, SettingId::MaxFramerate];
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(super) struct BoostSettings {
     view: View,
     request: Option<Action>,
@@ -122,6 +125,12 @@ impl MenuRuntime {
         self.boost
             .undo
             .retain(|&(_, applied)| applied.index() != index);
+    }
+
+    pub(super) fn forget_boost_preset_undo(&mut self) {
+        self.boost
+            .undo
+            .retain(|&(_, applied)| !VideoPreset::controls(SETTINGS_OPTIONS[applied.index()].id));
     }
 
     pub fn undo_boost(&mut self) -> bool {

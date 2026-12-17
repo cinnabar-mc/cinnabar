@@ -32,15 +32,16 @@ fn stable_goal_uses_the_highest_resolution_that_meets_average_and_tail_budgets()
 }
 
 #[test]
-fn a_low_display_mode_prevents_claiming_a_stable_target() {
+fn an_end_of_pass_refresh_limit_is_reported_separately_from_client_cadence() {
     let readings = [
         reading(profile(100, 60), 60.0, 17.0, 60_000),
         reading(profile(75, 120), 120.0, 8.4, 60_000),
     ];
     let result = recommendation(Goal::Stable120, &readings);
     assert_eq!(result.after.profile, profile(75, 120));
-    assert!(!result.can_apply);
-    assert!(result.outcome.contains("display"));
+    assert!(result.can_apply);
+    assert!(result.outcome.contains("Display refresh ended below"));
+    assert!(result.outcome.contains("Client cadence met"));
 }
 
 #[test]
@@ -99,4 +100,29 @@ fn pass_waits_for_applied_settings_and_keeps_stalls_after_warmup() {
         .unwrap();
     assert!(reading.measurement.average_fps < 55.0);
     assert!(reading.measurement.low_fps < 4.0);
+}
+
+#[test]
+fn a_one_fps_baseline_still_produces_a_comparison_sample() {
+    let second = Duration::from_secs(1);
+    let mut pass = Pass::new(profile(75, 1), Duration::ZERO);
+    let mut reading = None;
+    for elapsed in 0..=5 {
+        reading = pass.update(elapsed * second, second, true, None).unwrap();
+    }
+    assert_eq!(reading.unwrap().measurement.average_fps, 1.0);
+}
+
+#[test]
+fn keyboard_layout_observations_do_not_invalidate_a_video_snapshot() {
+    use launcher::menu::settings_options::SettingId;
+    use std::sync::Arc;
+
+    let original = Arc::new(launcher::menu::settings_options::SettingsOptions::default());
+    let mut observed = Arc::clone(&original);
+    Arc::make_mut(&mut observed).set_key_label(4, "a");
+    assert!(!Arc::ptr_eq(&original, &observed));
+    assert!(crate::boost::same_video_options(&original, &observed));
+    Arc::make_mut(&mut observed).set(SettingId::RenderResolution.index(), 40);
+    assert!(!crate::boost::same_video_options(&original, &observed));
 }

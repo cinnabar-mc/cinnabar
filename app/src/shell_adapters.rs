@@ -24,6 +24,7 @@ pub(crate) fn drive_menu_services(
     antialiasing: Option<Res<client_presentation::camera::antialiasing::CameraAntiAliasingSupport>>,
     mut local_skin: Option<ResMut<LocalPlayerSkin>>,
     network: Option<Res<NetworkHandle<PackApplication>>>,
+    mut boost: crate::boost::Frame,
 ) {
     #[cfg(feature = "developer-control")]
     if menu.fixture_active() {
@@ -48,6 +49,15 @@ pub(crate) fn drive_menu_services(
     sync_audio_settings(&menu, audio_settings);
     if let Some(support) = antialiasing {
         menu.sync_anti_aliasing_support(support.0);
+    }
+    if let Some(settings) = settings.as_deref() {
+        boost.drive(
+            &mut menu,
+            &client_world,
+            &runtime,
+            &player_runtime,
+            settings,
+        );
     }
     menu.sync_user_settings(settings);
     if menu.language_pending() {

@@ -77,6 +77,11 @@ impl fmt::Display for StartupLoadingMilestone {
 }
 
 impl StartupPresentationState {
+    /// Reports presentation readiness even while an open menu hides the loading overlay.
+    pub fn is_released_for(&self, session: u64) -> bool {
+        self.released && self.session_generation == Some(session)
+    }
+
     /// A dimension transfer needs new destination terrain and a later GPU frame,
     /// even though it remains in the same network session.
     pub fn restart(&mut self, frame_generation: u64) {

@@ -20,12 +20,16 @@ pub(super) fn draw(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
     row(
         content,
         "Cinnabar Boost",
-        "Uses the view in your current world. Stand still and keep the game in front.",
+        if view.status == Status::Idle {
+            "Stand still in your world and keep the game in front."
+        } else {
+            ""
+        },
         "Close",
         Some(Action::Close),
     )?;
     if let Some(notice) = view.notice {
-        content.heading(notice, "")?;
+        content.label_text("", notice)?;
     }
     if let Status::Sampling { goal, pass, total } = view.status {
         return row(
@@ -37,38 +41,34 @@ pub(super) fn draw(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
         );
     }
     if let Status::Result(result) = view.status {
-        content.heading(
-            result.goal.label(),
-            "Measured client frame cadence in this scene",
+        content.label_text(result.goal.label(), "Client frame cadence in this scene")?;
+        let changed = result.before.profile != result.after.profile;
+        let before = if changed { "Before" } else { "Current" };
+        content.label_text(
+            &format!("{before} · {}", result.before.profile.label()),
+            &result.before.label(),
         )?;
-        content.heading(
-            "Before",
-            &format!(
-                "{}\n{}",
-                result.before.label(),
-                result.before.profile.label()
-            ),
-        )?;
-        content.heading(
-            "Tested",
-            &format!("{}\n{}", result.after.label(), result.after.profile.label()),
-        )?;
-        content.heading(
-            result.outcome,
-            if result.refresh_unknown {
-                "Display refresh could not be verified."
-            } else {
-                ""
-            },
-        )?;
+        if changed {
+            content.label_text(
+                &format!("Tested · {}", result.after.profile.label()),
+                &result.after.label(),
+            )?;
+        }
+        let refresh = if result.refresh_unknown {
+            "Display refresh could not be verified."
+        } else {
+            ""
+        };
         if result.can_apply && view.unavailable.is_none() {
             row(
                 content,
-                "Use the tested settings",
-                "Saves the tested render resolution and FPS cap.",
+                result.outcome,
+                refresh,
                 "Apply",
                 Some(Action::Apply),
             )?;
+        } else {
+            content.label_text(result.outcome, refresh)?;
         }
         let label = if cfg!(target_os = "android") {
             "Share"
@@ -96,9 +96,9 @@ pub(super) fn draw(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
     for goal in Goal::ALL {
         row(
             content,
-            goal.label(),
+            "",
             goal.description(),
-            "Run",
+            goal.label(),
             Some(Action::Start(goal)),
         )?;
     }

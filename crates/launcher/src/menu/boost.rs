@@ -119,13 +119,24 @@ impl ResultSummary {
         } else {
             ""
         };
+        let settings = if self.before.profile == self.after.profile {
+            format!(
+                "Current · {} ({})",
+                self.before.label(),
+                self.before.profile.label()
+            )
+        } else {
+            format!(
+                "Before · {} ({})\nTested · {} ({})",
+                self.before.label(),
+                self.before.profile.label(),
+                self.after.label(),
+                self.after.profile.label(),
+            )
+        };
         format!(
-            "Cinnabar Boost · {}\nClient frame cadence in one scene\nBefore: {} ({})\nTested: {} ({})\n{}{}",
+            "Cinnabar Boost · {}\nClient frame cadence in one scene\n{settings}\n{}{}",
             self.goal.label(),
-            self.before.label(),
-            self.before.profile.label(),
-            self.after.label(),
-            self.after.profile.label(),
             self.outcome,
             refresh,
         )

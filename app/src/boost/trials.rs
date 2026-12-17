@@ -65,7 +65,7 @@ impl Pass {
         if now - sample_at < SAMPLE && self.intervals.len() < MAX_INTERVALS {
             return Ok(None);
         }
-        if self.intervals.len() < 10 || now - sample_at < SAMPLE {
+        if self.intervals.len() < 3 || now - sample_at < SAMPLE {
             return Err("Boost could not collect enough usable frame intervals.");
         }
         let frames = Frames::new("Boost", &self.intervals)
@@ -157,9 +157,7 @@ pub(super) fn recommendation(goal: Goal, readings: &[Reading]) -> ResultSummary 
                     }
                     _ => floor,
                 };
-                let display_ok = target.is_none_or(|target| !display_limited(*reading, target));
-                display_ok
-                    && measurement.average_fps >= f64::from(floor) * MIN_AVERAGE_FRACTION
+                measurement.average_fps >= f64::from(floor) * MIN_AVERAGE_FRACTION
                     && measurement.p99_ms <= 1_000.0 / f64::from(floor) * MAX_P99_FACTOR
             })
             .max_by_key(|reading| reading.measurement.profile.resolution)
@@ -176,12 +174,14 @@ pub(super) fn recommendation(goal: Goal, readings: &[Reading]) -> ResultSummary 
             "No clear FPS gain in the tested profiles."
         }
         Goal::MaximumFps => "Highest measured FPS among the tested profiles.",
-        Goal::Stable60 | Goal::Stable120 => match qualifying {
-            Some(_) => "Target cadence met in this run.",
-            None if target.is_some_and(|fps| display_limited(after, fps)) => {
-                "The display stayed below the target refresh rate in this run."
-            }
-            None => "The tested profiles fell short of the target cadence.",
+        Goal::Stable60 | Goal::Stable120 => match (
+            qualifying,
+            target.is_some_and(|fps| display_limited(after, fps)),
+        ) {
+            (Some(_), true) => "Client cadence met the target. Display refresh ended below it.",
+            (Some(_), false) => "Target cadence met in this run.",
+            (None, true) => "Target missed. Display refresh ended below it.",
+            (None, false) => "The tested profiles fell short of the target cadence.",
         },
         Goal::BatterySaver => {
             "The tested profile uses a cap of at most 30 FPS. Battery life was not measured."

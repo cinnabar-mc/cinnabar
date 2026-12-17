@@ -138,13 +138,6 @@ pub(crate) fn configure_client_production_frame_systems(app: &mut App) {
     #[cfg(feature = "acceptance")]
     app.init_resource::<MovementEvidenceEmitter>();
     configure_client_authority_systems(app);
-    app.add_systems(
-        Update,
-        crate::boost::drive_boost
-            .in_set(ClientFrameSet::UiAuthority)
-            .after(client_state::ShellFrameSet::MenuInput)
-            .before(drive_menu_services),
-    );
     crate::melee::server_swings::configure(app);
     crate::game_frame::configure_world(app);
     crate::audio::configure(app);

@@ -145,6 +145,7 @@ impl MenuRuntime {
                 self.settings.dropdown = None;
             }
             MenuAction::SettingsVideoPreset(preset) => {
+                self.forget_boost_preset_undo();
                 let overrides = self.session_overrides.len();
                 self.session_overrides.retain(|preference| {
                     !launcher::menu::settings_options::video_presets::VideoPreset::controls(
