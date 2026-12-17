@@ -76,6 +76,7 @@ struct CapturedContact {
     position: [f32; 2],
     drag_origin: [f32; 2],
     drag_look_active: bool,
+    pulse_on_lift: bool,
     look_delta: [f32; 2],
     region: Option<TouchControlRegion>,
     /// A D-pad finger's current direction, which latches forward for the diagonals.
@@ -119,22 +120,13 @@ impl TouchControlState {
                         .is_some_and(|other| other.hit_id == region.hit_id)
                 }))
         });
-        if region.is_some_and(|region| region.hit_id == touch::LOOK_SURFACE) {
-            for held in &mut self.contacts {
-                if held
-                    .region
-                    .is_some_and(|region| touch::is_drag_look_button(region.hit_id))
-                {
-                    held.reset_button_look(held.position);
-                }
-            }
-        }
         let mut contact = CapturedContact {
             contact_id,
             activity_sequence,
             position,
             drag_origin: position,
             drag_look_active: false,
+            pulse_on_lift: true,
             look_delta: [0.0; 2],
             region,
             dpad: [0.0; 2],
@@ -150,10 +142,6 @@ impl TouchControlState {
             self.release(contact_id);
             return false;
         }
-        let has_look_surface = self.contacts.iter().any(|held| {
-            held.region
-                .is_some_and(|region| region.hit_id == touch::LOOK_SURFACE)
-        });
         let Some(contact) = self
             .contacts
             .iter_mut()
@@ -165,11 +153,7 @@ impl TouchControlState {
             match contact.region.map(|region| region.hit_id) {
                 Some(touch::LOOK_SURFACE) => contact.add_look_motion(position),
                 Some(hit_id) if touch::is_drag_look_button(hit_id) => {
-                    if has_look_surface {
-                        contact.reset_button_look(position);
-                    } else {
-                        contact.add_button_look(position);
-                    }
+                    contact.add_button_look(position);
                 }
                 _ => {}
             }
@@ -181,8 +165,7 @@ impl TouchControlState {
     }
 
     pub fn release(&mut self, contact_id: u64) {
-        self.contacts
-            .retain(|contact| contact.contact_id != contact_id);
+        let _ = self.end(contact_id);
     }
 
     /// Drops every finger and pending look motion, as on focus or input-context loss.
@@ -190,22 +173,49 @@ impl TouchControlState {
         self.contacts.clear();
     }
 
-    /// Removes a lifted finger and returns its last sample, so its id can start a new contact
-    /// in the same frame while a tap shorter than a frame still lands.
+    /// Frees a finger's id and returns its final sample. Action buttons only pulse for
+    /// taps that ended before the first sample, never for a drag or an already routed hold.
     pub fn end(&mut self, contact_id: u64) -> Option<TouchContact> {
         let index = self
             .contacts
             .iter()
             .position(|contact| contact.contact_id == contact_id)?;
-        sample_contact(&mut self.contacts.remove(index))
+        let mut contact = self.contacts.remove(index);
+        if contact.region?.hit_id == touch::LOOK_SURFACE {
+            self.reset_button_look();
+        }
+        if !contact.pulse_on_lift {
+            return None;
+        }
+        sample_contact(&mut contact)
     }
 
     /// Captured fingers as contacts; look motion is consumed once, stick deflection stays held.
     pub fn sample(&mut self) -> Vec<TouchContact> {
+        if self.contacts.iter().any(|held| {
+            held.region
+                .is_some_and(|region| region.hit_id == touch::LOOK_SURFACE)
+        }) {
+            self.reset_button_look();
+        }
         self.contacts
             .iter_mut()
             .filter_map(sample_contact)
             .collect()
+    }
+
+    /// Discard motion owned by the look surface without turning a button drag back into a tap.
+    fn reset_button_look(&mut self) {
+        for held in &mut self.contacts {
+            if held
+                .region
+                .is_some_and(|region| touch::is_drag_look_button(region.hit_id))
+            {
+                held.drag_origin = held.position;
+                held.drag_look_active = false;
+                held.look_delta = [0.0; 2];
+            }
+        }
     }
 }
 
@@ -215,13 +225,6 @@ impl CapturedContact {
         for (axis, value) in position.into_iter().enumerate() {
             self.look_delta[axis] += value - self.position[axis];
         }
-    }
-
-    /// Drops any pending button look and restarts its drag threshold.
-    fn reset_button_look(&mut self, position: [f32; 2]) {
-        self.drag_origin = position;
-        self.drag_look_active = false;
-        self.look_delta = [0.0; 2];
     }
 
     /// Emits only movement beyond the deadzone until a button first starts looking.
@@ -237,6 +240,7 @@ impl CapturedContact {
         let distance = offset[0].hypot(offset[1]);
         if distance > ACTION_BUTTON_DRAG_DEADZONE {
             self.drag_look_active = true;
+            self.pulse_on_lift = false;
             let scale = (distance - ACTION_BUTTON_DRAG_DEADZONE) / distance;
             for (axis, delta) in offset.into_iter().enumerate() {
                 self.look_delta[axis] += delta * scale;
@@ -255,6 +259,9 @@ impl CapturedContact {
 
 fn sample_contact(contact: &mut CapturedContact) -> Option<TouchContact> {
     let region = contact.region?;
+    if touch::is_drag_look_button(region.hit_id) {
+        contact.pulse_on_lift = false;
+    }
     let delta = match region.hit_id {
         touch::JOYSTICK => region.bounds.joystick_deflection(contact.position),
         touch::DPAD => contact.dpad,
