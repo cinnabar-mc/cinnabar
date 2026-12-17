@@ -25,7 +25,7 @@ pub(super) struct ScreenSamples {
     min_delta: u8,
     sender: Sender<Readback>,
     receiver: Receiver<Readback>,
-    frames: Vec<Option<Sample>>,
+    frames: Vec<Sample>,
     pending: usize,
 }
 
@@ -33,10 +33,10 @@ pub(super) struct ScreenSamples {
 struct Sample {
     frame_count: u32,
     client_tick: u64,
-    dominant_rgb: [usize; 3],
+    dominant_rgb: Option<[usize; 3]>,
 }
 
-type Readback = (usize, Result<Sample, String>);
+type Readback = (usize, Result<[usize; 3], String>);
 
 pub(super) fn start(
     world: &mut World,
@@ -135,10 +135,14 @@ impl ScreenSamples {
             return Err("movement session changed during screen sampling".into());
         }
         for (index, result) in self.receiver.try_iter() {
-            self.frames[index] = Some(result?);
+            self.frames[index].dominant_rgb = Some(result?);
             self.pending -= 1;
         }
-        let capture_frame = self.frames.is_empty() || tick <= self.end_tick;
+        let capture_frame = self.frames.last().is_none_or(|last| {
+            last.client_tick <= self.end_tick
+                && tick <= self.end_tick
+                && last.frame_count.wrapping_add(1) == frame_count
+        });
         if !capture_frame && self.pending == 0 {
             return Ok(Some(json!({
                 "start_tick": self.start_tick,
@@ -160,7 +164,11 @@ impl ScreenSamples {
                 return Err("screen sampling exceeded its frame or readback limit".into());
             }
             let index = self.frames.len();
-            self.frames.push(None);
+            self.frames.push(Sample {
+                frame_count,
+                client_tick: tick,
+                dominant_rgb: None,
+            });
             self.pending += 1;
             let sender = self.sender.clone();
             let rect = self.rect;
@@ -169,13 +177,7 @@ impl ScreenSamples {
                 .resource_mut::<FrameCapture>()
                 .request_captured(move |captured| {
                     let result = if captured.frame_count == frame_count {
-                        count_dominant(&captured.image, rect, min_delta).map(|dominant_rgb| {
-                            Sample {
-                                frame_count,
-                                client_tick: tick,
-                                dominant_rgb,
-                            }
-                        })
+                        count_dominant(&captured.image, rect, min_delta)
                     } else {
                         Err(format!(
                             "missed screen sample for frame {frame_count}; readback shows frame {}",

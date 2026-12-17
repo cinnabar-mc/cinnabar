@@ -6,7 +6,7 @@ use developer_control::{
 };
 
 use super::{Outcome, capture_app, deliver, deliver_image, red_image, run_frame};
-use crate::developer_control::{dispatch, input};
+use crate::developer_control::{dispatch_pending, input};
 
 fn hidden_capture_app() -> App {
     let mut app = capture_app();
@@ -44,7 +44,7 @@ fn start_screen_samples(
         ticks,
         input,
     };
-    dispatch(app.world_mut(), vec![Pending { command, reply }]);
+    dispatch_pending(app.world_mut(), vec![Pending { command, reply }]);
     outcome
 }
 
@@ -58,36 +58,41 @@ fn attack_tap() -> InputCommand {
 
 #[test]
 fn screen_samples_keep_the_input_frame_when_movement_passes_the_end_tick() {
-    let mut app = hidden_capture_app();
-    run_frame(&mut app, 40);
-    let outcome = start_screen_samples(&mut app, 1, Some(attack_tap()));
-    let frame = run_frame(&mut app, 42);
-    assert!(
-        app.world()
-            .resource::<ButtonInput<MouseButton>>()
-            .just_pressed(MouseButton::Left)
-    );
-    deliver(&mut app, frame);
-    run_frame(&mut app, 42);
-    assert!(
-        app.world()
-            .resource::<ButtonInput<MouseButton>>()
-            .just_released(MouseButton::Left)
-    );
-    assert_eq!(
-        outcome.try_recv().unwrap().unwrap(),
-        serde_json::json!({
-            "start_tick": 40,
-            "end_tick": 41,
-            "frames": [
-                {"frame_count": frame, "client_tick": 42, "dominant_rgb": [2, 0, 0]},
-            ],
-        }),
-    );
+    for next_tick in [42, 41] {
+        let mut app = hidden_capture_app();
+        run_frame(&mut app, 40);
+        let outcome = start_screen_samples(&mut app, 1, Some(attack_tap()));
+        let frame = run_frame(&mut app, 42);
+        assert!(
+            app.world()
+                .resource::<ButtonInput<MouseButton>>()
+                .just_pressed(MouseButton::Left)
+        );
+        deliver(&mut app, frame);
+        app.world_mut()
+            .resource_mut::<MovementTicker>()
+            .snap_non_authoritative_anchor(next_tick, [0.0; 3]);
+        app.update();
+        assert!(
+            app.world()
+                .resource::<ButtonInput<MouseButton>>()
+                .just_released(MouseButton::Left)
+        );
+        assert_eq!(
+            outcome.try_recv().unwrap().unwrap(),
+            serde_json::json!({
+                "start_tick": 40,
+                "end_tick": 41,
+                "frames": [
+                    {"frame_count": frame, "client_tick": 42, "dominant_rgb": [2, 0, 0]},
+                ],
+            }),
+        );
+    }
 }
 
 #[test]
-fn screen_samples_keep_a_single_swing_frame_with_late_readbacks() {
+fn screen_samples_keep_exact_counts_with_late_readbacks_after_a_tick_rewind() {
     let mut app = hidden_capture_app();
     run_frame(&mut app, 40);
     let outcome = start_screen_samples(&mut app, 8, Some(attack_tap()));
@@ -100,6 +105,11 @@ fn screen_samples_keep_a_single_swing_frame_with_late_readbacks() {
         (frame, released)
     });
     run_frame(&mut app, 49);
+    assert!(outcome.is_empty());
+    app.world_mut()
+        .resource_mut::<MovementTicker>()
+        .snap_non_authoritative_anchor(47, [0.0; 3]);
+    app.update();
     assert!(outcome.is_empty());
 
     let mut screenshots = app.world_mut().query_filtered::<Entity, With<Screenshot>>();
