@@ -2248,8 +2248,10 @@ Flathub submission remain incomplete.
   log the full error source before stopping. Injected handler regressions cover all four GPU error
   categories; these diagnostics do not establish the cause of Android device-loss reports.
   Android exit reports retain the beginning and end of long logs so startup build and adapter
-  context survives a busy session. Qualcomm compiler startup faults still lack a reduced failing
-  shader and affected-device acceptance; diagnostic improvements do not close that gate.
+  context survives a busy session. On Android 15 and newer, native tombstones can identify the
+  calling thread, pipeline and shader variants active during Vulkan graphics pipeline creation.
+  Capture on an affected Adreno 730 remains unverified. Qualcomm compiler startup faults still
+  lack a reduced failing shader and affected-device acceptance.
   Built-in shaders avoid forwarding matrix parameters between functions to prevent an Adreno
   Vulkan compiler crash. Startup is confirmed on an affected Adreno 660 device; broader Android
   rendering acceptance remains incomplete. Carrier texture pages hold at most 1,024 layers to fit
