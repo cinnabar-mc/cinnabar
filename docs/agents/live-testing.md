@@ -266,6 +266,13 @@ same-binary control for chunk-streaming comparisons.
 `CINNABAR_CPU_CORES=<n>` sizes every thread pool (rayon, Bevy task pools, world workers) as on a
 machine with `n` logical processors, at most the real count, to check pool starvation on low-core
 laptops. It does not limit the cores the OS schedules on.
+The shared Rayon pool gets one worker per four logical processors, bounded to
+one through four. Render sampling scales its helpers with the number of rigs
+that need replay. The calling thread participates and can finish the batch
+when all helpers are busy.
+On Windows, compare thread CPU totals across many frames in the offline lobby
+benchmarks. The native clock can charge several frames to one sample, so use
+wall time for individual spikes.
 
 GPU timing uses timestamp queries when the adapter supports them, read back
 asynchronously, so `gpu_*` stages describe a frame a few frames older than the

@@ -284,6 +284,7 @@ fn input() -> ActorFrameInput {
 struct Caches {
     coverage: Vec<u64>,
     occluded: bool,
+    java_mode: bool,
     poses: PoseConversions,
     java_poses: java::PoseScratch,
     native_pose: hand::NativePoseCache,
@@ -326,7 +327,7 @@ impl Caches {
                 bodies::PoseView {
                     partial_tick: alpha,
                     first_person: true,
-                    java_mode: false,
+                    java_mode: self.java_mode,
                     combat_visuals: Default::default(),
                     sampling_camera: Some(([0.0; 2], Vec3::Y.to_array())),
                     aspect: 1.0,
@@ -666,10 +667,23 @@ fn a_remote_player_containing_the_camera_reaches_the_draw_frame() {
 
 #[test]
 fn remote_body_batches_keep_serial_order_layers_and_budget() {
+    check_remote_body_batches(false);
+}
+
+#[test]
+fn java_mode_pack_players_keep_native_order_layers_and_budget() {
+    check_remote_body_batches(true);
+}
+
+/// Compares the same authored pack crowd with the native serial sampler in both modes.
+fn check_remote_body_batches(java_mode: bool) {
     let (assets, artwork) = catalog(Some("query.frame_alpha < 0.75"), true, "Geometry.default");
     let serial = player_world(&assets, 127, |id| skin(id, false), [0.0, 0.0, -5.0]);
     let parallel = player_world(&assets, 127, |id| skin(id, false), [0.0, 0.0, -5.0]);
-    let mut caches = Caches::default();
+    let mut caches = Caches {
+        java_mode,
+        ..Default::default()
+    };
     let mut conversions = PoseConversions::default();
     for alpha in [0.0, 0.25, 0.5, 0.75, 1.0, 0.25] {
         let mut frame = serial.authority().actor_render_frame(alpha);
@@ -695,6 +709,10 @@ fn remote_body_batches_keep_serial_order_layers_and_budget() {
             ));
         }
         let (mut sampled, _) = caches.sample_with_view(&parallel, &artwork, alpha, None);
+        assert!(
+            sampled.java_posed.is_empty(),
+            "authored pack poses must win"
+        );
         let actual: Vec<_> = sampled
             .remotes
             .iter()

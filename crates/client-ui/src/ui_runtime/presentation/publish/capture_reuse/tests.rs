@@ -1,5 +1,39 @@
 use super::*;
 
+#[test]
+fn pitch_changes_only_invalidate_the_hud_when_it_owns_the_item_sprites() {
+    let mut presentation = UiPresentationRuntime::with_hud(
+        ui_engine::test_support::fixture_font(),
+        crate::test_support::fixture_hud(),
+    )
+    .unwrap();
+    let player = player_state::PlayerState::new(1);
+    let mut runtime = UiRuntime::new(1);
+    let mut capture = |presentation: &mut UiPresentationRuntime, first_person| {
+        capture_hud_frame(
+            &player,
+            &mut runtime,
+            presentation,
+            None,
+            first_person,
+            1_000,
+            ItemIconFrames::default(),
+        )
+        .presentation_changed
+    };
+    for (first_person, rig, redraw) in [
+        (true, true, false),
+        (false, false, false),
+        (true, false, true),
+    ] {
+        presentation.hud_frame_mut().hand_rig_active = rig;
+        capture(&mut presentation, first_person);
+        presentation.hud_frame_mut().viewmodel_pitch_degrees = 30.0;
+        assert_eq!(capture(&mut presentation, first_person), redraw);
+        assert_eq!(presentation.hud_frame().viewmodel_pitch_degrees, 0.0);
+    }
+}
+
 /// An unchanged capture repeats; a runtime change, dial frames, animated item frames and the
 /// first-person state each make the next capture run. Debug builds check every repeat against
 /// a fresh capture.

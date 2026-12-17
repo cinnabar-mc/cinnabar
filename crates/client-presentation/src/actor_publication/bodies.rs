@@ -41,7 +41,7 @@ pub(super) type RemoteSkinLayers =
 /// steady frame does not reallocate it.
 #[derive(Default)]
 pub(super) struct BodyScratch {
-    java_posed: Vec<java::Posed>,
+    java_posed: java::PosedPlayers,
     remote_skin_layers: RemoteSkinLayers,
 }
 
@@ -49,7 +49,7 @@ impl BodyScratch {
     /// Takes back a finished frame's storage, emptied so no pose outlives its frame.
     pub(super) fn recycle(
         &mut self,
-        mut java_posed: Vec<java::Posed>,
+        mut java_posed: java::PosedPlayers,
         mut remote_skin_layers: RemoteSkinLayers,
     ) {
         java_posed.clear();
@@ -71,7 +71,7 @@ pub(super) struct SampledBodies<'a> {
     pub local_emote_pose: Option<actor_animation::CustomEmotePose>,
     pub remote_emote_poses:
         bevy::platform::collections::HashMap<u64, actor_animation::CustomEmotePose>,
-    pub java_posed: Vec<java::Posed>,
+    pub java_posed: java::PosedPlayers,
     pub native_body_sampled: bool,
     pub remote_skin_layers: RemoteSkinLayers,
     pub occlusion: occlusion::PreparationWork,
@@ -146,8 +146,8 @@ pub(super) fn sample<'a>(
                     let coverage = coverage.contains(&rig.actor.runtime_id);
                     let batch_body = !coverage
                         && rig.actor.runtime_id != local_runtime_id
-                        && !java_mode
                         && matches!(actor.kind, protocol::ActorKind::Player { .. })
+                        && (!java_mode || !java::supports_pose(&rig))
                         && !input.remote_emotes.iter().any(|emote| {
                             emote.runtime_id == rig.actor.runtime_id
                                 && emote.spawn_revision == actor.spawn_revision
@@ -240,6 +240,7 @@ pub(super) fn sample<'a>(
                     let presentation = if matches!(actor.kind, protocol::ActorKind::Player { .. }) {
                         let local = rig.actor.runtime_id == local_runtime_id;
                         let java_pose = (java_mode
+                            && !batch_body
                             && remote_emote_pose.is_none()
                             && !(local && (first_person || input.custom_emote.is_some())))
                         .then(|| {
@@ -273,7 +274,7 @@ pub(super) fn sample<'a>(
                                     actor,
                                     partial_tick,
                                 );
-                                java_posed.push(java_pose.posed);
+                                java_posed.insert(rig.actor.runtime_id, java_pose.posed);
                             }
                             if local && !first_person && !java_applied && local_emote_pose.is_none()
                             {
@@ -323,7 +324,8 @@ pub(super) fn sample<'a>(
                         let admission_rig = emote_geometry::skin_layer_snapshot(
                             rig,
                             remote_emote_pose.as_ref(),
-                            java::posed(&java_posed, rig.actor.runtime_id)
+                            java_posed
+                                .get(&rig.actor.runtime_id)
                                 .map(|posed| posed.skin_layers.as_slice()),
                             remote_skin_layers
                                 .get(&rig.actor.runtime_id)
@@ -463,7 +465,7 @@ pub(super) fn place_local(
         let local = canonical_local
             .map(|mut local| {
                 place_local_actor_at_render_feet(&mut local, visibility.feet());
-                if java::posed(java_posed, local_runtime_id).is_some() {
+                if java_posed.contains_key(&local_runtime_id) {
                     let sneaking = stream
                         .and_then(|stream| stream.authority().actor(local_runtime_id))
                         .is_some_and(|actor| actor.is_sneaking());
@@ -522,7 +524,7 @@ pub(super) fn place_local(
             );
         }
 
-        let java_death_ticks = java::posed(java_posed, local_runtime_id).and_then(|_| {
+        let java_death_ticks = java_posed.get(&local_runtime_id).and_then(|_| {
             let actor = stream?.authority().actor(local_runtime_id)?;
             Some(f32::from(actor.status.death_time) + partial_tick)
         });

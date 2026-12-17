@@ -6,7 +6,9 @@
 //! publication values, the clock the frame was built at (see [`FrameClock`]) and asynchronous work
 //! a build would collect.
 
-use super::super::{UiPresentationRuntime, frame_clock::FrameClock, player_preview};
+use super::super::{
+    UiPresentationRuntime, frame_clock::FrameClock, hud_layout::HudFrame, player_preview,
+};
 use super::commit::PendingUiPublication;
 #[cfg(debug_assertions)]
 use render_model::UiRenderInput;
@@ -49,19 +51,29 @@ impl Default for FrameReuse {
 #[derive(PartialEq)]
 pub(in crate::ui_runtime::presentation) struct CapturedInputs {
     skin: Option<Arc<[u8]>>,
-    preview: (bool, player_preview::PlayerPreviewPose, bool, bool),
+    preview: (bool, Option<player_preview::PlayerPreviewPose>, bool, bool),
     item_icons: (Option<IconRef>, Option<IconRef>),
     physical_size: [u32; 2],
     dpi_scale: DpiScale,
 }
 
 impl CapturedInputs {
-    pub(in crate::ui_runtime::presentation) fn of(prepared: &PendingUiPublication) -> Self {
+    pub(in crate::ui_runtime::presentation) fn of(
+        prepared: &PendingUiPublication,
+        frame: &HudFrame,
+    ) -> Self {
         let preview = &prepared.preview;
+        // sync_player_preview defers turns while neither the preview nor its hands show.
+        // Retain visibility itself so the first visible frame takes the current pose.
+        let pose = (preview.shown || preview.hands).then_some(preview.pose);
         Self {
             skin: preview.skin.clone(),
-            preview: (preview.ready, preview.pose, preview.shown, preview.hands),
-            item_icons: prepared.item_icons,
+            preview: (preview.ready, pose, preview.shown, preview.hands),
+            item_icons: if frame.uses_item_viewmodels() {
+                prepared.item_icons
+            } else {
+                (None, None)
+            },
             physical_size: prepared.physical_size,
             dpi_scale: prepared.dpi_scale,
         }

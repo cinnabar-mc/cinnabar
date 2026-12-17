@@ -21,7 +21,7 @@ use crate::presentation::{
     actors::{ActorRigPresentation, convert_bones, convert_bones_with, lerp_degrees, wrap_degrees},
     equipment::{
         ActorEquipmentInput, EquipmentRuntime, FirstPersonArms, FirstPersonHand, WornItem,
-        java_draws_attachable, remote_input,
+        java_draws_attachable, remote_hand_identifier,
     },
 };
 
@@ -151,14 +151,27 @@ fn targets_into(
     partial: bool,
     targets: &mut Vec<Option<BoneTransform>>,
 ) -> Option<()> {
+    write_targets(rest, pose, parts, partial, targets, |part| {
+        names
+            .iter()
+            .position(|name| name.eq_ignore_ascii_case(PART_BONES[part]))
+    })
+}
+
+/// Resolves part indices against the selected body or layer, preserving its authored pivots.
+fn write_targets(
+    rest: &[BoneTransform],
+    pose: &JavaBiped,
+    parts: &[usize],
+    partial: bool,
+    targets: &mut Vec<Option<BoneTransform>>,
+    index_of: impl Fn(usize) -> Option<usize>,
+) -> Option<()> {
     targets.clear();
     targets.resize(rest.len(), None);
     let all = pose.parts();
     for &part in parts {
-        let found = names
-            .iter()
-            .position(|name| name.eq_ignore_ascii_case(PART_BONES[part]));
-        let index = match found {
+        let index = match index_of(part) {
             Some(index) => index,
             None if partial => continue,
             None => return None,
@@ -213,14 +226,20 @@ impl PoseScratch {
         parts: &[usize],
         alpha: f32,
     ) -> Option<Arc<[RenderBoneTransform]>> {
-        targets_into(
-            rig.bone_names,
-            rig.rest,
-            pose,
-            parts,
-            false,
-            &mut self.targets,
-        )?;
+        if let Some(bindings) = rig.attachments {
+            write_targets(rig.rest, pose, parts, false, &mut self.targets, |part| {
+                bindings.biped()[part]
+            })?;
+        } else {
+            targets_into(
+                rig.bone_names,
+                rig.rest,
+                pose,
+                parts,
+                false,
+                &mut self.targets,
+            )?;
+        }
         let bones = stream.authority().actor_retargeted_pose_cached(
             rig.actor.runtime_id,
             alpha,
@@ -239,11 +258,18 @@ pub(super) struct ThirdPerson<'a> {
     pub(super) posed: Posed,
 }
 
+/// Frame-local Java poses by runtime id. Submission order still follows the actor list.
+pub(super) type PosedPlayers = bevy::platform::collections::HashMap<u64, Posed>;
+
 /// What later layers of a player Java posed this frame read.
 pub(super) struct Posed {
-    runtime_id: u64,
     pub(super) skin_layers: Vec<SkinRenderLayer>,
     pub(super) cape: JavaCapeInput,
+}
+
+/// Players with a native-only posture or a pack rig always use the ordinary body sampler.
+pub(super) fn supports_pose(rig: &ActorRigSnapshot<'_>) -> bool {
+    !rig.java.vanilla_posture && !render_model::is_pack_rig_id(render_model::EntityRigId(rig.rig.0))
 }
 
 pub(super) fn third_person<'a>(
@@ -254,9 +280,7 @@ pub(super) fn third_person<'a>(
     alpha: f32,
     scratch: &mut PoseScratch,
 ) -> Option<ThirdPerson<'a>> {
-    if rig.java.vanilla_posture
-        || render_model::is_pack_rig_id(render_model::EntityRigId(rig.rig.0))
-    {
+    if !supports_pose(rig) {
         return None;
     }
     let mut java_rig = ActorRigSnapshot {
@@ -275,14 +299,13 @@ pub(super) fn third_person<'a>(
         java_rig.body_yaw = body_yaw;
     }
     let main = match local {
-        Some(equipment) => equipment.main.clone(),
-        None => remote_input(stream, actor.runtime_id).main,
-    }
-    .map(|item| item.identifier);
+        Some(equipment) => equipment.main.as_ref().map(|item| item.identifier.as_ref()),
+        None => remote_hand_identifier(stream, actor.runtime_id, protocol::ActorHandedness::Right),
+    };
     let pose = java::java_biped(&third_person_input(
         &java_rig,
         actor,
-        main.as_deref(),
+        main,
         alpha,
         local.is_some(),
     ));
@@ -311,17 +334,8 @@ pub(super) fn third_person<'a>(
     Some(ThirdPerson {
         rig: java_rig,
         bones,
-        posed: Posed {
-            runtime_id: actor.runtime_id,
-            skin_layers,
-            cape,
-        },
+        posed: Posed { skin_layers, cape },
     })
-}
-
-/// The player Java posed this frame, if it was.
-pub(super) fn posed(posed: &[Posed], runtime_id: u64) -> Option<&Posed> {
-    posed.iter().find(|posed| posed.runtime_id == runtime_id)
 }
 
 /// Replaces the presentation's pose with Java's and lifts it as Java draws players.

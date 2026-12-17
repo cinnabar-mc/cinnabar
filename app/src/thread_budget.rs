@@ -16,7 +16,7 @@ use macos as frame_priority;
 /// Thread counts for each shared pool on a machine with `cores` logical processors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ThreadBudget {
-    /// Transparent sorts and off-thread drops.
+    /// Actor sampling, transparent sorts, pack preparation and off-thread drops.
     pub(crate) rayon: usize,
     /// Frame systems; the main thread also runs them.
     pub(crate) compute: usize,
@@ -28,7 +28,8 @@ pub(crate) struct ThreadBudget {
 impl ThreadBudget {
     pub(crate) fn for_cores(cores: usize) -> Self {
         Self {
-            rayon: (cores / 4).clamp(1, 2),
+            // Keep one lane per four logical CPUs, including room for background work.
+            rayon: (cores / 4).clamp(1, 4),
             compute: (cores / 2).clamp(2, 4),
             async_compute: if cores > 4 { 2 } else { 1 },
             io: 1,
@@ -111,7 +112,7 @@ impl ThreadBudget {
 mod tests {
     use super::*;
 
-    /// Shared pools stay small at every gate tier instead of scaling with the core count.
+    /// Leave room for streaming and cap the shared pool on large machines.
     #[test]
     fn shared_pools_are_sized_for_4_8_and_12_cores() {
         let budget = |rayon, compute, async_compute| ThreadBudget {
@@ -122,7 +123,9 @@ mod tests {
         };
         assert_eq!(ThreadBudget::for_cores(4), budget(1, 2, 1));
         assert_eq!(ThreadBudget::for_cores(8), budget(2, 4, 2));
-        assert_eq!(ThreadBudget::for_cores(12), budget(2, 4, 2));
+        assert_eq!(ThreadBudget::for_cores(12), budget(3, 4, 2));
+        assert_eq!(ThreadBudget::for_cores(16), budget(4, 4, 2));
+        assert_eq!(ThreadBudget::for_cores(64), budget(4, 4, 2));
         assert_eq!(ThreadBudget::for_cores(1), budget(1, 2, 1));
     }
 }

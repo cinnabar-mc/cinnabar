@@ -31,7 +31,7 @@ pub(super) fn attach(
             } else {
                 remote_input(stream, runtime_id)
             };
-            if java::posed(poses.java_posed, runtime_id).is_some() {
+            if poses.java_posed.contains_key(&runtime_id) {
                 let using = stream
                     .authority()
                     .actor(runtime_id)

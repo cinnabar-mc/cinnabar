@@ -262,16 +262,10 @@ fn synthetic_player_lobby_bench() {
         bevy::prelude::Transform::from_translation(Vec3::new(0.0, 66.0, -12.0))
             .looking_at(Vec3::new(0.0, 65.0, 4.0), Vec3::Y);
     let mut clock = Instant::now();
-    let tracked = [
-        RuntimeStage::ActorAnimation,
-        RuntimeStage::ActorPreparation,
-        RuntimeStage::ActorRigBuild,
-        RuntimeStage::ActorPublication,
-    ];
     // Index 0 holds frames that crossed a simulation tick, index 1 the frames between ticks.
     let mut wall: [Series; 2] = Default::default();
     let mut cpu: [Series; 2] = Default::default();
-    let mut stages: [[Series; 4]; 2] = Default::default();
+    let mut stages: [[Series; ACTOR_STAGES.len()]; 2] = Default::default();
     for index in 0..WARM_UP_FRAMES + SAMPLE_FRAMES {
         if moving && index.is_multiple_of(3) {
             let tick = index / 3 + 1;
@@ -303,7 +297,7 @@ fn synthetic_player_lobby_bench() {
         if let Some(time) = cpu_time {
             cpu[class].0.push(time.as_secs_f64() * 1e3);
         }
-        for (series, stage) in stages[class].iter_mut().zip(tracked) {
+        for (series, stage) in stages[class].iter_mut().zip(ACTOR_STAGES) {
             series
                 .0
                 .push(snapshot.samples[stage as usize].total.as_secs_f64() * 1e3);
@@ -320,8 +314,11 @@ fn synthetic_player_lobby_bench() {
             "PLAYER_LOBBY_BENCH {label} wall_ms {}",
             wall[class].summary()
         );
-        eprintln!("PLAYER_LOBBY_BENCH {label} cpu_ms {}", cpu[class].summary());
-        for (series, stage) in stages[class].iter_mut().zip(tracked) {
+        eprintln!(
+            "PLAYER_LOBBY_BENCH {label} cpu_ms {}",
+            cpu[class].cpu_summary()
+        );
+        for (series, stage) in stages[class].iter_mut().zip(ACTOR_STAGES) {
             eprintln!(
                 "PLAYER_LOBBY_BENCH {label} {}_ms {}",
                 stage.name(),

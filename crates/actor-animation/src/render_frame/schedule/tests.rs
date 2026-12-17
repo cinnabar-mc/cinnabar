@@ -3,6 +3,16 @@ use assets::*;
 
 mod pool;
 
+/// Small batches stay inline and large batches leave shared workers for other work.
+#[test]
+fn sampling_scales_with_replayed_rigs_and_available_workers() {
+    assert_eq!(helper_count(MIN_PARALLEL_SAMPLES - 1, 4), 0);
+    assert_eq!(helper_count(MIN_PARALLEL_SAMPLES, 4), 1);
+    assert_eq!(helper_count(2 * MIN_PARALLEL_SAMPLES, 4), 3);
+    assert_eq!(helper_count(2 * MIN_PARALLEL_SAMPLES, 2), 1);
+    assert_eq!(helper_count(2 * MIN_PARALLEL_SAMPLES, 1), 0);
+}
+
 /// Independent players whose frame programs read walk, swing, variables and random draws.
 pub(super) fn crowd(count: u64, padding: usize) -> (ActorAnimationStore, HashMap<u64, TestActor>) {
     crowd_with_channel_name(count, padding, None)

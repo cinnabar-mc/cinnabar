@@ -385,13 +385,23 @@ impl ActorAnimationStore {
 
     /// The rig's [`PresentationRevision`], without building its snapshot.
     pub fn presentation_revision(&self, runtime_id: u64) -> Option<PresentationRevision> {
+        self.rig_with_revision(runtime_id)
+            .map(|(_, revision)| revision)
+    }
+
+    /// Borrows the tick inputs and their lifetime-specific revision in the same lookup.
+    pub(super) fn rig_with_revision(
+        &self,
+        runtime_id: u64,
+    ) -> Option<(&ActorRigState, PresentationRevision)> {
         let lifetime = self.runtime_to_lifetime.get(&runtime_id)?;
         let state = self.rigs.get(lifetime)?;
-        Some(PresentationRevision::new(
+        let revision = PresentationRevision::new(
             *lifetime,
             self.catalog_revision.0,
             state.presentation_revision.0,
-        ))
+        );
+        Some((state, revision))
     }
 
     pub fn get(&self, runtime_id: u64) -> Option<ActorRigSnapshot<'_>> {

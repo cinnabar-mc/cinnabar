@@ -26,11 +26,7 @@ pub(super) fn publish(
     let Some(frame) = frame else {
         return;
     };
-    let ids: Vec<_> = pending
-        .iter()
-        .map(|body| body.rig.actor.runtime_id)
-        .collect();
-    frame.sample_ordered(&ids);
+    frame.sample_ordered_iter(pending.iter().map(|body| body.rig.actor.runtime_id));
     for RemoteBody {
         rig,
         actor,

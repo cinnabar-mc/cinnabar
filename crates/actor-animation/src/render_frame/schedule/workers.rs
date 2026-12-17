@@ -158,7 +158,7 @@ impl Board {
 
 /// Runs a sample with its reserved allowance, leaving budget publication to the ordered caller.
 fn sample_one<'a>(sample: &mut Sample<'a>, frame: &ActorRenderFrame<'a>) {
-    let allowance = frame.sample_budget(sample.id);
+    let allowance = sample.allowance;
     let mut left = allowance;
     sample.layers = ActorRenderFrame::sample(
         frame.store,
@@ -172,20 +172,17 @@ fn sample_one<'a>(sample: &mut Sample<'a>, frame: &ActorRenderFrame<'a>) {
 }
 
 /// Lets the caller finish all unclaimed work even when every shared worker is occupied.
-pub(super) fn sample<'a>(samples: &mut [Sample<'a>], frame: &ActorRenderFrame<'a>) {
-    let helpers = rayon::current_num_threads()
-        .saturating_sub(1)
-        .min(samples.len().div_ceil(CHUNK_SAMPLES).saturating_sub(1));
-    let permits: Vec<_> = (0..helpers).map_while(|_| Permit::take(helpers)).collect();
-    if permits.is_empty() {
+pub(super) fn sample<'a>(samples: &mut [Sample<'a>], frame: &ActorRenderFrame<'a>, helpers: usize) {
+    let Some(first) = Permit::take(helpers) else {
         for sample in samples {
             sample_one(sample, frame);
         }
         return;
-    }
+    };
     let borrow = Borrow::new(samples, frame);
     let board = Arc::clone(&borrow.board);
-    for permit in permits {
+    let additional = (1..helpers).map_while(|_| Permit::take(helpers));
+    for permit in std::iter::once(first).chain(additional) {
         let board = Arc::clone(&board);
         rayon::spawn(move || {
             let _permit = permit;

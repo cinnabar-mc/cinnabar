@@ -90,11 +90,11 @@ pub(crate) fn admit_frame_bounds(
         return true;
     };
     let layers = match frame {
-        Some(frame) => match frame.layers_with_skin(rig.actor.runtime_id) {
-            Some(layers) => layers.render,
+        Some(frame) => match frame.cached_layers(rig.actor.runtime_id) {
+            Some(layers) => layers.render.as_ref(),
             None => return true,
         },
-        None => std::borrow::Cow::Borrowed(rig.render),
+        None => rig.render,
     };
     for layer in layers.iter() {
         let Some(geometry) = layer.geometry else {

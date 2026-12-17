@@ -43,7 +43,6 @@ pub(super) fn body_and_shadow_bounds(
             .geometry_source()
             .and_then(|(assets, geometry)| assets.geometry_visible_bounds(geometry)),
     };
-    let equipment = crate::presentation::equipment::remote_input(stream, runtime_id);
     let cape = stream
         .authority()
         .actor_player_profile(runtime_id)
@@ -59,10 +58,7 @@ pub(super) fn body_and_shadow_bounds(
         || rig.render.len() > 1
         || !rig.skin_layers.is_empty()
         || cape
-        || equipment.main.is_some()
-        || equipment.off.is_some()
-        || equipment.body.is_some()
-        || equipment.armor.iter().any(Option::is_some)
+        || crate::presentation::equipment::has_remote_equipment(stream, runtime_id)
     {
         return ([f32::NAN; 3], [f32::NAN; 3]);
     }

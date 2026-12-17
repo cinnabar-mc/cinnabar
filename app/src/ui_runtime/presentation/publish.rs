@@ -513,20 +513,6 @@ pub(crate) fn prepare_ui_runtime(
         let feet = frame.feet();
         [feet.x, feet.y, feet.z].map(|axis| axis.floor() as i32)
     });
-    let locator_view = cameras
-        .single()
-        .ok()
-        .and_then(|(_, transform, projection)| {
-            let Projection::Perspective(projection) = projection else {
-                return None;
-            };
-            Some(ui_screens::hud_renderers::LocatorView {
-                position: transform.translation.to_array(),
-                forward: transform.forward().to_array(),
-                right: transform.right().to_array(),
-                vertical_fov: projection.fov,
-            })
-        });
     let dimension = client_world
         .stream
         .as_ref()
@@ -539,6 +525,18 @@ pub(crate) fn prepare_ui_runtime(
                 .authority()
                 .actor_by_unique_id(id)?
                 .interpolated_position(actor_partial.0.clamp(0.0, 1.0))
+        })
+    });
+    let camera = cameras.single().ok();
+    let locator_view = runtime.locator_view(dimension, || {
+        let (_, transform, Projection::Perspective(projection)) = camera? else {
+            return None;
+        };
+        Some(ui_screens::hud_renderers::LocatorView {
+            position: transform.translation.to_array(),
+            forward: transform.forward().to_array(),
+            right: transform.right().to_array(),
+            vertical_fov: projection.fov,
         })
     });
     let days_played = Some(
@@ -607,25 +605,24 @@ pub(crate) fn prepare_ui_runtime(
         && !first_person;
     // Name tags draw outside the UI frame, so their bounds and anchors change no frame input.
     let nametag_presentation = presentation.bypass_change_detection();
+    let hud_camera = camera.map(|(_, transform, projection)| {
+        let transform = GlobalTransform::from(*transform);
+        let clip_from_world = projection.get_clip_from_view() * transform.to_matrix().inverse();
+        (transform, clip_from_world)
+    });
     let nametags = client_world
         .stream
         .as_ref()
         .filter(|_| {
             !hud_hidden || (!menu_visible && mod_presentation.shows_nametags_with_hidden_hud())
         })
-        .zip(cameras.single().ok().map(|(_, transform, projection)| {
-            (
-                GlobalTransform::from(*transform),
-                projection.get_clip_from_view(),
-            )
-        }))
-        .map(|(stream, (transform, clip_from_view))| {
+        .zip(hud_camera)
+        .map(|(stream, (transform, clip_from_world))| {
             let authority = stream.authority();
             let nametag_view = nametags::NametagView {
                 camera_position: transform.translation(),
                 camera_forward: *transform.forward(),
             };
-            let clip_from_world = clip_from_view * transform.to_matrix().inverse();
             let rotation = transform.rotation();
             let mut admit = |tag: &mut nametags::NametagAnchor| {
                 let Some(facts) = authority.actor(tag.runtime_id()).map(|actor| {
@@ -688,10 +685,7 @@ pub(crate) fn prepare_ui_runtime(
             tags
         })
         .unwrap_or_default();
-    let hud_camera = cameras.single().ok().map(|(_, transform, projection)| {
-        (projection.get_clip_from_view() * GlobalTransform::from(*transform).to_matrix().inverse())
-            .to_cols_array()
-    });
+    let hud_camera = hud_camera.map(|(_, clip_from_world)| clip_from_world.to_cols_array());
     let actor_stream = client_world.stream.as_ref();
     client_shell::ui_resources::update(&mut presentation, |presentation| {
         presentation

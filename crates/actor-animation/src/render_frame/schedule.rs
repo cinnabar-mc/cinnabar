@@ -9,7 +9,14 @@ const MIN_PARALLEL_SAMPLES: usize = 8;
 struct Sample<'a> {
     id: u64,
     layers: Option<ActorRenderLayers<'a>>,
+    allowance: usize,
     used: usize,
+}
+
+/// Keep enough work for the caller and each helper, counting only rigs that need replay.
+fn helper_count(costly: usize, threads: usize) -> usize {
+    let lanes = costly / (MIN_PARALLEL_SAMPLES / 2);
+    lanes.min(threads).saturating_sub(1)
 }
 
 impl<'a> ActorRenderFrame<'a> {
@@ -18,29 +25,35 @@ impl<'a> ActorRenderFrame<'a> {
     /// the remaining tail uses the serial allowance, including its exact exhaustion point.
     /// The caller runs unclaimed work and never waits for a helper that has not started.
     pub fn sample_ordered(&mut self, runtime_ids: &[u64]) {
+        self.sample_ordered_iter(runtime_ids.iter().copied());
+    }
+
+    /// Reads actor IDs directly from a replayable submission order without a staging vector.
+    pub fn sample_ordered_iter(&mut self, runtime_ids: impl ExactSizeIterator<Item = u64> + Clone) {
         if runtime_ids.len() < MIN_PARALLEL_SAMPLES
             || self.remaining_ops / MAX_MOLANG_OPS_PER_ACTOR_FRAME < MIN_PARALLEL_SAMPLES
             || rayon::current_num_threads() == 1
             || runtime_ids
-                .iter()
-                .filter(|&&id| self.needs_worker(id))
+                .clone()
+                .filter(|&id| !self.sampled_layers.contains_key(&id) && self.needs_worker(id))
                 .take(MIN_PARALLEL_SAMPLES)
                 .count()
                 < MIN_PARALLEL_SAMPLES
         {
-            for &id in runtime_ids {
+            for id in runtime_ids {
                 self.cached_layers(id);
             }
             return;
         }
         let mut samples = Vec::with_capacity(runtime_ids.len());
-        for &id in runtime_ids {
+        for id in runtime_ids {
             if let std::collections::hash_map::Entry::Vacant(entry) = self.sampled_layers.entry(id)
             {
                 entry.insert(None);
                 samples.push(Sample {
                     id,
                     layers: None,
+                    allowance: 0,
                     used: 0,
                 });
             }
@@ -49,11 +62,12 @@ impl<'a> ActorRenderFrame<'a> {
         while next < samples.len() {
             let mut end = next;
             let mut reserved = 0;
-            while let Some(sample) = samples.get(end) {
+            while let Some(sample) = samples.get_mut(end) {
                 let allowance = self.sample_budget(sample.id);
                 if allowance > self.remaining_ops - reserved {
                     break;
                 }
+                sample.allowance = allowance;
                 reserved += allowance;
                 end += 1;
             }
@@ -62,8 +76,9 @@ impl<'a> ActorRenderFrame<'a> {
                 .iter()
                 .filter(|sample| self.needs_worker(sample.id))
                 .count();
-            if costly >= MIN_PARALLEL_SAMPLES && rayon::current_num_threads() > 1 {
-                workers::sample(run, self);
+            let helpers = helper_count(costly, rayon::current_num_threads());
+            if helpers > 0 {
+                workers::sample(run, self, helpers);
                 for sample in run {
                     self.remaining_ops -= sample.used;
                 }

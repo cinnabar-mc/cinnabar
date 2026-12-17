@@ -9,7 +9,7 @@ use crate::presentation::{
 pub(super) struct LayerPoses<'a> {
     pub local_runtime_id: u64,
     pub local_equipment: &'a ActorEquipmentInput,
-    pub java_posed: &'a [java::Posed],
+    pub java_posed: &'a java::PosedPlayers,
     pub combat_visuals: render_api::CombatVisuals,
     pub local_emote_pose: Option<&'a actor_animation::CustomEmotePose>,
     pub remote_emote_poses:
@@ -86,16 +86,18 @@ pub(super) fn attach(
             |body, runtime_skin, render_frame| {
                 let runtime_id = body.input.identity.runtime_id;
                 let render_frame = render_frame?;
+                let ui;
                 let layers = if let Some(pose) = poses.emote(runtime_id) {
-                    std::borrow::Cow::Borrowed(pose.render.as_slice())
+                    pose.render.as_slice()
                 } else if local_coverage && runtime_id == local_runtime_id {
-                    stream.authority().actor_ui_layers(runtime_id)?.render
+                    ui = stream.authority().actor_ui_layers(runtime_id)?;
+                    ui.render.as_ref()
                 } else {
-                    render_frame.layers_with_skin(runtime_id)?.render
+                    render_frame.cached_layers(runtime_id)?.render.as_ref()
                 };
                 Some(crate::presentation::entity_layers::controller_style(
                     body,
-                    &layers,
+                    layers,
                     artwork,
                     layer_poses,
                     runtime_skin,
@@ -156,7 +158,7 @@ pub(super) fn attach(
                 })
             },
             |runtime_id| stream.authority().actor_player_profile(runtime_id),
-            |runtime_id| java::posed(java_posed, runtime_id).map(|posed| posed.cape),
+            |runtime_id| java_posed.get(&runtime_id).map(|posed| posed.cape),
             |runtime_id| wearing_elytra.contains(&runtime_id),
         );
     }
@@ -178,8 +180,9 @@ pub(super) fn attach(
                     }
                 }
                 let emote = poses.emote(runtime_id);
-                let java_layers =
-                    java::posed(java_posed, runtime_id).map(|posed| posed.skin_layers.as_slice());
+                let java_layers = java_posed
+                    .get(&runtime_id)
+                    .map(|posed| posed.skin_layers.as_slice());
                 let native_layers = if local_coverage && runtime_id == local_runtime_id {
                     None
                 } else if runtime_id == local_runtime_id && native_body_sampled {
@@ -204,6 +207,8 @@ pub(super) fn attach(
                 if layer != LAYER_MAIN_HAND && layer != LAYER_OFF_HAND && !is_armor_layer(layer) {
                     return None;
                 }
+                let equipment = equipment.as_deref_mut()?;
+                let location = location?;
                 let remote;
                 let input = if draw.input.identity.runtime_id == local_runtime_id {
                     poses.local_equipment
@@ -222,8 +227,6 @@ pub(super) fn attach(
                         .get(armor_slot_index(layer)?)
                         .and_then(Option::as_ref),
                 }?;
-                let equipment = equipment.as_deref_mut()?;
-                let location = location?;
                 if let Some(raster) =
                     equipment.trim_draw(item, artwork, location, draw, is_armor_layer(layer))
                 {

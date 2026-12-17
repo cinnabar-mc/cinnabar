@@ -155,6 +155,17 @@ fn sprite_front_points() -> Vec<(Vec3, DVec3)> {
         .collect()
 }
 
+/// Exercise every page, including negative indices and both sides of the wrap.
+#[test]
+fn sine_table_preserves_every_quantized_value() {
+    for slot in 0..TABLE_LEN {
+        let expected = (slot as f64 * std::f64::consts::TAU / TABLE_LEN as f64).sin() as f32;
+        for index in [slot as f32, slot as f32 - TABLE_LEN as f32] {
+            assert_eq!(sine_table(index).to_bits(), expected.to_bits());
+        }
+    }
+}
+
 #[test]
 fn table_trig_snaps_to_the_java_sine_table() {
     for radians in [0.0, 0.1, 1.0, -1.3, 2.5, 7.0, -40.0] {

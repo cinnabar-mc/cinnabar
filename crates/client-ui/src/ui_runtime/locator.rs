@@ -139,14 +139,18 @@ impl LocatorState {
         dimension: i32,
         clock: &super::presentation::frame_clock::FrameClock,
     ) -> bool {
-        (self.players.values().any(|(_, dim)| *dim == dimension)
+        self.has_markers(dimension) && !clock.before(self.experience_until)
+    }
+
+    /// Includes temporarily covered markers so the bar has a current view when XP expires.
+    fn has_markers(&self, dimension: i32) -> bool {
+        self.players.values().any(|(_, dim)| *dim == dimension)
             || self.waypoints.values().any(|point| {
                 point.visible != Some(false)
                     && self
                         .waypoint_position(point)
                         .is_some_and(|(_, dim)| dim == dimension)
-            }))
-            && !clock.before(self.experience_until)
+            })
     }
 
     /// Captures only explicitly supplied locations; ordinary actor observations do not reveal players.
@@ -177,6 +181,20 @@ impl LocatorState {
 }
 
 impl super::UiRuntime {
+    /// Samples camera motion only when the current dimension has something to project.
+    /// Call after resolving this frame's tracked actors.
+    pub fn locator_view(
+        &self,
+        dimension: i32,
+        camera: impl FnOnce() -> Option<LocatorView>,
+    ) -> Option<LocatorView> {
+        self.session
+            .locator
+            .has_markers(dimension)
+            .then(camera)
+            .flatten()
+    }
+
     /// Updates explicitly tracked waypoint actors from the current presentation sample.
     pub fn observe_locator_actors(
         &mut self,

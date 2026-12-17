@@ -140,8 +140,9 @@ impl<'a> ActorRenderFrame<'a> {
         )
     }
 
-    /// Retains one body, render and persona result for every consumer of this frame.
-    fn cached_layers(&mut self, runtime_id: u64) -> Option<&ActorRenderLayers<'a>> {
+    /// Samples once and lends the result until the next mutable frame access. Read-only
+    /// consumers can inspect owned poses and persona layers without copying them.
+    pub fn cached_layers(&mut self, runtime_id: u64) -> Option<&ActorRenderLayers<'a>> {
         self.sampled_layers
             .entry(runtime_id)
             .or_insert_with(|| {
