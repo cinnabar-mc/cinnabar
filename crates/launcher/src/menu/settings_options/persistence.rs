@@ -29,7 +29,8 @@ impl SettingsOptions {
             .ok()
             .and_then(|bytes| Self::decode(&bytes))
             .unwrap_or_default();
-        if let Ok(favorites) = read_favorites(path) {
+        if let Ok(Some(mut favorites)) = read_favorites(path) {
+            favorites.retain(|name| SettingId::from_name(name).is_some());
             settings.favorites = favorites;
         }
         settings
@@ -104,8 +105,9 @@ impl SettingsOptions {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
+        let pins = self.save_favorites(path);
         let mut ordinary;
-        let settings = if self.favorites.is_empty() {
+        let settings = if self.favorites.is_empty() || pins.is_err() {
             self
         } else {
             ordinary = self.clone();
@@ -113,15 +115,33 @@ impl SettingsOptions {
             &ordinary
         };
         let bytes = serde_json::to_vec_pretty(settings).map_err(io::Error::other)?;
-        match read_favorites(path) {
-            Ok(stored) if stored == self.favorites => {}
-            Err(_) if self.favorites.is_empty() => {}
-            _ => {
-                let pins = serde_json::to_vec(&self.favorites).map_err(io::Error::other)?;
-                replace(&favorites_path(path), &pins)?;
-            }
+        replace(path, &bytes)?;
+        pins
+    }
+
+    /// Edits only this registry's pins, preserving names from newer releases.
+    fn save_favorites(&self, path: &Path) -> io::Result<()> {
+        let stored = match read_favorites(path) {
+            Ok(stored) => stored.unwrap_or_default(),
+            Err(_) if self.favorites.is_empty() => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => BTreeSet::new(),
+            Err(error) => return Err(error),
+        };
+        let mut pins = self.favorites.clone();
+        pins.extend(
+            stored
+                .iter()
+                .filter(|name| SettingId::from_name(name).is_none())
+                .cloned(),
+        );
+        if pins == stored {
+            return Ok(());
         }
-        replace(path, &bytes)
+        let bytes = serde_json::to_vec(&pins).map_err(io::Error::other)?;
+        if bytes.len() as u64 > MAX_SETTINGS_BYTES {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        replace(&favorites_path(path), &bytes)
     }
 }
 
@@ -142,12 +162,10 @@ fn read_document(path: &Path) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Only recognized names can populate the favorites view.
-fn read_favorites(path: &Path) -> io::Result<BTreeSet<String>> {
+/// Reads all saved names, distinguishing malformed JSON from a failed read.
+fn read_favorites(path: &Path) -> io::Result<Option<BTreeSet<String>>> {
     let bytes = read_document(&favorites_path(path))?;
-    let mut favorites: BTreeSet<String> = serde_json::from_slice(&bytes)?;
-    favorites.retain(|name| SettingId::from_name(name).is_some());
-    Ok(favorites)
+    Ok(serde_json::from_slice(&bytes).ok())
 }
 
 /// Publishes a complete document by replacing its sibling temporary file.
@@ -206,10 +224,40 @@ mod persistence_tests {
         loaded.save(&path).unwrap();
         assert_eq!(fs::read(&pins).unwrap(), b"invalid");
         assert_eq!(SettingsOptions::load(&path).value(SettingId::Gamma), 80);
+        loaded.toggle_favorite(SettingId::GuiScale);
+        loaded.save(&path).unwrap();
+        assert!(SettingsOptions::load(&path).favorite(SettingId::GuiScale));
         fs::remove_file(&pins).unwrap();
         fs::create_dir(&pins).unwrap();
         assert!(options.save(&path).is_err());
-        assert_eq!(SettingsOptions::load(&path).value(SettingId::Gamma), 80);
+        let saved = SettingsOptions::load(&path);
+        assert_eq!(saved.value(SettingId::Gamma), 70);
+        assert!(saved.favorite(SettingId::Gamma));
+        fs::remove_dir(&pins).unwrap();
+        saved.save(&path).unwrap();
+        assert!(SettingsOptions::load(&path).favorite(SettingId::Gamma));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn favorites_keep_newer_names_when_older_clients_edit_known_pins() {
+        let root = crate::test_support::scratch("favorite-newer-name").user_config_root;
+        let path = root.join(SETTINGS_FILE);
+        fs::create_dir_all(&root).unwrap();
+        let pins = favorites_path(&path);
+        fs::write(&pins, br#"["future_setting"]"#).unwrap();
+        for pinned in [true, false] {
+            let mut options = SettingsOptions::load(&path);
+            options.toggle_favorite(SettingId::Gamma);
+            options.save(&path).unwrap();
+            assert_eq!(
+                SettingsOptions::load(&path).favorite(SettingId::Gamma),
+                pinned
+            );
+            let stored: BTreeSet<String> =
+                serde_json::from_slice(&fs::read(&pins).unwrap()).unwrap();
+            assert!(stored.contains("future_setting"));
+        }
         fs::remove_dir_all(root).unwrap();
     }
 }

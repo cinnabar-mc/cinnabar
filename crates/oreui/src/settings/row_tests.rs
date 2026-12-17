@@ -12,7 +12,7 @@ fn video_section_omits_an_empty_advanced_heading() {
     let mut view = MenuView::new(true, "Player".into());
     view.settings.video_tab = launcher::menu::settings_options::layout::VideoTab::Display;
     for width in [400.0, 800.0] {
-        let (_, hits, _) = paint(HashMap::new(), |canvas| {
+        let (_, hits, nodes) = paint(HashMap::new(), |canvas| {
             let mut content = Content {
                 canvas,
                 view: &view,
@@ -24,13 +24,24 @@ fn video_section_omits_an_empty_advanced_heading() {
             };
             sections::draw(&mut content, SettingSection::Video).unwrap();
         });
+        let available = launcher::graphics_backend::Platform::current()
+            .backends()
+            .len()
+            >= 2;
+        let advanced = nodes.iter().any(|node| match node.visual() {
+            ui::UiVisual::Text { layout, .. } => layout
+                .glyphs()
+                .iter()
+                .map(|glyph| glyph.codepoint)
+                .collect::<String>()
+                .eq_ignore_ascii_case("Advanced"),
+            _ => false,
+        });
+        assert_eq!(advanced, available);
         assert_eq!(
             hits.iter()
                 .any(|(action, _)| *action == MenuAction::SettingsAdvancedGraphics),
-            launcher::graphics_backend::Platform::current()
-                .backends()
-                .len()
-                >= 2
+            available
         );
         assert!(
             !hits
