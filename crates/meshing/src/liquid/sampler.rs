@@ -36,6 +36,7 @@ impl SamplerScratch {
     pub(super) fn retained_bytes(&self) -> usize {
         self.slots.capacity() * size_of::<MemoSlot>()
             + self.cells.capacity() * size_of::<LiquidCell>()
+            + self.neighbor_palettes.capacity() * size_of::<PaletteScratch>()
             + self
                 .neighbor_palettes
                 .iter()
@@ -262,4 +263,15 @@ fn halo_index(coordinate: [i32; 3]) -> Option<usize> {
 /// Selects the resolver for one of the captured 27 sub-chunk offsets.
 pub(super) const fn offset_index([x, y, z]: [i8; 3]) -> usize {
     ((x + 1) as usize) * 9 + ((y + 1) as usize) * 3 + (z + 1) as usize
+}
+
+#[test]
+fn mesh_scratch_counts_neighbor_palette_capacity_after_reset() {
+    let mut scratch = crate::MeshScratch::default();
+    let pool = &mut scratch.liquids.sampler.neighbor_palettes;
+    pool.push(PaletteScratch::default());
+    let bytes = pool.capacity() * size_of::<PaletteScratch>();
+    scratch.reset();
+    assert!(scratch.liquids.sampler.neighbor_palettes.is_empty());
+    assert_eq!(scratch.retained_bytes(), bytes);
 }
