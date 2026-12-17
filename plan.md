@@ -645,6 +645,10 @@ Interaction rotation retains picked aim independently of body, head and camera i
 Active assistance publishes its target direction, or body facing when no target is found,
 to the matching unsent tick. Ordinary crosshair input uses the direction lookup table.
 The touch and classic control modes aim interactions along the ray through the finger and report their interaction model; picking from the camera origin in third person, the idle selection between touches and camera-actor substitution remain incomplete.
+With Touch or Classic controls, holding food over an actor gives the actor the first
+chance to interact. Over blocks or air the hold eats when allowed. A fresh hold on a
+block mines when full with ordinary food, as observed on iOS with cooked pork.
+Incomplete: whether vanilla begins mining without lifting after eating is unverified.
 Once a world hold starts mining, dragging turns the view from its first movement and aims through
 the mining finger until release, including while passing over air. Incomplete: other world fingers
 turn only past a travel threshold and a use hold ends there, while vanilla turns from the first

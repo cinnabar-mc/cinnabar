@@ -56,6 +56,17 @@ pub(super) fn hold_air_stack(
     count: u8,
     extra_data: std::sync::Arc<[u8]>,
 ) -> (u64, i32) {
+    set_air_stack(world, 0, network_id, count, extra_data)
+}
+
+/// Publishes a registered item in the requested hotbar slot.
+pub(super) fn set_air_stack(
+    world: &mut World,
+    slot: u16,
+    network_id: i32,
+    count: u8,
+    extra_data: std::sync::Arc<[u8]>,
+) -> (u64, i32) {
     let scope = {
         let client = world.resource::<crate::runtime::world::ClientWorld>();
         let authority = client.stream.as_ref().unwrap().authority();
@@ -71,12 +82,12 @@ pub(super) fn hold_air_stack(
                         slot_type: None,
                         dynamic_id: None,
                     },
-                    slot: 0,
+                    slot,
                 },
                 stack: protocol::NetworkItemStack {
                     network_id,
                     metadata: 0,
-                    stack_network_id: 5,
+                    stack_network_id: 5 + i32::from(slot),
                     count: u16::from(count),
                     nbt_digest: <sha2::Sha256 as sha2::Digest>::digest(&extra_data).into(),
                     block_runtime_id: 0,

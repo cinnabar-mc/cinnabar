@@ -44,8 +44,26 @@ pub(crate) mod ordered;
 
 use gameplay::block_use::{LocalUse, RepeatClock, UseSurroundings, placement_cell, use_packets};
 
+/// Only a routed touch hold can reserve Use for eating. A mouse or controller may
+/// have taken over while the finger is still down.
+#[derive(SystemParam)]
+struct TouchFoodHold<'w> {
+    touch: Option<Res<'w, crate::semantic_controls::SemanticTouchTargets>>,
+    input: Option<Res<'w, SemanticInputSnapshot>>,
+}
+
+impl TouchFoodHold<'_> {
+    /// Food reserved by the active input device before hotbar selection.
+    fn captured(&self) -> Option<crate::semantic_controls::TouchFood> {
+        let food = self.touch.as_ref()?.food_hold?;
+        (self.input.as_ref()?.snapshot()?.input_mode == semantic_input::InputMode::Touch)
+            .then_some(food)
+    }
+}
+
 #[derive(SystemParam)]
 pub(crate) struct BlockUseContext<'w, 's> {
+    food_hold: TouchFoodHold<'w>,
     input: Res<'w, SemanticInputSnapshot>,
     ordered: Option<Res<'w, crate::ordered_interactions::InteractionRuntime>>,
     frame: Res<'w, bevy::diagnostic::FrameCount>,
