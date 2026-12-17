@@ -68,6 +68,14 @@ schemas document every argument. Agents drive the client only through this endpo
   last movement tick simulated before the frame was drawn; outside a world it is 0 or the last
   session's tick. A window that cannot be captured yet, such as a minimized one, serves the
   request on a later frame, and the reply names that frame.
+- The developer-control socket also accepts `sample_screen` with `rect: [left, top, right, bottom]`
+  in whole percentages, `min_delta` in 8-bit color levels, and `ticks` from 1 to 120. An optional
+  `input` object uses the same fields as the input command. It applies in the update that starts
+  sampling. The reply includes `start_tick` and `end_tick` and, for each rendered frame through
+  the inclusive end tick, `frame_count`, `client_tick` and `dominant_rgb` counts for pixels where
+  that channel exceeds both others by at least `min_delta`. Separate frames can share a tick.
+  The command uses the live render cadence and saves no PNGs. A missed readback or a window that
+  cannot complete within eight seconds yields an error.
 
 ```json
 { "mcpServers": { "cinnabar": { "command": "target/debug/cinnabar-mcp", "args": ["--repo", "."] } } }

@@ -109,6 +109,9 @@ pub(super) fn configure(app: &mut App) {
             (record_frame, step_fixed_clock)
                 .chain()
                 .before(FrameCaptureSet),
+            super::screen_samples::sample_frame
+                .before(FrameCaptureSet)
+                .before(bevy::diagnostic::update_frame_count),
             record_frame_tick.before(bevy::diagnostic::update_frame_count),
         ),
     );
@@ -576,12 +579,16 @@ mod tests {
         let mut shots = app.world_mut().query_filtered::<Entity, With<Screenshot>>();
         let entities: Vec<Entity> = shots.iter(app.world()).collect();
         assert_eq!(entities.len(), 1, "one frame, one readback");
+        deliver_image(app, entities[0], frame, red_image());
+    }
+
+    fn deliver_image(app: &mut App, entity: Entity, frame: u32, image: Image) {
         app.world_mut().trigger(ScreenshotCaptured {
-            entity: entities[0],
+            entity,
             frame_count: frame,
-            image: red_image(),
+            image,
         });
-        app.world_mut().entity_mut(entities[0]).despawn();
+        app.world_mut().entity_mut(entity).despawn();
     }
 
     fn request(app: &mut App, path: std::path::PathBuf) -> crossbeam_channel::Receiver<Outcome> {
@@ -663,6 +670,67 @@ mod tests {
     }
 
     type Outcome = Result<serde_json::Value, String>;
+
+    fn start_screen_samples(app: &mut App) -> crossbeam_channel::Receiver<Outcome> {
+        let (reply, outcome) = developer_control::server::Reply::channel();
+        super::super::screen_samples::start(app.world_mut(), [50, 0, 100, 100], 8, 8, None, reply);
+        outcome
+    }
+
+    #[test]
+    fn screen_samples_keep_a_single_swing_frame_with_late_readbacks() {
+        let mut app = capture_app();
+        run_frame(&mut app, 40);
+        let outcome = start_screen_samples(&mut app);
+        let frames = [41, 44, 44, 48].map(|tick| run_frame(&mut app, tick));
+        run_frame(&mut app, 49);
+        assert!(outcome.is_empty());
+
+        let mut screenshots = app.world_mut().query_filtered::<Entity, With<Screenshot>>();
+        let entities: Vec<_> = screenshots.iter(app.world()).collect();
+        assert_eq!(entities.len(), frames.len());
+        for (index, (entity, frame)) in entities.into_iter().zip(frames).enumerate().rev() {
+            let mut image = red_image();
+            if index == 1 {
+                let data = image.data.as_mut().unwrap();
+                data[4..8].copy_from_slice(&[20, 13, 0, 255]);
+                data[12..16].copy_from_slice(&[20, 0, 13, 255]);
+            }
+            deliver_image(&mut app, entity, frame, image);
+        }
+        run_frame(&mut app, 50);
+        let result = outcome.try_recv().unwrap().unwrap();
+        assert_eq!(
+            result,
+            serde_json::json!({
+                "start_tick": 40,
+                "end_tick": 48,
+                "frames": [
+                    {"frame_count": frames[0], "client_tick": 41, "dominant_rgb": [2, 0, 0]},
+                    {"frame_count": frames[1], "client_tick": 44, "dominant_rgb": [0, 0, 0]},
+                    {"frame_count": frames[2], "client_tick": 44, "dominant_rgb": [2, 0, 0]},
+                    {"frame_count": frames[3], "client_tick": 48, "dominant_rgb": [2, 0, 0]},
+                ],
+            }),
+        );
+    }
+
+    #[test]
+    fn screen_samples_fail_if_the_renderer_substitutes_a_later_frame() {
+        let mut app = capture_app();
+        run_frame(&mut app, 40);
+        let outcome = start_screen_samples(&mut app);
+        let scheduled = run_frame(&mut app, 44);
+        deliver(&mut app, scheduled.wrapping_add(1));
+        run_frame(&mut app, 49);
+        assert!(
+            outcome
+                .try_recv()
+                .unwrap()
+                .unwrap_err()
+                .contains("missed screen sample")
+        );
+    }
 
     /// Captures `rounds` frames while the encoder is stalled, requesting a screenshot into
     /// `dir` with the last; yields the screenshot's outcome receiver once requested and, after

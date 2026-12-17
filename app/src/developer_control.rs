@@ -13,6 +13,7 @@ mod inventory;
 mod macos;
 mod materials;
 mod scoreboards;
+mod screen_samples;
 mod state;
 mod surface;
 
@@ -195,6 +196,15 @@ fn dispatch(world: &mut World) {
             }
             Command::Screenshot { path } => {
                 capture::screenshot(world, path, reply);
+                continue;
+            }
+            Command::SampleScreen {
+                rect,
+                min_delta,
+                ticks,
+                input,
+            } => {
+                screen_samples::start(world, rect, min_delta, ticks, input.as_ref(), reply);
                 continue;
             }
             Command::RecordStart(settings) => capture::start(world, &settings),

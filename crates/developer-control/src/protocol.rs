@@ -314,6 +314,12 @@ pub enum Command {
     Screenshot {
         path: PathBuf,
     },
+    SampleScreen {
+        rect: [u8; 4],
+        min_delta: u8,
+        ticks: u32,
+        input: Option<InputCommand>,
+    },
     RecordStart(RecordSettings),
     RecordStop,
     Quit,
