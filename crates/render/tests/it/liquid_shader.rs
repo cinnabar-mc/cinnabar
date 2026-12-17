@@ -210,18 +210,14 @@ fn liquid_shader_cpu_and_wgsl_uv_rules_cover_still_flow_side_and_falling() {
 }
 
 #[test]
-fn shader_contract_decoder_observes_wgsl_table_and_operator_mutations() {
+fn shader_contract_decoder_observes_wgsl_mask_and_operator_mutations() {
     let baseline = LiquidShaderContract::parse(SHADER);
 
-    let face_table_mutation = SHADER.replacen(
-        "vec2(0.0, 0.0), vec2(0.0, 0.0), vec2(0.0, 1.0), vec2(0.0, 1.0)",
-        "vec2(1.0, 0.0), vec2(0.0, 0.0), vec2(0.0, 1.0), vec2(0.0, 1.0)",
-        1,
-    );
-    let changed_table = LiquidShaderContract::parse(&face_table_mutation);
+    let face_mask_mutation = SHADER.replacen("0xc36cf0u", "0xc36cf1u", 1);
+    let changed_mask = LiquidShaderContract::parse(&face_mask_mutation);
     assert_ne!(
         baseline.corner(0, 0, [0.0; 3], 0),
-        changed_table.corner(0, 0, [0.0; 3], 0),
+        changed_mask.corner(0, 0, [0.0; 3], 0),
     );
 
     let angle_mutation = SHADER.replacen(
