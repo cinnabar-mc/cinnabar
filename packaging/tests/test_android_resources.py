@@ -34,7 +34,7 @@ class AndroidResourcesTests(unittest.TestCase):
             assets = output / "assets"
             assets.mkdir()
             (assets / "fixture.txt").write_text("preserved APK asset")
-            (assets / "fixture.ttf").write_bytes(b"fixture ttf payload")
+            (assets / "fixture.ttf").write_bytes(b"fixture ttf payload" * 1024)
             result = subprocess.run([
                 "bash", "-euc", '''
 repo_root="$1"

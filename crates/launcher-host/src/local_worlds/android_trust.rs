@@ -37,7 +37,7 @@ fn finish_refresh(
 
 /// Atomically replaces a bundle with a fresh file readable only by its owner on Unix.
 fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    if fs::read(path).ok().as_deref() == Some(bytes) {
+    if unchanged_private_bundle(path, bytes) {
         return Ok(());
     }
     create_private_dir(
@@ -64,6 +64,24 @@ fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
         let _ = fs::remove_file(&temporary);
     }
     written
+}
+
+/// Reuses only a regular bundle with the protections a fresh publication would have.
+fn unchanged_private_bundle(path: &Path, bytes: &[u8]) -> bool {
+    let Ok(metadata) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !metadata.is_file() || metadata.len() != bytes.len() as u64 {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        if metadata.permissions().mode() & 0o777 != 0o600 || metadata.nlink() != 1 {
+            return false;
+        }
+    }
+    fs::read(path).ok().as_deref() == Some(bytes)
 }
 
 #[cfg(test)]
@@ -128,5 +146,22 @@ mod tests {
             use std::os::unix::fs::MetadataExt;
             assert_eq!(fs::metadata(&path).unwrap().ino(), inode_before);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn identical_trust_with_broader_permissions_is_replaced() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = scratch();
+        let pem = b"current trust";
+        assert!(refresh(root.path(), Some(pem)).unwrap());
+        let path = android_server_trust_path(root.path());
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(refresh(root.path(), Some(pem)).unwrap());
+        assert_eq!(
+            fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
     }
 }

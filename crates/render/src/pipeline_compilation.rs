@@ -59,9 +59,17 @@ struct CachePersistence {
     saved_pipelines: usize,
 }
 
-/// Joins the startup driver-cache loader before Frame 1 pipelines compile and saves changed sets off-frame.
+/// Polls finite workers without waiting and stores only after a changed pipeline set has finished.
 fn persist(mut state: ResMut<CachePersistence>, mut pipelines: ResMut<PipelineCache>) {
-    attach_loaded_cache(&mut state, &mut pipelines);
+    if state.loading.as_ref().is_some_and(JoinHandle::is_finished) {
+        match state.loading.take().expect("finished cache load").join() {
+            Ok(cache) => {
+                pipelines.set_pipeline_cache(cache.as_ref().map(|cache| cache.pipeline.clone()));
+                state.cache = cache;
+            }
+            Err(_) => warn!("optional driver cache worker failed"),
+        }
+    }
     if state.saving.as_ref().is_some_and(JoinHandle::is_finished)
         && state
             .saving
@@ -82,44 +90,5 @@ fn persist(mut state: ResMut<CachePersistence>, mut pipelines: ResMut<PipelineCa
     if let Some(cache) = state.cache.clone() {
         state.saved_pipelines = count;
         state.saving = Some(std::thread::spawn(move || cache.store()));
-    }
-}
-
-/// Binds the disk-backed Vulkan driver cache before Frame 1's pipeline queue drains.
-fn attach_loaded_cache(state: &mut CachePersistence, pipelines: &mut PipelineCache) {
-    let Some(loading) = state.loading.take() else {
-        return;
-    };
-    match loading.join() {
-        Ok(cache) => {
-            pipelines.set_pipeline_cache(cache.as_ref().map(|cache| cache.pipeline.clone()));
-            state.cache = cache;
-        }
-        Err(_) => warn!("optional driver cache worker failed"),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use bevy::render::renderer::RenderDevice;
-
-    #[test]
-    fn first_render_pass_joins_driver_cache_loader_before_queuing_pipelines() {
-        let (device, _queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
-        let mut pipelines = PipelineCache::new(RenderDevice::from(device), true);
-        let (tx, rx) = std::sync::mpsc::channel();
-        let mut state = CachePersistence {
-            loading: Some(std::thread::spawn(move || {
-                tx.send(()).expect("signal loader ran");
-                None
-            })),
-            cache: None,
-            saving: None,
-            saved_pipelines: 0,
-        };
-        attach_loaded_cache(&mut state, &mut pipelines);
-        assert!(state.loading.is_none());
-        assert!(rx.try_recv().is_ok());
     }
 }

@@ -11,10 +11,7 @@ use std::{
     fs,
     os::unix::fs::symlink,
     path::{Path, PathBuf},
-    sync::{
-        Mutex, PoisonError,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Mutex, PoisonError, atomic::Ordering},
 };
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -31,14 +28,6 @@ use crate::cancellation::Cancellation;
 static CANCELLATION: Cancellation = Cancellation::new();
 /// A relaunched activity waits for an abandoned attempt to observe its cancellation.
 static SETUP: Mutex<()> = Mutex::new(());
-/// True once `setup` finished verification and preparation for the next `run_client` in this process.
-static COMPLETED: AtomicBool = AtomicBool::new(false);
-
-/// Consumes the in-process setup completion marker before starting the game activity.
-pub(super) fn take_completed() -> bool {
-    COMPLETED.swap(false, Ordering::AcqRel)
-}
-
 /// Registers the setup natives on the class the runtime manifest's application id names.
 ///
 /// # Safety
@@ -213,7 +202,6 @@ fn setup(
     files_dir: &JString<'_>,
     native_library_dir: &JString<'_>,
 ) -> Result<Outcome> {
-    COMPLETED.store(false, Ordering::Release);
     let files_dir = PathBuf::from(String::from(env.get_string(files_dir)?));
     let native_library_dir = PathBuf::from(String::from(env.get_string(native_library_dir)?));
     let layout = super::layout(&files_dir, &native_library_dir);
@@ -254,7 +242,6 @@ fn setup(
     // the carriers load here, behind the startup screen, to keep that wait short.
     if outcome != Outcome::Quit && !CANCELLATION.flag().load(Ordering::Acquire) {
         cinnabar::lifecycle::preload(outcome == Outcome::Prepared);
-        COMPLETED.store(true, Ordering::Release);
     }
     Ok(outcome)
 }
