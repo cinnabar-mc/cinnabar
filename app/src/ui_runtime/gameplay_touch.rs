@@ -377,6 +377,50 @@ mod tests {
         })
     }
 
+    #[test]
+    fn lifted_idle_look_finger_leaves_the_first_button_drag_delta_intact() {
+        use semantic_input::{DeviceFrame, SemanticInputRouter};
+
+        let bounds = TouchBounds {
+            min: [0.0; 2],
+            max: [1.0; 2],
+        };
+        let mut state = TouchControlState::default();
+        assert!(state.begin(
+            1,
+            [0.2, 0.8],
+            1,
+            Some(TouchControlRegion {
+                hit_id: touch::ATTACK,
+                bounds,
+            })
+        ));
+        assert!(state.begin(
+            2,
+            [0.6, 0.4],
+            2,
+            Some(TouchControlRegion {
+                hit_id: touch::LOOK_SURFACE,
+                bounds,
+            })
+        ));
+        let lifted = state.end(2).unwrap();
+        assert!(state.move_to(1, [0.3, 0.8], 3));
+
+        let mut targets = SemanticTouchTargets::default();
+        targets.pulse(scale_touch_look(lifted));
+        let mut touches: Vec<_> = state.sample().into_iter().map(scale_touch_look).collect();
+        touches.extend(targets.take_pulses());
+        let mut router = SemanticInputRouter::default();
+        router
+            .route(DeviceFrame {
+                touches,
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(router.finalize().unwrap().look_delta[0] > 0.0);
+    }
+
     /// A cancellation is reported even when the id presses again in the same frame.
     #[test]
     fn a_cancelled_id_that_presses_again_is_reported() {
