@@ -44,7 +44,7 @@ impl Favorites {
         });
     }
 
-    fn names(&self) -> BTreeSet<String> {
+    pub(super) fn names(&self) -> BTreeSet<String> {
         self.choices()
             .iter()
             .filter(|(_, choice)| **choice != Favorite::Unpin)

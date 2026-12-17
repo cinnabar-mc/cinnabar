@@ -43,14 +43,7 @@ pub(super) fn deserialize_favorites<'de, D: serde::Deserializer<'de>>(
             .into_iter()
             .map(|name| (name, Favorite::Pin))
             .collect(),
-        Inline::Choices(mut choices) => {
-            for choice in choices.values_mut() {
-                if *choice == Favorite::Stored {
-                    *choice = Favorite::Pin;
-                }
-            }
-            choices
-        }
+        Inline::Choices(choices) => choices,
     }
     .into())
 }
@@ -76,7 +69,7 @@ impl SettingsOptions {
             .ok()
             .and_then(|bytes| Self::decode(&bytes))
             .unwrap_or_default();
-        if let Ok((destination, mut favorites)) = read_favorites(path) {
+        if let Ok((destination, mut favorites, _)) = read_favorites(path) {
             let mut source = Favorite::Stored;
             if import_legacy
                 && path.is_file()
@@ -88,6 +81,9 @@ impl SettingsOptions {
                 source = Favorite::Pin;
             }
             let mut choices = settings.favorites.choices();
+            if destination.is_file() {
+                choices.retain(|_, choice| *choice != Favorite::Stored);
+            }
             for name in favorites {
                 if SettingId::from_name(&name).is_some() {
                     choices.entry(name).or_insert(source);
@@ -165,13 +161,52 @@ impl SettingsOptions {
         Some(validated)
     }
 
-    /// Older clients drop unknown fields. Keep pins outside the profile on success,
-    /// or save them inline for recovery if the separate write fails.
+    /// Saves edits back to the profile this snapshot came from.
     pub fn save(&self, path: &Path) -> io::Result<()> {
+        self.save_to(path, || {
+            let choices = self.favorites.choices().clone();
+            if choices.is_empty() {
+                return Ok(());
+            }
+            write_favorites(path, |stored, missing| {
+                let mut changed = false;
+                for (name, choice) in choices {
+                    changed |= match choice {
+                        Favorite::Stored if !missing => false,
+                        Favorite::Stored | Favorite::Pin => stored.insert(name),
+                        Favorite::Unpin => stored.remove(&name),
+                    };
+                }
+                changed
+            })
+        })?;
+        self.favorites.acknowledge();
+        Ok(())
+    }
+
+    /// Writes a complete copy to another profile without consuming the source's pending edits.
+    pub fn save_copy(&self, path: &Path) -> io::Result<()> {
+        self.save_to(path, || {
+            write_favorites(path, |stored, _| {
+                let names = self.favorites.names();
+                if *stored == names {
+                    return false;
+                }
+                *stored = names;
+                true
+            })
+        })
+    }
+
+    fn save_to(
+        &self,
+        path: &Path,
+        save_favorites: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let pins = self.save_favorites(path);
+        let pins = save_favorites();
         let mut profile = self.clone();
         if pins.is_ok() {
             profile.favorites = Default::default();
@@ -188,40 +223,33 @@ impl SettingsOptions {
             return Err(io::ErrorKind::InvalidData.into());
         }
         replace(path, &bytes)?;
-        pins?;
-        self.favorites.acknowledge();
-        Ok(())
+        pins
     }
+}
 
-    /// Applies only the player's edits to the latest list, including after a failed read.
-    fn save_favorites(&self, path: &Path) -> io::Result<()> {
-        if self.favorites.is_empty() {
-            return Ok(());
-        }
-        let choices = self.favorites.choices().clone();
-        let new_profile = !path.try_exists()?;
-        let (destination, mut stored) = read_favorites(path)?;
-        let copy_pins = new_profile && !destination.try_exists()?;
-        let mut changed = false;
-        for (name, choice) in &choices {
-            changed |= match choice {
-                Favorite::Stored if !copy_pins => false,
-                Favorite::Stored | Favorite::Pin => stored.insert(name.clone()),
-                Favorite::Unpin => stored.remove(name),
-            };
-        }
-        if !changed && destination.try_exists()? {
-            return Ok(());
-        }
-        let bytes = serde_json::to_vec(&stored).map_err(io::Error::other)?;
-        if bytes.len() as u64 > MAX_SETTINGS_BYTES {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
-        if let Some(parent) = destination.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        replace(&destination, &bytes)
+/// Serializes edits to the latest saved list across clients.
+fn write_favorites(
+    path: &Path,
+    edit: impl FnOnce(&mut BTreeSet<String>, bool) -> bool,
+) -> io::Result<()> {
+    let _lease = crate::accounts::lease(&path.with_file_name(".cinnabar-favorites.lock"))?;
+    let (destination, mut stored, recovered) = read_favorites(path)?;
+    let exists = destination.try_exists()?;
+    if !edit(&mut stored, !exists) && recovered.is_none() && exists {
+        return Ok(());
     }
+    let bytes = serde_json::to_vec(&stored).map_err(io::Error::other)?;
+    if bytes.len() as u64 > MAX_SETTINGS_BYTES {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    if let Some(parent) = destination.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    replace(&destination, &bytes)?;
+    if let Some(recovery) = recovered {
+        fs::remove_file(recovery)?;
+    }
+    Ok(())
 }
 
 fn favorites_path(path: &Path) -> PathBuf {
@@ -242,7 +270,7 @@ fn read_document(path: &Path) -> io::Result<Vec<u8>> {
 }
 
 /// Keep even profiles named settings.json inside the application-owned directory.
-fn read_favorites(path: &Path) -> io::Result<(PathBuf, BTreeSet<String>)> {
+fn read_favorites(path: &Path) -> io::Result<(PathBuf, BTreeSet<String>, Option<PathBuf>)> {
     let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
     let standard = favorites_path(path);
     let dedicated = path
@@ -250,13 +278,19 @@ fn read_favorites(path: &Path) -> io::Result<(PathBuf, BTreeSet<String>)> {
         .join(name);
     match read_document(&standard) {
         Ok(bytes) => {
-            if let Ok(pins) = serde_json::from_slice(&bytes) {
-                return Ok((standard, pins));
+            if let Ok(mut pins) = serde_json::from_slice::<BTreeSet<String>>(&bytes) {
+                if let Ok(bytes) = read_document(&dedicated)
+                    && let Ok(extra) = serde_json::from_slice::<BTreeSet<String>>(&bytes)
+                {
+                    pins.extend(extra);
+                    return Ok((standard, pins, Some(dedicated)));
+                }
+                return Ok((standard, pins, None));
             }
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             if !dedicated.try_exists()? {
-                return Ok((standard, BTreeSet::new()));
+                return Ok((standard, BTreeSet::new(), None));
             }
         }
         Err(error) => return Err(error),
@@ -266,7 +300,7 @@ fn read_favorites(path: &Path) -> io::Result<(PathBuf, BTreeSet<String>)> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => BTreeSet::new(),
         Err(error) => return Err(error),
     };
-    Ok((dedicated, pins))
+    Ok((dedicated, pins, None))
 }
 
 /// Gives each concurrent writer its own sibling file.
@@ -340,6 +374,9 @@ mod persistence_tests {
         loaded.save(&path).unwrap();
         assert!(SettingsOptions::load(&path).favorite(SettingId::GuiScale));
         assert_eq!(fs::read(&pins).unwrap(), b"invalid");
+        let (recovery, _, _) = read_favorites(&path).unwrap();
+        assert_ne!(recovery, pins);
+        fs::remove_file(recovery).unwrap();
         fs::remove_file(&pins).unwrap();
         fs::create_dir(&pins).unwrap();
         assert!(options.save(&path).is_err());
@@ -519,7 +556,7 @@ mod persistence_tests {
         assert!(loaded.favorite(SettingId::GuiScale));
         assert_eq!(loaded.value(SettingId::MainVolume), 55);
         let copy = root.join("copy.json");
-        loaded.save(&copy).unwrap();
+        loaded.save_copy(&copy).unwrap();
         assert!(SettingsOptions::load(&copy).favorite(SettingId::GuiScale));
         fs::remove_dir_all(root).unwrap();
     }
@@ -604,6 +641,118 @@ mod persistence_tests {
         settings.toggle_favorite(SettingId::GuiScale);
         assert!(settings.save(&path).is_err());
         assert_eq!(SettingsOptions::load(&path).value(SettingId::Gamma), 79);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn simultaneous_pin_edits_both_survive() {
+        let root = crate::test_support::scratch("favorite-parallel").user_config_root;
+        let path = root.join(SETTINGS_FILE);
+        let pins = favorites_path(&path);
+        fs::create_dir_all(pins.parent().unwrap()).unwrap();
+        let ids = [
+            SettingId::Gamma,
+            SettingId::GuiScale,
+            SettingId::MainVolume,
+            SettingId::FieldOfView,
+        ];
+        let start = std::sync::Barrier::new(ids.len());
+        std::thread::scope(|scope| {
+            for id in ids {
+                let (path, start) = (&path, &start);
+                scope.spawn(move || {
+                    let mut options = SettingsOptions::load(path);
+                    options.toggle_favorite(id);
+                    start.wait();
+                    options.save(path).unwrap();
+                });
+            }
+        });
+        let loaded = SettingsOptions::load(&path);
+        for id in ids {
+            assert!(loaded.favorite(id), "{id:?}");
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn replacing_a_backup_copies_the_loaded_pins() {
+        let root = crate::test_support::scratch("favorite-replace-copy").user_config_root;
+        let path = root.join(SETTINGS_FILE);
+        let copy = root.join("backup.json");
+        let mut options = SettingsOptions::default();
+        options.toggle_favorite(SettingId::Gamma);
+        options.save(&path).unwrap();
+        let mut previous = SettingsOptions::default();
+        previous.toggle_favorite(SettingId::GuiScale);
+        previous.save(&copy).unwrap();
+        SettingsOptions::load(&path).save_copy(&copy).unwrap();
+        let loaded = SettingsOptions::load(&copy);
+        assert!(loaded.favorite(SettingId::Gamma));
+        assert!(!loaded.favorite(SettingId::GuiScale));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_backup_does_not_acknowledge_the_originals_edits() {
+        let root = crate::test_support::scratch("favorite-copy-ack").user_config_root;
+        let path = root.join(SETTINGS_FILE);
+        let mut options = SettingsOptions::default();
+        options.toggle_favorite(SettingId::Gamma);
+        options.save(&path).unwrap();
+        let mut loaded = SettingsOptions::load(&path);
+        loaded.toggle_favorite(SettingId::GuiScale);
+        loaded.toggle_favorite(SettingId::Gamma);
+        loaded.clone().save_copy(&root.join("backup.json")).unwrap();
+        loaded.save(&path).unwrap();
+        let saved = SettingsOptions::load(&path);
+        assert!(saved.favorite(SettingId::GuiScale));
+        assert!(!saved.favorite(SettingId::Gamma));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn restoring_a_valid_primary_preserves_recovery_pins() {
+        let root = crate::test_support::scratch("favorite-recover-primary").user_config_root;
+        let path = root.join(SETTINGS_FILE);
+        let pins = favorites_path(&path);
+        fs::create_dir_all(pins.parent().unwrap()).unwrap();
+        fs::write(&pins, b"invalid").unwrap();
+        let mut settings = SettingsOptions::load(&path);
+        settings.toggle_favorite(SettingId::GuiScale);
+        settings.save(&path).unwrap();
+        fs::write(&pins, br#"["gamma"]"#).unwrap();
+        let mut restored = SettingsOptions::load(&path);
+        assert!(restored.favorite(SettingId::GuiScale));
+        assert!(restored.favorite(SettingId::Gamma));
+        restored.toggle_favorite(SettingId::GuiScale);
+        restored.save(&path).unwrap();
+        assert!(!SettingsOptions::load(&path).favorite(SettingId::GuiScale));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recovery_does_not_replay_stored_pins_over_another_clients_removal() {
+        let root = crate::test_support::scratch("favorite-stale-inline").user_config_root;
+        let path = root.join(SETTINGS_FILE);
+        let pins = favorites_path(&path);
+        let mut options = SettingsOptions::default();
+        options.toggle_favorite(SettingId::Gamma);
+        options.save(&path).unwrap();
+        let mut stale = SettingsOptions::load(&path);
+        options.toggle_favorite(SettingId::Gamma);
+        options.save(&path).unwrap();
+        let saved = root.join("saved");
+        fs::rename(&pins, &saved).unwrap();
+        fs::create_dir(&pins).unwrap();
+        stale.set(SettingId::MainVolume.index(), 45);
+        assert!(stale.save(&path).is_err());
+        fs::remove_dir(&pins).unwrap();
+        fs::rename(saved, pins).unwrap();
+        let loaded = SettingsOptions::load(&path);
+        assert!(!loaded.favorite(SettingId::Gamma));
+        loaded.save(&path).unwrap();
+        assert!(!SettingsOptions::load(&path).favorite(SettingId::Gamma));
         fs::remove_dir_all(root).unwrap();
     }
 }
