@@ -750,11 +750,6 @@ impl MovementTicker {
     }
 
     #[must_use]
-    pub const fn is_session_active(&self) -> bool {
-        self.session_active
-    }
-
-    #[must_use]
     pub const fn source(&self) -> MovementSource {
         self.source
     }
