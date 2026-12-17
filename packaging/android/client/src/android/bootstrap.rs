@@ -8,8 +8,6 @@
 use std::{
     cell::RefCell,
     ffi::c_void,
-    fs,
-    os::unix::fs::symlink,
     path::{Path, PathBuf},
     sync::{Mutex, PoisonError, atomic::Ordering},
 };
@@ -23,7 +21,7 @@ use jni::{
 };
 use serde::Serialize;
 
-use crate::cancellation::Cancellation;
+use crate::{cancellation::Cancellation, compiler_link::ensure_compiler_link};
 
 static CANCELLATION: Cancellation = Cancellation::new();
 /// A relaunched activity waits for an abandoned attempt to observe its cancellation.
@@ -244,20 +242,6 @@ fn setup(
         cinnabar::lifecycle::preload(outcome == Outcome::Prepared);
     }
     Ok(outcome)
-}
-
-/// Keeps the prep-kit compiler symlink pointing at `target` without rewriting unchanged links.
-fn ensure_compiler_link(target: &Path, compiler: &Path) -> Result<()> {
-    if fs::read_link(compiler).ok().as_deref() == Some(target) {
-        return Ok(());
-    }
-    fs::create_dir_all(
-        compiler
-            .parent()
-            .context("kit compiler path has no parent")?,
-    )?;
-    let _ = fs::remove_file(compiler);
-    symlink(target, compiler).context("link the asset compiler into the prep kit")
 }
 
 /// The setup activity's screens for the ownership gate.

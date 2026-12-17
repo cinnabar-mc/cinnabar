@@ -5,3 +5,5 @@
 mod android;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod cancellation;
+#[cfg(any(target_os = "android", all(test, unix)))]
+mod compiler_link;

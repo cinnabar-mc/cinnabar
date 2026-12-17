@@ -77,7 +77,10 @@ fn unchanged_private_bundle(path: &Path, bytes: &[u8]) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        if metadata.permissions().mode() & 0o777 != 0o600 || metadata.nlink() != 1 {
+        if metadata.uid() != rustix::process::geteuid().as_raw()
+            || metadata.permissions().mode() & 0o777 != 0o600
+            || metadata.nlink() != 1
+        {
             return false;
         }
     }
@@ -146,6 +149,26 @@ mod tests {
             use std::os::unix::fs::MetadataExt;
             assert_eq!(fs::metadata(&path).unwrap().ino(), inode_before);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn privileged_refresh_replaces_identical_trust_owned_by_another_user() {
+        use std::os::unix::fs::{MetadataExt, chown};
+
+        let owner = rustix::process::geteuid();
+        if !owner.is_root() {
+            eprintln!("skipping foreign-owned trust fixture: requires root");
+            return;
+        }
+        let root = scratch();
+        let pem = b"current trust";
+        assert!(refresh(root.path(), Some(pem)).unwrap());
+        let path = android_server_trust_path(root.path());
+        chown(&path, Some(1), None).unwrap();
+        assert!(refresh(root.path(), Some(pem)).unwrap());
+        assert_eq!(fs::metadata(&path).unwrap().uid(), owner.as_raw());
+        assert_eq!(fs::read(path).unwrap(), pem);
     }
 
     #[cfg(unix)]
