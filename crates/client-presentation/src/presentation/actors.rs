@@ -36,7 +36,7 @@ use thrown_trident::present_thrown_trident;
 mod tick_cache;
 pub use tick_cache::PoseConversions;
 use tick_cache::TickKey;
-pub(crate) use tick_cache::{convert_bones, convert_bones_with};
+pub(crate) use tick_cache::{SampledEndpoints, convert_bones, convert_bones_with};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActorRigPresentation {

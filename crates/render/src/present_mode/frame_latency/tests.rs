@@ -129,7 +129,7 @@ fn adaptive_feedback_preserves_display_link_and_unsynchronized_latency() {
 /// Both latency change directions invalidate retained outputs with an unchanged present mode.
 #[test]
 fn live_frame_latency_changes_release_cached_surface_outputs() {
-    for (initial, next) in [(1, 2), (2, 1)] {
+    for (initial, next) in [(1, 2), (2, 1), (2, 3), (3, 2)] {
         let (initial, next) = (
             NonZeroU32::new(initial).unwrap(),
             NonZeroU32::new(next).unwrap(),

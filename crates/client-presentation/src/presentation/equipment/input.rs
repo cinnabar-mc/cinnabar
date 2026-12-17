@@ -191,41 +191,67 @@ pub(crate) fn remote_hand_identifier(
     worn_identifier(&held.item).map(AsRef::as_ref)
 }
 
-/// Whether any hand or armor slot would add a drawable item to the remote input.
-pub(crate) fn has_remote_equipment(stream: &WorldStream, runtime_id: u64) -> bool {
-    remote_hand_identifier(stream, runtime_id, ActorHandedness::Right).is_some()
-        || remote_hand_identifier(stream, runtime_id, ActorHandedness::Left).is_some()
-        || stream
-            .authority()
-            .actor_armor(runtime_id)
-            .is_some_and(|armor| {
+/// Borrows one set of slots for both the empty-equipment check and the actual draw.
+pub(crate) struct RemoteEquipment<'a> {
+    stream: &'a WorldStream,
+    id: u64,
+    main: Option<&'a CanonicalItemStack>,
+    off: Option<&'a CanonicalItemStack>,
+    armor: Option<&'a ActorArmorSnapshot>,
+}
+
+impl<'a> RemoteEquipment<'a> {
+    /// Defers palette and use-profile resolution until the slots are drawn.
+    pub(crate) fn new(stream: &'a WorldStream, id: u64) -> Self {
+        let held = |hand| {
+            stream
+                .authority()
+                .actor_equipment_in_hand(id, hand)
+                .map(|slot| &slot.item)
+        };
+        Self {
+            stream,
+            id,
+            main: held(ActorHandedness::Right),
+            off: held(ActorHandedness::Left),
+            armor: stream.authority().actor_armor(id),
+        }
+    }
+
+    /// Includes body equipment as well as humanoid armor and both hands.
+    pub(crate) fn drawable(&self) -> bool {
+        self.main.and_then(worn_identifier).is_some()
+            || self.off.and_then(worn_identifier).is_some()
+            || self.armor.is_some_and(|armor| {
                 armor
                     .pieces()
                     .iter()
                     .any(|piece| worn_identifier(&piece.item).is_some())
             })
+    }
+
+    /// Resolves the borrowed slots against their original owner's current registry and pose.
+    pub(crate) fn input(self) -> ActorEquipmentInput {
+        let held = |item| remote_held(self.stream, item, self.id);
+        let actor = self.stream.authority().actor(self.id);
+        ActorEquipmentInput {
+            is_local_player: false,
+            main: self.main.and_then(held),
+            off: self.off.and_then(held),
+            armor: armor_slots(self.stream, self.armor),
+            body: self
+                .armor
+                .and_then(|armor| armor_piece(self.stream, &armor.body)),
+            sneaking: actor.is_some_and(|actor| actor.is_sneaking()),
+            sleeping: actor.is_some_and(|actor| actor.is_sleeping()),
+            java: None,
+        }
+    }
 }
 
 /// A remote actor's equipment from its replicated equipment and armor events.
 pub fn remote_input(stream: &WorldStream, runtime_id: u64) -> ActorEquipmentInput {
-    let held = |hand| {
-        stream
-            .authority()
-            .actor_equipment_in_hand(runtime_id, hand)
-            .and_then(|equipment| remote_held(stream, &equipment.item, runtime_id))
-    };
-    let actor = stream.authority().actor(runtime_id);
-    let armor = stream.authority().actor_armor(runtime_id);
-    ActorEquipmentInput {
-        is_local_player: false,
-        main: held(ActorHandedness::Right),
-        off: held(ActorHandedness::Left),
-        armor: armor_slots(stream, armor),
-        body: armor.and_then(|armor| armor_piece(stream, &armor.body)),
-        sneaking: actor.is_some_and(|actor| actor.is_sneaking()),
-        sleeping: actor.is_some_and(|actor| actor.is_sleeping()),
-        java: None,
-    }
+    RemoteEquipment::new(stream, runtime_id).input()
 }
 
 /// Everything [`local_input`] reads besides the stacks: the registry and asset generations that
@@ -779,7 +805,7 @@ mod body_tests {
                 )
                 .unwrap();
             let input = remote_input(&stream, 2);
-            assert_eq!(has_remote_equipment(&stream, 2), equipped);
+            assert_eq!(RemoteEquipment::new(&stream, 2).drawable(), equipped);
             assert_eq!(
                 input.body.as_ref().map(|item| item.identifier.as_ref()),
                 equipped.then_some(entry.identifier.as_ref())
@@ -925,7 +951,7 @@ mod body_tests {
                     )
                     .unwrap();
                 let input = remote_input(&stream, 2);
-                assert_eq!(has_remote_equipment(&stream, 2), occupied);
+                assert_eq!(RemoteEquipment::new(&stream, 2).drawable(), occupied);
                 for layer in [super::super::LAYER_MAIN_HAND, super::super::LAYER_OFF_HAND] {
                     assert!(remote_decoration(&stream, 2, layer).is_none());
                 }

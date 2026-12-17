@@ -52,6 +52,66 @@ fn painted(player: &player_state::PlayerState, runtime: &UiRuntime) -> HudPaint 
 }
 
 #[test]
+fn stationary_hearts_hold_until_the_first_blink_but_regeneration_moves_every_tick() {
+    let (player, mut runtime) = absorbed(0.0, 20.0);
+    let start = 17;
+    let event = ActorEffectEvent {
+        dimension: 0,
+        actor_runtime_id: 1,
+        action: ActorEffectAction::Add,
+        effect_id: 1,
+        amplifier: 0,
+        particles: true,
+        ambient: false,
+        duration_ticks: EFFECT_BLINK_TICKS as i32 + 2,
+        tick: 800,
+    };
+    let paint = |runtime: &UiRuntime, clock: &FrameClock| {
+        capture(
+            &player,
+            runtime,
+            &HudFrame::default(),
+            clock,
+            None,
+            &Default::default(),
+        )
+    };
+    runtime.apply_local_effect(1, 2, event, start).unwrap();
+    let first_blink = start + 3 * MILLIS_PER_SERVER_TICK;
+    let clock = FrameClock::new(start);
+    let steady = paint(&runtime, &clock);
+    assert!(clock.holds_at(first_blink - 1));
+    assert!(!clock.holds_at(first_blink));
+    assert_eq!(steady.effects.icons[0].alpha, 255);
+    assert_eq!(steady.java_effects[0].alpha, 255);
+    let blinking = paint(&runtime, &FrameClock::new(first_blink));
+    assert!(blinking.effects.icons[0].alpha < 255);
+    assert!(blinking.java_effects[0].alpha < 255);
+    let end = start + event.duration_ticks as u64 * MILLIS_PER_SERVER_TICK;
+    let expired = paint(&runtime, &FrameClock::new(end));
+    assert!(expired.effects.icons.is_empty() && expired.java_effects.is_empty());
+
+    runtime
+        .apply_local_effect(
+            1,
+            3,
+            ActorEffectEvent {
+                effect_id: 10,
+                duration_ticks: -1,
+                ..event
+            },
+            start,
+        )
+        .unwrap();
+    let clock = FrameClock::new(start);
+    let hearts = paint(&runtime, &clock).hearts;
+    assert!(hearts.regenerating);
+    assert_eq!(hearts.tick, event.tick);
+    assert!(clock.holds_at(start + MILLIS_PER_SERVER_TICK - 1));
+    assert!(!clock.holds_at(start + MILLIS_PER_SERVER_TICK));
+}
+
+#[test]
 fn damage_hearts_draw_previous_and_current_health_on_the_actor_clock() {
     let (player, mut runtime) = absorbed(0.0, 20.0);
     runtime.session.hud.set_health(ui::BoundedStat::new(7, 20));

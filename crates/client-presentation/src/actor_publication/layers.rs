@@ -173,6 +173,13 @@ pub(super) fn attach(
             batch,
             artwork,
             |runtime_id| {
+                // Body admission already selected the final skin, including Java and emote
+                // overrides. Ordinary remotes need no second snapshot of the entire rig.
+                let remote_skin = if runtime_id == local_runtime_id {
+                    None
+                } else {
+                    remote_skin_layers.get(&runtime_id)?.as_deref()
+                };
                 let mut rig = stream.authority().actor_rig(runtime_id)?;
                 if local_coverage && runtime_id == local_runtime_id {
                     let pose = stream.authority().actor_ui_pose(runtime_id)?;
@@ -193,7 +200,7 @@ pub(super) fn attach(
                 } else if runtime_id == local_runtime_id && native_body_sampled {
                     native_pose.skin_layers()
                 } else {
-                    remote_skin_layers.get(&runtime_id).map(AsRef::as_ref)
+                    remote_skin
                 };
                 Some(emote_geometry::skin_layer_snapshot(
                     rig,

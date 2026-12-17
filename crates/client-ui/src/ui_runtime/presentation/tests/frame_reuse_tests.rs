@@ -507,6 +507,43 @@ fn repeated_frames_match_fresh_builds_without_local_carriers() {
 }
 
 #[test]
+fn settled_survival_hud_repeats_across_ticks_until_hearts_move() {
+    use crate::ui_runtime::gameplay_authority::MILLIS_PER_SERVER_TICK;
+
+    let mut harness = Harness::new(fixture_presentation, FrameReuse::Skip).unwrap();
+    harness.change(|player, runtime| {
+        player
+            .facts
+            .publish_player_game_mode(PlayerGameMode::Survival);
+        runtime.session.hud.set_health(stat(20, 20));
+        true
+    });
+    harness.run(1_000, 16);
+    harness.now += 10 * MILLIS_PER_SERVER_TICK;
+    harness.assert_repeats("stationary hearts");
+
+    let at = harness.now;
+    harness.change(|_, runtime| {
+        runtime
+            .apply_local_effect(1, 1, effect(1, 1_000), at)
+            .unwrap();
+        true
+    });
+    assert!(harness.frame());
+    harness.now += 10 * MILLIS_PER_SERVER_TICK;
+    harness.assert_repeats("steady effect");
+    harness.change(|_, runtime| {
+        runtime.session.hud.set_health(stat(4, 20));
+        true
+    });
+    assert!(harness.frame());
+    harness.now += MILLIS_PER_SERVER_TICK - 1;
+    harness.assert_repeats("between low-health ticks");
+    harness.now += 1;
+    assert!(harness.frame(), "low health still samples the next tick");
+}
+
+#[test]
 fn turning_repeats_a_hidden_preview_and_reveals_the_current_pose() {
     let mut harness = Harness::new(fixture_presentation, FrameReuse::Skip).unwrap();
     harness.preview.ready = true;
@@ -899,7 +936,7 @@ fn script(harness: &mut Harness, carriers: bool) {
     });
     harness.assert_changes("hunger restored", true);
 
-    // Idle again: survival rows read the game tick, so frames repeat between ticks.
+    // Idle again after the hunger row settles.
     let repeats = harness.repeats;
     harness.run(1_000, 5);
     assert!(

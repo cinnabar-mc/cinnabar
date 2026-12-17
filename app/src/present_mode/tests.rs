@@ -116,6 +116,17 @@ fn primary_present_mode(app: &mut App) -> PresentMode {
     windows.single(world).unwrap().present_mode
 }
 
+/// Returns the surface depth requested by the active window policy.
+fn primary_frame_latency(app: &mut App) -> Option<u32> {
+    let world = app.world_mut();
+    world
+        .query_filtered::<&Window, With<PrimaryWindow>>()
+        .single(world)
+        .unwrap()
+        .desired_maximum_frame_latency
+        .map(std::num::NonZeroU32::get)
+}
+
 #[test]
 fn toggling_the_user_setting_switches_the_present_mode_live() {
     let mut app = vsync_app(PresentModeRuntime::from_startup(false, false, false, false));
@@ -133,24 +144,71 @@ fn toggling_the_user_setting_switches_the_present_mode_live() {
 #[test]
 fn the_vsync_setting_applies_the_surface_latency_policy() {
     let mut app = vsync_app(PresentModeRuntime::from_startup(false, false, false, false));
-    let latency = |app: &mut App| {
-        app.world_mut()
-            .query::<&Window>()
-            .single(app.world())
-            .unwrap()
-            .desired_maximum_frame_latency
-            .map(std::num::NonZeroU32::get)
-    };
     publish_vsync(&mut app, false);
     assert_eq!(
-        latency(&mut app),
+        primary_frame_latency(&mut app),
         Some(render::frame_latency_for_vsync(false).get())
     );
     publish_vsync(&mut app, true);
     assert_eq!(
-        latency(&mut app),
+        primary_frame_latency(&mut app),
         Some(render::frame_latency_for_vsync(true).get())
     );
+}
+
+#[test]
+fn only_windows_vulkan_mailbox_requests_a_fourth_image() {
+    let ordinary = Some(render::frame_latency_for_vsync(false).get());
+    let vulkan = if cfg!(target_os = "windows") {
+        Some(3)
+    } else {
+        ordinary
+    };
+    for (backend, mailbox) in [
+        (wgpu::Backend::Vulkan, vulkan),
+        (wgpu::Backend::Dx12, ordinary),
+    ] {
+        let mut app = vsync_app(PresentModeRuntime::from_startup(false, false, false, false));
+        app.insert_resource(RenderAdapterInfo::new(wgpu::AdapterInfo::new(
+            wgpu::DeviceType::DiscreteGpu,
+            backend,
+        )))
+        .init_resource::<WindowNotifications>()
+        .add_systems(
+            bevy::prelude::Update,
+            observe_window_changes.after(apply_present_mode),
+        );
+        publish_video(&mut app, |video| {
+            video.vsync = render_api::VsyncMode::OffNoTearing
+        });
+        assert_eq!(primary_present_mode(&mut app), PresentMode::Fifo);
+        assert_eq!(primary_frame_latency(&mut app), ordinary);
+
+        publish_capabilities(&app, MAILBOX_ONLY.with(PresentModeKind::Immediate));
+        app.update();
+        assert_eq!(primary_present_mode(&mut app), PresentMode::Mailbox);
+        assert_eq!(primary_frame_latency(&mut app), mailbox);
+        let notifications = app.world().resource::<WindowNotifications>().0;
+        app.update();
+        assert_eq!(
+            app.world().resource::<WindowNotifications>().0,
+            notifications
+        );
+
+        publish_vsync(&mut app, false);
+        assert_eq!(primary_present_mode(&mut app), PresentMode::Immediate);
+        assert_eq!(primary_frame_latency(&mut app), ordinary);
+        publish_capabilities(&app, MAILBOX_ONLY);
+        app.update();
+        assert_eq!(primary_present_mode(&mut app), PresentMode::Mailbox);
+        assert_eq!(primary_frame_latency(&mut app), mailbox);
+        publish_vsync(&mut app, true);
+        assert_eq!(primary_present_mode(&mut app), PresentMode::Fifo);
+        assert_eq!(
+            primary_frame_latency(&mut app),
+            Some(render::frame_latency_for_vsync(true).get())
+        );
+    }
 }
 
 /// Published adaptive depths never reach the window: the queue depth stays fixed.

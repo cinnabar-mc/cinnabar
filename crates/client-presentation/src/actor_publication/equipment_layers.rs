@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::presentation::actors::ActorPresentationBatch;
-use crate::presentation::equipment::{has_remote_equipment, remote_input};
+use crate::presentation::equipment::RemoteEquipment;
 
 /// Adds held and worn layers using the local actor identity and inventory facts.
 /// Cape artwork is applied afterward and may replace a worn wing texture.
@@ -26,22 +26,19 @@ pub(super) fn attach(
         equipment,
         |equipment, body, runtime_skin| {
             let runtime_id = body.input.identity.runtime_id;
-            if runtime_id != poses.local_runtime_id
-                && runtime_skin.is_some()
-                && poses.emote(runtime_id).is_none()
-                && !has_remote_equipment(stream, runtime_id)
-            {
-                // An admitted, non-emoting remote would sample its controller for styling
-                // here. Keep that sample in frame-budget order even when no item needs it.
-                if let Some(frame) = render_frame.as_deref_mut() {
-                    frame.cached_layers(runtime_id);
-                }
-                return &mut [];
-            }
             let mut input = if runtime_id == poses.local_runtime_id {
                 local_equipment(stream, runtime_id, poses.local_equipment)
             } else {
-                remote_input(stream, runtime_id)
+                let slots = RemoteEquipment::new(stream, runtime_id);
+                if runtime_skin.is_some() && poses.emote(runtime_id).is_none() && !slots.drawable()
+                {
+                    // Preserve controller budget order even when no item needs styling.
+                    if let Some(frame) = render_frame.as_deref_mut() {
+                        frame.cached_layers(runtime_id);
+                    }
+                    return &mut [];
+                }
+                slots.input()
             };
             if poses.java_posed.contains_key(&runtime_id) {
                 let using = stream

@@ -613,22 +613,25 @@ fn selected_persona_geometry_is_admitted_before_skin_registration() {
         let mut batch =
             select_actor_presentations(sampled.local_runtime_id, false, None, sampled.remotes);
         let mut layers = crate::presentation::skin_layers::ActorLayerCache::default();
+        let reads = std::cell::Cell::new(0);
         let _ = layers.apply(
             &mut batch,
             &artwork,
             |id| {
+                reads.set(reads.get() + 1);
                 let rig = stream.authority().actor_rig(id)?;
                 Some(emote_geometry::skin_layer_snapshot(
                     rig,
                     None,
                     None,
-                    sampled.remote_skin_layers.get(&id).map(AsRef::as_ref),
+                    sampled.remote_skin_layers.get(&id)?.as_deref(),
                 ))
             },
             &mut caches.skin_rigs,
             |geometry| geometries.push(geometry),
             |_, _| None,
         );
+        assert_eq!(reads.get(), 1, "the persona reuses its first rig lookup");
         let persona = batch
             .submissions
             .iter()

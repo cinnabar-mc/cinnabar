@@ -38,11 +38,79 @@ fn a_crowd_resolves_each_actor_once_per_frame() {
 /// Small batches stay inline and large batches leave shared workers for other work.
 #[test]
 fn sampling_scales_with_replayed_rigs_and_available_workers() {
-    assert_eq!(helper_count(MIN_PARALLEL_SAMPLES - 1, 4), 0);
-    assert_eq!(helper_count(MIN_PARALLEL_SAMPLES, 4), 1);
-    assert_eq!(helper_count(2 * MIN_PARALLEL_SAMPLES, 4), 3);
-    assert_eq!(helper_count(2 * MIN_PARALLEL_SAMPLES, 2), 1);
-    assert_eq!(helper_count(2 * MIN_PARALLEL_SAMPLES, 1), 0);
+    assert_eq!(helper_count(3, 4), 0);
+    for count in 4..=8 {
+        assert_eq!(helper_count(count, 4), 1);
+    }
+    assert_eq!(helper_count(12, 4), 2);
+    assert_eq!(helper_count(16, 4), 3);
+    assert_eq!(helper_count(16, 2), 1);
+    assert_eq!(helper_count(16, 1), 0);
+}
+
+#[test]
+fn body_batches_match_serial_layers_for_cached_duplicate_missing_and_budget_tail_slots() {
+    struct Body<'a> {
+        id: u64,
+        output: &'a mut Option<String>,
+    }
+    impl FrameBody for Body<'_> {
+        fn runtime_id(&self) -> u64 {
+            self.id
+        }
+
+        fn apply_layers(&mut self, layers: &ActorRenderLayers<'_>) {
+            assert!(
+                self.output
+                    .replace(format!("{:?}", layers.render))
+                    .is_none()
+            );
+        }
+    }
+
+    let ids = [1, 5, 3, 4, 2, 5, 999, 6, 7, 8, 9, 10];
+    for threads in [1, 4] {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap();
+        pool.install(|| {
+            for budget in [
+                0,
+                4 * MAX_MOLANG_OPS_PER_ACTOR_FRAME,
+                MAX_MOLANG_OPS_PER_RENDER_FRAME,
+            ] {
+                let (serial, actors) = crowd(10, 2000);
+                let (parallel, _) = crowd(10, 2000);
+                let mut expected =
+                    ActorRenderFrame::new(&serial, &actors, [0.0; 2], [0.0; 3], 0.37);
+                let mut actual =
+                    ActorRenderFrame::new(&parallel, &actors, [0.0; 2], [0.0; 3], 0.37);
+                expected.set_remaining_ops(budget);
+                actual.set_remaining_ops(budget);
+                let bytes = output(&mut expected, &ids);
+                actual.cached_layers(ids[0]);
+                let mut observed = vec![None; ids.len()];
+                let mut bodies: Vec<_> = ids
+                    .iter()
+                    .zip(&mut observed)
+                    .map(|(&id, output)| Body { id, output })
+                    .collect();
+                actual.sample_bodies(&mut bodies);
+                assert_eq!(actual.remaining_ops(), expected.remaining_ops());
+                for (&id, observed) in ids.iter().zip(observed) {
+                    assert_eq!(
+                        observed,
+                        expected
+                            .cached_layers(id)
+                            .map(|layers| format!("{:?}", layers.render))
+                    );
+                }
+                assert_eq!(output(&mut actual, &ids), bytes);
+                assert_eq!(parallel.frame_fallbacks(), serial.frame_fallbacks());
+            }
+        });
+    }
 }
 
 /// Independent players whose frame programs read walk, swing, variables and random draws.

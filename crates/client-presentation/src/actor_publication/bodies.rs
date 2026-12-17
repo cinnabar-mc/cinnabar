@@ -33,9 +33,9 @@ pub(super) struct BodyCaches<'a> {
     pub scratch: &'a mut BodyScratch,
 }
 
-/// Remote persona layers sampled this frame, by runtime id.
+/// Admitted remotes with persona layers. Only native frame samples need their own storage.
 pub(super) type RemoteSkinLayers =
-    bevy::platform::collections::HashMap<u64, Arc<[actor_animation::SkinRenderLayer]>>;
+    bevy::platform::collections::HashMap<u64, Option<Arc<[actor_animation::SkinRenderLayer]>>>;
 
 /// Storage of the per-frame Java poses and remote persona layers, kept between frames so a
 /// steady frame does not reallocate it.
@@ -265,6 +265,7 @@ pub(super) fn sample<'a>(
                     let profile = stream
                         .authority()
                         .actor_player_profile(rig.actor.runtime_id);
+                    let mut native_skin = None;
                     let presentation = if matches!(actor.kind, protocol::ActorKind::Player { .. }) {
                         let local = rig.actor.runtime_id == local_runtime_id;
                         let java_pose = (java_mode
@@ -319,13 +320,12 @@ pub(super) fn sample<'a>(
                                 && remote_emote_pose.is_none()
                                 && !java_applied
                                 && let Some(frame) = render_frame.as_mut()
-                                && let Some(skin) = hand::NativePoseCache::apply_frame_body(
+                            {
+                                native_skin = hand::NativePoseCache::apply_frame_body(
                                     frame,
                                     &mut presentation,
                                     poses,
-                                )
-                            {
-                                remote_skin_layers.insert(rig.actor.runtime_id, skin);
+                                );
                             }
                             presentation
                         })
@@ -346,6 +346,11 @@ pub(super) fn sample<'a>(
                             rig,
                             actor,
                             presentation,
+                            endpoints: poses
+                                .sampled_endpoints(rig.actor.runtime_id)
+                                .map(std::mem::take)
+                                .unwrap_or_default(),
+                            skin: None,
                         });
                         continue;
                     }
@@ -356,9 +361,7 @@ pub(super) fn sample<'a>(
                             java_posed
                                 .get(&rig.actor.runtime_id)
                                 .map(|posed| posed.skin_layers.as_slice()),
-                            remote_skin_layers
-                                .get(&rig.actor.runtime_id)
-                                .map(AsRef::as_ref),
+                            native_skin.as_deref(),
                         );
                         let visible_bounds = crate::presentation::actors::admit_frame_bounds(
                             &mut presentation,
@@ -369,6 +372,9 @@ pub(super) fn sample<'a>(
                         );
                         if !visible_bounds && !coverage {
                             continue;
+                        }
+                        if !admission_rig.skin_layers.is_empty() {
+                            remote_skin_layers.insert(rig.actor.runtime_id, native_skin);
                         }
                         if !visible || !visible_bounds {
                             mask_only_runtime_ids.push(rig.actor.runtime_id);

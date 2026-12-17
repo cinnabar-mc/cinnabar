@@ -58,7 +58,7 @@ pub(super) fn body_and_shadow_bounds(
         || rig.render.len() > 1
         || !rig.skin_layers.is_empty()
         || cape
-        || crate::presentation::equipment::has_remote_equipment(stream, runtime_id)
+        || crate::presentation::equipment::RemoteEquipment::new(stream, runtime_id).drawable()
     {
         return ([f32::NAN; 3], [f32::NAN; 3]);
     }

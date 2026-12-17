@@ -38,8 +38,8 @@ mod tests;
 pub(crate) mod worker_gate;
 pub(crate) use worker_gate::WorkerSubmitGate;
 
-/// Frames of GPU work that may still be queued or executing once a frame's poll returns. It is
-/// above the two frames a swap chain queues, so presented windows never wait here.
+/// Frames of GPU work that may still be queued or executing once a frame's poll returns.
+/// This bound also applies when Vulkan Mailbox requests an extra swap chain image.
 pub(crate) const MAX_FRAMES_IN_FLIGHT: usize = 3;
 
 /// Submission indices of the frames that may still be on the GPU, oldest first. Shared, so the poll

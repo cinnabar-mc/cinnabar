@@ -5,7 +5,7 @@ use std::sync::{
 };
 
 /// Creates independent slots for each uniquely claimed actor.
-fn samples<'a>(count: usize, frame: &ActorRenderFrame<'a>) -> Vec<Sample<'a>> {
+fn samples<'a, 'body>(count: usize, frame: &ActorRenderFrame<'a>) -> Vec<Sample<'a, 'body>> {
     (1..=count)
         .map(|id| {
             let id = id as u64;
@@ -13,6 +13,7 @@ fn samples<'a>(count: usize, frame: &ActorRenderFrame<'a>) -> Vec<Sample<'a>> {
             Sample {
                 id,
                 actor,
+                body: None,
                 layers: None,
                 allowance: frame.reservation(actor).0,
                 used: 0,
@@ -74,6 +75,40 @@ fn worker_samples_reuse_named_channel_bindings_and_clip_masks() {
         assert_eq!(bound.frame_fallbacks(), 0);
         assert_eq!(reference.frame_fallbacks(), 0);
     }
+}
+
+#[test]
+fn a_claim_finishes_its_borrowed_body_on_the_sampling_thread() {
+    struct Body<'a>(&'a mut Option<std::thread::ThreadId>);
+    impl FrameBody for Body<'_> {
+        fn runtime_id(&self) -> u64 {
+            1
+        }
+
+        fn apply_layers(&mut self, _: &ActorRenderLayers<'_>) {
+            assert!(self.0.replace(std::thread::current().id()).is_none());
+        }
+    }
+    let mut prepared = None;
+    let (board, worker) = {
+        let (store, actors) = super::super::tests::crowd(MIN_PARALLEL_SAMPLES as u64, 0);
+        let frame = ActorRenderFrame::new(&store, &actors, [0.0; 2], [0.0; 3], 0.37);
+        let mut body = Body(&mut prepared);
+        let mut slots = samples(MIN_PARALLEL_SAMPLES, &frame);
+        slots[0].body = Some(&mut body);
+        let borrow = Borrow::new(&mut slots, &frame);
+        let board = Arc::clone(&borrow.board);
+        let worker = std::thread::scope(|scope| {
+            let helper = scope.spawn(|| board.help());
+            let id = helper.thread().id();
+            helper.join().unwrap();
+            id
+        });
+        drop(borrow);
+        (board, worker)
+    };
+    assert_eq!(prepared, Some(worker));
+    board.help_with(|_, _| panic!("late helper touched a released body"));
 }
 
 #[test]

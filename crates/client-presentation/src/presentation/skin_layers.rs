@@ -105,10 +105,15 @@ impl ActorLayerCache {
 
     /// Resolves one retained source to its published artwork location.
     fn image_location(&self, raster: &EquipmentRaster) -> Option<ActorArtworkLocation> {
+        self.location_for_key(ImageKey::new(raster))
+    }
+
+    /// Resolves a key while its source is borrowed by the current publication.
+    fn location_for_key(&self, key: ImageKey) -> Option<ActorArtworkLocation> {
         #[cfg(test)]
         tests::record_probe();
         self.image_index
-            .get(&ImageKey::new(raster))
+            .get(&key)
             .and_then(|index| self.locations[*index])
     }
 
@@ -246,7 +251,9 @@ impl ActorLayerCache {
                     .push((index, draw.input.identity, raster, rig));
             }
         }
-        let mut first_skin = None;
+        // Keep only borrowed layers with an image. Page updates can move their slots, so
+        // resolve keys afterwards without another rig lookup or image reference increment.
+        let mut skins = Vec::new();
         for (index, body) in batch.submissions.iter().enumerate() {
             if body.input.identity.layer != ACTOR_LAYER_BODY || body.route == ActorRigRoute::NoDraw
             {
@@ -259,7 +266,7 @@ impl ActorLayerCache {
                 let Some(raster) = image_raster(&layer.image) else {
                     continue;
                 };
-                first_skin.get_or_insert(index);
+                skins.push((index, layer, ImageKey::new(&raster)));
                 self.retain_image(raster);
             }
         }
@@ -273,55 +280,38 @@ impl ActorLayerCache {
                 batch.artwork.insert(*identity, location);
             }
         }
-        // Most bodies have no persona layers. Decorations alone never need a second rig lookup.
-        let Some(first_skin) = first_skin else {
-            return changed;
-        };
-        for body in &batch.submissions[first_skin..] {
-            if body.input.identity.layer != ACTOR_LAYER_BODY || body.route == ActorRigRoute::NoDraw
-            {
-                continue;
-            }
-            let Some(rig) = rig_of(body.input.identity.runtime_id) else {
+        for (index, layer, key) in skins {
+            let Some(location) = self.location_for_key(key) else {
                 continue;
             };
-            for layer in rig.skin_layers {
-                let Some(raster) = image_raster(&layer.image) else {
-                    continue;
-                };
-                let Some(location) = self.image_location(&raster) else {
-                    continue;
-                };
-                let Some(geometry) = rigs.rig(&layer.geometry, layer.mesh.as_ref(), &mut register)
-                else {
-                    continue;
-                };
-                let (Some(previous), Some(current)) = (
-                    self.poses.convert(&layer.previous),
-                    self.poses.convert(&layer.current),
-                ) else {
-                    continue;
-                };
-                let mut submission = body.clone();
-                submission.input.identity.layer =
-                    ACTOR_LAYER_SKIN_BASE + layer.image.kind.slot() as u8;
-                submission.input.rig = geometry;
-                submission.input.previous_bones = if layer.hidden_bones.is_empty() {
-                    previous
-                } else {
-                    self.poses.hide(&previous, &layer.hidden_bones)
-                };
-                submission.input.current_bones = if layer.hidden_bones.is_empty() {
-                    current
-                } else {
-                    self.poses.hide(&current, &layer.hidden_bones)
-                };
-                submission.route = ActorRigRoute::Compiled;
-                submission.texture_layer = location.layer();
-                submission.uv_anim = layer.uv_anim;
-                batch.artwork.insert(submission.input.identity, location);
-                self.extras.push(submission);
-            }
+            let Some(geometry) = rigs.rig(&layer.geometry, layer.mesh.as_ref(), &mut register)
+            else {
+                continue;
+            };
+            let (Some(previous), Some(current)) = (
+                self.poses.convert(&layer.previous),
+                self.poses.convert(&layer.current),
+            ) else {
+                continue;
+            };
+            let mut submission = batch.submissions[index].clone();
+            submission.input.identity.layer = ACTOR_LAYER_SKIN_BASE + layer.image.kind.slot() as u8;
+            submission.input.rig = geometry;
+            submission.input.previous_bones = if layer.hidden_bones.is_empty() {
+                previous
+            } else {
+                self.poses.hide(&previous, &layer.hidden_bones)
+            };
+            submission.input.current_bones = if layer.hidden_bones.is_empty() {
+                current
+            } else {
+                self.poses.hide(&current, &layer.hidden_bones)
+            };
+            submission.route = ActorRigRoute::Compiled;
+            submission.texture_layer = location.layer();
+            submission.uv_anim = layer.uv_anim;
+            batch.artwork.insert(submission.input.identity, location);
+            self.extras.push(submission);
         }
         batch.submissions.append(&mut self.extras);
         changed

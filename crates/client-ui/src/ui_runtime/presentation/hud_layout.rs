@@ -28,7 +28,7 @@ mod reader;
 mod recipe_book;
 mod sleep;
 mod status_rows;
-pub(super) use status_rows::capture as capture_hud_paint;
+pub(super) use status_rows::{capture as capture_hud_paint, effect_tick};
 mod windows;
 
 pub use pinned::{BOSS_TINTS, effect_icon_role};

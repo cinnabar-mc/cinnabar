@@ -191,9 +191,11 @@ fn sampled_remote_body_allocates_only_its_drawable_endpoints() {
         .unwrap()
         .clone();
     Arc::make_mut(&mut changed.pose)[0].translation_scale[0] += 1.0;
-    let [previous, current] =
-        crate::presentation::actors::PoseConversions::sampled_body(Some(&mut poses), 2, &changed)
-            .unwrap();
+    let [previous, current] = crate::presentation::actors::PoseConversions::sampled_body(
+        poses.sampled_endpoints(2),
+        &changed,
+    )
+    .unwrap();
     assert_eq!(previous, before.previous_bones);
     assert_ne!(current, before.current_bones);
     assert_eq!(

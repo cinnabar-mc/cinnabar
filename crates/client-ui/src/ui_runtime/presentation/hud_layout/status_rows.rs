@@ -3,15 +3,15 @@
 //! crosshair, laid out relative to each JSON-UI renderer's control. Heart
 //! rows and absorption sprites follow the Bedrock HUD's display rules.
 
-use crate::ui_runtime::gameplay_hud::HeartVariant;
+use crate::ui_runtime::{gameplay_authority::MILLIS_PER_SERVER_TICK, gameplay_hud::HeartVariant};
 use assets::HudTextureRole;
 
 use super::{
     super::frame_clock::FrameClock,
     HudFrame, HudTexturePages, UiRuntime,
     pinned::{
-        MAX_HEART_ROWS, MAX_MOUNT_HEARTS, effect_blink_alpha, effect_icon_role, heart_role,
-        java_effect_blink_alpha,
+        EFFECT_BLINK_TICKS, MAX_HEART_ROWS, MAX_MOUNT_HEARTS, effect_blink_alpha, effect_icon_role,
+        heart_role, java_effect_blink_alpha,
     },
 };
 use ui_screens::hud_renderers::{
@@ -72,6 +72,27 @@ fn heart_rows(runtime: &UiRuntime) -> Option<HeartRows> {
     })
 }
 
+/// A missing tick keeps every effect visible and opaque. That matches both HUD layouts
+/// until the first effect has strictly fewer than EFFECT_BLINK_TICKS remaining.
+pub(in super::super) fn effect_tick(runtime: &UiRuntime, clock: &FrameClock) -> Option<u64> {
+    let expires = runtime
+        .gameplay_hud()
+        .effects()
+        .iter()
+        .filter_map(|effect| effect.expires_at_tick)
+        .min()?;
+    let (tick, observed) = runtime.session.presentation_tick_anchor?;
+    let first_blink = expires.saturating_sub(EFFECT_BLINK_TICKS - 1);
+    if tick < first_blink
+        && clock.before(
+            observed.saturating_add((first_blink - tick).saturating_mul(MILLIS_PER_SERVER_TICK)),
+        )
+    {
+        return None;
+    }
+    runtime.estimated_server_tick_at(clock)
+}
+
 /// Capture the frame's native HUD art.
 pub(in super::super) fn capture(
     player_runtime: &player_state::PlayerState,
@@ -84,14 +105,7 @@ pub(in super::super) fn capture(
     use launcher::menu::settings_options::{
         INVERT_CROSSHAIR_OPTION, THIRD_PERSON_CROSSHAIR_OPTION,
     };
-    // Only effects and the survival rows read the tick; without them it draws nothing.
-    let now_tick = if player_runtime.facts.survival_stats_visible()
-        || !runtime.gameplay_hud().effects().is_empty()
-    {
-        runtime.estimated_server_tick_at(clock)
-    } else {
-        None
-    };
+    let now_tick = effect_tick(runtime, clock);
     let mode_allows_hotbar = player_runtime
         .facts
         .player_game_mode()
@@ -194,7 +208,7 @@ fn hearts(
             HudTextureRole::AbsorptionHeartHalf,
         )
     };
-    HeartPaint {
+    let mut paint = HeartPaint {
         current: rows.current,
         previous: damage.map_or(0, |damage| {
             (damage.previous_health.max(0.0).ceil() as u32).min(rows.maximum)
@@ -202,7 +216,7 @@ fn hearts(
         absorption: rows.absorption,
         health_hearts: rows.health_hearts,
         total: rows.total,
-        tick: now_tick.unwrap_or_else(|| clock.steps_since(0, 50)),
+        tick: 0,
         regenerating: runtime.gameplay_hud().regeneration_active(now_tick),
         sprites: [
             Some(Cell::icon(
@@ -224,7 +238,13 @@ fn hearts(
                 .and_then(|_| heart_role(variant, Some(true), 1))
                 .and_then(sprite),
         ],
+    };
+    if paint.moves() {
+        paint.tick = now_tick
+            .or_else(|| runtime.estimated_server_tick_at(clock))
+            .unwrap_or_else(|| clock.steps_since(0, MILLIS_PER_SERVER_TICK));
     }
+    paint
 }
 
 /// Armor sits one row above the highest heart row, only while armor is worn.

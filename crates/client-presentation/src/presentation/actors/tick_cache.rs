@@ -19,7 +19,7 @@ struct PresentationEntry {
     key: TickKey,
     presentation: Option<TickPresentation>,
     /// The last two native endpoints for this tick. Holding the sources prevents address reuse.
-    sampled: [Option<SampledEndpoint>; 2],
+    sampled: SampledEndpoints,
     used: u64,
 }
 
@@ -127,6 +127,7 @@ struct PoseEntry {
 
 type RenderPose = Arc<[RenderBoneTransform]>;
 type SampledEndpoint = (Arc<[actor_animation::BoneTransform]>, RenderPose);
+pub(crate) type SampledEndpoints = [Option<SampledEndpoint>; 2];
 
 /// Frames a rig may go undrawn before its conversions are released.
 const POSE_RETENTION_FRAMES: u64 = 120;
@@ -176,18 +177,23 @@ impl PoseConversions {
         presentation
     }
 
+    /// A queued body can take just its own endpoints while other actors are being placed.
+    pub(crate) fn sampled_endpoints(&mut self, runtime_id: u64) -> Option<&mut SampledEndpoints> {
+        self.presentations
+            .get_mut(&runtime_id)
+            .map(|entry| &mut entry.sampled)
+    }
+
     /// A sampled pose can change between frames of one tick, independently at each endpoint.
     pub(crate) fn sampled_body(
-        poses: Option<&mut Self>,
-        runtime_id: u64,
+        mut cached: Option<&mut SampledEndpoints>,
         layer: &actor_animation::RenderTextureLayer,
     ) -> Option<[RenderPose; 2]> {
-        let mut cached = poses.and_then(|poses| poses.presentations.get_mut(&runtime_id));
         let mut convert = |index: usize, source: &Arc<[actor_animation::BoneTransform]>| {
             let Some(entry) = cached.as_deref_mut() else {
                 return convert_bones(source);
             };
-            let endpoint = &mut entry.sampled[index];
+            let endpoint = &mut entry[index];
             if let Some((known, bones)) = endpoint
                 && Arc::ptr_eq(known, source)
             {

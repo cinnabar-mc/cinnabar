@@ -39,6 +39,22 @@ pub(super) struct RemoteBody<'a> {
     pub rig: actor_animation::ActorRigSnapshot<'a>,
     pub actor: &'a client_world::ActorSnapshot,
     pub presentation: ActorRigPresentation,
+    pub endpoints: crate::presentation::actors::SampledEndpoints,
+    pub skin: Option<Arc<[actor_animation::SkinRenderLayer]>>,
+}
+
+impl actor_animation::FrameBody for RemoteBody<'_> {
+    fn runtime_id(&self) -> u64 {
+        self.rig.actor.runtime_id
+    }
+
+    fn apply_layers(&mut self, layers: &actor_animation::ActorRenderLayers<'_>) {
+        self.skin = hand::NativePoseCache::apply_body_layers(
+            layers,
+            &mut self.presentation,
+            Some(&mut self.endpoints),
+        );
+    }
 }
 
 /// Finishes every queued body before the next admission step can spend the shared budget.
@@ -61,14 +77,18 @@ pub(super) fn publish(
     let Some(frame) = frame else {
         return;
     };
-    frame.sample_ordered_iter(pending.iter().map(|body| body.rig.actor.runtime_id));
+    frame.sample_bodies(pending);
     for RemoteBody {
         rig,
         actor,
         mut presentation,
+        endpoints,
+        skin,
     } in pending.drain(..)
     {
-        let skin = hand::NativePoseCache::apply_frame_body(frame, &mut presentation, poses);
+        if let Some(slot) = poses.sampled_endpoints(rig.actor.runtime_id) {
+            *slot = endpoints;
+        }
         let admission_rig = emote_geometry::skin_layer_snapshot(rig, None, None, skin.as_deref());
         if !crate::presentation::actors::admit_frame_bounds(
             &mut presentation,
@@ -79,7 +99,7 @@ pub(super) fn publish(
         ) {
             continue;
         }
-        if let Some(skin) = skin {
+        if !admission_rig.skin_layers.is_empty() {
             remote_skin_layers.insert(rig.actor.runtime_id, skin);
         }
         preparation::register_player_skin(

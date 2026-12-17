@@ -3,12 +3,13 @@ use super::*;
 
 mod workers;
 
-/// Minimum costly samples before dispatching to the shared pool.
-const MIN_PARALLEL_SAMPLES: usize = 8;
+/// The caller and one helper can each process a full chunk.
+const MIN_PARALLEL_SAMPLES: usize = 2 * workers::CHUNK_SAMPLES;
 
-struct Sample<'a> {
+struct Sample<'a, 'body> {
     id: u64,
     actor: &'a dyn AnimatedActor,
+    body: Option<&'body mut dyn FrameBody>,
     layers: Option<ActorRenderLayers<'a>>,
     allowance: usize,
     used: usize,
@@ -16,7 +17,11 @@ struct Sample<'a> {
 
 /// Keep enough work for the caller and each helper, counting only rigs that need replay.
 fn helper_count(costly: usize, threads: usize) -> usize {
-    let lanes = costly / (MIN_PARALLEL_SAMPLES / 2);
+    if costly < MIN_PARALLEL_SAMPLES {
+        return 0;
+    }
+    // Dispatch a first helper for two chunks, then keep two chunks per lane.
+    let lanes = (costly / MIN_PARALLEL_SAMPLES).max(2);
     lanes.min(threads).saturating_sub(1)
 }
 
@@ -31,13 +36,33 @@ impl<'a> ActorRenderFrame<'a> {
 
     /// Resolve each missing actor once and drain reservations in submission order.
     pub fn sample_ordered_iter(&mut self, runtime_ids: impl Iterator<Item = u64>) {
-        let count = runtime_ids.size_hint().0;
+        self.sample_requests(runtime_ids.map(|id| (id, None)));
+    }
+
+    /// Applies each available frame sample directly to its body on the sampling lane.
+    /// Missing samples leave the body's completed tick pose intact.
+    pub fn sample_bodies(&mut self, bodies: &mut [impl FrameBody]) {
+        self.sample_requests(
+            bodies
+                .iter_mut()
+                .map(|body| (body.runtime_id(), Some(body as &mut dyn FrameBody))),
+        );
+    }
+
+    /// Full reservations and the serial tail use the same ordered cache and budget.
+    fn sample_requests<'body>(
+        &mut self,
+        requests: impl Iterator<Item = (u64, Option<&'body mut dyn FrameBody>)>,
+    ) {
+        let count = requests.size_hint().0;
         if count < MIN_PARALLEL_SAMPLES
             || self.remaining_ops / MAX_MOLANG_OPS_PER_ACTOR_FRAME < MIN_PARALLEL_SAMPLES
             || rayon::current_num_threads() == 1
         {
-            for id in runtime_ids {
-                self.cached_layers(id);
+            for (id, body) in requests {
+                if let (Some(body), Some(layers)) = (body, self.cached_layers(id)) {
+                    body.apply_layers(layers);
+                }
             }
             return;
         }
@@ -46,9 +71,20 @@ impl<'a> ActorRenderFrame<'a> {
         let mut run = Vec::new();
         let mut reserved = 0;
         let mut costly = 0;
-        for id in runtime_ids {
+        for (id, body) in requests {
             let std::collections::hash_map::Entry::Vacant(entry) = self.sampled_layers.entry(id)
             else {
+                if let Some(body) = body {
+                    // A duplicate may refer to a still-pending slot in this run.
+                    if !run.is_empty() && self.sampled_layers[&id].is_none() {
+                        self.finish_run(&mut run, costly);
+                        reserved = 0;
+                        costly = 0;
+                    }
+                    if let Some(layers) = self.sampled_layers[&id].as_ref() {
+                        body.apply_layers(layers);
+                    }
+                }
                 continue;
             };
             // A placeholder suppresses duplicates both within a batch and across batches.
@@ -71,6 +107,9 @@ impl<'a> ActorRenderFrame<'a> {
                     &mut self.remaining_ops,
                     true,
                 );
+                if let (Some(body), Some(layers)) = (body, &layers) {
+                    body.apply_layers(layers);
+                }
                 self.sampled_layers.insert(id, layers);
                 continue;
             }
@@ -82,6 +121,7 @@ impl<'a> ActorRenderFrame<'a> {
             run.push(Sample {
                 id,
                 actor,
+                body,
                 layers: None,
                 allowance,
                 used: 0,
@@ -93,7 +133,7 @@ impl<'a> ActorRenderFrame<'a> {
     }
 
     /// Each sample has its full per-actor budget. Return unused operations to the next batch.
-    fn finish_run(&mut self, run: &mut Vec<Sample<'a>>, costly: usize) {
+    fn finish_run(&mut self, run: &mut Vec<Sample<'a, '_>>, costly: usize) {
         let helpers = helper_count(costly, rayon::current_num_threads());
         workers::sample(run, self, helpers);
         for sample in run.drain(..) {

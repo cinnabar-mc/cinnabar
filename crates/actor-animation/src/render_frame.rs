@@ -31,6 +31,13 @@ pub struct ActorRenderLayers<'a> {
     pub head_rotation: Option<HeadRotation>,
 }
 
+/// One independently owned body in a frame batch. Only its own output may be updated
+/// here. Consumers publish those outputs in submission order after sampling returns.
+pub trait FrameBody: Send {
+    fn runtime_id(&self) -> u64;
+    fn apply_layers(&mut self, layers: &ActorRenderLayers<'_>);
+}
+
 /// A bounded render-layer evaluation frame, borrowing tick-owned actor and rig state.
 pub struct ActorRenderFrame<'a> {
     store: &'a ActorAnimationStore,
