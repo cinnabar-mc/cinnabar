@@ -18,24 +18,10 @@ import render::enhanced::view::{sky_illumination, material_class, shade_surface,
 
 struct FrameSample { current: u32, next: u32, blend: f32 }
 
-// These literal tables are the GPU half of the packed-liquid stream contract.
-// Four entries per face in Face's numeric order, then packed corner order.
-const LIQUID_FACE_XZ: array<vec2<f32>, 24> = array(
-    vec2(0.0, 0.0), vec2(0.0, 0.0), vec2(0.0, 1.0), vec2(0.0, 1.0),
-    vec2(1.0, 1.0), vec2(1.0, 1.0), vec2(1.0, 0.0), vec2(1.0, 0.0),
-    vec2(0.0, 0.0), vec2(0.0, 1.0), vec2(1.0, 1.0), vec2(1.0, 0.0),
-    vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 1.0),
-    vec2(1.0, 0.0), vec2(1.0, 0.0), vec2(0.0, 0.0), vec2(0.0, 0.0),
-    vec2(0.0, 1.0), vec2(0.0, 1.0), vec2(1.0, 1.0), vec2(1.0, 1.0),
-);
-const LIQUID_BASE_UV: array<vec2<f32>, 24> = array(
-    vec2(0.0, 0.0), vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(1.0, 0.0),
-    vec2(0.0, 0.0), vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(1.0, 0.0),
-    vec2(0.0, 0.0), vec2(0.0, 1.0), vec2(1.0, 1.0), vec2(1.0, 0.0),
-    vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 1.0),
-    vec2(0.0, 0.0), vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(1.0, 0.0),
-    vec2(0.0, 0.0), vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(1.0, 0.0),
-);
+// Each component packs four corner bits per face, starting at the least significant bit.
+// This avoids runtime indexing of constant arrays in the GLES liquid program.
+const LIQUID_FACE_XZ: vec2<u32> = vec2(0xc36cf0u, 0xf0c63cu);
+const LIQUID_BASE_UV: vec2<u32> = vec2(0xcc6cccu, 0x00c600u);
 // Native angle and UVs, expressed in our NW/NE/SE/SW order.
 const FLOW_ANGLE_DIRECTION: f32 = -1.0;
 const FLOW_ANGLE_OFFSET: f32 = 1.5707963267948966;
@@ -91,6 +77,11 @@ fn signed_i8(word: u32, shift: u32) -> i32 {
     return bitcast<i32>((word >> shift) << 24u) >> 24u;
 }
 
+/// Decodes a pair of binary coordinates in packed face and corner order.
+fn liquid_corner_bits(coordinates: vec2<u32>, face: u32, corner: u32) -> vec2<f32> {
+    return vec2<f32>((coordinates >> vec2(face * 4u + corner)) & vec2(1u));
+}
+
 // Task 12 winding: top NW/NE/SE/SW; bottom NW/SW/SE/NE;
 // -X bottom-N/top-N/top-S/bottom-S; +X bottom-S/top-S/top-N/bottom-N;
 // -Z bottom-E/top-E/top-W/bottom-W; +Z bottom-W/top-W/top-E/bottom-E.
@@ -102,7 +93,7 @@ fn liquid_corner(geometry: u32, height_word: u32, corner: u32, packed_material: 
         f32((geometry >> 8u) & 15u),
     );
     var height = f32((height_word >> (corner * 8u)) & 255u) / 255.0;
-    var xz = LIQUID_FACE_XZ[face * 4u + corner];
+    var xz = liquid_corner_bits(LIQUID_FACE_XZ, face, corner);
     // Vanilla lowers exposed tops in-place; side upper vertices reuse them.
     // Covered tops retain their heights. The ordinary bottom face is untouched.
     if ((packed_material & LIQUID_TOP_INSET_BIT) != 0u && face != 2u && (face == 3u || corner == 1u || corner == 2u)) {
@@ -136,7 +127,7 @@ fn liquid_uv(
     flow_x: i32,
     flow_z: i32,
 ) -> vec2<f32> {
-    var uv = LIQUID_BASE_UV[face * 4u + corner];
+    var uv = liquid_corner_bits(LIQUID_BASE_UV, face, corner);
     if (((SIDE_FACE_MASK >> face) & 1u) != 0u) {
         uv.y = SIDE_HEIGHT_BIAS + SIDE_HEIGHT_SCALE * height;
     }

@@ -1,6 +1,28 @@
 use super::*;
 
 #[test]
+fn liquid_vertex_shader_avoids_dynamic_constant_array_access() {
+    let source = crate::shader_source::composed(include_str!("../../liquid.wesl"), &[]);
+    let module = naga::front::wgsl::parse_str(&source).unwrap();
+    for (_, function) in module.functions.iter() {
+        for (_, expression) in function.expressions.iter() {
+            if let naga::Expression::Access { base, .. } = *expression
+                && let naga::Expression::Constant(constant) = function.expressions[base]
+            {
+                assert!(
+                    !matches!(
+                        module.types[module.constants[constant].ty].inner,
+                        naga::TypeInner::Array { .. }
+                    ),
+                    "runtime access to a constant array in {:?}",
+                    function.name,
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn cutout_cube_offset_does_not_move_adjacent_opaque_models_or_liquids() {
     let (mut app, _) = crate::queue_review_support::app();
     let mut cache = app.world_mut().remove_resource::<PipelineCache>().unwrap();
