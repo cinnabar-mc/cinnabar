@@ -76,6 +76,10 @@ impl PresentModeRuntime {
         self.limit
     }
 
+    pub(crate) fn launch_cap_set(&self) -> bool {
+        self.launch_limit.is_some()
+    }
+
     #[must_use]
     pub(crate) fn policy(&self) -> PresentModePolicy {
         self.policy.clone()

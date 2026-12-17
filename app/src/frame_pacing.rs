@@ -72,6 +72,10 @@ pub(crate) struct FramePacingRuntime {
 }
 
 impl FramePacingRuntime {
+    pub(crate) fn window_occluded(&self) -> bool {
+        self.occluded
+    }
+
     pub(crate) fn new(ignore_window_state: bool) -> Self {
         Self {
             ignore_window_state,

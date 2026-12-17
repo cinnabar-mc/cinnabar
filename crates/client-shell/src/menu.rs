@@ -9,6 +9,7 @@
 mod account;
 mod account_control;
 mod accounts;
+mod boost;
 mod catalog_art;
 mod construction;
 mod death;
@@ -231,6 +232,7 @@ pub struct MenuRuntime {
     settings_apply: bool,
     /// Stored choices beneath session-only overrides, restored before saving preferences.
     session_overrides: Vec<launcher::menu::settings_options::OptionPreference>,
+    boost: boost::BoostSettings,
     /// A developer controller is driving: hotkey toggles stay in memory.
     transient_toggles: bool,
     language_choices: std::sync::Arc<[(String, String)]>,
@@ -778,6 +780,7 @@ impl MenuRuntime {
                     self.focus_field(MenuField::Name);
                 }
             }
+            MenuAction::Boost(action) => self.activate_boost(action),
             MenuAction::SettingsStorage(action) => self.activate_storage(action),
             MenuAction::SettingsSupport(action) => self.activate_support(action),
             MenuAction::SettingsSection(section) => self.activate_settings_section(section),

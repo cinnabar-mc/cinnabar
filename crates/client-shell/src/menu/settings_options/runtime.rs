@@ -59,6 +59,7 @@ impl MenuRuntime {
 
     /// Applies a validated setting edit and marks its persistence and runtime handoff dirty.
     pub(in crate::menu) fn set_option(&mut self, index: u16, value: i32) {
+        self.forget_boost_undo(usize::from(index));
         // A real edit replaces any session override and is saved.
         let overrides = self.session_overrides.len();
         self.session_overrides
@@ -84,6 +85,9 @@ impl MenuRuntime {
             user.video.fullscreen = self.fullscreen;
             user.video.render_mode = runtime.user_settings_update().1.video.render_mode;
             user.video.shader_pack = runtime.user_settings_update().1.video.shader_pack.clone();
+            if let Some(profile) = self.boost.trial() {
+                profile.apply(&mut user.video);
+            }
             runtime.replace_user_settings(user);
             self.settings_apply = false;
         }

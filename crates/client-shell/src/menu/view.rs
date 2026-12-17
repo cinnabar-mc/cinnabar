@@ -27,6 +27,7 @@ impl MenuRuntime {
             updates: launcher_host::lifecycle::update::view(),
             visible: self.visible,
             over_world: self.over_world(),
+            boost: self.boost_view(),
             screen: self.screen,
             focused_action: self.focus_actions().get(self.focused).copied(),
             hovered: self.hovered,

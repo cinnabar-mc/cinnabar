@@ -135,6 +135,21 @@ pub(crate) fn update_safe_area(
     }
 }
 
+#[cfg(target_os = "android")]
+pub fn share_text(text: &str) -> bool {
+    crate::mobile_input::android::with_activity(|env, activity| {
+        let text = jni::objects::JObject::from(env.new_string(text)?);
+        env.call_method(
+            activity,
+            "shareText",
+            "(Ljava/lang/String;)V",
+            &[jni::objects::JValue::Object(&text)],
+        )?;
+        Ok(())
+    })
+    .is_ok()
+}
+
 /// The activity display's current refresh rate, which winit does not report on Android; other
 /// platforms return `None`.
 pub fn display_refresh_millihertz() -> Option<u32> {

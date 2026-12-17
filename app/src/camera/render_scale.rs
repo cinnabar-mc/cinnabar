@@ -22,12 +22,11 @@ struct RenderScaleRequest(f32);
 
 /// Resolves the saved setting during extraction while retaining a diagnostic override.
 pub(super) fn install(app: &mut App) {
-    let scale = parse_scale(std::env::var("CINNABAR_RENDER_SCALE").ok().as_deref());
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
         return;
     };
     render_app
-        .insert_resource(RenderScaleOverride(scale))
+        .insert_resource(RenderScaleOverride(configured_override()))
         .add_systems(ExtractSchedule, extract_scale_requests)
         .add_systems(
             Render,
@@ -39,6 +38,10 @@ pub(super) fn install(app: &mut App) {
 }
 
 /// Invalid overrides retain the saved setting instead of creating empty or oversized attachments.
+pub(crate) fn configured_override() -> Option<f32> {
+    parse_scale(std::env::var("CINNABAR_RENDER_SCALE").ok().as_deref())
+}
+
 fn parse_scale(value: Option<&str>) -> Option<f32> {
     value
         .and_then(|value| value.parse::<f32>().ok())

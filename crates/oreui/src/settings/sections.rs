@@ -83,6 +83,12 @@ fn video(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
     if tab == VideoTab::Overview {
         super::presets::draw(content)?;
     }
+    if tab == VideoTab::Performance {
+        super::boost::draw(content)?;
+        if content.view.boost.open {
+            return Ok(());
+        }
+    }
     if tab == VideoTab::Graphics {
         super::renderer::draw(content)?;
     }
