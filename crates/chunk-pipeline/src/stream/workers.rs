@@ -58,8 +58,6 @@ pub(super) struct PoolSize {
 impl PoolSize {
     /// Splits the native pool while reserving frame cores and the minimum light width.
     pub(super) fn for_cores(cores: usize) -> Self {
-        #[cfg(target_os = "android")]
-        let cores = android_capped_cores(cores);
         let threads = cores.saturating_sub(FRAME_CORES).max(MIN_WORLD_THREADS);
         let background = (threads * 2 / 3).max(super::MIN_EFFECTIVE_LIGHT_JOB_CAP);
         Self {
@@ -245,16 +243,6 @@ pub(super) struct WorldPool {
     size: PoolSize,
 }
 
-/// Bounds worker scaling on Android big.LITTLE SoCs so compute and meshing pools stay within
-/// the performance cores without saturating efficiency cores or starving frame threads.
-const ANDROID_MIN_WORKER_CORES: usize = 2;
-const ANDROID_MAX_WORKER_CORES: usize = 4;
-
-/// Caps the logical processor budget for Android compute and meshing worker pools.
-pub fn android_capped_cores(cores: usize) -> usize {
-    cores.clamp(ANDROID_MIN_WORKER_CORES, ANDROID_MAX_WORKER_CORES)
-}
-
 /// Threads the world pool runs on a machine with `cores` logical processors.
 pub fn world_worker_threads(cores: usize) -> usize {
     PoolSize::for_cores(cores).threads()
@@ -268,9 +256,18 @@ const CORES_ENV: &str = "CINNABAR_CPU_CORES";
 #[cfg(not(target_arch = "wasm32"))]
 pub fn logical_cores() -> usize {
     let available = std::thread::available_parallelism().map_or(1, usize::from);
-    #[cfg(target_os = "android")]
-    let available = android_capped_cores(available);
-    capped_cores(available, std::env::var(CORES_ENV).ok().as_deref())
+    worker_core_budget(
+        available,
+        std::env::var(CORES_ENV).ok().as_deref(),
+        cfg!(target_os = "android"),
+    )
+}
+
+/// Sizes Android pools for at most four cores, while respecting a smaller available count or override.
+#[cfg(any(test, not(target_arch = "wasm32")))]
+fn worker_core_budget(available: usize, requested: Option<&str>, android: bool) -> usize {
+    let available = if android { available.min(4) } else { available };
+    capped_cores(available, requested)
 }
 
 /// Applies a positive integer cap below `available`; anything else keeps `available`.

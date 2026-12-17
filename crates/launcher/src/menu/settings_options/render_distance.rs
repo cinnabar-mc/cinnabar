@@ -60,10 +60,16 @@ mod tests {
         let mut options =
             SettingsOptions::decode(br#"{"schema":1,"values":{"gamma":60}}"#).unwrap();
         options.set_render_distance_device(device(8, 4));
-        assert_eq!(options.user_settings().video.render_distance_chunks, 28);
+        assert_eq!(
+            options.user_settings().video.render_distance_chunks,
+            device(8, 4).defaults().recommended
+        );
         let mut reloaded = SettingsOptions::decode(&serde_json::to_vec(&options).unwrap()).unwrap();
         reloaded.set_render_distance_device(device(16, 4));
-        assert_eq!(reloaded.user_settings().video.render_distance_chunks, 35);
+        assert_eq!(
+            reloaded.user_settings().video.render_distance_chunks,
+            device(16, 4).defaults().recommended
+        );
     }
 
     #[test]
@@ -73,9 +79,15 @@ mod tests {
         assert!(options.set(index(), options.value(SettingId::RenderDistance)));
         let mut loaded = SettingsOptions::decode(&serde_json::to_vec(&options).unwrap()).unwrap();
         loaded.set_render_distance_device(device(16, 4));
-        assert_eq!(loaded.value(SettingId::RenderDistance), 28);
+        assert_eq!(
+            loaded.value(SettingId::RenderDistance),
+            i32::from(device(8, 4).defaults().recommended)
+        );
         assert!(loaded.reset_group(SettingsGroup::Video));
-        assert_eq!(loaded.value(SettingId::RenderDistance), 35);
+        assert_eq!(
+            loaded.value(SettingId::RenderDistance),
+            i32::from(device(16, 4).defaults().recommended)
+        );
     }
 
     #[test]

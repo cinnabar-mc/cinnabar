@@ -109,8 +109,8 @@ pub use service::{ServicedStream, WorldStreamService};
 mod sign_edit;
 mod transfer_priority;
 pub(crate) mod workers;
+pub use workers::world_worker_threads;
 use workers::{Mailbox, MailboxSender, result_mailbox};
-pub use workers::{android_capped_cores, world_worker_threads};
 #[cfg(not(target_arch = "wasm32"))]
 pub use workers::{logical_cores, on_idle_world_cores};
 
