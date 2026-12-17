@@ -8,6 +8,8 @@
 use std::{
     cell::RefCell,
     ffi::c_void,
+    fs,
+    os::unix::fs::symlink,
     path::{Path, PathBuf},
     sync::{Mutex, PoisonError, atomic::Ordering},
 };
@@ -21,11 +23,12 @@ use jni::{
 };
 use serde::Serialize;
 
-use crate::{cancellation::Cancellation, compiler_link::ensure_compiler_link};
+use crate::cancellation::Cancellation;
 
 static CANCELLATION: Cancellation = Cancellation::new();
 /// A relaunched activity waits for an abandoned attempt to observe its cancellation.
 static SETUP: Mutex<()> = Mutex::new(());
+
 /// Registers the setup natives on the class the runtime manifest's application id names.
 ///
 /// # Safety
@@ -218,8 +221,17 @@ fn setup(
     export_platform_trust(env, activity, &layout.user_data_root)?;
     // The kit arrives as APK assets, but Android executes only native-library files.
     let compiler = assets::carriers::kit_compiler(&layout.prep_kit());
-    let target = native_library_dir.join(&super::runtime().compiler_library);
-    ensure_compiler_link(&target, &compiler)?;
+    fs::create_dir_all(
+        compiler
+            .parent()
+            .context("kit compiler path has no parent")?,
+    )?;
+    let _ = fs::remove_file(&compiler);
+    symlink(
+        native_library_dir.join(&super::runtime().compiler_library),
+        &compiler,
+    )
+    .context("link the asset compiler into the prep kit")?;
     let env = RefCell::new(env);
     let outcome = first_run::prepare_headless(
         &layout.with_prepared_assets(),

@@ -2378,7 +2378,6 @@ dependencies = [
  "rodio",
  "serde",
  "serde_json",
- "tempfile",
 ]
 
 [[package]]

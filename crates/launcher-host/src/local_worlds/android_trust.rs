@@ -37,9 +37,6 @@ fn finish_refresh(
 
 /// Atomically replaces a bundle with a fresh file readable only by its owner on Unix.
 fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    if unchanged_private_bundle(path, bytes) {
-        return Ok(());
-    }
     create_private_dir(
         path.parent()
             .ok_or_else(|| io::Error::other("missing trust directory"))?,
@@ -64,27 +61,6 @@ fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
         let _ = fs::remove_file(&temporary);
     }
     written
-}
-
-/// Reuses only a regular bundle with the protections a fresh publication would have.
-fn unchanged_private_bundle(path: &Path, bytes: &[u8]) -> bool {
-    let Ok(metadata) = fs::symlink_metadata(path) else {
-        return false;
-    };
-    if !metadata.is_file() || metadata.len() != bytes.len() as u64 {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        if metadata.uid() != rustix::process::geteuid().as_raw()
-            || metadata.permissions().mode() & 0o777 != 0o600
-            || metadata.nlink() != 1
-        {
-            return false;
-        }
-    }
-    fs::read(path).ok().as_deref() == Some(bytes)
 }
 
 #[cfg(test)]
@@ -130,61 +106,5 @@ mod tests {
         let result = finish_refresh(&path, Err(denied()), |_| Err(denied()));
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
         assert_eq!(fs::read(path).unwrap(), b"old trust");
-    }
-
-    #[test]
-    fn unchanged_refresh_preserves_existing_file_without_rewriting() {
-        let root = scratch();
-        assert!(refresh(root.path(), Some(b"same trust")).unwrap());
-        let path = android_server_trust_path(root.path());
-        #[cfg(unix)]
-        let inode_before = {
-            use std::os::unix::fs::MetadataExt;
-            fs::metadata(&path).unwrap().ino()
-        };
-        assert!(refresh(root.path(), Some(b"same trust")).unwrap());
-        assert_eq!(fs::read(&path).unwrap(), b"same trust");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            assert_eq!(fs::metadata(&path).unwrap().ino(), inode_before);
-        }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn privileged_refresh_replaces_identical_trust_owned_by_another_user() {
-        use std::os::unix::fs::{MetadataExt, chown};
-
-        let owner = rustix::process::geteuid();
-        if !owner.is_root() {
-            eprintln!("skipping foreign-owned trust fixture: requires root");
-            return;
-        }
-        let root = scratch();
-        let pem = b"current trust";
-        assert!(refresh(root.path(), Some(pem)).unwrap());
-        let path = android_server_trust_path(root.path());
-        chown(&path, Some(1), None).unwrap();
-        assert!(refresh(root.path(), Some(pem)).unwrap());
-        assert_eq!(fs::metadata(&path).unwrap().uid(), owner.as_raw());
-        assert_eq!(fs::read(path).unwrap(), pem);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn identical_trust_with_broader_permissions_is_replaced() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let root = scratch();
-        let pem = b"current trust";
-        assert!(refresh(root.path(), Some(pem)).unwrap());
-        let path = android_server_trust_path(root.path());
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(refresh(root.path(), Some(pem)).unwrap());
-        assert_eq!(
-            fs::metadata(path).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
     }
 }
