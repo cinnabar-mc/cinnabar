@@ -52,7 +52,9 @@ Keep reviews and landings parallel without a shared landing lock or reservation.
 
 Do not add Codex or Claude as commit co-authors, including `Co-authored-by` trailers in commits or squash-merge messages.
 
-PR titles become the changelog: use an imperative summary without a `type:` prefix or issue numbers. Apply exactly one label: `new`, `fix`, `performance`, or `internal`. Check the label assigned by `pr-label.yml`. Merge by squash with the final title and body; keep branch commits descriptive. Report pushed, committed, tested but uncommitted, and in-progress work accurately.
+PR titles become the changelog: use an imperative summary without a `type:` prefix or issue numbers. Apply exactly one label: `new`, `fix`, `performance`, or `internal`. Check the label assigned by `pr-label.yml`. Merge by squash with the final title and body followed by the contributor trailers. Keep branch commits descriptive. Report pushed, committed, tested but uncommitted, and in-progress work accurately.
+
+For every PR you merge, including PRs opened by someone else, include one `Co-authored-by: Name <email>` trailer per human contributor in the final squash commit. Check the PR author, the authors of every PR commit, and existing co-author trailers. Deduplicate contributors and use their established public commit email or GitHub-provided noreply address. Separate the trailers from the body with a blank line and verify them in the merge message before submitting it, including when a merge tool takes its message from the PR body.
 
 ## Worktrees, captures, and payloads
 
@@ -79,7 +81,7 @@ validating the complete private catalog.
 For these rules, a risky change touches network protocol or server-observable timing, authentication, the mod API or its grants, persisted or carrier formats, the updater, threading or GPU resource lifetimes, or a fork's exported API. The rules above on tests, review and merging apply where they say more.
 
 - The `gate` passed to `converge-pr` is `cargo check --tests -p <touched-crate>` for Rust and `go vet ./...` in the touched module for Go (with `GOWORK=off` if `go.work` leaves it out), run through your setup's build limiter or remote host. Parallel agents that build nothing, and changes to neither language, pass `git diff --check origin/main...HEAD`. The workspace gate runs once, at merge.
-- Leave out the "Built by" line, overriding the block's last rule: the PR body becomes the squash message, which names no agent.
+- Leave out the "Built by" line, overriding the block's last rule. The squash message uses the PR body and the human contributor trailers described above.
 - Contributors need no plugin. A maintainer runs the review on their PR.
 
 The block is a copy from [agent-workflows](https://github.com/HashimTheArab/agent-workflows). Edit the rules there, not here: `.github/workflows/agents-block-sync.yml` copies them daily and merges its own PR without a review. To hold an update, disable that workflow; the next run replaces an unmerged PR.
