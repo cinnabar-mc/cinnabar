@@ -7,6 +7,7 @@ pub mod command_macros;
 pub mod control_bindings;
 pub mod definitions;
 pub mod emotes;
+mod favorites;
 pub mod graphics_api;
 mod input_placeholders;
 pub mod keybindings;
@@ -80,13 +81,6 @@ impl OptionPreference {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-enum Favorite {
-    Stored,
-    Pin,
-    Unpin,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SettingsOptions {
@@ -95,10 +89,10 @@ pub struct SettingsOptions {
     schema: u32,
     values: BTreeMap<String, i32>,
     #[serde(
-        skip_serializing_if = "BTreeMap::is_empty",
+        skip_serializing_if = "favorites::Favorites::is_empty",
         deserialize_with = "persistence::deserialize_favorites"
     )]
-    favorites: BTreeMap<String, Favorite>,
+    favorites: favorites::Favorites,
     /// Increments on Graphics API selections so choosing Auto can reset crash recovery.
     graphics_api_revision: u64,
     #[serde(skip)]
@@ -139,22 +133,6 @@ impl Default for SettingsOptions {
 }
 
 impl SettingsOptions {
-    pub fn favorite(&self, id: SettingId) -> bool {
-        matches!(
-            self.favorites.get(id.name()),
-            Some(Favorite::Stored | Favorite::Pin)
-        )
-    }
-
-    pub fn toggle_favorite(&mut self, id: SettingId) {
-        let choice = if self.favorite(id) {
-            Favorite::Unpin
-        } else {
-            Favorite::Pin
-        };
-        self.favorites.insert(id.name().into(), choice);
-    }
-
     /// Captures an option's stored choice without resolving runtime defaults or device limits.
     pub fn option_preference(&self, index: usize) -> Option<OptionPreference> {
         let option = SETTINGS_OPTIONS.get(index)?;

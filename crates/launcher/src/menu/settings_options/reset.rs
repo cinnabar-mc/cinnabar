@@ -76,7 +76,7 @@ mod tests {
         let mut options =
             SettingsOptions::decode(br#"{"favorites":["gamma","removed_setting"]}"#).unwrap();
         assert!(options.favorite(SettingId::Gamma));
-        assert_eq!(options.favorites.len(), 1);
+        assert_eq!(options.favorites.choices().len(), 1);
         options.toggle_favorite(SettingId::GuiScale);
         let retained = change(&mut options, SettingId::FieldOfView);
         for id in [
@@ -140,7 +140,7 @@ mod tests {
     fn restored_resolution_leaves_modified_after_drag_and_reload() {
         let id = SettingId::RenderResolution;
         let mut options = SettingsOptions::default();
-        assert!(options.set(id.index(), 75));
+        assert!(options.set(id.index(), id.definition().min));
         assert!(options.modified(id));
         assert!(options.set(id.index(), id.definition().default));
         assert!(!options.modified(id));

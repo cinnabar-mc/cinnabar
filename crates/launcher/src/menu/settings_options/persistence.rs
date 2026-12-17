@@ -2,7 +2,10 @@
 
 pub mod writer;
 
-use super::{Favorite, SettingId};
+use super::{
+    SettingId,
+    favorites::{Favorite, Favorites},
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -25,7 +28,7 @@ pub(super) fn legacy_schema() -> u32 {
 /// Accepts legacy inline lists and pending individual edits from a failed save.
 pub(super) fn deserialize_favorites<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
-) -> Result<BTreeMap<String, Favorite>, D::Error> {
+) -> Result<Favorites, D::Error> {
     use serde::Deserialize;
     #[derive(Deserialize)]
     #[serde(untagged)]
@@ -40,8 +43,16 @@ pub(super) fn deserialize_favorites<'de, D: serde::Deserializer<'de>>(
             .into_iter()
             .map(|name| (name, Favorite::Pin))
             .collect(),
-        Inline::Choices(choices) => choices,
-    })
+        Inline::Choices(mut choices) => {
+            for choice in choices.values_mut() {
+                if *choice == Favorite::Stored {
+                    *choice = Favorite::Pin;
+                }
+            }
+            choices
+        }
+    }
+    .into())
 }
 
 impl SettingsOptions {
@@ -50,16 +61,36 @@ impl SettingsOptions {
         self.favorites.clone_from(&current.favorites);
     }
 
+    /// Only the launcher's own config directory can contain its earlier adjacent pin list.
+    pub fn load_user_profile(layout: &crate::install_layout::InstallLayout) -> Self {
+        Self::load_profile(&layout.user_config_root.join(SETTINGS_FILE), true)
+    }
+
     /// Loads known settings and rejects malformed values without losing defaults.
     pub fn load(path: &Path) -> Self {
-        let mut settings = read_document(path)
+        Self::load_profile(path, false)
+    }
+
+    fn load_profile(path: &Path, import_legacy: bool) -> Self {
+        let settings = read_document(path)
             .ok()
             .and_then(|bytes| Self::decode(&bytes))
             .unwrap_or_default();
-        if let Ok((_, favorites)) = read_favorites(path) {
+        if let Ok((destination, mut favorites)) = read_favorites(path) {
+            let mut source = Favorite::Stored;
+            if import_legacy
+                && path.is_file()
+                && matches!(destination.try_exists(), Ok(false))
+                && let Ok(bytes) = read_document(&path.with_added_extension("favorites.json"))
+                && let Ok(names) = serde_json::from_slice(&bytes)
+            {
+                favorites = names;
+                source = Favorite::Pin;
+            }
+            let mut choices = settings.favorites.choices();
             for name in favorites {
                 if SettingId::from_name(&name).is_some() {
-                    settings.favorites.entry(name).or_insert(Favorite::Stored);
+                    choices.entry(name).or_insert(source);
                 }
             }
         }
@@ -87,6 +118,7 @@ impl SettingsOptions {
         }
         saved
             .favorites
+            .choices()
             .retain(|name, _| SettingId::from_name(name).is_some());
         let mut validated = Self {
             favorites: std::mem::take(&mut saved.favorites),
@@ -140,17 +172,25 @@ impl SettingsOptions {
             fs::create_dir_all(parent)?;
         }
         let pins = self.save_favorites(path);
-        let mut profile;
-        let settings = if !self.favorites.is_empty() && pins.is_ok() {
-            profile = self.clone();
-            profile.favorites.clear();
-            &profile
-        } else {
-            self
-        };
-        let bytes = serde_json::to_vec_pretty(settings).map_err(io::Error::other)?;
+        let mut profile = self.clone();
+        if pins.is_ok() {
+            profile.favorites = Default::default();
+        }
+        let mut bytes = serde_json::to_vec_pretty(&profile).map_err(io::Error::other)?;
+        if bytes.len() as u64 > MAX_SETTINGS_BYTES {
+            bytes = serde_json::to_vec(&profile).map_err(io::Error::other)?;
+        }
+        if bytes.len() as u64 > MAX_SETTINGS_BYTES && pins.is_err() {
+            profile.favorites = Default::default();
+            bytes = serde_json::to_vec(&profile).map_err(io::Error::other)?;
+        }
+        if bytes.len() as u64 > MAX_SETTINGS_BYTES {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
         replace(path, &bytes)?;
-        pins
+        pins?;
+        self.favorites.acknowledge();
+        Ok(())
     }
 
     /// Applies only the player's edits to the latest list, including after a failed read.
@@ -158,26 +198,19 @@ impl SettingsOptions {
         if self.favorites.is_empty() {
             return Ok(());
         }
+        let choices = self.favorites.choices().clone();
         let new_profile = !path.try_exists()?;
-        if !new_profile
-            && self
-                .favorites
-                .values()
-                .all(|choice| *choice == Favorite::Stored)
-        {
-            return Ok(());
-        }
         let (destination, mut stored) = read_favorites(path)?;
         let copy_pins = new_profile && !destination.try_exists()?;
         let mut changed = false;
-        for (name, choice) in &self.favorites {
+        for (name, choice) in &choices {
             changed |= match choice {
                 Favorite::Stored if !copy_pins => false,
                 Favorite::Stored | Favorite::Pin => stored.insert(name.clone()),
                 Favorite::Unpin => stored.remove(name),
             };
         }
-        if !changed {
+        if !changed && destination.try_exists()? {
             return Ok(());
         }
         let bytes = serde_json::to_vec(&stored).map_err(io::Error::other)?;
@@ -531,6 +564,46 @@ mod persistence_tests {
         assert!(settings.save(&path).is_err());
         assert_eq!(fs::read(&busy).unwrap(), original);
         assert!(SettingsOptions::load(&path).favorite(SettingId::GuiScale));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_saved_pin_is_not_replayed_after_another_client_removes_it() {
+        let root = crate::test_support::scratch("favorite-ack").user_config_root;
+        let path = root.join(SETTINGS_FILE);
+        let mut first = SettingsOptions::default();
+        first.toggle_favorite(SettingId::Gamma);
+        let mut next_frame = first.clone();
+        first.save(&path).unwrap();
+        let mut second = SettingsOptions::load(&path);
+        second.toggle_favorite(SettingId::Gamma);
+        second.save(&path).unwrap();
+        for client in [&mut first, &mut next_frame] {
+            client.set(SettingId::MainVolume.index(), 42);
+            client.save(&path).unwrap();
+            assert!(!SettingsOptions::load(&path).favorite(SettingId::Gamma));
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn failed_pin_storage_cannot_make_a_full_profile_unreadable() {
+        let root = crate::test_support::scratch("favorite-limit").user_config_root;
+        let path = root.join(SETTINGS_FILE);
+        fs::create_dir_all(favorites_path(&path)).unwrap();
+        let mut settings = SettingsOptions::default();
+        settings.set(SettingId::Gamma.index(), 79);
+        settings.toggle_catalog_pin("x");
+        let size = serde_json::to_vec_pretty(&settings).unwrap().len();
+        settings.toggle_catalog_pin("x");
+        settings.toggle_catalog_pin(&"x".repeat(MAX_SETTINGS_BYTES as usize - size + 1));
+        assert_eq!(
+            serde_json::to_vec_pretty(&settings).unwrap().len(),
+            MAX_SETTINGS_BYTES as usize
+        );
+        settings.toggle_favorite(SettingId::GuiScale);
+        assert!(settings.save(&path).is_err());
+        assert_eq!(SettingsOptions::load(&path).value(SettingId::Gamma), 79);
         fs::remove_dir_all(root).unwrap();
     }
 }
