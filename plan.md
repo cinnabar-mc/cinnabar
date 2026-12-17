@@ -1968,8 +1968,10 @@ Server pack acquisition, handoff and stack composition no longer impose fixed ar
 or compressed-byte quotas. Saved server lists retain every imported entry. Declared sizes,
 identity, digests and framing remain validated. Experience selections preserve service errors
 and wait for the account core result. Featured joins use the resolved server address in the login
-claim. Lifeboat pack negotiation and StartGame were verified on protocol 2259. Retail packet-body
-and timing parity remain unverified. Complete featured-server acceptance remains open:
+claim. On protocol 2259, a signed-in headless client joined Lifeboat through its featured
+catalog target, completed pack negotiation, received StartGame and rendered its first world
+frame after the loading screen cleared. Retail packet bodies and timing remain unverified.
+Complete featured-server acceptance remains open:
 large-pack preparation can be slow or fail, and sparse startup terrain can leave loading open.
 Server language loading retains every readable English and selected-locale layer without fixed
 table, entry or process quotas, and folds inserted keys to ASCII lowercase. Unreadable sources
