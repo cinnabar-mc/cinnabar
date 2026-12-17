@@ -76,7 +76,7 @@ mod tests {
         let mut options =
             SettingsOptions::decode(br#"{"favorites":["gamma","removed_setting"]}"#).unwrap();
         assert!(options.favorite(SettingId::Gamma));
-        assert_eq!(options.favorites.choices().len(), 1);
+        assert_eq!(options.favorites.choices().count(), 1);
         options.toggle_favorite(SettingId::GuiScale);
         let retained = change(&mut options, SettingId::FieldOfView);
         for id in [

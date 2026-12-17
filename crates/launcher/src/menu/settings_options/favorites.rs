@@ -1,10 +1,13 @@
-//! Snapshots share save acknowledgments until the player edits a pin.
+//! Settings snapshots share acknowledgments of individual pin edits.
 
 use super::{SettingId, SettingsOptions};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -14,41 +17,66 @@ pub(super) enum Favorite {
     Unpin,
 }
 
-type Choices = BTreeMap<String, Favorite>;
+#[derive(Debug)]
+struct Choice {
+    pinned: bool,
+    pending: AtomicBool,
+}
+
+impl From<Favorite> for Choice {
+    fn from(value: Favorite) -> Self {
+        Self {
+            pinned: value != Favorite::Unpin,
+            pending: AtomicBool::new(value != Favorite::Stored),
+        }
+    }
+}
 
 #[derive(Clone, Debug, Default)]
-pub(super) struct Favorites(Arc<Mutex<Choices>>);
+pub(super) struct Favorites(Arc<BTreeMap<String, Arc<Choice>>>);
 
-impl From<Choices> for Favorites {
-    fn from(choices: Choices) -> Self {
-        Self(Arc::new(Mutex::new(choices)))
+impl From<BTreeMap<String, Favorite>> for Favorites {
+    fn from(choices: BTreeMap<String, Favorite>) -> Self {
+        Self(Arc::new(
+            choices
+                .into_iter()
+                .map(|(name, value)| (name, Arc::new(value.into())))
+                .collect(),
+        ))
     }
 }
 
 impl Favorites {
-    pub(super) fn choices(&self) -> MutexGuard<'_, Choices> {
-        self.0.lock().unwrap_or_else(|error| error.into_inner())
+    pub(super) fn choices(&self) -> impl Iterator<Item = (&str, Favorite)> {
+        self.0.iter().filter_map(|(name, choice)| {
+            let value = match (choice.pinned, choice.pending.load(Ordering::Acquire)) {
+                (true, true) => Favorite::Pin,
+                (false, true) => Favorite::Unpin,
+                (true, false) => Favorite::Stored,
+                (false, false) => return None,
+            };
+            Some((name.as_str(), value))
+        })
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.choices().is_empty()
+        self.choices().next().is_none()
+    }
+
+    pub(super) fn retain_known(&mut self) {
+        Arc::make_mut(&mut self.0).retain(|name, _| SettingId::from_name(name).is_some());
     }
 
     pub(super) fn acknowledge(&self) {
-        self.choices().retain(|_, choice| {
-            if *choice == Favorite::Unpin {
-                return false;
-            }
-            *choice = Favorite::Stored;
-            true
-        });
+        for choice in self.0.values() {
+            choice.pending.store(false, Ordering::Release);
+        }
     }
 
     pub(super) fn names(&self) -> BTreeSet<String> {
         self.choices()
-            .iter()
-            .filter(|(_, choice)| **choice != Favorite::Unpin)
-            .map(|(name, _)| name.clone())
+            .filter(|(_, choice)| *choice != Favorite::Unpin)
+            .map(|(name, _)| name.to_owned())
             .collect()
     }
 }
@@ -63,16 +91,16 @@ impl Eq for Favorites {}
 
 impl Serialize for Favorites {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.choices().serialize(serializer)
+        serializer.collect_map(self.choices())
     }
 }
 
 impl SettingsOptions {
     pub fn favorite(&self, id: SettingId) -> bool {
-        matches!(
-            self.favorites.choices().get(id.name()),
-            Some(Favorite::Stored | Favorite::Pin)
-        )
+        self.favorites
+            .0
+            .get(id.name())
+            .is_some_and(|choice| choice.pinned)
     }
 
     pub fn toggle_favorite(&mut self, id: SettingId) {
@@ -81,8 +109,6 @@ impl SettingsOptions {
         } else {
             Favorite::Pin
         };
-        let mut choices = self.favorites.choices().clone();
-        choices.insert(id.name().into(), choice);
-        self.favorites = choices.into();
+        Arc::make_mut(&mut self.favorites.0).insert(id.name().into(), Arc::new(choice.into()));
     }
 }
