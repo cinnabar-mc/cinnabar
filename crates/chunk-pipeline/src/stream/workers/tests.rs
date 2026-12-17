@@ -326,7 +326,7 @@ fn dispatch_batch_publishes_independent_jobs_together() {
 ))]
 #[test]
 fn borrowed_world_cores_run_as_wide_as_the_world_pool_at_normal_priority() {
-    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let cores = logical_cores();
     let (threads, lowered) = on_idle_world_cores(|| {
         (
             rayon::current_num_threads(),
@@ -523,4 +523,12 @@ fn cooperative_worker_reuses_mesh_scratch_until_the_idle_interval_expires() {
     let first = received.recv().unwrap();
     assert_eq!(first, received.recv().unwrap());
     assert!(!first.is_empty());
+}
+
+#[test]
+fn android_worker_budget_respects_the_platform_cap_and_smaller_limits() {
+    assert_eq!(worker_core_budget(8, None, true), 4);
+    assert_eq!(worker_core_budget(8, Some("1"), true), 1);
+    assert_eq!(worker_core_budget(1, None, true), 1);
+    assert_eq!(worker_core_budget(8, None, false), 8);
 }

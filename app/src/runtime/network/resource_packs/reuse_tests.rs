@@ -621,6 +621,7 @@ fn the_post_join_reload_publishes_the_join_outputs() {
 
 // A join compiles on as many threads as the world workers, which idle until its world exists,
 // rather than on the two-thread shared pool gameplay uses.
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_join_compiles_on_the_idle_world_cores() {
     let _cache = overlay_cache();
@@ -640,7 +641,7 @@ fn a_join_compiles_on_the_idle_world_cores() {
     .unwrap()
     .unwrap();
     crate::runtime::network::resource_packs::compiled_stacks().release();
-    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let cores = chunk_pipeline::logical_cores();
     let widths = widths.into_inner().unwrap();
     assert!(!widths.is_empty());
     assert!(

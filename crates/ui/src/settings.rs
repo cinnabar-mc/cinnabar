@@ -35,8 +35,12 @@ pub const MAX_RENDER_SCALE_PERCENT: u8 = 100;
 pub const DEFAULT_RENDER_SCALE_SHARPEN: bool = true;
 /// FSR1 RCAS sharpness in stops, where zero is strongest and each stop halves strength.
 pub const FSR_SHARPNESS_STOPS: f32 = 0.2;
-/// Native world resolution remains the default; menus and the HUD stay at output resolution.
-pub const DEFAULT_RENDER_SCALE_PERCENT: u8 = MAX_RENDER_SCALE_PERCENT;
+/// Starting world resolution percentage; menus and the HUD stay at output resolution.
+pub const DEFAULT_RENDER_SCALE_PERCENT: u8 = if cfg!(target_os = "android") {
+    75
+} else {
+    MAX_RENDER_SCALE_PERCENT
+};
 /// Lowest supported on-screen touch control opacity percentage.
 pub const MIN_TOUCH_CONTROLS_OPACITY_PERCENT: u8 = 15;
 /// Full on-screen touch control opacity percentage.
