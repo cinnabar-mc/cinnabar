@@ -54,7 +54,11 @@ Do not add Codex or Claude as commit co-authors, including `Co-authored-by` trai
 
 PR titles become the changelog: use an imperative summary without a `type:` prefix or issue numbers. Apply exactly one label: `new`, `fix`, `performance`, or `internal`. Check the label assigned by `pr-label.yml`. Merge by squash with the final title and body followed by the contributor trailers. Keep branch commits descriptive. Report pushed, committed, tested but uncommitted, and in-progress work accurately.
 
-For every PR you merge, including PRs opened by someone else, include one `Co-authored-by: Name <email>` trailer per human contributor in the final squash commit. Check the PR author, the authors of every PR commit, and existing co-author trailers. Deduplicate contributors and use their established public commit email or GitHub-provided noreply address. Separate the trailers from the body with a blank line and verify them in the merge message before submitting it, including when a merge tool takes its message from the PR body.
+For every PR you merge, include one `Co-authored-by: Name <email>` trailer per human contributor in the squash commit. This includes maintainers who commit changes to someone else's PR under their own identities, including agent-assisted commits.
+
+1. Collect contributors from the PR author, every PR commit's author, and existing co-author trailers. Deduplicate aliases for the same person and use each contributor's established public commit email or GitHub-provided noreply address.
+2. Append the trailers after a blank line and verify them against the contributor list before submitting the squash message. Use an explicit commit message when the merge tool would omit or duplicate trailers.
+3. Read back the resulting squash commit and report any missing or duplicate credit.
 
 ## Worktrees, captures, and payloads
 
