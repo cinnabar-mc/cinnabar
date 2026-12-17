@@ -116,9 +116,17 @@ pub(super) fn draw(
     gamerpic: Option<IconRef>,
     description: &mut State,
 ) -> Result<(), PaintError> {
-    let scale = (size[0] / canvas.r(40.0))
-        .min(size[1] / canvas.r(32.0))
+    let [width, height] = if view.settings_options.extra_large_ui() {
+        [36.0, 28.0]
+    } else {
+        [40.0, 32.0]
+    };
+    let scale = (size[0] / canvas.r(width))
+        .min(size[1] / canvas.r(height))
         .min(1.0);
+    if canvas.r(scale) < 1.0 {
+        return Err(PaintError::Geometry(ui::GeometryError::OutOfRange));
+    }
     canvas.with_scale(scale, |canvas| {
         draw_fitted(canvas, view, size, translate, gamerpic, description)
     })?;
@@ -276,6 +284,9 @@ fn draw_fitted(
         content.canvas.end_focus_region(body_focus);
         let max = (height - (viewport[3] - viewport[1])).max(0.0);
         if offset <= max || attempt == 1 {
+            if !searching && options.is_none() {
+                description.positions.insert(key, offset.min(max));
+            }
             break;
         }
         canvas.nodes.truncate(rollback.0);

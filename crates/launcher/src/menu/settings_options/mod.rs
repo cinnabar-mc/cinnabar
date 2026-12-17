@@ -7,6 +7,7 @@ pub mod command_macros;
 pub mod control_bindings;
 pub mod definitions;
 pub mod emotes;
+mod favorites;
 pub mod graphics_api;
 mod input_placeholders;
 pub mod keybindings;
@@ -30,7 +31,7 @@ mod registry_tests;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
@@ -87,8 +88,11 @@ pub struct SettingsOptions {
     #[serde(default = "persistence::legacy_schema")]
     schema: u32,
     values: BTreeMap<String, i32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    favorites: Option<BTreeSet<String>>,
+    #[serde(
+        skip_serializing_if = "favorites::Favorites::is_empty",
+        deserialize_with = "persistence::deserialize_favorites"
+    )]
+    favorites: favorites::Favorites,
     /// Increments on Graphics API selections so choosing Auto can reset crash recovery.
     graphics_api_revision: u64,
     #[serde(skip)]
@@ -129,19 +133,6 @@ impl Default for SettingsOptions {
 }
 
 impl SettingsOptions {
-    pub fn favorite(&self, id: SettingId) -> bool {
-        self.favorites
-            .as_ref()
-            .is_some_and(|pins| pins.contains(id.name()))
-    }
-
-    pub fn toggle_favorite(&mut self, id: SettingId) {
-        let pins = self.favorites.get_or_insert_default();
-        if !pins.remove(id.name()) {
-            pins.insert(id.name().into());
-        }
-    }
-
     /// Captures an option's stored choice without resolving runtime defaults or device limits.
     pub fn option_preference(&self, index: usize) -> Option<OptionPreference> {
         let option = SETTINGS_OPTIONS.get(index)?;

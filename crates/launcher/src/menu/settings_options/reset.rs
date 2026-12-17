@@ -42,7 +42,7 @@ impl SettingsOptions {
     }
 
     pub fn modified(&self, id: SettingId) -> bool {
-        if matches!(id, SettingId::RenderDistance | SettingId::RenderResolution) {
+        if id == SettingId::RenderDistance {
             return self.values.contains_key(id.name());
         }
         self.values
@@ -76,7 +76,7 @@ mod tests {
         let mut options =
             SettingsOptions::decode(br#"{"favorites":["gamma","removed_setting"]}"#).unwrap();
         assert!(options.favorite(SettingId::Gamma));
-        assert_eq!(options.favorites.as_ref().unwrap().len(), 1);
+        assert_eq!(options.favorites.choices().count(), 1);
         options.toggle_favorite(SettingId::GuiScale);
         let retained = change(&mut options, SettingId::FieldOfView);
         for id in [
@@ -134,6 +134,18 @@ mod tests {
             assert_eq!(options.value(unrelated), retained);
             assert_eq!(options.key_control(0), key);
         }
+    }
+
+    #[test]
+    fn restored_resolution_leaves_modified_after_drag_and_reload() {
+        let id = SettingId::RenderResolution;
+        let mut options = SettingsOptions::default();
+        assert!(options.set(id.index(), id.definition().min));
+        assert!(options.modified(id));
+        assert!(options.set(id.index(), id.definition().default));
+        assert!(!options.modified(id));
+        let loaded = SettingsOptions::decode(&serde_json::to_vec(&options).unwrap()).unwrap();
+        assert!(!loaded.modified(id));
     }
 
     #[test]

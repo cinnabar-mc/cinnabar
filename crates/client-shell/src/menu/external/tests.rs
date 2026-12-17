@@ -130,3 +130,26 @@ fn external_retry_survives_transport_loss_but_not_an_account_change() {
     menu.sync_external_account(AuthState::SignedOut, MenuProfile::default(), None);
     assert!(menu.retry_target.is_none());
 }
+
+#[test]
+fn external_preferences_publish_pin_edits() {
+    use launcher::menu::settings_options::SettingId;
+    let mut menu = MenuRuntime::new(true, 2, "Fixture".into());
+    menu.use_external_services(vec![], 0);
+    menu.activate(MenuAction::Navigate(MenuScreen::Settings));
+    menu.activate(MenuAction::SettingsFavorite(SettingId::Gamma));
+    menu.sync_user_settings(None);
+    assert!(menu.settings_snapshot().0.favorite(SettingId::Gamma));
+    assert!(menu.take_external_preferences().is_some());
+    assert!(menu.take_external_preferences().is_none());
+    let (saved, _) = menu.settings_snapshot();
+    let mut reopened = MenuRuntime::new(true, 2, "Fixture".into());
+    reopened.use_external_services(vec![], 0);
+    reopened.restore_external_favorites(&saved);
+    assert!(reopened.settings_snapshot().0.favorite(SettingId::Gamma));
+    assert!(reopened.take_external_preferences().is_none());
+    reopened.activate(MenuAction::Navigate(MenuScreen::Settings));
+    reopened.activate(MenuAction::SettingsFavorite(SettingId::Gamma));
+    assert!(reopened.take_external_preferences().is_some());
+    assert!(!reopened.settings_snapshot().0.favorite(SettingId::Gamma));
+}

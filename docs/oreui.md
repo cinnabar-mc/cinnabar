@@ -7,11 +7,11 @@ Press Ctrl+F to search. Select a result’s path to jump to its category, or adj
 Hover over a setting or focus it to reveal its star. On touchscreens the star is always visible.
 Select the star to add the setting to Favorites. Saved stars stay gold until you select them again.
 Modified only shows changed options with
-an arrow to restore each default. Favorites live in `settings.json.favorites.json` beside
-`settings.json` so that saving preferences with an older release keeps your favorites.
-Back up both files when moving profiles. Include the `.cinnabar-favorites` directory
-if present. It holds pins for custom profiles and preserves new pins when the
-original Favorites file contains invalid JSON.
+an arrow to restore each default. Favorites live in the `.cinnabar-favorites` directory
+beside `settings.json` so that saving preferences with an older release keeps your favorites.
+Back up the file and both Favorites directories when moving profiles. If
+`.cinnabar-favorites-recovery` contains a list for the profile, the client uses
+that list. It preserves pin changes when the primary list cannot be replaced.
 
 The other routes below retain their documented selection policy. OreUI is drawn in our
 own code with vanilla component geometry, states, spacing and type metrics, using shipped original

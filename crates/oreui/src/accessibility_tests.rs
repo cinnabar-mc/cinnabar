@@ -758,3 +758,39 @@ fn extra_large_ui_resizes_real_binding_highlights_with_the_revealed_key() {
         (key.max().y() - y).abs() < 0.01
     }));
 }
+
+#[test]
+fn compact_settings_enlarge_the_title_and_controls() {
+    let size = ui::MIN_WINDOW_LOGICAL_SIZE;
+    let metrics =
+        TextMetrics::for_viewport(size.map(|v| v as u32), DpiScale::new(1.0).unwrap(), None);
+    let mut screen = OreUiScreen::default();
+    let mut view = crate::test_support::settings_view("video_forced_index");
+    let normal = paint(&mut screen, &view, metrics, size);
+    Arc::make_mut(&mut view.settings_options).set(option_index(EXTRA_LARGE_UI), 1);
+    let large = paint(&mut screen, &view, metrics, size);
+    assert!(back(&large).width() > back(&normal).width());
+    let title = "SETTINGS  /  VIDEO";
+    assert!(title_height(&large, title) > title_height(&normal, title));
+}
+
+#[test]
+fn video_remembers_keyboard_reveal_on_immediate_exit() {
+    use launcher::menu::settings_options::{SettingId, layout::VideoTab};
+    let size = [1280.0, 400.0];
+    let metrics = TextMetrics::for_viewport([1280, 400], DpiScale::new(1.0).unwrap(), Some(2));
+    let mut screen = OreUiScreen::default();
+    let mut view = crate::test_support::settings_view("video_forced_index");
+    view.settings.video_tab = VideoTab::Hud;
+    let mut scrolls = MenuScrolls::default();
+    scrolls.begin_frame("settings".into());
+    view.focused_action = Some(MenuAction::SettingsFavorite(SettingId::ShowExactServerPing));
+    paint_with_scrolls(&mut screen, &view, metrics, size, &mut scrolls);
+    let (key, offset) = scrolls.offsets().iter().find(|(_, y)| **y > 0.0).unwrap();
+    let (key, offset) = (key.clone(), *offset);
+    scrolls.begin_frame("home".into());
+    scrolls.begin_frame("settings".into());
+    view.focused_action = None;
+    paint_with_scrolls(&mut screen, &view, metrics, size, &mut scrolls);
+    assert_eq!(scrolls.offsets().get(&key), Some(&offset));
+}
