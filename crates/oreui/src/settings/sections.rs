@@ -196,7 +196,6 @@ pub(super) fn draw_macro_slot(
 }
 
 fn draw_macro_binding(content: &mut Content<'_, '_>, slot: usize) -> Result<(), PaintError> {
-    let capture = MenuAction::SettingsKey(macro_row_index(slot) as u16);
     let control = content.view.settings_options.macro_control(slot);
     let capturing = content
         .view
@@ -204,60 +203,6 @@ fn draw_macro_binding(content: &mut Content<'_, '_>, slot: usize) -> Result<(), 
         .key_remap
         .is_some_and(|index| macro_row(usize::from(index)) == Some(slot));
     let title = content.word(&macro_title(slot));
-    let [left, right] = content.inset();
-    let field_width = ((right - left) * 0.5).min(content.canvas.r(24.0));
-    let reset_width = if control.is_some() && !capturing {
-        content.canvas.r(5.2)
-    } else {
-        0.0
-    };
-    let label_width = (right - left - field_width - reset_width - content.canvas.r(0.8)).max(1.0);
-    let bounds = content.row(
-        &title,
-        "",
-        label_width,
-        Some(capture),
-        content.canvas.r(2.8),
-    )?;
-    let middle = (bounds[1] + bounds[3]) * 0.5;
-    content.canvas.text(
-        &title,
-        [left, middle - content.canvas.r(1.0)],
-        label_width,
-        BODY,
-        TEXT,
-        false,
-    )?;
-    let field = [
-        right - field_width,
-        middle - content.canvas.r(2.4),
-        right,
-        middle + content.canvas.r(2.4),
-    ];
-    let state = Interaction::of(content.view, Some(capture));
-    content.canvas.fill(field, theme::BORDER)?;
-    let edge = content.canvas.r(EDGE);
-    let face = [
-        field[0] + edge,
-        field[1] + edge,
-        field[2] - edge,
-        field[3] - edge,
-    ];
-    content.canvas.fill(
-        face,
-        if state.hovered {
-            NEUTRAL80.hovered
-        } else {
-            NEUTRAL80.fill
-        },
-    )?;
-    content.canvas.fill(
-        [face[0], face[1], face[2], face[1] + content.canvas.r(0.4)],
-        NEUTRAL80.shadow,
-    )?;
-    if state.focused || capturing {
-        content.canvas.frame(field, EDGE, theme::OUTLINE)?;
-    }
     let value = if capturing {
         "...".to_owned()
     } else {
@@ -266,25 +211,14 @@ fn draw_macro_binding(content: &mut Content<'_, '_>, slot: usize) -> Result<(), 
             |control| content.view.settings_options.key_name(control),
         )
     };
-    content
-        .canvas
-        .text_centred(&value, face, BODY, TEXT, false)?;
-    content.canvas.hit(capture, field)?;
-    if control.is_some() && !capturing {
-        let reset = [
-            field[0] - content.canvas.r(5.2),
-            middle - content.canvas.r(2.0),
-            field[0] - content.canvas.r(0.8),
-            middle + content.canvas.r(2.4),
-        ];
-        button::binding_reset(
-            content.canvas,
-            content.view,
-            reset,
-            MenuAction::SettingsResetKey(macro_row_index(slot) as u16),
-        )?;
-    }
-    Ok(())
+    binding_field(
+        content,
+        macro_row_index(slot),
+        &title,
+        &value,
+        control.is_some(),
+        capturing,
+    )
 }
 
 fn draw_macro_command(content: &mut Content<'_, '_>, slot: usize) -> Result<(), PaintError> {
@@ -414,11 +348,42 @@ pub(super) fn binding(
     index: usize,
     key: &str,
 ) -> Result<(), PaintError> {
-    let action = MenuAction::SettingsKey(index as u16);
     let capturing = content.view.settings.key_remap == Some(index as u16);
     let control = content.view.settings_options.key_control(index);
     let changed = content.view.settings_options.key_modified(index);
     let title = content.word(key);
+    let value = if capturing {
+        "...".to_owned()
+    } else if index >= GAMEPAD_OFFSET {
+        control
+            .map(key_name)
+            .unwrap_or_else(|| content.word("controllerLayoutScreen.unassigned"))
+    } else {
+        let mut value = control
+            .map(|control| content.view.settings_options.key_name(control))
+            .unwrap_or_else(|| content.word("controllerLayoutScreen.unassigned"));
+        if let Some(secondary) = content.view.settings_options.secondary_key_control(
+            launcher::menu::settings_options::BindingId::from_name(key)
+                .expect("registered binding row"),
+        ) {
+            value.push_str(" / ");
+            value.push_str(&content.view.settings_options.key_name(secondary));
+        }
+        value
+    };
+    binding_field(content, index, &title, &value, changed, capturing)
+}
+
+/// The reveal spans the wrapped label while only the button accepts a click.
+fn binding_field(
+    content: &mut Content<'_, '_>,
+    index: usize,
+    title: &str,
+    value: &str,
+    changed: bool,
+    capturing: bool,
+) -> Result<(), PaintError> {
+    let action = MenuAction::SettingsKey(index as u16);
     let [left, right] = content.inset();
     let field_width = ((right - left) * 0.5).min(content.canvas.r(24.0));
     let reset_width = if changed && !capturing {
@@ -427,11 +392,12 @@ pub(super) fn binding(
         0.0
     };
     let label_width = (right - left - field_width - reset_width - content.canvas.r(0.8)).max(1.0);
-    let bounds = content.row(&title, "", label_width, Some(action), content.canvas.r(2.8))?;
+    let bounds = content.row(title, "", label_width, Some(action), content.canvas.r(2.8))?;
     let middle = (bounds[1] + bounds[3]) * 0.5;
+    let label_half = content.title_height(title, label_width)? * 0.5;
     content.canvas.text(
-        &title,
-        [left, middle - content.canvas.r(1.0)],
+        title,
+        [left, middle - label_half],
         label_width,
         BODY,
         TEXT,
@@ -467,29 +433,14 @@ pub(super) fn binding(
     if state.focused || capturing {
         content.canvas.frame(field, EDGE, theme::OUTLINE)?;
     }
-    let value = if capturing {
-        "...".to_owned()
-    } else if index >= GAMEPAD_OFFSET {
-        control
-            .map(key_name)
-            .unwrap_or_else(|| content.word("controllerLayoutScreen.unassigned"))
-    } else {
-        let mut value = control
-            .map(|control| content.view.settings_options.key_name(control))
-            .unwrap_or_else(|| content.word("controllerLayoutScreen.unassigned"));
-        if let Some(secondary) = content.view.settings_options.secondary_key_control(
-            launcher::menu::settings_options::BindingId::from_name(key)
-                .expect("registered binding row"),
-        ) {
-            value.push_str(" / ");
-            value.push_str(&content.view.settings_options.key_name(secondary));
-        }
-        value
-    };
     content
         .canvas
-        .text_centred(&value, face, BODY, TEXT, false)?;
-    content.canvas.hit(action, field)?;
+        .text_centred(value, face, BODY, TEXT, false)?;
+    let half = label_half.max(content.canvas.r(2.4));
+    content
+        .canvas
+        .focus_target(action, [field[0], middle - half, field[2], middle + half])?;
+    content.canvas.pointer_hit(action, field)?;
     if changed && !capturing {
         let reset = [
             field[0] - content.canvas.r(5.2),

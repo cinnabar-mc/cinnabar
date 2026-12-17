@@ -499,3 +499,31 @@ fn hovering_a_visible_pin_above_a_clipped_reset_keeps_the_pin_under_the_pointer(
         assert!(!crate::scroll_focus::reveal(canvas, &mut scrolls, &view));
     });
 }
+
+#[test]
+fn wrapped_macro_jump_includes_the_label_and_the_key() {
+    use launcher::menu::settings_options::{COMMAND_MACRO_COUNT, macro_row_index};
+    let mut view = settings_view("keyboard_and_mouse_forced_index");
+    let slot = COMMAND_MACRO_COUNT - 1;
+    let options = std::sync::Arc::make_mut(&mut view.settings_options);
+    options.remap_macro(slot, semantic_input::PhysicalControl::KeyboardUsage(10));
+    options.set(SettingId::GuiAccessibilityScaling.index(), 1);
+    let action = MenuAction::SettingsKey(macro_row_index(slot) as u16);
+    let mut highlight = None;
+    let (_, hits, _) = crate::review_tests::paint(HashMap::new(), |canvas| {
+        super::super::draw(
+            canvas,
+            &view,
+            [560.0, 20000.0],
+            &|_| None,
+            None,
+            &mut Default::default(),
+        )
+        .unwrap();
+        highlight = crate::scroll_focus::target_bounds(canvas, action);
+    });
+    let highlight = highlight.unwrap();
+    let key = hits.iter().find(|(a, _)| *a == action).unwrap().1;
+    assert!(highlight.min().y() < key.min().y());
+    assert!(highlight.max().y() > key.max().y());
+}
