@@ -8,6 +8,7 @@ use std::collections::HashMap;
 /// Paints a full settings screen with translated labels, retaining all published controls.
 fn actions(query: &str, translate: Translate<'_>) -> Vec<MenuAction> {
     let mut view = settings_view("accessibility_forced_index");
+    view.touch_input = true;
     view.settings_query = query.to_owned();
     rendered_actions(&view, translate)
 }
@@ -191,6 +192,7 @@ fn filters_intersect_the_query_and_offer_reset_only_for_edits() {
 fn every_available_video_row_can_be_reached_from_its_tab() {
     use launcher::menu::settings_options::layout::VideoTab;
     let mut view = settings_view("video_forced_index");
+    view.touch_input = true;
     view.settings.advanced_graphics = true;
     for tab in VideoTab::ALL {
         view.settings.video_tab = tab;

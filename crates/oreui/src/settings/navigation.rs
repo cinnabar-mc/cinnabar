@@ -135,7 +135,7 @@ fn tab(
     if label.is_empty() {
         use crate::icons::{self, Icon};
         let icon = match action {
-            MenuAction::SettingsFilter(SettingsFilter::Favorites) => Icon::Pinned,
+            MenuAction::SettingsFilter(SettingsFilter::Favorites) => Icon::StarFilled,
             _ => Icon::Reload,
         };
         icons::draw_centred(canvas, icon, b, TEXT)?;

@@ -4,7 +4,9 @@ Vanilla draws some screens with OreUI (a web UI bundle, `data/gui/dist/hbui`) in
 Cinnabar organizes Settings into sidebar groups. Video opens on Overview, with tabs for
 Display, Performance, Graphics, Camera and HUD. Appearance groups menu and cosmetic settings.
 Press Ctrl+F to search. Select a result’s path to jump to its category, or adjust it in place.
-Use the pin beside a setting to add it to Favorites. Modified only shows changed options with
+Hover over a setting or focus it to reveal its star. On touchscreens the star is always visible.
+Select the star to add the setting to Favorites. Saved stars stay gold until you select them again.
+Modified only shows changed options with
 an arrow to restore each default. The other routes below retain their documented selection policy. OreUI is drawn in our
 own code with vanilla component geometry, states, spacing and type metrics, using shipped original
 artwork. Text uses shipped Cinnangles faces; Minecraft content is never

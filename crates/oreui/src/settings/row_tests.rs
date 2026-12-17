@@ -798,3 +798,134 @@ fn chat_font_size_formats_translated_values_and_remains_editable() {
         }
     }
 }
+
+#[test]
+fn favorite_star_reveals_without_moving_the_setting_and_stays_gold_when_saved() {
+    let id = SettingId::Gamma;
+    let render = |view: &MenuView| {
+        let (_, hits, nodes) = paint(HashMap::new(), |canvas| {
+            canvas.capture_focus = true;
+            Content {
+                canvas,
+                view,
+                span: [100.0, 900.0],
+                column_width: 800.0,
+                y: 100.0,
+                translate: &|_| None,
+                nested: false,
+            }
+            .option(id)
+            .unwrap();
+        });
+        let mut controls = hits;
+        let ink = controls
+            .iter()
+            .position(|(a, _)| *a == MenuAction::SettingsFavorite(id))
+            .map(|index| {
+                let slot = controls.remove(index).1;
+                assert!(slot.max().x() < 500.0);
+                solids(&nodes)
+                    .into_iter()
+                    .filter_map(|([l, t, r, b], color)| {
+                        (l >= slot.min().x()
+                            && r <= slot.max().x()
+                            && t >= slot.min().y()
+                            && b <= slot.max().y())
+                        .then_some(color)
+                    })
+                    .collect::<Vec<_>>()
+            });
+        (controls, ink)
+    };
+    let mut view = MenuView::new(true, "Player".into());
+    let (idle, ink) = render(&view);
+    assert!(ink.is_none());
+    view.settings.pointer = Some([110.0, 120.0]);
+    let (hover, outline) = render(&view);
+    assert_eq!(idle, hover);
+    assert!(outline.as_ref().unwrap().contains(&TEXT));
+    view.settings.pointer = None;
+    view.touch_input = true;
+    assert_eq!(render(&view).1, outline);
+    view.touch_input = false;
+    view.focused_action = Some(MenuAction::SettingsOption(
+        id.index() as u16,
+        view.settings_options.get(id.index()),
+    ));
+    assert_eq!(render(&view).1, outline);
+    view.focused_action = None;
+    std::sync::Arc::make_mut(&mut view.settings_options).toggle_favorite(id);
+    let (saved, ink) = render(&view);
+    assert_eq!(saved, idle);
+    assert!(ink.unwrap().contains(&[255, 212, 90, 255]));
+}
+
+#[test]
+fn favorite_and_reset_remain_separate_for_wrapped_titles() {
+    let id = SettingId::FieldOfView;
+    let mut view = MenuView::new(true, "Player".into());
+    let options = std::sync::Arc::make_mut(&mut view.settings_options);
+    options.set_language("fr_CA");
+    options.set(id.index(), 85);
+    options.toggle_favorite(id);
+    let (_, hits, _) = paint(HashMap::new(), |canvas| {
+        Content {
+            canvas,
+            view: &view,
+            span: [0.0, 190.0],
+            column_width: 190.0,
+            y: 0.0,
+            translate: &|_| None,
+            nested: false,
+        }
+        .option(id)
+        .unwrap();
+    });
+    let bounds = |action| hits.iter().find(|(a, _)| *a == action).unwrap().1;
+    let star = bounds(MenuAction::SettingsFavorite(id));
+    let reset = bounds(MenuAction::SettingsResetOption(id));
+    assert!(star.max().y() <= reset.min().y());
+    for (action, track) in hits {
+        if matches!(action, MenuAction::SettingsOption(..)) {
+            assert!(track.max().x() <= star.min().x());
+        }
+    }
+}
+
+#[test]
+fn inline_star_does_not_take_clicks_from_vsync_choices() {
+    let mut view = MenuView::new(true, "Player".into());
+    view.touch_input = true;
+    let id = SettingId::Vsync;
+    let (_, hits, _) = paint(HashMap::new(), |canvas| {
+        Content {
+            canvas,
+            view: &view,
+            span: [0.0, 860.0],
+            column_width: 860.0,
+            y: 0.0,
+            translate: &|_| None,
+            nested: false,
+        }
+        .option(id)
+        .unwrap();
+    });
+    let star = hits
+        .iter()
+        .find(|(a, _)| *a == MenuAction::SettingsFavorite(id))
+        .unwrap()
+        .1;
+    let choice = hits
+        .iter()
+        .find(|(a, b)| {
+            matches!(a, MenuAction::SettingsOption(..))
+                && b.min().x() < star.max().x()
+                && b.max().x() > star.min().x()
+        })
+        .unwrap()
+        .1;
+    assert!(
+        star.max().y() <= choice.min().y(),
+        "{star:?} overlaps {choice:?}"
+    );
+}
