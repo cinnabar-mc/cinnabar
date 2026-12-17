@@ -568,6 +568,8 @@ settings! {
         [(SettingPanel::Touch, 0)], [], None, None;
     TouchSensitivity => "touch_sensitivity", slider("Touch sensitivity", 0, 100, 50),
         [(SettingPanel::Touch, 1)], [], None, None;
+    TouchControlsOpacity => "touch_controls_opacity", slider("Touch Controls Opacity", ui::MIN_TOUCH_CONTROLS_OPACITY_PERCENT as i32, ui::MAX_TOUCH_CONTROLS_OPACITY_PERCENT as i32, ui::DEFAULT_TOUCH_CONTROLS_OPACITY_PERCENT as i32),
+        [(SettingPanel::Touch, 2)], [], None, None;
     NametagBackgroundOpacity => "nametag_background_opacity", slider("options.nametagBackgroundOpacity", 0, 100, 25),
         [(SettingPanel::VideoCustomization, 16)], [SettingsGroup::Video], None, None;
     CustomPackHotbar => "custom_pack_hotbar", toggle("Resource Pack Hotbar", true),

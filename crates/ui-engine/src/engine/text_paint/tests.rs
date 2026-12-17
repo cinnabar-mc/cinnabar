@@ -14,7 +14,7 @@ use crate::{
     caret::{TextSpot, nearest_boundary},
     engine::{
         FormEngine, ScreenArt,
-        screen::{PaintFrame, ScreenRegistry},
+        screen::{CustomDraw, CustomRenderer, PaintFrame, ScreenRegistry},
     },
     frame::EngineFrame,
     sources::{ImageWork, RemoteImage, RemoteSource},
@@ -297,7 +297,7 @@ fn paint_fixture(
     metrics: TextMetrics,
     json: &str,
 ) -> (EngineFrame, Vec<UiNode>) {
-    paint_fixture_selection(font, metrics, json, None)
+    paint_fixture_selection(font, metrics, json, None, None)
 }
 
 #[test]
@@ -325,12 +325,35 @@ fn long_form_label_paints_a_visible_prefix() {
     assert!(!tree.build_draw_list().unwrap().vertices.is_empty());
 }
 
+struct InvertedArtwork;
+
+impl CustomRenderer for InvertedArtwork {
+    fn paint(
+        &mut self,
+        draw: &CustomDraw<'_>,
+        canvas: &mut Canvas<'_>,
+    ) -> Result<bool, PaintError> {
+        if draw.renderer != "fixture_invert" {
+            return Ok(false);
+        }
+        canvas.push(
+            UiVisual::InvertedSprite {
+                texture_page: 0,
+                uv: [0, 0, 1, 1],
+            },
+            draw.dest,
+        )?;
+        Ok(true)
+    }
+}
+
 /// Paints a focused root edit box with the host's actual selection feedback.
 fn paint_fixture_selection(
     font: &RuntimeFontCatalog,
     metrics: TextMetrics,
     json: &str,
     selection: Option<[usize; 2]>,
+    opacity_scale: Option<f32>,
 ) -> (EngineFrame, Vec<UiNode>) {
     static REGISTRY: std::sync::OnceLock<ScreenRegistry> = std::sync::OnceLock::new();
     let registry = REGISTRY.get_or_init(|| ScreenRegistry::new(Context::desktop()));
@@ -373,6 +396,7 @@ fn paint_fixture_selection(
     let frame = engine
         .draw(
             ScreenArt {
+                opacity_scale,
                 view: selection.map(|_| &view),
                 edit: selection.map(|range| super::super::host_edit::Feedback::new(Some(range))),
                 ..Default::default()
@@ -389,7 +413,7 @@ fn paint_fixture_selection(
                 now: 0.0,
                 nodes: &mut nodes,
                 next: &mut next,
-                renderers: &mut [],
+                renderers: &mut [&mut InvertedArtwork],
             },
             |env, root| {
                 let render = render_bound(bound, root, env, &view);
@@ -746,7 +770,7 @@ fn named_descender_selection_covers_the_painted_glyph() {
                 .iter()
                 .all(|node| !matches!(node.visual(), UiVisual::InvertedSprite { .. }))
         );
-        let (_, nodes) = paint_fixture_selection(&font, metrics, &json, Some([0, 1]));
+        let (_, nodes) = paint_fixture_selection(&font, metrics, &json, Some([0, 1]), None);
         let (bounds, layout) = nodes
             .iter()
             .find_map(|node| match node.visual() {
@@ -785,7 +809,8 @@ fn multi_line_selection_skips_formatting_codes_and_highlights_each_line_box() {
     .to_string();
     let metrics = TextMetrics::for_viewport([1280, 720], DpiScale::new(1.0).unwrap(), Some(2));
     let highlights = |selection| {
-        let (_, nodes) = paint_fixture_selection(&fixture_font(), metrics, &json, Some(selection));
+        let (_, nodes) =
+            paint_fixture_selection(&fixture_font(), metrics, &json, Some(selection), None);
         let text = nodes
             .iter()
             .find_map(|node| match node.visual() {
@@ -831,7 +856,8 @@ fn centered_single_line_selection_covers_the_selected_glyphs_where_they_are_pain
     .to_string();
     let metrics = TextMetrics::for_viewport([1280, 720], DpiScale::new(1.0).unwrap(), Some(2));
     for (selection, glyphs) in [([1, 2], 1..2), ([0, 3], 0..3)] {
-        let (_, nodes) = paint_fixture_selection(&fixture_font(), metrics, &json, Some(selection));
+        let (_, nodes) =
+            paint_fixture_selection(&fixture_font(), metrics, &json, Some(selection), None);
         let (bounds, layout) = nodes
             .iter()
             .find_map(|node| match node.visual() {
@@ -855,7 +881,45 @@ fn centered_single_line_selection_covers_the_selected_glyphs_where_they_are_pain
         assert_eq!(boxes[0].max().x(), bounds.min().x() + last as f32 / 64.0);
         assert_eq!(boxes[0].min().y(), bounds.min().y());
         assert_eq!(boxes[0].max().y(), bounds.max().y());
+
+        let (_, faded) =
+            paint_fixture_selection(&fixture_font(), metrics, &json, Some(selection), Some(0.4));
+        let mut tree = UiTree::new(faded).unwrap();
+        tree.layout(
+            rect(0.0, 0.0, 1280.0, 720.0).unwrap(),
+            UiScale::default(),
+            SafeArea::ZERO,
+        )
+        .unwrap();
+        let draw = tree.build_draw_list().unwrap();
+        let highlight = draw
+            .batches
+            .iter()
+            .find(|batch| batch.blend == ui::UiBlendMode::Invert)
+            .expect("the faded selection still inverts the selected glyphs");
+        assert!(!highlight.index_range.is_empty());
+        for index in highlight.index_range.clone() {
+            let vertex = draw.vertices[draw.indices[index as usize] as usize];
+            assert_eq!(vertex.color[3], 102);
+        }
     }
+}
+
+#[test]
+fn screen_opacity_does_not_change_custom_invert_artwork() {
+    let json = serde_json::json!({ "namespace": "fixture", "screen": {
+        "type": "screen", "controls": [{ "artwork": {
+            "type": "custom", "renderer": "fixture_invert", "size": [16, 16]
+        }}]
+    }})
+    .to_string();
+    let metrics = TextMetrics::for_viewport([1280, 720], DpiScale::new(1.0).unwrap(), Some(2));
+    let (_, nodes) = paint_fixture_selection(&fixture_font(), metrics, &json, None, Some(0.4));
+    assert!(
+        nodes
+            .iter()
+            .any(|node| matches!(node.visual(), UiVisual::InvertedSprite { .. }))
+    );
 }
 
 /// Smooth outline faces retain fractional placement; pixel faces keep their physical grid.

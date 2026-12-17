@@ -61,6 +61,7 @@ struct Fixture {
     font: Arc<assets::RuntimeFontCatalog>,
     layouts: TextLayoutCache,
     solid_page: u16,
+    opacity_scale: Option<f32>,
 }
 
 impl Fixture {
@@ -107,6 +108,7 @@ impl Fixture {
             font: fixture_font(),
             layouts: TextLayoutCache::new(4, 1 << 20),
             solid_page: 0,
+            opacity_scale: None,
         }
     }
 
@@ -126,6 +128,7 @@ impl Fixture {
             font,
             layouts,
             solid_page,
+            opacity_scale,
         } = self;
         let mut frame = PaintFrame {
             layouts,
@@ -143,28 +146,26 @@ impl Fixture {
         };
         let context = Context::desktop();
         let at = |root| (root, px, [0; 3]);
+        let art = ScreenArt {
+            opacity_scale: *opacity_scale,
+            ..ScreenArt::default()
+        };
         if retained {
             engine
-                .draw_retained(
-                    paint,
-                    reuse,
-                    ScreenArt::default(),
-                    &mut frame,
-                    |env, root| {
-                        screen.render(
-                            "fixture.root",
-                            catalog,
-                            &context,
-                            Arc::clone(data),
-                            at(root),
-                            env,
-                        )
-                    },
-                )
+                .draw_retained(paint, reuse, art, &mut frame, |env, root| {
+                    screen.render(
+                        "fixture.root",
+                        catalog,
+                        &context,
+                        Arc::clone(data),
+                        at(root),
+                        env,
+                    )
+                })
                 .unwrap();
         } else {
             engine
-                .draw(ScreenArt::default(), &mut frame, |env, root| {
+                .draw(art, &mut frame, |env, root| {
                     screen.render(
                         "fixture.root",
                         catalog,
@@ -363,4 +364,17 @@ fn replayed_frames_finish_loading_a_texture_through_reused_keys() {
         resident(&fixture),
         "a replayed frame requires its reused keys"
     );
+}
+
+#[test]
+fn settled_retained_paint_tracks_opacity_changes() {
+    let mut fixture = Fixture::new();
+    fixture.frame(0.0, true, true);
+    let opaque = fixture.frame(2.0, true, true);
+    fixture.opacity_scale = Some(0.4);
+    let faded = fixture.frame(2.0, true, true);
+    assert_ne!(faded, opaque);
+    assert_eq!(faded, fixture.frame(2.0, true, false));
+    fixture.opacity_scale = None;
+    assert_eq!(opaque, fixture.frame(2.0, true, true));
 }

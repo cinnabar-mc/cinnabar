@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use launcher::menu::settings_options::SettingsOptions;
+use launcher::menu::settings_options::{SettingId, SettingsOptions};
 use ui::{UiNode, UiPoint};
 
 use super::super::{UiPresentationError, UiPresentationRuntime};
@@ -161,6 +161,8 @@ impl UiPresentationRuntime {
             changed = true;
         }
         changed |= self.set_touch_control_mode(snapshot.0.touch_control_mode());
+        changed |= self
+            .set_touch_controls_opacity(snapshot.0.value(SettingId::TouchControlsOpacity) as u8);
         let snapshot_changed = self.screens.chat.settings.set_snapshot(snapshot);
         changed |= self.sync_hotbar_texture_setting();
         changed | snapshot_changed
