@@ -234,9 +234,11 @@ fn hit_center(p: &UiPresentationRuntime, id: u16, size: [u32; 2]) -> TouchContro
         .find(|hit| control_id(hit.pressed.as_deref()) == Some(id))
         .unwrap();
     let window = size.map(|v| v as f32);
+    let midpoint = [hit.rect.x + hit.rect.w / 2., hit.rect.y + hit.rect.h / 2.];
+    let midpoint = hit.transform.map_or(midpoint, |map| map.apply(midpoint));
     let center = [
-        (frame.origin[0] + (hit.rect.x + hit.rect.w / 2.) as f32 * frame.scale) / window[0],
-        (frame.origin[1] + (hit.rect.y + hit.rect.h / 2.) as f32 * frame.scale) / window[1],
+        (frame.origin[0] + midpoint[0] as f32 * frame.scale) / window[0],
+        (frame.origin[1] + midpoint[1] as f32 * frame.scale) / window[1],
     ];
     p.gameplay_touch_region(center, window).unwrap()
 }
@@ -505,5 +507,28 @@ fn imported_bridging_layout_keeps_four_controls_reachable_across_safe_areas() {
             assert!(contacts.begin(index as u64, centre, index as u64, Some(region)));
         }
         assert_eq!(contacts.sample().len(), 4);
+        if size[0] < size[1] {
+            let frame = presentation.screens.touch.frame.as_ref().unwrap();
+            for id in [touch::JOYSTICK, touch::JUMP, touch::SPRINT] {
+                let region = hit_center(&presentation, id, size);
+                assert_eq!(region.hit_id, id);
+                let hit = frame
+                    .hits
+                    .iter()
+                    .find(|hit| control_id(hit.pressed.as_deref()) == Some(id))
+                    .unwrap();
+                let extent = [hit.rect.w, hit.rect.h];
+                let origin = [hit.rect.x, hit.rect.y];
+                let end = [origin[0] + extent[0], origin[1] + extent[1]];
+                let [origin, end] = [origin, end]
+                    .map(|corner| hit.transform.map_or(corner, |map| map.apply(corner)));
+                for axis in 0..2 {
+                    let full = (end[axis] - origin[axis]) as f32 * frame.scale;
+                    let visible =
+                        (region.bounds.max[axis] - region.bounds.min[axis]) * window[axis];
+                    assert!((visible - full).abs() < 0.01, "clipped control {id}");
+                }
+            }
+        }
     }
 }

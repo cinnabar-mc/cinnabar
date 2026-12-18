@@ -2396,7 +2396,8 @@ Flathub submission remain incomplete.
   with two-, three- and four-finger starting layouts. Share shows the portable code
   alongside the controls for a device screenshot. Import previews the code before
   Apply, and Restore recovers the preceding setup across restarts. Codes contain
-  built-in control placements, sizes and control mode. Physical Android and iOS
+  built-in control placements, sizes and control mode. Height-based touch controls fit
+  the shorter safe-screen dimension in portrait. Physical Android and iOS
   acceptance remains open for reach, simultaneous contacts, keyboard and cutouts,
   and Android clipboard and screenshot sharing.
   Touch-capable hosts expose persisted look sensitivity and control guidance. A utility dropdown, chat and pause share a centered row; the dropdown toggles Debug Overlay and Player List and opens Emotes; inventory access follows the HUD hotbar. The touch Use button admits block placement and held repeats through the shared block-use handler. An action-button drag can turn the camera while the button stays held. The action-button threshold and matched-device interaction and packet comparison remain unverified. The sensitivity curve, movement/action layouts, remapping, customization, cutout handling and device layout acceptance remain open.
@@ -2406,8 +2407,9 @@ Flathub submission remain incomplete.
   carriers injected into the bundle. On an iPhone 18 Pro Max (iOS 27) it launches full screen,
   renders with Metal, signs in and joins servers, including a Java shader pack; servers that
   send large packs need the increased-memory-limit capability. The 120 Hz display link and
-  Game Mode have no device evidence yet. Safe-area insets are not applied, so the Dynamic Island
-  can cover HUD edges, and there is no render-scale option for the native 3× drawable.
+  Game Mode have no device evidence yet. The UI uses UIKit safe-area insets; Dynamic Island and
+  home-indicator clearance still need device verification. The native 3× drawable has no
+  render-scale option.
   Menu fields and chat use the existing software keyboard input path. The docked keyboard
   reduces the UI viewport; a background tap dismisses the focused field or chat draft.
   Shader packs compile on a background thread on iOS, with cooperative heap and
