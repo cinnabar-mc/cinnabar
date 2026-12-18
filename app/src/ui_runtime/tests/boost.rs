@@ -1,4 +1,4 @@
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
 use bevy::{prelude::*, window::PrimaryWindow};
 use client_presentation::camera::FlyCamera;
@@ -182,17 +182,19 @@ fn an_opaque_server_form_cancels_sampling_and_restores_the_baseline() {
     measure(&mut app, |app| profile(app) != original);
     assert!(matches!(view(&app).status, Status::Sampling { .. }));
 
-    let opaque_catalog = json_ui::Catalog::from_files([
-        ("ui/_ui_defs.json", br#"{"ui_defs":["ui/server_form.json"]}"#.as_slice()),
-        (
-            "ui/server_form.json",
-            br#"{"namespace":"server_form","third_party_server_screen":{"type":"screen","render_game_behind":false}}"#.as_slice(),
-        ),
-    ]).unwrap();
     let screen_settings = {
         let mut presentation = app.world_mut().resource_mut::<UiPresentationResource>();
         presentation.set_server_ui_pack(&ServerUiPack {
-            catalog: Some(Arc::new(opaque_catalog)),
+            ui_layers: vec![vec![
+                (
+                    "ui/_ui_defs.json".into(),
+                    br#"{"ui_defs":["ui/server_form.json"]}"#.to_vec(),
+                ),
+                (
+                    "ui/server_form.json".into(),
+                    br#"{"namespace":"server_form","third_party_server_screen":{"type":"screen","render_game_behind":false}}"#.to_vec(),
+                ),
+            ]],
             ..Default::default()
         });
         presentation.screen_settings()
