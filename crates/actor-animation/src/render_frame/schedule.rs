@@ -9,6 +9,7 @@ const MIN_PARALLEL_SAMPLES: usize = 2 * workers::CHUNK_SAMPLES;
 struct Sample<'a, 'body> {
     id: u64,
     actor: &'a dyn AnimatedActor,
+    request: layers::Request,
     body: Option<&'body mut dyn FrameBody>,
     layers: Option<ActorRenderLayers<'a>>,
     allowance: usize,
@@ -36,16 +37,32 @@ impl<'a> ActorRenderFrame<'a> {
 
     /// Resolve each missing actor once and drain reservations in submission order.
     pub fn sample_ordered_iter(&mut self, runtime_ids: impl Iterator<Item = u64>) {
-        self.sample_requests(runtime_ids.map(|id| (id, None)));
+        self.sample_requests(runtime_ids.map(|id| (id, None)), false);
     }
 
     /// Applies each available frame sample directly to its body on the sampling lane.
     /// Missing samples leave the body's completed tick pose intact.
     pub fn sample_bodies(&mut self, bodies: &mut [impl FrameBody]) {
+        self.sample_body_batch(bodies, false);
+    }
+
+    /// Permits short distance-based sampling intervals for admitted remote bodies.
+    pub fn sample_remote_bodies(&mut self, bodies: &mut [impl FrameBody]) {
+        self.sample_body_batch(bodies, true);
+    }
+
+    /// Samples remote layers without attaching a body consumer.
+    #[cfg(test)]
+    pub(super) fn sample_remote_players(&mut self, runtime_ids: &[u64]) {
+        self.sample_requests(runtime_ids.iter().map(|&id| (id, None)), true);
+    }
+
+    fn sample_body_batch(&mut self, bodies: &mut [impl FrameBody], reuse_remote: bool) {
         self.sample_requests(
             bodies
                 .iter_mut()
                 .map(|body| (body.runtime_id(), Some(body as &mut dyn FrameBody))),
+            reuse_remote,
         );
     }
 
@@ -53,14 +70,24 @@ impl<'a> ActorRenderFrame<'a> {
     fn sample_requests<'body>(
         &mut self,
         requests: impl Iterator<Item = (u64, Option<&'body mut dyn FrameBody>)>,
+        reuse_remote: bool,
     ) {
+        let actors = self.actors;
+        let request = |id| {
+            if reuse_remote && let Some(revision) = actors.snapshot_revision(id) {
+                layers::Request::Remote(revision)
+            } else {
+                layers::Request::Layers
+            }
+        };
         let count = requests.size_hint().0;
         if count < MIN_PARALLEL_SAMPLES
             || self.remaining_ops / MAX_MOLANG_OPS_PER_ACTOR_FRAME < MIN_PARALLEL_SAMPLES
             || rayon::current_num_threads() == 1
         {
             for (id, body) in requests {
-                if let (Some(body), Some(layers)) = (body, self.cached_layers(id)) {
+                if let (Some(body), Some(layers)) = (body, self.cached_layers_for(id, request(id)))
+                {
                     body.apply_layers(layers);
                 }
             }
@@ -99,13 +126,15 @@ impl<'a> ActorRenderFrame<'a> {
                 costly = 0;
             }
             if run.is_empty() && (!replay || allowance > self.remaining_ops) {
-                let layers = self.store.render_layers(
+                let layers = self.store.render_layers_reusing(
                     actor,
                     self.alpha,
                     self.camera_rotation,
                     self.camera_position,
                     &mut self.remaining_ops,
                     true,
+                    request(id),
+                    &mut Vec::new(),
                 );
                 if let (Some(body), Some(layers)) = (body, &layers) {
                     body.apply_layers(layers);
@@ -121,6 +150,7 @@ impl<'a> ActorRenderFrame<'a> {
             run.push(Sample {
                 id,
                 actor,
+                request: request(id),
                 body,
                 layers: None,
                 allowance,

@@ -56,6 +56,13 @@ impl ActorRenderFrame<'_> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Request {
+    Layers,
+    Visibility,
+    Remote(u64),
+}
+
 impl ActorAnimationStore {
     /// Samples layers and owner equipment scale without committing animation state.
     /// Exhausted evaluations retain the completed tick's outputs under the shared budget.
@@ -75,7 +82,7 @@ impl ActorAnimationStore {
             camera_position,
             remaining_ops,
             sample_skin,
-            false,
+            Request::Layers,
             &mut Vec::new(),
         )
     }
@@ -90,7 +97,7 @@ impl ActorAnimationStore {
         camera_position: [f32; 3],
         remaining_ops: &mut usize,
         sample_skin: bool,
-        visibility_only: bool,
+        request: Request,
         render: &mut Vec<RenderTextureLayer>,
     ) -> Option<ActorRenderLayers<'_>> {
         let lifetime = self.runtime_to_lifetime.get(&actor.runtime_id())?;
@@ -222,7 +229,7 @@ impl ActorAnimationStore {
             stack: OperandStack::lease(),
             static_draw: None,
         };
-        if visibility_only
+        if request == Request::Visibility
             && let Some(visibility) = visibility::sample(&evaluator, state, swing, &mut budget)
         {
             return Some(ActorRenderLayers {
@@ -240,8 +247,27 @@ impl ActorAnimationStore {
             retained,
             visibility: _,
         } = &mut *scratch;
+        let revision = match request {
+            Request::Remote(stamp)
+                if !state.pack
+                    && !context.is_local
+                    && !context.is_local_player
+                    && !context.is_local_first_person
+                    && !context.is_riding
+                    && swing.is_none()
+                    && !actor.is_using_item()
+                    && !actor.is_dead()
+                    && !actor.shows_damage()
+                    && matches!(actor.kind(), ActorKind::Player { .. }) =>
+            {
+                Some((stamp, self.presentation_revision(actor.runtime_id())?))
+            }
+            _ => None,
+        };
         let retained = if cache::enabled()
-            && (!state.complete_spear_variables || layout.engine.spear.is_empty())
+            && (revision.is_some()
+                || !state.complete_spear_variables
+                || layout.engine.spear.is_empty())
         {
             Some(retained.get_or_insert_with(|| retained::Sample::new(&evaluator, state, frame)))
         } else {
@@ -250,7 +276,14 @@ impl ActorAnimationStore {
         let mut retained = retained;
         if let Some(retained) = retained.as_mut()
             && let Some(layers) = retained.get(
-                retained::Key::new(&evaluator, state, motion_changed, swing, sample_skin),
+                retained::Key::new(
+                    &evaluator,
+                    state,
+                    motion_changed,
+                    swing,
+                    sample_skin,
+                    revision,
+                ),
                 &evaluator,
                 &frame.motion.variables,
                 state,

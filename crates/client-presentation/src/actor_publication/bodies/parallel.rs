@@ -57,6 +57,24 @@ impl actor_animation::FrameBody for RemoteBody<'_> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CrowdMode {
+    Exact,
+    Adaptive,
+    Tick,
+}
+
+impl CrowdMode {
+    /// Only explicit launch settings may reduce animation detail.
+    fn from_setting(value: Option<&str>) -> Self {
+        match value {
+            Some("1") => Self::Tick,
+            Some("adaptive") => Self::Adaptive,
+            _ => Self::Exact,
+        }
+    }
+}
+
 /// Finishes every queued body before the next admission step can spend the shared budget.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn publish(
@@ -77,17 +95,20 @@ pub(super) fn publish(
     let Some(frame) = frame else {
         return;
     };
-    // These bodies already have both tick endpoints. Later layer and equipment readers
-    // must use the same sample, even when another player still needs full replay.
-    static CROWD_MODE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
-        std::env::var("CINNABAR_CROWD_MODE").is_ok_and(|value| value == "1")
+    // Share the selected body sample with all equipment and layer readers this frame.
+    static MODE: std::sync::LazyLock<CrowdMode> = std::sync::LazyLock::new(|| {
+        CrowdMode::from_setting(std::env::var("CINNABAR_CROWD_MODE").as_deref().ok())
     });
-    if *CROWD_MODE {
-        for body in pending.iter() {
-            frame.prefer_remote_player_tick(body.rig.actor.runtime_id);
+    match *MODE {
+        CrowdMode::Exact => frame.sample_bodies(pending),
+        CrowdMode::Adaptive => frame.sample_remote_bodies(pending),
+        CrowdMode::Tick => {
+            for body in pending.iter() {
+                frame.prefer_remote_player_tick(body.rig.actor.runtime_id);
+            }
+            frame.sample_bodies(pending);
         }
     }
-    frame.sample_bodies(pending);
     for RemoteBody {
         rig,
         actor,
@@ -122,5 +143,22 @@ pub(super) fn publish(
         presentation.submission.overlay_rgba8 =
             crate::presentation::combat::overlay(actor, combat_visuals);
         remotes.push(presentation);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CrowdMode;
+
+    #[test]
+    fn reduced_sampling_requires_an_explicit_mode() {
+        for setting in [None, Some(""), Some("0"), Some("unknown")] {
+            assert_eq!(CrowdMode::from_setting(setting), CrowdMode::Exact);
+        }
+        assert_eq!(CrowdMode::from_setting(Some("1")), CrowdMode::Tick);
+        assert_eq!(
+            CrowdMode::from_setting(Some("adaptive")),
+            CrowdMode::Adaptive
+        );
     }
 }

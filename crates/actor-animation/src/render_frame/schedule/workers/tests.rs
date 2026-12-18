@@ -13,6 +13,7 @@ fn samples<'a, 'body>(count: usize, frame: &ActorRenderFrame<'a>) -> Vec<Sample<
             Sample {
                 id,
                 actor,
+                request: layers::Request::Layers,
                 body: None,
                 layers: None,
                 allowance: frame.reservation(actor).0,

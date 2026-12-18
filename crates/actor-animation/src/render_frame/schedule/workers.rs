@@ -164,13 +164,15 @@ impl Board {
 fn sample_one<'a>(sample: &mut Sample<'a, '_>, frame: &ActorRenderFrame<'a>) {
     let allowance = sample.allowance;
     let mut left = allowance;
-    sample.layers = frame.store.render_layers(
+    sample.layers = frame.store.render_layers_reusing(
         sample.actor,
         frame.alpha,
         frame.camera_rotation,
         frame.camera_position,
         &mut left,
         true,
+        sample.request,
+        &mut Vec::new(),
     );
     sample.used = allowance - left;
     if let (Some(body), Some(layers)) = (&mut sample.body, &sample.layers) {

@@ -958,7 +958,9 @@ acceptance remains incomplete.
   poses, skeletal rendering and distinct tick/frame interpolation with native evidence.
   Transactional Molang snapshots reuse cleared arrays and copy assigned slots while keeping
   independent random streams, string ownership and write tracking. Full rendered and hardware
-  qualification of animation publication remains open.
+  qualification of animation publication remains open. Ordinary remote players can reuse
+  animation layers for part of a tick based on camera distance. Placement still interpolates
+  every frame. The visual cadence and hardware impact in crowded lobbies remain unverified.
   Entity, attachable and skin `poly_mesh` share native parsing, inheritance, UV resolution and
   tessellation order. The rig's vertex capacity skips a mesh that would pass it, and no native
   limit was found in parse or compile, so that capacity remains unverified parity work. The quad
