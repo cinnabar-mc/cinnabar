@@ -310,14 +310,13 @@ impl UiPresentationRuntime {
     pub fn take_touch_editor_result(&mut self) -> Option<Option<TouchLayout>> {
         let result = self.screens.touch.editor.as_mut()?.take_result()?;
         let layout = result.saved.then(|| {
-            // Placements of mod buttons not presented now survive the replacement.
+            // Control modes can hide saved buttons from the active draft.
             let mut layout = self.screens.touch.saved.clone();
             layout.retain(|name| {
-                ui::mod_touch::is_placement_name(name)
-                    && !result
-                        .placements
-                        .iter()
-                        .any(|placement| placement.id == name)
+                !result
+                    .placements
+                    .iter()
+                    .any(|placement| placement.id == name)
             });
             {
                 for placement in result.placements {

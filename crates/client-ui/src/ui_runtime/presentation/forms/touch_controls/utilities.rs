@@ -114,16 +114,17 @@ pub(super) fn place_controls(
                     (Some([r[0], r[1]]), r[2] / hit.rect.w.max(f64::EPSILON))
                 })
         } else {
-            let scale = f64::from(saved.scale(&name));
-            let at = saved.position(&name).map(|position| {
-                [
-                    f64::from(position[0])
-                        * (f64::from(content[0] / px) - hit.rect.w * scale).max(0.),
-                    f64::from(position[1])
-                        * (f64::from(content[1] / px) - hit.rect.h * scale).max(0.),
-                ]
-            });
-            (at, scale)
+            saved.position(&name).map_or((None, 1.), |position| {
+                let available = content.map(|side| f64::from(side / px));
+                let size = [hit.rect.w, hit.rect.h];
+                let scale = f64::from(saved.scale(&name))
+                    .min(available[0] / size[0])
+                    .min(available[1] / size[1]);
+                let at = std::array::from_fn(|axis| {
+                    f64::from(position[axis]) * (available[axis] - size[axis] * scale).max(0.)
+                });
+                (Some(at), scale)
+            })
         };
         let desired = desired.or_else(|| {
             (control_id(hit.pressed.as_deref()) == Some(touch::DPAD))

@@ -90,49 +90,6 @@ impl MenuRuntime {
         self.field.is_some()
     }
 
-    fn editor(&self, field: MenuField) -> &ChatEditor {
-        match field {
-            MenuField::FriendQuery => &self.friend_query,
-            MenuField::SettingsQuery => &self.settings_query,
-            MenuField::StorageQuery => &self.storage_query,
-            MenuField::RealmCode => &self.realm_membership.code,
-            MenuField::Name => &self.name,
-            MenuField::Address => &self.address,
-            MenuField::Port => &self.port,
-            MenuField::WorldName => &self.local_ui.name,
-            MenuField::WorldSeed => &self.local_ui.seed,
-            MenuField::WorldOption(id) => &self.local_ui.options[&id],
-            MenuField::SkinName => &self.skin_name,
-            MenuField::MacroCommand(slot) => &self.macro_commands[slot],
-        }
-    }
-
-    fn editor_mut(&mut self, field: MenuField) -> &mut ChatEditor {
-        match field {
-            MenuField::FriendQuery => &mut self.friend_query,
-            MenuField::SettingsQuery => &mut self.settings_query,
-            MenuField::StorageQuery => &mut self.storage_query,
-            MenuField::RealmCode => &mut self.realm_membership.code,
-            MenuField::Name => &mut self.name,
-            MenuField::Address => &mut self.address,
-            MenuField::Port => &mut self.port,
-            MenuField::WorldName => &mut self.local_ui.name,
-            MenuField::WorldSeed => &mut self.local_ui.seed,
-            MenuField::WorldOption(id) => self
-                .local_ui
-                .options
-                .get_mut(&id)
-                .expect("numeric world option"),
-            MenuField::SkinName => &mut self.skin_name,
-            MenuField::MacroCommand(slot) => &mut self.macro_commands[slot],
-        }
-    }
-
-    /// `field`'s current text.
-    pub fn field_text(&self, field: MenuField) -> &str {
-        self.editor(field).as_str()
-    }
-
     pub(super) fn caret(&self) -> MenuCaret {
         MenuCaret {
             byte: self
@@ -177,7 +134,7 @@ impl MenuRuntime {
         self.edit_field(|editor| editor.place_cursor(byte));
     }
 
-    fn select_all_text(&mut self) {
+    pub(super) fn select_all_text(&mut self) {
         self.edit_field(|editor| {
             editor.move_home(false);
             editor.move_end(true);
@@ -927,6 +884,14 @@ pub fn drive_menu_input(
             }
             KeyCode::BracketRight if !input.repeat && !menu.has_focused_field() => {
                 menu.step_play_tab(1)
+            }
+            KeyCode::Enter | KeyCode::NumpadEnter
+                if menu.field == Some(MenuField::TouchLayoutCode) =>
+            {
+                use launcher::menu::settings_options::touch_layout::TouchLayoutAction;
+                menu.activate(launcher::menu::MenuAction::TouchLayout(
+                    TouchLayoutAction::PreviewCode,
+                ));
             }
             KeyCode::Enter | KeyCode::NumpadEnter if menu.field == Some(MenuField::SkinName) => {
                 menu.activate(launcher::menu::MenuAction::DressingRoom(

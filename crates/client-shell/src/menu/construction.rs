@@ -111,6 +111,7 @@ impl MenuRuntime {
             pointer_down: false,
             touch_available: launcher::TOUCH_PRIMARY,
             touch_editor_open: false,
+            touch_layout: Default::default(),
             server_tab: initial.server_tab,
             profile_tab: initial.profile_tab,
             dialog: initial.dialog,

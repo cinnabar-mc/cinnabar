@@ -85,6 +85,21 @@ impl UiPresentationRuntime {
         let drawn = if shown.visible && shown.touch_editor_open {
             self.append_touch_editor(runtime, shown, nodes, next, metrics, [width, height])
                 .map(|()| Some(Vec::new()))
+        } else if shown.visible
+            && shown.screen == launcher::menu::MenuScreen::Settings
+            && shown.dialog.is_none()
+            && let Some(preview) = &shown.touch_layout.preview
+        {
+            self.append_touch_layout_preview(
+                runtime,
+                shown,
+                preview,
+                nodes,
+                next,
+                metrics,
+                [width, height],
+            )
+            .map(Some)
         } else if shown.visible {
             self.append_engine_menu(runtime, shown, nodes, next, metrics, width, height)
         } else {
@@ -255,6 +270,7 @@ impl UiPresentationRuntime {
                     | launcher::menu::MenuField::StorageQuery
                     | launcher::menu::MenuField::SettingsQuery
                     | launcher::menu::MenuField::SkinName
+                    | launcher::menu::MenuField::TouchLayoutCode
                     | launcher::menu::MenuField::RealmCode
                     | launcher::menu::MenuField::MacroCommand(_) => {
                         return None;

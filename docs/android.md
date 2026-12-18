@@ -149,6 +149,12 @@ outside the inventory. Swipe Settings content or drag its scrollbar to scroll. T
 still activates it; a swipe does not. Settings > Touch adjusts look sensitivity and explains
 the on-screen controls. A hardware keyboard and mouse also drive gameplay.
 
+In **Settings > Touch**, choose Survival, PvP or Bridging for the two-, three- or
+four-finger starting layouts. **Edit layout** saves your changes to the active slot.
+**Share** shows the controls and code together for a device screenshot, and **Copy code**
+copies just the code. Enter a friend's code or use **Paste & preview**, check the placement,
+then tap **Apply**. **Restore** brings back the preceding setup, even after a restart.
+
 Import buttons for resource packs, mods, skins and capes open Android's document picker.
 A skin PNG imports without its separate geometry JSON; import a skin pack to keep custom geometry.
 

@@ -110,6 +110,7 @@ pub struct SettingsOptions {
     emote_slots: Option<[Option<String>; EMOTE_SLOT_COUNT]>,
     server_list: super::server_list::ServerListPreferences,
     touch_layout: touch_layout::TouchLayout,
+    touch_profiles: touch_layout::TouchProfiles,
 }
 
 impl Default for SettingsOptions {
@@ -128,6 +129,7 @@ impl Default for SettingsOptions {
             emote_slots: None,
             server_list: super::server_list::ServerListPreferences::default(),
             touch_layout: Default::default(),
+            touch_profiles: Default::default(),
         }
     }
 }

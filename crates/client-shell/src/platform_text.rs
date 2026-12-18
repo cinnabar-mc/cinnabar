@@ -56,7 +56,7 @@ pub(crate) fn update_safe_area(
     let Some(mut presentation) = presentation else {
         return;
     };
-    let bottom = windows
+    let safe = windows
         .single()
         .ok()
         .and_then(|(window, handle)| {
@@ -69,6 +69,7 @@ pub(crate) fn update_safe_area(
             if bounds.is_empty() || view.window().is_none() {
                 return None;
             }
+            let insets = view.safeAreaInsets();
             let guide = view.keyboardLayoutGuide();
             if guide.usesBottomSafeArea() {
                 guide.setUsesBottomSafeArea(false);
@@ -77,16 +78,22 @@ pub(crate) fn update_safe_area(
             // A hidden guide can retain the home-indicator strip. A floating keyboard
             // does not obstruct the entire bottom of the game.
             let overlap = bounds.max().y - frame.min().y.max(bounds.min().y);
-            if frame.is_empty()
-                || frame.max().y < bounds.max().y - 1.0
-                || overlap <= view.safeAreaInsets().bottom
-            {
-                return None;
-            }
-            Some((overlap / bounds.size.height) as f32 * window.height())
+            let keyboard = if frame.is_empty() || frame.max().y < bounds.max().y - 1.0 {
+                0.0
+            } else {
+                overlap
+            };
+            let horizontal = f64::from(window.width()) / bounds.size.width;
+            let vertical = f64::from(window.height()) / bounds.size.height;
+            SafeArea::new(
+                (insets.left * horizontal) as f32,
+                (insets.top * vertical) as f32,
+                (insets.right * horizontal) as f32,
+                (insets.bottom.max(keyboard) * vertical) as f32,
+            )
+            .ok()
         })
-        .unwrap_or_default();
-    let safe = SafeArea::new(0.0, 0.0, 0.0, bottom).unwrap_or(SafeArea::ZERO);
+        .unwrap_or(SafeArea::ZERO);
     crate::ui_resources::update(&mut presentation, |view| view.set_safe_area(safe));
 }
 

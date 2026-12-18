@@ -201,6 +201,7 @@ impl MenuRuntime {
 
     /// Shows the history's top screen with fresh focus.
     pub(super) fn show_top(&mut self) {
+        self.touch_layout.preview = None;
         let screen = self.history.top().unwrap_or(MenuScreen::Home);
         if screen != MenuScreen::Settings {
             self.apply_global_resources_on_leave();

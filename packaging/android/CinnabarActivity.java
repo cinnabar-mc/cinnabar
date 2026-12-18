@@ -214,6 +214,27 @@ public final class CinnabarActivity extends NativeActivity {
     }
 
     /** Returns a left, top, right, bottom snapshot in physical surface pixels. */
+    public String readTouchLayoutCode(int maximumLength) {
+        android.content.ClipboardManager clipboard =
+                getSystemService(android.content.ClipboardManager.class);
+        android.content.ClipData clip = clipboard == null ? null : clipboard.getPrimaryClip();
+        if (clip == null || clip.getItemCount() == 0) {
+            return null;
+        }
+        CharSequence text = clip.getItemAt(0).getText();
+        return text != null && text.length() <= maximumLength ? text.toString() : null;
+    }
+
+    public boolean copyTouchLayoutCode(String code) {
+        android.content.ClipboardManager clipboard =
+                getSystemService(android.content.ClipboardManager.class);
+        if (clipboard == null) {
+            return false;
+        }
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Touch layout code", code));
+        return true;
+    }
+
     public int[] safeAreaInsetsPixels() {
         return safeAreaInsets;
     }

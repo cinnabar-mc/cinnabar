@@ -450,3 +450,60 @@ fn touch_controls_opacity_scales_rendered_node_alpha() {
         }
     }
 }
+
+#[test]
+fn imported_bridging_layout_keeps_four_controls_reachable_across_safe_areas() {
+    use launcher::menu::settings_options::{
+        SettingsOptions,
+        touch_layout::{TouchProfile, TouchSetup},
+    };
+
+    let mut source = SettingsOptions::default();
+    source.switch_touch_profile(TouchProfile::Bridging);
+    let setup = TouchSetup::from_share_code(&source.touch_setup().share_code()).unwrap();
+    let mut settings = SettingsOptions::default();
+    assert!(settings.apply_shared_touch_setup(setup));
+    let mut presentation = crate::test_support::mini_engine_presentation();
+    let runtime = UiRuntime::new(1);
+    presentation.enable_touch_controls(true);
+    presentation.set_chat_settings_snapshot((Arc::new(settings), None));
+
+    for (size, insets) in [
+        ([854, 480], [34., 0., 16., 12.]),
+        ([720, 1600], [0., 28., 0., 18.]),
+    ] {
+        let [left, top, right, bottom] = insets;
+        presentation.set_safe_area(ui::SafeArea::new(left, top, right, bottom).unwrap());
+        paint_touch(&mut presentation, &runtime, size);
+        let window = size.map(|v| v as f32);
+        let mut contacts = semantic_input::TouchControlState::default();
+        let look = [0.65, 0.62];
+        for (index, id) in [
+            touch::JOYSTICK,
+            touch::SNEAK,
+            touch::USE,
+            touch::LOOK_SURFACE,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let region = if id == touch::LOOK_SURFACE {
+                presentation.gameplay_touch_region(look, window).unwrap()
+            } else {
+                hit_center(&presentation, id, size)
+            };
+            assert_eq!(region.hit_id, id);
+            let centre = if id == touch::LOOK_SURFACE {
+                look
+            } else {
+                assert!(region.bounds.min[0] * window[0] >= left - 0.01);
+                assert!(region.bounds.min[1] * window[1] >= top - 0.01);
+                assert!(region.bounds.max[0] * window[0] <= window[0] - right + 0.01);
+                assert!(region.bounds.max[1] * window[1] <= window[1] - bottom + 0.01);
+                std::array::from_fn(|axis| (region.bounds.min[axis] + region.bounds.max[axis]) / 2.)
+            };
+            assert!(contacts.begin(index as u64, centre, index as u64, Some(region)));
+        }
+        assert_eq!(contacts.sample().len(), 4);
+    }
+}
