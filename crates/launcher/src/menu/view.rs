@@ -470,6 +470,7 @@ pub struct MenuView {
     pub touch_available: bool,
     /// The touch-control draft owns this settings surface.
     pub touch_editor_open: bool,
+    pub touch_layout: super::settings_options::touch_layout::TouchLayoutView,
     pub server_tab: MenuServerTab,
     pub profile_tab: super::ProfileTab,
     pub dialog: Option<MenuDialog>,
@@ -768,6 +769,7 @@ impl MenuView {
             touch_input: false,
             touch_available: crate::TOUCH_PRIMARY,
             touch_editor_open: false,
+            touch_layout: Default::default(),
             server_tab: MenuServerTab::Featured,
             profile_tab: super::ProfileTab::default(),
             dialog: None,

@@ -11,6 +11,8 @@ mod account_control;
 mod accounts;
 mod catalog_art;
 mod construction;
+mod touch_layout;
+use touch_layout::TouchLayoutMenu;
 mod death;
 pub mod disconnect;
 mod dressing_room;
@@ -103,6 +105,7 @@ pub struct MenuRuntime {
     pointer_down: bool,
     touch_available: bool,
     touch_editor_open: bool,
+    touch_layout: TouchLayoutMenu,
     server_tab: MenuServerTab,
     profile_tab: launcher::menu::ProfileTab,
     dialog: Option<MenuDialog>,
@@ -808,6 +811,7 @@ impl MenuRuntime {
             | MenuAction::SettingsMacroCommand(_)
             | MenuAction::SettingsResetChat
             | MenuAction::SettingsAdvancedGraphics
+            | MenuAction::TouchLayout(_)
             | MenuAction::EditTouchControls) => self.activate_settings(action),
             MenuAction::Respawn => {
                 if self.death_controls_ready() {

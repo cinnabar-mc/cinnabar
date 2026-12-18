@@ -163,6 +163,7 @@ pub(super) struct ScreenStates {
     /// OreUI's artwork, look and motion.
     oreui: oreui::OreUiScreen,
     touch: touch_controls::TouchControls,
+    touch_preview: touch_controls::TouchControls,
 }
 
 /// The pressable cells of one drawn container frame, with the hit regions they came from.

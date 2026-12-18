@@ -32,6 +32,10 @@ impl GuiScaleDrag {
 impl MenuRuntime {
     /// A selected vanilla edit box consumes cancel before the screen handles it.
     pub(super) fn go_back_from_input(&mut self) {
+        if self.touch_layout.preview.take().is_some() {
+            self.touch_layout.copied = false;
+            return;
+        }
         if self.sign_in_focus().is_some() || self.join_request_prompted() {
             self.go_back();
             return;

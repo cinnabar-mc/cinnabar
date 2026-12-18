@@ -562,7 +562,7 @@ impl UiPresentationRuntime {
             .map_err(UiPresentationError::Geometry)
     }
 
-    fn window_hits(
+    pub(super) fn window_hits(
         &self,
         hits: Vec<(MenuAction, UiRect)>,
     ) -> Result<Vec<(MenuAction, UiRect)>, UiPresentationError> {

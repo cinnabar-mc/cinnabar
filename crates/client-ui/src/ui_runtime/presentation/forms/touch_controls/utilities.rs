@@ -92,6 +92,7 @@ pub(super) fn place_controls(
     let Some(base) = &state.base else {
         return scales;
     };
+    let available = content.map(|side| f64::from(side / px));
     for hit in base
         .hits
         .iter()
@@ -106,32 +107,32 @@ pub(super) fn place_controls(
         let Some(name) = mod_buttons::placement_name(&state.mod_buttons, layout_name) else {
             continue;
         };
+        let (origin, factory_scale) = factory_geometry(hit, available);
         let (desired, scale) = if let Some(editor) = &state.editor {
             editor
                 .rectangles()
                 .find(|(id, _)| *id == name)
-                .map_or((None, 1.), |(_, r)| {
-                    (Some([r[0], r[1]]), r[2] / hit.rect.w.max(f64::EPSILON))
+                .map_or((origin, factory_scale), |(_, r)| {
+                    ([r[0], r[1]], r[2] / hit.rect.w.max(f64::EPSILON))
                 })
         } else {
-            let scale = f64::from(saved.scale(&name));
-            let at = saved.position(&name).map(|position| {
-                [
-                    f64::from(position[0])
-                        * (f64::from(content[0] / px) - hit.rect.w * scale).max(0.),
-                    f64::from(position[1])
-                        * (f64::from(content[1] / px) - hit.rect.h * scale).max(0.),
-                ]
-            });
-            (at, scale)
+            saved.position(&name).map_or_else(
+                || (origin, factory_scale),
+                |position| {
+                    let size = [hit.rect.w, hit.rect.h];
+                    let scale = (factory_scale * f64::from(saved.scale(&name)))
+                        .min(available[0] / size[0])
+                        .min(available[1] / size[1]);
+                    let at = std::array::from_fn(|axis| {
+                        f64::from(position[axis]) * (available[axis] - size[axis] * scale).max(0.)
+                    });
+                    (at, scale)
+                },
+            )
         };
-        let desired = desired.or_else(|| {
-            (control_id(hit.pressed.as_deref()) == Some(touch::DPAD))
-                .then(|| fit_inside(hit, content, px))
-        });
-        if let Some(at) = desired {
-            view.drags
-                .insert(hit.key.clone(), [at[0] - hit.rect.x, at[1] - hit.rect.y]);
+        let shift = [desired[0] - hit.rect.x, desired[1] - hit.rect.y];
+        if shift != [0., 0.] {
+            view.drags.insert(hit.key.clone(), shift);
         }
         scales.push((layout_name.to_owned(), scale));
     }
@@ -147,13 +148,36 @@ pub(super) fn scale_of(scales: &[(String, f64)], hit: &HitRegion) -> f64 {
         .map_or(1., |(_, scale)| *scale)
 }
 
-/// Where an unplaced control sits once moved fully on screen, as Bedrock fits its D-pad.
-pub(super) fn fit_inside(hit: &HitRegion, content: [f32; 2], px: f32) -> [f64; 2] {
-    let fit = |origin: f64, size: f64, side: f32| origin.min(f64::from(side / px) - size).max(0.);
-    [
-        fit(hit.rect.x, hit.rect.w, content[0]),
-        fit(hit.rect.y, hit.rect.h, content[1]),
-    ]
+/// Sizes height-relative controls by the shorter safe dimension and fits their factory position.
+pub(super) fn factory_geometry(hit: &HitRegion, viewport: [f64; 2]) -> ([f64; 2], f64) {
+    let id = control_id(hit.pressed.as_deref());
+    let scales_with_viewport = matches!(
+        id,
+        Some(
+            touch::JOYSTICK
+                | touch::DPAD
+                | touch::JUMP
+                | touch::SPRINT
+                | touch::SNEAK
+                | touch::ATTACK
+                | touch::USE
+        )
+    );
+    let scale = if scales_with_viewport {
+        (viewport[0] / viewport[1]).min(1.)
+    } else {
+        1.
+    };
+    let mut origin = [hit.rect.x, hit.rect.y];
+    if scale < 1. || id == Some(touch::DPAD) {
+        let size = [hit.rect.w, hit.rect.h];
+        let scaled = size.map(|side| side * scale);
+        origin = std::array::from_fn(|axis| {
+            (origin[axis] + (size[axis] - scaled[axis]) / 2.)
+                .clamp(0., (viewport[axis] - scaled[axis]).max(0.))
+        });
+    }
+    (origin, scale)
 }
 
 /// Places the dropdown below its movable trigger, or above it when space is short.

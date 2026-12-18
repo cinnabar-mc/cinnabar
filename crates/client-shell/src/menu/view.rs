@@ -36,6 +36,7 @@ impl MenuRuntime {
             touch_input: self.input_mode.touch(),
             touch_available: self.touch_available,
             touch_editor_open: self.touch_editor_active(),
+            touch_layout: self.touch_layout.view(),
             server_tab: self.server_tab,
             profile_tab: self.profile_tab,
             dialog: self.dialog,

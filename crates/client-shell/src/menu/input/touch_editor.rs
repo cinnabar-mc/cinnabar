@@ -52,8 +52,9 @@ pub(super) fn drive(
         }
     }
     if let Some(layout) = presentation.take_touch_editor_result() {
-        if let Some(layout) = layout {
-            Arc::make_mut(&mut menu.settings_options).set_touch_layout(layout);
+        if let Some(layout) = layout
+            && Arc::make_mut(&mut menu.settings_options).save_touch_layout(layout)
+        {
             menu.settings_dirty = true;
             menu.settings_apply = true;
         }
