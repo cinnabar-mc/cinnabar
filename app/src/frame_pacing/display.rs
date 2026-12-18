@@ -9,13 +9,33 @@ pub(super) fn window_display_timing(window: &winit::window::Window) -> DisplayTi
         return timing;
     }
     DisplayTiming {
-        refresh: window
-            .current_monitor()
-            .and_then(|monitor| monitor.refresh_rate_millihertz())
+        refresh: window_refresh_millihertz(window)
             .or_else(client_shell::platform_text::display_refresh_millihertz)
             .and_then(FrameRate::from_millihertz),
         vrr: VrrStatus::Unknown,
     }
+}
+
+fn window_refresh_millihertz(window: &winit::window::Window) -> Option<u32> {
+    let monitor = window.current_monitor()?;
+    #[cfg(target_os = "linux")]
+    {
+        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+        // X11 can keep the window's old monitor handle across a RandR mode change.
+        if window.window_handle().is_ok_and(|handle| {
+            matches!(
+                handle.as_raw(),
+                RawWindowHandle::Xlib(_) | RawWindowHandle::Xcb(_)
+            )
+        }) {
+            return window
+                .available_monitors()
+                .find(|candidate| *candidate == monitor)
+                .and_then(|current| current.refresh_rate_millihertz());
+        }
+    }
+    monitor.refresh_rate_millihertz()
 }
 
 /// Reads the supported refresh ceiling; an adaptive range does not prove VRR is active.

@@ -20,6 +20,7 @@ use crate::{
     present_mode::{DisplayRefresh, PresentModeRuntime, apply_present_mode},
     runtime::world::ClientWorld,
     shell_adapters::drive_menu_services,
+    ui_runtime::input_owner::decide_input_owner,
 };
 
 fn boost_app() -> (App, Entity) {
@@ -39,7 +40,7 @@ fn boost_app() -> (App, Entity) {
     app.insert_resource(menu)
         .insert_resource(UiPresentationResource(presentation))
         .insert_resource(UiRuntimeResource(UiRuntime::new(1)))
-        .insert_resource(FrameInputOwner(Scene::Menu(MenuScreen::Settings)))
+        .init_resource::<FrameInputOwner>()
         .insert_resource(PlayerRuntime(player_state::PlayerState::new(1)))
         .insert_resource(ClientWorld {
             stream: Some(chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
@@ -57,7 +58,10 @@ fn boost_app() -> (App, Entity) {
         .init_resource::<ClientBlobCacheOwner>()
         .init_resource::<RuntimeSettings>()
         .init_resource::<Time<Real>>()
-        .add_systems(Update, (apply_present_mode, drive_menu_services).chain());
+        .add_systems(
+            Update,
+            (decide_input_owner, apply_present_mode, drive_menu_services).chain(),
+        );
     let window = app
         .world_mut()
         .spawn((
@@ -175,6 +179,23 @@ fn apply_waits_for_focus_and_recovers_when_the_same_scene_returns() {
 }
 
 #[test]
+#[cfg(target_os = "android")]
+fn a_trial_refresh_change_does_not_interrupt_android_sampling() {
+    let (mut app, _) = boost_app();
+    let original = profile(&app);
+    activate(&mut app, Action::Start(Goal::Stable60));
+    measure(&mut app, |app| profile(app) != original);
+
+    set_refresh(&mut app, 60);
+    app.update();
+    assert!(matches!(view(&app).status, Status::Sampling { .. }));
+    measure(&mut app, |app| {
+        matches!(view(app).status, Status::Result(_))
+    });
+    assert!(matches!(view(&app).status, Status::Result(result) if result.can_apply));
+}
+
+#[test]
 fn an_opaque_server_form_cancels_sampling_and_restores_the_baseline() {
     let (mut app, _) = boost_app();
     let original = profile(&app);
@@ -211,6 +232,10 @@ fn an_opaque_server_form_cancels_sampling_and_restores_the_baseline() {
         });
     app.update();
 
+    assert_eq!(
+        app.world().resource::<FrameInputOwner>().0,
+        Scene::Menu(MenuScreen::Settings)
+    );
     assert_eq!(view(&app).status, Status::Idle);
     assert!(view(&app).unavailable.is_some());
     assert_eq!(profile(&app), original);
