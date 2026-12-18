@@ -20,7 +20,7 @@ mod facts;
 mod focus;
 pub(crate) mod freeform_pick;
 mod presentation;
-mod render_scale;
+pub(crate) mod render_scale;
 
 /// Spawns and drives one [`Camera3d`] fly camera.
 pub struct FlyCameraPlugin {

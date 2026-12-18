@@ -259,6 +259,18 @@ pub(super) const PAGE_STATES: &[State] = &[
         fixture: || video_tab(VideoTab::Performance),
     },
     State {
+        name: "settings-video-boost",
+        size: [1280, 800],
+        gui_scale: GUI_SCALE,
+        fixture: || boost(false),
+    },
+    State {
+        name: "settings-video-boost-result",
+        size: [960, 540],
+        gui_scale: GUI_SCALE,
+        fixture: || boost(true),
+    },
+    State {
         name: "settings-video-camera",
         size: [1280, 1150],
         gui_scale: GUI_SCALE,
@@ -310,6 +322,42 @@ fn video_tab(tab: VideoTab) -> Fixture {
     view.settings.video_tab = tab;
     view.settings.advanced_graphics = tab == VideoTab::Display;
     Fixture::Menu(Box::new(view))
+}
+
+fn boost(show_result: bool) -> Fixture {
+    use launcher::menu::boost::{Goal, Measurement, Profile, ResultSummary, Status};
+    let Fixture::Menu(mut view) = video_tab(VideoTab::Performance) else {
+        unreachable!();
+    };
+    view.over_world = true;
+    view.boost.open = true;
+    if show_result {
+        view.touch_available = true;
+        view.touch_input = true;
+        let profile = |resolution, fps| Profile {
+            resolution,
+            cap: launcher::menu::settings_options::frame_rate_limit(fps),
+        };
+        view.boost.status = Status::Result(ResultSummary {
+            goal: Goal::Stable60,
+            before: Measurement {
+                profile: profile(100, 60),
+                average_fps: 45.2,
+                low_fps: 34.1,
+                p99_ms: 27.9,
+            },
+            after: Measurement {
+                profile: profile(75, 60),
+                average_fps: 59.9,
+                low_fps: 55.6,
+                p99_ms: 18.0,
+            },
+            outcome: "Target cadence met in this run.",
+            refresh_unknown: false,
+            can_apply: true,
+        });
+    }
+    Fixture::Menu(view)
 }
 
 /// Shows French video labels and help text with their accented glyphs.

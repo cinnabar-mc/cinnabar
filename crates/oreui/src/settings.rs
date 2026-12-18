@@ -1,6 +1,7 @@
 //! Settings use the OreUI registry's groups and native controls over the shared launcher state.
 
 mod account_icon;
+mod boost;
 mod button;
 pub(super) mod controls;
 mod gui_scale;
@@ -64,7 +65,9 @@ pub(super) struct State {
 
 fn page_key(view: &MenuView, section: SettingSection) -> String {
     let selector = section.definition().name;
-    if section == SettingSection::Video {
+    if section == SettingSection::Video && view.boost.open {
+        format!("oreui_settings/{selector}/boost")
+    } else if section == SettingSection::Video {
         format!("oreui_settings/{selector}/{:?}", view.settings.video_tab)
     } else {
         format!("oreui_settings/{selector}")

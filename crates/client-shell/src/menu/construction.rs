@@ -222,6 +222,7 @@ impl MenuRuntime {
             settings_retry_at: None,
             settings_apply: true,
             session_overrides: Vec::new(),
+            boost: Default::default(),
             transient_toggles: false,
             language_choices,
             language_pending,

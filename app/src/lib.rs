@@ -7,6 +7,8 @@ mod block_entities;
 mod block_ray_cache;
 mod block_selection;
 mod block_use;
+#[cfg(not(target_arch = "wasm32"))]
+mod boost;
 pub mod camera;
 
 #[cfg(feature = "developer-control")]

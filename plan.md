@@ -1831,6 +1831,10 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   currently use the English pack fallback. Live Windows input and matched native storage
   acceptance remain incomplete.
   Video groups controls in six tabs and keeps scroll positions during the session.
+  Cinnabar Boost benchmarks render resolution and frame caps in the player's current
+  scene. Applying a measured profile saves those choices and offers in-session undo.
+  Android and desktop hardware qualification remains open, including high-refresh
+  pacing, interruption and sharing.
   Appearance groups menu and cosmetic options. Settings search ranks translated labels,
   aliases and help text, with editable results, category jumps and input bindings.
   Registered options support saved favorites, a modified filter and individual resets.

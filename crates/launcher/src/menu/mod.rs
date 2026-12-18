@@ -2,6 +2,7 @@
 
 pub mod audio_output;
 pub mod auth;
+pub mod boost;
 pub mod death;
 pub mod dialogs;
 pub mod disconnect;
@@ -197,6 +198,7 @@ pub enum MenuAction {
     SettingsOption(u16, i32),
     /// Applies one graphics preset without changing personal video preferences.
     SettingsVideoPreset(settings_options::video_presets::VideoPreset),
+    Boost(boost::Action),
     SettingsDropdown(u16),
     SettingsLanguage(u16),
     SettingsKey(u16),

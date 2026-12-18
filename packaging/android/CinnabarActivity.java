@@ -252,6 +252,15 @@ public final class CinnabarActivity extends NativeActivity {
         gameSurface.setFrameRate(rate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
     }
 
+    public void shareText(String text) {
+        runOnUiThread(() -> {
+            Intent share = new Intent(Intent.ACTION_SEND);
+            share.setType("text/plain");
+            share.putExtra(Intent.EXTRA_TEXT, text);
+            startActivity(Intent.createChooser(share, null));
+        });
+    }
+
     /** The display's current refresh rate, so system limits such as Battery Saver's apply. */
     public int displayRefreshMillihertz() {
         return Math.round(getWindowManager().getDefaultDisplay().getRefreshRate() * 1000);

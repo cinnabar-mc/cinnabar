@@ -457,6 +457,7 @@ pub struct MenuView {
     pub visible: bool,
     /// The menu opened over the session's world rather than the launcher's.
     pub over_world: bool,
+    pub boost: super::boost::View,
     pub screen: MenuScreen,
     pub focused_action: Option<MenuAction>,
     pub hovered: Option<MenuAction>,
@@ -759,6 +760,7 @@ impl MenuView {
             updates: super::updates::View::default(),
             visible,
             over_world: !visible,
+            boost: Default::default(),
             screen: MenuScreen::Home,
             focused_action: Some(MenuAction::Navigate(MenuScreen::Home)),
             hovered: None,

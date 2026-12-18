@@ -72,6 +72,10 @@ pub(crate) struct FramePacingRuntime {
 }
 
 impl FramePacingRuntime {
+    pub(crate) fn window_occluded(&self) -> bool {
+        self.occluded
+    }
+
     pub(crate) fn new(ignore_window_state: bool) -> Self {
         Self {
             ignore_window_state,
@@ -202,17 +206,20 @@ pub(crate) fn track_display_refresh(
         return;
     }
     *checked = Some(now);
-    let timing = windows.single().ok().and_then(|window| {
-        WINIT_WINDOWS.with_borrow(|windows| {
-            windows
-                .get_window(window)
-                .map(|window| display::window_display_timing(window))
-        })
-    });
+    let timing = windows.single().ok().and_then(read_display_timing);
     let next = DisplayRefresh(timing.unwrap_or_default());
     if *display != next {
         *display = next;
     }
+}
+
+/// Reads display timing on the window thread before applying a measured profile.
+pub(crate) fn read_display_timing(window: Entity) -> Option<DisplayTiming> {
+    WINIT_WINDOWS.with_borrow(|windows| {
+        windows
+            .get_window(window)
+            .map(|window| display::window_display_timing(window))
+    })
 }
 
 #[cfg(test)]
