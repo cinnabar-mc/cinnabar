@@ -11,13 +11,12 @@ use client_presentation::camera::FlyCamera;
 #[derive(Resource, Default)]
 pub(super) struct FrameTarget(pub(super) Option<Handle<Image>>);
 
+type CaptureCamera = Or<(With<FlyCamera>, With<crate::replay::viewer::ReplayCamera>)>;
+
 /// Tracks the hidden primary window's physical size before camera projection updates.
 pub(super) fn prepare(
     windows: Query<(Entity, &Window), With<PrimaryWindow>>,
-    mut cameras: Query<
-        &mut RenderTarget,
-        Or<(With<FlyCamera>, With<crate::replay::viewer::ReplayCamera>)>,
-    >,
+    mut cameras: Query<&mut RenderTarget, CaptureCamera>,
     mut target: ResMut<FrameTarget>,
     images: Option<ResMut<Assets<Image>>>,
 ) {

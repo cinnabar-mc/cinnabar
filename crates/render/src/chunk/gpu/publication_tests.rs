@@ -1052,6 +1052,7 @@ fn growth_after_a_committed_upload_migrates_and_publishes_next_frame() {
         .world_mut()
         .run_system_once(prepare_gpu_chunks)
         .unwrap();
+    assert!(!terrain_uploads_complete(gpu_app.world()));
     assert_eq!(acknowledgements.drain().len(), 1);
     let staged = gpu_app
         .world()
@@ -1076,6 +1077,7 @@ fn growth_after_a_committed_upload_migrates_and_publishes_next_frame() {
         .world_mut()
         .run_system_once(prepare_gpu_chunks)
         .unwrap();
+    assert!(terrain_uploads_complete(gpu_app.world()));
     assert_eq!(acknowledgements.drain().len(), 1);
     let arena = gpu_app.world().resource::<ChunkGpuArena>();
     assert!(arena.migration.is_none());

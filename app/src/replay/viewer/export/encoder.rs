@@ -12,18 +12,13 @@ use video_encode::{Codec, PixelLayout, find_ffmpeg, raw_video_arguments};
 
 pub(super) enum Progress {
     Written,
-    Finished(Result<PathBuf, String>),
+    Finished(Result<(tempfile::TempPath, PathBuf), String>),
 }
 
 pub(super) struct Encoder {
     pub(super) frames: Sender<Result<Vec<u8>, String>>,
     pub(super) progress: Receiver<Progress>,
-    process: Arc<Mutex<Process>>,
-}
-
-struct Process {
-    child: Child,
-    cancelled: bool,
+    process: Arc<Mutex<Child>>,
 }
 
 impl Encoder {
@@ -54,10 +49,7 @@ impl Encoder {
             .spawn()
             .map_err(|error| format!("Could not start FFmpeg: {error}"))?;
         let mut input = child.stdin.take().expect("piped FFmpeg stdin");
-        let process = Arc::new(Mutex::new(Process {
-            child,
-            cancelled: false,
-        }));
+        let process = Arc::new(Mutex::new(child));
         let worker_process = Arc::clone(&process);
         let (frames, incoming) = bounded::<Result<Vec<u8>, String>>(1);
         let (report, progress) = bounded(1);
@@ -81,7 +73,6 @@ impl Encoder {
                         let status = worker_process
                             .lock()
                             .expect("replay encoder process")
-                            .child
                             .try_wait()
                             .map_err(|error| error.to_string())?;
                         if let Some(status) = status {
@@ -92,26 +83,19 @@ impl Encoder {
                     if !status.success() {
                         return Err(format!("FFmpeg exited with {status}"));
                     }
-                    let process = worker_process.lock().expect("replay encoder process");
-                    if process.cancelled {
-                        return Err("Video export was cancelled".into());
-                    }
-                    pending
-                        .persist_noclobber(&output)
-                        .map_err(|error| error.to_string())?;
-                    Ok(output)
+                    Ok((pending, output))
                 })();
                 if result.is_err() {
                     let mut process = worker_process.lock().expect("replay encoder process");
-                    let _ = process.child.kill();
-                    let _ = process.child.wait();
+                    let _ = process.kill();
+                    let _ = process.wait();
                 }
                 let _ = report.send(Progress::Finished(result));
             });
         if let Err(error) = worker {
             let mut process = process.lock().expect("replay encoder process");
-            let _ = process.child.kill();
-            let _ = process.child.wait();
+            let _ = process.kill();
+            let _ = process.wait();
             return Err(error.to_string());
         }
         Ok(Self {
@@ -125,8 +109,7 @@ impl Encoder {
 impl Drop for Encoder {
     fn drop(&mut self) {
         if let Ok(mut process) = self.process.lock() {
-            process.cancelled = true;
-            let _ = process.child.kill();
+            let _ = process.kill();
         }
     }
 }

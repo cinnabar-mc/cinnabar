@@ -288,3 +288,17 @@ use transparent::visible_order::{
 mod tests;
 
 use render_scene::chunk::{ChunkStreamMask, DEFAULT_RENDER_QUEUE_BYTES};
+
+/// Whether render preparation published every terrain upload for the current frame.
+pub fn terrain_uploads_complete(world: &World) -> bool {
+    world.resource::<ChunkGpuUploadStats>().publication_complete
+        && world
+            .get_resource::<recovery::TerrainGpuRecovery>()
+            .is_none_or(|state| !state.waiting() && !state.recovering)
+        && (!world
+            .get_resource::<crate::ShaderpackGeometrySettings>()
+            .is_some_and(|settings| settings.enabled)
+            || world
+                .get_resource::<crate::ShaderpackGeometry>()
+                .is_some_and(crate::ShaderpackGeometry::terrain_ready))
+}

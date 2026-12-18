@@ -1,7 +1,7 @@
 use super::{clip::Clip, *};
 use world::{BLOCKS_PER_SUB_CHUNK, SubChunkKey};
 
-fn sample(ms: u64, x: f32) -> Sample {
+pub(super) fn sample(ms: u64, x: f32) -> Sample {
     Sample {
         at: Duration::from_millis(ms),
         pose: Pose {
@@ -24,7 +24,7 @@ fn a_saved_rolling_clip_reopens_with_local_terrain_and_seekable_camera() {
         sky_ticks: 100,
         weather: [0.5, 0.0],
         samples: buffer.relative_samples(sample(35_000, 350.0), origin),
-        sections: [(key, Box::new([17; BLOCKS_PER_SUB_CHUNK]))].into(),
+        sections: [(key, vec![[17; BLOCKS_PER_SUB_CHUNK]].into_boxed_slice())].into(),
     };
     let dir = tempfile::tempdir().unwrap();
     let path = clip.save(dir.path()).unwrap();
@@ -41,7 +41,7 @@ fn a_saved_rolling_clip_reopens_with_local_terrain_and_seekable_camera() {
         -269.5
     );
     assert_eq!(reopened.pose_at(WINDOW).position.x, 30.0);
-    assert_eq!(reopened.sections[&key][0], 17);
+    assert_eq!(reopened.sections[&key][0][0], 17);
 
     let mut damaged = std::fs::read(&path).unwrap();
     damaged.pop();

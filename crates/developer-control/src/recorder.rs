@@ -16,7 +16,8 @@ use std::{
 };
 
 use crossbeam_channel::{Receiver, Sender, TrySendError};
-use video_encode::{Codec, PixelLayout, find_ffmpeg, raw_video_arguments};
+use video_encode::raw_video_arguments;
+pub use video_encode::{Codec, PixelLayout, find_ffmpeg};
 
 /// Captures buffered ahead of the encoder; beyond this, [`FrameSink::try_push`] refuses.
 const QUEUE_FRAMES: usize = 8;
@@ -43,6 +44,18 @@ pub struct VideoSettings {
     pub path: PathBuf,
     pub fps: u32,
     pub codec: Codec,
+}
+
+/// Builds the recorder command line for a separate staging or final output path.
+pub fn ffmpeg_arguments(
+    settings: &VideoSettings,
+    size: [u32; 2],
+    layout: PixelLayout,
+    output: &Path,
+) -> Vec<String> {
+    let mut args = raw_video_arguments(settings.codec, settings.fps, size, layout);
+    args.push(output.display().to_string());
+    args
 }
 
 /// Arguments that copy `video` and encode `audio` to AAC into `output`.

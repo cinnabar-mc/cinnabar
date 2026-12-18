@@ -9,7 +9,8 @@ use std::{
 };
 use world::{BLOCKS_PER_SUB_CHUNK, SubChunkKey};
 
-const MAGIC: [u8; 8] = *b"CNBRREP1";
+const MAGIC: [u8; 8] = *b"CNBRREP2";
+const SINGLE_STORAGE_MAGIC: [u8; 8] = *b"CNBRREP1";
 const MAX_CAMERA_OFFSET: f32 = 64_000_000.0;
 
 pub(super) type Cells = [u32; BLOCKS_PER_SUB_CHUNK];
@@ -19,7 +20,7 @@ pub(super) struct Clip {
     pub(super) sky_ticks: u32,
     pub(super) weather: [f32; 2],
     pub(super) samples: Vec<Sample>,
-    pub(super) sections: BTreeMap<SubChunkKey, Box<Cells>>,
+    pub(super) sections: BTreeMap<SubChunkKey, Box<[Cells]>>,
 }
 
 impl Clip {
@@ -94,15 +95,17 @@ impl Clip {
                     .map(f32::to_bits),
             )?;
         }
-        for (key, cells) in &self.sections {
+        for (key, layers) in &self.sections {
             write_words(&mut out, [key.x as u32, key.y as u32, key.z as u32])?;
-            write_words(&mut out, cells.iter().copied())?;
+            write_words(&mut out, [layers.len() as u32])?;
+            write_words(&mut out, layers.iter().flatten().copied())?;
         }
         Ok(())
     }
 
     fn read(mut input: impl Read) -> io::Result<Self> {
-        if read_bytes(&mut input)? != MAGIC {
+        let magic = read_bytes(&mut input)?;
+        if !matches!(magic, MAGIC | SINGLE_STORAGE_MAGIC) {
             return Err(invalid("unsupported replay format"));
         }
         let carrier = read_bytes(&mut input)?;
@@ -162,12 +165,20 @@ impl Clip {
             {
                 return Err(invalid("invalid replay section coordinate"));
             }
-            let mut cells = Box::new([0; BLOCKS_PER_SUB_CHUNK]);
-            for value in &mut *cells {
+            let count = if magic == SINGLE_STORAGE_MAGIC {
+                1
+            } else {
+                read_word(&mut input)? as usize
+            };
+            if !(1..=world::MAX_STORAGE_COUNT).contains(&count) {
+                return Err(invalid("invalid replay storage count"));
+            }
+            let mut layers = vec![[0; BLOCKS_PER_SUB_CHUNK]; count].into_boxed_slice();
+            for value in layers.iter_mut().flatten() {
                 *value = read_word(&mut input)?;
             }
             if sections
-                .insert(SubChunkKey::new(0, x, y, z), cells)
+                .insert(SubChunkKey::new(0, x, y, z), layers)
                 .is_some()
             {
                 return Err(invalid("duplicate replay terrain section"));
@@ -209,4 +220,37 @@ fn write_words(out: &mut impl Write, words: impl IntoIterator<Item = u32>) -> io
         out.write_all(&word.to_le_bytes())?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn storage_counts_are_bounded_and_single_storage_clips_remain_readable() {
+        let key = SubChunkKey::new(0, 0, 0, 0);
+        let clip = Clip {
+            carrier: [0; 32],
+            sky_ticks: 0,
+            weather: [0.0; 2],
+            samples: vec![super::super::tests::sample(0, 0.0)],
+            sections: [(key, vec![[7; BLOCKS_PER_SUB_CHUNK]].into_boxed_slice())].into(),
+        };
+        let mut bytes = Vec::new();
+        clip.write(&mut bytes).unwrap();
+        let offset = bytes.len() - std::mem::size_of::<Cells>() - 4;
+        for invalid in [0, world::MAX_STORAGE_COUNT as u32 + 1, u32::MAX] {
+            bytes[offset..offset + 4].copy_from_slice(&invalid.to_le_bytes());
+            assert_eq!(
+                Clip::read(bytes.as_slice()).err().unwrap().kind(),
+                io::ErrorKind::InvalidData
+            );
+        }
+        bytes.drain(offset..offset + 4);
+        bytes[..MAGIC.len()].copy_from_slice(&SINGLE_STORAGE_MAGIC);
+        assert_eq!(
+            Clip::read(bytes.as_slice()).unwrap().sections,
+            clip.sections
+        );
+    }
 }

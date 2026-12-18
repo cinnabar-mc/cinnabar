@@ -67,7 +67,7 @@ that file with `cinnabar --replay <file.cnbrreplay>` using the same terrain carr
 | Key | Action |
 | --- | --- |
 | Space | Play or pause |
-| Left / Right, Home / End | Seek one second or jump to an endpoint |
+| Left / Right, Home / End | Seek one second (stopping at intervening keyframes while paused) or jump to an endpoint |
 | [ / ] | Change speed from ¼× to 2× |
 | F | Switch between the recorded view and free camera |
 | WASD, Q / E, hold right mouse and drag | Move, descend / ascend, look |

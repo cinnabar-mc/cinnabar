@@ -6,9 +6,9 @@ use bevy::{
     input::mouse::AccumulatedMouseMotion,
     prelude::{
         App, ButtonInput, Camera3d, Commands, Component, DetectChanges, DetectChangesMut, Entity,
-        EulerRot, Has, IntoScheduleConfigs, KeyCode, Local, MouseButton, Msaa,
-        PerspectiveProjection, Projection, Quat, Res, ResMut, Resource, Single, Startup, Time,
-        Transform, Update, Vec2, Vec3, Window, With, default,
+        EulerRot, Has, IntoScheduleConfigs, KeyCode, MouseButton, Msaa, PerspectiveProjection,
+        Projection, Quat, Res, ResMut, Resource, Single, Startup, Time, Transform, Update, Vec2,
+        Vec3, Window, With, default,
     },
     render::render_resource::TextureUsages,
     time::Real,
@@ -53,6 +53,7 @@ struct Playback {
     path: BTreeMap<Duration, Pose>,
     sky_ticks: u32,
     weather: [f32; 2],
+    shader_disabled: bool,
     exporting: bool,
     export_status: Option<String>,
 }
@@ -86,14 +87,13 @@ pub(crate) fn install(
         .spawn(move || {
             let sections: BTreeMap<_, _> = sections
                 .into_iter()
-                .map(|(key, cells)| {
-                    let mut cells = cells;
-                    for value in &mut *cells {
+                .map(|(key, mut layers)| {
+                    for value in layers.iter_mut().flatten() {
                         if !assets.is_known(NetworkIdMode::Sequential, *value) {
                             *value = air;
                         }
                     }
-                    (key, SubChunk::from_runtime_ids(&cells))
+                    (key, SubChunk::from_runtime_layers(&layers))
                 })
                 .collect();
             let mut scratch = MeshScratch::default();
@@ -119,6 +119,7 @@ pub(crate) fn install(
         path: BTreeMap::new(),
         sky_ticks: clip.sky_ticks,
         weather: clip.weather,
+        shader_disabled: false,
         exporting: false,
         export_status: None,
         clip,
@@ -274,10 +275,28 @@ fn update_playback(
     }
     let at = playback.at;
     if input.just_pressed(KeyCode::ArrowLeft) {
-        playback.seek(at.saturating_sub(SEEK_STEP));
+        let mut previous = at.saturating_sub(SEEK_STEP);
+        if !playback.playing
+            && let Some((&key, _)) = playback.path.range(previous..at).next_back()
+        {
+            previous = key;
+        }
+        playback.seek(previous);
     }
     if input.just_pressed(KeyCode::ArrowRight) {
-        playback.seek(at + SEEK_STEP);
+        let mut next = at + SEEK_STEP;
+        if !playback.playing
+            && let Some((&key, _)) = playback
+                .path
+                .range((
+                    std::ops::Bound::Excluded(at),
+                    std::ops::Bound::Included(next),
+                ))
+                .next()
+        {
+            next = key;
+        }
+        playback.seek(next);
     }
     if input.just_pressed(KeyCode::Home) {
         playback.seek(Duration::ZERO);
@@ -403,17 +422,16 @@ fn update_shader(
         Option<Res<ShaderPackStatus>>,
         Option<ResMut<ShaderPackFrameInputs>>,
     ),
-    mut disabled: Local<bool>,
-    playback: Res<Playback>,
+    mut playback: ResMut<Playback>,
 ) {
     let (Some(status), Some(mut uniforms)) = shader else {
         return;
     };
     if !playback.exporting && input.just_pressed(KeyCode::KeyG) {
-        *disabled = !*disabled;
+        playback.shader_disabled = !playback.shader_disabled;
     }
     let (entity, showing) = *camera;
-    let show = status.is_ready() && !*disabled;
+    let show = status.is_ready() && !playback.shader_disabled;
     if show != showing {
         if show {
             commands.entity(entity).insert(ShaderPackRendering);
@@ -459,5 +477,69 @@ fn window_status(playback: Res<Playback>, mut window: Single<&mut Window, With<P
     }
     if window.title != title {
         window.title = title;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+
+    pub(super) fn playback() -> Playback {
+        let pose = Pose {
+            position: Vec3::ZERO,
+            rotation: Quat::IDENTITY,
+        };
+        let middle = Duration::from_millis(537);
+        Playback {
+            clip: Clip {
+                carrier: [0; 32],
+                sky_ticks: 0,
+                weather: [0.0; 2],
+                samples: [Duration::ZERO, SEEK_STEP]
+                    .map(|at| super::super::Sample { at, pose })
+                    .into(),
+                sections: default(),
+            },
+            at: middle,
+            playing: false,
+            speed: 2,
+            camera: CameraSource::Free,
+            path: default(),
+            sky_ticks: 0,
+            weather: [0.0; 2],
+            shader_disabled: false,
+            exporting: false,
+            export_status: None,
+        }
+    }
+
+    #[test]
+    fn paused_seeking_reaches_fractional_keys_from_either_direction_for_deletion() {
+        let mut world = bevy::prelude::World::new();
+        world.spawn((ReplayCamera, Transform::default()));
+        world.init_resource::<ButtonInput<MouseButton>>();
+        world.init_resource::<AccumulatedMouseMotion>();
+        world.init_resource::<Time<Real>>();
+        let playback = playback();
+        let middle = playback.at;
+        world.insert_resource(playback);
+        for key in [
+            KeyCode::KeyK,
+            KeyCode::Home,
+            KeyCode::ArrowRight,
+            KeyCode::End,
+            KeyCode::ArrowLeft,
+            KeyCode::Delete,
+        ] {
+            let mut input = ButtonInput::default();
+            input.press(key);
+            world.insert_resource(input);
+            world.run_system_once(update_playback).unwrap();
+            if matches!(key, KeyCode::ArrowLeft | KeyCode::ArrowRight) {
+                assert_eq!(world.resource::<Playback>().at, middle);
+            }
+        }
+        assert!(world.resource::<Playback>().path.is_empty());
     }
 }

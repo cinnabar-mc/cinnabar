@@ -1,4 +1,7 @@
-use super::{MAX_SECTIONS, Pose, RollingPoses, SECTION_RADIUS, Sample, clip::Clip};
+use super::{
+    MAX_SECTIONS, Pose, RollingPoses, SECTION_RADIUS, Sample,
+    clip::{Cells, Clip},
+};
 use crate::runtime::world::ClientWorld;
 use anyhow::{Context, Result, ensure};
 use assets::{NetworkIdMode, RuntimeAssets};
@@ -22,6 +25,18 @@ struct BackgroundRecording {
     directory: PathBuf,
     poses: RollingPoses,
     save: Option<JoinHandle<Result<PathBuf>>>,
+}
+
+impl Drop for BackgroundRecording {
+    fn drop(&mut self) {
+        if let Some(save) = self.save.take() {
+            match save.join() {
+                Ok(Ok(path)) => bevy::log::info!("Replay saved to {}", path.display()),
+                Ok(Err(error)) => bevy::log::error!("Replay save failed: {error:#}"),
+                Err(_) => bevy::log::error!("The replay save worker stopped unexpectedly"),
+            }
+        }
+    }
 }
 
 pub(crate) fn install(app: &mut App, directory: PathBuf) {
@@ -167,12 +182,8 @@ impl Snapshot {
             .sections
             .into_iter()
             .map(|(key, section)| {
-                let cells = Box::new(std::array::from_fn(|index| {
-                    let x = (index / SUB_CHUNK_SIDE.pow(2)) as u8;
-                    let z = ((index / SUB_CHUNK_SIDE) % SUB_CHUNK_SIDE) as u8;
-                    let y = (index % SUB_CHUNK_SIDE) as u8;
-                    section
-                        .runtime_id(0, x, y, z)
+                let layers = section_layers(&section, |value| {
+                    value
                         .and_then(|value| match self.mode {
                             NetworkIdMode::Hashed => self.assets.sequential_id_for_hash(value),
                             NetworkIdMode::Sequential => {
@@ -180,8 +191,8 @@ impl Snapshot {
                             }
                         })
                         .unwrap_or(air)
-                }));
-                (key, cells)
+                });
+                (key, layers)
             })
             .collect();
         Ok(Clip {
@@ -191,5 +202,83 @@ impl Snapshot {
             samples: self.samples,
             sections,
         })
+    }
+}
+
+/// Resolves each storage independently, including the empty section's air fallback.
+fn section_layers(section: &SubChunk, resolve: impl Fn(Option<u32>) -> u32) -> Box<[Cells]> {
+    (0..section.storages().len().max(1))
+        .map(|layer| {
+            std::array::from_fn(|index| {
+                let x = (index / SUB_CHUNK_SIDE.pow(2)) as u8;
+                let z = ((index / SUB_CHUNK_SIDE) % SUB_CHUNK_SIDE) as u8;
+                let y = (index % SUB_CHUNK_SIDE) as u8;
+                resolve(section.runtime_id(layer, x, y, z))
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recording_preserves_both_blocks_in_a_waterlogged_cell() {
+        let mut values = [[0; world::BLOCKS_PER_SUB_CHUNK]; 2];
+        let index = (3 * SUB_CHUNK_SIDE + 5) * SUB_CHUNK_SIDE + 7;
+        values[0][index] = 11;
+        values[1][index] = 23;
+        let section = SubChunk::from_runtime_layers(&values);
+        let layers = section_layers(&section, |value| value.unwrap_or(0));
+        let key = SubChunkKey::new(0, 0, 0, 0);
+        let directory = tempfile::tempdir().unwrap();
+        let clip = Clip {
+            carrier: [0; 32],
+            sky_ticks: 0,
+            weather: [0.0; 2],
+            samples: vec![super::super::tests::sample(0, 0.0)],
+            sections: [(key, layers)].into(),
+        };
+        let path = clip.save(directory.path()).unwrap();
+        let reopened = Clip::open(&path).unwrap();
+        let loaded = SubChunk::from_runtime_layers(&reopened.sections[&key]);
+        assert_eq!(loaded.runtime_id(0, 3, 7, 5), Some(11));
+        assert_eq!(loaded.runtime_id(1, 3, 7, 5), Some(23));
+        assert!(section.blocks_match(&loaded));
+    }
+
+    #[test]
+    fn shutdown_waits_for_clip_publication() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().to_owned();
+        let worker = std::thread::spawn(move || {
+            let clip = Clip {
+                carrier: [0; 32],
+                sky_ticks: 0,
+                weather: [0.0; 2],
+                samples: vec![super::super::tests::sample(0, 0.0)],
+                sections: [(
+                    SubChunkKey::new(0, 0, 0, 0),
+                    vec![[0; world::BLOCKS_PER_SUB_CHUNK]].into_boxed_slice(),
+                )]
+                .into(),
+            };
+            Ok(clip.save(&path)?)
+        });
+        drop(BackgroundRecording {
+            directory: directory.path().to_owned(),
+            poses: RollingPoses::default(),
+            save: Some(worker),
+        });
+        let saved = directory
+            .path()
+            .read_dir()
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        assert!(Clip::open(&saved).is_ok());
     }
 }

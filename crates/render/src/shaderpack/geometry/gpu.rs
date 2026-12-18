@@ -239,6 +239,14 @@ impl ShaderpackGeometry {
         self.inputs.is_some() && !self.residency.has_unplaceable()
     }
 
+    /// Whether every section needed by the pack has drawable geometry.
+    pub(crate) fn terrain_ready(&self) -> bool {
+        self.supported()
+            && self.all_sections_fit()
+            && self.origin().is_some()
+            && self.complete_radius.is_none()
+    }
+
     /// Block position every expanded vertex position is relative to; it moves (re-expanding
     /// all terrain) when the camera strays [`super::residency::ORIGIN_REBASE_DISTANCE`] away.
     pub fn origin(&self) -> Option<IVec3> {
