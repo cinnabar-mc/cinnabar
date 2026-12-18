@@ -128,20 +128,30 @@ impl<'a> ActorRenderFrame<'a> {
         (camera_rotation, camera_position, alpha): ([f32; 2], [f32; 3], f32),
         runtime_id: u64,
         remaining_ops: &mut usize,
-        sample_skin: bool,
+        request: layers::Request,
     ) -> Option<ActorRenderLayers<'a>> {
-        store.render_layers(
+        store.render_layers_reusing(
             actors.animated_actor(runtime_id)?,
             alpha,
             camera_rotation,
             camera_position,
             remaining_ops,
-            sample_skin,
+            true,
+            request,
+            &mut Vec::new(),
         )
     }
 
-    /// Retains one body, render and persona result for every consumer of this frame.
     fn cached_layers(&mut self, runtime_id: u64) -> Option<&ActorRenderLayers<'a>> {
+        self.cached_layers_for(runtime_id, layers::Request::Layers)
+    }
+
+    /// Retains one body, render and persona result for every consumer of this frame.
+    fn cached_layers_for(
+        &mut self,
+        runtime_id: u64,
+        request: layers::Request,
+    ) -> Option<&ActorRenderLayers<'a>> {
         self.sampled_layers
             .entry(runtime_id)
             .or_insert_with(|| {
@@ -151,7 +161,7 @@ impl<'a> ActorRenderFrame<'a> {
                     (self.camera_rotation, self.camera_position, self.alpha),
                     runtime_id,
                     &mut self.remaining_ops,
-                    true,
+                    request,
                 )
             })
             .as_ref()
@@ -164,11 +174,11 @@ impl<'a> ActorRenderFrame<'a> {
         sample_skin: bool,
     ) -> Option<ActorRenderLayers<'a>> {
         self.sampled_layers.remove(&runtime_id).unwrap_or_else(|| {
-            Self::sample(
-                self.store,
-                self.actors,
-                (self.camera_rotation, self.camera_position, self.alpha),
-                runtime_id,
+            self.store.render_layers(
+                self.actors.animated_actor(runtime_id)?,
+                self.alpha,
+                self.camera_rotation,
+                self.camera_position,
                 &mut self.remaining_ops,
                 sample_skin,
             )
@@ -191,7 +201,11 @@ impl<'a> ActorRenderFrame<'a> {
             self.camera_position,
             &mut self.remaining_ops,
             sample_skin,
-            visibility_only,
+            if visibility_only {
+                layers::Request::Visibility
+            } else {
+                layers::Request::Layers
+            },
             render,
         )
     }

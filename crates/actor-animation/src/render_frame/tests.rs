@@ -10,6 +10,18 @@ mod reuse;
 mod rotation;
 mod walk;
 
+struct Snapshots<'a>(&'a HashMap<u64, TestActor>, u64);
+
+impl AnimatedActors for Snapshots<'_> {
+    fn animated_actor(&self, id: u64) -> Option<&dyn AnimatedActor> {
+        self.0.animated_actor(id)
+    }
+
+    fn snapshot_revision(&self, _id: u64) -> Option<u64> {
+        Some(self.1)
+    }
+}
+
 /// Captures only authored VM/controller/clock state that render evaluation must not commit.
 fn authored_state(store: &ActorAnimationStore) -> String {
     let state = store.rigs.values().next().unwrap();

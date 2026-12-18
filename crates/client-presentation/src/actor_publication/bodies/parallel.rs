@@ -30,7 +30,7 @@ pub(super) fn publish(
         .iter()
         .map(|body| body.rig.actor.runtime_id)
         .collect();
-    frame.sample_ordered(&ids);
+    frame.sample_remote_players(&ids);
     for RemoteBody {
         rig,
         actor,

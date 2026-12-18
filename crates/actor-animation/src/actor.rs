@@ -81,6 +81,11 @@ pub trait AnimatedActor: Send + Sync + std::fmt::Debug {
 /// Live actors by runtime id.
 pub trait AnimatedActors: Sync {
     fn animated_actor(&self, runtime_id: u64) -> Option<&dyn AnimatedActor>;
+
+    /// A process-wide stamp that changes on any observable snapshot mutation, when tracked.
+    fn snapshot_revision(&self, _runtime_id: u64) -> Option<u64> {
+        None
+    }
 }
 
 impl<A: AnimatedActor> AnimatedActors for HashMap<u64, A> {
