@@ -77,9 +77,9 @@ fn movement(x: Option<f32>, forced: bool) -> ActorMoveEvent {
 }
 
 #[test]
-fn forced_actor_move_interpolates_below_half_a_block_and_snaps_at_the_boundary() {
+fn forced_actor_move_interpolates_below_two_blocks_and_snaps_at_the_boundary() {
     for player in [false, true] {
-        for x in [f32::from_bits(0.5_f32.to_bits() - 1), 0.5] {
+        for x in [f32::from_bits(2.0_f32.to_bits() - 1), 2.0] {
             let mut authority = authority(player, true);
             authority
                 .apply_ordered_event(
@@ -87,7 +87,7 @@ fn forced_actor_move_interpolates_below_half_a_block_and_snaps_at_the_boundary()
                     Some(2),
                 )
                 .unwrap();
-            if x < 0.5 {
+            if x < 2.0 {
                 assert_eq!(authority.actor(2).unwrap().position[0], 0.0);
                 authority.advance_actor_interpolation_ticks(1);
                 assert_eq!(authority.actor(2).unwrap().position[0], x * (1.0 / 3.0));
@@ -99,7 +99,7 @@ fn forced_actor_move_interpolates_below_half_a_block_and_snaps_at_the_boundary()
 }
 
 #[test]
-fn minecart_late_base_preserves_spawn_origin_and_half_block_teleport_boundary() {
+fn minecart_late_base_preserves_spawn_origin_and_teleport_boundary() {
     for late in [false, true] {
         let mut authority = authority(false, true);
         let registry = || {
@@ -152,17 +152,17 @@ fn minecart_late_base_preserves_spawn_origin_and_half_block_teleport_boundary() 
             (-32.0_f32).to_bits()
         );
         let mut movement = movement(None, true);
-        movement.position[1] = Some(-31.5);
+        movement.position[1] = Some(-30.0);
         authority
             .apply_ordered_event(WorldEvent::Actor(ActorEvent::Move(movement)), Some(4))
             .unwrap();
         let actor = authority.actor(2).unwrap();
         assert!(
             actor.teleported,
-            "half-block movement must snap, late {late}"
+            "a two-block movement must snap, late {late}"
         );
         assert_eq!(actor.interpolation_ticks_remaining, 0);
-        assert_eq!(actor.native_position()[1].to_bits(), (-31.5_f32).to_bits());
+        assert_eq!(actor.native_position()[1].to_bits(), (-30.0_f32).to_bits());
     }
 }
 
@@ -199,7 +199,48 @@ fn partial_forced_updates_measure_from_the_latest_decoded_target() {
             Some(3),
         )
         .unwrap();
-    assert_eq!(authority.actor(2).unwrap().position[0], 1.0);
+    // The target is already the latest decoded one, so nothing further to snap to.
+    assert_eq!(authority.actor(2).unwrap().position[0], 0.0);
+    authority.advance_actor_interpolation_ticks(1);
+    assert_eq!(authority.actor(2).unwrap().position[0], 1.0 / 3.0);
+    authority
+        .apply_ordered_event(
+            WorldEvent::Actor(ActorEvent::Move(movement(Some(3.0), true))),
+            Some(4),
+        )
+        .unwrap();
+    assert_eq!(
+        authority.actor(2).unwrap().position[0],
+        3.0,
+        "a flagged jump of two blocks or more from the latest target snaps"
+    );
+}
+
+#[test]
+fn flagged_steps_of_a_steadily_moving_actor_never_snap() {
+    // A server that flags every scripted per-tick move must not make an actor jump ahead of its
+    // own glide, including the 0.5 to 0.9 block steps of a replayed walker's jumps and step-ups.
+    let mut authority = authority(false, true);
+    let mut previous = 0.0_f32;
+    let mut x = 0.0_f32;
+    for step in 1..=12_u64 {
+        x += if step % 4 == 0 { 0.85 } else { 0.28 };
+        authority
+            .apply_ordered_event(
+                WorldEvent::Actor(ActorEvent::Move(movement(Some(x), true))),
+                Some(step + 1),
+            )
+            .unwrap();
+        authority.advance_actor_interpolation_ticks(1);
+        let actor = authority.actor(2).unwrap();
+        assert!(!actor.teleported, "step {step} snapped");
+        assert!(
+            actor.position[0] > previous && actor.position[0] < x,
+            "step {step}: {} should trail {x} and advance past {previous}",
+            actor.position[0]
+        );
+        previous = actor.position[0];
+    }
 }
 
 #[test]
