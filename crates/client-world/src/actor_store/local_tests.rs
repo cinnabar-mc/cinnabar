@@ -916,6 +916,9 @@ fn local_glide_prediction_sets_the_gliding_flag_and_its_ticks() {
     let actor = store.get(1).unwrap();
     assert!(actor.is_gliding());
     assert_eq!(actor.status.fall_fly_ticks, 1);
+    // Interpolation ticks do not overwrite the local player's predicted glide counter.
+    store.advance_interpolation_ticks(3);
+    assert_eq!(store.get(1).unwrap().status.fall_fly_ticks, 1);
     feed.fall_fly_ticks = 7;
     store.sync_local_player(1, -100, &feed);
     assert_eq!(store.get(1).unwrap().status.fall_fly_ticks, 7);
@@ -925,6 +928,58 @@ fn local_glide_prediction_sets_the_gliding_flag_and_its_ticks() {
     let actor = store.get(1).unwrap();
     assert!(!actor.is_gliding());
     assert_eq!(actor.status.fall_fly_ticks, 0);
+}
+
+#[test]
+fn remote_gliders_advance_fall_fly_ticks_while_gliding_and_reset_on_clear() {
+    let mut store = ActorStore::new(1, 0);
+    store.exclude_remote_state_for(1);
+    store.apply(
+        1,
+        1,
+        ActorEvent::Spawn(protocol::ActorSpawnEvent {
+            dimension: 0,
+            unique_id: 2,
+            runtime_id: 2,
+            kind: ActorKind::Player {
+                uuid: [2; 16],
+                username: "remote".into(),
+            },
+            position: [0.0, 64.0, 0.0],
+            velocity: [0.0; 3],
+            pitch: 0.0,
+            yaw: 0.0,
+            head_yaw: 0.0,
+            body_yaw: 0.0,
+            held_item: Default::default(),
+            metadata: Arc::from([protocol::ActorMetadata {
+                key: ActorDataKey::Flags.wire_value(),
+                value: protocol::ActorMetadataValue::Flags(1 << ActorFlag::Gliding.wire_value()),
+            }]),
+            attributes: Arc::from([]),
+            properties: Arc::from([]),
+            links: Arc::from([]),
+        }),
+    );
+    assert_eq!(store.get(2).unwrap().status.fall_fly_ticks, 0);
+    store.advance_interpolation_ticks(10);
+    assert_eq!(store.get(2).unwrap().status.fall_fly_ticks, 10);
+    store.apply(
+        1,
+        2,
+        ActorEvent::Metadata(protocol::ActorMetadataUpdateEvent {
+            dimension: 0,
+            runtime_id: 2,
+            metadata: Arc::from([protocol::ActorMetadata {
+                key: ActorDataKey::Flags.wire_value(),
+                value: protocol::ActorMetadataValue::Flags(0),
+            }]),
+            properties: Arc::from([]),
+            tick: 11,
+        }),
+    );
+    store.advance_interpolation_ticks(1);
+    assert_eq!(store.get(2).unwrap().status.fall_fly_ticks, 0);
 }
 
 #[test]

@@ -82,7 +82,7 @@ pub struct ActorStatus {
     pub(super) movement_interpolation: super::movement_interpolation::MovementInterpolation,
     /// Vanilla velocity per tick, distinct from query-derived movement speed.
     pub(crate) native_velocity: [f32; 3],
-    /// Consecutive gliding ticks; vanilla advances them only for the input-driven local player.
+    /// Consecutive gliding ticks; local physics supplies the local player's count while remote actors advance theirs from `ActorFlag::Gliding`.
     pub fall_fly_ticks: u32,
     /// Ticks of hurt state remaining.
     pub hurt_time: u8,
@@ -189,6 +189,15 @@ impl ActorStatus {
             self.kinetic_hit_ticks.map(|ticks| ticks.saturating_add(1))
         } else {
             None
+        };
+    }
+
+    /// Advances consecutive gliding ticks while `ActorFlag::Gliding` stays set.
+    pub(super) fn advance_fall_fly(&mut self, gliding: bool) {
+        self.fall_fly_ticks = if gliding {
+            self.fall_fly_ticks.saturating_add(1)
+        } else {
+            0
         };
     }
 

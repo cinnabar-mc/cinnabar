@@ -109,6 +109,7 @@ impl ActorStore {
 
     /// One tick of interpolated motion for every actor.
     fn step_motion(&mut self) {
+        let local = self.remote_state_excluded_runtime_id;
         for actor in self.actors.values_mut() {
             actor.previous_pose = actor.current_pose();
             // Vanilla's interpolation tick clears velocity
@@ -129,6 +130,10 @@ impl ActorStore {
             actor.finish_player_death(self.world_default_game_mode);
             let using_item = actor.is_using_item();
             actor.status.advance_kinetic_hit(using_item);
+            if local != Some(actor.runtime_id) {
+                let gliding = actor.is_gliding();
+                actor.status.advance_fall_fly(gliding);
+            }
         }
     }
 
