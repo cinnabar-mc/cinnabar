@@ -14,7 +14,10 @@ pub(super) struct FrameTarget(pub(super) Option<Handle<Image>>);
 /// Tracks the hidden primary window's physical size before camera projection updates.
 pub(super) fn prepare(
     windows: Query<(Entity, &Window), With<PrimaryWindow>>,
-    mut cameras: Query<&mut RenderTarget, With<FlyCamera>>,
+    mut cameras: Query<
+        &mut RenderTarget,
+        Or<(With<FlyCamera>, With<crate::replay::viewer::ReplayCamera>)>,
+    >,
     mut target: ResMut<FrameTarget>,
     images: Option<ResMut<Assets<Image>>>,
 ) {

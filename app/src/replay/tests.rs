@@ -1,0 +1,72 @@
+use super::{clip::Clip, *};
+use world::{BLOCKS_PER_SUB_CHUNK, SubChunkKey};
+
+fn sample(ms: u64, x: f32) -> Sample {
+    Sample {
+        at: Duration::from_millis(ms),
+        pose: Pose {
+            position: Vec3::new(x, 4.0, 6.0),
+            rotation: Quat::IDENTITY,
+        },
+    }
+}
+
+#[test]
+fn a_saved_rolling_clip_reopens_with_local_terrain_and_seekable_camera() {
+    let mut buffer = RollingPoses::default();
+    for tick in 0..=350 {
+        buffer.observe((1, 0), sample(tick * 100, tick as f32));
+    }
+    let origin = Vec3::X * 320.0;
+    let key = SubChunkKey::new(0, -1, 0, 2);
+    let clip = Clip {
+        carrier: [42; 32],
+        sky_ticks: 100,
+        weather: [0.5, 0.0],
+        samples: buffer.relative_samples(sample(35_000, 350.0), origin),
+        sections: [(key, Box::new([17; BLOCKS_PER_SUB_CHUNK]))].into(),
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = clip.save(dir.path()).unwrap();
+    let saved_again = clip.save(dir.path()).unwrap();
+    assert_ne!(path, saved_again);
+    let reopened = Clip::open(&path).unwrap();
+
+    assert_eq!(reopened.carrier, [42; 32]);
+    assert_eq!(reopened.duration(), WINDOW);
+    assert_eq!(reopened.samples.len(), MAX_SAMPLES);
+    assert_eq!(reopened.pose_at(Duration::ZERO).position.x, -270.0);
+    assert_eq!(
+        reopened.pose_at(Duration::from_millis(50)).position.x,
+        -269.5
+    );
+    assert_eq!(reopened.pose_at(WINDOW).position.x, 30.0);
+    assert_eq!(reopened.sections[&key][0], 17);
+
+    let mut damaged = std::fs::read(&path).unwrap();
+    damaged.pop();
+    std::fs::write(&path, damaged).unwrap();
+    assert!(Clip::open(&path).is_err());
+}
+
+#[test]
+fn a_new_terrain_generation_clears_the_previous_camera_history() {
+    let mut poses = RollingPoses::default();
+    poses.observe((5, 1), sample(1_000, 900.0));
+    poses.observe((5, 2), sample(2_000, 0.0));
+    poses.observe((5, 2), sample(2_050, 0.5));
+    let result = poses.relative_samples(sample(2_075, 0.75), Vec3::ZERO);
+    assert_eq!(result.len(), 2);
+    assert_eq!(result[0].pose.position.x, 0.0);
+    assert_eq!(result[1].at, Duration::from_millis(75));
+}
+
+#[test]
+fn replay_and_live_connection_flags_are_mutually_exclusive() {
+    use crate::args::{ArgsError, ClientArgs};
+    for (flag, value) in [("--address", "localhost"), ("--socket-dir", "local.sock")] {
+        let result =
+            ClientArgs::parse_from(["cinnabar", "--replay", "clip.cnbrreplay", flag, value]);
+        assert_eq!(result, Err(ArgsError::ConflictingReplayMode));
+    }
+}

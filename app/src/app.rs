@@ -120,6 +120,7 @@ use {
 };
 
 mod render_setup;
+mod replay_startup;
 use render_setup::RendererSetup;
 
 const PHYSICS_REGISTRY_SHA256: &str =
@@ -282,6 +283,10 @@ pub(crate) fn configure_client_runtime_frame_systems(app: &mut App) {
 }
 
 pub fn run(args: args::ClientArgs) -> Result<()> {
+    args.validate_replay_mode()?;
+    if let Some(path) = &args.replay {
+        return replay_startup::run(&args, path);
+    }
     args.validate_acceptance_support(cfg!(feature = "acceptance"))?;
     args.validate_camera_support(cfg!(any(
         feature = "developer-control",
@@ -319,6 +324,9 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     UiRuntime::configure_crafting_observation(args.address.as_deref());
     render_scene::ViewmodelCompletionGate::configure_observation(args.address.as_deref());
     let layout = InstallLayout::discover().context("resolve install and user runtime layout")?;
+    let replay_directory = args
+        .record_replays
+        .then(|| layout.user_data_root.join("replays"));
     let global_pack_root = layout.global_resource_packs_dir();
     let minecraft_import_config_root = layout.user_config_root.clone();
     pack_runtime::compile_cache::set_compile_cache_dir(layout.compiled_pack_cache_dir());
@@ -814,6 +822,9 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     );
     configure_client_production_frame_systems(&mut app);
     configure_client_runtime_frame_systems(&mut app);
+    if let Some(directory) = replay_directory {
+        crate::replay::install(&mut app, directory);
+    }
     app.configure_sets(
         Update,
         (

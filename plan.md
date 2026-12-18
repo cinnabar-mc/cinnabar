@@ -46,6 +46,7 @@ evidence; the [workspace map](docs/architecture/workspace.md) explains code owne
    VSync-off cadence still needs hardware qualification.
    Displayed cadence, input latency and surface-reconfiguration
    stalls still need hardware qualification; this closes no acceptance gate.
+
    Startup reports the first presented menu frame, its CPU stages, critical-path milestones
    that partition the launch, per-pipeline readiness and texture uploads by call site;
    `devtool startup` covers warm and cold driver caches and carriers. Menu launches
@@ -64,6 +65,15 @@ status audit against current code. Check the implementation and later evidence b
 treating an inherited entry as new work. Missing acceptance evidence means a feature
 is not fully qualified; it does not mean the feature is unimplemented. This cleanup
 closes no gate and provides no new runtime or performance evidence.
+
+## Offline gameplay replay
+
+The desktop preview captures a rolling camera timeline and nearby terrain at
+save time. The separate offline viewer supports free flight, seeking, playback
+speed, temporary camera keyframes, sky adjustments and an optional shader pack.
+World changes over time, actors, audio, custom-pack fidelity, the replay library,
+the editor interface, video export, mobile input and device qualification remain
+incomplete.
 
 ## Phase 0 — End-to-end acceptance
 

@@ -58,6 +58,28 @@ Microsoft device code; the token stays in `.local/auth/`, so never share or comm
 
 On Debian/Ubuntu, install `libwayland-dev` and `libudev-dev` first.
 
+### Offline replay preview
+
+Launch the desktop client with `--record-replays` and press **F9** in a world.
+The save toast reports the clip saved in the user's `replays` directory. Open
+that file with `cinnabar --replay <file.cnbrreplay>` using the same terrain carrier.
+
+| Key | Action |
+| --- | --- |
+| Space | Play or pause |
+| Left / Right, Home / End | Seek one second or jump to an endpoint |
+| [ / ] | Change speed from ¼× to 2× |
+| F | Switch between the recorded view and free camera |
+| WASD, Q / E, hold right mouse and drag | Move, descend / ascend, look |
+| K, Delete, P | Set or remove a camera keyframe at the playhead, preview the path |
+| T, R | Adjust time of day and sky weather in the viewer |
+| G | Toggle the shader pack supplied with `--shader-pack <path>` when opening the clip |
+
+This preview saves up to 30 seconds of camera movement and a nearby terrain
+snapshot from the save point. The clip uses local coordinates and base block
+artwork. Chat, player names and other session data are excluded. Camera
+keyframes are held for the current editing session.
+
 ## What's different
 
 Vanilla behaviour is the default. Everything below is extra:
