@@ -73,8 +73,8 @@ save time. The separate offline viewer supports free flight, seeking, playback
 speed, temporary camera keyframes, sky adjustments and an optional shader pack.
 Desktop export supports silent landscape and vertical MP4 at a fixed frame rate
 with FFmpeg. World changes over time, actors, audio, custom-pack fidelity, the
-replay library, the editor interface, mobile input and device qualification
-remain incomplete.
+replay library, the editor interface, saved edits, configurable visibility,
+mobile controls and export, and device qualification remain incomplete.
 
 ## Phase 0 — End-to-end acceptance
 
