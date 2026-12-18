@@ -171,7 +171,15 @@ pub(super) fn observe(
         charge_projectile: loading_projectile(player_runtime, stream, &context.ui, creative),
         press_consumed: before_flush
             || press_pending
-            || attack_holds_off(&context.melee, now_millis, runtime.pulse_pending())
+            || attack_holds_off(
+                &context.melee,
+                now_millis,
+                runtime.pulse_pending()
+                    || context
+                        .pulse
+                        .as_ref()
+                        .is_some_and(|policy| policy.skip_use_delay),
+            )
             || context.block_use.press_consumed(),
         target_takes_use: context.press_target.block_takes_press(movement),
     };
@@ -192,14 +200,10 @@ pub(super) fn observe(
     })
 }
 
-/// Whether an unresolved or recent attack holds a use press off; a mod's use pulse skips
-/// this client delay, so an air use can follow an attack.
-fn attack_holds_off(
-    melee: &client_interaction::melee::MeleeRuntime,
-    now: u64,
-    pulse: bool,
-) -> bool {
-    !pulse && (melee.press_pending() || melee.blocks_use_at(now))
+/// Whether an unresolved or recent attack holds a use press off; a mod's use pulse or
+/// retained `skip-use-delay` policy skips this client hold-off window.
+fn attack_holds_off(melee: &client_interaction::melee::MeleeRuntime, now: u64, skip: bool) -> bool {
+    !skip && (melee.press_pending() || melee.blocks_use_at(now))
 }
 
 /// Commits one proposal through the existing item-use admission and release-fence owners.

@@ -127,3 +127,30 @@ fn moving_repeats_preserve_fractional_schedule_and_catchup_limit() {
         Some(late.now - super::super::REPEAT_MAX_LAG)
     );
 }
+
+/// Enabling `set_skip_repeat_delay` clears the artificial held-use repeat interval without waiting
+/// for vanilla repeat deadlines, and disabling restores standard intervals.
+#[test]
+fn skip_repeat_delay_fires_held_placement_without_wait_until_disabled() {
+    let mut runtime = BlockUseRuntime::default();
+    let start = clock(1_000, 0.0);
+    runtime.record(
+        ItemUseTrigger::PlayerInput,
+        start.now,
+        1,
+        LocalUse::Place,
+        false,
+        start,
+    );
+    let soon = clock(1_050, 0.0);
+    assert_eq!(runtime.due(true, 2, soon), None);
+
+    runtime.set_skip_repeat_delay(true);
+    assert_eq!(
+        runtime.due(true, 2, soon),
+        Some((ItemUseTrigger::SimulationTick, start.now))
+    );
+
+    runtime.set_skip_repeat_delay(false);
+    assert_eq!(runtime.due(true, 2, soon), None);
+}

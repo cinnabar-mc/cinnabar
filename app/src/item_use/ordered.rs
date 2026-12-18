@@ -69,6 +69,12 @@ pub(crate) fn press(
         .facts
         .game_mode_capabilities()
         .is_none_or(|caps| caps.can_use_items);
+    runtime.set_skip_use_delay(
+        context
+            .pulse
+            .as_ref()
+            .is_some_and(|policy| policy.skip_use_delay),
+    );
     let held = allowed && input.edge.buttons.held(Action::Use);
     runtime.observe_use_button(held);
     // A frame with an admitted pulse has no physical use press, so its press edge is the pulse.

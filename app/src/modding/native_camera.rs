@@ -184,6 +184,25 @@ pub(super) fn view_tilt(tilt: mod_api::native_camera::ViewTilt) -> ViewTilt {
     }
 }
 
+/// Applies explicit frame tilt and merges opt-in retained hurt-shake suppression.
+pub(super) fn effective_view_tilt(
+    tilt: Option<mod_api::native_camera::ViewTilt>,
+    suppress_hurt_shake: bool,
+) -> Option<ViewTilt> {
+    tilt.map(view_tilt)
+        .map(|mut view_tilt| {
+            view_tilt.suppress_hurt_shake |= suppress_hurt_shake;
+            view_tilt
+        })
+        .or_else(|| {
+            suppress_hurt_shake.then_some(ViewTilt {
+                roll_degrees: 0.0,
+                pitch_degrees: 0.0,
+                suppress_hurt_shake: true,
+            })
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -463,5 +482,30 @@ mod tests {
         state.prepare(Some(&view), 0.03, None);
         let next = state.prepare(Some(&view), 0.01, Some(frame())).unwrap();
         assert!((next.elapsed - 0.06).abs() < 1e-6);
+    }
+
+    #[test]
+    fn effective_view_tilt_merges_retained_hurt_shake_suppression() {
+        assert_eq!(super::effective_view_tilt(None, false), None);
+        assert_eq!(
+            super::effective_view_tilt(None, true),
+            Some(ViewTilt {
+                roll_degrees: 0.0,
+                pitch_degrees: 0.0,
+                suppress_hurt_shake: true,
+            })
+        );
+        let tilted = super::effective_view_tilt(
+            Some(mod_api::native_camera::ViewTilt {
+                roll: 5.0,
+                pitch: -2.0,
+                suppress_hurt_shake: false,
+            }),
+            true,
+        )
+        .unwrap();
+        assert_eq!(tilted.roll_degrees, 5.0);
+        assert_eq!(tilted.pitch_degrees, -2.0);
+        assert!(tilted.suppress_hurt_shake);
     }
 }

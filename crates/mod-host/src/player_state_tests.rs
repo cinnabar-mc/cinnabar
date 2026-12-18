@@ -401,14 +401,14 @@ fn malformed_snapshots_cannot_expose_items_or_expired_effects() {
 fn presentation_reads_share_grants_budget_and_revocation() {
     let mut state = State::new(ModGrants::default(), String::new(), Default::default());
     state.player_state.fps = Some(144.0);
-    state.player_state.world = Some(crate::WorldObservation {
+    state.player_state.world = Some(std::sync::Arc::new(crate::WorldObservation {
         session: 7,
         world: "remote:example:19132".into(),
         dimension: 0,
         position: (1., 2., 3.),
         alive: true,
         runtime_id: 1,
-    });
+    }));
     assert!(state.read_fps().unwrap().is_err());
     assert!(state.read_world().unwrap().is_err());
     assert!(state.read_sidebar().unwrap().is_err());
@@ -438,7 +438,8 @@ fn chat_import_is_incremental_bounded_and_fifo() {
             sequence,
             text: format!("Message {sequence}"),
         })
-        .collect();
+        .collect::<Vec<_>>()
+        .into();
     assert!(state.read_chat(0, 0).unwrap().is_err());
     assert!(
         state
@@ -457,7 +458,7 @@ fn chat_import_is_incremental_bounded_and_fifo() {
 #[test]
 fn supplemental_facts_require_independent_grants_and_expire() {
     let mut state = State::new(ModGrants::default(), String::new(), Default::default());
-    state.player_state.observations.ping_ms = Some(42);
+    std::sync::Arc::make_mut(&mut state.player_state.observations).ping_ms = Some(42);
     assert!(state.read_ping().unwrap().is_err());
     assert!(state.read_actors().unwrap().is_err());
     state.grants.player_state = true;
@@ -497,7 +498,7 @@ fn remote_combat_statuses_obey_actor_grants_while_local_intent_remains_player_ow
                 position: (0., 0., 0.),
             },
         };
-    state.player_state.observations.combat = vec![
+    std::sync::Arc::make_mut(&mut state.player_state.observations).combat = vec![
         event(1, true, false, crate::CombatKind::Hurt),
         event(2, false, false, crate::CombatKind::Hurt),
         event(3, true, true, crate::CombatKind::Hurt),
@@ -589,7 +590,7 @@ fn bounded_actor_reads_preserve_legacy_rows_and_filter_before_limiting() {
         String::new(),
         Default::default(),
     );
-    state.player_state.observations.actors = vec![
+    std::sync::Arc::make_mut(&mut state.player_state.observations).actors = vec![
         observed_actor(1, false),
         observed_actor(2, true),
         observed_actor(3, true),
@@ -667,7 +668,7 @@ fn published_life(runtime_id: u64) -> Option<crate::ActorLife> {
 #[test]
 fn actor_lives_answer_each_id_under_its_kind_grant() {
     let mut state = State::new(ModGrants::default(), String::new(), Default::default());
-    state.player_state.observations.actor_lives = published_lives(8);
+    std::sync::Arc::make_mut(&mut state.player_state.observations).actor_lives = published_lives(8);
     assert!(state.read_actor_lives(vec![1]).unwrap().is_err());
     let request = vec![3, 4, 99, 3, 0];
     state.grants.players = true;
@@ -710,8 +711,10 @@ fn actor_lives_are_bounded_unlimited_by_actor_reads_and_callback_scoped() {
     );
     let published = 4 * mod_api::MAX_ACTOR_LIFE_READS as u64;
     assert!(published as usize > mod_api::MAX_OBSERVED_ACTORS);
-    state.player_state.observations.actor_lives = published_lives(published);
-    state.player_state.observations.actors = vec![observed_actor(1, true)];
+    std::sync::Arc::make_mut(&mut state.player_state.observations).actor_lives =
+        published_lives(published);
+    std::sync::Arc::make_mut(&mut state.player_state.observations).actors =
+        vec![observed_actor(1, true)];
     assert!(
         state
             .read_actor_lives(vec![1; mod_api::MAX_ACTOR_LIFE_READS + 1])
@@ -741,7 +744,7 @@ fn actor_lives_are_bounded_unlimited_by_actor_reads_and_callback_scoped() {
 fn combat_lives_follow_event_grants_bounds_order_and_callback_lifetime() {
     use crate::module_observations::RecordedCombatObservation;
     let mut state = State::new(ModGrants::default(), String::new(), Default::default());
-    state.player_state.observations.combat = (1..=4)
+    std::sync::Arc::make_mut(&mut state.player_state.observations).combat = (1..=4)
         .map(|sequence| RecordedCombatObservation {
             event: crate::CombatObservation {
                 sequence,
@@ -821,7 +824,9 @@ fn combat_lives_follow_event_grants_bounds_order_and_callback_lifetime() {
     }
     assert!(state.read_combat(0, 4).is_err());
     state.player_state.begin_frame();
-    state.player_state.observations.combat.remove(0);
+    std::sync::Arc::make_mut(&mut state.player_state.observations)
+        .combat
+        .remove(0);
     assert_eq!(
         state.read_combat_lives(vec![1, 2]).unwrap().unwrap(),
         [None, Some(102)]
@@ -944,7 +949,8 @@ fn entity_rows_survive_nearer_players_with_every_former_mob_fact() {
         String::new(),
         Default::default(),
     );
-    state.player_state.observations.actors = (1..=mod_api::MAX_OBSERVED_ACTORS as u64)
+    std::sync::Arc::make_mut(&mut state.player_state.observations).actors = (1
+        ..=mod_api::MAX_OBSERVED_ACTORS as u64)
         .map(|runtime_id| observed_actor(runtime_id, true))
         .chain([observed_actor(100, false), observed_actor(101, false)])
         .collect();
@@ -992,7 +998,8 @@ fn limited_actor_reads_cover_the_former_mob_count() {
         String::new(),
         Default::default(),
     );
-    state.player_state.observations.actors = (1..=FORMER_MOBS as u64)
+    std::sync::Arc::make_mut(&mut state.player_state.observations).actors = (1..=FORMER_MOBS
+        as u64)
         .map(|runtime_id| observed_actor(runtime_id, false))
         .collect();
     let rows = state

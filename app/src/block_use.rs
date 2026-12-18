@@ -66,6 +66,7 @@ pub(crate) struct BlockUseContext<'w, 's> {
     physics: Option<Res<'w, client_interaction::movement::LocalPhysicsController>>,
     /// Dust from the local brush's strokes on blocks.
     brush_dust: bevy::prelude::MessageWriter<'w, crate::particles::LocalBrushDust>,
+    pulse: Option<Res<'w, crate::item_use::ModItemUsePolicy>>,
 }
 
 /// Drains physical interactions before physics, then evaluates the buffered held picks.

@@ -171,14 +171,14 @@ mod tests {
             attack_held: false,
             frame_seconds: 0.016,
         });
-        value.player_state.world = Some(crate::WorldObservation {
+        value.player_state.world = Some(std::sync::Arc::new(crate::WorldObservation {
             session: 1,
             dimension: 0,
             world: "fixture".into(),
             position: (0., 0., 0.),
             alive: true,
             runtime_id: 1,
-        });
+        }));
         value
     }
     #[test]
@@ -353,14 +353,14 @@ mod tests {
             terrain: true,
             ..Default::default()
         });
-        value.player_state.world = Some(crate::WorldObservation {
+        value.player_state.world = Some(std::sync::Arc::new(crate::WorldObservation {
             session: 7,
             dimension: 2,
             world: "fixture".into(),
             position: (0., 0., 0.),
             alive: true,
             runtime_id: 1,
-        });
+        }));
         value.read_region(query(0), None).unwrap().unwrap();
         for (session, dimension, delivered) in [(7, 2, true), (1, 2, false), (7, 0, false)] {
             sample(

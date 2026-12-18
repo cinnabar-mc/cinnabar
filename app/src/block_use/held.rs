@@ -126,9 +126,15 @@ pub(super) fn maintain_block_use(
     };
     let tick = state.tick.saturating_add(1);
     let clock = RepeatClock::for_state(context.time.elapsed(), &state, game_mode);
-    if context
-        .melee
-        .blocks_use_at(u64::try_from(clock.now.as_millis()).unwrap_or(u64::MAX))
+    let skip_use_delay = context
+        .pulse
+        .as_ref()
+        .is_some_and(|policy| policy.skip_use_delay);
+    runtime.set_skip_repeat_delay(skip_use_delay);
+    if !skip_use_delay
+        && context
+            .melee
+            .blocks_use_at(u64::try_from(clock.now.as_millis()).unwrap_or(u64::MAX))
     {
         runtime.clear_press();
         return;

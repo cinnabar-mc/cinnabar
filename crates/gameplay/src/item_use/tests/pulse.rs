@@ -318,3 +318,44 @@ fn a_rejected_chorus_fruit_use_starts_no_cooldown() {
     assert!(runtime.is_using());
     assert_eq!(runtime.cooldown_progress(cooldown, first.tick), 1.0);
 }
+
+/// Retained `skip_use_delay` eliminates air-use client rearm across rapid clicks and held repeats
+/// while continuing to allow at most one use per tick from the same hotbar slot.
+#[test]
+fn skip_use_delay_skips_rearm_until_disabled_while_keeping_single_use_per_tick() {
+    let mut runtime = ItemUseRuntime::default();
+    runtime.set_skip_use_delay(true);
+    let first = item_frame(1, true, stack(2, SNOWBALL, 16), "minecraft:snowball");
+    runtime.observe_press(true);
+    assert!(runtime.step(&first).swung.is_some());
+
+    let same_tick_retry = UseFrame {
+        now_millis: first.now_millis + 10,
+        ..first.clone()
+    };
+    runtime.observe_press(true);
+    assert_eq!(
+        runtime.press_drop_reason(&same_tick_retry),
+        Some("use_tick_already_admitted")
+    );
+    assert!(runtime.step(&same_tick_retry).packets.is_empty());
+
+    let next_tick = UseFrame {
+        tick: 2,
+        now_millis: first.now_millis + 50,
+        ..first.clone()
+    };
+    runtime.observe_press(true);
+    assert_eq!(runtime.press_drop_reason(&next_tick), None);
+    assert!(runtime.step(&next_tick).swung.is_some());
+
+    runtime.set_skip_use_delay(false);
+    let rearmed = UseFrame {
+        tick: 3,
+        now_millis: next_tick.now_millis + 50,
+        ..first
+    };
+    runtime.observe_press(true);
+    assert_eq!(runtime.press_drop_reason(&rearmed), Some("rearm_pending"));
+    assert!(runtime.step(&rearmed).packets.is_empty());
+}

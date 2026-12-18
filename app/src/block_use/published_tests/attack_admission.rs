@@ -298,7 +298,10 @@ fn attack_admission_uncached_actor_press_holds_native_item_use() {
         let (mut world, mut captured) = unpublished_attack_fixture(7.5);
         item_use_tests::hold_snowball(&mut world);
         if pulse {
-            world.insert_resource(crate::item_use::ModItemUsePolicy { pulse: true });
+            world.insert_resource(crate::item_use::ModItemUsePolicy {
+                pulse: true,
+                ..Default::default()
+            });
         }
         let mut router = crate::semantic_controls::SemanticInputRuntime::default();
         hold(&mut world, &mut router, Vec::new(), vec![1, 2]);

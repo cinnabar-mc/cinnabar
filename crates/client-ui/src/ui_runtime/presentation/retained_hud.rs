@@ -107,6 +107,23 @@ pub(super) struct ScoreboardOwnerNameAuthority {
 }
 
 impl UiPresentationRuntime {
+    /// Returns a cheap change key `(store_revision, owner_names_revision)` whenever a sidebar exists.
+    pub fn sidebar_revision(&self, runtime: &crate::ui_runtime::UiRuntime) -> Option<(u64, u64)> {
+        runtime
+            .scoreboards()
+            .projection_bounded(
+                DisplaySlot::Sidebar,
+                MAX_PRESENTED_SCOREBOARD_ROWS,
+                |owner| !matches!(owner, ScoreOwner::None),
+            )
+            .map(|_| {
+                (
+                    runtime.scoreboards().revision(),
+                    self.scoreboard_owner_names.revision(),
+                )
+            })
+    }
+
     /// Resolved sidebar in the same order and ownership projection used by the ordinary HUD.
     pub fn sidebar_snapshot(
         &mut self,

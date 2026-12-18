@@ -46,6 +46,7 @@ pub(super) fn clear_presentation(world: &mut World) {
     }
     if let Some(mut policy) = world.get_resource_mut::<crate::item_use::ModItemUsePolicy>() {
         policy.pulse = false;
+        policy.skip_use_delay = false;
     }
     if let Some(mut scene) = world.get_resource_mut::<render_scene::ModRenderScene>() {
         scene.clear();

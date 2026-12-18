@@ -129,9 +129,12 @@ impl Instance {
         }
         state.controls.bundle = panel_bundle.filter(|_| state.grants.controls);
         super::legacy_input::link(engine, component, &mut linker)?;
+        let observed_imports = super::imports::ObservedImports::from_component(engine, component);
         let pre = linker.instantiate_pre(component)?;
         exports::Exports::check(&pre)?;
-        Self::instantiate(pre, state)
+        let mut instance = Self::instantiate(pre, state)?;
+        instance.observed_imports = observed_imports;
+        Ok(instance)
     }
 
     /// Initializes a fresh store from admitted code and caller-selected host state.
@@ -154,6 +157,7 @@ impl Instance {
             world_entry: Default::default(),
             continuation: None,
             ui_generation: 0,
+            observed_imports: super::imports::ObservedImports::all(),
         })
     }
 

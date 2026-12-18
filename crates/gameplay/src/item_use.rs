@@ -175,6 +175,7 @@ pub struct ItemUseRuntime {
     reported_using_item: Option<bool>,
     session: Option<u64>,
     rearm_millis: Option<u64>,
+    skip_use_delay: bool,
     /// Cooldown category and the tick it ends.
     cooldowns: Vec<(client_world::UseCooldownCategory, u64)>,
     predicted: Option<PredictedStack>,
@@ -400,6 +401,11 @@ impl ItemUseRuntime {
     /// `observe_pulse` would have latched it; without a latched press nothing changes.
     pub fn mark_pulse(&mut self) {
         self.pending.pulse = self.pending.latched_press;
+    }
+
+    /// Configures whether the client's air-use rearm delay between rapid or held uses is skipped.
+    pub fn set_skip_use_delay(&mut self, skip: bool) {
+        self.skip_use_delay = skip;
     }
 
     /// Whether the latched press is a mod's use pulse.
@@ -794,16 +800,16 @@ impl ItemUseRuntime {
 
     /// A pulse cannot admit a second air use from the same slot on one tick.
     fn use_tick_already_admitted(&self, frame: &UseFrame, pulse: bool) -> bool {
-        pulse
+        (pulse || self.skip_use_delay)
             && frame
                 .selection
                 .as_ref()
                 .is_some_and(|selection| self.last_air_use == Some((frame.tick, selection.slot)))
     }
 
-    /// The client's use rearm delay after an air use, which only a pulse skips.
+    /// The client's use rearm delay after an air use, skipped by pulses or `skip_use_delay`.
     fn rearm_pending(&self, frame: &UseFrame, pulse: bool) -> bool {
-        !pulse
+        !(pulse || self.skip_use_delay)
             && self
                 .rearm_millis
                 .is_some_and(|rearm| frame.now_millis <= rearm)

@@ -31,7 +31,12 @@ pub(crate) fn press(
         {
             return false;
         }
-        if !pressed || context.melee.blocks_use_at(now) {
+        let skip_use_delay = context
+            .pulse
+            .as_ref()
+            .is_some_and(|policy| policy.skip_use_delay);
+        runtime.set_skip_repeat_delay(skip_use_delay);
+        if !pressed || (!skip_use_delay && context.melee.blocks_use_at(now)) {
             return true;
         }
         if !movement.accepts_block_interactions()
