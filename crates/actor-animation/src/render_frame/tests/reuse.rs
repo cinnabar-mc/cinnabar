@@ -302,3 +302,80 @@ fn unchanged_frames_replay_each_occurrence_of_a_side_effecting_expression() {
     assert_eq!(evaluation::take_expression_work().iter().sum::<usize>(), 0);
     assert_eq!(authored_state(&store), authored);
 }
+
+#[test]
+fn remote_animation_windows_expire_from_the_original_sample_and_respect_live_changes() {
+    let (mut store, mut actors) = moving_fixture();
+    let remote =
+        |store: &ActorAnimationStore, actors: &HashMap<u64, TestActor>, distance, alpha| {
+            let tracked = Snapshots(actors, 1);
+            let mut frame =
+                ActorRenderFrame::new(store, &tracked, [0.0; 2], [0.0, 0.0, distance], alpha);
+            frame.sample_remote_players(&[1]);
+            frame.layers_with_skin(1).unwrap().render[0].color[0]
+        };
+    for (distance, step) in [
+        (8.0, 0.05),
+        (20.0, 0.1),
+        (40.0, 0.2),
+        (60.0, 0.4),
+        (90.0, 0.45),
+    ] {
+        store.advance_tick(&actors, None, None, true, false, |_| {
+            ActorTickContext::default()
+        });
+        let first = 0.05;
+        assert_eq!(remote(&store, &actors, distance, first), first);
+        assert_eq!(remote(&store, &actors, distance, first + step), first);
+        let next = first + step * 2.0;
+        let expected = if distance > 80.0 { first } else { next };
+        assert_eq!(remote(&store, &actors, distance, next), expected);
+        assert_eq!(remote(&store, &actors, distance, 0.025), 0.025);
+        assert_eq!(remote(&store, &actors, distance, 1.0), 1.0);
+    }
+    assert_eq!(remote(&store, &actors, 90.0, 0.1), 0.1);
+    actors.get_mut(&1).unwrap().status.overlay_alpha = 0.5;
+    assert_eq!(remote(&store, &actors, 90.0, 0.2), 0.2);
+    actors.get_mut(&1).unwrap().status.overlay_alpha = 0.0;
+    store.advance_tick(&actors, None, None, true, false, |_| {
+        ActorTickContext::default()
+    });
+    assert_eq!(remote(&store, &actors, 90.0, 0.3), 0.3);
+    assert_eq!(remote(&store, &actors, 90.0, 0.4), 0.3);
+    let changed = Snapshots(&actors, 2);
+    let mut frame = ActorRenderFrame::new(&store, &changed, [0.0; 2], [0.0, 0.0, 90.0], 0.45);
+    frame.sample_remote_players(&[1]);
+    assert_eq!(frame.layers_with_skin(1).unwrap().render[0].color[0], 0.45);
+    assert_eq!(sample(&store, &actors[&1], 0.5)[0].color[0], 0.5);
+}
+
+#[test]
+fn remote_batch_keeps_local_riding_and_swinging_players_at_frame_rate() {
+    for (local, riding, swinging) in [
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
+        let (mut store, actors) = moving_fixture();
+        for tick in 0..3 {
+            if swinging && tick == 0 {
+                store.start_swing(1, 6, 6);
+            }
+            store.advance_tick(&actors, None, local.then_some(1), true, false, |_| {
+                ActorTickContext {
+                    is_local: local,
+                    is_local_player: local,
+                    is_riding: riding,
+                    ..Default::default()
+                }
+            });
+        }
+        let tracked = Snapshots(&actors, 1);
+        for alpha in [0.2, 0.25] {
+            let mut frame =
+                ActorRenderFrame::new(&store, &tracked, [0.0; 2], [0.0, 0.0, 90.0], alpha);
+            frame.sample_remote_players(&[1]);
+            assert_eq!(frame.layers_with_skin(1).unwrap().render[0].color[0], alpha);
+        }
+    }
+}

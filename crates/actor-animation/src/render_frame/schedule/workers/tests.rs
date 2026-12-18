@@ -9,6 +9,7 @@ fn samples<'a>(count: usize) -> Vec<Sample<'a>> {
     (1..=count)
         .map(|id| Sample {
             id: id as u64,
+            request: layers::Request::Layers,
             layers: None,
             used: 0,
         })

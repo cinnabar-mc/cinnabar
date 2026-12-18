@@ -8,16 +8,31 @@ const MIN_PARALLEL_SAMPLES: usize = 8;
 
 struct Sample<'a> {
     id: u64,
+    request: layers::Request,
     layers: Option<ActorRenderLayers<'a>>,
     used: usize,
 }
 
 impl<'a> ActorRenderFrame<'a> {
+    /// Reuses recent animation layers for ordinary remote players after visibility admission.
+    pub fn sample_remote_players(&mut self, runtime_ids: &[u64]) {
+        let actors = self.actors;
+        self.sample_batch(runtime_ids, |id| {
+            actors
+                .snapshot_revision(id)
+                .map_or(layers::Request::Layers, layers::Request::Remote)
+        });
+    }
+
     /// Samples the requested actors in order, sharing results with later frame consumers.
     /// Workers receive full actor allowances only when their whole run fits the frame budget;
     /// the remaining tail uses the serial allowance, including its exact exhaustion point.
     /// The caller runs unclaimed work and never waits for a helper that has not started.
     pub fn sample_ordered(&mut self, runtime_ids: &[u64]) {
+        self.sample_batch(runtime_ids, |_| layers::Request::Layers);
+    }
+
+    fn sample_batch(&mut self, runtime_ids: &[u64], request: impl Fn(u64) -> layers::Request) {
         if runtime_ids.len() < MIN_PARALLEL_SAMPLES
             || self.remaining_ops / MAX_MOLANG_OPS_PER_ACTOR_FRAME < MIN_PARALLEL_SAMPLES
             || rayon::current_num_threads() == 1
@@ -29,7 +44,7 @@ impl<'a> ActorRenderFrame<'a> {
                 < MIN_PARALLEL_SAMPLES
         {
             for &id in runtime_ids {
-                self.cached_layers(id);
+                self.cached_layers_for(id, request(id));
             }
             return;
         }
@@ -40,6 +55,7 @@ impl<'a> ActorRenderFrame<'a> {
                 entry.insert(None);
                 samples.push(Sample {
                     id,
+                    request: request(id),
                     layers: None,
                     used: 0,
                 });
@@ -77,7 +93,7 @@ impl<'a> ActorRenderFrame<'a> {
                         (self.camera_rotation, self.camera_position, self.alpha),
                         sample.id,
                         &mut self.remaining_ops,
-                        true,
+                        sample.request,
                     );
                 }
                 next = end;
