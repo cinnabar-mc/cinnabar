@@ -23,6 +23,19 @@ fn personal_craft_takes_planks_with_named_empty_registry_data() {
     let recipe = unique(&ledger, &catalog);
     assert_eq!(recipe.network_id(), expected.network_id());
     let request = ledger.begin_craft(&recipe, 1).unwrap();
+    assert!(matches!(
+        ledger.newest_request().unwrap().actions.as_slice(),
+        [
+            ..,
+            StackRequestAction::Consume { amount: 1, source },
+            StackRequestAction::Take { amount: 4, source: output, destination },
+        ] if source.container == StackRequestContainer::CraftingInput
+            && source.slot == 28
+            && source.stack_network_id == 101
+            && output.container == StackRequestContainer::CreatedOutput
+            && output.stack_network_id == request
+            && destination.container == StackRequestContainer::Cursor
+    ));
     assert!(ledger.pending_batch().unwrap().is_some());
     assert!(ledger.mark_transport_enqueued(10));
     respond(
