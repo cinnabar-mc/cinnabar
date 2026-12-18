@@ -682,15 +682,23 @@ pub(crate) fn normalize_item_registry(
             ItemDataItemVersion::None => ItemRegistryVersion::None,
             ItemDataItemVersion::Unknown(value) => ItemRegistryVersion::Unknown(value),
         };
-        let canonical_empty_component_data =
-            component_bytes == registry_properties::CANONICAL_EMPTY_COMPONENT_DATA;
+        let identifier: Arc<str> = Arc::from(item.item_name.to_string_lossy());
+        let canonical_empty_component_data = component_bytes
+            == registry_properties::CANONICAL_EMPTY_COMPONENT_DATA
+            || (!item.is_component_based
+                && version == ItemRegistryVersion::None
+                && registry_properties::is_named_empty_compound(
+                    &component_bytes,
+                    item.item_name.as_bytes(),
+                )
+                && crate::vanilla_item_capacity(&identifier, 0).is_some());
         let negotiated_max_stack_size = if matches!(version, ItemRegistryVersion::Unknown(_)) {
             None
         } else {
             registry_properties::negotiated_max_stack_size(&component_bytes)
         };
         let entry = ItemRegistryEntry {
-            identifier: Arc::from(item.item_name.to_string_lossy()),
+            identifier,
             network_id,
             component_based: item.is_component_based,
             version,
