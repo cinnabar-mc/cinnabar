@@ -14,8 +14,8 @@ use bevy::{
     window::{CursorMoved, CursorOptions, Ime, PrimaryWindow, WindowEvent, WindowFocused},
 };
 use developer_control::{
-    input::{Control, InputPlan, MouseButton as ControlButton, yaw_difference},
-    protocol::{InputCommand, Look, Pointer, Wheel, WheelUnit},
+    input::{Control, InputPlan, MouseButton as ControlButton, look_at_angles, yaw_difference},
+    protocol::{InputCommand, Look, LookAt, Pointer, Wheel, WheelUnit},
 };
 use semantic_input::PhysicalControl;
 use serde_json::{Value, json};
@@ -139,6 +139,46 @@ pub(super) fn apply(world: &mut World, command: &InputCommand) -> Result<Value, 
         menu.set_transient_toggles(true);
     }
     Ok(json!({ "driven": true, "held": held }))
+}
+
+/// Resolves an actor id or world position into Bedrock angles, then turns the player's view
+/// through the same input path raw `look` uses.
+pub(super) fn look_at(world: &mut World, aim: &LookAt) -> Result<Value, String> {
+    let eye = world
+        .get_resource::<LocalViewPose>()
+        .map(|view| view.eye_translation().to_array())
+        .ok_or("look_at needs a local view pose")?;
+    let target = match (aim.unique_id, aim.position) {
+        (Some(id), None) => {
+            let stream = world
+                .get_resource::<crate::runtime::world::ClientWorld>()
+                .and_then(|world| world.stream.as_ref())
+                .ok_or("look_at by unique_id needs an active world")?;
+            stream
+                .authority()
+                .remote_actors()
+                .find(|actor| actor.unique_id == id)
+                .map(|actor| actor.position)
+                .ok_or_else(|| format!("actor {id} is not tracked"))?
+        }
+        (None, Some(position)) => position,
+        _ => return Err("look_at needs exactly one of unique_id or position".into()),
+    };
+    let mut look = look_at_angles(eye, target)?;
+    look.frames = aim.frames;
+    let applied = apply(
+        world,
+        &InputCommand {
+            look: Some(look),
+            ..Default::default()
+        },
+    )?;
+    Ok(json!({
+        "driven": applied["driven"],
+        "eye": eye,
+        "target": target,
+        "view_angles_bedrock_degrees": { "yaw": look.yaw, "pitch": look.pitch },
+    }))
 }
 
 impl Driver {

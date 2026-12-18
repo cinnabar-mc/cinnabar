@@ -136,6 +136,34 @@ pub fn command(
             let Crash { kind } = parse(arguments, "crash")?;
             (Command::Crash { kind }, CALL_TIMEOUT)
         }
+        "look_at" => {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Aim {
+                unique_id: Option<i64>,
+                position: Option<[f32; 3]>,
+                #[serde(default)]
+                frames: u32,
+            }
+            let aim: Aim = parse(arguments, "look_at")?;
+            if aim.unique_id.is_some() == aim.position.is_some() {
+                return Err("look_at needs exactly one of unique_id or position".into());
+            }
+            if aim
+                .position
+                .is_some_and(|point| !point.into_iter().all(f32::is_finite))
+            {
+                return Err("look_at position must be finite".into());
+            }
+            (
+                Command::LookAt(developer_control::protocol::LookAt {
+                    unique_id: aim.unique_id,
+                    position: aim.position,
+                    frames: aim.frames,
+                }),
+                CALL_TIMEOUT,
+            )
+        }
         "state" => (Command::State, CALL_TIMEOUT),
         "sign_in_fixture" => {
             #[derive(serde::Deserialize)]

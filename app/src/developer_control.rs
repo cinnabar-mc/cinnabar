@@ -136,6 +136,7 @@ fn dispatch_pending(world: &mut World, pending: Vec<Pending>) {
             } => connect(world, address, auth_cache),
             Command::Disconnect => disconnect(world),
             Command::Input(command) => input::apply(world, &command),
+            Command::LookAt(command) => input::look_at(world, &command),
             Command::ImportSkin { path } => {
                 if let Some(mut menu) = world.get_resource_mut::<client_shell::menu::MenuRuntime>()
                 {

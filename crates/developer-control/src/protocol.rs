@@ -7,7 +7,9 @@ use serde_json::Value;
 
 use crate::{camera::CameraPath, recorder::Codec};
 
-/// Bedrock view angles in degrees: yaw 0 faces +Z (south), pitch 90 looks straight down.
+/// Bedrock view angles in degrees: yaw 0 faces +Z (south), yaw 90 faces -X (west),
+/// pitch positive looks down and negative up (clamped to ±89.9). The sign is authoritative
+/// on the wire and in `state.rotation`; it is not the additive picture tilt in `view_tilt`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Look {
     pub yaw: f32,
@@ -18,6 +20,52 @@ pub struct Look {
     /// Frames to turn over; zero snaps.
     #[serde(default)]
     pub frames: u32,
+}
+
+/// A target to aim at, so callers never supply a pitch sign. Exactly one selector is set.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct LookAt {
+    /// Unique id of a tracked actor reported by the state snapshot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unique_id: Option<i64>,
+    /// Absolute world target `[x, y, z]`, used when no actor id is given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<[f32; 3]>,
+    /// Frames to turn over; zero snaps.
+    #[serde(default)]
+    pub frames: u32,
+}
+
+impl<'de> Deserialize<'de> for LookAt {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire {
+            #[serde(default)]
+            unique_id: Option<i64>,
+            #[serde(default)]
+            position: Option<[f32; 3]>,
+            #[serde(default)]
+            frames: u32,
+        }
+        let wire = Wire::deserialize(deserializer)?;
+        if wire.unique_id.is_some() == wire.position.is_some() {
+            return Err(serde::de::Error::custom(
+                "look_at needs exactly one of unique_id or position",
+            ));
+        }
+        if wire
+            .position
+            .is_some_and(|point| !point.into_iter().all(f32::is_finite))
+        {
+            return Err(serde::de::Error::custom("look_at position must be finite"));
+        }
+        Ok(Self {
+            unique_id: wire.unique_id,
+            position: wire.position,
+            frames: wire.frames,
+        })
+    }
 }
 
 /// Held movement: each axis in -1..=1 holds the bound key for that direction.
@@ -249,6 +297,8 @@ pub enum Command {
     },
     Disconnect,
     Input(InputCommand),
+    /// Aims at an actor id or world coordinate; the client resolves the Bedrock angles.
+    LookAt(LookAt),
     /// Imports a skin image or pack through the same path as the Dressing Room file picker.
     ImportSkin {
         path: PathBuf,

@@ -263,3 +263,40 @@ fn inventory_clicks_round_trip_through_the_request_line() {
     assert_eq!(request.id, json!(7));
     assert_eq!(request.command().unwrap(), command);
 }
+
+#[test]
+fn look_at_parses_from_wire_by_unique_id_and_coordinates() {
+    let by_id = serde_json::to_value(
+        parse(json!({ "cmd": "look_at", "unique_id": -42, "frames": 10 })).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(by_id["cmd"], "look_at");
+    assert_eq!(by_id["unique_id"], -42);
+    assert_eq!(by_id["frames"], 10);
+    assert!(by_id.get("yaw").is_none() && by_id.get("pitch").is_none());
+    let by_position = serde_json::to_value(
+        parse(json!({ "cmd": "look_at", "position": [1.5, 64.0, -8.0] })).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(by_position["position"], json!([1.5, 64.0, -8.0]));
+    assert!(parse(json!({ "cmd": "look_at" })).is_err());
+    assert!(parse(json!({ "cmd": "look_at", "unique_id": 1, "position": [0, 0, 0] })).is_err());
+    assert!(parse(json!({ "cmd": "look_at", "position": [0, 0] })).is_err());
+    assert!(parse(json!({ "cmd": "look_at", "unique_id": 1, "yaw": 30, "pitch": -10 })).is_err());
+}
+
+#[test]
+fn raw_look_wire_form_keeps_bedrock_pitch_sign() {
+    let Command::Input(input) = parse(json!({
+        "cmd": "input", "look": { "yaw": 90, "pitch": 60, "frames": 0 }
+    }))
+    .unwrap() else {
+        panic!("not input");
+    };
+    let look = input.look.unwrap();
+    assert_eq!(look.yaw, 90.0);
+    assert_eq!(look.pitch, 60.0);
+    assert!(!look.relative);
+    // An independent convention check: Bedrock pitch+ points the forward vector down.
+    assert!(-(look.pitch.to_radians().sin()) < 0.0);
+}
