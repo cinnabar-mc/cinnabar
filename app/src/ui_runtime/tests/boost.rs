@@ -203,9 +203,9 @@ fn an_opaque_server_form_cancels_sampling_and_restores_the_baseline() {
     measure(&mut app, |app| profile(app) != original);
     assert!(matches!(view(&app).status, Status::Sampling { .. }));
 
-    let screen_settings = {
-        let mut presentation = app.world_mut().resource_mut::<UiPresentationResource>();
-        presentation.set_server_ui_pack(&ServerUiPack {
+    app.world_mut()
+        .resource_mut::<UiPresentationResource>()
+        .set_server_ui_pack(&ServerUiPack {
             ui_layers: vec![vec![
                 (
                     "ui/_ui_defs.json".into(),
@@ -218,11 +218,11 @@ fn an_opaque_server_form_cancels_sampling_and_restores_the_baseline() {
             ]],
             ..Default::default()
         });
-        presentation.screen_settings()
-    };
     app.world_mut()
         .resource_scope(|world, mut runtime: Mut<UiRuntimeResource>| {
-            runtime.set_screen_settings(screen_settings);
+            world
+                .resource::<UiPresentationResource>()
+                .publish_scene_inputs(&mut runtime);
             runtime
                 .apply(
                     &mut world.resource_mut::<PlayerRuntime>(),
