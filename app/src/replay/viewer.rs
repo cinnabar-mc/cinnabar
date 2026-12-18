@@ -22,6 +22,9 @@ use render_scene::{
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use world::{MeshNeighbourhood, SubChunk, SubChunkKey};
 
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+mod export;
+
 const KEYFRAME_LIMIT: usize = 128;
 const SEEK_STEP: Duration = Duration::from_secs(1);
 const CAMERA_SPEED: f32 = 12.0;
@@ -37,6 +40,7 @@ pub(crate) struct ReplayCamera;
 struct TerrainUpload {
     pending: Option<TerrainMesh>,
     meshes: crossbeam_channel::Receiver<TerrainMesh>,
+    complete: bool,
 }
 
 #[derive(Resource)]
@@ -49,6 +53,8 @@ struct Playback {
     path: BTreeMap<Duration, Pose>,
     sky_ticks: u32,
     weather: [f32; 2],
+    exporting: bool,
+    export_status: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -62,6 +68,8 @@ pub(crate) fn install(
     app: &mut App,
     path: &std::path::Path,
     assets: Arc<RuntimeAssets>,
+    video_directory: std::path::PathBuf,
+    export_request: Option<crate::args::ReplayVideoFormat>,
 ) -> Result<()> {
     let mut clip = Clip::open(path).context("open local replay")?;
     ensure!(
@@ -101,6 +109,7 @@ pub(crate) fn install(
     app.insert_resource(TerrainUpload {
         pending: None,
         meshes,
+        complete: false,
     })
     .insert_resource(Playback {
         at: Duration::ZERO,
@@ -110,14 +119,20 @@ pub(crate) fn install(
         path: BTreeMap::new(),
         sky_ticks: clip.sky_ticks,
         weather: clip.weather,
+        exporting: false,
+        export_status: None,
         clip,
     })
     .add_systems(Startup, spawn_camera)
     .add_systems(Update, upload_terrain.before(ChunkRenderApplySet))
     .add_systems(
         Update,
-        (update_playback, update_shader, window_status).chain(),
+        (update_playback, update_sky, update_shader, window_status).chain(),
     );
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    export::install(app, video_directory, export_request);
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    let _ = (video_directory, export_request);
     Ok(())
 }
 
@@ -182,13 +197,20 @@ fn upload_terrain(
     mut queue: ResMut<ChunkRenderQueue>,
     camera: Single<&Transform, With<ReplayCamera>>,
 ) {
+    if upload.complete {
+        return;
+    }
     for _ in 0..MESHES_PER_FRAME {
-        let Some((key, mesh)) = upload
-            .pending
-            .take()
-            .or_else(|| upload.meshes.try_recv().ok())
-        else {
-            break;
+        let (key, mesh) = match upload.pending.take() {
+            Some(mesh) => mesh,
+            None => match upload.meshes.try_recv() {
+                Ok(mesh) => mesh,
+                Err(crossbeam_channel::TryRecvError::Empty) => break,
+                Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                    upload.complete = true;
+                    break;
+                }
+            },
         };
         let priority = ChunkUploadPriority::from_camera(key, camera.translation);
         if let Err(mesh) = queue.try_insert(key, mesh, priority) {
@@ -215,6 +237,14 @@ impl Playback {
             _ => self.clip.pose_at(self.at),
         }
     }
+
+    fn apply_camera(&self, camera: &mut Transform) {
+        match self.camera {
+            CameraSource::Recorded => *camera = self.clip.pose_at(self.at).transform(),
+            CameraSource::Keyframes => *camera = self.path_pose().transform(),
+            CameraSource::Free => {}
+        }
+    }
 }
 
 fn update_playback(
@@ -224,8 +254,11 @@ fn update_playback(
     mouse: Res<ButtonInput<MouseButton>>,
     motion: Res<AccumulatedMouseMotion>,
     time: Res<Time<Real>>,
-    (mut atmosphere, mut lighting): (ResMut<AtmosphereFrame>, ResMut<WorldLighting>),
 ) {
+    if playback.exporting {
+        playback.apply_camera(&mut camera);
+        return;
+    }
     if input.just_pressed(KeyCode::Space) {
         if playback.at == playback.clip.duration() {
             playback.seek(Duration::ZERO);
@@ -289,10 +322,9 @@ fn update_playback(
     if input.just_pressed(KeyCode::Delete) {
         playback.path.remove(&at);
     }
-    match playback.camera {
-        CameraSource::Recorded => **camera = playback.clip.pose_at(playback.at).transform(),
-        CameraSource::Keyframes => **camera = playback.path_pose().transform(),
-        CameraSource::Free => move_camera(&mut camera, &input, &mouse, &motion, time.delta_secs()),
+    playback.apply_camera(&mut camera);
+    if playback.camera == CameraSource::Free {
+        move_camera(&mut camera, &input, &mouse, &motion, time.delta_secs());
     }
     if input.just_pressed(KeyCode::KeyK)
         && (playback.path.len() < KEYFRAME_LIMIT || playback.path.contains_key(&at))
@@ -305,6 +337,13 @@ fn update_playback(
             },
         );
     }
+}
+
+fn update_sky(
+    playback: Res<Playback>,
+    mut atmosphere: ResMut<AtmosphereFrame>,
+    mut lighting: ResMut<WorldLighting>,
+) {
     let sky = AtmosphereFrame::from_bedrock_time(
         f64::from(playback.sky_ticks),
         playback.weather[0],
@@ -363,7 +402,7 @@ fn update_shader(
     let (Some(status), Some(mut uniforms)) = shader else {
         return;
     };
-    if input.just_pressed(KeyCode::KeyG) {
+    if !playback.exporting && input.just_pressed(KeyCode::KeyG) {
         *disabled = !*disabled;
     }
     let (entity, showing) = *camera;
@@ -399,7 +438,7 @@ fn window_status(playback: Res<Playback>, mut window: Single<&mut Window, With<P
     } else {
         "Paused"
     };
-    let title = format!(
+    let mut title = format!(
         "{} Replay | {playing} {:.1}/{:.1}s | {}× | {mode} | {} keys",
         launcher::PRODUCT_NAME,
         playback.at.as_secs_f32(),
@@ -407,6 +446,10 @@ fn window_status(playback: Res<Playback>, mut window: Single<&mut Window, With<P
         SPEEDS[playback.speed],
         playback.path.len(),
     );
+    if let Some(status) = &playback.export_status {
+        title.push_str(" | ");
+        title.push_str(status);
+    }
     if window.title != title {
         window.title = title;
     }

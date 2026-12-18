@@ -58,7 +58,13 @@ pub(super) fn run(args: &ClientArgs, path: &Path) -> Result<()> {
     };
     let mut app = App::new();
     crate::thread_budget::ThreadBudget::configure_global_rayon();
-    crate::replay::viewer::install(&mut app, path, Arc::clone(&assets.runtime))?;
+    crate::replay::viewer::install(
+        &mut app,
+        path,
+        Arc::clone(&assets.runtime),
+        layout.user_data_root.join(crate::replay::DIRECTORY),
+        args.replay_export,
+    )?;
     logging::add_default_plugins(
         &mut app,
         DefaultPlugins

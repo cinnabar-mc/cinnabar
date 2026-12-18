@@ -16,7 +16,7 @@ use std::{
 };
 
 use crossbeam_channel::{Receiver, Sender, TrySendError};
-use serde::{Deserialize, Serialize};
+use video_encode::{Codec, PixelLayout, find_ffmpeg, raw_video_arguments};
 
 /// Captures buffered ahead of the encoder; beyond this, [`FrameSink::try_push`] refuses.
 const QUEUE_FRAMES: usize = 8;
@@ -25,30 +25,6 @@ const QUEUE_FRAMES: usize = 8;
 /// most a few frames out of order, so a frame still missing past this window was lost (an
 /// unserved readback, or a real-time capture dropped while the encoder was behind).
 const REORDER_FRAMES: usize = 8;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Codec {
-    #[default]
-    H264,
-    Hevc,
-}
-
-/// Byte order of a captured 8-bit, 4-channel frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PixelLayout {
-    Rgba,
-    Bgra,
-}
-
-impl PixelLayout {
-    fn ffmpeg_name(self) -> &'static str {
-        match self {
-            Self::Rgba => "rgba",
-            Self::Bgra => "bgra",
-        }
-    }
-}
 
 /// One tightly packed capture filling video slots `index..index + copies`; `index` (from zero)
 /// orders out-of-order GPU readbacks. Real-time pacing repeats a slow frame through `copies`,
@@ -67,53 +43,6 @@ pub struct VideoSettings {
     pub path: PathBuf,
     pub fps: u32,
     pub codec: Codec,
-}
-
-/// Locates `ffmpeg` on PATH.
-pub fn find_ffmpeg() -> Result<PathBuf, String> {
-    let name = if cfg!(windows) {
-        "ffmpeg.exe"
-    } else {
-        "ffmpeg"
-    };
-    std::env::var_os("PATH")
-        .iter()
-        .flat_map(std::env::split_paths)
-        .map(|dir| dir.join(name))
-        .find(|candidate| candidate.is_file())
-        .ok_or_else(|| {
-            "ffmpeg was not found on PATH; install it (e.g. `brew install ffmpeg`) to record video"
-                .to_owned()
-        })
-}
-
-/// Encoder arguments for raw frames of `size` and `layout` on stdin at a constant rate.
-pub fn ffmpeg_arguments(
-    settings: &VideoSettings,
-    size: [u32; 2],
-    layout: PixelLayout,
-    output: &Path,
-) -> Vec<String> {
-    let [width, height] = size;
-    let mut args: Vec<String> = ["-hide_banner", "-loglevel", "error", "-y"]
-        .map(str::to_owned)
-        .into();
-    args.extend(["-f", "rawvideo", "-pix_fmt", layout.ffmpeg_name()].map(str::to_owned));
-    args.extend(["-video_size".to_owned(), format!("{width}x{height}")]);
-    args.extend(["-framerate".to_owned(), settings.fps.to_string()]);
-    args.extend(["-i", "-"].map(str::to_owned));
-    let codec: &[&str] = match settings.codec {
-        Codec::H264 => &["-c:v", "libx264", "-preset", "medium", "-crf", "16"],
-        Codec::Hevc => &[
-            "-c:v", "libx265", "-preset", "medium", "-crf", "18", "-tag:v", "hvc1",
-        ],
-    };
-    args.extend(codec.iter().map(|arg| (*arg).to_owned()));
-    // yuv420p needs even dimensions; crop a trailing odd row or column.
-    args.extend(["-vf", "crop=trunc(iw/2)*2:trunc(ih/2)*2"].map(str::to_owned));
-    args.extend(["-pix_fmt", "yuv420p", "-movflags", "+faststart"].map(str::to_owned));
-    args.push(output.display().to_string());
-    args
 }
 
 /// Arguments that copy `video` and encode `audio` to AAC into `output`.
@@ -307,7 +236,13 @@ fn encode(
     };
     let (size, layout) = (first.size, first.layout);
     let mut child = Command::new(ffmpeg)
-        .args(ffmpeg_arguments(settings, size, layout, &settings.path))
+        .args(raw_video_arguments(
+            settings.codec,
+            settings.fps,
+            size,
+            layout,
+        ))
+        .arg(&settings.path)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::inherit())
@@ -688,11 +623,16 @@ mod tests {
             fps: 60,
             codec: Codec::Hevc,
         };
-        let args = ffmpeg_arguments(&settings, [1920, 1080], PixelLayout::Bgra, &settings.path);
+        let args = raw_video_arguments(
+            settings.codec,
+            settings.fps,
+            [1920, 1080],
+            PixelLayout::Bgra,
+        );
         let joined = args.join(" ");
         assert!(joined.contains("-pix_fmt bgra -video_size 1920x1080 -framerate 60 -i -"));
         assert!(joined.contains("libx265"));
-        assert_eq!(args.last().unwrap(), "clip.mp4");
+        assert!(joined.contains("-pix_fmt yuv420p -movflags +faststart"));
         let mux = mux_arguments(Path::new("v.mp4"), Path::new("a.wav"), Path::new("o.mp4"));
         assert!(mux.join(" ").contains("-c:v copy -c:a aac"));
     }

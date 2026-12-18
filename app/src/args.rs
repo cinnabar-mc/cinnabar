@@ -21,6 +21,7 @@ Options:
   --assets <PATH>              Compiled vanilla asset blob
   --record-replays             Keep a 30-second camera history. Press F9 to save a replay
   --replay <PATH>              Open a saved replay in the offline viewer
+  --replay-export <landscape|portrait>  Export a replay to MP4 and exit (desktop)
   --display-name <NAME>        Offline display name (default: ",
     launcher::product_name!(),
     ")
@@ -64,6 +65,12 @@ pub enum EvidenceTarget {
     Lbsg,
     Zeno,
     Venity,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplayVideoFormat {
+    Landscape,
+    Portrait,
 }
 
 impl EvidenceTarget {
@@ -111,6 +118,7 @@ pub struct ClientArgs {
     pub import_packs: Vec<PathBuf>,
     pub record_replays: bool,
     pub replay: Option<PathBuf>,
+    pub replay_export: Option<ReplayVideoFormat>,
     pub display_name: String,
     pub acceptance_seconds: Option<u64>,
     pub metrics_out: Option<PathBuf>,
@@ -162,6 +170,7 @@ impl Default for ClientArgs {
             import_packs: Vec::new(),
             record_replays: false,
             replay: None,
+            replay_export: None,
             display_name: launcher::PRODUCT_NAME.to_owned(),
             acceptance_seconds: None,
             metrics_out: None,
@@ -200,6 +209,12 @@ pub enum ParseOutcome {
 pub enum ArgsError {
     #[error("--replay cannot be combined with a connection, pack import or background recording")]
     ConflictingReplayMode,
+
+    #[error("--replay-export requires a replay file and a desktop client")]
+    ReplayExportRequiresDesktopReplay,
+
+    #[error("--replay-export must be landscape or portrait, got {0:?}")]
+    InvalidReplayVideoFormat(String),
 
     #[error(
         "acceptance and evidence options require the app's `acceptance` feature; rebuild without --no-default-features or enable --features acceptance"
@@ -278,6 +293,16 @@ impl ClientArgs {
         {
             return Err(ArgsError::ConflictingReplayMode);
         }
+        if self.replay_export.is_some()
+            && (self.replay.is_none()
+                || !cfg!(any(
+                    target_os = "linux",
+                    target_os = "macos",
+                    target_os = "windows"
+                )))
+        {
+            return Err(ArgsError::ReplayExportRequiresDesktopReplay);
+        }
         Ok(())
     }
 
@@ -343,6 +368,18 @@ impl ClientArgs {
                 Some("--record-replays") => parsed.record_replays = true,
                 Some("--replay") => {
                     parsed.replay = Some(PathBuf::from(next_value(&mut arguments, "--replay")?));
+                }
+                Some("--replay-export") => {
+                    let value = next_value(&mut arguments, "--replay-export")?;
+                    parsed.replay_export = Some(match value.to_str() {
+                        Some("landscape") => ReplayVideoFormat::Landscape,
+                        Some("portrait") => ReplayVideoFormat::Portrait,
+                        _ => {
+                            return Err(ArgsError::InvalidReplayVideoFormat(
+                                value.to_string_lossy().into_owned(),
+                            ));
+                        }
+                    });
                 }
                 Some("--auto-fly") => parsed.auto_fly = true,
                 Some("--freecam") => parsed.freecam = true,

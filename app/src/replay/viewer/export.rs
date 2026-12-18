@@ -1,0 +1,243 @@
+mod encoder;
+
+use super::{Playback, ReplayCamera, SPEEDS, TerrainUpload, update_playback, upload_terrain};
+use crate::args::ReplayVideoFormat;
+use bevy::{
+    camera::RenderTarget,
+    prelude::{
+        App, AppExit, Assets, ButtonInput, Commands, Entity, Image, IntoScheduleConfigs, KeyCode,
+        MessageWriter, On, Res, ResMut, Resource, Single, Time, Update, With,
+    },
+    render::{
+        render_resource::TextureUsages,
+        view::screenshot::{Screenshot, ScreenshotCaptured},
+    },
+    time::Real,
+};
+use encoder::{Encoder, Progress};
+use render_scene::{ChunkRenderQueue, SCENE_COLOR_FORMAT, shaderpack::ShaderPackStatus};
+use std::{path::PathBuf, time::Duration};
+
+const FPS: u32 = 30;
+const LANDSCAPE: [u32; 2] = [1280, 720];
+const TIMEOUT: Duration = Duration::from_secs(30);
+
+#[derive(Resource)]
+struct VideoExport {
+    directory: PathBuf,
+    automatic: bool,
+    request: Option<ReplayVideoFormat>,
+    run: Option<ExportRun>,
+}
+
+struct ExportRun {
+    encoder: Encoder,
+    target: bevy::prelude::Handle<Image>,
+    previous: RenderTarget,
+    saved_playhead: Duration,
+    saved_playing: bool,
+    step: f64,
+    count: u32,
+    captured: u32,
+    capture: Option<Entity>,
+    last_progress: Duration,
+}
+
+pub(super) fn install(app: &mut App, directory: PathBuf, request: Option<ReplayVideoFormat>) {
+    app.insert_resource(VideoExport {
+        directory,
+        automatic: request.is_some(),
+        request,
+        run: None,
+    })
+    .add_systems(
+        Update,
+        advance.after(upload_terrain).before(update_playback),
+    );
+}
+
+fn advance(
+    mut commands: Commands,
+    mut export: ResMut<VideoExport>,
+    mut playback: ResMut<Playback>,
+    mut target: Single<&mut RenderTarget, With<ReplayCamera>>,
+    mut images: ResMut<Assets<Image>>,
+    input: Res<ButtonInput<KeyCode>>,
+    time: Res<Time<Real>>,
+    (terrain, queue, shader): (
+        Res<TerrainUpload>,
+        Res<ChunkRenderQueue>,
+        Option<Res<ShaderPackStatus>>,
+    ),
+    mut exit: MessageWriter<AppExit>,
+) {
+    let now = time.elapsed();
+    if let Some(run) = export.run.as_mut() {
+        let result = if input.just_pressed(KeyCode::Escape) && run.captured < run.count {
+            Some(Err("Video export cancelled".into()))
+        } else {
+            run.advance(&mut commands, &mut playback, now)
+        };
+        let Some(result) = result else { return };
+        let run = export.run.take().expect("export in progress");
+        if let Some(entity) = run.capture {
+            commands.entity(entity).try_despawn();
+        }
+        **target = run.previous;
+        images.remove(run.target.id());
+        playback.exporting = false;
+        playback.at = run.saved_playhead;
+        playback.playing = run.saved_playing;
+        report(result, &mut playback, export.automatic, &mut exit);
+        return;
+    }
+    if !export.automatic && input.just_pressed(KeyCode::KeyV) {
+        let portrait = input.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+        export.request = Some(if portrait {
+            ReplayVideoFormat::Portrait
+        } else {
+            ReplayVideoFormat::Landscape
+        });
+    }
+    let Some(format) = export.request else { return };
+    if !terrain.complete
+        || queue.pending_len() != 0
+        || shader.as_deref().is_some_and(|status| {
+            matches!(
+                status,
+                ShaderPackStatus::Idle | ShaderPackStatus::Loading(_)
+            )
+        })
+    {
+        playback.export_status = Some("Preparing replay video".into());
+        return;
+    }
+    export.request = None;
+    if export.automatic
+        && let Some(ShaderPackStatus::Failed { reason, .. }) = shader.as_deref()
+    {
+        report(Err(reason.clone()), &mut playback, true, &mut exit);
+        return;
+    }
+    let size = match format {
+        ReplayVideoFormat::Landscape => LANDSCAPE,
+        ReplayVideoFormat::Portrait => [LANDSCAPE[1], LANDSCAPE[0]],
+    };
+    let step = f64::from(SPEEDS[playback.speed]) / f64::from(FPS);
+    let count = frame_count(playback.clip.duration(), step);
+    let encoder = match Encoder::start(&export.directory, size, count) {
+        Ok(encoder) => encoder,
+        Err(error) => {
+            report(Err(error), &mut playback, export.automatic, &mut exit);
+            return;
+        }
+    };
+    let mut image = Image::new_target_texture(size[0], size[1], SCENE_COLOR_FORMAT, None);
+    image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
+    let image = images.add(image);
+    let previous = std::mem::replace(&mut **target, RenderTarget::Image(image.clone().into()));
+    export.run = Some(ExportRun {
+        encoder,
+        target: image,
+        previous,
+        saved_playhead: playback.at,
+        saved_playing: playback.playing,
+        step,
+        count,
+        captured: 0,
+        capture: None,
+        last_progress: now,
+    });
+    playback.exporting = true;
+    playback.at = Duration::ZERO;
+    playback.export_status = Some(format!("Exporting video 0/{count}"));
+}
+
+impl ExportRun {
+    fn advance(
+        &mut self,
+        commands: &mut Commands,
+        playback: &mut Playback,
+        now: Duration,
+    ) -> Option<Result<PathBuf, String>> {
+        match self.encoder.progress.try_recv() {
+            Ok(Progress::Finished(result)) => return Some(result),
+            Ok(Progress::Written) => {
+                self.capture = None;
+                self.captured += 1;
+                self.last_progress = now;
+                playback.export_status =
+                    Some(format!("Exporting video {}/{}", self.captured, self.count));
+            }
+            Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                return Some(Err("The video encoder stopped unexpectedly".into()));
+            }
+            Err(crossbeam_channel::TryRecvError::Empty) => {}
+        }
+        if now.saturating_sub(self.last_progress) > TIMEOUT {
+            return Some(Err("The video export stopped making progress".into()));
+        }
+        if self.capture.is_none() && self.captured < self.count {
+            playback.at = Duration::from_secs_f64(f64::from(self.captured) * self.step);
+            let send = self.encoder.frames.clone();
+            let entity = commands
+                .spawn(Screenshot::image(self.target.clone()))
+                .observe(move |capture: On<ScreenshotCaptured>| {
+                    let image = &capture.image;
+                    let data = if image.texture_descriptor.format == SCENE_COLOR_FORMAT {
+                        image
+                            .data
+                            .clone()
+                            .ok_or_else(|| "The replay frame was empty".into())
+                    } else {
+                        Err("The replay frame had an unsupported format".into())
+                    };
+                    let _ = send.try_send(data);
+                })
+                .id();
+            self.capture = Some(entity);
+        }
+        None
+    }
+}
+
+fn frame_count(duration: Duration, step: f64) -> u32 {
+    (duration.as_secs_f64() / step).ceil().max(1.0) as u32
+}
+
+fn report(
+    result: Result<PathBuf, String>,
+    playback: &mut Playback,
+    automatic: bool,
+    exit: &mut MessageWriter<AppExit>,
+) {
+    let status = match result {
+        Ok(path) => {
+            bevy::log::info!("Exported replay video to {}", path.display());
+            playback.export_status = Some(format!("Video saved to {}", path.display()));
+            AppExit::Success
+        }
+        Err(error) => {
+            bevy::log::error!("Replay video: {error}");
+            playback.export_status = Some(error);
+            AppExit::error()
+        }
+    };
+    if automatic {
+        exit.write(status);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn export_uses_a_frame_for_each_constant_rate_sample_before_the_end() {
+        let quarter_speed = 0.25 / f64::from(FPS);
+        let normal_speed = 1.0 / f64::from(FPS);
+        assert_eq!(frame_count(Duration::ZERO, normal_speed), 1);
+        assert_eq!(frame_count(Duration::from_millis(101), normal_speed), 4);
+        assert_eq!(frame_count(Duration::from_secs(30), quarter_speed), 3600);
+    }
+}

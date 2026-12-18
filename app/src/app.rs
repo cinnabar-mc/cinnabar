@@ -326,7 +326,7 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     let layout = InstallLayout::discover().context("resolve install and user runtime layout")?;
     let replay_directory = args
         .record_replays
-        .then(|| layout.user_data_root.join("replays"));
+        .then(|| layout.user_data_root.join(crate::replay::DIRECTORY));
     let global_pack_root = layout.global_resource_packs_dir();
     let minecraft_import_config_root = layout.user_config_root.clone();
     pack_runtime::compile_cache::set_compile_cache_dir(layout.compiled_pack_cache_dir());

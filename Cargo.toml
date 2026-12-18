@@ -41,6 +41,7 @@ members = [
     "examples/dragonfly-extension/client",
     "crates/input",
     "crates/developer-control",
+    "crates/video-encode",
     "crates/json-ui",
     "crates/oreui",
     "crates/meshing",

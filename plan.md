@@ -71,9 +71,10 @@ closes no gate and provides no new runtime or performance evidence.
 The desktop preview captures a rolling camera timeline and nearby terrain at
 save time. The separate offline viewer supports free flight, seeking, playback
 speed, temporary camera keyframes, sky adjustments and an optional shader pack.
-World changes over time, actors, audio, custom-pack fidelity, the replay library,
-the editor interface, video export, mobile input and device qualification remain
-incomplete.
+Desktop export supports silent landscape and vertical MP4 at a fixed frame rate
+with FFmpeg. World changes over time, actors, audio, custom-pack fidelity, the
+replay library, the editor interface, mobile input and device qualification
+remain incomplete.
 
 ## Phase 0 — End-to-end acceptance
 

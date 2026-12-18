@@ -7,6 +7,7 @@ pub(crate) mod viewer;
 
 pub(crate) use record::install;
 
+pub(crate) const DIRECTORY: &str = "replays";
 const WINDOW: Duration = Duration::from_secs(30);
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(100);
 const MAX_SAMPLES: usize = (WINDOW.as_millis() / SAMPLE_INTERVAL.as_millis()) as usize + 1;

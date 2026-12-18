@@ -74,11 +74,18 @@ that file with `cinnabar --replay <file.cnbrreplay>` using the same terrain carr
 | K, Delete, P | Set or remove a camera keyframe at the playhead, preview the path |
 | T, R | Adjust time of day and sky weather in the viewer |
 | G | Toggle the shader pack supplied with `--shader-pack <path>` when opening the clip |
+| V / Shift+V | Export a landscape / vertical MP4 at the current playback speed and camera mode |
 
 This preview saves up to 30 seconds of camera movement and a nearby terrain
 snapshot from the save point. The clip uses local coordinates and base block
 artwork. Chat, player names and other session data are excluded. Camera
 keyframes are held for the current editing session.
+
+Desktop export uses FFmpeg on `PATH` and saves a silent 30 fps H.264 video in the
+`replays` directory. The output is 1280×720 in landscape or 720×1280 in portrait.
+Export in free camera mode holds the current shot. To export the recorded view
+without editing, open the clip with `--replay-export landscape` or
+`--replay-export portrait`.
 
 ## What's different
 

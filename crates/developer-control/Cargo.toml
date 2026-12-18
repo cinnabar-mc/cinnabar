@@ -9,6 +9,7 @@ publish = false
 platform-specific = ["windows"]
 
 [dependencies]
+video-encode = { path = "../video-encode" }
 mio = { version = "1", features = ["net", "os-poll"] }
 crossbeam-channel = "0.5"
 serde = { version = "1", features = ["derive"] }
