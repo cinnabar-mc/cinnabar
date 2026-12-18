@@ -87,6 +87,7 @@ pub(super) fn run(args: &ClientArgs, path: &Path) -> Result<()> {
     .insert_resource(AtmosphereTextureAssets::new(atmosphere, identity))
     .add_systems(First, crate::lifecycle::acknowledge_startup)
     .add_systems(Update, exit_on_gpu_failure);
+    crate::replay::viewer::prepare_export_rendering(&mut app);
     if let Some(pack) = &args.shader_pack {
         app.add_plugins(render::ShaderPackRenderPlugin)
             .insert_resource(ShaderPackCompilerExecutable(

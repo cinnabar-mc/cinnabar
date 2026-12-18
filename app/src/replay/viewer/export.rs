@@ -3,20 +3,34 @@ mod encoder;
 use super::{Playback, ReplayCamera, SPEEDS, TerrainUpload, update_playback, upload_terrain};
 use crate::args::ReplayVideoFormat;
 use bevy::{
-    camera::RenderTarget,
+    camera::{NormalizedRenderTarget, RenderTarget},
     prelude::{
-        App, AppExit, Assets, ButtonInput, Commands, Entity, Image, IntoScheduleConfigs, KeyCode,
-        MessageWriter, On, Res, ResMut, Resource, Single, Time, Update, With,
+        App, AppExit, Assets, ButtonInput, Commands, Entity, Handle, Image, IntoScheduleConfigs,
+        KeyCode, MessageWriter, On, Query, Res, ResMut, Resource, Single, Time, Update, With,
     },
     render::{
-        render_resource::TextureUsages,
-        view::screenshot::{Screenshot, ScreenshotCaptured},
+        Extract, ExtractSchedule, Render, RenderApp, RenderSystems,
+        camera::ExtractedCamera,
+        render_resource::{PipelineCache, TextureUsages},
+        view::{
+            ViewTarget,
+            screenshot::{Screenshot, ScreenshotCaptured},
+        },
     },
     time::Real,
 };
 use encoder::{Encoder, Progress};
-use render_scene::{ChunkRenderQueue, SCENE_COLOR_FORMAT, shaderpack::ShaderPackStatus};
-use std::{path::PathBuf, time::Duration};
+use render_scene::{
+    ChunkRenderQueue, PipelineWarmupReadiness, SCENE_COLOR_FORMAT, shaderpack::ShaderPackStatus,
+};
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 const FPS: u32 = 30;
 const LANDSCAPE: [u32; 2] = [1280, 720];
@@ -32,7 +46,8 @@ struct VideoExport {
 
 struct ExportRun {
     encoder: Encoder,
-    target: bevy::prelude::Handle<Image>,
+    target: Handle<Image>,
+    rendered: Arc<AtomicBool>,
     previous: RenderTarget,
     saved_playhead: Duration,
     saved_playing: bool,
@@ -41,6 +56,12 @@ struct ExportRun {
     captured: u32,
     capture: Option<Entity>,
     last_progress: Duration,
+}
+
+#[derive(Resource)]
+struct ExportWarmup {
+    target: Handle<Image>,
+    rendered: Arc<AtomicBool>,
 }
 
 pub(super) fn install(app: &mut App, directory: PathBuf, request: Option<ReplayVideoFormat>) {
@@ -56,6 +77,41 @@ pub(super) fn install(app: &mut App, directory: PathBuf, request: Option<ReplayV
     );
 }
 
+pub(super) fn prepare_rendering(app: &mut App) {
+    app.sub_app_mut(RenderApp)
+        .add_systems(ExtractSchedule, extract_export_warmup)
+        .add_systems(Render, finish_export_warmup.in_set(RenderSystems::Cleanup));
+}
+
+fn extract_export_warmup(mut commands: Commands, export: Extract<Res<VideoExport>>) {
+    if let Some(run) = export.run.as_ref()
+        && !run.rendered.load(Ordering::Acquire)
+    {
+        commands.insert_resource(ExportWarmup {
+            target: run.target.clone(),
+            rendered: Arc::clone(&run.rendered),
+        });
+    } else {
+        commands.remove_resource::<ExportWarmup>();
+    }
+}
+
+fn finish_export_warmup(
+    warmup: Option<Res<ExportWarmup>>,
+    pipelines: Res<PipelineCache>,
+    views: Query<&ExtractedCamera, With<ViewTarget>>,
+) {
+    if let Some(warmup) = warmup
+        && pipelines.waiting_pipelines().next().is_none()
+        && views.iter().any(|camera| {
+            matches!(&camera.target, Some(NormalizedRenderTarget::Image(image))
+                if image.handle == warmup.target)
+        })
+    {
+        warmup.rendered.store(true, Ordering::Release);
+    }
+}
+
 fn advance(
     mut commands: Commands,
     mut export: ResMut<VideoExport>,
@@ -64,9 +120,10 @@ fn advance(
     mut images: ResMut<Assets<Image>>,
     input: Res<ButtonInput<KeyCode>>,
     time: Res<Time<Real>>,
-    (terrain, queue, shader): (
+    (terrain, queue, pipelines, shader): (
         Res<TerrainUpload>,
         Res<ChunkRenderQueue>,
+        Res<PipelineWarmupReadiness>,
         Option<Res<ShaderPackStatus>>,
     ),
     mut exit: MessageWriter<AppExit>,
@@ -102,6 +159,7 @@ fn advance(
     let Some(format) = export.request else { return };
     if !terrain.complete
         || queue.pending_len() != 0
+        || !pipelines.is_ready()
         || shader.as_deref().is_some_and(|status| {
             matches!(
                 status,
@@ -139,6 +197,7 @@ fn advance(
     export.run = Some(ExportRun {
         encoder,
         target: image,
+        rendered: Arc::default(),
         previous,
         saved_playhead: playback.at,
         saved_playing: playback.playing,
@@ -177,7 +236,10 @@ impl ExportRun {
         if now.saturating_sub(self.last_progress) > TIMEOUT {
             return Some(Err("The video export stopped making progress".into()));
         }
-        if self.capture.is_none() && self.captured < self.count {
+        if self.capture.is_none()
+            && self.captured < self.count
+            && self.rendered.load(Ordering::Acquire)
+        {
             playback.at = Duration::from_secs_f64(f64::from(self.captured) * self.step);
             let send = self.encoder.frames.clone();
             let entity = commands

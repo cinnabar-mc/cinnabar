@@ -136,6 +136,13 @@ pub(crate) fn install(
     Ok(())
 }
 
+pub(crate) fn prepare_export_rendering(app: &mut App) {
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    export::prepare_rendering(app);
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    let _ = app;
+}
+
 fn mesh_section(
     key: SubChunkKey,
     section: &SubChunk,
