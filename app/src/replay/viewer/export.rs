@@ -181,8 +181,9 @@ fn advance(
         ReplayVideoFormat::Landscape => LANDSCAPE,
         ReplayVideoFormat::Portrait => [LANDSCAPE[1], LANDSCAPE[0]],
     };
-    let step = f64::from(SPEEDS[playback.speed]) / f64::from(FPS);
-    let count = frame_count(playback.clip.duration(), step);
+    let speed = SPEEDS[playback.speed];
+    let step = f64::from(speed) / f64::from(FPS);
+    let count = frame_count(playback.clip.duration(), speed);
     let encoder = match Encoder::start(&export.directory, size, count) {
         Ok(encoder) => encoder,
         Err(error) => {
@@ -263,8 +264,10 @@ impl ExportRun {
     }
 }
 
-fn frame_count(duration: Duration, step: f64) -> u32 {
-    (duration.as_secs_f64() / step).ceil().max(1.0) as u32
+fn frame_count(duration: Duration, speed: f32) -> u32 {
+    let ticks = duration.as_nanos() * u128::from(FPS);
+    let ticks_per_frame = Duration::from_secs(1).mul_f32(speed).as_nanos();
+    ticks.div_ceil(ticks_per_frame).max(1) as u32
 }
 
 fn report(
@@ -296,10 +299,9 @@ mod tests {
 
     #[test]
     fn export_uses_a_frame_for_each_constant_rate_sample_before_the_end() {
-        let quarter_speed = 0.25 / f64::from(FPS);
-        let normal_speed = 1.0 / f64::from(FPS);
-        assert_eq!(frame_count(Duration::ZERO, normal_speed), 1);
-        assert_eq!(frame_count(Duration::from_millis(101), normal_speed), 4);
-        assert_eq!(frame_count(Duration::from_secs(30), quarter_speed), 3600);
+        assert_eq!(frame_count(Duration::ZERO, 1.0), 1);
+        assert_eq!(frame_count(Duration::from_millis(101), 1.0), 4);
+        assert_eq!(frame_count(Duration::from_millis(8300), 1.0), 249);
+        assert_eq!(frame_count(Duration::from_secs(30), 0.25), 3600);
     }
 }
