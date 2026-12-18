@@ -96,7 +96,7 @@ fn record(
         .observe(stream.terrain_generation(), sample);
     if background.save.is_some()
         || !matches!(owner.0, Scene::Gameplay | Scene::Hud | Scene::Crosshair)
-        || !keys.just_pressed(KeyCode::F9)
+        || !keys.just_pressed(KeyCode::F10)
     {
         return;
     }

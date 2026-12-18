@@ -60,7 +60,7 @@ On Debian/Ubuntu, install `libwayland-dev` and `libudev-dev` first.
 
 ### Offline replay preview
 
-Launch the desktop client with `--record-replays` and press **F9** in a world.
+Launch the desktop client with `--record-replays` and press **F10** in a world.
 The save toast reports the clip saved in the user's `replays` directory. Open
 that file with `cinnabar --replay <file.cnbrreplay>` using the same terrain carrier.
 

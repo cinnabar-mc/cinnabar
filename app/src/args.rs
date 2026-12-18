@@ -19,7 +19,7 @@ Options:
   --socket-dir <PATH>          Override the platform runtime socket directory
   --import-pack <PATH>        Import an optional global resource pack
   --assets <PATH>              Compiled vanilla asset blob
-  --record-replays             Keep a 30-second camera history. Press F9 to save a replay
+  --record-replays             Keep a 30-second camera history. Press F10 to save a replay
   --replay <PATH>              Open a saved replay in the offline viewer
   --replay-export <landscape|portrait>  Export a replay to MP4 and exit (desktop)
   --display-name <NAME>        Offline display name (default: ",
