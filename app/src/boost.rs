@@ -1,6 +1,10 @@
 use std::sync::Arc;
 
-use bevy::{ecs::system::SystemParam, prelude::*, window::PrimaryWindow};
+use bevy::{
+    ecs::system::{NonSendMarker, SystemParam},
+    prelude::*,
+    window::PrimaryWindow,
+};
 use client_presentation::camera::FlyCamera;
 use client_shell::{
     menu::MenuRuntime,
@@ -27,6 +31,7 @@ struct Scene {
     dimension: i32,
     window: Entity,
     pixels: [u32; 2],
+    display_timing: Option<render_model::DisplayTiming>,
     camera: Entity,
     transform: Transform,
 }
@@ -37,6 +42,7 @@ impl Scene {
             && self.dimension == next.dimension
             && self.window == next.window
             && self.pixels == next.pixels
+            && self.display_timing == next.display_timing
             && self.camera == next.camera
             && self
                 .transform
@@ -59,10 +65,16 @@ pub(crate) struct Frame<'w, 's> {
     cameras: Query<'w, 's, (Entity, &'static Camera, &'static Transform), With<FlyCamera>>,
     display: Option<Res<'w, DisplayRefresh>>,
     present_mode: Option<Res<'w, PresentModeRuntime>>,
+    _main_thread: NonSendMarker,
 }
 
 impl Frame<'_, '_> {
-    fn scene(&self, world: &ClientWorld, ui: &UiRuntimeResource) -> Result<Scene, &'static str> {
+    fn scene(
+        &self,
+        world: &ClientWorld,
+        ui: &UiRuntimeResource,
+        applying: bool,
+    ) -> Result<Scene, &'static str> {
         if self
             .pacing
             .as_ref()
@@ -103,11 +115,20 @@ impl Frame<'_, '_> {
             .ok()
             .filter(|(_, camera, _)| camera.is_active && camera.viewport.is_none())
             .ok_or("Boost needs a single full-window game view.")?;
+        let display_timing = if cfg!(target_os = "android") {
+            None
+        } else if applying {
+            crate::frame_pacing::read_display_timing(window)
+                .or_else(|| self.display.as_ref().map(|display| display.0))
+        } else {
+            self.display.as_ref().map(|display| display.0)
+        };
         Ok(Scene {
             session,
             dimension: stream.current_dimension(),
             window,
             pixels: [surface.physical_width(), surface.physical_height()],
+            display_timing,
             camera,
             transform: *transform,
         })
@@ -160,7 +181,7 @@ impl Frame<'_, '_> {
             .scale_locked
             .get_or_insert_with(|| crate::camera::render_scale::configured_override().is_some());
         let action = menu.bypass_change_detection().take_boost_action();
-        let scene = self.scene(world, ui).and_then(|scene| {
+        let scene = self.scene(world, ui, action == Some(Action::Apply)).and_then(|scene| {
             if scale_locked || present_mode.launch_cap_set() || menu.boost_settings_overridden() {
                 return Err("Boost is unavailable while render resolution or FPS is forced for this session.");
             }
@@ -177,12 +198,18 @@ impl Frame<'_, '_> {
         let (options, _) = menu.settings_snapshot();
         let now = clock.elapsed();
         let boost = &mut *self.boost;
+        if action.is_some() {
+            boost.notice = None;
+        }
         if let Some(result) = boost.result.as_mut()
+            && result.summary.can_apply
             && (scene.is_ok_and(|current| !result.scene.matches(current))
                 || video != &result.video
                 || !same_video_options(&options, &result.settings))
         {
             result.summary.can_apply = false;
+            boost.notice =
+                Some("The scene or settings changed. Run Boost again to apply a profile.");
         }
         if let Some(run) = boost.run.take() {
             boost.advance(
@@ -201,7 +228,6 @@ impl Frame<'_, '_> {
                     .map(|rate| rate.millihertz()),
             );
         } else if let Some(action) = action {
-            boost.notice = None;
             match action {
                 Action::Start(goal) => match scene {
                     Ok(scene) => {

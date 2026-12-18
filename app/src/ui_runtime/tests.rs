@@ -2,6 +2,7 @@
 
 use super::*;
 
+mod boost;
 mod forms_fixture;
 mod forms_interaction_tests;
 pub(crate) mod menu_input_tests;
