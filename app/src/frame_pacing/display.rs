@@ -22,16 +22,22 @@ fn window_refresh_millihertz(window: &winit::window::Window) -> Option<u32> {
     {
         use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-        // X11 can keep the window's old monitor handle across a RandR mode change.
+        // X11 can retain an old handle, and RandR can reuse its CRTC on a different output.
         if window.window_handle().is_ok_and(|handle| {
             matches!(
                 handle.as_raw(),
                 RawWindowHandle::Xlib(_) | RawWindowHandle::Xcb(_)
             )
         }) {
+            let name = monitor.name();
+            let position = monitor.position();
             return window
                 .available_monitors()
-                .find(|candidate| *candidate == monitor)
+                .find(|candidate| {
+                    *candidate == monitor
+                        && candidate.position() == position
+                        && candidate.name() == name
+                })
                 .and_then(|current| current.refresh_rate_millihertz());
         }
     }
