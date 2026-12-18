@@ -96,8 +96,135 @@ fn joined_server_packs_allow_global_replacement_and_removal() {
             .unwrap();
         let language = prepared.application.server_lang.as_ref().unwrap();
         assert_eq!(language.lookup("global"), expected);
-        assert_eq!(language.lookup("shared"), Some("server"));
+        assert_eq!(
+            language.lookup("shared"),
+            Some(expected.unwrap_or("server"))
+        );
         assert_eq!(language.lookup("server"), Some("kept"));
         reload.previous = Some(prepared.application);
     }
+}
+
+/// Active global packs with the same manifest UUID override server assets while keeping server-only files.
+#[test]
+fn global_pack_with_matching_server_uuid_overrides_shared_files_and_keeps_server_only() {
+    let ui_defs = br#"{"ui_defs":["ui/custom.json"]}"#.as_slice();
+    let server = stack(&[
+        ("textures/items/custom.png", b"server-png"),
+        ("textures/items/server_only.png", b"only-server"),
+        ("ui/_ui_defs.json", ui_defs),
+        ("ui/custom.json", br#"{"source":"server"}"#),
+        ("texts/en_US.lang", b"shared=server\nserver=kept"),
+    ]);
+    let joined = resource_packs::prepare_validated_application(server, Arc::default());
+    let globals = stack(&[
+        ("textures/items/custom.png", b"global-png"),
+        ("textures/items/global_only.png", b"only-global"),
+        ("ui/_ui_defs.json", ui_defs),
+        ("ui/custom.json", br#"{"source":"global"}"#),
+        ("texts/en_US.lang", b"shared=global\nglobal=added"),
+    ]);
+
+    let mut reload = PackReload::default();
+    reload.begin_session(1, &joined);
+    reload.request_globals(globals);
+    reload.start(
+        Arc::new(assets::RuntimeAssets::diagnostic()),
+        None,
+        None,
+        None,
+        None,
+    );
+    let prepared = reload
+        .pending
+        .take()
+        .unwrap()
+        .result
+        .into_inner()
+        .unwrap()
+        .recv()
+        .unwrap()
+        .unwrap();
+
+    let language = prepared.application.server_lang.as_ref().unwrap();
+    assert_eq!(language.lookup("shared"), Some("global"));
+    assert_eq!(language.lookup("global"), Some("added"));
+    assert_eq!(language.lookup("server"), Some("kept"));
+
+    let server_ui = prepared.application.server_ui.as_ref().unwrap();
+    assert_eq!(server_ui.ui_layers.len(), 2);
+    assert!(
+        server_ui.ui_layers[0]
+            .iter()
+            .any(|(path, bytes)| path == "ui/custom.json" && bytes == br#"{"source":"server"}"#)
+    );
+    assert!(
+        server_ui.ui_layers[1]
+            .iter()
+            .any(|(path, bytes)| path == "ui/custom.json" && bytes == br#"{"source":"global"}"#)
+    );
+
+    let ui_view = server_ui.view.as_ref().unwrap();
+    assert_eq!(
+        ui_view.read("textures/items/custom.png").as_deref(),
+        Some(b"global-png".as_slice())
+    );
+    assert_eq!(
+        ui_view.read("textures/items/global_only.png").as_deref(),
+        Some(b"only-global".as_slice())
+    );
+    assert_eq!(
+        ui_view.read("textures/items/server_only.png").as_deref(),
+        Some(b"only-server".as_slice())
+    );
+
+    let resource_pack::PackAdmission::Validated(composed) = &prepared.application.admission else {
+        panic!("expected validated composed stack");
+    };
+    let view = resource_pack::LayeredPackView::new(Arc::clone(composed));
+    assert_eq!(
+        view.read("textures/items/custom.png").as_deref(),
+        Some(b"global-png".as_slice())
+    );
+    assert_eq!(
+        view.read("textures/items/global_only.png").as_deref(),
+        Some(b"only-global".as_slice())
+    );
+    assert_eq!(
+        view.read("textures/items/server_only.png").as_deref(),
+        Some(b"only-server".as_slice())
+    );
+
+    reload.previous = Some(prepared.application);
+    reload.request_globals(stack(&[]));
+    reload.start(
+        Arc::new(assets::RuntimeAssets::diagnostic()),
+        None,
+        None,
+        None,
+        None,
+    );
+    let restored = reload
+        .pending
+        .take()
+        .unwrap()
+        .result
+        .into_inner()
+        .unwrap()
+        .recv()
+        .unwrap()
+        .unwrap();
+    let restored_lang = restored.application.server_lang.as_ref().unwrap();
+    assert_eq!(restored_lang.lookup("shared"), Some("server"));
+    assert_eq!(restored_lang.lookup("global"), None);
+    let restored_ui = restored.application.server_ui.as_ref().unwrap();
+    assert_eq!(
+        restored_ui
+            .view
+            .as_ref()
+            .unwrap()
+            .read("textures/items/custom.png")
+            .as_deref(),
+        Some(b"server-png".as_slice())
+    );
 }
