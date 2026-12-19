@@ -355,7 +355,13 @@ pub fn advance_actor_frame(
             stream.sync_local_swing(progress);
         }
         let watched = spectator
-            .and_then(|spectator| stream.authority().actor(spectator.0?.runtime_id))
+            .and_then(|spectator| {
+                let target = spectator.0?;
+                let authority = stream.authority();
+                authority
+                    .actor(target.runtime_id)
+                    .filter(|_| authority.actor_lifetime(target.runtime_id) == Some(target))
+            })
             .and_then(|actor| crate::camera::spectated_player_pose(actor, 1.0, 0.0));
         stream.set_actor_camera_rotation(views::actor_camera_rotation(
             watched.map_or_else(|| view.camera_rotation(&settings), |pose| pose.rotation),

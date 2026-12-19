@@ -299,3 +299,41 @@ fn watching_keeps_the_server_camera_shake_unless_it_is_disabled() {
         assert_eq!(*world.get::<Transform>(camera).unwrap(), expected);
     }
 }
+
+#[test]
+fn motion_blur_sees_the_view_resolved_this_frame() {
+    let mut app = App::new();
+    app.insert_resource(PlayerRuntime(player_state::PlayerState::new(1)));
+    crate::game_frame::configure_client_frame_schedule(&mut app);
+    app.init_resource::<Time>()
+        .add_plugins(crate::camera::FlyCameraPlugin::default());
+    app.update();
+    let mut settings = ui::UserSettings::default();
+    settings.video.motion_blur = ui::MotionBlurQuality::High;
+    let mut authority = app.world_mut().resource_mut::<CameraSettingsAuthority>();
+    let generation = authority.generation() + 1;
+    authority.replace(generation, &settings).unwrap();
+    app.update();
+    app.update();
+    let exposure = |app: &mut App| {
+        app.world_mut()
+            .query::<&render_scene::CameraMotionBlur>()
+            .single(app.world())
+            .unwrap()
+            .exposure_seconds
+    };
+    assert!(exposure(&mut app) > 0.0);
+
+    app.insert_resource(SpectatorCamera(Some(actor_animation::ActorLifetimeId {
+        session_id: 7,
+        dimension: 0,
+        runtime_id: TARGET,
+        spawn_revision: 1,
+    })));
+    app.update();
+    assert!(app.world().resource::<SpectatorCamera>().0.is_none());
+    assert!(
+        exposure(&mut app) > 0.0,
+        "a view that ended before it was shown moved no camera"
+    );
+}

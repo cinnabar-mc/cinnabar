@@ -93,32 +93,38 @@ fn actors_animate_for_the_watched_players_view() {
 
     let mut params = SystemState::<publication::ActorFramePublication>::new(&mut world);
     let mut prepared_artwork = None;
-    publication::advance_actor_frame(
-        publication::ActorWorld {
-            stream: Some(&mut stream),
-            collisions: None,
-            entity_assets: Some(&entities),
-            pack_entities: None,
-            session_items: None,
-            prepared_actor_artwork: &mut prepared_artwork,
-        },
-        publication::ActorFrameInput {
-            cosmetics: Vec::new(),
-            local_feed: None,
-            predicted_eye: None,
-            predicted_feet: None,
-            local_equipment: local_equipment.into(),
-            swing_progress: None,
-            renders_game: true,
-            hide_hand: true,
-            remote_emotes: Vec::new(),
-            remote_hats: Vec::new(),
-            custom_emote: None,
-        },
-        |_| {},
-        |_, _| (None, None),
-        params.get_mut(&mut world).unwrap(),
-    );
+    let advance = |stream: &mut WorldStream,
+                   world: &mut World,
+                   params: &mut SystemState<publication::ActorFramePublication>| {
+        let mut prepared_artwork = None;
+        publication::advance_actor_frame(
+            publication::ActorWorld {
+                stream: Some(stream),
+                collisions: None,
+                entity_assets: Some(&entities),
+                pack_entities: None,
+                session_items: None,
+                prepared_actor_artwork: &mut prepared_artwork,
+            },
+            publication::ActorFrameInput {
+                cosmetics: Vec::new(),
+                local_feed: None,
+                predicted_eye: None,
+                predicted_feet: None,
+                local_equipment: local_equipment.clone().into(),
+                swing_progress: None,
+                renders_game: true,
+                hide_hand: true,
+                remote_emotes: Vec::new(),
+                remote_hats: Vec::new(),
+                custom_emote: None,
+            },
+            |_| {},
+            |_, _| (None, None),
+            params.get_mut(world).unwrap(),
+        );
+    };
+    advance(&mut stream, &mut world, &mut params);
     assert!(sampled(&stream), "ticked queries use the watched view");
     assert_ne!(
         stream.authority().actor_rig(3).unwrap().current.to_vec(),
@@ -150,4 +156,17 @@ fn actors_animate_for_the_watched_players_view() {
         .unwrap();
     assert!((rotation[1] - 90.0).abs() < 0.01);
     assert_eq!(position, pose.translation.to_array());
+
+    let mut replaced = stream.authority().actor_lifetime(2).unwrap();
+    replaced.spawn_revision += 1;
+    world.insert_resource(SpectatorCamera(Some(replaced)));
+    *world.get_mut::<Transform>(camera).unwrap() = Transform::from_xyz(1_000.0, 64.0, 0.0);
+    world
+        .resource_mut::<Time<Real>>()
+        .advance_by(std::time::Duration::from_millis(50));
+    advance(&mut stream, &mut world, &mut params);
+    assert!(
+        !sampled(&stream),
+        "a replacement with the same runtime id is not watched"
+    );
 }

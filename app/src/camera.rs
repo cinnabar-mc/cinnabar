@@ -111,6 +111,7 @@ impl Plugin for FlyCameraPlugin {
                         .in_set(client_presentation::camera::actor_effects::ActorCameraEffects),
                     spectator::update
                         .before(crate::runtime::world::camera_environment::update_camera_medium),
+                    motion_blur::apply_camera_motion_blur,
                     overlay_publish::publish_screen_overlays,
                 )
                     .chain()
@@ -135,9 +136,6 @@ impl Plugin for FlyCameraPlugin {
                     .chain()
                     .after(resolve_camera_pose)
                     .in_set(ClientFrameSet::Camera),
-                motion_blur::apply_camera_motion_blur
-                    .after(ClientFrameSet::Camera)
-                    .before(ClientFrameSet::Interaction),
             ),
         );
     }
