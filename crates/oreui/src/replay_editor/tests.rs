@@ -1,5 +1,6 @@
 use super::*;
 use crate::{review_tests::paint, theme::GUI_PIXELS_PER_REM};
+use launcher::menu::settings_options::{SettingId, SettingsOptions};
 use std::time::Duration;
 use ui_engine::text_metrics::TextMetrics;
 
@@ -23,12 +24,24 @@ fn editor() -> Editor {
 
 /// The editor's controls at the GUI scale the viewer picks for a window of `size`.
 fn hits(editor: &Editor, size: [f32; 2]) -> Vec<(MenuAction, UiRect)> {
+    hits_at(editor, size, false)
+}
+
+fn hits_at(editor: &Editor, size: [f32; 2], extra_large: bool) -> Vec<(MenuAction, UiRect)> {
     let view = MenuView::new(true, "Test".into());
     let metrics = TextMetrics::for_viewport(
         size.map(|side| side as u32),
         ui::DpiScale::new(1.0).unwrap(),
         None,
     );
+    let mut settings = SettingsOptions::default();
+    settings.set(
+        SettingId::GuiAccessibilityScaling.index(),
+        i32::from(extra_large),
+    );
+    let mut screen = OreUiScreen::default();
+    screen.configure_accessibility(&settings);
+    let metrics = screen.accessibility_metrics(metrics);
     paint(Default::default(), |canvas| {
         canvas.metrics = metrics;
         canvas.rem = metrics.scale.get() * ui::FONT_DESIGN_PIXEL_TEXELS as f32 * GUI_PIXELS_PER_REM;
@@ -51,28 +64,34 @@ fn overlaps(a: &UiRect, b: &UiRect) -> bool {
         && b.min().y() < a.max().y()
 }
 
+fn assert_layout(size: [f32; 2], extra_large: bool) {
+    for panel in [None, Some(Panel::Scene), Some(Panel::Export)] {
+        let hits = hits_at(&Editor { panel, ..editor() }, size, extra_large);
+        for (index, (action, rect)) in hits.iter().enumerate() {
+            assert!(inside(rect, size), "{action:?} leaves {size:?}");
+            for (other, against) in &hits[index + 1..] {
+                assert!(
+                    !overlaps(rect, against),
+                    "{action:?} overlaps {other:?} at {size:?}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn every_control_stays_on_screen_without_overlapping() {
-    for size in [
-        ui::MIN_WINDOW_LOGICAL_SIZE,
+    let sizes = [
         [320.0, 240.0],
         [400.0, 250.0],
         [1280.0, 720.0],
         [1920.0, 1080.0],
         [720.0, 1280.0],
-    ] {
-        for panel in [None, Some(Panel::Scene), Some(Panel::Export)] {
-            let hits = hits(&Editor { panel, ..editor() }, size);
-            for (index, (action, rect)) in hits.iter().enumerate() {
-                assert!(inside(rect, size), "{action:?} leaves {size:?}");
-                for (other, against) in &hits[index + 1..] {
-                    assert!(
-                        !overlaps(rect, against),
-                        "{action:?} overlaps {other:?} at {size:?}"
-                    );
-                }
-            }
-        }
+    ];
+    assert_layout(ui::MIN_WINDOW_LOGICAL_SIZE, false);
+    for size in sizes {
+        assert_layout(size, false);
+        assert_layout(size, true);
     }
 }
 

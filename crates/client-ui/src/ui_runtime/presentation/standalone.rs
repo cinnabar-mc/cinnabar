@@ -8,7 +8,7 @@ use assets::RuntimeFontCatalog;
 use oreui::{Look, OreUiScreen, Originals, images::OreUiImages};
 use render_model::{UiRenderInput, UiRenderTextureArray};
 use std::sync::Arc;
-use ui::{TextLayoutCache, UiScale, UiTree};
+use ui::{DesktopGuiScale, TextLayoutCache, UiScale, UiTree};
 use ui_engine::{
     engine::{
         rect,
@@ -27,16 +27,18 @@ pub struct StandalonePainter {
     layouts: TextLayoutCache,
     screen: OreUiScreen,
     gui_scale: Option<u8>,
+    gui_scale_offset: i8,
     revision: u64,
 }
 
 impl StandalonePainter {
     /// Uses the installed OreUI artwork when present and its drawn fallbacks otherwise;
-    /// no `gui_scale` picks one from the window.
+    /// no `gui_scale` fits one to the window and moves it by `gui_scale_offset`.
     pub fn new(
         font: Arc<RuntimeFontCatalog>,
         images: Option<OreUiImages>,
         gui_scale: Option<u8>,
+        gui_scale_offset: i8,
     ) -> Result<Self, UiPresentationError> {
         let (mut textures, solid_page) = font_texture_array(&font)?;
         let mut screen = OreUiScreen::default();
@@ -56,6 +58,7 @@ impl StandalonePainter {
             layouts: TextLayoutCache::new(TEXT_CACHE_ENTRIES, TEXT_CACHE_BYTES),
             screen,
             gui_scale,
+            gui_scale_offset,
             revision: 0,
         })
     }
@@ -70,6 +73,10 @@ impl StandalonePainter {
     ) -> Result<(UiRenderInput, T), UiPresentationError> {
         let dpi = viewport.dpi_scale;
         let size = viewport.physical_size.map(|side| side as f32 / dpi.get());
+        let gui_scale = self.gui_scale.unwrap_or_else(|| {
+            DesktopGuiScale::for_window(viewport.physical_size)
+                .scale_for_offset(self.gui_scale_offset)
+        });
         let (mut nodes, mut next) = (Vec::new(), 1);
         let painted = paint(
             &mut self.screen,
@@ -77,7 +84,7 @@ impl StandalonePainter {
             &mut PaintFrame {
                 layouts: &mut self.layouts,
                 font: &self.font,
-                metrics: TextMetrics::for_viewport(viewport.physical_size, dpi, self.gui_scale),
+                metrics: TextMetrics::for_viewport(viewport.physical_size, dpi, Some(gui_scale)),
                 solid_page: self.solid_page,
                 safe_area: viewport.safe_area,
                 content: size,
@@ -111,21 +118,22 @@ mod tests {
     use ui::{DpiScale, SafeArea};
 
     #[test]
-    fn a_chosen_gui_scale_replaces_the_one_fitted_to_the_window() {
+    fn the_fitted_gui_scale_yields_to_the_players_choice() {
         let viewport = UiRenderViewport {
             physical_size: [1280, 720],
             dpi_scale: DpiScale::new(1.0).unwrap(),
             safe_area: SafeArea::ZERO,
         };
-        let drawn = |gui_scale| {
+        let drawn = |gui_scale, offset| {
             let font = ui_engine::test_support::fixture_font();
-            StandalonePainter::new(font, None, gui_scale)
+            StandalonePainter::new(font, None, gui_scale, offset)
                 .unwrap()
                 .render(viewport, 0.0, |_, _, frame| Ok(frame.metrics.gui_scale))
                 .unwrap()
                 .1
         };
-        assert_eq!(drawn(Some(1)), 1.0);
-        assert_ne!(drawn(None), 1.0);
+        assert_eq!(drawn(None, 0), 2.0);
+        assert_eq!(drawn(None, -1), 1.0);
+        assert_eq!(drawn(Some(1), 0), 1.0);
     }
 }

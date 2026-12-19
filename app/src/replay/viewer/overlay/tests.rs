@@ -3,7 +3,7 @@ use bevy::{
     input::touch::{TouchInput, TouchPhase, touch_screen_input_system},
     prelude::{App, Entity, IntoScheduleConfigs, Messages, PreUpdate, Update},
 };
-use launcher::replays::Camera;
+use launcher::{menu::settings_options::SettingId, replays::Camera};
 use ui::UiRect;
 
 const PLAY: [f32; 4] = [10.0, 80.0, 30.0, 100.0];
@@ -69,11 +69,16 @@ struct Editing {
 
 impl Editing {
     fn new() -> Self {
+        Self::with(SettingsOptions::default())
+    }
+
+    fn with(settings: SettingsOptions) -> Self {
         let mut app = App::new();
         let font = ui_engine::test_support::fixture_font();
         app.insert_resource(playback())
             .insert_resource(Overlay::new(
-                StandalonePainter::new(font, None, None).unwrap(),
+                StandalonePainter::new(font, None, None, 0).unwrap(),
+                settings.into(),
             ))
             .init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<Touches>()
@@ -240,6 +245,27 @@ fn a_track_follows_the_pointer_to_where_it_is_released() {
     editing.pointer(at(0.25), true);
     editing.pointer(at(0.75), false);
     editing.assert_playhead(0.75);
+}
+
+#[test]
+fn extra_large_interface_text_enlarges_the_editor() {
+    let width = |extra_large| {
+        let mut settings = SettingsOptions::default();
+        settings.set(
+            SettingId::GuiAccessibilityScaling.index(),
+            i32::from(extra_large),
+        );
+        let editing = Editing::with(settings);
+        let areas = editing.app.world().resource::<Overlay>().areas.as_ref();
+        let (_, close) = areas
+            .unwrap()
+            .hits
+            .iter()
+            .find(|(action, _)| *action == EditorAction::Close.into())
+            .unwrap();
+        close.width()
+    };
+    assert!(width(true) > width(false));
 }
 
 #[test]

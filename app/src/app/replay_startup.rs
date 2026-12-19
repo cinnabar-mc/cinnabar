@@ -63,6 +63,9 @@ pub(super) fn run(args: &ClientArgs, path: &Path) -> Result<()> {
         oreui::fonts::install(assets.fonts.into_runtime(), compiled),
         oreui::images::load_optional_oreui_images(compiled),
         args.gui_scale,
+        launcher_host::video_settings::load(&layout.user_config_root)
+            .unwrap_or_default()
+            .gui_scale_offset,
     )
     .context("prepare the replay interface")?;
     let mut app = App::new();
@@ -73,7 +76,7 @@ pub(super) fn run(args: &ClientArgs, path: &Path) -> Result<()> {
         Arc::clone(&assets.runtime),
         layout.user_data_root.join(crate::replay::DIRECTORY),
         args.replay_export,
-        settings.user_settings().video.brightness,
+        Arc::new(settings),
         painter,
     )?;
     logging::add_default_plugins(

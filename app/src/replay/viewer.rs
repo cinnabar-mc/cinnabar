@@ -17,7 +17,10 @@ use client_presentation::environment::{
     EnvironmentContext, WeatherState, WorldClock, atmosphere::derive_profiled_atmosphere_frame,
 };
 use client_ui::ui_runtime::presentation::standalone::StandalonePainter;
-use launcher::replays::{Camera, Editor, EditorAction, Panel, VideoFormat};
+use launcher::{
+    menu::settings_options::SettingsOptions,
+    replays::{Camera, Editor, EditorAction, Panel, VideoFormat},
+};
 use meshing::{BlockClassifier, CameraMedium, ChunkMesh, MeshScratch};
 use render_scene::{
     AtmosphereFrame, AtmosphereTextureAssets, AtmosphereViewInputs, ChunkAnimationClock,
@@ -76,7 +79,7 @@ pub(crate) fn install(
     assets: Arc<RuntimeAssets>,
     video_directory: std::path::PathBuf,
     export_request: Option<VideoFormat>,
-    brightness: f32,
+    settings: Arc<SettingsOptions>,
     painter: StandalonePainter,
 ) -> Result<()> {
     let mut clip = Clip::open(path).context("open local replay")?;
@@ -126,7 +129,7 @@ pub(crate) fn install(
         path: BTreeMap::new(),
         sky_ticks: clip.sky_ticks,
         weather: clip.weather,
-        brightness,
+        brightness: settings.user_settings().video.brightness,
         shader_disabled: false,
         panel: None,
         interface_hidden: false,
@@ -136,7 +139,7 @@ pub(crate) fn install(
         clip,
     });
     add_systems(app);
-    app.insert_resource(overlay::Overlay::new(painter))
+    app.insert_resource(overlay::Overlay::new(painter, settings))
         .add_systems(
             Update,
             (

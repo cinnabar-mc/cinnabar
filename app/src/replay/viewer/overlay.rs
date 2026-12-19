@@ -17,12 +17,12 @@ use client_ui::ui_runtime::{
     presentation::standalone::StandalonePainter, render_adapter::UiRenderViewport,
 };
 use launcher::{
-    menu::{MenuAction, MenuView},
+    menu::{MenuAction, MenuView, settings_options::SettingsOptions},
     replays::{Action, Editor, EditorAction, Track},
 };
 use oreui::replay_editor::ReplayEditorPaint;
 use render_scene::{UiRenderSceneResource, UiRenderStatsResource, shaderpack::ShaderPackStatus};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 use ui::{DpiScale, SafeArea, UiPoint};
 
 /// How long press and switch animations keep repainting a still editor.
@@ -66,10 +66,13 @@ struct Painted {
 }
 
 impl Overlay {
-    pub(super) fn new(painter: StandalonePainter) -> Self {
+    pub(super) fn new(painter: StandalonePainter, settings: Arc<SettingsOptions>) -> Self {
         Self {
             painter,
-            view: MenuView::new(true, String::new()),
+            view: MenuView {
+                settings_options: settings,
+                ..MenuView::new(true, String::new())
+            },
             areas: None,
             press: None,
             finger: None,
