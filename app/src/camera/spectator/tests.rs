@@ -1,6 +1,13 @@
 use super::*;
 use crate::semantic_controls::SemanticInputRuntime;
-use protocol::{ActorEvent, ActorKind, ActorRemoveEvent, ActorSpawnEvent, WorldEvent};
+use client_presentation::local_player::{
+    LocalViewPose, sleeping_subject_position, sleeping_view_rotation,
+};
+use protocol::{
+    ActorEvent, ActorKind, ActorMetadata, ActorMetadataUpdateEvent, ActorMetadataValue,
+    ActorRemoveEvent, ActorSpawnEvent, WorldEvent,
+};
+use protocol_ids::{ActorDataKey, PlayerFlag};
 
 const TARGET: u64 = 99;
 const EYE: Vec3 = Vec3::new(4.5, 2.5, 8.5);
@@ -14,6 +21,7 @@ fn fixture(mode: protocol::PlayerGameMode) -> (World, Entity, SemanticInputRunti
     world.init_resource::<SpectatorCamera>();
     world.init_resource::<CameraSettingsAuthority>();
     world.init_resource::<ServerCameraView>();
+    world.insert_resource(LocalViewPose::new(EYE, Quat::IDENTITY));
     let camera = world
         .spawn((FlyCamera::default(), Transform::from_translation(EYE)))
         .id();
@@ -128,11 +136,95 @@ fn sneak_and_replacing_the_target_end_the_view() {
 }
 
 #[test]
-fn movement_keys_leave_the_body_in_place_while_watching() {
+fn third_person_reach_is_measured_from_the_local_eye() {
+    let camera_z = 7.5;
+    for (eye_z, attaches) in [(camera_z + 4.0, true), (camera_z, false)] {
+        let (mut world, camera, mut router) = fixture(Spectator);
+        let toward_target = Quat::from_rotation_y(std::f32::consts::PI);
+        world.insert_resource(LocalViewPose::new(EYE.with_z(eye_z), toward_target));
+        world
+            .entity_mut(camera)
+            .insert(Transform::from_translation(EYE.with_z(camera_z)).with_rotation(toward_target));
+        spawn(&mut world, 14.0);
+        frame(&mut world, &mut router, true, false);
+        assert_eq!(world.resource::<SpectatorCamera>().0.is_some(), attaches);
+    }
+}
+
+#[test]
+fn a_sleeping_player_is_watched_along_their_bed() {
+    let (mut world, camera, mut router) = fixture(Spectator);
+    spawn(&mut world, 7.5);
+    frame(&mut world, &mut router, true, false);
+    let bed = [4, 2, 9];
+    let metadata = |key: ActorDataKey, value| ActorMetadata {
+        key: key.wire_value(),
+        value,
+    };
+    commit(
+        &mut world,
+        ActorEvent::Metadata(ActorMetadataUpdateEvent {
+            dimension: 0,
+            runtime_id: TARGET,
+            metadata: [
+                metadata(
+                    ActorDataKey::PlayerFlags,
+                    ActorMetadataValue::Byte(PlayerFlag::Sleeping.wire_value() as i8),
+                ),
+                metadata(
+                    ActorDataKey::BedPosition,
+                    ActorMetadataValue::BlockPosition(bed),
+                ),
+            ]
+            .into(),
+            properties: [].into(),
+            tick: 1,
+        }),
+    );
+    let heading = 90.0;
+    world
+        .resource_mut::<ClientWorld>()
+        .stream
+        .as_mut()
+        .unwrap()
+        .set_actor_bed_rotations(&[(TARGET, heading)]);
+    frame(&mut world, &mut router, false, false);
+    let pose = world.get::<Transform>(camera).unwrap();
+    assert_eq!(pose.translation, sleeping_subject_position(bed).0);
+    assert!(
+        pose.rotation
+            .abs_diff_eq(sleeping_view_rotation(heading), 1.0e-5)
+    );
+}
+
+#[test]
+fn watching_holds_the_body_against_movement_keys_and_flight_momentum() {
     let start = [4.5, 2.620_01, 8.5];
     for watching in [false, true] {
         let (mut world, _captured) =
             crate::block_use::published_tests::floor_fixture(start, Quat::IDENTITY);
+        world
+            .resource_mut::<PlayerRuntime>()
+            .facts
+            .publish_player_game_mode(Spectator);
+        let mut router = SemanticInputRuntime::default();
+        let mut tick = |world: &mut World, keys| {
+            let held = crate::block_use::published_tests::hold(world, &mut router, keys, vec![]);
+            world
+                .resource_mut::<Time<bevy::time::Real>>()
+                .advance_by(std::time::Duration::from_millis(50));
+            world
+                .run_system_cached(crate::movement::advance_local_physics)
+                .unwrap();
+            let sample = world
+                .resource::<client_interaction::movement::MovementTicker>()
+                .newest_unsent_sample()
+                .unwrap();
+            (held, sample)
+        };
+        let forward = vec![0x1a];
+        let (_, flying) = tick(&mut world, forward.clone());
+        assert!(flying.delta[2] < 0.0, "{flying:?}");
         world.insert_resource(SpectatorCamera(watching.then_some(
             actor_animation::ActorLifetimeId {
                 session_id: 7,
@@ -141,20 +233,21 @@ fn movement_keys_leave_the_body_in_place_while_watching() {
                 spawn_revision: 1,
             },
         )));
-        let mut router = SemanticInputRuntime::default();
-        let held =
-            crate::block_use::published_tests::hold(&mut world, &mut router, vec![0x1a], vec![]);
+        let (held, sample) = tick(&mut world, forward);
         assert!(held.movement[1] > 0.0);
-        world
-            .resource_mut::<Time<bevy::time::Real>>()
-            .advance_by(std::time::Duration::from_millis(50));
-        world
-            .run_system_cached(crate::movement::advance_local_physics)
+        assert_eq!(sample.tick, flying.tick + 1);
+        assert_eq!(sample.position == flying.position, watching, "{sample:?}");
+        let tick_input = world
+            .resource::<LocalPhysicsController>()
+            .sample_at(sample.tick)
             .unwrap();
-        let sample = world
-            .resource::<client_interaction::movement::MovementTicker>()
-            .newest_unsent_sample()
-            .unwrap();
-        assert_eq!(sample.position[2] == start[2], watching, "{sample:?}");
+        assert_eq!(tick_input.move_vector == [0.0; 2], watching, "{sample:?}");
+        world.insert_resource(SpectatorCamera::default());
+        let (_, released) = tick(&mut world, vec![]);
+        assert_eq!(
+            released.position == sample.position,
+            watching,
+            "{released:?}"
+        );
     }
 }

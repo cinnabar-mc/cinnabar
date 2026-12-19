@@ -160,14 +160,17 @@ pub(crate) fn advance_local_physics(
             },
         ),
     };
-    if settings
-        .camera
+    let spectating = settings
+        .spectator
         .as_deref()
-        .is_some_and(CameraSettingsAuthority::captures_movement)
+        .is_some_and(|view| view.0.is_some());
+    // Zeroed input alone would let velocity left over from flight carry the body away.
+    frame.facts.immobile |= spectating;
+    if spectating
         || settings
-            .spectator
+            .camera
             .as_deref()
-            .is_some_and(|view| view.0.is_some())
+            .is_some_and(CameraSettingsAuthority::captures_movement)
     {
         frame.movement = [0.0; 2];
         frame.raw_movement = [0.0; 2];

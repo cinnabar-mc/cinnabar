@@ -6,10 +6,11 @@ use client_presentation::{
         CameraSettingsAuthority, FlyCamera, ServerCameraView, SpectatorCamera,
         spectated_player_pose,
     },
+    local_player::LocalViewPose,
 };
 use client_state::{PlayerRuntime, ScreenFocus, SemanticInputSnapshot};
 use gameplay::{
-    melee::{Crosshair, classify_block_hit, pick_actor_by},
+    melee::{Crosshair, classify_block_hit, pick_actor_by, trim_actor_pick},
     mining::{protocol_input_mode, survival_reach},
     movement::player_pose_eye_drop,
 };
@@ -34,6 +35,7 @@ pub(super) fn update(
     focus: Res<ScreenFocus>,
     settings: Res<CameraSettingsAuthority>,
     server: Res<ServerCameraView>,
+    view: Res<LocalViewPose>,
     mut camera: Query<&mut Transform, With<FlyCamera>>,
     mut follow: ResMut<SpectatorCamera>,
 ) {
@@ -73,6 +75,7 @@ pub(super) fn update(
                             stream,
                             collisions,
                             &camera,
+                            view.eye_translation(),
                             survival_reach(protocol_input_mode(input.input_mode)),
                             alpha,
                         )
@@ -109,18 +112,21 @@ pub(super) fn update(
     follow.set_if_neq(SpectatorCamera(next));
 }
 
-/// Resolves a visible player at the crosshair using the shared actor and block pick geometry.
+/// Resolves a visible player at the camera's crosshair within `reach` of the local `eye`, using
+/// the shared actor and block pick geometry.
 fn pick_player(
     world: &ClientWorld,
     stream: &chunk_pipeline::WorldStream,
     collisions: &Res<PhysicsCollisionRegistries>,
     camera: &Transform,
+    eye: Vec3,
     reach: f64,
     alpha: f32,
 ) -> Option<actor_animation::ActorLifetimeId> {
     let authority = stream.authority();
     let origin = camera.translation;
     let direction = *camera.forward();
+    let ray_length = reach + f64::from(origin.distance(eye));
     let hit = pick_actor_by(
         authority
             .present_remote_players()
@@ -135,7 +141,7 @@ fn pick_player(
         None,
         origin.to_array(),
         direction.to_array(),
-        reach,
+        ray_length,
     )?;
     let overlay_ids = authority.decode_ids(stream.current_dimension());
     let picks = CachedPickWorld::new(
@@ -148,11 +154,12 @@ fn pick_player(
     );
     let vector = |v: Vec3| sim::Vec3::new(f64::from(v.x), f64::from(v.y), f64::from(v.z));
     let prefix = f64::from(hit.distance as f32 + assets::facts::entity::DEFAULT_ACTOR_PICK_RADIUS)
-        .min(reach);
+        .min(ray_length);
     let block = picks
-        .ray_prefix(vector(origin), vector(direction), reach, prefix)
+        .ray_prefix(vector(origin), vector(direction), ray_length, prefix)
         .ok()?;
-    match classify_block_hit(Some(hit), origin.to_array(), block.as_ref(), reach) {
+    let crosshair = classify_block_hit(Some(hit), origin.to_array(), block.as_ref(), ray_length);
+    match trim_actor_pick(crosshair, eye.to_array(), reach) {
         Crosshair::Actor(hit) => authority.actor_lifetime(hit.runtime_id),
         _ => None,
     }
