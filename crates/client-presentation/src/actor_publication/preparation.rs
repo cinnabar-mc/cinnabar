@@ -185,6 +185,7 @@ pub fn advance_actor_frame(
         mut local_visibility,
         settings,
         server_camera,
+        spectator: _,
         view,
         camera,
         pack_cameras: _,

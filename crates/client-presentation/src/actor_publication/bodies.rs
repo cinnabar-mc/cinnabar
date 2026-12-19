@@ -25,6 +25,7 @@ pub(super) struct PoseView {
 /// Retained pose conversions and skin registration used while sampling bodies.
 pub(super) struct BodyCaches<'a> {
     pub coverage: &'a [u64],
+    pub camera_subject: Option<actor_animation::ActorLifetimeId>,
     pub poses: &'a mut PoseConversions,
     pub java_poses: &'a mut java::PoseScratch,
     pub native_pose: &'a mut hand::NativePoseCache,
@@ -101,6 +102,7 @@ pub(super) fn sample<'a>(
     ) = view;
     let BodyCaches {
         coverage,
+        camera_subject,
         poses,
         java_poses,
         native_pose,
@@ -140,7 +142,7 @@ pub(super) fn sample<'a>(
                     let Some(actor) = stream.authority().actor(rig.actor.runtime_id) else {
                         continue;
                     };
-                    if actor.painting.is_some() {
+                    if actor.painting.is_some() || camera_subject == Some(rig.actor) {
                         continue;
                     }
                     let coverage = coverage.contains(&rig.actor.runtime_id);

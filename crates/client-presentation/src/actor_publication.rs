@@ -117,6 +117,7 @@ pub struct ActorPresentationState<'w, 's> {
     local_visibility: ResMut<'w, LocalAvatarVisibilityCarrier>,
     settings: Res<'w, CameraSettingsAuthority>,
     server_camera: Option<Res<'w, crate::camera::ServerCameraView>>,
+    spectator: Option<Res<'w, crate::camera::SpectatorCamera>>,
     view: Res<'w, LocalViewPose>,
     camera: Query<'w, 's, (&'static Transform, &'static Projection), With<FlyCamera>>,
     pack_cameras: Query<
@@ -243,6 +244,11 @@ pub fn prepare_actor_render_frame(
         artwork,
         bodies::BodyCaches {
             coverage,
+            camera_subject: params
+                .presentation
+                .spectator
+                .as_deref()
+                .and_then(|view| view.0),
             poses: &mut state.poses,
             java_poses: &mut state.java_poses,
             native_pose: &mut state.java_hand.native_pose,

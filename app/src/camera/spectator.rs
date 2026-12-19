@@ -1,0 +1,169 @@
+use bevy::prelude::*;
+use client_interaction::movement::{LocalPhysicsController, PhysicsCollisionRegistries};
+use client_presentation::{
+    actor_publication::ActorFramePartialTick,
+    camera::{
+        CameraSettingsAuthority, FlyCamera, ServerCameraView, SpectatorCamera,
+        spectated_player_pose,
+    },
+};
+use client_state::{PlayerRuntime, ScreenFocus, SemanticInputSnapshot};
+use gameplay::{
+    melee::{Crosshair, classify_block_hit, pick_actor_by},
+    mining::{protocol_input_mode, survival_reach},
+    movement::player_pose_eye_drop,
+};
+use protocol::PlayerGameMode::Spectator;
+use protocol_ids::ActorFlag;
+use semantic_input::Action;
+
+use crate::{block_ray_cache::CachedPickWorld, runtime::world::ClientWorld};
+
+#[cfg(test)]
+mod tests;
+
+/// Resolves the spectator view after gameplay and actor ticks have completed.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn update(
+    world: Option<Res<ClientWorld>>,
+    player: Option<Res<PlayerRuntime>>,
+    physics: Option<Res<LocalPhysicsController>>,
+    collisions: Option<Res<PhysicsCollisionRegistries>>,
+    partial_tick: Option<Res<ActorFramePartialTick>>,
+    input: Res<SemanticInputSnapshot>,
+    focus: Res<ScreenFocus>,
+    settings: Res<CameraSettingsAuthority>,
+    server: Res<ServerCameraView>,
+    mut camera: Query<&mut Transform, With<FlyCamera>>,
+    mut follow: ResMut<SpectatorCamera>,
+) {
+    let mut next = None;
+    if player.is_some_and(|player| {
+        player.facts.player_game_mode() == Some(Spectator)
+            && !player
+                .facts
+                .input_locks()
+                .blocks(protocol::ClientInputLock::Camera)
+    }) && !server.controls_view_pose()
+        && settings.presented_view().is_none()
+        && !input.phase(Action::Sneak).pressed
+        && let Some(world) = world
+            .as_deref()
+            .filter(|world| !world.dimension_transfer.active())
+        && let Some(stream) = world.stream.as_ref()
+        && let Ok(mut camera) = camera.single_mut()
+    {
+        let authority = stream.authority();
+        let alpha = partial_tick.map_or(1.0, |tick| tick.0);
+        let target = match follow.0 {
+            Some(target) => {
+                (authority.actor_lifetime(target.runtime_id) == Some(target)).then_some(target)
+            }
+            None if !focus.menu_visible
+                && !focus.ui_focused
+                && !focus.absorbs_input
+                && input.phase(Action::Attack).pressed =>
+            {
+                input
+                    .snapshot()
+                    .zip(collisions.as_ref())
+                    .and_then(|(input, collisions)| {
+                        pick_player(
+                            world,
+                            stream,
+                            collisions,
+                            &camera,
+                            survival_reach(protocol_input_mode(input.input_mode)),
+                            alpha,
+                        )
+                    })
+            }
+            None => None,
+        };
+        if let Some(target) = target
+            && let Some(actor) = authority.actor(target.runtime_id)
+            && can_watch(authority, actor)
+        {
+            let flag =
+                |flag: ActorFlag| actor_animation::AnimatedActor::flag(actor, flag.wire_value());
+            let horizontal = actor.is_gliding()
+                || actor.is_spinning()
+                || flag(ActorFlag::Swimming)
+                || flag(ActorFlag::Crawling);
+            let profile = physics
+                .as_deref()
+                .map_or(sim::SneakProfile::Current, |physics| {
+                    physics.sneak_profile()
+                });
+            let eye_drop = if actor.is_sleeping() {
+                0.0
+            } else {
+                player_pose_eye_drop(horizontal, actor.is_sneaking(), profile)
+            };
+            if let Some(pose) = spectated_player_pose(actor, alpha, eye_drop) {
+                *camera = pose;
+                next = Some(target);
+            }
+        }
+    }
+    follow.set_if_neq(SpectatorCamera(next));
+}
+
+/// Resolves a visible player at the crosshair using the shared actor and block pick geometry.
+fn pick_player(
+    world: &ClientWorld,
+    stream: &chunk_pipeline::WorldStream,
+    collisions: &Res<PhysicsCollisionRegistries>,
+    camera: &Transform,
+    reach: f64,
+    alpha: f32,
+) -> Option<actor_animation::ActorLifetimeId> {
+    let authority = stream.authority();
+    let origin = camera.translation;
+    let direction = *camera.forward();
+    let hit = pick_actor_by(
+        authority
+            .present_remote_players()
+            .filter(|actor| !actor.status.dead && !actor.is_invisible()),
+        |actor| {
+            let alpha = if actor.teleported { 1.0 } else { alpha };
+            actor
+                .interpolated_position(alpha)
+                .into_iter()
+                .flat_map(move |position| actor.hit_boxes_at(position))
+        },
+        None,
+        origin.to_array(),
+        direction.to_array(),
+        reach,
+    )?;
+    let overlay_ids = authority.decode_ids(stream.current_dimension());
+    let picks = CachedPickWorld::new(
+        &world.block_rays,
+        stream,
+        collisions.registry(stream.network_id_mode()),
+        collisions.last_changed(),
+        crate::interaction_authority::pick_context(stream, collisions, Some(Spectator), None),
+        &overlay_ids,
+    );
+    let vector = |v: Vec3| sim::Vec3::new(f64::from(v.x), f64::from(v.y), f64::from(v.z));
+    let prefix = f64::from(hit.distance as f32 + assets::facts::entity::DEFAULT_ACTOR_PICK_RADIUS)
+        .min(reach);
+    let block = picks
+        .ray_prefix(vector(origin), vector(direction), reach, prefix)
+        .ok()?;
+    match classify_block_hit(Some(hit), origin.to_array(), block.as_ref(), reach) {
+        Crosshair::Actor(hit) => authority.actor_lifetime(hit.runtime_id),
+        _ => None,
+    }
+}
+
+/// Admits living players whose viewpoint can be observed from the current dimension.
+fn can_watch(
+    authority: &client_world::WorldAuthority,
+    actor: &client_world::ActorSnapshot,
+) -> bool {
+    !actor.status.dead
+        && matches!(actor.kind, protocol::ActorKind::Player { .. })
+        && authority.camera_aim_assist_eligible(actor) == Some(true)
+}

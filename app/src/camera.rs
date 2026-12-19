@@ -21,6 +21,7 @@ mod focus;
 pub(crate) mod freeform_pick;
 mod presentation;
 mod render_scale;
+mod spectator;
 
 /// Spawns and drives one [`Camera3d`] fly camera.
 pub struct FlyCameraPlugin {
@@ -70,6 +71,7 @@ impl Plugin for FlyCameraPlugin {
         .init_resource::<SemanticTouchTargets>()
         .init_resource::<freeform_pick::FreeformPickPoint>()
         .init_resource::<RuntimeSettings>()
+        .init_resource::<client_presentation::camera::SpectatorCamera>()
         .init_resource::<client_presentation::camera::LocalPlayerDeath>()
         .add_systems(
             Startup,
@@ -107,6 +109,8 @@ impl Plugin for FlyCameraPlugin {
                     update_camera_fov,
                     presentation::apply_actor_damage_camera_rotation
                         .in_set(client_presentation::camera::actor_effects::ActorCameraEffects),
+                    spectator::update
+                        .before(crate::runtime::world::camera_environment::update_camera_medium),
                     overlay_publish::publish_screen_overlays,
                 )
                     .chain()

@@ -16,7 +16,7 @@ use semantic_input::Action;
 use {
     crate::runtime::world::ClientWorld,
     client_presentation::{
-        camera::{AutoFly, CameraSettingsAuthority},
+        camera::{AutoFly, CameraSettingsAuthority, SpectatorCamera},
         local_player::LocalViewPose,
     },
     client_state::{PlayerRuntime, RuntimeSettings, SemanticInputSnapshot},
@@ -34,6 +34,7 @@ use client_interaction::movement::LocomotionState;
 #[derive(SystemParam)]
 pub(crate) struct MovementSettings<'w> {
     camera: Option<Res<'w, CameraSettingsAuthority>>,
+    spectator: Option<Res<'w, SpectatorCamera>>,
     settings: Option<Res<'w, RuntimeSettings>>,
     #[cfg(not(target_arch = "wasm32"))]
     mods: Option<Res<'w, crate::modding::ModControlModes>>,
@@ -163,6 +164,10 @@ pub(crate) fn advance_local_physics(
         .camera
         .as_deref()
         .is_some_and(CameraSettingsAuthority::captures_movement)
+        || settings
+            .spectator
+            .as_deref()
+            .is_some_and(|view| view.0.is_some())
     {
         frame.movement = [0.0; 2];
         frame.raw_movement = [0.0; 2];
