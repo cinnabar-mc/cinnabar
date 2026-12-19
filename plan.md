@@ -621,6 +621,9 @@ The Cinnabar spectator camera follows a selected remote player's streamed positi
 and head rotation. Attack selects the player under the crosshair, and Sneak returns
 to free flight. The local body stays where it was, so the view ends once the watched
 player leaves the server's tracking range.
+Real-GPU rendering, remote servers and sneaking, swimming or gliding targets remain
+unverified. Two gaps remain: leaving the view can show other actors in a stale pose until
+the next tick, and a short teleport by the watched player can smear one motion-blurred frame.
 
 Historical movement acceptance scope includes sprint/double-tap/toggle timing, forced
 sneak/crawl, mode entry/exit, flight, swimming/gliding, liquid correction and scaffolding
