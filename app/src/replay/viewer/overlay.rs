@@ -2,10 +2,13 @@
 
 use super::{Playback, ReplayCamera, look};
 use bevy::{
-    input::{mouse::MouseButton, touch::Touches},
+    input::{
+        mouse::MouseButton,
+        touch::{TouchInput, TouchPhase, Touches},
+    },
     prelude::{
-        AppExit, ButtonInput, DetectChangesMut, MessageWriter, Res, ResMut, Resource, Single, Time,
-        Transform, Vec2, Window, With,
+        AppExit, ButtonInput, DetectChangesMut, MessageReader, MessageWriter, Res, ResMut,
+        Resource, Single, Time, Transform, Vec2, Window, With,
     },
     time::Real,
     window::PrimaryWindow,
@@ -35,8 +38,6 @@ pub(super) struct Overlay {
     view: MenuView,
     areas: Option<ReplayEditorPaint>,
     press: Option<Press>,
-    /// The control under the pointer, held through the frame that lifts it.
-    over: Option<EditorAction>,
     painted: Option<Painted>,
     settled_at: Duration,
 }
@@ -70,7 +71,6 @@ impl Overlay {
             view: MenuView::new(true, String::new()),
             areas: None,
             press: None,
-            over: None,
             painted: None,
             settled_at: Duration::ZERO,
         }
@@ -79,18 +79,31 @@ impl Overlay {
 
 /// The finger on the screen, or the mouse.
 struct Pointer {
+    /// `None` off the window and for a canceled touch.
     at: Option<Vec2>,
     down: bool,
     began: bool,
 }
 
 impl Pointer {
-    fn read(window: &Window, mouse: &ButtonInput<MouseButton>, touches: &Touches) -> Self {
+    fn read(
+        window: &Window,
+        mouse: &ButtonInput<MouseButton>,
+        touches: &Touches,
+        ended: Option<&TouchInput>,
+    ) -> Self {
         if let Some(touch) = touches.iter().next() {
             return Self {
                 at: Some(touch.position()),
                 down: true,
                 began: touches.just_pressed(touch.id()),
+            };
+        }
+        if let Some(touch) = ended {
+            return Self {
+                at: (touch.phase == TouchPhase::Ended).then_some(touch.position),
+                down: false,
+                began: touches.just_pressed(touch.id),
             };
         }
         let buttons = [MouseButton::Left, MouseButton::Right];
@@ -162,23 +175,28 @@ pub(super) fn input(
     mut playback: ResMut<Playback>,
     mut camera: Single<&mut Transform, With<ReplayCamera>>,
     window: Single<&Window, With<PrimaryWindow>>,
-    (mouse, touches): (Res<ButtonInput<MouseButton>>, Res<Touches>),
+    (mouse, touches, mut touch_events): (
+        Res<ButtonInput<MouseButton>>,
+        Res<Touches>,
+        MessageReader<TouchInput>,
+    ),
     mut exit: MessageWriter<AppExit>,
 ) {
     let overlay = overlay.bypass_change_detection();
-    let pointer = Pointer::read(&window, &mouse, &touches);
+    let ended = touch_events
+        .read()
+        .filter(|touch| matches!(touch.phase, TouchPhase::Ended | TouchPhase::Canceled))
+        .last();
+    let pointer = Pointer::read(&window, &mouse, &touches, ended);
     if let Some(at) = pointer.at
         && pointer.began
     {
         overlay.press = Some(press_at(overlay.areas.as_ref(), at));
     }
-    if pointer.down || pointer.began || overlay.press.is_none() {
-        overlay.over = pointer
-            .at
-            .and_then(|at| UiPoint::new(at.x, at.y).ok())
-            .and_then(|point| control_at(overlay.areas.as_ref()?, point));
-    }
-    let over = overlay.over;
+    let over = pointer
+        .at
+        .and_then(|at| UiPoint::new(at.x, at.y).ok())
+        .and_then(|point| control_at(overlay.areas.as_ref()?, point));
     match (overlay.press, pointer.at.filter(|_| pointer.down)) {
         (Some(Press::Track(track)), Some(at)) => {
             let rail = overlay.areas.as_ref().and_then(|areas| {

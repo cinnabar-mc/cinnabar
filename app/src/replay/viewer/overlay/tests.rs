@@ -1,5 +1,8 @@
 use super::{super::tests::playback, *};
-use bevy::prelude::{App, Entity, IntoScheduleConfigs, Update};
+use bevy::{
+    input::touch::{TouchInput, TouchPhase, touch_screen_input_system},
+    prelude::{App, Entity, IntoScheduleConfigs, Messages, PreUpdate, Update},
+};
 use launcher::replays::Camera;
 use ui::UiRect;
 
@@ -72,9 +75,11 @@ impl Editing {
             .insert_resource(Overlay::new(StandalonePainter::new(font, None).unwrap()))
             .init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<Touches>()
+            .add_message::<TouchInput>()
             .init_resource::<Time<Real>>()
             .init_resource::<UiRenderSceneResource>()
             .init_resource::<UiRenderStatsResource>()
+            .add_systems(PreUpdate, touch_screen_input_system)
             .add_systems(Update, (input, paint).chain());
         app.world_mut().spawn((ReplayCamera, Transform::default()));
         let window = app
@@ -99,6 +104,25 @@ impl Editing {
             mouse.release(MouseButton::Left);
         }
         self.app.update();
+    }
+
+    /// Delivers one finger's events within a single frame.
+    fn touch(&mut self, events: &[(TouchPhase, Vec2)]) {
+        let window = self.window;
+        for (phase, position) in events.iter().copied() {
+            self.app.world_mut().write_message(TouchInput {
+                phase,
+                position,
+                window,
+                force: None,
+                id: 1,
+            });
+        }
+        self.app.update();
+    }
+
+    fn closed(&self) -> bool {
+        !self.app.world().resource::<Messages<AppExit>>().is_empty()
     }
 
     fn control(&self, action: EditorAction) -> Vec2 {
@@ -137,6 +161,30 @@ fn releasing_a_control_presses_it_and_sliding_away_does_not() {
     assert!(!editing.playback().playing);
     editing.pointer(play, false);
     assert!(editing.playback().playing);
+}
+
+#[test]
+fn only_a_lift_on_close_leaves_the_editor() {
+    use TouchPhase::{Canceled, Ended, Moved, Started};
+    let away = Vec2::new(640.0, 300.0);
+    let mut editing = Editing::new();
+    let close = editing.control(EditorAction::Close);
+    for end in [
+        &[(Canceled, close)][..],
+        &[(Ended, away)],
+        &[(Moved, away), (Ended, away)],
+    ] {
+        editing.touch(&[(Started, close)]);
+        editing.touch(end);
+        assert!(!editing.closed(), "{end:?}");
+    }
+    editing.pointer(close, true);
+    editing.pointer(away, false);
+    assert!(!editing.closed());
+
+    editing.touch(&[(Started, close)]);
+    editing.touch(&[(Ended, close)]);
+    assert!(editing.closed());
 }
 
 #[test]
