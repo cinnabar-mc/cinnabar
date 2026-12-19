@@ -6,13 +6,13 @@ use bevy::{
     prelude::*,
     window::{CursorOptions, PrimaryWindow},
 };
-use client_ui::ui_runtime::UiRuntime;
+use client_ui::ui_runtime::{UiRuntime, presentation::UiPresentationRuntime};
 use {
     crate::menu::{
         MenuClipboard, MenuRuntime,
         input::{drive_menu_input, mode::MenuInputMode},
     },
-    launcher::menu::{MenuAction, MenuScreen},
+    launcher::menu::{MenuAction, MenuScreen, settings_options::SettingId},
 };
 
 /// Paints the current screen and lets input consume its enabled controls.
@@ -40,6 +40,11 @@ fn fixture(test: &str) -> Option<(App, Entity)> {
         eprintln!("skipping {test}: missing installed UI carrier; make assets");
         return None;
     };
+    Some(fixture_with(presentation))
+}
+
+/// Creates an isolated menu drawn by `presentation`.
+fn fixture_with(presentation: UiPresentationRuntime) -> (App, Entity) {
     let mut app = App::new();
     app.add_plugins(MinimalPlugins)
         .add_message::<bevy::input::keyboard::KeyboardInput>()
@@ -65,7 +70,7 @@ fn fixture(test: &str) -> Option<(App, Entity)> {
         ))
         .id();
     draw(&mut app);
-    Some((app, window))
+    (app, window)
 }
 
 /// Sends a real menu keyboard event without OS input.
@@ -284,6 +289,42 @@ fn home_entry_and_navigation_select_only_painted_enabled_controls() {
         menu.move_focus(1);
         assert!(actions.contains(&menu.view().focused_action.unwrap()));
     }
+}
+
+#[test]
+fn keyboard_navigation_reaches_and_saves_the_recent_replay_from_pause() {
+    let (mut app, window) = fixture_with(client_ui::test_support::mini_engine_presentation());
+    {
+        let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
+        menu.activate(MenuAction::SettingsOption(
+            SettingId::RecordReplays.index() as u16,
+            1,
+        ));
+        menu.set_visible(false);
+        menu.open_pause();
+    }
+    draw(&mut app);
+    let save = MenuAction::Replays(launcher::replays::Action::SaveRecent);
+    let steps = app
+        .world()
+        .resource::<UiPresentationResource>()
+        .visible_menu_actions()
+        .position(|action| action == save)
+        .unwrap();
+    for _ in 0..steps {
+        key(&mut app, window, KeyCode::Tab);
+    }
+    assert_eq!(
+        app.world().resource::<MenuRuntime>().view().focused_action,
+        Some(save)
+    );
+    key(&mut app, window, KeyCode::Enter);
+    assert_eq!(
+        app.world_mut()
+            .resource_mut::<MenuRuntime>()
+            .take_replay_requests(),
+        [launcher::replays::Action::SaveRecent]
+    );
 }
 
 #[test]

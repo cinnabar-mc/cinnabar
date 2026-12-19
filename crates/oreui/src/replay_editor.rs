@@ -24,7 +24,8 @@ const PAD: f32 = 1.2;
 const TRACK_ROW: f32 = 3.2;
 const RAIL: f32 = 0.8;
 const DRAWER_WIDTH: f32 = 34.0;
-const TRANSPORT_WIDTH: f32 = CONTROL * 5.0 + 7.2 + GAP * 5.0;
+const SPEED_WIDTH: f32 = 7.2;
+const TRANSPORT_WIDTH: f32 = CONTROL * 5.0 + SPEED_WIDTH + GAP * 3.0;
 
 /// What one editor paint leaves the viewer's input.
 pub struct ReplayEditorPaint {
@@ -273,7 +274,7 @@ impl Painter<'_, '_> {
             Some(EditorAction::Slower),
         )?;
         x += control + gap;
-        let speed_width = self.r(7.2);
+        let speed_width = self.r(SPEED_WIDTH);
         self.canvas.text_centred(
             &format!("{}x", self.editor.speed),
             [x - gap, top, x + speed_width - gap, top + control],

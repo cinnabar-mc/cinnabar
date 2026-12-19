@@ -427,12 +427,14 @@ fn update_playback(
     time: Res<Time<Real>>,
 ) {
     let (mut camera, mut projection) = camera.into_inner();
+    if !playback.busy() {
+        for action in shortcuts(&playback, &input) {
+            playback.act(action, Pose::of(&camera, &projection));
+        }
+    }
     if playback.busy() {
         playback.apply_camera(&mut camera, &mut projection);
         return;
-    }
-    for action in shortcuts(&playback, &input) {
-        playback.act(action, Pose::of(&camera, &projection));
     }
     if input.just_pressed(KeyCode::ArrowLeft) {
         playback.step(false);
@@ -651,6 +653,34 @@ mod tests {
             }
         }
         assert!(world.resource::<Playback>().path.is_empty());
+    }
+
+    #[test]
+    fn keys_pressed_with_an_export_leave_its_path_and_camera_alone() {
+        let mut world = bevy::prelude::World::new();
+        let camera = world
+            .spawn((ReplayCamera, Transform::default(), Projection::default()))
+            .id();
+        let mut time = Time::<Real>::default();
+        time.advance_by(Duration::from_millis(50));
+        world.insert_resource(time);
+        let mut playback = playback();
+        playback.add_keyframe(Pose::of(&Transform::default(), &Projection::default()));
+        playback.camera = Camera::Free;
+        world.insert_resource(playback);
+        let mut input = ButtonInput::default();
+        for key in [KeyCode::KeyV, KeyCode::Delete, KeyCode::KeyW] {
+            input.press(key);
+        }
+        world.insert_resource(input);
+        world.run_system_once(update_playback).unwrap();
+        let playback = world.resource::<Playback>();
+        assert_eq!(playback.export_request, Some(VideoFormat::Landscape));
+        assert_eq!(playback.path.len(), 1);
+        assert_eq!(
+            *world.get::<Transform>(camera).unwrap(),
+            Transform::default()
+        );
     }
 
     #[test]

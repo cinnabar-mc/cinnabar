@@ -26,14 +26,17 @@ pub struct StandalonePainter {
     solid_page: u16,
     layouts: TextLayoutCache,
     screen: OreUiScreen,
+    gui_scale: Option<u8>,
     revision: u64,
 }
 
 impl StandalonePainter {
-    /// Uses the installed OreUI artwork when present and its drawn fallbacks otherwise.
+    /// Uses the installed OreUI artwork when present and its drawn fallbacks otherwise;
+    /// no `gui_scale` picks one from the window.
     pub fn new(
         font: Arc<RuntimeFontCatalog>,
         images: Option<OreUiImages>,
+        gui_scale: Option<u8>,
     ) -> Result<Self, UiPresentationError> {
         let (mut textures, solid_page) = font_texture_array(&font)?;
         let mut screen = OreUiScreen::default();
@@ -52,6 +55,7 @@ impl StandalonePainter {
             solid_page,
             layouts: TextLayoutCache::new(TEXT_CACHE_ENTRIES, TEXT_CACHE_BYTES),
             screen,
+            gui_scale,
             revision: 0,
         })
     }
@@ -61,7 +65,6 @@ impl StandalonePainter {
     pub fn render<T>(
         &mut self,
         viewport: UiRenderViewport,
-        gui_scale: Option<u8>,
         now: f64,
         paint: impl FnOnce(&mut OreUiScreen, [f32; 2], &mut PaintFrame<'_>) -> Result<T, PaintError>,
     ) -> Result<(UiRenderInput, T), UiPresentationError> {
@@ -74,7 +77,7 @@ impl StandalonePainter {
             &mut PaintFrame {
                 layouts: &mut self.layouts,
                 font: &self.font,
-                metrics: TextMetrics::for_viewport(viewport.physical_size, dpi, gui_scale),
+                metrics: TextMetrics::for_viewport(viewport.physical_size, dpi, self.gui_scale),
                 solid_page: self.solid_page,
                 safe_area: viewport.safe_area,
                 content: size,

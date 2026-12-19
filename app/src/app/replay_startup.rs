@@ -62,6 +62,7 @@ pub(super) fn run(args: &ClientArgs, path: &Path) -> Result<()> {
     let painter = StandalonePainter::new(
         oreui::fonts::install(assets.fonts.into_runtime(), compiled),
         oreui::images::load_optional_oreui_images(compiled),
+        args.gui_scale,
     )
     .context("prepare the replay interface")?;
     let mut app = App::new();

@@ -72,7 +72,9 @@ impl Editing {
         let mut app = App::new();
         let font = ui_engine::test_support::fixture_font();
         app.insert_resource(playback())
-            .insert_resource(Overlay::new(StandalonePainter::new(font, None).unwrap()))
+            .insert_resource(Overlay::new(
+                StandalonePainter::new(font, None, None).unwrap(),
+            ))
             .init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<Touches>()
             .add_message::<TouchInput>()
@@ -195,8 +197,7 @@ fn dragging_the_scene_turns_only_the_free_camera() {
     for (camera, turns) in [(Camera::Recorded, false), (Camera::Free, true)] {
         editing.playback().camera = camera;
         editing.pointer(centre, true);
-        editing.pointer(centre + Vec2::new(50.0, 0.0), true);
-        editing.pointer(centre, false);
+        editing.pointer(centre + Vec2::new(50.0, 0.0), false);
         let world = editing.app.world_mut();
         let camera = world
             .query_filtered::<&Transform, With<ReplayCamera>>()
@@ -204,6 +205,25 @@ fn dragging_the_scene_turns_only_the_free_camera() {
             .unwrap();
         assert_eq!(*camera != Transform::default(), turns);
     }
+}
+
+#[test]
+fn a_track_follows_the_pointer_to_where_it_is_released() {
+    let mut editing = Editing::new();
+    let areas = editing.app.world().resource::<Overlay>().areas.as_ref();
+    let (_, rail) = areas
+        .unwrap()
+        .tracks
+        .iter()
+        .find(|(track, _)| *track == Track::Timeline)
+        .unwrap();
+    let (left, width, y) = (rail.min().x(), rail.width(), rail.min().y() + 1.0);
+    let at = |fraction: f32| Vec2::new(left + width * fraction, y);
+    editing.pointer(at(0.25), true);
+    editing.pointer(at(0.75), false);
+    let length = editing.playback().clip.duration().as_secs_f32();
+    let fraction = editing.playback().at.as_secs_f32() / length;
+    assert!((fraction - 0.75).abs() < 0.01, "{fraction}");
 }
 
 #[test]
@@ -219,6 +239,10 @@ fn hidden_and_exporting_interfaces_leave_nothing_over_the_scene() {
     assert!(!editing.playback().interface_hidden);
     assert!(editing.drawn() > 0);
 
+    let window = editing.window;
+    let world = editing.app.world_mut();
+    let mut window = world.get_mut::<Window>(window).unwrap();
+    window.resolution.set_physical_resolution(0, 0);
     editing.playback().exporting = true;
     editing.app.update();
     assert_eq!(editing.drawn(), 0);

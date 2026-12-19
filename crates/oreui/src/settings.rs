@@ -660,6 +660,7 @@ impl Content<'_, '_> {
             .iter()
             .all(|(panel, _)| match panel {
                 SettingPanel::Touch => self.view.touch_available,
+                SettingPanel::Replays => self.view.replays.available,
                 SettingPanel::Updates => self.view.updates.active && !self.view.updates.managed,
                 _ => true,
             })

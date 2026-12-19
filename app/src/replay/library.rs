@@ -93,11 +93,11 @@ fn drive(
         let stale = shown && !library.scanned;
         library.scanned = shown;
         if stale || !library.deletions.is_empty() {
-            library.list(carrier);
+            let failed = library.list(carrier);
             let listed = menu.replay_library().clone();
             menu.publish_replays(Library {
-                loading: true,
-                message: None,
+                loading: failed.is_none(),
+                message: failed,
                 ..listed
             });
         }
@@ -124,7 +124,8 @@ fn drive(
 
 impl ReplayLibrary {
     /// Deletes the confirmed clips, then lists the rest; neither runs on a frame.
-    fn list(&mut self, carrier: Option<[u8; 32]>) {
+    /// Returns what to tell the player if that cannot start.
+    fn list(&mut self, carrier: Option<[u8; 32]>) -> Option<String> {
         let directory = self.directory.clone();
         let deletions = std::mem::take(&mut self.deletions);
         match std::thread::Builder::new()
@@ -144,8 +145,11 @@ impl ReplayLibrary {
                     message,
                 }
             }) {
-            Ok(work) => self.work = Some(work),
-            Err(error) => bevy::log::warn!("Could not start the replay library: {error}"),
+            Ok(work) => {
+                self.work = Some(work);
+                None
+            }
+            Err(error) => Some(format!("Saved replays could not be updated: {error}")),
         }
     }
 

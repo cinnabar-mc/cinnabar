@@ -77,6 +77,22 @@ fn every_control_stays_on_screen_without_overlapping() {
 }
 
 #[test]
+fn stacked_transport_controls_sit_in_the_middle_of_the_window() {
+    let size = [720.0, 1280.0];
+    let hits = hits(&editor(), size);
+    let bounds = |wanted: EditorAction| {
+        let (_, rect) = hits
+            .iter()
+            .find(|(action, _)| *action == wanted.into())
+            .unwrap();
+        (rect.min().x(), rect.max().x())
+    };
+    let before = bounds(EditorAction::JumpToStart).0;
+    let after = size[0] - bounds(EditorAction::Faster).1;
+    assert!((before - after).abs() < 1.0, "{before} {after}");
+}
+
+#[test]
 fn drawers_offer_the_scene_and_both_video_shapes() {
     let offered = |editor: &Editor| -> Vec<MenuAction> {
         hits(editor, [1280.0, 720.0])

@@ -198,7 +198,7 @@ pub(super) fn input(
         .at
         .and_then(|at| UiPoint::new(at.x, at.y).ok())
         .and_then(|point| control_at(overlay.areas.as_ref()?, point));
-    match (overlay.press, pointer.at.filter(|_| pointer.down)) {
+    match (overlay.press, pointer.at) {
         (Some(Press::Track(track)), Some(at)) => {
             let rail = overlay.areas.as_ref().and_then(|areas| {
                 let (_, rail) = areas.tracks.iter().find(|(found, _)| *found == track)?;
@@ -255,16 +255,17 @@ pub(super) fn paint(
     (mut scene, stats): (ResMut<UiRenderSceneResource>, Res<UiRenderStatsResource>),
 ) {
     let overlay = overlay.bypass_change_detection();
-    let physical_size = [window.physical_width(), window.physical_height()];
     let Ok(dpi_scale) = DpiScale::new(window.scale_factor()) else {
         return;
     };
-    if physical_size.contains(&0) {
-        return;
-    }
     // The interface draws on every camera, so an export hides it from the video; the window
     // keeps its last frame until the camera returns.
     let visible = !playback.exporting && (!playback.interface_hidden || playback.busy());
+    let physical_size = [window.physical_width(), window.physical_height()];
+    if visible && physical_size.contains(&0) {
+        return;
+    }
+    let physical_size = physical_size.map(|side| side.max(1));
     let next = Painted {
         editor: visible.then(|| playback.editor(shader.as_deref())),
         viewport: (physical_size, dpi_scale.get()),
@@ -284,7 +285,6 @@ pub(super) fn paint(
             dpi_scale,
             safe_area: SafeArea::ZERO,
         },
-        None,
         now.as_secs_f64(),
         |screen, size, frame| {
             next.editor
