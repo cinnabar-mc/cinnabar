@@ -1,6 +1,7 @@
 use super::{
     MAX_SECTIONS, Pose, RollingPoses, SECTION_RADIUS, Sample,
     clip::{Cells, Clip},
+    library::ReplayLibrary,
 };
 use crate::runtime::world::ClientWorld;
 use anyhow::{Context, Result, ensure};
@@ -63,7 +64,11 @@ fn record(
     mut background: ResMut<BackgroundRecording>,
     world: Res<ClientWorld>,
     cameras: Query<&Transform, With<FlyCamera>>,
-    (mut keys, mut request): (MessageReader<KeyboardInput>, ResMut<SaveRequest>),
+    (mut keys, mut request, mut library): (
+        MessageReader<KeyboardInput>,
+        ResMut<SaveRequest>,
+        ResMut<ReplayLibrary>,
+    ),
     time: Res<Time<Real>>,
     (clock, weather, mut ui): (
         Res<WorldClock>,
@@ -88,6 +93,7 @@ fn record(
         let (title, message) = match save.join() {
             Ok(Ok(path)) => {
                 bevy::log::info!("Replay saved to {}", path.display());
+                library.scanned = false;
                 (
                     "Replay saved",
                     "Open it from Replays in the main menu.".to_owned(),
@@ -276,7 +282,7 @@ mod tests {
             semantic_input::PhysicalControl::KeyboardUsage(0x43),
             "time set day",
         ));
-        install(&mut app, directory.path().to_owned());
+        super::super::install(&mut app, directory.path().to_owned(), PathBuf::new());
         app.update();
         let window = app
             .world_mut()
@@ -308,6 +314,48 @@ mod tests {
     }
 
     #[test]
+    fn a_finished_save_appears_in_the_library_that_is_already_open() {
+        use launcher::menu::{MenuAction, MenuScreen};
+        let mut app = crate::tests::gameplay_click::gameplay_app(true);
+        let directory = tempfile::tempdir().unwrap();
+        app.init_resource::<WorldClock>()
+            .init_resource::<WeatherState>();
+        super::super::install(&mut app, directory.path().to_owned(), PathBuf::new());
+        app.world_mut()
+            .resource_mut::<MenuRuntime>()
+            .activate(MenuAction::Navigate(MenuScreen::Replays));
+        app.update();
+        let listed = |app: &mut App, count| {
+            test_time::eventually("the library lists its clips", || {
+                app.update();
+                let library = app.world().resource::<MenuRuntime>().replay_library();
+                !library.loading && library.clips.len() == count
+            });
+        };
+        listed(&mut app, 0);
+
+        let path = directory.path().to_owned();
+        app.world_mut().resource_mut::<BackgroundRecording>().save = Some(std::thread::spawn(
+            move || Ok(one_block_clip().save(&path)?),
+        ));
+        listed(&mut app, 1);
+    }
+
+    fn one_block_clip() -> Clip {
+        Clip {
+            carrier: [0; 32],
+            sky_ticks: 0,
+            weather: [0.0; 2],
+            samples: vec![super::super::tests::sample(0, 0.0)],
+            sections: [(
+                SubChunkKey::new(0, 0, 0, 0),
+                vec![[0; world::BLOCKS_PER_SUB_CHUNK]].into_boxed_slice(),
+            )]
+            .into(),
+        }
+    }
+
+    #[test]
     fn recording_preserves_both_blocks_in_a_waterlogged_cell() {
         let mut values = [[0; world::BLOCKS_PER_SUB_CHUNK]; 2];
         let index = (3 * SUB_CHUNK_SIDE + 5) * SUB_CHUNK_SIDE + 7;
@@ -336,20 +384,7 @@ mod tests {
     fn shutdown_waits_for_clip_publication() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().to_owned();
-        let worker = std::thread::spawn(move || {
-            let clip = Clip {
-                carrier: [0; 32],
-                sky_ticks: 0,
-                weather: [0.0; 2],
-                samples: vec![super::super::tests::sample(0, 0.0)],
-                sections: [(
-                    SubChunkKey::new(0, 0, 0, 0),
-                    vec![[0; world::BLOCKS_PER_SUB_CHUNK]].into_boxed_slice(),
-                )]
-                .into(),
-            };
-            Ok(clip.save(&path)?)
-        });
+        let worker = std::thread::spawn(move || Ok(one_block_clip().save(&path)?));
         drop(BackgroundRecording {
             directory: directory.path().to_owned(),
             poses: RollingPoses::default(),

@@ -26,12 +26,15 @@ const AVAILABLE: bool = cfg!(any(
 ));
 
 #[derive(Resource)]
-struct ReplayLibrary {
+pub(super) struct ReplayLibrary {
     directory: PathBuf,
     world_assets: PathBuf,
     /// The listed clips' files, in the menu's order.
     paths: Vec<PathBuf>,
-    shown: bool,
+    /// The open screen lists every clip saved so far; a finished save clears it.
+    pub(super) scanned: bool,
+    /// Confirmed clips the next scan deletes, resolved while their rows were still listed.
+    deletions: Vec<PathBuf>,
     work: Option<JoinHandle<Listing>>,
     viewers: Vec<Spawned>,
 }
@@ -46,7 +49,8 @@ pub(super) fn install(app: &mut App, directory: PathBuf, world_assets: PathBuf) 
         directory,
         world_assets,
         paths: Vec::new(),
-        shown: false,
+        scanned: false,
+        deletions: Vec::new(),
         work: None,
         viewers: Vec::new(),
     })
@@ -69,8 +73,7 @@ fn drive(
     }
     let carrier = world.runtime_assets.carrier_identity();
     let mut message = library.closed_viewer();
-    let mut delete = None;
-    if library.work.is_none() && menu.has_replay_requests() {
+    if menu.has_replay_requests() {
         for action in menu.take_replay_requests() {
             match action {
                 Action::SaveRecent => save.0 = true,
@@ -78,17 +81,19 @@ fn drive(
                     let pack = shader.as_ref().and_then(|shader| shader.pack.as_deref());
                     message = library.open(index, pack);
                 }
-                Action::ConfirmDelete(index) => delete = library.paths.get(index).cloned(),
+                Action::ConfirmDelete(index) => {
+                    library.deletions.extend(library.paths.get(index).cloned());
+                }
                 Action::Delete(_) | Action::Editor(_) => {}
             }
         }
     }
     let shown = menu.scene() == Some(MenuScreen::Replays);
-    let entered = shown && !library.shown;
     if library.work.is_none() {
-        library.shown = shown;
-        if entered || delete.is_some() {
-            library.list(delete, carrier);
+        let stale = shown && !library.scanned;
+        library.scanned = shown;
+        if stale || !library.deletions.is_empty() {
+            library.list(carrier);
             let listed = menu.replay_library().clone();
             menu.publish_replays(Library {
                 loading: true,
@@ -118,13 +123,14 @@ fn drive(
 }
 
 impl ReplayLibrary {
-    /// Deletes a clip if asked, then lists the rest; neither runs on a frame.
-    fn list(&mut self, delete: Option<PathBuf>, carrier: Option<[u8; 32]>) {
+    /// Deletes the confirmed clips, then lists the rest; neither runs on a frame.
+    fn list(&mut self, carrier: Option<[u8; 32]>) {
         let directory = self.directory.clone();
+        let deletions = std::mem::take(&mut self.deletions);
         match std::thread::Builder::new()
             .name("replay-library".to_owned())
             .spawn(move || {
-                let deleted = delete.map_or(Ok(()), std::fs::remove_file);
+                let deleted = delete(&deletions);
                 let listed = list(&directory, carrier, SystemTime::now());
                 let message = deleted
                     .err()
@@ -182,6 +188,18 @@ impl ReplayLibrary {
     }
 }
 
+/// Deletes every clip it can and returns the last failure; a clip already gone is no failure.
+fn delete(clips: &[PathBuf]) -> io::Result<()> {
+    let mut result = Ok(());
+    for clip in clips {
+        match std::fs::remove_file(clip) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => result = Err(error),
+            _ => {}
+        }
+    }
+    result
+}
+
 /// The readable clips in `directory`, newest first; a missing directory holds none.
 fn list(
     directory: &Path,
@@ -234,6 +252,7 @@ fn list(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use launcher::menu::MenuAction;
     use std::time::Duration;
     use world::{BLOCKS_PER_SUB_CHUNK, SubChunkKey};
 
@@ -287,6 +306,51 @@ mod tests {
         assert_eq!(clips[1].1.title, "2 hours ago");
         assert!(clips[1].1.caption.ends_with("another game version"));
         assert!(!clips[0].1.caption.ends_with("another game version"));
+    }
+
+    #[test]
+    fn a_deletion_confirmed_during_a_scan_removes_the_clip_that_was_shown() {
+        let directory = tempfile::tempdir().unwrap();
+        let now = SystemTime::now();
+        let [first, second, third] = [1, 2, 3].map(|age| {
+            let saved = now - Duration::from_secs(age * 60);
+            save(directory.path(), [1; 32], 10, saved)
+        });
+        let mut app = crate::tests::gameplay_click::gameplay_app(true);
+        app.init_resource::<client_presentation::environment::WorldClock>()
+            .init_resource::<client_presentation::environment::WeatherState>();
+        super::super::install(&mut app, directory.path().to_owned(), PathBuf::new());
+        app.world_mut()
+            .resource_mut::<MenuRuntime>()
+            .activate(MenuAction::Navigate(MenuScreen::Replays));
+        let listed = |app: &mut App, count| {
+            test_time::eventually("the library lists its clips", || {
+                app.update();
+                let library = app.world().resource::<MenuRuntime>().replay_library();
+                !library.loading && library.clips.len() == count
+            });
+        };
+        listed(&mut app, 3);
+
+        std::fs::remove_file(&first).unwrap();
+        let (finish, finished) = std::sync::mpsc::channel::<()>();
+        let rows = list(directory.path(), None, now).unwrap();
+        app.world_mut().resource_mut::<ReplayLibrary>().work =
+            Some(std::thread::spawn(move || {
+                finished.recv().unwrap();
+                Listing {
+                    clips: rows,
+                    message: None,
+                }
+            }));
+        let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
+        menu.activate(MenuAction::Replays(Action::Delete(1)));
+        menu.activate(MenuAction::Replays(Action::ConfirmDelete(1)));
+        app.update();
+        finish.send(()).unwrap();
+        listed(&mut app, 1);
+        assert!(!second.exists());
+        assert!(third.exists());
     }
 
     #[test]
