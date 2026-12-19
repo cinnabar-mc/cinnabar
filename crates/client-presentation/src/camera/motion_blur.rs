@@ -193,13 +193,8 @@ mod tests {
             runtime_id: 2,
             spawn_revision: 1,
         });
-        for (target, teleport) in [
-            (target, None),
-            (target, Some(5)),
-            (target, Some(6)),
-            (None, None),
-        ] {
-            app.insert_resource(SpectatorCamera { target, teleport });
+        for (target, teleports) in [(target, 0), (target, 1), (target, 2), (None, 0)] {
+            app.insert_resource(SpectatorCamera { target, teleports });
             app.update();
             assert_eq!(blur(&app, camera).exposure_seconds, 0.0);
             app.update();

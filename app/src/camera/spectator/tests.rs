@@ -205,6 +205,28 @@ fn a_sleeping_player_is_watched_along_their_bed() {
     );
 }
 
+fn physics_tick(
+    world: &mut World,
+    router: &mut SemanticInputRuntime,
+    keys: Vec<u16>,
+) -> (
+    semantic_input::ActionSnapshot,
+    gameplay::movement::UnsentSampleView,
+) {
+    let held = crate::block_use::published_tests::hold(world, router, keys, vec![]);
+    world
+        .resource_mut::<Time<bevy::time::Real>>()
+        .advance_by(std::time::Duration::from_millis(50));
+    world
+        .run_system_cached(crate::movement::advance_local_physics)
+        .unwrap();
+    let sample = world
+        .resource::<client_interaction::movement::MovementTicker>()
+        .newest_unsent_sample()
+        .unwrap();
+    (held, sample)
+}
+
 #[test]
 fn watching_holds_the_body_against_movement_keys_and_flight_momentum() {
     let start = [4.5, 2.620_01, 8.5];
@@ -216,20 +238,7 @@ fn watching_holds_the_body_against_movement_keys_and_flight_momentum() {
             .facts
             .publish_player_game_mode(Spectator);
         let mut router = SemanticInputRuntime::default();
-        let mut tick = |world: &mut World, keys| {
-            let held = crate::block_use::published_tests::hold(world, &mut router, keys, vec![]);
-            world
-                .resource_mut::<Time<bevy::time::Real>>()
-                .advance_by(std::time::Duration::from_millis(50));
-            world
-                .run_system_cached(crate::movement::advance_local_physics)
-                .unwrap();
-            let sample = world
-                .resource::<client_interaction::movement::MovementTicker>()
-                .newest_unsent_sample()
-                .unwrap();
-            (held, sample)
-        };
+        let mut tick = |world: &mut World, keys| physics_tick(world, &mut router, keys);
         let forward = vec![0x1a];
         let (_, flying) = tick(&mut world, forward.clone());
         assert!(flying.delta[2] < 0.0, "{flying:?}");
@@ -310,40 +319,109 @@ fn watching_keeps_the_server_camera_shake_unless_it_is_disabled() {
 }
 
 #[test]
-fn each_teleport_of_the_watched_player_is_a_new_camera_cut() {
+fn each_teleport_of_the_watched_player_is_one_camera_cut() {
     let (mut world, camera, mut router) = fixture(Spectator);
     spawn(&mut world, 7.5);
     frame(&mut world, &mut router, true, false);
-    assert_eq!(world.resource::<SpectatorCamera>().teleport, None);
-    let mut cuts = Vec::new();
+    let mut cuts = vec![world.resource::<SpectatorCamera>().teleports];
     for z in [4.5, 6.5] {
-        commit(
-            &mut world,
-            ActorEvent::Move(protocol::ActorMoveEvent {
-                dimension: 0,
-                runtime_id: TARGET,
-                position: [None, None, Some(z)],
-                position_origin: protocol::ActorPositionOrigin::NetworkOffset,
-                pitch: None,
-                yaw: None,
-                head_yaw: None,
-                on_ground: None,
-                teleported: true,
-                force_local_move: false,
-                player_mode: None,
-                source_tick: None,
-                interpolation: Default::default(),
-            }),
-        );
+        for (teleported, z, head_yaw) in [(true, Some(z), None), (false, None, Some(45.0))] {
+            commit(
+                &mut world,
+                ActorEvent::Move(protocol::ActorMoveEvent {
+                    dimension: 0,
+                    runtime_id: TARGET,
+                    position: [None, None, z],
+                    position_origin: protocol::ActorPositionOrigin::NetworkOffset,
+                    pitch: None,
+                    yaw: None,
+                    head_yaw,
+                    on_ground: None,
+                    teleported,
+                    force_local_move: false,
+                    player_mode: None,
+                    source_tick: None,
+                    interpolation: Default::default(),
+                }),
+            );
+        }
         for _ in 0..2 {
             frame(&mut world, &mut router, false, false);
             assert_eq!(world.get::<Transform>(camera).unwrap().translation.z, z);
-            cuts.push(world.resource::<SpectatorCamera>().teleport.unwrap());
+            cuts.push(world.resource::<SpectatorCamera>().teleports);
         }
     }
-    assert_eq!(cuts[0], cuts[1]);
-    assert_eq!(cuts[2], cuts[3]);
-    assert_ne!(cuts[0], cuts[2]);
+    let first = cuts[0];
+    assert_eq!(
+        cuts,
+        [first, first + 1, first + 1, first + 2, first + 2],
+        "an ordinary move in the same frame hides no teleport"
+    );
+}
+
+#[test]
+fn the_server_receives_the_local_look_and_position_while_watching() {
+    let start = [4.5, 2.620_01, 8.5];
+    let (mut world, _captured) =
+        crate::block_use::published_tests::floor_fixture(start, Quat::IDENTITY);
+    world
+        .resource_mut::<PlayerRuntime>()
+        .facts
+        .publish_player_game_mode(Spectator);
+    world.init_resource::<SpectatorCamera>();
+    world.init_resource::<CameraSettingsAuthority>();
+    world.init_resource::<ServerCameraView>();
+    world.insert_resource(LocalViewPose::new(Vec3::from(start), Quat::IDENTITY));
+    let camera = world
+        .spawn((FlyCamera::default(), Transform::from_translation(EYE)))
+        .id();
+    spawn(&mut world, 7.5);
+    let mut router = SemanticInputRuntime::default();
+    let mut sent = |world: &mut World| {
+        physics_tick(world, &mut router, vec![]);
+        let mut packets = Vec::new();
+        gameplay::movement::flush_player_auth_inputs(
+            &mut world.resource_mut::<client_interaction::movement::MovementTicker>(),
+            1,
+            Some(crate::movement::integration_tests::evidence_context()),
+            |_, packet| {
+                packets.push(protocol::player_auth_input_trace_sample(&packet).unwrap());
+                Ok::<_, ()>(())
+            },
+        )
+        .unwrap();
+        assert_eq!(packets.len(), 1);
+        packets.remove(0)
+    };
+    let free = sent(&mut world);
+    frame(
+        &mut world,
+        &mut SemanticInputRuntime::default(),
+        true,
+        false,
+    );
+    assert!(world.resource::<SpectatorCamera>().target.is_some());
+    let presented = world.get::<Transform>(camera).unwrap();
+    assert!((*presented.forward() + Vec3::X).length() < 0.001);
+    let watching = sent(&mut world);
+    assert_eq!(watching.tick, free.tick + 1);
+    assert_eq!(watching.position, free.position);
+    assert_eq!(
+        (
+            watching.pitch,
+            watching.yaw,
+            watching.head_yaw,
+            watching.camera_orientation,
+            watching.interact_rotation,
+        ),
+        (
+            free.pitch,
+            free.yaw,
+            free.head_yaw,
+            free.camera_orientation,
+            free.interact_rotation,
+        )
+    );
 }
 
 #[derive(Resource, Default)]

@@ -80,7 +80,7 @@ pub(super) fn select(
     if follow.target != target {
         *follow = SpectatorCamera {
             target,
-            teleport: None,
+            teleports: 0,
         };
     }
 }
@@ -126,7 +126,7 @@ pub(super) fn present(
             *camera = pose;
             next = SpectatorCamera {
                 target: Some(target),
-                teleport: actor.teleported.then_some(actor.movement_revision),
+                teleports: actor.status.teleports,
             };
         }
     }

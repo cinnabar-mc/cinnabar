@@ -12,8 +12,8 @@ use crate::{
 #[derive(Resource, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SpectatorCamera {
     pub target: Option<ActorLifetimeId>,
-    /// Movement revision of the teleport that placed the target, when its last move was one.
-    pub teleport: Option<u64>,
+    /// Teleports the target has made, each one a cut in the presented view.
+    pub teleports: u64,
 }
 
 /// Follows the rendered player position and head angles at the shared actor frame fraction, or
