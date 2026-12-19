@@ -682,6 +682,7 @@ pub(super) const STATES: &[State] = &[
         gui_scale: GUI_SCALE,
         fixture: replays::editor_scene,
     },
+    asset_free("replay-editor-small", [180, 120], replays::editor_scene),
     State {
         name: "replay-exporting",
         size: SIZE,

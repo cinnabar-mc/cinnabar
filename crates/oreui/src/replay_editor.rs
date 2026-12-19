@@ -101,8 +101,10 @@ fn draw(
     if editor.exporting {
         painter.exporting(size)?;
     } else {
-        let timeline_top = painter.timeline(size)?;
-        painter.top_bar(size, timeline_top)?;
+        let drawer_bottom = painter.top_bar(size)?;
+        if let Some(timeline_top) = painter.timeline(size, drawer_bottom)? {
+            painter.status(size, timeline_top)?;
+        }
     }
     Ok((painter.tracks, painter.panels))
 }
@@ -190,8 +192,12 @@ impl Painter<'_, '_> {
         Ok(())
     }
 
-    /// The bottom panel; returns its top edge.
-    fn timeline(&mut self, [width, height]: [f32; 2]) -> Result<f32, PaintError> {
+    /// The bottom panel; returns its top edge, or `None` when an open drawer needs its place.
+    fn timeline(
+        &mut self,
+        [width, height]: [f32; 2],
+        drawer_bottom: Option<f32>,
+    ) -> Result<Option<f32>, PaintError> {
         let margin = self.r(1.2).min(width * 0.02);
         let pad = self.r(PAD);
         let gap = self.r(GAP);
@@ -201,6 +207,9 @@ impl Painter<'_, '_> {
         let rows = if wide { 1.0 } else { 2.0 };
         let bottom = height - margin;
         let top = bottom - pad * 2.0 - self.r(TRACK_ROW) - (control + gap) * rows;
+        if drawer_bottom.is_some_and(|drawer| drawer + gap > top) {
+            return Ok(None);
+        }
         self.panel([margin, top, width - margin, bottom])?;
         let left = margin + pad;
         let right = width - margin - pad;
@@ -236,7 +245,7 @@ impl Painter<'_, '_> {
             [left, row + control + gap, right]
         };
         self.camera(camera)?;
-        Ok(top)
+        Ok(Some(top))
     }
 
     /// Playback and speed controls; returns their right edge.
@@ -317,7 +326,8 @@ impl Painter<'_, '_> {
         )
     }
 
-    fn top_bar(&mut self, [width, _]: [f32; 2], limit: f32) -> Result<(), PaintError> {
+    /// The buttons along the top and the open drawer, whose bottom edge it returns.
+    fn top_bar(&mut self, [width, height]: [f32; 2]) -> Result<Option<f32>, PaintError> {
         let margin = self.r(1.2).min(width * 0.02);
         let gap = self.r(GAP);
         let control = self.r(CONTROL);
@@ -359,19 +369,50 @@ impl Painter<'_, '_> {
         }
         let drawer_width = self.r(DRAWER_WIDTH).min(width - margin * 2.0);
         let drawer = [width - margin - drawer_width, bottom + gap, width - margin];
-        match panel {
-            Some(Panel::Scene) => self.scene(drawer)?,
-            Some(Panel::Export) => self.export(drawer)?,
-            None => {}
-        }
+        panel
+            .map(|panel| self.open_drawer(panel, drawer, height - margin))
+            .transpose()
+    }
+
+    /// Draws `panel`, scaled down when it would pass `limit`; returns its bottom edge.
+    fn open_drawer(&mut self, panel: Panel, b: [f32; 3], limit: f32) -> Result<f32, PaintError> {
+        let [left, top, right] = b;
+        let height = match panel {
+            Panel::Scene => self.scene_height(),
+            Panel::Export => self.export_heights(right - left)?.0,
+        };
+        let scale = ((limit - top) / height).clamp(0.5, 1.0);
+        let (view, editor) = (self.view, self.editor);
+        let (tracks, panels) = (&mut self.tracks, &mut self.panels);
+        self.canvas.with_scale(scale, |canvas| {
+            let mut drawer = Painter {
+                canvas,
+                view,
+                editor,
+                tracks: std::mem::take(tracks),
+                panels: std::mem::take(panels),
+            };
+            match panel {
+                Panel::Scene => drawer.scene(b)?,
+                Panel::Export => drawer.export(b)?,
+            }
+            (*tracks, *panels) = (drawer.tracks, drawer.panels);
+            Ok(())
+        })?;
+        Ok(top + height * scale)
+    }
+
+    /// The editor's message, or how to fly, above the timeline.
+    fn status(&mut self, [width, _]: [f32; 2], timeline_top: f32) -> Result<(), PaintError> {
+        let margin = self.r(1.2).min(width * 0.02);
+        let flying = self.editor.camera == Camera::Free && self.editor.panel.is_none();
         let note = self
             .editor
             .message
             .as_deref()
-            .or((self.editor.camera == Camera::Free && panel.is_none())
-                .then_some("Drag to look. WASD to fly, Q and E to change height."));
+            .or(flying.then_some("Drag to look. WASD to fly, Q and E to change height."));
         if let Some(note) = note {
-            self.note(note, [margin, limit - gap, width - margin])?;
+            self.note(note, [margin, timeline_top - self.r(GAP), width - margin])?;
         }
         Ok(())
     }
@@ -413,14 +454,15 @@ impl Painter<'_, '_> {
         Ok(top + pad + self.r(HEADER5.line + GAP))
     }
 
+    fn scene_height(&self) -> f32 {
+        let switches = 1.0 + f32::from(u8::from(self.editor.shader.is_some()));
+        self.r(PAD * 2.0 + HEADER5.line + GAP + CAPTION.line + TRACK_ROW + CONTROL * switches)
+    }
+
     fn scene(&mut self, b: [f32; 3]) -> Result<(), PaintError> {
         let [left, _, right] = b;
         let pad = self.r(PAD);
-        let switches = 1.0 + f32::from(u8::from(self.editor.shader.is_some()));
-        let height = pad * 2.0
-            + self.r(HEADER5.line + GAP + CAPTION.line + TRACK_ROW)
-            + self.r(CONTROL) * switches;
-        let mut y = self.drawer(b, height, "SCENE")?;
+        let mut y = self.drawer(b, self.scene_height(), "SCENE")?;
         self.canvas.text_line(
             &format!("Time of day  {}", time_label(self.editor.time_of_day)),
             [left + pad, y],
@@ -480,25 +522,39 @@ impl Painter<'_, '_> {
         )
     }
 
+    fn export_text(&self) -> &'static str {
+        match self.editor.camera {
+            Camera::Recorded => "Exports the whole clip from the recorded camera at this speed.",
+            Camera::Free => "Exports the whole clip from where the free camera is now.",
+            Camera::Path => "Exports the whole clip along your camera path at this speed.",
+        }
+    }
+
+    /// The heights of a `width` wide export drawer and of the text in it.
+    fn export_heights(&mut self, width: f32) -> Result<(f32, f32), PaintError> {
+        let pad = self.r(PAD) * 2.0;
+        let text = self
+            .canvas
+            .measure_height(self.export_text(), width - pad, CAPTION)?;
+        let rest = self.r(HEADER5.line + GAP * 2.0 + (CONTROL + GAP) * 2.0);
+        Ok((pad + text + rest, text))
+    }
+
     fn export(&mut self, b: [f32; 3]) -> Result<(), PaintError> {
         let [left, _, right] = b;
         let pad = self.r(PAD);
         let gap = self.r(GAP);
         let width = right - left - pad * 2.0;
-        let text = match self.editor.camera {
-            Camera::Recorded => "Exports the whole clip from the recorded camera at this speed.",
-            Camera::Free => "Exports the whole clip from where the free camera is now.",
-            Camera::Path => "Exports the whole clip along your camera path at this speed.",
-        };
-        let text_height = self.canvas.measure_height(text, width, CAPTION)?;
-        let height = pad * 2.0
-            + self.r(HEADER5.line + GAP)
-            + text_height
-            + gap
-            + self.r(CONTROL + GAP) * 2.0;
+        let (height, text_height) = self.export_heights(right - left)?;
         let mut y = self.drawer(b, height, "EXPORT VIDEO")?;
-        self.canvas
-            .text(text, [left + pad, y], width, CAPTION, TEXT_DIMMER, false)?;
+        self.canvas.text(
+            self.export_text(),
+            [left + pad, y],
+            width,
+            CAPTION,
+            TEXT_DIMMER,
+            false,
+        )?;
         y += text_height + gap;
         for (label, format) in [
             ("Landscape 16:9", VideoFormat::Landscape),

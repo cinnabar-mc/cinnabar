@@ -1,6 +1,7 @@
 use super::*;
-use crate::review_tests::paint;
+use crate::{review_tests::paint, theme::GUI_PIXELS_PER_REM};
 use std::time::Duration;
+use ui_engine::text_metrics::TextMetrics;
 
 fn editor() -> Editor {
     Editor {
@@ -20,9 +21,17 @@ fn editor() -> Editor {
     }
 }
 
+/// The editor's controls at the GUI scale the viewer picks for a window of `size`.
 fn hits(editor: &Editor, size: [f32; 2]) -> Vec<(MenuAction, UiRect)> {
     let view = MenuView::new(true, "Test".into());
+    let metrics = TextMetrics::for_viewport(
+        size.map(|side| side as u32),
+        ui::DpiScale::new(1.0).unwrap(),
+        None,
+    );
     paint(Default::default(), |canvas| {
+        canvas.metrics = metrics;
+        canvas.rem = metrics.scale.get() * ui::FONT_DESIGN_PIXEL_TEXELS as f32 * GUI_PIXELS_PER_REM;
         draw(canvas, &view, editor, size).unwrap();
     })
     .1
@@ -44,7 +53,14 @@ fn overlaps(a: &UiRect, b: &UiRect) -> bool {
 
 #[test]
 fn every_control_stays_on_screen_without_overlapping() {
-    for size in [[1280.0, 720.0], [1920.0, 1080.0], [720.0, 1280.0]] {
+    for size in [
+        ui::MIN_WINDOW_LOGICAL_SIZE,
+        [320.0, 240.0],
+        [400.0, 250.0],
+        [1280.0, 720.0],
+        [1920.0, 1080.0],
+        [720.0, 1280.0],
+    ] {
         for panel in [None, Some(Panel::Scene), Some(Panel::Export)] {
             let hits = hits(&Editor { panel, ..editor() }, size);
             for (index, (action, rect)) in hits.iter().enumerate() {
@@ -91,6 +107,30 @@ fn drawers_offer_the_scene_and_both_video_shapes() {
         ..editor()
     });
     assert!(!unsupported.contains(&EditorAction::Panel(Panel::Export).into()));
+}
+
+#[test]
+fn an_open_drawer_takes_the_timelines_place_only_in_short_windows() {
+    let timeline = MenuAction::from(EditorAction::Drag(Track::Timeline));
+    let shown = |panel, size| {
+        hits(&Editor { panel, ..editor() }, size)
+            .iter()
+            .any(|(action, _)| *action == timeline)
+    };
+    for panel in [Panel::Scene, Panel::Export] {
+        assert!(shown(Some(panel), [1280.0, 720.0]));
+        assert!(!shown(Some(panel), ui::MIN_WINDOW_LOGICAL_SIZE));
+        let drawer = hits(
+            &Editor {
+                panel: Some(panel),
+                ..editor()
+            },
+            ui::MIN_WINDOW_LOGICAL_SIZE,
+        );
+        let toggle = EditorAction::Panel(panel).into();
+        assert!(drawer.iter().any(|(action, _)| *action == toggle));
+    }
+    assert!(shown(None, ui::MIN_WINDOW_LOGICAL_SIZE));
 }
 
 #[test]
