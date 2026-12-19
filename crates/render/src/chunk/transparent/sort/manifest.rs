@@ -198,6 +198,23 @@ impl TransparentSortRuntime {
             .map_or_else(|| Arc::from([]), |manifest| Arc::clone(&manifest.groups))
     }
 
+    /// Whether the GPU holds the manifest's water sorted for `camera`, with no newer order due.
+    pub(in crate::chunk) fn order_is_current(&self, camera: Vec3) -> bool {
+        self.gate.in_flight_generation().is_none()
+            && self.state.staged.is_none()
+            && self.state.pending_patch.is_empty()
+            && self
+                .state
+                .committed()
+                .zip(self.manifest.as_ref())
+                .is_some_and(|(snapshot, manifest)| {
+                    let keys = manifest.allocations.iter().map(|identity| identity.key);
+                    snapshot.key.sorted_allocations == manifest.allocations
+                        && snapshot.key.order_camera
+                            == TransparentFaceMetric::new(camera).order_camera(keys)
+                })
+    }
+
     /// Whether any manifest allocation is near `metric`'s camera, rechecked only when the
     /// near box or the manifest changes.
     pub(in crate::chunk) fn manifest_has_near(&mut self, metric: TransparentFaceMetric) -> bool {

@@ -61,7 +61,9 @@ pub use overlay::{
     HeadMedium, HeadMediumCache, OverlayKind, OverlayLayer, PortalProgress, ScreenEffectInputs,
     ScreenOverlays, VisionEffects, compute_overlays,
 };
-pub use portal_projection::{first_person_hand_fov, set_camera_projection_fov, update_camera_fov};
+pub use portal_projection::{
+    first_person_hand_fov, perspective_ref, set_camera_projection_fov, update_camera_fov,
+};
 pub use presentation::{FirstPersonHandMotion, ScreenEffectFacts};
 pub use rig::{
     collision_safe_perspective_pose, collision_safe_rig_pose, perspective_pose, rig_pose,

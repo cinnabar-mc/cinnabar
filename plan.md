@@ -65,6 +65,16 @@ treating an inherited entry as new work. Missing acceptance evidence means a fea
 is not fully qualified; it does not mean the feature is unimplemented. This cleanup
 closes no gate and provides no new runtime or performance evidence.
 
+## Offline gameplay replay
+
+The desktop preview captures a rolling camera timeline and nearby terrain at
+save time. The separate offline viewer supports free flight, seeking, playback
+speed, temporary camera keyframes, sky adjustments and an optional shader pack.
+Desktop export supports silent landscape and vertical MP4 at a fixed frame rate
+with FFmpeg. World changes over time, actors, audio, custom-pack fidelity, the
+replay library, the editor interface, saved edits, configurable visibility,
+mobile controls and export, and device qualification remain incomplete.
+
 ## Phase 0 — End-to-end acceptance
 
 - [ ] Complete a sustained streamed-world acceptance run: join, move at speed, and

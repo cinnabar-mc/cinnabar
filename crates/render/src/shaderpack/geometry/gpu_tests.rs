@@ -180,3 +180,45 @@ fn idle_shader_geometry_does_not_record_work() {
         );
     }
 }
+
+#[test]
+fn terrain_is_ready_once_only_sections_without_room_remain() {
+    let (device, _) = wgpu::Device::noop(&Default::default());
+    let device = RenderDevice::from(device);
+    let mut geometry = ShaderpackGeometry::ready_fixture(&device);
+    geometry.supported = true;
+    let faces = |faces| SectionPlan {
+        faces,
+        categories: [0..faces, faces..faces, faces..faces],
+        ..Default::default()
+    };
+    let [near, far, oversized] = [1, 2, 3].map(|index| Entity::from_raw_u32(index).unwrap());
+    geometry
+        .residency
+        .set_budget(geometry.residency.face_bytes());
+    geometry.residency.enqueue(near);
+    geometry.residency.enqueue(far);
+    geometry.complete_radius = Some(0.0);
+    assert!(!geometry.terrain_ready());
+
+    geometry.residency.take_queue();
+    let placement = geometry.residency.place(near, &faces(1)).unwrap();
+    geometry
+        .residency
+        .commit(near, &placement, &faces(1), [0; 3]);
+    assert!(geometry.residency.place(far, &faces(1)).is_none());
+    geometry.residency.wait(far);
+    geometry.complete_radius = Some(16.0);
+    assert!(geometry.terrain_ready());
+
+    let mut eviction = Eviction::default();
+    assert!(
+        geometry
+            .residency
+            .place_nearest(oversized, &faces(2), None, &mut eviction)
+            .is_none()
+    );
+    geometry.residency.wait(oversized);
+    assert!(!geometry.all_sections_fit());
+    assert!(geometry.terrain_ready());
+}

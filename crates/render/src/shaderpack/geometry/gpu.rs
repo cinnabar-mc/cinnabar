@@ -239,6 +239,15 @@ impl ShaderpackGeometry {
         self.inputs.is_some() && !self.residency.has_unplaceable()
     }
 
+    /// Whether expansion has settled. Terrain the memory budget parks stays undrawn and terrain
+    /// that cannot fit leaves the native scene in place, so neither is waited for.
+    pub(crate) fn terrain_ready(&self) -> bool {
+        !self.supported
+            || (self.inputs.is_some()
+                && self.origin().is_some()
+                && !self.residency.awaiting_expansion())
+    }
+
     /// Block position every expanded vertex position is relative to; it moves (re-expanding
     /// all terrain) when the camera strays [`super::residency::ORIGIN_REBASE_DISTANCE`] away.
     pub fn origin(&self) -> Option<IVec3> {

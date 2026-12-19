@@ -14,6 +14,12 @@ use std::path::PathBuf;
 
 use bevy::prelude::{App, Plugin};
 
+#[cfg(feature = "developer-control")]
+pub(crate) fn configure_replay_capture(app: &mut App) {
+    screenshot::configure_frame_capture(app);
+    screenshot::configure_env_capture(app);
+}
+
 pub(crate) struct HudToolsPlugin {
     pub screenshots_dir: PathBuf,
     pub debug_overlay: bool,

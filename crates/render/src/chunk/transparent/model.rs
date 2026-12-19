@@ -219,6 +219,13 @@ impl Default for TransparentModelSortRuntime {
     }
 }
 
+impl TransparentModelSortRuntime {
+    /// Whether no model order is being sorted or uploaded; preparing a stale view starts one.
+    pub(in crate::chunk) fn is_settled(&self) -> bool {
+        self.gate.in_flight_generation().is_none() && self.staged.is_none()
+    }
+}
+
 impl Default for TransparentSortRuntime {
     fn default() -> Self {
         let (result_sender, result_receiver) = sync_channel(1);

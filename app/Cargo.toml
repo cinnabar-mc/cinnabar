@@ -104,6 +104,7 @@ pack-compile-input = { path = "../crates/pack-compiler/input" }
 pack-compiler = { path = "../crates/pack-compiler" }
 pack-entity-compiler = { path = "../crates/pack-compiler/entity" }
 crossbeam-channel = "0.5"
+video-encode = { path = "../crates/video-encode" }
 fontdue = { version = "0.9.3", default-features = false, features = ["std"] }
 far-terrain = { path = "../crates/far-terrain" }
 actor-animation = { path = "../crates/actor-animation" }

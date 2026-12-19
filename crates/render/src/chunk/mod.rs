@@ -117,6 +117,7 @@ mod presentation;
 mod publication_test_support;
 mod queue;
 mod recovery;
+pub use recovery::terrain_uploads_complete;
 pub(crate) mod shaderpack_sources;
 pub(crate) use coverage::TerrainCoverage;
 
