@@ -70,3 +70,24 @@ fn replay_and_live_connection_flags_are_mutually_exclusive() {
         assert_eq!(result, Err(ArgsError::ConflictingReplayMode));
     }
 }
+
+#[test]
+fn the_camera_turns_the_shortest_way_and_keeps_the_horizon_level() {
+    let pose = |yaw: f32, pitch: f32| Pose {
+        position: Vec3::ZERO,
+        rotation: Quat::from_euler(EulerRot::YXZ, yaw.to_radians(), pitch.to_radians(), 0.0),
+    };
+    for (from, to, middle) in [
+        (pose(0.0, -60.0), pose(120.0, -20.0), pose(60.0, -40.0)),
+        (pose(170.0, 30.0), pose(-170.0, 50.0), pose(180.0, 40.0)),
+        (pose(20.0, -90.0), pose(40.0, -90.0), pose(30.0, -90.0)),
+    ] {
+        let turned = from.interpolate(to, 0.5).rotation;
+        assert!(
+            turned.angle_between(middle.rotation) < 1e-2,
+            "{turned} is not {}",
+            middle.rotation
+        );
+        assert!((turned * Vec3::X).y.abs() < 1e-3);
+    }
+}

@@ -16,8 +16,7 @@ use std::{
 };
 
 use crossbeam_channel::{Receiver, Sender, TrySendError};
-use video_encode::raw_video_arguments;
-pub use video_encode::{Codec, PixelLayout, find_ffmpeg};
+use video_encode::{Codec, PixelLayout, find_ffmpeg, raw_video_arguments};
 
 /// Captures buffered ahead of the encoder; beyond this, [`FrameSink::try_push`] refuses.
 const QUEUE_FRAMES: usize = 8;
