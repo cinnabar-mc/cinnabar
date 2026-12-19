@@ -109,12 +109,15 @@ fn recording(
         TEXT_DIMMER,
         false,
     )?;
+    let toggle =
+        MenuAction::SettingsOption(SettingId::RecordReplays.index() as u16, i32::from(!on));
+    canvas.hit(toggle, [left, top, right, bottom])?;
     toggle_control(
         canvas,
         view,
         [right - pad - switch, (top + bottom) * 0.5 - canvas.r(1.6)],
         on,
-        MenuAction::SettingsOption(SettingId::RecordReplays.index() as u16, i32::from(!on)),
+        toggle,
         true,
     )?;
     Ok(bottom)
@@ -211,4 +214,38 @@ fn empty(
         )?;
     }
     Ok(bottom)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::review_tests::paint;
+    use launcher::replays::Library;
+    use std::sync::Arc;
+
+    #[test]
+    fn the_library_turns_recording_on_and_offers_each_clip() {
+        let mut view = MenuView::new(true, "Test".into());
+        view.replays = Arc::new(Library {
+            clips: vec![
+                ClipCard {
+                    title: "Just now".into(),
+                    caption: "0:30.0".into(),
+                };
+                2
+            ]
+            .into(),
+            ..Library::default()
+        });
+        let (_, hits, _) = paint(Default::default(), |canvas| {
+            draw(canvas, &view, [1280.0, 720.0]).unwrap();
+        });
+        let offered: Vec<_> = hits.iter().map(|(action, _)| *action).collect();
+        let record = MenuAction::SettingsOption(SettingId::RecordReplays.index() as u16, 1);
+        assert!(offered.contains(&record));
+        for index in 0..2 {
+            assert!(offered.contains(&MenuAction::Replays(Action::Open(index))));
+            assert!(offered.contains(&MenuAction::Replays(Action::Delete(index))));
+        }
+    }
 }

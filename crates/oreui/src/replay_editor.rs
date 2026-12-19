@@ -468,6 +468,8 @@ impl Painter<'_, '_> {
             BODY,
             TEXT,
         )?;
+        self.canvas
+            .hit(action.into(), [left, top, right, top + self.r(CONTROL)])?;
         toggle_control(
             self.canvas,
             self.view,
