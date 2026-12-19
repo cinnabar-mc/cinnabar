@@ -632,7 +632,7 @@ pub(crate) fn prepare_ui_runtime(
             let mut admit = |tag: &mut nametags::NametagAnchor| {
                 if spectator
                     .as_deref()
-                    .and_then(|view| view.0)
+                    .and_then(|view| view.target)
                     .is_some_and(|target| {
                         target.runtime_id == tag.runtime_id()
                             && authority.actor_lifetime(tag.runtime_id()) == Some(target)

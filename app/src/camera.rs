@@ -109,7 +109,7 @@ impl Plugin for FlyCameraPlugin {
                     update_camera_fov,
                     presentation::apply_actor_damage_camera_rotation
                         .in_set(client_presentation::camera::actor_effects::ActorCameraEffects),
-                    spectator::update
+                    spectator::present
                         .before(crate::runtime::world::camera_environment::update_camera_medium),
                     motion_blur::apply_camera_motion_blur,
                     overlay_publish::publish_screen_overlays,
@@ -119,6 +119,9 @@ impl Plugin for FlyCameraPlugin {
                     .after(ClientFrameSet::Camera)
                     .after(ClientFrameSet::ActorPreparation)
                     .before(ClientFrameSet::UiPreparation),
+                spectator::select
+                    .after(ClientFrameSet::WorldPublication)
+                    .before(ClientFrameSet::ActorPreparation),
                 #[cfg(not(target_arch = "wasm32"))]
                 update_cursor_capture
                     .before(client_interaction::camera::update_perspective)

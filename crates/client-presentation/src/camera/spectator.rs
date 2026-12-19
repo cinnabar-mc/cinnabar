@@ -9,8 +9,12 @@ use crate::{
 };
 
 /// The remote player whose viewpoint is presented this frame.
-#[derive(Resource, Default, PartialEq, Eq)]
-pub struct SpectatorCamera(pub Option<ActorLifetimeId>);
+#[derive(Resource, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SpectatorCamera {
+    pub target: Option<ActorLifetimeId>,
+    /// Movement revision of the teleport that placed the target, when its last move was one.
+    pub teleport: Option<u64>,
+}
 
 /// Follows the rendered player position and head angles at the shared actor frame fraction, or
 /// the bed-aligned view the player has of their own sleep.

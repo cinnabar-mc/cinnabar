@@ -205,7 +205,7 @@ pub fn prepare_actor_render_frame(
         .presentation
         .spectator
         .as_deref()
-        .and_then(|view| view.0);
+        .and_then(|view| view.target);
     let watched = params
         .presentation
         .camera

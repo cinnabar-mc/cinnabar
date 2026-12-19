@@ -81,7 +81,8 @@ fn frame(world: &mut World, router: &mut SemanticInputRuntime, attack: bool, sne
     world
         .resource_mut::<SemanticInputSnapshot>()
         .replace(snapshot);
-    world.run_system_cached(update).unwrap();
+    world.run_system_cached(select).unwrap();
+    world.run_system_cached(present).unwrap();
 }
 
 #[test]
@@ -97,13 +98,17 @@ fn only_spectators_can_watch_players_with_a_clear_crosshair_ray() {
         let pose = world.get::<Transform>(camera).unwrap();
         if attaches {
             assert_eq!(
-                world.resource::<SpectatorCamera>().0.unwrap().runtime_id,
+                world
+                    .resource::<SpectatorCamera>()
+                    .target
+                    .unwrap()
+                    .runtime_id,
                 TARGET
             );
             assert!((pose.translation - Vec3::new(EYE.x, EYE.y, target_z)).length() < 0.001);
             assert!((*pose.forward() + Vec3::X).length() < 0.001);
         } else {
-            assert!(world.resource::<SpectatorCamera>().0.is_none());
+            assert!(world.resource::<SpectatorCamera>().target.is_none());
             assert_eq!(pose.translation, EYE);
         }
     }
@@ -115,7 +120,7 @@ fn sneak_and_replacing_the_target_end_the_view() {
         let (mut world, camera, mut router) = fixture(Spectator);
         spawn(&mut world, 7.5);
         frame(&mut world, &mut router, true, false);
-        assert!(world.resource::<SpectatorCamera>().0.is_some());
+        assert!(world.resource::<SpectatorCamera>().target.is_some());
         world
             .entity_mut(camera)
             .insert(Transform::from_translation(EYE));
@@ -130,7 +135,7 @@ fn sneak_and_replacing_the_target_end_the_view() {
             spawn(&mut world, 7.5);
         }
         frame(&mut world, &mut router, false, sneak);
-        assert!(world.resource::<SpectatorCamera>().0.is_none());
+        assert!(world.resource::<SpectatorCamera>().target.is_none());
         assert_eq!(world.get::<Transform>(camera).unwrap().translation, EYE);
     }
 }
@@ -147,7 +152,10 @@ fn third_person_reach_is_measured_from_the_local_eye() {
             .insert(Transform::from_translation(EYE.with_z(camera_z)).with_rotation(toward_target));
         spawn(&mut world, 14.0);
         frame(&mut world, &mut router, true, false);
-        assert_eq!(world.resource::<SpectatorCamera>().0.is_some(), attaches);
+        assert_eq!(
+            world.resource::<SpectatorCamera>().target.is_some(),
+            attaches
+        );
     }
 }
 
@@ -225,14 +233,15 @@ fn watching_holds_the_body_against_movement_keys_and_flight_momentum() {
         let forward = vec![0x1a];
         let (_, flying) = tick(&mut world, forward.clone());
         assert!(flying.delta[2] < 0.0, "{flying:?}");
-        world.insert_resource(SpectatorCamera(watching.then_some(
-            actor_animation::ActorLifetimeId {
+        world.insert_resource(SpectatorCamera {
+            target: watching.then_some(actor_animation::ActorLifetimeId {
                 session_id: 7,
                 dimension: 0,
                 runtime_id: TARGET,
                 spawn_revision: 1,
-            },
-        )));
+            }),
+            ..Default::default()
+        });
         let (held, sample) = tick(&mut world, forward);
         assert!(held.movement[1] > 0.0);
         assert_eq!(sample.tick, flying.tick + 1);
@@ -295,18 +304,66 @@ fn watching_keeps_the_server_camera_shake_unless_it_is_disabled() {
             assert!(expected.rotation.angle_between(steady.rotation) > 1.0e-4);
         }
         frame(&mut world, &mut router, false, false);
-        assert!(world.resource::<SpectatorCamera>().0.is_some());
+        assert!(world.resource::<SpectatorCamera>().target.is_some());
         assert_eq!(*world.get::<Transform>(camera).unwrap(), expected);
     }
 }
 
 #[test]
-fn motion_blur_sees_the_view_resolved_this_frame() {
+fn each_teleport_of_the_watched_player_is_a_new_camera_cut() {
+    let (mut world, camera, mut router) = fixture(Spectator);
+    spawn(&mut world, 7.5);
+    frame(&mut world, &mut router, true, false);
+    assert_eq!(world.resource::<SpectatorCamera>().teleport, None);
+    let mut cuts = Vec::new();
+    for z in [4.5, 6.5] {
+        commit(
+            &mut world,
+            ActorEvent::Move(protocol::ActorMoveEvent {
+                dimension: 0,
+                runtime_id: TARGET,
+                position: [None, None, Some(z)],
+                position_origin: protocol::ActorPositionOrigin::NetworkOffset,
+                pitch: None,
+                yaw: None,
+                head_yaw: None,
+                on_ground: None,
+                teleported: true,
+                force_local_move: false,
+                player_mode: None,
+                source_tick: None,
+                interpolation: Default::default(),
+            }),
+        );
+        for _ in 0..2 {
+            frame(&mut world, &mut router, false, false);
+            assert_eq!(world.get::<Transform>(camera).unwrap().translation.z, z);
+            cuts.push(world.resource::<SpectatorCamera>().teleport.unwrap());
+        }
+    }
+    assert_eq!(cuts[0], cuts[1]);
+    assert_eq!(cuts[2], cuts[3]);
+    assert_ne!(cuts[0], cuts[2]);
+}
+
+#[derive(Resource, Default)]
+struct AnimatedView(Option<actor_animation::ActorLifetimeId>);
+
+#[test]
+fn actors_and_motion_blur_see_the_view_resolved_this_frame() {
     let mut app = App::new();
     app.insert_resource(PlayerRuntime(player_state::PlayerState::new(1)));
     crate::game_frame::configure_client_frame_schedule(&mut app);
     app.init_resource::<Time>()
-        .add_plugins(crate::camera::FlyCameraPlugin::default());
+        .add_plugins(crate::camera::FlyCameraPlugin::default())
+        .init_resource::<AnimatedView>()
+        .add_systems(
+            Update,
+            (|view: Res<SpectatorCamera>, mut animated: ResMut<AnimatedView>| {
+                animated.0 = view.target;
+            })
+            .in_set(client_state::ClientFrameSet::ActorPreparation),
+        );
     app.world_mut()
         .spawn((Window::default(), bevy::window::PrimaryWindow));
     app.update();
@@ -326,14 +383,21 @@ fn motion_blur_sees_the_view_resolved_this_frame() {
     };
     assert!(exposure(&mut app) > 0.0);
 
-    app.insert_resource(SpectatorCamera(Some(actor_animation::ActorLifetimeId {
-        session_id: 7,
-        dimension: 0,
-        runtime_id: TARGET,
-        spawn_revision: 1,
-    })));
+    app.insert_resource(SpectatorCamera {
+        target: Some(actor_animation::ActorLifetimeId {
+            session_id: 7,
+            dimension: 0,
+            runtime_id: TARGET,
+            spawn_revision: 1,
+        }),
+        ..Default::default()
+    });
     app.update();
-    assert!(app.world().resource::<SpectatorCamera>().0.is_none());
+    assert!(
+        app.world().resource::<AnimatedView>().0.is_none(),
+        "actors animated for a view that had already ended"
+    );
+    assert!(app.world().resource::<SpectatorCamera>().target.is_none());
     assert!(
         exposure(&mut app) > 0.0,
         "a view that ended before it was shown moved no camera"

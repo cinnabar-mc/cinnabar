@@ -72,7 +72,10 @@ fn actors_animate_for_the_watched_players_view() {
     world.init_resource::<crate::local_player::LocalAvatarVisibilityCarrier>();
     world.init_resource::<crate::camera::CameraSettingsAuthority>();
     world.init_resource::<crate::local_player::LocalViewPose>();
-    world.insert_resource(SpectatorCamera(stream.authority().actor_lifetime(2)));
+    world.insert_resource(SpectatorCamera {
+        target: stream.authority().actor_lifetime(2),
+        ..Default::default()
+    });
     let camera = world
         .spawn((
             Transform::from_xyz(1_000.0, 64.0, 0.0),
@@ -159,7 +162,10 @@ fn actors_animate_for_the_watched_players_view() {
 
     let mut replaced = stream.authority().actor_lifetime(2).unwrap();
     replaced.spawn_revision += 1;
-    world.insert_resource(SpectatorCamera(Some(replaced)));
+    world.insert_resource(SpectatorCamera {
+        target: Some(replaced),
+        ..Default::default()
+    });
     *world.get_mut::<Transform>(camera).unwrap() = Transform::from_xyz(1_000.0, 64.0, 0.0);
     world
         .resource_mut::<Time<Real>>()

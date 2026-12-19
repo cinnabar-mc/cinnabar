@@ -14,7 +14,7 @@ struct CameraAnchor {
     perspective: PerspectiveMode,
     rig: Option<CameraRig>,
     death_rotation: Option<Quat>,
-    watched: Option<actor_animation::ActorLifetimeId>,
+    watched: SpectatorCamera,
 }
 
 /// Tracks the camera anchors consumed by the rendered pose, independently of gameplay prediction.
@@ -52,7 +52,7 @@ pub fn apply_camera_motion_blur(
         perspective: settings.perspective(),
         rig: settings.rig(),
         death_rotation: settings.death_rotation(),
-        watched: spectator.and_then(|view| view.0),
+        watched: spectator.map_or_else(SpectatorCamera::default, |view| *view),
     };
     let reanchored = history.previous != Some(anchor);
     if reanchored {
@@ -182,19 +182,24 @@ mod tests {
     }
 
     #[test]
-    fn entering_and_leaving_a_watched_view_resets_blur_once() {
+    fn entering_teleporting_and_leaving_a_watched_view_reset_blur_once() {
         let (mut app, camera) = app();
         select(&mut app, ui::MotionBlurQuality::Medium);
         app.update();
         app.update();
-        let target = actor_animation::ActorLifetimeId {
+        let target = Some(actor_animation::ActorLifetimeId {
             session_id: 1,
             dimension: 0,
             runtime_id: 2,
             spawn_revision: 1,
-        };
-        for watched in [Some(target), None] {
-            app.insert_resource(SpectatorCamera(watched));
+        });
+        for (target, teleport) in [
+            (target, None),
+            (target, Some(5)),
+            (target, Some(6)),
+            (None, None),
+        ] {
+            app.insert_resource(SpectatorCamera { target, teleport });
             app.update();
             assert_eq!(blur(&app, camera).exposure_seconds, 0.0);
             app.update();

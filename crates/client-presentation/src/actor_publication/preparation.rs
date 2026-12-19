@@ -356,7 +356,7 @@ pub fn advance_actor_frame(
         }
         let watched = spectator
             .and_then(|spectator| {
-                let target = spectator.0?;
+                let target = spectator.target?;
                 let authority = stream.authority();
                 authority
                     .actor(target.runtime_id)
