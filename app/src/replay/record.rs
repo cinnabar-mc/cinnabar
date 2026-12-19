@@ -265,10 +265,13 @@ mod tests {
             .init_resource::<WeatherState>();
         app.world_mut()
             .spawn((FlyCamera::default(), Transform::default()));
+        let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
+        menu.activate(launcher::menu::MenuAction::SettingsOption(
+            SettingId::RecordReplays.index() as u16,
+            1,
+        ));
         assert!(client_shell::menu::test_support::arm_command_macro(
-            &mut app
-                .world_mut()
-                .resource_mut::<client_shell::menu::MenuRuntime>(),
+            &mut menu,
             0,
             semantic_input::PhysicalControl::KeyboardUsage(0x43),
             "time set day",
