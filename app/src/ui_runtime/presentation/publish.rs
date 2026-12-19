@@ -59,6 +59,7 @@ pub(crate) struct PublishExtras<'w, 's> {
     warmed_pipelines: Option<Res<'w, render_scene::PipelineWarmupReadiness>>,
     server_camera: Option<Res<'w, client_presentation::camera::ServerCameraView>>,
     picked_actor: Option<Res<'w, crate::block_selection::CrosshairActor>>,
+    spectator: Option<Res<'w, client_presentation::camera::SpectatorCamera>>,
     nametag_cache: Local<'s, nametags::NametagTextCache>,
     fatal_error: ResMut<'w, crate::runtime::shutdown::FatalError>,
     actor_partial: Res<'w, client_presentation::actor_publication::ActorFramePartialTick>,
@@ -118,6 +119,7 @@ pub(crate) fn prepare_ui_runtime(
         warmed_pipelines,
         server_camera,
         picked_actor,
+        spectator,
         mut nametag_cache,
         mut fatal_error,
         actor_partial,
@@ -628,6 +630,16 @@ pub(crate) fn prepare_ui_runtime(
             let clip_from_world = clip_from_view * transform.to_matrix().inverse();
             let rotation = transform.rotation();
             let mut admit = |tag: &mut nametags::NametagAnchor| {
+                if spectator
+                    .as_deref()
+                    .and_then(|view| view.target)
+                    .is_some_and(|target| {
+                        target.runtime_id == tag.runtime_id()
+                            && authority.actor_lifetime(tag.runtime_id()) == Some(target)
+                    })
+                {
+                    return false;
+                }
                 let Some(facts) = authority.actor(tag.runtime_id()).map(|actor| {
                     client_presentation::actor_publication::mod_actor_facts(authority, actor)
                 }) else {

@@ -45,6 +45,7 @@ mod settings;
 mod shake;
 #[cfg(test)]
 mod spawn_tests;
+mod spectator;
 mod vehicle_look;
 
 pub use bob::{ViewEffect, WalkBobState, walk_bob_effect};
@@ -71,6 +72,7 @@ pub use settings::{
     CameraFeelSettings, CameraRig, CameraSettingsAuthority, CameraSettingsError, FREELOOK_FEATURE,
     PresentedView, ViewTilt, next_perspective,
 };
+pub use spectator::{SpectatorCamera, spectated_player_pose};
 pub use vehicle_look::{VehicleLookFollow, predicted_heading};
 
 pub const PITCH_LIMIT: f32 = 89.9_f32.to_radians();

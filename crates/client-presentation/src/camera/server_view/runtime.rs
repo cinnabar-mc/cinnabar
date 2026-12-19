@@ -269,6 +269,11 @@ impl ServerCameraView {
         self.pose.is_some()
     }
 
+    /// Whether a server pose or entity attachment owns the view.
+    pub fn controls_view_pose(&self) -> bool {
+        self.has_pose_override() || self.active_attachment().is_some()
+    }
+
     #[must_use]
     pub fn is_active(&self) -> bool {
         self.has_pose_override() || self.shake.is_active()
@@ -921,7 +926,7 @@ fn axis(explicit: Option<f32>, preset: Option<f32>, current: f32) -> f32 {
 }
 
 /// Converts Bedrock yaw and pitch into the render camera axes.
-pub(super) fn bedrock_rotation(yaw_degrees: f32, pitch_degrees: f32) -> Quat {
+pub(in crate::camera) fn bedrock_rotation(yaw_degrees: f32, pitch_degrees: f32) -> Quat {
     Quat::from_euler(
         EulerRot::YXZ,
         (180.0 - yaw_degrees).to_radians(),

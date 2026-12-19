@@ -17,13 +17,9 @@ pub(super) fn actor_camera_rotation(rotation: bevy::math::Quat) -> [f32; 2] {
 /// Captures the close-item presentation heading at its first visible position.
 pub(super) fn dropped_item_camera(
     position: [f32; 3],
-    view: &crate::local_player::LocalViewPose,
-    settings: &crate::camera::CameraSettingsAuthority,
+    rotation: bevy::math::Quat,
 ) -> ([f32; 3], f32) {
-    (
-        position,
-        actor_camera_rotation(view.camera_rotation(settings))[1],
-    )
+    (position, actor_camera_rotation(rotation)[1])
 }
 
 /// The camera's frustum widened by the guard band, with the render distances.

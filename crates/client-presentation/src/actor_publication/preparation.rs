@@ -185,6 +185,7 @@ pub fn advance_actor_frame(
         mut local_visibility,
         settings,
         server_camera,
+        spectator,
         view,
         camera,
         pack_cameras: _,
@@ -353,15 +354,28 @@ pub fn advance_actor_frame(
         if let Some(progress) = input.swing_progress {
             stream.sync_local_swing(progress);
         }
+        let watched = spectator
+            .and_then(|spectator| {
+                let target = spectator.target?;
+                let authority = stream.authority();
+                authority
+                    .actor(target.runtime_id)
+                    .filter(|_| authority.actor_lifetime(target.runtime_id) == Some(target))
+            })
+            .and_then(|actor| crate::camera::spectated_player_pose(actor, 1.0, 0.0));
         stream.set_actor_camera_rotation(views::actor_camera_rotation(
-            view.camera_rotation(&settings),
+            watched.map_or_else(|| view.camera_rotation(&settings), |pose| pose.rotation),
         ));
-        if let Ok((transform, _)) = camera.single() {
+        let sampled = camera
+            .single()
+            .ok()
+            .map(|(transform, projection)| (watched.unwrap_or(*transform), projection));
+        if let Some((transform, _)) = sampled {
             stream.set_actor_camera_position(transform.translation.to_array());
         }
         stream.set_actor_animation_view(
-            camera.single().ok().and_then(|(transform, projection)| {
-                animation_view_memo.view(transform, projection)
+            sampled.and_then(|(transform, projection)| {
+                animation_view_memo.view(&transform, projection)
             }),
         );
         let _animation = profiler

@@ -617,6 +617,13 @@ hand effects stay first-person; the vanilla `third_person` preset's `minecraft:c
 component, which would also carry hurt and death camera motion, is not yet confirmed (incomplete).
 In-world rendered acceptance evidence for this client option remains outstanding.
 
+The Cinnabar spectator camera follows a selected remote player's streamed position
+and head rotation. Attack selects the player under the crosshair, and Sneak returns
+to free flight. The local body stays where it was, so the view ends once the watched
+player leaves the server's tracking range.
+Real-GPU rendering, remote servers and sneaking, swimming or gliding targets remain
+unverified.
+
 Historical movement acceptance scope includes sprint/double-tap/toggle timing, forced
 sneak/crawl, mode entry/exit, flight, swimming/gliding, liquid correction and scaffolding
 descent. Reconcile each case with current code and evidence before calling it a missing

@@ -43,6 +43,7 @@ mod liquid_probe_tests;
 #[cfg(test)]
 mod pick_origin_tests;
 
+pub use eye::player_pose_eye_drop;
 pub use motion_ticks::PhysicsMotionSample;
 pub use timeline::ServerControlFlags;
 
