@@ -366,7 +366,7 @@ mod tests {
             flush: || {},
             drain_on_signal: || {},
         };
-        crash::install(&layout, identity, hooks, None);
+        crash::install(&layout, &layout.log_dir(), identity, hooks, None);
 
         let mut app = App::new();
         app.add_plugins(TaskPoolPlugin::default());

@@ -66,10 +66,11 @@ pub fn run_crash_monitor() -> i32 {
 
 /// Runs pre-window duties for a packaged install; a no-op for development checkouts.
 /// `assets_overridden` skips asset preparation when the caller supplied its own carrier path.
+/// `replay` names the offline viewer, which may run beside the client that opened it.
 /// Returns `false` when the user quit first-time setup, so the client should exit quietly.
-pub fn before_run(assets_overridden: bool) -> Result<bool> {
+pub fn before_run(assets_overridden: bool, replay: bool) -> Result<bool> {
     record_launch();
-    let layout = start_session()?;
+    let layout = start_session(replay)?;
     if !layout.is_installed() {
         return Ok(true);
     }
@@ -107,7 +108,7 @@ pub fn before_run(assets_overridden: bool) -> Result<bool> {
 /// `rewritten` says setup has rewritten the carriers since.
 pub fn preload(rewritten: bool) {
     record_launch();
-    let Ok(layout) = start_session() else {
+    let Ok(layout) = start_session(false) else {
         return;
     };
     crate::thread_budget::ThreadBudget::configure_global_rayon();
@@ -117,12 +118,13 @@ pub fn preload(rewritten: bool) {
 /// Starts client logging and this session's log files, so Android's setup activity records its
 /// ownership check even when the player quits before [`preload`].
 pub fn start_logging() {
-    let _ = start_session();
+    let _ = start_session(false);
 }
 
 /// Starts client logging, crash capture and this session's log files on the first call in the
-/// process, then resolves the install layout on every call.
-fn start_session() -> Result<InstallLayout> {
+/// process, then resolves the install layout on every call. The offline viewer logs to its own
+/// directory, as a second session in the client's would archive the running client's files.
+fn start_session(replay: bool) -> Result<InstallLayout> {
     static LOGGING: Once = Once::new();
     static SESSION_FILES: Once = Once::new();
     LOGGING.call_once(|| crate::app::logging::install(crate::app::logging::Process::Client));
@@ -137,9 +139,13 @@ fn start_session() -> Result<InstallLayout> {
         } else {
             crash::monitor::MonitorCommand::current_exe().ok()
         };
-        client_logs::install_crash_capture(&layout, monitor.as_ref());
-        client_logs::capture(&layout);
-        client_logs::capture_core(&layout);
+        let mut log_dir = layout.log_dir();
+        if replay {
+            log_dir.push("replay");
+        }
+        client_logs::install_crash_capture(&layout, &log_dir, monitor.as_ref());
+        client_logs::capture(&log_dir);
+        client_logs::capture_core(&log_dir);
         crash::logs_ready();
     });
     Ok(layout)

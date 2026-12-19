@@ -59,7 +59,11 @@ fn gpu_attempt(name: &str, stage: Stage) -> Attempt {
 fn panic_report_copies_the_client_session_not_core_log() {
     let dir = tempfile::tempdir().unwrap();
     write_logs(dir.path());
-    let context = context(&layout(dir.path()), identity());
+    let context = context(
+        &layout(dir.path()),
+        &layout(dir.path()).log_dir(),
+        identity(),
+    );
     let thread = Thread {
         name: Some("worker".into()),
         id: "ThreadId(9)".into(),
@@ -103,7 +107,11 @@ fn core_sections_from_before_this_session_are_left_out() {
         "CORE_SESSION_START timestamp_ms=5\nprevious launch core\n",
     )
     .unwrap();
-    let context = context(&layout(dir.path()), identity());
+    let context = context(
+        &layout(dir.path()),
+        &layout(dir.path()).log_dir(),
+        identity(),
+    );
     let folder = write_panic(
         &context,
         "boom".into(),
@@ -125,7 +133,11 @@ fn panic_report_retains_the_pending_renderer_stage_and_gpu() {
     let mut guard = StartupGuard::open(dir.path()).unwrap();
     let attempt = gpu_attempt("test GPU", Stage::FirstPresentation);
     guard.begin(attempt.clone()).unwrap();
-    let context = context(&layout(dir.path()), identity());
+    let context = context(
+        &layout(dir.path()),
+        &layout(dir.path()).log_dir(),
+        identity(),
+    );
     let folder = write_panic(
         &context,
         "boom".into(),
@@ -192,7 +204,11 @@ fn completed_renderer_context_survives_another_clients_saved_choice() {
         Backend::Gl
     );
     assert_eq!(state::renderer(dir.path()), Some(attempt.clone()));
-    let context = context(&layout(dir.path()), identity());
+    let context = context(
+        &layout(dir.path()),
+        &layout(dir.path()).log_dir(),
+        identity(),
+    );
     let folder = write_panic(
         &context,
         "boom".into(),
@@ -246,7 +262,13 @@ fn panic_hook_fixture() {
         log_panic: log_fixture_panic,
         ..NO_HOOKS
     };
-    install(&layout(&root), identity, hooks, None);
+    install(
+        &layout(&root),
+        &layout(&root).log_dir(),
+        identity,
+        hooks,
+        None,
+    );
     let worker = std::thread::Builder::new()
         .name("crash-fixture".into())
         .spawn(|| panic!("fixture panic"))
@@ -313,7 +335,13 @@ fn previous_hook_fixture() {
     std::panic::set_hook(Box::new(|_| {
         log_fixture_panic("previous hook panic text\n")
     }));
-    install(&layout(&root), identity(), NO_HOOKS, None);
+    install(
+        &layout(&root),
+        &layout(&root).log_dir(),
+        identity(),
+        NO_HOOKS,
+        None,
+    );
     assert!(
         std::thread::spawn(|| panic!("fixture panic"))
             .join()
@@ -349,7 +377,11 @@ fn panic_snapshot_includes_the_previous_hooks_output() {
 fn startup_prune_removes_legacy_reports_and_dead_staging_and_keeps_folders() {
     let dir = tempfile::tempdir().unwrap();
     let crash_dir = dir.path().join("crashes");
-    let context = context(&layout(dir.path()), identity());
+    let context = context(
+        &layout(dir.path()),
+        &layout(dir.path()).log_dir(),
+        identity(),
+    );
     let folder = write_panic(
         &context,
         "boom".into(),
@@ -442,7 +474,13 @@ mod signals {
         }
         let mut identity = identity();
         identity.started_at_ms = 2;
-        install(&layout(&root), identity, NO_HOOKS, None);
+        install(
+            &layout(&root),
+            &layout(&root).log_dir(),
+            identity,
+            NO_HOOKS,
+            None,
+        );
         let attempt = Attempt {
             backend: Backend::Metal,
             adapter: None,
