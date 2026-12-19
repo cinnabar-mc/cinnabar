@@ -6,7 +6,7 @@ use bevy::{
     input::mouse::AccumulatedMouseMotion,
     prelude::{
         App, ButtonInput, Camera3d, Commands, Component, DetectChanges, DetectChangesMut, Entity,
-        EulerRot, Has, IntoScheduleConfigs, KeyCode, MouseButton, Msaa, PerspectiveProjection,
+        EulerRot, Has, IntoScheduleConfigs, KeyCode, MouseButton, Msaa, Mut, PerspectiveProjection,
         PostUpdate, Projection, Quat, Res, ResMut, Resource, Single, Startup, Time, Transform,
         Update, Vec2, Vec3, Window, With, default,
     },
@@ -200,6 +200,7 @@ fn mesh_section(
 }
 
 fn spawn_camera(mut commands: Commands, playback: Res<Playback>) {
+    let pose = playback.clip.pose_at(Duration::ZERO);
     commands.spawn((
         Camera3d {
             depth_texture_usages: (TextureUsages::RENDER_ATTACHMENT
@@ -208,13 +209,14 @@ fn spawn_camera(mut commands: Commands, playback: Res<Playback>) {
             ..default()
         },
         Projection::Perspective(PerspectiveProjection {
+            fov: pose.fov,
             near: render_api::CAMERA_NEAR_PLANE_BLOCKS,
             ..default()
         }),
         Msaa::Off,
         Tonemapping::Linear,
         ReplayCamera,
-        playback.clip.pose_at(Duration::ZERO).transform(),
+        Transform::from_translation(pose.position).with_rotation(pose.rotation),
     ));
 }
 
@@ -264,10 +266,10 @@ impl Playback {
         }
     }
 
-    fn apply_camera(&self, camera: &mut Transform) {
+    fn apply_camera(&self, camera: &mut Transform, projection: &mut Mut<Projection>) {
         match self.camera {
-            CameraSource::Recorded => *camera = self.clip.pose_at(self.at).transform(),
-            CameraSource::Keyframes => *camera = self.path_pose().transform(),
+            CameraSource::Recorded => self.clip.pose_at(self.at).apply(camera, projection),
+            CameraSource::Keyframes => self.path_pose().apply(camera, projection),
             CameraSource::Free => {}
         }
     }
@@ -275,14 +277,15 @@ impl Playback {
 
 fn update_playback(
     mut playback: ResMut<Playback>,
-    mut camera: Single<&mut Transform, With<ReplayCamera>>,
+    camera: Single<(&mut Transform, &mut Projection), With<ReplayCamera>>,
     input: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     motion: Res<AccumulatedMouseMotion>,
     time: Res<Time<Real>>,
 ) {
+    let (mut camera, mut projection) = camera.into_inner();
     if playback.exporting {
-        playback.apply_camera(&mut camera);
+        playback.apply_camera(&mut camera, &mut projection);
         return;
     }
     if input.just_pressed(KeyCode::Space) {
@@ -366,11 +369,12 @@ fn update_playback(
     if input.just_pressed(KeyCode::Delete) {
         playback.path.remove(&at);
     }
-    playback.apply_camera(&mut camera);
+    playback.apply_camera(&mut camera, &mut projection);
     if playback.camera == CameraSource::Free {
         move_camera(&mut camera, &input, &mouse, &motion, time.delta_secs());
     }
-    if input.just_pressed(KeyCode::KeyK)
+    if let Projection::Perspective(perspective) = &*projection
+        && input.just_pressed(KeyCode::KeyK)
         && (playback.path.len() < KEYFRAME_LIMIT || playback.path.contains_key(&at))
     {
         playback.path.insert(
@@ -378,6 +382,7 @@ fn update_playback(
             Pose {
                 position: camera.translation,
                 rotation: camera.rotation,
+                fov: perspective.fov,
             },
         );
     }
@@ -532,6 +537,7 @@ mod tests {
         let pose = Pose {
             position: Vec3::ZERO,
             rotation: Quat::IDENTITY,
+            fov: PerspectiveProjection::default().fov,
         };
         let middle = Duration::from_millis(537);
         Playback {
@@ -561,7 +567,7 @@ mod tests {
     #[test]
     fn paused_seeking_reaches_fractional_keys_from_either_direction_for_deletion() {
         let mut world = bevy::prelude::World::new();
-        world.spawn((ReplayCamera, Transform::default()));
+        world.spawn((ReplayCamera, Transform::default(), Projection::default()));
         world.init_resource::<ButtonInput<MouseButton>>();
         world.init_resource::<AccumulatedMouseMotion>();
         world.init_resource::<Time<Real>>();
@@ -585,6 +591,42 @@ mod tests {
             }
         }
         assert!(world.resource::<Playback>().path.is_empty());
+    }
+
+    #[test]
+    fn recorded_and_keyframed_views_use_their_field_of_view_and_free_flight_keeps_it() {
+        let mut world = bevy::prelude::World::new();
+        let camera = world
+            .spawn((ReplayCamera, Transform::default(), Projection::default()))
+            .id();
+        world.init_resource::<ButtonInput<KeyCode>>();
+        world.init_resource::<ButtonInput<MouseButton>>();
+        world.init_resource::<AccumulatedMouseMotion>();
+        world.init_resource::<Time<Real>>();
+        let mut playback = playback();
+        playback.clip.samples[0].pose.fov = 1.2;
+        playback.clip.samples[1].pose.fov = 2.0;
+        let keyframe = Pose {
+            fov: 0.4,
+            ..playback.clip.samples[0].pose
+        };
+        playback.path.insert(Duration::ZERO, keyframe);
+        world.insert_resource(playback);
+        for (source, at, fov) in [
+            (CameraSource::Recorded, SEEK_STEP / 2, 1.6),
+            (CameraSource::Free, Duration::ZERO, 1.6),
+            (CameraSource::Recorded, SEEK_STEP, 2.0),
+            (CameraSource::Keyframes, SEEK_STEP, 0.4),
+        ] {
+            let mut playback = world.resource_mut::<Playback>();
+            playback.camera = source;
+            playback.at = at;
+            world.run_system_once(update_playback).unwrap();
+            let Some(Projection::Perspective(shown)) = world.get::<Projection>(camera) else {
+                panic!("the replay camera is a perspective camera");
+            };
+            assert!((shown.fov - fov).abs() < 1e-5, "{} is not {fov}", shown.fov);
+        }
     }
 
     fn sky_world() -> bevy::prelude::World {

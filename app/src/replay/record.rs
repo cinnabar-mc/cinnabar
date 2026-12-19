@@ -8,13 +8,13 @@ use assets::{NetworkIdMode, RuntimeAssets};
 use bevy::{
     input::{ButtonState, keyboard::KeyboardInput},
     prelude::{
-        App, IVec3, KeyCode, Last, MessageReader, Query, Res, ResMut, Resource, Time, Transform,
-        With,
+        App, IVec3, KeyCode, Last, MessageReader, Projection, Query, Res, ResMut, Resource, Time,
+        Transform, With,
     },
     time::Real,
 };
 use client_presentation::{
-    camera::FlyCamera,
+    camera::{FlyCamera, perspective_ref},
     environment::{WeatherState, WorldClock, visual_world_time},
 };
 use client_shell::ui_resources::{FrameInputOwner, UiRuntimeResource};
@@ -53,7 +53,7 @@ pub(crate) fn install(app: &mut App, directory: PathBuf) {
 fn record(
     mut background: ResMut<BackgroundRecording>,
     world: Res<ClientWorld>,
-    cameras: Query<&Transform, With<FlyCamera>>,
+    cameras: Query<(&Transform, &Projection), With<FlyCamera>>,
     mut keys: MessageReader<KeyboardInput>,
     time: Res<Time<Real>>,
     (clock, weather, mut ui): (
@@ -102,7 +102,10 @@ fn record(
         background.poses = RollingPoses::default();
         return;
     }
-    let Ok(camera) = cameras.single() else {
+    let Ok((camera, projection)) = cameras.single() else {
+        return;
+    };
+    let Some(perspective) = perspective_ref(projection) else {
         return;
     };
     let sample = Sample {
@@ -110,6 +113,7 @@ fn record(
         pose: Pose {
             position: camera.translation,
             rotation: camera.rotation,
+            fov: perspective.fov,
         },
     };
     if !sample.pose.position.is_finite() || !sample.pose.rotation.is_normalized() {
@@ -138,7 +142,8 @@ fn record(
         for y in -SECTION_RADIUS..=SECTION_RADIUS {
             for z in -SECTION_RADIUS..=SECTION_RADIUS {
                 let key = SubChunkKey::new(dimension, center.x + x, center.y + y, center.z + z);
-                if let Some(section) = terrain.sub_chunk(key) {
+                let section = terrain.sub_chunk(key);
+                if section.is_some() || terrain.is_sub_chunk_loaded(key) {
                     sections.push((SubChunkKey::new(0, x, y, z), section));
                 }
             }
@@ -171,7 +176,8 @@ struct Snapshot {
     assets: Arc<RuntimeAssets>,
     mode: NetworkIdMode,
     samples: Vec<Sample>,
-    sections: Vec<(SubChunkKey, Arc<SubChunk>)>,
+    /// Every loaded section; one that is only air stores no blocks.
+    sections: Vec<(SubChunkKey, Option<Arc<SubChunk>>)>,
     sky_ticks: u32,
     weather: [f32; 2],
 }
@@ -190,7 +196,8 @@ impl Snapshot {
         let sections = self
             .sections
             .into_iter()
-            .map(|(key, section)| {
+            .filter_map(|(key, section)| {
+                let section = section?;
                 let layers = section_layers(&section, |value| {
                     value
                         .and_then(|value| match self.mode {
@@ -201,7 +208,7 @@ impl Snapshot {
                         })
                         .unwrap_or(air)
                 });
-                (key, layers)
+                Some((key, layers))
             })
             .collect();
         Ok(Clip {
@@ -233,30 +240,13 @@ mod tests {
     use super::*;
     use bevy::input::keyboard::Key;
 
-    #[test]
-    fn f10_saves_a_clip_and_still_runs_a_command_macro_bound_to_it() {
-        let mut app = crate::tests::gameplay_click::gameplay_app(false);
-        let directory = tempfile::tempdir().unwrap();
-        app.init_resource::<WorldClock>()
-            .init_resource::<WeatherState>();
-        app.world_mut()
-            .spawn((FlyCamera::default(), Transform::default()));
-        assert!(client_shell::menu::test_support::arm_command_macro(
-            &mut app
-                .world_mut()
-                .resource_mut::<client_shell::menu::MenuRuntime>(),
-            0,
-            semantic_input::PhysicalControl::KeyboardUsage(0x43),
-            "time set day",
-        ));
-        install(&mut app, directory.path().to_owned());
-        app.update();
+    fn press<const N: usize>(app: &mut App, keys: [(KeyCode, Key); N]) {
         let window = app
             .world_mut()
             .query_filtered::<bevy::prelude::Entity, With<bevy::window::Window>>()
             .single(app.world())
             .unwrap();
-        for (key_code, logical_key) in [(KeyCode::AltLeft, Key::Alt), (KeyCode::F10, Key::F10)] {
+        for (key_code, logical_key) in keys {
             app.world_mut()
                 .resource_mut::<bevy::prelude::ButtonInput<KeyCode>>()
                 .press(key_code);
@@ -270,6 +260,102 @@ mod tests {
             });
         }
         app.update();
+    }
+
+    /// An original terrain carrier holding only air.
+    fn air_carrier() -> RuntimeAssets {
+        use assets::{BlockFlags, BlockVisual, ContributorRole};
+        let diagnostic = RuntimeAssets::diagnostic();
+        let compiled = assets::CompiledAssets {
+            visuals: [BlockVisual::diagnostic(
+                BlockFlags::AIR,
+                ContributorRole::Air,
+            )]
+            .into(),
+            light_properties: [assets::LightProperties::OPAQUE_DARK].into(),
+            hashed: Box::new([]),
+            materials: [assets::Material::unvaried()].into(),
+            model_templates: Box::new([]),
+            model_quads: Box::new([]),
+            animations: Box::new([]),
+            animation_frames: Box::new([]),
+            texture_pages: diagnostic.texture_pages().into(),
+            biomes: assets::CompiledBiomeAssets::diagnostic(),
+            provenance: assets::BlobProvenance {
+                source_manifest_sha256: [1; 32],
+                block_registry_sha256: [2; 32],
+                light_registry_sha256: [3; 32],
+                biome_registry_sha256: [4; 32],
+            },
+        };
+        RuntimeAssets::decode(&assets::encode_blob(&compiled).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn f10_saves_loaded_air_with_the_players_view_but_not_unloaded_terrain() {
+        let mut app = crate::tests::gameplay_click::gameplay_app(false);
+        let directory = tempfile::tempdir().unwrap();
+        let fov = 1.9;
+        app.init_resource::<WorldClock>()
+            .init_resource::<WeatherState>();
+        app.world_mut().spawn((
+            FlyCamera::default(),
+            Transform::default(),
+            Projection::Perspective(bevy::prelude::PerspectiveProjection {
+                fov,
+                ..Default::default()
+            }),
+        ));
+        app.world_mut().resource_mut::<ClientWorld>().runtime_assets = Arc::new(air_carrier());
+        install(&mut app, directory.path().to_owned());
+        app.update();
+        let save = |app: &mut App| {
+            press(app, [(KeyCode::F10, Key::F10)]);
+            let mut background = app.world_mut().resource_mut::<BackgroundRecording>();
+            background.save.take().unwrap().join().unwrap()
+        };
+        let error = save(&mut app).unwrap_err();
+        assert!(error.to_string().contains("still loading"), "{error:#}");
+
+        let mut world = app.world_mut().resource_mut::<ClientWorld>();
+        let stream = world.stream.as_mut().unwrap();
+        stream
+            .submit(1, crate::block_use::published_tests::empty_column(0, 0))
+            .unwrap();
+        test_time::eventually("air column decode", || {
+            stream.poll([0.0; 3], 0);
+            stream.committed_sequence() >= 1
+        });
+        let clip = Clip::open(&save(&mut app).unwrap()).unwrap();
+        assert!(clip.sections.is_empty());
+        assert_eq!(clip.pose_at(clip.duration()).fov, fov);
+    }
+
+    #[test]
+    fn f10_saves_a_clip_and_still_runs_a_command_macro_bound_to_it() {
+        let mut app = crate::tests::gameplay_click::gameplay_app(false);
+        let directory = tempfile::tempdir().unwrap();
+        app.init_resource::<WorldClock>()
+            .init_resource::<WeatherState>();
+        app.world_mut().spawn((
+            FlyCamera::default(),
+            Transform::default(),
+            Projection::default(),
+        ));
+        assert!(client_shell::menu::test_support::arm_command_macro(
+            &mut app
+                .world_mut()
+                .resource_mut::<client_shell::menu::MenuRuntime>(),
+            0,
+            semantic_input::PhysicalControl::KeyboardUsage(0x43),
+            "time set day",
+        ));
+        install(&mut app, directory.path().to_owned());
+        app.update();
+        press(
+            &mut app,
+            [(KeyCode::AltLeft, Key::Alt), (KeyCode::F10, Key::F10)],
+        );
         assert_eq!(
             app.world()
                 .resource::<UiRuntimeResource>()

@@ -23,36 +23,43 @@ const MAX_SECTIONS: usize = REGION_WIDTH.pow(3);
 struct Pose {
     position: Vec3,
     rotation: Quat,
+    /// Vertical field of view in radians.
+    fov: f32,
 }
 
 impl Pose {
-    fn transform(self) -> Transform {
-        Transform::from_translation(self.position).with_rotation(self.rotation)
-    }
-
-    /// Turns the shortest way round while keeping the horizon level.
-    fn interpolate(self, later: Self, alpha: f32) -> Self {
-        let (yaw, pitch) = self.yaw_pitch();
-        let (later_yaw, later_pitch) = later.yaw_pitch();
-        let turn = (later_yaw - yaw + PI).rem_euclid(TAU) - PI;
-        Self {
-            position: self.position.lerp(later.position, alpha),
-            rotation: Quat::from_euler(
-                EulerRot::YXZ,
-                yaw + turn * alpha,
-                pitch.lerp(later_pitch, alpha),
-                0.0,
-            ),
+    fn apply(self, transform: &mut Transform, projection: &mut Mut<Projection>) {
+        transform.translation = self.position;
+        transform.rotation = self.rotation;
+        if let Projection::Perspective(current) = &**projection
+            && current.fov != self.fov
+            && let Projection::Perspective(current) = &mut **projection
+        {
+            current.fov = self.fov;
         }
     }
 
-    fn yaw_pitch(self) -> (f32, f32) {
-        let right = self.rotation * Vec3::X;
-        let forward = self.rotation * Vec3::NEG_Z;
-        (
-            f32::atan2(-right.z, right.x),
-            forward.y.clamp(-1.0, 1.0).asin(),
-        )
+    /// Turns the shortest way round by yaw, pitch and roll, so a level camera stays level and a
+    /// tilted one moves evenly between its tilts.
+    fn interpolate(self, later: Self, alpha: f32) -> Self {
+        let from = <[f32; 3]>::from(self.rotation.to_euler(EulerRot::YXZ));
+        let (yaw, pitch, roll) = later.rotation.to_euler(EulerRot::YXZ);
+        // The second form is the same rotation, reached by tilting past straight up or down.
+        let [direct, over] = [[yaw, pitch, roll], [yaw + PI, PI - pitch, roll + PI]].map(|to| {
+            std::array::from_fn::<_, 3, _>(|axis| (to[axis] - from[axis] + PI).rem_euclid(TAU) - PI)
+        });
+        let size = |turn: [f32; 3]| turn.into_iter().map(f32::abs).sum::<f32>();
+        let turn = if size(over) < size(direct) {
+            over
+        } else {
+            direct
+        };
+        let [yaw, pitch, roll] = std::array::from_fn(|axis| from[axis] + turn[axis] * alpha);
+        Self {
+            position: self.position.lerp(later.position, alpha),
+            rotation: Quat::from_euler(EulerRot::YXZ, yaw, pitch, roll),
+            fov: self.fov.lerp(later.fov, alpha),
+        }
     }
 }
 

@@ -7,6 +7,7 @@ pub(super) fn sample(ms: u64, x: f32) -> Sample {
         pose: Pose {
             position: Vec3::new(x, 4.0, 6.0),
             rotation: Quat::IDENTITY,
+            fov: 1.0 + x / 1000.0,
         },
     }
 }
@@ -41,6 +42,10 @@ fn a_saved_rolling_clip_reopens_with_local_terrain_and_seekable_camera() {
         -269.5
     );
     assert_eq!(reopened.pose_at(WINDOW).position.x, 30.0);
+    for (at, fov) in [(0, 1.05), (50, 1.0505), (30_000, 1.35)] {
+        let pose = reopened.pose_at(Duration::from_millis(at));
+        assert!((pose.fov - fov).abs() < 1e-5, "{} at {at}", pose.fov);
+    }
     assert_eq!(reopened.sections[&key][0][0], 17);
 
     let mut damaged = std::fs::read(&path).unwrap();
@@ -73,10 +78,7 @@ fn replay_and_live_connection_flags_are_mutually_exclusive() {
 
 #[test]
 fn the_camera_turns_the_shortest_way_and_keeps_the_horizon_level() {
-    let pose = |yaw: f32, pitch: f32| Pose {
-        position: Vec3::ZERO,
-        rotation: Quat::from_euler(EulerRot::YXZ, yaw.to_radians(), pitch.to_radians(), 0.0),
-    };
+    let pose = |yaw, pitch| tilted_pose(yaw, pitch, 0.0);
     for (from, to, middle) in [
         (pose(0.0, -60.0), pose(120.0, -20.0), pose(60.0, -40.0)),
         (pose(170.0, 30.0), pose(-170.0, 50.0), pose(180.0, 40.0)),
@@ -89,5 +91,34 @@ fn the_camera_turns_the_shortest_way_and_keeps_the_horizon_level() {
             middle.rotation
         );
         assert!((turned * Vec3::X).y.abs() < 1e-3);
+    }
+}
+
+fn tilted_pose(yaw: f32, pitch: f32, roll: f32) -> Pose {
+    let [yaw, pitch, roll] = [yaw, pitch, roll].map(f32::to_radians);
+    Pose {
+        position: Vec3::ZERO,
+        rotation: Quat::from_euler(EulerRot::YXZ, yaw, pitch, roll),
+        fov: 1.0,
+    }
+}
+
+#[test]
+fn a_tilted_camera_keeps_its_roll_between_samples() {
+    for (from, to, middle) in [
+        ([0.0, 0.0, 20.0], [40.0, 10.0, 20.0], [20.0, 5.0, 20.0]),
+        ([10.0, -30.0, 12.0], [10.0, -30.0, -4.0], [10.0, -30.0, 4.0]),
+        ([0.0, 0.0, 170.0], [0.0, 0.0, -170.0], [0.0, 0.0, 180.0]),
+        ([0.0, -88.0, 0.0], [180.0, -88.0, 180.0], [0.0, -90.0, 0.0]),
+    ] {
+        let [from, to, middle] = [from, to, middle].map(|[y, p, r]| tilted_pose(y, p, r));
+        for (alpha, expected) in [(0.0, from), (0.5, middle), (1.0, to)] {
+            let shown = from.interpolate(to, alpha).rotation;
+            assert!(
+                shown.angle_between(expected.rotation) < 1e-2,
+                "{shown} is not {} at {alpha}",
+                expected.rotation
+            );
+        }
     }
 }
