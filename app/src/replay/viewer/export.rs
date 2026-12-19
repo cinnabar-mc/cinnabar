@@ -467,7 +467,7 @@ mod tests {
             return;
         }
         let directory = tempfile::tempdir().unwrap();
-        let (mut app, _) = export_app(directory.path(), Some(ReplayVideoFormat::Landscape));
+        let (mut app, _) = export_app(directory.path(), Some(VideoFormat::Landscape));
         app.insert_resource(ShaderPackStatus::Ready("pack".into()));
         app.update();
         for frame in 0..3 {
