@@ -185,7 +185,7 @@ fn empty(
     } else {
         (
             "No replays yet",
-            "Turn on background recording, join a world, then save a moment to edit it here.",
+            "Join a world with recording on, then save a moment to edit it here.",
         )
     };
     let pad = canvas.r(3.2);
