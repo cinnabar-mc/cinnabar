@@ -307,6 +307,8 @@ fn motion_blur_sees_the_view_resolved_this_frame() {
     crate::game_frame::configure_client_frame_schedule(&mut app);
     app.init_resource::<Time>()
         .add_plugins(crate::camera::FlyCameraPlugin::default());
+    app.world_mut()
+        .spawn((Window::default(), bevy::window::PrimaryWindow));
     app.update();
     let mut settings = ui::UserSettings::default();
     settings.video.motion_blur = ui::MotionBlurQuality::High;
