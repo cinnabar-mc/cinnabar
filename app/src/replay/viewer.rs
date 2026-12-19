@@ -61,6 +61,7 @@ struct Playback {
     path: BTreeMap<Duration, Pose>,
     sky_ticks: u32,
     weather: [f32; 2],
+    brightness: f32,
     shader_disabled: bool,
     panel: Option<Panel>,
     interface_hidden: bool,
@@ -75,6 +76,7 @@ pub(crate) fn install(
     assets: Arc<RuntimeAssets>,
     video_directory: std::path::PathBuf,
     export_request: Option<VideoFormat>,
+    brightness: f32,
     painter: StandalonePainter,
 ) -> Result<()> {
     let mut clip = Clip::open(path).context("open local replay")?;
@@ -124,6 +126,7 @@ pub(crate) fn install(
         path: BTreeMap::new(),
         sky_ticks: clip.sky_ticks,
         weather: clip.weather,
+        brightness,
         shader_disabled: false,
         panel: None,
         interface_hidden: false,
@@ -507,6 +510,7 @@ fn update_sky(
     let sky = sky.with_camera_environment(*view);
     lighting.set_if_neq(WorldLighting(render_model::LightmapInputs {
         ambient_adjustment: true,
+        brightness: playback.brightness,
         sky_darken: render_model::lightmap_sky_darken(
             sky.celestial_angle(),
             sky.rain_level(),
@@ -614,6 +618,7 @@ mod tests {
             path: default(),
             sky_ticks: 0,
             weather: [0.0; 2],
+            brightness: 0.5,
             shader_disabled: false,
             panel: None,
             interface_hidden: false,
@@ -694,8 +699,7 @@ mod tests {
         assert!(playback.message.is_some());
     }
 
-    #[test]
-    fn rain_greys_the_daytime_horizon_and_pulls_the_fog_closer() {
+    fn sky_world() -> bevy::prelude::World {
         use assets::{FogDistance, FogDistanceMode, FogMedium};
         let fog = |medium, start: f32, end: f32, rgb8| FogDistance {
             medium,
@@ -737,6 +741,24 @@ mod tests {
         let mut playback = playback();
         playback.sky_ticks = world::TICKS_PER_DAY / 4;
         world.insert_resource(playback);
+        world
+    }
+
+    #[test]
+    fn the_players_brightness_setting_lights_the_replay() {
+        let mut world = sky_world();
+        let lit = |world: &mut bevy::prelude::World, brightness| {
+            world.resource_mut::<Playback>().brightness = brightness;
+            world.run_system_once(update_sky).unwrap();
+            world.resource::<WorldLighting>().0.colour(0.0, 0.5)[0]
+        };
+        let dark = lit(&mut world, 0.0);
+        assert!(lit(&mut world, 1.0) > dark * 1.2);
+    }
+
+    #[test]
+    fn rain_greys_the_daytime_horizon_and_pulls_the_fog_closer() {
+        let mut world = sky_world();
         world.run_system_once(update_sky).unwrap();
         let clear = *world.resource::<AtmosphereFrame>();
         world.resource_mut::<Playback>().weather = [1.0, 0.0];

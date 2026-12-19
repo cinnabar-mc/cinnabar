@@ -72,6 +72,7 @@ pub(super) fn run(args: &ClientArgs, path: &Path) -> Result<()> {
         Arc::clone(&assets.runtime),
         layout.user_data_root.join(crate::replay::DIRECTORY),
         args.replay_export,
+        settings.user_settings().video.brightness,
         painter,
     )?;
     logging::add_default_plugins(
