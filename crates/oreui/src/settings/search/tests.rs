@@ -77,6 +77,24 @@ fn no_matches_keeps_the_editor_and_clear_action_without_unrelated_controls() {
 }
 
 #[test]
+fn search_offers_recording_only_where_replays_can_open() {
+    let mut view = settings_view("general_forced_index");
+    view.settings_query = "background recording".into();
+    for available in [false, true] {
+        view.replays = launcher::replays::Library {
+            available,
+            ..Default::default()
+        }
+        .into();
+        let offered = rendered_actions(&view, &|_| None).iter().any(|action| {
+            matches!(action, MenuAction::SettingsOption(index, _)
+                if usize::from(*index) == SettingId::RecordReplays.index())
+        });
+        assert_eq!(offered, available);
+    }
+}
+
+#[test]
 fn whitespace_query_keeps_the_selected_category() {
     let actions = actions("  ", &|_| None);
     assert!(actions.contains(&MenuAction::SettingsResetGroup(

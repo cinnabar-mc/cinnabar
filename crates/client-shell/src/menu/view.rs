@@ -118,6 +118,7 @@ impl MenuRuntime {
             mods: self.mods.clone(),
             shader_options: self.shader_options_view(),
             minecraft_import: self.minecraft_import.clone(),
+            replays: self.replays.library.clone(),
         }
     }
 }

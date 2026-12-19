@@ -1,7 +1,6 @@
 mod encoder;
 
 use super::{Playback, ReplayCamera, SPEEDS, TerrainUpload, update_playback, upload_terrain};
-use crate::args::ReplayVideoFormat;
 use bevy::{
     camera::{NormalizedRenderTarget, RenderTarget},
     prelude::{
@@ -22,6 +21,7 @@ use bevy::{
     window::WindowCloseRequested,
 };
 use encoder::{Encoder, Progress};
+use launcher::replays::VideoFormat;
 use render_scene::{
     ChunkRenderQueue, PipelineWarmupReadiness, SCENE_COLOR_FORMAT, shaderpack::ShaderPackStatus,
 };
@@ -46,7 +46,8 @@ type ExportView<'w, 's> =
 struct VideoExport {
     directory: PathBuf,
     automatic: bool,
-    request: Option<ReplayVideoFormat>,
+    /// The window has drawn the exporting panel it keeps while its camera renders the video.
+    announced: bool,
     run: Option<ExportRun>,
 }
 
@@ -71,11 +72,11 @@ struct ExportWarmup {
     rendered: Arc<AtomicBool>,
 }
 
-pub(super) fn install(app: &mut App, directory: PathBuf, request: Option<ReplayVideoFormat>) {
+pub(super) fn install(app: &mut App, directory: PathBuf, automatic: bool) {
     app.insert_resource(VideoExport {
         directory,
-        automatic: request.is_some(),
-        request,
+        automatic,
+        announced: false,
         run: None,
     })
     .add_systems(
@@ -169,20 +170,15 @@ fn advance(
         report(result, &mut playback, export.automatic, &mut exit);
         return;
     }
-    if !export.automatic && input.just_pressed(KeyCode::KeyV) {
-        let portrait = input.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-        export.request = Some(if portrait {
-            ReplayVideoFormat::Portrait
-        } else {
-            ReplayVideoFormat::Landscape
-        });
-    }
-    let Some(format) = export.request else { return };
+    let Some(format) = playback.export_request else {
+        return;
+    };
     let stopped = failure
         .cloned()
         .or_else(|| cancelled.then(|| CANCELLED.to_owned()));
     if let Some(reason) = stopped {
-        export.request = None;
+        playback.export_request = None;
+        export.announced = false;
         report(Err(reason), &mut playback, export.automatic, &mut exit);
         return;
     }
@@ -196,13 +192,17 @@ fn advance(
             )
         })
     {
-        playback.export_status = Some("Preparing replay video".into());
+        playback.message = Some("Preparing replay video".into());
         return;
     }
-    export.request = None;
+    if !std::mem::replace(&mut export.announced, true) {
+        return;
+    }
+    export.announced = false;
+    playback.export_request = None;
     let size = match format {
-        ReplayVideoFormat::Landscape => LANDSCAPE,
-        ReplayVideoFormat::Portrait => [LANDSCAPE[1], LANDSCAPE[0]],
+        VideoFormat::Landscape => LANDSCAPE,
+        VideoFormat::Portrait => [LANDSCAPE[1], LANDSCAPE[0]],
     };
     let speed = SPEEDS[playback.speed];
     let step = f64::from(speed) / f64::from(FPS);
@@ -233,7 +233,7 @@ fn advance(
     });
     playback.exporting = true;
     playback.at = Duration::ZERO;
-    playback.export_status = Some(format!("Exporting video 0/{count}"));
+    playback.message = Some(format!("Exporting video 0/{count}"));
 }
 
 impl ExportRun {
@@ -254,7 +254,7 @@ impl ExportRun {
                 // A frame already rendering for the last pose keeps reporting to the old flag.
                 self.rendered = Arc::default();
                 self.last_progress = now;
-                playback.export_status =
+                playback.message =
                     Some(format!("Exporting video {}/{}", self.captured, self.count));
             }
             Err(crossbeam_channel::TryRecvError::Disconnected) => {
@@ -306,12 +306,12 @@ fn report(
     let status = match result {
         Ok(path) => {
             bevy::log::info!("Exported replay video to {}", path.display());
-            playback.export_status = Some(format!("Video saved to {}", path.display()));
+            playback.message = Some(format!("Video saved to {}", path.display()));
             AppExit::Success
         }
         Err(error) => {
             bevy::log::error!("Replay video: {error}");
-            playback.export_status = Some(error);
+            playback.message = Some(error);
             AppExit::error()
         }
     };
@@ -331,30 +331,30 @@ mod tests {
 
     const WINDOW: UVec2 = UVec2::new(1600, 900);
 
-    fn export_app(
-        directory: &std::path::Path,
-        request: Option<ReplayVideoFormat>,
-    ) -> (App, Entity) {
+    fn export_app(directory: &std::path::Path, request: Option<VideoFormat>) -> (App, Entity) {
         let mut app = App::new();
-        app.insert_resource(super::super::tests::playback())
-            .add_message::<WindowCloseRequested>()
-            .add_message::<WindowCreated>()
-            .add_message::<WindowResized>()
-            .add_message::<WindowScaleFactorChanged>()
-            .add_message::<AssetEvent<Image>>()
-            .init_resource::<Assets<Image>>()
-            .init_resource::<ManualTextureViews>()
-            .add_systems(PostUpdate, camera_system)
-            .init_resource::<Time<Real>>()
-            .init_resource::<ButtonInput<KeyCode>>()
-            .init_resource::<ChunkRenderQueue>()
-            .init_resource::<PipelineWarmupReadiness>()
-            .insert_resource(ShaderPackStatus::Idle)
-            .insert_resource(TerrainUpload {
-                pending: None,
-                meshes: crossbeam_channel::never(),
-                complete: true,
-            });
+        app.insert_resource(Playback {
+            export_request: request,
+            ..super::super::tests::playback()
+        })
+        .add_message::<WindowCloseRequested>()
+        .add_message::<WindowCreated>()
+        .add_message::<WindowResized>()
+        .add_message::<WindowScaleFactorChanged>()
+        .add_message::<AssetEvent<Image>>()
+        .init_resource::<Assets<Image>>()
+        .init_resource::<ManualTextureViews>()
+        .add_systems(PostUpdate, camera_system)
+        .init_resource::<Time<Real>>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<ChunkRenderQueue>()
+        .init_resource::<PipelineWarmupReadiness>()
+        .insert_resource(ShaderPackStatus::Idle)
+        .insert_resource(TerrainUpload {
+            pending: None,
+            meshes: crossbeam_channel::never(),
+            complete: true,
+        });
         app.world()
             .resource::<PipelineWarmupReadiness>()
             .set_ready(true);
@@ -374,7 +374,7 @@ mod tests {
                 ..Default::default()
             },
         ));
-        install(&mut app, directory.to_owned(), request);
+        install(&mut app, directory.to_owned(), request.is_some());
         (app, camera)
     }
 
@@ -382,24 +382,27 @@ mod tests {
     fn escape_cancels_an_export_that_is_still_preparing() {
         let directory = tempfile::tempdir().unwrap();
         let (mut app, _) = export_app(directory.path(), None);
-        let mut press = |key| {
+        for (key, pending) in [
+            (KeyCode::KeyA, true),
+            (KeyCode::Escape, false),
+            (KeyCode::KeyA, true),
+        ] {
             let mut input = ButtonInput::default();
             input.press(key);
             app.insert_resource(input);
+            app.world_mut().resource_mut::<Playback>().export_request =
+                Some(VideoFormat::Landscape);
             app.update();
-            let export = app.world().resource::<VideoExport>();
-            assert!(export.run.is_none());
-            export.request.is_some()
-        };
-        assert!(press(KeyCode::KeyV));
-        assert!(!press(KeyCode::Escape));
-        assert!(press(KeyCode::KeyV));
+            assert!(app.world().resource::<VideoExport>().run.is_none());
+            let playback = app.world().resource::<Playback>();
+            assert_eq!(playback.export_request.is_some(), pending);
+        }
     }
 
     #[test]
     fn closing_the_window_fails_an_unfinished_automatic_export() {
         let directory = tempfile::tempdir().unwrap();
-        for (request, fails) in [(Some(ReplayVideoFormat::Landscape), true), (None, false)] {
+        for (request, fails) in [(Some(VideoFormat::Landscape), true), (None, false)] {
             let (mut app, camera) = export_app(directory.path(), request);
             app.update();
             assert!(app.should_exit().is_none());
@@ -417,9 +420,11 @@ mod tests {
             return;
         }
         let directory = tempfile::tempdir().unwrap();
-        let (mut app, camera) = export_app(directory.path(), Some(ReplayVideoFormat::Portrait));
+        let (mut app, camera) = export_app(directory.path(), Some(VideoFormat::Portrait));
         let saved_at = app.world().resource::<Playback>().at;
         app.insert_resource(ShaderPackStatus::Ready("pack".into()));
+        app.update();
+        assert!(!app.world().resource::<Playback>().exporting);
         app.update();
         let run = app.world().resource::<VideoExport>().run.as_ref().unwrap();
         let id = run.target.id();
@@ -443,7 +448,7 @@ mod tests {
         assert!(!playback.exporting);
         assert_eq!(playback.at, saved_at);
         assert_eq!(
-            playback.export_status.as_deref(),
+            playback.message.as_deref(),
             Some("output allocation failed")
         );
         assert!(matches!(
@@ -462,7 +467,7 @@ mod tests {
             return;
         }
         let directory = tempfile::tempdir().unwrap();
-        let (mut app, _) = export_app(directory.path(), Some(ReplayVideoFormat::Landscape));
+        let (mut app, _) = export_app(directory.path(), Some(VideoFormat::Landscape));
         app.insert_resource(ShaderPackStatus::Ready("pack".into()));
         app.update();
         for frame in 0..3 {

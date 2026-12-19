@@ -2,16 +2,24 @@ use bevy::prelude::*;
 use std::{
     collections::VecDeque,
     f32::consts::{PI, TAU},
+    path::PathBuf,
     time::Duration,
 };
 
 mod clip;
+mod library;
 mod record;
 pub(crate) mod viewer;
 
-pub(crate) use record::install;
+/// Records in the background while the player's setting is on, and lists saved clips in the
+/// menu. `world_assets` is the carrier the viewer reopens them with.
+pub(crate) fn install(app: &mut App, directory: PathBuf, world_assets: PathBuf) {
+    record::install(app, directory.clone());
+    library::install(app, directory, world_assets);
+}
 
 pub(crate) const DIRECTORY: &str = "replays";
+const EXTENSION: &str = "cnbrreplay";
 const WINDOW: Duration = Duration::from_secs(30);
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(100);
 const MAX_SAMPLES: usize = (WINDOW.as_millis() / SAMPLE_INTERVAL.as_millis()) as usize + 1;
@@ -28,6 +36,19 @@ struct Pose {
 }
 
 impl Pose {
+    /// The view through a live camera.
+    fn of(transform: &Transform, projection: &Projection) -> Self {
+        let fov = match projection {
+            Projection::Perspective(perspective) => perspective.fov,
+            _ => PerspectiveProjection::default().fov,
+        };
+        Self {
+            position: transform.translation,
+            rotation: transform.rotation,
+            fov,
+        }
+    }
+
     fn apply(self, transform: &mut Transform, projection: &mut Mut<Projection>) {
         transform.translation = self.position;
         transform.rotation = self.rotation;

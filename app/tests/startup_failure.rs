@@ -7,6 +7,7 @@ mod fixture_client {
         pub const HELP: &str = "fixture";
         pub struct ClientArgs {
             pub assets: Option<()>,
+            pub replay: Option<()>,
         }
         pub enum ParseOutcome {
             Help,
@@ -15,7 +16,10 @@ mod fixture_client {
         impl ClientArgs {
             /// Supplies valid arguments so the fixture reaches startup.
             pub fn parse_env() -> std::io::Result<ParseOutcome> {
-                Ok(ParseOutcome::Run(Box::new(Self { assets: None })))
+                Ok(ParseOutcome::Run(Box::new(Self {
+                    assets: None,
+                    replay: None,
+                })))
             }
         }
     }
@@ -32,7 +36,7 @@ mod fixture_client {
         /// The fixture runs with a console, where failures need no window.
         pub fn show_failure(_: &anyhow::Error) {}
         /// Starts file logging, then reproduces a preparation failure before the client runs.
-        pub fn before_run(_: bool) -> anyhow::Result<bool> {
+        pub fn before_run(_: bool, _: bool) -> anyhow::Result<bool> {
             let dir = std::path::PathBuf::from(std::env::var_os("STARTUP_FAILURE_LOG").unwrap());
             diagnostics::console::initialize_log(&diagnostics::console::SessionFiles {
                 dir: &dir,
@@ -107,4 +111,32 @@ fn renderer_errors_reach_the_entry_point_without_a_panic() {
     let text = fs::read_to_string(dir.path().join("client.log")).unwrap();
     assert!(text.contains("Renderer startup failed: GPU lacks VERTEX_STORAGE"));
     assert!(!String::from_utf8_lossy(&output.stderr).contains("panicked"));
+}
+
+#[test]
+fn opening_a_replay_leaves_the_running_clients_logs_in_place() {
+    let root = tempfile::tempdir().unwrap();
+    let logs = root.path().join("data/logs");
+    fs::create_dir_all(&logs).unwrap();
+    for name in ["client.log", "core.log"] {
+        fs::write(logs.join(name), "running client").unwrap();
+    }
+    let missing = root.path().join("missing");
+    let output = Command::new(env!("CARGO_BIN_EXE_cinnabar"))
+        .arg("--assets")
+        .arg(&missing)
+        .arg("--replay")
+        .arg(&missing)
+        .env(render_api::USER_ROOT_ENV, root.path())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    for name in ["client.log", "core.log"] {
+        assert_eq!(
+            fs::read_to_string(logs.join(name)).unwrap(),
+            "running client"
+        );
+    }
+    let viewer = fs::read_to_string(logs.join("replay/client.log")).unwrap();
+    assert!(viewer.contains("cinnabar failed:"), "{viewer}");
 }

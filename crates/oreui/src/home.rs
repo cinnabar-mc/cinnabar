@@ -259,10 +259,22 @@ fn action_panel(
         Some(MenuAction::Navigate(MenuScreen::Settings)),
     )?;
     y += row_step;
+    let replays = view.replays.available;
+    if replays {
+        widgets::button(
+            canvas,
+            view,
+            [midpoint + gap * 0.5, y, right, y + row],
+            Variant::Secondary,
+            "Replays",
+            Some(MenuAction::Navigate(MenuScreen::Replays)),
+        )?;
+    }
+    let realms_right = if replays { midpoint - gap * 0.5 } else { right };
     widgets::button(
         canvas,
         view,
-        [x, y, right, y + row],
+        [x, y, realms_right, y + row],
         Variant::Secondary,
         "Realms",
         Some(MenuAction::Navigate(MenuScreen::Social)),

@@ -547,6 +547,7 @@ pub struct MenuView {
     /// The Shader Pack Settings screen in the Shaders tab, while open.
     pub shader_options: Option<std::sync::Arc<crate::shader_options::View>>,
     pub minecraft_import: std::sync::Arc<crate::minecraft_import::Snapshot>,
+    pub replays: std::sync::Arc<crate::replays::Library>,
     /// Why the last session ended, shown until acknowledged.
     pub disconnect_message: Option<String>,
     /// The failed remote destination can be retried by the current account.
@@ -826,6 +827,7 @@ impl MenuView {
             mods: Default::default(),
             shader_options: None,
             minecraft_import: Default::default(),
+            replays: Default::default(),
             disconnect_message: None,
             can_reconnect: false,
             editing: None,

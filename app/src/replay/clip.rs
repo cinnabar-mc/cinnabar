@@ -1,4 +1,4 @@
-use super::{MAX_SAMPLES, MAX_SECTIONS, Pose, SECTION_RADIUS, Sample, WINDOW};
+use super::{EXTENSION, MAX_SAMPLES, MAX_SECTIONS, Pose, SECTION_RADIUS, Sample, WINDOW};
 use bevy::prelude::{PerspectiveProjection, Quat, Vec3};
 use std::{
     collections::BTreeMap,
@@ -60,13 +60,18 @@ impl Clip {
                 "replay-{}",
                 file.to_string_lossy().trim_start_matches(".saving-")
             ))
-            .with_extension("cnbrreplay");
+            .with_extension(EXTENSION);
         pending.persist_noclobber(&path)?;
         Ok(path)
     }
 
     pub(super) fn open(path: &Path) -> io::Result<Self> {
         Self::read(BufReader::new(File::open(path)?))
+    }
+
+    /// Reads a clip without its terrain.
+    pub(super) fn peek(path: &Path) -> io::Result<Self> {
+        Ok(Self::read_header(&mut BufReader::new(File::open(path)?))?.0)
     }
 
     fn write(&self, mut out: impl Write) -> io::Result<()> {
@@ -106,7 +111,8 @@ impl Clip {
         Ok(())
     }
 
-    fn read(mut input: impl Read) -> io::Result<Self> {
+    /// Reads up to the terrain, with the storage format and section count that follow.
+    fn read_header(mut input: impl Read) -> io::Result<(Self, [u8; 8], usize)> {
         let magic = read_bytes(&mut input)?;
         if !matches!(magic, MAGIC | FIXED_FOV_MAGIC | SINGLE_STORAGE_MAGIC) {
             return Err(invalid("unsupported replay format"));
@@ -163,7 +169,18 @@ impl Clip {
             });
         }
 
-        let mut sections = BTreeMap::new();
+        let clip = Self {
+            carrier,
+            sky_ticks,
+            weather,
+            samples,
+            sections: BTreeMap::new(),
+        };
+        Ok((clip, magic, section_count))
+    }
+
+    fn read(mut input: impl Read) -> io::Result<Self> {
+        let (mut clip, magic, section_count) = Self::read_header(&mut input)?;
         for _ in 0..section_count {
             let [x, y, z] = [
                 read_word(&mut input)? as i32,
@@ -188,7 +205,8 @@ impl Clip {
             for value in layers.iter_mut().flatten() {
                 *value = read_word(&mut input)?;
             }
-            if sections
+            if clip
+                .sections
                 .insert(SubChunkKey::new(0, x, y, z), layers)
                 .is_some()
             {
@@ -198,13 +216,7 @@ impl Clip {
         if input.read(&mut [0; 1])? != 0 {
             return Err(invalid("trailing replay data"));
         }
-        Ok(Self {
-            carrier,
-            sky_ticks,
-            weather,
-            samples,
-            sections,
-        })
+        Ok(clip)
     }
 }
 

@@ -109,7 +109,7 @@ fn run_client() -> Result<()> {
     cinnabar::startup_feedback::observe(startup_progress, startup_generation);
     cinnabar::platform_devices::ingress::set_capture_driver(set_pointer_capture_enabled);
     cinnabar::platform_display::set_frame_rate_limit_driver(set_frame_rate_limit);
-    if cinnabar::lifecycle::before_run(false)? {
+    if cinnabar::lifecycle::before_run(false, false)? {
         cinnabar::run(cinnabar::args::ClientArgs::default())?;
     }
     Ok(())

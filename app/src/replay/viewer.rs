@@ -3,12 +3,11 @@ use anyhow::{Context, Result, ensure};
 use assets::{NetworkIdMode, RuntimeAssets};
 use bevy::{
     core_pipeline::tonemapping::Tonemapping,
-    input::mouse::AccumulatedMouseMotion,
     prelude::{
         App, ButtonInput, Camera3d, Commands, Component, DetectChanges, DetectChangesMut, Entity,
-        EulerRot, Has, IntoScheduleConfigs, KeyCode, MouseButton, Msaa, Mut, PerspectiveProjection,
-        PostUpdate, Projection, Quat, Res, ResMut, Resource, Single, Startup, Time, Transform,
-        Update, Vec2, Vec3, Window, With, default,
+        EulerRot, Has, IntoScheduleConfigs, KeyCode, Msaa, Mut, PerspectiveProjection, PostUpdate,
+        Projection, Quat, Res, ResMut, Resource, Single, Startup, Time, Transform, Update, Vec2,
+        Vec3, Window, With, default,
     },
     render::render_resource::TextureUsages,
     time::Real,
@@ -17,22 +16,29 @@ use bevy::{
 use client_presentation::environment::{
     EnvironmentContext, WeatherState, WorldClock, atmosphere::derive_profiled_atmosphere_frame,
 };
+use client_ui::ui_runtime::presentation::standalone::StandalonePainter;
+use launcher::{
+    menu::settings_options::SettingsOptions,
+    replays::{Camera, Editor, EditorAction, Panel, VideoFormat},
+};
 use meshing::{BlockClassifier, CameraMedium, ChunkMesh, MeshScratch};
 use render_scene::{
     AtmosphereFrame, AtmosphereTextureAssets, AtmosphereViewInputs, ChunkAnimationClock,
     ChunkRenderApplySet, ChunkRenderQueue, ChunkUploadPriority, WorldLighting,
     shaderpack::{ShaderPackFrameInputs, ShaderPackRendering, ShaderPackStatus},
 };
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, ops::Bound, sync::Arc, time::Duration};
 use world::{MeshNeighbourhood, SubChunk, SubChunkKey};
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 mod export;
+mod overlay;
 
 const KEYFRAME_LIMIT: usize = 128;
 const SEEK_STEP: Duration = Duration::from_secs(1);
 const CAMERA_SPEED: f32 = 12.0;
 const MESHES_PER_FRAME: usize = 8;
+const LOOK_RADIANS_PER_PIXEL: f32 = 0.003;
 const SKY_DISTANCE_BLOCKS: f32 = 256.0;
 const SPEEDS: [f32; 4] = [0.25, 0.5, 1.0, 2.0];
 
@@ -54,21 +60,17 @@ struct Playback {
     at: Duration,
     playing: bool,
     speed: usize,
-    camera: CameraSource,
+    camera: Camera,
     path: BTreeMap<Duration, Pose>,
     sky_ticks: u32,
     weather: [f32; 2],
     brightness: f32,
     shader_disabled: bool,
+    panel: Option<Panel>,
+    interface_hidden: bool,
+    export_request: Option<VideoFormat>,
     exporting: bool,
-    export_status: Option<String>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum CameraSource {
-    Recorded,
-    Free,
-    Keyframes,
+    message: Option<String>,
 }
 
 pub(crate) fn install(
@@ -76,8 +78,9 @@ pub(crate) fn install(
     path: &std::path::Path,
     assets: Arc<RuntimeAssets>,
     video_directory: std::path::PathBuf,
-    export_request: Option<crate::args::ReplayVideoFormat>,
-    brightness: f32,
+    export_request: Option<VideoFormat>,
+    settings: Arc<SettingsOptions>,
+    painter: StandalonePainter,
 ) -> Result<()> {
     let mut clip = Clip::open(path).context("open local replay")?;
     ensure!(
@@ -122,21 +125,32 @@ pub(crate) fn install(
         at: Duration::ZERO,
         playing: false,
         speed: 2,
-        camera: CameraSource::Recorded,
+        camera: Camera::Recorded,
         path: BTreeMap::new(),
         sky_ticks: clip.sky_ticks,
         weather: clip.weather,
-        brightness,
+        brightness: settings.user_settings().video.brightness,
         shader_disabled: false,
+        panel: None,
+        interface_hidden: false,
+        export_request,
         exporting: false,
-        export_status: None,
+        message: None,
         clip,
     });
     add_systems(app);
+    app.insert_resource(overlay::Overlay::new(painter, settings))
+        .add_systems(
+            Update,
+            (
+                overlay::input.before(update_playback),
+                overlay::paint.after(window_status),
+            ),
+        );
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-    export::install(app, video_directory, export_request);
+    export::install(app, video_directory, export_request.is_some());
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-    let _ = (video_directory, export_request);
+    let _ = video_directory;
     Ok(())
 }
 
@@ -268,95 +282,179 @@ impl Playback {
 
     fn apply_camera(&self, camera: &mut Transform, projection: &mut Mut<Projection>) {
         match self.camera {
-            CameraSource::Recorded => self.clip.pose_at(self.at).apply(camera, projection),
-            CameraSource::Keyframes => self.path_pose().apply(camera, projection),
-            CameraSource::Free => {}
+            Camera::Recorded => self.clip.pose_at(self.at).apply(camera, projection),
+            Camera::Path => self.path_pose().apply(camera, projection),
+            Camera::Free => {}
         }
     }
+
+    /// Whether a video export owns playback and the camera.
+    fn busy(&self) -> bool {
+        self.exporting || self.export_request.is_some()
+    }
+
+    /// Applies one control, however it was pressed; a new keyframe takes `view`.
+    fn act(&mut self, action: EditorAction, view: Pose) {
+        if self.busy() {
+            return;
+        }
+        self.message = None;
+        match action {
+            EditorAction::TogglePlay => {
+                if self.at == self.clip.duration() {
+                    self.seek(Duration::ZERO);
+                }
+                self.playing = !self.playing;
+            }
+            EditorAction::JumpToStart => self.seek(Duration::ZERO),
+            EditorAction::JumpToEnd => self.seek(self.clip.duration()),
+            EditorAction::Slower => self.speed = self.speed.saturating_sub(1),
+            EditorAction::Faster => self.speed = (self.speed + 1).min(SPEEDS.len() - 1),
+            EditorAction::Camera(camera) => self.camera = camera,
+            EditorAction::ToggleKeyframe => {
+                if self.path.remove(&self.at).is_none() {
+                    self.add_keyframe(view);
+                }
+            }
+            EditorAction::Panel(panel) => {
+                self.panel = (self.panel != Some(panel)).then_some(panel);
+            }
+            EditorAction::Rain(raining) => {
+                self.weather = [f32::from(u8::from(raining)), 0.0];
+            }
+            EditorAction::ToggleShader => self.shader_disabled = !self.shader_disabled,
+            EditorAction::Export(format) => {
+                self.panel = None;
+                self.export_request = Some(format);
+            }
+            EditorAction::ToggleInterface => self.interface_hidden = !self.interface_hidden,
+            EditorAction::Drag(_) | EditorAction::Close => {}
+        }
+    }
+
+    /// Adds or replaces the keyframe at the playhead.
+    fn add_keyframe(&mut self, view: Pose) {
+        if self.path.len() >= KEYFRAME_LIMIT && !self.path.contains_key(&self.at) {
+            self.message = Some(format!("A camera path holds up to {KEYFRAME_LIMIT} keys."));
+            return;
+        }
+        self.path.insert(self.at, view);
+    }
+
+    /// Steps the playhead, stopping on a keyframe it would pass while paused.
+    fn step(&mut self, forward: bool) {
+        let at = self.at;
+        let target = if forward {
+            at + SEEK_STEP
+        } else {
+            at.saturating_sub(SEEK_STEP)
+        };
+        let key = if self.playing {
+            None
+        } else if forward {
+            self.path
+                .range((Bound::Excluded(at), Bound::Included(target)))
+                .next()
+        } else {
+            self.path.range(target..at).next_back()
+        };
+        self.seek(key.map_or(target, |(&key, _)| key));
+    }
+
+    fn editor(&self, shader: Option<&ShaderPackStatus>) -> Editor {
+        Editor {
+            at: self.at,
+            length: self.clip.duration(),
+            playing: self.playing,
+            speed: SPEEDS[self.speed],
+            camera: self.camera,
+            keyframes: self.path.keys().copied().collect(),
+            time_of_day: self.sky_ticks as f32 / world::TICKS_PER_DAY as f32,
+            raining: self.weather[0] > 0.0,
+            shader: shader.map(|_| !self.shader_disabled),
+            can_export: cfg!(any(
+                target_os = "linux",
+                target_os = "macos",
+                target_os = "windows"
+            )),
+            exporting: self.busy(),
+            panel: self.panel,
+            message: self.message.clone().or_else(|| {
+                (self.camera == Camera::Path && self.path.is_empty())
+                    .then(|| "Add keys from the free camera to build a path.".to_owned())
+            }),
+        }
+    }
+}
+
+/// The controls' keyboard shortcuts.
+fn shortcuts(playback: &Playback, input: &ButtonInput<KeyCode>) -> Vec<EditorAction> {
+    let camera = |camera| {
+        EditorAction::Camera(if playback.camera == camera {
+            Camera::Recorded
+        } else {
+            camera
+        })
+    };
+    let video = if input.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) {
+        VideoFormat::Portrait
+    } else {
+        VideoFormat::Landscape
+    };
+    [
+        (KeyCode::Space, EditorAction::TogglePlay),
+        (KeyCode::Home, EditorAction::JumpToStart),
+        (KeyCode::End, EditorAction::JumpToEnd),
+        (KeyCode::BracketLeft, EditorAction::Slower),
+        (KeyCode::BracketRight, EditorAction::Faster),
+        (KeyCode::KeyF, camera(Camera::Free)),
+        (KeyCode::KeyP, camera(Camera::Path)),
+        (
+            KeyCode::KeyR,
+            EditorAction::Rain(playback.weather[0] == 0.0),
+        ),
+        (KeyCode::KeyG, EditorAction::ToggleShader),
+        (KeyCode::KeyH, EditorAction::ToggleInterface),
+        (KeyCode::KeyV, EditorAction::Export(video)),
+    ]
+    .into_iter()
+    .filter(|(key, _)| input.just_pressed(*key))
+    .map(|(_, action)| action)
+    .collect()
 }
 
 fn update_playback(
     mut playback: ResMut<Playback>,
     camera: Single<(&mut Transform, &mut Projection), With<ReplayCamera>>,
     input: Res<ButtonInput<KeyCode>>,
-    mouse: Res<ButtonInput<MouseButton>>,
-    motion: Res<AccumulatedMouseMotion>,
     time: Res<Time<Real>>,
 ) {
     let (mut camera, mut projection) = camera.into_inner();
-    if playback.exporting {
+    if !playback.busy() {
+        for action in shortcuts(&playback, &input) {
+            playback.act(action, Pose::of(&camera, &projection));
+        }
+    }
+    if playback.busy() {
         playback.apply_camera(&mut camera, &mut projection);
         return;
     }
-    if input.just_pressed(KeyCode::Space) {
-        if playback.at == playback.clip.duration() {
-            playback.seek(Duration::ZERO);
-        }
-        playback.playing = !playback.playing;
-    }
-    let at = playback.at;
     if input.just_pressed(KeyCode::ArrowLeft) {
-        let mut previous = at.saturating_sub(SEEK_STEP);
-        if !playback.playing
-            && let Some((&key, _)) = playback.path.range(previous..at).next_back()
-        {
-            previous = key;
-        }
-        playback.seek(previous);
+        playback.step(false);
     }
     if input.just_pressed(KeyCode::ArrowRight) {
-        let mut next = at + SEEK_STEP;
-        if !playback.playing
-            && let Some((&key, _)) = playback
-                .path
-                .range((
-                    std::ops::Bound::Excluded(at),
-                    std::ops::Bound::Included(next),
-                ))
-                .next()
-        {
-            next = key;
-        }
-        playback.seek(next);
-    }
-    if input.just_pressed(KeyCode::Home) {
-        playback.seek(Duration::ZERO);
-    }
-    if input.just_pressed(KeyCode::End) {
-        let end = playback.clip.duration();
-        playback.seek(end);
-    }
-    if input.just_pressed(KeyCode::BracketLeft) {
-        playback.speed = playback.speed.saturating_sub(1);
-    }
-    if input.just_pressed(KeyCode::BracketRight) {
-        playback.speed = (playback.speed + 1).min(SPEEDS.len() - 1);
-    }
-    if input.just_pressed(KeyCode::KeyF) {
-        playback.camera = if playback.camera == CameraSource::Free {
-            CameraSource::Recorded
-        } else {
-            CameraSource::Free
-        };
-    }
-    if input.just_pressed(KeyCode::KeyP) {
-        playback.camera = if playback.camera == CameraSource::Keyframes {
-            CameraSource::Recorded
-        } else {
-            CameraSource::Keyframes
-        };
+        playback.step(true);
     }
     if input.just_pressed(KeyCode::KeyT) {
         playback.sky_ticks = (playback.sky_ticks + world::TICKS_PER_DAY / 8) % world::TICKS_PER_DAY;
     }
-    if input.just_pressed(KeyCode::KeyR) {
-        playback.weather = if playback.weather[0] > 0.0 {
-            [0.0; 2]
-        } else {
-            [1.0, 0.0]
-        };
+    if input.just_pressed(KeyCode::Escape) {
+        if playback.interface_hidden {
+            playback.interface_hidden = false;
+        } else if playback.panel.is_some() {
+            playback.panel = None;
+        }
     }
-
     if playback.playing {
         let step = time.delta().mul_f32(SPEEDS[playback.speed]);
         let next = playback.at + step;
@@ -365,26 +463,16 @@ fn update_playback(
             playback.playing = false;
         }
     }
-    let at = playback.at;
     if input.just_pressed(KeyCode::Delete) {
+        let at = playback.at;
         playback.path.remove(&at);
     }
     playback.apply_camera(&mut camera, &mut projection);
-    if playback.camera == CameraSource::Free {
-        move_camera(&mut camera, &input, &mouse, &motion, time.delta_secs());
+    if playback.camera == Camera::Free {
+        fly(&mut camera, &input, time.delta_secs());
     }
-    if let Projection::Perspective(perspective) = &*projection
-        && input.just_pressed(KeyCode::KeyK)
-        && (playback.path.len() < KEYFRAME_LIMIT || playback.path.contains_key(&at))
-    {
-        playback.path.insert(
-            at,
-            Pose {
-                position: camera.translation,
-                rotation: camera.rotation,
-                fov: perspective.fov,
-            },
-        );
+    if input.just_pressed(KeyCode::KeyK) {
+        playback.add_keyframe(Pose::of(&camera, &projection));
     }
 }
 
@@ -435,23 +523,20 @@ fn update_sky(
     atmosphere.set_if_neq(sky);
 }
 
-fn move_camera(
-    camera: &mut Transform,
-    input: &ButtonInput<KeyCode>,
-    mouse: &ButtonInput<MouseButton>,
-    motion: &AccumulatedMouseMotion,
-    delta: f32,
-) {
-    if mouse.pressed(MouseButton::Right) && motion.delta.is_finite() && motion.delta != Vec2::ZERO {
-        let (yaw, pitch, _) = camera.rotation.to_euler(EulerRot::YXZ);
-        let limit = client_presentation::camera::PITCH_LIMIT;
-        camera.rotation = Quat::from_euler(
-            EulerRot::YXZ,
-            yaw - motion.delta.x * 0.003,
-            (pitch - motion.delta.y * 0.003).clamp(-limit, limit),
-            0.0,
-        );
-    }
+/// Turns the camera by a drag across the scene, in logical pixels.
+fn look(camera: &mut Transform, drag: Vec2) {
+    let (yaw, pitch, _) = camera.rotation.to_euler(EulerRot::YXZ);
+    let limit = client_presentation::camera::PITCH_LIMIT;
+    let turn = drag * LOOK_RADIANS_PER_PIXEL;
+    camera.rotation = Quat::from_euler(
+        EulerRot::YXZ,
+        yaw - turn.x,
+        (pitch - turn.y).clamp(-limit, limit),
+        0.0,
+    );
+}
+
+fn fly(camera: &mut Transform, input: &ButtonInput<KeyCode>, delta: f32) {
     let axis = |positive, negative| {
         f32::from(u8::from(input.pressed(positive))) - f32::from(u8::from(input.pressed(negative)))
     };
@@ -463,21 +548,17 @@ fn move_camera(
 
 fn update_shader(
     mut commands: Commands,
-    input: Res<ButtonInput<KeyCode>>,
     camera: Single<(Entity, Has<ShaderPackRendering>), With<ReplayCamera>>,
     sky: Res<AtmosphereFrame>,
     shader: (
         Option<Res<ShaderPackStatus>>,
         Option<ResMut<ShaderPackFrameInputs>>,
     ),
-    mut playback: ResMut<Playback>,
+    playback: Res<Playback>,
 ) {
     let (Some(status), Some(mut uniforms)) = shader else {
         return;
     };
-    if !playback.exporting && input.just_pressed(KeyCode::KeyG) {
-        playback.shader_disabled = !playback.shader_disabled;
-    }
     let (entity, showing) = *camera;
     let show = status.is_ready() && !playback.shader_disabled;
     if show != showing {
@@ -501,27 +582,10 @@ fn window_status(playback: Res<Playback>, mut window: Single<&mut Window, With<P
     if !playback.is_changed() {
         return;
     }
-    let mode = match playback.camera {
-        CameraSource::Recorded => "Recorded camera",
-        CameraSource::Free => "Free camera",
-        CameraSource::Keyframes => "Camera path",
-    };
-    let playing = if playback.playing {
-        "Playing"
-    } else {
-        "Paused"
-    };
-    let mut title = format!(
-        "{} Replay | {playing} {:.1}/{:.1}s | {}× | {mode} | {} keys",
-        launcher::PRODUCT_NAME,
-        playback.at.as_secs_f32(),
-        playback.clip.duration().as_secs_f32(),
-        SPEEDS[playback.speed],
-        playback.path.len(),
-    );
-    if let Some(status) = &playback.export_status {
+    let mut title = format!("{} Replay", launcher::PRODUCT_NAME);
+    if let Some(message) = &playback.message {
         title.push_str(" | ");
-        title.push_str(status);
+        title.push_str(message);
     }
     if window.title != title {
         window.title = title;
@@ -553,14 +617,17 @@ mod tests {
             at: middle,
             playing: false,
             speed: 2,
-            camera: CameraSource::Free,
+            camera: Camera::Free,
             path: default(),
             sky_ticks: 0,
             weather: [0.0; 2],
             brightness: 0.5,
             shader_disabled: false,
+            panel: None,
+            interface_hidden: false,
+            export_request: None,
             exporting: false,
-            export_status: None,
+            message: None,
         }
     }
 
@@ -568,8 +635,6 @@ mod tests {
     fn paused_seeking_reaches_fractional_keys_from_either_direction_for_deletion() {
         let mut world = bevy::prelude::World::new();
         world.spawn((ReplayCamera, Transform::default(), Projection::default()));
-        world.init_resource::<ButtonInput<MouseButton>>();
-        world.init_resource::<AccumulatedMouseMotion>();
         world.init_resource::<Time<Real>>();
         let playback = playback();
         let middle = playback.at;
@@ -594,14 +659,84 @@ mod tests {
     }
 
     #[test]
+    fn keys_pressed_with_an_export_leave_its_path_and_camera_alone() {
+        let mut world = bevy::prelude::World::new();
+        let camera = world
+            .spawn((ReplayCamera, Transform::default(), Projection::default()))
+            .id();
+        let mut time = Time::<Real>::default();
+        time.advance_by(Duration::from_millis(50));
+        world.insert_resource(time);
+        let mut playback = playback();
+        playback.add_keyframe(Pose::of(&Transform::default(), &Projection::default()));
+        playback.camera = Camera::Free;
+        world.insert_resource(playback);
+        let mut input = ButtonInput::default();
+        for key in [KeyCode::KeyV, KeyCode::Delete, KeyCode::KeyW] {
+            input.press(key);
+        }
+        world.insert_resource(input);
+        world.run_system_once(update_playback).unwrap();
+        let playback = world.resource::<Playback>();
+        assert_eq!(playback.export_request, Some(VideoFormat::Landscape));
+        assert_eq!(playback.path.len(), 1);
+        assert_eq!(
+            *world.get::<Transform>(camera).unwrap(),
+            Transform::default()
+        );
+    }
+
+    #[test]
+    fn controls_edit_playback_until_an_export_takes_it_over() {
+        let mut playback = playback();
+        let view = Pose::of(&Transform::from_xyz(1.0, 2.0, 3.0), &Projection::default());
+        let at = playback.at;
+        playback.act(EditorAction::ToggleKeyframe, view);
+        assert_eq!(playback.path[&at].position, view.position);
+        assert!(playback.editor(None).on_keyframe());
+        playback.act(EditorAction::ToggleKeyframe, view);
+        assert!(playback.path.is_empty());
+
+        for action in [
+            EditorAction::Camera(Camera::Recorded),
+            EditorAction::Rain(true),
+            EditorAction::Slower,
+            EditorAction::Panel(Panel::Export),
+        ] {
+            playback.act(action, view);
+        }
+        let editor = playback.editor(None);
+        assert_eq!(editor.camera, Camera::Recorded);
+        assert_eq!(editor.speed, 0.5);
+        assert_eq!(editor.panel, Some(Panel::Export));
+        assert!(editor.raining);
+
+        playback.act(EditorAction::Export(VideoFormat::Portrait), view);
+        playback.act(EditorAction::TogglePlay, view);
+        assert!(!playback.playing);
+        assert!(playback.editor(None).exporting);
+        assert_eq!(playback.export_request, Some(VideoFormat::Portrait));
+    }
+
+    #[test]
+    fn a_camera_path_stops_growing_at_its_limit() {
+        let mut playback = playback();
+        let view = Pose::of(&Transform::IDENTITY, &Projection::default());
+        for millis in 0..=KEYFRAME_LIMIT as u64 {
+            playback.at = Duration::from_millis(millis);
+            playback.add_keyframe(view);
+        }
+        assert_eq!(playback.path.len(), KEYFRAME_LIMIT);
+        assert!(playback.message.is_some());
+    }
+
+    #[test]
     fn recorded_and_keyframed_views_use_their_field_of_view_and_free_flight_keeps_it() {
         let mut world = bevy::prelude::World::new();
         let camera = world
             .spawn((ReplayCamera, Transform::default(), Projection::default()))
             .id();
         world.init_resource::<ButtonInput<KeyCode>>();
-        world.init_resource::<ButtonInput<MouseButton>>();
-        world.init_resource::<AccumulatedMouseMotion>();
         world.init_resource::<Time<Real>>();
         let mut playback = playback();
         playback.clip.samples[0].pose.fov = 1.2;
@@ -613,10 +748,10 @@ mod tests {
         playback.path.insert(Duration::ZERO, keyframe);
         world.insert_resource(playback);
         for (source, at, fov) in [
-            (CameraSource::Recorded, SEEK_STEP / 2, 1.6),
-            (CameraSource::Free, Duration::ZERO, 1.6),
-            (CameraSource::Recorded, SEEK_STEP, 2.0),
-            (CameraSource::Keyframes, SEEK_STEP, 0.4),
+            (Camera::Recorded, SEEK_STEP / 2, 1.6),
+            (Camera::Free, Duration::ZERO, 1.6),
+            (Camera::Recorded, SEEK_STEP, 2.0),
+            (Camera::Path, SEEK_STEP, 0.4),
         ] {
             let mut playback = world.resource_mut::<Playback>();
             playback.camera = source;
@@ -720,8 +855,6 @@ mod tests {
             })
             .init_resource::<WorldLighting>()
             .init_resource::<ButtonInput<KeyCode>>()
-            .init_resource::<ButtonInput<MouseButton>>()
-            .init_resource::<AccumulatedMouseMotion>()
             .init_resource::<Time<Real>>()
             .init_resource::<Time>();
         add_systems(&mut app);

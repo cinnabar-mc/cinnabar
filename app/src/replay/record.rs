@@ -1,6 +1,7 @@
 use super::{
     MAX_SECTIONS, Pose, RollingPoses, SECTION_RADIUS, Sample,
     clip::{Cells, Clip},
+    library::ReplayLibrary,
 };
 use crate::runtime::world::ClientWorld;
 use anyhow::{Context, Result, ensure};
@@ -8,8 +9,8 @@ use assets::{NetworkIdMode, RuntimeAssets};
 use bevy::{
     input::{ButtonState, keyboard::KeyboardInput},
     prelude::{
-        App, IVec3, KeyCode, Last, MessageReader, Projection, Query, Res, ResMut, Resource, Time,
-        Transform, With,
+        App, DetectChangesMut, IVec3, KeyCode, Last, MessageReader, Projection, Query, Res, ResMut,
+        Resource, Time, Transform, With,
     },
     time::Real,
 };
@@ -17,8 +18,12 @@ use client_presentation::{
     camera::{FlyCamera, perspective_ref},
     environment::{WeatherState, WorldClock, visual_world_time},
 };
-use client_shell::ui_resources::{FrameInputOwner, UiRuntimeResource};
+use client_shell::{
+    menu::MenuRuntime,
+    ui_resources::{FrameInputOwner, UiRuntimeResource},
+};
 use client_ui::ui_runtime::scene_stack::Scene;
+use launcher::menu::settings_options::SettingId;
 use std::{path::PathBuf, sync::Arc, thread::JoinHandle};
 use world::{SUB_CHUNK_SIDE, SubChunk, SubChunkKey};
 
@@ -28,6 +33,10 @@ struct BackgroundRecording {
     poses: RollingPoses,
     save: Option<JoinHandle<Result<PathBuf>>>,
 }
+
+/// The menu asked to save the last seconds.
+#[derive(Default, Resource)]
+pub(super) struct SaveRequest(pub(super) bool);
 
 impl Drop for BackgroundRecording {
     fn drop(&mut self) {
@@ -41,12 +50,13 @@ impl Drop for BackgroundRecording {
     }
 }
 
-pub(crate) fn install(app: &mut App, directory: PathBuf) {
+pub(super) fn install(app: &mut App, directory: PathBuf) {
     app.insert_resource(BackgroundRecording {
         directory,
         poses: RollingPoses::default(),
         save: None,
     })
+    .init_resource::<SaveRequest>()
     .add_systems(Last, record);
 }
 
@@ -54,16 +64,20 @@ fn record(
     mut background: ResMut<BackgroundRecording>,
     world: Res<ClientWorld>,
     cameras: Query<(&Transform, &Projection), With<FlyCamera>>,
-    mut keys: MessageReader<KeyboardInput>,
+    (mut keys, mut request, mut library): (
+        MessageReader<KeyboardInput>,
+        ResMut<SaveRequest>,
+        ResMut<ReplayLibrary>,
+    ),
     time: Res<Time<Real>>,
     (clock, weather, mut ui): (
         Res<WorldClock>,
         Res<WeatherState>,
         ResMut<UiRuntimeResource>,
     ),
-    owner: Res<FrameInputOwner>,
+    (owner, menu): (Res<FrameInputOwner>, Res<MenuRuntime>),
 ) {
-    let save_requested = keys
+    let pressed = keys
         .read()
         .filter(|key| {
             key.key_code == KeyCode::F10 && key.state == ButtonState::Pressed && !key.repeat
@@ -77,14 +91,23 @@ fn record(
     {
         let save = background.save.take().expect("completed save");
         let (title, message) = match save.join() {
-            Ok(Ok(path)) => ("Replay saved", format!("Saved to {}", path.display())),
-            Ok(Err(error)) => ("Replay save failed", format!("{error:#}")),
+            Ok(Ok(path)) => {
+                bevy::log::info!("Replay saved to {}", path.display());
+                library.scanned = false;
+                (
+                    "Replay saved",
+                    "Open it from Replays in the main menu.".to_owned(),
+                )
+            }
+            Ok(Err(error)) => {
+                bevy::log::error!("Replay save failed: {error:#}");
+                ("Replay save failed", format!("{error:#}"))
+            }
             Err(_) => (
                 "Replay save failed",
                 "The save worker stopped unexpectedly".to_owned(),
             ),
         };
-        bevy::log::info!("{title}: {message}");
         client_shell::ui_resources::update(&mut ui, |runtime| {
             runtime.push_client_toast(
                 title.into(),
@@ -93,6 +116,13 @@ fn record(
             );
             true
         });
+    }
+    let requested = std::mem::take(&mut request.bypass_change_detection().0);
+    if menu.settings_snapshot().0.value(SettingId::RecordReplays) == 0 {
+        if !background.poses.samples.is_empty() {
+            background.poses = RollingPoses::default();
+        }
+        return;
     }
     let Some(stream) = &world.stream else {
         background.poses = RollingPoses::default();
@@ -123,8 +153,8 @@ fn record(
         .poses
         .observe(stream.terrain_generation(), sample);
     if background.save.is_some()
-        || !matches!(owner.0, Scene::Gameplay | Scene::Hud | Scene::Crosshair)
-        || !save_requested
+        || !(requested
+            || matches!(owner.0, Scene::Gameplay | Scene::Hud | Scene::Crosshair) && pressed)
     {
         return;
     }
@@ -307,7 +337,12 @@ mod tests {
             }),
         ));
         app.world_mut().resource_mut::<ClientWorld>().runtime_assets = Arc::new(air_carrier());
-        install(&mut app, directory.path().to_owned());
+        let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
+        menu.activate(launcher::menu::MenuAction::SettingsOption(
+            SettingId::RecordReplays.index() as u16,
+            1,
+        ));
+        super::super::install(&mut app, directory.path().to_owned(), PathBuf::new());
         app.update();
         let save = |app: &mut App| {
             press(app, [(KeyCode::F10, Key::F10)]);
@@ -342,15 +377,18 @@ mod tests {
             Transform::default(),
             Projection::default(),
         ));
+        let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
+        menu.activate(launcher::menu::MenuAction::SettingsOption(
+            SettingId::RecordReplays.index() as u16,
+            1,
+        ));
         assert!(client_shell::menu::test_support::arm_command_macro(
-            &mut app
-                .world_mut()
-                .resource_mut::<client_shell::menu::MenuRuntime>(),
+            &mut menu,
             0,
             semantic_input::PhysicalControl::KeyboardUsage(0x43),
             "time set day",
         ));
-        install(&mut app, directory.path().to_owned());
+        super::super::install(&mut app, directory.path().to_owned(), PathBuf::new());
         app.update();
         press(
             &mut app,
@@ -364,6 +402,48 @@ mod tests {
             1
         );
         assert!(app.world().resource::<BackgroundRecording>().save.is_some());
+    }
+
+    #[test]
+    fn a_finished_save_appears_in_the_library_that_is_already_open() {
+        use launcher::menu::{MenuAction, MenuScreen};
+        let mut app = crate::tests::gameplay_click::gameplay_app(true);
+        let directory = tempfile::tempdir().unwrap();
+        app.init_resource::<WorldClock>()
+            .init_resource::<WeatherState>();
+        super::super::install(&mut app, directory.path().to_owned(), PathBuf::new());
+        app.world_mut()
+            .resource_mut::<MenuRuntime>()
+            .activate(MenuAction::Navigate(MenuScreen::Replays));
+        app.update();
+        let listed = |app: &mut App, count| {
+            test_time::eventually("the library lists its clips", || {
+                app.update();
+                let library = app.world().resource::<MenuRuntime>().replay_library();
+                !library.loading && library.clips.len() == count
+            });
+        };
+        listed(&mut app, 0);
+
+        let path = directory.path().to_owned();
+        app.world_mut().resource_mut::<BackgroundRecording>().save = Some(std::thread::spawn(
+            move || Ok(one_block_clip().save(&path)?),
+        ));
+        listed(&mut app, 1);
+    }
+
+    fn one_block_clip() -> Clip {
+        Clip {
+            carrier: [0; 32],
+            sky_ticks: 0,
+            weather: [0.0; 2],
+            samples: vec![super::super::tests::sample(0, 0.0)],
+            sections: [(
+                SubChunkKey::new(0, 0, 0, 0),
+                vec![[0; world::BLOCKS_PER_SUB_CHUNK]].into_boxed_slice(),
+            )]
+            .into(),
+        }
     }
 
     #[test]
@@ -395,20 +475,7 @@ mod tests {
     fn shutdown_waits_for_clip_publication() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().to_owned();
-        let worker = std::thread::spawn(move || {
-            let clip = Clip {
-                carrier: [0; 32],
-                sky_ticks: 0,
-                weather: [0.0; 2],
-                samples: vec![super::super::tests::sample(0, 0.0)],
-                sections: [(
-                    SubChunkKey::new(0, 0, 0, 0),
-                    vec![[0; world::BLOCKS_PER_SUB_CHUNK]].into_boxed_slice(),
-                )]
-                .into(),
-            };
-            Ok(clip.save(&path)?)
-        });
+        let worker = std::thread::spawn(move || Ok(one_block_clip().save(&path)?));
         drop(BackgroundRecording {
             directory: directory.path().to_owned(),
             poses: RollingPoses::default(),

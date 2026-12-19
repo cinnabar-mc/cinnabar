@@ -49,7 +49,7 @@ pub(crate) fn dispatch() {
         Ok(ParseOutcome::Help) => print!("{}", cinnabar::args::HELP),
         Ok(ParseOutcome::Run(args)) => {
             match render_scene::startup_timing::measure("lifecycle", || {
-                lifecycle::before_run(args.assets.is_some())
+                lifecycle::before_run(args.assets.is_some(), args.replay.is_some())
             }) {
                 Ok(true) => {}
                 Ok(false) => {

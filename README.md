@@ -58,34 +58,36 @@ Microsoft device code; the token stays in `.local/auth/`, so never share or comm
 
 On Debian/Ubuntu, install `libwayland-dev` and `libudev-dev` first.
 
-### Offline replay preview
+### Replays
 
-Launch the desktop client with `--record-replays` and press **F10** in a world.
-The save toast reports the clip saved in the user's `replays` directory. Open
-that file with `cinnabar --replay <file.cnbrreplay>` using the same terrain carrier.
+On desktop, open **Replays** from the main menu and turn on **Background recording**. While you
+play, press **F10** or choose **Save last 30 seconds** in the game menu. Saved clips appear in
+**Replays**, where **Open** starts the offline editor in its own window. A clip needs the game
+assets it was recorded with.
+
+The editor has a timeline, playback speed, a recorded, free or keyframed camera, time of day,
+rain, the selected shader pack and video export. Keyboard shortcuts:
 
 | Key | Action |
 | --- | --- |
 | Space | Play or pause |
 | Left / Right, Home / End | Seek one second (stopping at intervening keyframes while paused) or jump to an endpoint |
 | [ / ] | Change speed from ¼× to 2× |
-| F | Switch between the recorded view and free camera |
-| WASD, Q / E, hold right mouse and drag | Move, descend / ascend, look |
-| K, Delete, P | Set or remove a camera keyframe at the playhead, preview the path |
-| T, R | Adjust time of day and sky weather in the viewer |
-| G | Toggle the shader pack supplied with `--shader-pack <path>` when opening the clip |
+| F, P | Switch the free camera or the camera path on or off |
+| WASD, Q / E, drag the scene | Move, descend / ascend, look |
+| K, Delete | Set or remove a camera keyframe at the playhead |
+| T, R, G | Adjust time of day and rain, toggle the shader pack |
 | V / Shift+V | Export a landscape / vertical MP4 at the current playback speed and camera mode |
+| H | Hide or show the interface, which never appears in exported video |
 
-This preview saves up to 30 seconds of camera movement and a nearby terrain
-snapshot from the save point. The clip uses local coordinates and base block
-artwork. Chat, player names and other session data are excluded. Camera
-keyframes are held for the current editing session.
+A clip holds up to 30 seconds of camera movement and a nearby terrain snapshot from the moment
+it was saved, with base block artwork. Coordinates are relative, and chat, player names and
+other session data are excluded. Camera keyframes last for the current editing session.
 
-Desktop export uses an FFmpeg with the `libx264` encoder on `PATH` and saves a silent 30 fps H.264 video in the
-`replays` directory. The output is 1280×720 in landscape or 720×1280 in portrait.
-Export in free camera mode holds the current shot. To export the recorded view
-without editing, open the clip with `--replay-export landscape` or
-`--replay-export portrait`.
+Export uses an FFmpeg with the `libx264` encoder on `PATH` and saves a silent 30 fps H.264 video
+in the `replays` directory, at 1280×720 or 720×1280. Export in free camera mode holds the
+current shot. `cinnabar --replay <file.cnbrreplay>` opens a clip directly, and
+`--replay-export landscape` or `--replay-export portrait` exports its recorded view and exits.
 
 ## What's different
 

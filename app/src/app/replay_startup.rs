@@ -9,6 +9,7 @@ use bevy::{
     prelude::{App, DefaultPlugins, First, PluginGroup, Update, default},
     window::WindowPlugin,
 };
+use client_ui::ui_runtime::presentation::standalone::StandalonePainter;
 use launcher::install_layout::InstallLayout;
 use render_scene::{
     AtmosphereTextureAssets, ChunkTextureAssets,
@@ -28,6 +29,7 @@ pub(super) fn run(args: &ClientArgs, path: &Path) -> Result<()> {
         .context("load the HUD carrier; run `make assets` to rebuild")?;
     client_ui::ui_runtime::json_ui_assets::require_ui_assets(&selection.path)
         .context("load the JSON-UI carrier; run `make assets` to rebuild")?;
+    let world_assets = selection.path.clone();
     let assets = load_world_assets_observed(selection, carriers, &())
         .context("load replay terrain carrier; run `make assets` to rebuild")?;
     let (atmosphere, identity) = assets.atmosphere.into_parts();
@@ -56,6 +58,16 @@ pub(super) fn run(args: &ClientArgs, path: &Path) -> Result<()> {
         graphics_api_revision: settings.graphics_api_revision(),
         video_override: settings.graphics_api(),
     };
+    let compiled = world_assets.parent().unwrap_or(Path::new("."));
+    let painter = StandalonePainter::new(
+        oreui::fonts::install(assets.fonts.into_runtime(), compiled),
+        oreui::images::load_optional_oreui_images(compiled),
+        args.gui_scale,
+        launcher_host::video_settings::load(&layout.user_config_root)
+            .unwrap_or_default()
+            .gui_scale_offset,
+    )
+    .context("prepare the replay interface")?;
     let mut app = App::new();
     crate::thread_budget::ThreadBudget::configure_global_rayon();
     crate::replay::viewer::install(
@@ -64,7 +76,8 @@ pub(super) fn run(args: &ClientArgs, path: &Path) -> Result<()> {
         Arc::clone(&assets.runtime),
         layout.user_data_root.join(crate::replay::DIRECTORY),
         args.replay_export,
-        settings.user_settings().video.brightness,
+        Arc::new(settings),
+        painter,
     )?;
     logging::add_default_plugins(
         &mut app,
@@ -82,6 +95,7 @@ pub(super) fn run(args: &ClientArgs, path: &Path) -> Result<()> {
         render::ChunkRenderPlugin::default(),
         render::AtmospherePlugin,
         render::startup_presentation::StartupPresentationPlugin,
+        render::UiRenderPlugin,
     ))
     .insert_resource(crate::runtime::world::startup_biome_tints(&assets.runtime))
     .insert_resource(ChunkTextureAssets::new(assets.runtime))

@@ -504,6 +504,8 @@ settings! {
         [(SettingPanel::General, 0)], [], None, Some("options.filterProfanity.name");
     PauseMenuOnFocusLost => "pause_menu_on_focus_lost", toggle("options.pauseMenuOnFocusLost", false),
         [(SettingPanel::GeneralPause, 0)], [], None, None;
+    RecordReplays => "record_replays", toggle("Background recording", false),
+        [(SettingPanel::Replays, 0)], [], None, None;
     CopyCoordinateUi => "copy_coordinate_ui", toggle("options.copyCoordinateUI", false),
         [(SettingPanel::CreatorCoordinates, 0)], [], None, Some("options.copyCoordinateUI.name");
     GuiAccessibilityScaling => "gui_accessibility_scaling", toggle("options.gui.accessibility.scaling", false),
