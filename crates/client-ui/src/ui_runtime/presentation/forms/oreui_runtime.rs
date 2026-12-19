@@ -481,14 +481,6 @@ impl UiPresentationRuntime {
         {
             return Ok(());
         }
-        let originals = images
-            .pages
-            .iter()
-            .map(|page| {
-                UiTexturePage::owned(page.dimensions, page.pixels.clone())
-                    .map_err(|error| format!("{error:?}"))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
         let dynamic_start = self.textures.dynamic_start();
         let start = self
             .screens
@@ -497,16 +489,7 @@ impl UiPresentationRuntime {
             .as_ref()
             .map_or(dynamic_start, |old| usize::from(old.page()));
         let first = u16::try_from(start).map_err(|_| "texture page overflow".to_owned())?;
-        let count = originals.len();
-        let mut pages = self.textures.pages()[..start].to_vec();
-        pages.extend(originals);
-        pages.extend_from_slice(&self.textures.pages()[dynamic_start..]);
-        let textures = UiRenderTextureArray::with_source_identity(
-            pages,
-            start + count,
-            self.textures.static_identity(),
-        )
-        .map_err(|error| format!("{error:?}"))?;
+        let textures = with_oreui_pages(&self.textures, start, &images)?;
         self.textures = Arc::new(textures);
         if let Some(engine) = self.engine.as_mut() {
             engine.textures.server_page =
@@ -519,6 +502,25 @@ impl UiPresentationRuntime {
         self.screens.oreui.originals = Some(Arc::new(Originals::new(first, images)));
         Ok(())
     }
+}
+
+/// Puts the artwork's pages at `start`, replacing any earlier artwork before the dynamic pages.
+pub(in crate::ui_runtime::presentation) fn with_oreui_pages(
+    textures: &UiRenderTextureArray,
+    start: usize,
+    images: &OreUiImages,
+) -> Result<UiRenderTextureArray, String> {
+    let mut pages = textures.pages()[..start].to_vec();
+    for page in &images.pages {
+        pages.push(
+            UiTexturePage::owned(page.dimensions, page.pixels.clone())
+                .map_err(|error| format!("{error:?}"))?,
+        );
+    }
+    let dynamic_start = pages.len();
+    pages.extend_from_slice(&textures.pages()[textures.dynamic_start()..]);
+    UiRenderTextureArray::with_source_identity(pages, dynamic_start, textures.static_identity())
+        .map_err(|error| format!("{error:?}"))
 }
 
 /// OreUI paints in safe-content space while the retained tree moves its visuals by the

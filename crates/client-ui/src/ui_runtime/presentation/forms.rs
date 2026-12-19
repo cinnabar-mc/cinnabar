@@ -44,7 +44,7 @@ pub mod mob_effect_screen;
 mod mod_surfaces;
 pub mod model;
 pub mod npc;
-mod oreui_runtime;
+pub(super) mod oreui_runtime;
 #[cfg(test)]
 mod oreui_tests;
 pub(in crate::ui_runtime::presentation) mod preview_renderer;

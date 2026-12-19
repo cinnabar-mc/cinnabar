@@ -7,7 +7,8 @@ use anyhow::{Context, Result, ensure};
 use assets::{NetworkIdMode, RuntimeAssets};
 use bevy::{
     prelude::{
-        App, ButtonInput, IVec3, KeyCode, Last, Query, Res, ResMut, Resource, Time, Transform, With,
+        App, ButtonInput, DetectChangesMut, IVec3, KeyCode, Last, Query, Res, ResMut, Resource,
+        Time, Transform, With,
     },
     time::Real,
 };
@@ -15,8 +16,12 @@ use client_presentation::{
     camera::FlyCamera,
     environment::{WeatherState, WorldClock, visual_world_time},
 };
-use client_shell::ui_resources::{FrameInputOwner, UiRuntimeResource};
+use client_shell::{
+    menu::MenuRuntime,
+    ui_resources::{FrameInputOwner, UiRuntimeResource},
+};
 use client_ui::ui_runtime::scene_stack::Scene;
+use launcher::menu::settings_options::SettingId;
 use std::{path::PathBuf, sync::Arc, thread::JoinHandle};
 use world::{SUB_CHUNK_SIDE, SubChunk, SubChunkKey};
 
@@ -26,6 +31,10 @@ struct BackgroundRecording {
     poses: RollingPoses,
     save: Option<JoinHandle<Result<PathBuf>>>,
 }
+
+/// The menu asked to save the last seconds.
+#[derive(Default, Resource)]
+pub(super) struct SaveRequest(pub(super) bool);
 
 impl Drop for BackgroundRecording {
     fn drop(&mut self) {
@@ -39,12 +48,13 @@ impl Drop for BackgroundRecording {
     }
 }
 
-pub(crate) fn install(app: &mut App, directory: PathBuf) {
+pub(super) fn install(app: &mut App, directory: PathBuf) {
     app.insert_resource(BackgroundRecording {
         directory,
         poses: RollingPoses::default(),
         save: None,
     })
+    .init_resource::<SaveRequest>()
     .add_systems(Last, record);
 }
 
@@ -52,14 +62,14 @@ fn record(
     mut background: ResMut<BackgroundRecording>,
     world: Res<ClientWorld>,
     cameras: Query<&Transform, With<FlyCamera>>,
-    keys: Res<ButtonInput<KeyCode>>,
+    (keys, mut request): (Res<ButtonInput<KeyCode>>, ResMut<SaveRequest>),
     time: Res<Time<Real>>,
     (clock, weather, mut ui): (
         Res<WorldClock>,
         Res<WeatherState>,
         ResMut<UiRuntimeResource>,
     ),
-    owner: Res<FrameInputOwner>,
+    (owner, menu): (Res<FrameInputOwner>, Res<MenuRuntime>),
 ) {
     if background
         .save
@@ -68,14 +78,22 @@ fn record(
     {
         let save = background.save.take().expect("completed save");
         let (title, message) = match save.join() {
-            Ok(Ok(path)) => ("Replay saved", format!("Saved to {}", path.display())),
-            Ok(Err(error)) => ("Replay save failed", format!("{error:#}")),
+            Ok(Ok(path)) => {
+                bevy::log::info!("Replay saved to {}", path.display());
+                (
+                    "Replay saved",
+                    "Open it from Replays in the main menu.".to_owned(),
+                )
+            }
+            Ok(Err(error)) => {
+                bevy::log::error!("Replay save failed: {error:#}");
+                ("Replay save failed", format!("{error:#}"))
+            }
             Err(_) => (
                 "Replay save failed",
                 "The save worker stopped unexpectedly".to_owned(),
             ),
         };
-        bevy::log::info!("{title}: {message}");
         client_shell::ui_resources::update(&mut ui, |runtime| {
             runtime.push_client_toast(
                 title.into(),
@@ -84,6 +102,13 @@ fn record(
             );
             true
         });
+    }
+    let requested = std::mem::take(&mut request.bypass_change_detection().0);
+    if menu.settings_snapshot().0.value(SettingId::RecordReplays) == 0 {
+        if !background.poses.samples.is_empty() {
+            background.poses = RollingPoses::default();
+        }
+        return;
     }
     let Some(stream) = &world.stream else {
         background.poses = RollingPoses::default();
@@ -110,8 +135,9 @@ fn record(
         .poses
         .observe(stream.terrain_generation(), sample);
     if background.save.is_some()
-        || !matches!(owner.0, Scene::Gameplay | Scene::Hud | Scene::Crosshair)
-        || !keys.just_pressed(KeyCode::F10)
+        || !(requested
+            || matches!(owner.0, Scene::Gameplay | Scene::Hud | Scene::Crosshair)
+                && keys.just_pressed(KeyCode::F10))
     {
         return;
     }

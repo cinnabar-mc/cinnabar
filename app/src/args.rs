@@ -1,5 +1,6 @@
 use std::{ffi::OsString, path::PathBuf};
 
+use launcher::replays::VideoFormat;
 use thiserror::Error;
 use ui::RenderMode;
 
@@ -19,7 +20,6 @@ Options:
   --socket-dir <PATH>          Override the platform runtime socket directory
   --import-pack <PATH>        Import an optional global resource pack
   --assets <PATH>              Compiled vanilla asset blob
-  --record-replays             Keep a 30-second camera history. Press F10 to save a replay
   --replay <PATH>              Open a saved replay in the offline viewer
   --replay-export <landscape|portrait>  Export a replay to MP4 and exit (desktop)
   --display-name <NAME>        Offline display name (default: ",
@@ -67,12 +67,6 @@ pub enum EvidenceTarget {
     Venity,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReplayVideoFormat {
-    Landscape,
-    Portrait,
-}
-
 impl EvidenceTarget {
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -116,9 +110,8 @@ pub struct ClientArgs {
     pub assets: Option<PathBuf>,
     /// Files opened by the user, imported after the window starts.
     pub import_packs: Vec<PathBuf>,
-    pub record_replays: bool,
     pub replay: Option<PathBuf>,
-    pub replay_export: Option<ReplayVideoFormat>,
+    pub replay_export: Option<VideoFormat>,
     pub display_name: String,
     pub acceptance_seconds: Option<u64>,
     pub metrics_out: Option<PathBuf>,
@@ -168,7 +161,6 @@ impl Default for ClientArgs {
             socket_dir_explicit: false,
             assets: None,
             import_packs: Vec::new(),
-            record_replays: false,
             replay: None,
             replay_export: None,
             display_name: launcher::PRODUCT_NAME.to_owned(),
@@ -207,7 +199,7 @@ pub enum ParseOutcome {
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ArgsError {
-    #[error("--replay cannot be combined with a connection, pack import or background recording")]
+    #[error("--replay cannot be combined with a connection or pack import")]
     ConflictingReplayMode,
 
     #[error("--replay-export requires a replay file and a desktop client")]
@@ -288,9 +280,7 @@ pub enum ArgsError {
 
 impl ClientArgs {
     pub(crate) fn validate_replay_mode(&self) -> Result<(), ArgsError> {
-        if self.replay.is_some()
-            && (self.connection_requested() || self.record_replays || !self.import_packs.is_empty())
-        {
+        if self.replay.is_some() && (self.connection_requested() || !self.import_packs.is_empty()) {
             return Err(ArgsError::ConflictingReplayMode);
         }
         if self.replay_export.is_some()
@@ -365,15 +355,14 @@ impl ClientArgs {
         while let Some(argument) = arguments.next() {
             match argument.to_str() {
                 Some("-h" | "--help") => return Ok(ParseOutcome::Help),
-                Some("--record-replays") => parsed.record_replays = true,
                 Some("--replay") => {
                     parsed.replay = Some(PathBuf::from(next_value(&mut arguments, "--replay")?));
                 }
                 Some("--replay-export") => {
                     let value = next_value(&mut arguments, "--replay-export")?;
                     parsed.replay_export = Some(match value.to_str() {
-                        Some("landscape") => ReplayVideoFormat::Landscape,
-                        Some("portrait") => ReplayVideoFormat::Portrait,
+                        Some("landscape") => VideoFormat::Landscape,
+                        Some("portrait") => VideoFormat::Portrait,
                         _ => {
                             return Err(ArgsError::InvalidReplayVideoFormat(
                                 value.to_string_lossy().into_owned(),

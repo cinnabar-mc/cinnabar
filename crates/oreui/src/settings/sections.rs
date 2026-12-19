@@ -471,6 +471,13 @@ fn general(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
         "menu.general.tab.network.description",
     )?;
     options(content, SettingPanel::GeneralNetwork)?;
+    if content.view.replays.available {
+        content.heading(
+            "Replays",
+            "Keep the last 30 seconds of gameplay in memory. Press F10 or use the game menu to save them.",
+        )?;
+        options(content, SettingPanel::Replays)?;
+    }
     content.heading(
         "menu.general.tab.miscellaneous.title",
         "menu.general.tab.miscellaneous.description",

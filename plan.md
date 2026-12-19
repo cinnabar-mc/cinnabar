@@ -67,13 +67,15 @@ closes no gate and provides no new runtime or performance evidence.
 
 ## Offline gameplay replay
 
-The desktop preview captures a rolling camera timeline and nearby terrain at
-save time. The separate offline viewer supports free flight, seeking, playback
-speed, temporary camera keyframes, sky adjustments and an optional shader pack.
-Desktop export supports silent landscape and vertical MP4 at a fixed frame rate
-with FFmpeg. World changes over time, actors, audio, custom-pack fidelity, the
-replay library, the editor interface, saved edits, configurable visibility,
-mobile controls and export, and device qualification remain incomplete.
+A setting keeps a rolling camera timeline on desktop, and F10 or the game menu
+saves it with nearby terrain. The Replays menu lists, opens and deletes clips.
+The separate offline editor has an on-screen timeline, free flight, playback
+speed, temporary camera keyframes, sky adjustments and an optional shader pack,
+with mouse, touch and keyboard input. Desktop export supports silent landscape
+and vertical MP4 at a fixed frame rate with FFmpeg. World changes over time,
+actors, chat and coordinates with their visibility options, audio, custom-pack
+fidelity, terrain beyond the saved area, saved edits, opening and exporting on
+mobile, and device qualification remain incomplete.
 
 ## Phase 0 — End-to-end acceptance
 

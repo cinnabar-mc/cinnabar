@@ -168,6 +168,20 @@ pub fn dialog(view: &MenuView, dialog: MenuDialog, translate: Translate<'_>) -> 
             translated(translate, "gui.cancel", "Cancel"),
             MenuAction::ConfirmRemoveSaved(index),
         ),
+        MenuDialog::RemoveReplay(index) => (
+            "Delete replay?".into(),
+            view.replays
+                .clips
+                .get(index)
+                .map(|clip| format!(
+                        "{} · {}\n\nThis deletes the replay from this device for good.",
+                        clip.title, clip.caption
+                    ))
+                .unwrap_or_default(),
+            "Delete".into(),
+            translated(translate, "gui.cancel", "Cancel"),
+            MenuAction::Replays(crate::replays::Action::ConfirmDelete(index)),
+        ),
     };
     Popup {
         title,

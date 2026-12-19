@@ -7,7 +7,7 @@ use super::cosmetics;
 use super::{
     Fixture, GUI_SCALE, KEYBOARD_SIZE, SIZE, SMALL_SIZE, SettingId, SettingSection, State,
     TALL_SIZE, chat, collection_reveal, hud_surface, local_identity, minecraft_import, out_of_game,
-    roster, settings, settings_screens, shader_options, shader_pack, updates,
+    replays, roster, settings, settings_screens, shader_options, shader_pack, updates,
 };
 
 /// A capture at GUI scale 1 that needs no game assets.
@@ -627,6 +627,66 @@ pub(super) const STATES: &[State] = &[
         size: SMALL_SIZE,
         gui_scale: 1,
         fixture: minecraft_import::preview,
+    },
+    State {
+        name: "home-replays",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: replays::home,
+    },
+    State {
+        name: "replays",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: replays::library,
+    },
+    State {
+        name: "replays-empty",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: replays::empty,
+    },
+    State {
+        name: "replays-delete",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: replays::delete,
+    },
+    State {
+        name: "pause-recording",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: replays::pause,
+    },
+    State {
+        name: "replay-editor",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: replays::editor,
+    },
+    State {
+        name: "replay-editor-scene",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: replays::editor_scene,
+    },
+    State {
+        name: "replay-editor-export",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: replays::editor_export,
+    },
+    State {
+        name: "replay-editor-tall",
+        size: [720, 1280],
+        gui_scale: GUI_SCALE,
+        fixture: replays::editor_scene,
+    },
+    State {
+        name: "replay-exporting",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: replays::exporting,
     },
     State {
         name: "chat-managed",

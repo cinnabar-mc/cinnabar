@@ -14,6 +14,7 @@ mod minecraft_import;
 mod mods;
 mod out_of_game;
 mod registry;
+mod replays;
 mod roster;
 mod server_forms;
 mod settings_screens;
@@ -113,6 +114,8 @@ pub enum Fixture {
     TabList(Vec<RosterRow>, &'static str),
     /// Two original custom-form inputs after selection moves from the first to the second.
     EditSelection,
+    /// The offline replay editor's controls without the scene behind them.
+    ReplayEditor(Box<launcher::replays::Editor>),
     /// An externally supplied bounded mod panel, the same mod's HUD surface it may embed
     /// controls of, and the local player's portrait.
     ModPanel(
