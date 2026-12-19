@@ -46,7 +46,6 @@ evidence; the [workspace map](docs/architecture/workspace.md) explains code owne
    VSync-off cadence still needs hardware qualification.
    Displayed cadence, input latency and surface-reconfiguration
    stalls still need hardware qualification; this closes no acceptance gate.
-
    Startup reports the first presented menu frame, its CPU stages, critical-path milestones
    that partition the launch, per-pipeline readiness and texture uploads by call site;
    `devtool startup` covers warm and cold driver caches and carriers. Menu launches

@@ -6,7 +6,8 @@ use bevy::{
     camera::{NormalizedRenderTarget, RenderTarget},
     prelude::{
         App, AppExit, Assets, ButtonInput, Commands, Entity, Handle, Image, IntoScheduleConfigs,
-        KeyCode, MessageWriter, On, Query, Res, ResMut, Resource, Single, Time, Update, With,
+        KeyCode, MessageReader, MessageWriter, On, Query, Res, ResMut, Resource, Single, Time,
+        Update, With,
     },
     render::{
         Extract, ExtractSchedule, Render, RenderApp, RenderSystems,
@@ -18,6 +19,7 @@ use bevy::{
         },
     },
     time::Real,
+    window::WindowCloseRequested,
 };
 use encoder::{Encoder, Progress};
 use render_scene::{
@@ -35,6 +37,7 @@ use std::{
 const FPS: u32 = 30;
 const LANDSCAPE: [u32; 2] = [1280, 720];
 const TIMEOUT: Duration = Duration::from_secs(30);
+const CANCELLED: &str = "Video export cancelled";
 
 #[derive(Resource)]
 struct VideoExport {
@@ -132,9 +135,11 @@ fn advance(
         Res<PipelineWarmupReadiness>,
         Option<Res<ShaderPackStatus>>,
     ),
-    mut exit: MessageWriter<AppExit>,
+    (mut closing, mut exit): (MessageReader<WindowCloseRequested>, MessageWriter<AppExit>),
 ) {
     let now = time.elapsed();
+    let closed = closing.read().count() > 0;
+    let cancelled = input.just_pressed(KeyCode::Escape) || (export.automatic && closed);
     let failure = match shader.as_deref() {
         Some(ShaderPackStatus::Failed { reason, .. }) if !playback.shader_disabled => Some(reason),
         _ => None,
@@ -142,8 +147,8 @@ fn advance(
     if let Some(run) = export.run.as_mut() {
         let result = if let Some(reason) = failure {
             Some(Err(reason.clone()))
-        } else if input.just_pressed(KeyCode::Escape) {
-            Some(Err("Video export cancelled".into()))
+        } else if cancelled {
+            Some(Err(CANCELLED.into()))
         } else {
             run.advance(&mut commands, &mut playback, now)
         };
@@ -169,14 +174,12 @@ fn advance(
         });
     }
     let Some(format) = export.request else { return };
-    if let Some(reason) = failure {
+    let stopped = failure
+        .cloned()
+        .or_else(|| cancelled.then(|| CANCELLED.to_owned()));
+    if let Some(reason) = stopped {
         export.request = None;
-        report(
-            Err(reason.clone()),
-            &mut playback,
-            export.automatic,
-            &mut exit,
-        );
+        report(Err(reason), &mut playback, export.automatic, &mut exit);
         return;
     }
     if !terrain.complete
@@ -320,23 +323,19 @@ fn report(
 mod tests {
     use super::*;
 
-    #[test]
-    fn output_shader_failure_stops_export_and_restores_the_preview() {
-        if video_encode::find_ffmpeg().is_err() {
-            eprintln!("missing fixture: FFmpeg");
-            return;
-        }
-        let directory = tempfile::tempdir().unwrap();
+    fn export_app(
+        directory: &std::path::Path,
+        request: Option<ReplayVideoFormat>,
+    ) -> (App, Entity) {
         let mut app = App::new();
-        let playback = super::super::tests::playback();
-        let saved_at = playback.at;
-        app.insert_resource(playback)
+        app.insert_resource(super::super::tests::playback())
+            .add_message::<WindowCloseRequested>()
             .init_resource::<Assets<Image>>()
             .init_resource::<Time<Real>>()
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ChunkRenderQueue>()
             .init_resource::<PipelineWarmupReadiness>()
-            .insert_resource(ShaderPackStatus::Ready("pack".into()))
+            .insert_resource(ShaderPackStatus::Idle)
             .insert_resource(TerrainUpload {
                 pending: None,
                 meshes: crossbeam_channel::never(),
@@ -349,11 +348,52 @@ mod tests {
             .world_mut()
             .spawn((ReplayCamera, RenderTarget::default()))
             .id();
-        install(
-            &mut app,
-            directory.path().to_owned(),
-            Some(ReplayVideoFormat::Portrait),
-        );
+        install(&mut app, directory.to_owned(), request);
+        (app, camera)
+    }
+
+    #[test]
+    fn escape_cancels_an_export_that_is_still_preparing() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = export_app(directory.path(), None);
+        let mut press = |key| {
+            let mut input = ButtonInput::default();
+            input.press(key);
+            app.insert_resource(input);
+            app.update();
+            let export = app.world().resource::<VideoExport>();
+            assert!(export.run.is_none());
+            export.request.is_some()
+        };
+        assert!(press(KeyCode::KeyV));
+        assert!(!press(KeyCode::Escape));
+        assert!(press(KeyCode::KeyV));
+    }
+
+    #[test]
+    fn closing_the_window_fails_an_unfinished_automatic_export() {
+        let directory = tempfile::tempdir().unwrap();
+        for (request, fails) in [(Some(ReplayVideoFormat::Landscape), true), (None, false)] {
+            let (mut app, camera) = export_app(directory.path(), request);
+            app.update();
+            assert!(app.should_exit().is_none());
+            app.world_mut()
+                .write_message(WindowCloseRequested { window: camera });
+            app.update();
+            assert_eq!(app.should_exit().is_some_and(|exit| exit.is_error()), fails);
+        }
+    }
+
+    #[test]
+    fn output_shader_failure_stops_export_and_restores_the_preview() {
+        if video_encode::find_ffmpeg().is_err() {
+            eprintln!("missing fixture: FFmpeg");
+            return;
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, camera) = export_app(directory.path(), Some(ReplayVideoFormat::Portrait));
+        let saved_at = app.world().resource::<Playback>().at;
+        app.insert_resource(ShaderPackStatus::Ready("pack".into()));
         app.update();
         assert!(app.world().resource::<Playback>().exporting);
         app.insert_resource(ShaderPackStatus::Failed {

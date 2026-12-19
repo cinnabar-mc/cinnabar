@@ -81,7 +81,7 @@ snapshot from the save point. The clip uses local coordinates and base block
 artwork. Chat, player names and other session data are excluded. Camera
 keyframes are held for the current editing session.
 
-Desktop export uses FFmpeg on `PATH` and saves a silent 30 fps H.264 video in the
+Desktop export uses an FFmpeg with the `libx264` encoder on `PATH` and saves a silent 30 fps H.264 video in the
 `replays` directory. The output is 1280×720 in landscape or 720×1280 in portrait.
 Export in free camera mode holds the current shot. To export the recorded view
 without editing, open the clip with `--replay-export landscape` or

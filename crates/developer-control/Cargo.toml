@@ -5,9 +5,6 @@ edition.workspace = true
 rust-version.workspace = true
 publish = false
 
-[package.metadata.cinnabar]
-platform-specific = ["windows"]
-
 [dependencies]
 video-encode = { path = "../video-encode" }
 mio = { version = "1", features = ["net", "os-poll"] }
