@@ -6,8 +6,10 @@ use crate::runtime::world::ClientWorld;
 use anyhow::{Context, Result, ensure};
 use assets::{NetworkIdMode, RuntimeAssets};
 use bevy::{
+    input::{ButtonState, keyboard::KeyboardInput},
     prelude::{
-        App, ButtonInput, IVec3, KeyCode, Last, Query, Res, ResMut, Resource, Time, Transform, With,
+        App, IVec3, KeyCode, Last, MessageReader, Query, Res, ResMut, Resource, Time, Transform,
+        With,
     },
     time::Real,
 };
@@ -52,7 +54,7 @@ fn record(
     mut background: ResMut<BackgroundRecording>,
     world: Res<ClientWorld>,
     cameras: Query<&Transform, With<FlyCamera>>,
-    keys: Res<ButtonInput<KeyCode>>,
+    mut keys: MessageReader<KeyboardInput>,
     time: Res<Time<Real>>,
     (clock, weather, mut ui): (
         Res<WorldClock>,
@@ -61,6 +63,13 @@ fn record(
     ),
     owner: Res<FrameInputOwner>,
 ) {
+    let save_requested = keys
+        .read()
+        .filter(|key| {
+            key.key_code == KeyCode::F10 && key.state == ButtonState::Pressed && !key.repeat
+        })
+        .count()
+        > 0;
     if background
         .save
         .as_ref()
@@ -111,7 +120,7 @@ fn record(
         .observe(stream.terrain_generation(), sample);
     if background.save.is_some()
         || !matches!(owner.0, Scene::Gameplay | Scene::Hud | Scene::Crosshair)
-        || !keys.just_pressed(KeyCode::F10)
+        || !save_requested
     {
         return;
     }
@@ -222,6 +231,54 @@ fn section_layers(section: &SubChunk, resolve: impl Fn(Option<u32>) -> u32) -> B
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::input::keyboard::Key;
+
+    #[test]
+    fn f10_saves_a_clip_and_still_runs_a_command_macro_bound_to_it() {
+        let mut app = crate::tests::gameplay_click::gameplay_app(false);
+        let directory = tempfile::tempdir().unwrap();
+        app.init_resource::<WorldClock>()
+            .init_resource::<WeatherState>();
+        app.world_mut()
+            .spawn((FlyCamera::default(), Transform::default()));
+        assert!(client_shell::menu::test_support::arm_command_macro(
+            &mut app
+                .world_mut()
+                .resource_mut::<client_shell::menu::MenuRuntime>(),
+            0,
+            semantic_input::PhysicalControl::KeyboardUsage(0x43),
+            "time set day",
+        ));
+        install(&mut app, directory.path().to_owned());
+        app.update();
+        let window = app
+            .world_mut()
+            .query_filtered::<bevy::prelude::Entity, With<bevy::window::Window>>()
+            .single(app.world())
+            .unwrap();
+        for (key_code, logical_key) in [(KeyCode::AltLeft, Key::Alt), (KeyCode::F10, Key::F10)] {
+            app.world_mut()
+                .resource_mut::<bevy::prelude::ButtonInput<KeyCode>>()
+                .press(key_code);
+            app.world_mut().write_message(KeyboardInput {
+                key_code,
+                logical_key,
+                state: ButtonState::Pressed,
+                text: None,
+                repeat: false,
+                window,
+            });
+        }
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<UiRuntimeResource>()
+                .pending_chat_sends()
+                .len(),
+            1
+        );
+        assert!(app.world().resource::<BackgroundRecording>().save.is_some());
+    }
 
     #[test]
     fn recording_preserves_both_blocks_in_a_waterlogged_cell() {

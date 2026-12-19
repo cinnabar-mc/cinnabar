@@ -7,16 +7,20 @@ use bevy::{
     prelude::{
         App, ButtonInput, Camera3d, Commands, Component, DetectChanges, DetectChangesMut, Entity,
         EulerRot, Has, IntoScheduleConfigs, KeyCode, MouseButton, Msaa, PerspectiveProjection,
-        Projection, Quat, Res, ResMut, Resource, Single, Startup, Time, Transform, Update, Vec2,
-        Vec3, Window, With, default,
+        PostUpdate, Projection, Quat, Res, ResMut, Resource, Single, Startup, Time, Transform,
+        Update, Vec2, Vec3, Window, With, default,
     },
     render::render_resource::TextureUsages,
     time::Real,
     window::PrimaryWindow,
 };
-use meshing::{BlockClassifier, ChunkMesh, MeshScratch};
+use client_presentation::environment::{
+    EnvironmentContext, WeatherState, WorldClock, atmosphere::derive_profiled_atmosphere_frame,
+};
+use meshing::{BlockClassifier, CameraMedium, ChunkMesh, MeshScratch};
 use render_scene::{
-    AtmosphereFrame, ChunkRenderApplySet, ChunkRenderQueue, ChunkUploadPriority, WorldLighting,
+    AtmosphereFrame, AtmosphereTextureAssets, AtmosphereViewInputs, ChunkAnimationClock,
+    ChunkRenderApplySet, ChunkRenderQueue, ChunkUploadPriority, WorldLighting,
     shaderpack::{ShaderPackFrameInputs, ShaderPackRendering, ShaderPackStatus},
 };
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
@@ -29,6 +33,7 @@ const KEYFRAME_LIMIT: usize = 128;
 const SEEK_STEP: Duration = Duration::from_secs(1);
 const CAMERA_SPEED: f32 = 12.0;
 const MESHES_PER_FRAME: usize = 8;
+const SKY_DISTANCE_BLOCKS: f32 = 256.0;
 const SPEEDS: [f32; 4] = [0.25, 0.5, 1.0, 2.0];
 
 type TerrainMesh = (SubChunkKey, ChunkMesh);
@@ -123,18 +128,28 @@ pub(crate) fn install(
         exporting: false,
         export_status: None,
         clip,
-    })
-    .add_systems(Startup, spawn_camera)
-    .add_systems(Update, upload_terrain.before(ChunkRenderApplySet))
-    .add_systems(
-        Update,
-        (update_playback, update_sky, update_shader, window_status).chain(),
-    );
+    });
+    add_systems(app);
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     export::install(app, video_directory, export_request);
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     let _ = (video_directory, export_request);
     Ok(())
+}
+
+fn add_systems(app: &mut App) {
+    app.add_systems(Startup, spawn_camera)
+        .add_systems(Update, upload_terrain.before(ChunkRenderApplySet))
+        .add_systems(
+            Update,
+            (update_playback, update_sky, update_shader, window_status).chain(),
+        )
+        .add_systems(PostUpdate, animate_terrain);
+}
+
+/// Replaces the renderer's elapsed-time clock so animated blocks follow the timeline.
+fn animate_terrain(playback: Res<Playback>, mut clock: ResMut<ChunkAnimationClock>) {
+    *clock = ChunkAnimationClock::from_elapsed_seconds(playback.at.as_secs_f64());
 }
 
 pub(crate) fn prepare_export_rendering(app: &mut App) {
@@ -367,14 +382,38 @@ fn update_playback(
 
 fn update_sky(
     playback: Res<Playback>,
+    camera: Single<&Transform, With<ReplayCamera>>,
+    textures: Res<AtmosphereTextureAssets>,
+    mut view: ResMut<AtmosphereViewInputs>,
     mut atmosphere: ResMut<AtmosphereFrame>,
     mut lighting: ResMut<WorldLighting>,
 ) {
-    let sky = AtmosphereFrame::from_bedrock_time(
-        f64::from(playback.sky_ticks),
-        playback.weather[0],
-        playback.weather[1],
+    let rain = playback.weather[0];
+    view.set_if_neq(AtmosphereViewInputs {
+        forward: camera.forward().to_array(),
+        fog_weather_level: rain,
+        current_rain_level: rain,
+    });
+    let (biomes, fogs) = textures
+        .runtime()
+        .map(|assets| (assets.biome_profiles(), assets.fog_profiles()))
+        .unwrap_or_default();
+    let (sky, _) = derive_profiled_atmosphere_frame(
+        WorldClock::default().with_visual_time(playback.sky_ticks),
+        WeatherState::default().with_visual_weather(playback.weather),
+        0.0,
+        CameraMedium::Air,
+        &EnvironmentContext {
+            render_distance_blocks: Some(SKY_DISTANCE_BLOCKS),
+            ..default()
+        },
+        biomes,
+        fogs,
+        textures.identity(),
+        None,
+        rain,
     );
+    let sky = sky.with_camera_environment(*view);
     lighting.set_if_neq(WorldLighting(render_model::LightmapInputs {
         ambient_adjustment: true,
         sky_darken: render_model::lightmap_sky_darken(
@@ -541,5 +580,97 @@ mod tests {
             }
         }
         assert!(world.resource::<Playback>().path.is_empty());
+    }
+
+    #[test]
+    fn rain_greys_the_daytime_horizon_and_pulls_the_fog_closer() {
+        use assets::{FogDistance, FogDistanceMode, FogMedium};
+        let fog = |medium, start: f32, end: f32, rgb8| FogDistance {
+            medium,
+            mode: FogDistanceMode::RenderRelative,
+            start_bits: start.to_bits(),
+            end_bits: end.to_bits(),
+            rgb8,
+            transition: None,
+        };
+        let carrier = assets::RuntimeAtmosphereAssets::decode(
+            &assets::carriers::startup::test_carriers::synthetic_atmosphere_blob(),
+        )
+        .unwrap()
+        .with_resource_pack_overrides(
+            &[],
+            &[assets::BiomeVisualProfile {
+                biome_identifier: "minecraft:plains".into(),
+                fog_identifier: "minecraft:fog_default".into(),
+                atmosphere_identifier: "minecraft:default_atmospherics".into(),
+                lighting_identifier: "minecraft:default_lighting".into(),
+                sky_rgb8: None,
+            }],
+            &[assets::FogProfile {
+                identifier: "minecraft:fog_default".into(),
+                distances: [
+                    fog(FogMedium::Air, 0.92, 1.0, 0xAB_D2_FF),
+                    fog(FogMedium::Weather, 0.23, 0.7, 0x66_66_66),
+                ]
+                .into(),
+            }],
+        )
+        .unwrap();
+        let mut world = bevy::prelude::World::new();
+        world.spawn((ReplayCamera, Transform::default()));
+        world.insert_resource(AtmosphereTextureAssets::new(Arc::new(carrier), [1; 32]));
+        world.init_resource::<AtmosphereViewInputs>();
+        world.init_resource::<AtmosphereFrame>();
+        world.init_resource::<WorldLighting>();
+        let mut playback = playback();
+        playback.sky_ticks = world::TICKS_PER_DAY / 4;
+        world.insert_resource(playback);
+        world.run_system_once(update_sky).unwrap();
+        let clear = *world.resource::<AtmosphereFrame>();
+        world.resource_mut::<Playback>().weather = [1.0, 0.0];
+        world.run_system_once(update_sky).unwrap();
+        let rain = *world.resource::<AtmosphereFrame>();
+
+        let blueness = |[red, _, blue]: [f32; 3]| blue - red;
+        for (clear, rain) in [
+            (clear.sky_zenith(), rain.sky_zenith()),
+            (clear.sky_horizon(), rain.sky_horizon()),
+            (clear.fog_color(), rain.fog_color()),
+        ] {
+            assert!(blueness(clear) > 0.1, "{clear:?}");
+            assert!(blueness(rain).abs() < 0.01, "{rain:?}");
+        }
+        assert!(rain.fog_start() < clear.fog_start() * 0.5);
+        assert!(rain.fog_end() < clear.fog_end());
+    }
+
+    #[test]
+    fn animated_blocks_follow_the_timeline_instead_of_render_time() {
+        let mut app = App::new();
+        app.add_plugins(render::ChunkRenderPlugin::default())
+            .insert_resource(playback())
+            .insert_resource(TerrainUpload {
+                pending: None,
+                meshes: crossbeam_channel::never(),
+                complete: true,
+            })
+            .init_resource::<WorldLighting>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<AccumulatedMouseMotion>()
+            .init_resource::<Time<Real>>()
+            .init_resource::<Time>();
+        add_systems(&mut app);
+        for at in [Duration::ZERO, Duration::from_millis(250), SEEK_STEP] {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(Duration::from_secs(7));
+            app.world_mut().resource_mut::<Playback>().at = at;
+            app.update();
+            assert_eq!(
+                *app.world().resource::<ChunkAnimationClock>(),
+                ChunkAnimationClock::from_elapsed_seconds(at.as_secs_f64())
+            );
+        }
     }
 }

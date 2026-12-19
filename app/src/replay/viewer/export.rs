@@ -241,12 +241,7 @@ impl ExportRun {
     ) -> Option<Result<PathBuf, String>> {
         match self.encoder.progress.try_recv() {
             Ok(Progress::Finished(result)) => {
-                return Some(result.and_then(|(pending, output)| {
-                    pending
-                        .persist_noclobber(&output)
-                        .map_err(|error| error.to_string())?;
-                    Ok(output)
-                }));
+                return Some(result.and_then(|()| self.encoder.publish()));
             }
             Ok(Progress::Written) => {
                 self.capture = None;
@@ -413,12 +408,7 @@ mod tests {
             Some(RenderTarget::Window(_))
         ));
         assert!(app.should_exit().unwrap().is_error());
-        assert!(!directory.path().read_dir().unwrap().any(|file| {
-            file.unwrap()
-                .file_name()
-                .to_string_lossy()
-                .starts_with("replay-")
-        }));
+        assert_eq!(directory.path().read_dir().unwrap().count(), 0);
     }
 
     #[test]

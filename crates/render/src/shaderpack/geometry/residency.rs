@@ -269,6 +269,11 @@ impl Residency {
         self.queue.iter().chain(&self.waiting).copied()
     }
 
+    /// Whether a queued section has no drawable faces yet; sections waiting for room are excluded.
+    pub(crate) fn awaiting_expansion(&self) -> bool {
+        self.queue.iter().any(|entity| !self.drawable(*entity))
+    }
+
     /// Empties the queue, in arrival order.
     pub(crate) fn take_queue(&mut self) -> Vec<Entity> {
         self.queued.clear();
