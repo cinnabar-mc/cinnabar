@@ -229,6 +229,22 @@ impl ChunkGpuArena {
     }
 }
 
+/// Whether render preparation published every terrain upload for the current frame.
+pub fn terrain_uploads_complete(world: &World) -> bool {
+    world
+        .get_resource::<ChunkGpuUploadStats>()
+        .is_some_and(|stats| stats.publication_complete)
+        && world
+            .get_resource::<TerrainGpuRecovery>()
+            .is_none_or(|state| !state.waiting() && !state.recovering)
+        && (!world
+            .get_resource::<crate::ShaderpackGeometrySettings>()
+            .is_some_and(|settings| settings.enabled)
+            || world
+                .get_resource::<crate::ShaderpackGeometry>()
+                .is_some_and(crate::ShaderpackGeometry::terrain_ready))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

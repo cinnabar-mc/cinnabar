@@ -4,9 +4,9 @@ use super::{Playback, ReplayCamera, SPEEDS, TerrainUpload, update_playback, uplo
 use bevy::{
     camera::{NormalizedRenderTarget, RenderTarget},
     prelude::{
-        App, AppExit, Assets, ButtonInput, Commands, Entity, Handle, Image, IntoScheduleConfigs,
-        KeyCode, MessageReader, MessageWriter, On, Query, Res, ResMut, Resource, Single, Time,
-        Update, With,
+        App, AppExit, Assets, ButtonInput, Commands, DetectChangesMut, Entity, Handle, Image,
+        IntoScheduleConfigs, KeyCode, MessageReader, MessageWriter, On, Projection, Query, Res,
+        ResMut, Resource, Single, Time, Update, With,
     },
     render::{
         Extract, ExtractSchedule, Render, RenderApp, RenderSystems,
@@ -125,8 +125,8 @@ fn advance(
     mut commands: Commands,
     mut export: ResMut<VideoExport>,
     mut playback: ResMut<Playback>,
-    (mut target, mut images): (
-        Single<&mut RenderTarget, With<ReplayCamera>>,
+    (camera, mut images): (
+        Single<(&mut RenderTarget, &mut Projection), With<ReplayCamera>>,
         ResMut<Assets<Image>>,
     ),
     (input, time): (Res<ButtonInput<KeyCode>>, Res<Time<Real>>),
@@ -138,6 +138,7 @@ fn advance(
     ),
     (mut closing, mut exit): (MessageReader<WindowCloseRequested>, MessageWriter<AppExit>),
 ) {
+    let (mut target, mut projection) = camera.into_inner();
     let now = time.elapsed();
     let closed = closing.read().count() > 0;
     let cancelled = input.just_pressed(KeyCode::Escape) || (export.automatic && closed);
@@ -158,7 +159,9 @@ fn advance(
         if let Some(entity) = run.capture {
             commands.entity(entity).try_despawn();
         }
-        **target = run.previous;
+        *target = run.previous;
+        // Bevy does not notice a new target; a changed projection makes it read the size again.
+        projection.set_changed();
         images.remove(run.target.id());
         playback.exporting = false;
         playback.at = run.saved_playhead;
@@ -213,7 +216,7 @@ fn advance(
     let mut image = Image::new_target_texture(size[0], size[1], SCENE_COLOR_FORMAT, None);
     image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
     let image = images.add(image);
-    let previous = std::mem::replace(&mut **target, RenderTarget::Image(image.clone().into()));
+    let previous = std::mem::replace(&mut *target, RenderTarget::Image(image.clone().into()));
     export.run = Some(ExportRun {
         encoder,
         target: image,
@@ -241,12 +244,7 @@ impl ExportRun {
     ) -> Option<Result<PathBuf, String>> {
         match self.encoder.progress.try_recv() {
             Ok(Progress::Finished(result)) => {
-                return Some(result.and_then(|(pending, output)| {
-                    pending
-                        .persist_noclobber(&output)
-                        .map_err(|error| error.to_string())?;
-                    Ok(output)
-                }));
+                return Some(result.and_then(|()| self.encoder.publish()));
             }
             Ok(Progress::Written) => {
                 self.capture = None;
@@ -322,6 +320,13 @@ fn report(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::{
+        prelude::{AssetEvent, Camera, PostUpdate, UVec2},
+        render::{camera::camera_system, texture::ManualTextureViews},
+        window::{PrimaryWindow, Window, WindowCreated, WindowResized, WindowScaleFactorChanged},
+    };
+
+    const WINDOW: UVec2 = UVec2::new(1600, 900);
 
     fn export_app(directory: &std::path::Path, request: Option<VideoFormat>) -> (App, Entity) {
         let mut app = App::new();
@@ -330,7 +335,13 @@ mod tests {
             ..super::super::tests::playback()
         })
         .add_message::<WindowCloseRequested>()
+        .add_message::<WindowCreated>()
+        .add_message::<WindowResized>()
+        .add_message::<WindowScaleFactorChanged>()
+        .add_message::<AssetEvent<Image>>()
         .init_resource::<Assets<Image>>()
+        .init_resource::<ManualTextureViews>()
+        .add_systems(PostUpdate, camera_system)
         .init_resource::<Time<Real>>()
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<ChunkRenderQueue>()
@@ -346,8 +357,20 @@ mod tests {
             .set_ready(true);
         let camera = app
             .world_mut()
-            .spawn((ReplayCamera, RenderTarget::default()))
+            .spawn((
+                ReplayCamera,
+                Camera::default(),
+                RenderTarget::default(),
+                Projection::default(),
+            ))
             .id();
+        app.world_mut().spawn((
+            PrimaryWindow,
+            Window {
+                resolution: WINDOW.into(),
+                ..Default::default()
+            },
+        ));
         install(&mut app, directory.to_owned(), request.is_some());
         (app, camera)
     }
@@ -400,7 +423,19 @@ mod tests {
         app.update();
         assert!(!app.world().resource::<Playback>().exporting);
         app.update();
+        let run = app.world().resource::<VideoExport>().run.as_ref().unwrap();
+        let id = run.target.id();
+        app.world_mut().write_message(AssetEvent::Added { id });
+        app.update();
         assert!(app.world().resource::<Playback>().exporting);
+        let view_size = |app: &App| {
+            let camera = app.world().get::<Camera>(camera).unwrap();
+            camera.physical_target_size()
+        };
+        assert_eq!(
+            view_size(&app),
+            Some(UVec2::new(LANDSCAPE[1], LANDSCAPE[0]))
+        );
         app.insert_resource(ShaderPackStatus::Failed {
             pack: "pack".into(),
             reason: "output allocation failed".into(),
@@ -417,13 +452,9 @@ mod tests {
             app.world().get::<RenderTarget>(camera),
             Some(RenderTarget::Window(_))
         ));
+        assert_eq!(view_size(&app), Some(WINDOW));
         assert!(app.should_exit().unwrap().is_error());
-        assert!(!directory.path().read_dir().unwrap().any(|file| {
-            file.unwrap()
-                .file_name()
-                .to_string_lossy()
-                .starts_with("replay-")
-        }));
+        assert_eq!(directory.path().read_dir().unwrap().count(), 0);
     }
 
     #[test]

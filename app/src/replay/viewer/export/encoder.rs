@@ -12,13 +12,15 @@ use video_encode::{Codec, PixelLayout, find_ffmpeg, raw_video_arguments};
 
 pub(super) enum Progress {
     Written,
-    Finished(Result<(tempfile::TempPath, PathBuf), String>),
+    Finished(Result<(), String>),
 }
 
 pub(super) struct Encoder {
     pub(super) frames: Sender<Result<Vec<u8>, String>>,
     pub(super) progress: Receiver<Progress>,
     process: Arc<Mutex<Child>>,
+    pending: Option<tempfile::TempPath>,
+    output: PathBuf,
 }
 
 impl Encoder {
@@ -83,7 +85,7 @@ impl Encoder {
                     if !status.success() {
                         return Err(format!("FFmpeg exited with {status}"));
                     }
-                    Ok((pending, output))
+                    Ok(())
                 })();
                 if result.is_err() {
                     let mut process = worker_process.lock().expect("replay encoder process");
@@ -102,14 +104,48 @@ impl Encoder {
             frames,
             progress,
             process,
+            pending: Some(pending),
+            output,
         })
+    }
+
+    /// Moves the finished video from its staging file to its final name.
+    pub(super) fn publish(&mut self) -> Result<PathBuf, String> {
+        self.pending
+            .take()
+            .ok_or("The video was already published")?
+            .persist_noclobber(&self.output)
+            .map_err(|error| error.to_string())?;
+        Ok(self.output.clone())
     }
 }
 
 impl Drop for Encoder {
+    /// Stops FFmpeg before the staging file is deleted, so it cannot hold or recreate the file.
     fn drop(&mut self) {
         if let Ok(mut process) = self.process.lock() {
             let _ = process.kill();
+            let _ = process.wait();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancelling_removes_the_staging_file_while_a_frame_capture_is_pending() {
+        if find_ffmpeg().is_err() {
+            eprintln!("missing fixture: FFmpeg");
+            return;
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let encoder = Encoder::start(directory.path(), [16, 16], 2).unwrap();
+        let pending_capture = encoder.frames.clone();
+        assert_eq!(directory.path().read_dir().unwrap().count(), 1);
+        drop(encoder);
+        assert_eq!(directory.path().read_dir().unwrap().count(), 0);
+        drop(pending_capture);
     }
 }

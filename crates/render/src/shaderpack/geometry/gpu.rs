@@ -239,12 +239,13 @@ impl ShaderpackGeometry {
         self.inputs.is_some() && !self.residency.has_unplaceable()
     }
 
-    /// Whether every section needed by the pack has drawable geometry.
+    /// Whether expansion has settled. Terrain the memory budget parks stays undrawn and terrain
+    /// that cannot fit leaves the native scene in place, so neither is waited for.
     pub(crate) fn terrain_ready(&self) -> bool {
-        self.supported()
-            && self.all_sections_fit()
-            && self.origin().is_some()
-            && self.complete_radius.is_none()
+        !self.supported
+            || (self.inputs.is_some()
+                && self.origin().is_some()
+                && !self.residency.awaiting_expansion())
     }
 
     /// Block position every expanded vertex position is relative to; it moves (re-expanding

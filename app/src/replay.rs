@@ -1,5 +1,10 @@
 use bevy::prelude::*;
-use std::{collections::VecDeque, path::PathBuf, time::Duration};
+use std::{
+    collections::VecDeque,
+    f32::consts::{PI, TAU},
+    path::PathBuf,
+    time::Duration,
+};
 
 mod clip;
 mod library;
@@ -33,11 +38,29 @@ impl Pose {
         Transform::from_translation(self.position).with_rotation(self.rotation)
     }
 
+    /// Turns the shortest way round while keeping the horizon level.
     fn interpolate(self, later: Self, alpha: f32) -> Self {
+        let (yaw, pitch) = self.yaw_pitch();
+        let (later_yaw, later_pitch) = later.yaw_pitch();
+        let turn = (later_yaw - yaw + PI).rem_euclid(TAU) - PI;
         Self {
             position: self.position.lerp(later.position, alpha),
-            rotation: self.rotation.slerp(later.rotation, alpha),
+            rotation: Quat::from_euler(
+                EulerRot::YXZ,
+                yaw + turn * alpha,
+                pitch.lerp(later_pitch, alpha),
+                0.0,
+            ),
         }
+    }
+
+    fn yaw_pitch(self) -> (f32, f32) {
+        let right = self.rotation * Vec3::X;
+        let forward = self.rotation * Vec3::NEG_Z;
+        (
+            f32::atan2(-right.z, right.x),
+            forward.y.clamp(-1.0, 1.0).asin(),
+        )
     }
 }
 
