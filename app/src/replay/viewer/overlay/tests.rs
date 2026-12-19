@@ -111,6 +111,10 @@ impl Editing {
 
     /// Delivers one finger's events within a single frame.
     fn touch(&mut self, events: &[(TouchPhase, Vec2)]) {
+        self.finger(1, events);
+    }
+
+    fn finger(&mut self, id: u64, events: &[(TouchPhase, Vec2)]) {
         let window = self.window;
         for (phase, position) in events.iter().copied() {
             self.app.world_mut().write_message(TouchInput {
@@ -118,7 +122,7 @@ impl Editing {
                 position,
                 window,
                 force: None,
-                id: 1,
+                id,
             });
         }
         self.app.update();
@@ -140,6 +144,28 @@ impl Editing {
             (bounds.min().x() + bounds.max().x()) * 0.5,
             (bounds.min().y() + bounds.max().y()) * 0.5,
         )
+    }
+
+    /// Places a pointer along the timeline's rail.
+    fn timeline(&self) -> impl Fn(f32) -> Vec2 + use<> {
+        let areas = self.app.world().resource::<Overlay>().areas.as_ref();
+        let (_, rail) = areas
+            .unwrap()
+            .tracks
+            .iter()
+            .find(|(track, _)| *track == Track::Timeline)
+            .unwrap();
+        let (left, width, y) = (rail.min().x(), rail.width(), rail.min().y() + 1.0);
+        move |fraction| Vec2::new(left + width * fraction, y)
+    }
+
+    fn assert_playhead(&mut self, expected: f32) {
+        let playback = self.playback();
+        let fraction = playback.at.as_secs_f32() / playback.clip.duration().as_secs_f32();
+        assert!(
+            (fraction - expected).abs() < 0.01,
+            "{fraction} is not {expected}"
+        );
     }
 
     fn playback(&mut self) -> &mut Playback {
@@ -210,20 +236,29 @@ fn dragging_the_scene_turns_only_the_free_camera() {
 #[test]
 fn a_track_follows_the_pointer_to_where_it_is_released() {
     let mut editing = Editing::new();
-    let areas = editing.app.world().resource::<Overlay>().areas.as_ref();
-    let (_, rail) = areas
-        .unwrap()
-        .tracks
-        .iter()
-        .find(|(track, _)| *track == Track::Timeline)
-        .unwrap();
-    let (left, width, y) = (rail.min().x(), rail.width(), rail.min().y() + 1.0);
-    let at = |fraction: f32| Vec2::new(left + width * fraction, y);
+    let at = editing.timeline();
     editing.pointer(at(0.25), true);
     editing.pointer(at(0.75), false);
-    let length = editing.playback().clip.duration().as_secs_f32();
-    let fraction = editing.playback().at.as_secs_f32() / length;
-    assert!((fraction - 0.75).abs() < 0.01, "{fraction}");
+    editing.assert_playhead(0.75);
+}
+
+#[test]
+fn a_drag_keeps_following_the_finger_that_started_it() {
+    use TouchPhase::{Ended, Moved, Started};
+    let mut editing = Editing::new();
+    let at = editing.timeline();
+    editing.finger(1, &[(Started, at(0.25))]);
+    for other in 2..8 {
+        editing.finger(other, &[(Started, at(0.9))]);
+        editing.assert_playhead(0.25);
+    }
+    editing.finger(2, &[(Ended, at(0.9))]);
+    editing.assert_playhead(0.25);
+    editing.finger(1, &[(Moved, at(0.6))]);
+    editing.assert_playhead(0.6);
+    editing.finger(1, &[(Ended, at(0.6))]);
+    editing.app.update();
+    editing.assert_playhead(0.6);
 }
 
 #[test]
@@ -234,8 +269,11 @@ fn hidden_and_exporting_interfaces_leave_nothing_over_the_scene() {
     editing.app.update();
     assert_eq!(editing.drawn(), 0);
 
-    editing.pointer(Vec2::new(640.0, 300.0), true);
-    editing.pointer(Vec2::new(640.0, 300.0), false);
+    let scene = Vec2::new(640.0, 300.0);
+    editing.touch(&[(TouchPhase::Started, scene)]);
+    editing.touch(&[(TouchPhase::Canceled, scene)]);
+    assert!(editing.playback().interface_hidden);
+    editing.touch(&[(TouchPhase::Started, scene), (TouchPhase::Ended, scene)]);
     assert!(!editing.playback().interface_hidden);
     assert!(editing.drawn() > 0);
 

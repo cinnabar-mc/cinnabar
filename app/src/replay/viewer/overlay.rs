@@ -38,6 +38,7 @@ pub(super) struct Overlay {
     view: MenuView,
     areas: Option<ReplayEditorPaint>,
     press: Option<Press>,
+    finger: Option<u64>,
     painted: Option<Painted>,
     settled_at: Duration,
 }
@@ -71,39 +72,51 @@ impl Overlay {
             view: MenuView::new(true, String::new()),
             areas: None,
             press: None,
+            finger: None,
             painted: None,
             settled_at: Duration::ZERO,
         }
     }
 }
 
-/// The finger on the screen, or the mouse.
+/// The finger that started the press, or the mouse.
 struct Pointer {
     /// `None` off the window and for a canceled touch.
     at: Option<Vec2>,
     down: bool,
     began: bool,
+    /// The finger still on the screen.
+    finger: Option<u64>,
 }
 
 impl Pointer {
+    /// Follows the `held` finger, or else one that just landed; other fingers do nothing.
     fn read(
         window: &Window,
         mouse: &ButtonInput<MouseButton>,
         touches: &Touches,
-        ended: Option<&TouchInput>,
+        ended: &[TouchInput],
+        held: Option<u64>,
     ) -> Self {
-        if let Some(touch) = touches.iter().next() {
+        let landed = || {
+            touches
+                .iter()
+                .map(|touch| touch.id())
+                .chain(ended.iter().map(|touch| touch.id))
+                .find(|id| touches.just_pressed(*id))
+        };
+        if let Some(id) = held.or_else(landed) {
+            let down = touches.get_pressed(id);
+            let lifted = ended
+                .iter()
+                .find(|touch| touch.id == id && touch.phase == TouchPhase::Ended);
             return Self {
-                at: Some(touch.position()),
-                down: true,
-                began: touches.just_pressed(touch.id()),
-            };
-        }
-        if let Some(touch) = ended {
-            return Self {
-                at: (touch.phase == TouchPhase::Ended).then_some(touch.position),
-                down: false,
-                began: touches.just_pressed(touch.id),
+                at: down
+                    .map(|touch| touch.position())
+                    .or(lifted.map(|touch| touch.position)),
+                down: down.is_some(),
+                began: held.is_none(),
+                finger: down.map(|_| id),
             };
         }
         let buttons = [MouseButton::Left, MouseButton::Right];
@@ -111,6 +124,7 @@ impl Pointer {
             at: window.cursor_position(),
             down: mouse.any_pressed(buttons),
             began: mouse.any_just_pressed(buttons),
+            finger: None,
         }
     }
 }
@@ -184,11 +198,13 @@ pub(super) fn input(
 ) {
     let (mut camera, projection) = camera.into_inner();
     let overlay = overlay.bypass_change_detection();
-    let ended = touch_events
+    let ended: Vec<_> = touch_events
         .read()
         .filter(|touch| matches!(touch.phase, TouchPhase::Ended | TouchPhase::Canceled))
-        .last();
-    let pointer = Pointer::read(&window, &mouse, &touches, ended);
+        .copied()
+        .collect();
+    let pointer = Pointer::read(&window, &mouse, &touches, &ended, overlay.finger);
+    overlay.finger = pointer.finger;
     if let Some(at) = pointer.at
         && pointer.began
     {
@@ -232,7 +248,7 @@ pub(super) fn input(
                 }
             }
             Some(Press::Scene { travel, .. })
-                if travel < TAP_TRAVEL && playback.interface_hidden =>
+                if pointer.at.is_some() && travel < TAP_TRAVEL && playback.interface_hidden =>
             {
                 playback.act(EditorAction::ToggleInterface, Pose::of(&camera, projection));
             }

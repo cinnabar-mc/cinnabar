@@ -78,7 +78,7 @@ fn every_control_stays_on_screen_without_overlapping() {
 
 #[test]
 fn stacked_transport_controls_sit_in_the_middle_of_the_window() {
-    let size = [720.0, 1280.0];
+    let size = [400.0, 250.0];
     let hits = hits(&editor(), size);
     let bounds = |wanted: EditorAction| {
         let (_, rect) = hits

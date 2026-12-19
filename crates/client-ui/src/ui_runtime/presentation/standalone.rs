@@ -104,3 +104,28 @@ impl StandalonePainter {
         Ok((input, painted))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ui::{DpiScale, SafeArea};
+
+    #[test]
+    fn a_chosen_gui_scale_replaces_the_one_fitted_to_the_window() {
+        let viewport = UiRenderViewport {
+            physical_size: [1280, 720],
+            dpi_scale: DpiScale::new(1.0).unwrap(),
+            safe_area: SafeArea::ZERO,
+        };
+        let drawn = |gui_scale| {
+            let font = ui_engine::test_support::fixture_font();
+            StandalonePainter::new(font, None, gui_scale)
+                .unwrap()
+                .render(viewport, 0.0, |_, _, frame| Ok(frame.metrics.gui_scale))
+                .unwrap()
+                .1
+        };
+        assert_eq!(drawn(Some(1)), 1.0);
+        assert_ne!(drawn(None), 1.0);
+    }
+}
