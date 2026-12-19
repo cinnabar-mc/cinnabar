@@ -39,6 +39,9 @@ const LANDSCAPE: [u32; 2] = [1280, 720];
 const TIMEOUT: Duration = Duration::from_secs(30);
 const CANCELLED: &str = "Video export cancelled";
 
+type ExportView<'w, 's> =
+    Single<'w, 's, (&'static mut RenderTarget, &'static mut Projection), With<ReplayCamera>>;
+
 #[derive(Resource)]
 struct VideoExport {
     directory: PathBuf,
@@ -124,10 +127,7 @@ fn advance(
     mut commands: Commands,
     mut export: ResMut<VideoExport>,
     mut playback: ResMut<Playback>,
-    (camera, mut images): (
-        Single<(&mut RenderTarget, &mut Projection), With<ReplayCamera>>,
-        ResMut<Assets<Image>>,
-    ),
+    (camera, mut images): (ExportView<'_, '_>, ResMut<Assets<Image>>),
     (input, time): (Res<ButtonInput<KeyCode>>, Res<Time<Real>>),
     (terrain, queue, pipelines, shader): (
         Res<TerrainUpload>,
