@@ -103,7 +103,10 @@ pub(super) fn update(
             } else {
                 player_pose_eye_drop(horizontal, actor.is_sneaking(), profile)
             };
-            if let Some(pose) = spectated_player_pose(actor, alpha, eye_drop) {
+            if let Some(mut pose) = spectated_player_pose(actor, alpha, eye_drop) {
+                if settings.feel().camera_shake {
+                    server.shake_offset().apply(&mut pose);
+                }
                 *camera = pose;
                 next = Some(target);
             }

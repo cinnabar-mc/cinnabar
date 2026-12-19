@@ -251,3 +251,51 @@ fn watching_holds_the_body_against_movement_keys_and_flight_momentum() {
         );
     }
 }
+
+#[test]
+fn watching_keeps_the_server_camera_shake_unless_it_is_disabled() {
+    use client_presentation::camera::ViewContext;
+    for enabled in [true, false] {
+        let (mut world, camera, mut router) = fixture(Spectator);
+        let mut user = ui::UserSettings::default();
+        user.video.camera_shake = enabled;
+        world
+            .resource_mut::<CameraSettingsAuthority>()
+            .replace(1, &user)
+            .unwrap();
+        spawn(&mut world, 7.5);
+        frame(&mut world, &mut router, true, false);
+        let steady = *world.get::<Transform>(camera).unwrap();
+        let mut server = world.resource_mut::<ServerCameraView>();
+        for (sequence, shake_type) in [
+            (1, protocol::CameraShakeType::Positional),
+            (2, protocol::CameraShakeType::Rotational),
+        ] {
+            server.apply(
+                sequence,
+                &protocol::CameraEvent::Shake(protocol::CameraShakeEvent {
+                    intensity: 1.0,
+                    duration_seconds: 10.0,
+                    shake_type,
+                    action: protocol::CameraShakeAction::Add,
+                }),
+                &ViewContext {
+                    base: steady,
+                    subject: steady,
+                    base_fov: 70.0,
+                    actors: &|_| None,
+                },
+            );
+        }
+        server.advance(0.13);
+        let mut expected = steady;
+        if enabled {
+            server.shake_offset().apply(&mut expected);
+            assert_ne!(expected.translation, steady.translation);
+            assert!(expected.rotation.angle_between(steady.rotation) > 1.0e-4);
+        }
+        frame(&mut world, &mut router, false, false);
+        assert!(world.resource::<SpectatorCamera>().0.is_some());
+        assert_eq!(*world.get::<Transform>(camera).unwrap(), expected);
+    }
+}
