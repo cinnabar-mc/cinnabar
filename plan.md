@@ -620,7 +620,7 @@ In-world rendered acceptance evidence for this client option remains outstanding
 The Cinnabar spectator camera follows a selected remote player's streamed position
 and head rotation. Attack selects the player under the crosshair, and Sneak returns
 to free flight. The local body stays where it was, so the view ends once the watched
-player leaves the server's tracking range. In-world rendered acceptance is still open.
+player leaves the server's tracking range.
 
 Historical movement acceptance scope includes sprint/double-tap/toggle timing, forced
 sneak/crawl, mode entry/exit, flight, swimming/gliding, liquid correction and scaffolding
