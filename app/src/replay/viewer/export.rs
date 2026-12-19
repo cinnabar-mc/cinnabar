@@ -54,6 +54,7 @@ struct VideoExport {
 struct ExportRun {
     encoder: Encoder,
     target: Handle<Image>,
+    /// Set once the current camera pose has rendered with all its terrain sorted and uploaded.
     rendered: Arc<AtomicBool>,
     previous: RenderTarget,
     saved_playhead: Duration,
@@ -249,6 +250,9 @@ impl ExportRun {
             Ok(Progress::Written) => {
                 self.capture = None;
                 self.captured += 1;
+                playback.at = Duration::from_secs_f64(f64::from(self.captured) * self.step);
+                // A frame already rendering for the last pose keeps reporting to the old flag.
+                self.rendered = Arc::default();
                 self.last_progress = now;
                 playback.message =
                     Some(format!("Exporting video {}/{}", self.captured, self.count));
@@ -265,7 +269,6 @@ impl ExportRun {
             && self.captured < self.count
             && self.rendered.load(Ordering::Acquire)
         {
-            playback.at = Duration::from_secs_f64(f64::from(self.captured) * self.step);
             let send = self.encoder.frames.clone();
             let entity = commands
                 .spawn(Screenshot::image(self.target.clone()))
@@ -455,6 +458,36 @@ mod tests {
         assert_eq!(view_size(&app), Some(WINDOW));
         assert!(app.should_exit().unwrap().is_error());
         assert_eq!(directory.path().read_dir().unwrap().count(), 0);
+    }
+
+    #[test]
+    fn every_exported_frame_waits_for_its_own_pose_to_finish_rendering() {
+        if video_encode::find_ffmpeg().is_err() {
+            eprintln!("missing fixture: FFmpeg");
+            return;
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = export_app(directory.path(), Some(ReplayVideoFormat::Landscape));
+        app.insert_resource(ShaderPackStatus::Ready("pack".into()));
+        app.update();
+        for frame in 0..3 {
+            app.update();
+            let at = Duration::from_secs(1).mul_f64(f64::from(frame) / f64::from(FPS));
+            assert_eq!(app.world().resource::<Playback>().at, at);
+            let export = app.world().resource::<VideoExport>();
+            let run = export.run.as_ref().unwrap();
+            assert!(run.capture.is_none());
+            run.rendered.store(true, Ordering::Release);
+
+            app.update();
+            assert_eq!(app.world().resource::<Playback>().at, at);
+            let export = app.world().resource::<VideoExport>();
+            let encoder = &export.run.as_ref().unwrap().encoder;
+            assert!(export.run.as_ref().unwrap().capture.is_some());
+            let pixels = vec![0; LANDSCAPE.into_iter().product::<u32>() as usize * 4];
+            encoder.frames.send(Ok(pixels)).unwrap();
+            test_time::eventually("encoded frame", || !encoder.progress.is_empty());
+        }
     }
 
     #[test]

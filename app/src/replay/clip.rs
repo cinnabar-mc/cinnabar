@@ -1,7 +1,8 @@
 use super::{EXTENSION, MAX_SAMPLES, MAX_SECTIONS, Pose, SECTION_RADIUS, Sample, WINDOW};
-use bevy::prelude::{Quat, Vec3};
+use bevy::prelude::{PerspectiveProjection, Quat, Vec3};
 use std::{
     collections::BTreeMap,
+    f32::consts::PI,
     fs::File,
     io::{self, BufReader, BufWriter, Read, Write},
     path::{Path, PathBuf},
@@ -9,7 +10,8 @@ use std::{
 };
 use world::{BLOCKS_PER_SUB_CHUNK, SubChunkKey};
 
-const MAGIC: [u8; 8] = *b"CNBRREP2";
+const MAGIC: [u8; 8] = *b"CNBRREP3";
+const FIXED_FOV_MAGIC: [u8; 8] = *b"CNBRREP2";
 const SINGLE_STORAGE_MAGIC: [u8; 8] = *b"CNBRREP1";
 const MAX_CAMERA_OFFSET: f32 = 64_000_000.0;
 
@@ -97,6 +99,7 @@ impl Clip {
                     .to_array()
                     .into_iter()
                     .chain(sample.pose.rotation.to_array())
+                    .chain([sample.pose.fov])
                     .map(f32::to_bits),
             )?;
         }
@@ -111,7 +114,7 @@ impl Clip {
     /// Reads up to the terrain, with the storage format and section count that follow.
     fn read_header(mut input: impl Read) -> io::Result<(Self, [u8; 8], usize)> {
         let magic = read_bytes(&mut input)?;
-        if !matches!(magic, MAGIC | SINGLE_STORAGE_MAGIC) {
+        if !matches!(magic, MAGIC | FIXED_FOV_MAGIC | SINGLE_STORAGE_MAGIC) {
             return Err(invalid("unsupported replay format"));
         }
         let carrier = read_bytes(&mut input)?;
@@ -124,9 +127,7 @@ impl Clip {
         }
         let sample_count = read_word(&mut input)? as usize;
         let section_count = read_word(&mut input)? as usize;
-        if !(1..=MAX_SAMPLES).contains(&sample_count)
-            || !(1..=MAX_SECTIONS).contains(&section_count)
-        {
+        if !(1..=MAX_SAMPLES).contains(&sample_count) || section_count > MAX_SECTIONS {
             return Err(invalid("replay sample or terrain count exceeds its bounds"));
         }
 
@@ -144,17 +145,27 @@ impl Clip {
                 read_float(&mut input)?,
                 read_float(&mut input)?,
             );
+            let fov = if magic == MAGIC {
+                read_float(&mut input)?
+            } else {
+                PerspectiveProjection::default().fov
+            };
             if at > WINDOW
                 || samples.last().map_or(!at.is_zero(), |last| last.at >= at)
                 || !position.is_finite()
                 || position.abs().max_element() > MAX_CAMERA_OFFSET
                 || !rotation.is_normalized()
+                || !(fov > 0.0 && fov < PI)
             {
                 return Err(invalid("invalid replay camera sample"));
             }
             samples.push(Sample {
                 at,
-                pose: Pose { position, rotation },
+                pose: Pose {
+                    position,
+                    rotation,
+                    fov,
+                },
             });
         }
 
@@ -239,7 +250,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn storage_counts_are_bounded_and_single_storage_clips_remain_readable() {
+    fn storage_counts_are_bounded_and_older_clips_remain_readable() {
         let key = SubChunkKey::new(0, 0, 0, 0);
         let clip = Clip {
             carrier: [0; 32],
@@ -258,7 +269,15 @@ mod tests {
                 io::ErrorKind::InvalidData
             );
         }
-        bytes.drain(offset..offset + 4);
+        bytes[offset..offset + 4].copy_from_slice(&1_u32.to_le_bytes());
+        let section = offset - 3 * 4;
+        bytes.drain(section - 4..section);
+        bytes[..MAGIC.len()].copy_from_slice(&FIXED_FOV_MAGIC);
+        assert_eq!(
+            Clip::read(bytes.as_slice()).unwrap().sections,
+            clip.sections
+        );
+        bytes.drain(offset - 4..offset);
         bytes[..MAGIC.len()].copy_from_slice(&SINGLE_STORAGE_MAGIC);
         assert_eq!(
             Clip::read(bytes.as_slice()).unwrap().sections,

@@ -1,14 +1,14 @@
 //! Draws the editor's controls over the scene and turns pointer and touch input into them.
 
-use super::{Playback, ReplayCamera, look};
+use super::{Playback, Pose, ReplayCamera, look};
 use bevy::{
     input::{
         mouse::MouseButton,
         touch::{TouchInput, TouchPhase, Touches},
     },
     prelude::{
-        AppExit, ButtonInput, DetectChangesMut, MessageReader, MessageWriter, Res, ResMut,
-        Resource, Single, Time, Transform, Vec2, Window, With,
+        AppExit, ButtonInput, DetectChangesMut, MessageReader, MessageWriter, Projection, Res,
+        ResMut, Resource, Single, Time, Transform, Vec2, Window, With,
     },
     time::Real,
     window::PrimaryWindow,
@@ -173,7 +173,7 @@ impl Playback {
 pub(super) fn input(
     mut overlay: ResMut<Overlay>,
     mut playback: ResMut<Playback>,
-    mut camera: Single<&mut Transform, With<ReplayCamera>>,
+    camera: Single<(&mut Transform, &Projection), With<ReplayCamera>>,
     window: Single<&Window, With<PrimaryWindow>>,
     (mouse, touches, mut touch_events): (
         Res<ButtonInput<MouseButton>>,
@@ -182,6 +182,7 @@ pub(super) fn input(
     ),
     mut exit: MessageWriter<AppExit>,
 ) {
+    let (mut camera, projection) = camera.into_inner();
     let overlay = overlay.bypass_change_detection();
     let ended = touch_events
         .read()
@@ -227,13 +228,13 @@ pub(super) fn input(
                 if action == EditorAction::Close {
                     exit.write(AppExit::Success);
                 } else {
-                    playback.act(action, &camera);
+                    playback.act(action, Pose::of(&camera, projection));
                 }
             }
             Some(Press::Scene { travel, .. })
                 if travel < TAP_TRAVEL && playback.interface_hidden =>
             {
-                playback.act(EditorAction::ToggleInterface, &camera);
+                playback.act(EditorAction::ToggleInterface, Pose::of(&camera, projection));
             }
             _ => {}
         }

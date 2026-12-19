@@ -229,8 +229,20 @@ impl ChunkGpuArena {
     }
 }
 
-/// Whether render preparation published every terrain upload for the current frame.
+/// Whether render preparation published every terrain upload for the current frame, including
+/// the transparent face order for the view's current position.
 pub fn terrain_uploads_complete(world: &World) -> bool {
+    if let Some(runtime) = world.get_resource::<TransparentSortRuntime>()
+        && let Some(view) = runtime.view_entity
+        && !(world
+            .get::<ExtractedView>(view)
+            .is_some_and(|view| runtime.order_is_current(view.world_from_view.translation()))
+            && world
+                .get_resource::<TransparentModelSortRuntime>()
+                .is_none_or(TransparentModelSortRuntime::is_settled))
+    {
+        return false;
+    }
     world
         .get_resource::<ChunkGpuUploadStats>()
         .is_some_and(|stats| stats.publication_complete)

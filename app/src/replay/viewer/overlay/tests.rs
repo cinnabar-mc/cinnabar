@@ -46,7 +46,7 @@ fn scrubbing_pauses_and_lands_on_a_nearby_keyframe() {
     let mut playback = playback();
     let key = playback.at;
     playback.camera = Camera::Path;
-    playback.add_keyframe(&Transform::IDENTITY);
+    playback.add_keyframe(Pose::of(&Transform::IDENTITY, &Projection::default()));
     playback.playing = true;
     playback.drag(Track::Timeline, 0.55, 100.0);
     assert_eq!(playback.at, key);
@@ -81,7 +81,8 @@ impl Editing {
             .init_resource::<UiRenderStatsResource>()
             .add_systems(PreUpdate, touch_screen_input_system)
             .add_systems(Update, (input, paint).chain());
-        app.world_mut().spawn((ReplayCamera, Transform::default()));
+        app.world_mut()
+            .spawn((ReplayCamera, Transform::default(), Projection::default()));
         let window = app
             .world_mut()
             .spawn((Window::default(), PrimaryWindow))
