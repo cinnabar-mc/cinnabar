@@ -629,6 +629,13 @@ hand effects stay first-person; the vanilla `third_person` preset's `minecraft:c
 component, which would also carry hurt and death camera motion, is not yet confirmed (incomplete).
 In-world rendered acceptance evidence for this client option remains outstanding.
 
+The Cinnabar spectator camera follows a selected remote player's streamed position
+and head rotation. Attack selects the player under the crosshair, and Sneak returns
+to free flight. The local body stays where it was, so the view ends once the watched
+player leaves the server's tracking range.
+Real-GPU rendering, remote servers and sneaking, swimming or gliding targets remain
+unverified.
+
 Historical movement acceptance scope includes sprint/double-tap/toggle timing, forced
 sneak/crawl, mode entry/exit, flight, swimming/gliding, liquid correction and scaffolding
 descent. Reconcile each case with current code and evidence before calling it a missing
@@ -964,7 +971,9 @@ acceptance remains incomplete.
   poses, skeletal rendering and distinct tick/frame interpolation with native evidence.
   Transactional Molang snapshots reuse cleared arrays and copy assigned slots while keeping
   independent random streams, string ownership and write tracking. Full rendered and hardware
-  qualification of animation publication remains open.
+  qualification of animation publication remains open. Ordinary remote players can reuse
+  animation layers for part of a tick based on camera distance. Placement still interpolates
+  every frame. The visual cadence and hardware impact in crowded lobbies remain unverified.
   Entity, attachable and skin `poly_mesh` share native parsing, inheritance, UV resolution and
   tessellation order. The rig's vertex capacity skips a mesh that would pass it, and no native
   limit was found in parse or compile, so that capacity remains unverified parity work. The quad

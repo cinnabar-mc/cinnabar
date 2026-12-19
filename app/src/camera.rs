@@ -21,6 +21,7 @@ mod focus;
 pub(crate) mod freeform_pick;
 mod presentation;
 mod render_scale;
+mod spectator;
 
 /// Spawns and drives one [`Camera3d`] fly camera.
 pub struct FlyCameraPlugin {
@@ -70,6 +71,7 @@ impl Plugin for FlyCameraPlugin {
         .init_resource::<SemanticTouchTargets>()
         .init_resource::<freeform_pick::FreeformPickPoint>()
         .init_resource::<RuntimeSettings>()
+        .init_resource::<client_presentation::camera::SpectatorCamera>()
         .init_resource::<client_presentation::camera::LocalPlayerDeath>()
         .add_systems(
             Startup,
@@ -107,6 +109,9 @@ impl Plugin for FlyCameraPlugin {
                     update_camera_fov,
                     presentation::apply_actor_damage_camera_rotation
                         .in_set(client_presentation::camera::actor_effects::ActorCameraEffects),
+                    spectator::present
+                        .before(crate::runtime::world::camera_environment::update_camera_medium),
+                    motion_blur::apply_camera_motion_blur,
                     overlay_publish::publish_screen_overlays,
                 )
                     .chain()
@@ -114,6 +119,9 @@ impl Plugin for FlyCameraPlugin {
                     .after(ClientFrameSet::Camera)
                     .after(ClientFrameSet::ActorPreparation)
                     .before(ClientFrameSet::UiPreparation),
+                spectator::select
+                    .after(ClientFrameSet::WorldPublication)
+                    .before(ClientFrameSet::ActorPreparation),
                 #[cfg(not(target_arch = "wasm32"))]
                 update_cursor_capture
                     .before(client_interaction::camera::update_perspective)
@@ -131,9 +139,6 @@ impl Plugin for FlyCameraPlugin {
                     .chain()
                     .after(resolve_camera_pose)
                     .in_set(ClientFrameSet::Camera),
-                motion_blur::apply_camera_motion_blur
-                    .after(ClientFrameSet::Camera)
-                    .before(ClientFrameSet::Interaction),
             ),
         );
     }

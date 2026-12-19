@@ -80,6 +80,8 @@ pub struct ActorStatus {
     pub(crate) creeper_swell: super::creeper::CreeperSwell,
     pub(super) terrain_interlock: super::terrain_interlock::TerrainInterlock,
     pub(super) movement_interpolation: super::movement_interpolation::MovementInterpolation,
+    /// Teleports applied over this lifetime; later ordinary moves never hide one.
+    pub teleports: u64,
     /// Vanilla velocity per tick, distinct from query-derived movement speed.
     pub(crate) native_velocity: [f32; 3],
     /// Consecutive gliding ticks; vanilla advances them only for the input-driven local player.

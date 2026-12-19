@@ -171,3 +171,70 @@ fn rigs_within_the_tick_budget_never_fall_back_between_ticks() {
         "the frame samples the turn"
     );
 }
+
+#[test]
+fn distant_players_reuse_animation_layers_between_frames() {
+    let Some(assets) = crate::test_support::installed_entity_assets("remote animation reuse")
+    else {
+        return;
+    };
+    let mut store = ActorAnimationStore::with_assets(assets);
+    store.schedule.world_budget = usize::MAX / 4;
+    let ids = (1..=128).collect::<Vec<u64>>();
+    let mut actors: HashMap<_, _> = ids
+        .iter()
+        .map(|&id| {
+            let actor = TestActor {
+                runtime_id: id,
+                unique_id: id as i64,
+                kind: ActorKind::Player {
+                    uuid: (id as u128).to_le_bytes(),
+                    username: "walker".into(),
+                },
+                on_ground: Some(true),
+                position: [40.0, 0.0, 0.0],
+                ..Default::default()
+            };
+            store.insert(1, 0, &actor);
+            (id, actor)
+        })
+        .collect();
+    for _ in 0..4 {
+        for actor in actors.values_mut() {
+            actor.previous_position = actor.position;
+            actor.position[0] += 0.15;
+        }
+        store.advance_tick(&actors, None, None, true, false, |_| {
+            ActorTickContext::default()
+        });
+    }
+    let actors = Snapshots(&actors, 1);
+    let sample = |alpha, yaw, reuse| {
+        let mut frame = ActorRenderFrame::new(&store, &actors, [0.0, yaw], [0.0; 3], alpha);
+        let before = frame.remaining_ops();
+        if reuse {
+            frame.sample_remote_players(&ids);
+        } else {
+            frame.sample_ordered(&ids);
+        }
+        for &id in &ids {
+            let layers = frame.layers_with_skin(id).unwrap();
+            assert!(!layers.render[0].pose.is_empty());
+        }
+        before - frame.remaining_ops()
+    };
+    let series = |reuse| {
+        (1..=9)
+            .map(|step| sample(step as f32 / 10.0, 0.0, reuse))
+            .collect::<Vec<_>>()
+    };
+    let exact = series(false);
+    let held = series(true);
+    eprintln!("128 walking players, frame operations: exact {exact:?}, reused {held:?}");
+    assert!(exact.iter().all(|ops| *ops > 0));
+    assert!(held[0] > 0 && held[4] > 0 && held[8] > 0);
+    assert_eq!(held[1..4], [0; 3]);
+    assert_eq!(held[5..8], [0; 3]);
+    assert!(sample(0.95, 5.0, true) > 0);
+    assert_eq!(store.frame_fallbacks(), 0);
+}

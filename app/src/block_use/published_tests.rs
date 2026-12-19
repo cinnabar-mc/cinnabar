@@ -588,7 +588,10 @@ fn a_press_waiting_for_a_pick_is_not_resolved_as_item_use() {
 
 /// The fixture over a stone floor, holding stone at `start` with active physics; the previous
 /// frame picked along `pick` from the eye.
-fn floor_fixture(start: [f32; 3], pick: Quat) -> (World, client_session::CapturedPackets) {
+pub(crate) fn floor_fixture(
+    start: [f32; 3],
+    pick: Quat,
+) -> (World, client_session::CapturedPackets) {
     let (mut world, captured) = fixture();
     let records = assets::read_registry_for_protocol(
         assets::pinned_block_registry_bytes(),
@@ -701,7 +704,7 @@ fn set_blocks(world: &mut World, eye: [f32; 3], blocks: &[([i32; 3], &str)]) {
 }
 
 /// Routes one frame of held keys and mouse buttons into the world's input snapshot.
-fn hold(
+pub(crate) fn hold(
     world: &mut World,
     router: &mut crate::semantic_controls::SemanticInputRuntime,
     keys: Vec<u16>,

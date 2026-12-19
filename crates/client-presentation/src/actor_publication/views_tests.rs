@@ -62,7 +62,10 @@ fn close_item_capture_uses_presented_heading_and_keeps_it_after_release() {
     let capture = |settings: &crate::camera::CameraSettingsAuthority| {
         render_model::DroppedItemSpawnPose::new(
             [0.1, 0., 0.],
-            Some(super::dropped_item_camera([0.; 3], &view, settings)),
+            Some(super::dropped_item_camera(
+                [0.; 3],
+                view.camera_rotation(settings),
+            )),
         )
     };
     let forward = capture(&settings);

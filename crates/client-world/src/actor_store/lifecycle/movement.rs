@@ -134,6 +134,7 @@ impl ActorStore {
         }
         actor.movement_revision = sequence;
         actor.teleported = movement.teleported;
+        actor.status.teleports += u64::from(movement.teleported);
         actor.player_mode = movement.player_mode;
         actor.source_tick = movement.source_tick;
         let dismounted =

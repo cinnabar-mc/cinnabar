@@ -3,6 +3,7 @@ use super::*;
 use bevy::math::Quat;
 
 mod cosmetic_visibility;
+mod spectator_view;
 
 /// Adds two remote players sharing skin data but using opposite head rotations, standing in a
 /// resident column so their moves interpolate instead of snapping as moves into unloaded terrain.
@@ -180,6 +181,7 @@ fn remote_body_and_persona_publish_sampled_clamps_and_preserve_java_overrides() 
                     &artwork,
                     super::super::bodies::BodyCaches {
                         coverage: &[],
+                        camera_subject: None,
                         poses: &mut poses,
                         java_poses: &mut java_poses,
                         native_pose: &mut native_pose,
@@ -549,6 +551,7 @@ fn sample_shared_bodies<'a>(
         artwork,
         super::super::bodies::BodyCaches {
             coverage: &[],
+            camera_subject: None,
             poses: &mut Default::default(),
             java_poses: &mut Default::default(),
             native_pose: &mut Default::default(),

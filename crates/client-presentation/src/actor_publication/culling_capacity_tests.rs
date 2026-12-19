@@ -336,6 +336,7 @@ impl Caches {
             artwork,
             bodies::BodyCaches {
                 coverage: &self.coverage,
+                camera_subject: None,
                 poses: &mut self.poses,
                 java_poses: &mut self.java_poses,
                 native_pose: &mut self.native_pose,

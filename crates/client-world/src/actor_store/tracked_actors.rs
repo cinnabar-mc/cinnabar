@@ -48,6 +48,10 @@ impl actor_animation::AnimatedActors for TrackedActors {
     fn animated_actor(&self, runtime_id: u64) -> Option<&dyn actor_animation::AnimatedActor> {
         self.actors.animated_actor(runtime_id)
     }
+
+    fn snapshot_revision(&self, runtime_id: u64) -> Option<u64> {
+        self.revision(runtime_id)
+    }
 }
 
 impl TrackedActors {
