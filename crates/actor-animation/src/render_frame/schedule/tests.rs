@@ -3,6 +3,116 @@ use assets::*;
 
 mod pool;
 
+/// Scheduling and sampling share a single actor lookup, including across budget batches.
+#[test]
+fn a_crowd_resolves_each_actor_once_per_frame() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountedActors<'a>(&'a dyn AnimatedActors, AtomicUsize);
+
+    impl AnimatedActors for CountedActors<'_> {
+        fn animated_actor(&self, id: u64) -> Option<&dyn AnimatedActor> {
+            self.1.fetch_add(1, Ordering::Relaxed);
+            self.0.animated_actor(id)
+        }
+    }
+
+    let (store, actors) = crowd(48, 0);
+    let counted = CountedActors(&actors, AtomicUsize::new(0));
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .unwrap();
+    pool.install(|| {
+        let mut frame = ActorRenderFrame::new(&store, &counted, [0.0; 2], [0.0; 3], 0.37);
+        let mut ids: Vec<_> = (1..=48).collect();
+        ids.extend([1, 12, 999, 999]);
+        frame.sample_ordered(&ids);
+        let budget = frame.remaining_ops();
+        frame.sample_ordered(&ids);
+        assert_eq!(frame.remaining_ops(), budget);
+        assert_eq!(counted.1.load(Ordering::Relaxed), actors.len() + 1);
+    });
+}
+
+/// Small batches stay inline and large batches leave shared workers for other work.
+#[test]
+fn sampling_scales_with_replayed_rigs_and_available_workers() {
+    assert_eq!(helper_count(3, 4), 0);
+    for count in 4..=8 {
+        assert_eq!(helper_count(count, 4), 1);
+    }
+    assert_eq!(helper_count(12, 4), 2);
+    assert_eq!(helper_count(16, 4), 3);
+    assert_eq!(helper_count(16, 2), 1);
+    assert_eq!(helper_count(16, 1), 0);
+}
+
+#[test]
+fn body_batches_match_serial_layers_for_cached_duplicate_missing_and_budget_tail_slots() {
+    struct Body<'a> {
+        id: u64,
+        output: &'a mut Option<String>,
+    }
+    impl FrameBody for Body<'_> {
+        fn runtime_id(&self) -> u64 {
+            self.id
+        }
+
+        fn apply_layers(&mut self, layers: &ActorRenderLayers<'_>) {
+            assert!(
+                self.output
+                    .replace(format!("{:?}", layers.render))
+                    .is_none()
+            );
+        }
+    }
+
+    let ids = [1, 5, 3, 4, 2, 5, 999, 6, 7, 8, 9, 10];
+    for threads in [1, 4] {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap();
+        pool.install(|| {
+            for budget in [
+                0,
+                4 * MAX_MOLANG_OPS_PER_ACTOR_FRAME,
+                MAX_MOLANG_OPS_PER_RENDER_FRAME,
+            ] {
+                let (serial, actors) = crowd(10, 2000);
+                let (parallel, _) = crowd(10, 2000);
+                let mut expected =
+                    ActorRenderFrame::new(&serial, &actors, [0.0; 2], [0.0; 3], 0.37);
+                let mut actual =
+                    ActorRenderFrame::new(&parallel, &actors, [0.0; 2], [0.0; 3], 0.37);
+                expected.set_remaining_ops(budget);
+                actual.set_remaining_ops(budget);
+                let bytes = output(&mut expected, &ids);
+                actual.cached_layers(ids[0]);
+                let mut observed = vec![None; ids.len()];
+                let mut bodies: Vec<_> = ids
+                    .iter()
+                    .zip(&mut observed)
+                    .map(|(&id, output)| Body { id, output })
+                    .collect();
+                actual.sample_bodies(&mut bodies);
+                assert_eq!(actual.remaining_ops(), expected.remaining_ops());
+                for (&id, observed) in ids.iter().zip(observed) {
+                    assert_eq!(
+                        observed,
+                        expected
+                            .cached_layers(id)
+                            .map(|layers| format!("{:?}", layers.render))
+                    );
+                }
+                assert_eq!(output(&mut actual, &ids), bytes);
+                assert_eq!(parallel.frame_fallbacks(), serial.frame_fallbacks());
+            }
+        });
+    }
+}
+
 /// Independent players whose frame programs read walk, swing, variables and random draws.
 pub(super) fn crowd(count: u64, padding: usize) -> (ActorAnimationStore, HashMap<u64, TestActor>) {
     crowd_with_channel_name(count, padding, None)
@@ -451,4 +561,58 @@ fn authored_state(store: &ActorAnimationStore) -> String {
             ))
             .collect::<Vec<_>>()
     )
+}
+
+/// A render-only request keeps both moving endpoints and leaves all later layer reads on them.
+#[test]
+fn remote_tick_poses_keep_the_completed_pair_without_replaying_or_spending_budget() {
+    let (store, actors) = crowd(8, 0);
+    let mut frame = ActorRenderFrame::new(&store, &actors, [0.0; 2], [0.0; 3], 0.37);
+    let budget = frame.remaining_ops();
+    for id in 1..=8 {
+        frame.prefer_remote_player_tick(id);
+    }
+    frame.sample_ordered(&(1..=8).collect::<Vec<_>>());
+    for id in 1..=8 {
+        let rig = store.get(id).unwrap();
+        assert_ne!(rig.previous, rig.current);
+        let layers = frame.cached_layers(id).unwrap();
+        assert!(matches!(layers.render, Cow::Borrowed(_)));
+        assert_eq!(layers.render.as_ref(), rig.render);
+        assert_eq!(layers.visibility, rig.visibility);
+        assert_eq!(layers.held_item_scale, rig.held_item_scale);
+    }
+    assert_eq!(frame.remaining_ops(), budget);
+    assert_eq!(store.frame_fallbacks(), 0);
+    let mut exact = ActorRenderFrame::new(&store, &actors, [0.0; 2], [0.0; 3], 0.37);
+    let sampled = exact.cached_layers(1).unwrap().render.clone();
+    assert!(matches!(sampled, Cow::Owned(_)));
+    assert_ne!(sampled.as_ref(), store.get(1).unwrap().render);
+    exact.prefer_remote_player_tick(1);
+    assert_eq!(exact.cached_layers(1).unwrap().render, sampled);
+}
+
+#[test]
+fn tick_pose_request_leaves_local_and_pack_players_on_the_frame_sampler() {
+    let (mut store, actors) = crowd(2, 0);
+    let lifetime = store.runtime_to_lifetime[&1];
+    let state = store.rigs.get_mut(&lifetime).unwrap();
+    state
+        .render_frame
+        .as_mut()
+        .unwrap()
+        .motion
+        .context
+        .is_local_player = true;
+    let lifetime = store.runtime_to_lifetime[&2];
+    store.rigs.get_mut(&lifetime).unwrap().pack = true;
+    let mut frame = ActorRenderFrame::new(&store, &actors, [0.0; 2], [0.0; 3], 0.37);
+    frame.prefer_remote_player_tick(1);
+    frame.prefer_remote_player_tick(2);
+    assert!(matches!(
+        frame.cached_layers(1).unwrap().render,
+        Cow::Owned(_)
+    ));
+    // There is no pack catalog in this fixture. Ordinary sampling must report that absence.
+    assert!(frame.cached_layers(2).is_none());
 }

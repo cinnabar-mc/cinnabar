@@ -28,7 +28,7 @@ mod reader;
 mod recipe_book;
 mod sleep;
 mod status_rows;
-pub(super) use status_rows::capture as capture_hud_paint;
+pub(super) use status_rows::{capture as capture_hud_paint, effect_tick};
 mod windows;
 
 pub use pinned::{BOSS_TINTS, effect_icon_role};
@@ -120,6 +120,11 @@ pub struct HudFrame {
 }
 
 impl HudFrame {
+    /// Whether the HUD owns the first-person item sprites and their pitch.
+    pub(super) fn uses_item_viewmodels(&self) -> bool {
+        self.first_person && !self.hand_rig_active
+    }
+
     /// Shares the HUD binding's model visibility with capture, so hidden modes do no model work.
     pub fn paper_doll_requested(
         &self,
@@ -262,7 +267,7 @@ impl<'a> HudLayout<'a> {
             .facts
             .player_game_mode()
             .is_none_or(|mode| mode.shows_hotbar());
-        if frame.first_person && mode_allows_hotbar {
+        if frame.uses_item_viewmodels() && mode_allows_hotbar {
             self.held_items(frame)?;
         }
         Ok(())

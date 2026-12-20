@@ -122,12 +122,24 @@ impl ReuseKey {
         ),
         (alpha, aspect, java_mode, session): (f32, f32, bool, u64),
     ) -> Option<Self> {
-        // `reusable` rejects Java mode and held items, so they skip the lookup and clone.
         let hands_empty = equipment.main.is_none() && equipment.off.is_none();
-        if java_mode || !hands_empty {
+        if !hands_empty {
             return None;
         }
         let runtime_id = presentation.submission.input.identity.runtime_id;
+        if java_mode {
+            // A deselected stack can remain visible through the equip dip. Only a fully
+            // raised bare arm has a fixed Java camera transform across partial ticks.
+            let rig = stream.authority().actor_rig(runtime_id)?;
+            if !super::java::supports_pose(&rig)
+                || rig.java_equipped.is_some()
+                || rig.held_item_scale.is_some()
+                || rig.java.swing != [0.0; 2]
+                || rig.java.equip != [1.0; 2]
+            {
+                return None;
+            }
+        }
         Some(Self {
             revision: stream.authority().actor_presentation_revision(runtime_id)?,
             presentation: presentation.clone(),
@@ -151,12 +163,11 @@ impl ReuseKey {
     }
 
     /// Whether `source`, freshly built from these inputs, reads nothing that changes between
-    /// frames with an equal key: no held item or map, the bare legacy arm, a still swing and
+    /// frames with an equal key: no held item or map, a bare arm, a still swing and
     /// equip, and visibility gates independent of the frame fraction and camera.
     pub(super) fn reusable(&self, stream: &WorldStream, source: &HandSource) -> bool {
         let runtime_id = self.presentation.submission.input.identity.runtime_id;
         self.hands_empty
-            && !self.java_mode
             && source.items.iter().all(Option::is_none)
             && source.maps.paper.iter().all(Option::is_none)
             && source.body_camera.is_some()

@@ -59,6 +59,47 @@ fn actor_light_at_combines_channels_from_body_endpoints_across_sections() {
 }
 
 #[test]
+fn actor_light_matches_separate_endpoint_reads_in_negative_columns() {
+    let mut stream = fixture();
+    let mut light = SubChunkLight::uniform(3, 2, 1).unwrap();
+    light.set(LightChannel::Block, 15, 13, 14, 13).unwrap();
+    light.set(LightChannel::Sky, 15, 15, 14, 11).unwrap();
+    stream
+        .lighting
+        .store
+        .insert_resident(SubChunkKey::new(0, -1, -1, -2), light);
+    for section in [-4, 19] {
+        stream.lighting.store.insert_resident(
+            SubChunkKey::new(0, -1, section, -2),
+            SubChunkLight::uniform(9, 2, 1).unwrap(),
+        );
+    }
+    let actor = stream.authority.actor(7).unwrap();
+    let position = |y| [-0.25, y, -17.25];
+    for (feet, expected) in [
+        (-2.5, Some((13, 11))), // Different maxima in one section.
+        (-1.5, Some((3, 2))),   // Missing upper section.
+        (-17.5, Some((3, 2))),  // Missing lower section.
+        (0.5, None),
+        (15.5, None),
+        (-65.5, Some((9, 15))), // Below the overworld.
+        (319.5, Some((9, 15))), // Above the overworld.
+        (321.5, Some((0, 15))),
+    ] {
+        let feet = position(feet);
+        let (min, max) = actor.bounding_box_at(feet).unwrap();
+        let top = stream.solved_light_at(position(max[1] + light_queries::ACTOR_LIGHT_TOP_OFFSET));
+        let bottom = stream.solved_light_at(position(min[1]));
+        let separate = match (top, bottom) {
+            (Some(a), Some(b)) => Some((a.0.max(b.0), a.1.max(b.1))),
+            (a, b) => a.or(b),
+        };
+        assert_eq!(separate, expected, "{feet:?}");
+        assert_eq!(stream.actor_light_at(actor, feet), separate, "{feet:?}");
+    }
+}
+
+#[test]
 fn actor_light_at_includes_top_cell_when_body_ends_at_integer_height() {
     let mut stream = fixture();
     let mut light = SubChunkLight::uniform(0, 0, 1).unwrap();

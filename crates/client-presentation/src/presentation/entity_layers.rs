@@ -84,7 +84,11 @@ impl LayerPoseCache {
                 entry.1.clone()
             }
             _ => {
-                let converted = convert(pose);
+                let converted = if pose.is_empty() {
+                    None
+                } else {
+                    super::actors::convert_bones(pose)
+                };
                 self.converted
                     .insert(key, (Arc::clone(pose), converted.clone(), frame));
                 converted
@@ -123,21 +127,6 @@ impl LayerPoseCache {
             }
         }
     }
-}
-
-fn convert(bones: &[BoneTransform]) -> Option<Arc<[RenderBoneTransform]>> {
-    bones
-        .iter()
-        .map(|bone| {
-            RenderBoneTransform::from_model_space_scaled(
-                bone.rotation,
-                bone.translation_scale,
-                bone.axis_scale,
-            )
-        })
-        .collect::<Option<Vec<_>>>()
-        .filter(|bones| !bones.is_empty())
-        .map(Arc::from)
 }
 
 /// Packs a colour multiplier as the instance tint word; white leaves the texture untouched.
@@ -286,7 +275,6 @@ fn resolve(
     resolved: &mut Vec<ResolvedLayer>,
     player_skin: bool,
 ) {
-    resolved.clear();
     resolved.extend(
         layers
             .iter()
@@ -377,13 +365,13 @@ fn shows_a_bone(submission: &ActorRigSubmission) -> bool {
         .any(|bone| bone.translation_scale[3] != 0.0)
 }
 
-fn layered(
-    body: &ActorRigSubmission,
+/// Applies one layer to the original body or to a copy for an extra pass.
+fn apply_layer(
+    submission: &mut ActorRigSubmission,
     layer: &ResolvedLayer,
     index: usize,
     cache: &mut LayerPoseCache,
-) -> ActorRigSubmission {
-    let mut submission = body.clone();
+) {
     if index > 0 {
         submission.input.identity.layer = ACTOR_LAYER_TEXTURE_BASE + (index - 1) as u8;
     }
@@ -396,17 +384,16 @@ fn layered(
         submission.texture_layer = location.layer();
     }
     submission.material = layer.material;
-    submission.overlay_rgba8 = layer_overlay(body.overlay_rgba8, layer);
+    submission.overlay_rgba8 = layer_overlay(submission.overlay_rgba8, layer);
     submission.tint = layer.tint;
     submission.uv_anim = layer.uv_anim;
-    submission.light = layer_light(body.light, layer);
+    submission.light = layer_light(submission.light, layer);
     if !layer.hidden_bones.is_empty() {
         submission.input.previous_bones =
             cache.hide(&submission.input.previous_bones, &layer.hidden_bones);
         submission.input.current_bones =
             cache.hide(&submission.input.current_bones, &layer.hidden_bones);
     }
-    submission
 }
 
 /// Applies each entity body's selected texture layers to the batch: the first replaces the
@@ -440,6 +427,28 @@ pub fn apply_render_layers_cached<'a>(
     artwork: &ActorArtworkPages,
     cache: &mut LayerPoseCache,
 ) {
+    apply_borrowed_layers(
+        batch,
+        |id, visit| {
+            if let Some(layers) = layers_of(id) {
+                visit(&layers.render, layers.visibility);
+            }
+        },
+        artwork,
+        cache,
+    );
+}
+
+/// Visits each frame sample in draw order while its pose and persona arrays stay in the frame.
+pub(crate) fn apply_borrowed_layers(
+    batch: &mut ActorPresentationBatch,
+    mut layers_of: impl FnMut(
+        u64,
+        &mut dyn FnMut(&[RenderTextureLayer], actor_animation::RenderVisibility),
+    ),
+    artwork: &ActorArtworkPages,
+    cache: &mut LayerPoseCache,
+) {
     let mut resolved = std::mem::take(&mut cache.resolved);
     let mut extras = std::mem::take(&mut cache.extras);
     for index in 0..batch.submissions.len() {
@@ -448,25 +457,20 @@ pub fn apply_render_layers_cached<'a>(
         if identity.layer != render_model::ACTOR_LAYER_BODY {
             continue;
         }
-        let Some(layers) = layers_of(identity.runtime_id) else {
-            continue;
-        };
-        if layers.visibility.hides_body() {
+        resolved.clear();
+        let mut hidden = false;
+        let mut player_skin = false;
+        layers_of(identity.runtime_id, &mut |render, visibility| {
+            hidden = visibility.hides_body();
+            if !hidden && let Some(skin) = batch.body_render_skin(body) {
+                player_skin = skin;
+                resolve(body, render, artwork, cache, &mut resolved, skin);
+            }
+        });
+        if hidden {
             batch.submissions[index].route = render_model::ActorRigRoute::NoDraw;
             continue;
         }
-        let Some(player_skin) = batch.body_render_skin(body) else {
-            continue;
-        };
-        let pristine = body.clone();
-        resolve(
-            &pristine,
-            &layers.render,
-            artwork,
-            cache,
-            &mut resolved,
-            player_skin,
-        );
         if resolved.is_empty() {
             continue;
         }
@@ -478,11 +482,12 @@ pub fn apply_render_layers_cached<'a>(
             .iter()
             .take(MAX_TEXTURE_LAYERS - usize::from(kept_body))
             .enumerate()
+            .skip(usize::from(!kept_body))
         {
             let layer_index = layer_index + usize::from(kept_body);
-            let mut submission = layered(&pristine, layer, layer_index, cache);
-            if layer_index > 0
-                && layer_index + 1 == resolved.len() + usize::from(kept_body)
+            let mut submission = body.clone();
+            apply_layer(&mut submission, layer, layer_index, cache);
+            if layer_index + 1 == resolved.len() + usize::from(kept_body)
                 && !layer.material.raster().write_color
                 && shows_a_bone(&submission)
             {
@@ -491,10 +496,14 @@ pub fn apply_render_layers_cached<'a>(
             if let Some(location) = layer.location {
                 batch.artwork.insert(submission.input.identity, location);
             }
-            if layer_index == 0 {
-                batch.submissions[index] = submission;
-            } else {
-                extras.push(submission);
+            extras.push(submission);
+        }
+        // Extra passes inherit the pristine body. Only now can we update it in place.
+        if !kept_body {
+            let layer = &resolved[0];
+            apply_layer(&mut batch.submissions[index], layer, 0, cache);
+            if let Some(location) = layer.location {
+                batch.artwork.insert(identity, location);
             }
         }
     }

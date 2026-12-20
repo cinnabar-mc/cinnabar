@@ -264,6 +264,28 @@ fn through_terrain_depth_comparisons_keep_distance_and_frustum_culling() {
 }
 
 #[test]
+fn material_sampling_waits_for_occlusion_and_only_drains_pending_work_once() {
+    let world = world_with_frame_layer("1", false, [0.0, 0.0, -5.0], true);
+    let mut frame = world.actor_render_frame(0.5);
+    let actor = world.actor(1).unwrap();
+    let rig = world.actor_rig(1).unwrap();
+    let view = Some(overlap_view(Vec3::Y));
+    let mut drains = 0;
+    for (occluded, expected) in [(false, 0), (true, 1), (true, 1)] {
+        assert!(candidate_is_visible(
+            &rig,
+            actor,
+            0.5,
+            view,
+            Some(&mut frame),
+            |_| drains += 1,
+            |_, _| occluded,
+        ));
+        assert_eq!(drains, expected);
+    }
+}
+
+#[test]
 fn frame_selected_depth_comparisons_control_terrain_occlusion() {
     let camera = Vec3::new(0.0, 1.0, 0.0);
     let view = Some(ActorCullView {
@@ -581,7 +603,31 @@ fn replacement_geometry_can_cross_the_frustum_while_its_base_box_is_outside() {
             1,
             "resolved replacement bounds survive bounded selection"
         );
+        let combined = presentation.submission.culling_bounds;
+        assert_ne!(combined, base_bounds);
         presentation.submission.culling_bounds = base_bounds;
+        // Seeing the base must still sample the controller and include its wider geometry.
+        let centered = Some(overlap_view(Vec3::new(feet[0], 1.0, 0.0)));
+        assert!(actor_rig_submission_is_visible(
+            &presentation.submission,
+            centered
+        ));
+        let mut centered_body = presentation.clone();
+        let mut centered_frame = world.actor_render_frame(0.5);
+        assert!(admit_frame_bounds(
+            &mut centered_body,
+            &rig,
+            world.actor(1).unwrap(),
+            centered,
+            Some(&mut centered_frame)
+        ));
+        assert_eq!(centered_body.submission.culling_bounds, combined);
+        let remaining = centered_frame.remaining_ops();
+        assert_eq!(
+            centered_frame.cached_layers(1).unwrap().render[0].geometry,
+            Some(geometry)
+        );
+        assert_eq!(centered_frame.remaining_ops(), remaining);
         assert!(
             select_actor_presentations_for_view(999, false, None, [presentation], view)
                 .submissions

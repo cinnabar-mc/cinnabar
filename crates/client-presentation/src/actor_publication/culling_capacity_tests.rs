@@ -284,6 +284,7 @@ fn input() -> ActorFrameInput {
 struct Caches {
     coverage: Vec<u64>,
     occluded: bool,
+    java_mode: bool,
     poses: PoseConversions,
     java_poses: java::PoseScratch,
     native_pose: hand::NativePoseCache,
@@ -326,7 +327,7 @@ impl Caches {
                 bodies::PoseView {
                     partial_tick: alpha,
                     first_person: true,
-                    java_mode: false,
+                    java_mode: self.java_mode,
                     combat_visuals: Default::default(),
                     sampling_camera: Some(([0.0; 2], Vec3::Y.to_array())),
                     aspect: 1.0,
@@ -613,22 +614,25 @@ fn selected_persona_geometry_is_admitted_before_skin_registration() {
         let mut batch =
             select_actor_presentations(sampled.local_runtime_id, false, None, sampled.remotes);
         let mut layers = crate::presentation::skin_layers::ActorLayerCache::default();
+        let reads = std::cell::Cell::new(0);
         let _ = layers.apply(
             &mut batch,
             &artwork,
             |id| {
+                reads.set(reads.get() + 1);
                 let rig = stream.authority().actor_rig(id)?;
                 Some(emote_geometry::skin_layer_snapshot(
                     rig,
                     None,
                     None,
-                    sampled.remote_skin_layers.get(&id).map(AsRef::as_ref),
+                    sampled.remote_skin_layers.get(&id)?.as_deref(),
                 ))
             },
             &mut caches.skin_rigs,
             |geometry| geometries.push(geometry),
             |_, _| None,
         );
+        assert_eq!(reads.get(), 1, "the persona reuses its first rig lookup");
         let persona = batch
             .submissions
             .iter()
@@ -666,11 +670,42 @@ fn a_remote_player_containing_the_camera_reaches_the_draw_frame() {
 }
 
 #[test]
+fn scale_lookahead_skips_only_the_watched_lifetime_and_counts_every_rig() {
+    let (assets, _) = catalog(None, true, "Geometry.default");
+    let stream = player_world(&assets, 2, |id| skin(id, false), [0.0, 0.0, -5.0]);
+    let mut subject = stream.authority().actor_lifetime(2).unwrap();
+    let candidates = |subject| {
+        let mut count = 0;
+        let ids = bodies::body_candidates(&stream, Some(subject), &mut count)
+            .map(|rig| rig.actor.runtime_id)
+            .collect::<Vec<_>>();
+        assert_eq!(count, 3);
+        ids
+    };
+    assert_eq!(candidates(subject), [1, 3]);
+    subject.spawn_revision += 1;
+    assert_eq!(candidates(subject), [1, 2, 3]);
+}
+
+#[test]
 fn remote_body_batches_keep_serial_order_layers_and_budget() {
+    check_remote_body_batches(false);
+}
+
+#[test]
+fn java_mode_pack_players_keep_native_order_layers_and_budget() {
+    check_remote_body_batches(true);
+}
+
+/// Compares the same authored pack crowd with the native serial sampler in both modes.
+fn check_remote_body_batches(java_mode: bool) {
     let (assets, artwork) = catalog(Some("query.frame_alpha < 0.75"), true, "Geometry.default");
     let serial = player_world(&assets, 127, |id| skin(id, false), [0.0, 0.0, -5.0]);
     let parallel = player_world(&assets, 127, |id| skin(id, false), [0.0, 0.0, -5.0]);
-    let mut caches = Caches::default();
+    let mut caches = Caches {
+        java_mode,
+        ..Default::default()
+    };
     let mut conversions = PoseConversions::default();
     for alpha in [0.0, 0.25, 0.5, 0.75, 1.0, 0.25] {
         let mut frame = serial.authority().actor_render_frame(alpha);
@@ -688,7 +723,7 @@ fn remote_body_batches_keep_serial_order_layers_and_budget() {
                 &mut conversions,
             )
             .unwrap();
-            hand::NativePoseCache::apply_frame_body(&mut frame, &mut body);
+            hand::NativePoseCache::apply_frame_body(&mut frame, &mut body, &mut conversions);
             expected.push((
                 body.submission.input.identity.runtime_id,
                 body.submission.input.previous_bones,
@@ -696,6 +731,10 @@ fn remote_body_batches_keep_serial_order_layers_and_budget() {
             ));
         }
         let (mut sampled, _) = caches.sample_with_view(&parallel, &artwork, alpha, None);
+        assert!(
+            sampled.java_posed.is_empty(),
+            "authored pack poses must win"
+        );
         let actual: Vec<_> = sampled
             .remotes
             .iter()

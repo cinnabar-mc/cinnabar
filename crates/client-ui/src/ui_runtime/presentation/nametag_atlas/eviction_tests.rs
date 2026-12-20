@@ -24,7 +24,7 @@ pub(super) fn seed_cell(atlas: &mut NametagAtlas, text: Arc<str>, width: u32, he
 }
 
 /// Fills two shelves with one active and one unused cell each.
-fn full_atlas() -> NametagAtlas {
+pub(super) fn full_atlas() -> NametagAtlas {
     let mut atlas = NametagAtlas::default();
     for text in ["B", "unused 0", "C", "unused 1"] {
         seed_cell(

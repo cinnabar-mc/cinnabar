@@ -194,14 +194,15 @@ impl SemanticHud {
             &mut model.paper_doll,
             frame.paper_doll_requested(player.facts.player_game_mode(), settings),
         );
-        changed |=
-            replace(
-                &mut model.effects_visible,
-                !hide_effects
-                    && runtime.gameplay_hud().effects().iter().any(|effect| {
-                        effect.visible_at_tick(runtime.estimated_server_tick_at(clock))
-                    }),
-            );
+        let effects_visible = !hide_effects && {
+            let now_tick = super::hud_layout::effect_tick(runtime, clock);
+            runtime
+                .gameplay_hud()
+                .effects()
+                .iter()
+                .any(|effect| effect.visible_at_tick(now_tick))
+        };
+        changed |= replace(&mut model.effects_visible, effects_visible);
         changed |= replace(&mut model.spectator, !hotbar);
         changed
     }

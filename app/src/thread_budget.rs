@@ -7,16 +7,20 @@ use bevy::app::{TaskPoolOptions, TaskPoolPlugin, TaskPoolThreadAssignmentPolicy}
 mod android;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(windows)]
+mod windows;
 
 #[cfg(target_os = "android")]
 use android as frame_priority;
 #[cfg(target_os = "macos")]
 use macos as frame_priority;
+#[cfg(windows)]
+use windows as frame_priority;
 
 /// Thread counts for each shared pool on a machine with `cores` logical processors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ThreadBudget {
-    /// Transparent sorts and off-thread drops.
+    /// Actor sampling, transparent sorts, pack preparation and off-thread drops.
     pub(crate) rayon: usize,
     /// Frame systems; the main thread also runs them.
     pub(crate) compute: usize,
@@ -28,7 +32,8 @@ pub(crate) struct ThreadBudget {
 impl ThreadBudget {
     pub(crate) fn for_cores(cores: usize) -> Self {
         Self {
-            rayon: (cores / 4).clamp(1, 2),
+            // Keep one lane per four logical CPUs, including room for background work.
+            rayon: (cores / 4).clamp(1, 4),
             compute: (cores / 2).clamp(2, 4),
             async_compute: if cores > 4 { 2 } else { 1 },
             io: 1,
@@ -53,7 +58,7 @@ impl ThreadBudget {
                 io: fixed(budget.io),
                 async_compute: fixed(budget.async_compute),
                 compute: TaskPoolThreadAssignmentPolicy {
-                    #[cfg(any(target_os = "macos", target_os = "android"))]
+                    #[cfg(any(target_os = "macos", target_os = "android", windows))]
                     on_thread_spawn: Some(std::sync::Arc::new(
                         frame_priority::prepare_frame_thread,
                     )),
@@ -64,22 +69,20 @@ impl ThreadBudget {
         }
     }
 
-    /// Raises frame submission on the render executor's own thread. Android also raises the main
-    /// schedule's thread, which the platform starts at normal priority; threads either one spawns
-    /// later start at normal priority.
-    #[cfg(any(target_os = "macos", target_os = "android"))]
+    /// Apply the platform policy once on each executor's own thread.
+    #[cfg(any(target_os = "macos", target_os = "android", windows))]
     pub(crate) fn configure_frame_threads(app: &mut bevy::prelude::App) {
         use bevy::{
             ecs::schedule::common_conditions::run_once,
             prelude::IntoScheduleConfigs,
             render::{Render, RenderApp, RenderSystems},
         };
-        #[cfg(target_os = "android")]
-        app.add_systems(bevy::app::Startup, android::prepare_schedule_thread);
+        #[cfg(any(target_os = "android", windows))]
+        app.add_systems(bevy::app::Startup, frame_priority::prepare_schedule_thread);
         #[cfg(target_os = "macos")]
         let prepare_render = macos::prepare_render_thread;
-        #[cfg(target_os = "android")]
-        let prepare_render = android::prepare_schedule_thread;
+        #[cfg(any(target_os = "android", windows))]
+        let prepare_render = frame_priority::prepare_schedule_thread;
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
             render.add_systems(
                 Render,
@@ -111,7 +114,7 @@ impl ThreadBudget {
 mod tests {
     use super::*;
 
-    /// Shared pools stay small at every gate tier instead of scaling with the core count.
+    /// Leave room for streaming and cap the shared pool on large machines.
     #[test]
     fn shared_pools_are_sized_for_4_8_and_12_cores() {
         let budget = |rayon, compute, async_compute| ThreadBudget {
@@ -122,7 +125,9 @@ mod tests {
         };
         assert_eq!(ThreadBudget::for_cores(4), budget(1, 2, 1));
         assert_eq!(ThreadBudget::for_cores(8), budget(2, 4, 2));
-        assert_eq!(ThreadBudget::for_cores(12), budget(2, 4, 2));
+        assert_eq!(ThreadBudget::for_cores(12), budget(3, 4, 2));
+        assert_eq!(ThreadBudget::for_cores(16), budget(4, 4, 2));
+        assert_eq!(ThreadBudget::for_cores(64), budget(4, 4, 2));
         assert_eq!(ThreadBudget::for_cores(1), budget(1, 2, 1));
     }
 }

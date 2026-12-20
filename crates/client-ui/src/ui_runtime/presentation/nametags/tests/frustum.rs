@@ -68,8 +68,7 @@ fn newline_only_names_check_score_visibility_without_building_text() {
             actor
                 .metadata
                 .insert(METADATA_SCORE, ActorMetadataValue::String(score.into()));
-            let expected =
-                !nametag_lines(&tag_text(&actor, Arc::clone(&name), 1.0, Some(&boards))).is_empty();
+            let expected = !tag_lines(&actor, Arc::clone(&name), 1.0, Some(&boards)).is_empty();
             let (visible, allocations) =
                 test_alloc::count(|| has_nametag_lines(&actor, &name, 1.0, Some(&boards)));
             assert_eq!(visible, expected, "name bytes {bytes}, score {score:?}");

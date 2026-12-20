@@ -188,8 +188,7 @@ impl NametagTextCache {
                 return nametag_with_lines(actor, position, view, Arc::clone(&cached.lines));
             }
         }
-        let text = tag_text(actor, Arc::clone(&name), distance_squared, scoreboards);
-        let lines = nametag_lines(&text);
+        let lines = tag_lines(actor, Arc::clone(&name), distance_squared, scoreboards);
         self.entries.insert(
             key,
             CachedNametagText {
@@ -259,31 +258,53 @@ fn visible(actor: &ActorSnapshot, picked_actor: Option<u64>) -> bool {
             || picked_actor == Some(actor.runtime_id))
 }
 
-/// Appends nearby score text when the caller admits a score line.
-fn tag_text(
+/// Shares ordinary name and score lines directly, preserving the byte and line
+/// limits of the combined metadata string for multiline or oversized labels.
+fn tag_lines(
     actor: &ActorSnapshot,
     name: Arc<str>,
     distance_squared: f32,
     scoreboards: Option<&ui::ScoreboardStore>,
-) -> Arc<str> {
-    let Some(scoreboards) = scoreboards.filter(|_| distance_squared < SCORE_DISTANCE_SQUARED)
-    else {
-        return name;
-    };
+) -> Arc<[Arc<str>]> {
     // Empty synced score text is authoritative; retained objectives are only a fallback.
-    match actor.metadata.get(&METADATA_SCORE) {
-        Some(ActorMetadataValue::String(score)) if !score.is_empty() => {
-            format!("{name}\n{score}").into()
+    let score = scoreboards
+        .filter(|_| distance_squared < SCORE_DISTANCE_SQUARED)
+        .and_then(|boards| match actor.metadata.get(&METADATA_SCORE) {
+            Some(ActorMetadataValue::String(score)) => {
+                (!score.is_empty()).then(|| Arc::clone(score))
+            }
+            _ => boards
+                .below_name_for_owner(&ui::ScoreOwner::Player(actor.unique_id))
+                .or_else(|| boards.below_name_for_owner(&ui::ScoreOwner::Entity(actor.unique_id)))
+                .map(|(score, objective)| format!("{score} {objective}").into()),
+        });
+    // A glyph needs at least one byte; each additional styled span needs a code and a glyph.
+    let line_bytes = ui::UiLimits::MAX_TEXT_BYTES
+        .min(ui::MAX_GLYPHS_PER_LAYOUT)
+        .min(ui::MAX_TEXT_SPANS.saturating_mul("§aA".len()));
+    let maximum = protocol::MAX_ACTOR_METADATA_STRING_BYTES;
+    let remaining = maximum.saturating_sub(name.len() + 1);
+    let single = |text: &str, limit: usize| {
+        !text.is_empty() && text.len() <= line_bytes.min(limit) && !text.contains('\n')
+    };
+    if single(&name, maximum) {
+        match score {
+            None => return Arc::from([name]),
+            Some(score) if MAX_NAMETAG_LINES >= 2 && single(&score, remaining) => {
+                return Arc::from([name, score]);
+            }
+            _ => {}
         }
-        Some(ActorMetadataValue::String(_)) => name,
-        _ => scoreboards
-            .below_name_for_owner(&ui::ScoreOwner::Player(actor.unique_id))
-            .or_else(|| scoreboards.below_name_for_owner(&ui::ScoreOwner::Entity(actor.unique_id)))
-            .map_or_else(
-                || Arc::clone(&name),
-                |(score, objective)| format!("{name}\n{score} {objective}").into(),
-            ),
     }
+    // The intervening newline takes one byte even if the name ends in an empty line.
+    bounded_text(&name, maximum)
+        .split('\n')
+        .chain(bounded_text(score.as_deref().unwrap_or_default(), remaining).split('\n'))
+        .filter(|line| !line.is_empty())
+        .take(MAX_NAMETAG_LINES)
+        .map(|line| Arc::from(bounded_text(line, line_bytes)))
+        .collect::<Vec<_>>()
+        .into()
 }
 
 /// Checks an actor's visibility and returns its unlifted anchor and squared camera distance.
@@ -317,23 +338,6 @@ fn nametag_geometry_at_feet(
         return None;
     }
     Some((position, distance_squared))
-}
-
-/// Keeps only the nonempty line prefix that the scene and text layout can consume.
-fn nametag_lines(text: &str) -> Arc<[Arc<str>]> {
-    // A glyph needs at least one byte; each additional styled span needs a code and a glyph.
-    let line_bytes = ui::UiLimits::MAX_TEXT_BYTES
-        .min(ui::MAX_GLYPHS_PER_LAYOUT)
-        .min(ui::MAX_TEXT_SPANS.saturating_mul("§aA".len()));
-    // A tag holds several formatted lines, so it is bounded as the metadata string it came from
-    // rather than as one line of presented text.
-    bounded_text(text, protocol::MAX_ACTOR_METADATA_STRING_BYTES)
-        .split('\n')
-        .filter(|line| !line.is_empty())
-        .take(MAX_NAMETAG_LINES)
-        .map(|line| Arc::from(bounded_text(line, line_bytes)))
-        .collect::<Vec<_>>()
-        .into()
 }
 
 /// Adds current actor presentation facts to a retained set of nonempty tag lines.
@@ -393,8 +397,8 @@ pub fn extract_nametag_at_feet(
     }
     let (position, distance_squared) =
         nametag_geometry_at_feet(actor, view.camera_position, picked_actor, feet)?;
-    let text = tag_text(actor, name, distance_squared, scoreboards);
-    nametag_with_lines(actor, position, view, nametag_lines(&text))
+    let lines = tag_lines(actor, name, distance_squared, scoreboards);
+    nametag_with_lines(actor, position, view, lines)
 }
 
 /// Rejects newline-only names before selection, while allowing a visible appended score.
@@ -540,43 +544,29 @@ pub fn build_nametag_scene<'p>(
     });
     let mut available_records = MAX_NAMETAG_RECORDS;
     // Any deferred atlas rebuild must finish before this frame captures its first cell UVs.
-    let requested: Vec<_> = ordered
-        .iter()
-        .flat_map(|anchor| {
-            let badge_records = usize::from(anchor.cinnabar_badge) * text_cost;
-            let counter_records = anchor
-                .annotation
-                .as_ref()
-                .map_or(0, |spans| annotation::record_budget(spans, style));
-            let count = anchor
-                .lines
-                .len()
-                .min(available_records.saturating_sub(badge_records + counter_records) / line_cost);
-            available_records -=
-                count * line_cost + usize::from(count != 0) * (badge_records + counter_records);
-            anchor.lines.iter().take(count).chain(
-                anchor
-                    .annotation
-                    .as_ref()
-                    .filter(|_| count != 0)
-                    .into_iter()
-                    .flat_map(|spans| annotation::texts(spans)),
-            )
-        })
-        .cloned()
-        .collect();
-    atlas.prepare_frame(
-        &requested,
-        ordered.iter().any(|anchor| anchor.cinnabar_badge),
-        font,
-        layouts,
-        pages,
-    );
-    let badge = ordered
-        .iter()
-        .any(|anchor| anchor.cinnabar_badge)
-        .then(|| atlas.badge())
-        .flatten();
+    let mut requested: Vec<&Arc<str>> = Vec::with_capacity(ordered.len());
+    for anchor in &ordered {
+        let badge_records = usize::from(anchor.cinnabar_badge) * text_cost;
+        let counter_records = anchor
+            .annotation
+            .as_ref()
+            .map_or(0, |spans| annotation::record_budget(spans, style));
+        let count = anchor
+            .lines
+            .len()
+            .min(available_records.saturating_sub(badge_records + counter_records) / line_cost);
+        if count == 0 {
+            continue;
+        }
+        available_records -= count * line_cost + badge_records + counter_records;
+        requested.extend(anchor.lines.iter().take(count));
+        if let Some(spans) = &anchor.annotation {
+            requested.extend(annotation::texts(spans));
+        }
+    }
+    let needs_badge = ordered.iter().any(|anchor| anchor.cinnabar_badge);
+    atlas.prepare_frame(requested.iter().copied(), needs_badge, font, layouts, pages);
+    let badge = needs_badge.then(|| atlas.badge()).flatten();
     let side = NAMETAG_ATLAS_SIDE as f32;
     let texels = FONT_DESIGN_PIXEL_TEXELS as f32;
     let mut records = Vec::with_capacity(MAX_NAMETAG_RECORDS - available_records);

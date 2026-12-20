@@ -30,6 +30,13 @@ impl ActorEquipmentInput {
     }
 }
 
+/// Shares the drawable-stack gate between full equipment and identifier-only pose queries.
+fn worn_identifier(item: &CanonicalItemStack) -> Option<&std::sync::Arc<str>> {
+    item.identifier
+        .as_ref()
+        .filter(|_| !item.identity.is_empty())
+}
+
 /// A drawable worn item, or `None` for an empty or unresolved stack.
 pub(super) fn worn_item(
     item: &CanonicalItemStack,
@@ -37,9 +44,7 @@ pub(super) fn worn_item(
     use_facts: client_world::EffectiveItemUse,
     fishing_rod_cast: bool,
 ) -> Option<WornItem> {
-    if item.identity.is_empty() {
-        return None;
-    }
+    let identifier = worn_identifier(item)?;
     Some(WornItem {
         trim: item.trim.clone(),
         map_id: item.map_id,
@@ -50,24 +55,16 @@ pub(super) fn worn_item(
             .map(|_| item.charged_projectile_role),
         use_facts,
         grip: item.grip,
-        identifier: item.identifier.clone()?,
-        metadata: if fishing_rod_cast && item.identifier.as_deref() == Some(FISHING_ROD_IDENTIFIER)
-        {
+        identifier: std::sync::Arc::clone(identifier),
+        metadata: if fishing_rod_cast && identifier.as_ref() == FISHING_ROD_IDENTIFIER {
             FISHING_ROD_CAST_METADATA
         } else {
             item.identity.metadata
         },
         damage: item.damage,
         kind: match item.visual {
-            ItemVisualRoute::Compiled(_) => HeldKind::Sprite,
             ItemVisualRoute::BlockItem(visual) => HeldKind::Block(visual.0),
-            _ => {
-                if item.identifier.is_some() {
-                    HeldKind::Sprite
-                } else {
-                    HeldKind::Other
-                }
-            }
+            _ => HeldKind::Sprite,
         },
         dye_rgb,
         enchanted: item.enchanted,
@@ -106,25 +103,72 @@ fn retained_block_kind(stream: &WorldStream, identifier: &str, block_runtime_id:
     }
 }
 
+/// Preserves the armor dye and leaves hand-only use and casting facts unset.
+fn armor_piece(stream: &WorldStream, piece: &client_world::ActorArmorPiece) -> Option<WornItem> {
+    stream_worn_item(
+        stream,
+        &piece.item,
+        piece.dye_rgb,
+        Default::default(),
+        false,
+    )
+}
+
 fn armor_slots(stream: &WorldStream, armor: Option<&ActorArmorSnapshot>) -> [Option<WornItem>; 4] {
     let Some(armor) = armor else {
         return [None, None, None, None];
     };
-    [
-        &armor.helmet,
-        &armor.chestplate,
-        &armor.leggings,
-        &armor.boots,
-    ]
-    .map(|piece| {
-        stream_worn_item(
-            stream,
-            &piece.item,
-            piece.dye_rgb,
-            Default::default(),
-            false,
-        )
-    })
+    let pieces = armor.pieces();
+    std::array::from_fn(|index| armor_piece(stream, pieces[index]))
+}
+
+/// Resolves only the replicated slot needing a second raster pass. A plain stack
+/// needs neither its block palette lookup nor any of its owner's other items.
+pub(crate) fn remote_decoration(
+    stream: &WorldStream,
+    runtime_id: u64,
+    layer: u8,
+) -> Option<WornItem> {
+    let plain = |item: &CanonicalItemStack| item.trim.is_none() && item.shield_pattern.is_none();
+    let hand = match layer {
+        super::LAYER_MAIN_HAND => ActorHandedness::Right,
+        super::LAYER_OFF_HAND => ActorHandedness::Left,
+        _ => {
+            let slot = super::armor_slot_index(layer)?;
+            let piece = stream.authority().actor_armor(runtime_id)?.pieces()[slot];
+            if plain(&piece.item) {
+                return None;
+            }
+            return armor_piece(stream, piece);
+        }
+    };
+    let item = &stream
+        .authority()
+        .actor_equipment_in_hand(runtime_id, hand)?
+        .item;
+    if plain(item) {
+        return None;
+    }
+    remote_held(stream, item, runtime_id)
+}
+
+/// Resolves a replicated hand with the active registry and cast texture.
+fn remote_held(
+    stream: &WorldStream,
+    item: &CanonicalItemStack,
+    runtime_id: u64,
+) -> Option<WornItem> {
+    let cast = worn_identifier(item)?.as_ref() == FISHING_ROD_IDENTIFIER
+        && fishing_rod_cast(stream, runtime_id);
+    stream_worn_item(
+        stream,
+        item,
+        None,
+        stream
+            .authority()
+            .item_use_profile(item.identity.network_id),
+        cast,
+    )
 }
 
 /// Selects cast artwork while the actor owns a tracked hook.
@@ -135,47 +179,79 @@ fn fishing_rod_cast(stream: &WorldStream, runtime_id: u64) -> bool {
         .is_some_and(|actor| stream.authority().has_fishing_hook(actor.unique_id))
 }
 
+/// Borrows the hand identifier that `remote_input` would select without resolving its artwork.
+pub(crate) fn remote_hand_identifier(
+    stream: &WorldStream,
+    runtime_id: u64,
+    hand: ActorHandedness,
+) -> Option<&str> {
+    let held = stream
+        .authority()
+        .actor_equipment_in_hand(runtime_id, hand)?;
+    worn_identifier(&held.item).map(AsRef::as_ref)
+}
+
+/// Borrows one set of slots for both the empty-equipment check and the actual draw.
+pub(crate) struct RemoteEquipment<'a> {
+    stream: &'a WorldStream,
+    id: u64,
+    main: Option<&'a CanonicalItemStack>,
+    off: Option<&'a CanonicalItemStack>,
+    armor: Option<&'a ActorArmorSnapshot>,
+}
+
+impl<'a> RemoteEquipment<'a> {
+    /// Defers palette and use-profile resolution until the slots are drawn.
+    pub(crate) fn new(stream: &'a WorldStream, id: u64) -> Self {
+        let held = |hand| {
+            stream
+                .authority()
+                .actor_equipment_in_hand(id, hand)
+                .map(|slot| &slot.item)
+        };
+        Self {
+            stream,
+            id,
+            main: held(ActorHandedness::Right),
+            off: held(ActorHandedness::Left),
+            armor: stream.authority().actor_armor(id),
+        }
+    }
+
+    /// Includes body equipment as well as humanoid armor and both hands.
+    pub(crate) fn drawable(&self) -> bool {
+        self.main.and_then(worn_identifier).is_some()
+            || self.off.and_then(worn_identifier).is_some()
+            || self.armor.is_some_and(|armor| {
+                armor
+                    .pieces()
+                    .iter()
+                    .any(|piece| worn_identifier(&piece.item).is_some())
+            })
+    }
+
+    /// Resolves the borrowed slots against their original owner's current registry and pose.
+    pub(crate) fn input(self) -> ActorEquipmentInput {
+        let held = |item| remote_held(self.stream, item, self.id);
+        let actor = self.stream.authority().actor(self.id);
+        ActorEquipmentInput {
+            is_local_player: false,
+            main: self.main.and_then(held),
+            off: self.off.and_then(held),
+            armor: armor_slots(self.stream, self.armor),
+            body: self
+                .armor
+                .and_then(|armor| armor_piece(self.stream, &armor.body)),
+            sneaking: actor.is_some_and(|actor| actor.is_sneaking()),
+            sleeping: actor.is_some_and(|actor| actor.is_sleeping()),
+            java: None,
+        }
+    }
+}
+
 /// A remote actor's equipment from its replicated equipment and armor events.
 pub fn remote_input(stream: &WorldStream, runtime_id: u64) -> ActorEquipmentInput {
-    let fishing_rod_cast = fishing_rod_cast(stream, runtime_id);
-    let held = |hand| {
-        stream
-            .authority()
-            .actor_equipment_in_hand(runtime_id, hand)
-            .and_then(|equipment| {
-                stream_worn_item(
-                    stream,
-                    &equipment.item,
-                    None,
-                    stream
-                        .authority()
-                        .item_use_profile(equipment.item.identity.network_id),
-                    fishing_rod_cast,
-                )
-            })
-    };
-    let actor = stream.authority().actor(runtime_id);
-    ActorEquipmentInput {
-        is_local_player: false,
-        main: held(ActorHandedness::Right),
-        off: held(ActorHandedness::Left),
-        armor: armor_slots(stream, stream.authority().actor_armor(runtime_id)),
-        body: stream
-            .authority()
-            .actor_armor(runtime_id)
-            .and_then(|armor| {
-                stream_worn_item(
-                    stream,
-                    &armor.body.item,
-                    armor.body.dye_rgb,
-                    Default::default(),
-                    false,
-                )
-            }),
-        sneaking: actor.is_some_and(|actor| actor.is_sneaking()),
-        sleeping: actor.is_some_and(|actor| actor.is_sleeping()),
-        java: None,
-    }
+    RemoteEquipment::new(stream, runtime_id).input()
 }
 
 /// Everything [`local_input`] reads besides the stacks: the registry and asset generations that
@@ -729,6 +805,7 @@ mod body_tests {
                 )
                 .unwrap();
             let input = remote_input(&stream, 2);
+            assert_eq!(RemoteEquipment::new(&stream, 2).drawable(), equipped);
             assert_eq!(
                 input.body.as_ref().map(|item| item.identifier.as_ref()),
                 equipped.then_some(entry.identifier.as_ref())
@@ -839,6 +916,56 @@ mod body_tests {
             )
             .unwrap();
         remote_input(stream, 2).main.map(|item| item.kind)
+    }
+
+    /// The pose and occlusion paths agree with full equipment for an empty or occupied hand.
+    #[test]
+    fn borrowed_equipment_queries_match_published_hands() {
+        for hand in [ActorHandedness::Right, ActorHandedness::Left] {
+            let (mut stream, network_id) =
+                stream_with_block_item("minecraft:stone", ItemVisualRoute::Missing);
+            for (sequence, occupied) in [(2, true), (3, false)] {
+                stream
+                    .submit(
+                        sequence,
+                        WorldEvent::Equipment(protocol::EquipmentEvent {
+                            actor_runtime_id: 2,
+                            stack: if occupied {
+                                NetworkItemStack {
+                                    network_id,
+                                    count: 1,
+                                    ..Default::default()
+                                }
+                            } else {
+                                NetworkItemStack::empty()
+                            },
+                            inventory_slot: 0,
+                            selected_slot: 0,
+                            window_id: if hand == ActorHandedness::Left {
+                                protocol::OFFHAND_WINDOW_ID.try_into().unwrap()
+                            } else {
+                                0
+                            },
+                            handedness: Some(hand),
+                        }),
+                    )
+                    .unwrap();
+                let input = remote_input(&stream, 2);
+                assert_eq!(RemoteEquipment::new(&stream, 2).drawable(), occupied);
+                for layer in [super::super::LAYER_MAIN_HAND, super::super::LAYER_OFF_HAND] {
+                    assert!(remote_decoration(&stream, 2, layer).is_none());
+                }
+                for (side, item) in [
+                    (ActorHandedness::Right, input.main),
+                    (ActorHandedness::Left, input.off),
+                ] {
+                    assert_eq!(
+                        remote_hand_identifier(&stream, 2, side),
+                        item.as_ref().map(|item| item.identifier.as_ref())
+                    );
+                }
+            }
+        }
     }
 
     /// Vanilla builds a stack with a block runtime id from that palette block, ignoring its aux

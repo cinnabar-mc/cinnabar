@@ -1,6 +1,61 @@
 //! Bounded read-only sampling of an actor's rendered layers and owner properties.
 use super::*;
 
+impl ActorRigState {
+    /// Borrows the last completed controller outputs and their tick-owned pose endpoints.
+    fn completed_layers(&self) -> ActorRenderLayers<'_> {
+        ActorRenderLayers {
+            render: Cow::Borrowed(self.render.as_slice()),
+            visibility: self.visibility,
+            skin: Cow::Borrowed(self.skin_layers.as_slice()),
+            held_item_scale: self.held_item_scale,
+            head_rotation: self.head_rotation,
+        }
+    }
+}
+
+impl ActorRenderFrame<'_> {
+    /// Lets an ordinary remote player's body and equipment share the two completed tick poses.
+    /// An earlier admission sample wins. Pack controllers and local poses stay frame accurate.
+    pub fn prefer_remote_player_tick(&mut self, runtime_id: u64) {
+        let Some(actor) = self.actors.animated_actor(runtime_id) else {
+            return;
+        };
+        let Some(state) = self
+            .store
+            .runtime_to_lifetime
+            .get(&runtime_id)
+            .filter(|lifetime| lifetime.spawn_revision == actor.spawn_revision())
+            .and_then(|lifetime| self.store.rigs.get(lifetime))
+        else {
+            return;
+        };
+        if state.pack
+            || !state.initialized
+            || state.reset_pending
+            || !matches!(actor.kind(), ActorKind::Player { .. })
+            || !state.skin_layers.is_empty()
+            || state.may_use_occlusion_bypass_material
+        {
+            return;
+        }
+        let Some(frame) = &state.render_frame else {
+            return;
+        };
+        let context = &frame.motion.context;
+        if context.is_local
+            || context.is_local_player
+            || context.is_local_first_person
+            || frame.samples_rig_scale(actor)
+        {
+            return;
+        }
+        self.sampled_layers
+            .entry(runtime_id)
+            .or_insert_with(|| Some(state.completed_layers()));
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Request {
     Layers,
@@ -50,17 +105,10 @@ impl ActorAnimationStore {
         if lifetime.spawn_revision != actor.spawn_revision() {
             return None;
         }
-        let completed = || ActorRenderLayers {
-            render: Cow::Borrowed(state.render.as_slice()),
-            visibility: state.visibility,
-            skin: Cow::Borrowed(state.skin_layers.as_slice()),
-            held_item_scale: state.held_item_scale,
-            head_rotation: state.head_rotation,
-        };
         let fallback = || {
             self.frame_fallbacks
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            completed()
+            state.completed_layers()
         };
         let Some(frame) = state.render_frame.as_ref().filter(|frame| {
             (partial_tick > 0.0
@@ -77,7 +125,7 @@ impl ActorAnimationStore {
                     || frame.samples_rig_scale(actor))
                 && !state.reset_pending
         }) else {
-            return Some(completed());
+            return Some(state.completed_layers());
         };
         if *remaining_ops == 0 {
             return Some(fallback());
@@ -106,14 +154,24 @@ impl ActorAnimationStore {
         let walk_changed = frame.needs_walk_sampling() || local_walk;
         let motion_changed = swell_changed || rotation_changed || walk_changed;
         if !state.samples_render_frames && !swing_changed && !motion_changed {
-            return Some(completed());
+            return Some(state.completed_layers());
         }
-        let camera_inputs_changed = std::iter::once(&frame.motion)
-            .chain(frame.previous_motion.iter())
-            .any(|motion| {
-                camera_rotation != motion.context.camera_rotation
-                    || camera_position != motion.context.camera_position
-            });
+        // Spear variables also request frame sampling. Only a camera query needs the
+        // live view replayed through the tick pair. Persona controllers can be added
+        // after the motion plan was built, so keep their full replay.
+        let mut motions = std::iter::once(&frame.motion).chain(frame.previous_motion.iter());
+        let camera_inputs_changed = motions.clone().any(|motion| {
+            camera_rotation != motion.context.camera_rotation
+                || camera_position != motion.context.camera_position
+        }) && (state.pack
+            || !matches!(actor.kind(), ActorKind::Player { .. })
+            || motions.any(|motion| {
+                motion.context.is_local
+                    || motion.context.is_local_player
+                    || motion.context.is_local_first_person
+                    || motion.sampling.as_ref().is_none_or(|plan| plan.uses_camera)
+            })
+            || skin_layers::blink_controller(assets, state).is_some());
         let pose_inputs_changed = camera_inputs_changed
             || rotation_changed
             || walk_changed
@@ -188,7 +246,7 @@ impl ActorAnimationStore {
         {
             return Some(ActorRenderLayers {
                 visibility,
-                ..completed()
+                ..state.completed_layers()
             });
         }
         let mut scratch = frame.cache.lock().unwrap();
@@ -723,6 +781,13 @@ impl ActorAnimationStore {
         let complete = skin.is_ok();
         let skin = skin.unwrap_or(Cow::Borrowed(state.skin_layers.as_slice()));
         if complete && let Some(retained) = retained {
+            // A tick-owned selection can carry camera-dependent weights without executing
+            // their queries again on this frame. Either endpoint can supply such a weight.
+            let reused_selection = sampled_clips.is_none()
+                && endpoints.as_ref().is_none_or(|(previous, current)| {
+                    matches!(previous.clips, Cow::Borrowed(_))
+                        || matches!(current.clips, Cow::Borrowed(_))
+                });
             retained.store(
                 &layers,
                 visibility,
@@ -732,7 +797,7 @@ impl ActorAnimationStore {
                 },
                 held_item_scale,
                 head_rotation,
-                camera_read.get(),
+                camera_read.get() || (frame.samples_camera_poses && reused_selection),
             );
         }
         Some(ActorRenderLayers {

@@ -35,7 +35,7 @@ pub fn render_prepared_ui(
     presentation
         .nametag_atlas
         .set_animation_seed(prepared.now_millis);
-    let inputs = super::reuse::CapturedInputs::of(&prepared);
+    let inputs = super::reuse::CapturedInputs::of(&prepared, &presentation.hud_frame);
     let repeats = presentation.frame_reuse != super::reuse::FrameReuse::Off
         && inputs_unchanged
         && presentation.repeats_frame(&inputs, prepared.now_millis);
@@ -121,7 +121,7 @@ fn publish_item_viewmodels(
     presentation: &mut UiPresentationRuntime,
     (held, offhand): (Option<IconRef>, Option<IconRef>),
 ) {
-    if presentation.hud_frame.hand_rig_active || !presentation.hud_frame.first_person {
+    if !presentation.hud_frame.uses_item_viewmodels() {
         presentation.hud_frame.held_item_icon = None;
         presentation.hud_frame.offhand_viewmodel_icon = None;
         return;

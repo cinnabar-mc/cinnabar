@@ -220,7 +220,8 @@ fn enhanced_lobby_replay_on_native_gpu() {
                         &mut layouts,
                         &mut atlas,
                         &|page| nametag_atlas::font_page(&font, page),
-                    ),
+                    )
+                    .into(),
                 ));
         }
         app.update();

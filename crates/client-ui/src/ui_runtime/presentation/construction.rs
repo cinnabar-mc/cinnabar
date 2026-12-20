@@ -102,6 +102,7 @@ impl UiPresentationRuntime {
             last_hud_diagnostics: Default::default(),
             nametag_anchors: Vec::new(),
             nametag_local_actor: None,
+            published_nametags: None,
             nametag_atlas: nametag_atlas::NametagAtlas::default(),
             nametag_bounds: Default::default(),
             primitive_text: primitive_shapes::PrimitiveTextRasterizer::default(),

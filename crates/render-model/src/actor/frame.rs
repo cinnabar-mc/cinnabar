@@ -616,16 +616,6 @@ impl ActorRigFrameBuilder {
                 .then(a.cmp(&b))
         });
         order.dedup_by_key(|index| key(&ordered[*index as usize]));
-        self.admit_staged(
-            order
-                .iter()
-                .map(|&index| &ordered[index as usize])
-                .filter(|submission| {
-                    eligibility::validate_input(submission).is_ok()
-                        && actor_rig_submission_is_visible(submission, view)
-                }),
-            frame_generation,
-        );
         let mut instances = std::mem::take(&mut scratch.instances);
         let mut previous_bones = std::mem::take(&mut scratch.previous_bones);
         let mut current_bones = std::mem::take(&mut scratch.current_bones);
@@ -644,21 +634,10 @@ impl ActorRigFrameBuilder {
         // ascending order so a coplanar overlay draws after the layers beneath it.
         let mut draw_order = std::mem::take(&mut scratch.draw_order);
         draw_order.clear();
-        draw_order.extend(order.iter().enumerate().map(|(rank, &index)| {
+        for (rank, &index) in order.iter().enumerate() {
             let submission = &ordered[index as usize];
             let identity = submission.input.identity;
-            DrawKey {
-                layer: identity.layer,
-                page: page_of(&identity, locations[index as usize]),
-                rig: submission.input.rig,
-                rank: rank as u32,
-                index,
-            }
-        }));
-        draw_order.sort_unstable_by_key(|draw| (draw.layer, draw.page, draw.rig, draw.rank));
-        for draw in &draw_order {
-            let submission = &ordered[draw.index as usize];
-            let location = locations[draw.index as usize];
+            let page = page_of(&identity, locations[index as usize]);
             if let Err(error) = eligibility::validate_input(submission) {
                 error.count(&mut rejects);
                 continue;
@@ -666,6 +645,23 @@ impl ActorRigFrameBuilder {
             if !actor_rig_submission_is_visible(submission, view) {
                 continue;
             }
+            draw_order.push(DrawKey {
+                layer: identity.layer,
+                page,
+                rig: submission.input.rig,
+                rank: rank as u32,
+                index,
+            });
+        }
+        // Staging uses the same visible draws, still in identity order before page sorting.
+        self.admit_staged(
+            draw_order.iter().map(|draw| &ordered[draw.index as usize]),
+            frame_generation,
+        );
+        draw_order.sort_unstable_by_key(|draw| (draw.layer, draw.page, draw.rig, draw.rank));
+        for draw in &draw_order {
+            let submission = &ordered[draw.index as usize];
+            let location = locations[draw.index as usize];
             if instances.len() == MAX_ACTOR_RENDER_INSTANCES {
                 rejects.actor_capacity = rejects.actor_capacity.saturating_add(1);
                 continue;
@@ -851,38 +847,33 @@ pub fn actor_bounds_are_visible(
     let Some(view) = view.filter(ActorCullView::is_valid) else {
         return true;
     };
-    let feet = Vec3::from_array(feet);
-    if !view.contains_distance(feet.to_array()) {
+    if !view.contains_distance(feet) {
         return false;
     }
-    let (low, high) = bounds.at(feet.to_array(), scale);
+    let (low, high) = bounds.at(feet, scale);
     // A box containing the eye must survive even when its forward face is before the near plane.
     if (0..3).all(|axis| {
         low[axis] <= view.camera_position[axis] && view.camera_position[axis] <= high[axis]
     }) {
         return true;
     }
-    let corners: [Vec4; 8] = std::array::from_fn(|index| {
-        let point = Vec3::from_array(std::array::from_fn(|axis| {
-            if index & (1 << axis) == 0 {
-                low[axis]
-            } else {
-                high[axis]
-            }
-        }));
-        view.clip_from_world * point.extend(1.0)
-    });
-    !outside_clip_plane(&corners, |clip| clip.x < -clip.w)
-        && !outside_clip_plane(&corners, |clip| clip.x > clip.w)
-        && !outside_clip_plane(&corners, |clip| clip.y < -clip.w)
-        && !outside_clip_plane(&corners, |clip| clip.y > clip.w)
-        && !outside_clip_plane(&corners, |clip| clip.z < 0.0)
-        && !outside_clip_plane(&corners, |clip| clip.z > clip.w)
-        && !outside_clip_plane(&corners, |clip| clip.w <= 0.0)
+    intersects_clip((0_usize..8).map(|i| {
+        let point = std::array::from_fn(|axis| [low[axis], high[axis]][(i >> axis) & 1]);
+        view.clip_from_world * Vec3::from_array(point).extend(1.0)
+    }))
 }
 
-fn outside_clip_plane(corners: &[Vec4; 8], outside: impl Fn(&Vec4) -> bool) -> bool {
-    corners.iter().all(outside)
+/// The box survives as soon as no plane excludes every corner examined so far.
+fn intersects_clip(mut corners: impl Iterator<Item = Vec4>) -> bool {
+    let mut outside = u32::MAX;
+    corners.any(|clip| {
+        // The xyz lanes test lower and upper planes. Use the spare w bit for nonpositive w.
+        let lower = Vec4::new(-clip.w, -clip.w, 0.0, clip.w);
+        outside &= clip.cmplt(lower).bitmask()
+            | (u32::from(clip.w <= 0.0) << 3)
+            | (clip.cmpgt(Vec4::splat(clip.w)).bitmask() << 4);
+        outside == 0
+    })
 }
 
 /// Builds finite affine rows, rejecting invalid inputs and overflow during composition.

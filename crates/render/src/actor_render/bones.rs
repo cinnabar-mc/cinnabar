@@ -5,7 +5,7 @@ use render_model::{
     ActorDrawManifestEntry, ActorGpuInstance, ActorRigRenderFrame, ActorRigRoute, EntityRigId,
     MAX_ACTOR_RENDER_INSTANCES, MAX_RENDER_BONES_PER_ACTOR,
 };
-use std::{collections::BTreeMap, ops::Range, sync::Arc};
+use std::{ops::Range, sync::Arc};
 
 type Matrix = [[f32; 4]; 3];
 /// Shares the endpoint allocation on devices that can bind only four actor storage buffers.
@@ -87,15 +87,26 @@ impl Scratch {
 
 /// One actor layer's allocation, independent of ingress, frame and draw order.
 struct Slot {
+    key: Key,
     range: Range<usize>,
     reset: u64,
     route: ActorRigRoute,
 }
 
+impl Slot {
+    /// A reset or route switch requires refreshing both endpoints even if their bytes match.
+    fn needs_refresh(&self, entry: &ActorDrawManifestEntry) -> bool {
+        self.range.len() != entry.bone_count as usize
+            || self.reset != entry.reset_generation
+            || self.route != entry.route
+    }
+}
+
 /// A single bounded mirror of the two GPU endpoint buffers, with no frame history.
 #[derive(Default)]
 pub(super) struct BoneResidency {
-    slots: BTreeMap<Key, Slot>,
+    /// Last accepted ownership in draw order. Only a layout change needs a keyed lookup.
+    slots: render_model::FrameScratch<Slot>,
     previous: Box<[Matrix]>,
     current: Box<[Matrix]>,
     geometry: Option<u64>,
@@ -130,6 +141,7 @@ impl BoneResidency {
     pub fn begin_frame(&mut self) {
         if !std::mem::take(&mut self.prepared) {
             self.scratch.discard_frame();
+            self.slots.finish_frame();
         }
     }
 
@@ -139,43 +151,42 @@ impl BoneResidency {
         self.geometry = None;
     }
 
-    /// Validates and prepares one complete publication; skipped frames need no delta replay.
-    /// The caller must enqueue every returned write before installing or drawing this frame.
-    pub fn prepare(
-        &mut self,
-        frame: &ActorRigRenderFrame,
-        edit: impl FnOnce(&mut [ActorGpuInstance]),
-    ) -> Option<BoneFrame> {
-        self.prepared = true;
-        if !validated_keys(frame, &mut self.scratch.keys) {
-            self.clear();
-            self.scratch.discard_frame();
-            return None;
-        }
+    /// Reuses exact ordered ownership or assigns the changed live set, reporting compaction.
+    fn place(&mut self, frame: &ActorRigRenderFrame) -> Option<bool> {
         if self.geometry != Some(frame.geometry_revision) {
             self.clear();
         }
         self.geometry = Some(frame.geometry_revision);
-        self.slots
-            .retain(|key, _| self.scratch.keys.binary_search(key).is_ok());
         let assignments = &mut self.scratch.assignments;
         assignments.clear();
+        let keys = &mut self.scratch.keys;
+        keys.clear();
+        self.scratch.occupied.clear();
+        self.scratch.holes.clear();
+        if validate_layout(frame, &self.slots)? {
+            return Some(false);
+        }
+        keys.extend(frame.manifest.iter().map(key));
+        keys.sort_unstable();
+        if keys.windows(2).any(|pair| pair[0] == pair[1]) {
+            return None;
+        }
+        self.slots.sort_unstable_by_key(|slot| slot.key);
         for entry in frame.manifest.iter() {
-            let old = self.slots.get(&key(entry));
+            let old = self
+                .slots
+                .binary_search_by_key(&key(entry), |slot| slot.key)
+                .ok()
+                .map(|index| &self.slots[index]);
             let count = entry.bone_count as usize;
             let range = old
                 .filter(|slot| slot.range.len() == count)
                 .map(|slot| slot.range.clone());
-            let dirty = old.is_none_or(|slot| {
-                slot.reset != entry.reset_generation
-                    || slot.route != entry.route
-                    || slot.range.len() != count
-            });
+            let dirty = old.is_none_or(|slot| slot.needs_refresh(entry));
             assignments.push((range, dirty));
         }
         // Only this frame's survivors reserve space. Departed actors cannot cause admission loss.
         let occupied = &mut self.scratch.occupied;
-        occupied.clear();
         occupied.extend(assignments.iter().filter_map(|(range, _)| range.clone()));
         let holes = &mut self.scratch.holes;
         free_ranges(occupied, MAX_ACTOR_POSE_BONES, holes);
@@ -203,13 +214,41 @@ impl BoneResidency {
                 next = end;
             }
         }
-        let high = assignments
-            .iter()
-            .filter_map(|(range, _)| range.as_ref().map(|r| r.end))
-            .max()
-            .unwrap_or(0);
+        self.slots.clear();
+        let mut high = 0;
+        for (entry, (range, _)) in frame.manifest.iter().zip(assignments.iter()) {
+            let range = range
+                .clone()
+                .expect("validated live set fits after compaction");
+            high = high.max(range.end);
+            self.slots.push(Slot {
+                key: key(entry),
+                range,
+                reset: entry.reset_generation,
+                route: entry.route,
+            });
+        }
         grow(&mut self.previous, high);
         grow(&mut self.current, high);
+        Some(compact)
+    }
+
+    /// Validates and prepares one complete publication; skipped frames need no delta replay.
+    /// The caller must enqueue every returned write before installing or drawing this frame.
+    pub fn prepare(
+        &mut self,
+        frame: &ActorRigRenderFrame,
+        edit: impl FnOnce(&mut [ActorGpuInstance]),
+    ) -> Option<BoneFrame> {
+        self.prepared = true;
+        let Some(_compact) = self.place(frame) else {
+            self.clear();
+            self.slots.finish_frame();
+            self.scratch.discard_frame();
+            return None;
+        };
+        self.slots.finish_frame();
+        let assignments = &self.scratch.assignments;
         let mut previous = std::mem::take(&mut self.scratch.previous);
         previous.clear();
         let mut current = std::mem::take(&mut self.scratch.current);
@@ -219,31 +258,28 @@ impl BoneResidency {
             .instances
             .publish_with(&frame.instances, |projected| {
                 edit(projected);
-                for (index, (range, _)) in assignments.iter().enumerate() {
-                    let base = range
-                        .as_ref()
-                        .expect("validated live set fits after compaction")
-                        .start as u32;
-                    projected[index].previous_bone_base = base;
-                    projected[index].current_bone_base = base;
+                for (instance, slot) in projected.iter_mut().zip(self.slots.iter()) {
+                    let base = slot.range.start as u32;
+                    instance.previous_bone_base = base;
+                    instance.current_bone_base = base;
                 }
             });
         let manifest = self
             .scratch
             .manifest
             .publish_with(&frame.manifest, |manifest| {
-                for (index, (range, force)) in assignments.iter().enumerate() {
-                    let range = range
-                        .clone()
-                        .expect("validated live set fits after compaction");
-                    let entry = &mut manifest[index];
+                for (index, (entry, slot)) in manifest.iter_mut().zip(self.slots.iter()).enumerate()
+                {
+                    // Unchanged layouts skip reassignment and only need the byte checks.
+                    let force = assignments.get(index).is_some_and(|(_, dirty)| *dirty);
+                    let range = &slot.range;
                     let count = entry.bone_count as usize;
                     update(
                         &mut self.previous,
                         &frame.previous_bones,
                         entry.previous_bone_base as usize,
                         range.clone(),
-                        *force,
+                        force,
                         &mut previous,
                     );
                     update(
@@ -251,16 +287,8 @@ impl BoneResidency {
                         &frame.current_bones,
                         entry.current_bone_base as usize,
                         range.clone(),
-                        *force,
+                        force,
                         &mut current,
-                    );
-                    self.slots.insert(
-                        key(entry),
-                        Slot {
-                            range: range.clone(),
-                            reset: entry.reset_generation,
-                            route: entry.route,
-                        },
                     );
                     let base = range.start as u32;
                     entry.previous_bone_base = base;
@@ -279,7 +307,7 @@ impl BoneResidency {
             previous,
             current,
             #[cfg(any(test, feature = "tracy"))]
-            compacted: compact,
+            compacted: _compact,
         })
     }
 
@@ -339,17 +367,18 @@ fn key(entry: &ActorDrawManifestEntry) -> Key {
     )
 }
 
-/// Rejects malformed ranges and duplicate owners before mutating the upload mirror.
-fn validated_keys(frame: &ActorRigRenderFrame, keys: &mut render_model::FrameScratch<Key>) -> bool {
-    keys.clear();
+/// Rejects malformed sources. An exact match with the prior ordered layout also proves
+/// uniqueness, so only a changed layout requires a separate duplicate-owner check.
+fn validate_layout(frame: &ActorRigRenderFrame, slots: &[Slot]) -> Option<bool> {
     if frame.instances.is_empty()
         || frame.instances.len() > MAX_ACTOR_RENDER_INSTANCES
         || frame.manifest.len() != frame.instances.len()
         || frame.previous_bones.len() != frame.current_bones.len()
         || frame.previous_bones.len() > MAX_ACTOR_POSE_BONES
     {
-        return false;
+        return None;
     }
+    let mut same = slots.len() == frame.manifest.len();
     let mut total = 0usize;
     for (index, (entry, instance)) in frame
         .manifest
@@ -358,16 +387,9 @@ fn validated_keys(frame: &ActorRigRenderFrame, keys: &mut render_model::FrameScr
         .enumerate()
     {
         let count = entry.bone_count as usize;
-        let Some(next_total) = total.checked_add(count) else {
-            return false;
-        };
-        total = next_total;
-        let Some(previous_end) = (entry.previous_bone_base as usize).checked_add(count) else {
-            return false;
-        };
-        let Some(current_end) = (entry.current_bone_base as usize).checked_add(count) else {
-            return false;
-        };
+        total = total.checked_add(count)?;
+        let previous_end = (entry.previous_bone_base as usize).checked_add(count)?;
+        let current_end = (entry.current_bone_base as usize).checked_add(count)?;
         if count == 0
             || count > MAX_RENDER_BONES_PER_ACTOR
             || total > MAX_ACTOR_POSE_BONES
@@ -382,12 +404,14 @@ fn validated_keys(frame: &ActorRigRenderFrame, keys: &mut render_model::FrameScr
                 .is_some_and(|span| span.vertex_count != 0)
             || entry.route == ActorRigRoute::NoDraw
         {
-            return false;
+            return None;
         }
-        keys.push(key(entry));
+        if same {
+            let slot = &slots[index];
+            same = slot.key == key(entry) && !slot.needs_refresh(entry);
+        }
     }
-    keys.sort_unstable();
-    !keys.windows(2).any(|pair| pair[0] == pair[1])
+    Some(same)
 }
 
 /// Returns ordered holes between disjoint retained ranges and the fixed arena end.

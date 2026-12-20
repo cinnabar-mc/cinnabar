@@ -266,6 +266,24 @@ same-binary control for chunk-streaming comparisons.
 `CINNABAR_CPU_CORES=<n>` sizes every thread pool (rayon, Bevy task pools, world workers) as on a
 machine with `n` logical processors, at most the real count, to check pool starvation on low-core
 laptops. It does not limit the cores the OS schedules on.
+Leave `CINNABAR_CROWD_MODE` unset for full-detail animation. Use `adaptive` to
+reuse an eligible remote player's layers for a short interval based on distance.
+Camera changes invalidate a sample when its scripts read the camera. Active swings,
+item use, damage and riding retain full sampling. Use `1` to interpolate ordinary
+remote players between completed tick poses, which reduces fine motion during
+swings and turns. Both modes preserve local animation and simulation timing.
+Compare the same camera and actors and report which mode each run used.
+The shared Rayon pool gets one worker per four logical processors, bounded to
+one through four. Render sampling scales its helpers with the number of rigs
+that need replay. The calling thread participates and can finish the batch
+when all helpers are busy.
+On Windows, main, render and frame compute threads request above-normal
+priority only when the logical processor budget can also fit the Rayon pool.
+Explicit thread priorities stay in effect. When comparing crowds, record the
+processor budget and use the same player population, camera path and pack.
+On Windows, compare thread CPU totals across many frames in the offline lobby
+benchmarks. The native clock can charge several frames to one sample, so use
+wall time for individual spikes.
 
 GPU timing uses timestamp queries when the adapter supports them, read back
 asynchronously, so `gpu_*` stages describe a frame a few frames older than the

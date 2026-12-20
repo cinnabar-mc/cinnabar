@@ -9,7 +9,7 @@ use crate::presentation::{
 pub(super) struct LayerPoses<'a> {
     pub local_runtime_id: u64,
     pub local_equipment: &'a ActorEquipmentInput,
-    pub java_posed: &'a [java::Posed],
+    pub java_posed: &'a java::PosedPlayers,
     pub combat_visuals: render_api::CombatVisuals,
     pub local_emote_pose: Option<&'a actor_animation::CustomEmotePose>,
     pub remote_emote_poses:
@@ -86,16 +86,18 @@ pub(super) fn attach(
             |body, runtime_skin, render_frame| {
                 let runtime_id = body.input.identity.runtime_id;
                 let render_frame = render_frame?;
+                let ui;
                 let layers = if let Some(pose) = poses.emote(runtime_id) {
-                    std::borrow::Cow::Borrowed(pose.render.as_slice())
+                    pose.render.as_slice()
                 } else if local_coverage && runtime_id == local_runtime_id {
-                    stream.authority().actor_ui_layers(runtime_id)?.render
+                    ui = stream.authority().actor_ui_layers(runtime_id)?;
+                    ui.render.as_ref()
                 } else {
-                    render_frame.layers_with_skin(runtime_id)?.render
+                    render_frame.cached_layers(runtime_id)?.render.as_ref()
                 };
                 Some(crate::presentation::entity_layers::controller_style(
                     body,
-                    &layers,
+                    layers,
                     artwork,
                     layer_poses,
                     runtime_skin,
@@ -105,22 +107,27 @@ pub(super) fn attach(
     } else {
         Default::default()
     };
-    let mut layers_of = |runtime_id| {
-        let render_frame = render_frame.as_mut()?;
-        let mut layers = if local_coverage && runtime_id == local_runtime_id {
-            stream?.authority().actor_ui_layers(runtime_id)?
-        } else {
-            render_frame.layers_with_skin(runtime_id)?
-        };
-        if let Some(pose) = poses.emote(runtime_id) {
-            layers.render = std::borrow::Cow::Borrowed(pose.render.as_slice());
-        }
-        Some(layers)
-    };
     // Equipment inherits animation poses before body-only visibility masks are applied.
-    crate::presentation::entity_layers::apply_render_layers_cached(
+    crate::presentation::entity_layers::apply_borrowed_layers(
         batch,
-        &mut layers_of,
+        |runtime_id, visit| {
+            let Some(frame) = render_frame.as_deref_mut() else {
+                return;
+            };
+            let ui;
+            let layers = if local_coverage && runtime_id == local_runtime_id {
+                ui = stream.and_then(|s| s.authority().actor_ui_layers(runtime_id));
+                ui.as_ref()
+            } else {
+                frame.cached_layers(runtime_id)
+            };
+            if let Some(layers) = layers {
+                let render = poses
+                    .emote(runtime_id)
+                    .map_or(layers.render.as_ref(), |pose| pose.render.as_slice());
+                visit(render, layers.visibility);
+            }
+        },
         artwork,
         layer_poses,
     );
@@ -156,7 +163,7 @@ pub(super) fn attach(
                 })
             },
             |runtime_id| stream.authority().actor_player_profile(runtime_id),
-            |runtime_id| java::posed(java_posed, runtime_id).map(|posed| posed.cape),
+            |runtime_id| java_posed.get(&runtime_id).map(|posed| posed.cape),
             |runtime_id| wearing_elytra.contains(&runtime_id),
         );
     }
@@ -166,6 +173,13 @@ pub(super) fn attach(
             batch,
             artwork,
             |runtime_id| {
+                // Body admission already selected the final skin, including Java and emote
+                // overrides. Ordinary remotes need no second snapshot of the entire rig.
+                let remote_skin = if runtime_id == local_runtime_id {
+                    None
+                } else {
+                    remote_skin_layers.get(&runtime_id)?.as_deref()
+                };
                 let mut rig = stream.authority().actor_rig(runtime_id)?;
                 if local_coverage && runtime_id == local_runtime_id {
                     let pose = stream.authority().actor_ui_pose(runtime_id)?;
@@ -178,14 +192,15 @@ pub(super) fn attach(
                     }
                 }
                 let emote = poses.emote(runtime_id);
-                let java_layers =
-                    java::posed(java_posed, runtime_id).map(|posed| posed.skin_layers.as_slice());
+                let java_layers = java_posed
+                    .get(&runtime_id)
+                    .map(|posed| posed.skin_layers.as_slice());
                 let native_layers = if local_coverage && runtime_id == local_runtime_id {
                     None
                 } else if runtime_id == local_runtime_id && native_body_sampled {
                     native_pose.skin_layers()
                 } else {
-                    remote_skin_layers.get(&runtime_id).map(AsRef::as_ref)
+                    remote_skin
                 };
                 Some(emote_geometry::skin_layer_snapshot(
                     rig,
@@ -204,26 +219,27 @@ pub(super) fn attach(
                 if layer != LAYER_MAIN_HAND && layer != LAYER_OFF_HAND && !is_armor_layer(layer) {
                     return None;
                 }
-                let remote;
-                let input = if draw.input.identity.runtime_id == local_runtime_id {
-                    poses.local_equipment
-                } else {
-                    remote = crate::presentation::equipment::remote_input(
-                        stream,
-                        draw.input.identity.runtime_id,
-                    );
-                    &remote
-                };
-                let item = match layer {
-                    LAYER_MAIN_HAND => input.main.as_ref(),
-                    LAYER_OFF_HAND => input.off.as_ref(),
-                    _ => input
-                        .armor
-                        .get(armor_slot_index(layer)?)
-                        .and_then(Option::as_ref),
-                }?;
                 let equipment = equipment.as_deref_mut()?;
                 let location = location?;
+                let remote;
+                let item = if draw.input.identity.runtime_id == local_runtime_id {
+                    let input = poses.local_equipment;
+                    match layer {
+                        LAYER_MAIN_HAND => input.main.as_ref(),
+                        LAYER_OFF_HAND => input.off.as_ref(),
+                        _ => input
+                            .armor
+                            .get(armor_slot_index(layer)?)
+                            .and_then(Option::as_ref),
+                    }?
+                } else {
+                    remote = crate::presentation::equipment::remote_decoration(
+                        stream,
+                        draw.input.identity.runtime_id,
+                        layer,
+                    )?;
+                    &remote
+                };
                 if let Some(raster) =
                     equipment.trim_draw(item, artwork, location, draw, is_armor_layer(layer))
                 {

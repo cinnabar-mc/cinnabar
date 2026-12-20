@@ -28,6 +28,11 @@ pub struct HeartPaint {
 }
 
 impl HeartPaint {
+    /// Whether a tick can move this row even when its health and effects stay unchanged.
+    pub fn moves(&self) -> bool {
+        hearts_move(self.current + self.absorption, self.regenerating)
+    }
+
     /// Texture candidates are independent of the number of heart rows.
     pub fn textures(&self) -> impl Iterator<Item = &str> {
         self.sprites
@@ -55,7 +60,7 @@ impl HeartPaint {
             && *total == other.total
             && *regenerating == other.regenerating
             && *sprites == other.sprites
-            && (*tick == other.tick || !hearts_move(current + absorption, *regenerating))
+            && (*tick == other.tick || !self.moves())
     }
 
     /// Enumerates cells lazily, preserving background-before-foreground order.

@@ -100,7 +100,7 @@ mod equipment_report;
 #[cfg(all(test, feature = "reports"))]
 mod render_report;
 
-#[cfg(all(test, unix, feature = "reports"))]
+#[cfg(all(test, any(unix, windows), feature = "reports"))]
 mod lobby_bench;
 
 #[cfg(all(test, feature = "reports"))]

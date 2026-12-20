@@ -95,7 +95,7 @@ fn publish_overlay(
     };
     let mut body =
         crate::presentation::actors::actor_rig_presentation(&rig, actor, None, 1.0).unwrap();
-    let mut java_posed = Vec::new();
+    let mut java_posed = java::PosedPlayers::default();
     if java_mode {
         let third = java::third_person(
             stream,
@@ -107,7 +107,7 @@ fn publish_overlay(
         )
         .expect("the original player fixture supports Java posing");
         java::apply_pose(&mut body, &third.bones, local, actor, 1.0);
-        java_posed.push(third.posed);
+        java_posed.insert(rig.actor.runtime_id, third.posed);
     }
     body.submission.overlay_rgba8 = pack_overlay_rgba8(INHERITED);
     body.submission.light = baseline_light();

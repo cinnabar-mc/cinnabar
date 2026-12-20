@@ -5,9 +5,15 @@ use crate::render_frame::cache::Inputs;
 #[derive(Debug)]
 struct Expression {
     pure: Inputs,
-    observed: Option<ObservedInputs>,
+    observed: Option<Box<Observed>>,
     this: u32,
     value: Option<MolangValue>,
+}
+
+/// Only programs with dynamic queries or side effects need a read and write journal.
+#[derive(Debug)]
+struct Observed {
+    inputs: ObservedInputs,
     effects: MolangEffects,
 }
 
@@ -27,13 +33,19 @@ impl Expression {
             observed: None,
             this: 0,
             value: None,
-            effects: MolangEffects::default(),
         }
     }
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct Expressions(BTreeMap<usize, Occurrences>);
+pub(crate) struct Expressions {
+    /// Stable slot by expression identity, independent of executed branches.
+    slots: BTreeMap<usize, usize>,
+    programs: Vec<(usize, Occurrences)>,
+    /// Each invocation has one hint, bounded by the largest sampled expression stream.
+    order: Vec<usize>,
+    next: usize,
+}
 
 #[cfg(test)]
 thread_local! { static COPY_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
@@ -61,7 +73,6 @@ impl Expression {
             observed: None,
             this: self.this,
             value: self.value.clone(),
-            effects: self.effects.clone(),
         }
     }
 
@@ -71,14 +82,23 @@ impl Expression {
         self.observed = None;
         self.this = source.this;
         self.value.clone_from(&source.value);
-        self.effects.clone_from(&source.effects);
     }
+}
+
+#[cfg(test)]
+thread_local! { static INDEX_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+/// Counts expression index searches during one test thread's frame replay.
+#[cfg(test)]
+pub(crate) fn take_index_lookups() -> usize {
+    INDEX_LOOKUPS.with(|lookups| lookups.replace(0))
 }
 
 impl Expressions {
     /// Rewinds invocation positions while retaining each occurrence's buffers and results.
     pub(crate) fn begin(&mut self) {
-        for occurrences in self.0.values_mut() {
+        self.next = 0;
+        for (_, occurrences) in &mut self.programs {
             occurrences.cursor = 0;
             occurrences.last_used = None;
         }
@@ -92,9 +112,10 @@ impl Expressions {
         for &index in indices {
             #[cfg(test)]
             COPY_WORK.with(|work| work.set(work.get() + 1));
-            let Some(occurrences) = self.0.get(&index) else {
+            let Some(&slot) = self.slots.get(&index) else {
                 return false;
             };
+            let occurrences = &self.programs[slot].1;
             let Some(ran) = occurrences.entries.get(..occurrences.cursor) else {
                 return false;
             };
@@ -123,12 +144,13 @@ impl Expressions {
     /// Leaves exactly the results a read that produced `slots` leaves, keeping later occurrences.
     pub(crate) fn restore(&mut self, slots: &ExpressionSlots) {
         for (index, direct_read, copies) in &slots.0 {
-            let occurrences = self.0.entry(*index).or_insert_with(|| Occurrences {
+            let slot = self.find_slot(*index, || Occurrences {
                 entries: Vec::new(),
                 cursor: 0,
                 last_used: None,
                 direct_read: *direct_read,
             });
+            let occurrences = &mut self.programs[slot].1;
             for (slot, copy) in copies.iter().enumerate() {
                 match occurrences.entries.get_mut(slot) {
                     Some(entry) => entry.assign(copy),
@@ -136,6 +158,38 @@ impl Expressions {
                 }
             }
         }
+    }
+
+    /// Allocate a program only on its first use, including visibility restores.
+    fn find_slot(&mut self, index: usize, create: impl FnOnce() -> Occurrences) -> usize {
+        #[cfg(test)]
+        INDEX_LOOKUPS.with(|lookups| lookups.set(lookups.get() + 1));
+        *self.slots.entry(index).or_insert_with(|| {
+            let slot = self.programs.len();
+            self.programs.push((index, create()));
+            slot
+        })
+    }
+
+    /// Replay the previous invocation order, checking identity before every reuse.
+    /// Changed branches repair their own slots without disturbing earlier occurrences.
+    fn program(&mut self, index: usize, create: impl FnOnce() -> Occurrences) -> &mut Occurrences {
+        let at = self.next;
+        self.next += 1;
+        let slot = if let Some(&slot) = self.order.get(at)
+            && self.programs[slot].0 == index
+        {
+            slot
+        } else {
+            let slot = self.find_slot(index, create);
+            if let Some(old) = self.order.get_mut(at) {
+                *old = slot;
+            } else {
+                self.order.push(slot);
+            }
+            slot
+        };
+        &mut self.programs[slot].1
     }
 
     /// Validates executed reads and replays writes and random draws on a cache hit.
@@ -148,7 +202,7 @@ impl Expressions {
         budget: &mut EvalBudget<'_>,
     ) -> Result<MolangValue, EvalError> {
         variables.clear_temporaries();
-        let occurrences = self.0.entry(index).or_insert_with(|| Occurrences {
+        let occurrences = self.program(index, || Occurrences {
             direct_read: evaluator
                 .assets
                 .molang_expressions()
@@ -185,9 +239,10 @@ impl Expressions {
         let cached = &mut remaining[0];
         let unchanged = if cached.pure.pure() {
             cached.pure.update(evaluator, variables, budget)
-        } else if let Some(inputs) = &cached.observed {
+        } else if let Some(observed) = &cached.observed {
             let mut validation = budget.work_left;
-            inputs
+            observed
+                .inputs
                 .matches(evaluator, variables, &mut validation)
                 .unwrap_or(false)
         } else {
@@ -197,7 +252,9 @@ impl Expressions {
             && cached.this == this.to_bits()
             && let Some(value) = &cached.value
         {
-            cached.effects.apply(variables)?;
+            if let Some(observed) = &cached.observed {
+                observed.effects.apply(variables)?;
+            }
             occurrences.last_used = Some(slot);
             return Ok(value.clone());
         }
@@ -214,14 +271,15 @@ impl Expressions {
                 return Ok(value.clone());
             }
             if !cached.pure.pure()
-                && let Some(inputs) = &previous.observed
+                && let Some(observed) = &previous.observed
             {
                 let mut validation = budget.work_left;
-                if inputs
+                if observed
+                    .inputs
                     .matches(evaluator, variables, &mut validation)
                     .unwrap_or(false)
                 {
-                    previous.effects.apply(variables)?;
+                    observed.effects.apply(variables)?;
                     return Ok(value.clone());
                 }
             }
@@ -241,11 +299,17 @@ impl Expressions {
         let result = if cached.pure.pure() {
             evaluator.run_observed(index, variables, this, budget, None)
         } else {
-            let mut inputs = ObservedInputs::new(variables);
+            let observed = cached.observed.get_or_insert_with(|| {
+                Box::new(Observed {
+                    inputs: ObservedInputs::new(variables),
+                    effects: MolangEffects::default(),
+                })
+            });
+            observed.inputs.begin_frame(variables);
             let capture = variables.begin_effects();
-            let result = evaluator.run_observed(index, variables, this, budget, Some(&mut inputs));
-            cached.effects = variables.finish_effects(capture);
-            cached.observed = Some(inputs);
+            let result =
+                evaluator.run_observed(index, variables, this, budget, Some(&mut observed.inputs));
+            variables.finish_effects_into(capture, &mut observed.effects);
             result
         };
         let value = result?;

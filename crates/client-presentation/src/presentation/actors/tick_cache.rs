@@ -18,6 +18,8 @@ pub struct PoseConversions {
 struct PresentationEntry {
     key: TickKey,
     presentation: Option<TickPresentation>,
+    /// The last two native endpoints for this tick. Holding the sources prevents address reuse.
+    sampled: SampledEndpoints,
     used: u64,
 }
 
@@ -124,6 +126,8 @@ struct PoseEntry {
 }
 
 type RenderPose = Arc<[RenderBoneTransform]>;
+type SampledEndpoint = (Arc<[actor_animation::BoneTransform]>, RenderPose);
+pub(crate) type SampledEndpoints = [Option<SampledEndpoint>; 2];
 
 /// Frames a rig may go undrawn before its conversions are released.
 const POSE_RETENTION_FRAMES: u64 = 120;
@@ -166,10 +170,46 @@ impl PoseConversions {
             PresentationEntry {
                 key,
                 presentation: presentation.clone(),
+                sampled: [None, None],
                 used: frame,
             },
         );
         presentation
+    }
+
+    /// A queued body can take just its own endpoints while other actors are being placed.
+    pub(crate) fn sampled_endpoints(&mut self, runtime_id: u64) -> Option<&mut SampledEndpoints> {
+        self.presentations
+            .get_mut(&runtime_id)
+            .map(|entry| &mut entry.sampled)
+    }
+
+    /// A sampled pose can change between frames of one tick, independently at each endpoint.
+    pub(crate) fn sampled_body(
+        mut cached: Option<&mut SampledEndpoints>,
+        layer: &actor_animation::RenderTextureLayer,
+    ) -> Option<[RenderPose; 2]> {
+        let mut convert = |index: usize, source: &Arc<[actor_animation::BoneTransform]>| {
+            let Some(entry) = cached.as_deref_mut() else {
+                return convert_bones(source);
+            };
+            let endpoint = &mut entry[index];
+            if let Some((known, bones)) = endpoint
+                && Arc::ptr_eq(known, source)
+            {
+                return Some(Arc::clone(bones));
+            }
+            let bones = convert_bones(source)?;
+            *endpoint = Some((Arc::clone(source), Arc::clone(&bones)));
+            Some(bones)
+        };
+        let current = convert(1, &layer.pose)?;
+        let previous = if Arc::ptr_eq(&layer.previous_pose, &layer.pose) {
+            Arc::clone(&current)
+        } else {
+            convert(0, &layer.previous_pose)?
+        };
+        Some([previous, current])
     }
 
     pub(super) fn convert(

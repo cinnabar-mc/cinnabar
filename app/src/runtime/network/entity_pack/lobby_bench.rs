@@ -16,6 +16,7 @@ use bevy::{
     time::{Real, Time},
 };
 use chunk_pipeline::WorldStream;
+use diagnostics::thread_cpu::thread_cpu_time;
 use protocol::{ActorKind, WorldBootstrap, WorldEvent};
 use render_scene::{ActorRenderFrame, RuntimeStage, RuntimeStageProfiler};
 
@@ -38,6 +39,12 @@ fn prepare_offline_actor_frame(world: &mut World) {
 
 const FRAME: Duration = Duration::from_nanos(16_666_667);
 const COMPILED: &str = "../.local/assets/compiled";
+const ACTOR_STAGES: [RuntimeStage; 4] = [
+    RuntimeStage::ActorPublication,
+    RuntimeStage::ActorAnimation,
+    RuntimeStage::ActorPreparation,
+    RuntimeStage::ActorRigBuild,
+];
 
 /// Resolves the pinned world carrier name from the startup path rather than duplicating it.
 fn world_carrier(compiled: &Path) -> PathBuf {
@@ -259,6 +266,7 @@ fn build_world(
     pack_path: Option<&Path>,
     away: bool,
 ) -> (World, Vec<(u32, Vec<u8>)>, Replay) {
+    crate::thread_budget::ThreadBudget::configure_global_rayon();
     let compiled = PathBuf::from(
         std::env::var_os("CINNABAR_RENDER_CARRIERS").unwrap_or_else(|| COMPILED.into()),
     );
@@ -450,45 +458,21 @@ fn frame_digest(frame: &ActorRenderFrame) -> u64 {
     hasher.finish()
 }
 
-#[repr(C)]
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-struct Timespec {
-    seconds: i64,
-    nanoseconds: i64,
-}
-
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-unsafe extern "C" {
-    fn clock_gettime(clock: i32, time: *mut Timespec) -> i32;
-}
-
-#[cfg(target_os = "macos")]
-const THREAD_CPU_CLOCK: i32 = 16;
-#[cfg(target_os = "linux")]
-const THREAD_CPU_CLOCK: i32 = 3;
-
-/// CPU time this thread has run, which preemption by other processes does not inflate.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-fn thread_cpu_time() -> Option<Duration> {
-    let mut time = Timespec {
-        seconds: 0,
-        nanoseconds: 0,
-    };
-    // SAFETY: `time` is a valid out pointer for the duration of the call.
-    let result = unsafe { clock_gettime(THREAD_CPU_CLOCK, &raw mut time) };
-    (result == 0).then(|| Duration::new(time.seconds as u64, time.nanoseconds as u32))
-}
-
-/// Keeps the benchmark's other measurements available without a native thread CPU clock.
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn thread_cpu_time() -> Option<Duration> {
-    None
-}
-
 #[derive(Default)]
 struct Series(Vec<f64>);
 
 impl Series {
+    /// Windows can charge many short frames to one CPU clock tick, distorting percentiles.
+    fn cpu_summary(&mut self) -> String {
+        if cfg!(windows) && !self.0.is_empty() {
+            let total = self.0.iter().sum::<f64>();
+            let mean = total / self.0.len() as f64;
+            format!("mean={mean:.3} total={total:.3} samples={}", self.0.len())
+        } else {
+            self.summary()
+        }
+    }
+
     fn summary(&mut self) -> String {
         if self.0.is_empty() {
             return "-".into();
@@ -525,13 +509,7 @@ fn lobby_frame_bench() {
     let mut clock = started;
     let (mut total, mut cpu, mut allocations) =
         (Series::default(), Series::default(), Series::default());
-    let mut stages: [Series; 4] = Default::default();
-    let tracked = [
-        RuntimeStage::ActorPublication,
-        RuntimeStage::ActorAnimation,
-        RuntimeStage::ActorPreparation,
-        RuntimeStage::ActorRigBuild,
-    ];
+    let mut stages: [Series; ACTOR_STAGES.len()] = Default::default();
     let (mut instances, mut vertices, mut vertex_invocations, mut draw_calls) = (
         Series::default(),
         Series::default(),
@@ -573,7 +551,9 @@ fn lobby_frame_bench() {
         if frame < 60 {
             continue;
         }
-        if let Some(cpu_elapsed) = cpu_elapsed
+        // Windows may account for many short frames in one CPU clock tick.
+        if !cfg!(windows)
+            && let Some(cpu_elapsed) = cpu_elapsed
             && cpu_elapsed > Duration::from_millis(4)
         {
             let stage =
@@ -592,7 +572,7 @@ fn lobby_frame_bench() {
             cpu.0.push(cpu_elapsed.as_secs_f64() * 1e3);
         }
         allocations.0.push(allocated as f64);
-        for (series, stage) in stages.iter_mut().zip(tracked) {
+        for (series, stage) in stages.iter_mut().zip(ACTOR_STAGES) {
             series
                 .0
                 .push(snapshot.samples[stage as usize].total.as_secs_f64() * 1e3);
@@ -632,9 +612,9 @@ fn lobby_frame_bench() {
     if cpu.0.is_empty() {
         eprintln!("LOBBY_BENCH system_cpu_ms unavailable");
     } else {
-        eprintln!("LOBBY_BENCH system_cpu_ms {}", cpu.summary());
+        eprintln!("LOBBY_BENCH system_cpu_ms {}", cpu.cpu_summary());
     }
-    for (series, stage) in stages.iter_mut().zip(tracked) {
+    for (series, stage) in stages.iter_mut().zip(ACTOR_STAGES) {
         eprintln!("LOBBY_BENCH {}_ms {}", stage.name(), series.summary());
     }
     eprintln!("LOBBY_BENCH allocations {}", allocations.summary());

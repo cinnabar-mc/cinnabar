@@ -166,6 +166,7 @@ struct Harness {
     now: u64,
     size: [u32; 2],
     perspective: semantic_input::PerspectiveMode,
+    preview: PreviewCapture,
     /// How the repeating presentation repeats frames.
     reuse: FrameReuse,
     /// Whether the script changed the repeating presentation's inputs since the last frame, as
@@ -201,6 +202,13 @@ impl Harness {
             now: 1_000,
             size: [1280, 720],
             perspective: semantic_input::PerspectiveMode::FirstPerson,
+            preview: PreviewCapture {
+                skin: None,
+                ready: false,
+                pose: Default::default(),
+                shown: false,
+                hands: false,
+            },
             reuse,
             changed: true,
             published: None,
@@ -308,11 +316,8 @@ impl Harness {
             let prepared = PendingUiPublication {
                 inventory: self.runtime.capture_presentation_inventory(&self.player),
                 preview: PreviewCapture {
-                    skin: None,
-                    ready: false,
-                    pose: Default::default(),
-                    shown: false,
-                    hands: false,
+                    skin: self.preview.skin.clone(),
+                    ..self.preview
                 },
                 item_icons: icons,
                 now_millis: self.now,
@@ -499,6 +504,72 @@ fn hud_changes_and_fades_draw_as_fresh_builds_while_unchanged_frames_repeat() {
 fn repeated_frames_match_fresh_builds_without_local_carriers() {
     let mut harness = Harness::new(fixture_presentation, FrameReuse::Skip).unwrap();
     script(&mut harness, false);
+}
+
+#[test]
+fn settled_survival_hud_repeats_across_ticks_until_hearts_move() {
+    use crate::ui_runtime::gameplay_authority::MILLIS_PER_SERVER_TICK;
+
+    let mut harness = Harness::new(fixture_presentation, FrameReuse::Skip).unwrap();
+    harness.change(|player, runtime| {
+        player
+            .facts
+            .publish_player_game_mode(PlayerGameMode::Survival);
+        runtime.session.hud.set_health(stat(20, 20));
+        true
+    });
+    harness.run(1_000, 16);
+    harness.now += 10 * MILLIS_PER_SERVER_TICK;
+    harness.assert_repeats("stationary hearts");
+
+    let at = harness.now;
+    harness.change(|_, runtime| {
+        runtime
+            .apply_local_effect(1, 1, effect(1, 1_000), at)
+            .unwrap();
+        true
+    });
+    assert!(harness.frame());
+    harness.now += 10 * MILLIS_PER_SERVER_TICK;
+    harness.assert_repeats("steady effect");
+    harness.change(|_, runtime| {
+        runtime.session.hud.set_health(stat(4, 20));
+        true
+    });
+    assert!(harness.frame());
+    harness.now += MILLIS_PER_SERVER_TICK - 1;
+    harness.assert_repeats("between low-health ticks");
+    harness.now += 1;
+    assert!(harness.frame(), "low health still samples the next tick");
+}
+
+#[test]
+fn turning_repeats_a_hidden_preview_and_reveals_the_current_pose() {
+    let mut harness = Harness::new(fixture_presentation, FrameReuse::Skip).unwrap();
+    harness.preview.ready = true;
+    harness.run(1_000, 16);
+    harness.assert_repeats("idle preview");
+    let turned = player_preview::PlayerPreviewPose::new(15.0, 25.0, 30.0, false);
+    harness.preview.pose = turned;
+    harness.assert_repeats("turn with the preview and hands hidden");
+    harness.preview.hands = true;
+    assert!(harness.frame());
+    assert_eq!(
+        harness
+            .repeating
+            .player_preview_raster_pose
+            .unwrap()
+            .pitch_degrees,
+        turned.pitch_degrees,
+    );
+    harness.preview.hands = false;
+    assert!(harness.frame());
+    let turned_again = player_preview::PlayerPreviewPose::new(45.0, 65.0, -5.0, true);
+    harness.preview.pose = turned_again;
+    harness.assert_repeats("turn after hiding the hands");
+    harness.preview.shown = true;
+    assert!(harness.frame());
+    assert_eq!(harness.repeating.player_preview_pose, Some(turned_again));
 }
 
 /// A HUD image whose download finishes while frames repeat draws on the next frame.
@@ -865,7 +936,7 @@ fn script(harness: &mut Harness, carriers: bool) {
     });
     harness.assert_changes("hunger restored", true);
 
-    // Idle again: survival rows read the game tick, so frames repeat between ticks.
+    // Idle again after the hunger row settles.
     let repeats = harness.repeats;
     harness.run(1_000, 5);
     assert!(

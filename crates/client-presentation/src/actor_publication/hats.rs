@@ -261,35 +261,47 @@ impl HatState {
             {
                 continue;
             }
+            let local = id == stream.local_player_runtime_id();
+            if (local && self.local.is_empty()) || (!local && items.is_empty()) {
+                continue;
+            }
             let Some(actor) = stream.authority().actor(id) else {
                 continue;
             };
             if actor.is_invisible() {
                 continue;
             }
-            let body = body.clone();
-            let local = id == stream.local_player_runtime_id();
             let hidden = hidden || (local && frame.shadow_only_local);
-            let selected = self.local.iter().copied().filter(|_| local).chain(
-                items
-                    .iter()
-                    .filter(|item| {
-                        !local
-                            && item.runtime_id == id
-                            && item.spawn_revision == actor.spawn_revision
-                    })
-                    .map(|item| item.hat),
-            );
-            for item in selected {
-                if hats::rig(item).is_ground_effect()
-                    || (hidden && hats::rig(item).companion().is_none())
-                {
-                    continue;
-                }
-                let Some(rig) = stream.authority().actor_rig(id) else {
-                    continue;
-                };
-                let rig = frame.rig(rig, local);
+            let mut selected = self
+                .local
+                .iter()
+                .copied()
+                .filter(|_| local)
+                .chain(
+                    items
+                        .iter()
+                        .filter(|item| {
+                            !local
+                                && item.runtime_id == id
+                                && item.spawn_revision == actor.spawn_revision
+                        })
+                        .map(|item| item.hat),
+                )
+                .filter_map(|item| {
+                    let model = hats::rig(item);
+                    (!model.is_ground_effect() && (!hidden || model.companion().is_some()))
+                        .then_some((item, model))
+                })
+                .peekable();
+            if selected.peek().is_none() {
+                continue;
+            }
+            let Some(rig) = stream.authority().actor_rig(id) else {
+                continue;
+            };
+            let rig = frame.rig(rig, local);
+            let body = body.clone();
+            for (item, model) in selected {
                 let attachment = if local {
                     let attachment = self.local_attachments.entry(item).or_default();
                     if attachment.seen.wrapping_add(1) != self.frame {
@@ -314,7 +326,7 @@ impl HatState {
                     attachment.seen = self.frame;
                     attachment
                 };
-                if hats::rig(item).has_cloth() {
+                if model.has_cloth() {
                     attachment.contacts = Some(super::cloth_contacts::collect(
                         &body,
                         &rig,
@@ -324,7 +336,7 @@ impl HatState {
                         (frame.geometries, frame.equipment),
                     ));
                 }
-                let companion = if hats::rig(item).companion().is_some() {
+                let companion = if model.companion().is_some() {
                     let Some(collisions) = frame.collisions else {
                         continue;
                     };
@@ -355,7 +367,6 @@ impl HatState {
                 let Some((previous, current)) = poses else {
                     continue;
                 };
-                let model = hats::rig(item);
                 let texture_layer = if let Some(layer) = self.textures.get(&item) {
                     *layer
                 } else {

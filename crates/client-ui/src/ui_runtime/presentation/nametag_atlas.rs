@@ -81,6 +81,7 @@ pub struct NametagAtlas {
     /// One previous packing shares unchanged pixels across capacity-driven rebuilds.
     previous: Option<PreviousPacking>,
     shelves: Vec<AtlasShelf>,
+    /// The predicted and actual lines, indexed only when a miss needs to reclaim space.
     requested: HashSet<Arc<str>>,
     reclamation: Option<Vec<ShelfReclamation>>,
     exhausted: bool,
@@ -135,9 +136,9 @@ struct AtlasShelf {
 
 impl NametagAtlas {
     /// Resolves the predicted budget before any records capture UVs, retrying fragmentation once.
-    pub(super) fn prepare_frame<'p>(
+    pub(super) fn prepare_frame<'p, 'a>(
         &mut self,
-        texts: &[Arc<str>],
+        texts: impl Iterator<Item = &'a Arc<str>> + Clone,
         badge: bool,
         font: &RuntimeFontCatalog,
         layouts: &mut TextLayoutCache,
@@ -145,29 +146,28 @@ impl NametagAtlas {
     ) {
         #[cfg(feature = "tracy")]
         let _zone = tracing::info_span!("nametag.atlas.prepare").entered();
-        if texts != self.prepared_texts || badge != self.prepared_badge {
+        if self.rebuilt_lines.is_some()
+            && (badge != self.prepared_badge || !texts.clone().eq(&self.prepared_texts))
+        {
             self.rebuilt_lines = None;
         }
-        self.begin_frame(texts.iter());
+        self.begin_frame(texts.clone());
         for retry in [false, true] {
             if retry {
                 if !self.rebuild_pending || self.rebuilt_lines.is_some() {
                     break;
                 }
                 self.repack();
-                self.begin_frame(texts.iter());
+                self.begin_frame(texts.clone());
                 self.rebuilt_this_frame = true;
             }
             if badge {
                 self.badge();
             }
-            for text in texts {
-                self.line(text, font, layouts, pages);
+            for text in texts.clone() {
+                self.resolve_line(text, font, layouts, pages);
             }
         }
-        self.frame_lines.clear();
-        self.prepared_texts.clear();
-        self.prepared_texts.extend_from_slice(texts);
         self.prepared_badge = badge;
     }
 
@@ -175,6 +175,37 @@ impl NametagAtlas {
     pub(super) fn set_animation_seed(&mut self, seed: u64) {
         self.animation_seed = seed;
     }
+
+    /// Refreshes same-width glyph animation without moving cells. A missing cell,
+    /// a reset or a pending repack requires another full layout and admission pass.
+    pub(super) fn repeat<'p>(
+        &mut self,
+        font: &RuntimeFontCatalog,
+        layouts: &mut TextLayoutCache,
+        pages: &impl Fn(usize) -> Option<GlyphPage<'p>>,
+    ) -> Option<(Arc<[NametagAtlasRect]>, u64)> {
+        if self.published.is_none() || self.rebuild_pending {
+            return None;
+        }
+        if self.obfuscation.is_some() {
+            // Preparation also touches lines outside the final drawn prefix.
+            for i in 0..self.prepared_texts.len() + self.frame_lines.len() {
+                let text = self
+                    .prepared_texts
+                    .get(i)
+                    .unwrap_or_else(|| &self.frame_lines[i - self.prepared_texts.len()]);
+                let cell = &self.cells[*self.lines.get(text)?];
+                if cell
+                    .animation
+                    .is_some_and(|seed| seed != self.animation_seed)
+                {
+                    self.resolve_line(&Arc::clone(text), font, layouts, pages)?;
+                }
+            }
+        }
+        Some(self.publish())
+    }
+
     /// Retires cached line pixels when the active formatting colors change.
     pub(super) fn set_palette(&mut self, palette: ui::FormattingPalette) {
         if self.palette != palette {
@@ -204,12 +235,13 @@ impl NametagAtlas {
         self.frame_active = true;
         self.rebuild_pending = false;
         self.requested.clear();
-        self.requested.extend(texts.cloned());
+        self.prepared_texts.clear();
+        self.prepared_texts.extend(texts.cloned());
         self.reclamation = None;
         self.exhausted = false;
     }
 
-    /// Returns cached pixels or reserves a cell before rasterizing a new line.
+    /// Tracks actual draw attempts, including late admissions after earlier misses.
     pub(super) fn line<'p>(
         &mut self,
         text: &Arc<str>,
@@ -219,11 +251,21 @@ impl NametagAtlas {
     ) -> Option<AtlasLine> {
         if self.frame_active {
             self.frame_lines.push(Arc::clone(text));
-            if self.requested.insert(Arc::clone(text)) {
-                // Rejected earlier lines can leave budget for a later, initially unpinned line.
+            if !self.requested.is_empty() && self.requested.insert(Arc::clone(text)) {
                 self.reclamation = None;
             }
         }
+        self.resolve_line(text, font, layouts, pages)
+    }
+
+    /// Returns cached pixels or reserves a cell before rasterizing a new line.
+    fn resolve_line<'p>(
+        &mut self,
+        text: &Arc<str>,
+        font: &RuntimeFontCatalog,
+        layouts: &mut TextLayoutCache,
+        pages: &impl Fn(usize) -> Option<GlyphPage<'p>>,
+    ) -> Option<AtlasLine> {
         if let Some(&index) = self.lines.get(text) {
             if self.cells[index]
                 .animation
@@ -359,7 +401,8 @@ impl NametagAtlas {
     /// Checks capacity for uncached lines only; callers must exclude their hits.
     pub(super) fn has_room_for(&self, misses: usize) -> bool {
         // Callers without frame liveness still need their explicit pixel-exhaustion reset.
-        let exhausted = self.exhausted && self.requested.is_empty();
+        let exhausted =
+            self.exhausted && self.prepared_texts.is_empty() && self.frame_lines.is_empty();
         misses == 0 || (!exhausted && self.lines.len().saturating_add(misses) <= MAX_ATLAS_LINES)
     }
 

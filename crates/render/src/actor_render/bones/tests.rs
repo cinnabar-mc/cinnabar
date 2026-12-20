@@ -139,7 +139,7 @@ pub(super) fn apply_and_compare(
     assert!(cache.slots.len() <= MAX_ACTOR_RENDER_INSTANCES);
     let mut ranges = cache
         .slots
-        .values()
+        .iter()
         .map(|slot| slot.range.clone())
         .collect::<Vec<_>>();
     ranges.sort_by_key(|range| range.start);
@@ -264,6 +264,41 @@ fn reordering_and_skipped_publications_preserve_dense_sources_and_stable_slots()
     assert_eq!(first, snapshot);
     assert_eq!(latest.instances[0].current_bone_base, 0);
     assert_eq!(latest.manifest[2].instance_index, 2);
+}
+
+#[test]
+fn stable_draw_order_skips_placement_work_but_checks_each_endpoint() {
+    let mut cache = BoneResidency::default();
+    let mut gpu = [Vec::new(), Vec::new()];
+    let first = frame(&[(5, 3), (2, 1), (7, 4)]);
+    let prepared = prepare(&mut cache, &first);
+    apply_and_compare(&cache, &prepared, &first, &mut gpu);
+    // Leave a hole and a draw order that differs from both key and allocation order.
+    let mut next = frame(&[(7, 4), (5, 3)]);
+    let prepared = prepare(&mut cache, &next);
+    apply_and_compare(&cache, &prepared, &next, &mut gpu);
+    let first_base = prepared.manifest[0].previous_bone_base as usize;
+    let second_base = prepared.manifest[1].current_bone_base as usize;
+    assert!(first_base > second_base);
+    assert!(!cache.scratch.keys.is_empty());
+    assert!(!cache.scratch.occupied.is_empty());
+
+    next.frame_generation += 1;
+    Arc::make_mut(&mut next.instances)[0].partial_tick = 0.75;
+    Arc::make_mut(&mut next.manifest)[1]
+        .identity
+        .movement_revision += 1;
+    Arc::make_mut(&mut next.previous_bones)[0][0][3] = 12.0;
+    Arc::make_mut(&mut next.current_bones)[4][0][3] = 9.0;
+    let prepared = prepare(&mut cache, &next);
+    assert!(cache.scratch.keys.is_empty());
+    assert!(cache.scratch.assignments.is_empty());
+    assert!(cache.scratch.occupied.is_empty());
+    assert!(cache.scratch.holes.is_empty());
+    assert_eq!((prepared.previous.len(), prepared.current.len()), (1, 1));
+    assert_eq!(prepared.previous[0], first_base..first_base + 4);
+    assert_eq!(prepared.current[0], second_base..second_base + 3);
+    apply_and_compare(&cache, &prepared, &next, &mut gpu);
 }
 
 #[test]

@@ -56,6 +56,8 @@ pub(in crate::ui_runtime::presentation) fn style_scene(
             available -= cost;
         }
     }
+    scene.records.reserve(MAX_NAMETAG_RECORDS - available);
+    scene.labels.reserve(labels.len());
     for (label, admitted) in labels.into_iter().zip(admitted) {
         if !admitted {
             continue;

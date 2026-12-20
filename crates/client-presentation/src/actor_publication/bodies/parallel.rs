@@ -1,10 +1,78 @@
 //! Samples ordinary remote bodies between ordered admission-budget barriers.
 use super::*;
 
+/// Prepares adjacent mandatory scale samples before the first player's bounds are tested.
+/// The caller has already drained pending body work. Stop at any candidate whose sample
+/// might depend on visibility, so the frame budget is consumed in the same order.
+pub(super) fn sample_scales<'a>(
+    first: actor_animation::ActorRigSnapshot<'a>,
+    rigs: &mut std::iter::Peekable<impl Iterator<Item = actor_animation::ActorRigSnapshot<'a>>>,
+    scaled: &mut std::collections::VecDeque<actor_animation::ActorRigSnapshot<'a>>,
+    frame: &mut actor_animation::ActorRenderFrame<'a>,
+    stream: &WorldStream,
+    partial_tick: f32,
+    view: Option<ActorCullView>,
+) {
+    while let Some(next) = rigs.next_if(|rig| {
+        let id = rig.actor.runtime_id;
+        frame.samples_rig_scale(id)
+            && stream.authority().actor(id).is_some_and(|actor| {
+                actor.painting.is_none()
+                    && crate::presentation::actors::actor_is_render_candidate(
+                        actor,
+                        partial_tick,
+                        view,
+                    )
+            })
+    }) {
+        scaled.push_back(next);
+    }
+    if !scaled.is_empty() {
+        frame.sample_ordered_iter(
+            std::iter::once(first.actor.runtime_id)
+                .chain(scaled.iter().map(|rig| rig.actor.runtime_id)),
+        );
+    }
+}
+
 pub(super) struct RemoteBody<'a> {
     pub rig: actor_animation::ActorRigSnapshot<'a>,
     pub actor: &'a client_world::ActorSnapshot,
     pub presentation: ActorRigPresentation,
+    pub endpoints: crate::presentation::actors::SampledEndpoints,
+    pub skin: Option<Arc<[actor_animation::SkinRenderLayer]>>,
+}
+
+impl actor_animation::FrameBody for RemoteBody<'_> {
+    fn runtime_id(&self) -> u64 {
+        self.rig.actor.runtime_id
+    }
+
+    fn apply_layers(&mut self, layers: &actor_animation::ActorRenderLayers<'_>) {
+        self.skin = hand::NativePoseCache::apply_body_layers(
+            layers,
+            &mut self.presentation,
+            Some(&mut self.endpoints),
+        );
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CrowdMode {
+    Exact,
+    Adaptive,
+    Tick,
+}
+
+impl CrowdMode {
+    /// Only explicit launch settings may reduce animation detail.
+    fn from_setting(value: Option<&str>) -> Self {
+        match value {
+            Some("1") => Self::Tick,
+            Some("adaptive") => Self::Adaptive,
+            _ => Self::Exact,
+        }
+    }
 }
 
 /// Finishes every queued body before the next admission step can spend the shared budget.
@@ -14,6 +82,7 @@ pub(super) fn publish(
     frame: Option<&mut actor_animation::ActorRenderFrame<'_>>,
     cull_view: Option<ActorCullView>,
     combat_visuals: render_api::CombatVisuals,
+    poses: &mut PoseConversions,
     skin_rigs: &mut SkinRigCache,
     mut equipment: Option<&mut EquipmentRuntime>,
     new_geometries: &mut Vec<render_model::ActorRigGeometry>,
@@ -26,20 +95,30 @@ pub(super) fn publish(
     let Some(frame) = frame else {
         return;
     };
-    let ids: Vec<_> = pending
-        .iter()
-        .map(|body| body.rig.actor.runtime_id)
-        .collect();
-    frame.sample_remote_players(&ids);
+    // Share the selected body sample with all equipment and layer readers this frame.
+    static MODE: std::sync::LazyLock<CrowdMode> = std::sync::LazyLock::new(|| {
+        CrowdMode::from_setting(std::env::var("CINNABAR_CROWD_MODE").as_deref().ok())
+    });
+    match *MODE {
+        CrowdMode::Exact => frame.sample_bodies(pending),
+        CrowdMode::Adaptive => frame.sample_remote_bodies(pending),
+        CrowdMode::Tick => {
+            for body in pending.iter() {
+                frame.prefer_remote_player_tick(body.rig.actor.runtime_id);
+            }
+            frame.sample_bodies(pending);
+        }
+    }
     for RemoteBody {
         rig,
         actor,
         mut presentation,
+        endpoints,
+        skin,
     } in pending.drain(..)
     {
-        let skin = hand::NativePoseCache::apply_frame_body(frame, &mut presentation);
-        if let Some(skin) = &skin {
-            remote_skin_layers.insert(rig.actor.runtime_id, Arc::clone(skin));
+        if let Some(slot) = poses.sampled_endpoints(rig.actor.runtime_id) {
+            *slot = endpoints;
         }
         let admission_rig = emote_geometry::skin_layer_snapshot(rig, None, None, skin.as_deref());
         if !crate::presentation::actors::admit_frame_bounds(
@@ -51,6 +130,9 @@ pub(super) fn publish(
         ) {
             continue;
         }
+        if !admission_rig.skin_layers.is_empty() {
+            remote_skin_layers.insert(rig.actor.runtime_id, skin);
+        }
         preparation::register_player_skin(
             &mut presentation,
             &rig,
@@ -61,5 +143,22 @@ pub(super) fn publish(
         presentation.submission.overlay_rgba8 =
             crate::presentation::combat::overlay(actor, combat_visuals);
         remotes.push(presentation);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CrowdMode;
+
+    #[test]
+    fn reduced_sampling_requires_an_explicit_mode() {
+        for setting in [None, Some(""), Some("0"), Some("unknown")] {
+            assert_eq!(CrowdMode::from_setting(setting), CrowdMode::Exact);
+        }
+        assert_eq!(CrowdMode::from_setting(Some("1")), CrowdMode::Tick);
+        assert_eq!(
+            CrowdMode::from_setting(Some("adaptive")),
+            CrowdMode::Adaptive
+        );
     }
 }

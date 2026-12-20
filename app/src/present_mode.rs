@@ -1,5 +1,6 @@
 use bevy::{
     prelude::{DetectChangesMut, Entity, Query, Res, ResMut, Resource, With},
+    render::renderer::RenderAdapterInfo,
     window::{PresentMode, PrimaryWindow, Window},
 };
 use render::{PresentModePolicy, PresentModePreference, PresentModeRemedy, window_present_mode};
@@ -138,6 +139,7 @@ impl PresentModeRuntime {
 pub(crate) fn apply_present_mode(
     settings: Res<RuntimeSettings>,
     display: Option<Res<DisplayRefresh>>,
+    adapter: Option<Res<RenderAdapterInfo>>,
     mut runtime: ResMut<PresentModeRuntime>,
     mut windows: Query<(Entity, &mut Window), With<PrimaryWindow>>,
 ) {
@@ -184,10 +186,20 @@ pub(crate) fn apply_present_mode(
     ) {
         window.set_changed();
     }
-    // Fixed queue depth: adaptive depth changes reconfigured the surface and flickered on Windows.
-    let latency = Some(render::frame_latency_for_vsync(
-        runtime.intent() == PresentationIntent::Synchronized,
-    ));
+    // wgpu's Vulkan Mailbox path can stall at twice the refresh rate with three images.
+    // Request a fourth for this mode only. Keep the depth fixed across focus and cadence
+    // changes since changing it recreates the surface and can flicker on Windows.
+    let latency = if cfg!(target_os = "windows")
+        && !runtime.hidden_surface
+        && selected == PresentModeKind::Mailbox
+        && adapter.is_some_and(|info| info.backend == wgpu::Backend::Vulkan)
+    {
+        std::num::NonZeroU32::new(3)
+    } else {
+        Some(render::frame_latency_for_vsync(
+            runtime.intent() == PresentationIntent::Synchronized,
+        ))
+    };
     if window.desired_maximum_frame_latency != latency {
         window.desired_maximum_frame_latency = latency;
     }

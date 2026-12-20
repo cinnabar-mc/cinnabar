@@ -7,13 +7,25 @@ struct QueryRead {
     symbol: u32,
     arguments: Box<[MolangValue]>,
     value: MolangValue,
+    comparison: Option<(MolangOp, f32)>,
+}
+
+impl QueryRead {
+    /// An immediately consumed numeric comparison exposes only its result to later bytecode.
+    fn matches(&self, value: MolangValue) -> bool {
+        if let Some((op, constant)) = &self.comparison {
+            return arithmetic(op, self.value.number(), *constant)
+                == arithmetic(op, value.number(), *constant);
+        }
+        same_value(Some(&value), Some(&self.value))
+    }
 }
 
 /// The executed branch's input reads, excluding values the expression wrote itself.
 #[derive(Debug)]
 pub(crate) struct ObservedInputs {
     variables: BTreeMap<u32, Option<MolangValue>>,
-    written: BTreeSet<u32>,
+    written: Option<BTreeSet<u32>>,
     undo: Vec<(Place, Option<MolangValue>)>,
     temporary_checkpoint: usize,
     queries: Vec<QueryRead>,
@@ -25,12 +37,20 @@ impl ObservedInputs {
     pub(crate) fn new(variables: &MolangVariables) -> Self {
         Self {
             variables: BTreeMap::new(),
-            written: BTreeSet::new(),
+            written: Some(BTreeSet::new()),
             undo: Vec::new(),
             temporary_checkpoint: variables.temporary_checkpoint(),
             queries: Vec::new(),
             random: variables.random_state(),
         }
+    }
+
+    /// Frame leases already restore writes and record them in the expression's effects bitmap.
+    pub(super) fn begin_frame(&mut self, variables: &MolangVariables) {
+        self.written = None;
+        self.variables.clear();
+        self.queries.clear();
+        self.random = variables.random_state();
     }
 
     /// Charges each validated input and query argument; exhaustion leaves the result unresolved.
@@ -55,10 +75,7 @@ impl ObservedInputs {
         }
         for read in &self.queries {
             charge(operations_left, 1 + read.arguments.len())?;
-            if !same_value(
-                Some(&evaluator.query(read.symbol, &read.arguments)),
-                Some(&read.value),
-            ) {
+            if !read.matches(evaluator.query(read.symbol, &read.arguments)) {
                 return Some(false);
             }
         }
@@ -68,7 +85,7 @@ impl ObservedInputs {
     /// Counts stored values so the owner-selection cache has a shared memory bound.
     pub(crate) fn weight(&self) -> usize {
         1 + self.variables.len()
-            + self.written.len()
+            + self.written.as_ref().map_or(0, BTreeSet::len)
             + self
                 .queries
                 .iter()
@@ -79,7 +96,10 @@ impl ObservedInputs {
     /// Captures only inherited persistent slots read before this expression assigns them.
     pub(super) fn variable(&mut self, symbol: u32, place: Place, variables: &MolangVariables) {
         if let Place::Variable(slot) = place
-            && !self.written.contains(&symbol)
+            && !self.written.as_ref().map_or_else(
+                || variables.captured(slot),
+                |written| written.contains(&symbol),
+            )
         {
             self.variables
                 .entry(symbol)
@@ -89,7 +109,9 @@ impl ObservedInputs {
 
     /// Records each slot's first pre-write value and excludes later reads from inherited inputs.
     pub(super) fn written(&mut self, symbol: u32, place: Place, variables: &MolangVariables) {
-        if self.written.insert(symbol) {
+        if let Some(written) = &mut self.written
+            && written.insert(symbol)
+        {
             #[cfg(test)]
             super::selection_work::record(|work| work.saved += 1);
             self.undo.push((place, variables.read(place)));
@@ -102,12 +124,30 @@ impl ObservedInputs {
         variables.restore_random(self.random);
     }
 
-    /// Records the exact arguments and value of one query along the executed branch.
-    pub(super) fn query(&mut self, symbol: u32, arguments: &[MolangValue], value: &MolangValue) {
+    /// Records each read separately, so a second use of the raw value still invalidates the result.
+    pub(super) fn query(
+        &mut self,
+        symbol: u32,
+        arguments: &[MolangValue],
+        value: &MolangValue,
+        following: &[MolangOp],
+    ) {
+        let comparison = match following {
+            [
+                MolangOp::Push(constant),
+                op @ (MolangOp::Less
+                | MolangOp::LessEqual
+                | MolangOp::Greater
+                | MolangOp::GreaterEqual),
+                ..,
+            ] if self.written.is_none() => Some((*op, constant.get())),
+            _ => None,
+        };
         self.queries.push(QueryRead {
             symbol,
             arguments: arguments.into(),
             value: value.clone(),
+            comparison,
         });
     }
 }

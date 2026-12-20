@@ -31,6 +31,13 @@ pub struct ActorRenderLayers<'a> {
     pub head_rotation: Option<HeadRotation>,
 }
 
+/// One independently owned body in a frame batch. Only its own output may be updated
+/// here. Consumers publish those outputs in submission order after sampling returns.
+pub trait FrameBody: Send {
+    fn runtime_id(&self) -> u64;
+    fn apply_layers(&mut self, layers: &ActorRenderLayers<'_>);
+}
+
 /// A bounded render-layer evaluation frame, borrowing tick-owned actor and rig state.
 pub struct ActorRenderFrame<'a> {
     store: &'a ActorAnimationStore,
@@ -66,7 +73,8 @@ impl<'a> ActorRenderFrame<'a> {
         }
     }
 
-    fn samples_rig_scale(&self, runtime_id: u64) -> bool {
+    /// Whether this candidate must sample its frame before the first bounds check.
+    pub fn samples_rig_scale(&self, runtime_id: u64) -> bool {
         self.actors
             .animated_actor(runtime_id)
             .is_some_and(|actor| self.store.samples_rig_scale(actor))
@@ -142,7 +150,9 @@ impl<'a> ActorRenderFrame<'a> {
         )
     }
 
-    fn cached_layers(&mut self, runtime_id: u64) -> Option<&ActorRenderLayers<'a>> {
+    /// Samples once and lends the result until the next mutable frame access. Read-only
+    /// consumers can inspect owned poses and persona layers without copying them.
+    pub fn cached_layers(&mut self, runtime_id: u64) -> Option<&ActorRenderLayers<'a>> {
         self.cached_layers_for(runtime_id, layers::Request::Layers)
     }
 
@@ -249,14 +259,28 @@ impl<'a> ActorRenderFrame<'a> {
     /// Samples rigs that can pass behind terrain and retains their frame layers for drawing.
     /// Ordinary materials do not spend the shared frame budget during occlusion checks.
     pub fn has_occlusion_bypass_material(&mut self, runtime_id: u64) -> bool {
-        self.may_use_occlusion_bypass_material(runtime_id)
-            && self.cached_layers(runtime_id).is_some_and(|layers| {
-                layers.render.iter().any(|layer| {
-                    layer
-                        .render_state
-                        .is_some_and(|raster| raster.may_pass_behind_terrain())
-                })
+        self.occlusion_bypass_after(runtime_id, |_| {})
+    }
+
+    /// Completes earlier requests only when a material lookup could spend the frame budget.
+    pub fn occlusion_bypass_after(
+        &mut self,
+        runtime_id: u64,
+        before_sample: impl FnOnce(&mut Self),
+    ) -> bool {
+        if !self.may_use_occlusion_bypass_material(runtime_id) {
+            return false;
+        }
+        if !self.sampled_layers.contains_key(&runtime_id) {
+            before_sample(self);
+        }
+        self.cached_layers(runtime_id).is_some_and(|layers| {
+            layers.render.iter().any(|layer| {
+                layer
+                    .render_state
+                    .is_some_and(|raster| raster.may_pass_behind_terrain())
             })
+        })
     }
 
     /// Shares the frame's visibility without copying its pose or texture layers.

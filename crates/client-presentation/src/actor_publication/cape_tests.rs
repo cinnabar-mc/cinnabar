@@ -194,7 +194,7 @@ fn check_visibility(controlled: bool) {
                 layers::LayerPoses {
                     local_runtime_id: 2,
                     local_equipment: &Default::default(),
-                    java_posed: &[],
+                    java_posed: &Default::default(),
                     combat_visuals: render_api::DEFAULT_COMBAT_VISUALS,
                     local_emote_pose: None,
                     remote_emote_poses: &Default::default(),

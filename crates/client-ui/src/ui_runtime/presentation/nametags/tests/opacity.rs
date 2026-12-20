@@ -1,6 +1,28 @@
 use super::*;
 
 #[test]
+fn unchanged_labels_share_geometry_and_preserve_previous_frames() {
+    let mut runtime =
+        super::super::super::UiPresentationRuntime::new(ui_engine::test_support::fixture_font())
+            .unwrap();
+    let mut label = anchor("A");
+    runtime.set_nametag_anchors(vec![label.clone()]);
+    let first = runtime.nametag_scene();
+    assert!(!first.records.is_empty());
+    runtime.set_nametag_anchors(vec![label.clone()]);
+    let repeated = runtime.nametag_scene();
+    assert_eq!(first.records.as_ptr(), repeated.records.as_ptr());
+    label.position.x += 1.0;
+    runtime.set_nametag_anchors(vec![label]);
+    let moved = runtime.nametag_scene();
+    assert_eq!(moved.records[0].anchor[0], first.records[0].anchor[0] + 1.0);
+    assert!(Arc::ptr_eq(&first.atlas, &moved.atlas));
+    runtime.set_nametag_anchors(Vec::new());
+    assert!(runtime.nametag_scene().records.is_empty());
+    assert_eq!(repeated.records, first.records);
+}
+
+#[test]
 fn menu_preference_updates_nametag_scene_while_menu_is_closed() {
     use launcher::menu::settings_options::{SettingId, SettingsOptions};
     let mut runtime =

@@ -27,7 +27,7 @@ mod model_frame;
 mod thrown_trident;
 pub use admission::within_actor_candidate_cube;
 pub(crate) use admission::{
-    actor_is_render_candidate, admit_frame_bounds, rig_may_replace_geometry, sample_candidate_scale,
+    actor_is_render_candidate, admit_frame_bounds, candidate_is_visible, sample_candidate_scale,
 };
 use boat::boat_hurt_tilted;
 pub use model_frame::ModelFrame;
@@ -36,7 +36,7 @@ use thrown_trident::present_thrown_trident;
 mod tick_cache;
 pub use tick_cache::PoseConversions;
 use tick_cache::TickKey;
-pub(crate) use tick_cache::{convert_bones, convert_bones_with};
+pub(crate) use tick_cache::{SampledEndpoints, convert_bones, convert_bones_with};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActorRigPresentation {
@@ -102,60 +102,8 @@ pub fn rig_may_be_visible(
     frame: Option<&mut actor_animation::ActorRenderFrame<'_>>,
     occluded: impl Fn([f32; 3], [f32; 3]) -> bool,
 ) -> bool {
-    if !actor_is_render_candidate(actor, partial_tick, view) {
-        return false;
-    }
-    let (Some(view), Some(feet)) = (
-        view,
-        interpolated_position(actor, partial_tick.clamp(0.0, 1.0)),
-    ) else {
-        return true;
-    };
-    // The base box cannot prove exclusion for replacement or persona geometry.
-    // Feet-based candidate and distance admission still apply above.
-    if !rig.skin_layers.is_empty() || rig_may_replace_geometry(rig, frame.as_deref()) {
-        return true;
-    }
-    // Per-axis scale and the death tilt never lengthen the up axis past the largest axis scale.
-    let largest_axis = rig
-        .axis_scale
-        .iter()
-        .fold(1.0_f32, |largest, axis| largest.max(axis.abs()));
-    let scale = rig.scale * actor.render_scale() * largest_axis;
-    let culling_bounds = actor_animation::actor_culling_bounds(rig.culling_bounds(), actor, scale);
-    // Culling places the model frame's box at the model origin, as the drawn submission does.
-    let (origin, bounds) = sampled_rig_placement(
-        rig,
-        actor,
-        partial_tick,
-        [
-            rig.scale,
-            rig.axis_scale[0],
-            rig.axis_scale[1],
-            rig.axis_scale[2],
-        ],
-    )
-    .map_or((feet, culling_bounds), |placement| {
-        (
-            placement.model_origin(),
-            placement.frame.culling_bounds(culling_bounds),
-        )
-    });
-    if !actor_bounds_are_visible(origin, scale, bounds, Some(view)) {
-        return false;
-    }
-    let (low, high) = bounds.at(origin, scale);
-    !occluded(low, high)
-        || frame.map_or_else(
-            || {
-                rig.render.iter().any(|layer| {
-                    layer
-                        .render_state
-                        .is_some_and(|raster| raster.may_pass_behind_terrain())
-                })
-            },
-            |frame| frame.has_occlusion_bypass_material(rig.actor.runtime_id),
-        )
+    actor_is_render_candidate(actor, partial_tick, view)
+        && candidate_is_visible(rig, actor, partial_tick, view, frame, |_| {}, occluded)
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -596,25 +544,16 @@ pub fn select_actor_presentations_for_view(
         .then_some(local)
         .flatten()
         .filter(|local| local.submission.input.identity.runtime_id == local_runtime_id);
-    let mut selected = Vec::with_capacity(latest.len() + usize::from(local.is_some()));
-    if let Some(local) = local {
-        selected.push(local);
-    }
-    for remote in latest {
-        if remote.submission.route == ActorRigRoute::NoDraw {
-            selected.push(remote);
-            continue;
-        }
-        if !actor_rig_submission_is_visible(&remote.submission, view) {
-            continue;
-        }
-        selected.push(remote);
-    }
-
-    let mut artwork = HashMap::with_capacity(selected.len());
+    let capacity = latest.len() + usize::from(local.is_some());
+    let selected = local.into_iter().chain(latest.into_iter().filter(|remote| {
+        view.is_none()
+            || remote.submission.route == ActorRigRoute::NoDraw
+            || actor_rig_submission_is_visible(&remote.submission, view)
+    }));
+    let mut artwork = HashMap::with_capacity(capacity);
     let mut skin_families = Vec::<SkinRgba8>::new();
     let mut skin_layer_of = bevy::platform::collections::HashMap::<SkinRgba8, usize>::default();
-    let mut submissions = Vec::with_capacity(selected.len());
+    let mut submissions = Vec::with_capacity(capacity);
     for mut presentation in selected {
         if presentation.submission.route == ActorRigRoute::NoDraw {
             presentation.submission.texture_layer = u32::MAX;

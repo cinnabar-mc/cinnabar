@@ -131,6 +131,12 @@ impl NametagAtlas {
     pub(super) fn reclaim_shelf(&mut self, size: Option<[u32; 2]>) -> bool {
         #[cfg(feature = "tracy")]
         let _zone = tracing::info_span!("nametag.atlas.reclaim").entered();
+        // All predicted lines must survive a miss, even if the draw has not reached them.
+        // Include lines admitted beyond the prediction before this first reclamation.
+        if self.frame_active && self.requested.is_empty() {
+            self.requested
+                .extend(self.prepared_texts.iter().chain(&self.frame_lines).cloned());
+        }
         if self.requested.is_empty() {
             // Retained debug text has no frame-wide liveness set and must keep its cells.
             return false;

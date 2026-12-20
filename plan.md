@@ -28,6 +28,10 @@ evidence; the [workspace map](docs/architecture/workspace.md) explains code owne
    remains incomplete.
    Brittle ice uses the pinned collision and friction data and still needs a movement parity check.
 2. Qualify frame pacing, streaming, joining and retained memory on the reference hardware.
+   Actor sampling batches scale and pose work in frame-budget order. Empty gear
+   slots skip styling, stable bone layouts reuse GPU slots, and cached nametags
+   defer eviction work. Windows frame scheduling and crowded views still need
+   matched release captures with the same player population and camera path.
    Windows VSync queue depth uses coarse work estimates to try one queued frame and
    observed acquisition cadence to restore two. Failed probes back off exponentially;
    missing GPU samples leave the cadence policy running.
@@ -854,8 +858,12 @@ Frame sampling retains matching expression, layer and composition results and ev
 remote body batches on the caller and available shared workers with ordered budget
 reservations. Equipment placement reuses unchanged owner and attachment inputs. Rig plans
 retain clip masks and name indices sized to each skeleton. Rig plans and prepared skins
-share cape and cosmetic attachment bindings. Hardware crowd captures and full temporal/visual
-qualification remain open.
+share cape and cosmetic attachment bindings. Camera movement skips extra pose evaluation
+for ordinary remote players when neither tick endpoint can read the camera.
+Full frame sampling is the default. The
+[optional crowd mode](docs/agents/live-testing.md) interpolates completed tick poses for
+eligible remote players. This approximation can lose fine motion during turns and swings.
+Matched visual comparisons and hardware qualification remain incomplete.
 Remote players remain eligible while their collision box contains the camera. Render and
 animation bounds containing the eye survive frustum rejection after distance admission;
 matched overlapping-player visual qualification remains open.
@@ -972,7 +980,8 @@ acceptance remains incomplete.
   poses, skeletal rendering and distinct tick/frame interpolation with native evidence.
   Transactional Molang snapshots reuse cleared arrays and copy assigned slots while keeping
   independent random streams, string ownership and write tracking. Full rendered and hardware
-  qualification of animation publication remains open. Ordinary remote players can reuse
+  qualification of animation publication remains open. In optional adaptive mode,
+  remote players can reuse
   animation layers for part of a tick based on camera distance, including while the camera
   moves unless their scripts read it. Placement still interpolates every frame. The visual
   cadence in crowded lobbies remains unverified.

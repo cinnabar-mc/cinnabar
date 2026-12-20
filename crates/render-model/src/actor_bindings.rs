@@ -1,4 +1,4 @@
-//! Appearance-owned indices shared by cape and cosmetic attachment sampling.
+//! Appearance-owned indices shared by biped, cape and cosmetic attachment sampling.
 use assets::{EntityGeometryBone, RuntimeEntityAssets};
 use cosmetics::Item;
 use sha2::{Digest, Sha256};
@@ -18,6 +18,7 @@ pub struct ActorAttachmentBindings {
     cape_key: [u8; 32],
     cape: Box<[CapeBoneBinding]>,
     anchors: Box<[(Box<str>, usize)]>,
+    biped: [Option<usize>; crate::STANDARD_BIPED_BONES.len()],
 }
 
 impl ActorAttachmentBindings {
@@ -52,8 +53,14 @@ impl ActorAttachmentBindings {
         Self {
             cape,
             cape_key: cape_binding_key(bones),
+            biped: crate::STANDARD_BIPED_BONES.map(|name| lookup(&anchors, name)),
             anchors,
         }
+    }
+
+    /// First matching pose index for each standard biped part in vertex order.
+    pub fn biped(&self) -> &[Option<usize>; crate::STANDARD_BIPED_BONES.len()] {
+        &self.biped
     }
 
     /// Returns a cape's ordered body indices without a frame-time name scan.
@@ -77,6 +84,7 @@ impl ActorAttachmentBindings {
             cape_key: _,
             cape,
             anchors,
+            biped: _,
         } = self;
         let arrays = std::mem::size_of_val(cape.as_ref())
             .checked_add(std::mem::size_of_val(anchors.as_ref()))?;
@@ -84,6 +92,20 @@ impl ActorAttachmentBindings {
             size_of::<Self>().checked_add(arrays)?,
             |bytes, (name, _)| bytes.checked_add(name.len()),
         )
+    }
+}
+
+#[test]
+fn biped_bindings_match_first_case_insensitive_index_and_keep_missing_parts_absent() {
+    let names = ["LeftArm", "BODY", "body", "other", "HEAD", "rightleg"].map(Box::<str>::from);
+    let bindings = ActorAttachmentBindings::from_cape(&[], &names);
+    for (part, name) in crate::STANDARD_BIPED_BONES.iter().enumerate() {
+        assert_eq!(
+            bindings.biped()[part],
+            names
+                .iter()
+                .position(|bone| bone.eq_ignore_ascii_case(name)),
+        );
     }
 }
 

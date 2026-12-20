@@ -4,6 +4,7 @@
 
 use glam::{Mat4, Quat, Vec3, Vec4};
 use std::f32::consts::PI;
+use std::sync::OnceLock;
 
 #[cfg(test)]
 mod tests;
@@ -27,21 +28,35 @@ pub const JAVA_HAND_SWAY: JavaHandSwayRules = JavaHandSwayRules {
     rotation_gain: 0.1,
 };
 
-/// Java's table sine: the angle snapped down to a 65536th of a turn.
+const TABLE_LEN: usize = 1 << 16;
+const INDEX_PER_RADIAN: f32 = 10430.378;
+
+/// Java's table sine, truncating toward zero before wrapping the index.
 #[must_use]
 pub fn java_sin(radians: f32) -> f32 {
-    sine_table(radians * 10430.378)
+    sine_table(radians * INDEX_PER_RADIAN)
 }
 
 /// Java's table cosine, a quarter turn ahead of [`java_sin`].
 #[must_use]
 pub fn java_cos(radians: f32) -> f32 {
-    sine_table(radians * 10430.378 + 16384.0)
+    sine_table(radians * INDEX_PER_RADIAN + (TABLE_LEN / 4) as f32)
 }
 
+/// Populate only the pages used by the current animations, keeping first use bounded.
 fn sine_table(index: f32) -> f32 {
-    let index = (index as i32) & 0xFFFF;
-    (f64::from(index) * std::f64::consts::TAU / 65536.0).sin() as f32
+    const PAGE: usize = 64;
+    static PAGES: [OnceLock<[f32; PAGE]>; TABLE_LEN / PAGE] =
+        [const { OnceLock::new() }; TABLE_LEN / PAGE];
+    let index = (index as i32 as usize) & (TABLE_LEN - 1);
+    let page = index / PAGE;
+    let values = PAGES[page].get_or_init(|| {
+        std::array::from_fn(|offset| {
+            let slot = page * PAGE + offset;
+            (slot as f64 * std::f64::consts::TAU / TABLE_LEN as f64).sin() as f32
+        })
+    });
+    values[index % PAGE]
 }
 
 fn sqrt(value: f32) -> f32 {

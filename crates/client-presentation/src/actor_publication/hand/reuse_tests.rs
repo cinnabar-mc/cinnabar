@@ -189,6 +189,48 @@ fn idle_empty_hand_reuses_its_source_across_frames() {
     assert_eq!(instance(frames.published()), instance(first));
 }
 
+/// A resting Java arm can share a source until a swing begins.
+#[test]
+fn java_empty_hand_reuses_only_while_idle() {
+    let mut frames = Frames::new(None);
+    let mut settings = ui::UserSettings::default();
+    settings.gameplay.default_perspective = semantic_input::PerspectiveMode::FirstPerson;
+    settings.video.java_animations = true;
+    frames
+        .world
+        .resource_mut::<crate::camera::CameraSettingsAuthority>()
+        .replace(2, &settings)
+        .unwrap();
+    frames.frame(7, None);
+    frames.frame(3, None);
+    assert!(frames.drawn());
+    assert_eq!(frames.reuses(), 1);
+
+    let arm = |frames: &Frames| frames.published()[0].world_from_actor;
+    let idle = arm(&frames);
+    let swing = |alpha| {
+        Some(actor_animation::LocalSwingProgress {
+            bedrock: [0.0; 2],
+            java: [0.0, 0.25],
+            frame_alpha: Some(alpha),
+        })
+    };
+    frames.frame(3, swing(0.25));
+    let early = arm(&frames);
+    assert_ne!(
+        early, idle,
+        "a swing admitted after readiness moves the arm"
+    );
+    let reused = frames.reuses();
+    frames.frame(3, swing(0.75));
+    assert_ne!(arm(&frames), early);
+    assert_eq!(
+        frames.reuses(),
+        reused,
+        "the Java swing reads the frame fraction"
+    );
+}
+
 /// While the arm swings across ticks its phases move with the frame fraction, so no source is
 /// kept; the debug rebuild checks the frames that do reuse one.
 #[test]

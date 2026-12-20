@@ -3,144 +3,198 @@ use super::*;
 
 mod workers;
 
-/// Minimum costly samples before dispatching to the shared pool.
-const MIN_PARALLEL_SAMPLES: usize = 8;
+/// The caller and one helper can each process a full chunk.
+const MIN_PARALLEL_SAMPLES: usize = 2 * workers::CHUNK_SAMPLES;
 
-struct Sample<'a> {
+struct Sample<'a, 'body> {
     id: u64,
+    actor: &'a dyn AnimatedActor,
     request: layers::Request,
+    body: Option<&'body mut dyn FrameBody>,
     layers: Option<ActorRenderLayers<'a>>,
+    allowance: usize,
     used: usize,
 }
 
-impl<'a> ActorRenderFrame<'a> {
-    /// Reuses recent animation layers for ordinary remote players after visibility admission.
-    pub fn sample_remote_players(&mut self, runtime_ids: &[u64]) {
-        let actors = self.actors;
-        self.sample_batch(runtime_ids, |id| {
-            actors
-                .snapshot_revision(id)
-                .map_or(layers::Request::Layers, layers::Request::Remote)
-        });
+/// Keep enough work for the caller and each helper, counting only rigs that need replay.
+fn helper_count(costly: usize, threads: usize) -> usize {
+    if costly < MIN_PARALLEL_SAMPLES {
+        return 0;
     }
+    // Dispatch a first helper for two chunks, then keep two chunks per lane.
+    let lanes = (costly / MIN_PARALLEL_SAMPLES).max(2);
+    lanes.min(threads).saturating_sub(1)
+}
 
+impl<'a> ActorRenderFrame<'a> {
     /// Samples the requested actors in order, sharing results with later frame consumers.
     /// Workers receive full actor allowances only when their whole run fits the frame budget;
     /// the remaining tail uses the serial allowance, including its exact exhaustion point.
     /// The caller runs unclaimed work and never waits for a helper that has not started.
     pub fn sample_ordered(&mut self, runtime_ids: &[u64]) {
-        self.sample_batch(runtime_ids, |_| layers::Request::Layers);
+        self.sample_ordered_iter(runtime_ids.iter().copied());
     }
 
-    fn sample_batch(&mut self, runtime_ids: &[u64], request: impl Fn(u64) -> layers::Request) {
-        if runtime_ids.len() < MIN_PARALLEL_SAMPLES
+    /// Resolve each missing actor once and drain reservations in submission order.
+    pub fn sample_ordered_iter(&mut self, runtime_ids: impl Iterator<Item = u64>) {
+        self.sample_requests(runtime_ids.map(|id| (id, None)), false);
+    }
+
+    /// Applies each available frame sample directly to its body on the sampling lane.
+    /// Missing samples leave the body's completed tick pose intact.
+    pub fn sample_bodies(&mut self, bodies: &mut [impl FrameBody]) {
+        self.sample_body_batch(bodies, false);
+    }
+
+    /// Permits short distance-based sampling intervals for admitted remote bodies.
+    pub fn sample_remote_bodies(&mut self, bodies: &mut [impl FrameBody]) {
+        self.sample_body_batch(bodies, true);
+    }
+
+    /// Apply each result on its sampling lane, retaining it for later frame consumers.
+    fn sample_body_batch(&mut self, bodies: &mut [impl FrameBody], reuse_remote: bool) {
+        self.sample_requests(
+            bodies
+                .iter_mut()
+                .map(|body| (body.runtime_id(), Some(body as &mut dyn FrameBody))),
+            reuse_remote,
+        );
+    }
+
+    /// Full reservations and the serial tail use the same ordered cache and budget.
+    fn sample_requests<'body>(
+        &mut self,
+        requests: impl Iterator<Item = (u64, Option<&'body mut dyn FrameBody>)>,
+        reuse_remote: bool,
+    ) {
+        let actors = self.actors;
+        let request = |id| {
+            if reuse_remote && let Some(revision) = actors.snapshot_revision(id) {
+                layers::Request::Remote(revision)
+            } else {
+                layers::Request::Layers
+            }
+        };
+        let count = requests.size_hint().0;
+        if count < MIN_PARALLEL_SAMPLES
             || self.remaining_ops / MAX_MOLANG_OPS_PER_ACTOR_FRAME < MIN_PARALLEL_SAMPLES
             || rayon::current_num_threads() == 1
-            || runtime_ids
-                .iter()
-                .filter(|&&id| self.needs_worker(id))
-                .take(MIN_PARALLEL_SAMPLES)
-                .count()
-                < MIN_PARALLEL_SAMPLES
         {
-            for &id in runtime_ids {
-                self.cached_layers_for(id, request(id));
+            for (id, body) in requests {
+                if let (Some(body), Some(layers)) = (body, self.cached_layers_for(id, request(id)))
+                {
+                    body.apply_layers(layers);
+                }
             }
             return;
         }
-        let mut samples = Vec::with_capacity(runtime_ids.len());
-        for &id in runtime_ids {
-            if let std::collections::hash_map::Entry::Vacant(entry) = self.sampled_layers.entry(id)
-            {
-                entry.insert(None);
-                samples.push(Sample {
-                    id,
-                    request: request(id),
-                    layers: None,
-                    used: 0,
-                });
+
+        let capacity = count.min(self.remaining_ops / MAX_MOLANG_OPS_PER_ACTOR_FRAME);
+        let mut run = Vec::new();
+        let mut reserved = 0;
+        let mut costly = 0;
+        for (id, body) in requests {
+            let std::collections::hash_map::Entry::Vacant(entry) = self.sampled_layers.entry(id)
+            else {
+                if let Some(body) = body {
+                    // A duplicate may refer to a still-pending slot in this run.
+                    if !run.is_empty() && self.sampled_layers[&id].is_none() {
+                        self.finish_run(&mut run, costly);
+                        reserved = 0;
+                        costly = 0;
+                    }
+                    if let Some(layers) = self.sampled_layers[&id].as_ref() {
+                        body.apply_layers(layers);
+                    }
+                }
+                continue;
+            };
+            // A placeholder suppresses duplicates both within a batch and across batches.
+            entry.insert(None);
+            let Some(actor) = self.actors.animated_actor(id) else {
+                continue;
+            };
+            let (allowance, replay) = self.reservation(actor);
+            if !run.is_empty() && allowance > self.remaining_ops - reserved {
+                self.finish_run(&mut run, costly);
+                reserved = 0;
+                costly = 0;
             }
+            if run.is_empty() && (!replay || allowance > self.remaining_ops) {
+                let layers = self.store.render_layers_reusing(
+                    actor,
+                    self.alpha,
+                    self.camera_rotation,
+                    self.camera_position,
+                    &mut self.remaining_ops,
+                    true,
+                    request(id),
+                    &mut Vec::new(),
+                );
+                if let (Some(body), Some(layers)) = (body, &layers) {
+                    body.apply_layers(layers);
+                }
+                self.sampled_layers.insert(id, layers);
+                continue;
+            }
+            if run.capacity() == 0 {
+                run.reserve_exact(capacity);
+            }
+            reserved += allowance;
+            costly += usize::from(replay);
+            run.push(Sample {
+                id,
+                actor,
+                request: request(id),
+                body,
+                layers: None,
+                allowance,
+                used: 0,
+            });
         }
-        let mut next = 0;
-        while next < samples.len() {
-            let mut end = next;
-            let mut reserved = 0;
-            while let Some(sample) = samples.get(end) {
-                let allowance = self.sample_budget(sample.id);
-                if allowance > self.remaining_ops - reserved {
-                    break;
-                }
-                reserved += allowance;
-                end += 1;
-            }
-            let run = &mut samples[next..end];
-            let costly = run
-                .iter()
-                .filter(|sample| self.needs_worker(sample.id))
-                .count();
-            if costly >= MIN_PARALLEL_SAMPLES && rayon::current_num_threads() > 1 {
-                workers::sample(run, self);
-                for sample in run {
-                    self.remaining_ops -= sample.used;
-                }
-                next = end;
-            } else {
-                let end = end.max(next + 1);
-                for sample in &mut samples[next..end] {
-                    sample.layers = Self::sample(
-                        self.store,
-                        self.actors,
-                        (self.camera_rotation, self.camera_position, self.alpha),
-                        sample.id,
-                        &mut self.remaining_ops,
-                        sample.request,
-                    );
-                }
-                next = end;
-            }
+        if !run.is_empty() {
+            self.finish_run(&mut run, costly);
         }
-        for sample in samples {
+    }
+
+    /// Each sample has its full per-actor budget. Return unused operations to the next batch.
+    fn finish_run(&mut self, run: &mut Vec<Sample<'a, '_>>, costly: usize) {
+        let helpers = helper_count(costly, rayon::current_num_threads());
+        workers::sample(run, self, helpers);
+        for sample in run.drain(..) {
+            self.remaining_ops -= sample.used;
             self.sampled_layers.insert(sample.id, sample.layers);
         }
     }
 
-    /// Reserves frame replay work for the requested actor's authored scripts.
-    fn sample_budget(&self, id: u64) -> usize {
-        let state = self
+    /// Resolve the script allowance and replay eligibility from the same rig generation.
+    fn reservation(&self, actor: &dyn AnimatedActor) -> (usize, bool) {
+        let Some(state) = self
             .store
             .runtime_to_lifetime
-            .get(&id)
-            .and_then(|lifetime| self.store.rigs.get(lifetime));
-        let allowance = state.and_then(|state| {
-            let assets = if state.pack {
-                self.store.pack.as_ref().map(|pack| &*pack.assets)
-            } else {
-                self.store.assets.as_deref()
-            }?;
-            Some(molang_tick_budget(assets, state.rig_binding))
+            .get(&actor.runtime_id())
+            .filter(|lifetime| lifetime.spawn_revision == actor.spawn_revision())
+            .and_then(|lifetime| self.store.rigs.get(lifetime))
+        else {
+            return (MAX_MOLANG_OPS_PER_ACTOR_FRAME, false);
+        };
+        let assets = if state.pack {
+            self.store.pack.as_ref().map(|pack| &*pack.assets)
+        } else {
+            self.store.assets.as_deref()
+        };
+        let allowance = assets.map_or(MAX_MOLANG_OPS_PER_ACTOR_TICK, |assets| {
+            molang_tick_budget(assets, state.rig_binding)
         });
-        FRAME_PASSES_PER_ACTOR * allowance.unwrap_or(MAX_MOLANG_OPS_PER_ACTOR_TICK)
-    }
-
-    /// Keeps rigs that only return completed tick layers on the caller's inline path.
-    fn needs_worker(&self, id: u64) -> bool {
-        self.actors.animated_actor(id).is_some_and(|actor| {
-            self.store
-                .runtime_to_lifetime
-                .get(&id)
-                .filter(|lifetime| lifetime.spawn_revision == actor.spawn_revision())
-                .and_then(|lifetime| self.store.rigs.get(lifetime))
-                .filter(|state| !state.reset_pending)
-                .is_some_and(|state| {
-                    state.render_frame.as_ref().is_some_and(|frame| {
-                        state.samples_render_frames
-                            || state.samples_swing_poses
-                            || frame.needs_swell_sampling(actor)
-                            || frame.needs_rotation_sampling()
-                            || frame.needs_walk_sampling()
-                    })
-                })
-        })
+        let replay = !state.reset_pending
+            && state.render_frame.as_ref().is_some_and(|frame| {
+                state.samples_render_frames
+                    || state.samples_swing_poses
+                    || frame.needs_swell_sampling(actor)
+                    || frame.needs_rotation_sampling()
+                    || frame.needs_walk_sampling()
+            });
+        (FRAME_PASSES_PER_ACTOR * allowance, replay)
     }
 }
 

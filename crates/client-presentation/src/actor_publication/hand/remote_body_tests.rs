@@ -139,6 +139,73 @@ fn spawn_remotes(stream: &mut WorldStream) {
 }
 
 #[test]
+fn sampled_remote_body_allocates_only_its_drawable_endpoints() {
+    let ((mut stream, _, _, _), _) = super::native_tests::fixture_with_rotation(false);
+    spawn_remotes(&mut stream);
+    let world = stream.authority();
+    let rig = world.actor_rig(2).unwrap();
+    let mut poses = crate::presentation::actors::PoseConversions::default();
+    let mut body = crate::presentation::actors::actor_rig_presentation_cached(
+        &rig,
+        world.actor(2).unwrap(),
+        world.actor_player_profile(2),
+        0.75,
+        &mut poses,
+    )
+    .unwrap();
+    let mut frame = world.actor_render_frame(0.75);
+    let sampled = frame.cached_layers(2).unwrap();
+    assert!(matches!(&sampled.render, std::borrow::Cow::Owned(_)));
+    let layer = sampled
+        .render
+        .iter()
+        .find(|layer| layer.geometry.is_none())
+        .unwrap();
+    let endpoints = 1 + usize::from(!Arc::ptr_eq(&layer.previous_pose, &layer.pose));
+    let (expected, per_endpoint) =
+        test_alloc::count(|| crate::presentation::actors::convert_bones(&layer.pose).unwrap());
+    let (skin, allocations) =
+        test_alloc::count(|| NativePoseCache::apply_frame_body(&mut frame, &mut body, &mut poses));
+    assert!(skin.is_none());
+    assert_eq!(body.submission.input.current_bones, expected);
+    assert_eq!(allocations, endpoints * per_endpoint);
+    let before = body.submission.input.clone();
+    let (_, repeated) =
+        test_alloc::count(|| NativePoseCache::apply_frame_body(&mut frame, &mut body, &mut poses));
+    assert_eq!(repeated, 0, "unchanged sampled endpoints should be shared");
+    assert!(Arc::ptr_eq(
+        &before.current_bones,
+        &body.submission.input.current_bones
+    ));
+    assert!(Arc::ptr_eq(
+        &before.previous_bones,
+        &body.submission.input.previous_bones
+    ));
+
+    // Animation can advance at fixed tick and actor identity.
+    let mut changed = frame
+        .cached_layers(2)
+        .unwrap()
+        .render
+        .iter()
+        .find(|layer| layer.geometry.is_none())
+        .unwrap()
+        .clone();
+    Arc::make_mut(&mut changed.pose)[0].translation_scale[0] += 1.0;
+    let [previous, current] = crate::presentation::actors::PoseConversions::sampled_body(
+        poses.sampled_endpoints(2),
+        &changed,
+    )
+    .unwrap();
+    assert_eq!(previous, before.previous_bones);
+    assert_ne!(current, before.current_bones);
+    assert_eq!(
+        current,
+        crate::presentation::actors::convert_bones(&changed.pose).unwrap()
+    );
+}
+
+#[test]
 fn remote_body_and_persona_publish_sampled_clamps_and_preserve_java_overrides() {
     for animated in [false, true] {
         let ((mut stream, mut equipment, artwork, local_equipment), entities) =
