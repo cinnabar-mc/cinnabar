@@ -1,6 +1,7 @@
 //! Publishes an actor's pixels, cape and model together after immutable worker preparation.
 use super::{ActorKind, ActorStore, PlayerProfile, PlayerSkin, retained_skin_bytes};
-use std::{collections::HashMap, sync::Arc};
+use hashbrown::HashMap;
+use std::sync::Arc;
 
 /// Maximum appearances published per frame to smooth bursts; the local player publishes first.
 pub(crate) const MAX_APPEARANCES_PUBLISHED_PER_FRAME: usize = 8;

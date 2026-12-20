@@ -1,5 +1,6 @@
 //! The actor facts animation reads, which actor authority supplies for each live actor.
-use std::{collections::HashMap, sync::Arc};
+use hashbrown::HashMap;
+use std::sync::Arc;
 
 use protocol::{ActorAttribute, ActorKind, ActorMetadataValue, GameModeUpdate};
 

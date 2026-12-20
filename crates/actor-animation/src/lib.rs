@@ -1,7 +1,8 @@
 //! Actor rigs, Molang evaluation, controllers and poses, driven by actor authority through
 //! the [`AnimatedActor`] seam. Bevy-free.
+use hashbrown::HashMap;
 use std::{
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{BTreeMap, VecDeque},
     sync::Arc,
 };
 

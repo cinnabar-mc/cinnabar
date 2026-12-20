@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use assets::{RuntimeAssets, RuntimeEntityAssets};
 use glam::{Quat, Vec3};
@@ -19,29 +19,29 @@ fn entity(identifier: &str) -> ActorKind {
     }
 }
 
-fn carrying(id: i32) -> HashMap<u32, ActorMetadataValue> {
-    HashMap::from([(
-        ActorDataKey::CarryBlockRuntimeID.wire_value(),
-        ActorMetadataValue::Int(id),
-    )])
+fn carrying(id: i32) -> ActorMetadataValue {
+    ActorMetadataValue::Int(id)
 }
 
 #[test]
 fn an_enderman_draws_its_synced_carried_block() {
     let enderman = entity(assets::facts::entity::ENDERMAN_IDENTIFIER);
-    assert_eq!(carried_block_runtime_id(&enderman, &carrying(42)), Some(42));
+    assert_eq!(
+        carried_block_runtime_id(&enderman, Some(&carrying(42))),
+        Some(42)
+    );
     // Hashed palettes sync ids above i32::MAX as negative ints.
     assert_eq!(
-        carried_block_runtime_id(&enderman, &carrying(-2)),
+        carried_block_runtime_id(&enderman, Some(&carrying(-2))),
         Some(u32::MAX - 1)
     );
-    assert_eq!(carried_block_runtime_id(&enderman, &HashMap::new()), None);
+    assert_eq!(carried_block_runtime_id(&enderman, None), None);
 }
 
 #[test]
 fn only_the_enderman_renderer_draws_a_carried_block() {
     assert_eq!(
-        carried_block_runtime_id(&entity("minecraft:zombie"), &carrying(42)),
+        carried_block_runtime_id(&entity("minecraft:zombie"), Some(&carrying(42))),
         None
     );
 }
@@ -63,7 +63,7 @@ fn snow_golems_wear_a_pumpkin_until_sheared() {
         false
     ));
     // The golem renderer ignores the synced carried block, which only endermen draw.
-    assert_eq!(carried_block_runtime_id(&golem, &carrying(42)), None);
+    assert_eq!(carried_block_runtime_id(&golem, Some(&carrying(42))), None);
 }
 
 #[test]

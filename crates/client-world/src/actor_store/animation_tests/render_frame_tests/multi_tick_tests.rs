@@ -1,5 +1,6 @@
 //! Frames that complete several ticks still blend across exactly the last tick.
-use std::{collections::HashMap, sync::Arc};
+use hashbrown::HashMap;
+use std::sync::Arc;
 
 use assets::{
     CompiledMolangExpression, MolangOp, MolangSymbol, MolangSymbolKind, RuntimeEntityAssets,

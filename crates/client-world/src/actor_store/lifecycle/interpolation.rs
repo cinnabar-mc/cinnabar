@@ -221,7 +221,7 @@ impl ActorStore {
             let local_java_swing_ticks = self.local_java_swing_ticks;
             let view = self.animation_view.as_ref();
             // A locked seat turns its rider's body along the seat's facing.
-            let seat_facings: FastHashMap<i64, f32> = self
+            let seat_facings: HashMap<i64, f32> = self
                 .rider_to_ridden
                 .keys()
                 .filter_map(|rider| Some((*rider, self.rider_view_lock(*rider, 1.0)?.facing())))
@@ -468,8 +468,8 @@ fn worn_armor(
 fn rider_contexts(
     links: impl Iterator<Item = (i64, i64)>,
     mut is_player: impl FnMut(i64) -> bool,
-) -> FastHashMap<i64, (bool, bool)> {
-    let mut contexts = FastHashMap::new();
+) -> HashMap<i64, (bool, bool)> {
+    let mut contexts = HashMap::new();
     for (rider, ridden) in links {
         let flags = contexts.entry(ridden).or_insert((false, false));
         flags.0 = true;
