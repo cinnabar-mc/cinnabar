@@ -100,7 +100,7 @@ fn widget_colors_are_optional_bounded_channels() {
     assert!(serde_json::from_value::<WidgetColors>(serde_json::json!({"tint":[1,1,1,1]})).is_err());
 }
 
-/// Panels retain 256 bindings; HUD surfaces retain 512.
+/// Panels retain 384 bindings; HUD surfaces retain 512.
 #[test]
 fn panel_and_hud_surfaces_have_separate_binding_budgets() {
     let mut surface = surface("mod.close");
