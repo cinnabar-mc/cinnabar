@@ -51,12 +51,7 @@ impl<'a> ActorRenderFrame<'a> {
         self.sample_body_batch(bodies, true);
     }
 
-    /// Samples remote layers without attaching a body consumer.
-    #[cfg(test)]
-    pub(super) fn sample_remote_players(&mut self, runtime_ids: &[u64]) {
-        self.sample_requests(runtime_ids.iter().map(|&id| (id, None)), true);
-    }
-
+    /// Apply each result on its sampling lane, retaining it for later frame consumers.
     fn sample_body_batch(&mut self, bodies: &mut [impl FrameBody], reuse_remote: bool) {
         self.sample_requests(
             bodies

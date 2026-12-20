@@ -958,7 +958,7 @@ acceptance remains incomplete.
   poses, skeletal rendering and distinct tick/frame interpolation with native evidence.
   Transactional Molang snapshots reuse cleared arrays and copy assigned slots while keeping
   independent random streams, string ownership and write tracking. Full rendered and hardware
-  qualification of animation publication remains open. Ordinary remote players can reuse
+  qualification of animation publication remains open. In optional adaptive mode, remote players can reuse
   animation layers for part of a tick based on camera distance, including while the camera
   moves unless their scripts read it. Placement still interpolates every frame. The visual
   cadence in crowded lobbies remains unverified.

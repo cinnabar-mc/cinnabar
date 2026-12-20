@@ -12,6 +12,30 @@ mod walk;
 
 struct Snapshots<'a>(&'a HashMap<u64, TestActor>, u64);
 
+impl ActorRenderFrame<'_> {
+    /// Exercise the production body callback and compare it with subsequent layer reads.
+    fn sample_remote_players(&mut self, ids: &[u64]) {
+        struct Body(u64, Option<Vec<RenderTextureLayer>>);
+
+        impl FrameBody for Body {
+            fn runtime_id(&self) -> u64 {
+                self.0
+            }
+
+            fn apply_layers(&mut self, layers: &ActorRenderLayers<'_>) {
+                assert!(self.1.replace(layers.render.to_vec()).is_none());
+            }
+        }
+
+        let mut bodies: Vec<_> = ids.iter().map(|&id| Body(id, None)).collect();
+        self.sample_remote_bodies(&mut bodies);
+        for Body(id, applied) in bodies {
+            let layers = self.sampled_layers[&id].as_ref().unwrap();
+            assert_eq!(applied.unwrap(), layers.render.as_ref());
+        }
+    }
+}
+
 impl AnimatedActors for Snapshots<'_> {
     fn animated_actor(&self, id: u64) -> Option<&dyn AnimatedActor> {
         self.0.animated_actor(id)

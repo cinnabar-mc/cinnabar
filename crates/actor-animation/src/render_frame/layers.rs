@@ -771,6 +771,13 @@ impl ActorAnimationStore {
         let complete = skin.is_ok();
         let skin = skin.unwrap_or(Cow::Borrowed(state.skin_layers.as_slice()));
         if complete && let Some(retained) = retained {
+            // A tick-owned selection can carry camera-dependent weights without executing
+            // their queries again on this frame. Either endpoint can supply such a weight.
+            let reused_selection = sampled_clips.is_none()
+                && endpoints.as_ref().is_none_or(|(previous, current)| {
+                    matches!(previous.clips, Cow::Borrowed(_))
+                        || matches!(current.clips, Cow::Borrowed(_))
+                });
             retained.store(
                 &layers,
                 visibility,
@@ -780,7 +787,7 @@ impl ActorAnimationStore {
                 },
                 held_item_scale,
                 head_rotation,
-                camera_read.get(),
+                camera_read.get() || (frame.samples_camera_poses && reused_selection),
             );
         }
         Some(ActorRenderLayers {

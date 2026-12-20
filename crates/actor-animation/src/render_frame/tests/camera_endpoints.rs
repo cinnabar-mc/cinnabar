@@ -4,8 +4,13 @@ use assets::*;
 /// A non-player rig whose only frame input is the camera: a controller weight reads the camera
 /// pitch when `controller`, otherwise the clip reads the camera distance.
 fn camera_rig(controller: bool) -> Arc<RuntimeEntityAssets> {
+    camera_rig_for(controller, "minecraft:test")
+}
+
+/// Builds the same camera-dependent model for a native player or a fixture actor.
+fn camera_rig_for(controller: bool, identifier: &str) -> Arc<RuntimeEntityAssets> {
     let scalar = crate::test_support::scalar;
-    let mut compiled = crate::test_support::counting_random_compiled("minecraft:test");
+    let mut compiled = crate::test_support::counting_random_compiled(identifier);
     compiled.rig_bindings[0].initialize = None;
     compiled.rig_bindings[0].pre_animation = None;
     compiled.render.layers[0].color = None;
@@ -172,4 +177,52 @@ fn camera_controller_weights_resample_with_the_live_camera() {
 #[test]
 fn camera_distance_queries_resample_with_the_live_camera() {
     assert_live_camera(camera_rig(false), "camera distance");
+}
+
+#[test]
+fn adaptive_tick_pose_keeps_camera_dependencies_when_selection_was_skipped() {
+    for controller in [true, false] {
+        let mut store =
+            ActorAnimationStore::with_assets(camera_rig_for(controller, "minecraft:player"));
+        let actor = TestActor {
+            runtime_id: 1,
+            unique_id: 1,
+            kind: ActorKind::Player {
+                uuid: [1; 16],
+                username: "walker".into(),
+            },
+            ..Default::default()
+        };
+        store.insert(1, 0, &actor);
+        let actors = HashMap::from([(1, actor)]);
+        let still = ([10.0, 0.0], [0.0, 0.0, 5.0]);
+        let moved = ([30.0, 0.0], [0.0, 0.0, 9.0]);
+        for _ in 0..3 {
+            store.advance_tick(&actors, None, None, true, false, |_| ActorTickContext {
+                camera_rotation: still.0,
+                camera_position: still.1,
+                ..Default::default()
+            });
+        }
+        let tracked = Snapshots(&actors, 1);
+        let sample = |camera: ([f32; 2], [f32; 3]), alpha, adaptive| {
+            let mut frame = ActorRenderFrame::new(&store, &tracked, camera.0, camera.1, alpha);
+            if adaptive {
+                frame.sample_remote_players(&[1]);
+            }
+            let layers = frame.cached_layers(1).unwrap();
+            let tick = store.get(1).unwrap();
+            layers
+                .render
+                .first()
+                .and_then(|layer| layer.pose.first())
+                .unwrap_or(&tick.current[0])
+                .rotation
+        };
+        let first = sample(still, 0.0, true);
+        let turned = sample(moved, 0.01, true);
+        let exact = cache::uncached(|| sample(moved, 0.01, false));
+        assert_ne!(first, exact);
+        assert_eq!(turned, exact, "controller {controller}");
+    }
 }
