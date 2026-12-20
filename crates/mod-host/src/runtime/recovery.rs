@@ -96,6 +96,7 @@ impl State {
             packet_delay_ms: _,
             pending_packet_delay: _,
             packet_delay_writes,
+            inbound,
             gameplay_facts: _,
             controls,
             world: _,
@@ -125,6 +126,7 @@ impl State {
         *gameplay_reads = 0;
         *camera_writes = 0;
         *packet_delay_writes = 0;
+        inbound.begin_callback();
         *calls = 0;
         *output = 0;
         hud.rollback();

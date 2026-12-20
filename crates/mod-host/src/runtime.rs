@@ -1,5 +1,6 @@
 mod action_filter;
 mod handlers;
+mod inbound;
 pub(crate) mod input_bindings;
 pub(super) mod input_host;
 pub(crate) mod legacy_input;
@@ -112,6 +113,7 @@ pub(crate) struct State {
     packet_delay_ms: u32,
     pending_packet_delay: Option<u32>,
     packet_delay_writes: u32,
+    inbound: inbound::InboundState,
     /// Client facts delivered before this frame's callback and dropped after it.
     gameplay_facts: crate::GameplayFacts,
     controls: controls::ControlState,
@@ -170,6 +172,7 @@ impl State {
             packet_delay_ms: 0,
             pending_packet_delay: None,
             packet_delay_writes: 0,
+            inbound: Default::default(),
             gameplay_facts: Default::default(),
             controls: controls::ControlState::new(settings),
             world: gameplay::WorldState::default(),
@@ -353,6 +356,7 @@ impl Instance {
         state.camera_delta = None;
         state.pending_packet_delay = None;
         state.packet_delay_writes = 0;
+        state.inbound.begin_callback();
         state.environment.begin_frame();
         state.controls.begin_frame();
         state.render.begin_frame();
@@ -674,6 +678,7 @@ impl Instance {
         state.camera_policy = camera::CameraPolicy::default();
         state.item_use_policy = item_use::ItemUsePolicy::default();
         state.packet_delay_ms = 0;
+        state.inbound = Default::default();
         state.pending_packet_delay = None;
         state.gameplay_facts = Default::default();
         state.pending_screens = None;

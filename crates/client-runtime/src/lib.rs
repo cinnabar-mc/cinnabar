@@ -5,6 +5,7 @@ pub mod blob_cache;
 pub mod browser_jobs;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod endpoint;
+pub mod inbound_gate;
 pub mod ingress;
 pub mod inventory;
 pub mod item_diagnostics;

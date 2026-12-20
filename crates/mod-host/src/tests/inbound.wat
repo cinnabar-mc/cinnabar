@@ -1,0 +1,52 @@
+(component
+  (import "cinnabar:extension/inbound-handling@0.1.0" (instance $inbound
+    (type $k (enum "actor-move" "actor-state" "player-control" "latency" "terrain" "abilities" "other"))
+    (export "inbound-kind" (type $kind (eq $k)))
+    (type $m (record (field "x" (option f32)) (field "y" (option f32))
+      (field "z" (option f32)) (field "yaw" (option f32))))
+    (export "inbound-movement" (type $movement (eq $m)))
+    (type $a (record (field "player" bool) (field "position" (tuple f32 f32 f32))
+      (field "yaw" f32) (field "hurt" bool) (field "width" f32) (field "height" f32)))
+    (export "presented-actor" (type $presented (eq $a)))
+    (type $c (record (field "kind" $kind) (field "actor" (option u64))
+      (field "movement" (option $movement)) (field "presented" (option $presented)) (field "elapsed-ms" u64) (field "held" u32)
+      (field "hold" bool) (field "release" bool)))
+    (export "inbound-context" (type (eq $c)))
+    (type $e (enum "each" "all"))
+    (export "expiry" (type $expiry (eq $e)))
+    (type $h (record (field "delay-ms" u32) (field "expiry" $expiry)))
+    (export "holding" (type $holding (eq $h)))
+    (export "set-holding" (func (param "holding" (option $holding)) (result (result (error string)))))
+    (export "release-held" (func (result (result (error string)))))))
+  (alias export $inbound "inbound-context" (type $context))
+  (alias export $inbound "set-holding" (func $set-holding))
+  (alias export $inbound "release-held" (func $release-held))
+  (core module $memory
+    (memory (export "memory") 1)
+    (func (export "realloc") (param i32 i32 i32 i32) (result i32) i32.const 4096))
+  (core instance $m (instantiate $memory))
+  (alias core export $m "memory" (core memory $mem))
+  (alias core export $m "realloc" (core func $realloc))
+  (core func $lower-set (canon lower (func $set-holding) (memory $mem) (realloc $realloc)))
+  (core func $lower-release (canon lower (func $release-held) (memory $mem) (realloc $realloc)))
+  (core instance $host
+    (export "memory" (memory $mem))
+    (export "set" (func $lower-set))
+    (export "release" (func $lower-release)))
+  (core module $code
+    (import "host" "memory" (memory 1))
+    (import "host" "set" (func $set (param i32 i32 i32 i32)))
+    (import "host" "release" (func $release (param i32)))
+    (func (export "init"))
+    (func (export "frame") $FRAME)
+    ;; The context at local 0: presented at 60, hold at 108, release at 109
+    (func (export "handle") (param i32) (result i32)
+      $BODY
+      i32.const 620 $HOLD i32.store8
+      i32.const 621 $RELEASE i32.store8
+      i32.const 512))
+  (core instance $i (instantiate $code (with "host" (instance $host))))
+  (func (export "init") (canon lift (core func $i "init")))
+  (func (export "frame") (canon lift (core func $i "frame")))
+  (func (export "handle-inbound") (param "ctx" $context) (result $context)
+    (canon lift (core func $i "handle") (memory $mem) (realloc $realloc))))

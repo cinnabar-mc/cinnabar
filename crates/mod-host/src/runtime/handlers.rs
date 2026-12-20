@@ -1,6 +1,6 @@
 //! Import-free event handlers: each call receives a context and returns it changed.
 use super::*;
-use crate::{SoundContext, TeleportContext, TeleportRotation};
+use crate::{InboundContext, InboundHolding, SoundContext, TeleportContext, TeleportRotation};
 
 impl Instance {
     /// Only running, audio-authorized components exporting `handle-sound` receive sounds.
@@ -53,6 +53,50 @@ impl Instance {
         }
         Ok(TeleportContext {
             rotation: returned.rotation,
+            ..ctx
+        })
+    }
+
+    /// The committed holding of a running, packet-delay-authorized `handle-inbound` exporter.
+    pub(crate) fn inbound_holding(&self) -> Option<InboundHolding> {
+        let state = self.store.data();
+        (self.status == InstanceStatus::Running
+            && state.grants.packet_delay
+            && self.exports.has_inbound_handler())
+        .then(|| state.inbound.holding())
+        .flatten()
+    }
+
+    /// Consumes a committed request to release every event this component holds.
+    pub(crate) fn take_inbound_release(&mut self) -> bool {
+        self.store.data_mut().inbound.take_release()
+    }
+
+    /// Reports how many events this component holds to its next reads.
+    pub(crate) fn observe_inbound_held(&mut self, held: u32) {
+        self.store.data_mut().inbound.observe_held(held);
+    }
+
+    /// Returns the incoming event with only `hold` and `release` taken from the handler. The
+    /// instance supplies its own clock, actor view, hold and release on entry.
+    pub(crate) fn handle_inbound(&mut self, ctx: InboundContext) -> Result<InboundContext> {
+        anyhow::ensure!(
+            self.inbound_holding().is_some(),
+            "inbound handler authority denied"
+        );
+        let ctx = InboundContext {
+            presented: ctx
+                .actor
+                .and_then(|id| self.store.data().inbound.presented(id)),
+            elapsed_ms: self.store.data().inbound_elapsed_ms(),
+            hold: false,
+            release: false,
+            ..ctx
+        };
+        let returned = self.run_handler(|exports, store| exports.handle_inbound(store, ctx))?;
+        Ok(InboundContext {
+            hold: returned.hold,
+            release: returned.release,
             ..ctx
         })
     }

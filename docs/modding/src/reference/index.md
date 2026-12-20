@@ -13,6 +13,7 @@ The pages below come from the WIT contract. Grants authorize calls; importing an
 - [Facts](facts.md)
 - [Gameplay](gameplay.md)
 - [HUD](hud.md)
+- [Inbound handling](inbound-handling.md)
 - [Input](input.md)
 - [Inventory](inventory.md)
 - [Item use](item-use.md)

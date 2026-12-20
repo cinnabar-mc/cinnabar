@@ -1,5 +1,6 @@
 //! Bevy ownership of the session queues and their end-of-frame flush.
 
+use crate::inbound_gate::InboundGate;
 use bevy::app::{App, MainScheduleOrder};
 use bevy::diagnostic::FrameCount;
 use bevy::ecs::schedule::ScheduleLabel;
@@ -18,6 +19,7 @@ pub struct NetworkHandle<P: Send + Sync + 'static> {
     #[deref]
     inner: client_session::NetworkHandle<P>,
     pending_world_ingress: VecDeque<client_session::WorldIngress>,
+    inbound_gate: InboundGate,
     core_socket_dir: Option<PathBuf>, // Set only while a joined session is live.
     join_profile: bridge::join_profile::JoinProfile,
 }
@@ -27,6 +29,7 @@ impl<P: Send + Sync + 'static> From<client_session::NetworkHandle<P>> for Networ
         Self {
             inner,
             pending_world_ingress: VecDeque::new(),
+            inbound_gate: InboundGate::default(),
             core_socket_dir: None,
             join_profile: bridge::join_profile::JoinProfile::current(),
         }
@@ -34,16 +37,19 @@ impl<P: Send + Sync + 'static> From<client_session::NetworkHandle<P>> for Networ
 }
 
 impl<P: Send + Sync + 'static> NetworkHandle<P> {
-    /// Borrows the session FIFO and the bounded payloads retained by ingress lookahead.
+    /// Borrows the session FIFO, the bounded payloads retained by ingress lookahead and the gate
+    /// between them.
     pub fn world_ingress_mut(
         &mut self,
     ) -> (
         &mut tokio::sync::mpsc::Receiver<client_session::WorldIngress>,
         &mut VecDeque<client_session::WorldIngress>,
+        &mut InboundGate,
     ) {
         (
             self.inner.world_events_mut(),
             &mut self.pending_world_ingress,
+            &mut self.inbound_gate,
         )
     }
 
@@ -52,6 +58,12 @@ impl<P: Send + Sync + 'static> NetworkHandle<P> {
         self.inner
             .pending_event_count()
             .saturating_add(self.pending_world_ingress.len())
+            .saturating_add(self.inbound_gate.len())
+    }
+
+    /// Whether the local world trails the server because an event is held back.
+    pub fn holds_inbound(&self) -> bool {
+        self.inbound_gate.holding()
     }
 
     /// Adopts the domain queues and the endpoint used by this live session.

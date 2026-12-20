@@ -26,6 +26,11 @@ impl FrameOwner {
                 .expect("mod frame identity exhausted"),
         )
     }
+
+    /// The identity as a plain number, for owners outside this crate.
+    pub const fn get(self) -> u64 {
+        self.0
+    }
 }
 
 struct Schedule {

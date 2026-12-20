@@ -67,6 +67,7 @@ pub(crate) fn receive_network_events(
     #[cfg(feature = "acceptance")] model_witness_source: Res<ModelWitnessFileSource>,
     publication: Res<PublicationController>,
     mut local_player: NetworkLocalPlayerState,
+    mut mods: Option<ResMut<crate::modding::ModRuntime>>,
     profiler: Option<Res<RuntimeStageProfiler>>,
 ) {
     let _join_profile = network.enter_join_profile();
@@ -134,6 +135,7 @@ pub(crate) fn receive_network_events(
         &mut state.fatal_error.0,
         &mut player_runtime,
         &mut state.ui_runtime,
+        mods.as_deref_mut(),
         #[cfg(feature = "acceptance")]
         &mut acceptance,
         #[cfg(feature = "acceptance")]

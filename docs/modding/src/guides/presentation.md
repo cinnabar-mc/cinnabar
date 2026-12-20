@@ -85,7 +85,7 @@ So a mod loaded later cannot restyle what an earlier mod owns, but its tooltip l
 Some host events can be changed or cancelled by an optional `handle-<event>` export.
 Each handler receives a context with the event's facts and its changeable values and
 returns it. The host applies only the changeable values. Include the handler worlds
-you implement (`sound-handler`, `teleport-handler`) in your component's world, or use
+you implement (`sound-handler`, `teleport-handler`, `inbound-handler`) in your component's world, or use
 `handled-player-mod`, which also includes the action filter.
 
 Handlers run in load order, each receiving the previous handler's changes, and
@@ -114,3 +114,24 @@ MovePlayer with a finite rotation, before the rotation applies: the mode, the se
 rotation, the view's rotation just before the move, and the rotation about to apply.
 Change `rotation` to replace it, for example to `presented` to keep the current view.
 Position, physics and the teleport acknowledgment always follow the server.
+
+### Server events
+
+With the `packet_delay` grant, `handle-inbound` can hold server events back before the
+client applies them. Turn it on from a frame with `set-holding`, which sets how long an
+event may wait, up to `MAX_INBOUND_HOLD_MS`, and what its expiry releases: `each` lets
+only the expired event go, `all` lets go every held event with it. The choice lasts until
+the next `set-holding`, and `none` turns holding off and releases everything.
+
+Each context describes one arriving event: its kind, the actor it concerns, the movement
+it carries, that actor as your last frame observed it, and how many events are held. Set
+`hold` to keep the event back or `release` to let every event you hold go before it. Held
+events leave in arrival order, but an event you let pass overtakes them: once you hold an
+actor's event, hold or release on its later ones too, or the actor jumps back when the
+older event applies. `release-held` lets go from a frame, and `read-held` reports the count
+and the clock that contexts are stamped with.
+
+Holding delays events and never drops or rewrites them. Logging in, changing world,
+disconnecting, revoking the grant and unloading the mod all release what is held. Reaching
+`MAX_HELD_INBOUND_EVENTS` does too. Events that the frame's handler allowance cannot cover
+stay queued for the next frame.

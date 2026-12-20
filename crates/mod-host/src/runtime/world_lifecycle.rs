@@ -42,6 +42,7 @@ impl State {
             packet_delay_ms,
             pending_packet_delay,
             packet_delay_writes: _,
+            inbound,
             gameplay_facts: _,
             controls,
             world,
@@ -75,6 +76,7 @@ impl State {
         inventory.revoke();
         *packet_delay_ms = 0;
         *pending_packet_delay = None;
+        *inbound = Default::default();
         exclusive.camera_claimed = false;
         controls.interaction = Default::default();
         controls.pending_interaction = Default::default();

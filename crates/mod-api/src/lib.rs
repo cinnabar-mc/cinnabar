@@ -32,19 +32,13 @@ pub fn bedrock_view_angles(yaw: f32, pitch: f32) -> [f32; 2] {
 
 pub use guest::PlayerMod;
 
-/// Maximum new sound requests offered to sound handlers in one audio frame.
-pub const MAX_HANDLED_SOUNDS: usize = 256;
-/// Guest fuel shared by all sound handlers in one audio frame.
-pub const TOTAL_SOUND_HANDLER_FUEL: u64 = 400_000;
-/// Maximum bytes in one handled sound definition name.
-pub const MAX_SOUND_NAME_BYTES: usize = 128;
-/// Guest fuel shared by all teleport handlers in one frame.
-pub const TOTAL_TELEPORT_HANDLER_FUEL: u64 = 400_000;
-/// Guest fuel for one synchronous action-filter call, independent of frame callbacks.
-pub const ACTION_FILTER_FUEL: u64 = 200_000;
-/// Guest fuel for one event-handler call; a handler is skipped when its event family's
-/// remaining shared allowance is smaller.
-pub const HANDLER_CALL_FUEL: u64 = 50_000;
+mod handler_limits;
+pub use handler_limits::{
+    ACTION_FILTER_FUEL, HANDLER_CALL_FUEL, MAX_HANDLED_SOUNDS, MAX_HELD_INBOUND_EVENTS,
+    MAX_INBOUND_HOLD_MS, MAX_SOUND_NAME_BYTES, TOTAL_INBOUND_HANDLER_FUEL,
+    TOTAL_SOUND_HANDLER_FUEL, TOTAL_TELEPORT_HANDLER_FUEL,
+};
+
 /// Selected-slot reads one callback may make, apart from the player-state read allowance.
 pub const MAX_SELECTED_SLOT_READS: u32 = 8;
 
@@ -212,6 +206,13 @@ pub mod filtered_player_mod;
     reason = "Canonical ABI flattens screen records"
 )]
 pub mod handled_player_mod;
+
+/// The `inbound-handler` world alone, exported beside another world's callbacks.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Canonical ABI flattens the event context"
+)]
+pub mod inbound_handler;
 
 /// The `packet-mod` world: a trusted mod that relays every session packet.
 #[allow(

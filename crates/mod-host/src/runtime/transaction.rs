@@ -36,6 +36,7 @@ impl State {
             packet_delay_ms: 0,
             pending_packet_delay: None,
             packet_delay_writes: 0,
+            inbound: self.inbound.transaction(),
             gameplay_facts: self.gameplay_facts,
             controls: self.controls.transaction(),
             world: self.world.transaction(),
@@ -75,6 +76,7 @@ impl State {
         state.player_state.begin_callback();
         state.motion.begin_callback();
         state.packet_delay_writes = 0;
+        state.inbound.begin_callback();
         state.controls.reset_budget();
         state.calls = 0;
         state.output = 0;
@@ -124,6 +126,7 @@ impl State {
             packet_delay_ms: _,
             pending_packet_delay,
             packet_delay_writes: _,
+            inbound,
             gameplay_facts: _,
             controls,
             world,
@@ -160,6 +163,7 @@ impl State {
         self.world
             .accept(world, current_frame, self.exclusive.camera);
         self.inventory.accept(inventory, current_frame);
+        self.inbound.accept(inbound, current_frame);
         self.environment
             .accept(environment, self.exclusive.environment);
         self.player_state.accept_reads(player_state);
@@ -220,6 +224,7 @@ pub(super) fn commit_frame_outputs(store: &mut Store<State>, drawing_committed: 
     if let Some(delay) = state.pending_packet_delay.take() {
         state.packet_delay_ms = delay;
     }
+    state.inbound.commit();
     commit_event_outputs(store.data_mut(), drawing_committed);
 }
 

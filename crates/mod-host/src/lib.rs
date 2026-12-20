@@ -15,6 +15,10 @@ pub mod helper;
 pub use grants::{Capability, ModGrants};
 mod action_filter;
 mod handlers;
+pub use runtime::cinnabar::extension::inbound_handling::{
+    Expiry as InboundExpiry, HeldEvents as InboundHeld, Holding as InboundHolding, InboundContext,
+    InboundKind, InboundMovement, PresentedActor as InboundActor,
+};
 pub use runtime::cinnabar::extension::sound_handling::{Position as SoundPosition, SoundContext};
 pub use runtime::cinnabar::extension::teleport_handling::{
     Rotation as TeleportRotation, TeleportContext, TeleportMode,

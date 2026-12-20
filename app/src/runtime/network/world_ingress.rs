@@ -2,11 +2,13 @@ use super::{
     equipment::{EquipmentIngress, route_equipment_ingress},
     resource_packs::PackApplication,
 };
+use crate::modding::inbound_handler::ModInbound;
 use crate::runtime::{shutdown::record_fatal_error, world::ClientWorld};
 use bevy::log::info;
 use bevy::prelude::ResMut;
 use chunk_pipeline::WorldStream;
 use client_runtime::{
+    inbound_gate::GatedIngress,
     ingress::{WORLD_INGRESS_DRAIN_BUDGET, WorldIngressDrain},
     inventory::{
         route_crafting_rules_ingress, route_inventory_ingress, route_item_registry_ingress,
@@ -49,11 +51,14 @@ pub(super) fn drain(
     fatal_error: &mut Option<String>,
     player_runtime: &mut ResMut<PlayerRuntime>,
     ui_runtime: &mut ResMut<UiRuntimeResource>,
+    mods: Option<&mut crate::modding::ModRuntime>,
     #[cfg(feature = "acceptance")] acceptance: &mut ResMut<AcceptanceRun>,
     #[cfg(feature = "acceptance")] metrics: &AppMetrics,
     #[cfg(feature = "acceptance")] model_witness_source: &ModelWitnessFileSource,
 ) {
-    let mut drain = WorldIngressDrain::new(Instant::now() + WORLD_INGRESS_DRAIN_BUDGET);
+    let started = Instant::now();
+    let mut drain = WorldIngressDrain::new(started + WORLD_INGRESS_DRAIN_BUDGET);
+    let mut holders = ModInbound::begin(mods, network.world_ingress_mut().2, started);
     loop {
         let (ingress, prepared_filters) =
             if let Some(pending) = client_world.pending_digger_registry.as_mut() {
@@ -74,9 +79,15 @@ pub(super) fn drain(
                     }
                 }
             } else {
-                let (receiver, pending) = network.world_ingress_mut();
-                let ingress = match drain.next(
+                let (receiver, pending, gate) = network.world_ingress_mut();
+                let mut source = GatedIngress {
                     receiver,
+                    gate,
+                    holders: &mut holders,
+                    now: started,
+                };
+                let ingress = match drain.next(
+                    &mut source,
                     pending,
                     client_world.stream.as_mut(),
                     Instant::now,
@@ -263,6 +274,7 @@ pub(super) fn drain(
             *fatal_error = Some(format!("world FIFO rejected data: {error}"));
         }
     }
+    holders.finish(network.world_ingress_mut().2);
     if let Some(stream) = client_world.stream.as_mut() {
         client_runtime::item_diagnostics::equipment(stream.take_equipment_notices());
     }

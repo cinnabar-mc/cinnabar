@@ -68,7 +68,12 @@ impl Instance {
         observations: crate::module_observations::ModuleObservations,
     ) -> Result<()> {
         crate::module_observations::validate(&observations)?;
-        self.store.data_mut().player_state.observations = observations;
+        let handles_inbound = self.exports.has_inbound_handler();
+        let state = self.store.data_mut();
+        if handles_inbound && state.grants.packet_delay {
+            state.inbound.observe_actors(&observations.actors);
+        }
+        state.player_state.observations = observations;
         Ok(())
     }
 

@@ -181,7 +181,7 @@ grants! {
     /// Command names this instance may request; empty denies command requests.
     #[permission("Commands", true)]
     pub commands: Vec<String>,
-    /// Allows bounded post-login packet delay through the private core endpoint.
+    /// Allows bounded post-login packet delay and holding arriving server events back.
     #[permission("Packet delay", true)]
     pub packet_delay: bool,
     /// Allows a package's overlay and view beside the container screens.

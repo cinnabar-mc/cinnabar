@@ -22,6 +22,18 @@ pub fn drain_network_controls<T>(
     drain_network_ingress(receiver, budget)
 }
 
+/// Where a drain takes the session's next event from.
+pub trait IngressSource {
+    /// Takes the next available event without waiting.
+    fn take(&mut self) -> Option<WorldIngress>;
+}
+
+impl IngressSource for tokio::sync::mpsc::Receiver<WorldIngress> {
+    fn take(&mut self) -> Option<WorldIngress> {
+        self.try_recv().ok()
+    }
+}
+
 /// Drains a frame's ingress with bounded lookahead past full admission lanes.
 /// Retained payloads register their dependencies in the stream before later events pass.
 pub struct WorldIngressDrain {
@@ -42,7 +54,7 @@ impl WorldIngressDrain {
     /// The supplied clock is rechecked between payloads and retained scans.
     pub fn next(
         &mut self,
-        receiver: &mut tokio::sync::mpsc::Receiver<WorldIngress>,
+        source: &mut impl IngressSource,
         pending: &mut VecDeque<WorldIngress>,
         mut stream: Option<&mut WorldStream>,
         mut now: impl FnMut() -> Instant,
@@ -85,7 +97,7 @@ impl WorldIngressDrain {
             if now() >= self.deadline {
                 return Ok(None);
             }
-            let Ok(ingress) = receiver.try_recv() else {
+            let Some(ingress) = source.take() else {
                 return Ok(None);
             };
             if pending.is_empty() && admits(&ingress, stream.as_deref(), None) {

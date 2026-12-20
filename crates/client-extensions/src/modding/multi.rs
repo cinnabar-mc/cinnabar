@@ -32,6 +32,8 @@ pub struct ModHosts {
     label_metrics: Option<std::sync::Arc<LabelWidths>>,
     /// Teleport-handler fuel left in this frame.
     teleport_fuel: u64,
+    /// Inbound-handler fuel left in this frame.
+    inbound_fuel: u64,
 }
 
 /// Measures `measure-text` widths with the presenter's label metrics.
@@ -182,6 +184,7 @@ impl ModHosts {
             presentation: Default::default(),
             label_metrics: None,
             teleport_fuel: mod_api::TOTAL_TELEPORT_HANDLER_FUEL,
+            inbound_fuel: mod_api::TOTAL_INBOUND_HANDLER_FUEL,
         }
     }
 
@@ -204,6 +207,7 @@ impl ModHosts {
             .collect();
         self.budget.schedule_frames(&runnable);
         self.teleport_fuel = mod_api::TOTAL_TELEPORT_HANDLER_FUEL;
+        self.inbound_fuel = mod_api::TOTAL_INBOUND_HANDLER_FUEL;
         for index in 0..self.host_count() {
             self.host_mut(index).begin_frame();
         }
@@ -446,6 +450,36 @@ impl ModHosts {
     /// Avoids constructing teleport contexts when no active component handles moves.
     pub fn has_teleport_handlers(&self) -> bool {
         self.hosts.iter().any(ModHost::has_teleport_handler)
+    }
+
+    /// Whether this frame's shared allowance covers one more event for every inbound handler.
+    pub fn admits_inbound(&self) -> bool {
+        let handlers = self
+            .hosts
+            .iter()
+            .filter(|host| host.inbound_holding().is_some())
+            .count() as u64;
+        // A set too large for one allowance still decides one event per frame.
+        let needed =
+            (handlers * mod_api::HANDLER_CALL_FUEL).min(mod_api::TOTAL_INBOUND_HANDLER_FUEL);
+        self.inbound_fuel >= needed
+    }
+
+    /// Offers one server event to the mod at `index`, which decides only its own hold. None
+    /// means it has no holding in effect or failed, and so holds nothing.
+    pub fn handle_inbound(
+        &mut self,
+        index: usize,
+        ctx: mod_host::InboundContext,
+    ) -> Option<mod_host::InboundContext> {
+        let host = &mut self.hosts[index];
+        host.inbound_holding()?;
+        let handled = host
+            .handle_inbound(ctx)
+            .inspect_err(|error| bevy::log::warn!("Mod inbound handler failed: {error:#}"))
+            .ok();
+        self.inbound_fuel = self.inbound_fuel.saturating_sub(host.last_fuel_used());
+        handled
     }
 
     /// Only the earliest active, granted, explicitly exporting component filters actions.

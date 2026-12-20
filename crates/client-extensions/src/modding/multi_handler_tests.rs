@@ -134,3 +134,68 @@ fn teleport_handlers_chain_rotations_in_load_order() {
     assert!(!hosts.host(2).is_active());
     assert!(hosts.host(1).has_teleport_handler());
 }
+
+/// Inbound handlers returning `hold`, each holding for `delay` milliseconds when it is nonzero.
+fn inbound_handlers(specs: &[(u32, &str)]) -> ModHosts {
+    let frames: Vec<String> = specs
+        .iter()
+        .map(|(delay, _)| match delay {
+            0 => String::new(),
+            delay => format!("i32.const 1 i32.const {delay} i32.const 0 i32.const 256 call $set"),
+        })
+        .collect();
+    handlers(
+        specs
+            .iter()
+            .zip(&frames)
+            .map(|((_, hold), frame)| {
+                (
+                    include_str!("../../../mod-host/src/tests/inbound.wat"),
+                    vec![
+                        ("$FRAME", frame.as_str()),
+                        ("$BODY", ""),
+                        ("$HOLD", hold),
+                        ("$RELEASE", "i32.const 0"),
+                    ],
+                    ModGrants {
+                        packet_delay: true,
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect(),
+    )
+}
+
+/// Only mods that turned holding on decide events, each about its own holding, from one shared
+/// allowance that stops admitting events once it runs out.
+#[test]
+fn inbound_handlers_decide_separately_within_one_allowance() {
+    let mut hosts =
+        inbound_handlers(&[(50, "i32.const 1"), (0, "i32.const 1"), (90, "i32.const 0")]);
+    hosts.begin_frame();
+    for index in 0..3 {
+        hosts.host_mut(index).frame(false).unwrap();
+    }
+    let event = || mod_host::InboundContext {
+        kind: mod_host::InboundKind::Latency,
+        actor: None,
+        movement: None,
+        presented: None,
+        elapsed_ms: 0,
+        held: 0,
+        hold: false,
+        release: false,
+    };
+    let mut decide = |index| hosts.handle_inbound(index, event()).map(|ctx| ctx.hold);
+    assert_eq!(
+        [decide(0), decide(1), decide(2)],
+        [Some(true), None, Some(false)]
+    );
+
+    assert!(hosts.admits_inbound());
+    hosts.inbound_fuel = 2 * mod_api::HANDLER_CALL_FUEL - 1;
+    assert!(!hosts.admits_inbound(), "two handlers need two calls");
+    hosts.begin_frame();
+    assert!(hosts.admits_inbound());
+}

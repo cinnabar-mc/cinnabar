@@ -39,7 +39,7 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 | `item_use` | Item use | Item-use press pulses |
 | `movement` | Movement | Movement snapshots, jump pulses, movement intents and control modes |
 | `commands` | Commands | Requesting the named commands only; the list is part of the grant |
-| `packet_delay` | Packet delay | Bounded post-login packet delay and the relayed-position read |
+| `packet_delay` | Packet delay | Bounded post-login packet delay, the relayed-position read and holding server events back |
 | `settings` | Settings file | The companion settings file in [Settings and storage](settings-and-storage.md) |
 | `render` | Rendering | Post-process passes and world primitives |
 | `render_depth` | Scene depth | Lets render passes read scene depth |

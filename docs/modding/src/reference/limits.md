@@ -14,6 +14,9 @@ These are Cinnabar sandbox and API limits. Counts apply per mod unless stated ot
 | `mod_api::MAX_HANDLED_SOUNDS` | 256 | New playback requests offered per audio frame; excess requests play unhandled. |
 | `mod_api::MAX_SOUND_NAME_BYTES` | 128 | Bytes in one offered sound-definition name. |
 | `mod_api::TOTAL_TELEPORT_HANDLER_FUEL` | 400000 | Guest fuel shared by all teleport handlers per frame. |
+| `mod_api::TOTAL_INBOUND_HANDLER_FUEL` | 2000000 | Guest fuel shared by all inbound handlers per frame; events it cannot cover wait for the next frame. |
+| `mod_api::MAX_INBOUND_HOLD_MS` | 10000 | Longest time a mod may hold one server event, in milliseconds. |
+| `mod_api::MAX_HELD_INBOUND_EVENTS` | 8192 | Server events held at once across all mods; one more releases them all. |
 
 ## Execution and packages
 

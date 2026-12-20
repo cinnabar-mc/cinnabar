@@ -72,6 +72,7 @@ pub(super) struct Exports {
     filter: Option<TypedFunc<(super::ActionFrame,), (super::ActionVerdict,)>>,
     sound_handler: Option<Handler<crate::SoundContext>>,
     teleport_handler: Option<Handler<crate::TeleportContext>>,
+    inbound_handler: Option<Handler<crate::InboundContext>>,
 }
 
 impl Exports {
@@ -84,6 +85,11 @@ impl Exports {
         check_result::<(crate::TeleportContext,), (crate::TeleportContext,)>(
             pre,
             "handle-teleport",
+            false,
+        )?;
+        check_result::<(crate::InboundContext,), (crate::InboundContext,)>(
+            pre,
+            "handle-inbound",
             false,
         )?;
         check_result::<(super::ActionFrame,), (super::ActionVerdict,)>(pre, "filter-actions", false)
@@ -109,6 +115,7 @@ impl Exports {
                 filter: typed(store, instance, "filter-actions")?,
                 sound_handler: typed(store, instance, "handle-sound")?,
                 teleport_handler: typed(store, instance, "handle-teleport")?,
+                inbound_handler: typed(store, instance, "handle-inbound")?,
             },
         ))
     }
@@ -121,6 +128,11 @@ impl Exports {
     /// Whether this component explicitly exports `handle-teleport`.
     pub(super) fn has_teleport_handler(&self) -> bool {
         self.teleport_handler.is_some()
+    }
+
+    /// Whether this component explicitly exports `handle-inbound`.
+    pub(super) fn has_inbound_handler(&self) -> bool {
+        self.inbound_handler.is_some()
     }
 
     /// Calls `handle-sound` without publishing ordinary frame output.
@@ -144,6 +156,15 @@ impl Exports {
             ctx,
             "handle-teleport",
         )
+    }
+
+    /// Calls `handle-inbound` without publishing ordinary frame output.
+    pub(super) fn handle_inbound(
+        &self,
+        store: &mut Store<State>,
+        ctx: crate::InboundContext,
+    ) -> Result<crate::InboundContext> {
+        call_handler(self.inbound_handler.as_ref(), store, ctx, "handle-inbound")
     }
 
     /// Whether this component explicitly opts into action filtering.
@@ -195,7 +216,10 @@ impl Exports {
 
     /// A shared decision store must remain available for immediate native decisions.
     pub(super) fn requires_synchronous_frames(&self) -> bool {
-        self.has_filter() || self.has_sound_handler() || self.has_teleport_handler()
+        self.has_filter()
+            || self.has_sound_handler()
+            || self.has_teleport_handler()
+            || self.has_inbound_handler()
     }
 
     pub(super) fn event(&self, store: &mut Store<State>, event: &ModEvent) -> Result<()> {

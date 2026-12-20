@@ -674,6 +674,91 @@ interface teleport-handling {
     }
 }
 
+/// Holding decoded server events back before the client applies them, for `handle-inbound`.
+/// Held events keep their order and apply when released, so the local world, its picks and the
+/// client's replies to them all lag behind the server together.
+/// Grants: `packet-delay` for every function and to run handle-inbound.
+interface inbound-handling {
+    /// What an event changes. Events of other kinds carry no actor or movement.
+    enum inbound-kind {
+        /// An actor's position or rotation, including the local player's own.
+        actor-move,
+        /// An actor's motion, metadata, attributes or effects.
+        actor-state,
+        /// A prediction correction or movement effect for the local player.
+        player-control,
+        /// A latency probe, answered once it applies.
+        latency,
+        /// Chunks, sub-chunks and block changes.
+        terrain,
+        /// Abilities and game modes.
+        abilities,
+        other,
+    }
+    /// The parts of a position the event carries, in blocks and as sent: a player's position is
+    /// its feet plus 1.62001. Yaw uses Bedrock degrees.
+    record inbound-movement {
+        x: option<f32>,
+        y: option<f32>,
+        z: option<f32>,
+        yaw: option<f32>,
+    }
+    /// The client's own current view of an actor, which held events leave behind.
+    record presented-actor {
+        player: bool,
+        /// Feet position, in blocks.
+        position: tuple<f32, f32, f32>,
+        /// Bedrock degrees.
+        yaw: f32,
+        hurt: bool,
+        /// The first hit box's horizontal size and height, in blocks; zero without one.
+        width: f32,
+        height: f32,
+    }
+    /// One event as it arrives. Only `hold` and `release` are changeable.
+    record inbound-context {
+        kind: inbound-kind,
+        /// The affected actor's runtime ID, for actor kinds.
+        actor: option<u64>,
+        movement: option<inbound-movement>,
+        /// That actor as this mod's last frame observed it; none when it was not among the
+        /// nearest `MAX_OBSERVED_ACTORS` of its kind.
+        presented: option<presented-actor>,
+        /// Milliseconds since this mod loaded, on the clock `read-held` reports.
+        elapsed-ms: u64,
+        /// How many earlier events this mod holds.
+        held: u32,
+        /// Whether this mod holds the event; false on entry.
+        hold: bool,
+        /// Whether this mod first releases every event it already holds; false on entry.
+        release: bool,
+    }
+    /// Which events leave once one has been held for the full delay.
+    enum expiry {
+        /// Only those held that long, so a continuous hold is a sliding delay.
+        each,
+        /// Every event the mod holds.
+        all,
+    }
+    /// A mod's standing permission to hold events.
+    record holding {
+        /// 1 to 10000 milliseconds.
+        delay-ms: u32,
+        expiry: expiry,
+    }
+    /// How many events this mod holds, and when, in milliseconds since this mod loaded.
+    record held-events { elapsed-ms: u64, held: u32 }
+    /// Starts offering events to `handle-inbound`, or changes the delay. None, a stopped mod and
+    /// the end of the session release everything it holds. Retained only after a successful
+    /// frame callback. While any mod holds events, the client sends no entity-hover reports.
+    set-holding: func(holding: option<holding>) -> result<_, string>;
+    /// The events this mod held when the client last applied server events.
+    read-held: func() -> result<held-events, string>;
+    /// Releases every event this mod holds before the next events are offered. Requires a
+    /// successful frame callback.
+    release-held: func() -> result<_, string>;
+}
+
 /// Local presentation only; no world mutation or outbound packets.
 /// Grants: `environment` for weather and time; `fullbright` for lighting.
 interface environment {
@@ -1342,6 +1427,16 @@ world teleport-handler {
     export handle-teleport: func(ctx: teleport-context) -> teleport-context;
 }
 
+/// See `sound-handler` for the shared handler contract.
+world inbound-handler {
+    use inbound-handling.{inbound-context};
+    /// One call per server event while `inbound-handling.set-holding` is in effect. Each mod
+    /// decides only its own hold: an event applies once no mod holds it. Dimension changes and
+    /// transfers are not offered and release everything first. Events the shared allowance
+    /// cannot cover wait for the next frame instead of skipping the handler.
+    export handle-inbound: func(ctx: inbound-context) -> inbound-context;
+}
+
 /// A personal component with the action filter, every event handler, and ordinary frame and
 /// UI callbacks. A component needing fewer composes its own world from `player-mod` or
 /// `filtered-player-mod` and the handler worlds it implements.
@@ -1349,4 +1444,5 @@ world handled-player-mod {
     include filtered-player-mod;
     include sound-handler;
     include teleport-handler;
+    include inbound-handler;
 }

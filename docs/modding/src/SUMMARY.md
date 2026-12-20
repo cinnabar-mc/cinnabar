@@ -31,6 +31,7 @@
 - [Facts](reference/facts.md)
 - [Gameplay](reference/gameplay.md)
 - [HUD](reference/hud.md)
+- [Inbound handling](reference/inbound-handling.md)
 - [Input](reference/input.md)
 - [Inventory](reference/inventory.md)
 - [Item use](reference/item-use.md)

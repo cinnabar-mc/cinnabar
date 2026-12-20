@@ -21,7 +21,10 @@ pub(super) fn render() -> String {
         mod_api::TOTAL_SOUND_HANDLER_FUEL => "Guest fuel shared by all sound handlers per audio frame.",
         mod_api::MAX_HANDLED_SOUNDS => "New playback requests offered per audio frame; excess requests play unhandled.",
         mod_api::MAX_SOUND_NAME_BYTES => "Bytes in one offered sound-definition name.",
-        mod_api::TOTAL_TELEPORT_HANDLER_FUEL => "Guest fuel shared by all teleport handlers per frame."
+        mod_api::TOTAL_TELEPORT_HANDLER_FUEL => "Guest fuel shared by all teleport handlers per frame.",
+        mod_api::TOTAL_INBOUND_HANDLER_FUEL => "Guest fuel shared by all inbound handlers per frame; events it cannot cover wait for the next frame.",
+        mod_api::MAX_INBOUND_HOLD_MS => "Longest time a mod may hold one server event, in milliseconds.",
+        mod_api::MAX_HELD_INBOUND_EVENTS => "Server events held at once across all mods; one more releases them all."
     );
     section!("Execution and packages",
         mod_host::FRAME_FUEL => "Fuel for one personal-mod frame.",
