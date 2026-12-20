@@ -10,12 +10,12 @@ use crate::ui_runtime::idle_screens::{IdleScreenReaders, screen_readers_due};
 #[derive(bevy::prelude::SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct OrdinaryInputSet;
 
-/// The in-world inventory key and held-book reader's production registration. It stays out of
-/// `RawInputReaders`: a world tap presses Use a few frames after its finger lifts, on a frame
-/// that may carry no raw input, and the reader must still see that press.
+/// The production registration of the in-world inventory key, off-hand swap and held-book
+/// readers. They stay out of `RawInputReaders`: a world tap presses Use a few frames after its
+/// finger lifts, on a frame that may carry no raw input, and the reader must still see that press.
 pub(crate) fn world_inventory_keys()
 -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem> {
-    drive_world_inventory_keys.in_set(OrdinaryInputSet)
+    (drive_world_inventory_keys, drive_offhand_swap).in_set(OrdinaryInputSet)
 }
 
 pub(crate) fn configure_client_authority_systems(app: &mut App) {

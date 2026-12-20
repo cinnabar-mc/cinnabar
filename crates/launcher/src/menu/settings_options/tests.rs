@@ -108,12 +108,12 @@ fn chat_position_defaults_to_bottom_persists_and_resets_only_with_chat() {
 }
 
 #[test]
-fn existing_f_binding_survives_freelook_default() {
+fn existing_v_binding_survives_freelook_default() {
     let settings =
-        SettingsOptions::decode(br#"{"keys":{"key.drop":9,"key.inventory":12}}"#).unwrap();
+        SettingsOptions::decode(br#"{"keys":{"key.drop":25,"key.inventory":12}}"#).unwrap();
     assert_eq!(
         settings.named_key_control(BindingId::Drop),
-        Some(PhysicalControl::KeyboardUsage(9))
+        Some(PhysicalControl::KeyboardUsage(0x19))
     );
     assert_eq!(
         settings.named_key_control(BindingId::Inventory),
@@ -130,7 +130,7 @@ fn existing_f_binding_survives_freelook_default() {
 }
 
 #[test]
-fn freelook_defaults_to_f_and_remaps_to_mouse_across_reload() {
+fn freelook_defaults_to_v_and_remaps_to_mouse_across_reload() {
     let mut settings = SettingsOptions::default();
     let row = KEY_BINDINGS
         .iter()
@@ -138,7 +138,7 @@ fn freelook_defaults_to_f_and_remaps_to_mouse_across_reload() {
         .unwrap();
     assert_eq!(
         settings.key_control(row),
-        Some(PhysicalControl::KeyboardUsage(0x09))
+        Some(PhysicalControl::KeyboardUsage(0x19))
     );
     assert!(settings.remap(row, PhysicalControl::MouseButton(4)));
     let loaded = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();

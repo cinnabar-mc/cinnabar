@@ -92,18 +92,14 @@ pub(crate) fn drive_world_inventory_keys(
         || binding_gamepad(menu.as_deref(), BindingId::Drop, &gamepads);
     let use_book = binding_pressed(menu.as_deref(), BindingId::Use, &keys, &mouse)
         || touch.is_some_and(|touch| touch.pressed(semantic_input::touch::USE));
-    if !window.focused
-        || client_shell::screen_policy::absorbs_input(
+    if !(drop || use_book)
+        || !accepts_world_keys(
+            &window,
             &player_runtime,
             Some(&runtime),
             menu.as_deref(),
-            presentation.as_deref().map(|presentation| &presentation.0),
+            presentation.as_deref(),
         )
-        || !(drop || use_book)
-        || player_runtime
-            .facts
-            .player_game_mode()
-            .is_some_and(|mode| !mode.shows_hotbar())
     {
         return;
     }
@@ -144,6 +140,62 @@ pub(crate) fn drive_world_inventory_keys(
         .is_ok()
     {
         swing.swing(&player_runtime);
+    }
+}
+
+/// Whether in-world inventory keys act: a focused window, no screen taking input and a hotbar.
+fn accepts_world_keys(
+    window: &Window,
+    player_runtime: &client_state::PlayerRuntime,
+    runtime: Option<&UiRuntime>,
+    menu: Option<&client_shell::menu::MenuRuntime>,
+    presentation: Option<&UiPresentationResource>,
+) -> bool {
+    window.focused
+        && !client_shell::screen_policy::absorbs_input(
+            player_runtime,
+            runtime,
+            menu,
+            presentation.map(|presentation| &presentation.0),
+        )
+        && player_runtime
+            .facts
+            .player_game_mode()
+            .is_none_or(|mode| mode.shows_hotbar())
+}
+
+/// Flags the next movement input with an off-hand swap on each press. Vanilla 1.26.70 sends the
+/// flag for any held item, predicts nothing and lets the server answer with both slots.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Device, screen and movement state are separate resources."
+)]
+pub(crate) fn drive_offhand_swap(
+    player_runtime: Res<client_state::PlayerRuntime>,
+    gamepads: Query<&Gamepad>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    menu: Option<Res<client_shell::menu::MenuRuntime>>,
+    presentation: Option<Res<UiPresentationResource>>,
+    runtime: Res<UiRuntimeResource>,
+    emote_input: Option<Res<client_state::ScreenInputConsumed>>,
+    movement: Option<ResMut<client_interaction::movement::MovementTicker>>,
+) {
+    let menu = menu.as_deref();
+    if !emote_input.is_some_and(|consumed| consumed.0)
+        && (binding_pressed(menu, BindingId::SwapOffhand, &keys, &mouse)
+            || binding_gamepad(menu, BindingId::SwapOffhand, &gamepads))
+        && accepts_world_keys(
+            &window,
+            &player_runtime,
+            Some(&runtime),
+            menu,
+            presentation.as_deref(),
+        )
+        && let Some(mut movement) = movement
+    {
+        movement.mark_offhand_swap();
     }
 }
 

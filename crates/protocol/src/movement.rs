@@ -95,6 +95,9 @@ impl PlayerInputFlags {
     pub const SNEAK_RELEASED_RAW: Self = Self(1 << 62);
     pub const SNEAK_PRESSED_RAW: Self = Self(1 << 63);
     pub const SNEAK_CURRENT_RAW: Self = Self(1 << 64);
+    /// Wire ordinal 65: the player asked the server to swap the held and off-hand items.
+    pub const SWAP_OFFHAND: Self = Self(1 << 65);
+
     #[must_use]
     pub const fn bits(self) -> u128 {
         self.0
@@ -470,6 +473,7 @@ mod locomotion_flag_tests {
             (PlayerInputFlags::START_FLYING, "StartFlying"),
             (PlayerInputFlags::STOP_FLYING, "StopFlying"),
             (PlayerInputFlags::START_USING_ITEM, "StartUsingItem"),
+            (PlayerInputFlags::SWAP_OFFHAND, "SwapOffhand"),
             (PlayerInputFlags::START_SPIN_ATTACK, "StartSpinAttack"),
             (PlayerInputFlags::STOP_SPIN_ATTACK, "StopSpinAttack"),
             (PlayerInputFlags::SNEAK_CURRENT_RAW, "SneakCurrentRaw"),

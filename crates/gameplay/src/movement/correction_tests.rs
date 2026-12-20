@@ -1100,6 +1100,7 @@ fn a_correction_keeps_a_flag_latched_for_the_next_tick() {
         }
         let next = ticker.completed_tick() + 1;
         assert!(ticker.mark_missed_swing(next));
+        assert!(ticker.mark_offhand_swap());
         reconcile_candidate_physics_correction(
             &mut ticker,
             &mut physics,
@@ -1121,11 +1122,12 @@ fn a_correction_keeps_a_flag_latched_for_the_next_tick() {
             }
         }
         let flags = ticker.pending_snapshots()[0].flags;
-        assert_ne!(
-            flags.bits() & protocol::PlayerInputFlags::MISSED_SWING.bits(),
-            0,
-            "{mode:?}"
-        );
+        for flag in [
+            protocol::PlayerInputFlags::MISSED_SWING,
+            protocol::PlayerInputFlags::SWAP_OFFHAND,
+        ] {
+            assert_ne!(flags.bits() & flag.bits(), 0, "{mode:?}");
+        }
     }
 }
 

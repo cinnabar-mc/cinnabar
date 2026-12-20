@@ -1515,6 +1515,12 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   duplicates from every row in the layout on both remap and row reset, while Cinnabar's other
   rows can still share a control or refuse the reset. Vanilla's handling of a keyboard Menu Cancel inside text boxes is unverified, and
   cross-platform device acceptance remains incomplete.
+  Swap Item with Off-hand (`key.swapOffhand`) defaults to F and the controller's X, as in vanilla
+  1.26.70. One press sets `SwapOffhand` on the next movement input and the server moves the items;
+  the client predicts nothing. It shares Menu Cancel's rule for giving up and taking back its
+  control. Freelook's default moved from F to V to free the key. Incomplete: spectator, dead and
+  mounted players, both hands empty, the touch control and the `offhand_parity` experiment are
+  unverified against native.
   Signs, command blocks, server forms, data-driven forms, emotes, mob effects, chat and inventories take keyboard
   Signs, server forms, data-driven forms, emotes, mob effects, chat and inventories take keyboard
   and pointer input as the frame's owner: the scene on top when the frame began, while it stays on
