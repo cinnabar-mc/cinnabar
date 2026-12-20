@@ -156,12 +156,22 @@ impl ActorAnimationStore {
         if !state.samples_render_frames && !swing_changed && !motion_changed {
             return Some(state.completed_layers());
         }
-        let camera_inputs_changed = std::iter::once(&frame.motion)
-            .chain(frame.previous_motion.iter())
-            .any(|motion| {
-                camera_rotation != motion.context.camera_rotation
-                    || camera_position != motion.context.camera_position
-            });
+        // Spear variables also request frame sampling. Only a camera query needs the
+        // live view replayed through the tick pair. Persona controllers can be added
+        // after the motion plan was built, so keep their full replay.
+        let mut motions = std::iter::once(&frame.motion).chain(frame.previous_motion.iter());
+        let camera_inputs_changed = motions.clone().any(|motion| {
+            camera_rotation != motion.context.camera_rotation
+                || camera_position != motion.context.camera_position
+        }) && (state.pack
+            || !matches!(actor.kind(), ActorKind::Player { .. })
+            || motions.any(|motion| {
+                motion.context.is_local
+                    || motion.context.is_local_player
+                    || motion.context.is_local_first_person
+                    || motion.sampling.as_ref().is_none_or(|plan| plan.uses_camera)
+            })
+            || skin_layers::blink_controller(assets, state).is_some());
         let pose_inputs_changed = camera_inputs_changed
             || rotation_changed
             || walk_changed

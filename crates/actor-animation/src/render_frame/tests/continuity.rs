@@ -196,9 +196,57 @@ fn assert_smooth_walk(assets: Arc<RuntimeEntityAssets>) {
     }
 }
 
-/// A walk clip driven by `variable.tcos0`, which another entity's script writes beside a camera
-/// read; `camera_walk` also makes the walk clip itself read a camera input.
+#[test]
+fn camera_pan_preserves_idle_animation_with_spear_inputs() {
+    assert_idle_pan(player_catalog("query.life_time", true));
+}
+
+#[test]
+fn installed_player_pan_preserves_idle_animation() {
+    if let Some(assets) = crate::test_support::installed_entity_assets("camera pan") {
+        assert_idle_pan(assets);
+    }
+}
+
+/// A moving view must draw the same live idle pose as a fixed view at each frame time.
+fn assert_idle_pan(assets: Arc<RuntimeEntityAssets>) {
+    let actor = player(2);
+    let mut store = ActorAnimationStore::with_assets(assets);
+    store.insert(1, 0, &actor);
+    let actors = HashMap::from([(2, actor)]);
+    for _ in 0..5 {
+        store.advance_tick(&actors, None, None, true, false, |_| {
+            ActorTickContext::default()
+        });
+    }
+    let sample = |yaw, offset, alpha| {
+        let mut frame =
+            ActorRenderFrame::new(&store, &actors, [0.0, yaw], [offset, 0.0, 0.0], alpha);
+        let before = frame.remaining_ops();
+        let layers = frame.layers_with_skin(2).unwrap();
+        (layers.render.into_owned(), before - frame.remaining_ops())
+    };
+    sample(0.0, 0.0, 0.1);
+    let (still, fixed_work) = sample(0.0, 0.0, 0.4);
+    let (turned, pan_work) = sample(3.0, 0.25, 0.4);
+    let (later, _) = sample(4.0, 0.4, 0.8);
+    assert_eq!(store.frame_fallbacks(), 0);
+    assert_eq!(still, turned);
+    assert_ne!(
+        turned[0].pose, later[0].pose,
+        "idle animation still advances between ticks"
+    );
+    assert!(pan_work <= fixed_work, "pan {pan_work}, fixed {fixed_work}");
+}
+
+/// Drive the test player's stride from its distance travelled.
 fn walk_catalog(camera_walk: bool) -> Arc<RuntimeEntityAssets> {
+    player_catalog("query.modified_distance_moved", camera_walk)
+}
+
+/// The primary clip reads a time or distance variable and optionally a spear-use input.
+/// An unrelated script also writes the same variable beside a spear read.
+fn player_catalog(driver: &str, read_spear: bool) -> Arc<RuntimeEntityAssets> {
     let mut compiled = crate::test_support::counting_random_compiled("minecraft:player");
     compiled.rig_bindings[0].initialize = None;
     compiled.render.layers[0].color = None;
@@ -215,7 +263,7 @@ fn walk_catalog(camera_walk: bool) -> Arc<RuntimeEntityAssets> {
     *compiled.rig_bindings[0].render_controller.as_mut().unwrap() += 1;
     compiled.molang_symbols = [
         (MolangSymbolKind::Name, "wield"),
-        (MolangSymbolKind::Query, "query.modified_distance_moved"),
+        (MolangSymbolKind::Query, driver),
         (MolangSymbolKind::Variable, "variable.spear_copy"),
         (MolangSymbolKind::Variable, "variable.tcos0"),
         (
@@ -260,7 +308,7 @@ fn walk_catalog(camera_walk: bool) -> Arc<RuntimeEntityAssets> {
         .into();
     compiled.rig_bindings[0].pre_animation = Some(0);
     compiled.animation_channels[0].property = EntityAnimationProperty::Rotation;
-    compiled.animation_keyframes[0].expressions = [Some(1), camera_walk.then_some(2), None];
+    compiled.animation_keyframes[0].expressions = [Some(1), read_spear.then_some(2), None];
     let mut channels = compiled.animation_channels.into_vec();
     let mut spear = channels[0].clone();
     spear.first_keyframe = 1;

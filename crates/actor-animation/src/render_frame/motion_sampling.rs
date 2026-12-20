@@ -13,6 +13,7 @@ pub(super) const ROTATION_FRAME: u8 = 8;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct MotionSampling {
     frame_queries: Option<Arc<[u32]>>,
+    pub(super) uses_camera: bool,
     uses_swell: bool,
     uses_rotation: bool,
     uses_walk: bool,
@@ -46,68 +47,47 @@ impl MotionSampling {
             super::sampling::pose_expressions(assets, rig, geometry, controllers, extra_clips);
         let frame_queries =
             super::cache::Inputs::queries(assets, expressions.iter().copied()).query_plan();
-        let uses_swell = expressions.iter().any(|&expression| {
-            ops(assets, expression).iter().any(|op| match op {
-                MolangOp::LoadQuery(symbol) => is_swell(assets, *symbol),
-                MolangOp::CallQuery(call) => is_swell(assets, call.symbol),
-                _ => false,
-            })
-        });
-        let uses_rotation = expressions.iter().any(|&expression| {
-            ops(assets, expression).iter().any(|op| match op {
-                MolangOp::LoadQuery(symbol) => super::rotation::is_query(assets, *symbol),
-                MolangOp::CallQuery(call) => super::rotation::is_query(assets, call.symbol),
-                _ => false,
-            })
-        });
-        let uses_walk = expressions.iter().any(|&expression| {
-            ops(assets, expression).iter().any(|op| match op {
-                MolangOp::LoadQuery(symbol) => super::rotation::is_walk_query(assets, *symbol),
-                MolangOp::CallQuery(call) => super::rotation::is_walk_query(assets, call.symbol),
-                _ => false,
-            })
-        });
+        let mut uses_camera = false;
+        let mut uses_swell = false;
+        let mut uses_rotation = false;
+        let mut uses_walk = false;
         let mut queries = BTreeSet::new();
         let mut properties = false;
         for &expression in &expressions {
             for op in ops(assets, expression) {
-                let symbol = match op {
-                    MolangOp::LoadQuery(symbol) => Some(*symbol),
-                    MolangOp::CallQuery(call) if call.arguments == 0 => Some(call.symbol),
-                    MolangOp::CallQuery(call) => {
-                        properties |= assets
-                            .molang_symbols()
-                            .get(call.symbol as usize)
-                            .is_some_and(|s| {
-                                assets::MolangQuery::from_name(&s.identifier)
-                                    == Some(assets::MolangQuery::Property)
-                            });
-                        None
-                    }
-                    _ => None,
+                use assets::MolangQuerySampling as Sampling;
+                let (symbol, arguments) = match op {
+                    MolangOp::LoadQuery(symbol) => (*symbol, 0),
+                    MolangOp::CallQuery(call) => (call.symbol, call.arguments),
+                    _ => continue,
                 };
+                let Some(query) = assets.molang_query_binding(symbol) else {
+                    continue;
+                };
+                match query.descriptor().sampling {
+                    Sampling::Camera => uses_camera = true,
+                    Sampling::Swell => uses_swell = true,
+                    Sampling::Rotation => uses_rotation = true,
+                    Sampling::Walk => uses_walk = true,
+                    _ => {}
+                }
+                if arguments != 0 {
+                    properties |= query == assets::MolangQuery::Property;
+                    continue;
+                }
                 // Camera queries read each frame's live camera, never a frozen endpoint value.
-                if let Some(symbol) = symbol
-                    && !super::rotation::is_query(assets, symbol)
-                    && !super::rotation::is_walk_query(assets, symbol)
-                    && !super::camera::camera_symbol(assets, symbol, false)
-                    && assets
-                        .molang_symbols()
-                        .get(symbol as usize)
-                        .is_some_and(|s| {
-                            !matches!(
-                                assets::MolangQuery::from_name(&s.identifier),
-                                Some(
-                                    assets::MolangQuery::SwellAmount
-                                        | assets::MolangQuery::FrameAlpha
-                                        | assets::MolangQuery::AnimTime
-                                        | assets::MolangQuery::AllAnimationsFinished
-                                        | assets::MolangQuery::AnyAnimationFinished
-                                        | assets::MolangQuery::StateTime
-                                )
-                            )
-                        })
-                {
+                if !matches!(
+                    query.descriptor().sampling,
+                    Sampling::Camera | Sampling::Rotation | Sampling::Walk
+                ) && !matches!(
+                    query,
+                    assets::MolangQuery::SwellAmount
+                        | assets::MolangQuery::FrameAlpha
+                        | assets::MolangQuery::AnimTime
+                        | assets::MolangQuery::AllAnimationsFinished
+                        | assets::MolangQuery::AnyAnimationFinished
+                        | assets::MolangQuery::StateTime
+                ) {
                     queries.insert(symbol);
                 }
             }
@@ -189,6 +169,7 @@ impl MotionSampling {
             .is_some_and(|scales| scales.iter().any(|scale| expressions.contains(scale)));
         let mut sampling = Self {
             frame_queries,
+            uses_camera,
             uses_swell,
             uses_rotation,
             uses_walk,
@@ -215,6 +196,7 @@ impl MotionSampling {
             weighted_symbols,
             timed_symbols,
             queries,
+            uses_camera: _,
             uses_swell: _,
             uses_rotation: _,
             uses_walk: _,

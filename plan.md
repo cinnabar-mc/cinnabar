@@ -838,7 +838,9 @@ Frame sampling retains matching expression, layer and composition results and ev
 remote body batches on the caller and available shared workers with ordered budget
 reservations. Equipment placement reuses unchanged owner and attachment inputs. Rig plans
 retain clip masks and name indices sized to each skeleton. Rig plans and prepared skins
-share cape and cosmetic attachment bindings. Full frame sampling is the default. The
+share cape and cosmetic attachment bindings. Camera movement skips extra pose evaluation
+for ordinary remote players when neither tick endpoint can read the camera.
+Full frame sampling is the default. The
 [optional crowd mode](docs/agents/live-testing.md) interpolates completed tick poses for
 eligible remote players. This approximation can lose fine motion during turns and swings.
 Matched visual comparisons and hardware qualification remain incomplete.
