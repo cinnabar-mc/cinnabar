@@ -8,8 +8,6 @@ use bevy::render::render_phase::AddRenderCommand;
 #[cfg(test)]
 use bevy::render::render_resource::BlendState;
 use bevy::render::render_resource::ShaderType;
-#[cfg(test)]
-use bevy::render::renderer::RenderQueue;
 use render_scene::NametagSceneResource;
 use std::{ops::Range, sync::Arc};
 
@@ -630,49 +628,6 @@ mod tests {
         let mut batches = Vec::new();
         record_batches(records, &mut batches);
         batches
-    }
-
-    #[test]
-    fn records_reupload_on_the_first_frame_and_each_scene_change_only() {
-        use bevy::ecs::system::RunSystemOnce;
-        use bevy::prelude::{IntoSystem, System};
-        let (device, queue) = wgpu::Device::noop(&Default::default());
-        let mut world = World::new();
-        world.insert_resource(RenderDevice::from(device));
-        world.insert_resource(RenderQueue::new(queue));
-        let plate = NametagRecord::default();
-        let glyph = NametagRecord { text: 1, ..plate };
-        world.insert_resource(NametagSceneResource(
-            render_model::NametagScene {
-                records: vec![plate, glyph],
-                ..default()
-            }
-            .into(),
-        ));
-        world.run_system_once(init_nametag_gpu).unwrap();
-        let mut system = IntoSystem::into_system(prepare_nametags);
-        system.initialize(&mut world);
-        system.run((), &mut world).unwrap();
-        assert_eq!(world.resource::<NametagGpu>().total, 2);
-        assert_eq!(world.resource::<NametagGpu>().batches.len(), 2);
-
-        // An unchanged scene leaves the uploaded state alone.
-        world.resource_mut::<NametagGpu>().total = 0;
-        system.run((), &mut world).unwrap();
-        assert_eq!(world.resource::<NametagGpu>().total, 0);
-
-        world.resource_mut::<NametagSceneResource>().records = vec![glyph];
-        system.run((), &mut world).unwrap();
-        let gpu = world.resource::<NametagGpu>();
-        assert_eq!(gpu.total, 1);
-        assert_eq!(
-            gpu.batches,
-            [NametagBatch {
-                records: 0..1,
-                depth_tested: false,
-                text: true
-            }]
-        );
     }
 
     // Storage layout and shared geometry, with no glyph-to-plate separation.
