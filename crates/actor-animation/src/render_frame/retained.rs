@@ -17,8 +17,9 @@ pub(super) struct Key {
 }
 
 impl Key {
-    /// Only frame time may differ within a remote player's sampling interval.
-    fn accepts(&self, previous: &Self, evaluator: &Evaluator<'_>) -> bool {
+    /// Only frame time may differ within a remote player's sampling interval, and the camera
+    /// when the previous sample never read it.
+    fn accepts(&self, previous: &Self, camera_read: bool, evaluator: &Evaluator<'_>) -> bool {
         if self == previous {
             return true;
         }
@@ -51,6 +52,11 @@ impl Key {
         elapsed < interval
             && Self {
                 alpha: previous.alpha,
+                camera: if camera_read {
+                    self.camera
+                } else {
+                    previous.camera
+                },
                 ..*self
             } == *previous
     }
@@ -106,6 +112,7 @@ struct Output {
     skin: Option<Vec<SkinRenderLayer>>,
     scale: Option<f32>,
     head_rotation: Option<HeadRotation>,
+    camera_read: bool,
 }
 
 #[derive(Debug)]
@@ -170,7 +177,10 @@ impl Sample {
         let unchanged = if key.revision.is_some() {
             self.key
                 .as_ref()
-                .is_some_and(|previous| key.accepts(previous, evaluator))
+                .zip(self.output.as_ref())
+                .is_some_and(|(previous, output)| {
+                    key.accepts(previous, output.camera_read, evaluator)
+                })
         } else {
             self.inputs.update(evaluator, variables, budget) && self.key.as_ref() == Some(&key)
         };
@@ -205,6 +215,7 @@ impl Sample {
         sampled_skin: Option<&[SkinRenderLayer]>,
         scale: Option<f32>,
         head_rotation: Option<HeadRotation>,
+        camera_read: bool,
     ) {
         if !self.inputs.pure() && self.key.as_ref().is_none_or(|key| key.revision.is_none()) {
             return;
@@ -215,6 +226,7 @@ impl Sample {
             skin: None,
             scale,
             head_rotation,
+            camera_read,
         });
         output.render.clear();
         output.render.extend_from_slice(render);
@@ -229,6 +241,7 @@ impl Sample {
         output.visibility = visibility;
         output.scale = scale;
         output.head_rotation = head_rotation;
+        output.camera_read = camera_read;
         self.valid = true;
     }
 }
