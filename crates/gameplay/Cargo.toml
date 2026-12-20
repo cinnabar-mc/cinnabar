@@ -15,6 +15,7 @@ reads = [
 test-support = []
 
 [dependencies]
+hashbrown = "0.16"
 web-time.workspace = true
 protocol-ids = { path = "../protocol-ids" }
 env-compat = { path = "../env-compat" }

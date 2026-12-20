@@ -131,7 +131,7 @@ impl ActorStore {
         &mut self,
         uuid: [u8; 16],
         mut profile: PlayerProfile,
-        spawned: Option<&FastHashMap<[u8; 16], i64>>,
+        spawned: Option<&HashMap<[u8; 16], i64>>,
     ) -> bool {
         if self.players.len() >= self.max_players && !self.players.contains_key(&uuid) {
             return false;
