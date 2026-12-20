@@ -222,7 +222,7 @@ fn dimension_frame_draws_brand_and_backdrop_without_source_files() {
     let width = title.max().x() - title.min().x();
     let height = title.max().y() - title.min().y();
     let logo = pixels.get_pixel(
-        (title.min().x() + width * 0.1) as u32,
+        (title.min().x() + width * 0.05) as u32,
         (title.min().y() + height * 0.4) as u32,
     );
     assert!(
