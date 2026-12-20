@@ -402,6 +402,7 @@ pub(crate) fn prepare_actor_render_frame(
         },
         swing_progress,
         |stream, view, low, high| {
+            #[cfg(feature = "tracy")]
             let _zone = bevy::log::info_span!("actor.occlusion").entered();
             let camera = view.camera_position.to_array();
             cave.as_deref().is_some_and(|cave| {
