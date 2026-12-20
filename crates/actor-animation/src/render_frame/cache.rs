@@ -21,11 +21,25 @@ impl Value {
     }
 }
 
+/// A single dependency keeps both its identity and last value in the occurrence.
+/// Larger programs and tick-owned query plans share the immutable list of symbols.
+#[derive(Clone, Debug)]
+enum Reads {
+    One {
+        symbol: u32,
+        query: bool,
+        value: Value,
+    },
+    Many {
+        symbols: Arc<[u32]>,
+        values: Vec<Value>,
+    },
+}
+
 /// Expressions with writes, randomness or dynamic query arguments keep the ordinary path.
 #[derive(Debug)]
 pub(crate) struct Inputs {
-    symbols: Arc<[u32]>,
-    values: Vec<Value>,
+    reads: Reads,
     pure: bool,
     valid: bool,
 }
@@ -33,17 +47,27 @@ pub(crate) struct Inputs {
 impl Clone for Inputs {
     fn clone(&self) -> Self {
         Self {
-            symbols: Arc::clone(&self.symbols),
-            values: self.values.clone(),
+            reads: self.reads.clone(),
             pure: self.pure,
             valid: self.valid,
         }
     }
 
-    /// Reuses the value allocation, so retained copies stay allocation-free once warm.
+    /// Keep the buffers of a retained multi-input program across visibility samples.
     fn clone_from(&mut self, source: &Self) {
-        self.symbols = Arc::clone(&source.symbols);
-        self.values.clone_from(&source.values);
+        match (&mut self.reads, &source.reads) {
+            (
+                Reads::Many { symbols, values },
+                Reads::Many {
+                    symbols: from,
+                    values: data,
+                },
+            ) => {
+                symbols.clone_from(from);
+                values.clone_from(data);
+            }
+            (reads, from) => reads.clone_from(from),
+        }
         self.pure = source.pure;
         self.valid = source.valid;
     }
@@ -72,7 +96,13 @@ impl Inputs {
         expressions: impl IntoIterator<Item = u32>,
         frame: bool,
     ) -> Self {
+        let mut first_read = None;
         let mut symbols = std::collections::BTreeSet::new();
+        let mut record = |symbol| {
+            if *first_read.get_or_insert(symbol) != symbol {
+                symbols.insert(symbol);
+            }
+        };
         let mut pure = true;
         for index in expressions {
             let Some(expression) = assets.molang_expressions().get(index as usize) else {
@@ -90,13 +120,13 @@ impl Inputs {
             for op in ops {
                 match op {
                     MolangOp::LoadQuery(symbol) => {
-                        symbols.insert(*symbol);
+                        record(*symbol);
                     }
                     MolangOp::CallQuery(call) if call.arguments == 0 => {
-                        symbols.insert(call.symbol);
+                        record(call.symbol);
                     }
                     MolangOp::LoadVariable(symbol) if !frame => {
-                        symbols.insert(*symbol);
+                        record(*symbol);
                     }
                     MolangOp::Call(function) if !frame && function.is_random() => pure = false,
                     MolangOp::CallQuery(_) | MolangOp::Arrow(_) => pure = false,
@@ -112,15 +142,28 @@ impl Inputs {
                 }
             }
         }
+        if let Some(symbol) = first_read {
+            if !frame
+                && pure
+                && symbols.is_empty()
+                && let Some(binding) = assets.molang_symbols().get(symbol as usize)
+            {
+                return Self {
+                    reads: Reads::One {
+                        symbol,
+                        query: binding.kind == assets::MolangSymbolKind::Query,
+                        value: Value::Unset,
+                    },
+                    pure: true,
+                    valid: false,
+                };
+            }
+            symbols.insert(symbol);
+        }
         pure &= symbols
             .iter()
             .all(|&symbol| assets.molang_symbols().get(symbol as usize).is_some());
-        Self {
-            symbols: symbols.into_iter().collect::<Vec<_>>().into(),
-            values: Vec::new(),
-            pure,
-            valid: false,
-        }
+        Self::from_query_plan(pure.then(|| symbols.into_iter().collect()))
     }
 
     /// A single-read program can use its validated input without evaluating the query twice.
@@ -128,7 +171,7 @@ impl Inputs {
         if !self.valid {
             return None;
         }
-        let [value] = self.values.as_slice() else {
+        let Reads::One { value, .. } = &self.reads else {
             return None;
         };
         Some(match value {
@@ -141,15 +184,20 @@ impl Inputs {
 
     /// Shares immutable query identities across actors and completed ticks.
     pub(crate) fn query_plan(&self) -> Option<Arc<[u32]>> {
-        self.pure.then(|| Arc::clone(&self.symbols))
+        self.pure.then(|| match &self.reads {
+            Reads::One { symbol, .. } => Arc::from([*symbol]),
+            Reads::Many { symbols, .. } => Arc::clone(symbols),
+        })
     }
 
     /// Creates empty sample values for an already analyzed immutable query plan.
     pub(crate) fn from_query_plan(plan: Option<Arc<[u32]>>) -> Self {
         let pure = plan.is_some();
         Self {
-            symbols: plan.unwrap_or_else(|| Arc::from([])),
-            values: Vec::new(),
+            reads: Reads::Many {
+                symbols: plan.unwrap_or_default(),
+                values: Vec::new(),
+            },
             pure,
             valid: false,
         }
@@ -157,12 +205,16 @@ impl Inputs {
 
     /// Changes the tick's query topology without discarding its sample-value allocation.
     pub(crate) fn reset_query_plan(&mut self, plan: Option<Arc<[u32]>>) {
-        self.pure = plan.is_some();
-        if let Some(symbols) = plan {
-            self.symbols = symbols;
+        if let Reads::Many { symbols, values } = &mut self.reads {
+            self.pure = plan.is_some();
+            if let Some(next) = plan {
+                *symbols = next;
+            }
+            values.clear();
+            self.valid = false;
+        } else {
+            *self = Self::from_query_plan(plan);
         }
-        self.values.clear();
-        self.valid = false;
     }
 
     /// Whether the bytecode can be sampled without authored writes or random draws.
@@ -172,20 +224,43 @@ impl Inputs {
 
     /// Shares a program's read identities while starting an independent occurrence key.
     pub(crate) fn fresh(&self) -> Self {
-        Self {
-            symbols: Arc::clone(&self.symbols),
-            values: Vec::new(),
-            pure: self.pure,
-            valid: false,
+        match &self.reads {
+            Reads::One { symbol, query, .. } => Self {
+                reads: Reads::One {
+                    symbol: *symbol,
+                    query: *query,
+                    value: Value::Unset,
+                },
+                pure: true,
+                valid: false,
+            },
+            Reads::Many { .. } => Self::from_query_plan(self.query_plan()),
         }
     }
 
     /// Compares validated occurrences of the same immutable program without querying twice.
     pub(crate) fn same_values(&self, other: &Self) -> bool {
-        self.valid
-            && other.valid
-            && Arc::ptr_eq(&self.symbols, &other.symbols)
-            && self.values == other.values
+        if !self.valid || !other.valid {
+            return false;
+        }
+        match (&self.reads, &other.reads) {
+            (
+                Reads::One { symbol, value, .. },
+                Reads::One {
+                    symbol: id,
+                    value: other,
+                    ..
+                },
+            ) => symbol == id && value == other,
+            (
+                Reads::Many { symbols, values },
+                Reads::Many {
+                    symbols: ids,
+                    values: other,
+                },
+            ) => Arc::ptr_eq(symbols, ids) && values == other,
+            _ => false,
+        }
     }
 
     /// Compares only actual reads; changing a frame fraction affects only its readers.
@@ -195,24 +270,48 @@ impl Inputs {
         variables: &MolangVariables,
         budget: &EvalBudget<'_>,
     ) -> bool {
-        if !self.pure || self.symbols.len() > budget.work_left {
-            self.valid = false;
+        let valid = std::mem::replace(&mut self.valid, false);
+        let (symbols, values) = match &mut self.reads {
+            Reads::One {
+                symbol,
+                query,
+                value,
+            } => {
+                if budget.work_left == 0 {
+                    return false;
+                }
+                let next = Value::new(if *query {
+                    Some(evaluator.query(*symbol, &[]))
+                } else {
+                    evaluator.layout.input_variable(variables, *symbol)
+                });
+                self.valid = true;
+                if valid && *value == next {
+                    return true;
+                }
+                *value = next;
+                return false;
+            }
+            Reads::Many { symbols, values } => (symbols, values),
+        };
+        if !self.pure || symbols.len() > budget.work_left {
             return false;
         }
-        let mut unchanged =
-            std::mem::replace(&mut self.valid, false) && self.values.len() == self.symbols.len();
-        for (index, &symbol) in self.symbols.iter().enumerate() {
+        let mut unchanged = valid && values.len() == symbols.len();
+        for (index, &symbol) in symbols.iter().enumerate() {
             let value = Value::new(
                 match evaluator.assets.molang_symbols()[symbol as usize].kind {
                     assets::MolangSymbolKind::Query => Some(evaluator.query(symbol, &[])),
                     _ => evaluator.layout.input_variable(variables, symbol),
                 },
             );
-            if let Some(previous) = self.values.get_mut(index) {
-                unchanged &= *previous == value;
-                *previous = value;
+            if let Some(previous) = values.get_mut(index) {
+                if *previous != value {
+                    unchanged = false;
+                    *previous = value;
+                }
             } else {
-                self.values.push(value);
+                values.push(value);
             }
         }
         self.valid = true;

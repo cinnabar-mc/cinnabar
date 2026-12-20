@@ -48,6 +48,22 @@ fn sample(store: &ActorAnimationStore, actor: &TestActor, alpha: f32) -> Vec<Ren
 }
 
 #[test]
+fn single_input_frame_programs_need_no_per_occurrence_allocation() {
+    let (store, _) = fixture();
+    let assets = store.assets.as_deref().unwrap();
+    // A variable read and a frame query, including a second use of the same symbol.
+    for index in [1, 3] {
+        let ((plan, next), allocations) = test_alloc::measure(|| {
+            let plan = cache::Inputs::new(assets, [index, index]);
+            let next = plan.fresh();
+            (plan, next)
+        });
+        assert!(plan.pure() && next.pure());
+        assert_eq!(allocations, test_alloc::Allocations::default());
+    }
+}
+
+#[test]
 fn unchanged_frame_inputs_run_no_layer_bytecode() {
     let (store, actor) = fixture();
     let first = sample(&store, &actor, 0.25);
