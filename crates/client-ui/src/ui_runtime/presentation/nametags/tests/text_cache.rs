@@ -32,6 +32,7 @@ fn projection_limits_extraction_to_the_nearest_tags_and_reuses_their_text() {
     );
     assert!(cold_allocations <= MAX_PRESENTED_NAMETAGS * MAX_NAMETAG_LINES * 2);
     let (second, warm_allocations) = test_alloc::count(|| project(&mut cache, true));
+    assert_eq!(second.len(), MAX_PRESENTED_NAMETAGS);
     assert!(warm_allocations < MAX_PRESENTED_NAMETAGS);
     assert!(
         first
