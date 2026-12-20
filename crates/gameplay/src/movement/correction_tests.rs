@@ -1122,12 +1122,9 @@ fn a_correction_keeps_a_flag_latched_for_the_next_tick() {
             }
         }
         let flags = ticker.pending_snapshots()[0].flags;
-        for flag in [
-            protocol::PlayerInputFlags::MISSED_SWING,
-            protocol::PlayerInputFlags::SWAP_OFFHAND,
-        ] {
-            assert_ne!(flags.bits() & flag.bits(), 0, "{mode:?}");
-        }
+        let latched = protocol::PlayerInputFlags::MISSED_SWING.bits()
+            | protocol::PlayerInputFlags::SWAP_OFFHAND.bits();
+        assert_eq!(flags.bits() & latched, latched, "{mode:?}");
     }
 }
 
