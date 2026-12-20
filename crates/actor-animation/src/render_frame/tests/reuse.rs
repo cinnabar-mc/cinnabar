@@ -134,6 +134,11 @@ fn render_only_swing_retains_both_completed_body_poses() {
 
 /// Walk and attack queries feed separate axes while the layer reads the current frame fraction.
 fn moving_fixture() -> (ActorAnimationStore, HashMap<u64, TestActor>) {
+    moving_fixture_tinted_by("query.frame_alpha")
+}
+
+/// A walking player whose layer colour is the value of `query`.
+fn moving_fixture_tinted_by(query: &str) -> (ActorAnimationStore, HashMap<u64, TestActor>) {
     let actor = TestActor {
         kind: ActorKind::Player {
             uuid: [1; 16],
@@ -147,6 +152,12 @@ fn moving_fixture() -> (ActorAnimationStore, HashMap<u64, TestActor>) {
     compiled.rig_bindings[0].pre_animation = None;
     compiled.molang_symbols[4].identifier = "query.modified_distance_moved".into();
     compiled.molang_symbols[7].identifier = "variable.attack_time".into();
+    let tint = compiled
+        .molang_symbols
+        .iter_mut()
+        .find(|symbol| symbol.identifier.as_ref() == "query.frame_alpha")
+        .unwrap();
+    tint.identifier = query.into();
     let mut ops = compiled.molang_ops.to_vec();
     ops[9] = MolangOp::LoadQuery(4);
     compiled.molang_ops = ops.into();
@@ -442,6 +453,42 @@ fn remote_animation_windows_expire_from_the_original_sample_and_respect_live_cha
     frame.sample_remote_players(&[1]);
     assert_eq!(frame.layers_with_skin(1).unwrap().render[0].color[0], 0.45);
     assert_eq!(sample(&store, &actors[&1], 0.5)[0].color[0], 0.5);
+}
+
+#[test]
+fn a_turning_camera_resamples_only_remote_players_whose_layers_read_it() {
+    let sample = |store: &ActorAnimationStore, actors: &HashMap<u64, TestActor>, camera, alpha| {
+        let tracked = Snapshots(actors, 1);
+        let (rotation, position) = camera;
+        let mut frame = ActorRenderFrame::new(store, &tracked, rotation, position, alpha);
+        frame.sample_remote_players(&[1]);
+        let layers = frame.layers_with_skin(1).unwrap();
+        layers.render[0].clone()
+    };
+    let still = ([0.0; 2], [0.0, 0.0, 60.0]);
+    let moved = ([5.0, 30.0], [0.0, 0.0, 61.0]);
+    for (query, reads_camera) in [
+        ("query.frame_alpha", false),
+        ("query.distance_from_camera", true),
+    ] {
+        let (mut store, actors) = moving_fixture_tinted_by(query);
+        store.advance_tick(&actors, None, None, true, false, |_| {
+            ActorTickContext::default()
+        });
+        let first = sample(&store, &actors, still, 0.1);
+        evaluation::take_expression_work();
+        assert_eq!(sample(&store, &actors, still, 0.2), first);
+        assert_eq!(evaluation::take_expression_work().iter().sum::<usize>(), 0);
+        let turned = sample(&store, &actors, moved, 0.3);
+        let work = evaluation::take_expression_work().iter().sum::<usize>();
+        assert_eq!(work > 0, reads_camera, "{query}");
+        assert_eq!(turned != first, reads_camera, "{query}");
+        if reads_camera {
+            let exact = cache::uncached(|| sample(&store, &actors, moved, 0.3));
+            assert_eq!(turned, exact, "{query}");
+        }
+        assert_eq!(store.frame_fallbacks(), 0);
+    }
 }
 
 #[test]

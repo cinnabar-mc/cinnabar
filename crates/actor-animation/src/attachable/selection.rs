@@ -134,6 +134,7 @@ impl AttachablesRuntime {
             state_time: 0.0,
             bones: &[],
             bone_names: &[],
+            camera_read: None,
         };
         let key = (
             (
