@@ -18,8 +18,8 @@ impl ActorStore {
     /// [`Self::spawned_player_unique_id`] for every spawned UUID from one pass over the actors.
     /// Each UUID keeps the first actor that pass visits, the actor the per-UUID search returns
     /// while the actor set is unchanged.
-    pub(super) fn spawned_player_unique_ids(&self) -> FastHashMap<[u8; 16], i64> {
-        let mut ids = FastHashMap::new();
+    pub(super) fn spawned_player_unique_ids(&self) -> HashMap<[u8; 16], i64> {
+        let mut ids = HashMap::new();
         for actor in self.actors.values() {
             if self.remote_state_excluded_runtime_id != Some(actor.runtime_id)
                 && let ActorKind::Player { uuid, .. } = &actor.kind
@@ -97,7 +97,7 @@ impl ActorStore {
 /// which also covers actors the index does not name.
 fn appearance_in_use(
     actors: &HashMap<u64, ActorSnapshot>,
-    unique_to_runtime: &FastHashMap<i64, u64>,
+    unique_to_runtime: &HashMap<i64, u64>,
     excluded_runtime_id: Option<u64>,
     synthetic_local_uuid: Option<[u8; 16]>,
     uuid: &[u8; 16],

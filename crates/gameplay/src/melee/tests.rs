@@ -1,6 +1,7 @@
+use hashbrown::HashMap;
 use protocol_ids::ActorDataKey;
 use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 use client_world::{ActorSnapshot, WorldAuthority};
 use protocol::test_support::transactions::observe_transaction;

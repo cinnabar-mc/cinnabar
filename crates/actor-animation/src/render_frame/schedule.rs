@@ -99,8 +99,7 @@ impl<'a> ActorRenderFrame<'a> {
         let mut reserved = 0;
         let mut costly = 0;
         for (id, body) in requests {
-            let std::collections::hash_map::Entry::Vacant(entry) = self.sampled_layers.entry(id)
-            else {
+            let hashbrown::hash_map::Entry::Vacant(entry) = self.sampled_layers.entry(id) else {
                 if let Some(body) = body {
                     // A duplicate may refer to a still-pending slot in this run.
                     if !run.is_empty() && self.sampled_layers[&id].is_none() {

@@ -1,12 +1,12 @@
 use actor_animation::ActorLifetimeId;
-use bevy::prelude::Quat;
+use bevy::{platform::collections::HashMap, prelude::Quat};
 use client_presentation::{
     aim_assist::{AimAssistTarget, TargetKind},
     local_player::InteractionOriginSnapshot,
 };
 use gameplay::melee::{ActorHit, Crosshair, classify, pick_actor_by, pick_distance};
 use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
-use std::{collections::HashMap, ops::Range, sync::Arc};
+use std::{ops::Range, sync::Arc};
 
 use super::MeleeContext;
 use crate::{

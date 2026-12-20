@@ -7,7 +7,7 @@ mod presentation_tests;
 
 pub(super) use countdown::PredictionSyncCountdown;
 
-use std::collections::HashMap;
+use hashbrown::HashMap;
 
 use protocol::{ActorMetadataValue, MovementPredictionSync, client_movement_prediction_sync};
 

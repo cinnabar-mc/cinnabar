@@ -1,7 +1,6 @@
 use assets::facts::entity::{EntityFact, EntityFacts, NativeEntityClass};
-use hashbrown::HashMap as FastHashMap;
+use hashbrown::{HashMap, HashSet};
 use protocol_ids::{ActorDataKey, ActorFlag, PlayerFlag};
-use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU64;
 
 #[cfg(test)]
@@ -650,8 +649,8 @@ pub(crate) struct ActorStore {
     actors: tracked_actors::TrackedActors,
     hitbox_budget: hitbox::Budget,
     effect_members: effect_members::EffectMembers,
-    unique_to_runtime: FastHashMap<i64, u64>,
-    rider_to_ridden: FastHashMap<i64, i64>,
+    unique_to_runtime: HashMap<i64, u64>,
+    rider_to_ridden: HashMap<i64, i64>,
     max_actor_links: usize,
     players: HashMap<[u8; 16], PlayerProfile>,
     /// Appearances of spawned players removed from the roster, retained until despawn.
@@ -722,12 +721,12 @@ pub(crate) struct ActorStore {
     animation_view: Option<actor_animation::ActorAnimationView>,
     /// Each vehicle's passenger list in vanilla's order, including linked riders whose actors
     /// do not exist yet; the inverse of `rider_to_ridden`.
-    vehicle_riders: FastHashMap<i64, Vec<i64>>,
+    vehicle_riders: HashMap<i64, Vec<i64>>,
     /// Riders linked since the last actor tick, which board in link order when they spawn
     /// before it.
     tick_links: mount::TickLinks,
     /// Seat descriptor per mount, for riders that stream no seat offset.
-    seat_bindings: FastHashMap<u64, Option<u32>>,
+    seat_bindings: HashMap<u64, Option<u32>>,
     seat_bases: HashMap<std::sync::Arc<str>, Option<u32>>,
     property_registry: properties::PropertyRegistry,
     /// Latest local-player knockback `(sequence, [x, z])`, for hurt direction inference.
