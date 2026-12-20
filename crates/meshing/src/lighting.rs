@@ -467,11 +467,11 @@ fn bake_quad_in_plane<I: LightingInputs + ?Sized>(
     let emitter = u16::from(emitting_block) << 11;
     let shade_face = u8::from(inputs.shade_darkened(outward));
     let origin_light = inputs.sample(light_origin);
+    // Two corners share each side cell.
+    let (mut sides_a, mut sides_b) = ([None; 2], [None; 2]);
     let samples = positions.map(|position| {
         let sign_a = corner_sign(position[tangent_a]);
         let sign_b = corner_sign(position[tangent_b]);
-        let side_a = offset(block, plane_normal, tangent_a, sign_a, None);
-        let side_b = offset(block, plane_normal, tangent_b, sign_b, None);
         let corner = offset(
             block,
             plane_normal,
@@ -479,8 +479,12 @@ fn bake_quad_in_plane<I: LightingInputs + ?Sized>(
             sign_a,
             Some((tangent_b, sign_b)),
         );
-        let a = inputs.cell(side_a);
-        let b = inputs.cell(side_b);
+        let a = *sides_a[usize::from(sign_a > 0)].get_or_insert_with(|| {
+            inputs.cell(offset(block, plane_normal, tangent_a, sign_a, None))
+        });
+        let b = *sides_b[usize::from(sign_b > 0)].get_or_insert_with(|| {
+            inputs.cell(offset(block, plane_normal, tangent_b, sign_b, None))
+        });
         // Vanilla ambient occlusion averages four independent 0.2/1 shade samples. Its diagonal fallback
         // uses the solid-render bits, not those shade samples: two leaves may
         // darken the vertex while still admitting the diagonal's light.
@@ -895,8 +899,9 @@ mod tests {
         }
     }
 
-    /// Each corner reads its two sides and, unless both block it, its diagonal once; the face
-    /// reads its own block, light origin and outward shade once rather than per corner.
+    /// A face reads each of its four side cells once, shared by the two corners beside it, and
+    /// each corner's diagonal unless both sides block it; the face reads its own block, light
+    /// origin and outward shade once rather than per corner.
     #[test]
     fn bake_reads_each_corner_cell_once() {
         let positions = [[0, 256, 0], [256, 256, 0], [256, 256, 256], [0, 256, 256]];
@@ -906,7 +911,7 @@ mod tests {
             single: Cell::new(0),
         };
         bake_quad(&open, [0, 0, 0], Face::PositiveY, positions, false);
-        assert_eq!(open.cells.get(), 4 * 3);
+        assert_eq!(open.cells.get(), 4 + 4);
         assert_eq!(open.single.get(), 3);
 
         // Solid on both sides of every corner: the diagonal reuses a side.
@@ -916,7 +921,7 @@ mod tests {
             single: Cell::new(0),
         };
         bake_quad(&walled, [0, 0, 0], Face::PositiveY, positions, false);
-        assert_eq!(walled.cells.get(), 4 * 2);
+        assert_eq!(walled.cells.get(), 4);
     }
 
     /// A log to the west (opaque, unlit) beside an open cell lit at block 9, sky 12.
