@@ -2196,8 +2196,9 @@ GLES shaders now keep position invariance on the vertex output only. On a Xiaomi
 recheck that the depth-writing liquid pipeline compiles at startup and water renders in a world.
 Android Adreno GLES contexts skip robust buffer access, whose out-of-bounds pass raised an Adreno
 link assertion on the depth-writing liquid pipeline; liquid corner lookups also avoid dynamically
-indexed constant arrays. Verify GLES startup and water and lava rendering on the device that
-reported it.
+indexed constant arrays. The wgpu GLES backend emits no shader bounds checks, so on Adreno GLES an
+out-of-range buffer index in vertex pulling or a shader pack is undefined behavior rather than a
+robust read. Verify GLES startup and water and lava rendering on the device that reported it.
 Remaining gaps: closing the app during its first load can keep Auto on GLES until the next update,
 and the EGL backend can panic after a failed swap or when another thread holds its context past 6 s.
 Opt-in Windows OpenGL remains unverified on hardware, both presentation and in-world rendering. [Linux OpenGL](https://github.com/cinnabar-mc/cinnabar/issues/3345) needs window surface recovery.
