@@ -100,7 +100,7 @@ fn widget_colors_are_optional_bounded_channels() {
     assert!(serde_json::from_value::<WidgetColors>(serde_json::json!({"tint":[1,1,1,1]})).is_err());
 }
 
-/// Panels retain 384 bindings; HUD surfaces retain 512.
+/// Panels retain 384 bindings and, separately, 384 transitions; HUD surfaces retain 512.
 #[test]
 fn panel_and_hud_surfaces_have_separate_binding_budgets() {
     let mut surface = surface("mod.close");
@@ -119,6 +119,19 @@ fn panel_and_hud_surfaces_have_separate_binding_budgets() {
         .map(|i| (format!("#value_{i}"), SurfaceValue::Number(i as f64)))
         .collect();
     assert!(surface.validate_bindings_as(SurfaceRole::Hud).is_err());
+    surface.bindings.clear();
+    let transition = SurfaceTransition {
+        duration: 0.,
+        easing: TransitionEasing::default(),
+        from: None,
+        exit: None,
+    };
+    surface.transitions = (0..MAX_SURFACE_BINDINGS)
+        .map(|i| (format!("#value_{i}"), transition.clone()))
+        .collect();
+    surface.validate_bindings().unwrap();
+    surface.transitions.insert("#excess".into(), transition);
+    assert!(surface.validate_bindings().is_err());
 }
 
 /// A HUD document's root and named controls with `children`.
