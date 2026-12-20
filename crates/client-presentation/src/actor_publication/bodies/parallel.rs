@@ -77,6 +77,16 @@ pub(super) fn publish(
     let Some(frame) = frame else {
         return;
     };
+    // These bodies already have both tick endpoints. Later layer and equipment readers
+    // must use the same sample, even when another player still needs full replay.
+    static CROWD_MODE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        std::env::var("CINNABAR_CROWD_MODE").is_ok_and(|value| value == "1")
+    });
+    if *CROWD_MODE {
+        for body in pending.iter() {
+            frame.prefer_remote_player_tick(body.rig.actor.runtime_id);
+        }
+    }
     frame.sample_bodies(pending);
     for RemoteBody {
         rig,

@@ -562,3 +562,57 @@ fn authored_state(store: &ActorAnimationStore) -> String {
             .collect::<Vec<_>>()
     )
 }
+
+/// A render-only request keeps both moving endpoints and leaves all later layer reads on them.
+#[test]
+fn remote_tick_poses_keep_the_completed_pair_without_replaying_or_spending_budget() {
+    let (store, actors) = crowd(8, 0);
+    let mut frame = ActorRenderFrame::new(&store, &actors, [0.0; 2], [0.0; 3], 0.37);
+    let budget = frame.remaining_ops();
+    for id in 1..=8 {
+        frame.prefer_remote_player_tick(id);
+    }
+    frame.sample_ordered(&(1..=8).collect::<Vec<_>>());
+    for id in 1..=8 {
+        let rig = store.get(id).unwrap();
+        assert_ne!(rig.previous, rig.current);
+        let layers = frame.cached_layers(id).unwrap();
+        assert!(matches!(layers.render, Cow::Borrowed(_)));
+        assert_eq!(layers.render.as_ref(), rig.render);
+        assert_eq!(layers.visibility, rig.visibility);
+        assert_eq!(layers.held_item_scale, rig.held_item_scale);
+    }
+    assert_eq!(frame.remaining_ops(), budget);
+    assert_eq!(store.frame_fallbacks(), 0);
+    let mut exact = ActorRenderFrame::new(&store, &actors, [0.0; 2], [0.0; 3], 0.37);
+    let sampled = exact.cached_layers(1).unwrap().render.clone();
+    assert!(matches!(sampled, Cow::Owned(_)));
+    assert_ne!(sampled.as_ref(), store.get(1).unwrap().render);
+    exact.prefer_remote_player_tick(1);
+    assert_eq!(exact.cached_layers(1).unwrap().render, sampled);
+}
+
+#[test]
+fn tick_pose_request_leaves_local_and_pack_players_on_the_frame_sampler() {
+    let (mut store, actors) = crowd(2, 0);
+    let lifetime = store.runtime_to_lifetime[&1];
+    let state = store.rigs.get_mut(&lifetime).unwrap();
+    state
+        .render_frame
+        .as_mut()
+        .unwrap()
+        .motion
+        .context
+        .is_local_player = true;
+    let lifetime = store.runtime_to_lifetime[&2];
+    store.rigs.get_mut(&lifetime).unwrap().pack = true;
+    let mut frame = ActorRenderFrame::new(&store, &actors, [0.0; 2], [0.0; 3], 0.37);
+    frame.prefer_remote_player_tick(1);
+    frame.prefer_remote_player_tick(2);
+    assert!(matches!(
+        frame.cached_layers(1).unwrap().render,
+        Cow::Owned(_)
+    ));
+    // There is no pack catalog in this fixture. Ordinary sampling must report that absence.
+    assert!(frame.cached_layers(2).is_none());
+}

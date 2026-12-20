@@ -838,8 +838,10 @@ Frame sampling retains matching expression, layer and composition results and ev
 remote body batches on the caller and available shared workers with ordered budget
 reservations. Equipment placement reuses unchanged owner and attachment inputs. Rig plans
 retain clip masks and name indices sized to each skeleton. Rig plans and prepared skins
-share cape and cosmetic attachment bindings. Hardware crowd captures and full temporal/visual
-qualification remain open.
+share cape and cosmetic attachment bindings. Full frame sampling is the default. The
+[optional crowd mode](docs/agents/live-testing.md) interpolates completed tick poses for
+eligible remote players. This approximation can lose fine motion during turns and swings.
+Matched visual comparisons and hardware qualification remain incomplete.
 Remote players remain eligible while their collision box contains the camera. Render and
 animation bounds containing the eye survive frustum rejection after distance admission;
 matched overlapping-player visual qualification remains open.

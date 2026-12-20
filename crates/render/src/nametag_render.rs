@@ -642,10 +642,13 @@ mod tests {
         world.insert_resource(RenderQueue::new(queue));
         let plate = NametagRecord::default();
         let glyph = NametagRecord { text: 1, ..plate };
-        world.insert_resource(NametagSceneResource(render_model::NametagScene {
-            records: vec![plate, glyph],
-            ..default()
-        }));
+        world.insert_resource(NametagSceneResource(
+            render_model::NametagScene {
+                records: vec![plate, glyph],
+                ..default()
+            }
+            .into(),
+        ));
         world.run_system_once(init_nametag_gpu).unwrap();
         let mut system = IntoSystem::into_system(prepare_nametags);
         system.initialize(&mut world);

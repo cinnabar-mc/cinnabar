@@ -265,6 +265,16 @@ impl MolangVariables {
         self.put(Place::Variable(slot), Some(value));
     }
 
+    /// Whether the active capture has already overwritten this persistent slot.
+    pub(super) fn captured(&self, slot: usize) -> bool {
+        debug_assert!(self.capture_writes);
+        let width = u64::BITS as usize;
+        self.buffers
+            .writes
+            .get(slot / width)
+            .is_some_and(|bits| bits & (1 << (slot % width)) != 0)
+    }
+
     /// Nested recording preserves the enclosing authored-write bitmap.
     pub(crate) fn begin_effects(&mut self) -> EffectsCapture {
         let capture = EffectsCapture {
@@ -279,12 +289,21 @@ impl MolangVariables {
 
     /// Completed events restore their enclosing capture after retaining their effects.
     pub(crate) fn finish_effects(&mut self, capture: EffectsCapture) -> MolangEffects {
-        let mut effects = MolangEffects {
-            random_draws: self.random_draws.wrapping_sub(capture.random_draws),
-            random_start: capture.random,
-            random_end: self.random,
-            ..Default::default()
-        };
+        let mut effects = MolangEffects::default();
+        self.finish_effects_into(capture, &mut effects);
+        effects
+    }
+
+    /// Replaces the prior invocation's effects without reallocating its slot list.
+    pub(super) fn finish_effects_into(
+        &mut self,
+        capture: EffectsCapture,
+        effects: &mut MolangEffects,
+    ) {
+        effects.writes.clear();
+        effects.random_draws = self.random_draws.wrapping_sub(capture.random_draws);
+        effects.random_start = capture.random;
+        effects.random_end = self.random;
         for (word, &bits) in self.buffers.writes.iter().enumerate() {
             let mut bits = bits;
             while bits != 0 {
@@ -308,7 +327,6 @@ impl MolangVariables {
         }
         self.buffers.writes = writes;
         self.capture_writes = capture.enabled;
-        effects
     }
 
     /// Records authored assignments after endpoint pre-animation without copying frozen inputs.

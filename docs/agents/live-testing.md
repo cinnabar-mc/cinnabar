@@ -266,6 +266,12 @@ same-binary control for chunk-streaming comparisons.
 `CINNABAR_CPU_CORES=<n>` sizes every thread pool (rayon, Bevy task pools, world workers) as on a
 machine with `n` logical processors, at most the real count, to check pool starvation on low-core
 laptops. It does not limit the cores the OS schedules on.
+For a same-binary crowd comparison, launch with `CINNABAR_CROWD_MODE=1` to
+interpolate ordinary remote Bedrock players between completed tick poses.
+This reduces fine motion during swings and turns. The local player, emotes,
+persona layers and pack-defined rigs keep full frame sampling. Leave the
+variable unset for full-detail animation. Compare the same camera and actors
+and report which mode each run used.
 The shared Rayon pool gets one worker per four logical processors, bounded to
 one through four. Render sampling scales its helpers with the number of rigs
 that need replay. The calling thread participates and can finish the batch

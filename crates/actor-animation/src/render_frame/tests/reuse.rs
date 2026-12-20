@@ -302,3 +302,98 @@ fn unchanged_frames_replay_each_occurrence_of_a_side_effecting_expression() {
     assert_eq!(evaluation::take_expression_work().iter().sum::<usize>(), 0);
     assert_eq!(authored_state(&store), authored);
 }
+
+/// Publishes a time comparison to a channel, optionally using the same time as a factor.
+fn time_gate_fixture(scale: bool) -> (ActorAnimationStore, TestActor, usize) {
+    let mut compiled = crate::test_support::counting_random_compiled("minecraft:test");
+    compiled.rig_bindings[0].initialize = None;
+    let mut expressions = compiled.molang_expressions.into_vec();
+    let setup = expressions.len();
+    let mut ops = compiled.molang_ops.into_vec();
+    let first = ops.len();
+    ops.extend([
+        MolangOp::LoadQuery(1),
+        MolangOp::Push(crate::test_support::scalar(0.5)),
+        MolangOp::Less,
+    ]);
+    if scale {
+        ops.extend([MolangOp::LoadQuery(1), MolangOp::Multiply]);
+    }
+    ops.extend([MolangOp::StoreVariable(7), MolangOp::LoadVariable(7)]);
+    expressions.push(assets::CompiledMolangExpression {
+        first_op: first as u32,
+        op_count: (ops.len() - first) as u16,
+        max_stack: 2,
+    });
+    compiled.molang_ops = ops.into();
+    compiled.molang_expressions = expressions.into();
+    compiled.rig_bindings[0].pre_animation = Some(setup as u32);
+    compiled.animation_keyframes[0].expressions = [None; 3];
+    compiled.render.layers[0].color = Some([1, 3, 1, 3]);
+    let assets = Arc::new(
+        RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap(),
+    );
+    let actor = TestActor::default();
+    let mut store = ActorAnimationStore::with_assets(assets);
+    store.insert(1, 0, &actor);
+    store.advance_tick(
+        &HashMap::from([(actor.runtime_id, actor.clone())]),
+        None,
+        None,
+        true,
+        false,
+        |_| ActorTickContext::default(),
+    );
+    (store, actor, setup)
+}
+
+#[test]
+fn a_second_raw_read_invalidates_an_unchanged_comparison() {
+    let (store, actor, _) = time_gate_fixture(true);
+    for fraction in [0.1, 0.4, 0.5, 0.8, 0.25] {
+        let layers = sample(&store, &actor, fraction);
+        assert_eq!(layers, cache::uncached(|| sample(&store, &actor, fraction)));
+        assert_eq!(
+            layers[0].color[0],
+            if fraction < 0.5 { fraction } else { 0.0 }
+        );
+    }
+}
+
+/// A clock comparison can stay unchanged while the pose still follows the current fraction.
+#[test]
+fn time_gate_replays_only_when_its_result_changes() {
+    let (store, actor, setup) = time_gate_fixture(false);
+    let mut previous = None;
+    for fraction in [0.1, 0.4, 0.5, 0.8, 0.25] {
+        let expected = cache::uncached(|| sample(&store, &actor, fraction));
+        evaluation::take_expression_work();
+        evaluation::selection_work::take();
+        let layers = sample(&store, &actor, fraction);
+        let work = evaluation::take_expression_work();
+        let saved = evaluation::selection_work::take().saved;
+        assert_eq!(layers, expected);
+        let gate = fraction < 0.5;
+        assert_eq!(
+            work.get(setup).copied().unwrap_or_default(),
+            usize::from(previous != Some(gate))
+        );
+        assert_eq!(saved, 0, "frame scratch already restores every write");
+        previous = Some(gate);
+    }
+}
+
+/// A stable invocation order avoids searches even as frame-dependent channel values change.
+#[test]
+fn repeated_frame_programs_avoid_index_searches() {
+    let (store, actor) = fixture();
+    let fractions = [0.15, 0.35, 0.65, 0.85];
+    let expected = fractions.map(|alpha| cache::uncached(|| sample(&store, &actor, alpha)));
+    sample(&store, &actor, 0.05);
+    sample(&store, &actor, 0.1);
+    evaluation::frame_cache::take_index_lookups();
+    for (alpha, layers) in fractions.into_iter().zip(expected) {
+        assert_eq!(sample(&store, &actor, alpha), layers);
+    }
+    assert_eq!(evaluation::frame_cache::take_index_lookups(), 0);
+}

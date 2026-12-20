@@ -57,7 +57,12 @@ fn drawn_pose(previous: &[BoneTransform], current: &[BoneTransform], alpha: f32)
 
 /// Walks `players` (the first local, in third person) for 20 sampled ticks and returns every
 /// bone whose drawn pose jumps at a tick edge far beyond its in-tick motion.
-fn tick_steps(assets: &Arc<RuntimeEntityAssets>, players: u64, look: f32) -> Vec<(u64, usize)> {
+fn tick_steps(
+    assets: &Arc<RuntimeEntityAssets>,
+    players: u64,
+    look: f32,
+    crowd_mode: bool,
+) -> Vec<(u64, usize)> {
     let mut actors: HashMap<u64, TestActor> = (1..=players).map(|id| (id, player(id))).collect();
     let mut store = ActorAnimationStore::with_assets(Arc::clone(assets));
     for id in 1..=players {
@@ -96,7 +101,14 @@ fn tick_steps(assets: &Arc<RuntimeEntityAssets>, players: u64, look: f32) -> Vec
                 ActorRenderFrame::new(&store, &actors, camera(frame), CAMERA_POSITION, alpha);
             for id in 1..=players {
                 let rig = store.get(id).unwrap();
+                if crowd_mode && id != LOCAL {
+                    sampler.prefer_remote_player_tick(id);
+                }
                 let layers = sampler.layers_with_skin(id).unwrap();
+                if crowd_mode && id != LOCAL {
+                    assert!(matches!(layers.render, Cow::Borrowed(_)));
+                    assert_ne!(rig.previous, rig.current);
+                }
                 // Presentation draws frame-sampled bodies and otherwise the committed tick pair.
                 let body = match &layers.render {
                     Cow::Owned(layers) => layers
@@ -148,12 +160,14 @@ fn installed_player_poses_change_every_frame_without_tick_steps() {
     let Some(assets) = crate::test_support::installed_entity_assets("player animation") else {
         return;
     };
-    for look in [0.0, 1.0] {
-        let steps = tick_steps(&assets, 9, look);
-        assert!(
-            steps.is_empty(),
-            "look {look}: tick steps (player, bone) {steps:?}"
-        );
+    for crowd_mode in [false, true] {
+        for look in [0.0, 1.0] {
+            let steps = tick_steps(&assets, 9, look, crowd_mode);
+            assert!(
+                steps.is_empty(),
+                "crowd mode {crowd_mode}, look {look}: tick steps (player, bone) {steps:?}"
+            );
+        }
     }
 }
 
@@ -173,7 +187,7 @@ fn camera_dependent_walk_clips_keep_walking_smooth() {
 fn assert_smooth_walk(assets: Arc<RuntimeEntityAssets>) {
     for players in [1, 9] {
         for look in [0.0, 1.0] {
-            let steps = tick_steps(&assets, players, look);
+            let steps = tick_steps(&assets, players, look, false);
             assert!(
                 steps.is_empty(),
                 "{players} players, look {look}: tick steps (player, bone) {steps:?}"

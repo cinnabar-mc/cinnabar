@@ -5,6 +5,13 @@ use {
     launcher::menu::{MenuAction, MenuView},
 };
 
+/// One immutable publication shared by both worlds, invalidated when its anchors change.
+pub(super) struct PublishedNametags {
+    scene: Arc<render_model::NametagScene>,
+    style: Option<ui::mod_presentation::NametagStyle>,
+    opacity: i32,
+}
+
 impl UiPresentationRuntime {
     /// Counts and rate-limits rejected UI frames without changing session authority.
     pub fn record_frame_failure(&mut self, error: &UiPresentationError) {
@@ -103,41 +110,65 @@ impl UiPresentationRuntime {
                 );
             }
         }
+        if self.nametag_anchors != anchors {
+            self.published_nametags = None;
+        }
         std::mem::replace(&mut self.nametag_anchors, anchors)
     }
 
     /// Selects the local actor identity for a separate own-tag cosmetic colour.
     /// Name tags only, which the UI frame never draws.
     pub fn set_nametag_local_actor(&mut self, runtime_id: Option<u64>) {
-        self.nametag_local_actor = runtime_id;
+        if self.nametag_local_actor != runtime_id {
+            self.published_nametags = None;
+            self.nametag_local_actor = runtime_id;
+        }
     }
 
     /// The world-space tag quads for this frame's anchors.
-    pub fn nametag_scene(&mut self) -> render_model::NametagScene {
+    pub fn nametag_scene(&mut self) -> Arc<render_model::NametagScene> {
         let palette = self.formatting_palette().copied().unwrap_or_default();
         self.nametag_atlas.set_palette(palette);
         let (font, glyphs) = (&self.font, &self.session_glyphs);
         let dynamic_start = self.textures.dynamic_start();
         let style = self.screens.mod_ui.mod_nametag_style();
+        let opacity = self
+            .gameplay_settings()
+            .value(launcher::menu::settings_options::SettingId::NametagBackgroundOpacity);
+        let pages = |page| {
+            nametag_atlas::font_page(font, page).or_else(|| glyphs.page(dynamic_start, page))
+        };
+        if let Some(previous) = &mut self.published_nametags
+            && previous.style.as_ref() == style
+            && previous.opacity == opacity
+            && let Some((atlas, revision)) =
+                self.nametag_atlas.repeat(font, &mut self.layouts, &pages)
+        {
+            if previous.scene.atlas_revision != revision {
+                let scene = Arc::make_mut(&mut previous.scene);
+                scene.atlas = atlas;
+                scene.atlas_revision = revision;
+            }
+            return Arc::clone(&previous.scene);
+        }
         let mut scene = nametags::build_nametag_scene(
             &self.nametag_anchors,
             style,
             font,
             &mut self.layouts,
             &mut self.nametag_atlas,
-            &|page| {
-                nametag_atlas::font_page(font, page).or_else(|| glyphs.page(dynamic_start, page))
-            },
+            &pages,
         );
-        let opacity = self
-            .gameplay_settings()
-            .value(launcher::menu::settings_options::SettingId::NametagBackgroundOpacity)
-            as f32
-            / 100.0;
-        nametags::style::background_opacity(&mut scene, opacity);
+        nametags::style::background_opacity(&mut scene, opacity as f32 / 100.0);
         if let Some(style) = style {
             nametags::style::style_scene(&mut scene, style, self.nametag_local_actor);
         }
+        let scene = Arc::new(scene);
+        self.published_nametags = Some(PublishedNametags {
+            scene: Arc::clone(&scene),
+            style: style.cloned(),
+            opacity,
+        });
         scene
     }
 

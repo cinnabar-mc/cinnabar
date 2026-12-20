@@ -199,6 +199,7 @@ pub struct UiPresentationRuntime {
     /// This frame's world-space tags, including scores, and their retained glyph atlas.
     nametag_anchors: Vec<nametags::NametagAnchor>,
     nametag_local_actor: Option<u64>,
+    published_nametags: Option<accessors::PublishedNametags>,
     nametag_atlas: nametag_atlas::NametagAtlas,
     nametag_bounds: nametags::bounds::BoundsCache,
     primitive_text: primitive_shapes::PrimitiveTextRasterizer,

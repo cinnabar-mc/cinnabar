@@ -332,8 +332,9 @@ fn glyph_records(world: &mut World, color: [f32; 4]) -> Vec<render_model::Nameta
         .resource_mut::<UiPresentationResource>()
         .nametag_scene()
         .records
-        .into_iter()
+        .iter()
         .filter(|record| record.text != 0 && record.color[..3] == color[..3])
+        .copied()
         .collect()
 }
 
@@ -697,8 +698,8 @@ fn mod_nametag_rules_select_tags_by_actor_and_hud_state() {
     let tags = |world: &mut World| {
         let records = world
             .resource_mut::<UiPresentationResource>()
-            .nametag_scene()
-            .records;
+            .nametag_scene();
+        let records = &records.records;
         let has = |color: [f32; 4]| {
             records
                 .iter()

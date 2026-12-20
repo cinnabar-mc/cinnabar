@@ -175,6 +175,37 @@ impl NametagAtlas {
     pub(super) fn set_animation_seed(&mut self, seed: u64) {
         self.animation_seed = seed;
     }
+
+    /// Refreshes same-width glyph animation without moving cells. A missing cell,
+    /// a reset or a pending repack requires another full layout and admission pass.
+    pub(super) fn repeat<'p>(
+        &mut self,
+        font: &RuntimeFontCatalog,
+        layouts: &mut TextLayoutCache,
+        pages: &impl Fn(usize) -> Option<GlyphPage<'p>>,
+    ) -> Option<(Arc<[NametagAtlasRect]>, u64)> {
+        if self.published.is_none() || self.rebuild_pending {
+            return None;
+        }
+        if self.obfuscation.is_some() {
+            // Preparation also touches lines outside the final drawn prefix.
+            for i in 0..self.prepared_texts.len() + self.frame_lines.len() {
+                let text = self
+                    .prepared_texts
+                    .get(i)
+                    .unwrap_or_else(|| &self.frame_lines[i - self.prepared_texts.len()]);
+                let cell = &self.cells[*self.lines.get(text)?];
+                if cell
+                    .animation
+                    .is_some_and(|seed| seed != self.animation_seed)
+                {
+                    self.resolve_line(&Arc::clone(text), font, layouts, pages)?;
+                }
+            }
+        }
+        Some(self.publish())
+    }
+
     /// Retires cached line pixels when the active formatting colors change.
     pub(super) fn set_palette(&mut self, palette: ui::FormattingPalette) {
         if self.palette != palette {

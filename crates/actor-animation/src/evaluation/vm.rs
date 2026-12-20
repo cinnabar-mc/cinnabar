@@ -65,7 +65,7 @@ impl Evaluator<'_> {
                 MolangOp::LoadQuery(symbol) => {
                     let value = self.query(symbol, &[]);
                     if let Some(reads) = reads.as_mut() {
-                        reads.query(symbol, &[], &value);
+                        reads.query(symbol, &[], &value, &ops[pc..]);
                     }
                     stack.push(value);
                 }
@@ -76,7 +76,7 @@ impl Evaluator<'_> {
                         .ok_or(EvalError::Invalid)?;
                     let value = self.query(call.symbol, &stack[start..]);
                     if let Some(reads) = reads.as_mut() {
-                        reads.query(call.symbol, &stack[start..], &value);
+                        reads.query(call.symbol, &stack[start..], &value, &ops[pc..]);
                     }
                     stack.truncate(start);
                     stack.push(value);

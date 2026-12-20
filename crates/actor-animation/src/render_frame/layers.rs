@@ -1,6 +1,61 @@
 //! Bounded read-only sampling of an actor's rendered layers and owner properties.
 use super::*;
 
+impl ActorRigState {
+    /// Borrows the last completed controller outputs and their tick-owned pose endpoints.
+    fn completed_layers(&self) -> ActorRenderLayers<'_> {
+        ActorRenderLayers {
+            render: Cow::Borrowed(self.render.as_slice()),
+            visibility: self.visibility,
+            skin: Cow::Borrowed(self.skin_layers.as_slice()),
+            held_item_scale: self.held_item_scale,
+            head_rotation: self.head_rotation,
+        }
+    }
+}
+
+impl ActorRenderFrame<'_> {
+    /// Lets an ordinary remote player's body and equipment share the two completed tick poses.
+    /// An earlier admission sample wins. Pack controllers and local poses stay frame accurate.
+    pub fn prefer_remote_player_tick(&mut self, runtime_id: u64) {
+        let Some(actor) = self.actors.animated_actor(runtime_id) else {
+            return;
+        };
+        let Some(state) = self
+            .store
+            .runtime_to_lifetime
+            .get(&runtime_id)
+            .filter(|lifetime| lifetime.spawn_revision == actor.spawn_revision())
+            .and_then(|lifetime| self.store.rigs.get(lifetime))
+        else {
+            return;
+        };
+        if state.pack
+            || !state.initialized
+            || state.reset_pending
+            || !matches!(actor.kind(), ActorKind::Player { .. })
+            || !state.skin_layers.is_empty()
+            || state.may_use_occlusion_bypass_material
+        {
+            return;
+        }
+        let Some(frame) = &state.render_frame else {
+            return;
+        };
+        let context = &frame.motion.context;
+        if context.is_local
+            || context.is_local_player
+            || context.is_local_first_person
+            || frame.samples_rig_scale(actor)
+        {
+            return;
+        }
+        self.sampled_layers
+            .entry(runtime_id)
+            .or_insert_with(|| Some(state.completed_layers()));
+    }
+}
+
 impl ActorAnimationStore {
     /// Samples layers and owner equipment scale without committing animation state.
     /// Exhausted evaluations retain the completed tick's outputs under the shared budget.
@@ -43,17 +98,10 @@ impl ActorAnimationStore {
         if lifetime.spawn_revision != actor.spawn_revision() {
             return None;
         }
-        let completed = || ActorRenderLayers {
-            render: Cow::Borrowed(state.render.as_slice()),
-            visibility: state.visibility,
-            skin: Cow::Borrowed(state.skin_layers.as_slice()),
-            held_item_scale: state.held_item_scale,
-            head_rotation: state.head_rotation,
-        };
         let fallback = || {
             self.frame_fallbacks
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            completed()
+            state.completed_layers()
         };
         let Some(frame) = state.render_frame.as_ref().filter(|frame| {
             (partial_tick > 0.0
@@ -70,7 +118,7 @@ impl ActorAnimationStore {
                     || frame.samples_rig_scale(actor))
                 && !state.reset_pending
         }) else {
-            return Some(completed());
+            return Some(state.completed_layers());
         };
         if *remaining_ops == 0 {
             return Some(fallback());
@@ -99,7 +147,7 @@ impl ActorAnimationStore {
         let walk_changed = frame.needs_walk_sampling() || local_walk;
         let motion_changed = swell_changed || rotation_changed || walk_changed;
         if !state.samples_render_frames && !swing_changed && !motion_changed {
-            return Some(completed());
+            return Some(state.completed_layers());
         }
         let camera_inputs_changed = std::iter::once(&frame.motion)
             .chain(frame.previous_motion.iter())
@@ -179,7 +227,7 @@ impl ActorAnimationStore {
         {
             return Some(ActorRenderLayers {
                 visibility,
-                ..completed()
+                ..state.completed_layers()
             });
         }
         let mut scratch = frame.cache.lock().unwrap();

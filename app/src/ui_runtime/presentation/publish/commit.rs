@@ -54,7 +54,7 @@ pub(crate) fn publish_ui_runtime(
         // Writing only a changed scene keeps the resource unchanged, so render extraction
         // neither clones nor re-uploads identical labels.
         let next = presentation.nametag_scene();
-        if scene.0 != next {
+        if !Arc::ptr_eq(&scene.0, &next) && scene.0 != next {
             scene.0 = next;
         }
     }
