@@ -6,7 +6,6 @@ use bevy::prelude::{Res, ResMut};
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct DropSwing<'w> {
     swings: Option<ResMut<'w, client_interaction::melee::SwingTracker>>,
-    movement: Option<Res<'w, client_interaction::movement::MovementTicker>>,
     effects: Option<Res<'w, client_interaction::movement::LocalMovementEffectTimeline>>,
     network: Option<
         Res<
@@ -22,10 +21,14 @@ pub(crate) struct DropSwing<'w> {
 impl DropSwing<'_> {
     /// Swings the local arm for the tick about to simulate and tells the server, unless a swing
     /// is already running.
-    pub(super) fn swing(mut self, player_runtime: &client_state::PlayerRuntime) {
+    pub(super) fn swing(
+        mut self,
+        player_runtime: &client_state::PlayerRuntime,
+        movement: Option<&client_interaction::movement::MovementTicker>,
+    ) {
         let (Some(swings), Some(movement), Some(effects), Some(network), Some(client_world)) = (
             self.swings.as_deref_mut(),
-            self.movement.as_deref(),
+            movement,
             self.effects.as_deref(),
             self.network.as_deref(),
             self.client_world.as_deref(),

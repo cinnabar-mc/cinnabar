@@ -59,14 +59,15 @@ pub(super) fn handle_menu_cancel(
 /// Transport and aim facts that decide whether a Use press opens the held book.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct HeldBookUse<'w> {
-    movement: Option<Res<'w, client_interaction::movement::MovementTicker>>,
     network: Option<Res<'w, NetworkHandle<PackApplication>>>,
     press_target: crate::block_use::UsePressTarget<'w>,
 }
 
 /// In-world inventory keys: Q drops one item from the selected hotbar cell
-/// (Control+Q the whole stack) and a right-click with a book in hand opens it unless an
-/// interactive block in front takes the press.
+/// (Control+Q the whole stack), F flags the next movement input with an off-hand swap, and a
+/// right-click with a book in hand opens it unless an interactive block in front takes the press.
+/// Vanilla 1.26.70 sends the swap flag for any held item, predicts nothing and lets the server
+/// answer with both slots.
 #[allow(
     clippy::too_many_arguments,
     reason = "Player authority is borrowed separately from UI state."
@@ -84,15 +85,18 @@ pub(crate) fn drive_world_inventory_keys(
     swing: DropSwing,
     touch: Option<Res<crate::semantic_controls::SemanticTouchTargets>>,
     book: HeldBookUse,
+    mut movement: Option<ResMut<client_interaction::movement::MovementTicker>>,
 ) {
     if emote_input.is_some_and(|consumed| consumed.0) {
         return;
     }
+    let swap = binding_pressed(menu.as_deref(), BindingId::SwapOffhand, &keys, &mouse)
+        || binding_gamepad(menu.as_deref(), BindingId::SwapOffhand, &gamepads);
     let drop = binding_pressed(menu.as_deref(), BindingId::Drop, &keys, &mouse)
         || binding_gamepad(menu.as_deref(), BindingId::Drop, &gamepads);
     let use_book = binding_pressed(menu.as_deref(), BindingId::Use, &keys, &mouse)
         || touch.is_some_and(|touch| touch.pressed(semantic_input::touch::USE));
-    if !(drop || use_book)
+    if !(swap || drop || use_book)
         || !accepts_world_keys(
             &window,
             &player_runtime,
@@ -103,8 +107,10 @@ pub(crate) fn drive_world_inventory_keys(
     {
         return;
     }
+    if swap && let Some(movement) = movement.as_deref_mut() {
+        movement.mark_offhand_swap();
+    }
     let HeldBookUse {
-        movement,
         network,
         press_target,
     } = book;
@@ -139,7 +145,7 @@ pub(crate) fn drive_world_inventory_keys(
         .begin_world_drop(slot, (!control).then_some(1))
         .is_ok()
     {
-        swing.swing(&player_runtime);
+        swing.swing(&player_runtime, movement.as_deref());
     }
 }
 
@@ -162,41 +168,6 @@ fn accepts_world_keys(
             .facts
             .player_game_mode()
             .is_none_or(|mode| mode.shows_hotbar())
-}
-
-/// Flags the next movement input with an off-hand swap on each press. Vanilla 1.26.70 sends the
-/// flag for any held item, predicts nothing and lets the server answer with both slots.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "Device, screen and movement state are separate resources."
-)]
-pub(crate) fn drive_offhand_swap(
-    player_runtime: Res<client_state::PlayerRuntime>,
-    gamepads: Query<&Gamepad>,
-    window: Single<&Window, With<PrimaryWindow>>,
-    keys: Res<ButtonInput<KeyCode>>,
-    mouse: Res<ButtonInput<MouseButton>>,
-    menu: Option<Res<client_shell::menu::MenuRuntime>>,
-    presentation: Option<Res<UiPresentationResource>>,
-    runtime: Res<UiRuntimeResource>,
-    emote_input: Option<Res<client_state::ScreenInputConsumed>>,
-    movement: Option<ResMut<client_interaction::movement::MovementTicker>>,
-) {
-    let menu = menu.as_deref();
-    if !emote_input.is_some_and(|consumed| consumed.0)
-        && (binding_pressed(menu, BindingId::SwapOffhand, &keys, &mouse)
-            || binding_gamepad(menu, BindingId::SwapOffhand, &gamepads))
-        && accepts_world_keys(
-            &window,
-            &player_runtime,
-            Some(&runtime),
-            menu,
-            presentation.as_deref(),
-        )
-        && let Some(mut movement) = movement
-    {
-        movement.mark_offhand_swap();
-    }
 }
 
 /// Applies presses routed to the open inventory screen, after any keys already queued for it.

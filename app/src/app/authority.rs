@@ -15,7 +15,7 @@ struct OrdinaryInputSet;
 /// finger lifts, on a frame that may carry no raw input, and the reader must still see that press.
 pub(crate) fn world_inventory_keys()
 -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem> {
-    (drive_world_inventory_keys, drive_offhand_swap).in_set(OrdinaryInputSet)
+    drive_world_inventory_keys.in_set(OrdinaryInputSet)
 }
 
 pub(crate) fn configure_client_authority_systems(app: &mut App) {

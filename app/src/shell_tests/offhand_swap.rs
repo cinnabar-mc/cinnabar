@@ -1,5 +1,5 @@
 //! The off-hand swap key reaches the server as one movement input flag and no item request.
-use crate::ui_runtime::interaction::inventory::drive_offhand_swap;
+use crate::ui_runtime::interaction::inventory::drive_world_inventory_keys;
 use bevy::prelude::{App, ButtonInput, Gamepad, GamepadButton, KeyCode, MouseButton, Update};
 use bevy::window::{PrimaryWindow, Window};
 use client_interaction::movement::MovementTicker;
@@ -25,7 +25,7 @@ fn session() -> App {
         .insert_resource(ticker)
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<ButtonInput<MouseButton>>()
-        .add_systems(Update, drive_offhand_swap);
+        .add_systems(Update, drive_world_inventory_keys);
     app.world_mut().spawn((
         Window {
             focused: true,
