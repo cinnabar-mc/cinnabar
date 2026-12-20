@@ -732,7 +732,7 @@ impl ActorAnimationStore {
                 },
                 held_item_scale,
                 head_rotation,
-                camera_read.get(),
+                camera_read.get() || (state.samples_camera_poses && !pose_inputs_changed),
             );
         }
         Some(ActorRenderLayers {
