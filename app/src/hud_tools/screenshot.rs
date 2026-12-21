@@ -95,6 +95,11 @@ fn spawn_frame_capture(
         });
 }
 
+#[cfg(feature = "developer-control")]
+pub(crate) fn has_offscreen_target(world: &bevy::prelude::World) -> bool {
+    world.resource::<offscreen::FrameTarget>().0.is_some()
+}
+
 #[derive(Resource)]
 struct ScreenshotChannel {
     dir: PathBuf,
@@ -119,6 +124,10 @@ pub(super) fn configure(app: &mut App, dir: PathBuf) {
             .chain()
             .before(client_state::ClientFrameSet::UiPreparation),
     );
+    configure_env_capture(app);
+}
+
+pub(super) fn configure_env_capture(app: &mut App) {
     if let Some(path) = std::env::var_os("CINNABAR_CAPTURE_PATH") {
         let frames = std::env::var("CINNABAR_CAPTURE_AFTER_FRAMES")
             .ok()

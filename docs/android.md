@@ -2,7 +2,7 @@
 
 The Android client is the desktop client built for arm64-v8a Android 8+ devices.
 Auto considers Vulkan first and also supports OpenGL ES 3.2. Select **GLES** in
-**Settings → Video → Graphics API** and restart to request it explicitly. GLES requires
+**Settings → Video → Display → Advanced → Graphics API** and restart to request it explicitly. GLES requires
 `GL_OES_texture_view` or `GL_EXT_texture_view` plus sufficient vertex and fragment storage.
 The APK cannot express that choice of drivers as a single install requirement. Startup
 checks the available drivers and reports an error if neither can run the renderer.
@@ -26,6 +26,16 @@ duplicate log lines appear once with a repeat count. Include those details when 
 **Save report** writes a ZIP to Downloads with those details and Android's retained crash trace,
 when available. For native crashes on Android 12+, the trace is the original tombstone protobuf;
 attach the ZIP to the crash report. Nothing is uploaded automatically.
+
+On Android 15 and newer, a native crash during Vulkan graphics pipeline creation can include
+a `vkCreateGraphicsPipelines` entry in the tombstone's `crash_details`. Save the ZIP to keep
+this information. Each record gives the Vulkan caller’s thread ID (`tid`), pipeline label,
+sample count and shader entry points. Match `tid` to the crashing thread. If the driver
+crashes on a separate internal thread, treat the active pipelines as candidates only.
+The hex value after an entry point identifies SPIR-V generated for that stage within the
+same build. Raw shader modules omit it. The record may be absent if Android cannot supply
+a crash-detail handle. A pipeline can include several stages, so the record alone cannot
+tell which stage triggered a driver fault.
 
 ## Build and install
 

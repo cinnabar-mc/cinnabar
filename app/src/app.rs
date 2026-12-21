@@ -120,6 +120,7 @@ use {
 };
 
 mod render_setup;
+mod replay_startup;
 use render_setup::RendererSetup;
 
 const PHYSICS_REGISTRY_SHA256: &str =
@@ -282,6 +283,10 @@ pub(crate) fn configure_client_runtime_frame_systems(app: &mut App) {
 }
 
 pub fn run(args: args::ClientArgs) -> Result<()> {
+    args.validate_replay_mode()?;
+    if let Some(path) = &args.replay {
+        return replay_startup::run(&args, path);
+    }
     args.validate_acceptance_support(cfg!(feature = "acceptance"))?;
     args.validate_camera_support(cfg!(any(
         feature = "developer-control",
@@ -319,6 +324,7 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     UiRuntime::configure_crafting_observation(args.address.as_deref());
     render_scene::ViewmodelCompletionGate::configure_observation(args.address.as_deref());
     let layout = InstallLayout::discover().context("resolve install and user runtime layout")?;
+    let replay_directory = layout.user_data_root.join(crate::replay::DIRECTORY);
     let global_pack_root = layout.global_resource_packs_dir();
     let minecraft_import_config_root = layout.user_config_root.clone();
     pack_runtime::compile_cache::set_compile_cache_dir(layout.compiled_pack_cache_dir());
@@ -350,6 +356,7 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     let mut core_process = CoreProcessGuard::default();
     let selected_assets =
         select_asset_path_from_environment(args.assets.as_deref(), &layout.world_assets());
+    let world_assets = selected_assets.path.clone();
     let carriers = startup::begin(
         selected_assets,
         &layout.physics_registry,
@@ -818,6 +825,7 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     );
     configure_client_production_frame_systems(&mut app);
     configure_client_runtime_frame_systems(&mut app);
+    crate::replay::install(&mut app, replay_directory, world_assets);
     app.configure_sets(
         Update,
         (

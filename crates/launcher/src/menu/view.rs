@@ -496,6 +496,8 @@ pub struct MenuView {
     /// Ordinary death controls have completed their delay and may accept input.
     pub death_controls_visible: bool,
     pub gui_scale_offset: i8,
+    /// The unclamped modifier, or None while a fixed scale overrides it.
+    pub gui_scale_modifier: Option<i8>,
     pub gui_scale_choices: Vec<ui::DesktopGuiScaleChoice>,
     pub fullscreen: bool,
     pub render_mode: ui::RenderMode,
@@ -545,6 +547,7 @@ pub struct MenuView {
     /// The Shader Pack Settings screen in the Shaders tab, while open.
     pub shader_options: Option<std::sync::Arc<crate::shader_options::View>>,
     pub minecraft_import: std::sync::Arc<crate::minecraft_import::Snapshot>,
+    pub replays: std::sync::Arc<crate::replays::Library>,
     /// Why the last session ended, shown until acknowledged.
     pub disconnect_message: Option<String>,
     /// The failed remote destination can be retried by the current account.
@@ -787,6 +790,7 @@ impl MenuView {
             death_presentation: super::death::DeathPresentation::default(),
             death_controls_visible: true,
             gui_scale_offset: 0,
+            gui_scale_modifier: Some(0),
             gui_scale_choices: ui::DesktopGuiScale::for_window([1, 1]).choices().collect(),
             fullscreen: false,
             render_mode: ui::RenderMode::Vanilla,
@@ -823,6 +827,7 @@ impl MenuView {
             mods: Default::default(),
             shader_options: None,
             minecraft_import: Default::default(),
+            replays: Default::default(),
             disconnect_message: None,
             can_reconnect: false,
             editing: None,

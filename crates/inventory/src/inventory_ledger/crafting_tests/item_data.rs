@@ -1,10 +1,65 @@
 //! Ordinary recipe matching keeps input item data separate from ingredient identity.
 
 use super::*;
+use protocol::test_support::items::named_empty_item_registry;
 use protocol::test_support::recipes::{
     CraftingDataFixture, IngredientFixture, OutputFixture, RecipeFixture,
 };
 use sha2::{Digest, Sha256};
+
+#[test]
+fn personal_craft_takes_planks_with_named_empty_registry_data() {
+    let mut ledger = ledger(PERSONAL_INVENTORY_WINDOW_TYPE);
+    let entries =
+        [("minecraft:oak_log", LOG), ("minecraft:oak_planks", PLANKS)].map(|(identifier, id)| {
+            named_empty_item_registry(identifier, i16::try_from(id).unwrap()).entries[0].clone()
+        });
+    ledger.apply_registry(&ItemRegistryEvent {
+        entries: Arc::from(entries),
+    });
+    ledger.apply(&craft_slot(28, stack(LOG, 101, 3)));
+
+    let (catalog, expected) = ordinary_recipe(false, false);
+    let recipe = unique(&ledger, &catalog);
+    assert_eq!(recipe.network_id(), expected.network_id());
+    let request = ledger.begin_craft(&recipe, 1).unwrap();
+    assert!(matches!(
+        ledger.newest_request().unwrap().actions.as_slice(),
+        [
+            ..,
+            StackRequestAction::Consume { amount: 1, source },
+            StackRequestAction::Take { amount: 4, source: output, destination },
+        ] if source.container == StackRequestContainer::CraftingInput
+            && source.slot == 28
+            && source.stack_network_id == 101
+            && output.container == StackRequestContainer::CreatedOutput
+            && output.stack_network_id == request
+            && destination.container == StackRequestContainer::Cursor
+    ));
+    assert!(ledger.pending_batch().unwrap().is_some());
+    assert!(ledger.mark_transport_enqueued(10));
+    respond(
+        &mut ledger,
+        request,
+        &[
+            (CONTAINER_NAME_CRAFT_INPUT, 28, 2, 101),
+            (CONTAINER_NAME_CURSOR, 0, 4, 555),
+        ],
+    );
+    let output = ledger.cursor_stack().unwrap();
+    assert_eq!(
+        (output.network_id, output.count, output.stack_network_id),
+        (PLANKS, 4, 555)
+    );
+    assert_eq!(
+        ledger
+            .target_stack(InventoryTarget::Craft(28))
+            .unwrap()
+            .count,
+        2
+    );
+    assert!(!ledger.resync_required());
+}
 
 /// Gives one original ingredient a valid custom name without changing its item identity.
 fn named_input() -> NetworkItemStack {

@@ -43,6 +43,11 @@ impl<'a> ActorRigRef<'a> {
         self.lifetime.runtime_id
     }
 
+    /// The borrowed rig's actor lifetime, distinguishing respawns of one runtime ID.
+    pub fn lifetime(self) -> ActorLifetimeId {
+        *self.lifetime
+    }
+
     /// Whether authored animation must still supply a first pose before a player can draw.
     pub fn needs_initial_pose(self) -> bool {
         self.state.needs_initial_pose()

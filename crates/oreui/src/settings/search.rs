@@ -9,12 +9,18 @@ use super::{Content, sections, services};
 use launcher::menu::{
     MenuAction, MenuField, MenuView,
     settings_options::{
-        COMMAND_MACRO_COUNT, EXTRA_GAMEPAD, EXTRA_KEYS, GAMEPAD_BINDINGS, GAMEPAD_OFFSET,
-        KEY_BINDINGS, SETTINGS_OPTIONS, SettingsOptions, layout::SettingPanel, macro_title,
+        COMMAND_MACRO_COUNT, SETTINGS_OPTIONS, SettingId,
+        layout::{SettingPanel, SettingsFilter},
+        macro_row_index, macro_title,
     },
     settings_sections::{SECTION_DEFINITIONS, SettingSection},
 };
 use ui_engine::engine::screen::{PaintError, Translate};
+
+pub(super) fn active(view: &MenuView) -> bool {
+    (!view.settings_query.trim().is_empty() || view.settings.filter != SettingsFilter::All)
+        && view.shader_options.is_none()
+}
 
 /// Keeps the editor outside the independently scrolling category and result lists.
 pub(super) fn field(
@@ -28,7 +34,8 @@ pub(super) fn field(
     let clear_label =
         translate("gui.clear").map_or_else(|| "Clear".to_owned(), |text| text.to_string());
     let clear_width = (canvas.measure(&clear_label, super::super::theme::BODY)? + canvas.r(3.2))
-        .max(canvas.r(8.0));
+        .max(canvas.r(8.0))
+        .min((bounds[2] - bounds[0]) * 0.5);
     let right = if clear {
         bounds[2] - clear_width - canvas.r(0.8)
     } else {
@@ -65,7 +72,79 @@ fn matches(terms: &[String], text: &str) -> bool {
     terms.iter().all(|term| text.contains(term))
 }
 
-/// Shows matching controls once, grouped by their registry category, with category shortcuts.
+fn aliases(id: SettingId) -> &'static str {
+    match id {
+        SettingId::MaxFramerate => "fps frame rate cap limit lag",
+        SettingId::RenderDistance => "lag chunks view distance",
+        SettingId::RenderResolution => "lag resolution scaling",
+        SettingId::FieldOfView => "fov zoom",
+        SettingId::Gamma => "brightness luminosité",
+        SettingId::GuiScale => "ui size interface scale",
+        SettingId::Vsync => "vertical sync screen tearing",
+        _ => "",
+    }
+}
+
+fn path(content: &Content<'_, '_>, panel: SettingPanel) -> String {
+    let title = content.word(panel.section().definition().tab_title.unwrap());
+    match panel.video_tab() {
+        Some(tab) => format!("{title}  /  {}", content.word(tab.label())),
+        None => title,
+    }
+}
+
+fn breadcrumb(
+    content: &mut Content<'_, '_>,
+    panel: SettingPanel,
+    action: MenuAction,
+) -> Result<(), PaintError> {
+    use super::{CAPTION, EDGE, TEXT, theme};
+    let [left, right] = content.inset();
+    let text = format!(
+        "{}   >   {}",
+        path(content, panel),
+        content.word("Go to setting")
+    );
+    let canvas = &mut content.canvas;
+    let state = canvas.interaction(content.view, Some(action));
+    let height = canvas
+        .measure_height(&text, right - left, CAPTION)?
+        .max(canvas.r(CAPTION.line))
+        + canvas.r(1.6);
+    let b = [
+        content.span[0],
+        content.y,
+        content.span[1],
+        content.y + height,
+    ];
+    canvas.fill(
+        b,
+        if state.hovered {
+            theme::NEUTRAL80.hovered
+        } else {
+            theme::NEUTRAL80.fill
+        },
+    )?;
+    canvas.text(
+        &text,
+        [left, content.y + canvas.r(0.8)],
+        right - left,
+        CAPTION,
+        if state.hovered {
+            TEXT
+        } else {
+            theme::SUCCESS_TINT
+        },
+        false,
+    )?;
+    if state.focused {
+        canvas.frame(b, EDGE, theme::OUTLINE)?;
+    }
+    canvas.hit(action, b)?;
+    content.y += height;
+    Ok(())
+}
+
 pub(super) fn results(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
     let terms: Vec<_> = content
         .view
@@ -73,99 +152,130 @@ pub(super) fn results(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
         .split_whitespace()
         .map(str::to_lowercase)
         .collect();
-    content.heading("Search results", "")?;
-    let mut seen = [false; SETTINGS_OPTIONS.len()];
-    let mut found = false;
-    for section in SECTION_DEFINITIONS
-        .iter()
-        .filter(|section| section.tab_title.is_some())
-    {
-        if !content.view.settings_section_shown(section.id) {
-            continue;
-        }
-        let title = content.word(section.tab_title.unwrap());
-        let category_match = matches(&terms, &title);
-        let mut options = Vec::new();
-        for panel in SettingPanel::ALL
-            .iter()
-            .filter(|panel| panel.section() == section.id)
+    let query = terms.join(" ");
+    let filter = content.view.settings.filter;
+    content.heading(filter.label(), "")?;
+    let mut results = Vec::new();
+    for option in SETTINGS_OPTIONS.iter() {
+        let id = option.id;
+        let row = id.index() as u16;
+        let editing = content.view.settings.slider_selected == Some(row)
+            || content
+                .view
+                .settings
+                .slider_pointer
+                .is_some_and(|pointer| pointer.option == row)
+            || id == SettingId::GuiScale
+                && matches!(content.view.pressed, Some(MenuAction::SettingsScale(_)));
+        if !content.option_available(id)
+            || filter == SettingsFilter::Favorites && !content.view.settings_options.favorite(id)
+            || filter == SettingsFilter::Modified && !editing && !content.modified(id)
         {
-            for option in panel.options() {
-                if seen[option.id.index()] || !content.option_available(option.id) {
-                    continue;
-                }
-                let (label, description) = content.option_text(option.id);
-                let text = format!(
-                    "{title} {label} {description} {}",
-                    option.name.replace('_', " ")
-                );
-                if matches(&terms, &text) {
-                    seen[option.id.index()] = true;
-                    options.push(option.id);
-                }
-            }
-        }
-        let mut bindings = Vec::new();
-        let gamepad = section.id == SettingSection::ControllerAndSwitch;
-        if gamepad || section.id == SettingSection::KeyboardAndMouse {
-            let labels: Vec<_> = if gamepad {
-                GAMEPAD_BINDINGS
-                    .iter()
-                    .map(|(_, label)| *label)
-                    .chain(EXTRA_GAMEPAD.iter().map(|(label, _)| *label))
-                    .collect()
-            } else {
-                KEY_BINDINGS
-                    .iter()
-                    .map(|(_, label)| *label)
-                    .chain(EXTRA_KEYS.iter().map(|(label, _)| *label))
-                    .collect()
-            };
-            for (index, key) in labels.into_iter().enumerate() {
-                if matches(&terms, &format!("{title} {}", content.word(key))) {
-                    bindings.push((
-                        if gamepad {
-                            GAMEPAD_OFFSET + index
-                        } else {
-                            index
-                        },
-                        key,
-                    ));
-                }
-            }
-        }
-        let macros: Vec<_> = (0..COMMAND_MACRO_COUNT)
-            .filter(|slot| {
-                section.id == SettingSection::KeyboardAndMouse
-                    && matches(
-                        &terms,
-                        &format!("{title} {}", content.word(&macro_title(*slot))),
-                    )
-            })
-            .collect();
-        if !category_match && options.is_empty() && bindings.is_empty() && macros.is_empty() {
             continue;
         }
-        found = true;
-        services::action_row_text(
-            content,
-            &title,
-            "",
-            "Open category",
-            Some(MenuAction::SettingsSearchSection(section.index)),
-        )?;
-        for id in options {
-            content.option(id)?;
-        }
-        let defaults = SettingsOptions::default();
-        for (index, key) in bindings {
-            sections::binding(content, &defaults, index, key)?;
-        }
-        for slot in macros {
-            sections::draw_macro_slot(content, slot)?;
+        let (label, description) = content.option_text(id);
+        let name = option.name.replace('_', " ");
+        let names = format!("{label} {name} {}", aliases(id));
+        let best = option
+            .section
+            .iter()
+            .filter_map(|&(panel, _)| {
+                if panel == SettingPanel::VideoOverview
+                    || !content.view.settings_section_shown(panel.section())
+                {
+                    return None;
+                }
+                let rank = if query.is_empty() || label.to_lowercase() == query || name == query {
+                    0
+                } else if matches(&terms, &label) {
+                    1
+                } else if matches(&terms, &names) {
+                    2
+                } else if matches(
+                    &terms,
+                    &format!("{} {names} {description}", path(content, panel)),
+                ) {
+                    3
+                } else {
+                    return None;
+                };
+                Some((rank, panel))
+            })
+            .min_by_key(|(rank, _)| *rank);
+        if let Some((rank, panel)) = best {
+            results.push((rank, panel, id));
         }
     }
-    if !found {
+    results.sort_by_key(|(rank, panel, _)| (*rank, panel.section().definition().index));
+    let mut found = !results.is_empty();
+    for (_, panel, id) in results {
+        breadcrumb(content, panel, MenuAction::SettingsLocate(panel, id))?;
+        content.option(id)?;
+    }
+    for section in SECTION_DEFINITIONS.iter().filter(|section| {
+        filter != SettingsFilter::Favorites
+            && section.tab_title.is_some()
+            && content.view.settings_section_shown(section.id)
+    }) {
+        let title = content.word(section.tab_title.unwrap());
+        if filter == SettingsFilter::All && matches(&terms, &title) {
+            found = true;
+            services::action_row_text(
+                content,
+                &title,
+                "",
+                "Open category",
+                Some(MenuAction::SettingsSearchSection(section.index)),
+            )?;
+        }
+        let panel = match section.id {
+            SettingSection::KeyboardAndMouse => SettingPanel::Keyboard,
+            SettingSection::ControllerAndSwitch => SettingPanel::Controller,
+            _ => continue,
+        };
+        let options = &content.view.settings_options;
+        for (index, key) in sections::binding_rows(panel == SettingPanel::Controller) {
+            if filter == SettingsFilter::Modified && !options.key_modified(index) {
+                continue;
+            }
+            if matches(&terms, &format!("{title} {}", content.word(key))) {
+                found = true;
+                breadcrumb(content, panel, MenuAction::SettingsLocateKey(index as u16))?;
+                sections::binding(content, index, key)?;
+            }
+        }
+        if panel == SettingPanel::Keyboard {
+            for slot in 0..COMMAND_MACRO_COUNT {
+                if filter == SettingsFilter::Modified
+                    && options.macro_control(slot).is_none()
+                    && options.macro_command(slot).is_empty()
+                    && content.view.field != Some(MenuField::MacroCommand(slot))
+                {
+                    continue;
+                }
+                if matches(
+                    &terms,
+                    &format!("{title} {}", content.word(&macro_title(slot))),
+                ) {
+                    found = true;
+                    breadcrumb(
+                        content,
+                        panel,
+                        MenuAction::SettingsLocateKey(macro_row_index(slot) as u16),
+                    )?;
+                    sections::draw_macro_slot(content, slot)?;
+                }
+            }
+        }
+    }
+    if !found && terms.is_empty() && filter == SettingsFilter::Favorites {
+        content.label(
+            "No favorites yet",
+            "Select the star beside a setting to find it here.",
+        )?;
+    } else if !found && terms.is_empty() && filter == SettingsFilter::Modified {
+        content.label("No modified settings", "")?;
+    } else if !found {
         content.label(
             "No matching settings",
             "Try a different search or clear the search to browse all settings.",

@@ -101,6 +101,7 @@ impl MenuRuntime {
         state: Option<UserState>,
     ) {
         if let Some(mut state) = state {
+            state.settings.retain_favorites_from(&self.settings_options);
             state
                 .settings
                 .set_anti_aliasing_support(self.settings_options.anti_aliasing_support());

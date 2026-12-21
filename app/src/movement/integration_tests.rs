@@ -32,7 +32,7 @@ use {
 mod transport_tests;
 
 /// Supplies the immutable publication facts for a completed movement tick.
-pub(super) fn evidence_context() -> PhysicsTickEvidenceContext {
+pub(crate) fn evidence_context() -> PhysicsTickEvidenceContext {
     PhysicsTickEvidenceContext {
         fifo_sequence: 40,
         pose_generation: 101,

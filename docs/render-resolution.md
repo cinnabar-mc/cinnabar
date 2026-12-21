@@ -1,10 +1,10 @@
 # Render resolution
 
-Open **Settings > Video > Render Resolution** to choose the world rendering size,
+Open **Settings > Video > Performance > Render Resolution** to choose the world rendering size,
 from 10% to 100% of each output dimension. For example, 50% renders a 1920 × 1080
-world at 960 × 540 before upscaling it. The default is 100% on every device.
-Your choice is saved for later sessions. Video presets preserve it; resetting
-Video settings restores 100%.
+world at 960 × 540 before upscaling it. The default is 75% on Android and 100%
+on other platforms. Your choice is saved for later sessions. Video presets
+preserve it. Resetting Video settings restores the platform default.
 
 Upscaling uses FSR1 EASU. **FSR Sharpness** enables its RCAS sharpening pass;
 Off skips RCAS. Bilinear filtering covers pending or failed FSR pipelines.

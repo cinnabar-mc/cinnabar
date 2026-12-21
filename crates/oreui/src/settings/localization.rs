@@ -24,6 +24,47 @@ pub(super) fn locale_text(key: &str, language: Option<&str>) -> Option<&'static 
 /// Returns built-in French settings text for supported localization keys.
 pub(super) fn french_text(key: &str) -> Option<&'static str> {
     Some(match key {
+        "Restore Video and Appearance settings to their defaults." => {
+            "Rétablir les paramètres par défaut de Vidéo et Apparence."
+        }
+        "Gameplay" => "Jeu",
+        "Controls" => "Commandes",
+        "Audio & Video" => "Audio et vidéo",
+        "Personalization" => "Personnalisation",
+        "System" => "Système",
+        "Appearance" => "Apparence",
+        "Favorites" => "Favoris",
+        "Add to favorites" => "Ajouter aux favoris",
+        "Remove from favorites" => "Retirer des favoris",
+        "Reset to default" => "Rétablir la valeur par défaut",
+        "Modified only" => "Modifiés",
+        "Overview" => "Aperçu",
+        "Display" => "Affichage",
+        "Performance" => "Performances",
+        "Graphics" => "Graphismes",
+        "Camera" => "Caméra",
+        "HUD" => "ATH",
+        "Quick settings" => "Réglages rapides",
+        "Sky & terrain" => "Ciel et terrain",
+        "Crosshair & names" => "Viseur et noms",
+        "Motion" => "Mouvement",
+        "Quality" => "Qualité",
+        "Window & refresh rate" => "Fenêtre et fréquence de rafraîchissement",
+        "Frame rate & rendering" => "Fréquence d’images et rendu",
+        "Perspective" => "Perspective",
+        "Interface" => "Interface",
+        "Go to setting" => "Accéder au réglage",
+        "No favorites yet" => "Aucun favori",
+        "Select the star beside a setting to find it here." => {
+            "Sélectionnez l’étoile à côté d’un réglage pour le retrouver ici."
+        }
+        "No modified settings" => "Aucun réglage modifié",
+        "Show" => "Afficher",
+        "Hide" => "Masquer",
+        "Search results" => "Résultats de recherche",
+        "Controlled by the launch options. Remove the VSync override to change it here." => {
+            "Désactivez le réglage VSync dans les options de lancement pour le modifier ici."
+        }
         "options.renderDistanceFormat" => "%s tronçons",
         "options.cloudDistance" | "options.cloudDistance.name" => "Distance des nuages",
         "options.cloudDistance.description" => {
@@ -163,6 +204,13 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "options.framerateLimit.max" => "Illimité",
         "options.fullscreen" => "Plein écran",
         "options.fullscreen.description" => "Activer ou désactiver l'affichage plein écran",
+        "options.borderlessFullscreen" => "Plein écran sans bordure",
+        "options.borderlessFullscreen.description" => {
+            "Restez sur le bureau actuel la prochaine fois que vous passez en plein écran."
+        }
+        "options.borderlessFullscreen.displayDescription" => {
+            "Remplit l’écran actuel sans changer sa résolution."
+        }
         "options.guiScale.optionName.name" => "Taille de l'interface",
         "options.guiScale.optionName.description" => {
             "Ajustez la taille du HUD et des éléments de l'interface pour faciliter leur utilisation."
@@ -386,6 +434,13 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
 /// Returns built-in English text when the active catalog has no settings entry.
 pub(super) fn fallback(key: &str) -> &str {
     match key {
+        "options.borderlessFullscreen" => "Borderless Fullscreen",
+        "options.borderlessFullscreen.description" => {
+            "Stay on the current desktop the next time you enter fullscreen."
+        }
+        "options.borderlessFullscreen.displayDescription" => {
+            "Fill the current display without changing its resolution."
+        }
         "options.cloudDistance" | "options.cloudDistance.name" => "Cloud Distance",
         "options.cloudDistance.description" => {
             "Adjust how far clouds render in chunks (up to 128 chunks) with smooth distance fog fade."

@@ -7,6 +7,7 @@ pub mod command_macros;
 pub mod control_bindings;
 pub mod definitions;
 pub mod emotes;
+mod favorites;
 pub mod graphics_api;
 mod input_placeholders;
 pub mod keybindings;
@@ -87,6 +88,11 @@ pub struct SettingsOptions {
     #[serde(default = "persistence::legacy_schema")]
     schema: u32,
     values: BTreeMap<String, i32>,
+    #[serde(
+        skip_serializing_if = "favorites::Favorites::is_empty",
+        deserialize_with = "persistence::deserialize_favorites"
+    )]
+    favorites: favorites::Favorites,
     /// Increments on Graphics API selections so choosing Auto can reset crash recovery.
     graphics_api_revision: u64,
     #[serde(skip)]
@@ -111,6 +117,7 @@ impl Default for SettingsOptions {
         Self {
             schema: SETTINGS_SCHEMA,
             values: BTreeMap::new(),
+            favorites: Default::default(),
             graphics_api_revision: 0,
             anti_aliasing_support: ui::AntiAliasingSupport::default(),
             render_distance_defaults: ui::RenderDistanceDefaults::default(),

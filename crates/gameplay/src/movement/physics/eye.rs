@@ -12,6 +12,20 @@ const HORIZONTAL_POSE_EYE_HEIGHT: f32 = 0.4;
 // The same native tick uses a 0.5 blend for every axis; not render-frame damping.
 const OFFSET_TICK_BLEND: f32 = 0.5;
 
+/// Eye drop from the standing player anchor for the supplied pose.
+pub fn player_pose_eye_drop(horizontal: bool, sneaking: bool, profile: SneakProfile) -> f32 {
+    if horizontal {
+        PLAYER_NETWORK_OFFSET - HORIZONTAL_POSE_EYE_HEIGHT
+    } else if sneaking {
+        match profile {
+            SneakProfile::Current => CROUCH_EYE_DROP,
+            SneakProfile::Legacy => LEGACY_CROUCH_EYE_DROP,
+        }
+    } else {
+        0.0
+    }
+}
+
 #[cfg(test)]
 #[path = "eye/replay_tests.rs"]
 mod replay_tests;
@@ -39,17 +53,12 @@ impl LocalEyeOffset {
         profile: SneakProfile,
         spinning: bool,
     ) {
-        let target = match mode {
-            _ if spinning => PLAYER_NETWORK_OFFSET - HORIZONTAL_POSE_EYE_HEIGHT,
-            MovementMode::Swimming | MovementMode::Crawling | MovementMode::Gliding => {
-                PLAYER_NETWORK_OFFSET - HORIZONTAL_POSE_EYE_HEIGHT
-            }
-            _ if sneaking => match profile {
-                SneakProfile::Current => CROUCH_EYE_DROP,
-                SneakProfile::Legacy => LEGACY_CROUCH_EYE_DROP,
-            },
-            _ => 0.0,
-        };
+        let horizontal = spinning
+            || matches!(
+                mode,
+                MovementMode::Swimming | MovementMode::Crawling | MovementMode::Gliding
+            );
+        let target = player_pose_eye_drop(horizontal, sneaking, profile);
         self.previous = self.current;
         self.current += (target - self.current) * OFFSET_TICK_BLEND;
         self.interpolation_held = false;

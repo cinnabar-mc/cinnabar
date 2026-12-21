@@ -99,10 +99,6 @@ fn public_pcm_api_roundtrip_and_catalog_route_rejection() {
 
 /// A new sample-pack pin must keep the reviewed sound linked to its compiled catalog.
 #[test]
-#[expect(
-    clippy::print_stderr,
-    reason = "names the missing local catalog fixture"
-)]
 fn reviewed_pcm_matches_the_prepared_sound_catalog() {
     use assets::carriers::startup::{DEFAULT_ASSET_PATH, audio_asset_path, load_audio_assets};
 

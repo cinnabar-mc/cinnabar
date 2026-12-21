@@ -256,7 +256,18 @@ const CORES_ENV: &str = "CINNABAR_CPU_CORES";
 #[cfg(not(target_arch = "wasm32"))]
 pub fn logical_cores() -> usize {
     let available = std::thread::available_parallelism().map_or(1, usize::from);
-    capped_cores(available, std::env::var(CORES_ENV).ok().as_deref())
+    worker_core_budget(
+        available,
+        std::env::var(CORES_ENV).ok().as_deref(),
+        cfg!(target_os = "android"),
+    )
+}
+
+/// Sizes Android pools for at most four cores, while respecting a smaller available count or override.
+#[cfg(any(test, not(target_arch = "wasm32")))]
+fn worker_core_budget(available: usize, requested: Option<&str>, android: bool) -> usize {
+    let available = if android { available.min(4) } else { available };
+    capped_cores(available, requested)
 }
 
 /// Applies a positive integer cap below `available`; anything else keeps `available`.

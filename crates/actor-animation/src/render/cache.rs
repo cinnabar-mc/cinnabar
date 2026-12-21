@@ -9,6 +9,7 @@ struct Layer {
     /// The damage state that chose between the overlay and hurt colours.
     hurt: bool,
     output: Option<LayerOutput>,
+    camera_read: bool,
 }
 
 /// Keeps pure controller results; rebuilding the owning rig discards its immutable layer plans.
@@ -40,25 +41,46 @@ impl RenderCache {
                 color,
                 hurt,
                 output: None,
+                camera_read: false,
             });
         }
         let cached = &mut self.layers[index];
-        let unchanged = cached.inputs.update(evaluator, variables, budget)
+        let validator = Evaluator {
+            camera_read: None,
+            ..*evaluator
+        };
+        let unchanged = cached.inputs.update(&validator, variables, budget)
             && cached.color.map(f32::to_bits) == color.map(f32::to_bits)
             && cached.hurt == hurt;
         let reusable = unchanged
             && cached.inputs.pure()
             && crate::render_frame::cache::enabled()
             && cached.output.is_some();
-        // Returning the borrow from a pattern match would keep it alive for the writes below.
-        if reusable {
-            return Ok(cached.output.as_ref().expect("reusable output is present"));
+        if !reusable {
+            // A failed evaluation cannot make the previous result valid for the new inputs.
+            cached.output = None;
+            cached.color = color;
+            cached.hurt = hurt;
+            let camera_read = std::cell::Cell::new(false);
+            let output = evaluate_layer(
+                &Evaluator {
+                    camera_read: Some(&camera_read),
+                    ..*evaluator
+                },
+                variables,
+                rig,
+                layer,
+                color,
+                budget,
+            )?;
+            cached.camera_read = camera_read.get();
+            cached.output = Some(output);
         }
-        // A failed evaluation cannot make the previous result valid for the new inputs.
-        cached.output = None;
-        cached.color = color;
-        cached.hurt = hurt;
-        let output = evaluate_layer(evaluator, variables, rig, layer, color, budget)?;
-        Ok(cached.output.insert(output))
+        if cached.camera_read
+            && let Some(read) = evaluator.camera_read
+        {
+            read.set(true);
+        }
+        Ok(cached.output.as_ref().expect("sampled output is present"))
     }
 }

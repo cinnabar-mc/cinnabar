@@ -1,7 +1,7 @@
 //! Offline settings gallery through the installed vanilla UI carrier.
 
 use launcher::menu::MenuScreen;
-use launcher::menu::settings_options::SettingId;
+use launcher::menu::settings_options::{SettingId, layout::VideoTab};
 
 struct Metrics;
 
@@ -66,9 +66,6 @@ fn section(variable: &str) {
 
 /// Render a section after adjusting the menu view, such as opening a dropdown.
 fn section_with(variable: &str, name: &str, adjust: impl FnOnce(&mut launcher::menu::MenuView)) {
-    if ui_engine::test_support::carrier().is_none() {
-        return;
-    }
     let player_runtime = player_state::PlayerState::new(1);
     let mut view = launcher::menu::MenuView::new(true, "Steve".to_owned());
     let local = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -95,6 +92,7 @@ fn settings_sections_gallery() {
         "general_forced_index",
         "account_forced_index",
         "video_forced_index",
+        "cinnabar_appearance_index",
         "sound_forced_index",
         "creator_forced_index",
         "global_texture_pack_forced_index",
@@ -113,7 +111,10 @@ fn settings_video_graphics_mode_open() {
     section_with(
         "video_forced_index",
         "settings-video-graphics-open",
-        |view| view.settings.dropdown = Some(index as u16),
+        |view| {
+            view.settings.video_tab = VideoTab::Graphics;
+            view.settings.dropdown = Some(index as u16);
+        },
     );
 }
 
@@ -139,6 +140,7 @@ fn open_graphics_mode_rows_select_their_own_choice() {
         .iter()
         .find_map(|(name, at)| (*name == "video_forced_index").then_some(*at))
         .unwrap();
+    view.settings.video_tab = VideoTab::Graphics;
     view.settings.dropdown = Some(index);
     presentation.set_menu_view(Some(view));
     presentation
@@ -191,7 +193,26 @@ fn settings_video_graphics_options_pack_before() {
 fn settings_video_graphics_options_expanded() {
     section_with("video_forced_index", "settings-video-expanded", |view| {
         simple_graphics(view);
+        view.settings.video_tab = VideoTab::Display;
         view.settings.advanced_graphics = true;
+        let mut presentation = crate::test_support::mini_engine_presentation();
+        let player = player_state::PlayerState::new(1);
+        let backends = launcher::graphics_backend::Platform::current().backends();
+        let id = if backends.len() > 1 {
+            SettingId::GraphicsApi
+        } else {
+            SettingId::Vrr
+        };
+        let target = launcher::menu::MenuAction::SettingsOption(
+            id.index() as u16,
+            view.settings_options.value(id),
+        );
+        view.focused_action = Some(target);
+        let hits = super::test_support::draw_menu_actions(&player, &mut presentation, view);
+        assert!(hits.contains(&launcher::menu::MenuAction::SettingsFavorite(
+            SettingId::Vrr
+        )));
+        assert!(hits.contains(&target));
     });
 }
 
@@ -276,42 +297,41 @@ fn video_controls_admit_pointer_and_keyboard_focus() {
         .find_map(|(name, index)| (*name == "video_forced_index").then_some(*index))
         .unwrap();
     let player = player_state::PlayerState::new(1);
-    super::test_support::draw_menu_actions(&player, &mut presentation, &view);
-    let actions = presentation.menu_focus_actions().collect::<Vec<_>>();
-    let mut previous = None;
-    for name in ["hide_hand", "view_bobbing"] {
-        let index = launcher::menu::settings_options::SETTINGS_OPTIONS
-            .iter()
-            .position(|option| option.name == name)
-            .unwrap() as u16;
-        let action = actions
-            .iter()
-            .find(|action| match action {
-                launcher::menu::MenuAction::SettingsOption(at, _) if name == "hide_hand" => {
-                    *at == index
-                }
-                launcher::menu::MenuAction::SettingsOption(at, value) if name == "view_bobbing" => {
-                    *at == index && *value == ui::ViewBobbing::Minimal as i32
-                }
-                _ => false,
-            })
-            .copied()
-            .unwrap_or_else(|| panic!("missing focus action for {name}"));
-        let position = actions
-            .iter()
-            .position(|candidate| *candidate == action)
-            .unwrap();
-        assert!(
-            previous.is_none_or(|previous| previous < position),
-            "control focus does not follow the pack's control order"
-        );
-        previous = Some(position);
-        view.focused_action = Some(action);
-        let hits = super::test_support::draw_menu_actions(&player, &mut presentation, &view);
-        assert!(
-            hits.contains(&action),
-            "focused control {name} did not scroll into view"
-        );
+    for (tab, rows) in [
+        (VideoTab::Hud, [SettingId::HideHud, SettingId::HideHand]),
+        (
+            VideoTab::Camera,
+            [SettingId::ViewBobbing, SettingId::CameraShake],
+        ),
+    ] {
+        view.settings.video_tab = tab;
+        view.focused_action = None;
+        super::test_support::draw_menu_actions(&player, &mut presentation, &view);
+        let actions = presentation.menu_focus_actions().collect::<Vec<_>>();
+        let mut previous = None;
+        for id in rows {
+            let value = if id == SettingId::ViewBobbing {
+                ui::ViewBobbing::Minimal as i32
+            } else {
+                1 - view.settings_options.value(id)
+            };
+            let action = launcher::menu::MenuAction::SettingsOption(id.index() as u16, value);
+            let position = actions
+                .iter()
+                .position(|candidate| *candidate == action)
+                .unwrap_or_else(|| panic!("missing focus action for {id:?}"));
+            assert!(
+                previous.is_none_or(|previous| previous < position),
+                "control focus does not follow the tab's control order"
+            );
+            previous = Some(position);
+            view.focused_action = Some(action);
+            let hits = super::test_support::draw_menu_actions(&player, &mut presentation, &view);
+            assert!(
+                hits.contains(&action),
+                "focused control {id:?} did not scroll into view"
+            );
+        }
     }
 }
 
@@ -336,6 +356,7 @@ fn motion_selectors_and_choices_admit_pointer_and_navigation_focus() {
             .find_map(|(name, index)| (*name == "video_forced_index").then_some(*index))
             .unwrap();
         let player = player_state::PlayerState::new(1);
+        view.settings.video_tab = VideoTab::Camera;
         let runtime = crate::ui_runtime::UiRuntime::new(1);
         let draw = |presentation: &mut super::super::UiPresentationRuntime,
                     view: &launcher::menu::MenuView,
@@ -422,6 +443,7 @@ fn settings_vrr_choices_snapshot() {
             |view| {
                 std::sync::Arc::make_mut(&mut view.settings_options).set(index, choice as i32);
                 view.focused_action = Some(MenuAction::SettingsOption(index as u16, choice as i32));
+                view.settings.video_tab = VideoTab::Display;
                 view.settings.advanced_graphics = true;
             },
         );
@@ -451,6 +473,7 @@ fn native_skybox_offset_video_toggle_is_reachable_in_both_states() {
         .find_map(|(name, index)| (*name == "video_forced_index").then_some(*index))
         .unwrap();
     let player = player_state::PlayerState::new(1);
+    view.settings.video_tab = VideoTab::Graphics;
     for enabled in [true, false] {
         std::sync::Arc::make_mut(&mut view.settings_options)
             .set(index as usize, i32::from(enabled));

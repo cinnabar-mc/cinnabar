@@ -59,6 +59,14 @@ impl FramesInFlight {
         let poll = {
             let mut frames = self.0.lock().unwrap_or_else(PoisonError::into_inner);
             frames.push_back(submission);
+            #[cfg(feature = "tracy")]
+            if let Some(client) = tracy_client::Client::running() {
+                use tracy_client::plot_name;
+                client.plot(
+                    plot_name!("render.tracked_submissions"),
+                    frames.len() as f64,
+                );
+            }
             if frames.len() > MAX_FRAMES_IN_FLIGHT {
                 PollType::Wait {
                     submission_index: frames.pop_front(),

@@ -2354,6 +2354,7 @@ dependencies = [
  "update-manifest",
  "url",
  "uuid",
+ "video-encode",
  "wat",
  "web-time",
  "wgpu",
@@ -2399,6 +2400,30 @@ dependencies = [
  "url",
  "wit-component",
  "zip",
+]
+
+[[package]]
+name = "cinnabar-headless"
+version = "0.3.5"
+dependencies = [
+ "anyhow",
+ "assets",
+ "bridge",
+ "client-session",
+ "client-world",
+ "developer-control",
+ "gameplay",
+ "inventory 0.3.5",
+ "pack-runtime",
+ "protocol",
+ "resource-pack",
+ "semantic-input",
+ "serde_json",
+ "sim",
+ "simulation-clock",
+ "tempfile",
+ "test-time",
+ "world",
 ]
 
 [[package]]
@@ -3578,6 +3603,7 @@ dependencies = [
  "serde_json",
  "test-time",
  "uuid",
+ "video-encode",
 ]
 
 [[package]]
@@ -6094,7 +6120,7 @@ checksum = "bc0287524726960e07b119cebd01678f852f147742ae0d925e6a520dca956126"
 [[package]]
 name = "naga"
 version = "30.0.1"
-source = "git+https://github.com/cinnabar-mc/wgpu?rev=c178c56ab4c8df10f1931df7d5055c685ad8dea9#c178c56ab4c8df10f1931df7d5055c685ad8dea9"
+source = "git+https://github.com/cinnabar-mc/wgpu?rev=1657ba7c13f9d74ebd973b8335be3f0ffe2166af#1657ba7c13f9d74ebd973b8335be3f0ffe2166af"
 dependencies = [
  "arrayvec",
  "bit-set",
@@ -6121,7 +6147,7 @@ dependencies = [
 [[package]]
 name = "naga-types"
 version = "30.0.1"
-source = "git+https://github.com/cinnabar-mc/wgpu?rev=c178c56ab4c8df10f1931df7d5055c685ad8dea9#c178c56ab4c8df10f1931df7d5055c685ad8dea9"
+source = "git+https://github.com/cinnabar-mc/wgpu?rev=1657ba7c13f9d74ebd973b8335be3f0ffe2166af#1657ba7c13f9d74ebd973b8335be3f0ffe2166af"
 dependencies = [
  "hashbrown 0.17.1",
  "indexmap",
@@ -9626,6 +9652,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
+name = "video-encode"
+version = "0.3.5"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "wait-timeout"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10398,7 +10431,7 @@ dependencies = [
 [[package]]
 name = "wgpu"
 version = "30.0.1"
-source = "git+https://github.com/cinnabar-mc/wgpu?rev=c178c56ab4c8df10f1931df7d5055c685ad8dea9#c178c56ab4c8df10f1931df7d5055c685ad8dea9"
+source = "git+https://github.com/cinnabar-mc/wgpu?rev=1657ba7c13f9d74ebd973b8335be3f0ffe2166af#1657ba7c13f9d74ebd973b8335be3f0ffe2166af"
 dependencies = [
  "arrayvec",
  "bitflags 2.13.0",
@@ -10426,7 +10459,7 @@ dependencies = [
 [[package]]
 name = "wgpu-core"
 version = "30.0.1"
-source = "git+https://github.com/cinnabar-mc/wgpu?rev=c178c56ab4c8df10f1931df7d5055c685ad8dea9#c178c56ab4c8df10f1931df7d5055c685ad8dea9"
+source = "git+https://github.com/cinnabar-mc/wgpu?rev=1657ba7c13f9d74ebd973b8335be3f0ffe2166af#1657ba7c13f9d74ebd973b8335be3f0ffe2166af"
 dependencies = [
  "arrayvec",
  "bit-set",
@@ -10459,7 +10492,7 @@ dependencies = [
 [[package]]
 name = "wgpu-core-deps-apple"
 version = "30.0.1"
-source = "git+https://github.com/cinnabar-mc/wgpu?rev=c178c56ab4c8df10f1931df7d5055c685ad8dea9#c178c56ab4c8df10f1931df7d5055c685ad8dea9"
+source = "git+https://github.com/cinnabar-mc/wgpu?rev=1657ba7c13f9d74ebd973b8335be3f0ffe2166af#1657ba7c13f9d74ebd973b8335be3f0ffe2166af"
 dependencies = [
  "wgpu-hal",
 ]
@@ -10467,7 +10500,7 @@ dependencies = [
 [[package]]
 name = "wgpu-core-deps-emscripten"
 version = "30.0.1"
-source = "git+https://github.com/cinnabar-mc/wgpu?rev=c178c56ab4c8df10f1931df7d5055c685ad8dea9#c178c56ab4c8df10f1931df7d5055c685ad8dea9"
+source = "git+https://github.com/cinnabar-mc/wgpu?rev=1657ba7c13f9d74ebd973b8335be3f0ffe2166af#1657ba7c13f9d74ebd973b8335be3f0ffe2166af"
 dependencies = [
  "wgpu-hal",
 ]
@@ -10475,7 +10508,7 @@ dependencies = [
 [[package]]
 name = "wgpu-core-deps-windows-linux-android"
 version = "30.0.1"
-source = "git+https://github.com/cinnabar-mc/wgpu?rev=c178c56ab4c8df10f1931df7d5055c685ad8dea9#c178c56ab4c8df10f1931df7d5055c685ad8dea9"
+source = "git+https://github.com/cinnabar-mc/wgpu?rev=1657ba7c13f9d74ebd973b8335be3f0ffe2166af#1657ba7c13f9d74ebd973b8335be3f0ffe2166af"
 dependencies = [
  "wgpu-hal",
 ]
@@ -10483,7 +10516,7 @@ dependencies = [
 [[package]]
 name = "wgpu-hal"
 version = "30.0.1"
-source = "git+https://github.com/cinnabar-mc/wgpu?rev=c178c56ab4c8df10f1931df7d5055c685ad8dea9#c178c56ab4c8df10f1931df7d5055c685ad8dea9"
+source = "git+https://github.com/cinnabar-mc/wgpu?rev=1657ba7c13f9d74ebd973b8335be3f0ffe2166af#1657ba7c13f9d74ebd973b8335be3f0ffe2166af"
 dependencies = [
  "android_system_properties",
  "arrayvec",
@@ -10538,7 +10571,7 @@ dependencies = [
 [[package]]
 name = "wgpu-naga-bridge"
 version = "30.0.1"
-source = "git+https://github.com/cinnabar-mc/wgpu?rev=c178c56ab4c8df10f1931df7d5055c685ad8dea9#c178c56ab4c8df10f1931df7d5055c685ad8dea9"
+source = "git+https://github.com/cinnabar-mc/wgpu?rev=1657ba7c13f9d74ebd973b8335be3f0ffe2166af#1657ba7c13f9d74ebd973b8335be3f0ffe2166af"
 dependencies = [
  "naga",
  "wgpu-types",
@@ -10547,7 +10580,7 @@ dependencies = [
 [[package]]
 name = "wgpu-types"
 version = "30.0.1"
-source = "git+https://github.com/cinnabar-mc/wgpu?rev=c178c56ab4c8df10f1931df7d5055c685ad8dea9#c178c56ab4c8df10f1931df7d5055c685ad8dea9"
+source = "git+https://github.com/cinnabar-mc/wgpu?rev=1657ba7c13f9d74ebd973b8335be3f0ffe2166af#1657ba7c13f9d74ebd973b8335be3f0ffe2166af"
 dependencies = [
  "bitflags 2.13.0",
  "bytemuck",

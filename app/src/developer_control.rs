@@ -13,6 +13,7 @@ mod inventory;
 mod macos;
 mod materials;
 mod scoreboards;
+mod screen_samples;
 mod state;
 mod surface;
 
@@ -109,16 +110,24 @@ pub(crate) fn configure(app: &mut App) {
         }
     };
     info!("developer control listening; endpoint {}", path.display());
-    app.insert_resource(Control { server });
     input::configure(app);
     camera::configure(app);
     capture::configure(app);
+    configure_dispatch(app, server);
+}
+
+fn configure_dispatch(app: &mut App, server: ControlServer) {
+    app.insert_resource(Control { server });
     state::configure(app);
     app.add_systems(First, dispatch);
 }
 
 fn dispatch(world: &mut World) {
-    let pending: Vec<Pending> = world.resource::<Control>().server.drain().collect();
+    let pending = world.resource::<Control>().server.drain().collect();
+    dispatch_pending(world, pending);
+}
+
+fn dispatch_pending(world: &mut World, pending: Vec<Pending>) {
     for Pending { command, reply } in pending {
         let outcome = match command {
             Command::Connect {
@@ -195,6 +204,15 @@ fn dispatch(world: &mut World) {
             }
             Command::Screenshot { path } => {
                 capture::screenshot(world, path, reply);
+                continue;
+            }
+            Command::SampleScreen {
+                rect,
+                min_delta,
+                ticks,
+                input,
+            } => {
+                screen_samples::start(world, rect, min_delta, ticks, input.as_ref(), reply);
                 continue;
             }
             Command::RecordStart(settings) => capture::start(world, &settings),

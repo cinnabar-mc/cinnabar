@@ -41,7 +41,7 @@ Linux downloads include x86_64 and Raspberry Pi Linux (64-bit ARM). Raspberry Pi
 The release notes explain how to open unsigned builds.
 No sound? See [docs/audio-troubleshooting.md](docs/audio-troubleshooting.md).
 
-On Windows, choose **Settings → Video → Graphics API → OpenGL** and restart to try
+On Windows, choose **Settings → Video → Display → Advanced → Graphics API → OpenGL** and restart to try
 desktop OpenGL 4.3 or newer. Auto keeps the existing platform defaults. If the driver lacks
 required features, the saved choice falls back to Auto on startup. Set `WGPU_BACKEND=gl`
 to require OpenGL for a launch and report any startup failure instead.
@@ -57,6 +57,37 @@ Microsoft device code; the token stays in `.local/auth/`, so never share or comm
 `make play PROFILE=release` for an optimised build, and `make help` for every target.
 
 On Debian/Ubuntu, install `libwayland-dev` and `libudev-dev` first.
+
+### Replays
+
+On desktop, open **Replays** from the main menu and turn on **Background recording**. While you
+play, press **F10** or choose **Save last 30 seconds** in the game menu. Saved clips appear in
+**Replays**, where **Open** starts the offline editor in its own window. A clip needs the game
+assets it was recorded with.
+
+The editor has a timeline, playback speed, a recorded, free or keyframed camera, time of day,
+rain, the selected shader pack and video export. Keyboard shortcuts:
+
+| Key | Action |
+| --- | --- |
+| Space | Play or pause |
+| Left / Right, Home / End | Seek one second (stopping at intervening keyframes while paused) or jump to an endpoint |
+| [ / ] | Change speed from ¼× to 2× |
+| F, P | Switch the free camera or the camera path on or off |
+| WASD, Q / E, drag the scene | Move, descend / ascend, look |
+| K, Delete | Set or remove a camera keyframe at the playhead |
+| T, R, G | Adjust time of day and rain, toggle the shader pack |
+| V / Shift+V | Export a landscape / vertical MP4 at the current playback speed and camera mode |
+| H | Hide or show the interface, which never appears in exported video |
+
+A clip holds up to 30 seconds of camera movement and a nearby terrain snapshot from the moment
+it was saved, with base block artwork. Coordinates are relative, and chat, player names and
+other session data are excluded. Camera keyframes last for the current editing session.
+
+Export uses an FFmpeg with the `libx264` encoder on `PATH` and saves a silent 30 fps H.264 video
+in the `replays` directory, at 1280×720 or 720×1280. Export in free camera mode holds the
+current shot. `cinnabar --replay <file.cnbrreplay>` opens a clip directly, and
+`--replay-export landscape` or `--replay-export portrait` exports its recorded view and exits.
 
 ## What's different
 

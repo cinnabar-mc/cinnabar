@@ -26,17 +26,21 @@ pub struct Pending {
 }
 
 /// Answers one request; dropping it unanswered tells the caller the command was dropped.
-pub struct Reply(Sender<Result<Value, String>>);
+pub struct Reply(Sender<Result<Value, String>>, Option<Receiver<()>>);
 
 impl Reply {
     /// A reply and the receiver its outcome arrives on, for callers outside a connection.
     pub fn channel() -> (Self, Receiver<Result<Value, String>>) {
         let (sender, receiver) = crossbeam_channel::bounded(1);
-        (Self(sender), receiver)
+        (Self(sender, None), receiver)
     }
 
     pub fn send(self, outcome: Result<Value, String>) {
-        let _ = self.0.send(outcome);
+        if self.0.send(outcome).is_ok()
+            && let Some(written) = self.1
+        {
+            let _ = written.recv_timeout(std::time::Duration::from_secs(1));
+        }
     }
 }
 
@@ -120,9 +124,13 @@ fn serve(stream: TcpStream, token: &str, sender: &Sender<Pending>) {
         if line.trim().is_empty() {
             continue;
         }
-        let (id, outcome, close) = handle_line(&line, token, sender);
+        let mut written = None;
+        let (id, outcome, close) = handle_line(&line, token, sender, &mut written);
         if respond(&mut writer, &id, outcome).is_err() || close {
             return;
+        }
+        if let Some(sent) = written {
+            let _ = sent.send(());
         }
     }
 }
@@ -132,6 +140,7 @@ pub(crate) fn handle_line(
     line: &str,
     token: &str,
     sender: &Sender<Pending>,
+    written: &mut Option<Sender<()>>,
 ) -> (Value, Result<Value, String>, bool) {
     let request = match Request::parse(line) {
         Ok(request) => request,
@@ -145,8 +154,12 @@ pub(crate) fn handle_line(
         Ok(command) => command,
         Err(message) => return (id, Err(message), false),
     };
-    let (reply, outcome) = crossbeam_channel::bounded(1);
-    let reply = Reply(reply);
+    let (mut reply, outcome) = Reply::channel();
+    if matches!(command, Command::Quit) {
+        let (sent, received) = crossbeam_channel::bounded(1);
+        *written = Some(sent);
+        reply.1 = Some(received);
+    }
     if sender.send(Pending { command, reply }).is_err() {
         return (id, Err("client is shutting down".into()), true);
     }

@@ -34,9 +34,11 @@ pub(super) fn append(
         MenuScreen::Play => play(
             view, nodes, hits, next_id, layouts, font, metrics, solid_page, content,
         ),
-        MenuScreen::Social | MenuScreen::Friends | MenuScreen::Inbox => social(
-            view, nodes, hits, next_id, layouts, font, metrics, solid_page, content,
-        ),
+        MenuScreen::Social | MenuScreen::Friends | MenuScreen::Inbox | MenuScreen::Replays => {
+            social(
+                view, nodes, hits, next_id, layouts, font, metrics, solid_page, content,
+            )
+        }
         MenuScreen::Servers => servers::append(
             view, nodes, hits, next_id, layouts, font, metrics, solid_page, content,
         ),

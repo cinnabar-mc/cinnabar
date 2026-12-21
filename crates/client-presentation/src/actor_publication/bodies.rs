@@ -32,6 +32,7 @@ pub(super) struct PoseView {
 pub(super) struct BodyCaches<'a> {
     pub profiler: Option<&'a RuntimeStageProfiler>,
     pub coverage: &'a [u64],
+    pub camera_subject: Option<actor_animation::ActorLifetimeId>,
     pub poses: &'a mut PoseConversions,
     pub java_poses: &'a mut java::PoseScratch,
     pub native_pose: &'a mut hand::NativePoseCache,
@@ -112,6 +113,7 @@ pub(super) fn sample<'a>(
     let BodyCaches {
         profiler,
         coverage,
+        camera_subject,
         poses,
         java_poses,
         native_pose,
@@ -162,6 +164,7 @@ pub(super) fn sample<'a>(
                     // anyway; floating-text carriers skip sampling, culling and conversion.
                     if actor.painting.is_some()
                         || (actor.render_scale() == 0.0 && runtime_id != local_runtime_id)
+                        || camera_subject == Some(candidate.lifetime())
                     {
                         continue;
                     }

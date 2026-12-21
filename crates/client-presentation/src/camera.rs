@@ -45,6 +45,7 @@ mod settings;
 mod shake;
 #[cfg(test)]
 mod spawn_tests;
+mod spectator;
 mod vehicle_look;
 
 pub use bob::{ViewEffect, WalkBobState, walk_bob_effect};
@@ -60,7 +61,9 @@ pub use overlay::{
     HeadMedium, HeadMediumCache, OverlayKind, OverlayLayer, PortalProgress, ScreenEffectInputs,
     ScreenOverlays, VisionEffects, compute_overlays,
 };
-pub use portal_projection::{first_person_hand_fov, set_camera_projection_fov, update_camera_fov};
+pub use portal_projection::{
+    first_person_hand_fov, perspective_ref, set_camera_projection_fov, update_camera_fov,
+};
 pub use presentation::{FirstPersonHandMotion, ScreenEffectFacts};
 pub use rig::{
     collision_safe_perspective_pose, collision_safe_rig_pose, perspective_pose, rig_pose,
@@ -71,6 +74,7 @@ pub use settings::{
     CameraFeelSettings, CameraRig, CameraSettingsAuthority, CameraSettingsError, FREELOOK_FEATURE,
     PresentedView, ViewTilt, next_perspective,
 };
+pub use spectator::{SpectatorCamera, spectated_player_pose};
 pub use vehicle_look::{VehicleLookFollow, predicted_heading};
 
 pub const PITCH_LIMIT: f32 = 89.9_f32.to_radians();

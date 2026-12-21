@@ -266,12 +266,12 @@ same-binary control for chunk-streaming comparisons.
 `CINNABAR_CPU_CORES=<n>` sizes every thread pool (rayon, Bevy task pools, world workers) as on a
 machine with `n` logical processors, at most the real count, to check pool starvation on low-core
 laptops. It does not limit the cores the OS schedules on.
-Leave `CINNABAR_CROWD_MODE` unset for full-detail animation. Use `adaptive` to
-reuse an eligible remote player's layers for a short interval based on distance.
-Camera changes invalidate a sample when its scripts read the camera. Active swings,
-item use, damage and riding retain full sampling. Use `1` to interpolate ordinary
-remote players between completed tick poses, which reduces fine motion during
-swings and turns. Both modes preserve local animation and simulation timing.
+By default, an eligible remote player reuses its layers for a short interval based on
+distance. Camera changes invalidate a sample when its scripts read the camera. Active
+swings, item use, damage and riding retain full sampling. Set `CINNABAR_CROWD_MODE=0`
+to sample every remote player on every frame. Use `1` to interpolate ordinary remote
+players between completed tick poses, which reduces fine motion during swings and
+turns. Every mode preserves local animation and simulation timing.
 Compare the same camera and actors and report which mode each run used.
 The shared Rayon pool gets one worker per four logical processors, bounded to
 one through four. Render sampling scales its helpers with the number of rigs

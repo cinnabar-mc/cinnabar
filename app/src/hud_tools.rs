@@ -8,11 +8,17 @@ mod world_thumbnail;
 #[cfg(all(test, feature = "developer-control"))]
 pub(crate) use screenshot::configure_frame_capture;
 #[cfg(feature = "developer-control")]
-pub(crate) use screenshot::{FrameCapture, FrameCaptureSet, write_png};
+pub(crate) use screenshot::{FrameCapture, FrameCaptureSet, has_offscreen_target, write_png};
 
 use std::path::PathBuf;
 
 use bevy::prelude::{App, Plugin};
+
+#[cfg(feature = "developer-control")]
+pub(crate) fn configure_replay_capture(app: &mut App) {
+    screenshot::configure_frame_capture(app);
+    screenshot::configure_env_capture(app);
+}
 
 pub(crate) struct HudToolsPlugin {
     pub screenshots_dir: PathBuf,

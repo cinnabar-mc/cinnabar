@@ -304,6 +304,7 @@ fn sampled_remote_equipment_matches_direct_publication_through_removal() {
             bodies::BodyCaches {
                 profiler: None,
                 coverage: &[],
+                camera_subject: None,
                 poses: &mut state.poses,
                 java_poses: &mut state.java_poses,
                 native_pose: &mut state.java_hand.native_pose,

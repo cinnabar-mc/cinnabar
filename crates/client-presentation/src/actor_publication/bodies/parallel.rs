@@ -71,12 +71,13 @@ pub(in crate::actor_publication) enum CrowdMode {
 }
 
 impl CrowdMode {
-    /// Only explicit launch settings may reduce animation detail.
+    /// Remote players reuse recent layers by default; `0` samples every frame and `1` draws
+    /// completed ticks.
     fn from_setting(value: Option<&str>) -> Self {
         match value {
+            Some("0") => Self::Exact,
             Some("1") => Self::Tick,
-            Some("adaptive") => Self::Adaptive,
-            _ => Self::Exact,
+            _ => Self::Adaptive,
         }
     }
 }
@@ -190,14 +191,11 @@ mod tests {
     use super::CrowdMode;
 
     #[test]
-    fn reduced_sampling_requires_an_explicit_mode() {
-        for setting in [None, Some(""), Some("0"), Some("unknown")] {
-            assert_eq!(CrowdMode::from_setting(setting), CrowdMode::Exact);
+    fn remote_players_reuse_recent_layers_unless_a_mode_is_chosen() {
+        for setting in [None, Some(""), Some("adaptive"), Some("unknown")] {
+            assert_eq!(CrowdMode::from_setting(setting), CrowdMode::Adaptive);
         }
+        assert_eq!(CrowdMode::from_setting(Some("0")), CrowdMode::Exact);
         assert_eq!(CrowdMode::from_setting(Some("1")), CrowdMode::Tick);
-        assert_eq!(
-            CrowdMode::from_setting(Some("adaptive")),
-            CrowdMode::Adaptive
-        );
     }
 }

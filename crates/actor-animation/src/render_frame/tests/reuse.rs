@@ -155,6 +155,14 @@ fn moving_fixture() -> (ActorAnimationStore, HashMap<u64, TestActor>) {
 
 /// A walking player whose layer colour is the value of `query`.
 fn moving_fixture_tinted_by(query: &str) -> (ActorAnimationStore, HashMap<u64, TestActor>) {
+    moving_fixture_with(query, |_| {})
+}
+
+/// A walking player whose layer colour is the value of `query`, with `edit` applied to its assets.
+fn moving_fixture_with(
+    query: &str,
+    edit: impl FnOnce(&mut assets::CompiledEntityAssets),
+) -> (ActorAnimationStore, HashMap<u64, TestActor>) {
     let actor = TestActor {
         kind: ActorKind::Player {
             uuid: [1; 16],
@@ -189,6 +197,7 @@ fn moving_fixture_tinted_by(query: &str) -> (ActorAnimationStore, HashMap<u64, T
     compiled.molang_expressions = expressions.into();
     compiled.animation_keyframes[0].expressions = [Some(1), Some(4), None];
     compiled.render.layers[0].color = Some([3; 4]);
+    edit(&mut compiled);
     let assets = Arc::new(
         RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap(),
     );
@@ -531,6 +540,117 @@ fn a_turning_camera_resamples_only_remote_players_whose_layers_read_it() {
         }
         assert_eq!(store.frame_fallbacks(), 0);
     }
+}
+
+/// Samples remote player 1 through a frame at `camera`, returning its first layer.
+fn remote_layer(
+    store: &ActorAnimationStore,
+    actors: &HashMap<u64, TestActor>,
+    (rotation, position): ([f32; 2], [f32; 3]),
+    alpha: f32,
+) -> RenderTextureLayer {
+    let tracked = Snapshots(actors, 1);
+    let mut frame = ActorRenderFrame::new(store, &tracked, rotation, position, alpha);
+    frame.sample_remote_players(&[1]);
+    frame.layers_with_skin(1).unwrap().render[0].clone()
+}
+
+/// Moves the frame-fraction tint to the next query slot so `query.distance_from_camera` can
+/// take its ordered place.
+fn camera_symbol_before_tint(compiled: &mut assets::CompiledEntityAssets) {
+    let mut symbols = compiled.molang_symbols.to_vec();
+    symbols[1].identifier = "query.distance_from_camera".into();
+    symbols[2].identifier = "query.frame_alpha".into();
+    compiled.molang_symbols = symbols.into();
+    let mut ops = compiled.molang_ops.to_vec();
+    ops[11] = MolangOp::LoadQuery(2);
+    compiled.molang_ops = ops.into();
+}
+
+#[test]
+fn an_unevaluated_camera_colour_keeps_remote_layers_while_turning() {
+    let (mut store, actors) = moving_fixture_with("query.frame_alpha", |compiled| {
+        camera_symbol_before_tint(compiled);
+        let mut expressions = compiled.molang_expressions.to_vec();
+        let hurt = expressions.len() as u32;
+        expressions.push(assets::CompiledMolangExpression {
+            first_op: compiled.molang_ops.len() as u32,
+            op_count: 1,
+            max_stack: 1,
+        });
+        let mut ops = compiled.molang_ops.to_vec();
+        ops.push(MolangOp::LoadQuery(1));
+        compiled.molang_ops = ops.into();
+        compiled.molang_expressions = expressions.into();
+        compiled.render.layers[0].hurt_color = Some([hurt; 4]);
+    });
+    store.advance_tick(&actors, None, None, true, false, |_| {
+        ActorTickContext::default()
+    });
+    let first = remote_layer(&store, &actors, ([0.0; 2], [0.0, 0.0, 60.0]), 0.1);
+    evaluation::take_expression_work();
+    let turned = remote_layer(&store, &actors, ([5.0, 30.0], [0.0, 0.0, 61.0]), 0.2);
+    assert_eq!(evaluation::take_expression_work().iter().sum::<usize>(), 0);
+    assert_eq!(turned, first);
+    assert_eq!(store.frame_fallbacks(), 0);
+}
+
+#[test]
+fn an_untaken_camera_branch_keeps_remote_layers_while_turning() {
+    let (mut store, actors) = moving_fixture_with("query.frame_alpha", |compiled| {
+        camera_symbol_before_tint(compiled);
+        let mut expressions = compiled.molang_expressions.to_vec();
+        let colour = expressions.len() as u32;
+        let program = [
+            MolangOp::LoadQuery(2),
+            MolangOp::Push(crate::test_support::scalar(0.9)),
+            MolangOp::Less,
+            MolangOp::JumpIfFalse(6),
+            MolangOp::LoadQuery(2),
+            MolangOp::Jump(7),
+            MolangOp::LoadQuery(1),
+        ];
+        expressions.push(assets::CompiledMolangExpression {
+            first_op: compiled.molang_ops.len() as u32,
+            op_count: program.len() as u16,
+            max_stack: 2,
+        });
+        let mut ops = compiled.molang_ops.to_vec();
+        ops.extend(program);
+        compiled.molang_ops = ops.into();
+        compiled.molang_expressions = expressions.into();
+        compiled.render.layers[0].color = Some([colour; 4]);
+    });
+    store.advance_tick(&actors, None, None, true, false, |_| {
+        ActorTickContext::default()
+    });
+    let first = remote_layer(&store, &actors, ([0.0; 2], [0.0, 0.0, 60.0]), 0.1);
+    evaluation::take_expression_work();
+    let turned = remote_layer(&store, &actors, ([5.0, 30.0], [0.0, 0.0, 61.0]), 0.2);
+    assert_eq!(evaluation::take_expression_work().iter().sum::<usize>(), 0);
+    assert_eq!(turned, first);
+    assert_eq!(store.frame_fallbacks(), 0);
+}
+
+#[test]
+fn a_turn_after_a_reused_camera_pose_resamples_remote_bones() {
+    let (mut store, actors) = moving_fixture_with("query.frame_alpha", |compiled| {
+        camera_symbol_before_tint(compiled);
+        let mut ops = compiled.molang_ops.to_vec();
+        ops[9] = MolangOp::LoadQuery(1);
+        compiled.molang_ops = ops.into();
+    });
+    store.advance_tick(&actors, None, None, true, false, |_| {
+        ActorTickContext::default()
+    });
+    let tick_camera = ([0.0; 2], [0.0; 3]);
+    let turned_camera = ([5.0, 30.0], [0.0, 0.0, 61.0]);
+    let first = remote_layer(&store, &actors, tick_camera, 0.0);
+    let turned = remote_layer(&store, &actors, turned_camera, 0.1);
+    let exact = cache::uncached(|| remote_layer(&store, &actors, turned_camera, 0.1));
+    assert_ne!(exact.pose, first.pose);
+    assert_eq!(turned, exact);
+    assert_eq!(store.frame_fallbacks(), 0);
 }
 
 #[test]

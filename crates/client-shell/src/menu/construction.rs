@@ -6,7 +6,7 @@ use super::input::fields::field_editor;
 use launcher::menu::MenuDialog;
 #[cfg(test)]
 use launcher::menu::settings_options::SettingId;
-use launcher::menu::settings_options::{SETTINGS_FILE, SettingsOptions};
+use launcher::menu::settings_options::SettingsOptions;
 use {
     super::*, launcher::install_layout::InstallLayout, launcher::menu::MenuField,
     launcher::menu::view::MenuView,
@@ -64,7 +64,7 @@ impl MenuRuntime {
                 ));
                 launcher_host::video_settings::SavedVideoSettings::default()
             });
-        let settings_options = SettingsOptions::load(&config_path.with_file_name(SETTINGS_FILE));
+        let settings_options = SettingsOptions::load_user_profile(&layout);
         let language_asset_path = layout.world_assets();
         let language_pending = settings_options.language().is_some();
         let language_choices = SettingsOptions::language_choices(&layout.resource_root);
@@ -212,6 +212,7 @@ impl MenuRuntime {
             shader_options: Default::default(),
             minecraft_import: std::sync::Arc::new(minecraft_import),
             minecraft_import_requests: Vec::new(),
+            replays: Default::default(),
             settings: initial.settings,
             settings_input: focus::SettingsInput::default(),
             settings_options: std::sync::Arc::new(settings_options),

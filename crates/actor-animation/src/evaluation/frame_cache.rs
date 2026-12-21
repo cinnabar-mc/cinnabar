@@ -9,6 +9,8 @@ struct Expression {
     observed: Option<Box<Observed>>,
     this: u32,
     value: Option<MolangValue>,
+    /// Whether evaluating this result read a camera query, replayed on each reuse.
+    camera_read: bool,
 }
 
 /// Only programs with dynamic queries or side effects need a read and write journal.
@@ -34,6 +36,7 @@ impl Expression {
             observed: None,
             this: 0,
             value: None,
+            camera_read: false,
         }
     }
 }
@@ -74,6 +77,7 @@ impl Expression {
             observed: None,
             this: self.this,
             value: self.value.clone(),
+            camera_read: self.camera_read,
         }
     }
 
@@ -83,6 +87,7 @@ impl Expression {
         self.observed = None;
         self.this = source.this;
         self.value.clone_from(&source.value);
+        self.camera_read = source.camera_read;
     }
 }
 
@@ -400,13 +405,23 @@ impl Expressions {
         }
         let (earlier, remaining) = occurrences.entries.split_at_mut(slot);
         let cached = &mut remaining[0];
+        let validation_camera_read = std::cell::Cell::new(false);
+        let validator = Evaluator {
+            camera_read: Some(&validation_camera_read),
+            ..*evaluator
+        };
+        let replay = |camera_read: bool| {
+            if camera_read && let Some(read) = evaluator.camera_read {
+                read.set(true);
+            }
+        };
         let unchanged = if cached.pure.pure() {
-            cached.pure.update(evaluator, variables, budget)
+            cached.pure.update(&validator, variables, budget)
         } else if let Some(observed) = &cached.observed {
             let mut validation = budget.work_left;
             observed
                 .inputs
-                .matches(evaluator, variables, &mut validation)
+                .matches(&validator, variables, &mut validation)
                 .unwrap_or(false)
         } else {
             false
@@ -418,6 +433,7 @@ impl Expressions {
             if let Some(observed) = &cached.observed {
                 observed.effects.apply(variables)?;
             }
+            replay(cached.camera_read);
             occurrences.last_used = Some(slot);
             return Ok(value.clone());
         }
@@ -430,6 +446,8 @@ impl Expressions {
             if cached.pure.pure() && cached.pure.same_values(&previous.pure) {
                 cached.this = this.to_bits();
                 cached.value = Some(value.clone());
+                cached.camera_read = previous.camera_read;
+                replay(cached.camera_read);
                 occurrences.last_used = Some(slot);
                 return Ok(value.clone());
             }
@@ -439,10 +457,11 @@ impl Expressions {
                 let mut validation = budget.work_left;
                 if observed
                     .inputs
-                    .matches(evaluator, variables, &mut validation)
+                    .matches(&validator, variables, &mut validation)
                     .unwrap_or(false)
                 {
                     observed.effects.apply(variables)?;
+                    replay(previous.camera_read);
                     return Ok(value.clone());
                 }
             }
@@ -456,11 +475,18 @@ impl Expressions {
             #[cfg(test)]
             super::record_expression_work(index);
             cached.value = Some(value.clone());
+            cached.camera_read = validation_camera_read.get();
+            replay(cached.camera_read);
             occurrences.last_used = Some(slot);
             return Ok(value);
         }
+        let camera_read = std::cell::Cell::new(false);
+        let tracked = Evaluator {
+            camera_read: Some(&camera_read),
+            ..*evaluator
+        };
         let result = if cached.pure.pure() {
-            evaluator.run_observed(index, variables, this, budget, None)
+            tracked.run_observed(index, variables, this, budget, None)
         } else {
             let observed = cached.observed.get_or_insert_with(|| {
                 Box::new(Observed {
@@ -471,10 +497,12 @@ impl Expressions {
             observed.inputs.begin_frame(variables);
             let capture = variables.begin_effects();
             let result =
-                evaluator.run_observed(index, variables, this, budget, Some(&mut observed.inputs));
+                tracked.run_observed(index, variables, this, budget, Some(&mut observed.inputs));
             variables.finish_effects_into(capture, &mut observed.effects);
             result
         };
+        cached.camera_read = camera_read.get();
+        replay(cached.camera_read);
         let value = result?;
         cached.value = Some(value.clone());
         occurrences.last_used = Some(slot);

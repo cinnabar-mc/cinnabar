@@ -3,14 +3,13 @@
 use super::super::theme::{self, BODY, CAPTION, EDGE, NEUTRAL80, TEXT, TEXT_DIMMER};
 use super::super::widgets::{self, Interaction};
 use super::{Content, button};
-use launcher::menu::settings_options::SettingId;
 use launcher::menu::settings_sections::SettingSection;
 use launcher::menu::{
     MenuAction, MenuField,
     settings_options::{
         COMMAND_MACRO_COUNT, EXTRA_GAMEPAD, EXTRA_KEYS, GAMEPAD_BINDINGS, GAMEPAD_OFFSET,
-        KEY_BINDINGS, SettingsGroup, SettingsOptions, key_name, layout::SettingPanel,
-        macro_message, macro_row, macro_row_index, macro_title,
+        KEY_BINDINGS, SettingsGroup, key_name, layout::SettingPanel, macro_message, macro_row,
+        macro_row_index, macro_title,
     },
     settings_support::{SupportAction, SupportDialog, SupportLink},
 };
@@ -26,6 +25,10 @@ pub(super) fn draw(
     match section {
         SettingSection::Accessibility => accessibility(content),
         SettingSection::Video => video(content),
+        SettingSection::Appearance => {
+            content.heading("Appearance", "")?;
+            options(content, SettingPanel::Appearance)
+        }
         SettingSection::Shaders => super::renderer::shaders(content),
         SettingSection::Sound => audio(content),
         SettingSection::KeyboardAndMouse => keyboard(content),
@@ -75,47 +78,64 @@ fn accessibility(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
 }
 
 fn video(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
-    content.heading("menu.video.tab.title", "menu.video.tab.description")?;
-    super::presets::draw(content)?;
-    options(content, SettingPanel::VideoBackend)?;
-    content.heading(
-        "menu.video.group.general",
-        "menu.video.group.general.description",
-    )?;
-    options(content, SettingPanel::VideoGeneral)?;
-    content.heading(
-        "menu.video.group.performance",
-        "menu.video.group.performance.description",
-    )?;
-    super::renderer::draw(content)?;
-    options(content, SettingPanel::VideoPerformance)?;
-    let graphics = if content.view.settings_options.value(SettingId::GraphicsMode) == 0 {
-        "options.graphicsModeOptions.simple"
-    } else {
-        "options.graphicsModeOptions.fancy"
-    };
-    content.heading(graphics, "")?;
+    use launcher::menu::settings_options::layout::VideoTab;
+    let tab = content.view.settings.video_tab;
+    if tab == VideoTab::Overview {
+        super::presets::draw(content)?;
+    }
+    if tab == VideoTab::Graphics {
+        super::renderer::draw(content)?;
+    }
+    for &panel in SettingPanel::ALL
+        .iter()
+        .filter(|panel| panel.video_tab() == Some(tab))
     {
-        content.nested = true;
-        options(content, SettingPanel::VideoGraphics)?;
-        content.nested = false;
+        if !panel
+            .options()
+            .any(|option| content.option_available(option.id))
+        {
+            continue;
+        }
+        if panel == SettingPanel::VideoAdvanced {
+            let expanded = content.view.settings.advanced_graphics;
+            let title = content.word("options.cinnabar.advanced");
+            super::services::action_row_text(
+                content,
+                &title,
+                "",
+                &content.word(if expanded { "Hide" } else { "Show" }),
+                Some(MenuAction::SettingsAdvancedGraphics),
+            )?;
+            if !expanded {
+                continue;
+            }
+        } else {
+            let heading = match panel {
+                SettingPanel::VideoOverview => "Quick settings",
+                SettingPanel::VideoClouds => "Sky & terrain",
+                SettingPanel::VideoCrosshair => "Crosshair & names",
+                SettingPanel::VideoAccessibility => "Motion",
+                SettingPanel::VideoGraphics => "Quality",
+                SettingPanel::VideoDisplay => "Window & refresh rate",
+                SettingPanel::VideoPerformance => "Frame rate & rendering",
+                SettingPanel::VideoCamera => "Perspective",
+                SettingPanel::VideoHud => "Interface",
+                _ => unreachable!(),
+            };
+            content.heading(heading, "")?;
+        }
+        options(content, panel)?;
     }
-    options(content, SettingPanel::VideoClouds)?;
-    content.heading(
-        "menu.video.group.customization",
-        "menu.video.group.customization.description",
-    )?;
-    options(content, SettingPanel::VideoCustomization)?;
-    content.heading(
-        "menu.video.group.accessibility",
-        "menu.video.group.accessibility.description",
-    )?;
-    options(content, SettingPanel::VideoAccessibility)?;
-    if SettingPanel::VideoAdvanced.options().next().is_some() {
-        content.heading("options.cinnabar.advanced", "")?;
-        options(content, SettingPanel::VideoAdvanced)?;
+    if tab == VideoTab::Overview {
+        super::services::action_row(
+            content,
+            "options.video.resetSettings",
+            "Restore Video and Appearance settings to their defaults.",
+            "options.video.resetSettings.buttonLabel",
+            Some(MenuAction::SettingsResetGroup(SettingsGroup::Video)),
+        )?;
     }
-    reset(content, SettingsGroup::Video, "options.video.resetSettings")
+    Ok(())
 }
 
 fn audio(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
@@ -176,7 +196,6 @@ pub(super) fn draw_macro_slot(
 }
 
 fn draw_macro_binding(content: &mut Content<'_, '_>, slot: usize) -> Result<(), PaintError> {
-    let capture = MenuAction::SettingsKey(macro_row_index(slot) as u16);
     let control = content.view.settings_options.macro_control(slot);
     let capturing = content
         .view
@@ -184,60 +203,6 @@ fn draw_macro_binding(content: &mut Content<'_, '_>, slot: usize) -> Result<(), 
         .key_remap
         .is_some_and(|index| macro_row(usize::from(index)) == Some(slot));
     let title = content.word(&macro_title(slot));
-    let [left, right] = content.inset();
-    let field_width = ((right - left) * 0.5).min(content.canvas.r(24.0));
-    let reset_width = if control.is_some() && !capturing {
-        content.canvas.r(5.2)
-    } else {
-        0.0
-    };
-    let label_width = (right - left - field_width - reset_width - content.canvas.r(0.8)).max(1.0);
-    let bounds = content.row(
-        &title,
-        "",
-        label_width,
-        Some(capture),
-        content.canvas.r(2.8),
-    )?;
-    let middle = (bounds[1] + bounds[3]) * 0.5;
-    content.canvas.text(
-        &title,
-        [left, middle - content.canvas.r(1.0)],
-        label_width,
-        BODY,
-        TEXT,
-        false,
-    )?;
-    let field = [
-        right - field_width,
-        middle - content.canvas.r(2.4),
-        right,
-        middle + content.canvas.r(2.4),
-    ];
-    let state = Interaction::of(content.view, Some(capture));
-    content.canvas.fill(field, theme::BORDER)?;
-    let edge = content.canvas.r(EDGE);
-    let face = [
-        field[0] + edge,
-        field[1] + edge,
-        field[2] - edge,
-        field[3] - edge,
-    ];
-    content.canvas.fill(
-        face,
-        if state.hovered {
-            NEUTRAL80.hovered
-        } else {
-            NEUTRAL80.fill
-        },
-    )?;
-    content.canvas.fill(
-        [face[0], face[1], face[2], face[1] + content.canvas.r(0.4)],
-        NEUTRAL80.shadow,
-    )?;
-    if state.focused || capturing {
-        content.canvas.frame(field, EDGE, theme::OUTLINE)?;
-    }
     let value = if capturing {
         "...".to_owned()
     } else {
@@ -246,25 +211,14 @@ fn draw_macro_binding(content: &mut Content<'_, '_>, slot: usize) -> Result<(), 
             |control| content.view.settings_options.key_name(control),
         )
     };
-    content
-        .canvas
-        .text_centred(&value, face, BODY, TEXT, false)?;
-    content.canvas.hit(capture, field)?;
-    if control.is_some() && !capturing {
-        let reset = [
-            field[0] - content.canvas.r(5.2),
-            middle - content.canvas.r(2.0),
-            field[0] - content.canvas.r(0.8),
-            middle + content.canvas.r(2.4),
-        ];
-        button::binding_reset(
-            content.canvas,
-            content.view,
-            reset,
-            MenuAction::SettingsResetKey(macro_row_index(slot) as u16),
-        )?;
-    }
-    Ok(())
+    binding_field(
+        content,
+        macro_row_index(slot),
+        &title,
+        &value,
+        control.is_some(),
+        capturing,
+    )
 }
 
 fn draw_macro_command(content: &mut Content<'_, '_>, slot: usize) -> Result<(), PaintError> {
@@ -361,26 +315,29 @@ fn controller(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
     )
 }
 
-fn bindings(content: &mut Content<'_, '_>, gamepad: bool) -> Result<(), PaintError> {
-    let defaults = SettingsOptions::default();
-    if gamepad {
-        for (index, label) in GAMEPAD_BINDINGS
-            .iter()
-            .map(|(_, label)| *label)
-            .chain(EXTRA_GAMEPAD.iter().map(|(label, _)| *label))
-            .enumerate()
-        {
-            binding(content, &defaults, GAMEPAD_OFFSET + index, label)?;
-        }
+/// Uses the same device row indices for section controls and search links.
+pub(super) fn binding_rows(gamepad: bool) -> impl Iterator<Item = (usize, &'static str)> {
+    let (rows, extras, offset) = if gamepad {
+        (GAMEPAD_BINDINGS, EXTRA_GAMEPAD.len(), GAMEPAD_OFFSET)
     } else {
-        for (index, label) in KEY_BINDINGS
-            .iter()
-            .map(|(_, label)| *label)
-            .chain(EXTRA_KEYS.iter().map(|(label, _)| *label))
-            .enumerate()
-        {
-            binding(content, &defaults, index, label)?;
-        }
+        (KEY_BINDINGS, EXTRA_KEYS.len(), 0)
+    };
+    rows.iter()
+        .map(|(_, label)| *label)
+        .chain((0..extras).map(move |i| {
+            if gamepad {
+                EXTRA_GAMEPAD[i].0
+            } else {
+                EXTRA_KEYS[i].0
+            }
+        }))
+        .enumerate()
+        .map(move |(i, label)| (offset + i, label))
+}
+
+fn bindings(content: &mut Content<'_, '_>, gamepad: bool) -> Result<(), PaintError> {
+    for (index, label) in binding_rows(gamepad) {
+        binding(content, index, label)?;
     }
     Ok(())
 }
@@ -388,15 +345,45 @@ fn bindings(content: &mut Content<'_, '_>, gamepad: bool) -> Result<(), PaintErr
 /// Draws one binding with its existing capture and reset actions.
 pub(super) fn binding(
     content: &mut Content<'_, '_>,
-    defaults: &SettingsOptions,
     index: usize,
     key: &str,
 ) -> Result<(), PaintError> {
-    let action = MenuAction::SettingsKey(index as u16);
     let capturing = content.view.settings.key_remap == Some(index as u16);
     let control = content.view.settings_options.key_control(index);
-    let changed = control != defaults.key_control(index);
+    let changed = content.view.settings_options.key_modified(index);
     let title = content.word(key);
+    let value = if capturing {
+        "...".to_owned()
+    } else if index >= GAMEPAD_OFFSET {
+        control
+            .map(key_name)
+            .unwrap_or_else(|| content.word("controllerLayoutScreen.unassigned"))
+    } else {
+        let mut value = control
+            .map(|control| content.view.settings_options.key_name(control))
+            .unwrap_or_else(|| content.word("controllerLayoutScreen.unassigned"));
+        if let Some(secondary) = content.view.settings_options.secondary_key_control(
+            launcher::menu::settings_options::BindingId::from_name(key)
+                .expect("registered binding row"),
+        ) {
+            value.push_str(" / ");
+            value.push_str(&content.view.settings_options.key_name(secondary));
+        }
+        value
+    };
+    binding_field(content, index, &title, &value, changed, capturing)
+}
+
+/// The reveal spans the wrapped label while only the button accepts a click.
+fn binding_field(
+    content: &mut Content<'_, '_>,
+    index: usize,
+    title: &str,
+    value: &str,
+    changed: bool,
+    capturing: bool,
+) -> Result<(), PaintError> {
+    let action = MenuAction::SettingsKey(index as u16);
     let [left, right] = content.inset();
     let field_width = ((right - left) * 0.5).min(content.canvas.r(24.0));
     let reset_width = if changed && !capturing {
@@ -405,11 +392,12 @@ pub(super) fn binding(
         0.0
     };
     let label_width = (right - left - field_width - reset_width - content.canvas.r(0.8)).max(1.0);
-    let bounds = content.row(&title, "", label_width, Some(action), content.canvas.r(2.8))?;
+    let bounds = content.row(title, "", label_width, Some(action), content.canvas.r(2.8))?;
     let middle = (bounds[1] + bounds[3]) * 0.5;
+    let label_half = content.title_height(title, label_width)? * 0.5;
     content.canvas.text(
-        &title,
-        [left, middle - content.canvas.r(1.0)],
+        title,
+        [left, middle - label_half],
         label_width,
         BODY,
         TEXT,
@@ -445,29 +433,14 @@ pub(super) fn binding(
     if state.focused || capturing {
         content.canvas.frame(field, EDGE, theme::OUTLINE)?;
     }
-    let value = if capturing {
-        "...".to_owned()
-    } else if index >= GAMEPAD_OFFSET {
-        control
-            .map(key_name)
-            .unwrap_or_else(|| content.word("controllerLayoutScreen.unassigned"))
-    } else {
-        let mut value = control
-            .map(|control| content.view.settings_options.key_name(control))
-            .unwrap_or_else(|| content.word("controllerLayoutScreen.unassigned"));
-        if let Some(secondary) = content.view.settings_options.secondary_key_control(
-            launcher::menu::settings_options::BindingId::from_name(key)
-                .expect("registered binding row"),
-        ) {
-            value.push_str(" / ");
-            value.push_str(&content.view.settings_options.key_name(secondary));
-        }
-        value
-    };
     content
         .canvas
-        .text_centred(&value, face, BODY, TEXT, false)?;
-    content.canvas.hit(action, field)?;
+        .text_centred(value, face, BODY, TEXT, false)?;
+    let half = label_half.max(content.canvas.r(2.4));
+    content
+        .canvas
+        .focus_target(action, [field[0], middle - half, field[2], middle + half])?;
+    content.canvas.pointer_hit(action, field)?;
     if changed && !capturing {
         let reset = [
             field[0] - content.canvas.r(5.2),
@@ -498,6 +471,13 @@ fn general(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
         "menu.general.tab.network.description",
     )?;
     options(content, SettingPanel::GeneralNetwork)?;
+    if content.view.replays.available {
+        content.heading(
+            "Replays",
+            "Keep the last 30 seconds of gameplay in memory. Press F10 or use the game menu to save them.",
+        )?;
+        options(content, SettingPanel::Replays)?;
+    }
     content.heading(
         "menu.general.tab.miscellaneous.title",
         "menu.general.tab.miscellaneous.description",

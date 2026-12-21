@@ -77,9 +77,9 @@ use physics::PhysicsCorrectionConfirmation;
 pub use physics::{
     LocalPhysicsController, LocalPhysicsFrame, MAX_LOCAL_PHYSICS_TICKS_PER_FRAME,
     MovementEffectSource, PhysicsCorrectionMode, PhysicsCorrectionOutcome, PhysicsMotionSample,
-    PhysicsMovementSample, PhysicsSampleContext, physics_movement_input,
+    PhysicsMovementSample, PhysicsSampleContext, physics_movement_input, player_pose_eye_drop,
 };
-pub use prediction_sync::send_movement_prediction_sync;
+pub use prediction_sync::{send_movement_prediction_sync, send_movement_prediction_sync_for_actor};
 use sim::WorldCollisionIdentity;
 pub use speed_authority::LocalMovementSpeedAuthority;
 pub use state::{PoseFlags, ProcessedMovementState};

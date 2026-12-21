@@ -339,6 +339,7 @@ impl Caches {
             bodies::BodyCaches {
                 profiler: self.profiler.as_ref(),
                 coverage: &self.coverage,
+                camera_subject: None,
                 poses: &mut self.poses,
                 java_poses: &mut self.java_poses,
                 native_pose: &mut self.native_pose,

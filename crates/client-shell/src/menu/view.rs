@@ -56,6 +56,10 @@ impl MenuRuntime {
             death_presentation: self.death_presentation,
             death_controls_visible: self.death_controls_ready(),
             gui_scale_offset: self.gui_scale_display_offset,
+            gui_scale_modifier: self
+                .gui_scale_preference
+                .is_none()
+                .then_some(self.gui_scale_offset),
             gui_scale_choices: self.gui_scale_choices.clone(),
             fullscreen: self.fullscreen,
             render_mode: self.render_mode,
@@ -114,6 +118,7 @@ impl MenuRuntime {
             mods: self.mods.clone(),
             shader_options: self.shader_options_view(),
             minecraft_import: self.minecraft_import.clone(),
+            replays: self.replays.library.clone(),
         }
     }
 }

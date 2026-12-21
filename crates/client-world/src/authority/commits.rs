@@ -11,6 +11,29 @@ impl WorldAuthority {
         sequence: Option<u64>,
     ) -> Result<(), WorldEvent> {
         match event {
+            WorldEvent::PlayerMovementCorrection(correction) => {
+                let sequence =
+                    sequence.expect("sequenced movement corrections commit through submit");
+                // A vehicle correction names the predicted vehicle's position, so it stays out
+                // of the player's position resolution, retention and correction-tick guard.
+                if correction.subject.is_vehicle() {
+                    self.commit_vehicle_correction(sequence, correction);
+                    return Ok(());
+                }
+                if !correction.subject.is_player() {
+                    return Ok(());
+                }
+                if !self.accept_movement_correction_tick(correction.tick) {
+                    return Ok(());
+                }
+                // A correction names a past tick; retention waits for physics to reconcile it.
+                let resolved = self.resolve_position(sequence, correction.position);
+                self.push_committed_control(CommittedControlEvent::PlayerMovementCorrection {
+                    sequence,
+                    correction,
+                    resolved,
+                });
+            }
             WorldEvent::DimensionHeights(heights) => self.apply_dimension_heights(&heights),
             WorldEvent::DimensionChangeAck { .. } => {
                 self.push_committed_control(CommittedControlEvent::DimensionChangeAck {
@@ -562,6 +585,28 @@ impl WorldAuthority {
             event => return Err(event),
         }
         Ok(())
+    }
+    pub fn commit_local_player_move(
+        &mut self,
+        sequence: u64,
+        movement: MovePlayerEvent,
+        source_cohort: Option<ViewCohort>,
+    ) -> ResolvedServerPosition {
+        let riding_actor_resolved =
+            movement.riding_runtime_id != 0 && self.actor(movement.riding_runtime_id).is_some();
+        let resolved = if movement.mode.is_rotation_only() {
+            self.resolved_server_position()
+        } else {
+            self.resolve_position(sequence, movement.position)
+        };
+        self.push_committed_control(CommittedControlEvent::MovePlayer {
+            sequence,
+            movement,
+            riding_actor_resolved,
+            resolved,
+            source_cohort,
+        });
+        resolved
     }
     /// Orders a local game-mode update with the controls it may supersede.
     /// Only the native spectator mode, explicit or through the world default,

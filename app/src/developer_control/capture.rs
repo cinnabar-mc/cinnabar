@@ -19,11 +19,12 @@ use bevy::{prelude::*, render::render_resource::TextureFormat, time::TimeUpdateS
 use developer_control::{
     clock::{FixedStepClock, RealTimePacer},
     protocol::RecordSettings,
-    recorder::{Frame, FrameSink, PixelLayout, Recorder, Summary, VideoSettings},
+    recorder::{Frame, FrameSink, Recorder, Summary, VideoSettings},
     server::Reply,
     wav::{WavWriter, samples_for_frame},
 };
 use serde_json::{Value, json};
+use video_encode::PixelLayout;
 
 use client_audio::named_audio::{AudioDevice, CAPTURE_CHANNELS, CaptureMixer};
 
@@ -109,6 +110,9 @@ pub(super) fn configure(app: &mut App) {
             (record_frame, step_fixed_clock)
                 .chain()
                 .before(FrameCaptureSet),
+            super::screen_samples::sample_frame
+                .before(FrameCaptureSet)
+                .before(bevy::diagnostic::update_frame_count),
             record_frame_tick.before(bevy::diagnostic::update_frame_count),
         ),
     );
@@ -576,12 +580,16 @@ mod tests {
         let mut shots = app.world_mut().query_filtered::<Entity, With<Screenshot>>();
         let entities: Vec<Entity> = shots.iter(app.world()).collect();
         assert_eq!(entities.len(), 1, "one frame, one readback");
+        deliver_image(app, entities[0], frame, red_image());
+    }
+
+    fn deliver_image(app: &mut App, entity: Entity, frame: u32, image: Image) {
         app.world_mut().trigger(ScreenshotCaptured {
-            entity: entities[0],
+            entity,
             frame_count: frame,
-            image: red_image(),
+            image,
         });
-        app.world_mut().entity_mut(entities[0]).despawn();
+        app.world_mut().entity_mut(entity).despawn();
     }
 
     fn request(app: &mut App, path: std::path::PathBuf) -> crossbeam_channel::Receiver<Outcome> {
@@ -664,6 +672,8 @@ mod tests {
 
     type Outcome = Result<serde_json::Value, String>;
 
+    mod screen_samples;
+
     /// Captures `rounds` frames while the encoder is stalled, requesting a screenshot into
     /// `dir` with the last; yields the screenshot's outcome receiver once requested and, after
     /// the encoder is released, the recording's final reply and parked count. Runs on its own
@@ -685,7 +695,7 @@ mod tests {
                 developer_control::recorder::VideoSettings {
                     path: std::path::PathBuf::from("stalled.mp4"),
                     fps: 10,
-                    codec: developer_control::recorder::Codec::H264,
+                    codec: video_encode::Codec::H264,
                 },
                 move |settings, frames, _| {
                     let _ = gate.recv();
@@ -734,7 +744,7 @@ mod tests {
             developer_control::recorder::VideoSettings {
                 path: std::path::PathBuf::from("ordered.mp4"),
                 fps: 10,
-                codec: developer_control::recorder::Codec::H264,
+                codec: video_encode::Codec::H264,
             },
             move |settings, frames, _| {
                 let _ = gate.recv();

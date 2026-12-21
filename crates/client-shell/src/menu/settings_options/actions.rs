@@ -3,10 +3,30 @@
 use std::sync::Arc;
 use {
     crate::menu::MenuRuntime,
-    launcher::menu::{MenuAction, MenuField, settings_options::macro_row},
+    launcher::menu::{
+        MenuAction, MenuField,
+        settings_options::{SettingId, macro_row},
+    },
 };
 
 impl MenuRuntime {
+    pub(in crate::menu) fn focus_settings_search(&mut self) -> bool {
+        if self.screen != launcher::menu::MenuScreen::Settings
+            || self.dialog.is_some()
+            || self.settings.dropdown.is_some()
+            || self.sign_in_focus().is_some()
+            || self.join_request_prompted()
+            || self.has_shader_option_work()
+            || self.settings.key_remap.is_some()
+            || self.global_resources.settings.is_some()
+        {
+            return false;
+        }
+        self.activate(MenuAction::SearchSettings);
+        self.focus_pointer(MenuAction::SearchSettings);
+        true
+    }
+
     /// Whether binding capture currently owns desktop input.
     pub fn is_remapping_key(&self) -> bool {
         self.settings.key_remap.is_some()
@@ -25,6 +45,65 @@ impl MenuRuntime {
                 self.settings.slider_selected = None;
                 self.settings.dropdown = None;
                 self.settings.key_remap = None;
+            }
+            MenuAction::SettingsTab(tab) => {
+                self.settings.video_tab = tab;
+                self.settings.slider_selected = None;
+                self.settings.dropdown = None;
+            }
+            MenuAction::SettingsFilter(filter) => {
+                self.settings.filter = if self.settings.filter == filter {
+                    Default::default()
+                } else {
+                    filter
+                };
+                self.settings.slider_selected = None;
+                self.settings.key_remap = None;
+                self.settings.dropdown = None;
+            }
+            MenuAction::SettingsFavorite(id) => {
+                Arc::make_mut(&mut self.settings_options).toggle_favorite(id);
+                if let Some(external) = &mut self.external {
+                    external.preferences_dirty = true;
+                } else {
+                    self.settings_dirty = true;
+                }
+            }
+            MenuAction::SettingsResetOption(id) => self.reset_option(id),
+            MenuAction::SettingsLocate(..) | MenuAction::SettingsLocateKey(_) => {
+                let (panel, target) = action.settings_destination().unwrap();
+                self.activate_settings_section(panel.section().definition().index);
+                if let Some(tab) = panel.video_tab() {
+                    self.settings.video_tab = tab;
+                }
+                if panel == launcher::menu::settings_options::layout::SettingPanel::VideoAdvanced {
+                    self.settings.advanced_graphics = true;
+                }
+                let target = if let MenuAction::SettingsLocate(_, id) = target {
+                    let index = id.index() as u16;
+                    let current = self.settings_options.value(id);
+                    let edit =
+                        self.live_settings_action(MenuAction::SettingsOption(index, current));
+                    self.settings_input
+                        .actions
+                        .iter()
+                        .copied()
+                        .find_map(|action| match action {
+                            MenuAction::SettingsFullscreen(_) if id == SettingId::FullScreen => {
+                                Some(self.live_settings_action(action))
+                            }
+                            MenuAction::SettingsScale(_) if id == SettingId::GuiScale => {
+                                Some(action)
+                            }
+                            MenuAction::SettingsDropdown(row) if row == index => Some(action),
+                            _ => crate::menu::focus::same_control(action, edit).then_some(edit),
+                        })
+                        .unwrap_or(MenuAction::SettingsSection(self.settings.section))
+                } else {
+                    target
+                };
+                self.settings_input.actions = vec![target];
+                self.focused = 0;
             }
             MenuAction::ClearSettingsSearch => {
                 self.settings_query.set_text("");
@@ -49,6 +128,7 @@ impl MenuRuntime {
                 }
                 self.settings_query.set_text("");
                 self.settings.slider_selected = None;
+                self.settings.filter = Default::default();
                 self.settings.section = section;
                 if section == launcher::menu::settings_storage::SECTION_INDEX {
                     self.refresh_storage();

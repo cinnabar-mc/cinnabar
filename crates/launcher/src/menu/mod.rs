@@ -52,14 +52,14 @@ macro_rules! menu_screens {
             pub fn requires_session(self) -> bool {
                 match self {
                     Self::Pause | Self::Death | Self::Invite => true,
-                    Self::Home | Self::Play | Self::Social | Self::Servers | Self::Profile | Self::DressingRoom | Self::Settings | Self::AddServer | Self::Inbox | Self::Friends => false,
+                    Self::Home | Self::Play | Self::Social | Self::Servers | Self::Profile | Self::DressingRoom | Self::Settings | Self::AddServer | Self::Inbox | Self::Friends | Self::Replays => false,
                 }
             }
         }
     };
 }
 menu_screens! {
-    Home, Play, Social, Servers, Profile, DressingRoom, Settings, AddServer,
+    Home, Play, Social, Servers, Profile, DressingRoom, Settings, AddServer, Replays,
     Pause, Death,
     /// OreUI-only screen.
     Inbox,
@@ -84,6 +84,7 @@ pub enum MenuDialog {
     Exit,
     DeathQuit,
     RemoveSaved(usize),
+    RemoveReplay(usize),
     /// Confirms leaving the joined Realm with this service id.
     LeaveRealm(u32),
     RemoveShaderPack(u16, u64),
@@ -130,6 +131,7 @@ pub enum RendererChoice {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MenuAction {
     MinecraftImport(crate::minecraft_import::Action),
+    Replays(crate::replays::Action),
     Update(updates::Action),
     OpenAccounts,
     AddAccount,
@@ -176,6 +178,15 @@ pub enum MenuAction {
     ClearSettingsSearch,
     /// Opens a matching category and clears its search query.
     SettingsSearchSection(u8),
+    SettingsTab(settings_options::layout::VideoTab),
+    SettingsFilter(settings_options::layout::SettingsFilter),
+    SettingsFavorite(settings_options::SettingId),
+    SettingsResetOption(settings_options::SettingId),
+    SettingsLocateKey(u16),
+    SettingsLocate(
+        settings_options::layout::SettingPanel,
+        settings_options::SettingId,
+    ),
     AddSave,
     AddSaveConnect,
     AddBack,

@@ -1,3 +1,5 @@
+mod favorite_star_tests;
+
 use bevy::{
     input::{
         keyboard::Key,

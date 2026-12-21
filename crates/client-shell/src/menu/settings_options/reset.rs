@@ -6,6 +6,32 @@ use {crate::menu::MenuRuntime, launcher::menu::MenuDialog};
 
 use launcher::menu::settings_options::SettingId;
 impl MenuRuntime {
+    pub(in crate::menu) fn reset_option(&mut self, id: SettingId) {
+        let defaults = launcher_host::video_settings::SavedVideoSettings::default();
+        match id {
+            SettingId::FullScreen => self.activate_settings(
+                launcher::menu::MenuAction::SettingsFullscreen(defaults.fullscreen),
+            ),
+            SettingId::GuiScale => {
+                self.gui_scale_preference = None;
+                self.gui_scale_offset = defaults.gui_scale_offset;
+                self.gui_scale_display_offset = defaults.gui_scale_offset;
+            }
+            _ => {
+                let before = self.session_overrides.len();
+                self.session_overrides.retain(|p| p.index() != id.index());
+                if std::sync::Arc::make_mut(&mut self.settings_options).reset_one(id)
+                    || before != self.session_overrides.len()
+                {
+                    self.settings_dirty = true;
+                    self.settings_apply = true;
+                }
+            }
+        }
+        self.settings.slider_selected = None;
+        self.settings.dropdown = None;
+    }
+
     /// Applies a section reset only after its matching confirmation remains open.
     pub(in crate::menu) fn confirm_settings_reset(&mut self, group: SettingsGroup) {
         if self.dialog != Some(MenuDialog::SettingsResetGroup(group)) {

@@ -491,6 +491,10 @@ impl MenuRuntime {
                     MenuAction::ConfirmRemoveSaved(index),
                     MenuAction::DismissDialog,
                 ],
+                MenuDialog::RemoveReplay(index) => vec![
+                    MenuAction::DismissDialog,
+                    MenuAction::Replays(launcher::replays::Action::ConfirmDelete(index)),
+                ],
                 MenuDialog::LeaveRealm(id) => {
                     vec![MenuAction::ConfirmLeaveRealm(id), MenuAction::DismissDialog]
                 }
@@ -527,6 +531,9 @@ impl MenuRuntime {
                 let mut actions = nav();
                 actions[4] = MenuAction::OpenAccounts;
                 actions.push(MenuAction::Navigate(MenuScreen::DressingRoom));
+                if self.replays.library.available {
+                    actions.push(MenuAction::Navigate(MenuScreen::Replays));
+                }
                 actions.extend((0..self.friends.len().min(1)).map(MenuAction::PlayFriend));
                 actions.extend((0..self.realms.len().min(1)).map(MenuAction::PlayRealm));
                 actions.extend((0..self.featured.len().min(2)).map(MenuAction::PlayFeatured));
@@ -768,6 +775,7 @@ impl MenuRuntime {
                 );
                 actions
             }
+            MenuScreen::Replays => self.replay_focus_actions(),
             MenuScreen::Invite => self.invite_focus_actions(),
         }
     }

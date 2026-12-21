@@ -612,63 +612,20 @@ impl WorldStream {
                 if movement.runtime_id != self.authority.local_player_runtime_id() {
                     return;
                 }
-                let riding_actor_resolved = movement.riding_runtime_id != 0
-                    && self.authority.actor(movement.riding_runtime_id).is_some();
                 let source_cohort = self.publisher.cohort;
                 if self.publisher.source_capture_sequence == Some(sequence) {
                     self.capture_source_columns();
                     self.publisher.source_capture_sequence = None;
                 }
-                let resolved = if movement.mode.is_rotation_only() {
-                    self.authority.resolved_server_position()
-                } else {
-                    self.authority.resolve_position(sequence, movement.position)
-                };
+                let resolved =
+                    self.authority
+                        .commit_local_player_move(sequence, movement, source_cohort);
                 // Unmarked moves reconcile like corrections against a past tick; only teleports recenter.
                 if movement.mode.is_teleport() {
                     self.local_player_chunk = None;
                     self.provisionally_rebase_for_local_teleport(resolved.position);
                     self.reevaluate_chunk_retention();
                 }
-                self.authority
-                    .push_committed_control(CommittedControlEvent::MovePlayer {
-                        sequence,
-                        movement,
-                        riding_actor_resolved,
-                        resolved,
-                        source_cohort,
-                    });
-            }
-            WorldEvent::PlayerMovementCorrection(correction) => {
-                let sequence =
-                    sequence.expect("sequenced movement corrections commit through submit");
-                // A vehicle correction names the predicted vehicle's position, so it stays out
-                // of the player's position resolution, retention and correction-tick guard.
-                if correction.subject.is_vehicle() {
-                    self.authority
-                        .commit_vehicle_correction(sequence, correction);
-                    return;
-                }
-                if !correction.subject.is_player() {
-                    return;
-                }
-                if !self
-                    .authority
-                    .accept_movement_correction_tick(correction.tick)
-                {
-                    return;
-                }
-                // A correction names a past tick; retention waits for physics to reconcile it.
-                let resolved = self
-                    .authority
-                    .resolve_position(sequence, correction.position);
-                self.authority.push_committed_control(
-                    CommittedControlEvent::PlayerMovementCorrection {
-                        sequence,
-                        correction,
-                        resolved,
-                    },
-                );
             }
             WorldEvent::Particle(mut event) => {
                 self.remap_particle_block_ids(&mut event);
@@ -722,15 +679,10 @@ impl WorldStream {
         };
         self.record_required_level_chunk(&event);
         self.record_column_arrival(key, Instant::now());
-        let (count, has_authoritative_upper_air) = match event.mode {
-            LevelChunkMode::LimitedRequests { highest } => {
-                (usize::from(highest).min(range.sub_chunk_count), true)
-            }
-            LevelChunkMode::LimitlessRequests => (range.sub_chunk_count, false),
-            LevelChunkMode::Inline { .. } => {
-                unreachable!("inline LevelChunk packets are prepared on workers")
-            }
-        };
+        let (count, has_authoritative_upper_air) = event
+            .mode
+            .requests(range.sub_chunk_count)
+            .expect("inline LevelChunk packets are prepared on workers");
         let (biomes, block_entities) = decoded;
         let biome_dirty = {
             #[cfg(feature = "tracy")]

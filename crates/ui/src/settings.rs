@@ -35,8 +35,18 @@ pub const MAX_RENDER_SCALE_PERCENT: u8 = 100;
 pub const DEFAULT_RENDER_SCALE_SHARPEN: bool = true;
 /// FSR1 RCAS sharpness in stops, where zero is strongest and each stop halves strength.
 pub const FSR_SHARPNESS_STOPS: f32 = 0.2;
-/// Native world resolution remains the default; menus and the HUD stay at output resolution.
-pub const DEFAULT_RENDER_SCALE_PERCENT: u8 = MAX_RENDER_SCALE_PERCENT;
+/// Starting world resolution percentage; menus and the HUD stay at output resolution.
+pub const DEFAULT_RENDER_SCALE_PERCENT: u8 = if cfg!(target_os = "android") {
+    75
+} else {
+    MAX_RENDER_SCALE_PERCENT
+};
+/// Lowest supported on-screen touch control opacity percentage.
+pub const MIN_TOUCH_CONTROLS_OPACITY_PERCENT: u8 = 15;
+/// Full on-screen touch control opacity percentage.
+pub const MAX_TOUCH_CONTROLS_OPACITY_PERCENT: u8 = 100;
+/// Default on-screen touch control opacity percentage, preserving full alpha.
+pub const DEFAULT_TOUCH_CONTROLS_OPACITY_PERCENT: u8 = MAX_TOUCH_CONTROLS_OPACITY_PERCENT;
 #[path = "settings/render_distance.rs"]
 mod render_distance;
 pub use render_distance::{
@@ -284,7 +294,7 @@ impl Default for VideoSettings {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct GameplaySettings {
     pub default_perspective: PerspectiveMode,
     /// Sprint key toggles a persistent sprint instead of requiring hold.
@@ -295,6 +305,21 @@ pub struct GameplaySettings {
     pub toggle_sneak: bool,
     /// How touch controls move and interact.
     pub touch_control_mode: semantic_input::TouchControlMode,
+    /// Opacity of on-screen touch controls as a percentage.
+    pub touch_controls_opacity: u8,
+}
+
+impl Default for GameplaySettings {
+    fn default() -> Self {
+        Self {
+            default_perspective: PerspectiveMode::default(),
+            toggle_sprint: false,
+            always_sprint: false,
+            toggle_sneak: false,
+            touch_control_mode: semantic_input::TouchControlMode::default(),
+            touch_controls_opacity: DEFAULT_TOUCH_CONTROLS_OPACITY_PERCENT,
+        }
+    }
 }
 
 /// World rendering path. `Enhanced` and `ShaderPack` are opt-in custom looks that never

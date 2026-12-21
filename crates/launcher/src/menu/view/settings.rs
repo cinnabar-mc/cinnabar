@@ -5,7 +5,10 @@ use crate::menu::settings_options::SettingId;
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SettingsInteraction {
     pub section: u8,
+    pub video_tab: crate::menu::settings_options::layout::VideoTab,
+    pub filter: crate::menu::settings_options::layout::SettingsFilter,
     pub dropdown: Option<u16>,
+    pub pointer: Option<[f32; 2]>,
     /// Last interactive activation and its monotonic input revision.
     pub control_activation: Option<(MenuAction, u64)>,
     pub control_activation_navigation: bool,
@@ -19,6 +22,26 @@ pub struct SettingsInteraction {
 }
 
 impl MenuAction {
+    /// Resolves a search link to its owning panel and reveal target.
+    pub fn settings_destination(
+        self,
+    ) -> Option<(crate::menu::settings_options::layout::SettingPanel, Self)> {
+        use crate::menu::settings_options::{GAMEPAD_OFFSET, layout::SettingPanel, macro_row};
+        match self {
+            Self::SettingsLocate(panel, _) => Some((panel, self)),
+            Self::SettingsLocateKey(index) => {
+                let row = usize::from(index);
+                let panel = if row >= GAMEPAD_OFFSET && macro_row(row).is_none() {
+                    SettingPanel::Controller
+                } else {
+                    SettingPanel::Keyboard
+                };
+                Some((panel, Self::SettingsKey(index)))
+            }
+            _ => None,
+        }
+    }
+
     /// The settings row whose slider this step belongs to, as kept in
     /// [`SettingsInteraction`]'s slider fields: an option's own index, or
     /// [`SettingId::GuiScale`]'s for a GUI-scale step.

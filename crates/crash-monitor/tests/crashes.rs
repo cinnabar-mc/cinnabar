@@ -99,7 +99,13 @@ fn client_fixture() {
             .collect(),
         stall_after: STALL_AFTER,
     };
-    crash::install(&layout(&root), identity, hooks, Some(&command));
+    crash::install(
+        &layout(&root),
+        &layout(&root).log_dir(),
+        identity,
+        hooks,
+        Some(&command),
+    );
     record_traffic();
     if kind == "early_panic" {
         // The monitor listens only after this panic, so it is written in-process.

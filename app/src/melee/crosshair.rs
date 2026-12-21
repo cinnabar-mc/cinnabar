@@ -1,5 +1,8 @@
 use actor_animation::ActorLifetimeId;
-use bevy::{platform::collections::HashMap, prelude::Quat};
+use bevy::{
+    platform::{collections::HashMap, hash::RandomState},
+    prelude::Quat,
+};
 use client_presentation::{
     aim_assist::{AimAssistTarget, TargetKind},
     local_player::InteractionOriginSnapshot,
@@ -57,7 +60,7 @@ struct Frame {
     action_rotation: Option<Quat>,
     position_authority: PositionAuthorityGeneration,
     actors: Vec<FrameActor>,
-    index: HashMap<u64, usize>,
+    index: HashMap<u64, usize, RandomState>,
     boxes: Vec<([f32; 3], [f32; 3])>,
     assisted: Option<AimAssistTarget>,
     capture: Option<protocol::capture::PickState>,
@@ -496,6 +499,9 @@ fn resolve_frame(
     Some((value, observed.map(|observed| observed.identity)))
 }
 
+#[cfg(test)]
+#[path = "crosshair/index_tests.rs"]
+mod index_tests;
 #[cfg(test)]
 #[path = "crosshair/interaction_traits_tests.rs"]
 mod interaction_traits_tests;

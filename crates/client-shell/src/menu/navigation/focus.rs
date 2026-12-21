@@ -199,7 +199,7 @@ impl MenuRuntime {
     /// The local-world forms opened from the Worlds tab keep their own order.
     pub(in crate::menu) fn uses_painted_focus(&self) -> bool {
         match self.screen {
-            MenuScreen::Home => true,
+            MenuScreen::Home | MenuScreen::Replays | MenuScreen::Pause => true,
             MenuScreen::Play => self.local_focus_actions().is_none(),
             screen => play_tab(screen),
         }

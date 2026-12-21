@@ -212,6 +212,11 @@ impl<F: PartialEq> MenuScrolls<F> {
         &self.offsets
     }
 
+    /// Seeds a revisited view without overriding live wheel or drag input.
+    pub fn restore_offset(&mut self, key: &str, offset: f32) {
+        self.offsets.entry(key.to_owned()).or_insert(offset);
+    }
+
     /// Records focus outside scroll views so returning to a view can reveal its control.
     pub fn observe_focus(&mut self, action: Option<F>) {
         if self.focused != action {

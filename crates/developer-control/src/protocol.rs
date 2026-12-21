@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{camera::CameraPath, recorder::Codec};
+use crate::camera::CameraPath;
+use video_encode::Codec;
 
 /// Bedrock view angles in degrees: yaw 0 faces +Z (south), pitch 90 looks straight down.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -313,6 +314,12 @@ pub enum Command {
     },
     Screenshot {
         path: PathBuf,
+    },
+    SampleScreen {
+        rect: [u8; 4],
+        min_delta: u8,
+        ticks: u32,
+        input: Option<InputCommand>,
     },
     RecordStart(RecordSettings),
     RecordStop,

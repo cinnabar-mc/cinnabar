@@ -3,8 +3,19 @@
 pub const MIN_RENDER_DISTANCE_CHUNKS: u8 = 5;
 const MAX_DEVICE_DISTANCE: u8 = 96;
 const SHARED_MEMORY_DISTANCE: u8 = 16;
+const ANDROID_DEFAULT_RENDER_DISTANCE_CAP: u8 = 8;
 const SHARED_MEMORY_THRESHOLD_BYTES: u64 = 350 * 1024 * 1024;
 const GPU_BYTES_PER_CHUNK_SQUARED: f64 = 514_718.554_687_5;
+
+/// Caps the first-launch recommended render distance on Android so 2-core mobile GPUs do not
+/// start with heavy terrain coverage while still letting players raise the slider manually.
+const fn platform_recommended_distance(recommended: u8, android: bool) -> u8 {
+    if android && recommended > ANDROID_DEFAULT_RENDER_DISTANCE_CAP {
+        ANDROID_DEFAULT_RENDER_DISTANCE_CAP
+    } else {
+        recommended
+    }
+}
 
 /// Installed RAM and dedicated graphics memory, in bytes rather than current free memory.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -35,6 +46,11 @@ impl Default for RenderDistanceDefaults {
 impl RenderDistanceDevice {
     /// Computes the recommendation separately from the RAM-limited list of levels.
     pub fn defaults(self) -> RenderDistanceDefaults {
+        self.defaults_for_platform(cfg!(target_os = "android"))
+    }
+
+    /// Keeps the Android recommendation cap independent of the selectable device levels.
+    fn defaults_for_platform(self, android: bool) -> RenderDistanceDefaults {
         if self.physical_memory_bytes == 0 {
             return RenderDistanceDefaults::default();
         }
@@ -56,7 +72,7 @@ impl RenderDistanceDevice {
         let recommended = (MIN_RENDER_DISTANCE_CHUNKS + (limit - MIN_RENDER_DISTANCE_CHUNKS) / 2)
             .min(native_maximum);
         RenderDistanceDefaults {
-            recommended,
+            recommended: platform_recommended_distance(recommended, android),
             native_maximum,
         }
     }
@@ -83,7 +99,7 @@ mod tests {
                 dedicated_graphics_memory_bytes: gpu_mib << 20,
                 use_full_graphics_memory: full,
             }
-            .defaults();
+            .defaults_for_platform(false);
             assert_eq!((defaults.recommended, defaults.native_maximum), expected);
         }
     }
@@ -95,13 +111,13 @@ mod tests {
             dedicated_graphics_memory_bytes: SHARED_MEMORY_THRESHOLD_BYTES - 1,
             use_full_graphics_memory: false,
         };
-        assert_eq!(device.defaults().recommended, 10);
+        assert_eq!(device.defaults_for_platform(false).recommended, 10);
         assert_eq!(
             RenderDistanceDevice {
                 dedicated_graphics_memory_bytes: SHARED_MEMORY_THRESHOLD_BYTES,
                 ..device
             }
-            .defaults()
+            .defaults_for_platform(false)
             .recommended,
             12
         );
@@ -110,13 +126,33 @@ mod tests {
                 physical_memory_bytes: 1536 << 20,
                 ..device
             }
-            .defaults()
+            .defaults_for_platform(false)
             .recommended,
             MIN_RENDER_DISTANCE_CHUNKS
         );
         assert_eq!(
             RenderDistanceDevice::default().defaults(),
             RenderDistanceDefaults::default()
+        );
+    }
+
+    #[test]
+    fn android_recommended_render_distance_caps_shared_memory_defaults() {
+        let device = RenderDistanceDevice {
+            physical_memory_bytes: 4 << 30,
+            ..RenderDistanceDevice::default()
+        };
+        let desktop = device.defaults_for_platform(false);
+        let android = device.defaults_for_platform(true);
+        assert_eq!(android.recommended, 8);
+        assert_eq!(android.native_maximum, desktop.native_maximum);
+        assert_eq!(
+            RenderDistanceDevice::default().defaults_for_platform(true),
+            RenderDistanceDefaults::default()
+        );
+        assert_eq!(
+            device.defaults().recommended,
+            if cfg!(target_os = "android") { 8 } else { 10 }
         );
     }
 }

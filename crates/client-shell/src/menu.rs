@@ -34,6 +34,7 @@ mod navigation;
 mod presence_targets;
 mod reconnect;
 mod renderer;
+mod replays;
 mod saved_servers;
 pub mod screen_focus;
 #[cfg(test)]
@@ -219,6 +220,7 @@ pub struct MenuRuntime {
     shader_options: shader_options::ShaderOptions,
     minecraft_import: std::sync::Arc<launcher::minecraft_import::Snapshot>,
     minecraft_import_requests: Vec<launcher_host::minecraft_import::Request>,
+    replays: replays::Replays,
     settings: launcher::menu::view::SettingsInteraction,
     settings_input: focus::SettingsInput,
     settings_options: std::sync::Arc<launcher::menu::settings_options::SettingsOptions>,
@@ -539,6 +541,7 @@ impl MenuRuntime {
         self.disconnect_message = None;
         match action {
             MenuAction::MinecraftImport(action) => self.activate_minecraft_import(action),
+            MenuAction::Replays(action) => self.activate_replays(action),
             MenuAction::SelectProfileTab(tab) => self.profile_tab = tab,
             MenuAction::RefreshProfile => {
                 self.feeds.profile.loaded = false;
@@ -787,6 +790,12 @@ impl MenuRuntime {
             }
             action @ (MenuAction::SettingsScale(_)
             | MenuAction::SearchSettings
+            | MenuAction::SettingsTab(_)
+            | MenuAction::SettingsFavorite(_)
+            | MenuAction::SettingsResetOption(_)
+            | MenuAction::SettingsFilter(_)
+            | MenuAction::SettingsLocate(..)
+            | MenuAction::SettingsLocateKey(_)
             | MenuAction::ClearSettingsSearch
             | MenuAction::SettingsFullscreen(_)
             | MenuAction::SettingsOption(..)

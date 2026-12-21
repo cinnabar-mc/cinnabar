@@ -118,6 +118,7 @@ pub struct ActorPresentationState<'w, 's> {
     local_visibility: ResMut<'w, LocalAvatarVisibilityCarrier>,
     settings: Res<'w, CameraSettingsAuthority>,
     server_camera: Option<Res<'w, crate::camera::ServerCameraView>>,
+    spectator: Option<Res<'w, crate::camera::SpectatorCamera>>,
     view: Res<'w, LocalViewPose>,
     camera: Query<'w, 's, (&'static Transform, &'static Projection), With<FlyCamera>>,
     pack_cameras: Query<
@@ -201,6 +202,30 @@ pub fn prepare_actor_render_frame(
         .expect("actor preparation precedes final rendering");
     let artwork = state.session_artwork.as_ref().unwrap_or(&params.artwork);
     let view = state.captured_view;
+    let camera_subject = params
+        .presentation
+        .spectator
+        .as_deref()
+        .and_then(|view| view.target);
+    let watched = params
+        .presentation
+        .camera
+        .single()
+        .ok()
+        .filter(|_| camera_subject.is_some())
+        .map(|(camera, _)| *camera);
+    let camera_rotation = watched.map_or_else(
+        || view.camera_rotation(&params.presentation.settings),
+        |camera| camera.rotation,
+    );
+    if let Some(camera) = watched {
+        let position = camera.translation.to_array();
+        state.captured_sampling_camera =
+            Some((views::actor_camera_rotation(camera_rotation), position));
+        if let Some(stream) = client_world.stream.as_deref_mut() {
+            stream.set_actor_camera_position(position);
+        }
+    }
     let pose_view = bodies::PoseView {
         partial_tick: step.partial_tick,
         first_person: state.first_person,
@@ -212,7 +237,7 @@ pub fn prepare_actor_render_frame(
     views::refresh_interpolation(
         client_world.stream.as_deref_mut(),
         swing_progress,
-        view.camera_rotation(&params.presentation.settings),
+        camera_rotation,
     );
     let stream = client_world.stream.as_deref();
     let authoritative_subject_eye = authoritative_local_actor_eye(
@@ -256,6 +281,7 @@ pub fn prepare_actor_render_frame(
         bodies::BodyCaches {
             profiler,
             coverage,
+            camera_subject,
             poses: &mut state.poses,
             java_poses: &mut state.java_poses,
             native_pose: &mut state.java_hand.native_pose,
@@ -525,9 +551,7 @@ pub fn prepare_actor_render_frame(
         stream,
         client_world.collisions,
         (
-            camera_position.map(|position| {
-                views::dropped_item_camera(position, &view, &params.presentation.settings)
-            }),
+            camera_position.map(|position| views::dropped_item_camera(position, camera_rotation)),
             cull_view,
         ),
         crate::dropped_items::DroppedItemFrame {
