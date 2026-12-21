@@ -433,6 +433,8 @@ pub(super) struct Evaluator<'a> {
     /// The posed skeleton's bones and lowercase names, for bone queries.
     pub(super) bones: &'a [RuntimeBone],
     pub(super) bone_names: &'a [Box<str>],
+    /// Set when an expression reads the camera, for callers that reuse results across frames.
+    pub(super) camera_read: Option<&'a std::cell::Cell<bool>>,
 }
 
 impl Evaluator<'_> {
@@ -569,6 +571,11 @@ impl Evaluator<'_> {
         let Some(binding) = binding else {
             return MolangValue::Number(0.0);
         };
+        if let Some(read) = self.camera_read
+            && binding.descriptor().sampling == assets::MolangQuerySampling::Camera
+        {
+            read.set(true);
+        }
         let inputs = query::QueryInputs {
             actor: self.actor,
             input: self.input,

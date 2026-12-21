@@ -223,21 +223,23 @@ impl<S: MeshLightSampler + ?Sized> DirectInputs<'_, '_, S> {
 
 const HALO_SIDE: usize = 18;
 const HALO_VOLUME: usize = HALO_SIDE * HALO_SIDE * HALO_SIDE;
-const HALO_WORDS: usize = HALO_VOLUME.div_ceil(64);
+
+const CELL_OCCLUDES: u16 = 1 << 8;
+const CELL_SHADE_DARKENED: u16 = 1 << 9;
+const CELL_LIGHT_KNOWN: u16 = 1 << 10;
+const CELL_OCCLUSION_KNOWN: u16 = 1 << 11;
+const CELL_SHADE_KNOWN: u16 = 1 << 12;
+const CELL_KNOWN: u16 = CELL_LIGHT_KNOWN | CELL_OCCLUSION_KNOWN | CELL_SHADE_KNOWN;
 
 /// Per-mesh memo of light samples and native solid-render bits over the one-block
 /// halo, filled lazily so sparse sub-chunks resolve only what their faces touch.
-/// Misses read the mesh's per-palette-value bits rather than resolving each cell.
+/// Misses read the mesh's per-palette-value bits rather than resolving each cell. One word per
+/// cell holds the packed light sample, both occlusion bits and which of the three are known.
 pub(crate) struct MeshLightingCache<'a, 'n, S: MeshLightSampler + ?Sized> {
     smooth_lighting: bool,
     direct: DirectInputs<'a, 'n, S>,
     bits: &'a crate::palette_bits::NeighbourhoodBlockBits<'a, 'n>,
-    light: [Cell<MeshLightSample>; HALO_VOLUME],
-    light_known: [Cell<u64>; HALO_WORDS],
-    occluder_known: [Cell<u64>; HALO_WORDS],
-    occluders: [Cell<u64>; HALO_WORDS],
-    shade_known: [Cell<u64>; HALO_WORDS],
-    darkened_shades: [Cell<u64>; HALO_WORDS],
+    cells: [Cell<u16>; HALO_VOLUME],
 }
 
 impl<'a, 'n, S: MeshLightSampler + ?Sized> MeshLightingCache<'a, 'n, S> {
@@ -260,48 +262,38 @@ impl<'a, 'n, S: MeshLightSampler + ?Sized> MeshLightingCache<'a, 'n, S> {
                 sampler,
             },
             bits,
-            light: [const { Cell::new(MeshLightSample::FULL_BRIGHT) }; HALO_VOLUME],
-            light_known: [const { Cell::new(0) }; HALO_WORDS],
-            occluder_known: [const { Cell::new(0) }; HALO_WORDS],
-            occluders: [const { Cell::new(0) }; HALO_WORDS],
-            shade_known: [const { Cell::new(0) }; HALO_WORDS],
-            darkened_shades: [const { Cell::new(0) }; HALO_WORDS],
+            cells: [const { Cell::new(0) }; HALO_VOLUME],
         }
     }
 }
 
 impl<S: MeshLightSampler + ?Sized> MeshLightingCache<'_, '_, S> {
     fn occludes_at(&self, index: usize, coordinate: [i32; 3]) -> bool {
-        let (word, bit) = (index / 64, 1_u64 << (index % 64));
-        if self.occluder_known[word].get() & bit == 0 {
-            if self.bits.solid_render(coordinate) {
-                self.occluders[word].set(self.occluders[word].get() | bit);
-            }
-            self.occluder_known[word].set(self.occluder_known[word].get() | bit);
+        let cell = &self.cells[index];
+        if cell.get() & CELL_OCCLUSION_KNOWN == 0 {
+            let occludes = u16::from(self.bits.solid_render(coordinate)) * CELL_OCCLUDES;
+            cell.set(cell.get() | occludes | CELL_OCCLUSION_KNOWN);
         }
-        self.occluders[word].get() & bit != 0
+        cell.get() & CELL_OCCLUDES != 0
     }
 
     fn shade_darkened_at(&self, index: usize, coordinate: [i32; 3]) -> bool {
-        let (word, bit) = (index / 64, 1_u64 << (index % 64));
-        if self.shade_known[word].get() & bit == 0 {
-            if self.occludes_at(index, coordinate)
-                || self.bits.layer(0, coordinate) & crate::palette_bits::SHADE_LEAF != 0
-            {
-                self.darkened_shades[word].set(self.darkened_shades[word].get() | bit);
-            }
-            self.shade_known[word].set(self.shade_known[word].get() | bit);
+        let cell = &self.cells[index];
+        if cell.get() & CELL_SHADE_KNOWN == 0 {
+            let darkened = self.occludes_at(index, coordinate)
+                || self.bits.layer(0, coordinate) & crate::palette_bits::SHADE_LEAF != 0;
+            cell.set(cell.get() | (u16::from(darkened) * CELL_SHADE_DARKENED) | CELL_SHADE_KNOWN);
         }
-        self.darkened_shades[word].get() & bit != 0
+        cell.get() & CELL_SHADE_DARKENED != 0
     }
 
     fn sample_at(&self, index: usize, coordinate: [i32; 3]) -> MeshLightSample {
-        let (word, bit) = (index / 64, 1_u64 << (index % 64));
-        if self.light_known[word].get() & bit == 0 {
-            self.light[index].set(self.direct.sample(coordinate));
-            self.light_known[word].set(self.light_known[word].get() | bit);
+        let cell = &self.cells[index];
+        if cell.get() & CELL_LIGHT_KNOWN == 0 {
+            let light = u16::from(self.direct.sample(coordinate).0);
+            cell.set(cell.get() | light | CELL_LIGHT_KNOWN);
         }
-        self.light[index].get()
+        MeshLightSample(cell.get() as u8)
     }
 }
 
@@ -335,10 +327,16 @@ impl<S: MeshLightSampler + ?Sized> LightingInputs for MeshLightingCache<'_, '_, 
         let Some(index) = halo_index(coordinate) else {
             return self.direct.cell(coordinate);
         };
+        if self.cells[index].get() & CELL_KNOWN != CELL_KNOWN {
+            self.occludes_at(index, coordinate);
+            self.shade_darkened_at(index, coordinate);
+            self.sample_at(index, coordinate);
+        }
+        let cell = self.cells[index].get();
         CellInputs {
-            occludes: self.occludes_at(index, coordinate),
-            shade_darkened: self.shade_darkened_at(index, coordinate),
-            light: self.sample_at(index, coordinate),
+            occludes: cell & CELL_OCCLUDES != 0,
+            shade_darkened: cell & CELL_SHADE_DARKENED != 0,
+            light: MeshLightSample(cell as u8),
         }
     }
 }
@@ -469,11 +467,11 @@ fn bake_quad_in_plane<I: LightingInputs + ?Sized>(
     let emitter = u16::from(emitting_block) << 11;
     let shade_face = u8::from(inputs.shade_darkened(outward));
     let origin_light = inputs.sample(light_origin);
+    // Two corners share each side cell.
+    let (mut sides_a, mut sides_b) = ([None; 2], [None; 2]);
     let samples = positions.map(|position| {
         let sign_a = corner_sign(position[tangent_a]);
         let sign_b = corner_sign(position[tangent_b]);
-        let side_a = offset(block, plane_normal, tangent_a, sign_a, None);
-        let side_b = offset(block, plane_normal, tangent_b, sign_b, None);
         let corner = offset(
             block,
             plane_normal,
@@ -481,8 +479,12 @@ fn bake_quad_in_plane<I: LightingInputs + ?Sized>(
             sign_a,
             Some((tangent_b, sign_b)),
         );
-        let a = inputs.cell(side_a);
-        let b = inputs.cell(side_b);
+        let a = *sides_a[usize::from(sign_a > 0)].get_or_insert_with(|| {
+            inputs.cell(offset(block, plane_normal, tangent_a, sign_a, None))
+        });
+        let b = *sides_b[usize::from(sign_b > 0)].get_or_insert_with(|| {
+            inputs.cell(offset(block, plane_normal, tangent_b, sign_b, None))
+        });
         // Vanilla ambient occlusion averages four independent 0.2/1 shade samples. Its diagonal fallback
         // uses the solid-render bits, not those shade samples: two leaves may
         // darken the vertex while still admitting the diagonal's light.
@@ -897,8 +899,9 @@ mod tests {
         }
     }
 
-    /// Each corner reads its two sides and, unless both block it, its diagonal once; the face
-    /// reads its own block, light origin and outward shade once rather than per corner.
+    /// A face reads each of its four side cells once, shared by the two corners beside it, and
+    /// each corner's diagonal unless both sides block it; the face reads its own block, light
+    /// origin and outward shade once rather than per corner.
     #[test]
     fn bake_reads_each_corner_cell_once() {
         let positions = [[0, 256, 0], [256, 256, 0], [256, 256, 256], [0, 256, 256]];
@@ -908,7 +911,7 @@ mod tests {
             single: Cell::new(0),
         };
         bake_quad(&open, [0, 0, 0], Face::PositiveY, positions, false);
-        assert_eq!(open.cells.get(), 4 * 3);
+        assert_eq!(open.cells.get(), 4 + 4);
         assert_eq!(open.single.get(), 3);
 
         // Solid on both sides of every corner: the diagonal reuses a side.
@@ -918,7 +921,7 @@ mod tests {
             single: Cell::new(0),
         };
         bake_quad(&walled, [0, 0, 0], Face::PositiveY, positions, false);
-        assert_eq!(walled.cells.get(), 4 * 2);
+        assert_eq!(walled.cells.get(), 4);
     }
 
     /// A log to the west (opaque, unlit) beside an open cell lit at block 9, sky 12.

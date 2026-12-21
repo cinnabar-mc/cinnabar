@@ -201,7 +201,10 @@ fn png_fixture(
     }
     let menu = matches!(
         &fixture,
-        Fixture::Menu(_) | Fixture::Loading(_) | Fixture::ResourcePackLoading
+        Fixture::Menu(_)
+            | Fixture::Loading(_)
+            | Fixture::ResourcePackLoading
+            | Fixture::ReplayEditor(_)
     );
     let show_panorama = match &fixture {
         Fixture::Menu(view) => view.out_of_game(),
@@ -210,6 +213,7 @@ fn png_fixture(
         Fixture::Chat { .. }
         | Fixture::TabList(..)
         | Fixture::EditSelection
+        | Fixture::ReplayEditor(_)
         | Fixture::CrosshairCoverage { .. }
         | Fixture::MaskRegression
         | Fixture::SaturationOverlap { .. }
@@ -545,6 +549,23 @@ fn png_fixture(
                     .map_err(|error| error.to_string())?;
             }
             add_server_pages(&mut engine, &mut carriers.pages);
+        }
+        Fixture::ReplayEditor(editor) => {
+            carriers::validate_oreui(dir)?;
+            let images = oreui::images::load_optional_oreui_images(dir)
+                .ok_or_else(|| Error::Invalid("OreUI artwork is unusable; make assets".into()))?;
+            let first = carriers.pages.len() as u16;
+            carriers.pages.extend(images.pages.iter().map(|page| Page {
+                repeat_content: None,
+                width: page.dimensions[0],
+                height: page.dimensions[1],
+                rgba: Arc::clone(&page.pixels),
+            }));
+            let view = launcher::menu::MenuView::new(true, String::new());
+            frame.now = seconds;
+            oreui_screen(first, images)
+                .paint_replay_editor(&view, &editor, size, &mut frame)
+                .map_err(|error| error.to_string())?;
         }
         Fixture::Loading(stage) => {
             carriers::validate_oreui(dir)?;

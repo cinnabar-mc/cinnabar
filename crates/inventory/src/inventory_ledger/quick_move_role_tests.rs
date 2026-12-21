@@ -280,6 +280,38 @@ fn every_pinned_armour_item_quick_moves_to_its_declared_row() {
 }
 
 #[test]
+fn armour_with_named_empty_registry_data_can_be_equipped() {
+    for (identifier, row) in [
+        ("minecraft:netherite_helmet", 0),
+        ("minecraft:netherite_chestplate", 1),
+        ("minecraft:netherite_leggings", 2),
+        ("minecraft:netherite_boots", 3),
+        ("minecraft:diamond_boots", 3),
+    ] {
+        let retail = registered(identifier);
+        let registry = protocol::test_support::items::named_empty_item_registry(
+            identifier,
+            i16::try_from(retail.network_id).unwrap(),
+        );
+        let entry = &registry.entries[0];
+        let target = InventoryTarget::Armor(row);
+        let mut manual = equipment_ledger(entry);
+        manual.begin_click(SOURCE_SLOT).unwrap();
+        manual
+            .begin_target_gesture(target, CellGesture::Click)
+            .unwrap();
+        assert!(manual.cursor_stack().is_none());
+        assert_eq!(
+            manual.target_stack(target).unwrap().network_id,
+            entry.network_id
+        );
+
+        let mut quick = equipment_ledger(entry);
+        assert_quick_move(&mut quick, entry, target);
+    }
+}
+
+#[test]
 fn registered_heads_and_carved_pumpkin_quick_move_to_the_head_slot() {
     let entries = protocol::vanilla_item_registry();
     let heads: Vec<_> = entries

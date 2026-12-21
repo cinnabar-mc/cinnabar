@@ -1,5 +1,6 @@
 //! Render frames sampled from actors that packets spawned and ticks completed.
-use std::{borrow::Cow, collections::HashMap, sync::Arc};
+use hashbrown::HashMap;
+use std::{borrow::Cow, sync::Arc};
 
 use assets::{EntityAssetKind, RuntimeEntityAssets};
 
@@ -174,6 +175,7 @@ fn render_frame_variables_and_rng_never_advance_the_completed_tick_state() {
     assert_eq!(store.actor_rig(1).unwrap().render, tick_layers);
     assert_eq!(store.get(1).unwrap(), &actor);
     assert_eq!(store.animation_stats(), stats);
+    drop(frame);
     store.advance_interpolation_ticks(1);
     assert_eq!(store.actor_rig(1).unwrap().render[0].color[0], 2.0);
     assert_eq!(store.render_frame(0.5).layers(1).unwrap()[0].color[0], 2.0);

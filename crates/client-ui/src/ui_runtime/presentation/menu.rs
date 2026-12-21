@@ -95,6 +95,7 @@ pub(super) fn append_menu_nodes(
             | MenuScreen::Servers
             | MenuScreen::Friends
             | MenuScreen::Inbox
+            | MenuScreen::Replays
     ) {
         scroll_content(
             view,
@@ -647,7 +648,9 @@ fn append_dialog(
     );
     let shader_removal = matches!(
         dialog,
-        MenuDialog::RemoveShaderPack(..) | MenuDialog::RemoveLicenseAccount
+        MenuDialog::RemoveShaderPack(..)
+            | MenuDialog::RemoveLicenseAccount
+            | MenuDialog::RemoveReplay(_)
     )
     .then(|| launcher::menu::dialogs::dialog(view, dialog, &|_| None));
     let storage_popup = matches!(dialog, MenuDialog::StorageDelete | MenuDialog::StorageError)
@@ -694,7 +697,9 @@ fn append_dialog(
             "Your saved servers and account cache will remain available.",
             MenuAction::ConfirmExit,
         ),
-        MenuDialog::RemoveShaderPack(..) | MenuDialog::RemoveLicenseAccount => {
+        MenuDialog::RemoveShaderPack(..)
+        | MenuDialog::RemoveLicenseAccount
+        | MenuDialog::RemoveReplay(_) => {
             let popup = shader_removal
                 .as_ref()
                 .expect("shader removal wording was prepared");
@@ -794,6 +799,7 @@ const fn screen_title(screen: MenuScreen) -> &'static str {
         MenuScreen::Death => "You died!",
         MenuScreen::Inbox => "Inbox",
         MenuScreen::Friends => "Friends",
+        MenuScreen::Replays => "Replays",
         MenuScreen::Invite => "Invite to Game",
     }
 }

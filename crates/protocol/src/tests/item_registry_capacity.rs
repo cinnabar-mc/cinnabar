@@ -201,34 +201,45 @@ fn creative_category_survives_registry_admission_with_its_typed_default() {
 
 #[test]
 fn repeated_registry_declaration_retains_its_populated_definition() {
+    let builtin = "minecraft:netherite_boots";
+    let mut named_empty = registry_entry(
+        Nbt(compound_tag(builtin, &[]).into()),
+        false,
+        ItemVersion::None,
+    );
+    named_empty.item_name = builtin.into();
     let populated = capacity_component(16);
     let digest: [u8; 32] = Sha256::digest(&populated.0).into();
-    for (first, last) in [
-        (empty_compound(), populated.clone()),
-        (populated, empty_compound()),
+    for empty in [
+        registry_entry(empty_compound(), true, ItemVersion::DataDriven),
+        named_empty,
     ] {
-        let packet = ItemRegistryPacket {
-            item_data: vec![
-                registry_entry(first, true, ItemVersion::DataDriven),
-                registry_entry(last, true, ItemVersion::DataDriven),
-            ],
+        let populated = ItemData {
+            item_component_data: populated.clone(),
+            ..empty.clone()
         };
-        let WorldEvent::ItemActor(ItemActorEvent::Registry(registry)) =
-            into_world_event(protocol::Packet::new(packet), 0)
-                .unwrap()
-                .unwrap()
-        else {
-            panic!("expected item registry")
-        };
-        assert_eq!(registry.entries.len(), 1);
-        assert_eq!(registry.entries[0].negotiated_max_stack_size, Some(16));
-        assert_eq!(registry.entries[0].component_digest, digest);
-        assert!(!registry.entries[0].canonical_empty_component_data);
+        for item_data in [
+            vec![empty.clone(), populated.clone()],
+            vec![populated, empty],
+        ] {
+            let packet = ItemRegistryPacket { item_data };
+            let WorldEvent::ItemActor(ItemActorEvent::Registry(registry)) =
+                into_world_event(protocol::Packet::new(packet), 0)
+                    .unwrap()
+                    .unwrap()
+            else {
+                panic!("expected item registry")
+            };
+            assert_eq!(registry.entries.len(), 1);
+            assert_eq!(registry.entries[0].negotiated_max_stack_size, Some(16));
+            assert_eq!(registry.entries[0].component_digest, digest);
+            assert!(!registry.entries[0].canonical_empty_component_data);
+        }
     }
 }
 
 #[test]
-fn canonical_empty_component_data_is_exact_not_semantic() {
+fn unnamed_empty_component_data_is_canonical() {
     let canonical =
         normalize(registry_entry(empty_compound(), false, ItemVersion::Legacy)).unwrap();
     assert!(canonical.canonical_empty_component_data);
@@ -251,6 +262,54 @@ fn canonical_empty_component_data_is_exact_not_semantic() {
             .all(|entry| entry.canonical_empty_component_data
                 && entry.negotiated_max_stack_size.is_none())
     );
+}
+
+#[test]
+fn named_empty_placeholder_requires_a_matching_unversioned_builtin() {
+    let builtin = "minecraft:netherite_boots";
+    let named_compound = |name, fields: &[Vec<u8>]| Nbt(compound_tag(name, fields).into());
+    let mut placeholder = registry_entry(named_compound(builtin, &[]), false, ItemVersion::None);
+    placeholder.item_name = builtin.into();
+    let entry = normalize(placeholder.clone()).unwrap();
+    let digest: [u8; 32] = Sha256::digest(&placeholder.item_component_data.0).into();
+    assert!(entry.canonical_empty_component_data);
+    assert_eq!(entry.component_digest, digest);
+    assert!(entry.components.is_none());
+
+    for item in [
+        ItemData {
+            item_component_data: named_compound("other", &[]),
+            ..placeholder.clone()
+        },
+        ItemData {
+            item_name: "test:custom".into(),
+            item_component_data: named_compound("test:custom", &[]),
+            ..placeholder.clone()
+        },
+        ItemData {
+            is_component_based: true,
+            ..placeholder.clone()
+        },
+        ItemData {
+            item_version: ItemVersion::Legacy,
+            ..placeholder.clone()
+        },
+        ItemData {
+            item_version: ItemVersion::DataDriven,
+            ..placeholder.clone()
+        },
+        ItemData {
+            item_version: ItemVersion::Unknown(9),
+            ..placeholder.clone()
+        },
+        ItemData {
+            item_component_data: named_compound(builtin, &[int_tag("unrelated", 1)]),
+            ..placeholder
+        },
+    ] {
+        let entry = normalize(item).unwrap();
+        assert!(!entry.canonical_empty_component_data, "{entry:?}");
+    }
 }
 
 #[test]

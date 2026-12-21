@@ -34,6 +34,8 @@ fn compose() -> ScreenRegistry {
     catalog.layer_builtin(ui_screens::crosshair_settings::install);
     catalog.layer_builtin(ui_screens::hud_placement::install);
     ui_screens::hud::register(&mut registry);
+    let (path, bytes) = assets::TOUCH_UTILITIES_ICON;
+    registry.builtin_image(path, bytes);
     let catalog = registry.catalog_mut();
     catalog.layer_builtin(ui_screens::menu_renderers::install_brand_overlays);
     catalog.layer_builtin(ui_screens::menu_policy::apply);

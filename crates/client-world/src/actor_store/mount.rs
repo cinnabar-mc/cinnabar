@@ -1,14 +1,14 @@
 use protocol::{ActorLinkEvent, ActorLinkType, ActorMetadataValue};
 use protocol_ids::ActorDataKey;
 
-use super::{ActorApplyResult, ActorKind, ActorSnapshot, FastHashMap};
+use super::{ActorApplyResult, ActorKind, ActorSnapshot, HashMap};
 
 /// Riders linked since the last actor tick, in arrival order. Vanilla queues each link and
 /// applies the queue at its next tick, so a rider that spawns before then still boards in
 /// its link's place.
 #[derive(Debug, Default)]
 pub(super) struct TickLinks {
-    order: FastHashMap<i64, u64>,
+    order: HashMap<i64, u64>,
     next: u64,
 }
 

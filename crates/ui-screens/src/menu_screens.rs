@@ -206,7 +206,8 @@ pub fn screen_data(
             MenuScreen::Profile
             | MenuScreen::DressingRoom
             | MenuScreen::Inbox
-            | MenuScreen::Friends => return None,
+            | MenuScreen::Friends
+            | MenuScreen::Replays => return None,
         }
         reference
     };

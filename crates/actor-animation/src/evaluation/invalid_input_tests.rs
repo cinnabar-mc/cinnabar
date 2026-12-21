@@ -53,6 +53,7 @@ fn evaluate(mut ops: Vec<MolangOp>, input: ActorTickInput) -> f32 {
         state_time: 0.0,
         bones: &[],
         bone_names: &[],
+        camera_read: None,
     };
     let mut world_left = MAX_MOLANG_OPS_PER_WORLD_TICK;
     let mut budget = EvalBudget {

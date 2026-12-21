@@ -1,6 +1,7 @@
 //! A plain actor double for unit tests; actor authority's own derivations are tested where they live.
+use hashbrown::HashMap;
 use protocol_ids::{ActorDataKey, ActorFlag};
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 use protocol::{ActorAttribute, ActorKind, ActorMetadataValue, GameModeUpdate};
 

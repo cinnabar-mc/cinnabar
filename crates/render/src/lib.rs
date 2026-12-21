@@ -169,7 +169,7 @@ pub use chunk::{
     TRANSPARENT_REF_BUFFER_BYTES, TRANSPARENT_REF_SLOT_BYTES, TransparentAllocationIdentity,
     TransparentDrawArgs, TransparentOrderedSnapshot, TransparentSortError, TransparentSortJobGate,
     TransparentSortResult, TransparentSortState, TransparentUploadBatch, ViewSortGeneration,
-    ViewSortKey, validate_transparent_sort_ref_count,
+    ViewSortKey, terrain_uploads_complete, validate_transparent_sort_ref_count,
 };
 #[cfg(feature = "publication-test-support")]
 pub use chunk::{

@@ -7,6 +7,15 @@ const MAX_COLLECTION_VALUES: usize = 4_096;
 pub(super) const CANONICAL_EMPTY_COMPONENT_DATA: &[u8] = &[10, 0, 0];
 pub(super) const CREATIVE_CATEGORY_PROPERTY: &str = "creative_category";
 
+/// Checks for an empty root compound whose name matches the item identifier.
+pub(super) fn is_named_empty_compound(bytes: &[u8], identifier: &[u8]) -> bool {
+    let mut reader = Reader::new(bytes);
+    reader.read_u8() == Ok(10)
+        && reader.read_string() == Ok(identifier)
+        && reader.read_u8() == Ok(0)
+        && reader.is_finished()
+}
+
 #[derive(Clone, Copy)]
 enum Scope {
     Root,

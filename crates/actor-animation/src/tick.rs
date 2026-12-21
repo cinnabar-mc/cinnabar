@@ -457,6 +457,7 @@ pub(super) fn evaluate_state(
         state_time: 0.0,
         bones: state.posed_bones(),
         bone_names: state.posed_bone_names(),
+        camera_read: None,
     };
     let rig = assets
         .rig_bindings()

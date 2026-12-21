@@ -65,6 +65,19 @@ treating an inherited entry as new work. Missing acceptance evidence means a fea
 is not fully qualified; it does not mean the feature is unimplemented. This cleanup
 closes no gate and provides no new runtime or performance evidence.
 
+## Offline gameplay replay
+
+A setting keeps a rolling camera timeline on desktop, and F10 or the game menu
+saves it with nearby terrain. The Replays menu lists, opens and deletes clips.
+The separate offline editor has an on-screen timeline, free flight, playback
+speed, temporary camera keyframes, sky adjustments and an optional shader pack,
+with mouse, touch and keyboard input. Desktop export supports silent landscape
+and vertical MP4 at a fixed frame rate with FFmpeg. World changes over time,
+actors, chat and coordinates with their visibility options, audio, custom-pack
+fidelity, terrain beyond the saved area, saved edits, moving the free camera by
+touch, opening and exporting on mobile, and device qualification remain
+incomplete.
+
 ## Phase 0 — End-to-end acceptance
 
 - [ ] Complete a sustained streamed-world acceptance run: join, move at speed, and
@@ -617,6 +630,13 @@ hand effects stay first-person; the vanilla `third_person` preset's `minecraft:c
 component, which would also carry hurt and death camera motion, is not yet confirmed (incomplete).
 In-world rendered acceptance evidence for this client option remains outstanding.
 
+The Cinnabar spectator camera follows a selected remote player's streamed position
+and head rotation. Attack selects the player under the crosshair, and Sneak returns
+to free flight. The local body stays where it was, so the view ends once the watched
+player leaves the server's tracking range.
+Real-GPU rendering, remote servers and sneaking, swimming or gliding targets remain
+unverified.
+
 Historical movement acceptance scope includes sprint/double-tap/toggle timing, forced
 sneak/crawl, mode entry/exit, flight, swimming/gliding, liquid correction and scaffolding
 descent. Reconcile each case with current code and evidence before calling it a missing
@@ -952,7 +972,10 @@ acceptance remains incomplete.
   poses, skeletal rendering and distinct tick/frame interpolation with native evidence.
   Transactional Molang snapshots reuse cleared arrays and copy assigned slots while keeping
   independent random streams, string ownership and write tracking. Full rendered and hardware
-  qualification of animation publication remains open.
+  qualification of animation publication remains open. Ordinary remote players can reuse
+  animation layers for part of a tick based on camera distance, including while the camera
+  moves unless their scripts read it. Placement still interpolates every frame. The visual
+  cadence in crowded lobbies remains unverified.
   Entity, attachable and skin `poly_mesh` share native parsing, inheritance, UV resolution and
   tessellation order. The rig's vertex capacity skips a mesh that would pass it, and no native
   limit was found in parse or compile, so that capacity remains unverified parity work. The quad
@@ -1407,6 +1430,8 @@ Multi-action inventory requests retain intra-request stack references for partia
 moves and gathers. A pinned Gophertunnel wire check covers partial moves only.
 Gather wire evidence and live shift-move, gather and follow-up drop qualification
 remain incomplete.
+Built-in armor retains its equipment slot when the registry sends an empty compound
+named after the item. A version-matched retail equip packet comparison remains unverified.
 Outgoing chat uses the session's login name and XUID. Server-authored actor names
 remain available for local presentation and text resolution. Incoming 26.70 Managed
 Chat rows mark supplied names as unverified and omit account IDs. Filter Profanity
@@ -2170,8 +2195,11 @@ Android Auto tries Vulkan before GLES 3.2 with texture views. Installation no lo
 Vulkan. Startup, resume and terrain rendering on physical Android devices remain unverified.
 GLES shaders now keep position invariance on the vertex output only. On a Xiaomi Pad 6,
 recheck that the depth-writing liquid pipeline compiles at startup and water renders in a world.
-Liquid corner lookups avoid dynamically indexed constant arrays as a workaround for an Adreno
-link assertion. Verify GLES startup and water and lava rendering on the device that reported it.
+Android Adreno GLES contexts skip robust buffer access, whose out-of-bounds pass raised an Adreno
+link assertion on the depth-writing liquid pipeline; liquid corner lookups also avoid dynamically
+indexed constant arrays. The wgpu GLES backend emits no shader bounds checks, so on Adreno GLES an
+out-of-range buffer index in vertex pulling or a shader pack is undefined behavior rather than a
+robust read. Verify GLES startup and water and lava rendering on the device that reported it.
 Remaining gaps: closing the app during its first load can keep Auto on GLES until the next update,
 and the EGL backend can panic after a failed swap or when another thread holds its context past 6 s.
 Opt-in Windows OpenGL remains unverified on hardware, both presentation and in-world rendering. [Linux OpenGL](https://github.com/cinnabar-mc/cinnabar/issues/3345) needs window surface recovery.
@@ -2388,8 +2416,8 @@ Flathub submission remain incomplete.
   cache publication use a no-overwrite rename instead of hard links; device acceptance and skin
   imports that need a sibling geometry file remain open.
   Keep browser gesture activation and background work within the host's event-loop rules.
-  Touch-capable hosts expose persisted look sensitivity and control guidance. A utility dropdown, chat and pause share a centered row; the dropdown toggles Debug Overlay and Player List and opens Emotes; inventory access follows the HUD hotbar. With that button the built-in HUD's status rows and bars span the hotbar's full width, as `centered_gui_elements_at_bottom_middle_touch` does in the pinned vanilla pack; a matched native touch frame remains outstanding. The joystick-and-crosshair layout uses proportional movement/action centers and height-based sizes. A Control mode option offers Bedrock's three modes, saved per install and defaulting to tap to interact: joystick or the classic D-pad (default centre and height share, forward diagonals while moving forward, centre jump) for movement, and world taps and holds (0.25 s tap window, 0.4 s hold, 0.05 screen-width turn threshold) or crosshair attack and use buttons for interaction. Unverified and provisional: which action each gesture performs on each target, crosshair visibility per mode, the turn threshold's sensitivity factor, D-pad axis values and diagonal rule, down diagonals, and sneak and sprint in the classic layout. Confirmed gap: the classic D-pad covers the start of bottom-left chat lines. Touchscreen settings offers a touch-control layout draft with dragging, corner resizing (0.5–3× uniform scale), alignment guides, snapping, grid, touch-accessible Undo/Redo, Save, Cancel and Reset; saved positions and sizes drive both artwork and hit regions. Control resizing is a Cinnabar layout-editor feature with no verified Bedrock size range. Mods with the controls grant add up to four labelled buttons each (sixteen shown) in the dropdown's button style; taps complete on release inside the button, reach only the owning mod's next frame, and placements persist by button id in the same editor. The sensitivity curve, movement/action parity, remapping, cutout handling and physical-device layout acceptance remain open.
-  Touch-capable hosts expose persisted look sensitivity and control guidance. A utility dropdown, chat and pause share a centered row; the dropdown toggles Debug Overlay and Player List and opens Emotes; inventory access follows the HUD hotbar. The touch Use button admits block placement and held repeats through the shared block-use handler. An action-button drag can turn the camera while the button stays held. The action-button threshold and matched-device interaction and packet comparison remain unverified. The sensitivity curve, movement/action layouts, remapping, customization, cutout handling and device layout acceptance remain open.
+  Touch-capable hosts expose persisted look sensitivity and control guidance. A utility dropdown, chat and pause share a centered row, with the dropdown on its own original icon rather than pause's; the dropdown toggles Debug Overlay and Player List and opens Emotes; inventory access follows the HUD hotbar. With that button the built-in HUD's status rows and bars span the hotbar's full width, as `centered_gui_elements_at_bottom_middle_touch` does in the pinned vanilla pack; a matched native touch frame remains outstanding. The joystick-and-crosshair layout uses proportional movement/action centers and height-based sizes. A Control mode option offers Bedrock's three modes, saved per install and defaulting to tap to interact: joystick or the classic D-pad (default centre and height share, forward diagonals while moving forward, centre jump) for movement, and world taps and holds (0.25 s tap window, 0.4 s hold, 0.05 screen-width turn threshold) or crosshair attack and use buttons for interaction. Unverified and provisional: which action each gesture performs on each target, crosshair visibility per mode, the turn threshold's sensitivity factor, D-pad axis values and diagonal rule, down diagonals, and sneak and sprint in the classic layout. Confirmed gap: the classic D-pad covers the start of bottom-left chat lines. Touchscreen settings offers a touch-control layout draft with dragging, corner resizing (0.5–3× uniform scale), alignment guides, snapping, grid, touch-accessible Undo/Redo, Save, Cancel and Reset; saved positions and sizes drive both artwork and hit regions. Control resizing is a Cinnabar layout-editor feature with no verified Bedrock size range. Mods with the controls grant add up to four labelled buttons each (sixteen shown) in the dropdown's button style; taps complete on release inside the button, reach only the owning mod's next frame, and placements persist by button id in the same editor. The sensitivity curve, movement/action parity, remapping, cutout handling and physical-device layout acceptance remain open.
+  Touch-capable hosts expose persisted look sensitivity and control guidance. A utility dropdown, chat and pause share a centered row, with the dropdown on its own original icon rather than pause's; the dropdown toggles Debug Overlay and Player List and opens Emotes; inventory access follows the HUD hotbar. The touch Use button admits block placement and held repeats through the shared block-use handler. An action-button drag can turn the camera while the button stays held. The action-button threshold and matched-device interaction and packet comparison remain unverified. The sensitivity curve, movement/action layouts, remapping, customization, cutout handling and device layout acceptance remain open.
   Menu scroll regions and chat history accept captured finger drags; swipes cancel pending taps, and form slider gestures retain their own control. Native gesture calibration and full route/device acceptance remain open.
   Menu text editors request platform keyboards again on field changes and retaps. On mobile, the active screen requests the platform keyboard for its focused text editor, including inventory search, anvil and book text, signs, command blocks, server forms and mod fields. Inventory field retaps reopen the keyboard and tapping outside dismisses it. Android keyboard overlap reduces the UI layout viewport and reveals unchanged menu focus after resize. The People drawer filters the current friend list by gamertag. Global people lookup, remaining gameplay text entry, full composition support and device IME acceptance remain open.
 - The iOS IPA (`docs/ios.md`) runs each Go core in-process from a linked C archive and loads

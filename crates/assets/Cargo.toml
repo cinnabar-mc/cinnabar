@@ -20,6 +20,7 @@ reads = [
     "assets/oreui-icons-source.json",
     "assets/vanilla-source.json",
     "assets/touch-controls.json",
+    "assets/touch/cinnabar_touch_utilities.png",
     "crates/protocol/data/retail_biomes_1_26_70.txt",
     "crates/protocol/data/retail_actors_1_26_70.txt",
     "crates/protocol/data/retail_items_1_26_70.tsv",

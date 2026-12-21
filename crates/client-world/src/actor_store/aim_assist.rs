@@ -30,7 +30,7 @@ impl ActorStore {
     pub(super) fn resolve_actor_interactions(
         kind: &ActorKind,
         assets: Option<&assets::RuntimeEntityAssets>,
-        custom: &std::collections::HashMap<std::sync::Arc<str>, assets::facts::entity::EntityFact>,
+        custom: &super::HashMap<std::sync::Arc<str>, assets::facts::entity::EntityFact>,
     ) -> assets::interactions::EntityInteractionTraits {
         use assets::interactions::{self, EntityInteractionTraits};
         match kind {

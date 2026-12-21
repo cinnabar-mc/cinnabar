@@ -89,6 +89,7 @@ fn sample(
         state_time: 0.0,
         bones: &bones,
         bone_names: &names,
+        camera_read: None,
     };
     let clip = WeightedClip {
         clip: 0,

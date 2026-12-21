@@ -65,6 +65,7 @@ pub fn menu_reference(screen: MenuScreen) -> Option<&'static str> {
         MenuScreen::Profile
         | MenuScreen::DressingRoom
         | MenuScreen::Inbox
-        | MenuScreen::Friends => return None,
+        | MenuScreen::Friends
+        | MenuScreen::Replays => return None,
     })
 }

@@ -110,6 +110,7 @@ fn playback(blending: bool) -> (Vec<WeightedClip>, f32) {
         state_time: 0.0,
         bones: &[],
         bone_names: &[],
+        camera_read: None,
     };
     let mut variables = layout.fresh(1);
     let mut controllers = [ControllerState {
