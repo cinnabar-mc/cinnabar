@@ -22,8 +22,8 @@ evidence; the [workspace map](docs/architecture/workspace.md) explains code owne
 ## Current priorities
 
 1. Identify and resolve confirmed terrain, actor, movement and UI behavior gaps with version-matched evidence.
-   Bedrock 26.70 terrain parity is incomplete for disc presses and icicles.
-   Ice crystals project through the amethyst-cluster twin with exact catalog
+   Bedrock 26.70 terrain parity is incomplete for disc presses.
+   Ice crystals and icicles project through reviewed twins with exact catalog
    collision and light; their retail rendering and interaction acceptance
    remains incomplete.
    Brittle ice uses the pinned collision and friction data and still needs a movement parity check.
@@ -95,7 +95,7 @@ stonecutter selection, cursor dragging, block passengers and registered audio pa
 are decoded, counted and skipped until their client features are implemented.
 The target catalog includes fire and wire connection states with empty collision;
 collision, selection and connection-rendering acceptance for those states remains incomplete.
-Disc presses and icicles remain reserved because their
+Disc presses remain reserved because their
 new state geometry is unverified. Their collision, selection and rendering acceptance
 remains incomplete. Reserved states, including education blocks such as underwater TNT,
 draw full cubes of the pack's `missing_tile`, which is what the game draws for blocks its
@@ -105,8 +105,9 @@ Native acceptance of that renderer, retail resource-pack and full-client accepta
 remain incomplete. Frostbite presentation, freezing potion facts and ice-ball targeting and use
 behavior remain unresolved until their native dispositions are verified. Aux-state
 item routing retains the legacy owner catalog and needs current-version acceptance.
-Brittle ice, ice balls, ice crystals and icicles retain missing-item
-presentation until their current pack routes are verified.
+Brittle ice and ice balls retain missing-item presentation until their current
+pack routes are verified. Ice crystals and icicles use their item-atlas sprites;
+retail acceptance remains incomplete.
 Invalid saved-token contents recover through device sign-in, preserving the cache
 until authentication succeeds. Filesystem failures retain credential-free operation
 and numeric OS diagnostics. Live Windows recovery acceptance remains open.

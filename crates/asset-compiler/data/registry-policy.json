@@ -180,6 +180,10 @@
       "twin": "minecraft:amethyst_cluster",
       "item": "minecraft:ice_crystal"
     },
+    "minecraft:icicle": {
+      "twin": "minecraft:pointed_dripstone",
+      "item": "minecraft:icicle"
+    },
     "minecraft:light_blue_concrete_double_slab": {
       "twin": "minecraft:smooth_stone_double_slab",
       "item": "minecraft:light_blue_concrete_slab"
@@ -602,8 +606,7 @@
     }
   },
   "unresolved_retail": [
-    "minecraft:disc_press",
-    "minecraft:icicle"
+    "minecraft:disc_press"
   ],
   "movement": [
     {
@@ -708,7 +711,7 @@
     }
   ],
   "movement_census": {
-    "identifiers_sha256": "4d8810ba206fc64dc6fc9da74c7e6abac2c4898db79fe488d728b43f4ad5e604",
+    "identifiers_sha256": "eba102607de744b7ee69f827c4f8b976f1ba8c2200b8ec6e139cefb5af74e270",
     "unmodeled": [
       "minecraft:acacia_door",
       "minecraft:acacia_fence_gate",
@@ -1402,6 +1405,7 @@
       "fact": "DRIPSTONE_OFFSET",
       "status": "verified",
       "members": [
+        "minecraft:icicle",
         "minecraft:pointed_dripstone",
         "minecraft:sulfur_spike"
       ]
@@ -1915,6 +1919,7 @@
         "minecraft:nether_sprouts",
         "minecraft:weeping_vines",
         "minecraft:twisting_vines",
+        "minecraft:icicle",
         "minecraft:pointed_dripstone",
         "minecraft:small_dripleaf_block",
         "minecraft:big_dripleaf",
@@ -4239,6 +4244,7 @@
       "members": [
         "minecraft:amethyst_cluster",
         "minecraft:ice_crystal",
+        "minecraft:icicle",
         "minecraft:large_amethyst_bud",
         "minecraft:medium_amethyst_bud",
         "minecraft:small_amethyst_bud",
@@ -7518,6 +7524,7 @@
       "CarvedPumpkin": "minecraft:carved_pumpkin",
       "ChorusFlower": "minecraft:chorus_flower",
       "PointedDripstone": "minecraft:pointed_dripstone",
+      "Icicle": "minecraft:icicle",
       "SulfurSpike": "minecraft:sulfur_spike",
       "WeepingVines": "minecraft:weeping_vines",
       "TwistingVines": "minecraft:twisting_vines",
@@ -7639,6 +7646,7 @@
       "minecraft:banner": "BlockModel",
       "minecraft:bed": "Sprite",
       "minecraft:ice_crystal": "Sprite",
+      "minecraft:icicle": "Sprite",
       "minecraft:nether_wart": "Sprite",
       "minecraft:straw_bed": "Sprite"
     },

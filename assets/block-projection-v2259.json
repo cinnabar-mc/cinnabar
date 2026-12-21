@@ -16,25 +16,24 @@
     "legacy_exact_states": 15882,
     "authored_states": 24,
     "legacy_reduced_states": 5408,
-    "twin_states": 3075,
-    "twin_names": 150,
-    "twin_fingerprint": "61c6094e630b24b4efe56276932342c77879d78be2f4e141a0eaae494e28ae92",
+    "twin_states": 3095,
+    "twin_names": 151,
+    "twin_fingerprint": "d595598181bac5052480bccc7fc0f99d006690904a206191689a00b15afe44c3",
     "unresolved_retail": [
-      "minecraft:disc_press",
-      "minecraft:icicle"
+      "minecraft:disc_press"
     ],
-    "denied_count": 478,
-    "denied_fingerprint": "2aa1cdfb6e0526bec52c4be2a8a11b88f5f8b7dbeb1b98efc823eaee22851b29",
+    "denied_count": 458,
+    "denied_fingerprint": "015c2bfee98086b23ae79587680dad69f587b201f28554eb3af59ffd170e4bc6",
     "education_states": 180
   },
   "output": {
     "format": "BREG1005",
     "path": "crates/assets/data/block-registry-v2259.bin",
-    "sha256": "41d119e793f093933e803bd971d61d907466278f2290d44b76cf3093d7e8998e"
+    "sha256": "5bd7c0776f71b218fe47d052bdb3765d9f2dda6722f0c1a70a1ac58adb99fd9e"
   },
   "light": {
     "format": "LREG1001",
     "path": "crates/assets/data/block-light-registry-v2259.bin",
-    "sha256": "42b8abac50448094a39c4321d8307ed4251808ece3c401320a47f2d69406115b"
+    "sha256": "365a149c3349abbb0d28d8bc4f17680d56c04a1e3982415e5aa2f601eaa5ddbd"
   }
 }

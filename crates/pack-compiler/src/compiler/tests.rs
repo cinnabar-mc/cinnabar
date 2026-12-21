@@ -68,6 +68,8 @@ mod heavy_core;
 mod hollow_containers;
 #[path = "tests/hopper.rs"]
 mod hopper;
+#[path = "tests/icicle.rs"]
+mod icicle;
 #[path = "tests/isotropic.rs"]
 mod isotropic;
 #[path = "tests/lantern.rs"]

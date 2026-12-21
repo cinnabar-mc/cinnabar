@@ -181,6 +181,7 @@ carried_sprites! {
             && record.name.as_ref() != "minecraft:spore_blossom"
     } => [
         "minecraft:closed_eyeblossom",
+        "minecraft:icicle",
         "minecraft:open_eyeblossom",
         "minecraft:pitcher_plant",
         "minecraft:pointed_dripstone",

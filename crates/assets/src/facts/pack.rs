@@ -73,6 +73,7 @@ domain!(PackBlock {
     CarvedPumpkin,
     ChorusFlower,
     PointedDripstone,
+    Icicle,
     SulfurSpike,
     WeepingVines,
     TwistingVines,

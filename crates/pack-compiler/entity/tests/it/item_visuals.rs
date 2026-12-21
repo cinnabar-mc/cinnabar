@@ -770,3 +770,28 @@ fn ice_crystal_uses_the_item_atlas_override() {
         "textures/items/ice_override.png"
     );
 }
+
+#[test]
+fn icicle_uses_the_item_atlas_override() {
+    let pack = item_pack(false);
+    write(
+        pack.path(),
+        "textures/item_texture.json",
+        br#"{"texture_data":{"icicle":{"textures":"textures/items/icicle_override"}}}"#,
+    );
+    write(
+        pack.path(),
+        "textures/items/icicle_override.png",
+        b"icicle-sprite",
+    );
+    let compiled = compile_entity_assets(pack.path(), MANIFEST).unwrap();
+    let ItemVisualDefinitionRoute::Sprite { texture } =
+        visual(&compiled.item_visuals, "minecraft:icicle", 0).route
+    else {
+        panic!("icicle lost its item icon");
+    };
+    assert_eq!(
+        compiled.sources[texture.source as usize].path.as_ref(),
+        "textures/items/icicle_override.png"
+    );
+}

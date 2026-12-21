@@ -222,6 +222,8 @@ func v2259ReducedState(block string, state []byte) ([]byte, error) {
 		delete(properties, "bottom")
 	case "minecraft:powered_repeater", "minecraft:unpowered_repeater":
 		delete(properties, "locked")
+	case "minecraft:icicle":
+		delete(properties, "attached_bit")
 	}
 	return json.Marshal(properties)
 }

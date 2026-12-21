@@ -312,6 +312,7 @@ fn pack_rules_preserve_actor_egg_renames_and_item_precedence() {
             "minecraft:banner" => Some(ItemVisualKind::BlockModel),
             "minecraft:bed"
             | "minecraft:ice_crystal"
+            | "minecraft:icicle"
             | "minecraft:nether_wart"
             | "minecraft:straw_bed" => Some(ItemVisualKind::Sprite),
             _ => None,
@@ -407,6 +408,8 @@ fn pack_rules_preserve_typed_texture_and_block_requests() {
         (PackBlock::Farmland, "minecraft:farmland"),
         (PackBlock::ResinClump, "minecraft:resin_clump"),
         (PackBlock::Dirt, "minecraft:dirt"),
+        (PackBlock::PointedDripstone, "minecraft:pointed_dripstone"),
+        (PackBlock::Icicle, "minecraft:icicle"),
         (PackBlock::CobblestoneWall, "minecraft:cobblestone_wall"),
         (PackBlock::Air, "minecraft:air"),
         (PackBlock::Stone, "minecraft:stone"),
