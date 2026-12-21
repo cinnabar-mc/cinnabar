@@ -104,6 +104,17 @@ pub(super) fn disconnect_local_world_offline() -> Fixture {
     Fixture::Menu(view)
 }
 
+/// Shows a join the core ended because the server never answered the login.
+pub(super) fn disconnect_login_unanswered() -> Fixture {
+    let Fixture::Menu(mut view) = disconnect() else {
+        unreachable!()
+    };
+    view.disconnect_message = Some(launcher::menu::disconnect::from_server(
+        bridge::contract::DISCONNECT_KEY_LOGIN_UNANSWERED,
+    ));
+    Fixture::Menu(view)
+}
+
 /// Shows an unreachable destination under the failed-connection title.
 pub(super) fn connect_failed() -> Fixture {
     let Fixture::Menu(mut view) = disconnect() else {

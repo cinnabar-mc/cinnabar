@@ -123,6 +123,9 @@ presentation until their current pack routes are verified.
 Invalid saved-token contents recover through device sign-in, preserving the cache
 until authentication succeeds. Filesystem failures retain credential-free operation
 and numeric OS diagnostics. Live Windows recovery acceptance remains open.
+A login ends with its own message when the server stays silent for 90 s before accepting it
+or 300 s before offering its resource packs. A server that goes silent after that offer still
+waits without a limit, and a side-by-side comparison with the retail client is missing.
 Login device claims report a compatible platform and detected hardware model, keeping a stable
 install ID and migrating old profiles. Linux uses the Windows desktop login platform to avoid
 Lifeboat rejecting its Linux device claim. Live Linux authentication through StartGame is verified;

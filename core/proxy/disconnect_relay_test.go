@@ -202,7 +202,8 @@ func TestRelayPreLoginDisconnectForwardsServerReason(t *testing.T) {
 }
 
 // A failed join reads as vanilla's lang key, a clock key when the local clock rejects the sign-in
-// token, or an offline key when the local server offers no route; a cancelled one gets no packet.
+// token, an offline key when the local server offers no route, or an unanswered key when the server stops
+// answering; a cancelled one gets no packet.
 func TestRelayPreLoginDisconnectWordsJoinFailuresAsVanilla(t *testing.T) {
 	var rec recordingDisconnecter
 	relayPreLoginDisconnect(&rec, errors.New("dial raknet: i/o timeout"))
@@ -210,13 +211,14 @@ func TestRelayPreLoginDisconnectWordsJoinFailuresAsVanilla(t *testing.T) {
 	relayPreLoginDisconnect(&rec, fmt.Errorf("dial: %w", errResourcePackSizeUnsupported))
 	relayPreLoginDisconnect(&rec, &net.OpError{Op: "dial", Net: "minecraft", Err: fmt.Errorf("validate ID token: %w", jwt.ErrIssuedInTheFuture)})
 	relayPreLoginDisconnect(&rec, &net.OpError{Op: "dial", Net: "minecraft", Err: fmt.Errorf("signal offer: %w", errLocalServerNoRoute)})
+	relayPreLoginDisconnect(&rec, &realmJoinError{err: &net.OpError{Op: "dial", Net: "minecraft", Err: errLoginUnanswered}})
 	relayPreLoginDisconnect(&rec, &preparationCancellationError{cause: context.Canceled})
 	relayPreLoginDisconnect(&rec, nil)
 	var got []string
 	for _, pk := range rec.got {
 		got = append(got, pk.Message)
 	}
-	want := []string{"disconnectionScreen.cantConnect", "disconnectionScreen.cantConnectToRealm", "disconnectionScreen.resourcePack", "cinnabar.disconnect.deviceClock", "cinnabar.disconnect.localWorldOffline"}
+	want := []string{"disconnectionScreen.cantConnect", "disconnectionScreen.cantConnectToRealm", "disconnectionScreen.resourcePack", "cinnabar.disconnect.deviceClock", "cinnabar.disconnect.localWorldOffline", "cinnabar.disconnect.loginUnanswered"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("messages = %q, want %q", got, want)
 	}
