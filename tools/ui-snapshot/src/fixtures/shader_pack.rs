@@ -116,9 +116,10 @@ fn settings_shaders_partial() -> Fixture {
     Fixture::Menu(view)
 }
 
-/// The Shaders tab with two packs and the folder import control.
+/// The Shaders tab opened in a world, with two packs to compare and the folder import control.
 pub(super) fn pack_picker() -> Fixture {
     let mut view = super::settings(SettingSection::Shaders.definition().name);
+    view.over_world = true;
     view.shader_packs = Arc::from(["Dusk.zip".to_owned(), "Lumen".to_owned()]);
     desktop(&mut view);
     view.focused_action = Some(MenuAction::SettingsSection(

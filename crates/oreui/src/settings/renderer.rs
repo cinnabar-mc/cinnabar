@@ -425,13 +425,7 @@ fn entry(content: &mut Content<'_, '_>, entry: Entry<'_>) -> Result<(), PaintErr
             canvas.hit(action, [left, top, select_right, top + header])?;
         }
     } else {
-        widgets::row(
-            canvas,
-            view,
-            [left, top, right, top + header],
-            false,
-            entry.select,
-        )?;
+        widgets::row(canvas, view, card, false, entry.select)?;
     }
     let middle = top + header * 0.5;
     let text_top = top + (header - stack) * 0.5;

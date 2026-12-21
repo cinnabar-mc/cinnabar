@@ -618,12 +618,18 @@ fn an_imported_pack_can_be_compared_before_activation() {
     view.over_world = true;
     view.shader_packs = Arc::from(["Imported.zip".to_owned()]);
     view.renderer = Some(RendererChoice::Vanilla);
-    assert!(
-        controls(&view)
-            .0
-            .contains(&MenuAction::ShaderCatalog(Action::Compare(
-                0,
-                view.shader_packs_revision,
-            )))
-    );
+    let revision = view.shader_packs_revision;
+    let select = MenuAction::SelectRenderer(RendererChoice::ShaderPack(0, revision));
+    let compare = MenuAction::ShaderCatalog(Action::Compare(0, revision));
+    for width in [800.0, 1280.0, 1920.0] {
+        let hits = hits_at(&view, width);
+        let (card, button) = (hit(&hits, select), hit(&hits, compare));
+        assert!(card.min().x() < button.min().x() && button.max().x() < card.max().x());
+        assert!(card.min().y() < button.min().y() && button.max().y() < card.max().y());
+        let order = |action| hits.iter().position(|(hit, _)| *hit == action);
+        assert!(
+            order(select) < order(compare),
+            "the button is above its card"
+        );
+    }
 }
