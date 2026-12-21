@@ -211,7 +211,6 @@ pub(super) fn settings_video() -> Fixture {
     )))
 }
 
-/// Shader-pack load toasts and the library's selected, loading and failed states.
 /// The Discover screen and its default category.
 fn discover() -> Fixture {
     let mut view = super::settings(SettingSection::Shaders.definition().name);
@@ -228,6 +227,7 @@ fn discover_detail() -> Fixture {
     Fixture::Menu(Box::new(view))
 }
 
+/// Shader-pack load toasts and the library's selected, loading and failed states.
 pub(super) const STATES: &[State] = &[
     State {
         name: "settings-video",
