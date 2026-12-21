@@ -60,6 +60,7 @@ impl ActorRenderFrame<'_> {
 pub(super) enum Request {
     Layers,
     Visibility,
+    Exact(u64),
     Remote(u64),
 }
 
@@ -256,9 +257,15 @@ impl ActorAnimationStore {
             current: current_scratch,
             layers: layer_cache,
             compositions,
+            prepared,
             retained,
             visibility: _,
         } = &mut *scratch;
+        let rig_revision = PresentationRevision::new(
+            *lifetime,
+            self.catalog_revision.0,
+            state.presentation_revision.0,
+        );
         let revision = match request {
             Request::Remote(stamp)
                 if !state.pack
@@ -272,7 +279,7 @@ impl ActorAnimationStore {
                     && !actor.shows_damage()
                     && matches!(actor.kind(), ActorKind::Player { .. }) =>
             {
-                Some((stamp, self.presentation_revision(actor.runtime_id())?))
+                Some((stamp, rig_revision))
             }
             _ => None,
         };
@@ -305,19 +312,49 @@ impl ActorAnimationStore {
         {
             return Some(layers);
         }
-        let mut variables = variable_scratch.lease(&frame.motion.variables);
         let rig = assets.rig_bindings().get(state.rig_binding)?;
-        let Ok(held_item_scale) =
-            sampling::prepare_variables(&evaluator, state, swing, &mut variables, &mut budget)
-        else {
-            return Some(fallback());
-        };
         let body_swing_changed = frame.samples_swing_poses && swing_changed;
         // Camera-dependent channels resample both endpoints with the live camera, so a camera
         // frame still blends tick motion instead of drawing one latest-tick pose.
         let camera_resample = state.samples_camera_poses && camera_inputs_changed;
         let isolated_motion = frame.motion_poses.is_some()
             && (motion_changed || body_swing_changed || camera_resample);
+        let (mut variables, held_item_scale, prepared_clips) = if let Request::Exact(stamp) =
+            request
+            && cache::enabled()
+            && frame.samples_camera_poses
+            && pose_inputs_changed
+            && !isolated_motion
+            && !motion_changed
+            && swing.is_none()
+            && !state.pack
+            && !state.complete_spear_variables
+            && !context.is_local
+            && !context.is_local_player
+            && !context.is_local_first_person
+            && context.attachable.is_none()
+            && matches!(actor.kind(), ActorKind::Player { .. })
+        {
+            let Ok(setup) = prepared.get_or_insert_with(Default::default).sample(
+                (stamp, rig_revision),
+                &evaluator,
+                state,
+                frame,
+                variable_scratch,
+                &mut budget,
+            ) else {
+                return Some(fallback());
+            };
+            (setup.variables, setup.held_scale, Some(setup.clips))
+        } else {
+            let mut variables = variable_scratch.lease(&frame.motion.variables);
+            let Ok(scale) =
+                sampling::prepare_variables(&evaluator, state, swing, &mut variables, &mut budget)
+            else {
+                return Some(fallback());
+            };
+            (variables, scale, None)
+        };
         let endpoint_contexts = isolated_motion.then(|| {
             [previous_motion, &frame.motion].map(|motion| {
                 let mut context = motion.context.clone();
@@ -376,7 +413,9 @@ impl ActorAnimationStore {
             .as_ref()
             .filter(|_| motion_changed)
             .and_then(|sampling| sampling.sampled_scale(rig, scale, state.scale));
-        let sampled_clips = if !isolated_motion
+        let sampled_clips = if prepared_clips.is_some() {
+            prepared_clips
+        } else if !isolated_motion
             && (swing_changed
                 || (frame.samples_camera_poses && pose_inputs_changed)
                 || (motion_changed
@@ -389,20 +428,14 @@ impl ActorAnimationStore {
                 &evaluator,
                 &mut variables,
                 state,
-                clips::ClipHistory {
-                    clips: &frame.motion.clips,
-                    clocks: &state.clip_clocks,
-                    controllers: &state.controllers,
-                    journal: &frame.motion.journal,
-                    server_effects: &frame.motion.server_effects,
-                },
+                clips::ClipHistory::current(frame, state),
                 state.motion_sampling.as_deref().filter(|_| motion_changed),
                 !motion_changed,
                 &mut budget,
             ) else {
                 return Some(fallback());
             };
-            Some(clips)
+            Some(Cow::Owned(clips))
         } else {
             None
         };
@@ -448,15 +481,8 @@ impl ActorAnimationStore {
         } else {
             None
         };
-        let clips = endpoints
-            .as_ref()
-            .map(|(_, current)| current.clips.as_ref())
-            .or(sampled_clips.as_deref())
-            .unwrap_or(&frame.motion.clips);
-        let sampled_motion_mask = (sampled_clips.is_some() || endpoints.is_some())
-            .then_some(state.motion_sampling.as_ref())
-            .flatten()
-            .map(|sampling| {
+        let sampled_previous_local = if let Some((previous, current)) = endpoints.as_mut() {
+            let sampled_motion_mask = state.motion_sampling.as_ref().map(|sampling| {
                 if camera_resample {
                     return motion_sampling::full_mask(state.animated_skeleton().1.len());
                 }
@@ -464,18 +490,10 @@ impl ActorAnimationStore {
                     assets,
                     state.animated_skeleton().1,
                     Some(state.animated_skeleton().2),
-                    clips
-                        .iter()
-                        .chain(
-                            endpoints
-                                .as_ref()
-                                .map_or(&[][..], |(previous, _)| previous.clips.as_ref()),
-                        )
-                        .copied(),
+                    current.clips.iter().chain(previous.clips.iter()).copied(),
                     None,
                 )
             });
-        let sampled_previous_local = if let Some((previous, _)) = endpoints.as_mut() {
             let Some(history) = frame.motion_poses.as_ref() else {
                 return Some(fallback());
             };
@@ -658,10 +676,8 @@ impl ActorAnimationStore {
                         let Some(Some(skeleton)) = state.layer_skeletons.get(&geometry) else {
                             return Some(fallback());
                         };
-                        let sampled_mask = (sampled_clips.is_some() || layer_endpoints.is_some())
-                            .then_some(state.motion_sampling.as_ref())
-                            .flatten()
-                            .map(|sampling| {
+                        let previous_local = if let Some((previous, _)) = layer_endpoints.as_mut() {
+                            let sampled_mask = state.motion_sampling.as_ref().map(|sampling| {
                                 if camera_resample {
                                     return motion_sampling::full_mask(skeleton.names.len());
                                 }
@@ -673,7 +689,6 @@ impl ActorAnimationStore {
                                     Some(geometry),
                                 )
                             });
-                        let previous_local = if let Some((previous, _)) = layer_endpoints.as_mut() {
                             let Ok(sampled_previous) = render::sample_layer_local(
                                 previous.0,
                                 &mut *previous.1,

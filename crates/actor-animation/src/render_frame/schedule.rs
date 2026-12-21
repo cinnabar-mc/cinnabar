@@ -68,12 +68,10 @@ impl<'a> ActorRenderFrame<'a> {
         reuse_remote: bool,
     ) {
         let actors = self.actors;
-        let request = |id| {
-            if reuse_remote && let Some(revision) = actors.snapshot_revision(id) {
-                layers::Request::Remote(revision)
-            } else {
-                layers::Request::Layers
-            }
+        let request = |id| match actors.snapshot_revision(id) {
+            Some(revision) if reuse_remote => layers::Request::Remote(revision),
+            Some(revision) => layers::Request::Exact(revision),
+            None => layers::Request::Layers,
         };
         let count = requests.size_hint().0;
         if count < MIN_PARALLEL_SAMPLES

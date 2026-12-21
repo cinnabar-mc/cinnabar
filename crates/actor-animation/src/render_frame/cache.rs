@@ -182,6 +182,14 @@ impl Inputs {
         })
     }
 
+    /// Exposes the complete read set of a pure program without copying its plan.
+    pub(crate) fn symbols(&self) -> &[u32] {
+        match &self.reads {
+            Reads::One { symbol, .. } => std::slice::from_ref(symbol),
+            Reads::Many { symbols, .. } => symbols,
+        }
+    }
+
     /// Shares immutable query identities across actors and completed ticks.
     pub(crate) fn query_plan(&self) -> Option<Arc<[u32]>> {
         self.pure.then(|| match &self.reads {

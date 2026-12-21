@@ -202,6 +202,89 @@ fn camera_pan_preserves_idle_animation_with_spear_inputs() {
 }
 
 #[test]
+fn installed_idle_player_reuses_setup_but_samples_each_pose() {
+    let Some(assets) = crate::test_support::installed_entity_assets("idle player setup") else {
+        return;
+    };
+    let mut store = ActorAnimationStore::with_assets(assets);
+    let actors = HashMap::from([(2, player(2))]);
+    store.insert(1, 0, &actors[&2]);
+    for _ in 0..5 {
+        store.advance_tick(&actors, None, None, true, false, |_| {
+            ActorTickContext::default()
+        });
+    }
+    let sample = |stamp, alpha: f32| {
+        let snapshots = Snapshots(&actors, stamp);
+        let mut frame =
+            ActorRenderFrame::new(&store, &snapshots, [0., alpha], [alpha, 1., -4.], alpha);
+        evaluation::take_query_work();
+        frame.sample_ordered(&[2]);
+        let layers = frame.cached_layers(2).unwrap();
+        (layers.render.to_vec(), evaluation::take_query_work())
+    };
+    let (first, _) = sample(1, 0.1);
+    let (_, cold) = sample(2, 0.2);
+    let (later, warm) = sample(2, 0.8);
+    eprintln!("idle player queries per frame, new snapshot {cold}, same snapshot {warm}");
+    assert_ne!(first[0].pose, later[0].pose);
+    assert_eq!(later, cache::uncached(|| sample(2, 0.8)).0);
+    assert_eq!(store.frame_fallbacks(), 0);
+    assert!(warm * 2 < cold, "warm {warm}, cold {cold}");
+}
+
+#[test]
+fn prepared_clip_weights_follow_time_thresholds_and_continuous_inputs() {
+    for threshold in [false, true] {
+        let mut compiled = player_clips("query.frame_alpha", true);
+        // This script supplies the spear gate so no native time-dependent override is needed.
+        compiled.molang_symbols[2].identifier = assets::entity::EngineVariable::MeleeSpearEquipped
+            .name()
+            .into();
+        compiled.rig_bindings[0].pre_animation = Some(4);
+        if threshold {
+            let first = compiled.molang_expressions[4].first_op as usize;
+            compiled.molang_ops[first + 1] = MolangOp::Push(crate::test_support::scalar(0.5));
+            compiled.molang_ops[first + 2] = MolangOp::Less;
+        }
+        // The same pre-animation write drives the first clip's weight and bone rotation.
+        compiled.rig_animations[0].weight = Some(1);
+        let assets =
+            RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap();
+        let actors = HashMap::from([(2, player(2))]);
+        let mut store = ActorAnimationStore::with_assets(Arc::new(assets));
+        store.insert(1, 0, &actors[&2]);
+        for _ in 0..2 {
+            store.advance_tick(&actors, None, None, true, false, |_| {
+                ActorTickContext::default()
+            });
+            let snapshots = Snapshots(&actors, 1);
+            let sample = |alpha| {
+                let mut frame =
+                    ActorRenderFrame::new(&store, &snapshots, [0.; 2], CAMERA_POSITION, alpha);
+                frame.sample_ordered(&[2]);
+                frame.cached_layers(2).unwrap().render.to_vec()
+            };
+            let poses = [0.1, 0.3, 0.5, 0.8, 0.2].map(|alpha| {
+                clips::take_replays();
+                let layers = sample(alpha);
+                let reused = threshold && (alpha == 0.3 || alpha == 0.8);
+                assert_eq!(
+                    clips::take_replays(),
+                    usize::from(!reused),
+                    "threshold {threshold}, alpha {alpha}"
+                );
+                assert_eq!(layers, cache::uncached(|| sample(alpha)), "alpha {alpha}");
+                layers[0].pose.clone()
+            });
+            assert_ne!(poses[0], poses[3]);
+            assert_eq!(poses[0] == poses[1], threshold);
+            assert_eq!(store.frame_fallbacks(), 0);
+        }
+    }
+}
+
+#[test]
 fn installed_player_pan_preserves_idle_animation() {
     if let Some(assets) = crate::test_support::installed_entity_assets("camera pan") {
         assert_idle_pan(assets);
@@ -247,6 +330,12 @@ fn walk_catalog(camera_walk: bool) -> Arc<RuntimeEntityAssets> {
 /// The primary clip reads a time or distance variable and optionally a spear-use input.
 /// An unrelated script also writes the same variable beside a spear read.
 fn player_catalog(driver: &str, read_spear: bool) -> Arc<RuntimeEntityAssets> {
+    let compiled = player_clips(driver, read_spear);
+    Arc::new(RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap())
+}
+
+/// Editable player rig with a primary clip and a dormant spear clip.
+fn player_clips(driver: &str, read_spear: bool) -> assets::CompiledEntityAssets {
     let mut compiled = crate::test_support::counting_random_compiled("minecraft:player");
     compiled.rig_bindings[0].initialize = None;
     compiled.render.layers[0].color = None;
@@ -334,7 +423,7 @@ fn player_catalog(driver: &str, read_spear: bool) -> Arc<RuntimeEntityAssets> {
     bindings.push(spear);
     compiled.rig_animations = bindings.into();
     compiled.rig_geometries[0].animation_count += 1;
-    Arc::new(RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap())
+    compiled
 }
 
 /// A frame that runs out of expression budget counts its fallback to the tick pair.

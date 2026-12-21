@@ -2,7 +2,7 @@
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct QueryRead {
     symbol: u32,
     arguments: Box<[MolangValue]>,
@@ -18,6 +18,53 @@ impl QueryRead {
                 == arithmetic(op, value.number(), *constant);
         }
         same_value(Some(&value), Some(&self.value))
+    }
+}
+
+/// Only presentation inputs can vary within a stationary actor's frozen snapshot.
+#[derive(Debug, Default)]
+pub(crate) struct FrameGuards(Vec<QueryRead>);
+
+impl FrameGuards {
+    /// Unconditional time reads, camera reads and swelling require ordinary replay.
+    pub(super) fn stable(assets: &RuntimeEntityAssets, symbol: u32) -> bool {
+        use assets::MolangQuerySampling as Sampling;
+        !assets.molang_query_binding(symbol).is_some_and(|query| {
+            matches!(
+                query.descriptor().sampling,
+                Sampling::Frame | Sampling::Camera | Sampling::Swell
+            )
+        })
+    }
+
+    /// Keep the executed comparisons, including each use of the same clock.
+    pub(super) fn extend(&mut self, assets: &RuntimeEntityAssets, inputs: &ObservedInputs) -> bool {
+        for read in &inputs.queries {
+            if Self::stable(assets, read.symbol) {
+                continue;
+            }
+            if read.comparison.is_none()
+                || !read.arguments.is_empty()
+                || !assets
+                    .molang_query_binding(read.symbol)
+                    .is_some_and(|query| {
+                        query.descriptor().sampling == assets::MolangQuerySampling::Frame
+                    })
+            {
+                return false;
+            }
+            self.0.push(read.clone());
+        }
+        true
+    }
+
+    /// A threshold crossing invalidates the prepared branch before pose sampling.
+    pub(crate) fn matches(&self, evaluator: &Evaluator<'_>, budget: &EvalBudget<'_>) -> bool {
+        self.0.len() <= budget.work_left
+            && self
+                .0
+                .iter()
+                .all(|read| read.matches(evaluator.query(read.symbol, &[])))
     }
 }
 

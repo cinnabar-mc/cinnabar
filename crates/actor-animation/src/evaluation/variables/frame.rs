@@ -13,6 +13,15 @@ pub(crate) struct ScratchState {
 pub(crate) struct FrameVariables(Vec<MolangVariables>);
 
 impl FrameVariables {
+    /// Installs a prepared baseline, retaining the lease's buffers and pose expression cache.
+    pub(crate) fn seed(&mut self, source: &MolangVariables) {
+        if self.0.is_empty() {
+            self.0.push(source.clone());
+        } else {
+            self.rebase(source);
+        }
+    }
+
     /// Replaces a tick baseline while retaining scratch allocations and expression plans.
     pub(crate) fn rebase(&mut self, source: &MolangVariables) {
         for variables in &mut self.0 {
@@ -57,6 +66,19 @@ pub(crate) struct FrameVariableLease<'a> {
 }
 
 impl FrameVariableLease<'_> {
+    /// Checks the programs executed since this scratch copy was leased.
+    pub(crate) fn setup_guards(
+        &self,
+        assets: &RuntimeEntityAssets,
+    ) -> Option<crate::evaluation::frame_cache::FrameGuards> {
+        self.variables
+            .frame
+            .as_ref()?
+            .cache
+            .as_ref()?
+            .setup_guards(assets)
+    }
+
     /// Runs changing setup scripts directly, retaining scratch buffers without read/effect journals.
     pub(crate) fn without_expression_cache<T>(
         &mut self,

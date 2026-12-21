@@ -9,6 +9,7 @@ mod composition;
 mod layers;
 pub(super) mod motion_endpoint;
 pub(super) mod motion_sampling;
+mod prepared;
 mod retained;
 mod rotation;
 pub(super) mod sampling;
@@ -341,6 +342,7 @@ pub(crate) struct FrameSamplingCache {
     current: evaluation::variables::frame::FrameVariables,
     layers: render::cache::RenderCache,
     compositions: composition::Compositions,
+    prepared: Option<Box<prepared::Setup>>,
     retained: Option<retained::Sample>,
     visibility: Option<visibility::Plan>,
 }
@@ -356,6 +358,9 @@ impl FrameSamplingCache {
         self.variables.rebase(current);
         self.current.rebase(current);
         self.previous.rebase(previous);
+        if let Some(setup) = &mut self.prepared {
+            setup.invalidate();
+        }
         if let Some(sampling) = sampling {
             if let Some(retained) = &mut self.retained {
                 retained.rebase(sampling.frame_queries());
@@ -421,7 +426,11 @@ impl FrameState {
     }
 
     pub(super) fn hold_motion(&mut self) {
-        self.cache.get_mut().unwrap().retained = None;
+        let cache = self.cache.get_mut().unwrap();
+        cache.retained = None;
+        if let Some(setup) = &mut cache.prepared {
+            setup.invalidate();
+        }
         self.previous_rotation = self.motion.input;
         self.previous_walk = self.motion.input;
         self.swelling[0] = self.swelling[1];

@@ -1,4 +1,5 @@
 //! Expression results and effects retained by a rig's isolated frame scratch.
+pub(crate) use super::observed::FrameGuards;
 use super::*;
 use crate::render_frame::cache::Inputs;
 
@@ -95,6 +96,32 @@ pub(crate) fn take_index_lookups() -> usize {
 }
 
 impl Expressions {
+    /// Derives the guards for the prefix executed on this lease. Repeated impure
+    /// expressions can borrow another occurrence's journal, so leave those on replay.
+    pub(crate) fn setup_guards(&self, assets: &RuntimeEntityAssets) -> Option<FrameGuards> {
+        let mut guards = FrameGuards::default();
+        for (_, calls) in &self.programs {
+            if calls.cursor == 0 {
+                continue;
+            }
+            let first = &calls.entries[0];
+            if first.pure.pure() {
+                if !first
+                    .pure
+                    .symbols()
+                    .iter()
+                    .all(|&symbol| FrameGuards::stable(assets, symbol))
+                {
+                    return None;
+                }
+            } else if calls.cursor != 1 || !guards.extend(assets, &first.observed.as_ref()?.inputs)
+            {
+                return None;
+            }
+        }
+        Some(guards)
+    }
+
     /// Rewinds invocation positions while retaining each occurrence's buffers and results.
     pub(crate) fn begin(&mut self) {
         self.next = 0;
