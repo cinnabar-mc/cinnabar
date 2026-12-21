@@ -87,6 +87,9 @@ fn camera_environment_samples_the_live_biome_for_atmosphere_profiles() {
         stream: Some(stream),
         ..Default::default()
     })
+    .insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
+        1,
+    )))
     .init_resource::<render_scene::chunk::capacity::ChunkArenaCapacityHint>()
     .init_resource::<CameraMediumState>()
     .init_resource::<EnvironmentContext>()
@@ -157,4 +160,106 @@ fn camera_environment_samples_the_live_biome_for_atmosphere_profiles() {
         *app.world().resource::<EnvironmentContext>(),
         EnvironmentContext::default()
     );
+}
+
+#[test]
+fn powder_snow_medium_follows_the_camera_block_except_for_spectators() {
+    let breg = assets::pinned_block_registry_bytes();
+    let content = assets::active_content_registry_protocol();
+    let records = assets::read_registry_for_protocol(breg, content).unwrap();
+    let collisions = client_interaction::movement::PhysicsCollisionRegistries::from_assets(
+        breg,
+        &records,
+        include_bytes!("../../../../crates/assets/data/block-physics-v2259.bin"),
+        content,
+    )
+    .unwrap();
+    let powder_snow = records
+        .iter()
+        .find(|record| record.name.as_ref() == "minecraft:powder_snow")
+        .unwrap()
+        .sequential_id;
+    let inside = [4.5, 2.95, 4.5];
+    let mut stream = WorldStream::new(WorldBootstrap {
+        local_player_unique_id: 1,
+        local_player_runtime_id: 1,
+        dimension: 0,
+        player_position: inside,
+        world_spawn_position: [0; 3],
+        air_network_id: protocol::air_network_id(false),
+        block_network_ids_are_hashes: false,
+    });
+    stream
+        .submit(
+            1,
+            WorldEvent::LevelChunk(LevelChunkEvent {
+                dimension: 0,
+                x: 0,
+                z: 0,
+                mode: LevelChunkMode::LimitedRequests { highest: 0 },
+                payload: overworld_biome_payload(),
+            }),
+        )
+        .unwrap();
+    stream
+        .submit(
+            2,
+            WorldEvent::BlockUpdates(vec![protocol::BlockUpdateEvent {
+                dimension: 0,
+                position: [4, 2, 4],
+                layer: 0,
+                network_id: powder_snow,
+            }]),
+        )
+        .unwrap();
+    complete_world_stream_decodes(&mut stream);
+
+    let atmosphere = assets::RuntimeAtmosphereAssets::decode(
+        &assets::carriers::startup::test_carriers::synthetic_atmosphere_blob(),
+    )
+    .unwrap();
+    let mut app = App::new();
+    app.insert_resource(ClientWorld {
+        stream: Some(stream),
+        ..Default::default()
+    })
+    .insert_resource(collisions)
+    .insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
+        1,
+    )))
+    .init_resource::<render_scene::chunk::capacity::ChunkArenaCapacityHint>()
+    .init_resource::<CameraMediumState>()
+    .init_resource::<EnvironmentContext>()
+    .init_resource::<FogBindings>()
+    .insert_resource(render_scene::AtmosphereTextureAssets::new(
+        Arc::new(atmosphere),
+        [7; 32],
+    ))
+    .add_systems(Update, update_camera_medium);
+    let camera = app
+        .world_mut()
+        .spawn((FlyCamera::default(), Transform::default()))
+        .id();
+    let mut medium_at = |app: &mut App, position: [f32; 3]| {
+        app.world_mut()
+            .get_mut::<Transform>(camera)
+            .unwrap()
+            .translation = Vec3::from_array(position);
+        app.update();
+        app.world().resource::<CameraMediumState>().0
+    };
+
+    assert_eq!(
+        medium_at(&mut app, inside),
+        meshing::CameraMedium::PowderSnow
+    );
+    assert_eq!(
+        medium_at(&mut app, [4.5, 3.05, 4.5]),
+        meshing::CameraMedium::Air
+    );
+    app.world_mut()
+        .resource_mut::<client_state::PlayerRuntime>()
+        .facts
+        .publish_player_game_mode(protocol::PlayerGameMode::Spectator);
+    assert_eq!(medium_at(&mut app, inside), meshing::CameraMedium::Air);
 }

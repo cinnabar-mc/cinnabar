@@ -539,12 +539,13 @@ fn eye_brightness((block, sky): (u8, u8)) -> [i32; 2] {
     [block, sky].map(|level| i32::from(level.min(MAX_LIGHT_LEVEL)) * EYE_BRIGHTNESS_PER_LEVEL)
 }
 
-/// Iris `isEyeInWater`: 0 air, 1 water, 2 lava.
+/// Iris `isEyeInWater`: 0 air, 1 water, 2 lava, 3 powder snow.
 fn eye_medium(medium: CameraMedium) -> i32 {
     match medium {
         CameraMedium::Air => 0,
         CameraMedium::Water => 1,
         CameraMedium::Lava => 2,
+        CameraMedium::PowderSnow => 3,
     }
 }
 
@@ -875,6 +876,7 @@ mod tests {
         assert_eq!(eye_medium(CameraMedium::Air), 0);
         assert_eq!(eye_medium(CameraMedium::Water), 1);
         assert_eq!(eye_medium(CameraMedium::Lava), 2);
+        assert_eq!(eye_medium(CameraMedium::PowderSnow), 3);
     }
 
     #[test]

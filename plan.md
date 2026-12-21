@@ -458,6 +458,9 @@ acceptance remain incomplete; see the [backend contract](crates/render/src/frame
   Each server fog stack replaces the last and draws its defined fog layers above the biome
   fog in send order, skipping unknown identifiers. Whether the game also clears that stack
   on a dimension change or respawn is unverified; it lasts until the next stack or session.
+  A camera inside powder snow uses that medium's distance fog, and freezing draws no screen
+  overlay. Still missing: a side-by-side comparison with the retail client, the blend between
+  media as the camera crosses a block boundary, near-plane sampling and spectators in lava.
   An experimental vanilla point light follows the local player body at one block above
   the feet, independent of camera perspective. Vanilla fragments convert source falloff
   into fractional block-light levels and sample the existing lightmap, preserving sky

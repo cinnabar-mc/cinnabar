@@ -295,7 +295,6 @@ pub fn update_screen_overlays(
 
     let mut active = [false; 4];
     let mut sky_hidden = false;
-    let mut freezing = 0.0;
     let mut pumpkin = false;
     let mut confusion_duration = None;
     if let Some(ui) = ui {
@@ -321,7 +320,6 @@ pub fn update_screen_overlays(
                 _ => {}
             }
         }
-        freezing = hud.freezing_strength();
         let helmet = ui.local_armor(player_runtime).helmet;
         pumpkin = stream
             .filter(|_| !helmet.is_empty())
@@ -352,7 +350,6 @@ pub fn update_screen_overlays(
         carved_pumpkin_worn: pumpkin,
         on_fire: facts.on_fire,
         spyglass_scoping: fov_inputs.spyglass_scoping,
-        freezing_strength: freezing,
         portal_progress: portal.value(),
         confusion_active: active[0],
         server_fade: server.fade_overlay(),

@@ -658,6 +658,58 @@ fn biome_specific_medium_takes_precedence_over_the_default_fog_layer() {
     assert_eq!(frame.fog_end(), 60.0);
 }
 #[test]
+fn powder_snow_keeps_the_built_in_fog_until_a_profile_replaces_it() {
+    let context = EnvironmentContext {
+        dimension: 0,
+        fog_biomes: None,
+        fog_registry_generation: None,
+        camera_profile: None,
+        camera_fog: None,
+        profile_route: None,
+        default_fog: None,
+        server_fog: Default::default(),
+        precipitation_sample_count: None,
+        camera_biome_identifier: Some("minecraft:plains".into()),
+        camera_biome_temperature: None,
+        render_distance_blocks: Some(256.0),
+    };
+    let derive = |fogs: &[FogProfile]| {
+        derive_profiled_atmosphere_frame(
+            WorldClock::default(),
+            WeatherState::default(),
+            0.0,
+            meshing::CameraMedium::PowderSnow,
+            &context,
+            &profiles(),
+            fogs,
+            Default::default(),
+            None,
+            0.0,
+        )
+        .0
+    };
+    let mut fogs = fog_profiles();
+    let built_in = derive(&fogs);
+    assert_eq!((built_in.fog_start(), built_in.fog_end()), (0.0, 2.0));
+
+    let default_fog = fogs
+        .iter_mut()
+        .find(|fog| fog.identifier.as_ref() == "minecraft:fog_default")
+        .unwrap();
+    let mut distances = default_fog.distances.to_vec();
+    distances.push(fog_distance(
+        FogMedium::PowderSnow,
+        FogDistanceMode::Fixed,
+        1.0,
+        5.0,
+        0x11_22_33,
+    ));
+    default_fog.distances = distances.into_boxed_slice();
+    let replaced = derive(&fogs);
+    assert_eq!((replaced.fog_start(), replaced.fog_end()), (1.0, 5.0));
+    assert_ne!(replaced.fog_color(), built_in.fog_color());
+}
+#[test]
 fn server_fog_draws_above_the_biome_fog_and_skips_unknown_and_missing_media() {
     let mut fogs = fog_profiles();
     fogs.push(FogProfile {
