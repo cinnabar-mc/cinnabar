@@ -247,7 +247,11 @@ pub(super) fn validate_effective(state: &Value, plan: &Plan) -> Result<(), Strin
     {
         return Err(format!(
             "effective extent, pacing, radius or GPU does not satisfy the benchmark plan: window={} video={} pacing={} render_distance_blocks={} gpu={}",
-            state["window"], state["video"], state["pacing"], state["render_distance_blocks"], state["gpu"]
+            state["window"],
+            state["video"],
+            state["pacing"],
+            state["render_distance_blocks"],
+            state["gpu"]
         ));
     }
     Ok(())
