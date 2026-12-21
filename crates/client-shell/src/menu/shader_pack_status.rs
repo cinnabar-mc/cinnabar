@@ -218,9 +218,16 @@ mod tests {
         menu.sync_shader_pack_status(ready(None), &mut &mut runtime, Duration::ZERO);
         assert_eq!(runtime.hud().toasts().len(), before + 1);
         assert_eq!(menu.view().renderer_issue, None);
-        for reason in [REASON, "a different dimension failed"] {
+        let distinct_reason = "a different dimension failed";
+        for (reason, additional_toasts) in [
+            (REASON, 1),
+            (distinct_reason, 2),
+            (distinct_reason, 2),
+            (REASON, 2),
+            (distinct_reason, 2),
+        ] {
             menu.sync_shader_pack_status(failed(reason), &mut &mut runtime, Duration::ZERO);
-            assert_eq!(runtime.hud().toasts().len(), before + 1);
+            assert_eq!(runtime.hud().toasts().len(), before + additional_toasts);
             assert!(matches!(
                 menu.view().renderer_issue,
                 Some(PackIssue::Failure(message)) if message.contains(reason)

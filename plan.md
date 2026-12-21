@@ -2774,10 +2774,11 @@ Flathub submission remain incomplete.
   six packed-chunk sources plus three job, vertex-output and atlas-remap buffers.
   Shader packs cannot load on adapters limited to eight; reducing that requirement remains open.
   Shader-only world sampling, GPU pipeline creation and pack-folder discovery
-  are deferred until requested; a failed pack samples only the dimension its retry is keyed
-  on, the reload key acts only with a selected pack and never lists the pack folder, and pack
-  passes skip frames without a loaded pack or whose world is covered by the menu panorama or
-  an opaque screen; that backdrop stays native and unshaded, as Iris shades only the level.
+  are deferred until requested; a failed pack samples only the dimension to select its next
+  cached result or build. The reload key acts only with a selected pack and never lists the
+  pack folder. Pack passes skip frames without a loaded pack or whose world is covered by
+  the menu panorama or an opaque screen. That backdrop stays native and unshaded, as Iris
+  shades only the level.
   On desktop and Android, CPU translation runs in an owned child process
   with a 2 GiB Rust heap limit, a 60-second CPU and elapsed-time limit, and bounded input/output.
   Cancellation kills and reaps that child; parser crashes fail the selected pack. Option-menu
@@ -2804,9 +2805,9 @@ Flathub submission remain incomplete.
   toast counts built pipelines for a selection or reload. Dimension changes reuse GPU programs
   for previously built folders until the selection, options or reload revision changes. World
   transfers keep the last active dimension until the next world joins. New dimension folders
-  build in the background and update the Shaders tab as they settle. Retired loads cancel
-  between GPU batches and between pipelines;
-  a superseded load is left to stop on its own, so the next selection starts at once. Atlas
+  build in the background and update the Shaders tab as they settle. Each distinct failure
+  raises one toast per selection or reload. Retired loads cancel between GPU batches and
+  between pipelines. A superseded load is left to stop on its own, so the next selection starts at once. Atlas
   builds cancel between source, pixel and upload stages, and one cancelled build retires before its
   replacement starts. Trusted helper shaders and their pipeline cache are created only when requested,
   then released after Off. Lifecycle conditions skip shader-pack system bodies in the main,

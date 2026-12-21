@@ -105,6 +105,8 @@ type MainWorldGpu<'w> = (
     Option<Res<'w, RenderAdapter>>,
 );
 
+/// Keeps the shown pack drawing while it reloads or another dimension builds. Each worker
+/// captures the current vanilla textures for its pack's `minecraft:` references at launch.
 #[expect(
     clippy::too_many_arguments,
     reason = "a Bevy system reading each resource the load starts from and publishes to"

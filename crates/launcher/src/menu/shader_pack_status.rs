@@ -3,7 +3,7 @@
 //! explains itself in the Shaders tab. Callers pass the render host's load state and
 //! their monotonic clock each frame; each state change raises at most one toast.
 
-use std::{fmt::Write, time::Duration};
+use std::{collections::BTreeSet, fmt::Write, time::Duration};
 
 /// Feedback for the selected pack, distinguishing a usable pack from a failed load.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,7 +78,7 @@ pub enum PackToast {
 #[derive(Debug, Default)]
 pub struct PackNotices {
     seen: Seen,
-    reported_failure: bool,
+    reported_failures: BTreeSet<String>,
     /// The load in progress: when its toast may stand and the progress it last showed.
     loading: Option<LoadingToast>,
 }
@@ -90,14 +90,17 @@ enum Seen {
     Idle,
     Loading(String),
     Ready(String),
-    Failed(String),
+    Failed {
+        pack: String,
+        reason: String,
+    },
 }
 
 impl Seen {
     fn pack(&self) -> Option<&str> {
         match self {
             Self::Idle => None,
-            Self::Loading(pack) | Self::Ready(pack) | Self::Failed(pack) => Some(pack),
+            Self::Loading(pack) | Self::Ready(pack) | Self::Failed { pack, .. } => Some(pack),
         }
     }
 
@@ -105,8 +108,14 @@ impl Seen {
         match (self, load) {
             (Self::Idle, PackLoad::Idle) => true,
             (Self::Loading(seen), PackLoad::Loading { pack, .. })
-            | (Self::Ready(seen), PackLoad::Ready { pack, .. })
-            | (Self::Failed(seen), PackLoad::Failed { pack, .. }) => seen == pack,
+            | (Self::Ready(seen), PackLoad::Ready { pack, .. }) => seen == pack,
+            (
+                Self::Failed {
+                    pack: seen,
+                    reason: seen_reason,
+                },
+                PackLoad::Failed { pack, reason },
+            ) => seen == pack && seen_reason == reason,
             _ => false,
         }
     }
@@ -116,7 +125,10 @@ impl Seen {
             PackLoad::Idle => Self::Idle,
             PackLoad::Loading { pack, .. } => Self::Loading(pack.to_owned()),
             PackLoad::Ready { pack, .. } => Self::Ready(pack.to_owned()),
-            PackLoad::Failed { pack, .. } => Self::Failed(pack.to_owned()),
+            PackLoad::Failed { pack, reason } => Self::Failed {
+                pack: pack.to_owned(),
+                reason: reason.to_owned(),
+            },
         }
     }
 }
@@ -150,7 +162,7 @@ impl PackNotices {
             let previous = std::mem::replace(&mut self.seen, Seen::of(load));
             let same_pack = previous.pack() == self.seen.pack();
             if !same_pack || matches!(load, PackLoad::Idle | PackLoad::Loading { .. }) {
-                self.reported_failure = false;
+                self.reported_failures.clear();
             }
             let standing = self
                 .loading
@@ -168,7 +180,7 @@ impl PackNotices {
                     });
                 }
                 PackLoad::Failed { pack, reason } => {
-                    if std::mem::replace(&mut self.reported_failure, true) {
+                    if !self.reported_failures.insert(reason.to_owned()) {
                         return None;
                     }
                     return Some(PackToast::Outcome {
