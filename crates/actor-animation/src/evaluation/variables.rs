@@ -279,7 +279,12 @@ impl MolangVariables {
     pub(crate) fn begin_effects(&mut self) -> EffectsCapture {
         let capture = EffectsCapture {
             enabled: self.capture_writes,
-            writes: std::mem::take(&mut self.buffers.writes),
+            writes: if self.capture_writes {
+                std::mem::take(&mut self.buffers.writes)
+            } else {
+                self.buffers.writes.clear();
+                Vec::new()
+            },
             random_draws: self.random_draws,
             random: self.random,
         };
@@ -324,8 +329,11 @@ impl MolangVariables {
             for (target, bits) in writes.iter_mut().zip(&self.buffers.writes) {
                 *target |= bits;
             }
+            self.buffers.writes = writes;
+        } else {
+            // The outermost capture can keep its bitmap for the next changing script.
+            self.buffers.writes.clear();
         }
-        self.buffers.writes = writes;
         self.capture_writes = capture.enabled;
     }
 

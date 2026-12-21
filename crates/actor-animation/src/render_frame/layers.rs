@@ -319,24 +319,29 @@ impl ActorAnimationStore {
         let camera_resample = state.samples_camera_poses && camera_inputs_changed;
         let isolated_motion = frame.motion_poses.is_some()
             && (motion_changed || body_swing_changed || camera_resample);
-        let (mut variables, held_item_scale, prepared_clips) = if let Request::Exact(stamp) =
-            request
+        let exact = if let Request::Exact(stamp) = request
             && cache::enabled()
-            && frame.samples_camera_poses
-            && pose_inputs_changed
-            && !isolated_motion
-            && !motion_changed
-            && swing.is_none()
             && !state.pack
-            && !state.complete_spear_variables
             && !context.is_local
             && !context.is_local_player
             && !context.is_local_first_person
             && context.attachable.is_none()
             && matches!(actor.kind(), ActorKind::Player { .. })
         {
+            Some((stamp, rig_revision))
+        } else {
+            None
+        };
+        let (mut variables, held_item_scale, prepared_clips) = if let Some(stamp) = exact
+            && frame.samples_camera_poses
+            && pose_inputs_changed
+            && !isolated_motion
+            && !motion_changed
+            && swing.is_none()
+            && !state.complete_spear_variables
+        {
             let Ok(setup) = prepared.get_or_insert_with(Default::default).sample(
-                (stamp, rig_revision),
+                stamp,
                 &evaluator,
                 state,
                 frame,
@@ -366,12 +371,15 @@ impl ActorAnimationStore {
         let mut endpoints: Option<(MotionEndpoint<'_>, MotionEndpoint<'_>)> =
             if let Some([previous_context, current_context]) = endpoint_contexts.as_ref() {
                 let amount = actor.creeper_swell_amount(partial_tick);
+                let stamp = exact.filter(|_| !camera_resample);
                 let Ok(previous) = previous_motion.sample(
                     evaluation::Evaluator {
                         input: &previous_input,
                         ..evaluator
                     },
                     state,
+                    &variables,
+                    stamp,
                     (amount, swing),
                     camera_resample.then_some(previous_context),
                     false,
@@ -383,6 +391,8 @@ impl ActorAnimationStore {
                 let Ok(current) = frame.motion.sample(
                     evaluator,
                     state,
+                    &variables,
+                    stamp,
                     (amount, swing),
                     camera_resample.then_some(current_context),
                     true,

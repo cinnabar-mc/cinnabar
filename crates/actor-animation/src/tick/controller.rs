@@ -37,6 +37,11 @@ impl Default for ControllerJournal {
 }
 
 impl ControllerJournal {
+    /// Transition writes must be replayed even for controllers that are now inactive.
+    pub(crate) fn has_effects(&self) -> bool {
+        self.events.iter().any(|event| !event.effects.is_empty())
+    }
+
     pub(crate) fn new(retain_states: bool) -> Self {
         Self {
             retain_states,

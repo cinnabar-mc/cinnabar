@@ -202,6 +202,186 @@ fn camera_pan_preserves_idle_animation_with_spear_inputs() {
 }
 
 #[test]
+fn blended_walk_and_attack_reuse_matching_pre_animation() {
+    exercise_attacks(walk_catalog(false), 1);
+}
+
+#[test]
+fn installed_attackers_match_full_replay_while_turning() {
+    if let Some(assets) = crate::test_support::installed_entity_assets("moving sword attacks") {
+        let (selections, full) = exercise_attacks(assets, 2);
+        assert!(
+            selections * 2 < full,
+            "replayed {selections} of {full} selections"
+        );
+    }
+}
+
+/// Make the walk clip depend on a swing gate and an optional additional weight.
+fn gated_walk(extra: &[MolangOp]) -> Arc<RuntimeEntityAssets> {
+    let mut compiled = player_clips("query.modified_distance_moved", false);
+    compiled.molang_symbols[2].identifier =
+        assets::entity::EngineVariable::AttackTime.name().into();
+    let mut symbols = compiled.molang_symbols.into_vec();
+    symbols.insert(
+        2,
+        MolangSymbol {
+            kind: MolangSymbolKind::Query,
+            identifier: "query.position".into(),
+        },
+    );
+    compiled.molang_symbols = symbols.into();
+    let mut ops = compiled.molang_ops.into_vec();
+    // The extra query sorts before all of this player's variables.
+    for op in &mut ops {
+        if let MolangOp::LoadVariable(symbol) | MolangOp::StoreVariable(symbol) = op {
+            *symbol += 1;
+        }
+    }
+    let first = ops.len();
+    ops.extend([
+        MolangOp::LoadVariable(3),
+        MolangOp::Push(crate::test_support::scalar(0.25)),
+        MolangOp::Greater,
+    ]);
+    ops.extend_from_slice(extra);
+    let mut expressions = compiled.molang_expressions.into_vec();
+    compiled.rig_animations[0].weight = Some(expressions.len() as u32);
+    expressions.push(CompiledMolangExpression {
+        first_op: first as u32,
+        op_count: (ops.len() - first) as u16,
+        max_stack: 2,
+    });
+    compiled.molang_ops = ops.into();
+    compiled.molang_expressions = expressions.into();
+    let assets = RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap();
+    Arc::new(assets)
+}
+
+#[test]
+fn moving_clip_gates_keep_each_use_of_the_swing_timer() {
+    // Changes above the threshold still affect the weight on the second path.
+    let selections = [&[][..], &[MolangOp::LoadVariable(3), MolangOp::Multiply]].map(|ops| {
+        let (actual, full) = exercise_attacks(gated_walk(ops), 1);
+        assert!(full > 0);
+        actual
+    });
+    assert!(
+        selections[0] < selections[1],
+        "selection counts {selections:?}"
+    );
+}
+
+#[test]
+fn moving_clips_refresh_position_queries_when_the_snapshot_changes_within_a_tick() {
+    let mut store = ActorAnimationStore::with_assets(gated_walk(&[
+        MolangOp::Push(crate::test_support::scalar(1.0)),
+        MolangOp::CallQuery(assets::MolangCall {
+            symbol: 2,
+            arguments: 1,
+        }),
+        MolangOp::Multiply,
+    ]));
+    let mut actors = HashMap::from([(2, player(2))]);
+    store.insert(1, 0, &actors[&2]);
+    store.start_swing(2, 6, 6);
+    for _ in 0..4 {
+        let actor = actors.get_mut(&2).unwrap();
+        actor.previous_position = actor.position;
+        actor.position[0] += 0.17;
+        store.advance_tick(&actors, None, None, true, false, |_| {
+            ActorTickContext::default()
+        });
+    }
+    let sample = |actors, stamp, alpha| {
+        let snapshots = Snapshots(actors, stamp);
+        let mut frame = ActorRenderFrame::new(&store, &snapshots, [0.; 2], CAMERA_POSITION, alpha);
+        frame.sample_ordered(&[2]);
+        frame.cached_layers(2).unwrap().render.to_vec()
+    };
+    sample(&actors, 1, 0.6);
+    clips::take_replays();
+    sample(&actors, 1, 0.7);
+    assert_eq!(clips::take_replays(), 0);
+    let mut changed = actors.clone();
+    changed.get_mut(&2).unwrap().status.network_position_offset = 1.0;
+    let updated = sample(&changed, 2, 0.8);
+    assert!(clips::take_replays() > 0);
+    assert_eq!(updated, cache::uncached(|| sample(&changed, 2, 0.8)));
+    assert_ne!(updated, cache::uncached(|| sample(&actors, 1, 0.8)));
+}
+
+/// Compare both pose endpoints during stride changes, swing wraps and camera movement.
+fn exercise_attacks(assets: Arc<RuntimeEntityAssets>, max_runs: usize) -> (usize, usize) {
+    let mut store = ActorAnimationStore::with_assets(Arc::clone(&assets));
+    let mut actors = HashMap::from([(2, player(2))]);
+    store.insert(1, 0, &actors[&2]);
+    let (mut runs, mut references, mut allocations, mut samples) = (0, 0, 0, 0);
+    let (mut selections, mut full_selections) = (0, 0);
+    for tick in 0..12 {
+        let actor = actors.get_mut(&2).unwrap();
+        actor.previous_position = actor.position;
+        actor.position[0] += 0.17;
+        actor.yaw += 7.;
+        actor.head_yaw = actor.yaw + 20.;
+        if tick % 2 == 0 {
+            store.start_swing(2, 6, 6);
+        }
+        store.advance_tick(&actors, None, None, true, false, |_| ActorTickContext {
+            main_hand: Some("minecraft:diamond_sword".into()),
+            ..Default::default()
+        });
+        let binding = store.rigs.values().next().unwrap().rig_binding;
+        let script = assets.rig_bindings()[binding].pre_animation.unwrap() as usize;
+        let snapshots = Snapshots(&actors, tick);
+        let sample = |alpha: f32| {
+            let mut frame = ActorRenderFrame::new(
+                &store,
+                &snapshots,
+                [alpha, 30. * alpha],
+                CAMERA_POSITION,
+                alpha,
+            );
+            frame.sample_ordered(&[2]);
+            let layers = frame.cached_layers(2).unwrap();
+            (
+                layers.render.to_vec(),
+                layers.visibility,
+                layers.held_item_scale,
+                layers.head_rotation,
+            )
+        };
+        for alpha in [0.1, 0.25, 0.5, 0.75, 0.95, 0.4] {
+            evaluation::take_expression_work();
+            clips::take_replays();
+            let (actual, alloc) = test_alloc::measure(|| sample(alpha));
+            selections += clips::take_replays();
+            let work = evaluation::take_expression_work();
+            let expected = cache::uncached(|| sample(alpha));
+            full_selections += clips::take_replays();
+            let baseline = evaluation::take_expression_work();
+            assert_eq!(actual, expected, "tick {tick}, alpha {alpha}");
+            if tick > 1 {
+                runs += work.get(script).copied().unwrap_or(0);
+                references += baseline[script];
+                samples += 1;
+                allocations += alloc.calls;
+            }
+        }
+    }
+    eprintln!(
+        "attack samples {samples}, pre-animation runs {runs} of {references}, heap calls {allocations}, clip selections {selections} of {full_selections}"
+    );
+    assert_eq!(store.frame_fallbacks(), 0);
+    assert_eq!(references, 3 * samples);
+    assert!(
+        runs <= max_runs * samples,
+        "repeated {runs} setups across {samples} frames"
+    );
+    (selections, full_selections)
+}
+
+#[test]
 fn installed_idle_player_reuses_setup_but_samples_each_pose() {
     let Some(assets) = crate::test_support::installed_entity_assets("idle player setup") else {
         return;

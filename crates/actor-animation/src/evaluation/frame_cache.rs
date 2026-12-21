@@ -95,6 +95,127 @@ pub(crate) fn take_index_lookups() -> usize {
     INDEX_LOOKUPS.with(|lookups| lookups.replace(0))
 }
 
+impl MolangVariables {
+    /// Marks the first expression of the upcoming controller traversal.
+    pub(crate) fn invocation_count(&self) -> Option<usize> {
+        Some(self.frame.as_ref()?.cache.as_ref()?.next)
+    }
+
+    /// Derives dependencies from every program the frozen endpoint just selected.
+    /// A program with live queries or side effects must run on every presentation.
+    pub(crate) fn clip_inputs(
+        &self,
+        start: usize,
+        evaluator: &Evaluator<'_>,
+        budget: &EvalBudget<'_>,
+    ) -> Option<ClipInputs> {
+        let cache = self.frame.as_ref()?.cache.as_ref()?;
+        let mut left = budget.work_left;
+        let mut inputs = Vec::new();
+        for &slot in cache.order.get(start..cache.next)? {
+            let index = cache.programs[slot].0;
+            let expression = evaluator.assets.molang_expressions().get(index)?;
+            left = left.checked_sub(usize::from(expression.op_count))?;
+            let first = expression.first_op as usize;
+            let ops = evaluator
+                .assets
+                .molang_ops()
+                .get(first..first + usize::from(expression.op_count))?;
+            for (pc, op) in ops.iter().enumerate() {
+                let query = match op {
+                    MolangOp::LoadQuery(symbol) => *symbol,
+                    MolangOp::CallQuery(call) => call.symbol,
+                    MolangOp::LoadVariable(symbol) => {
+                        let slot = evaluator.layout.variable_slot(*symbol)?;
+                        inputs.push(ClipInput {
+                            slot,
+                            value: self.variable(slot),
+                            comparison: observed::comparison(&ops[pc + 1..]),
+                        });
+                        continue;
+                    }
+                    MolangOp::StoreVariable(_)
+                    | MolangOp::Coalesce(_)
+                    | MolangOp::ForEachStart(_)
+                    | MolangOp::ForEachNext(_)
+                    | MolangOp::Arrow(_) => return None,
+                    MolangOp::Call(function) if function.is_random() => return None,
+                    _ => continue,
+                };
+                if evaluator
+                    .assets
+                    .molang_query_binding(query)?
+                    .descriptor()
+                    .sampling
+                    != assets::MolangQuerySampling::Tick
+                {
+                    return None;
+                }
+            }
+        }
+        Some(ClipInputs(inputs))
+    }
+
+    /// Borrows the live frame's pre-animation writes only if this endpoint observes
+    /// the same branch, inherited variables, queries and random stream.
+    pub(crate) fn matching_setup(
+        &self,
+        script: usize,
+        evaluator: &Evaluator<'_>,
+        variables: &MolangVariables,
+        budget: &EvalBudget<'_>,
+    ) -> Option<&MolangEffects> {
+        if !crate::render_frame::cache::enabled() {
+            return None;
+        }
+        let cache = self.frame.as_ref()?.cache.as_ref()?;
+        let calls = &cache.programs[*cache.slots.get(&script)?].1;
+        // A program shared with another setup expression can have multiple invocations.
+        if calls.cursor != 1 {
+            return None;
+        }
+        let result = &calls.entries[0];
+        if result.this != 0.0_f32.to_bits() || result.value.is_none() {
+            return None;
+        }
+        let observed = result.observed.as_ref()?;
+        let mut left = budget.work_left;
+        observed
+            .inputs
+            .matches(evaluator, variables, &mut left)?
+            .then_some(&observed.effects)
+    }
+}
+
+#[derive(Debug)]
+struct ClipInput {
+    slot: usize,
+    value: Option<MolangValue>,
+    comparison: Option<(MolangOp, f32)>,
+}
+
+/// Variables consumed by a side-effect-free clip selection at one frozen endpoint.
+#[derive(Debug)]
+pub(crate) struct ClipInputs(Vec<ClipInput>);
+
+impl ClipInputs {
+    /// Preserve every use, since a raw read may coexist with a threshold test.
+    pub(crate) fn matches(&self, variables: &MolangVariables, budget: &EvalBudget<'_>) -> bool {
+        self.0.len() <= budget.work_left
+            && self.0.iter().all(|input| {
+                let value = variables.variable(input.slot);
+                if let Some((op, rhs)) = &input.comparison {
+                    let compare = |v: Option<&MolangValue>| {
+                        arithmetic(op, v.map_or(0., MolangValue::number), *rhs)
+                    };
+                    compare(input.value.as_ref()) == compare(value.as_ref())
+                } else {
+                    observed::same_value(input.value.as_ref(), value.as_ref())
+                }
+            })
+    }
+}
+
 impl Expressions {
     /// Derives the guards for the prefix executed on this lease. Repeated impure
     /// expressions can borrow another occurrence's journal, so leave those on replay.

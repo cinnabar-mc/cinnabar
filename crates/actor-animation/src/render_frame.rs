@@ -338,8 +338,8 @@ pub(super) struct FrameState {
 #[derive(Debug, Default)]
 pub(crate) struct FrameSamplingCache {
     variables: evaluation::variables::frame::FrameVariables,
-    previous: evaluation::variables::frame::FrameVariables,
-    current: evaluation::variables::frame::FrameVariables,
+    previous: motion_endpoint::Scratch,
+    current: motion_endpoint::Scratch,
     layers: render::cache::RenderCache,
     compositions: composition::Compositions,
     prepared: Option<Box<prepared::Setup>>,

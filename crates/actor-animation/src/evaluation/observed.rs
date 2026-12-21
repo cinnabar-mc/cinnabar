@@ -5,9 +5,22 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Debug)]
 struct QueryRead {
     symbol: u32,
-    arguments: Box<[MolangValue]>,
+    arguments: std::ops::Range<usize>,
     value: MolangValue,
     comparison: Option<(MolangOp, f32)>,
+}
+
+/// A comparison absorbs changes in the numeric input until its truth value changes.
+pub(super) fn comparison(following: &[MolangOp]) -> Option<(MolangOp, f32)> {
+    match following {
+        [
+            MolangOp::Push(constant),
+            op
+            @ (MolangOp::Less | MolangOp::LessEqual | MolangOp::Greater | MolangOp::GreaterEqual),
+            ..,
+        ] => Some((*op, constant.get())),
+        _ => None,
+    }
 }
 
 impl QueryRead {
@@ -76,6 +89,8 @@ pub(crate) struct ObservedInputs {
     undo: Vec<(Place, Option<MolangValue>)>,
     temporary_checkpoint: usize,
     queries: Vec<QueryRead>,
+    /// Arguments for all executed calls share one reusable buffer per recording.
+    arguments: Vec<MolangValue>,
     random: u64,
 }
 
@@ -88,6 +103,7 @@ impl ObservedInputs {
             undo: Vec::new(),
             temporary_checkpoint: variables.temporary_checkpoint(),
             queries: Vec::new(),
+            arguments: Vec::new(),
             random: variables.random_state(),
         }
     }
@@ -97,6 +113,7 @@ impl ObservedInputs {
         self.written = None;
         self.variables.clear();
         self.queries.clear();
+        self.arguments.clear();
         self.random = variables.random_state();
     }
 
@@ -122,7 +139,8 @@ impl ObservedInputs {
         }
         for read in &self.queries {
             charge(operations_left, 1 + read.arguments.len())?;
-            if !read.matches(evaluator.query(read.symbol, &read.arguments)) {
+            if !read.matches(evaluator.query(read.symbol, &self.arguments[read.arguments.clone()]))
+            {
                 return Some(false);
             }
         }
@@ -133,11 +151,8 @@ impl ObservedInputs {
     pub(crate) fn weight(&self) -> usize {
         1 + self.variables.len()
             + self.written.as_ref().map_or(0, BTreeSet::len)
-            + self
-                .queries
-                .iter()
-                .map(|read| 1 + read.arguments.len())
-                .sum::<usize>()
+            + self.queries.len()
+            + self.arguments.len()
     }
 
     /// Captures only inherited persistent slots read before this expression assigns them.
@@ -179,20 +194,16 @@ impl ObservedInputs {
         value: &MolangValue,
         following: &[MolangOp],
     ) {
-        let comparison = match following {
-            [
-                MolangOp::Push(constant),
-                op @ (MolangOp::Less
-                | MolangOp::LessEqual
-                | MolangOp::Greater
-                | MolangOp::GreaterEqual),
-                ..,
-            ] if self.written.is_none() => Some((*op, constant.get())),
-            _ => None,
+        let comparison = if self.written.is_none() {
+            comparison(following)
+        } else {
+            None
         };
+        let start = self.arguments.len();
+        self.arguments.extend_from_slice(arguments);
         self.queries.push(QueryRead {
             symbol,
-            arguments: arguments.into(),
+            arguments: start..self.arguments.len(),
             value: value.clone(),
             comparison,
         });
@@ -207,7 +218,7 @@ fn charge(operations_left: &mut usize, work: usize) -> Option<()> {
 }
 
 /// Exact input identity distinguishes signed zero and retains stable NaN payloads.
-fn same_value(left: Option<&MolangValue>, right: Option<&MolangValue>) -> bool {
+pub(super) fn same_value(left: Option<&MolangValue>, right: Option<&MolangValue>) -> bool {
     match (left, right) {
         (Some(MolangValue::Number(left)), Some(MolangValue::Number(right))) => {
             left.to_bits() == right.to_bits()

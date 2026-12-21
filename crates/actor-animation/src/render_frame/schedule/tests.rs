@@ -360,13 +360,16 @@ fn every_expression_budget_boundary_and_parallel_reservation_matches_serial() {
                 let budget = (boundary * MAX_MOLANG_OPS_PER_ACTOR_FRAME)
                     .checked_add_signed(delta)
                     .unwrap();
-                let (serial, actors) = crowd(64, 2000);
-                let (parallel, _) = crowd(64, 2000);
+                // Reach the budget tail even when both endpoints reuse the live script.
+                const PADDING: usize = 2000;
+                let count = 64.max((budget / PADDING + 1) as u64);
+                let (serial, actors) = crowd(count, PADDING);
+                let (parallel, _) = crowd(count, PADDING);
                 compare(
                     &serial,
                     &parallel,
                     &actors,
-                    &(1..=64).rev().collect::<Vec<_>>(),
+                    &(1..=count).rev().collect::<Vec<_>>(),
                     0.37,
                     budget,
                 );
