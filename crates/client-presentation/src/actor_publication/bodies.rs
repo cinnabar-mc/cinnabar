@@ -29,6 +29,7 @@ pub(super) struct PoseView {
 
 /// Retained pose conversions and skin registration used while sampling bodies.
 pub(super) struct BodyCaches<'a> {
+    pub profiler: Option<&'a RuntimeStageProfiler>,
     pub coverage: &'a [u64],
     pub poses: &'a mut PoseConversions,
     pub java_poses: &'a mut java::PoseScratch,
@@ -105,6 +106,7 @@ pub(super) fn sample<'a>(
         cull_view,
     ) = view;
     let BodyCaches {
+        profiler,
         coverage,
         poses,
         java_poses,
@@ -186,6 +188,7 @@ pub(super) fn sample<'a>(
                             new_geometries,
                             &mut remote_skin_layers,
                             &mut remotes,
+                            profiler,
                         );
                     };
                     if !batch_body {
@@ -357,6 +360,11 @@ pub(super) fn sample<'a>(
                         pending.push(parallel::RemoteBody {
                             rig,
                             actor,
+                            stream: equipment.as_ref().map(|_| stream),
+                            view: cull_view.as_ref(),
+                            items: equipment
+                                .as_deref_mut()
+                                .and_then(|runtime| runtime.sampled_items.remove(&runtime_id)),
                             presentation,
                             endpoints: poses
                                 .sampled_endpoints(rig.actor.runtime_id)
@@ -417,11 +425,16 @@ pub(super) fn sample<'a>(
                     combat_visuals,
                     poses,
                     skin_rigs,
-                    equipment,
+                    equipment.as_deref_mut(),
                     new_geometries,
                     &mut remote_skin_layers,
                     &mut remotes,
+                    profiler,
                 );
+                // Drop unused storage when actors leave the sampled set.
+                if let Some(runtime) = equipment {
+                    runtime.sampled_items.retain(|_, slot| slot.is_some());
+                }
                 (
                     local_runtime_id,
                     stream.authority().actor_session_id(),

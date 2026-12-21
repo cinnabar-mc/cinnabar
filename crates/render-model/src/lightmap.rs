@@ -6,6 +6,8 @@
 pub struct LightmapUniform {
     pub raw: [[f32; 4]; 256],
     pub native: [[f32; 4]; 256],
+    /// Byte-table samples at the actors' half-texel offset, indexed by sky then block.
+    pub actor: [[f32; 4]; 256],
 }
 
 impl LightmapUniform {
@@ -18,7 +20,17 @@ impl LightmapUniform {
             }
             quantized
         });
-        Self { raw, native }
+        // Actor UVs are integer levels divided by 16. Clamp each axis independently
+        // and preserve the horizontal-then-vertical mix of the native sampler.
+        let actor = std::array::from_fn(|i| {
+            let left = i - usize::from(i % 16 != 0);
+            let row = if i >= 16 { 16 } else { 0 };
+            std::array::from_fn(|c| {
+                let pair = |offset: usize| (native[left - offset][c] + native[i - offset][c]) * 0.5;
+                (pair(row) + pair(0)) * 0.5
+            })
+        });
+        Self { raw, native, actor }
     }
 }
 

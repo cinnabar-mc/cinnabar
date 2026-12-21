@@ -20,6 +20,57 @@ pub(crate) fn profiler(
         .with_thread_cpu_clock(diagnostics::thread_cpu::thread_cpu_time)
 }
 
+/// Measures elapsed intervals in the existing update order, including any other systems
+/// scheduled between those boundaries. Profiling must not add command flushes.
+pub(crate) fn install_gameplay_spans(app: &mut App) {
+    use crate::runtime::{
+        network::advance_actor_motion,
+        world::{drain_committed_ui_before_authority, reconcile_world_stream_before_physics},
+    };
+    use client_state::ClientFrameSet as Frame;
+    use render_scene::{RuntimeStage as Stage, begin_stage_span as begin, end_stage_span as end};
+
+    const INPUT: usize = Stage::FrameUiInput as usize;
+    const PHYSICS: usize = Stage::FramePhysics as usize;
+    const MOTION: usize = Stage::FrameMotion as usize;
+    const CAMERA: usize = Stage::FrameCamera as usize;
+    const INTERACTION: usize = Stage::FrameInteraction as usize;
+    const SEND: usize = Stage::FrameNetworkSend as usize;
+
+    app.add_systems(
+        Update,
+        (
+            begin::<INPUT>
+                .after_ignore_deferred(reconcile_world_stream_before_physics)
+                .before_ignore_deferred(drain_committed_ui_before_authority)
+                .before_ignore_deferred(Frame::UiAuthority),
+            (end::<INPUT>, begin::<PHYSICS>)
+                .chain_ignore_deferred()
+                .after_ignore_deferred(Frame::SemanticFinalize)
+                .before_ignore_deferred(Frame::Physics),
+            (end::<PHYSICS>, begin::<MOTION>)
+                .chain_ignore_deferred()
+                .after_ignore_deferred(Frame::Physics)
+                .before_ignore_deferred(advance_actor_motion),
+            (end::<MOTION>, begin::<CAMERA>)
+                .chain_ignore_deferred()
+                .after_ignore_deferred(advance_actor_motion)
+                .before_ignore_deferred(Frame::Camera),
+            (end::<CAMERA>, begin::<INTERACTION>)
+                .chain_ignore_deferred()
+                .after_ignore_deferred(Frame::Camera)
+                .before_ignore_deferred(Frame::Interaction),
+            (end::<INTERACTION>, begin::<SEND>)
+                .chain_ignore_deferred()
+                .after_ignore_deferred(Frame::Interaction)
+                .before_ignore_deferred(Frame::NetworkSend),
+            end::<SEND>
+                .after_ignore_deferred(Frame::NetworkSend)
+                .before_ignore_deferred(Frame::WorldPublication),
+        ),
+    );
+}
+
 /// Feeds slow-frame thresholds the primary window's monitor interval, or a slower frame cap.
 pub(crate) fn track_frame_interval(
     profiler: Res<RuntimeStageProfiler>,
@@ -111,6 +162,32 @@ pub(crate) fn run(app: &mut App) -> AppExit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each boundary closes exactly once per update, even with no game world loaded.
+    #[test]
+    fn gameplay_intervals_survive_an_empty_frame() {
+        use render_scene::{RuntimeStage as Stage, RuntimeStageSpans};
+        let mut app = App::new();
+        let profiler = RuntimeStageProfiler::new(true);
+        app.insert_resource(profiler.clone())
+            .init_resource::<RuntimeStageSpans>();
+        crate::game_frame::configure_client_frame_schedule(&mut app);
+        install_gameplay_spans(&mut app);
+        for _ in 0..2 {
+            app.update();
+            let stats = profiler.take_snapshot_if_due(Duration::ZERO).unwrap();
+            for stage in [
+                Stage::FrameUiInput,
+                Stage::FramePhysics,
+                Stage::FrameMotion,
+                Stage::FrameCamera,
+                Stage::FrameInteraction,
+                Stage::FrameNetworkSend,
+            ] {
+                assert_eq!(stats.samples[stage as usize].count, 1, "{stage:?}");
+            }
+        }
+    }
 
     /// Native teardown must finish export before the runner returns, without an exit message.
     #[test]

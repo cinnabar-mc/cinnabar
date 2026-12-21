@@ -1,5 +1,6 @@
 //! Samples ordinary remote bodies between ordered admission-budget barriers.
 use super::*;
+use crate::presentation::equipment::ActorEquipmentInput;
 
 /// Prepares adjacent mandatory scale samples before the first player's bounds are tested.
 /// The caller has already drained pending body work. Stop at any candidate whose sample
@@ -29,6 +30,9 @@ pub(super) fn sample_scales<'a>(
 pub(super) struct RemoteBody<'a> {
     pub rig: actor_animation::ActorRigSnapshot<'a>,
     pub actor: &'a client_world::ActorSnapshot,
+    pub stream: Option<&'a WorldStream>,
+    pub view: Option<&'a ActorCullView>,
+    pub items: Option<Box<Option<ActorEquipmentInput>>>,
     pub presentation: ActorRigPresentation,
     pub endpoints: crate::presentation::actors::SampledEndpoints,
     pub skin: Option<Arc<[actor_animation::SkinRenderLayer]>>,
@@ -45,6 +49,14 @@ impl actor_animation::FrameBody for RemoteBody<'_> {
             &mut self.presentation,
             Some(&mut self.endpoints),
         );
+        if let Some(stream) = self.stream {
+            equipment_layers::sample_remote_items(
+                stream,
+                &self.presentation.submission,
+                self.view,
+                &mut self.items,
+            );
+        }
     }
 }
 
@@ -79,6 +91,7 @@ pub(super) fn publish(
     new_geometries: &mut Vec<render_model::ActorRigGeometry>,
     remote_skin_layers: &mut RemoteSkinLayers,
     remotes: &mut Vec<ActorRigPresentation>,
+    profiler: Option<&RuntimeStageProfiler>,
 ) {
     if pending.is_empty() {
         return;
@@ -86,6 +99,7 @@ pub(super) fn publish(
     let Some(frame) = frame else {
         return;
     };
+    let poses_timer = profiler.map(|p| p.time(RuntimeStage::ActorRemotePoses));
     // Share the selected body sample with all equipment and layer readers this frame.
     static MODE: std::sync::LazyLock<CrowdMode> = std::sync::LazyLock::new(|| {
         CrowdMode::from_setting(std::env::var("CINNABAR_CROWD_MODE").as_deref().ok())
@@ -100,12 +114,17 @@ pub(super) fn publish(
             frame.sample_bodies(pending);
         }
     }
+    drop(poses_timer);
+    let _admission = profiler.map(|p| p.time(RuntimeStage::ActorRemoteAdmission));
     for RemoteBody {
         rig,
         actor,
         mut presentation,
         endpoints,
         skin,
+        items,
+        stream: _,
+        view: _,
     } in pending.drain(..)
     {
         if let Some(slot) = poses.sampled_endpoints(rig.actor.runtime_id) {
@@ -123,6 +142,11 @@ pub(super) fn publish(
         }
         if !admission_rig.skin_layers.is_empty() {
             remote_skin_layers.insert(rig.actor.runtime_id, skin);
+        }
+        if let (Some(equipment), Some(items)) = (equipment.as_deref_mut(), items)
+            && items.is_some()
+        {
+            equipment.sampled_items.insert(rig.actor.runtime_id, items);
         }
         preparation::register_player_skin(
             &mut presentation,

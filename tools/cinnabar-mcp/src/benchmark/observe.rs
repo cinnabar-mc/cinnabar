@@ -56,10 +56,39 @@ pub(super) fn hardware() -> Result<Value, String> {
                 .map_err(|e| e.to_string())?;
             (name, kib * 1024)
         }
-        _ => return Err("benchmark host probes currently require Linux or macOS".into()),
+        "windows" => {
+            let query = |expression: &str| {
+                probe(
+                    "powershell",
+                    &["-NoProfile", "-NonInteractive", "-Command", expression],
+                )
+            };
+            (
+                query("(Get-CimInstance Win32_Processor | Select-Object -First 1).Name")?,
+                query("(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory")?
+                    .parse::<u64>()
+                    .map_err(|e| e.to_string())?,
+            )
+        }
+        _ => {
+            return Err("benchmark host probes currently require Linux, macOS or Windows".into());
+        }
+    };
+    let os_version = if os == "windows" {
+        probe(
+            "powershell",
+            &[
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "[System.Environment]::OSVersion.VersionString",
+            ],
+        )?
+    } else {
+        probe("uname", &["-srv"])?
     };
     Ok(
-        json!({"os": os, "os_version": probe("uname", &["-srv"])? , "arch": std::env::consts::ARCH,
+        json!({"os": os, "os_version": os_version, "arch": std::env::consts::ARCH,
         "cpu": {"name": cpu, "logical_cores": thread::available_parallelism().map_err(|e| e.to_string())?.get()}, "ram_mb": ram_bytes as f64 / 1048576.}),
     )
 }

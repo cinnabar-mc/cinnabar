@@ -462,3 +462,55 @@ fn a_returning_rig_accumulates_frame_time_once() {
         "warm-up advanced {previous} ticks"
     );
 }
+
+/// Every rig keeps its final pass's context for presentation queries, including a returning rig
+/// whose warm-up first records the shortened previous-tick interval.
+#[test]
+fn rigs_retain_their_final_tick_context() {
+    let spawn = |runtime_id: u64, x: f32| {
+        let mut actor = super::super::tests::actor_with_metadata(HashMap::new());
+        actor.runtime_id = runtime_id;
+        actor.unique_id = runtime_id as i64;
+        actor.position = [x, 0.0, 0.0];
+        actor.previous_position = actor.position;
+        actor
+    };
+    let actors = HashMap::from([(1, spawn(1, 50.0)), (2, spawn(2, 0.0))]);
+    let mut store = ActorAnimationStore::with_assets(clock_assets(None));
+    for id in [1, 2] {
+        store.insert(1, 0, &actors[&id]);
+    }
+    let near = near_view();
+    let context = |tick: u64, actor: &TestActor| ActorTickContext {
+        animation_elapsed_ticks: (tick == 6).then_some(4),
+        main_hand: Some(Arc::from(format!("test:{tick}_{}", actor.runtime_id))),
+        main_hand_metadata: tick as u32,
+        ..ActorTickContext::default()
+    };
+    for tick in 0..7 {
+        let view = (2..6).contains(&tick).then_some(&near);
+        store.advance_tick(&actors, view, None, true, true, |actor| {
+            context(tick, actor)
+        });
+    }
+    for id in [1, 2] {
+        let expected = ActorTickContext {
+            animation_elapsed_ticks: Some(if id == 1 { 1 } else { 4 }),
+            ..context(6, &actors[&id])
+        };
+        assert_eq!(
+            format!(
+                "{:?}",
+                store
+                    .rigs
+                    .iter()
+                    .find(|(lifetime, _)| lifetime.runtime_id == id)
+                    .unwrap()
+                    .1
+                    .query_context
+            ),
+            format!("{expected:?}"),
+            "rig {id}"
+        );
+    }
+}

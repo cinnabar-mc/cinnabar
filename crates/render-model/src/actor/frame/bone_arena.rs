@@ -71,17 +71,30 @@ impl PoseMatrixCache {
         })
     }
 
-    /// Whether `pose` already has cached matrices for `geometry`. Only finite poses are ever
-    /// cached and an entry holds its pose allocation, so a hit proves every bone is finite.
-    pub(super) fn holds_finite(
-        &self,
-        pose: &Arc<[RenderBoneTransform]>,
+    /// Keeps a single arena until a draw actually needs interpolation. A mixed frame
+    /// materializes its identical prefix once. Bases stay equal for both endpoints.
+    pub(super) fn append_endpoints(
+        &mut self,
+        previous_arena: &mut Vec<[[f32; 4]; 3]>,
+        current_arena: &mut Vec<[[f32; 4]; 3]>,
+        input: &super::ActorRigRenderInput,
         geometry: EntityRigId,
+        pivots: &Arc<[[f32; 3]]>,
     ) -> bool {
-        let key = (Arc::as_ptr(pose).cast::<u8>() as usize, geometry);
-        self.entries
-            .get(&key)
-            .is_some_and(|entry| Arc::ptr_eq(&entry.pose, pose))
+        let base = previous_arena.len();
+        if !self.append(previous_arena, &input.previous_bones, geometry, pivots) {
+            return false;
+        }
+        if Arc::ptr_eq(&input.previous_bones, &input.current_bones) {
+            if !current_arena.is_empty() {
+                current_arena.extend_from_slice(&previous_arena[base..]);
+            }
+            return true;
+        }
+        if current_arena.is_empty() {
+            current_arena.extend_from_slice(&previous_arena[..base]);
+        }
+        self.append(current_arena, &input.current_bones, geometry, pivots)
     }
 
     /// [`append_pose_matrices`] through the cache.

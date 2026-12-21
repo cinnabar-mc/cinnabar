@@ -133,6 +133,8 @@ pub struct EquipmentRuntime {
     external_armor: external_armor::ExternalArmor,
     armor_maps: BTreeMap<(u32, Box<str>), ArmorBoneMap>,
     meshes: BTreeMap<MeshKey, Option<EntityRigId>>,
+    /// One placement per resolved icon identifier, bounded by the installed catalogs.
+    plain_sprites: bevy::platform::collections::HashMap<Arc<str>, push::PlainSprite>,
     pending: Vec<ActorRigGeometry>,
     /// Worn head geometry and texture location per skull kind.
     skulls: BTreeMap<u8, (EntityRigId, ActorArtworkLocation)>,
@@ -161,6 +163,9 @@ pub struct EquipmentRuntime {
     attachment_poses: placement_cache::PlacementCache,
     /// Reused output storage for one actor, bounded by held and worn layer counts.
     layers: Vec<EquipmentPresentation>,
+    /// Samplers reuse only the empty allocations left by the last equipment pass.
+    pub(crate) sampled_items:
+        bevy::platform::collections::HashMap<u64, Box<Option<ActorEquipmentInput>>>,
     attachables: actor_animation::AttachablesRuntime,
     attachable_meshes: BTreeMap<AttachableMeshKey, EntityRigId>,
     /// Whether a worn geometry, by `(from_pack, geometry index)`, has texture meshes.
@@ -186,6 +191,8 @@ impl EquipmentRuntime {
 
     /// Releases memoized poses of layers no recent frame drew.
     pub fn begin_frame(&mut self) {
+        // An input not consumed last frame must never outlive that frame's snapshot.
+        self.sampled_items.retain(|_, slot| slot.is_none());
         self.poses.begin_frame();
         self.attachment_poses.retain(self.poses.frame);
     }
@@ -340,6 +347,7 @@ impl EquipmentRuntime {
             armor_geometry: BTreeMap::new(),
             armor_maps: BTreeMap::new(),
             meshes: BTreeMap::new(),
+            plain_sprites: Default::default(),
             use_overlays,
             base_item_use: Arc::clone(&item_use),
             item_use,
@@ -359,6 +367,7 @@ impl EquipmentRuntime {
             poses: PoseMemo::default(),
             attachment_poses: placement_cache::PlacementCache::default(),
             layers: Vec::new(),
+            sampled_items: Default::default(),
         };
         (runtime, artwork, geometries)
     }
@@ -852,9 +861,9 @@ impl PoseMemo {
         poses: [&[RenderBoneTransform]; 2],
     ) -> [Arc<[RenderBoneTransform]>; 2] {
         let key = (body.input.identity.runtime_id, layer);
-        let old = self.entries.get(&key).map(|entry| entry.0.clone());
+        let old = self.entries.get(&key).map(|entry| &entry.0);
         let shared = poses.map(|pose| {
-            old.iter()
+            old.into_iter()
                 .flatten()
                 .find(|known| ***known == *pose)
                 .map_or_else(|| Arc::from(pose), Arc::clone)

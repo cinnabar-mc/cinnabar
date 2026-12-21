@@ -277,6 +277,7 @@ fn poll_device(
     on_render_thread: Option<Res<FrameTailOnRenderThread>>,
     tail_submission: Option<Res<FrameSubmission>>,
     submitted_hooks: Res<FrameSubmitted>,
+    profiler: Option<Res<render_scene::RuntimeStageProfiler>>,
 ) {
     let tail = tail.filter(|_| on_render_thread.is_some());
     let mut pending = pending.map(ResMut::into_inner);
@@ -295,6 +296,7 @@ fn poll_device(
     let queue = queue.clone();
     let (device, frames, polls) = (device.wgpu_device().clone(), frames.clone(), polls.clone());
     let submitted_hooks = submitted_hooks.clone();
+    let profiler = profiler.filter(|p| p.enabled()).map(|p| p.for_frame());
     let poll = move || {
         #[cfg(feature = "tracy")]
         let _span = bevy::log::info_span!("render.device_poll").entered();
@@ -304,6 +306,9 @@ fn poll_device(
                 .unwrap_or_else(|| queue.submit([]))
         });
         submitted_hooks.notify();
+        let _poll = profiler
+            .as_ref()
+            .map(|p| p.time(render_scene::RuntimeStage::DevicePoll));
         if let Err(error) = frames.finish_frame(&device, submission) {
             warn!(?error, "could not poll the render device");
         }

@@ -78,6 +78,47 @@ fn obfuscated_runs_use_same_width_substitutions() {
 }
 
 #[test]
+fn animated_line_reuses_prefix_ink_and_matches_full_paint_after_layout_eviction() {
+    let font = coverage_font();
+    let mut layouts = TextLayoutCache::new(1, 1 << 20);
+    let mut atlas = NametagAtlas::default();
+    let text = Arc::from("§c§lABABAB§kAB§rA");
+    let pages = |page| font_page(&font, page);
+    atlas.line(&text, &font, &mut layouts, &pages).unwrap();
+    for seed in 1..12 {
+        measure_line("B", &font, &mut layouts).unwrap();
+        atlas.set_animation_seed(seed);
+        let reads = std::cell::Cell::new(0);
+        atlas
+            .line(&text, &font, &mut layouts, &|page| {
+                reads.set(reads.get() + 1);
+                pages(page)
+            })
+            .unwrap();
+        let measured = measure_line(&text, &font, &mut layouts).unwrap();
+        let reference = rasterize_line(
+            &measured,
+            &pages,
+            &atlas.palette,
+            ui::TextEffects {
+                obfuscation: atlas.obfuscation.as_ref(),
+                obfuscation_seed: seed,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            &*atlas.cells[atlas.lines[&text]].rgba8,
+            padded_pixels(&reference, measured.size)
+        );
+        assert_eq!(
+            reads.get(),
+            3,
+            "only the animated run and overlapping suffix need paint"
+        );
+    }
+}
+
+#[test]
 fn obfuscation_animates_in_place_without_churning_static_cells_or_layouts() {
     let font = coverage_font();
     let mut atlas = NametagAtlas::default();

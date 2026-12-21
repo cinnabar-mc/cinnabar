@@ -276,7 +276,7 @@ impl ActorAnimationStore {
                     if job.evaluates() && world_left > 0 {
                         job.outcome = Some(evaluate_job(job, catalogs.view(), &mut world_left));
                     }
-                    ledger.apply(job);
+                    ledger.apply_last(job);
                 }
                 next = end;
                 continue;
@@ -286,7 +286,7 @@ impl ActorAnimationStore {
                 if let Some(outcome) = &job.outcome {
                     world_left = world_left.saturating_sub(outcome.used);
                 }
-                ledger.apply(job);
+                ledger.apply_last(job);
             }
             next = end;
         }
@@ -674,7 +674,7 @@ fn evaluate_job(
         None,
     );
     if catalogs.exempt == Some(actor.runtime_id()) {
-        let ui_context = ActorTickContext {
+        let mut hud_context = ActorTickContext {
             is_local_first_person: false,
             is_in_ui: true,
             ..context.clone()
@@ -684,24 +684,20 @@ fn evaluate_job(
             layout,
             state,
             actor,
-            &ui_context,
+            &hud_context,
             catalogs.tick,
             &mut budget,
             !job.refresh_view,
         );
         // HUD paper dolls share the level view, unlike actors drawn inside a menu.
-        let paper_doll_context = ActorTickContext {
-            is_local_first_person: false,
-            is_in_ui: false,
-            is_paperdoll: true,
-            ..context.clone()
-        };
+        hud_context.is_in_ui = false;
+        hud_context.is_paperdoll = true;
         hud::evaluate(
             assets,
             layout,
             state,
             actor,
-            &paper_doll_context,
+            &hud_context,
             catalogs.tick,
             &mut budget,
             !job.refresh_view,
@@ -751,9 +747,22 @@ impl Ledger<'_> {
         self.starved.get_or_insert(lifetime);
     }
 
+    /// Settles a job whose context a later pass of this tick reads again.
     fn apply(&mut self, job: &mut TickJob<'_>) {
+        job.state.query_context.clone_from(&job.context);
+        self.settle(job);
+    }
+
+    /// Settles a job in its final pass, moving its context into the rig instead of copying it.
+    /// The job keeps the rig's previous context, which nothing reads afterwards.
+    fn apply_last(&mut self, job: &mut TickJob<'_>) {
+        self.settle(job);
+        std::mem::swap(&mut job.state.query_context, &mut job.context);
+    }
+
+    /// Advances the rig and store counters for one job; never reads `query_context`.
+    fn settle(&mut self, job: &mut TickJob<'_>) {
         let state = &mut *job.state;
-        state.query_context.clone_from(&job.context);
         match job.step {
             Step::Hold => {}
             Step::GeometryOnly => {

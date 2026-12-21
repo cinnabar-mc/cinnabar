@@ -27,6 +27,7 @@ impl NametagAtlas {
         if let Some((index, span)) = available {
             self.grow_shelf(index, height);
             let index = self.trim_shelf(index, height);
+            self.reserve_reclaimed_span(index);
             let shelf = &mut self.shelves[index];
             let x = shelf.free[span].start;
             shelf.free[span].start += width;
@@ -58,6 +59,20 @@ impl NametagAtlas {
             free: free_from(width),
         });
         Some((index, [0, y]))
+    }
+
+    /// A new occupant retires an empty candidate. Filling a hole on a shelf
+    /// that still has evictable ink changes its projected gaps, so replan it.
+    fn reserve_reclaimed_span(&mut self, shelf: usize) {
+        if let Some(candidates) = &mut self.reclamation
+            && let Ok(index) = candidates.binary_search_by_key(&shelf, |row| row.shelves.start)
+        {
+            if candidates[index].has_unused_lines {
+                self.reclamation = None;
+            } else {
+                candidates.remove(index);
+            }
+        }
     }
 
     /// Extends a shelf through empty rows or the unallocated tail without moving cached cells.
@@ -226,7 +241,21 @@ impl NametagAtlas {
             self.shelves[index].height = 0;
             self.shelves[index].free.clear();
         }
-        self.reclamation = None;
+        // A single-row eviction leaves every other row's plan intact. Keep
+        // wholly empty rows available for a later request spanning several rows.
+        if candidate.shelves.len() == 1 {
+            let candidates = self.reclamation.as_mut().expect("prepared reclamation");
+            let index = candidates
+                .binary_search_by_key(&shelf, |row| row.shelves.start)
+                .expect("selected row");
+            if candidate.retained_height == 0 {
+                candidates[index].has_unused_lines = false;
+            } else {
+                candidates.remove(index);
+            }
+        } else {
+            self.reclamation = None;
+        }
         self.exhausted = false;
         if removed_lines {
             self.published = None;

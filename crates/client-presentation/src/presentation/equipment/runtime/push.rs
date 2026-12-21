@@ -8,6 +8,25 @@ use {
     },
 };
 
+/// No catalog has a binding for this identifier. A rejected owner condition is
+/// never evidence that the next owner should also use the sprite.
+pub(super) struct PlainSprite {
+    metadata: u32,
+    grip: SpriteGrip,
+    layer: u8,
+    scale: u32,
+    draw: HandMesh,
+}
+
+/// Placement relative to the hand, before applying either endpoint of the owner's pose.
+#[derive(Clone, Copy)]
+struct HandMesh {
+    mesh: EntityRigId,
+    location: ActorArtworkLocation,
+    span: [f32; 2],
+    display: ItemDisplay,
+}
+
 impl EquipmentRuntime {
     /// Draws one admitted held definition, then uses the selected hand's ordinary mesh.
     #[allow(clippy::too_many_arguments)]
@@ -96,6 +115,36 @@ impl EquipmentRuntime {
         let display = self.held_sprite_display(item, layer == LAYER_OFF_HAND, scale, |runtime| {
             runtime.held_icon_dimensions(item)
         });
+        self.push_hand_mesh(
+            body,
+            item,
+            layer,
+            hand,
+            HandMesh {
+                mesh,
+                location,
+                span,
+                display,
+            },
+            layers,
+        );
+    }
+
+    /// Apply the owner's current hand poses, light and stack glint on every draw.
+    fn push_hand_mesh(
+        &mut self,
+        body: &ActorRigSubmission,
+        item: &WornItem,
+        layer: u8,
+        hand: usize,
+        HandMesh {
+            mesh,
+            location,
+            span,
+            display,
+        }: HandMesh,
+        layers: &mut Vec<EquipmentPresentation>,
+    ) {
         let (Some(previous), Some(current)) = (
             body.input.previous_bones.get(hand),
             body.input.current_bones.get(hand),
@@ -225,6 +274,8 @@ impl EquipmentRuntime {
         item: &WornItem,
         icon_fallback: bool,
     ) -> Option<(EntityRigId, ActorArtworkLocation, bool, [f32; 2])> {
+        #[cfg(test)]
+        super::tests::HELD_MESH_LOOKUPS.with(|count| count.set(count.get() + 1));
         use crate::session_artwork::{ItemArtwork, item_artwork};
         item_artwork(self, |runtime, source| {
             let (index, key, placement, location) = match source {
@@ -367,6 +418,18 @@ impl EquipmentRuntime {
         let Some(hand) = bone else {
             return;
         };
+        let sprite = override_display.is_none()
+            && item.kind == HeldKind::Sprite
+            && item.use_facts.held_placement == render_api::HeldItemPlacement::Retail;
+        if sprite
+            && let Some(cached) = self.plain_sprites.get(&item.identifier)
+            && cached.layer == layer
+            && cached.metadata == item.metadata
+            && cached.grip == SpriteGrip::from(item.grip)
+            && cached.scale == scale.to_bits()
+        {
+            return self.push_hand_mesh(body, item, layer, hand, cached.draw, layers);
+        }
         let Some((mesh, location, block, span)) = self.held_mesh(item, override_display.is_none())
         else {
             return;
@@ -384,24 +447,34 @@ impl EquipmentRuntime {
                 display
             }
         };
-        let (Some(previous), Some(current)) = (
-            body.input.previous_bones.get(hand),
-            body.input.current_bones.get(hand),
-        ) else {
-            return;
-        };
-        let (Some(previous), Some(current)) = (
-            attach_to_bone(*previous, display),
-            attach_to_bone(*current, display),
-        ) else {
-            return;
-        };
-        let poses = self.poses.share(body, layer, [&[previous], &[current]]);
-        layers.push(held_glint(
-            layer_presentation(body, layer, mesh, poses, location, 0),
-            item,
+        let draw = HandMesh {
+            mesh,
+            location,
             span,
-        ));
+            display,
+        };
+        if sprite
+            && !block
+            && assets::icon::dial::dial_strip(&item.identifier).is_none()
+            && HeldBlockEntity::from_item(&item.identifier).is_none()
+            && self
+                .catalog
+                .iter()
+                .chain(self.pack.iter().filter_map(|pack| pack.catalog.as_ref()))
+                .all(|catalog| catalog.bindings_for(&item.identifier).is_empty())
+        {
+            self.plain_sprites.insert(
+                Arc::clone(&item.identifier),
+                PlainSprite {
+                    metadata: item.metadata,
+                    layer,
+                    grip: SpriteGrip::from(item.grip),
+                    scale: scale.to_bits(),
+                    draw,
+                },
+            );
+        }
+        self.push_hand_mesh(body, item, layer, hand, draw, layers);
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -96,6 +96,51 @@ fn routing_pack(
     files
 }
 
+#[test]
+fn warmed_sprite_yields_to_new_pack_and_rechecks_each_owner() {
+    let id = "fixture:routed_item";
+    let (mut runtime, pages) =
+        routing_runtime(id, routing_pack(id, Definition::Missing, 10, false));
+    let body = player_body(&mut runtime);
+    let mut actor = owner();
+    let names = ["head", "rightItem", "leftItem"].map(Box::from);
+    let input = ActorEquipmentInput {
+        main: Some(item(id)),
+        ..Default::default()
+    };
+    let draw = |runtime: &mut EquipmentRuntime, actor: &client_world::ActorSnapshot| {
+        let rig = owner_rig(actor, &names);
+        runtime.layers_for(
+            &body,
+            &input,
+            Some(EquipmentAnimation {
+                owner: actor,
+                rig: &rig,
+                frame_alpha: 0.5,
+                delta_seconds: 0.05,
+            }),
+        )[0]
+        .submission
+        .input
+        .rig
+    };
+    let fallback = draw(&mut runtime, &actor);
+    // This pack accepts only player owners. The skeleton must still use the icon.
+    let _pages = install(
+        &mut runtime,
+        pages,
+        routing_pack(id, Definition::OwnerRejected, 80, false),
+    );
+    assert_eq!(draw(&mut runtime, &actor), fallback);
+    actor.kind = protocol::ActorKind::Player {
+        uuid: [1; 16],
+        username: "owner".into(),
+    };
+    assert_ne!(draw(&mut runtime, &actor), fallback);
+    runtime.set_pack_layer(None);
+    assert_eq!(draw(&mut runtime, &actor), fallback);
+}
+
 /// Builds drawable icon and block fallbacks independently of any equipment definition.
 fn routing_runtime(
     identifier: &str,

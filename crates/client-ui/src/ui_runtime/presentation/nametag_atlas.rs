@@ -16,7 +16,9 @@ use ui::{
 mod badge;
 mod packing;
 mod raster;
-use raster::{measure_line, rasterize_line};
+use raster::measure_line;
+#[cfg(test)]
+use raster::rasterize_line;
 
 /// Widest line laid out before it would wrap, in font texels.
 const MAX_LINE_TEXELS: u32 = NAMETAG_ATLAS_SIDE;
@@ -109,7 +111,7 @@ struct AtlasCell {
     allocation: [u32; 4],
     rgba8: Arc<[u8]>,
     shelf: usize,
-    animation: Option<u64>,
+    animation: Option<Box<raster::Animation>>,
 }
 
 #[derive(Default)]
@@ -197,7 +199,8 @@ impl NametagAtlas {
                 let cell = &self.cells[*self.lines.get(text)?];
                 if cell
                     .animation
-                    .is_some_and(|seed| seed != self.animation_seed)
+                    .as_ref()
+                    .is_some_and(|animation| animation.seed != self.animation_seed)
                 {
                     self.resolve_line(&Arc::clone(text), font, layouts, pages)?;
                 }
@@ -267,13 +270,14 @@ impl NametagAtlas {
         pages: &impl Fn(usize) -> Option<GlyphPage<'p>>,
     ) -> Option<AtlasLine> {
         if let Some(&index) = self.lines.get(text) {
-            if self.cells[index]
-                .animation
-                .is_some_and(|seed| seed != self.animation_seed)
+            let cell = &mut self.cells[index];
+            if let Some(animation) = &mut cell.animation
+                && animation.seed != self.animation_seed
             {
-                let measured = measure_line(text, font, layouts)?;
-                let pixels = rasterize_line(
-                    &measured,
+                let layout = raster::line_layout(text, font, layouts)?;
+                let pixels = animation.repaint(
+                    &layout,
+                    [cell.line.cell[2], cell.line.cell[3]],
                     pages,
                     &self.palette,
                     ui::TextEffects {
@@ -282,22 +286,15 @@ impl NametagAtlas {
                         ..Default::default()
                     },
                 );
-                let pixels = padded_pixels(&pixels, measured.size);
-                let cell = &mut self.cells[index];
                 if cell.rgba8.as_ref() != pixels {
                     cell.rgba8 = pixels.into();
                     self.published = None;
                 }
-                cell.animation = Some(self.animation_seed);
             }
             return Some(self.cells[index].line);
         }
         let measured = measure_line(text, font, layouts)?;
-        let animated = measured
-            .layout
-            .glyphs()
-            .iter()
-            .any(|glyph| glyph.style.obfuscated);
+        let animated = measured.layout.obfuscated();
         if animated && self.obfuscation.is_none() {
             self.obfuscation = Some(ui::ObfuscationGlyphs::from_catalog(font));
         }
@@ -316,7 +313,7 @@ impl NametagAtlas {
             self.rebuild_pending |= self.frame_active;
             return None;
         };
-        let rgba8 = self
+        let (rgba8, animation) = self
             .previous
             .as_ref()
             .and_then(|previous| {
@@ -326,9 +323,9 @@ impl NametagAtlas {
                     .map(|&index| &previous.cells[index])
             })
             .filter(|cell| !animated && cell.allocation[2..] == [width, height])
-            .map(|cell| Arc::clone(&cell.rgba8))
+            .map(|cell| (Arc::clone(&cell.rgba8), None))
             .unwrap_or_else(|| {
-                let pixels = rasterize_line(
+                raster::paint_cell(
                     &measured,
                     pages,
                     &self.palette,
@@ -337,8 +334,7 @@ impl NametagAtlas {
                         obfuscation_seed: self.animation_seed,
                         ..Default::default()
                     },
-                );
-                padded_pixels(&pixels, measured.size).into()
+                )
             });
         let line = AtlasLine {
             cell: [
@@ -353,7 +349,6 @@ impl NametagAtlas {
                 .ink_y
                 .map(|value| value as f32 / FONT_DESIGN_PIXEL_TEXELS as f32),
         };
-        self.reclamation = None;
         self.lines.insert(Arc::clone(text), self.cells.len());
         self.cells.push(AtlasCell {
             text: Some(Arc::clone(text)),
@@ -361,7 +356,7 @@ impl NametagAtlas {
             allocation: [origin[0], origin[1], width, height],
             rgba8,
             shelf,
-            animation: animated.then_some(self.animation_seed),
+            animation,
         });
         self.published = None;
         Some(line)

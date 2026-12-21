@@ -91,6 +91,9 @@ impl EquipmentRuntime {
         animation: Option<EquipmentAnimation<'_>>,
         off_hand: bool,
     ) -> Option<BindingSource> {
+        if self.plain_sprites.contains_key(&item.identifier) {
+            return None;
+        }
         if let Some(animation) = animation {
             return self.selected_binding_source(
                 item,
@@ -319,6 +322,7 @@ impl EquipmentRuntime {
     /// Installs the session's pack layer, or removes it. `locations` parallel the catalog's
     /// textures (the pages `pack_rasters` produced).
     pub fn set_pack_layer(&mut self, layer: Option<PackEquipmentLayer>) {
+        self.plain_sprites.clear();
         self.clear_shield_patterns();
         self.trims.clear();
         // Startup texture meshes also depend on the replaced artwork layer.

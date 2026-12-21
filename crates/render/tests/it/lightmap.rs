@@ -172,9 +172,18 @@ fn uploaded_native_lightmap_matches_gpu_quantization_at_byte_boundaries() {
     return vec4(vec2(f32(index & 1u), f32((index >> 1u) & 1u)) * 4.0 - vec2(1.0), 0.0, 1.0);
 }
 @fragment fn light_fragment(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
-    let index = u32(position.x);
+    let index = (u32(position.x) & 15u) | ((u32(position.y) & 15u) << 4u);
     let old = floor(clamp(light_colour(index), vec3(0.0), vec3(1.0)) * 255.0) / 255.0;
-    let difference = abs(native_light_texel(index) - old);
+    let block = index & 15u;
+    let sky = index >> 4u;
+    let left = max(block, 1u) - 1u;
+    let above = (max(sky, 1u) - 1u) << 4u;
+    let reference = mix(
+        mix(native_light_texel(left | above), native_light_texel(block | above), 0.5),
+        mix(native_light_texel(left | (sky << 4u)), native_light_texel(index), 0.5),
+        0.5,
+    );
+    let difference = max(abs(native_light_texel(index) - old), abs(actor_light_colour(index | 256u) - reference));
     return vec4(select(vec3(0.0), vec3(1.0), difference > vec3(0.0000001)), 1.0);
 }
 "#,
@@ -199,7 +208,7 @@ fn uploaded_native_lightmap_matches_gpu_quantization_at_byte_boundaries() {
             .0
             .iter()
             .all(|pixel| pixel[..3] == [0, 0, 0]),
-        "uploaded quantization changed a native sample"
+        "uploaded quantization or actor interpolation changed a sample"
     );
 }
 

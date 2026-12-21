@@ -239,17 +239,14 @@ fn reference(
             rejects.actor_capacity += 1;
             continue;
         }
-        let (geometry_id, geometry) = match eligibility::geometry(
-            &catalog.geometries,
-            &PoseMatrixCache::default(),
-            &submission,
-        ) {
-            Ok(geometry) => geometry,
-            Err(error) => {
-                error.count(&mut rejects);
-                continue;
-            }
-        };
+        let (geometry_id, geometry) =
+            match eligibility::geometry(&catalog.geometries, &submission, MAX_ACTOR_POSE_BONES) {
+                Ok(geometry) => geometry,
+                Err(error) => {
+                    error.count(&mut rejects);
+                    continue;
+                }
+            };
         if previous_bones.len() + submission.input.previous_bones.len() > MAX_ACTOR_POSE_BONES {
             rejects.bone_capacity += 1;
             continue;

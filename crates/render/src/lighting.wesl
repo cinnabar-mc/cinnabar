@@ -104,6 +104,7 @@ fn tint_to_linear(rgba: vec4<f32>) -> vec4<f32> {
 struct LightmapUniform {
     raw: array<vec4<f32>, 256>,
     native: array<vec4<f32>, 256>,
+    actor: array<vec4<f32>, 256>,
 }
 @group(1) @binding(0) var<uniform> world_lightmap: LightmapUniform;
 
@@ -160,6 +161,10 @@ fn terrain_light_colour(levels: vec2<f32>) -> vec3<f32> {
     let lower = vec2<u32>(floor(coordinate));
     let upper = min(lower + vec2(1u), vec2(last));
     let fraction = coordinate - vec2<f32>(lower);
+    // Full skylight with no block light is common across entire outdoor faces.
+    if (all(fraction == vec2(0.0))) {
+        return native_light_texel(lower.x | (lower.y << 4u));
+    }
     return mix(
         mix(native_light_texel(lower.x | (lower.y << 4u)), native_light_texel(upper.x | (lower.y << 4u)), fraction.x),
         mix(native_light_texel(lower.x | (upper.y << 4u)), native_light_texel(upper.x | (upper.y << 4u)), fraction.x),
@@ -221,15 +226,7 @@ fn point_lit_native_light_colour(levels: vec2<f32>, position: vec3<f32>) -> vec3
 // Vanilla clamps 16*uv-.5 then interpolates the byte table in gamma.
 // Our shared table is transposed: block in the low nibble, sky in the high.
 fn actor_light_colour(sample: u32) -> vec3<f32> {
-    let block = sample & 15u;
-    let sky = (sample >> 4u) & 15u;
-    let previous_block = max(block, 1u) - 1u;
-    let previous_sky = max(sky, 1u) - 1u;
-    return mix(
-        mix(native_light_texel(previous_block | (previous_sky << 4u)), native_light_texel(block | (previous_sky << 4u)), 0.5),
-        mix(native_light_texel(previous_block | (sky << 4u)), native_light_texel(block | (sky << 4u)), 0.5),
-        0.5,
-    );
+    return world_lightmap.actor[sample & 255u].rgb;
 }
 
 // Dropped items keep actor-table sampling while gaining a fractional dynamic block level.

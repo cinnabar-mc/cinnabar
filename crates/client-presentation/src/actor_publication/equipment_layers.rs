@@ -2,7 +2,26 @@
 
 use super::*;
 use crate::presentation::actors::ActorPresentationBatch;
-use crate::presentation::equipment::RemoteEquipment;
+use crate::presentation::equipment::{ActorEquipmentInput, RemoteEquipment};
+
+/// Resolve immutable slot facts on the body's sampling lane. Leave styling, controller
+/// allowances and mesh registration in draw order. A persona or replacement model may
+/// be visible beyond the base box, in which case attachment can still read the slots.
+pub(super) fn sample_remote_items(
+    stream: &WorldStream,
+    body: &render_model::ActorRigSubmission,
+    view: Option<&render_model::ActorCullView>,
+    storage: &mut Option<Box<Option<ActorEquipmentInput>>>,
+) {
+    let slots = RemoteEquipment::new(stream, body.input.identity.runtime_id);
+    if slots.drawable()
+        && (storage.is_some()
+            || view.is_none()
+            || render_model::actor_rig_submission_is_visible(body, view.copied()))
+    {
+        **storage.get_or_insert_with(Box::default) = Some(slots.input());
+    }
+}
 
 /// Adds held and worn layers using the local actor identity and inventory facts.
 /// Cape artwork is applied afterward and may replace a worn wing texture.
@@ -28,6 +47,12 @@ pub(super) fn attach(
             let runtime_id = body.input.identity.runtime_id;
             let mut input = if runtime_id == poses.local_runtime_id {
                 local_equipment(stream, runtime_id, poses.local_equipment)
+            } else if let Some(input) = equipment
+                .sampled_items
+                .get_mut(&runtime_id)
+                .and_then(|slot| slot.take())
+            {
+                input
             } else {
                 let slots = RemoteEquipment::new(stream, runtime_id);
                 if runtime_skin.is_some() && poses.emote(runtime_id).is_none() && !slots.drawable()

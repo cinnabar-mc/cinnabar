@@ -4,7 +4,8 @@ use super::*;
 /// Authoritative variables pay only for a pointer; frame-only state lives with its scratch copy.
 #[derive(Debug, Default)]
 pub(crate) struct ScratchState {
-    pub(crate) cache: Option<crate::evaluation::frame_cache::Expressions>,
+    // Each invocation temporarily lends the cache to the evaluator. Move just its pointer.
+    pub(crate) cache: Option<Box<crate::evaluation::frame_cache::Expressions>>,
     pub(super) undo: Option<Vec<(Place, Option<MolangValue>)>>,
 }
 
@@ -33,14 +34,14 @@ impl FrameVariables {
 
     /// The expression results the next lease starts from.
     pub(crate) fn expressions(&self) -> Option<&crate::evaluation::frame_cache::Expressions> {
-        self.0.last()?.frame.as_ref()?.cache.as_ref()
+        self.0.last()?.frame.as_ref()?.cache.as_deref()
     }
 
     /// Mutable access to the expression results the next lease starts from.
     pub(crate) fn expressions_mut(
         &mut self,
     ) -> Option<&mut crate::evaluation::frame_cache::Expressions> {
-        self.0.last_mut()?.frame.as_mut()?.cache.as_mut()
+        self.0.last_mut()?.frame.as_mut()?.cache.as_deref_mut()
     }
 
     /// Seeds storage from a tick baseline, then restores only writes between samples.

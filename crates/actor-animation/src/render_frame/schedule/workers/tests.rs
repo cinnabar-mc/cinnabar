@@ -142,6 +142,37 @@ fn closed_callbacks_cannot_access_expired_frame_inputs() {
 }
 
 #[test]
+fn a_panicked_lane_prevents_further_claims_by_an_admitted_lane() {
+    let count = 4 * CHUNK_SAMPLES;
+    let (store, actors) = super::super::tests::crowd(count as u64, 0);
+    let frame = ActorRenderFrame::new(&store, &actors, [0.0; 2], [0.0; 3], 0.37);
+    let mut slots = samples(count, &frame);
+    let borrow = Borrow::new(&mut slots, &frame);
+    let board = Arc::clone(&borrow.board);
+    let (entered, arrival) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    std::thread::scope(|scope| {
+        let active = Arc::clone(&board);
+        scope.spawn(move || {
+            active.help_with(|sample, _| {
+                if sample.id == 1 {
+                    entered.send(()).unwrap();
+                    released.recv().unwrap();
+                }
+                sample.used += 1;
+            });
+        });
+        arrival.recv().unwrap();
+        board.help_with(|_, _| panic!("stop the remaining work"));
+        release.send(()).unwrap();
+    });
+    drop(borrow);
+    assert!(board.lock().panic.is_some());
+    assert!(slots[..CHUNK_SAMPLES].iter().all(|sample| sample.used == 1));
+    assert!(slots[CHUNK_SAMPLES..].iter().all(|sample| sample.used == 0));
+}
+
+#[test]
 fn a_panicked_chunk_settles_other_active_borrows_before_returning() {
     let (store, actors) = super::super::tests::crowd(4, 0);
     let frame = ActorRenderFrame::new(&store, &actors, [0.0; 2], [0.0; 3], 0.37);

@@ -57,6 +57,40 @@ fn moving_a_warm_crowd_keeps_pixels_and_bounds_publication_allocations() {
 }
 
 #[test]
+fn repeated_same_height_misses_do_not_replan_the_entire_atlas() {
+    let mut atlas = NametagAtlas::default();
+    let height = NAMETAG_ATLAS_SIDE / 32;
+    for index in 0..32 {
+        seed_cell(
+            &mut atlas,
+            format!("old {index}").into(),
+            NAMETAG_ATLAS_SIDE,
+            height,
+        );
+    }
+    let requests: Vec<Arc<str>> = (0..32).map(|index| format!("new {index}").into()).collect();
+    atlas.begin_frame(requests.iter());
+    for (index, text) in requests.iter().enumerate() {
+        let (reclaimed, allocations) =
+            test_alloc::count(|| atlas.reclaim_shelf(Some([NAMETAG_ATLAS_SIDE, height])));
+        assert!(reclaimed);
+        if index > 0 {
+            assert!(
+                allocations <= 2,
+                "reclaiming one row allocated {allocations} times"
+            );
+        }
+        seed_cell(&mut atlas, Arc::clone(text), NAMETAG_ATLAS_SIDE, height);
+        assert_eq!(
+            atlas.cells[atlas.lines[text]].line.cell[1],
+            index as u32 * height
+        );
+    }
+    assert!(!atlas.reclaim_shelf(None));
+    assert!(requests.iter().all(|text| atlas.lines.contains_key(text)));
+}
+
+#[test]
 fn first_and_later_reclamations_protect_predicted_and_late_lines() {
     let mut atlas = full_atlas();
     let font = ui_engine::test_support::fixture_font();

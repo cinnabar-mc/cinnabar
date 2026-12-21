@@ -246,6 +246,7 @@ fn remote_body_and_persona_publish_sampled_clamps_and_preserve_java_overrides() 
                     ),
                     &artwork,
                     super::super::bodies::BodyCaches {
+                        profiler: None,
                         coverage: &[],
                         poses: &mut poses,
                         java_poses: &mut java_poses,
@@ -615,6 +616,7 @@ fn sample_shared_bodies<'a>(
         ),
         artwork,
         super::super::bodies::BodyCaches {
+            profiler: None,
             coverage: &[],
             poses: &mut Default::default(),
             java_poses: &mut Default::default(),

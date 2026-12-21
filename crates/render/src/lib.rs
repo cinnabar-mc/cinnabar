@@ -207,6 +207,7 @@ mod world_passes;
 mod queue_review_support;
 
 mod runtime_profile_trace;
+pub use runtime_profile_trace::install_frame_detail;
 
 #[cfg(feature = "publication-test-support")]
 pub use actor_render::publication_test_support::{PreparedActorDraw, prepare_actor_test_frame};

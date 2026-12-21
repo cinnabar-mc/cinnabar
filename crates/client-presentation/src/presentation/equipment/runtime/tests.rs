@@ -1,5 +1,9 @@
 //! Isolated camera-item routing tests; no optional installed carriers or native art.
 
+thread_local! {
+    pub(super) static HELD_MESH_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 #[path = "item_mesh_tests.rs"]
 mod item_mesh_tests;
 

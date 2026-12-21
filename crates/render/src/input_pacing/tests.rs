@@ -150,6 +150,38 @@ fn simulate_main_work(clock: Res<Clock>, look: Res<Look>, script: Res<Script>) {
     clock.0.advance(script.main[look.update - 1]);
 }
 
+/// Waiting for the render app and extracting are inside handoff. CPU update work is outside.
+#[test]
+fn handoff_excludes_main_work_and_pacing() {
+    let clock = FakeClock::new();
+    let pacer = InputPacer::new(clock.clone(), false);
+    let profiler = RuntimeStageProfiler::new(true);
+    let mut main = World::new();
+    main.insert_resource(profiler.clone());
+    main.insert_resource(FramePacing {
+        rate: FrameRate::from_hz(100),
+        ..Default::default()
+    });
+    pacer.update_started();
+    clock.advance(Duration::from_millis(3));
+    pacer.handoff(&mut main, &mut World::new(), &mut |_, _| {
+        clock.advance(Duration::from_millis(5));
+    });
+    let snapshot = profiler.take_snapshot_if_due(Duration::ZERO).unwrap();
+    assert_eq!(
+        snapshot.samples[RuntimeStage::RenderHandoff as usize].total,
+        Duration::from_millis(5)
+    );
+    assert_eq!(
+        snapshot.samples[RuntimeStage::InputAge as usize].total,
+        Duration::from_millis(8)
+    );
+    assert_eq!(
+        snapshot.samples[RuntimeStage::InputPacingWait as usize].total,
+        Duration::from_millis(2)
+    );
+}
+
 /// Runs the recorded frames through a simulated render thread with the pacer on or off.
 fn run(main: &[Duration], render: &[Duration], enabled: bool) -> Run {
     run_paced(main, render, enabled, FramePacing::default())

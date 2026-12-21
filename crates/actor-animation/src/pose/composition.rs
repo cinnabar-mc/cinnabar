@@ -81,16 +81,7 @@ impl Composition {
         local: impl Fn(usize) -> LocalDelta + Copy,
         output: &mut [BoneTransform],
     ) -> Option<()> {
-        self.compose_with_targets_into(bones, local, &[], output)?;
-        let mut legacy = false;
-        for (index, transform) in output.iter_mut().enumerate() {
-            if let Some(delta) = local(index).legacy_swing {
-                *transform = super::super::legacy_swing::target(*transform, delta);
-                finite(transform)?;
-                legacy = true;
-            }
-        }
-        if legacy {
+        if self.write(bones, local, &[], false, output)? {
             self.write(bones, local, &[], true, output)?;
         }
         Some(())
@@ -98,6 +89,7 @@ impl Composition {
 
     /// Replaces explicit model-space targets and composes their descendants in original order.
     /// As in the recursive composer, the caller first validates an untargeted pose.
+    #[cfg(test)]
     pub(crate) fn compose_with_targets_into(
         &self,
         bones: &[RuntimeBone],
@@ -105,10 +97,11 @@ impl Composition {
         targets: &[Option<BoneTransform>],
         output: &mut [BoneTransform],
     ) -> Option<()> {
-        self.write(bones, local, targets, false, output)
+        self.write(bones, local, targets, false, output).map(drop)
     }
 
-    /// Runs the program; legacy targets already occupy their final output slots on the second pass.
+    /// Returns whether a second pass is needed for legacy targets. Each target uses its
+    /// own still-untouched baseline, even when its parent has already been retargeted.
     fn write(
         &self,
         bones: &[RuntimeBone],
@@ -116,12 +109,14 @@ impl Composition {
         targets: &[Option<BoneTransform>],
         legacy: bool,
         output: &mut [BoneTransform],
-    ) -> Option<()> {
+    ) -> Option<bool> {
         #[cfg(test)]
         super::work::compose();
         if output.len() != self.steps.len() || bones.len() != self.steps.len() {
             return None;
         }
+        let mut has_legacy = false;
+        let mut changed = 0_u64;
         for step in &self.steps {
             let index = step.output;
             if let Some(target) = targets.get(index).copied().flatten() {
@@ -130,8 +125,27 @@ impl Composition {
                 continue;
             }
             let delta = local(index);
-            if legacy && delta.legacy_swing.is_some() {
-                continue;
+            if legacy {
+                // A single word covers ordinary player skeletons. Larger models use the
+                // full second pass so their bone count never limits the animation.
+                if self.steps.len() <= u64::BITS as usize {
+                    if delta.legacy_swing.is_none()
+                        && !step
+                            .parent
+                            .is_some_and(|parent| changed & (1 << parent) != 0)
+                    {
+                        continue;
+                    }
+                    changed |= 1 << index;
+                }
+                if let Some(swing) = delta.legacy_swing {
+                    let target = super::super::legacy_swing::target(output[index], swing);
+                    finite(&target)?;
+                    output[index] = target;
+                    continue;
+                }
+            } else {
+                has_legacy |= delta.legacy_swing.is_some();
             }
             let mode = match bones[index].attachable_root {
                 AttachableRootFrame::Actor => 0,
@@ -173,7 +187,7 @@ impl Composition {
             finite(&transform)?;
             output[index] = transform;
         }
-        Some(())
+        Some(has_legacy)
     }
 }
 

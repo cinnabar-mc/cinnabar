@@ -251,7 +251,7 @@ fn spawn(id: u64, kind: ActorKind, position: [f32; 3]) -> ActorSpawnEvent {
 }
 
 /// Looks forward from eye height through a symmetric right-handed camera frustum.
-fn view() -> render_model::ActorCullView {
+pub(super) fn view() -> render_model::ActorCullView {
     render_model::ActorCullView {
         camera_position: Vec3::Y,
         clip_from_world: glam::camera::rh::proj::directx::perspective_infinite_reverse(
@@ -264,7 +264,7 @@ fn view() -> render_model::ActorCullView {
 }
 
 /// Samples only remote bodies, leaving local hand and movement ownership untouched.
-fn input() -> ActorFrameInput {
+pub(super) fn input() -> ActorFrameInput {
     ActorFrameInput {
         cosmetics: Vec::new(),
         local_feed: None,
@@ -282,6 +282,7 @@ fn input() -> ActorFrameInput {
 
 #[derive(Default)]
 struct Caches {
+    profiler: Option<render_scene::RuntimeStageProfiler>,
     coverage: Vec<u64>,
     occluded: bool,
     java_mode: bool,
@@ -336,6 +337,7 @@ impl Caches {
             ),
             artwork,
             bodies::BodyCaches {
+                profiler: self.profiler.as_ref(),
                 coverage: &self.coverage,
                 poses: &mut self.poses,
                 java_poses: &mut self.java_poses,
@@ -722,8 +724,10 @@ fn check_remote_body_batches(java_mode: bool) {
     let (assets, artwork) = catalog(Some("query.frame_alpha < 0.75"), true, "Geometry.default");
     let serial = player_world(&assets, 127, |id| skin(id, false), [0.0, 0.0, -5.0]);
     let parallel = player_world(&assets, 127, |id| skin(id, false), [0.0, 0.0, -5.0]);
+    let profiler = render_scene::RuntimeStageProfiler::new(true);
     let mut caches = Caches {
         java_mode,
+        profiler: Some(profiler.clone()),
         ..Default::default()
     };
     let mut conversions = PoseConversions::default();
@@ -751,6 +755,17 @@ fn check_remote_body_batches(java_mode: bool) {
             ));
         }
         let (mut sampled, _) = caches.sample_with_view(&parallel, &artwork, alpha, None);
+        let stats = profiler
+            .take_snapshot_if_due(std::time::Duration::ZERO)
+            .unwrap();
+        let poses = stats.samples[render_scene::RuntimeStage::ActorRemotePoses as usize].count;
+        let admissions =
+            stats.samples[render_scene::RuntimeStage::ActorRemoteAdmission as usize].count;
+        assert!(poses > 0);
+        assert_eq!(
+            poses, admissions,
+            "each sampled batch has one admission pass"
+        );
         assert!(
             sampled.java_posed.is_empty(),
             "authored pack poses must win"

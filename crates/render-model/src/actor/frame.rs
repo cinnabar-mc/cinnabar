@@ -507,7 +507,7 @@ impl ActorRigFrameBuilder {
             return false;
         }
         let Ok((id, geometry)) =
-            eligibility::geometry(&self.catalog.geometries, &self.matrices, submission)
+            eligibility::geometry(&self.catalog.geometries, submission, MAX_ACTOR_POSE_BONES)
         else {
             return false;
         };
@@ -667,52 +667,35 @@ impl ActorRigFrameBuilder {
                 continue;
             }
             let previous = &submission.input.previous_bones;
-            let current = &submission.input.current_bones;
-            let (geometry_id, geometry) =
-                match eligibility::geometry(&self.catalog.geometries, &self.matrices, submission) {
-                    Ok(geometry) => geometry,
-                    Err(error) => {
-                        error.count(&mut rejects);
-                        continue;
-                    }
-                };
-            let Some(next_bone_count) = previous_bones.len().checked_add(previous.len()) else {
-                rejects.bone_capacity = rejects.bone_capacity.saturating_add(1);
-                continue;
+            let (geometry_id, geometry) = match eligibility::geometry(
+                &self.catalog.geometries,
+                submission,
+                MAX_ACTOR_POSE_BONES - previous_bones.len(),
+            ) {
+                Ok(geometry) => geometry,
+                Err(error) => {
+                    error.count(&mut rejects);
+                    continue;
+                }
             };
-            if next_bone_count > MAX_ACTOR_POSE_BONES {
-                rejects.bone_capacity = rejects.bone_capacity.saturating_add(1);
-                continue;
-            }
             let previous_bone_base = previous_bones.len() as u32;
-            let current_bone_base = current_bones.len() as u32;
-            let previous_valid = self.matrices.append(
+            let current_bone_base = previous_bone_base;
+            let current_start = current_bones.len();
+            if !self.matrices.append_endpoints(
                 &mut previous_bones,
-                previous,
+                &mut current_bones,
+                &submission.input,
                 geometry_id,
                 &geometry.bone_pivots,
-            );
-            // One allocation posing both endpoints has the matrices just appended.
-            let current_valid = if previous_valid && Arc::ptr_eq(previous, current) {
-                current_bones.extend_from_slice(&previous_bones[previous_bone_base as usize..]);
-                true
-            } else {
-                self.matrices.append(
-                    &mut current_bones,
-                    current,
-                    geometry_id,
-                    &geometry.bone_pivots,
-                )
-            };
-            if !previous_valid || !current_valid {
+            ) {
                 previous_bones.truncate(previous_bone_base as usize);
-                current_bones.truncate(current_bone_base as usize);
+                current_bones.truncate(current_start);
                 rejects.non_finite_pose = rejects.non_finite_pose.saturating_add(1);
                 continue;
             }
             let Some(&geometry_index) = self.catalog.indices.get(&geometry_id) else {
                 previous_bones.truncate(previous_bone_base as usize);
-                current_bones.truncate(current_bone_base as usize);
+                current_bones.truncate(current_start);
                 rejects.invalid_geometry = rejects.invalid_geometry.saturating_add(1);
                 continue;
             };
@@ -720,7 +703,7 @@ impl ActorRigFrameBuilder {
             maximum_vertex_count = maximum_vertex_count.max(span.vertex_count);
             let Ok(reset_generation) = u32::try_from(submission.input.reset_generation) else {
                 previous_bones.truncate(previous_bone_base as usize);
-                current_bones.truncate(current_bone_base as usize);
+                current_bones.truncate(current_start);
                 rejects.invalid_identity = rejects.invalid_identity.saturating_add(1);
                 continue;
             };
@@ -791,12 +774,19 @@ impl ActorRigFrameBuilder {
         debug_assert!(
             previous_bones.len() * ACTOR_BONE_MATRIX_BYTES * 2 <= MAX_ACTOR_BONE_ARENA_BYTES
         );
+        let published_previous: Arc<[_]> = Arc::from(previous_bones.as_slice());
+        let published_current = if current_bones.is_empty() {
+            Arc::clone(&published_previous)
+        } else {
+            debug_assert_eq!(previous_bones.len(), current_bones.len());
+            Arc::from(current_bones.as_slice())
+        };
         let frame = ActorRigRenderFrame {
             frame_generation,
             geometry_revision: self.catalog.revision,
             instances: Arc::from(instances.as_slice()),
-            previous_bones: Arc::from(previous_bones.as_slice()),
-            current_bones: Arc::from(current_bones.as_slice()),
+            previous_bones: published_previous,
+            current_bones: published_current,
             geometry_vertices: self.catalog.vertices.clone(),
             geometry_spans: Arc::clone(&self.catalog.published_spans),
             manifest: Arc::from(manifest.as_slice()),
@@ -878,7 +868,10 @@ fn intersects_clip(mut corners: impl Iterator<Item = Vec4>) -> bool {
 
 /// Builds finite affine rows, rejecting invalid inputs and overflow during composition.
 fn affine_matrix(transform: RenderBoneTransform, bind_pivot: [f32; 3]) -> Option<[[f32; 4]; 3]> {
-    if !transform.is_finite() || bind_pivot.iter().any(|value| !value.is_finite()) {
+    // Every used component feeds the norm or a matrix element. IEEE arithmetic
+    // propagates non-finite inputs, including a zero scale times an infinite pivot.
+    // Only the spare scale lane needs a separate check.
+    if !transform.axis_scale[3].is_finite() {
         return None;
     }
     let [x, y, z, w] = transform.rotation;
@@ -925,11 +918,9 @@ fn affine_matrix(transform: RenderBoneTransform, bind_pivot: [f32; 3]) -> Option
             translation[axis],
         ]
     });
-    matrix
-        .iter()
-        .flatten()
-        .all(|value| value.is_finite())
-        .then_some(matrix)
+    let finite =
+        |[x, y, z, w]: [f32; 4]| x.is_finite() & y.is_finite() & z.is_finite() & w.is_finite();
+    (finite(matrix[0]) & finite(matrix[1]) & finite(matrix[2])).then_some(matrix)
 }
 
 #[cfg(test)]

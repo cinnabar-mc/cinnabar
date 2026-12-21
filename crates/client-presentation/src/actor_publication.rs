@@ -223,6 +223,7 @@ pub fn prepare_actor_render_frame(
         .profiler
         .as_deref()
         .map(|profiler| profiler.time(RuntimeStage::ActorPreparation));
+    let profiler = params.profiler.as_deref().filter(|p| p.enabled());
     let cull_view = params.presentation.cull_view();
     let mut new_geometries = Vec::new();
     // The hand and body share controller sampling before local placement.
@@ -236,12 +237,14 @@ pub fn prepare_actor_render_frame(
             })
         })
         .map_or(&[][..], |requests| requests.runtime_ids.as_slice());
+    let bodies_timer = profiler.map(|p| p.time(RuntimeStage::ActorBodies));
     let mut bodies = bodies::sample(
         stream,
         &input,
         (pose_view, cull_view),
         artwork,
         bodies::BodyCaches {
+            profiler,
             coverage,
             poses: &mut state.poses,
             java_poses: &mut state.java_poses,
@@ -253,6 +256,8 @@ pub fn prepare_actor_render_frame(
         hides_box,
         &mut new_geometries,
     );
+    drop(bodies_timer);
+    let local_timer = profiler.map(|p| p.time(RuntimeStage::ActorLocal));
     state.paintings.refresh(
         client_world.entity_assets,
         client_world.pack_entities.as_deref(),
@@ -296,6 +301,7 @@ pub fn prepare_actor_render_frame(
         params.equipment.as_deref_mut(),
         &mut new_geometries,
     );
+    drop(local_timer);
     let local_flame_feet = flames::LocalFlameFeet::capture(local.as_ref(), visibility);
     let camera_position = cull_view.map(|view| view.camera_position.to_array());
     // Remote bodies passed frame-model admission before bounded skin registration.
@@ -306,6 +312,7 @@ pub fn prepare_actor_render_frame(
     // anchors no fishing line.
     let shadow_only_local =
         !local_visible && shadow_local && !coverage.contains(&bodies.local_runtime_id);
+    let selection_timer = profiler.map(|p| p.time(RuntimeStage::ActorSelection));
     let mut batch = select_actor_presentations(
         bodies.local_runtime_id,
         local_visible || coverage_local,
@@ -323,6 +330,8 @@ pub fn prepare_actor_render_frame(
     let selected_count = bodies
         .occlusion
         .record_selection(&batch, bodies.local_runtime_id);
+    drop(selection_timer);
+    let layers_timer = profiler.map(|p| p.time(RuntimeStage::ActorLayers));
     layers::attach(
         &mut batch,
         stream,
@@ -376,6 +385,8 @@ pub fn prepare_actor_render_frame(
             remote_emotes: Some(&bodies.remote_emote_poses),
         },
     );
+    drop(layers_timer);
+    let effects_timer = profiler.map(|p| p.time(RuntimeStage::ActorEffects));
     layers::apply_style_and_visibility(&mut batch, stream, params.actor_style.as_deref());
     if let Some(wearers) = params.ground_effects.as_deref_mut() {
         wearers.capture(&input, stream, &batch, local_visible);
@@ -439,6 +450,7 @@ pub fn prepare_actor_render_frame(
         }
         _ => Vec::new(),
     };
+    drop(effects_timer);
     drop(preparation);
     register_geometries(
         &mut params.hand_builder.0,

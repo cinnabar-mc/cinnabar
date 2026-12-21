@@ -118,7 +118,18 @@ struct CachedNametagText {
 #[derive(Default)]
 struct ProjectionScratch {
     mounts: HashSet<i64>,
-    candidates: Vec<(u64, Arc<str>, f32)>,
+    candidates: Vec<Candidate>,
+}
+
+/// Keeps the geometry sampled for admission through sorting and text extraction.
+struct Candidate {
+    runtime_id: u64,
+    name: Arc<str>,
+    position: Vec3,
+    distance_squared: f32,
+    // Sorting uses the rounded distance, while score visibility uses the original square.
+    distance: f32,
+    allow_score: bool,
 }
 
 impl NametagTextCache {
@@ -150,7 +161,8 @@ impl NametagTextCache {
         }
     }
 
-    /// Reuses unchanged text while recomputing visibility, pose and camera distance.
+    /// Projects an isolated actor for the text-cache tests.
+    #[cfg(test)]
     fn extract(
         &mut self,
         actor: &ActorSnapshot,
@@ -160,11 +172,24 @@ impl NametagTextCache {
         scoreboards: Option<&ui::ScoreboardStore>,
         partial_tick: f32,
     ) -> Option<NametagAnchor> {
+        let (position, distance_squared) =
+            nametag_geometry(actor, view.camera_position, picked_actor, partial_tick)?;
+        self.extract_at(actor, view, position, distance_squared, name, scoreboards)
+    }
+
+    /// Resolves cached text at the same position and distance that qualified this actor.
+    fn extract_at(
+        &mut self,
+        actor: &ActorSnapshot,
+        view: NametagView,
+        position: Vec3,
+        distance_squared: f32,
+        name: Arc<str>,
+        scoreboards: Option<&ui::ScoreboardStore>,
+    ) -> Option<NametagAnchor> {
         if name.is_empty() {
             return None;
         }
-        let (position, distance_squared) =
-            nametag_geometry(actor, view.camera_position, picked_actor, partial_tick)?;
         let near_score = scoreboards.is_some() && distance_squared < SCORE_DISTANCE_SQUARED;
         let score = match actor.metadata.get(&METADATA_SCORE) {
             Some(ActorMetadataValue::String(score)) if near_score => Some(Arc::clone(score)),
@@ -477,33 +502,43 @@ pub fn project_nametags(
             .filter(|actor| show_players || !matches!(actor.kind, ActorKind::Player { .. }))
             .filter_map(|actor| {
                 let name = authority.actor_name_tag(actor.unique_id)?;
-                let (_, distance_squared) =
+                let (position, distance_squared) =
                     nametag_geometry(actor, view.camera_position, picked_actor, partial_tick)?;
+                let allow_score = !mounts.contains(&actor.unique_id);
                 has_nametag_lines(
                     actor,
                     &name,
                     distance_squared,
-                    (!mounts.contains(&actor.unique_id)).then_some(scoreboards),
+                    allow_score.then_some(scoreboards),
                 )
-                .then_some((actor.runtime_id, name, distance_squared.sqrt()))
+                .then(|| Candidate {
+                    runtime_id: actor.runtime_id,
+                    name,
+                    position,
+                    distance_squared,
+                    distance: distance_squared.sqrt(),
+                    allow_score,
+                })
             }),
     );
-    candidates.sort_unstable_by(|(a, _, a_distance), (b, _, b_distance)| {
-        a_distance.total_cmp(b_distance).then(a.cmp(b))
+    candidates.sort_unstable_by(|a, b| {
+        a.distance
+            .total_cmp(&b.distance)
+            .then(a.runtime_id.cmp(&b.runtime_id))
     });
     let mut anchors = std::mem::take(&mut cache.anchors);
     anchors.reserve(MAX_PRESENTED_NAMETAGS);
-    for (runtime_id, name, _) in candidates.drain(..) {
-        let Some(actor) = authority.actor(runtime_id) else {
+    for candidate in candidates.drain(..) {
+        let Some(actor) = authority.actor(candidate.runtime_id) else {
             continue;
         };
-        let Some(mut anchor) = cache.extract(
+        let Some(mut anchor) = cache.extract_at(
             actor,
             view,
-            picked_actor,
-            name,
-            (!mounts.contains(&actor.unique_id)).then_some(scoreboards),
-            partial_tick,
+            candidate.position,
+            candidate.distance_squared,
+            candidate.name,
+            candidate.allow_score.then_some(scoreboards),
         ) else {
             continue;
         };

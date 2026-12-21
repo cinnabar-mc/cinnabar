@@ -1,5 +1,26 @@
 use super::*;
 
+#[test]
+fn ordinary_pose_reads_each_mapped_driver_once() {
+    let mut seed = 24;
+    let bones = tree(&mut seed, 24);
+    let program = Composition::new(&bones).unwrap();
+    let reads = std::cell::Cell::new(0);
+    let mut output = vec![BoneTransform::default(); bones.len()];
+    program
+        .compose_into(
+            &bones,
+            |_| {
+                reads.set(reads.get() + 1);
+                LocalDelta::default()
+            },
+            &mut output,
+        )
+        .unwrap();
+    assert_bits(&compose_pose(&bones, &[]).unwrap(), &output);
+    assert_eq!(reads.get(), bones.len());
+}
+
 /// Advances a deterministic fixture stream without external random state.
 fn next(seed: &mut u64) -> usize {
     *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);

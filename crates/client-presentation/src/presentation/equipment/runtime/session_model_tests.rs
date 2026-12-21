@@ -170,6 +170,52 @@ fn install_session_icons(runtime: &mut EquipmentRuntime, icons: SessionIcons) {
 }
 
 #[test]
+fn interleaved_held_sprites_resolve_once_per_identifier() {
+    let (mut runtime, body, mut item) = block_fixture();
+    item.kind = HeldKind::Sprite;
+    let names = ["test:a", "test:b", "test:c"].map(Arc::<str>::from);
+    install_session_icons(
+        &mut runtime,
+        SessionIcons {
+            icons: names
+                .iter()
+                .enumerate()
+                .map(|(i, name)| SessionIcon {
+                    identifier: Arc::clone(name),
+                    metadata: 0,
+                    width: 1,
+                    height: 1,
+                    rgba8: Box::new([i as u8, 20, 30, 255]),
+                })
+                .collect(),
+            ..Default::default()
+        },
+    );
+    HELD_MESH_LOOKUPS.with(|count| count.set(0));
+    let mut draw = || {
+        names.each_ref().map(|identifier| {
+            item.identifier = Arc::clone(identifier);
+            let input = ActorEquipmentInput {
+                main: Some(item.clone()),
+                ..Default::default()
+            };
+            runtime.layers_for(&body, &input, None)[0]
+                .submission
+                .input
+                .rig
+        })
+    };
+    let first = draw();
+    assert_ne!(first[0], first[1]);
+    assert_ne!(first[0], first[2]);
+    assert_ne!(first[1], first[2]);
+    for _ in 1..20 {
+        assert_eq!(draw(), first);
+    }
+    assert_eq!(HELD_MESH_LOOKUPS.with(|count| count.get()), names.len());
+}
+
+#[test]
 fn held_dials_draw_the_packs_strip_frame_in_both_views() {
     let (mut runtime, _, mut item) = block_fixture();
     item.identifier = Arc::from("minecraft:compass");

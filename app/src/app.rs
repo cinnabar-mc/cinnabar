@@ -764,6 +764,10 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
                 .after(arm_shutdown_watchdog),
         );
         render::install_main_phase_spans(&mut app);
+        if stage_profile_enabled {
+            crate::runtime::frame_profile::install_gameplay_spans(&mut app);
+            render::install_frame_detail(&mut app);
+        }
     }
     app.add_plugins((
         ActorRenderPlugin,

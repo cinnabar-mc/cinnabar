@@ -434,6 +434,14 @@ impl InputPacer {
             )
         };
         let profiler = main.get_resource::<RuntimeStageProfiler>().cloned();
+        // Bevy receives the render world, extracts this frame, then hands it back.
+        if let Some(profiler) = profiler.as_ref().filter(|p| p.enabled()) {
+            profiler.record(
+                RuntimeStage::RenderHandoff,
+                ready,
+                handed.saturating_duration_since(ready),
+            );
+        }
         if let (Some(profiler), Some(started)) = (&profiler, update_started) {
             profiler.record(
                 RuntimeStage::InputAge,
@@ -567,7 +575,17 @@ impl Plugin for InputPacingPlugin {
         };
         let handoff = pacer.clone();
         app.sub_app_mut(RenderExtractApp)
-            .set_extract(move |main, render| handoff.handoff(main, render, &mut inner));
+            .set_extract(move |main, render| {
+                handoff.handoff(main, render, &mut inner);
+                // RenderHandoff ends before pacing. This later marker also excludes
+                // the pacing wait from the gap until the next update begins.
+                if let Some(profiler) = main
+                    .get_resource::<RuntimeStageProfiler>()
+                    .filter(|p| p.enabled())
+                {
+                    profiler.trace_marker("handoff_return");
+                }
+            });
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app.insert_resource(pacer).add_systems(
                 Render,

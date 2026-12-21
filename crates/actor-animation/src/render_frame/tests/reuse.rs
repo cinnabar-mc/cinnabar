@@ -198,6 +198,32 @@ fn moving_fixture_tinted_by(query: &str) -> (ActorAnimationStore, HashMap<u64, T
 }
 
 #[test]
+fn body_reuses_only_unpublished_storage_and_discards_failed_writes() {
+    let (store, _) = fixture();
+    let state = store.rigs.values().next().unwrap();
+    let mut poses = composition::Compositions::default();
+    let mut local = vec![pose::LocalDelta::default(); state.posed_bones().len()];
+    let first = poses.body(state, false, &local).unwrap();
+    let saved = first.to_vec();
+    local[0].translation[0] = 2.0;
+    let second = poses.body(state, false, &local).unwrap();
+    assert_ne!(&*second, &*first);
+    assert_eq!(&*first, saved);
+    let expected = second.to_vec();
+    drop(second);
+    local[0].translation[0] = 3.0;
+    let (third, calls) = test_alloc::count(|| poses.body(state, false, &local).unwrap());
+    assert_eq!(calls, 0);
+    let third_value = third.to_vec();
+    assert_ne!(third_value, expected);
+    drop(third);
+    local.last_mut().unwrap().scale[2] = f32::NAN;
+    assert!(poses.body(state, false, &local).is_none());
+    local.last_mut().unwrap().scale[2] = 1.0;
+    assert_eq!(&*poses.body(state, false, &local).unwrap(), third_value);
+}
+
+#[test]
 fn cached_walk_and_swing_match_uncached_samples_and_retain_pose_allocations() {
     let (mut store, mut actors) = moving_fixture();
     for tick in 0..12 {

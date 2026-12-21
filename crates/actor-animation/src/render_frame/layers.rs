@@ -360,7 +360,7 @@ impl ActorAnimationStore {
             };
             (variables, scale, None)
         };
-        let endpoint_contexts = isolated_motion.then(|| {
+        let endpoint_contexts = (isolated_motion && camera_resample).then(|| {
             [previous_motion, &frame.motion].map(|motion| {
                 let mut context = motion.context.clone();
                 context.camera_rotation = camera_rotation;
@@ -368,43 +368,42 @@ impl ActorAnimationStore {
                 context
             })
         });
-        let mut endpoints: Option<(MotionEndpoint<'_>, MotionEndpoint<'_>)> =
-            if let Some([previous_context, current_context]) = endpoint_contexts.as_ref() {
-                let amount = actor.creeper_swell_amount(partial_tick);
-                let stamp = exact.filter(|_| !camera_resample);
-                let Ok(previous) = previous_motion.sample(
-                    evaluation::Evaluator {
-                        input: &previous_input,
-                        ..evaluator
-                    },
-                    state,
-                    &variables,
-                    stamp,
-                    (amount, swing),
-                    camera_resample.then_some(previous_context),
-                    false,
-                    &mut budget,
-                    previous_scratch,
-                ) else {
-                    return Some(fallback());
-                };
-                let Ok(current) = frame.motion.sample(
-                    evaluator,
-                    state,
-                    &variables,
-                    stamp,
-                    (amount, swing),
-                    camera_resample.then_some(current_context),
-                    true,
-                    &mut budget,
-                    current_scratch,
-                ) else {
-                    return Some(fallback());
-                };
-                Some((previous, current))
-            } else {
-                None
+        let mut endpoints: Option<(MotionEndpoint<'_>, MotionEndpoint<'_>)> = if isolated_motion {
+            let amount = actor.creeper_swell_amount(partial_tick);
+            let stamp = exact.filter(|_| !camera_resample);
+            let Ok(previous) = previous_motion.sample(
+                evaluation::Evaluator {
+                    input: &previous_input,
+                    ..evaluator
+                },
+                state,
+                &variables,
+                stamp,
+                (amount, swing),
+                endpoint_contexts.as_ref().map(|pair| &pair[0]),
+                false,
+                &mut budget,
+                previous_scratch,
+            ) else {
+                return Some(fallback());
             };
+            let Ok(current) = frame.motion.sample(
+                evaluator,
+                state,
+                &variables,
+                stamp,
+                (amount, swing),
+                endpoint_contexts.as_ref().map(|pair| &pair[1]),
+                true,
+                &mut budget,
+                current_scratch,
+            ) else {
+                return Some(fallback());
+            };
+            Some((previous, current))
+        } else {
+            None
+        };
         let scale = if let Some((_, current)) = &endpoints {
             current.scale
         } else if motion_changed {
@@ -529,13 +528,7 @@ impl ActorAnimationStore {
         };
         let motion_previous = match &sampled_previous_local {
             Some(local) => {
-                let Some(pose) =
-                    compositions.compose(None, true, state.posed_bones().len(), local, || {
-                        let mut pose = vec![BoneTransform::default(); state.posed_bones().len()];
-                        state.compose_into(local, &mut pose)?;
-                        Some(pose)
-                    })
-                else {
+                let Some(pose) = compositions.body(state, true, local) else {
                     return Some(fallback());
                 };
                 Some(pose)
@@ -544,13 +537,7 @@ impl ActorAnimationStore {
         };
         let pose = match &sampled_local {
             Some(local) => {
-                let Some(pose) =
-                    compositions.compose(None, false, state.posed_bones().len(), local, || {
-                        let mut pose = vec![BoneTransform::default(); state.posed_bones().len()];
-                        state.compose_into(local, &mut pose)?;
-                        Some(pose)
-                    })
-                else {
+                let Some(pose) = compositions.body(state, false, local) else {
                     return Some(fallback());
                 };
                 Some(pose)
@@ -725,7 +712,7 @@ impl ActorAnimationStore {
                             false,
                             skeleton.bones.len(),
                             &local,
-                            || pose::compose_pose(&skeleton.bones, &local),
+                            |_| pose::compose_pose(&skeleton.bones, &local).map(Arc::from),
                         ) else {
                             return Some(fallback());
                         };
@@ -736,7 +723,7 @@ impl ActorAnimationStore {
                                     true,
                                     skeleton.bones.len(),
                                     &local,
-                                    || pose::compose_pose(&skeleton.bones, &local),
+                                    |_| pose::compose_pose(&skeleton.bones, &local).map(Arc::from),
                                 ) else {
                                     return Some(fallback());
                                 };

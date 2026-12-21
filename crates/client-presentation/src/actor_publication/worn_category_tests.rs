@@ -231,6 +231,118 @@ fn plain_remote_body_needs_no_item_style_or_second_skin_pass() {
 }
 
 #[test]
+fn remote_item_sampling_allocates_only_for_a_new_visible_body() {
+    let mut stream = equipped_stream(fixture(false), &mut ActorFrameState::default());
+    stream.advance_actor_interpolation_ticks(1);
+    let world = stream.authority();
+    let mut body = crate::presentation::actors::actor_rig_presentation(
+        &world.actor_rig(2).unwrap(),
+        world.actor(2).unwrap(),
+        None,
+        1.0,
+    )
+    .unwrap()
+    .submission;
+    let view = super::super::culling_capacity_tests::view();
+    let mut storage = None;
+    let sample = |body: &render_model::ActorRigSubmission, storage: &mut _| {
+        equipment_layers::sample_remote_items(&stream, body, Some(&view), storage);
+    };
+    body.world_from_actor[2][3] = 10.0;
+    let (_, cold) = test_alloc::count(|| sample(&body, &mut storage));
+    assert_eq!(cold, 0);
+    assert!(storage.is_none());
+    body.world_from_actor[2][3] = -10.0;
+    sample(&body, &mut storage);
+    assert!(storage.as_mut().unwrap().take().unwrap().armor[1].is_some());
+    let (_, warm) = test_alloc::count(|| sample(&body, &mut storage));
+    assert_eq!(warm, 0);
+    assert!(storage.as_mut().unwrap().take().unwrap().armor[1].is_some());
+}
+
+#[test]
+fn sampled_remote_equipment_matches_direct_publication_through_removal() {
+    let (entities, catalog) = compile_fixture(variant_files(false, None));
+    let (mut runtime, pages) = build_runtime(&entities, Some(catalog));
+    let mut state = ActorFrameState::default();
+    let mut world = equipped_stream(Arc::clone(&entities), &mut state);
+    let input = super::super::culling_capacity_tests::input();
+
+    for equipped in [true, true, false] {
+        if !equipped {
+            world
+                .submit(
+                    4,
+                    WorldEvent::ArmorEquipment(Box::new(protocol::ArmorEquipmentEvent {
+                        actor_runtime_id: 2,
+                        helmet: Default::default(),
+                        chestplate: Default::default(),
+                        leggings: Default::default(),
+                        boots: Default::default(),
+                        body: Default::default(),
+                    })),
+                )
+                .unwrap();
+        }
+        world.advance_actor_interpolation_ticks(1);
+        runtime.begin_frame();
+        let sampled = bodies::sample(
+            Some(&world),
+            &input,
+            (
+                bodies::PoseView {
+                    partial_tick: 1.0,
+                    first_person: true,
+                    java_mode: false,
+                    combat_visuals: Default::default(),
+                    sampling_camera: None,
+                    aspect: 1.0,
+                },
+                None,
+            ),
+            &pages,
+            bodies::BodyCaches {
+                profiler: None,
+                coverage: &[],
+                poses: &mut state.poses,
+                java_poses: &mut state.java_poses,
+                native_pose: &mut state.java_hand.native_pose,
+                skin_rigs: &mut state.skin_rigs,
+                equipment: Some(&mut runtime),
+                scratch: &mut state.body_scratch,
+            },
+            |_, _, _, _| false,
+            &mut Vec::new(),
+        );
+        assert_eq!(sampled.remotes.len(), 1);
+        assert_eq!(runtime.sampled_items.contains_key(&2), equipped);
+        let mut assemble = || {
+            publish(
+                &world,
+                &entities,
+                &mut runtime,
+                &pages,
+                &mut state,
+                &input.local_equipment,
+                false,
+            )
+        };
+        let prepared = assemble();
+        let direct = assemble();
+        assert_eq!(prepared.submissions, direct.submissions);
+        assert_eq!(prepared.artwork, direct.artwork);
+        assert_eq!(
+            prepared
+                .submissions
+                .iter()
+                .any(|s| s.input.identity.layer == equipment::ELYTRA_LAYER),
+            equipped
+        );
+        assert!(runtime.sampled_items.values().all(|slot| slot.is_none()));
+    }
+}
+
+#[test]
 fn remote_decoration_tracks_the_selected_slot_and_removal() {
     use sha2::{Digest, Sha256};
     let entities = fixture(false);

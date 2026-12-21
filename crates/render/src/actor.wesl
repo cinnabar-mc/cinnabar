@@ -425,10 +425,11 @@ fn actor_colour(input: VertexOutput, front: bool) -> vec4<f32> {
         }
     }
     var point_lit_native_lighting = native_lighting;
+    var foil_light = vec3(1.0);
     if ((input.light & ACTOR_LIGHT_WORLD_FLAG) != 0u) {
         let vanilla_light = actor_light_colour(input.light);
-        let dynamic_light = point_lit_actor_light_colour(input.light, input.world_position);
-        point_lit_native_lighting *= dynamic_light / max(vanilla_light, vec3(0.0001));
+        foil_light = point_lit_actor_light_colour(input.light, input.world_position);
+        point_lit_native_lighting *= foil_light / max(vanilla_light, vec3(0.0001));
     }
     let lighting = mix(select(point_lit_native_lighting, mix(vec3(1.0), point_lit_native_lighting, color.a), emissive), vec3(1.0), unlit);
     var lit_gamma = mix(color.rgb, overlay.rgb, overlay.a) * lighting + glow;
@@ -450,7 +451,6 @@ fn actor_colour(input: VertexOutput, front: bool) -> vec4<f32> {
         } else {
             foil_tex = glint_layers(uv, input.uv.zw, offsets, glint_scale, item_extent, legacy);
         }
-        let foil_light = select(vec3(1.0), point_lit_actor_light_colour(input.light, input.world_position), (input.light & ACTOR_LIGHT_WORLD_FLAG) != 0u);
         let foil = foil_tex * GLINT_TINT_RGB * strength * foil_light;
         if (worn_legacy) {
             legacy_foil = foil * foil;

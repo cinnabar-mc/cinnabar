@@ -69,6 +69,80 @@ fn submission(runtime_id: u64, bones: usize) -> ActorRigSubmission {
 }
 
 #[test]
+fn identical_endpoints_share_storage_and_mixed_frames_preserve_every_range() {
+    let geometry =
+        ActorRigGeometry::synthetic_cuboid(EntityRigId(3), [0.0; 3], [1.0; 3], 1).unwrap();
+    let mut builder = ActorRigFrameBuilder::new([geometry.clone()]).unwrap();
+    let exact = |id| {
+        let mut draw = submission(id, 3);
+        draw.input.previous_bones = Arc::clone(&draw.input.current_bones);
+        draw
+    };
+    let first = builder.build(0.3, None, [exact(1), exact(2)]);
+    assert!(Arc::ptr_eq(&first.previous_bones, &first.current_bones));
+    let draws = [exact(1), submission(2, 2), exact(3)];
+    let mixed = builder.build(0.4, None, draws.clone());
+    for (entry, draw) in mixed.manifest.iter().zip(&draws) {
+        for (arena, base, pose) in [
+            (
+                &mixed.previous_bones,
+                entry.previous_bone_base,
+                &draw.input.previous_bones,
+            ),
+            (
+                &mixed.current_bones,
+                entry.current_bone_base,
+                &draw.input.current_bones,
+            ),
+        ] {
+            assert_eq!(
+                &arena[base as usize..base as usize + pose.len()],
+                reference_matrices(pose, &geometry.bone_pivots).unwrap()
+            );
+        }
+    }
+    assert_eq!(mixed.instances.len(), draws.len());
+    let last = builder.build(0.7, None, [exact(3)]);
+    assert!(Arc::ptr_eq(&last.previous_bones, &last.current_bones));
+    assert_eq!(first.previous_bones.len(), 6);
+}
+
+#[test]
+fn fused_matrix_validation_rejects_all_nonfinite_inputs_and_preserves_precedence() {
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        for lane in 0..12 {
+            let mut transform = bone(0);
+            match lane {
+                0..4 => transform.rotation[lane] = bad,
+                4..8 => transform.translation_scale[lane - 4] = bad,
+                _ => transform.axis_scale[lane - 8] = bad,
+            }
+            assert!(affine_matrix(transform, [0.0; 3]).is_none(), "lane {lane}");
+        }
+        for lane in 0..3 {
+            let mut pivot = [0.0; 3];
+            pivot[lane] = bad;
+            assert!(affine_matrix(bone(0), pivot).is_none());
+        }
+    }
+    let geometry =
+        ActorRigGeometry::synthetic_cuboid(EntityRigId(3), [0.0; 3], [1.0; 3], 1).unwrap();
+    let mut builder = ActorRigFrameBuilder::new([geometry]).unwrap();
+    let mut good = submission(1, 2);
+    good.input.previous_bones = Arc::clone(&good.input.current_bones);
+    let mut invalid = submission(2, 2);
+    Arc::make_mut(&mut invalid.input.current_bones)[1].axis_scale[3] = f32::NAN;
+    let mut missing = invalid.clone();
+    missing.input.rig = EntityRigId(u32::MAX);
+    missing.input.identity.runtime_id = 3;
+    let frame = builder.build(0.5, None, [good, invalid, missing]);
+    assert_eq!(frame.rejects.non_finite_pose, 2);
+    assert_eq!(frame.rejects.missing_geometry, 0);
+    assert_eq!(frame.previous_bones.len(), 2);
+    assert!(Arc::ptr_eq(&frame.current_bones, &frame.previous_bones));
+}
+
+#[test]
 fn actor_pose_accepts_models_above_the_player_skin_bone_limit() {
     let count = assets::MAX_SKIN_GEOMETRY_BONES + 1;
     let geometry = ActorRigGeometry::synthetic_cuboid(EntityRigId(3), [0.0; 3], [1.0; 3], count)

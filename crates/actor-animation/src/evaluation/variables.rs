@@ -169,11 +169,16 @@ impl MolangVariables {
     /// string slot. Returns whether the slot was unassigned before; `None` when out of range.
     fn put(&mut self, place: Place, value: Option<MolangValue>) -> Option<bool> {
         let old = self.slot(place)?;
-        if self
-            .frame
-            .as_ref()
-            .is_some_and(|frame| frame.undo.is_some())
+        if let Some(frame) = &self.frame
+            && frame.undo.is_some()
         {
+            // The caller still records the authored assignment for effect capture. Only
+            // an unchanged slot can omit its undo entry, including the sign of zero.
+            if let (Slot::Number(previous), Some(MolangValue::Number(next))) = (old, &value)
+                && previous.to_bits() == next.to_bits()
+            {
+                return Some(false);
+            }
             let value = self.load(old);
             self.frame
                 .as_mut()
@@ -505,6 +510,9 @@ impl MolangVariables {
 
     /// Unassigns every temporary; only slots assigned since the last clear are visited.
     pub(crate) fn clear_temporaries(&mut self) {
+        if self.buffers.live_temps.is_empty() {
+            return;
+        }
         #[cfg(test)]
         super::selection_work::record(|work| work.reset += self.buffers.live_temps.len());
         let mut live = std::mem::take(&mut self.buffers.live_temps);
@@ -560,6 +568,40 @@ mod copy_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unchanged_frame_numbers_publish_without_redundant_undo_entries() {
+        let mut baseline = MolangVariables::slots(2);
+        baseline.set(Some(0), 0.0);
+        let mut scratch = frame::FrameVariables::default();
+        let mut target = MolangVariables::slots(2);
+        {
+            let mut lease = scratch.lease(&baseline);
+            lease.capture_writes();
+            lease
+                .store(Place::Variable(0), MolangValue::Number(0.0))
+                .unwrap();
+            lease.publish_writes(&mut target);
+            assert_eq!(target.number_at(0), Some(0.0));
+            assert!(
+                lease
+                    .frame
+                    .as_ref()
+                    .unwrap()
+                    .undo
+                    .as_ref()
+                    .unwrap()
+                    .is_empty()
+            );
+            lease.set(Some(0), -0.0);
+            lease.set(Some(1), 0.0);
+            assert_eq!(lease.number_at(0).unwrap().to_bits(), (-0.0_f32).to_bits());
+            assert_eq!(lease.number_at(1), Some(0.0));
+        }
+        let restored = scratch.lease(&baseline);
+        assert_eq!(restored.number_at(0).unwrap().to_bits(), 0.0_f32.to_bits());
+        assert_eq!(restored.number_at(1), None);
+    }
 
     #[test]
     fn observed_predicates_restore_many_temporaries_with_linear_slot_work() {

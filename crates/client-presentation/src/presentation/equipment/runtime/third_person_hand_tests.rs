@@ -47,6 +47,119 @@ fn two_hand_fixture(
 }
 
 #[test]
+fn repeated_sprites_resolve_once_but_follow_each_owners_hands_and_glint() {
+    use crate::presentation::equipment::tests::held_animation_tests::{owner, owner_rig};
+    let (mut runtime, mut body, item) = two_hand_fixture(HeldKind::Sprite, true);
+    let mut actor = owner();
+    let mut input = ActorEquipmentInput {
+        main: Some(item),
+        ..Default::default()
+    };
+    let display = held_sprite_display_for_hand(SpriteGrip::HandEquipped, false);
+    HELD_MESH_LOOKUPS.with(|count| count.set(0));
+    for id in 2..62 {
+        actor.runtime_id = id;
+        body.input.identity.runtime_id = id;
+        body.light = id as u32;
+        Arc::make_mut(&mut body.input.previous_bones)[0].translation_scale[0] = id as f32;
+        Arc::make_mut(&mut body.input.current_bones)[0].translation_scale[1] = id as f32;
+        let enchanted = id % 2 == 0;
+        input.main.as_mut().unwrap().enchanted = enchanted;
+        let rig = owner_rig(&actor, &[]);
+        let layers = runtime.layers_for(
+            &body,
+            &input,
+            Some(EquipmentAnimation {
+                owner: &actor,
+                rig: &rig,
+                frame_alpha: 0.5,
+                delta_seconds: 0.016,
+            }),
+        );
+        assert_eq!(layers.len(), 1);
+        let draw = &layers[0].submission;
+        assert_eq!(draw.input.identity.runtime_id, id);
+        assert_eq!(draw.light, body.light);
+        assert_eq!(
+            draw.material.glint.texture == render_model::GlintTexture::Item,
+            enchanted
+        );
+        assert_eq!(
+            draw.input.previous_bones[0],
+            attach_to_bone(body.input.previous_bones[0], display).unwrap()
+        );
+        assert_eq!(
+            draw.input.current_bones[0],
+            attach_to_bone(body.input.current_bones[0], display).unwrap()
+        );
+    }
+    assert_eq!(HELD_MESH_LOOKUPS.with(|count| count.get()), 1);
+}
+
+#[test]
+fn warmed_sprite_tracks_metadata_session_replacement_grip_and_scale() {
+    use crate::presentation::equipment::tests::held_animation_tests::{owner, owner_rig};
+    use client_ui::ui_runtime::presentation::{SessionIcon, SessionIcons};
+    let (mut runtime, body, mut item) = two_hand_fixture(HeldKind::Sprite, true);
+    let owner = owner();
+    let draw = |runtime: &mut EquipmentRuntime, item: &WornItem, scale| {
+        let mut rig = owner_rig(&owner, &[]);
+        rig.held_item_scale = Some(scale);
+        runtime.layers_for(
+            &body,
+            &ActorEquipmentInput {
+                main: Some(item.clone()),
+                ..Default::default()
+            },
+            Some(EquipmentAnimation {
+                owner: &owner,
+                rig: &rig,
+                frame_alpha: 0.25,
+                delta_seconds: 0.016,
+            }),
+        )[0]
+        .submission
+        .clone()
+    };
+    let default = draw(&mut runtime, &item, 1.);
+    let scaled = draw(&mut runtime, &item, 2.);
+    assert_eq!(
+        scaled.input.current_bones[0].translation_scale[3],
+        default.input.current_bones[0].translation_scale[3] * 2.
+    );
+    item.grip = assets::item::grip::ItemGrip::Session {
+        upright: false,
+        mirrored_art: false,
+    };
+    let flat = draw(&mut runtime, &item, 2.);
+    assert_ne!(scaled.input.current_bones, flat.input.current_bones);
+    let icons = SessionIcons {
+        icons: [0, 1]
+            .map(|metadata| SessionIcon {
+                identifier: Arc::clone(&item.identifier),
+                metadata,
+                width: 1,
+                height: 1,
+                rgba8: Box::new([metadata as u8, 20, 30, 255]),
+            })
+            .into(),
+        ..Default::default()
+    };
+    let staged = StagedSessionIcons::stage_icons(&icons).unwrap();
+    let (_, locations) = ActorArtworkPages::default().with_equipment_rasters(staged.rasters());
+    runtime.set_session_items(None, Some(staged), locations);
+    let first = draw(&mut runtime, &item, 2.);
+    assert_ne!(first.input.rig, flat.input.rig);
+    item.metadata = 1;
+    let second = draw(&mut runtime, &item, 2.);
+    assert_ne!(second.input.rig, first.input.rig);
+    item.metadata = 0;
+    assert_eq!(first, draw(&mut runtime, &item, 2.));
+    runtime.set_session_items(None, None, Vec::new());
+    assert_eq!(flat, draw(&mut runtime, &item, 2.));
+}
+
+#[test]
 fn third_person_offhand_uses_its_own_native_grip() {
     for (kind, upright) in [
         (HeldKind::Sprite, false),

@@ -6,7 +6,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-/// A helper claims two actors at a time so the caller can finish short batches.
+/// Each lane starts with a pair, then takes single actors to balance the tail.
 pub(super) const CHUNK_SAMPLES: usize = 2;
 
 /// Includes queued callbacks, so a busy pool cannot accumulate helpers across frames.
@@ -34,8 +34,8 @@ impl Drop for Permit {
 }
 
 struct Claims {
-    next: usize,
     open: bool,
+    /// Admitted lanes retain their borrow while claiming more work.
     busy: usize,
     panic: Option<Box<dyn std::any::Any + Send>>,
 }
@@ -52,6 +52,7 @@ unsafe impl Send for Inputs {}
 unsafe impl Sync for Inputs {}
 
 struct Board {
+    next: AtomicUsize,
     claims: Mutex<Claims>,
     settled: Condvar,
     inputs: Inputs,
@@ -79,8 +80,8 @@ impl<'s, 'a, 'body> Borrow<'s, 'a, 'body> {
         let _: &dyn Sync = frame;
         Self {
             board: Arc::new(Board {
+                next: AtomicUsize::new(0),
                 claims: Mutex::new(Claims {
-                    next: 0,
                     open: true,
                     busy: 0,
                     panic: None,
@@ -108,49 +109,62 @@ impl Board {
         self.help_with(sample_one);
     }
 
-    /// Settles each claim after evaluation and panic cleanup, before releasing its borrow.
+    /// The mutex admits and retires lanes. Inside a lane the cursor only assigns unique
+    /// indices, so relaxed ordering suffices. The final unlock publishes all sample writes.
     fn help_with(
         &self,
         evaluate: impl Fn(&mut Sample<'static, 'static>, &ActorRenderFrame<'static>),
     ) {
-        loop {
-            let chunk = {
-                let mut claims = self.lock();
-                if !claims.open || claims.next == self.len {
-                    return;
-                }
-                let start = claims.next;
-                claims.next = self.len.min(start + CHUNK_SAMPLES);
-                claims.busy += 1;
-                start..claims.next
-            };
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                // SAFETY: the claim was acquired while open. Borrow keeps the frame and every
-                // sample alive until this chunk finishes, and no other chunk aliases its samples.
-                let frame = unsafe { &*self.inputs.frame };
-                for index in chunk {
-                    // SAFETY: this sample and its optional mutable body belong exclusively
-                    // to the current chunk. Borrow keeps both alive until the claim settles.
-                    let sample = unsafe { &mut *self.inputs.samples.add(index) };
-                    evaluate(sample, frame);
-                }
-            }));
-            let mut claims = self.lock();
-            claims.busy -= 1;
-            if let Err(panic) = result {
-                claims.panic.get_or_insert(panic);
-                claims.open = false;
-            }
-            if claims.busy == 0 {
-                self.settled.notify_all();
-            }
+        if self.next.load(Ordering::Relaxed) >= self.len {
+            return;
         }
+        let start = {
+            let mut claims = self.lock();
+            if !claims.open {
+                return;
+            }
+            let start = self.next.fetch_add(CHUNK_SAMPLES, Ordering::Relaxed);
+            if start >= self.len {
+                return;
+            }
+            claims.busy += 1;
+            start
+        };
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            // SAFETY: admission pins the shared frame until this lane retires.
+            let frame = unsafe { &*self.inputs.frame };
+            let extra = std::iter::from_fn(|| {
+                let index = self.next.fetch_add(1, Ordering::Relaxed);
+                (index < self.len).then_some(index)
+            });
+            for index in (start..self.len.min(start + CHUNK_SAMPLES)).chain(extra) {
+                // SAFETY: the cursor assigns each index once. Borrow keeps the sample and
+                // its optional mutable body alive until this lane retires.
+                let sample = unsafe { &mut *self.inputs.samples.add(index) };
+                evaluate(sample, frame);
+            }
+        }));
+        let mut claims = self.lock();
+        claims.busy -= 1;
+        if let Err(panic) = result {
+            self.seal(&mut claims);
+            claims.panic.get_or_insert(panic);
+        }
+        if !claims.open && claims.busy == 0 {
+            self.settled.notify_one();
+        }
+    }
+
+    /// Rejects late callbacks and stops admitted lanes after their current claim.
+    fn seal(&self, claims: &mut Claims) {
+        claims.open = false;
+        self.next.store(self.len, Ordering::Relaxed);
     }
 
     /// Prevents late helpers from touching inputs and joins only chunks already in progress.
     fn close(&self) {
         let mut claims = self.lock();
-        claims.open = false;
+        self.seal(&mut claims);
         while claims.busy != 0 {
             claims = self
                 .settled
