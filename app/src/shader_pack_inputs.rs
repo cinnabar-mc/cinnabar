@@ -21,7 +21,7 @@ use meshing::CameraMedium;
 use protocol::NetworkItemStack;
 use render_model::celestial;
 use render_scene::{
-    ActorRenderFrame, AtmosphereFrame, ChunkRenderQueue, WorldLighting,
+    ActorRenderFrame, AtmosphereFrame, ChunkRenderQueue, SkyKind, WorldLighting,
     shaderpack::{
         SKY_BIOME_SLOTS, ShaderPackActorIds, ShaderPackFrameInputs, ShaderPackIdMaps,
         ShaderPackRequest, ShaderPackStatus,
@@ -128,8 +128,11 @@ fn requested_pack_failed(
 }
 
 /// Keeps the dimension current for the loader, which retries a failed pack when it changes.
-fn publish_dimension(frame: Res<AtmosphereFrame>, mut inputs: ResMut<ShaderPackFrameInputs>) {
-    let dimension = frame.sky_kind() as i32;
+fn publish_dimension(client_world: Res<ClientWorld>, mut inputs: ResMut<ShaderPackFrameInputs>) {
+    let Some(stream) = client_world.stream.as_ref() else {
+        return;
+    };
+    let dimension = SkyKind::from_dimension(stream.current_dimension()) as i32;
     if inputs.dimension != dimension {
         inputs.dimension = dimension;
     }
@@ -249,6 +252,7 @@ fn publish_frame_inputs(
     let (client_world, player_runtime, ui, vision, server_camera, physics, pin) = player;
     let mut next = ShaderPackFrameInputs {
         frame_time_counter: pin.0,
+        dimension: inputs.dimension,
         ..ShaderPackFrameInputs::default()
     };
 
@@ -269,7 +273,6 @@ fn publish_frame_inputs(
     next.rain_strength = frame.rain_level();
     next.thunder_strength = frame.thunder_level();
     next.fog_range = [frame.fog_start(), frame.fog_end()];
-    next.dimension = frame.sky_kind() as i32;
     next.eye_medium = eye_medium(medium.0);
 
     // Lightmap inputs already apply the camera's effect capability and the Darkness setting.
@@ -309,6 +312,7 @@ fn publish_frame_inputs(
     next.sprinting = sprinting;
 
     if let Some(stream) = client_world.stream.as_ref() {
+        next.dimension = SkyKind::from_dimension(stream.current_dimension()) as i32;
         let camera = cameras.single().ok().copied();
         let camera_position = camera.map(|transform| transform.translation.to_array());
         let eye = physics
@@ -605,7 +609,6 @@ mod tests {
     /// A failed pack renders Vanilla, so it samples only the dimension the loader retries on.
     #[test]
     fn failed_packs_track_only_the_dimension() {
-        use render_scene::SkyKind;
         let mut app = App::new();
         app.init_resource::<WorldClock>()
             .init_resource::<Time<Real>>()
@@ -629,8 +632,18 @@ mod tests {
             )))
             .add_plugins(ShaderPackInputsPlugin)
             .insert_resource(FrameTimeCounterPin(Some(17.0)));
-        let nether = AtmosphereFrame::default().with_sky_kind(SkyKind::Nether);
-        app.insert_resource(nether);
+        let stream = |dimension: SkyKind| {
+            WorldStream::new(protocol::WorldBootstrap {
+                local_player_unique_id: 1,
+                local_player_runtime_id: 1,
+                dimension: dimension as i32,
+                player_position: [0.0; 3],
+                world_spawn_position: [0; 3],
+                air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
+                block_network_ids_are_hashes: false,
+            })
+        };
+        app.world_mut().resource_mut::<ClientWorld>().stream = Some(stream(SkyKind::Nether));
         app.update();
         let inputs = app.world().resource::<ShaderPackFrameInputs>();
         assert_eq!(inputs.frame_time_counter, None, "no full sampling");
@@ -638,6 +651,29 @@ mod tests {
             inputs.dimension,
             SkyKind::Nether as i32,
             "dimension tracked"
+        );
+
+        app.world_mut().resource_mut::<ClientWorld>().stream = None;
+        app.insert_resource(AtmosphereFrame::default());
+        for status in [
+            ShaderPackStatus::Failed {
+                pack: "Dusk.zip".into(),
+                reason: "broken".into(),
+            },
+            ShaderPackStatus::Ready("Dusk.zip".into()),
+        ] {
+            app.insert_resource(status);
+            app.update();
+            assert_eq!(
+                app.world().resource::<ShaderPackFrameInputs>().dimension,
+                SkyKind::Nether as i32,
+            );
+        }
+        app.world_mut().resource_mut::<ClientWorld>().stream = Some(stream(SkyKind::End));
+        app.update();
+        assert_eq!(
+            app.world().resource::<ShaderPackFrameInputs>().dimension,
+            SkyKind::End as i32,
         );
 
         // A different pack, or a retry that is loading, samples everything again.

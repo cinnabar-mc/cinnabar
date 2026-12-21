@@ -27,6 +27,7 @@ use super::plan::{
     BufferPlan, FramePlan, MAX_COLOR_BUFFERS, PassStep, PlannedProgram, color_buffer_of,
     exchange_swap_back, plan_buffers, plan_frame, skip_cleared_swap_back,
 };
+use super::plugin::JAVA_DIMENSIONS;
 use super::resources::bindings::resolve_bindings;
 use super::resources::vanilla::VanillaTextures;
 use super::resources::{
@@ -269,6 +270,11 @@ fn check_cancelled(progress: &LoadProgress) -> Result<(), String> {
     }
 }
 
+pub(super) struct BuiltPack {
+    pub(super) gpu: PackGpu,
+    pub(super) dimensions: [bool; assets::facts::java_mapping::JavaDimension::ALL.len()],
+}
+
 /// Opens, translates and builds `path` for `dimension` (a Java dimension id) with the values
 /// saved in `options` (the pack's Iris option file, if any); `vanilla` answers the pack's
 /// `minecraft:` texture references. Saved values are normalized in memory; the option editor
@@ -278,7 +284,7 @@ fn check_cancelled(progress: &LoadProgress) -> Result<(), String> {
     clippy::too_many_arguments,
     reason = "the load's paths, GPU and cancellation inputs"
 )]
-pub(crate) fn load(
+pub(super) fn load(
     path: &Path,
     options: Option<&Path>,
     dimension: &str,
@@ -287,7 +293,7 @@ pub(crate) fn load(
     vanilla: &VanillaTextures,
     progress: &LoadProgress,
     compiler: Option<&Path>,
-) -> Result<PackGpu, String> {
+) -> Result<BuiltPack, String> {
     super::kernels::validate_device(&gpu.device.limits())?;
     check_cancelled(progress)?;
     let started = std::time::Instant::now();
@@ -310,7 +316,11 @@ pub(crate) fn load(
         || path.display().to_string(),
         |name| name.to_string_lossy().into_owned(),
     );
-    build_translation(compiled, &name, cache_dir, gpu, vanilla, progress, started)
+    let dimensions = compiled
+        .matching_dimensions
+        .unwrap_or_else(|| JAVA_DIMENSIONS.map(|id| id == dimension));
+    let gpu = build_translation(compiled, &name, cache_dir, gpu, vanilla, progress, started)?;
+    Ok(BuiltPack { gpu, dimensions })
 }
 
 /// The enabled programs this host runs, in frame order, with validated destinations.
@@ -393,6 +403,7 @@ fn build_translation(
         ids,
         block_ids,
         options_warning,
+        ..
     } = compiled;
     let pack = &pack;
     if let Some(error) = options_warning {

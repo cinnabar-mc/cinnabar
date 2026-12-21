@@ -96,7 +96,7 @@ impl ShaderPackLoadProgress {
     /// Stops publishing a completed or cancelled load, leaving late worker updates detached.
     pub fn finish(&mut self) {
         if let Some(counter) = self.counter.take() {
-            counter.cancelled.store(true, Ordering::Relaxed);
+            counter.cancel();
         }
     }
 
@@ -155,6 +155,11 @@ impl LoadProgress {
     /// Counts one more build step done, from any of the threads building the pack's pipelines.
     pub fn add_built(&self) {
         self.pipelines.fetch_add(1 << 32, Ordering::Relaxed);
+    }
+
+    /// Signals a retired worker to stop.
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
     }
 
     /// Whether the host has completed or replaced this load and the worker should stop.

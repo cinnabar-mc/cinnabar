@@ -78,6 +78,7 @@ pub enum PackToast {
 #[derive(Debug, Default)]
 pub struct PackNotices {
     seen: Seen,
+    reported_failure: bool,
     /// The load in progress: when its toast may stand and the progress it last showed.
     loading: Option<LoadingToast>,
 }
@@ -88,35 +89,24 @@ enum Seen {
     #[default]
     Idle,
     Loading(String),
-    Ready {
-        pack: String,
-        warnings: Option<String>,
-    },
-    Failed {
-        pack: String,
-        reason: String,
-    },
+    Ready(String),
+    Failed(String),
 }
 
 impl Seen {
+    fn pack(&self) -> Option<&str> {
+        match self {
+            Self::Idle => None,
+            Self::Loading(pack) | Self::Ready(pack) | Self::Failed(pack) => Some(pack),
+        }
+    }
+
     fn is(&self, load: PackLoad<'_>) -> bool {
         match (self, load) {
             (Self::Idle, PackLoad::Idle) => true,
-            (Self::Loading(seen), PackLoad::Loading { pack, .. }) => seen == pack,
-            (
-                Self::Ready {
-                    pack: seen,
-                    warnings: why,
-                },
-                PackLoad::Ready { pack, warnings },
-            ) => seen == pack && why.as_deref() == warnings,
-            (
-                Self::Failed {
-                    pack: seen,
-                    reason: why,
-                },
-                PackLoad::Failed { pack, reason },
-            ) => seen == pack && why == reason,
+            (Self::Loading(seen), PackLoad::Loading { pack, .. })
+            | (Self::Ready(seen), PackLoad::Ready { pack, .. })
+            | (Self::Failed(seen), PackLoad::Failed { pack, .. }) => seen == pack,
             _ => false,
         }
     }
@@ -125,14 +115,8 @@ impl Seen {
         match load {
             PackLoad::Idle => Self::Idle,
             PackLoad::Loading { pack, .. } => Self::Loading(pack.to_owned()),
-            PackLoad::Ready { pack, warnings } => Self::Ready {
-                pack: pack.to_owned(),
-                warnings: warnings.map(str::to_owned),
-            },
-            PackLoad::Failed { pack, reason } => Self::Failed {
-                pack: pack.to_owned(),
-                reason: reason.to_owned(),
-            },
+            PackLoad::Ready { pack, .. } => Self::Ready(pack.to_owned()),
+            PackLoad::Failed { pack, .. } => Self::Failed(pack.to_owned()),
         }
     }
 }
@@ -163,7 +147,11 @@ impl PackNotices {
         can_stand: bool,
     ) -> Option<PackToast> {
         if !self.seen.is(load) {
-            self.seen = Seen::of(load);
+            let previous = std::mem::replace(&mut self.seen, Seen::of(load));
+            let same_pack = previous.pack() == self.seen.pack();
+            if !same_pack || matches!(load, PackLoad::Idle | PackLoad::Loading { .. }) {
+                self.reported_failure = false;
+            }
             let standing = self
                 .loading
                 .take()
@@ -171,12 +159,18 @@ impl PackNotices {
             match load {
                 PackLoad::Idle => return standing.then_some(PackToast::Withdraw),
                 PackLoad::Ready { pack, warnings } => {
+                    if same_pack && !matches!(previous, Seen::Loading(_)) {
+                        return None;
+                    }
                     return Some(PackToast::Outcome {
                         title: format!("Shader pack {} loaded", pack_label(pack)),
                         message: warnings.map_or_else(String::new, failure_summary),
                     });
                 }
                 PackLoad::Failed { pack, reason } => {
+                    if std::mem::replace(&mut self.reported_failure, true) {
+                        return None;
+                    }
                     return Some(PackToast::Outcome {
                         title: format!("Shader pack {} failed to load", pack_label(pack)),
                         message: failure_summary(reason),

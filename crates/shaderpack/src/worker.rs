@@ -1,6 +1,7 @@
 //! Bounded CPU translation, isolated in a child process where the platform permits it.
 
 use crate::{Environment, OptionValues, PackTranslation, ShaderPack, TranslateConfig};
+use assets::facts::java_mapping::JavaDimension;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::File,
@@ -86,6 +87,8 @@ pub struct Output {
     pub ids: crate::IdMaps,
     pub block_ids: Option<Vec<i32>>,
     pub options_warning: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matching_dimensions: Option<[bool; JavaDimension::ALL.len()]>,
 }
 
 /// One compiler, polled and retired the same way on every platform.
@@ -301,8 +304,12 @@ fn translate(request: Request, cancelled: &(impl Fn() -> bool + Sync)) -> Result
         check_translation(cancelled)?;
         return Ok(Response::Options(Box::new(session)));
     }
+    let dimensions = pack.dimensions(&request.environment);
+    let folder = dimensions.folder(&request.dimension);
+    let matching_dimensions =
+        JavaDimension::ALL.map(|id| dimensions.folder(id.identifier()) == folder);
     let config = TranslateConfig {
-        folder: pack.dimension_folder(&request.dimension, &request.environment),
+        folder,
         options: crate::normalize_values(pack.options(), &saved),
         environment: request.environment,
         software_fused_dot: request.software_fused_dot,
@@ -314,6 +321,7 @@ fn translate(request: Request, cancelled: &(impl Fn() -> bool + Sync)) -> Result
     let mut compiled = prepare_translation(pack, config, translation);
     check_translation(cancelled)?;
     compiled.options_warning = options_warning;
+    compiled.matching_dimensions = Some(matching_dimensions);
     Ok(Response::Render(Box::new(compiled)))
 }
 
@@ -345,6 +353,7 @@ pub fn prepare_translation(
         ids,
         block_ids,
         options_warning: None,
+        matching_dimensions: None,
     }
 }
 

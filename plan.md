@@ -2801,7 +2801,11 @@ Flathub submission remain incomplete.
   subnormal operands are only checked up to flushing. Hardware DX12 pack acceptance remains
   incomplete.
   Geometry draw pipelines build on worker threads (half the hardware threads), and the loading
-  toast counts built pipelines. Retired loads cancel between GPU batches and between pipelines;
+  toast counts built pipelines for a selection or reload. Dimension changes reuse GPU programs
+  for previously built folders until the selection, options or reload revision changes. World
+  transfers keep the last active dimension until the next world joins. New dimension folders
+  build in the background and update the Shaders tab as they settle. Retired loads cancel
+  between GPU batches and between pipelines;
   a superseded load is left to stop on its own, so the next selection starts at once. Atlas
   builds cancel between source, pixel and upload stages, and one cancelled build retires before its
   replacement starts. Trusted helper shaders and their pipeline cache are created only when requested,
