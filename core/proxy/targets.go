@@ -144,7 +144,11 @@ type resolvedUpstreamTarget struct {
 	local           interface{ Close() error }
 	offline         bool // explicit own-world offline login, never an authentication fallback
 	keylessFallback bool // own loopback BDS may admit an offline login when it has no service keys
-	realm           bool // vanilla words a failed Realm join as its own
+	// accountDialed records that a hop of this join carried the account's token source,
+	// including a transfer restored after a keyless retry, so the login that connected
+	// decides whether outbound chat may be signed as the account.
+	accountDialed bool
+	realm         bool // vanilla words a failed Realm join as its own
 }
 
 // realmJoinError marks a failure while joining a Realm.

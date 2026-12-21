@@ -702,8 +702,10 @@ func (connections *preparedConnections) connect(ctx context.Context, downstream 
 		return nil, err
 	}
 	packAdmission.observeOffer(upstream)
+	// The login that connected decides: a keyless retry that transfers restores the
+	// account on the remote hop, which the outer token source no longer reflects.
 	var managedChatTokens service.TokenSource
-	if tokenSource != nil && connections.account != nil {
+	if connections.account != nil && (tokenSource != nil || target.accountDialed) {
 		managedChatTokens = connections.account
 	}
 	result = &preparedConnection{

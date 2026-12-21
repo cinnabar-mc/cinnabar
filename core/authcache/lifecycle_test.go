@@ -16,6 +16,7 @@ import (
 	"github.com/hashimthearab/rust-mcbe/core/internal/testwait"
 
 	"github.com/hashimthearab/rust-mcbe/core/internal/lockfile"
+	"github.com/sandertv/gophertunnel/minecraft/service"
 	"golang.org/x/oauth2"
 )
 
@@ -206,6 +207,33 @@ func TestAccountLifetimeCancellationInterruptsOAuthWait(t *testing.T) {
 	}
 	if err := account.Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A rejected token's eviction ends with its context instead of waiting out another
+// process's cache lease, so a cancelled join is never held up by account bookkeeping.
+func TestAccountServiceTokenInvalidationEndsWithContext(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "derived")
+	account := newAccount(context.Background(), path, oauth2.StaticTokenSource(testOAuthToken("account")), nil, derivedDeps{})
+	defer account.Close()
+	lease, err := lockfile.Acquire(path+cacheLockSuffix, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		account.InvalidateServiceTokenContext(ctx, &service.Token{AuthorizationHeader: "MCToken rejected"})
+		close(done)
+	}()
+	waitForAccountOperation(t, account)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("service-token invalidation outlived its context")
 	}
 }
 

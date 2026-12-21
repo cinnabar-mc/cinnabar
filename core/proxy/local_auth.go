@@ -49,10 +49,13 @@ func (n *localBDSAuthNetwork) DialContextIdentityProvider(ctx context.Context, a
 }
 
 // localHopDialer confines a local retry's offline identity to its original address.
+// A hop it restores to the account marks the target, so the join can tell which
+// authentication the connection that succeeded actually used.
 func localHopDialer(target *resolvedUpstreamTarget, address string, dialer minecraft.Dialer, account oauth2.TokenSource) minecraft.Dialer {
 	if target.keylessFallback && !strings.EqualFold(address, target.address) && dialer.TokenSource == nil && account != nil {
 		dialer.TokenSource = account
 		dialer.IdentityData = login.IdentityData{}
+		target.accountDialed = true
 	}
 	return dialer
 }

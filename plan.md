@@ -1440,7 +1440,8 @@ outbound chat as the upstream account and sends `packet.Chat`; signing failures,
 unavailable account, a missing room ID or a missing upstream XUID forward authored
 legacy `Text` instead. Signature verification, room visibility, matched filter
 behavior and dropping legacy `Text` chat on managed sessions as vanilla does remain
-incomplete.
+incomplete. A version-matched retail comparison of signed-chat packet bodies, packet
+order and timing remains unverified.
 Open chat follows incoming messages while at the bottom and preserves a surviving
 message's position while reading history, including wrapped rows and history eviction.
 Version-matched native scroll acceptance remains unverified.

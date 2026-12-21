@@ -499,6 +499,15 @@ func (s *Account) rejectedServiceLocked(token *service.Token) bool {
 
 // InvalidateServiceToken drops a service token a service refused and persists the eviction.
 func (s *Account) InvalidateServiceToken(rejected *service.Token) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	s.InvalidateServiceTokenContext(ctx, rejected)
+}
+
+// InvalidateServiceTokenContext drops a service token a service refused and persists the
+// eviction, ending its waits when ctx does. A context that ends first leaves the token
+// cached for the next request to have refused, rather than holding the caller up.
+func (s *Account) InvalidateServiceTokenContext(ctx context.Context, rejected *service.Token) {
 	if rejected == nil {
 		return
 	}
@@ -506,7 +515,7 @@ func (s *Account) InvalidateServiceToken(rejected *service.Token) {
 		return
 	}
 	defer s.end()
-	ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
+	ctx, cancel := s.operationContext(ctx)
 	defer cancel()
 	if err := s.reload(ctx); err != nil {
 		return

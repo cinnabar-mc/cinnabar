@@ -102,16 +102,16 @@ func (s *managedChatSigner) SignManagedChat(ctx context.Context, roomID, message
 		return protocol.SignedChat{}, fmt.Errorf("managed chat: sign request: %w", err)
 	}
 	defer func() { _ = response.Body.Close() }()
+	// A rejected token is evicted before the body is read, so a body that never
+	// arrives cannot leave the token cached for the next message.
+	if response.StatusCode == http.StatusUnauthorized {
+		s.invalidateServiceToken(ctx, token)
+	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, maxManagedChatResponseBytes+1))
 	if err != nil {
 		return protocol.SignedChat{}, fmt.Errorf("managed chat: read sign response: %w", err)
 	}
 	if response.StatusCode != http.StatusOK {
-		if response.StatusCode == http.StatusUnauthorized {
-			if invalidator, ok := s.src.(service.TokenInvalidator); ok {
-				invalidator.InvalidateServiceToken(token)
-			}
-		}
 		return protocol.SignedChat{}, fmt.Errorf("managed chat: sign request failed with status %s", response.Status)
 	}
 	if len(data) > maxManagedChatResponseBytes {
@@ -127,6 +127,24 @@ func (s *managedChatSigner) SignManagedChat(ctx context.Context, roomID, message
 		return protocol.SignedChat{}, errors.New("managed chat: invalid sign response")
 	}
 	return decoded.Result.protocol(), nil
+}
+
+// contextTokenInvalidator is implemented by sources that can end a rejected
+// token's eviction as soon as the signing context does.
+type contextTokenInvalidator interface {
+	InvalidateServiceTokenContext(context.Context, *service.Token)
+}
+
+// invalidateServiceToken evicts a token the service refused, preferring the
+// context-aware path so signing teardown never waits on account bookkeeping.
+func (s *managedChatSigner) invalidateServiceToken(ctx context.Context, token *service.Token) {
+	if invalidator, ok := s.src.(contextTokenInvalidator); ok {
+		invalidator.InvalidateServiceTokenContext(ctx, token)
+		return
+	}
+	if invalidator, ok := s.src.(service.TokenInvalidator); ok {
+		invalidator.InvalidateServiceToken(token)
+	}
 }
 
 // managedChatSignRequest is the Chat Service sign request body. XUID is

@@ -63,6 +63,21 @@ func (s *testManagedChatTokenSource) state() (int, []*service.Token) {
 	return s.calls, append([]*service.Token(nil), s.invalidated...)
 }
 
+// testManagedChatContextTokenSource adds the context-aware invalidation path, so a
+// test can tell which one a rejected token took.
+type testManagedChatContextTokenSource struct {
+	testManagedChatTokenSource
+	contexts int
+	ctx      context.Context
+}
+
+func (s *testManagedChatContextTokenSource) InvalidateServiceTokenContext(ctx context.Context, _ *service.Token) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.contexts++
+	s.ctx = ctx
+}
+
 type managedChatSignCall struct {
 	roomID  string
 	message string
@@ -139,6 +154,12 @@ func endManagedChatPump(t *testing.T, down *fakeDownstream, done <-chan error) e
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+// failingBody is a response body whose read always fails.
+type failingBody struct{}
+
+func (failingBody) Read([]byte) (int, error) { return 0, errors.New("body read failed") }
+func (failingBody) Close() error             { return nil }
 
 func managedChatResponse(body string) *http.Response {
 	return &http.Response{
@@ -293,6 +314,66 @@ func TestManagedChatSignerRejectsInvalidRequestsAndResponses(t *testing.T) {
 		calls, invalidated := source.state()
 		if calls != 1 || len(invalidated) != 1 || invalidated[0] != validToken {
 			t.Fatalf("token source = %d calls, invalidated %#v; want rejected token invalidated once", calls, invalidated)
+		}
+	})
+	t.Run("unauthorized-invalidates-token-with-unreadable-body", func(t *testing.T) {
+		source := &testManagedChatTokenSource{token: validToken}
+		signer := newManagedChatSigner(source, &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusUnauthorized,
+				Status:     "401 Unauthorized",
+				Header:     make(http.Header),
+				Body:       failingBody{},
+			}, nil
+		})})
+		if _, err := signer.SignManagedChat(context.Background(), "room-id", "hello"); err == nil || !strings.Contains(err.Error(), "read sign response") {
+			t.Fatalf("SignManagedChat() error = %v, want body-read failure", err)
+		}
+		if _, invalidated := source.state(); len(invalidated) != 1 || invalidated[0] != validToken {
+			t.Fatalf("invalidated %#v, want the rejected token despite the unreadable body", invalidated)
+		}
+	})
+	t.Run("unreadable-body-without-unauthorized-does-not-invalidate", func(t *testing.T) {
+		source := &testManagedChatTokenSource{token: validToken}
+		signer := newManagedChatSigner(source, &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusInternalServerError,
+				Status:     "500 Internal Server Error",
+				Header:     make(http.Header),
+				Body:       failingBody{},
+			}, nil
+		})})
+		if _, err := signer.SignManagedChat(context.Background(), "room-id", "hello"); err == nil {
+			t.Fatal("500 response was accepted")
+		}
+		if _, invalidated := source.state(); len(invalidated) != 0 {
+			t.Fatalf("unreadable 500 invalidated %d tokens, want none", len(invalidated))
+		}
+	})
+	t.Run("unauthorized-uses-signing-context", func(t *testing.T) {
+		source := &testManagedChatContextTokenSource{}
+		source.token = validToken
+		signer := newManagedChatSigner(source, &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusUnauthorized,
+				Status:     "401 Unauthorized",
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader("unauthorized")),
+			}, nil
+		})})
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		if _, err := signer.SignManagedChat(ctx, "room-id", "hello"); err == nil {
+			t.Fatal("401 response was accepted")
+		}
+		if source.contexts != 1 {
+			t.Fatalf("context invalidations = %d, want the signing context used once", source.contexts)
+		}
+		if deadline, ok := source.ctx.Deadline(); !ok || !deadline.After(time.Now()) {
+			t.Fatalf("invalidation context deadline = %v, want the signing deadline", source.ctx)
+		}
+		if _, invalidated := source.state(); len(invalidated) != 0 {
+			t.Fatalf("context-aware source also used the context-free path for %#v", invalidated)
 		}
 	})
 	t.Run("server-error-does-not-invalidate", func(t *testing.T) {
@@ -595,6 +676,59 @@ func TestPreparedConnectCapturesManagedChatOnlyForAuthenticatedUpstream(t *testi
 				t.Fatalf("log output = %q, want reason %q", logs.String(), tt.wantReason)
 			}
 		})
+	}
+}
+
+// A keyless retry that transfers before login restores the account on the remote hop,
+// so the connection that succeeds still signs outbound chat.
+func TestPreparedConnectSignsManagedChatAfterKeylessRetryTransfer(t *testing.T) {
+	account := authcache.NewAccount(t.Context(), "", oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "unused"}), nil)
+	defer account.Close()
+	logs := new(bytes.Buffer)
+	logger := slog.New(slog.NewTextHandler(logs, nil))
+	connections := newPreparedConnections("unused.invalid:19132", account, logger)
+	defer connections.shutdown()
+	connections.httpClient = &http.Client{}
+	connections.resolveTarget = func(context.Context) (*resolvedUpstreamTarget, error) {
+		return &resolvedUpstreamTarget{address: "upstream.invalid:19132", keylessFallback: true}, nil
+	}
+	connections.captureResourcePackStack = func(upstreamSession, func(*resource.Pack) bool) (*selectedResourcePackStack, error) {
+		return nil, nil
+	}
+	attempts := 0
+	connections.dialTarget = func(ctx context.Context, target *resolvedUpstreamTarget, dialer minecraft.Dialer) (upstreamSession, error) {
+		attempts++
+		if attempts == 1 {
+			return nil, &localBDSLoginError{err: &minecraft.DisconnectPacketError{Reason: packet.DisconnectReasonHostWithoutKeys}}
+		}
+		return dialFollowingTransfers(ctx, target.address, logger, func(_ context.Context, address string) (upstreamSession, error) {
+			attempt := localHopDialer(target, address, dialer, accountTokenSource(connections.account))
+			if address == target.address {
+				if attempt.TokenSource != nil {
+					t.Error("the local retry retained the account token source")
+				}
+				return nil, &minecraft.TransferError{Address: "remote.example", Port: 19132}
+			}
+			if attempt.TokenSource != account {
+				t.Fatal("the transferred hop did not restore the account")
+			}
+			up := newFakeUpstream(nil)
+			t.Cleanup(func() { _ = up.Close() })
+			up.data = minecraft.GameData{ManagedChatEnabled: true, LevelID: "room-id"}
+			up.identity = testManagedChatIdentity
+			return up, nil
+		})
+	}
+	prepared, err := connections.connect(t.Context(), dialerTestDownstream{protocol: minecraft.DefaultProtocol})
+	if err != nil {
+		t.Fatalf("connect() error = %v", err)
+	}
+	defer func() { _ = prepared.close() }()
+	if attempts != 2 {
+		t.Fatalf("dial attempts = %d, want the local keyless retry", attempts)
+	}
+	if prepared.managedChat == nil || !prepared.managedChat.canSign() {
+		t.Fatalf("prepared Managed Chat = %#v, want a signer for the restored account", prepared.managedChat)
 	}
 }
 
