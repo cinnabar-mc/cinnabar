@@ -731,9 +731,38 @@ jobs:
           path: ${{ runner.temp }}/${{ env.RELEASE_ASSET }}
           if-no-files-found: error
 
+  # Built on its own runner, so the publish job and its token never compile anything.
+  update-signer:
+    name: Update manifest signer
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    defaults:
+      run:
+        working-directory: release-tools
+    steps:
+      # The signer comes from the workflow revision, so older source branches still sign.
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: release-tools
+          persist-credentials: false
+      - name: Build the update manifest signer
+        run: |
+          rustup toolchain install
+          cargo build --quiet --locked -p release-manifest
+      - uses: actions/upload-artifact@v7
+        id: upload
+        with:
+          name: update-signer
+          path: release-tools/target/debug/release-manifest
+          if-no-files-found: error
+
   release:
     name: Publish
-    needs: [prepare, macos, windows, linux, android, ios]
+    needs: [prepare, macos, windows, linux, android, ios, update-signer]
     if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || startsWith(github.ref, 'refs/tags/v') }}
     environment: release
     runs-on: ubuntu-24.04
@@ -745,7 +774,6 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       MACOS_SIGNED: ${{ secrets.MACOS_CERT_P12_BASE64 != '' && secrets.CODESIGN_IDENTITY != '' }}
       WINDOWS_SIGNED: ${{ secrets.WINDOWS_CERT_PFX_BASE64 != '' }}
-      UPDATE_SIGNED: ${{ secrets.CINNABAR_UPDATE_SIGNING_KEY != '' }}
       RELEASE_CHANNEL: ${{ needs.prepare.outputs.channel }}
       RELEASE_TRACK: ${{ needs.prepare.outputs.track }}
       RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
@@ -772,13 +800,15 @@ jobs:
         run: python3 "$GITHUB_WORKSPACE/release-tools/packaging/release-downloads.py" env --channel "$RELEASE_CHANNEL" --tag "$RELEASE_TAG" >> "$GITHUB_ENV"
       - name: Add the standalone Linux installer
         run: python3 "$GITHUB_WORKSPACE/release-tools/packaging/release-downloads.py" install-script --output "dist/$INSTALL_SCRIPT"
-      # Compiled before the signing step, so no build script runs with the key.
-      - name: Build the update manifest signer
-        if: env.UPDATE_SIGNED == 'true'
-        working-directory: release-tools
+      - uses: actions/download-artifact@v7
+        with:
+          artifact-ids: ${{ needs.update-signer.outputs.artifact_id }}
+          path: ${{ runner.temp }}/update-signer
+      - name: Install the update manifest signer
         run: |
-          rustup toolchain install
-          cargo build --quiet --locked -p release-manifest
+          signer="$RUNNER_TEMP/update-signer/release-manifest"
+          chmod +x "$signer"
+          echo "UPDATE_SIGNER=$signer" >> "$GITHUB_ENV"
       - name: Sign the update manifest
         env:
           CINNABAR_UPDATE_SIGNING_KEY: ${{ secrets.CINNABAR_UPDATE_SIGNING_KEY }}
@@ -795,10 +825,8 @@ jobs:
             args+=(-artifact "$spec")
           done < <(python3 "$GITHUB_WORKSPACE/release-tools/packaging/release-downloads.py" update-payloads \
             --source "$GITHUB_WORKSPACE/source" "$base" "$GITHUB_WORKSPACE/source/dist" "$RUNNER_TEMP/update-payloads")
-          # The signer comes from the workflow revision, so older source branches still sign.
           # Packaged clients bake in this run number, which orders successive builds of one version.
-          "$GITHUB_WORKSPACE/release-tools/target/debug/release-manifest" \
-            sign -version "$RELEASE_VERSION" -channel "$RELEASE_CHANNEL" -build-number "$GITHUB_RUN_NUMBER" "${args[@]}" \
+          "$UPDATE_SIGNER" sign -version "$RELEASE_VERSION" -channel "$RELEASE_CHANNEL" -build-number "$GITHUB_RUN_NUMBER" "${args[@]}" \
             > "$RUNNER_TEMP/$UPDATE_MANIFEST.partial"
           mv "$RUNNER_TEMP/$UPDATE_MANIFEST.partial" "$RUNNER_TEMP/$UPDATE_MANIFEST"
       - name: Verify all downloads and checksum the release
@@ -856,8 +884,7 @@ jobs:
           prune=false
           if grep -Fxq "$UPDATE_MANIFEST" "$RUNNER_TEMP/published-assets"; then
             gh release download "$UPDATE_MANIFEST_TAG" --pattern "$UPDATE_MANIFEST" --dir "$previous" --clobber
-            if (cd "$GITHUB_WORKSPACE/release-tools" && cargo run --quiet --locked -p release-manifest -- \
-              payload-names "$previous/$UPDATE_MANIFEST") > "$RUNNER_TEMP/retained-payloads"; then
+            if "$UPDATE_SIGNER" payload-names "$previous/$UPDATE_MANIFEST" > "$RUNNER_TEMP/retained-payloads"; then
               prune=true
             else
               echo "::notice::Cannot read the preceding manifest; retain all earlier payloads"
