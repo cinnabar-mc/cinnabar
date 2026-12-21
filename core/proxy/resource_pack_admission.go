@@ -20,6 +20,7 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 	"github.com/sandertv/gophertunnel/minecraft/resource"
+	"github.com/sandertv/gophertunnel/minecraft/service"
 	"golang.org/x/oauth2"
 )
 
@@ -393,6 +394,7 @@ type preparedConnection struct {
 	releaseTarget func() error
 	packAdmission *resourcePackAdmissionTelemetry
 	packStack     *selectedResourcePackStack
+	managedChat   *managedChatConfig
 
 	closeOnce sync.Once
 	closeErr  error
@@ -700,11 +702,16 @@ func (connections *preparedConnections) connect(ctx context.Context, downstream 
 		return nil, err
 	}
 	packAdmission.observeOffer(upstream)
+	var managedChatTokens service.TokenSource
+	if tokenSource != nil && connections.account != nil {
+		managedChatTokens = connections.account
+	}
 	result = &preparedConnection{
 		upstream:      upstream,
 		releaseTarget: target.close,
 		packAdmission: packAdmission,
 		packStack:     packStack,
+		managedChat:   captureManagedChat(upstream, managedChatTokens, connections.httpClient, connections.logger),
 	}
 	return result, nil
 }
@@ -811,7 +818,7 @@ func (connections *preparedConnections) shutdown() error {
 func servePreparedConnection(ctx context.Context, downstream downstreamSession, prepared *preparedConnection) (err error) {
 	prepared.downstream = downstream
 	defer func() { err = errors.Join(err, prepared.close()) }()
-	return relayPackets(ctx, downstream, prepared.upstream, func() { _ = prepared.close() }, prepared.packetDelay)
+	return relayPacketsWithManagedChat(ctx, downstream, prepared.upstream, func() { _ = prepared.close() }, prepared.managedChat, prepared.packetDelay)
 }
 
 // finish stops progress once the dial has returned.

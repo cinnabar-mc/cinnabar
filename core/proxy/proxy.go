@@ -360,6 +360,17 @@ func relayPackets(
 	stop func(),
 	delays ...*PacketDelay,
 ) error {
+	return relayPacketsWithManagedChat(ctx, downstream, upstream, stop, nil, delays...)
+}
+
+// relayPacketsWithManagedChat relays with the upstream's captured Managed Chat state, if any.
+func relayPacketsWithManagedChat(
+	ctx context.Context,
+	downstream, upstream packetSession,
+	stop func(),
+	managed *managedChatConfig,
+	delays ...*PacketDelay,
+) error {
 	var delay *PacketDelay
 	if len(delays) != 0 {
 		delay = delays[0]
@@ -374,7 +385,7 @@ func relayPackets(
 	}
 	results := make(chan result, 2)
 	go func() {
-		results <- result{"downstream to upstream", pumpPacketsWithDelay(pumpCtx, delay, downstream, upstream, true, session)}
+		results <- result{"downstream to upstream", pumpPacketsWithManagedChat(pumpCtx, delay, downstream, upstream, true, managed, session)}
 	}()
 	go func() {
 		results <- result{"upstream to downstream", pumpPacketsWithDelay(pumpCtx, delay, upstream, downstream, false)}
@@ -459,11 +470,20 @@ func pumpPackets(
 }
 
 func pumpPacketsWithDelay(ctx context.Context, delay *PacketDelay, source, destination packetSession, fromDownstream bool, sessions ...uint64) (err error) {
+	return pumpPacketsWithManagedChat(ctx, delay, source, destination, fromDownstream, nil, sessions...)
+}
+
+func pumpPacketsWithManagedChat(ctx context.Context, delay *PacketDelay, source, destination packetSession, fromDownstream bool, managed *managedChatConfig, sessions ...uint64) (err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			err = panicTypeError("relaying packets", recovered)
 		}
 	}()
+	var queue *managedChatQueue
+	if fromDownstream && managed.canSign() {
+		queue = newManagedChatQueue(ctx, managed)
+		defer queue.close()
+	}
 	var upstreamIdentity login.IdentityData
 	if fromDownstream {
 		// Local logins carry a transport identity; the upstream connection owns
@@ -475,8 +495,13 @@ func pumpPacketsWithDelay(ctx context.Context, delay *PacketDelay, source, desti
 		}
 	}
 	var inspect func(uint32) bool
-	if upstreamIdentity.DisplayName != "" || upstreamIdentity.Identity != "" {
-		inspect = func(id uint32) bool { return inspectsUpstreamIdentity(id, upstreamIdentity) }
+	if upstreamIdentity.DisplayName != "" || upstreamIdentity.Identity != "" || queue != nil {
+		inspect = func(id uint32) bool {
+			if queue != nil && id == packet.IDText {
+				return true
+			}
+			return inspectsUpstreamIdentity(id, upstreamIdentity)
+		}
 	}
 	var ownID, session uint64
 	if fromDownstream && delay != nil {
@@ -485,8 +510,9 @@ func pumpPacketsWithDelay(ctx context.Context, delay *PacketDelay, source, desti
 		if len(sessions) != 0 {
 			session = sessions[0]
 		}
+		baseInspect := inspect
 		inspect = func(id uint32) bool {
-			if inspectsUpstreamIdentity(id, upstreamIdentity) {
+			if baseInspect != nil && baseInspect(id) {
 				return true
 			}
 			if !isOwnMovement(id) {
@@ -497,6 +523,9 @@ func pumpPacketsWithDelay(ctx context.Context, delay *PacketDelay, source, desti
 		}
 	}
 	reader := newDelayedPacketReader(ctx, delay, source, destination, !fromDownstream, relayIdleFlush, inspect)
+	if queue != nil {
+		reader.managedReady = queue.ready
+	}
 	defer reader.Close()
 	trace := newRelayTrace(source, destination, fromDownstream)
 	// Packets buffered before the relay began leave as their own batch.
@@ -506,14 +535,23 @@ func pumpPacketsWithDelay(ctx context.Context, delay *PacketDelay, source, desti
 	for {
 		// One network batch in, one network batch out: see docs/relay-batch-boundaries.md.
 		batch, err := reader.Read()
+		if errors.Is(err, errManagedChatReady) {
+			if err := flushManagedChat(queue, reader, fromDownstream); err != nil {
+				return err
+			}
+			continue
+		}
 		if err != nil {
+			if queue != nil {
+				return errors.Join(err, drainManagedChat(queue, reader, fromDownstream))
+			}
 			return err
 		}
 		trace.read(batch, reader.readAt, destination)
 		epoch, tracking := delay.positionToken()
 		var position *ForwardedPosition
 		for _, raw := range batch {
-			if err := forwardPacket(destination, raw, upstreamIdentity); err != nil {
+			if err := forwardPacketWithManagedChat(destination, raw, upstreamIdentity, queue); err != nil {
 				return attributeRelayError(err, fromDownstream)
 			}
 			if tracking && fromDownstream {
@@ -527,6 +565,11 @@ func pumpPacketsWithDelay(ctx context.Context, delay *PacketDelay, source, desti
 		}
 		trace.forwarded()
 		delay.commitPosition(session, epoch, position)
+		if queue != nil {
+			if err := flushManagedChat(queue, reader, fromDownstream); err != nil {
+				return err
+			}
+		}
 	}
 }
 
@@ -571,18 +614,19 @@ type batchReadResult struct {
 // packetReader returns source's network batches one at a time and owns every flush of
 // destination, so a batch is never cut by a timer or a write inside packet handling.
 type packetReader struct {
-	destination packetSession
-	upstream    bool // the source is upstream, which attributes its errors
-	results     <-chan batchReadResult
-	idle        *time.Ticker
-	done        chan struct{}
-	ctx         context.Context
-	delay       *PacketDelay
-	pending     delayedBatches
-	terminal    bool
-	wake        *time.Timer
-	released    uint64
-	readAt      int64 // readAt of the batch Read returned last
+	destination  packetSession
+	upstream     bool // the source is upstream, which attributes its errors
+	results      <-chan batchReadResult
+	idle         *time.Ticker
+	done         chan struct{}
+	ctx          context.Context
+	delay        *PacketDelay
+	pending      delayedBatches
+	terminal     bool
+	managedReady <-chan struct{} // wakes Read when a managed chat outcome is ready
+	wake         *time.Timer
+	released     uint64
+	readAt       int64 // readAt of the batch Read returned last
 }
 
 func newPacketReader(source, destination packetSession, upstream bool, idle time.Duration, decode func(uint32) bool) *packetReader {
@@ -664,6 +708,8 @@ func (reader *packetReader) Read() ([]minecraft.RawPacket, error) {
 		select {
 		case <-reader.ctx.Done():
 			return nil, reader.ctx.Err()
+		case <-reader.managedReady:
+			return nil, errManagedChatReady
 		case <-changed:
 		case <-wake:
 		case result, ok := <-results:
