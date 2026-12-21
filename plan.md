@@ -2200,8 +2200,12 @@ link assertion on the depth-writing liquid pipeline; liquid corner lookups also 
 indexed constant arrays. The wgpu GLES backend emits no shader bounds checks, so on Adreno GLES an
 out-of-range buffer index in vertex pulling or a shader pack is undefined behavior rather than a
 robust read. Verify GLES startup and water and lava rendering on the device that reported it.
-Remaining gaps: closing the app during its first load can keep Auto on GLES until the next update,
-and the EGL backend can panic after a failed swap or when another thread holds its context past 6 s.
+Android Auto keeps its startup marker until the world pipelines behind the menu have compiled. After
+a leftover marker, a crash that Android reports selects GLES at the next launch, while a closed app or
+a low-memory kill does not. Without a report, always the case before Android 11, two such exits in a
+row select GLES. Verify on phones: a Vulkan driver crash behind the menu, closing the app and a
+low-memory kill during loading, and the same on Android 8 to 10.
+Remaining gap: the EGL backend can panic after a failed swap or when another thread holds its context past 6 s.
 Opt-in Windows OpenGL remains unverified on hardware, both presentation and in-world rendering. [Linux OpenGL](https://github.com/cinnabar-mc/cinnabar/issues/3345) needs window surface recovery.
 Particle atlas updates scope dynamic tile staging as well as base allocation. A failed tile update drops its partial atlas, keeps the generation uncommitted and retries the base plus current patches after retirement. Repeated failures keep exponential backoff until both the base and tiles upload successfully. Low-memory desktop GPU acceptance remains incomplete.
 
