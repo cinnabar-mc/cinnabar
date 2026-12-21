@@ -41,6 +41,11 @@ fn add_player(store: &mut ActorStore, id: u8, skin: protocol::PlayerSkin) {
             }]),
         }),
     );
+    spawn_player(store, id, sequence);
+}
+
+/// Spawns or replaces an actor without changing its listed appearance.
+fn spawn_player(store: &mut ActorStore, id: u8, sequence: u64) {
     store.apply(
         1,
         sequence,
@@ -346,6 +351,74 @@ fn a_normal_ready_join_publishes_every_player_in_the_arrival_frame() {
         assert!(store.player_profile(id).is_some());
     }
     assert_eq!(test_support::skin_preparations_on_this_thread(), prepared);
+}
+
+#[test]
+fn a_replaced_model_retires_on_idle_frames_before_preparation_stops() {
+    let mut store = profile_store(1);
+    store.prepare_appearances(false);
+    store.finish_appearance_fixture_batch();
+    store.prepare_appearances(false);
+    let protocol::PlayerSkin::Standard(skin) = &store.player_profile(1).unwrap().skin else {
+        panic!("expected the prepared custom skin");
+    };
+    let retired = Arc::clone(skin.geometry.as_ref().unwrap());
+    store.apply_skin_update([1; 16], ready_standard_skin(2));
+    store.prepare_appearances(true);
+    assert!(store.actor_rig(1).unwrap().skin_geometry.is_none());
+
+    test_time::eventually("old skin source retires without another tick", || {
+        let passes = store.ready_appearances.passes;
+        store.prepare_appearances(false);
+        store.ready_appearances.passes == passes
+    });
+    assert!(!store.animation.request_skin_preparation(&retired));
+}
+
+#[test]
+fn a_settled_custom_model_rebinds_before_the_next_tick() {
+    let mut store = profile_store(1);
+    store.prepare_appearances(false);
+    store.finish_appearance_fixture_batch();
+    store.prepare_appearances(false);
+    let model = Arc::clone(store.actor_rig(1).unwrap().skin_geometry.unwrap());
+    let passes = store.ready_appearances.passes;
+    store.prepare_appearances(false);
+    assert_eq!(store.ready_appearances.passes, passes);
+    spawn_player(&mut store, 1, 3);
+    store.prepare_appearances(false);
+    assert!(Arc::ptr_eq(
+        &model,
+        store.actor_rig(1).unwrap().skin_geometry.unwrap()
+    ));
+    store.set_pack_entities(None);
+    store.prepare_appearances(false);
+    assert!(Arc::ptr_eq(
+        &model,
+        store.actor_rig(1).unwrap().skin_geometry.unwrap()
+    ));
+}
+
+#[test]
+fn settled_appearances_skip_zero_tick_passes_until_the_roster_changes() {
+    let mut store = player_store();
+    add_player(&mut store, 1, ready_standard_skin(1));
+    store.advance_interpolation_frame(0);
+    let passes = store.ready_appearances.passes;
+    store.advance_interpolation_frame(0);
+    assert_eq!(store.ready_appearances.passes, passes);
+    add_player(&mut store, 2, ready_standard_skin(2));
+    store.advance_interpolation_frame(0);
+    assert_eq!(store.actor_rigs().count(), 2);
+    let replacement = ready_standard_skin(3);
+    store.apply_skin_update([1; 16], replacement.clone());
+    store.advance_interpolation_frame(0);
+    assert_ne!(store.player_profile(1).unwrap().skin, replacement);
+    store.advance_interpolation_frame(1);
+    assert_eq!(store.player_profile(1).unwrap().skin, replacement);
+    let passes = store.ready_appearances.passes;
+    store.advance_interpolation_frame(0);
+    assert_eq!(store.ready_appearances.passes, passes);
 }
 
 /// Creates a standard appearance that needs no model preparation.

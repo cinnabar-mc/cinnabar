@@ -129,7 +129,9 @@ fn initial_presentation_respects_the_world_budget_and_retries_without_partial_ef
     store.prepare_frame(&actors, None, None, false, zero_time_context);
     assert_eq!(store.get(1).unwrap().render[0].color[0], 6.0);
     assert!(store.get(1).unwrap().pose_evaluated);
-    assert!(!store.needs_initial_presentation(&actors, None, None, |_| true));
+    assert!(!store.needs_initial_presentation(&actors, None, None, |_| {
+        panic!("an initialized rig needs no appearance lookup")
+    }));
 }
 
 #[test]
@@ -484,13 +486,21 @@ fn off_screen_initial_rigs_do_not_build_frame_contexts() {
     };
     let contexts = std::cell::Cell::new(0);
     for _ in 0..2 {
-        assert!(!store.needs_initial_presentation(&actors, Some(&view), None, |_| true));
+        assert!(
+            !store.needs_initial_presentation(&actors, Some(&view), None, |_| {
+                panic!("an offscreen rig needs no appearance lookup")
+            })
+        );
         store.prepare_frame(&actors, Some(&view), None, false, |actor| {
             contexts.set(contexts.get() + 1);
             zero_time_context(actor)
         });
     }
     assert_eq!(contexts.get(), 0);
+    let actor = actors.get_mut(&1).unwrap();
+    actor.previous_position = [0.0; 3];
+    assert!(store.needs_initial_presentation(&actors, Some(&view), None, |_| true));
+    assert!(!store.needs_initial_presentation(&actors, Some(&view), None, |_| false));
     let actor = actors.get_mut(&1).unwrap();
     actor.position = [0.0; 3];
     actor.previous_position = actor.position;

@@ -408,10 +408,16 @@ impl ActorStore {
             .retargeted_layers(runtime_id, alpha, targets, cache)
     }
     pub(crate) fn actor_rigs(&self) -> impl Iterator<Item = ActorRigSnapshot<'_>> {
-        self.animation.snapshots().filter(|rig| {
-            self.actors
-                .get(&rig.actor.runtime_id)
-                .is_some_and(|actor| self.appearance_ready(actor))
+        self.actor_body_rigs().map(|(_, rig)| rig.snapshot())
+    }
+
+    /// Pairs each ready rig with the same actor used for appearance admission.
+    pub(crate) fn actor_body_rigs(
+        &self,
+    ) -> impl Iterator<Item = (&ActorSnapshot, actor_animation::ActorRigRef<'_>)> {
+        self.animation.rig_refs().filter_map(|rig| {
+            let actor = self.actors.get(&rig.runtime_id())?;
+            self.appearance_ready(actor).then_some((actor, rig))
         })
     }
     pub(crate) fn actor_particle_controllers(

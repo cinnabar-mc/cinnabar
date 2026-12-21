@@ -182,6 +182,7 @@ impl ActorStore {
         }
         self.unlisted_players.remove(&uuid);
         self.players.insert(uuid, profile);
+        self.ready_appearances.settled_at = None;
         true
     }
 
@@ -192,6 +193,7 @@ impl ActorStore {
             .remove(uuid)
             .or_else(|| self.unlisted_players.remove(uuid))
         {
+            self.ready_appearances.settled_at = None;
             self.retained_player_skin_bytes = self
                 .retained_player_skin_bytes
                 .saturating_sub(retained_skin_bytes(&profile.skin));

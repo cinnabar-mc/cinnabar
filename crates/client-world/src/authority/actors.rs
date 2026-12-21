@@ -574,6 +574,12 @@ impl WorldAuthority {
     pub fn actor_rigs(&self) -> impl Iterator<Item = ActorRigSnapshot<'_>> {
         self.actors.actor_rigs()
     }
+    /// Borrows ready body candidates in animation order, deferring the full rig snapshot.
+    pub fn actor_body_rigs(
+        &self,
+    ) -> impl Iterator<Item = (&ActorSnapshot, actor_animation::ActorRigRef<'_>)> {
+        self.actors.actor_body_rigs()
+    }
     /// Borrows controller states that completed authored actor animation evaluation.
     pub fn actor_particle_controllers(
         &self,

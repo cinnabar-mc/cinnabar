@@ -97,4 +97,9 @@ impl ActorAnimationStore {
     pub fn skin_preparation_pending(&self) -> bool {
         self.skin_preparation.is_pending()
     }
+
+    /// Whether an unchanged appearance set needs no polling or source retirement.
+    pub fn skin_preparation_settled(&self) -> bool {
+        self.skin_preparation.settled()
+    }
 }

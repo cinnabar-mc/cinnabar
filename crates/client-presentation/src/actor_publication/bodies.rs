@@ -10,6 +10,11 @@ use render_model::ActorCullView;
 
 mod parallel;
 
+type BodyRig<'a> = (
+    &'a client_world::ActorSnapshot,
+    actor_animation::ActorRigRef<'a>,
+);
+
 /// Captured view facts shared by body and hand sampling.
 #[derive(Clone, Copy)]
 pub(super) struct PoseView {
@@ -135,32 +140,40 @@ pub(super) fn sample<'a>(
                 let mut canonical_local = None;
                 let mut rigged = 0;
                 let mut pending = Vec::new();
-                let mut rigs = stream.authority().actor_rigs().peekable();
+                let mut rigs = stream.authority().actor_body_rigs().peekable();
                 let mut scaled = std::collections::VecDeque::new();
-                while let Some(rig) = scaled.pop_front().or_else(|| rigs.next()) {
+                while let Some((actor, candidate)) = scaled.pop_front().or_else(|| rigs.next()) {
                     rigged += 1;
-                    let Some(actor) = stream.authority().actor(rig.actor.runtime_id) else {
-                        continue;
-                    };
                     if actor.painting.is_some() {
                         continue;
                     }
-                    let coverage = coverage.contains(&rig.actor.runtime_id);
-                    let needs_scale = render_frame
-                        .as_ref()
-                        .is_some_and(|frame| frame.samples_rig_scale(rig.actor.runtime_id));
+                    let runtime_id = candidate.runtime_id();
+                    let coverage = coverage.contains(&runtime_id);
+                    let needs_scale = candidate.samples_rig_scale(actor);
                     let remote_emote = || {
                         input.remote_emotes.iter().find(|emote| {
-                            emote.runtime_id == rig.actor.runtime_id
+                            emote.runtime_id == runtime_id
                                 && emote.spawn_revision == actor.spawn_revision
                         })
                     };
-                    let batch_body = !coverage
-                        && rig.actor.runtime_id != local_runtime_id
+                    let ordinary_player = !coverage
+                        && runtime_id != local_runtime_id
                         && !needs_scale
                         && matches!(actor.kind, protocol::ActorKind::Player { .. })
-                        && (!java_mode || !java::supports_pose(&rig))
                         && remote_emote().is_none();
+                    // A native player without its first pose cannot publish a body. Keep its
+                    // distance accounting, but leave the rig and pose-conversion cache untouched.
+                    if ordinary_player && !java_mode && candidate.needs_initial_pose() {
+                        occlusion_work.candidates +=
+                            u32::from(crate::presentation::actors::actor_is_render_candidate(
+                                actor,
+                                partial_tick,
+                                cull_view,
+                            ));
+                        continue;
+                    }
+                    let rig = candidate.snapshot();
+                    let batch_body = ordinary_player && (!java_mode || !java::supports_pose(&rig));
                     let mut flush = |frame: Option<&mut actor_animation::ActorRenderFrame<'a>>| {
                         parallel::publish(
                             &mut pending,
@@ -182,11 +195,10 @@ pub(super) fn sample<'a>(
                         if needs_scale && let Some(frame) = render_frame.as_mut() {
                             if scaled.is_empty() {
                                 parallel::sample_scales(
-                                    rig,
+                                    runtime_id,
                                     &mut rigs,
                                     &mut scaled,
                                     frame,
-                                    stream,
                                     partial_tick,
                                     cull_view,
                                 );

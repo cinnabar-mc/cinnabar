@@ -10,6 +10,10 @@ pub(crate) const MAX_APPEARANCES_PUBLISHED_PER_FRAME: usize = 8;
 pub(super) struct ReadyAppearances {
     pub(super) profiles: HashMap<[u8; 16], PlayerProfile>,
     bytes: usize,
+    /// Last fully published actor event. Local writes and catalog reloads invalidate it directly.
+    pub(super) settled_at: Option<u64>,
+    #[cfg(test)]
+    pub(super) passes: usize,
 }
 
 impl ReadyAppearances {
@@ -37,8 +41,14 @@ impl ActorStore {
     /// Publishes bounded ready profiles, retaining old replacements until a tick.
     /// First appearances may publish without a tick; retained bytes have their own ceiling.
     pub(crate) fn prepare_appearances(&mut self, tick: bool) {
-        if !self.animation.has_skin_preparation() {
+        if !self.animation.has_skin_preparation()
+            || (!tick && self.ready_appearances.settled_at == Some(self.latest_sequence))
+        {
             return;
+        }
+        #[cfg(test)]
+        {
+            self.ready_appearances.passes += 1;
         }
         self.animation.begin_skin_preparation();
         let ready = &mut self.ready_appearances;
@@ -66,6 +76,7 @@ impl ActorStore {
                     .filter(|actor| Some(actor.runtime_id) != local),
             );
         let mut published = 0;
+        let mut settled = true;
         for actor in actors {
             let ActorKind::Player { uuid, .. } = &actor.kind else {
                 continue;
@@ -78,17 +89,19 @@ impl ActorStore {
             else {
                 continue;
             };
-            let previous_source = ready.profiles.get(uuid).and_then(geometry_source);
+            let previous = ready.profiles.get(uuid);
+            let previous_source = previous.and_then(geometry_source);
             let prepared = geometry_source(profile).is_none_or(|source| {
                 self.animation
                     .request_replacing_skin_preparation(source, previous_source)
             });
-            let previous = ready.profiles.get(uuid);
+            let unchanged = previous.is_some_and(|old| same_profile_allocation(old, profile));
             if !prepared
                 || published >= MAX_APPEARANCES_PUBLISHED_PER_FRAME
-                || previous
-                    .is_some_and(|previous| !tick || same_profile_allocation(previous, profile))
+                || unchanged
+                || (!tick && previous.is_some())
             {
+                settled &= prepared && unchanged;
                 // A re-added rig still needs the published model before its first tick.
                 if let Some(previous) = previous {
                     self.animation
@@ -101,8 +114,11 @@ impl ActorStore {
                 .saturating_sub(previous.map_or(0, |p| retained_skin_bytes(&p.skin)))
                 .saturating_add(retained_skin_bytes(&profile.skin));
             if bytes > self.max_player_skin_bytes {
+                settled = false;
                 continue;
             }
+            // The pass above pinned the old source. A later pass must observe its removal.
+            settled &= previous_source.is_none();
             ready.bytes = bytes;
             ready.profiles.insert(*uuid, profile.clone());
             self.animation
@@ -110,6 +126,8 @@ impl ActorStore {
             published += 1;
         }
         self.animation.submit_skin_preparation();
+        ready.settled_at =
+            (settled && self.animation.skin_preparation_settled()).then_some(self.latest_sequence);
     }
 
     /// Tests explicitly await their own immutable job without assuming any wall-clock duration.

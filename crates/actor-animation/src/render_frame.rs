@@ -367,15 +367,14 @@ impl FrameSamplingCache {
 }
 
 impl FrameState {
-    fn samples_rig_scale(&self, actor: &dyn AnimatedActor) -> bool {
-        (self.needs_swell_sampling(actor)
-            || self.needs_rotation_sampling()
-            || self.needs_walk_sampling())
-            && self
-                .motion
-                .sampling
-                .as_ref()
-                .is_some_and(|sampling| sampling.samples_rig_scale())
+    pub(super) fn samples_rig_scale(&self, actor: &dyn AnimatedActor) -> bool {
+        self.motion
+            .sampling
+            .as_ref()
+            .is_some_and(|sampling| sampling.samples_rig_scale())
+            && (self.needs_swell_sampling(actor)
+                || self.needs_rotation_sampling()
+                || self.needs_walk_sampling())
     }
 
     fn needs_swell_sampling(&self, actor: &dyn AnimatedActor) -> bool {

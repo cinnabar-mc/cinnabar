@@ -59,7 +59,7 @@ use state::{
     EvaluatedState, OperandStack, RuntimeBone, molang_tick_budget,
 };
 mod store;
-pub use store::ActorAnimationStore;
+pub use store::{ActorAnimationStore, ActorRigRef};
 use store::{PackCatalog, PoseStep, model_scale};
 
 mod attachable;

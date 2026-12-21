@@ -27,6 +27,7 @@ impl ActorStore {
             return ActorApplyResult::CapacityRejected;
         };
         profile.skin = skin;
+        self.ready_appearances.settled_at = None;
         self.retained_player_skin_bytes = total;
         if self.synthetic_local_uuid == Some(uuid) {
             self.synthetic_local_skin_pending = false;

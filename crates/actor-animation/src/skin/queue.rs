@@ -137,6 +137,11 @@ impl SkinPreparationQueue {
         self.in_flight > 0 || !self.queued.is_empty()
     }
 
+    /// Idle passes can stop only once unused sources have aged out of the byte budget.
+    pub(crate) fn settled(&self) -> bool {
+        !self.is_pending() && self.entries.values().all(|entry| entry.seen == self.frame)
+    }
+
     /// Drains every finished bounded batch and retires pointers absent from the last complete pass.
     pub(crate) fn begin_frame(&mut self) {
         self.frame = self.frame.wrapping_add(1);

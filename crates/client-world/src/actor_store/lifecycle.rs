@@ -317,6 +317,7 @@ impl ActorStore {
                 && *current_uuid != uuid
             {
                 *current_uuid = uuid;
+                self.ready_appearances.settled_at = None;
                 *current_username = std::sync::Arc::clone(&username);
                 changed = true;
             }
@@ -388,6 +389,7 @@ impl ActorStore {
         self.effect_members.update(&mut actor);
         self.bind_actor_seat(&actor);
         self.actors.insert(runtime_id, actor);
+        self.ready_appearances.settled_at = None;
         self.apply_pending_local_health(runtime_id);
         self.apply_pending_local_death(runtime_id);
         if let Some(actor) = self.actors.get(&runtime_id) {
@@ -789,6 +791,7 @@ impl ActorStore {
                 .map(|(catalog, _)| std::sync::Arc::clone(catalog)),
         );
         self.animation.set_pack(assets);
+        self.ready_appearances.settled_at = None;
         // Cinnabar live reload also rebinds actors already present in the world.
         for actor in self.actors.values() {
             self.animation

@@ -419,6 +419,45 @@ fn assert_player_capacity(custom_model: bool, offscreen: usize) {
 }
 
 #[test]
+fn unseen_player_skips_pose_conversion_until_the_camera_turns() {
+    let (assets, artwork) = catalog(None, true, "Geometry.default");
+    let mut stream = new_stream(&assets, 2);
+    stream.set_actor_animation_view(Some(actor_animation::ActorAnimationView {
+        planes: [[0.0, 0.0, 1.0, 0.0]; 6],
+        camera: Vec3::Y.to_array(),
+        player_distance: render_model::MAX_ACTOR_RENDER_DISTANCE_BLOCKS,
+        entity_radius: render_model::ACTOR_CANDIDATE_RADIUS_BLOCKS,
+    }));
+    stream
+        .submit(
+            1,
+            WorldEvent::Actor(ActorEvent::Spawn(spawn(
+                1,
+                ActorKind::Player {
+                    uuid: [1; 16],
+                    username: "fixture".into(),
+                },
+                [0.0, 0.0, -5.0],
+            ))),
+        )
+        .unwrap();
+    stream.advance_actor_interpolation_frame(0);
+    let mut caches = Caches::default();
+    let (bodies, _) = caches.sample(&stream, &artwork, 0.5);
+    assert!(bodies.remotes.is_empty());
+    assert_eq!(bodies.unrigged_actors, 0);
+    assert_eq!(bodies.occlusion.candidates, 1);
+    assert_eq!(caches.poses.presentation_builds(), 0);
+    drop(bodies);
+
+    stream.set_actor_animation_view(None);
+    stream.advance_actor_interpolation_frame(0);
+    let (bodies, _) = caches.sample(&stream, &artwork, 0.5);
+    assert_eq!(bodies.remotes.len(), 1);
+    assert_eq!(caches.poses.presentation_builds(), 1);
+}
+
+#[test]
 fn offscreen_replacement_players_leave_skin_capacity_for_the_visible_player() {
     assert_player_capacity(false, render_model::MAX_RENDERED_PLAYERS);
 }

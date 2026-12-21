@@ -59,17 +59,17 @@ impl ActorAnimationStore {
         admit: impl Fn(&A) -> bool,
     ) -> bool {
         self.rigs.iter().any(|(lifetime, state)| {
-            actors.get(&lifetime.runtime_id).is_some_and(|actor| {
-                admit(actor)
-                    && initially_admitted(
+            state.needs_initial_pose()
+                && actors.get(&lifetime.runtime_id).is_some_and(|actor| {
+                    initially_admitted(
                         state,
                         actor,
                         view,
                         exempt,
                         self.assets.as_deref(),
                         self.pack.as_ref(),
-                    )
-            })
+                    ) && admit(actor)
+                })
         })
     }
 
@@ -120,6 +120,7 @@ impl ActorAnimationStore {
             rigs.iter_mut_where(|lifetime, state| {
                 Some(*lifetime) == local
                     || (initialize_new
+                        && state.needs_initial_pose()
                         && actors.get(&lifetime.runtime_id).is_some_and(|actor| {
                             initially_admitted(
                                 state,
@@ -355,7 +356,14 @@ impl TickJob<'_> {
     }
 }
 
-/// Selects only unresolved poses that the current animation view can admit.
+impl ActorRigState {
+    /// A geometry-only fallback already has a usable rest pose.
+    pub(super) fn needs_initial_pose(&self) -> bool {
+        !self.initialized && self.fallback != EntityRigFallback::GeometryOnly
+    }
+}
+
+/// Tests an unresolved pose against the current animation view.
 fn initially_admitted(
     state: &ActorRigState,
     actor: &dyn AnimatedActor,
@@ -364,9 +372,6 @@ fn initially_admitted(
     vanilla: Option<&RuntimeEntityAssets>,
     pack: Option<&PackCatalog>,
 ) -> bool {
-    if state.initialized || state.fallback == EntityRigFallback::GeometryOnly {
-        return false;
-    }
     let catalog = if state.pack {
         pack.map(|pack| &*pack.assets)
     } else {
@@ -419,8 +424,12 @@ fn culled(
         }
     }
     let bounds = crate::actor_culling_bounds(bounds, actor, scale);
-    !view.admits(actor.position(), scale, player, bounds)
-        && !view.admits(actor.previous_position(), scale, player, bounds)
+    let position = actor.position();
+    if view.admits(position, scale, player, bounds) {
+        return false;
+    }
+    let previous = actor.previous_position();
+    previous == position || !view.admits(previous, scale, player, bounds)
 }
 
 /// Returning rigs' warm-ups spend at most this fraction of the tick's remaining world budget.
