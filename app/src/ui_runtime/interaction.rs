@@ -7,6 +7,7 @@ pub(super) mod command_macros;
 mod drop_swing;
 pub(crate) mod input_capture;
 pub(crate) mod inventory;
+mod menu_cancel;
 mod screen_text;
 pub(crate) use chat::drive_chat_ui_actions;
 
@@ -191,11 +192,11 @@ fn route_press(
     // Menu Cancel outranks a hotbar slot if a saved layout binds both to one button; remapping
     // either in Controls leaves the button on one of them.
     let cancel = menu_cancel_button(menu, button);
-    if cancel && inventory::handle_menu_cancel(player_runtime, runtime, presentation.as_deref()) {
-        return (PressRoute::Binding, true);
-    }
-    if cancel && chat::handle_menu_cancel(runtime, presentation) {
-        return (PressRoute::Binding, false);
+    if cancel
+        && let Some(cancelled) = menu_cancel::cancel_screen(player_runtime, runtime, presentation)
+    {
+        let inventory = cancelled == menu_cancel::Cancelled::Inventory;
+        return (PressRoute::Binding, inventory);
     }
     if !runtime.chat_focused() && (!runtime.screen_state().text_focused() || mod_view) && !mod_text
     {
@@ -457,25 +458,31 @@ pub(crate) fn drive_chat_keyboard_input(
     if mouse_bindings
         && !platform_back
         && let Some(button) = menu_cancel_mouse(menu.as_deref(), &mouse_buttons)
+        && let Some(cancelled) = menu_cancel::cancel_screen(
+            &mut player_runtime,
+            &mut runtime,
+            presentation.as_deref_mut().map(|view| &mut view.0),
+        )
     {
-        let inventory_cancelled = inventory::handle_menu_cancel(
+        dismissed |= !runtime.ui_focused(&player_runtime);
+        inventory_ownership_changed |= cancelled == menu_cancel::Cancelled::Inventory;
+        consumed_gameplay = true;
+        mouse_buttons.clear_just_pressed(button);
+    }
+    // `drive_chat_ui_actions` already gave chat its controller buttons this frame.
+    let controller_cancelled = menu_cancel::controller_cancel_pressed(menu.as_deref(), &gamepads)
+        && inventory::handle_menu_cancel(
             &mut player_runtime,
             &mut runtime,
             presentation.as_deref().map(|view| &view.0),
         );
-        if inventory_cancelled
-            || chat::handle_menu_cancel(
-                &mut runtime,
-                presentation.as_deref_mut().map(|view| &mut view.0),
-            )
-        {
-            dismissed |= !runtime.ui_focused(&player_runtime);
-            inventory_ownership_changed |= inventory_cancelled;
-            consumed_gameplay = true;
-            mouse_buttons.clear_just_pressed(button);
-        }
-    }
-    if !runtime.chat_focused() && (!runtime.screen_state().text_focused() || mod_view) && !mod_text
+    if controller_cancelled {
+        dismissed |= !runtime.ui_focused(&player_runtime);
+        inventory_ownership_changed = true;
+        consumed_gameplay = true;
+    } else if !runtime.chat_focused()
+        && (!runtime.screen_state().text_focused() || mod_view)
+        && !mod_text
     {
         if (mouse_bindings && binding_mouse(menu.as_deref(), BindingId::Inventory, &mouse_buttons))
             || binding_gamepad(menu.as_deref(), BindingId::Inventory, &gamepads)
@@ -568,23 +575,17 @@ pub(crate) fn drive_chat_keyboard_input(
         }
         if crate::ui_runtime::platform_back::is_platform_back(input) {
             // Back cancels like a Menu Cancel press; a held key never cancels twice.
-            if !input.repeat {
-                let inventory_cancelled = inventory::handle_menu_cancel(
+            if !input.repeat
+                && let Some(cancelled) = menu_cancel::cancel_screen(
                     &mut player_runtime,
                     &mut runtime,
-                    presentation.as_deref().map(|view| &view.0),
-                );
-                if inventory_cancelled
-                    || chat::handle_menu_cancel(
-                        &mut runtime,
-                        presentation.as_deref_mut().map(|view| &mut view.0),
-                    )
-                {
-                    dismissed |= !runtime.ui_focused(&player_runtime);
-                    inventory_ownership_changed |= inventory_cancelled;
-                    consumed_gameplay = true;
-                    mouse_buttons.clear_just_pressed(client_shell::physical_input::PLATFORM_BACK);
-                }
+                    presentation.as_deref_mut().map(|view| &mut view.0),
+                )
+            {
+                dismissed |= !runtime.ui_focused(&player_runtime);
+                inventory_ownership_changed |= cancelled == menu_cancel::Cancelled::Inventory;
+                consumed_gameplay = true;
+                mouse_buttons.clear_just_pressed(client_shell::physical_input::PLATFORM_BACK);
             }
             continue;
         }

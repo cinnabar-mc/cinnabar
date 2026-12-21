@@ -13,6 +13,7 @@ use ui_screens::container_actions::ReaderButton;
 
 const SIZE: [u32; 2] = [800, 600];
 
+mod controller;
 mod ordered;
 mod scrollbar;
 mod sign_over;

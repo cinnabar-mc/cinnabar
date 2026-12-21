@@ -1514,7 +1514,9 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   Menu Cancel, and its untouched default yields to a saved action on that button. Resetting the
   Menu Cancel row restores its default and unassigns the saved rows holding it. Vanilla unassigns
   duplicates from every row in the layout on both remap and row reset, while Cinnabar's other
-  rows can still share a control or refuse the reset. Vanilla's handling of a keyboard Menu Cancel inside text boxes is unverified, and
+  rows can still share a control or refuse the reset. A controller's B button, or A when the two are
+  swapped, closes the inventory and containers through the same cancel; it is untested on a physical
+  controller. Vanilla's handling of a keyboard Menu Cancel inside text boxes is unverified, and
   cross-platform device acceptance remains incomplete.
   Signs, command blocks, server forms, data-driven forms, emotes, mob effects, chat and inventories take keyboard
   Signs, server forms, data-driven forms, emotes, mob effects, chat and inventories take keyboard
