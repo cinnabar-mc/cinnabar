@@ -65,8 +65,8 @@ fn detail(content: &mut Content<'_, '_>, category: Category, id: PackId) -> Resu
     content.heading(pack.name, &format!("By {}. {}", pack.creator, pack.summary))?;
     let device = match view.shader_catalog.device {
         Device::Unknown => "GPU requirements could not be checked.",
-        Device::Blocked => "This GPU does not meet Cinnabar’s shader renderer requirements.",
-        Device::MeetsMinimum => "This GPU meets the shader renderer’s storage-buffer requirement.",
+        Device::Blocked => "This GPU can’t run shader packs in Cinnabar.",
+        Device::MeetsMinimum => "This GPU meets the shader renderer’s minimum requirement.",
     };
     content.label_text("Device compatibility", device)?;
     resources::caption(
