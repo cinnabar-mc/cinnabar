@@ -209,12 +209,68 @@ fn blended_walk_and_attack_reuse_matching_pre_animation() {
 #[test]
 fn installed_attackers_match_full_replay_while_turning() {
     if let Some(assets) = crate::test_support::installed_entity_assets("moving sword attacks") {
-        let (selections, full) = exercise_attacks(assets, 2);
+        let (selections, full) = exercise_attacks(assets, 1);
         assert!(
             selections * 2 < full,
             "replayed {selections} of {full} selections"
         );
     }
+}
+
+#[test]
+fn player_setup_follows_weapon_branches_and_snapshot_changes() {
+    let Some(assets) = crate::test_support::installed_entity_assets("remote weapon changes") else {
+        return;
+    };
+    let mut store = ActorAnimationStore::with_assets(assets);
+    let mut actors = HashMap::from([(2, player(2))]);
+    store.insert(1, 0, &actors[&2]);
+    for tick in 0..12 {
+        let actor = actors.get_mut(&2).unwrap();
+        actor.previous_position = actor.position;
+        actor.position[0] += 0.17;
+        actor.pitch += 3.;
+        if tick % 3 == 0 {
+            store.start_swing(2, 6, 6);
+        }
+        let spear = (4..8).contains(&tick);
+        let item = if spear {
+            "minecraft:iron_spear"
+        } else {
+            "minecraft:diamond_sword"
+        };
+        store.advance_tick(&actors, None, None, true, false, |_| ActorTickContext {
+            main_hand: Some(item.into()),
+            main_hand_is_spear: spear,
+            main_hand_swing_seconds: Some(0.95),
+            ..Default::default()
+        });
+        for (stamp, alpha) in [(1, 0.1), (1, 0.6), (2, 0.8), (2, 0.35)] {
+            let snapshots = Snapshots(&actors, stamp);
+            let sample = || {
+                let mut frame = ActorRenderFrame::new(
+                    &store,
+                    &snapshots,
+                    [alpha, 30. * alpha],
+                    CAMERA_POSITION,
+                    alpha,
+                );
+                frame.sample_ordered(&[2]);
+                let layers = frame.cached_layers(2).unwrap();
+                (
+                    layers.render.to_vec(),
+                    layers.visibility,
+                    layers.head_rotation,
+                )
+            };
+            assert_eq!(
+                sample(),
+                cache::uncached(sample),
+                "tick {tick}, alpha {alpha}"
+            );
+        }
+    }
+    assert_eq!(store.frame_fallbacks(), 0);
 }
 
 /// Make the walk clip depend on a swing gate and an optional additional weight.

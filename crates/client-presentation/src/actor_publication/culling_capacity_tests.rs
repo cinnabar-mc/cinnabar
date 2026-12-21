@@ -345,6 +345,8 @@ impl Caches {
                 skin_rigs: &mut self.skin_rigs,
                 equipment: None,
                 scratch: &mut self.scratch,
+                crowd_mode: bodies::CrowdMode::Exact,
+                retained: &mut Default::default(),
             },
             |_, _, _, _| self.occluded,
             &mut geometries,
@@ -590,6 +592,47 @@ fn selected_geometry_keeps_empty_layer_base_fallback_and_unknown_bounds() {
         sampled.remotes.len(),
         1,
         "unknown chosen bounds cannot prove exclusion"
+    );
+}
+
+#[test]
+fn zero_scale_entities_build_no_body_presentation() {
+    let (assets, artwork) = catalog(None, true, "Geometry.default");
+    let mut stream = new_stream(&assets, 2);
+    for (sequence, (id, scale)) in [(1, 0.0), (3, 1.0)].into_iter().enumerate() {
+        let mut event = spawn(
+            id,
+            ActorKind::Entity {
+                identifier: "minecraft:creeper".into(),
+            },
+            [0.0, 0.0, -5.0],
+        );
+        event.metadata = Arc::from([protocol::ActorMetadata {
+            key: protocol_ids::ActorDataKey::Scale.wire_value(),
+            value: protocol::ActorMetadataValue::Float(scale),
+        }]);
+        stream
+            .submit(
+                sequence as u64 + 1,
+                WorldEvent::Actor(ActorEvent::Spawn(event)),
+            )
+            .unwrap();
+    }
+    stream.advance_actor_interpolation_frame(3);
+    let mut caches = Caches::default();
+    for _ in 0..2 {
+        let (sampled, _) = caches.sample(&stream, &artwork, 0.5);
+        let drawn: Vec<_> = sampled
+            .remotes
+            .iter()
+            .map(|body| body.submission.input.identity.runtime_id)
+            .collect();
+        assert_eq!(drawn, [3]);
+    }
+    assert_eq!(
+        caches.poses.presentation_builds(),
+        1,
+        "only the visible body converts its tick pose"
     );
 }
 

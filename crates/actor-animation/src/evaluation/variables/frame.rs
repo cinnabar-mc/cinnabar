@@ -67,6 +67,20 @@ pub(crate) struct FrameVariableLease<'a> {
 }
 
 impl FrameVariableLease<'_> {
+    /// Keep the completed setup as this private lease pool's baseline. Later writes
+    /// still roll back on drop, including when a downstream expression fails.
+    pub(crate) fn retain_setup(&mut self) {
+        self.clear_temporaries();
+        self.variables
+            .frame
+            .as_mut()
+            .unwrap()
+            .undo
+            .as_mut()
+            .unwrap()
+            .clear();
+    }
+
     /// Checks the programs executed since this scratch copy was leased.
     pub(crate) fn setup_guards(
         &self,

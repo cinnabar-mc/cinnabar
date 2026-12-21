@@ -174,7 +174,7 @@ fn worn_glint(
     settings: Option<&render_scene::UiGlintSettings>,
 ) {
     glint.time_seconds =
-        (completed_tick as f32 + partial_tick) * simulation_clock::TICK_DURATION.as_secs_f32();
+        crate::presentation::equipment::glint_clock_seconds(completed_tick, partial_tick);
     if let Some(settings) = settings {
         glint.strength = settings.strength;
         glint.speed = settings.speed;
@@ -194,8 +194,10 @@ pub(super) fn animate_glint(
         glint.speed = settings.speed;
     }
     if glint.texture == render_model::GlintTexture::Item {
-        glint.time_seconds = (submission.input.completed_tick as f32 + partial_tick)
-            * simulation_clock::TICK_DURATION.as_secs_f32();
+        glint.time_seconds = crate::presentation::equipment::glint_clock_seconds(
+            submission.input.completed_tick,
+            partial_tick,
+        );
     }
 }
 

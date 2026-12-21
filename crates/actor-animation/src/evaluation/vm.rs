@@ -84,6 +84,11 @@ impl Evaluator<'_> {
                 MolangOp::LoadVariable(symbol) => {
                     let place = self.layout.place(symbol).ok_or(EvalError::Invalid)?;
                     if let Some(reads) = reads.as_mut() {
+                        if let Place::Variable(slot) = place
+                            && Some(slot) == self.layout.engine.attack_time
+                        {
+                            reads.swing_end = pc;
+                        }
                         reads.variable(symbol, place, variables);
                     }
                     let value = variables.read(place).unwrap_or(MolangValue::Number(0.0));

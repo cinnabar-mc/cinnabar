@@ -119,8 +119,10 @@ impl EquipmentRuntime {
                 // `entity_alphatest`'s raster is the unauthored one.
                 render_state: state.map(|(_, raster)| raster),
                 glint: render_model::ActorGlint {
-                    time_seconds: (animation.rig.completed_tick as f32 + animation.frame_alpha)
-                        * simulation_clock::TICK_DURATION.as_secs_f32(),
+                    time_seconds: crate::presentation::equipment::glint_clock_seconds(
+                        animation.rig.completed_tick,
+                        animation.frame_alpha,
+                    ),
                     ..Default::default()
                 },
                 ..Default::default()

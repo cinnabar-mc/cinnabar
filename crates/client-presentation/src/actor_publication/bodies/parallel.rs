@@ -60,10 +60,13 @@ impl actor_animation::FrameBody for RemoteBody<'_> {
     }
 }
 
+/// How remote player animation trades detail for crowd frame time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CrowdMode {
+pub(in crate::actor_publication) enum CrowdMode {
     Exact,
     Adaptive,
+    /// Remote players draw their completed tick, and their finished layers are reused
+    /// between ticks.
     Tick,
 }
 
@@ -78,13 +81,27 @@ impl CrowdMode {
     }
 }
 
+impl Default for CrowdMode {
+    /// The `CINNABAR_CROWD_MODE` launch setting, read once per process.
+    fn default() -> Self {
+        static MODE: std::sync::LazyLock<CrowdMode> = std::sync::LazyLock::new(|| {
+            CrowdMode::from_setting(std::env::var("CINNABAR_CROWD_MODE").as_deref().ok())
+        });
+        *MODE
+    }
+}
+
 /// Finishes every queued body before the next admission step can spend the shared budget.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn publish(
     pending: &mut Vec<RemoteBody<'_>>,
     frame: Option<&mut actor_animation::ActorRenderFrame<'_>>,
-    cull_view: Option<ActorCullView>,
-    combat_visuals: render_api::CombatVisuals,
+    (cull_view, combat_visuals, mode): (
+        Option<ActorCullView>,
+        render_api::CombatVisuals,
+        CrowdMode,
+    ),
+    retained: &mut super::super::retained::RetainedRemotes,
     poses: &mut PoseConversions,
     skin_rigs: &mut SkinRigCache,
     mut equipment: Option<&mut EquipmentRuntime>,
@@ -101,31 +118,35 @@ pub(super) fn publish(
     };
     let poses_timer = profiler.map(|p| p.time(RuntimeStage::ActorRemotePoses));
     // Share the selected body sample with all equipment and layer readers this frame.
-    static MODE: std::sync::LazyLock<CrowdMode> = std::sync::LazyLock::new(|| {
-        CrowdMode::from_setting(std::env::var("CINNABAR_CROWD_MODE").as_deref().ok())
-    });
-    match *MODE {
+    // Only bodies drawn from their completed tick poses may be reused until the next tick.
+    let mut ticked = Vec::new();
+    match mode {
         CrowdMode::Exact => frame.sample_bodies(pending),
         CrowdMode::Adaptive => frame.sample_remote_bodies(pending),
         CrowdMode::Tick => {
-            for body in pending.iter() {
-                frame.prefer_remote_player_tick(body.rig.actor.runtime_id);
-            }
+            ticked.extend(
+                pending
+                    .iter()
+                    .map(|body| frame.prefer_remote_player_tick(body.rig.actor.runtime_id)),
+            );
             frame.sample_bodies(pending);
         }
     }
     drop(poses_timer);
     let _admission = profiler.map(|p| p.time(RuntimeStage::ActorRemoteAdmission));
-    for RemoteBody {
-        rig,
-        actor,
-        mut presentation,
-        endpoints,
-        skin,
-        items,
-        stream: _,
-        view: _,
-    } in pending.drain(..)
+    for (
+        index,
+        RemoteBody {
+            rig,
+            actor,
+            mut presentation,
+            endpoints,
+            skin,
+            items,
+            stream: _,
+            view: _,
+        },
+    ) in pending.drain(..).enumerate()
     {
         if let Some(slot) = poses.sampled_endpoints(rig.actor.runtime_id) {
             *slot = endpoints;
@@ -157,6 +178,9 @@ pub(super) fn publish(
         );
         presentation.submission.overlay_rgba8 =
             crate::presentation::combat::overlay(actor, combat_visuals);
+        if ticked.get(index).copied().unwrap_or(false) {
+            retained.sampled(&rig);
+        }
         remotes.push(presentation);
     }
 }

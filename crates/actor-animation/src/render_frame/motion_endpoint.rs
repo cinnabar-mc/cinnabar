@@ -29,6 +29,7 @@ pub(super) struct MotionEndpoint<'a> {
 #[derive(Debug, Default)]
 pub(super) struct Scratch {
     variables: evaluation::variables::frame::FrameVariables,
+    player: Option<Box<evaluation::player::Setup>>,
     selected: Option<Box<Selection>>,
 }
 
@@ -43,6 +44,9 @@ impl Scratch {
     /// Frozen clocks, controllers, queries and history are replaced together.
     pub(super) fn rebase(&mut self, variables: &MolangVariables) {
         self.variables.rebase(variables);
+        if let Some(player) = &mut self.player {
+            player.invalidate();
+        }
         self.selected = None;
     }
 }
@@ -76,37 +80,50 @@ impl MotionEndpointState {
             },
             ..base
         };
-        let mut variables = scratch.variables.lease(&self.variables);
-        if let Some(swing) = swing {
-            variables.set(evaluator.layout.engine.attack_time, swing);
-        }
-        // Replay held-expression effects before this endpoint's downstream scripts.
-        tick::scale::evaluate_held_item(
-            &evaluator,
-            &evaluator.assets.rig_bindings()[state.rig_binding],
-            &mut variables,
-            budget,
-        )?;
-        if let Some(script) = evaluator.assets.rig_bindings()[state.rig_binding].pre_animation {
-            if evaluator.actor.runtime_id() == base.actor.runtime_id()
-                && let Some(effects) =
-                    live.matching_setup(script as usize, &evaluator, &variables, budget)
-            {
-                variables.clear_temporaries();
-                effects.apply(&mut variables)?;
-            } else {
-                evaluator.run(script as usize, &mut variables, 0.0, budget)?;
+        let mut variables = if let Some(key) = stamp
+            && evaluation::player::Setup::eligible(&evaluator, state)
+        {
+            scratch.player.get_or_insert_with(Default::default).sample(
+                key,
+                &evaluator,
+                &self.variables,
+                swing,
+                budget,
+            )?
+        } else {
+            let mut variables = scratch.variables.lease(&self.variables);
+            if let Some(swing) = swing {
+                variables.set(evaluator.layout.engine.attack_time, swing);
             }
-        }
-        if state.complete_spear_variables {
-            evaluator.layout.engine.spear.apply(
+            // Replay held-expression effects before this endpoint's downstream scripts.
+            tick::scale::evaluate_held_item(
+                &evaluator,
+                &evaluator.assets.rig_bindings()[state.rig_binding],
                 &mut variables,
-                evaluator.actor,
-                evaluator.context,
-                evaluator.input,
-                swing.unwrap_or(evaluator.input.attack_time),
-            );
-        }
+                budget,
+            )?;
+            if let Some(script) = evaluator.assets.rig_bindings()[state.rig_binding].pre_animation {
+                if evaluator.actor.runtime_id() == base.actor.runtime_id()
+                    && let Some(effects) =
+                        live.matching_setup(script as usize, &evaluator, &variables, budget)
+                {
+                    variables.clear_temporaries();
+                    effects.apply(&mut variables)?;
+                } else {
+                    evaluator.run(script as usize, &mut variables, 0.0, budget)?;
+                }
+            }
+            if state.complete_spear_variables {
+                evaluator.layout.engine.spear.apply(
+                    &mut variables,
+                    evaluator.actor,
+                    evaluator.context,
+                    evaluator.input,
+                    swing.unwrap_or(evaluator.input.attack_time),
+                );
+            }
+            variables
+        };
         if publish {
             variables.capture_writes();
         }

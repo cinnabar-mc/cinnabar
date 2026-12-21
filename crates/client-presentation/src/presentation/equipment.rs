@@ -52,6 +52,11 @@ pub(crate) fn is_armor_layer(layer: u8) -> bool {
     (display::LAYER_HELMET..=display::LAYER_BOOTS).contains(&layer)
 }
 
+/// The glint clock of an actor layer drawn `partial_tick` past its completed animation tick.
+pub(crate) fn glint_clock_seconds(completed_tick: u64, partial_tick: f32) -> f32 {
+    (completed_tick as f32 + partial_tick) * simulation_clock::TICK_DURATION.as_secs_f32()
+}
+
 /// Converts an armor layer identity to the corresponding equipment-array index.
 pub(crate) fn armor_slot_index(layer: u8) -> Option<usize> {
     is_armor_layer(layer).then(|| usize::from(layer - display::LAYER_HELMET))

@@ -39,6 +39,26 @@ impl QueryRead {
 pub(crate) struct FrameGuards(Vec<QueryRead>);
 
 impl FrameGuards {
+    /// Walk assignments are refreshed by the player plan. Rotation is live here,
+    /// unlike the stationary prefix, so an executed rotation read rules out reuse.
+    pub(super) fn player(
+        assets: &RuntimeEntityAssets,
+        inputs: &ObservedInputs,
+        prefix: usize,
+    ) -> Option<Self> {
+        if inputs.swing_end > prefix
+            || inputs.queries.iter().any(|read| {
+                assets.molang_query_binding(read.symbol).is_some_and(|q| {
+                    q.descriptor().sampling == assets::MolangQuerySampling::Rotation
+                })
+            })
+        {
+            return None;
+        }
+        let mut guards = Self::default();
+        guards.extend(assets, inputs).then_some(guards)
+    }
+
     /// Unconditional time reads, camera reads and swelling require ordinary replay.
     pub(super) fn stable(assets: &RuntimeEntityAssets, symbol: u32) -> bool {
         use assets::MolangQuerySampling as Sampling;
@@ -84,6 +104,8 @@ impl FrameGuards {
 /// The executed branch's input reads, excluding values the expression wrote itself.
 #[derive(Debug)]
 pub(crate) struct ObservedInputs {
+    /// End of the last executed swing load, including conditional weapon scripts.
+    pub(super) swing_end: usize,
     variables: BTreeMap<u32, Option<MolangValue>>,
     written: Option<BTreeSet<u32>>,
     undo: Vec<(Place, Option<MolangValue>)>,
@@ -98,6 +120,7 @@ impl ObservedInputs {
     /// Retains the initial random seed because scratch expressions reset it for each owner.
     pub(crate) fn new(variables: &MolangVariables) -> Self {
         Self {
+            swing_end: 0,
             variables: BTreeMap::new(),
             written: Some(BTreeSet::new()),
             undo: Vec::new(),
@@ -110,6 +133,7 @@ impl ObservedInputs {
 
     /// Frame leases already restore writes and record them in the expression's effects bitmap.
     pub(super) fn begin_frame(&mut self, variables: &MolangVariables) {
+        self.swing_end = 0;
         self.written = None;
         self.variables.clear();
         self.queries.clear();

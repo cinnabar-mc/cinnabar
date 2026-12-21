@@ -28,6 +28,18 @@ impl SkinRigCache {
         self.frame = self.frame.wrapping_add(1);
     }
 
+    /// Marks the model in rig `id` as drawn this frame, so a frame that reuses an earlier
+    /// registration without calling [`Self::rig`] keeps its slot. Other rig ids are ignored.
+    pub fn keep(&mut self, id: EntityRigId) {
+        if !render_model::is_skin_rig_id(id) {
+            return;
+        }
+        let index = (id.0 - skin_rig_id(0).0) as usize;
+        if index < self.slots.len() {
+            self.recency.touch(index, self.frame);
+        }
+    }
+
     /// Registers the model on first use; returns `None` when it cannot be built or no slot is free.
     pub fn rig(
         &mut self,

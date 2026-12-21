@@ -343,6 +343,7 @@ pub(crate) struct FrameSamplingCache {
     layers: render::cache::RenderCache,
     compositions: composition::Compositions,
     prepared: Option<Box<prepared::Setup>>,
+    player: Option<Box<evaluation::player::Setup>>,
     retained: Option<retained::Sample>,
     visibility: Option<visibility::Plan>,
 }
@@ -358,6 +359,9 @@ impl FrameSamplingCache {
         self.variables.rebase(current);
         self.current.rebase(current);
         self.previous.rebase(previous);
+        if let Some(player) = &mut self.player {
+            player.invalidate();
+        }
         if let Some(setup) = &mut self.prepared {
             setup.invalidate();
         }
@@ -428,6 +432,9 @@ impl FrameState {
     pub(super) fn hold_motion(&mut self) {
         let cache = self.cache.get_mut().unwrap();
         cache.retained = None;
+        if let Some(player) = &mut cache.player {
+            player.invalidate();
+        }
         if let Some(setup) = &mut cache.prepared {
             setup.invalidate();
         }

@@ -59,6 +59,11 @@ impl<'a> ActorRigRef<'a> {
                 .is_some_and(|frame| frame.samples_rig_scale(actor))
     }
 
+    /// The rig's [`PresentationRevision`], without building its snapshot.
+    pub fn presentation_revision(self) -> PresentationRevision {
+        self.store.revision_of(*self.lifetime, self.state)
+    }
+
     /// Materializes the presentation inputs for this admitted rig.
     pub fn snapshot(self) -> ActorRigSnapshot<'a> {
         self.store.snapshot(*self.lifetime, self.state)
@@ -432,12 +437,16 @@ impl ActorAnimationStore {
     ) -> Option<(&ActorRigState, PresentationRevision)> {
         let lifetime = self.runtime_to_lifetime.get(&runtime_id)?;
         let state = self.rigs.get(lifetime)?;
-        let revision = PresentationRevision::new(
-            *lifetime,
+        Some((state, self.revision_of(*lifetime, state)))
+    }
+
+    /// One rig state's revision under this store's catalog.
+    fn revision_of(&self, actor: ActorLifetimeId, state: &ActorRigState) -> PresentationRevision {
+        PresentationRevision::new(
+            actor,
             self.catalog_revision.0,
             state.presentation_revision.0,
-        );
-        Some((state, revision))
+        )
     }
 
     pub fn get(&self, runtime_id: u64) -> Option<ActorRigSnapshot<'_>> {
@@ -620,11 +629,7 @@ impl ActorAnimationStore {
             .with_item_context(Some(&state.query_context), state.complete_spear_variables),
             java: state.java.motion,
             java_equipped: state.java.equipped(),
-            presentation_revision: PresentationRevision::new(
-                actor,
-                self.catalog_revision.0,
-                state.presentation_revision.0,
-            ),
+            presentation_revision: self.revision_of(actor, state),
         }
     }
 

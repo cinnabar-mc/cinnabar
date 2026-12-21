@@ -26,9 +26,11 @@ pub(super) fn apply(
                 submission.material.kind = assets::EntityRenderMaterial::Glint;
             }
             if let Some(animation) = animation {
-                submission.material.glint.time_seconds = (animation.rig.completed_tick as f32
-                    + animation.frame_alpha)
-                    * simulation_clock::TICK_DURATION.as_secs_f32();
+                submission.material.glint.time_seconds =
+                    crate::presentation::equipment::glint_clock_seconds(
+                        animation.rig.completed_tick,
+                        animation.frame_alpha,
+                    );
             }
         }
         if !submission.material.allows_overlay() {

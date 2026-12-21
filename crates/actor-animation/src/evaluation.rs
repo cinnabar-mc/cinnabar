@@ -7,6 +7,7 @@ pub(crate) mod frame_cache;
 mod input_reads;
 mod numeric;
 mod observed;
+pub(super) mod player;
 #[cfg(test)]
 pub(super) mod selection_work;
 mod vm;
@@ -90,6 +91,7 @@ pub(super) struct VariableLayout {
     expression_inputs: Vec<PresentationReads>,
     /// Pure numeric plans bound to this catalog's immutable bytecode and variable slots.
     numeric: Vec<Option<numeric::Program>>,
+    player: Option<player::Plan>,
     pub(super) engine: EngineSlots,
     /// Immutable analysis cached only for this finalized layout and its exact catalog.
     pub(super) plans: rig_plans::RigPlans,
@@ -200,6 +202,7 @@ impl VariableLayout {
         let mut layout = Self::from_symbols(assets.molang_symbols());
         layout.bind_input_reads(assets);
         layout.numeric = numeric::compile(assets, &layout);
+        layout.player = player::Plan::compile(assets, &layout);
         layout.plans = rig_plans::RigPlans::new(assets);
         layout
     }
@@ -235,6 +238,7 @@ impl VariableLayout {
             presentation_symbols: Vec::new(),
             expression_inputs: Vec::new(),
             numeric: Vec::new(),
+            player: None,
             engine: EngineSlots {
                 seeded: SEEDED_VARIABLES
                     .iter()

@@ -9,6 +9,7 @@ use bevy::math::Vec3;
 use render_model::ActorCullView;
 
 mod parallel;
+pub(super) use parallel::CrowdMode;
 
 type BodyRig<'a> = (
     &'a client_world::ActorSnapshot,
@@ -37,6 +38,9 @@ pub(super) struct BodyCaches<'a> {
     pub skin_rigs: &'a mut SkinRigCache,
     pub equipment: Option<&'a mut EquipmentRuntime>,
     pub scratch: &'a mut BodyScratch,
+    pub crowd_mode: CrowdMode,
+    /// Remote players whose recorded layers may stand in for sampling them.
+    pub retained: &'a mut super::retained::RetainedRemotes,
 }
 
 /// Admitted remotes with persona layers. Only native frame samples need their own storage.
@@ -114,7 +118,14 @@ pub(super) fn sample<'a>(
         skin_rigs,
         mut equipment,
         scratch,
+        crowd_mode,
+        retained,
     } = caches;
+    let reuse = super::retained::ReuseFrame {
+        partial_tick,
+        combat_visuals,
+        cull_view,
+    };
     let mut java_posed = std::mem::take(&mut scratch.java_posed);
     java_posed.clear();
     let local_emote_pose = (!first_person)
@@ -146,10 +157,14 @@ pub(super) fn sample<'a>(
                 let mut scaled = std::collections::VecDeque::new();
                 while let Some((actor, candidate)) = scaled.pop_front().or_else(|| rigs.next()) {
                     rigged += 1;
-                    if actor.painting.is_some() {
+                    let runtime_id = candidate.runtime_id();
+                    // A zero server scale collapses every layer, which placement rejects
+                    // anyway; floating-text carriers skip sampling, culling and conversion.
+                    if actor.painting.is_some()
+                        || (actor.render_scale() == 0.0 && runtime_id != local_runtime_id)
+                    {
                         continue;
                     }
-                    let runtime_id = candidate.runtime_id();
                     let coverage = coverage.contains(&runtime_id);
                     let needs_scale = candidate.samples_rig_scale(actor);
                     let remote_emote = || {
@@ -163,6 +178,12 @@ pub(super) fn sample<'a>(
                         && !needs_scale
                         && matches!(actor.kind, protocol::ActorKind::Player { .. })
                         && remote_emote().is_none();
+                    if ordinary_player
+                        && retained.replays(stream, actor, candidate.presentation_revision(), reuse)
+                    {
+                        occlusion_work.candidates += 1;
+                        continue;
+                    }
                     // A native player without its first pose cannot publish a body. Keep its
                     // distance accounting, but leave the rig and pose-conversion cache untouched.
                     if ordinary_player && !java_mode && candidate.needs_initial_pose() {
@@ -180,8 +201,8 @@ pub(super) fn sample<'a>(
                         parallel::publish(
                             &mut pending,
                             frame,
-                            cull_view,
-                            combat_visuals,
+                            (cull_view, combat_visuals, crowd_mode),
+                            retained,
                             poses,
                             skin_rigs,
                             equipment.as_deref_mut(),
@@ -421,8 +442,8 @@ pub(super) fn sample<'a>(
                 parallel::publish(
                     &mut pending,
                     render_frame.as_mut(),
-                    cull_view,
-                    combat_visuals,
+                    (cull_view, combat_visuals, crowd_mode),
+                    retained,
                     poses,
                     skin_rigs,
                     equipment.as_deref_mut(),

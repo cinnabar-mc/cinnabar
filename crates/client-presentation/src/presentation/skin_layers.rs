@@ -46,6 +46,12 @@ pub struct ActorLayerCache {
         EquipmentRaster,
         render_model::EntityRigId,
     )>,
+    /// Images drawn by reused layers outside the next [`Self::apply`]'s batch.
+    kept: Vec<EquipmentRaster>,
+    /// Whether the next [`Self::apply`] records [`Self::image_for`] sources.
+    recording: bool,
+    /// The image that gave each identity its location in the last recorded apply.
+    sources: HashMap<render_model::ActorRenderIdentity, EquipmentRaster>,
 }
 
 /// Keys are valid while their corresponding retained raster owns the immutable allocation.
@@ -101,6 +107,30 @@ impl ActorLayerCache {
         if self.desired_index.insert(ImageKey::new(&raster)) {
             self.desired.push(raster);
         }
+    }
+
+    /// Keeps `images` resident through the next [`Self::apply`] as if its batch drew them, for
+    /// layers a caller reuses from an earlier frame instead of submitting again.
+    pub fn keep_resident(&mut self, images: impl IntoIterator<Item = EquipmentRaster>) {
+        self.kept.extend(images);
+    }
+
+    /// Makes the next [`Self::apply`] record the image behind each layer it places.
+    pub fn record_sources(&mut self) {
+        self.recording = true;
+    }
+
+    /// The image whose location the last recorded [`Self::apply`] gave `identity`.
+    pub fn image_for(
+        &self,
+        identity: &render_model::ActorRenderIdentity,
+    ) -> Option<&EquipmentRaster> {
+        self.sources.get(identity)
+    }
+
+    /// The published location of a resident image, after any page update.
+    pub fn location_of(&self, image: &EquipmentRaster) -> Option<ActorArtworkLocation> {
+        self.image_location(image)
     }
 
     /// Resolves one retained source to its published artwork location.
@@ -241,6 +271,8 @@ impl ActorLayerCache {
     ) -> Option<ActorArtworkPages> {
         self.desired.clear();
         self.decorations.clear();
+        self.sources.clear();
+        let recording = std::mem::take(&mut self.recording);
         self.poses.begin_frame();
         for (index, draw) in batch.submissions.iter_mut().enumerate() {
             if let Some((raster, rig)) =
@@ -266,9 +298,13 @@ impl ActorLayerCache {
                 let Some(raster) = image_raster(&layer.image) else {
                     continue;
                 };
-                skins.push((index, layer, ImageKey::new(&raster)));
+                let key = ImageKey::new(&raster);
+                skins.push((index, layer, key, recording.then(|| raster.clone())));
                 self.retain_image(raster);
             }
+        }
+        for raster in std::mem::take(&mut self.kept) {
+            self.retain_image(raster);
         }
         let changed = self.update_pages(base);
         for (index, identity, raster, rig) in &self.decorations {
@@ -278,9 +314,12 @@ impl ActorLayerCache {
                     draw.input.rig = *rig;
                 }
                 batch.artwork.insert(*identity, location);
+                if recording {
+                    self.sources.insert(*identity, raster.clone());
+                }
             }
         }
-        for (index, layer, key) in skins {
+        for (index, layer, key, source) in skins {
             let Some(location) = self.location_for_key(key) else {
                 continue;
             };
@@ -311,6 +350,9 @@ impl ActorLayerCache {
             submission.texture_layer = location.layer();
             submission.uv_anim = layer.uv_anim;
             batch.artwork.insert(submission.input.identity, location);
+            if let Some(source) = source {
+                self.sources.insert(submission.input.identity, source);
+            }
             self.extras.push(submission);
         }
         batch.submissions.append(&mut self.extras);

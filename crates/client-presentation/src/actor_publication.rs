@@ -22,6 +22,7 @@ mod layers;
 pub use layers::mod_actor_facts;
 mod occlusion;
 mod paintings;
+mod retained;
 pub use flames::WorldActorFlames;
 mod views;
 use geometry::{SessionGeometryReady, SessionIconInput, apply_session_pack, register_geometries};
@@ -237,6 +238,15 @@ pub fn prepare_actor_render_frame(
             })
         })
         .map_or(&[][..], |requests| requests.runtime_ids.as_slice());
+    state.retained.begin_frame(
+        state.crowd_mode == bodies::CrowdMode::Tick && !state.skip_layer_reuse,
+        step.ticks,
+        retained::ReuseContext {
+            session_id: stream.map(|stream| stream.authority().actor_session_id()),
+            dimension: stream.map(WorldStream::current_dimension),
+            java_mode: state.java_mode,
+        },
+    );
     let bodies_timer = profiler.map(|p| p.time(RuntimeStage::ActorBodies));
     let mut bodies = bodies::sample(
         stream,
@@ -252,6 +262,8 @@ pub fn prepare_actor_render_frame(
             skin_rigs: &mut state.skin_rigs,
             equipment: params.equipment.as_deref_mut(),
             scratch: &mut state.body_scratch,
+            crowd_mode: state.crowd_mode,
+            retained: &mut state.retained,
         },
         hides_box,
         &mut new_geometries,
@@ -327,11 +339,12 @@ pub fn prepare_actor_render_frame(
     if let Some(stream) = stream {
         crate::presentation::actors::light_bodies(&mut batch, stream);
     }
-    let selected_count = bodies
+    let mut selected_count = bodies
         .occlusion
         .record_selection(&batch, bodies.local_runtime_id);
     drop(selection_timer);
     let layers_timer = profiler.map(|p| p.time(RuntimeStage::ActorLayers));
+    state.retained.prepare_layer_cache(&mut state.skin_layers);
     layers::attach(
         &mut batch,
         stream,
@@ -369,6 +382,18 @@ pub fn prepare_actor_render_frame(
         equipment.finish_shield_frame();
         new_geometries.extend(equipment.take_pending_geometries());
     }
+    // Reused players join after attachment, so hats, styling and effects still see them.
+    selected_count += state.retained.finish_layers(
+        &mut batch,
+        stream,
+        retained::ReuseFrame {
+            partial_tick: step.partial_tick,
+            combat_visuals: state.combat_visuals,
+            cull_view,
+        },
+        &state.skin_layers,
+        (&mut state.skin_rigs, &mut state.cape_state),
+    );
     state.hat_state.attach(
         &mut batch,
         stream,

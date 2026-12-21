@@ -73,7 +73,7 @@ fn binary(op: MolangOp) -> bool {
 }
 
 /// Admits only forward numeric control flow, then fuses loads within basic blocks.
-fn compile_expression(
+pub(in crate::evaluation) fn compile_expression(
     ops: &[MolangOp],
     assets: &RuntimeEntityAssets,
     layout: &VariableLayout,

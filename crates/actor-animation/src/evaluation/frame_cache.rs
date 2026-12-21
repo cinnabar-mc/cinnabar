@@ -96,6 +96,21 @@ pub(crate) fn take_index_lookups() -> usize {
 }
 
 impl MolangVariables {
+    /// A player baseline must come from the sole execution of its setup script.
+    pub(super) fn player_guards(
+        &self,
+        assets: &RuntimeEntityAssets,
+        script: usize,
+        prefix: usize,
+    ) -> Option<FrameGuards> {
+        let cache = self.frame.as_ref()?.cache.as_ref()?;
+        let calls = &cache.programs[*cache.slots.get(&script)?].1;
+        if calls.cursor != 1 {
+            return None;
+        }
+        FrameGuards::player(assets, &calls.entries[0].observed.as_ref()?.inputs, prefix)
+    }
+
     /// Marks the first expression of the upcoming controller traversal.
     pub(crate) fn invocation_count(&self) -> Option<usize> {
         Some(self.frame.as_ref()?.cache.as_ref()?.next)

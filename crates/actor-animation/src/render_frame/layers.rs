@@ -17,9 +17,10 @@ impl ActorRigState {
 impl ActorRenderFrame<'_> {
     /// Lets an ordinary remote player's body and equipment share the two completed tick poses.
     /// An earlier admission sample wins. Pack controllers and local poses stay frame accurate.
-    pub fn prefer_remote_player_tick(&mut self, runtime_id: u64) {
+    /// Returns whether this call gave the player its completed tick poses.
+    pub fn prefer_remote_player_tick(&mut self, runtime_id: u64) -> bool {
         let Some(actor) = self.actors.animated_actor(runtime_id) else {
-            return;
+            return false;
         };
         let Some(state) = self
             .store
@@ -28,7 +29,7 @@ impl ActorRenderFrame<'_> {
             .filter(|lifetime| lifetime.spawn_revision == actor.spawn_revision())
             .and_then(|lifetime| self.store.rigs.get(lifetime))
         else {
-            return;
+            return false;
         };
         if state.pack
             || !state.initialized
@@ -37,10 +38,10 @@ impl ActorRenderFrame<'_> {
             || !state.skin_layers.is_empty()
             || state.may_use_occlusion_bypass_material
         {
-            return;
+            return false;
         }
         let Some(frame) = &state.render_frame else {
-            return;
+            return false;
         };
         let context = &frame.motion.context;
         if context.is_local
@@ -48,11 +49,14 @@ impl ActorRenderFrame<'_> {
             || context.is_local_first_person
             || frame.samples_rig_scale(actor)
         {
-            return;
+            return false;
+        }
+        if self.sampled_layers.contains_key(&runtime_id) {
+            return false;
         }
         self.sampled_layers
-            .entry(runtime_id)
-            .or_insert_with(|| Some(state.completed_layers()));
+            .insert(runtime_id, Some(state.completed_layers()));
+        true
     }
 }
 
@@ -258,6 +262,7 @@ impl ActorAnimationStore {
             layers: layer_cache,
             compositions,
             prepared,
+            player,
             retained,
             visibility: _,
         } = &mut *scratch;
@@ -351,6 +356,22 @@ impl ActorAnimationStore {
                 return Some(fallback());
             };
             (setup.variables, setup.held_scale, Some(setup.clips))
+        } else if let Some(stamp) = exact
+            && isolated_motion
+            && !camera_resample
+            && evaluation::player::Setup::eligible(&evaluator, state)
+        {
+            let Ok(mut variables) = player.get_or_insert_with(Default::default).sample(
+                stamp,
+                &evaluator,
+                &frame.motion.variables,
+                swing,
+                &mut budget,
+            ) else {
+                return Some(fallback());
+            };
+            tick::set_item_rotation_factor(&evaluator.layout.engine, &mut variables);
+            (variables, None, None)
         } else {
             let mut variables = variable_scratch.lease(&frame.motion.variables);
             let Ok(scale) =

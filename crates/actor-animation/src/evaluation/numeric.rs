@@ -7,7 +7,7 @@ mod compile;
 #[cfg(test)]
 mod tests;
 
-pub(super) use compile::compile;
+pub(super) use compile::{compile, compile_expression};
 
 /// A value source bound once, without a runtime symbol or stack lookup.
 #[derive(Clone, Copy, Debug)]
