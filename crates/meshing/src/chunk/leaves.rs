@@ -6,7 +6,7 @@
 
 use std::cell::Cell;
 
-use super::opaque::face_offset;
+use super::opaque::{FULL_COLUMN, boundary_bit, face_offset};
 use crate::{
     Face, SIDE,
     palette_bits::{
@@ -25,6 +25,7 @@ pub(crate) struct LeafOcclusion<'assets, 'chunks> {
     known: [Cell<u64>; CACHE_WORDS],
     deep: [Cell<u64>; CACHE_WORDS],
     cutout_only: bool,
+    center_may_hold_leaf: bool,
 }
 
 impl<'assets, 'chunks> LeafOcclusion<'assets, 'chunks> {
@@ -41,6 +42,23 @@ impl<'assets, 'chunks> LeafOcclusion<'assets, 'chunks> {
             known: std::array::from_fn(|_| Cell::new(0)),
             deep: std::array::from_fn(|_| Cell::new(0)),
             cutout_only,
+            center_may_hold_leaf: bits.may_hold_leaf([0; 3]),
+        }
+    }
+
+    /// Column bits of the slices whose neighbour toward `face` may be a leaf: the only
+    /// slices where [`Self::culls_face`] can answer true.
+    pub(crate) fn cullable_slices(&self, face: Face) -> u64 {
+        let boundary = boundary_bit(face);
+        let interior = if self.center_may_hold_leaf {
+            FULL_COLUMN & !boundary
+        } else {
+            0
+        };
+        if self.bits.may_hold_leaf(face_offset(face)) {
+            interior | boundary
+        } else {
+            interior
         }
     }
 
@@ -112,3 +130,7 @@ fn cache_index(coordinate: [i32; 3]) -> Option<usize> {
     }
     Some((x as usize * CACHE_SIDE + y as usize) * CACHE_SIDE + z as usize)
 }
+
+#[cfg(test)]
+#[path = "leaves/tests.rs"]
+mod tests;
