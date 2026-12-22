@@ -386,6 +386,12 @@ impl PackReload {
                         elapsed,
                     }
                 });
+            let replaced = previous.as_ref().and_then(|old| old.admission.stack());
+            resource_packs::reuse::release_reads(
+                [globals.as_ref(), server.as_ref()]
+                    .into_iter()
+                    .chain(replaced),
+            );
             let _ = tx.send(result);
         };
         #[cfg(not(target_arch = "wasm32"))]

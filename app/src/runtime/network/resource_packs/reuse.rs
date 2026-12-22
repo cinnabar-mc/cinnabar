@@ -307,6 +307,18 @@ impl From<Arc<ValidatedPackStack>> for CompiledStacks {
     }
 }
 
+/// Frees the inflated and decrypted reads a finished join or reload left in `stacks`, off the
+/// calling thread. Composed and cloned stacks share them; later reads inflate again.
+pub(in crate::runtime::network) fn release_reads<'a>(
+    stacks: impl IntoIterator<Item = &'a ValidatedPackStack>,
+) {
+    let reads: Vec<_> = stacks
+        .into_iter()
+        .map(ValidatedPackStack::take_cached_reads)
+        .collect();
+    client_runtime::session::release_off_frame(reads);
+}
+
 /// Compiles from an equivalent retained stack, rebuilding only changed StartGame subscribers.
 /// Keeps one archive copy and returns None after cancellation.
 pub(in crate::runtime::network) fn compile_reusing(

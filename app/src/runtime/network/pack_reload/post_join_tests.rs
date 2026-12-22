@@ -456,3 +456,64 @@ fn the_players_packs_do_not_satisfy_a_required_server_pack() {
     .expect("an uncancelled join completes");
     assert!(joined.is_err());
 }
+
+/// Nothing keeps the packs' inflated files once a join or reload has compiled them, and a later
+/// read still gets the same bytes.
+#[test]
+fn joins_and_reloads_free_the_pack_files_they_read() {
+    use crate::runtime::network::session::Preparation;
+    use resource_pack::test_support::file_read_count;
+
+    const LANG: &str = "texts/en_US.lang";
+    let globals = super::super::pack_reload_tests::stack(&[(LANG, b"player=kept")]);
+    let server = super::super::pack_reload_tests::stack(&[(LANG, b"server=kept")]);
+    let handoff = protocol::ResourcePackHandoff::from_archives(vec![
+        protocol::ResourcePackArchive::unencrypted(
+            server.packs()[0].pack_id(),
+            "1.0.0".into(),
+            String::new(),
+            server.packs()[0].archive_bytes().to_vec(),
+        ),
+    ]);
+    let joined = Preparation {
+        registry_base: crate::runtime::network::session_registries::tests::registry_base(),
+        session_generation: Default::default(),
+        actor_artwork: None,
+        ui_catalog: None,
+        globals: Some(globals.clone()),
+        physical_memory_bytes: u64::MAX,
+    }
+    .run(handoff, &protocol::GameData::default(), &|| false)
+    .expect("an uncancelled join completes")
+    .expect("optional packs never refuse the join")
+    .packs;
+    let server = joined.server.stack().expect("the server's packs");
+    let assert_freed = |work: &str| {
+        for (stack, contents) in [
+            (globals.as_ref(), b"player=kept".as_slice()),
+            (server, b"server=kept"),
+        ] {
+            let pack = &stack.packs()[0];
+            let compiled = file_read_count(pack, LANG).unwrap();
+            assert!(compiled > 0, "the {work} compiles the file");
+            assert_eq!(
+                pack.read_file(LANG).unwrap().as_deref(),
+                Some(contents),
+                "a later read inflates the file again"
+            );
+            assert_eq!(
+                file_read_count(pack, LANG),
+                Some(compiled + 1),
+                "the {work} left the file in memory"
+            );
+        }
+    };
+    assert_freed("join");
+
+    let mut reload = PackReload::default();
+    reload.request_globals(globals.clone());
+    reload.begin_session(1, &joined);
+    let base = Arc::new(assets::RuntimeAssets::diagnostic());
+    prepare_reload(&mut reload, &base, None);
+    assert_freed("reload");
+}

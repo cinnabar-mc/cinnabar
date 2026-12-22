@@ -42,6 +42,12 @@ impl Preparation {
                 globals: self.globals.as_deref(),
             },
         );
+        let compiled = prepared.iter().flatten();
+        super::super::resource_packs::reuse::release_reads(
+            compiled
+                .filter_map(|packs| packs.admission.stack())
+                .chain(self.globals.as_deref()),
+        );
         drop(compilation);
         if preparation.has_applied_packs() && prepared.is_some() {
             bevy::log::info!(

@@ -139,10 +139,7 @@ impl Changes {
         stack: &ValidatedPackStack,
         previous: Option<(&PackAdmission, &Dependencies)>,
     ) -> Self {
-        let prior = previous.and_then(|(admission, _)| match admission {
-            PackAdmission::Validated(stack) => Some(stack.as_ref()),
-            PackAdmission::None => None,
-        });
+        let prior = previous.and_then(|(admission, _)| admission.stack());
         // The same archives in the same order replay every recorded read identically.
         let identical = prior.is_some_and(|old| old.same_contents(stack));
         let changed = |subscriber| {

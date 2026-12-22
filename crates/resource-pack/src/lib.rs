@@ -139,6 +139,17 @@ pub enum PackAdmission {
     Validated(Arc<ValidatedPackStack>),
 }
 
+impl PackAdmission {
+    /// The admitted stack, if any packs were handed over.
+    #[must_use]
+    pub fn stack(&self) -> Option<&ValidatedPackStack> {
+        match self {
+            Self::None => None,
+            Self::Validated(stack) => Some(stack),
+        }
+    }
+}
+
 /// Admits a highest-priority-first server handoff into lowest-priority-first layers.
 #[cfg(feature = "handoff")]
 #[must_use]
