@@ -209,6 +209,43 @@ fn authored_empty_block_lists_do_not_expire_particles() {
     }
 }
 
+/// Water in every cell west of this one.
+struct Shore(i32);
+impl ParticleWorld for Shore {
+    fn solid_boxes(&self, _: [f32; 3], _: [f32; 3], _: &mut Vec<[f32; 6]>) {}
+    fn light(&self, _: [i32; 3]) -> (u8, u8) {
+        (0, 15)
+    }
+    fn fluid(&self, [x, ..]: [i32; 3]) -> Fluid {
+        if x < self.0 {
+            Fluid::Water
+        } else {
+            Fluid::None
+        }
+    }
+    fn block_identity(&self, cell: [i32; 3]) -> Option<BlockIdentity<'_>> {
+        Some(BlockIdentity(match self.fluid(cell) {
+            Fluid::Water => "minecraft:water",
+            _ => "minecraft:air",
+        }))
+    }
+}
+
+#[test]
+fn an_effect_is_in_the_block_it_is_drawn_in() {
+    // 32-bit positions are 1/64 block apart here, so all of these round to the shore.
+    for (remainder, wet) in [(-0.004, true), (0.0, false), (0.004, false)] {
+        let mut effect = emitter(serde_json::json!({
+            "minecraft:particle_expire_if_in_blocks": ["minecraft:water"]
+        }));
+        effect.place([150_000.0, 64.5, 0.5], [remainder, 0.0, 0.0], effect.basis);
+        (effect.particles[0].pos, effect.particles[0].remainder) = (effect.pos, effect.remainder);
+        update(&mut effect, 0.1, &Shore(150_000));
+        assert_eq!(effect.queries.is_in_water, f32::from(wet), "{remainder}");
+        assert_eq!(effect.particles.is_empty(), wet, "{remainder}");
+    }
+}
+
 #[test]
 fn absent_lifetime_component_preserves_existing_admission() {
     let json = serde_json::json!({"particle_effect": {

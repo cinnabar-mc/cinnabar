@@ -10,7 +10,7 @@ const DEPTH: f32 = -150_000.0;
 #[test]
 fn particles_sharing_a_rounded_depth_are_sorted_by_their_exact_one() {
     let view = ParticleView {
-        position: [0.0, 0.0, DEPTH + 4.0],
+        position: [0.0, 0.0, f64::from(DEPTH) + 4.0],
         right: [1.0, 0.0, 0.0],
         up: [0.0, 1.0, 0.0],
         forward: [0.0, 0.0, -1.0],
@@ -21,7 +21,7 @@ fn particles_sharing_a_rounded_depth_are_sorted_by_their_exact_one() {
         for remainders in [[0.003, -0.003], [-0.003, 0.003]] {
             let mut system = ParticleSystem::default();
             assert!(system.register_effect(effect.replace("particles_alpha", material).as_bytes()));
-            system.set_camera(view.position);
+            system.set_camera([0.0, 0.0, DEPTH]);
             for remainder in remainders {
                 system.spawn(&SpawnRequest {
                     effect: "test:budget".into(),

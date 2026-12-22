@@ -2,7 +2,7 @@ use super::*;
 use particles::{EmptyWorld, ParticleView, TOTEM_PARTICLE_EFFECT};
 
 /// Supplies distinguishable authored steady and manual effects without game assets.
-fn system() -> ParticleSystem {
+pub(super) fn system() -> ParticleSystem {
     let mut system = ParticleSystem::default();
     for (name, rate) in [
         (

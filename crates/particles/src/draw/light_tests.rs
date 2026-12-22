@@ -26,6 +26,10 @@ impl ParticleWorld for CountingWorld {
 
 /// Spawns two emitters so a shared cell must also reuse light across emitters.
 fn system(lit: bool) -> ParticleSystem {
+    system_at(lit, [-0.25, 0.5, -5.25], [0.0; 3])
+}
+
+fn system_at(lit: bool, position: [f32; 3], position_remainder: [f32; 3]) -> ParticleSystem {
     let effect = super::tests::EFFECT.replace("\"num_particles\":1", "\"num_particles\":128");
     let effect = if lit {
         effect.replace(
@@ -37,10 +41,12 @@ fn system(lit: bool) -> ParticleSystem {
     };
     let mut system = ParticleSystem::default();
     assert!(system.register_effect(effect.as_bytes()));
+    system.set_camera(position);
     for _ in 0..2 {
         system.spawn(&SpawnRequest {
             effect: "minecraft:quad".into(),
-            position: [-0.25, 0.5, -5.25],
+            position,
+            position_remainder,
             ..SpawnRequest::default()
         });
     }
@@ -123,4 +129,33 @@ fn unlit_and_culled_particles_do_not_query_light() {
     assert_eq!(hidden.cave_hidden, 256);
     assert_eq!((hidden.light_lookups, hidden.light_cache_hits), (0, 0));
     assert!(world.cells.borrow().is_empty());
+}
+
+#[test]
+fn particles_take_the_light_of_the_cell_they_are_drawn_in() {
+    for (position, remainder, cell) in [
+        // 32-bit positions are 1/64 block apart here, so the rounded centre is in the next cell.
+        (
+            [150_000.0, 64.5, -150_000.0],
+            [-0.006625, 0.0, 0.004],
+            [149_999, 64, -150_000],
+        ),
+        (
+            [150_000.0, 64.5, -150_000.0],
+            [0.006625, 0.0, -0.004],
+            [150_000, 64, -150_001],
+        ),
+        // Noise does not darken an effect on the ground with the light of the block below.
+        ([0.5, 64.0, -0.5], [0.0, -1.0e-6, 0.0], [0, 64, -1]),
+    ] {
+        let [x, y, z] = position.map(f64::from);
+        let view = ParticleView {
+            position: [x, y, z + 5.0],
+            ..super::tests::view()
+        };
+        let world = CountingWorld::default();
+        let lists = system_at(true, position, remainder).build_draw(&view, &world);
+        assert_eq!(lists.opaque.len(), 256, "{position:?} {remainder:?}");
+        assert_eq!(*world.cells.borrow(), [cell], "{position:?} {remainder:?}");
+    }
 }

@@ -53,8 +53,8 @@ pub struct SpawnRequest {
     pub inherit_velocity: Option<[f32; 3]>,
     /// Emit exactly this many particles from a manual-rate emitter.
     pub manual_count: Option<u32>,
-    /// Follows an actor (`runtime_id`, offset from its feet); the host moves the emitter each
-    /// frame from [`ParticleSystem::bound_emitters`].
+    /// Follows an actor (`runtime_id`, offset from its feet) through
+    /// [`ParticleSystem::update_bound_emitters`], which the host calls each frame.
     pub bound: Option<(u64, [f32; 3])>,
     pub actor_attachment: Option<crate::actor::ActorAttachment>,
     pub depth: u8,

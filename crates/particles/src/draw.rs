@@ -6,7 +6,7 @@ use super::{
     def::{Billboard, DirectionMode, EffectDef, Facing, Material, TextureSource, Tint},
     emitter::{Emitter, transform},
     molang::{Program, Queries, Rng},
-    particle::offset_exact,
+    particle::{cell, exact, offset_exact},
     system::ParticleSystem,
     world::ParticleWorld,
 };
@@ -15,7 +15,8 @@ pub use instance::ParticleInstance;
 /// Camera basis the draw list is built against.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ParticleView {
-    pub position: [f32; 3],
+    /// The exact eye: far from the origin, 32-bit rounding would turn the particles near it.
+    pub position: [f64; 3],
     pub right: [f32; 3],
     pub up: [f32; 3],
     pub forward: [f32; 3],
@@ -27,6 +28,12 @@ impl ParticleView {
     /// Retains the draw path's angular guard around the frustum diagonal.
     pub(crate) fn cos_limit(&self) -> f32 {
         (self.half_diagonal + 0.15).min(3.0).cos()
+    }
+
+    /// The way from the eye to `position`, from which 32-bit rounding took `remainder`.
+    pub(crate) fn relative(&self, position: [f32; 3], remainder: [f32; 3]) -> [f32; 3] {
+        let position = exact(position, remainder);
+        std::array::from_fn(|axis| (position[axis] - self.position[axis]) as f32)
     }
 }
 
@@ -48,8 +55,8 @@ pub struct DrawLists {
 pub const MAX_DRAW_DISTANCE: f32 = 128.0;
 
 /// Uses the draw path's distance and guarded view cone without evaluating particle expressions.
-pub(super) fn particle_may_draw(view: &ParticleView, cos_limit: f32, position: [f32; 3]) -> bool {
-    let relative = sub(position, view.position);
+/// `relative` is the way from the eye to the particle.
+pub(super) fn particle_may_draw(view: &ParticleView, cos_limit: f32, relative: [f32; 3]) -> bool {
     let distance_sq = dot(relative, relative);
     !(distance_sq > MAX_DRAW_DISTANCE * MAX_DRAW_DISTANCE
         || (distance_sq > 4.0 && dot(relative, view.forward) < cos_limit * distance_sq.sqrt()))
@@ -72,19 +79,16 @@ fn unit(v: [f32; 3]) -> Option<[f32; 3]> {
     (length > 1e-6).then(|| v.map(|c| c / length))
 }
 
-fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-/// Screen-plane axes for a facing mode; `direction` is the particle's travel direction.
+/// Screen-plane axes for a facing mode. `relative` is the way from the eye to the particle and
+/// `direction` the particle's travel direction.
 fn basis_for(
     facing: Facing,
     view: &ParticleView,
     emitter_basis: &[[f32; 3]; 3],
-    position: [f32; 3],
+    relative: [f32; 3],
     direction: Option<[f32; 3]>,
 ) -> ([f32; 3], [f32; 3]) {
-    let to_camera = unit(sub(view.position, position)).unwrap_or(view.forward.map(|c| -c));
+    let to_camera = unit(relative).unwrap_or(view.forward).map(|c| -c);
     let world_up = [0.0, 1.0, 0.0];
     let facing_axes = |up: [f32; 3]| {
         let right = unit(cross(up, to_camera)).unwrap_or(view.right);
@@ -248,7 +252,7 @@ fn sample_particle_light(
             .filter(|(_, (_, instance, _))| instance.is_lit())
             .map(|(index, (_, instance, _))| {
                 let [x, y, z, _] = instance.center_light;
-                ([x, y, z].map(|c| c.floor() as i32), index)
+                (cell([x, y, z], instance.center_remainder()), index)
             }),
     );
     cells.sort_unstable_by_key(|&(cell, _)| cell);
@@ -289,8 +293,8 @@ fn emit_emitter(
         } else {
             (p.pos, p.remainder)
         };
-        let relative = sub(position, view.position);
-        if !particle_may_draw(view, cos_limit, position) {
+        let relative = view.relative(position, remainder);
+        if !particle_may_draw(view, cos_limit, relative) {
             continue;
         }
         if let Some(per_render) = &def.particle.per_render {
@@ -326,7 +330,7 @@ fn emit_emitter(
             def.particle.billboard.facing,
             view,
             &basis,
-            position,
+            relative,
             direction,
         );
         if p.rotation != 0.0
@@ -406,9 +410,7 @@ fn emit_emitter(
                 color[3],
             ],
         };
-        // Far from the origin, close particles can differ in depth by their remainders alone.
-        let depth = dot(relative, view.forward) + dot(remainder, view.forward);
-        out.push((depth, instance, def.material));
+        out.push((dot(relative, view.forward), instance, def.material));
     }
 }
 
@@ -528,6 +530,9 @@ fn trim<T>(values: &mut Vec<T>, retention: &mut render_model::CapacityRetention)
 #[cfg(test)]
 #[path = "draw/depth_tests.rs"]
 mod depth_tests;
+#[cfg(test)]
+#[path = "draw/facing_tests.rs"]
+mod facing_tests;
 #[cfg(test)]
 #[path = "draw/reuse_tests.rs"]
 mod reuse_tests;

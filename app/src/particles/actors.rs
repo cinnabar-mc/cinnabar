@@ -85,7 +85,7 @@ pub(super) fn queue_actor_particles(
             };
             if system.actor_emitters.admit(key) {
                 let sample = frame.sample(actor.runtime_id);
-                let Some(transform) =
+                let Some((transform, position_remainder)) =
                     client_presentation::presentation::actors::actor_emitter_transform(
                         actor,
                         sample.rig.as_ref(),
@@ -120,6 +120,7 @@ pub(super) fn queue_actor_particles(
                     Box::new(SpawnRequest {
                         effect: effect.identifier.to_owned(),
                         position: transform.position,
+                        position_remainder,
                         basis: effect.bound.then_some(transform.basis),
                         initialization: effect.initialization.cloned(),
                         queries,
@@ -196,7 +197,7 @@ pub(super) fn follow_actor_particles(
             return ActorAttachmentUpdate::Removed;
         }
         let sample = frame.sample(actor.runtime_id);
-        let Some(mut transform) =
+        let Some((transform, position_remainder)) =
             client_presentation::presentation::actors::actor_emitter_transform(
                 actor,
                 sample.rig.as_ref(),
@@ -207,11 +208,10 @@ pub(super) fn follow_actor_particles(
         else {
             return ActorAttachmentUpdate::Pending;
         };
-        transform.position =
-            std::array::from_fn(|axis| transform.position[axis] + attachment.world_offset[axis]);
-        ActorAttachmentUpdate::Placed(
+        ActorAttachmentUpdate::Placed {
             transform,
-            actor_queries(actor, sample.rig.as_ref(), attachment, alpha),
-        )
+            position_remainder,
+            queries: actor_queries(actor, sample.rig.as_ref(), attachment, alpha),
+        }
     });
 }

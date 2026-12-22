@@ -146,9 +146,9 @@ fn cosmetic_emitters_register_lazily_follow_and_stop_with_their_placement() {
 /// after a step too small to change the 32-bit position.
 #[test]
 fn cosmetic_emitters_start_and_move_by_exact_positions() {
-    let x = 100_000.0;
+    let x: f32 = 100_000.0;
     let view = particles::ParticleView {
-        position: [x, 1.0, 4.0],
+        position: [x.into(), 1.0, 4.0],
         right: [1.0, 0.0, 0.0],
         up: [0.0, 1.0, 0.0],
         forward: [0.0, 0.0, -1.0],
@@ -162,7 +162,7 @@ fn cosmetic_emitters_start_and_move_by_exact_positions() {
         ..placement(7, x)
     };
     let mut system = ParticleSystem::default();
-    system.set_camera(view.position);
+    system.set_camera([x, 1.0, 4.0]);
     let mut tracker = CosmeticEmitters::default();
     for remainder in [0.003, -0.002] {
         placement.position_remainder = [remainder, 0.0, 0.0];

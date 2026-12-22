@@ -4,7 +4,7 @@ use crate::presentation::actors::ActorPresentationBatch;
 use bevy::prelude::Resource;
 use cosmetics::Item;
 use render_model::{
-    ACTOR_LAYER_BODY, ActorEmitterTransform, ActorMaterial, ActorRigRoute, ActorRigSubmission,
+    ACTOR_LAYER_BODY, ActorEmitterTransform, ActorMaterial, ActorRigRoute,
     hats::{self, HatPoseCache},
 };
 use std::{collections::HashMap, sync::Arc};
@@ -452,7 +452,10 @@ impl HatState {
                         around_model,
                         partial_tick,
                     )
-                    .and_then(|transform| place_on_model(transform, submission))
+                    .and_then(|transform| {
+                        let origin = submission.world_from_actor.map(|row| row[3]);
+                        transform.placed_at(origin, submission.position_remainder)
+                    })
                 else {
                     continue;
                 };
@@ -472,27 +475,6 @@ impl HatState {
             }
         }
     }
-}
-
-/// Moves a transform sampled around a model's origin to where `submission` draws that model. Also
-/// returns what 32-bit rounding took from the position; a position that is not finite has no place.
-fn place_on_model(
-    mut transform: ActorEmitterTransform,
-    submission: &ActorRigSubmission,
-) -> Option<(ActorEmitterTransform, [f32; 3])> {
-    let exact: [f64; 3] = std::array::from_fn(|axis| {
-        f64::from(submission.world_from_actor[axis][3])
-            + f64::from(submission.position_remainder[axis])
-            + f64::from(transform.position[axis])
-    });
-    transform.position = exact.map(|value| value as f32);
-    let remainder =
-        std::array::from_fn(|axis| (exact[axis] - f64::from(transform.position[axis])) as f32);
-    transform
-        .position
-        .iter()
-        .all(|value| value.is_finite())
-        .then_some((transform, remainder))
 }
 
 #[cfg(test)]

@@ -71,8 +71,9 @@ fn system(components: Value, events: Value, origin: [f32; 3]) -> ParticleSystem 
 
 /// What a camera looking at `origin` draws.
 fn draw(system: &mut ParticleSystem, origin: [f32; 3]) -> Vec<ParticleInstance> {
+    let [x, y, z] = origin.map(f64::from);
     let view = ParticleView {
-        position: [origin[0], origin[1], origin[2] + 8.0],
+        position: [x, y, z + 8.0],
         right: [1.0, 0.0, 0.0],
         up: [0.0, 1.0, 0.0],
         forward: [0.0, 0.0, -1.0],
@@ -248,12 +249,11 @@ fn effects_spawned_by_events_start_where_their_particle_is_drawn() {
     }
 }
 
-/// The host places a bound effect by the actor's position and the offset the effect was given.
+/// The host only reports where the actor is.
 #[test]
 fn effects_bound_by_events_keep_the_exact_offset_of_their_particle() {
     const OFFSET: [f32; 3] = [0.0, 1.0, 0.0];
     const IDENTITY: [[f32; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-    let moved = [FAR[0] + 1.0, FAR[1], FAR[2]];
     for attached in [false, true] {
         let mut system = system(
             beside(&json!({"minecraft:particle_lifetime_events": {"creation_event": "bind"}})),
@@ -278,38 +278,39 @@ fn effects_bound_by_events_keep_the_exact_offset_of_their_particle() {
             ..SpawnRequest::default()
         });
         system.tick(0.01, &EmptyWorld);
-        let mut offsets = Vec::new();
+
+        // An attached effect follows the actor between its ticks, a bound one from tick to tick.
+        let moved = if attached {
+            [1.0 + STEP, 0.0, STEP]
+        } else {
+            [1.0, 0.0, 0.0]
+        };
+        let (position, position_remainder) = offset_exact(FAR, [0.0; 3], moved);
         if attached {
-            system.update_actor_attachments(|attachment| {
-                offsets.push(attachment.world_offset);
-                let transform = ActorEmitterTransform {
-                    position: moved,
+            system.update_actor_attachments(|_| ActorAttachmentUpdate::Placed {
+                transform: ActorEmitterTransform {
+                    position,
                     basis: IDENTITY,
-                };
-                ActorAttachmentUpdate::Placed(transform, Queries::default())
+                },
+                position_remainder,
+                queries: Queries::default(),
             });
         } else {
-            system.update_bound_emitters(|_, offset| {
-                offsets.push(offset);
-                Some((moved, IDENTITY))
-            });
-        }
-        let [parent, child] = offsets[..] else {
-            panic!("attached {attached}: {offsets:?}");
-        };
-        assert_eq!(parent, OFFSET);
-        for (axis, expected) in [0.08, 1.2, 0.06].into_iter().enumerate() {
-            assert!(
-                (child[axis] - expected).abs() < 1.0e-5,
-                "attached {attached}: {child:?}"
-            );
+            system.update_bound_emitters(|_| Some((position, IDENTITY)));
         }
 
-        // Its next particle appears exactly where the host moved it.
+        // The child's first particle appears beside the moved actor.
         system.tick(0.01, &EmptyWorld);
         let drawn = draw(&mut system, FAR);
         let child = drawn.iter().find(|particle| is_child(particle)).unwrap();
-        assert_eq!(child.center_light[..3], moved, "attached {attached}");
-        assert_eq!(child.center_remainder(), [0.0; 3], "attached {attached}");
+        for (axis, offset) in [0.08, 1.2, 0.06].into_iter().enumerate() {
+            let drawn = f64::from(child.center_light[axis])
+                + f64::from(child.center_remainder()[axis])
+                - f64::from(FAR[axis]);
+            assert!(
+                (drawn - f64::from(moved[axis]) - offset).abs() < 1.0e-5,
+                "attached {attached}, axis {axis}: {drawn}"
+            );
+        }
     }
 }

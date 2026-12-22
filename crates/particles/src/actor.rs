@@ -180,7 +180,7 @@ pub struct ActorAttachment {
     pub locator: Option<Box<str>>,
     pub queries: Box<[Box<str>]>,
     pub entered_tick: u64,
-    /// Additional world offset for bound child emitter events.
+    /// Additional world offset for bound child emitter events; each placement is moved by it.
     pub world_offset: [f32; 3],
 }
 
@@ -194,5 +194,10 @@ pub enum ActorAttachmentUpdate {
     /// Ends emission because the actor is missing or replaced.
     Removed,
     /// Refreshes placement and numeric queries for the same actor lifetime.
-    Placed(ActorEmitterTransform, crate::Queries),
+    Placed {
+        transform: ActorEmitterTransform,
+        /// What 32-bit rounding took from `transform.position`, for drawing only.
+        position_remainder: [f32; 3],
+        queries: crate::Queries,
+    },
 }

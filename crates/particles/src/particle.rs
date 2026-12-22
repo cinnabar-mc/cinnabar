@@ -55,7 +55,7 @@ impl Particle {
 }
 
 /// `position` before 32-bit rounding took `remainder` from it.
-fn exact(position: [f32; 3], remainder: [f32; 3]) -> [f64; 3] {
+pub(super) fn exact(position: [f32; 3], remainder: [f32; 3]) -> [f64; 3] {
     std::array::from_fn(|axis| f64::from(position[axis]) + f64::from(remainder[axis]))
 }
 
@@ -270,8 +270,11 @@ fn resolve_collision(
     impact
 }
 
-fn cell(position: [f32; 3]) -> [i32; 3] {
-    position.map(|c| c.floor() as i32)
+/// The block that holds `position` before 32-bit rounding took `remainder` from it. Like a contact,
+/// a position a hair below a face lies on it, so noise never puts an effect on the ground into the
+/// block below.
+pub(super) fn cell(position: [f32; 3], remainder: [f32; 3]) -> [i32; 3] {
+    exact(position, remainder).map(|value| (value + CONTACT_EPSILON).floor() as i32)
 }
 
 impl Emitter {
@@ -287,7 +290,8 @@ impl Emitter {
         let local = def.emitter.local_position;
         // Actor-bound emitters keep the actor's water fact rather than their locator's cell.
         if self.actor_attachment.is_none() {
-            self.queries.is_in_water = f32::from(world.fluid(cell(self.pos)) == Fluid::Water);
+            let fluid = world.fluid(cell(self.pos, self.remainder));
+            self.queries.is_in_water = f32::from(fluid == Fluid::Water);
         }
         let (origin, basis, queries) = (self.pos, self.basis, self.queries.clone());
         let origin_remainder = self.remainder;
@@ -435,7 +439,7 @@ impl Emitter {
                 && (!def.particle.expire_if_not_in.is_empty()
                     || !def.particle.expire_if_in.is_empty())
             {
-                let identity = world.block_identity(cell(position));
+                let identity = world.block_identity(cell(position, remainder));
                 if !def.particle.expire_if_not_in.is_empty()
                     && !identity.is_some_and(|id| def.particle.expire_if_not_in.contains(id))
                 {
