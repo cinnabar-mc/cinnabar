@@ -282,7 +282,7 @@ pub(super) fn apply_screen_presses(
     for button in buttons {
         pressed.press(*button);
     }
-    runtime.screen_state_mut().controller.release();
+    runtime.screen_state_mut().controller.yield_to_mouse();
     let frame = runtime.inventory_keys_mut().take_frame();
     let now_millis = u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX);
     apply_inventory_pointer(

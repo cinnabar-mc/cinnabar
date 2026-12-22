@@ -1,5 +1,6 @@
 //! A controller works every kind of container screen without a mouse.
 use super::*;
+use bevy::ecs::system::RunSystemOnce;
 use bevy::input::gamepad::{Gamepad, GamepadAxis, GamepadButton};
 use client_shell::menu::{MenuRuntime, test_support::remap_control};
 use client_ui::ui_runtime::presentation::screens;
@@ -442,6 +443,42 @@ fn a_moved_mouse_wins_over_a_pushed_stick() {
         let state = inventory.runtime().screen_state();
         assert_eq!(state.controller.position(), None);
     }
+}
+
+/// A click typed around with keys arrives through the ordered presses instead of the mouse state.
+#[test]
+fn an_ordered_click_wins_over_a_pushed_stick() {
+    let mut inventory = Harness::personal(8);
+    inventory.aim(InventoryCellHit::Player(1));
+    inventory
+        .pad()
+        .analog_mut()
+        .set(GamepadAxis::LeftStickX, 1.0);
+    inventory
+        .app
+        .world_mut()
+        .run_system_once(
+            |mut player: ResMut<client_state::PlayerRuntime>,
+             mut runtime: ResMut<UiRuntimeResource>,
+             window: Single<&Window, With<PrimaryWindow>>,
+             view: Res<UiPresentationResource>| {
+                apply_screen_presses(
+                    &[MouseButton::Left],
+                    &mut player,
+                    &mut runtime,
+                    &window,
+                    Some(&view.0),
+                    None,
+                    None,
+                    &Time::default(),
+                );
+            },
+        )
+        .unwrap();
+    inventory.frame();
+    assert_eq!((inventory.held(), inventory.slot(0)), (8, 0));
+    let state = inventory.runtime().screen_state();
+    assert_eq!(state.controller.position(), None);
 }
 
 #[test]

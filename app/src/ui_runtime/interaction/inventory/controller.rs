@@ -193,7 +193,7 @@ pub(crate) fn drive_container(
     });
     state.container_scroll.extend(scrolled);
     let at = state.controller.position();
-    // The drawn cells are still the last tab's, so a press waits for the new tab to show.
+    // The drawn cells are still the last tab's, so a press beside the bumper is dropped.
     if let Some(forward) = input.tab
         && step_tab(player, runtime, presentation, forward)
     {
