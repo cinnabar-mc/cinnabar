@@ -21,7 +21,9 @@ pub use destroy::{
 };
 pub use dismount::Dismount;
 pub use fluid::sample_actor_liquids;
-pub use math::{Vec3, minecraft_cos, minecraft_sin, normalize_direction, view_direction};
+pub use math::{
+    Vec3, minecraft_cos, minecraft_sin, normalize_direction, view_direction, wrap_degrees,
+};
 pub use prediction::{MotionOverlay, PredictionError, PredictionHistory, ReplayResult};
 pub use simulator::{
     AxisCollisions, BoatBody, BoatBuoyancy, BoatFloat, BoatPaddles, BoatState, BoatTick,

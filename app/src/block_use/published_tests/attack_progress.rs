@@ -672,7 +672,7 @@ fn assisted_attack_with_published_aim(piercing: bool) {
         .find_map(protocol::player_auth_input_trace_sample)
         .unwrap();
     let (yaw, pitch, _) = expected.to_euler(EulerRot::YXZ);
-    assert!((input.yaw - gameplay::movement::wire_yaw(180.0 - yaw.to_degrees())).abs() < 0.001);
+    assert!((input.yaw - sim::wrap_degrees(180.0 - yaw.to_degrees())).abs() < 0.001);
     assert!((input.pitch + pitch.to_degrees()).abs() < 0.001);
 }
 

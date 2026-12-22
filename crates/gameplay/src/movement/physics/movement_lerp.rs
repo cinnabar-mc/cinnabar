@@ -58,12 +58,12 @@ impl MovementLerp {
         Some(std::array::from_fn(|axis| {
             let next = if self.remaining > 1 {
                 current[axis]
-                    + crate::movement::wire_yaw(target[axis] - current[axis])
+                    + sim::wrap_degrees(target[axis] - current[axis])
                         * (1.0 / self.remaining as f32)
             } else {
                 target[axis]
             };
-            crate::movement::wire_yaw(next)
+            sim::wrap_degrees(next)
         }))
     }
 

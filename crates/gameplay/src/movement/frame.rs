@@ -11,14 +11,6 @@ use semantic_input::ActionPhase;
 use std::time::Duration;
 use tracing::debug;
 
-/// Vanilla actor yaw: degrees wrapped to `[-180, 180)` with f32 `fmod`.
-#[must_use]
-pub fn wire_yaw(degrees: f32) -> f32 {
-    let rem = (degrees + 180.0) % 360.0;
-    let wrapped = if rem < 0.0 { rem + 360.0 } else { rem };
-    wrapped - 180.0
-}
-
 /// Vanilla head yaw keeps the unwrapped camera angle, which lies in `(-270, 90]`.
 #[must_use]
 pub fn wire_head_yaw(yaw: f32) -> f32 {

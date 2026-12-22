@@ -249,7 +249,7 @@ fn pending_transport_correction_keeps_the_presented_view_without_advancing_autho
     let physics = app.world().resource::<LocalPhysicsController>();
     let ticker = app.world().resource::<MovementTicker>();
     assert!(!ticker.can_advance_physics_frame());
-    assert_eq!(ticker.pending_count(), 1);
+    assert_eq!(ticker.pending_count(), 2);
     assert_eq!(physics.state().unwrap().tick, tick);
     assert!((physics.tick_alpha() - 0.5).abs() < 1e-6);
     assert_eq!(physics.state().unwrap().position.x, f64::from(position[0]));

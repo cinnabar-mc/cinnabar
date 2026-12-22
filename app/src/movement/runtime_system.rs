@@ -95,7 +95,7 @@ pub(crate) fn advance_local_physics(
     let raw_movement = input.raw_movement();
     let analogue_movement = input.analogue_movement();
     let (bevy_yaw, bevy_pitch, _) = view.rotation().to_euler(EulerRot::YXZ);
-    let yaw = gameplay::movement::wire_yaw(180.0 - bevy_yaw.to_degrees());
+    let yaw = sim::wrap_degrees(180.0 - bevy_yaw.to_degrees());
     let facts = gameplay::movement::local_facts::read(
         player.as_deref().map(|player| &**player),
         &client_interaction::movement::world_view::GameplayWorldView(stream),

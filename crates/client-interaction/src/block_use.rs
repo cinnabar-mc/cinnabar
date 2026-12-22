@@ -221,7 +221,7 @@ pub fn paired_item_fits(
         collisions.block_facts(mode, block),
         observed.target.position,
         observed.target.face,
-        gameplay::movement::wire_yaw(180.0 - yaw.to_degrees()),
+        sim::wrap_degrees(180.0 - yaw.to_degrees()),
         surroundings,
         build_height,
         |cell| {
@@ -270,7 +270,7 @@ pub fn predicted_placement(
             input: gameplay::placement_state::PlacementInput {
                 face: observed.target.face,
                 click_position: observed.target.relative_hit,
-                yaw: gameplay::movement::wire_yaw(180.0 - yaw.to_degrees()),
+                yaw: sim::wrap_degrees(180.0 - yaw.to_degrees()),
                 pitch: -pitch.to_degrees(),
             },
             surroundings,

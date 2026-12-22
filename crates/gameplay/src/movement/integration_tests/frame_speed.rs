@@ -439,7 +439,7 @@ fn outbound_yaw_and_head_yaw_use_vanilla_ranges() {
         (0.0, 0.0),
         (540.0, -180.0),
     ] {
-        assert_eq!(super::wire_yaw(degrees), yaw, "{degrees}");
+        assert_eq!(sim::wrap_degrees(degrees), yaw, "{degrees}");
     }
     for (yaw, head) in [(135.0, -225.0), (90.0, 90.0), (-170.0, -170.0)] {
         assert_eq!(super::wire_head_yaw(yaw), head, "{yaw}");

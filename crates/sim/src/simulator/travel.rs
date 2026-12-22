@@ -343,20 +343,9 @@ pub(super) fn tick_mode(
     })
 }
 
-/// Wraps a degree difference into `[-180, 180)` with float `fmod`, as vanilla does.
-fn wrap_degrees(degrees: f32) -> f32 {
-    let wrapped = (degrees + 180.0) % 360.0;
-    let wrapped = if wrapped < 0.0 {
-        wrapped + 360.0
-    } else {
-        wrapped
-    };
-    wrapped + -180.0
-}
-
 /// The previous rotation advanced by the wrapped difference to the current one.
 pub(super) fn interpolated_degrees(previous: f32, current: f32) -> f32 {
-    wrap_degrees(current - previous) + previous
+    crate::wrap_degrees(current - previous) + previous
 }
 
 /// Elytra travel: lift from the current pitch, look steering from the interpolated rotation.
