@@ -228,6 +228,7 @@ impl LocalPhysicsController {
                 Err(error) => mode_error = Some(error),
             }
             input.horizontal_pose = self.modes.pose_flags().horizontal();
+            input.swim_flag = self.modes.pose_flags().swimming;
             input.swim_pose_active = Some(self.modes.pose_flags().swim_pose());
             if input.mode == sim::MovementMode::Riding {
                 input.sneaking = false;

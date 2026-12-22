@@ -151,6 +151,16 @@ pub(super) fn tick_mode(
                 input.yaw_degrees,
                 super::flight::horizontal_speed(&input),
             );
+            if input.swim_flag && in_water {
+                let rises = super::water::flight_swim_rises(world, &next, &input, &mut sampled)?;
+                identity = identity.merge(&rises.identity)?;
+                super::water::steer(
+                    &mut next.velocity.y,
+                    &input,
+                    next.previous_rotation,
+                    rises.value,
+                );
+            }
             super::flight::lift_off(&mut next.velocity, grounded_at_start);
         }
         MovementMode::Swimming if in_water => {
@@ -161,23 +171,29 @@ pub(super) fn tick_mode(
                 input.yaw_degrees,
                 super::water_travel_speed(&input, grounded_at_start),
             );
-            let attach = (!input.jumping)
-                .then_some(input.liquid_attach_height)
-                .flatten()
-                .map(|height| {
-                    super::water::sample_attach(world, next.position, height, sampled.block_samples)
-                })
-                .transpose()?;
-            if let Some(attach) = &attach {
-                identity = identity.merge(&attach.identity)?;
-                sampled.block_samples += 1;
+            if !input.jumping {
+                let attach = input
+                    .liquid_attach_height
+                    .map(|height| {
+                        super::water::sample_attach(
+                            world,
+                            next.position,
+                            height,
+                            sampled.block_samples,
+                        )
+                    })
+                    .transpose()?;
+                if let Some(attach) = &attach {
+                    identity = identity.merge(&attach.identity)?;
+                    sampled.block_samples += 1;
+                }
+                super::water::steer(
+                    &mut next.velocity.y,
+                    &input,
+                    next.previous_rotation,
+                    attach.is_none_or(|sample| sample.value),
+                );
             }
-            super::water::steer(
-                &mut next.velocity.y,
-                &input,
-                next.previous_rotation,
-                attach.map(|sample| sample.value),
-            );
         }
         MovementMode::Gliding => {
             // A slow glide keeps the fall distance at one block.

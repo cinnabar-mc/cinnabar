@@ -21,6 +21,9 @@ pub struct MovementInput {
     /// Independent pose flags request a compact body even when flight owns travel.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub horizontal_pose: bool,
+    /// The swimming flag, which ability flight keeps and still steers by in water.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub swim_flag: bool,
     /// The swim-or-crawl flag after this tick's pose producers have run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub swim_pose_active: Option<bool>,

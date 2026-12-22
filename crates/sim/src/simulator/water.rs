@@ -106,16 +106,46 @@ pub(super) fn sample_attach(
     if previous_samples == super::MAX_BLOCK_SAMPLES_PER_TICK {
         return Err(WorldQueryError::QueryExtentExceeded);
     }
-    let point = Vec3::new(
-        f64::from(feet.x as f32),
-        f64::from(feet.y as f32 + height as f32),
-        f64::from(feet.z as f32),
-    );
-    let sample = world.block_physics(super::environment::block_at(point)?)?;
+    let sample = world.block_physics(attach_cell(feet, height)?)?;
     let flags = sample.primary().flags;
     Ok(CollisionQuery {
         value: flags.contains(BlockPhysicsFlags::WATER) || flags.contains(BlockPhysicsFlags::LAVA),
         identity: sample.identity,
+    })
+}
+
+fn attach_cell(feet: Vec3, height: f64) -> Result<[i32; 3], WorldQueryError> {
+    super::environment::block_at(Vec3::new(
+        f64::from(feet.x as f32),
+        f64::from(feet.y as f32 + height as f32),
+        f64::from(feet.z as f32),
+    ))
+}
+
+/// Whether a flyer that kept its swimming flag can steer upward: its eye anchor lies in
+/// anything but air, or the slow descent control is held.
+pub(super) fn flight_swim_rises(
+    world: &impl CollisionWorld,
+    player: &super::PlayerState,
+    input: &MovementInput,
+    sampled: &mut super::environment::SampledEnvironment,
+) -> Result<CollisionQuery<bool>, WorldQueryError> {
+    let allowed = CollisionQuery {
+        value: true,
+        identity: sampled.identity.clone(),
+    };
+    let Some(height) = input.liquid_attach_height.filter(|_| !input.fly_down_slow) else {
+        return Ok(allowed);
+    };
+    let liquid = sample_attach(world, player.position, height, sampled.block_samples)?;
+    sampled.block_samples += 1;
+    if liquid.value {
+        return Ok(liquid);
+    }
+    let air = world.primary_is_air(attach_cell(player.position, height)?)?;
+    Ok(CollisionQuery {
+        value: air.is_some_and(|air| !air.value),
+        identity: liquid.identity,
     })
 }
 
@@ -129,6 +159,7 @@ const WATER_SINK_ACCELERATION: f32 = -0.04;
 const SWIM_STEER_RATE: f32 = 0.06;
 const SWIM_DIVE_STEER_RATE: f32 = 0.085;
 const SWIM_DIVE_THRESHOLD: f32 = -0.2;
+const SWIM_FLIGHT_STEER_RATE: f32 = 1.3;
 // Liquid exit: probe raised by 0.6, then set vertical velocity to 0.3.
 const LIQUID_EXIT_RAISE: f32 = 0.6;
 const LIQUID_EXIT_VELOCITY: f32 = 0.3;
@@ -198,17 +229,16 @@ pub(super) fn sink(velocity_y: &mut f64) {
     *velocity_y = f64::from(*velocity_y as f32 + WATER_SINK_ACCELERATION);
 }
 
-/// Swimming pitch steering runs only without a held jump; a held jump ascends
-/// through the jump step instead.
+/// Steers vertical velocity toward the look pitch. An upward look stops instead of rising
+/// when `can_rise` is false.
+///
+/// A swimmer's held jump replaces this step, while a flyer has no jumping state to do so.
 pub(super) fn steer(
     velocity_y: &mut f64,
     input: &MovementInput,
     previous_rotation: Option<[f32; 2]>,
-    attach_in_liquid: Option<bool>,
+    can_rise: bool,
 ) {
-    if input.jumping {
-        return;
-    }
     let pitch = input.pitch_degrees as f32;
     let pitch = previous_rotation.map_or(pitch, |[previous, _]| {
         super::travel::interpolated_degrees(previous, pitch)
@@ -216,11 +246,13 @@ pub(super) fn steer(
     let target = minecraft_sin(f64::from(-pitch.to_radians())) as f32;
     // Ordinary upward steering requires the liquid material flag written by
     // the bounding-box input update, even if velocity was falling.
-    if target > 0.0 && attach_in_liquid == Some(false) {
+    if target > 0.0 && !can_rise {
         *velocity_y = 0.0;
         return;
     }
-    let rate = if target < SWIM_DIVE_THRESHOLD {
+    let rate = if input.travel() == MovementMode::Flying {
+        SWIM_FLIGHT_STEER_RATE
+    } else if target < SWIM_DIVE_THRESHOLD {
         SWIM_DIVE_STEER_RATE
     } else {
         SWIM_STEER_RATE

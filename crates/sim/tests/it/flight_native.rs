@@ -10,6 +10,34 @@ struct FlightWorld {
     water: bool,
 }
 
+/// Water below `surface`, then air or another block without liquid.
+struct Pool {
+    surface: i32,
+    air_above: bool,
+}
+
+impl CollisionWorld for Pool {
+    fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
+        FlightWorld { water: true }.collision_boxes(query)
+    }
+
+    fn block_physics(&self, block: [i32; 3]) -> Result<BlockPhysicsSample, WorldQueryError> {
+        FlightWorld {
+            water: block[1] < self.surface,
+        }
+        .block_physics(block)
+    }
+
+    fn primary_is_air(
+        &self,
+        block: [i32; 3],
+    ) -> Result<Option<CollisionQuery<bool>>, WorldQueryError> {
+        Ok(Some(CollisionQuery::synthetic(
+            block[1] >= self.surface && self.air_above,
+        )))
+    }
+}
+
 impl CollisionWorld for FlightWorld {
     fn collision_boxes(&self, _query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
         Ok(CollisionQuery::synthetic(Vec::new()))
@@ -490,6 +518,60 @@ fn ability_flight_in_water_keeps_flight_controls_and_drag() {
         assert_eq!(wet_tick.velocity, dry_tick.velocity);
         assert_eq!(wet_tick.position, dry_tick.position);
     }
+}
+
+#[test]
+fn a_flyer_that_kept_swimming_steers_by_its_look() {
+    let moved = |world: Pool, height: f64, input: MovementInput| {
+        let mut player = PlayerState::new(Vec3::new(0.5, height, 0.5));
+        Simulator::default()
+            .tick(
+                &mut player,
+                MovementInput {
+                    forward: 1.0,
+                    swim_flag: true,
+                    horizontal_pose: true,
+                    liquid_attach_height: Some(0.4),
+                    ..input
+                },
+                &world,
+            )
+            .unwrap()
+            .movement
+            .y as f32
+    };
+    let deep = || Pool {
+        surface: 64,
+        air_above: true,
+    };
+    let looking = |pitch_degrees| MovementInput {
+        pitch_degrees,
+        ..flying()
+    };
+    let steered = |pitch: f32, velocity: f32| {
+        let target = sim::minecraft_sin(f64::from(-pitch.to_radians())) as f32;
+        1.3_f32 * (target - velocity) + velocity
+    };
+    assert_eq!(moved(deep(), 5.0, looking(30.0)), steered(30.0, 0.0));
+    assert_eq!(moved(deep(), 5.0, looking(-30.0)), steered(-30.0, 0.0));
+    let rising = MovementInput {
+        jumping: true,
+        ..looking(-30.0)
+    };
+    assert_eq!(moved(deep(), 5.0, rising), steered(-30.0, 0.15));
+
+    // The body touches water while the eyes are in the cell above it.
+    let shallow = |air_above| Pool {
+        surface: 5,
+        air_above,
+    };
+    assert_eq!(moved(shallow(true), 4.65, looking(-30.0)), 0.0);
+    assert!(moved(shallow(false), 4.65, looking(-30.0)) > 0.5);
+    let descending = MovementInput {
+        fly_down_slow: true,
+        ..looking(-30.0)
+    };
+    assert!(moved(shallow(true), 4.65, descending) > 0.5);
 }
 
 /// A resting flyer requests the smallest upward move, so only a collision grounds flight.

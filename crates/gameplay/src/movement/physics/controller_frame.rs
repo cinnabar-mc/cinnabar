@@ -200,6 +200,7 @@ impl ControllerFrame {
         input.glide_ascent = choice.glide_ascent;
         modes.restore_mode(input.mode);
         input.horizontal_pose = modes.pose_flags().horizontal();
+        input.swim_flag = modes.pose_flags().swimming;
         input.swim_pose_active = Some(modes.pose_flags().swim_pose());
         self.forced_sneak = choice.forced_sneak;
         self.flight_request = choice.flight_request;
