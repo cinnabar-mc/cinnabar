@@ -25,7 +25,7 @@ fn artwork(width: u32, height: u32, shade: u8) -> assets::RuntimeBlockEntityAsse
 fn canvas([width, height]: [u32; 2], key: u64) -> Vec<u8> {
     (0..height)
         .flat_map(|y| (0..width).map(move |x| (x, y)))
-        .flat_map(|(x, y)| [key as u8 + 1, x as u8, y as u8, 128 | (key >> 8) as u8])
+        .flat_map(|(x, y)| [!key as u8, x as u8, y as u8, 128 | (key >> 8) as u8])
         .collect()
 }
 
