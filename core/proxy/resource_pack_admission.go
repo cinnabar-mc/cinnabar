@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/hashimthearab/rust-mcbe/core/authcache"
@@ -452,6 +453,7 @@ type preparedConnections struct {
 	httpClient                  *http.Client          // nil keeps the native pack downloader
 	addressNetwork              minecraft.Network     // nil keeps native transfer probing
 	serverTrust                 minecraft.ServerTrust // decides transfer hops to addressed NetherNet servers
+	loopbackAccountWait         time.Duration
 	dialTarget                  func(context.Context, *resolvedUpstreamTarget, minecraft.Dialer) (upstreamSession, error)
 	captureResourcePackStack    func(upstreamSession, func(*resource.Pack) bool) (*selectedResourcePackStack, error)
 	resourcePackCache           minecraft.ResourcePackCache
@@ -486,6 +488,7 @@ func newPreparedConnections(upstreamAddress string, account *authcache.Account, 
 	connections.resolveTarget = func(ctx context.Context) (*resolvedUpstreamTarget, error) {
 		return resolveUpstreamTarget(ctx, upstreamAddress, account, logger, nil)
 	}
+	connections.loopbackAccountWait = loopbackAccountWait
 	connections.dialTarget = func(ctx context.Context, target *resolvedUpstreamTarget, dialer minecraft.Dialer) (upstreamSession, error) {
 		logger := joinprofile.Logger(ctx, logger)
 		return connectUpstream(ctx, target.address, authenticationMode(dialer.TokenSource), logger, func(ctx context.Context, address string) (upstreamSession, error) {
@@ -504,6 +507,9 @@ func newPreparedConnections(upstreamAddress string, account *authcache.Account, 
 					err = &localBDSLoginError{err: err, beforeTransport: !observed.started.Load()}
 				}
 				return upstream, err
+			}
+			if target.keylessFallback && attempt.TokenSource != nil && strings.EqualFold(address, target.address) {
+				return dialLoopbackAccount(ctx, network, address, connections.loopbackAccountWait, attempt.DialContextNetwork)
 			}
 			return dialMinecraftUpstream(ctx, network, address, dial)
 		})
@@ -672,8 +678,8 @@ func (connections *preparedConnections) connect(ctx context.Context, downstream 
 			err = errors.Join(err, cleanupErr)
 			break
 		}
-		// This is the launcher-owned offline server, not an external server refusing
-		// authentication. Keep account-backed player data whenever it can validate it.
+		// The server runs on this device, so no external server is refusing authentication.
+		// Keep account-backed player data whenever it can validate it.
 		reason := "server_verification_keys_unavailable"
 		if localFailure.beforeTransport {
 			reason = "account_services_unavailable"
