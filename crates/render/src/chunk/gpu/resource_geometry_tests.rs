@@ -472,8 +472,9 @@ fn review_render_retained_liquid_snapshot_resolves_updated_active_generation() {
     .unwrap();
     let mut arena = candidate.arena;
     let snapshot = candidate.liquids.state.committed().unwrap();
-    for allocation in arena.allocations.values_mut() {
+    for (entity, mut allocation) in arena.allocations.drain().collect::<Vec<_>>() {
         allocation.gpu.generation += 1;
+        arena.allocations.insert(entity, allocation);
     }
     assert!(transparent_snapshot_addresses_are_resident(
         snapshot.key(),
