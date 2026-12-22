@@ -48,6 +48,9 @@ func dialLogin(ctx context.Context, dialer minecraft.Dialer, network minecraft.N
 	dialer = withPacketObserver(dialer, minecraft.PacketObserver{
 		PacketIDs: slices.Collect(maps.Keys(loginStepLimits)),
 		Func: func(header packet.Header, _ []byte, _, _ net.Addr) {
+			if header.SenderSubClient != 0 || header.TargetSubClient != 0 {
+				return
+			}
 			mu.Lock()
 			defer mu.Unlock()
 			limit := loginStepLimits[header.PacketID]

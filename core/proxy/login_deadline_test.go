@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,9 +19,18 @@ import (
 )
 
 // scriptedAnswer is a packet a scripted server sends after staying silent for wait.
+// Every answer needs a wait, so it never overtakes the client packet it answers.
 type scriptedAnswer struct {
-	wait time.Duration
-	pk   packet.Packet
+	wait      time.Duration
+	pk        packet.Packet
+	subClient byte
+}
+
+func (a scriptedAnswer) encode() []byte {
+	buf := new(bytes.Buffer)
+	_ = (&packet.Header{PacketID: a.pk.ID(), TargetSubClient: a.subClient}).Write(buf)
+	a.pk.Marshal(minecraft.DefaultProtocol.NewWriter(buf, 0))
+	return buf.Bytes()
 }
 
 // scriptedNetwork connects after connect, as a trust prompt holds a connect open, to a server that
@@ -51,7 +61,7 @@ func (n scriptedNetwork) DialContext(ctx context.Context, _ string) (net.Conn, e
 			case <-drained:
 				return
 			}
-			_ = encoder.Encode([][]byte{encodeTestPacket(answer.pk)})
+			_ = encoder.Encode([][]byte{answer.encode()})
 			if settings, ok := answer.pk.(*packet.NetworkSettings); ok {
 				algorithm, _ := packet.CompressionByID(settings.CompressionAlgorithm)
 				encoder.EnableCompression(algorithm, int(settings.CompressionThreshold))
@@ -106,8 +116,9 @@ func TestSilentServerEndsTheLogin(t *testing.T) {
 	}{
 		{name: "never answers", want: loginAnswerLimit},
 		{name: "never answers after a long trust prompt", connect: time.Hour, want: time.Hour + loginAnswerLimit},
-		{name: "silent after network settings", answers: []scriptedAnswer{{slow, scriptedSettings}}, want: slow + loginAnswerLimit},
-		{name: "silent after login success", answers: []scriptedAnswer{{slow, scriptedSettings}, {slow, scriptedSuccess}}, want: 2*slow + packOfferLimit},
+		{name: "silent after network settings", answers: []scriptedAnswer{{wait: slow, pk: scriptedSettings}}, want: slow + loginAnswerLimit},
+		{name: "silent after login success", answers: []scriptedAnswer{{wait: slow, pk: scriptedSettings}, {wait: slow, pk: scriptedSuccess}}, want: 2*slow + packOfferLimit},
+		{name: "offers packs only to a subclient", answers: []scriptedAnswer{{wait: slow, pk: scriptedSettings}, {wait: slow, pk: scriptedSuccess}, {wait: time.Second, pk: scriptedOffer, subClient: 1}}, want: 2*slow + packOfferLimit},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -140,10 +151,10 @@ func TestSilentServerEndsTheLogin(t *testing.T) {
 func TestPackOfferEndsTheLoginDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		client, frames, done := joinScriptedServer(t, scriptedNetwork{answers: []scriptedAnswer{
-			{0, scriptedSettings},
-			{0, scriptedSuccess},
-			{packOfferLimit - time.Second, scriptedOffer},
-			{0, scriptedSuccess},
+			{wait: time.Second, pk: scriptedSettings},
+			{wait: time.Second, pk: scriptedSuccess},
+			{wait: packOfferLimit - time.Second, pk: scriptedOffer},
+			{wait: time.Second, pk: scriptedSuccess},
 		}})
 		select {
 		case frame := <-frames:
