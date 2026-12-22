@@ -68,6 +68,8 @@ class PlanTests(unittest.TestCase):
             return {"workflow_runs": [{"id": run} for run in [9, *self.warm_jobs]]}
         if "ci.yml/runs" in path:
             return {"workflow_runs": self.full_runs}
+        # Without `filter=all`, GitHub lists only the latest attempt's jobs.
+        self.assertIn("filter=all", path)
         return {"jobs": self.warm_jobs[int(path.split("/")[2])]}
 
     def decide(self, event="schedule", ref="refs/heads/main"):
@@ -107,10 +109,14 @@ class PlanTests(unittest.TestCase):
                           self.full_run(tip, "2026-01-02", "pull_request", conclusion="success"), *self.full_runs]
         self.assertEqual(self.decide()["full"], "true")
 
-    def test_missing_or_unreachable_full_run_dispatches_one(self):
-        self.full_runs = [self.full_run("0" * 40)]
+    def test_missing_full_run_dispatches_one(self):
+        self.full_runs = []
         self.assertEqual(self.decide()["full"], "true")
-        self.assertIsNone(plan.last_full_run([]))
+
+    def test_failed_fetch_stops_the_check_without_dispatching(self):
+        self.full_runs = [self.full_run("0" * 40)]
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.decide()
 
     def test_other_branches_never_dispatch_a_full_run(self):
         self.commit("Cargo.lock")

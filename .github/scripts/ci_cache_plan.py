@@ -45,13 +45,10 @@ def last_full_run(runs):
 def platform_inputs_changed(base, branch):
     """Whether the branch tip, which a dispatch would test, differs from `base` in a platform input.
 
-    An unreachable base counts as changed.
+    A failed fetch fails the check, so the next scheduled run retries instead of dispatching.
     """
     fetch = ("git", "fetch", "--quiet", "--no-tags", "--depth=1", "origin")
-    try:
-        command(*fetch, base)
-    except subprocess.CalledProcessError:
-        return True
+    command(*fetch, base)
     command(*fetch, f"refs/heads/{branch}")
     return bool(command("git", "diff", "--name-only", "--no-renames", base, "FETCH_HEAD", "--", *PLATFORM_INPUTS))
 
@@ -65,7 +62,7 @@ def main():
     run = env["EVENT"] == "workflow_dispatch"
     if not run:
         earlier = api(f"actions/workflows/ci-cache.yml/runs?branch={branch}&head_sha={sha}&per_page=100")
-        run = not any(warmed(api(f"actions/runs/{entry['id']}/jobs")["jobs"])
+        run = not any(warmed(api(f"actions/runs/{entry['id']}/jobs?filter=all&per_page=100")["jobs"])
                       for entry in earlier["workflow_runs"] if entry["id"] != int(env["RUN_ID"]))
 
     # Only runs on the default branch save caches, so a dispatch elsewhere never needs a full run.
