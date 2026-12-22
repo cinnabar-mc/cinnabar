@@ -373,9 +373,10 @@ fn replay_rewrite_preserves_the_flag_bit_on_a_flagged_pending_sample() {
     assert_eq!(frame.samples.len(), 3);
 
     let mut ticker = armed_session_ticker(true);
-    for sample in frame.samples {
-        ticker.enqueue_completed_physics(sample).unwrap();
-    }
+    let mut samples = frame.samples.into_iter();
+    ticker
+        .enqueue_completed_physics(samples.next().unwrap())
+        .unwrap();
 
     // Confirm tick 101 so the later correction has a retained confirmation.
     let mut confirmed = None;
@@ -395,6 +396,9 @@ fn replay_rewrite_preserves_the_flag_bit_on_a_flagged_pending_sample() {
     // the flag and stays staged (unacknowledged). Budget-limited to one so
     // exactly one packet leaves.
     ticker.note_server_teleport(ServerTeleportKind::CorrectionSnap);
+    for sample in samples {
+        ticker.enqueue_completed_physics(sample).unwrap();
+    }
     let mut flagged_packets = Vec::new();
     flush_player_auth_inputs(
         &mut ticker,

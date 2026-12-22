@@ -240,18 +240,6 @@ impl LocalPhysicsController {
                 self.vehicle.reset();
                 None
             };
-            // Interpolation already cleared this tick's velocity. Retain stamped impulses
-            // for replay, where they enter before that same interpolation step.
-            if movement_lerp.is_none() {
-                let next_tick = state.tick.saturating_add(1);
-                for overlay in self
-                    .server_motions
-                    .iter()
-                    .filter(|overlay| overlay.tick == next_tick)
-                {
-                    state.velocity = overlay.velocity;
-                }
-            }
             let before = riding::before_seat(state.position, seated, self.vehicle.continued());
             // The liquid probe uses the prior tick's pose-adjusted eye anchor.
             // Retain the height with this input so correction replay samples

@@ -66,8 +66,10 @@ Retained axis collisions now gate a discrete climb branch, so a correction canno
 ordinary interpolable state. They describe the motion that produced a position and cannot be
 recomputed from an anchor. The rule is:
 
-- A **hard reanchor** (StartGame, session/dimension replacement, teleport, un-replayable
-  correction) clears them along with all other history.
+- A **hard reanchor** (StartGame, session/dimension replacement, un-replayable correction)
+  clears them along with all other history.
+- A **teleport** lands at rest without replaying and reports the previous tick's collisions once
+  more on its acknowledgement tick.
 - A **replayed correction** retains them only when the server echoes back the exact `f32`
   network position this client sent for that tick, which confirms the motion behind it. Any
   other correction clears them. The comparison is exact and in sent-network space, because that

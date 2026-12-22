@@ -26,18 +26,12 @@ impl CollisionWorld for TeleportWater {
     }
 }
 
-/// Applies a tick-zero teleport and consumes only the pre-anchor frame delta.
+/// Applies a tick-zero teleport after four walked ticks.
 fn snapped_teleport(world: &impl CollisionWorld) -> (LocalPhysicsController, MovementTicker) {
     let (mut physics, mut ticker) = walked_physics(4);
     let target = [0.5, 10.0 + protocol::PLAYER_NETWORK_OFFSET, 0.5];
     super::reconcile_move_player_teleport(&mut ticker, &mut physics, target, 0, false, world)
         .unwrap();
-    assert!(
-        physics
-            .advance(Duration::from_millis(50), MovementInput::default(), world)
-            .samples
-            .is_empty()
-    );
     (physics, ticker)
 }
 
@@ -67,12 +61,12 @@ fn snapped_teleport_skips_only_the_first_air_travel_tick() {
         ticker.enqueue_completed_physics(sample).unwrap();
     }
     let mut packets = Vec::new();
-    flush_player_auth_inputs(&mut ticker, 2, Some(evidence_context()), |_, packet| {
+    flush_player_auth_inputs(&mut ticker, 6, Some(evidence_context()), |_, packet| {
         packets.push(packet.clone());
         Ok::<_, &str>(())
     })
     .unwrap();
-    let ack = protocol::player_auth_input_trace_sample(&packets[0]).unwrap();
+    let ack = protocol::player_auth_input_trace_sample(&packets[4]).unwrap();
     assert!(ack.flag_names.contains(&"HandledTeleport"));
     assert_eq!(ack.position, target);
     assert_eq!(ack.pos_delta, [0.0; 3]);
@@ -132,7 +126,6 @@ fn snapped_teleport_recovers_floor_overlap_before_catch_up_travel() {
     let target = [0.5, 0.9 + protocol::PLAYER_NETWORK_OFFSET, 0.5];
     super::reconcile_move_player_teleport(&mut ticker, &mut physics, target, 0, true, &world)
         .unwrap();
-    physics.advance(Duration::from_millis(50), MovementInput::default(), &world);
 
     let frame = physics.advance(Duration::from_millis(150), MovementInput::default(), &world);
     assert_eq!(frame.samples.len(), 3);
@@ -225,4 +218,171 @@ fn correction_replay_preserves_the_captured_travel_suppression() {
     expected.advance(Duration::from_millis(100), forward_physics_input(), &world);
     assert_eq!(physics.state(), expected.state());
     assert_eq!(physics.sample_at(104), expected.sample_at(104));
+}
+
+#[test]
+fn a_teleport_lands_live_whatever_tick_it_names() {
+    let world = VersionedFloor(1);
+    for stamp in [0, 90, 102, 104, 109] {
+        let (mut physics, mut ticker) = walked_physics(4);
+        let target = [1.0, 2.620_01, 3.0];
+        super::reconcile_move_player_teleport(
+            &mut ticker,
+            &mut physics,
+            target,
+            stamp,
+            true,
+            &world,
+        )
+        .unwrap();
+        let landed = run_one_tick(&mut physics, &world);
+        assert_eq!(landed.tick, 105);
+        assert_eq!(landed.position, target, "stamp {stamp}");
+        assert_eq!(landed.velocity, [0.0; 3]);
+        assert!(landed.vertical_collision);
+
+        let resumed = run_one_tick(&mut physics, &world);
+        assert!((target[2] - resumed.position[2] - 0.098).abs() < 1.0e-6);
+        assert!((resumed.velocity[2] + 0.053_508).abs() < 1.0e-6);
+        assert_eq!(resumed.velocity[1], -0.078_4);
+        assert!(!resumed.vertical_collision);
+        assert!(run_one_tick(&mut physics, &world).vertical_collision);
+    }
+}
+
+#[test]
+fn a_teleport_clears_fall_distance() {
+    for height in [12.0, 60.0] {
+        let world = VersionedFloor(1);
+        let mut physics = LocalPhysicsController::default();
+        let start = [0.5, 40.0, 0.5];
+        physics.reanchor_network_position(start, 100, false);
+        let mut ticker = MovementTicker::default();
+        ticker.reset(7, 100, start);
+        ticker.set_source(MovementSource::Physics);
+        for _ in 0..8 {
+            let sample = run_one_tick(&mut physics, &world);
+            ticker.enqueue_completed_physics(sample).unwrap();
+        }
+        assert!(physics.state().unwrap().fall_distance() > 0.0);
+        super::reconcile_move_player_teleport(
+            &mut ticker,
+            &mut physics,
+            [0.5, height + 20.0, 0.5],
+            0,
+            false,
+            &world,
+        )
+        .unwrap();
+        assert_eq!(physics.state().unwrap().fall_distance(), 0.0);
+    }
+}
+
+#[test]
+fn a_later_correction_replays_only_a_recorded_teleport() {
+    let world = VersionedFloor(1);
+    for (stamp, landed_tick) in [(0, None), (102, Some(103)), (109, Some(104))] {
+        let (mut physics, mut ticker) = walked_physics(4);
+        let target = [1.0, 2.620_01, 3.0];
+        super::reconcile_move_player_teleport(
+            &mut ticker,
+            &mut physics,
+            target,
+            stamp,
+            true,
+            &world,
+        )
+        .unwrap();
+        let corrected = [0.0, 2.620_01, 6.0];
+        super::reconcile_prediction_correction(
+            &mut ticker,
+            &mut physics,
+            corrected,
+            101,
+            true,
+            [0.0; 3],
+            &world,
+        )
+        .unwrap()
+        .unwrap();
+        for tick in 102..=104 {
+            let at_target = physics.sample_at(tick).unwrap().position == target;
+            assert_eq!(at_target, landed_tick == Some(tick), "stamp {stamp}, tick {tick}");
+        }
+        let state = physics.state().unwrap();
+        assert_eq!(state.position.x, if stamp == 0 { 0.0 } else { 1.0 });
+    }
+}
+
+#[test]
+fn an_impulse_after_a_teleport_survives_its_replay() {
+    let world = VersionedFloor(1);
+    let (mut physics, mut ticker) = walked_physics(4);
+    let target = [1.0, 2.620_01, 3.0];
+    super::reconcile_move_player_teleport(&mut ticker, &mut physics, target, 104, true, &world)
+        .unwrap();
+    physics.queue_server_motion([0.0, 0.4, 0.0], 104);
+    for _ in 0..2 {
+        let sample = run_one_tick(&mut physics, &world);
+        ticker.enqueue_completed_physics(sample).unwrap();
+    }
+    let live = physics.state().cloned();
+    assert!(live.as_ref().unwrap().position.y > 1.3);
+    reconcile_timeline_rewind(&mut ticker, &mut physics, 102, &world).unwrap();
+    assert_eq!(physics.state(), live.as_ref());
+}
+
+#[test]
+fn queued_inputs_older_than_a_teleport_do_not_acknowledge_it() {
+    let world = VersionedFloor(1);
+    let (mut physics, mut ticker) = walked_physics(2);
+    ticker.note_server_teleport(super::teleport_ack::ServerTeleportKind::MovePlayer);
+    let target = [1.0, 2.620_01, 3.0];
+    super::reconcile_move_player_teleport(&mut ticker, &mut physics, target, 102, true, &world)
+        .unwrap();
+    let sample = run_one_tick(&mut physics, &world);
+    ticker.enqueue_completed_physics(sample).unwrap();
+    let mut acknowledged = Vec::new();
+    flush_player_auth_inputs(&mut ticker, 3, Some(evidence_context()), |_, packet| {
+        let sample = protocol::player_auth_input_trace_sample(&packet).unwrap();
+        acknowledged.push((
+            sample.position == target,
+            sample.flag_names.contains(&"HandledTeleport"),
+        ));
+        Ok::<_, &str>(())
+    })
+    .unwrap();
+    assert_eq!(acknowledged, [(false, false), (false, false), (true, true)]);
+}
+
+#[test]
+fn a_correction_of_the_current_tick_takes_effect_one_tick_later() {
+    let world = VersionedFloor(1);
+    let (mut physics, mut ticker) = walked_physics(4);
+    let (mut plain, _) = walked_physics(4);
+    let corrected = [3.0, 2.620_01, 6.0];
+    let outcome = super::reconcile_prediction_correction(
+        &mut ticker,
+        &mut physics,
+        corrected,
+        104,
+        true,
+        [0.0; 3],
+        &world,
+    )
+    .unwrap();
+    assert_eq!(outcome, None);
+    let next = run_one_tick(&mut physics, &world);
+    assert_eq!(next.position, run_one_tick(&mut plain, &world).position);
+    ticker.enqueue_completed_physics(next).unwrap();
+
+    super::settle_current_correction(&mut ticker, &mut physics, &world);
+    let mut expected = LocalPhysicsController::default();
+    expected.reanchor_network_position(corrected, 104, true);
+    run_one_tick(&mut expected, &world);
+    assert_eq!(physics.network_position(), expected.network_position());
+    assert_eq!(
+        run_one_tick(&mut physics, &world).position,
+        run_one_tick(&mut expected, &world).position
+    );
 }

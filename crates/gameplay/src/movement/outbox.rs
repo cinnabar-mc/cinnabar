@@ -442,6 +442,20 @@ impl MovementTicker {
         });
     }
 
+    /// Moves the completed tick's end to a server placement that keeps queued inputs.
+    pub(super) fn place_tick_end(&mut self, position: [f32; 3]) {
+        self.previous_position = position;
+        let tick = self.completed_tick();
+        let sneaking = self.tick_ends.get(tick).is_some_and(|end| end.sneaking);
+        self.tick_ends.record(UnsentSampleView {
+            tick,
+            position,
+            delta: [0.0; 3],
+            displacement: [0.0; 3],
+            sneaking,
+        });
+    }
+
     /// A frame-time interaction once every completed tick has entered the outbound FIFO.
     /// It reports the newest admitted tick's position and precedes the next tick's input.
     pub fn between_ticks_sample(&self) -> Option<InteractionSample> {

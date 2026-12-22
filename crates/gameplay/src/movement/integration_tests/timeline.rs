@@ -333,41 +333,40 @@ fn a_server_window_longer_than_the_outbox_retains_and_replays_every_tick() {
     );
 }
 
-/// A nearby tick-stamped teleport rewinds with motion cleared; a distant one resets history.
 #[test]
-fn a_nearby_retained_teleport_rewinds_and_a_distant_one_snaps() {
+fn a_nearby_teleport_keeps_history_and_a_distant_one_clears_it() {
     let (mut physics, mut ticker) = walked_physics(4);
-    let target = [1.0, 2.620_01, 1.0];
-    let outcome = crate::movement::reconcile_move_player_teleport(
-        &mut ticker,
-        &mut physics,
-        target,
-        102,
-        true,
-        &VersionedFloor(1),
-    )
-    .unwrap();
-    assert!(matches!(
-        outcome,
-        PhysicsCorrectionOutcome::Replayed {
-            corrected_tick: 102,
-            replayed_ticks: 2,
-        }
-    ));
-    assert_eq!(physics.history_len(), 4, "the rewind keeps history");
+    for (target, history) in [([1.0, 2.620_01, 1.0], 4), ([40.0, 2.620_01, 1.0], 0)] {
+        let outcome = crate::movement::reconcile_move_player_teleport(
+            &mut ticker,
+            &mut physics,
+            target,
+            102,
+            true,
+            &VersionedFloor(1),
+        )
+        .unwrap();
+        assert_eq!(outcome, PhysicsCorrectionOutcome::Snapped { tick: 104 });
+        assert_eq!(physics.network_position(), Some(target));
+        assert_eq!(physics.history_len(), history);
+    }
+}
 
-    let far = [40.0, 2.620_01, 1.0];
-    let outcome = crate::movement::reconcile_move_player_teleport(
-        &mut ticker,
-        &mut physics,
-        far,
-        103,
-        true,
-        &VersionedFloor(1),
-    )
-    .unwrap();
-    assert!(matches!(outcome, PhysicsCorrectionOutcome::Snapped { .. }));
-    assert_eq!(physics.history_len(), 0);
+#[test]
+fn an_impulse_stamped_ahead_belongs_to_the_current_frame_in_a_replay() {
+    let motion = [0.0, 0.4, 0.0];
+    let (mut physics, mut ticker) = walked_physics(4);
+    assert_eq!(physics.queue_server_motion(motion, 109), None);
+    let (mut expected, mut expected_ticker) = walked_physics(4);
+    assert_eq!(expected.queue_server_motion(motion, 103), Some(103));
+
+    for (physics, ticker) in [
+        (&mut physics, &mut ticker),
+        (&mut expected, &mut expected_ticker),
+    ] {
+        reconcile_timeline_rewind(ticker, physics, 102, &VersionedFloor(1)).unwrap();
+    }
+    assert_eq!(physics.state(), expected.state());
 }
 
 #[test]

@@ -237,7 +237,7 @@ fn pending_transport_correction_keeps_the_presented_view_without_advancing_autho
             yaw: 0.0,
             subject: MovementCorrectionSubject::Player,
             on_ground: true,
-            tick,
+            tick: tick - 1,
             vehicle_angular_velocity: None,
         }),
     );

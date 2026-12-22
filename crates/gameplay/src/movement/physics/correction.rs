@@ -19,8 +19,24 @@ impl LocalPhysicsController {
     }
 
     /// Defers travel suppression until a successful tick can retain it for replay.
+    #[cfg(test)]
     pub(in crate::movement) fn skip_next_travel_tick(&mut self) {
         self.skip_travel_pending = true;
+    }
+
+    /// Gives a snap the live effects of a teleport: no fall distance, no travel on the next
+    /// tick, and the previous move's `collisions` still reported by it.
+    pub(in crate::movement) fn finish_distant_teleport(
+        &mut self,
+        collisions: Option<sim::AxisCollisions>,
+    ) {
+        self.skip_travel_pending = true;
+        if let Some(state) = self.state.as_mut() {
+            state.clear_fall_distance();
+            if let Some(collisions) = collisions {
+                state.collisions = collisions;
+            }
+        }
     }
 
     pub(in crate::movement) fn apply_correction(
@@ -195,6 +211,13 @@ impl LocalPhysicsController {
             corrected.velocity = velocity;
         }
         self.deferred_corrections.supersede(tick);
+        if let Some(frame) = self.controller_frame_mut(tick.saturating_add(1))
+            && let Some(position) = frame
+                .actor_position
+                .filter(|position| position.skips_travel())
+        {
+            frame.actor_position = position.superseded_by(&anchor);
+        }
         self.replay_from_corrected(tick, corrected, Some(network_position), world)
     }
 
@@ -622,6 +645,14 @@ impl LocalPhysicsController {
         };
 
         self.refresh_motion_ticks();
+        if let Some(state) = self.state.as_mut()
+            && let Some(motion) = self
+                .server_motions
+                .iter()
+                .rfind(|motion| motion.tick == state.tick.saturating_add(1))
+        {
+            state.velocity = motion.velocity;
+        }
         if let (Some(position), Some(state)) = (self.actor_position_pending, self.state.as_mut()) {
             position.apply(state);
             self.network_height = Some(position.height);

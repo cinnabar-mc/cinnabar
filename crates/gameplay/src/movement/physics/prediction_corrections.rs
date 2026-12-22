@@ -102,7 +102,7 @@ impl LocalPhysicsController {
             .max_by_key(|frame| frame.tick)
             .copied()
             .unwrap_or(anchor);
-        let velocity_boundary = latest.tick;
+        let mut velocity_boundary = latest.tick;
         let mut placement_boundary = latest.tick;
         let mut has_later_authority = latest.tick != anchor.tick;
         if let Some((boundary, position)) = self.actor_position_after(anchor.tick)
@@ -112,6 +112,9 @@ impl LocalPhysicsController {
             // A pending next-frame placement must not advance the completed input clock.
             latest.tick = boundary.min(self.state.as_ref().map_or(boundary, |state| state.tick));
             placement_boundary = boundary;
+            if position.skips_travel() {
+                velocity_boundary = boundary;
+            }
             has_later_authority = true;
         }
         if let Some((boundary, on_ground)) = self.server_ground_after(anchor.tick)
@@ -168,9 +171,25 @@ impl LocalPhysicsController {
             .iter_mut()
             .find(|frame| frame.tick == tick)
         {
-            frame.actor_position = None;
+            frame.actor_position = frame
+                .actor_position
+                .and_then(|position| position.superseded_by(&anchor));
             frame.server_ground = None;
         }
+    }
+
+    /// Keeps a correction of the current tick until the next one completes, replacing the
+    /// impulse already queued for that next tick.
+    pub(in crate::movement) fn hold_current_correction(&mut self, anchor: PhysicsAnchor) {
+        self.discard_corrected_motion(anchor.tick);
+        self.current_correction = Some(anchor);
+    }
+
+    /// Takes the held correction once its following tick has completed.
+    pub(in crate::movement) fn take_due_correction(&mut self) -> Option<PhysicsAnchor> {
+        let completed = self.state.as_ref()?.tick;
+        self.current_correction
+            .take_if(|anchor| anchor.tick < completed)
     }
 
     /// Reports corrections recorded since the last replay so a matching echo cannot discard them.

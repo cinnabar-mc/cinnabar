@@ -60,6 +60,8 @@ pub enum ServerTeleportKind {
 /// One armed, unacknowledged teleport assertion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct TeleportAckPending {
+    /// Inputs completed before the teleport arrived never carry its acknowledgement.
+    pub(super) after_tick: u64,
     pub(super) remaining_admitted_ticks: u64,
 }
 
@@ -83,6 +85,7 @@ impl MovementTicker {
             return;
         }
         self.pending_teleport_ack = Some(TeleportAckPending {
+            after_tick: self.completed_tick(),
             remaining_admitted_ticks: TELEPORT_ACK_ADMITTED_TICK_BUDGET,
         });
     }
@@ -157,7 +160,10 @@ impl MovementTicker {
             .snapshot
             .flags
             .with_mask(PlayerInputFlags::HANDLED_TELEPORT, false);
-        if self.pending_teleport_ack.is_none() {
+        if self
+            .pending_teleport_ack
+            .is_none_or(|pending| sample.snapshot.tick <= pending.after_tick)
+        {
             return false;
         }
         sample.snapshot.flags |= PlayerInputFlags::HANDLED_TELEPORT;

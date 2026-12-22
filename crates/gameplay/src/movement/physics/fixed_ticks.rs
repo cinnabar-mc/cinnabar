@@ -8,6 +8,27 @@ impl LocalPhysicsController {
         }
         whole_ticks(self.accumulated_seconds + elapsed.as_secs_f64())
     }
+
+    /// Time already accrued toward the next tick while prediction runs.
+    pub(in crate::movement) fn tick_clock(&self) -> Option<TickClock> {
+        self.state.is_some().then_some(TickClock {
+            accumulated_seconds: self.accumulated_seconds,
+            discard_next_elapsed: self.discard_next_elapsed,
+        })
+    }
+
+    /// Restores a clock taken before the timeline was replaced.
+    pub(in crate::movement) fn resume_tick_clock(&mut self, clock: TickClock) {
+        self.accumulated_seconds = clock.accumulated_seconds;
+        self.discard_next_elapsed = clock.discard_next_elapsed;
+    }
+}
+
+/// A running controller's progress toward its next fixed tick.
+#[derive(Debug, Clone, Copy)]
+pub(in crate::movement) struct TickClock {
+    accumulated_seconds: f64,
+    discard_next_elapsed: bool,
 }
 
 /// Admits whole ticks while keeping fractional elapsed time free of subtraction roundoff debt.

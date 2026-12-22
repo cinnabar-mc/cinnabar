@@ -93,10 +93,12 @@ impl ControllerFrame {
             state.restore_fall_distance(distance);
         }
         posture::replay_actor_modes(&self.sync_server, modes);
+        input.skip_travel = self.input.skip_travel;
         if let Some(position) = self.actor_position {
             position.apply(state);
             self.network_height = Some(position.height);
             anchor_state.note_hard_anchor();
+            input.skip_travel |= position.skips_travel();
         }
         if let Some(on_ground) = self.server_ground {
             state.on_ground = on_ground;

@@ -7,21 +7,73 @@ pub(super) struct ActorPositionUpdate {
     feet: Vec3,
     pub(super) height: movement_lerp::NetworkHeight,
     on_ground: bool,
+    /// Velocity a `MovePlayer` teleport leaves, which also suppresses the travel of its tick.
+    /// Other placements keep the velocity they find.
+    teleport_velocity: Option<Vec3>,
 }
 
 impl ActorPositionUpdate {
-    /// Drops previous-position contacts while preserving velocity, abilities and queued impulses.
-    pub(super) fn apply(self, state: &mut PlayerState) {
-        state.set_position(self.feet);
-        state.collisions = sim::AxisCollisions::default();
-        state.on_ground = self.on_ground;
+    fn new(network_position: [f32; 3], on_ground: bool) -> Self {
+        Self {
+            height: movement_lerp::NetworkHeight::new(network_position[1]),
+            feet: Vec3::new(
+                f64::from(network_position[0]),
+                f64::from(network_position[1] - PLAYER_NETWORK_OFFSET),
+                f64::from(network_position[2]),
+            ),
+            on_ground,
+            teleport_velocity: None,
+        }
     }
 
-    /// Replaces spatial authority without replacing the correction's velocity authority.
+    /// Applies the placement, preserving abilities and queued impulses.
+    ///
+    /// A teleport replaces velocity but keeps the previous move's collisions, which its
+    /// stationary tick still reports. Other placements drop them and keep velocity.
+    pub(super) fn apply(self, state: &mut PlayerState) {
+        state.set_position(self.feet);
+        state.on_ground = self.on_ground;
+        match self.teleport_velocity {
+            Some(velocity) => state.velocity = velocity,
+            None => state.collisions = sim::AxisCollisions::default(),
+        }
+    }
+
+    pub(super) fn skips_travel(self) -> bool {
+        self.teleport_velocity.is_some()
+    }
+
+    /// Lets a later impulse for the same frame win over a teleport's cleared velocity.
+    pub(super) fn replace_teleport_velocity(&mut self, velocity: Vec3) {
+        if let Some(teleport) = &mut self.teleport_velocity {
+            *teleport = velocity;
+        }
+    }
+
+    /// The placement a frame keeps once a later correction replaces its spatial state.
+    /// A teleport keeps suppressing the travel of its tick.
+    pub(super) fn superseded_by(self, anchor: &super::super::PhysicsAnchor) -> Option<Self> {
+        let velocity = self.teleport_velocity?;
+        Some(Self {
+            teleport_velocity: Some(anchor.velocity.map_or(velocity, |velocity| {
+                Vec3::new(
+                    f64::from(velocity[0]),
+                    f64::from(velocity[1]),
+                    f64::from(velocity[2]),
+                )
+            })),
+            ..Self::new(anchor.network_position, anchor.on_ground)
+        })
+    }
+
+    /// Replaces spatial authority, and velocity only for a teleport.
     pub(super) fn replace_anchor_position(self, anchor: &mut super::super::PhysicsAnchor) {
         anchor.network_position =
             movement_lerp::NetworkHeight::position(Some(self.height), self.feet);
         anchor.on_ground = self.on_ground;
+        if let Some(velocity) = self.teleport_velocity {
+            anchor.velocity = Some([velocity.x as f32, velocity.y as f32, velocity.z as f32]);
+        }
     }
 }
 
@@ -78,21 +130,103 @@ impl LocalPhysicsController {
         let Some(state) = self.state.as_mut() else {
             return;
         };
-        let update = ActorPositionUpdate {
-            height: movement_lerp::NetworkHeight::new(position[1]),
-            feet: Vec3::new(
-                f64::from(position[0]),
-                f64::from(position[1] - PLAYER_NETWORK_OFFSET),
-                f64::from(position[2]),
-            ),
-            on_ground: on_ground.unwrap_or(state.on_ground),
-        };
+        let update = ActorPositionUpdate::new(position, on_ground.unwrap_or(state.on_ground));
         update.apply(state);
         self.network_height = Some(update.height);
         self.server_ground_pending = None;
         self.previous_position = update.feet;
         self.actor_position_pending = Some(update);
         self.anchor_state.note_hard_anchor();
+    }
+
+    /// Places the player at a `MovePlayer` teleport and suppresses the next tick's travel.
+    ///
+    /// Vanilla never replays for a teleport alone. A stamp inside retained history records it
+    /// on the following frame, and a newer stamp on the current one, for later rewinds to
+    /// reapply. Unstamped, expired and mounted teleports only change live state.
+    pub(in crate::movement) fn place_teleport(
+        &mut self,
+        position: [f32; 3],
+        tick: u64,
+        on_ground: bool,
+    ) {
+        let recorded = self.prediction_correction_is_eligible(tick)
+            && self.modes.mode() != sim::MovementMode::Riding;
+        self.discard_server_actor_positions();
+        self.discard_server_movement_lerp();
+        let Some(state) = self.state.as_mut() else {
+            return;
+        };
+        let update = ActorPositionUpdate {
+            teleport_velocity: Some(Vec3::ZERO),
+            ..ActorPositionUpdate::new(position, on_ground)
+        };
+        update.apply(state);
+        state.clear_fall_distance();
+        let current = state.tick;
+        let next = current.saturating_add(1);
+        self.network_height = Some(update.height);
+        self.previous_position = update.feet;
+        self.visual_correction = visual_correction::VisualCorrection::default();
+        self.anchor_state.note_hard_anchor();
+        self.skip_travel_pending = true;
+
+        let boundary = recorded.then(|| {
+            if tick > current {
+                current
+            } else {
+                tick.saturating_add(1)
+            }
+        });
+        // A teleport follows what the server already queued for its own frame.
+        self.server_motions
+            .retain(|motion| Some(motion.tick) != boundary);
+        match boundary {
+            Some(boundary) if boundary == next => {
+                self.current_correction = None;
+                self.actor_position_pending = Some(update);
+            }
+            Some(boundary) => {
+                if let Some(frame) = self.controller_frame_mut(boundary) {
+                    frame.actor_position = Some(update);
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// Places the player at a `MovePlayer` reset too old or unstamped to clear history.
+    pub(in crate::movement) fn place_reset(&mut self, position: [f32; 3], on_ground: bool) {
+        self.discard_server_movement_lerp();
+        self.apply_server_actor_position(position, Some(on_ground));
+        self.actor_position_pending = None;
+        if let Some(state) = self.state.as_mut() {
+            state.velocity = Vec3::ZERO;
+        }
+    }
+
+    /// Leaves the offset to a Normal or Rotation `MovePlayer` position as live velocity,
+    /// even though neither mode places the player there at once.
+    pub fn adopt_server_move_offset(&mut self, position: [f32; 3]) {
+        let Some(live) = self.network_position() else {
+            return;
+        };
+        if !position.into_iter().all(f32::is_finite) {
+            return;
+        }
+        if let Some(state) = self.state.as_mut() {
+            state.velocity = Vec3::new(
+                f64::from(position[0] - live[0]),
+                f64::from(position[1] - live[1]),
+                f64::from(position[2] - live[2]),
+            );
+        }
+    }
+
+    pub(super) fn controller_frame_mut(&mut self, tick: u64) -> Option<&mut ControllerFrame> {
+        self.controller_history
+            .iter_mut()
+            .find(|frame| frame.tick == tick)
     }
 
     /// Adopts the ground flag of a server move that places nothing at once, and retains its

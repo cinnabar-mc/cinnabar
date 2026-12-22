@@ -296,6 +296,8 @@ pub struct LocalPhysicsController {
     /// Server velocity replacements, retained while a replay can still reach them.
     server_motions: VecDeque<sim::MotionOverlay>,
     actor_position_pending: Option<actor_move::ActorPositionUpdate>,
+    /// A correction of the current tick, waiting for the next one to complete.
+    current_correction: Option<super::PhysicsAnchor>,
     /// A server ground flag the next completed tick starts with, adopted after any pending
     /// actor position.
     server_ground_pending: Option<bool>,
@@ -364,6 +366,7 @@ impl Default for LocalPhysicsController {
             motion_ticks: VecDeque::with_capacity(MAX_LOCAL_PHYSICS_TICKS_PER_FRAME),
             motion_anchor: None,
             server_motions: VecDeque::new(),
+            current_correction: None,
             actor_position_pending: None,
             server_ground_pending: None,
             movement_lerp: None,

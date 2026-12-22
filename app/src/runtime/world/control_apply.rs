@@ -152,13 +152,19 @@ fn filtered_move_player_rotation(
     rotation_filter: &mut dyn FnMut(MovePlayerRotation) -> Option<[f32; 2]>,
 ) -> Option<[f32; 2]> {
     if movement.yaw.is_finite() && movement.pitch.is_finite() {
+        // Vanilla levels the view on a reset, whatever pitch the packet carries.
+        let pitch = if movement.mode == protocol::MovePlayerMode::Reset {
+            0.0
+        } else {
+            movement.pitch
+        };
         let presented = bedrock_view_degrees(view.rotation());
         let applied = rotation_filter(MovePlayerRotation {
             mode: movement.mode,
-            server: [movement.yaw, movement.pitch],
+            server: [movement.yaw, pitch],
             presented,
         })
-        .unwrap_or([movement.yaw, movement.pitch]);
+        .unwrap_or([movement.yaw, pitch]);
         Some(applied)
     } else {
         None
@@ -266,9 +272,9 @@ mod tests {
     fn rotation_filter_replaces_only_rotation_and_always_reconciles_position() {
         use protocol::MovePlayerMode::*;
         let aim = Quat::from_euler(EulerRot::YXZ, 0.35, -0.2, 0.0);
-        let server_aim = bedrock_camera_rotation(90.0, 15.0);
         for enabled in [false, true] {
             for mode in [Normal, Reset, Teleport, Unknown(9)] {
+                let server_pitch = if mode == Reset { 0.0 } else { 15.0 };
                 let mut view = LocalViewPose::new(Vec3::ZERO, aim);
                 let mut settings = CameraSettingsAuthority::default();
                 let mut offered = None;
@@ -299,14 +305,14 @@ mod tests {
                     &mut anchor,
                     &mut keep_teleport_aim,
                 );
-                assert_eq!(offered, Some((mode, [90.0, 15.0])));
+                assert_eq!(offered, Some((mode, [90.0, server_pitch])));
                 assert_ne!(view.camera_reanchor_epoch(), previous_epoch);
                 assert_eq!(view.eye_translation(), Vec3::new(3.0, 64.0, 8.0));
                 assert_eq!(anchor, Some([3, 8]));
                 let expected = if enabled && mode == Teleport {
                     aim
                 } else {
-                    server_aim
+                    bedrock_camera_rotation(90.0, server_pitch)
                 };
                 assert!(view.rotation().abs_diff_eq(expected, 0.0001));
             }

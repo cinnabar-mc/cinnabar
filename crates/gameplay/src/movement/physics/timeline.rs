@@ -49,7 +49,8 @@ impl LocalPhysicsController {
     /// Zero-stamped motion only replaces live velocity; it is not replay input.
     /// Stamped motion replaces velocity before the tick after its stamp.
     /// Live ticks replace velocity now; stale ticks clamp to the oldest retained
-    /// frame as vanilla's frame correction does. Non-finite
+    /// frame as vanilla's frame correction does, and a stamp ahead of the client
+    /// belongs to the current frame in later replays. Non-finite
     /// motion is ignored; when inactive there is no timeline to enter.
     pub fn queue_server_motion(&mut self, motion: [f32; 3], tick: u64) -> Option<u64> {
         if !motion.into_iter().all(f32::is_finite) {
@@ -70,17 +71,33 @@ impl LocalPhysicsController {
             TimelineSlot::Rewind(tick) => Some(tick),
             TimelineSlot::Stale => self.history.oldest_tick(),
         };
+        let current = self.state.as_ref()?.tick;
+        let current_retained = self.retains_tick(current);
         let state = self.state.as_mut()?;
         let applies_before = match rewind {
             Some(tick) => tick.checked_add(1)?,
             None => {
                 state.velocity = velocity;
-                state.tick.checked_add(1)?
+                if tick > current && current_retained {
+                    current
+                } else {
+                    current.checked_add(1)?
+                }
             }
         };
-        let oldest = self.history.oldest_tick().unwrap_or(state.tick);
+        let oldest = self.history.oldest_tick().unwrap_or(current);
         self.deferred_corrections
             .replace_motion(applies_before, motion);
+        if applies_before > current {
+            if let Some(placement) = self.actor_position_pending.as_mut() {
+                placement.replace_teleport_velocity(velocity);
+            }
+        } else if let Some(placement) = self
+            .controller_frame_mut(applies_before)
+            .and_then(|frame| frame.actor_position.as_mut())
+        {
+            placement.replace_teleport_velocity(velocity);
+        }
         self.server_motions.retain(|overlay| overlay.tick > oldest);
         if self.server_motions.len() >= self.history_capacity {
             self.server_motions.pop_front();
@@ -91,6 +108,12 @@ impl LocalPhysicsController {
             velocity,
         });
         rewind
+    }
+
+    /// Drops impulses a newer correction of `tick` replaces on the following frame.
+    pub(in crate::movement) fn discard_corrected_motion(&mut self, tick: u64) {
+        self.server_motions
+            .retain(|motion| Some(motion.tick) != tick.checked_add(1));
     }
 
     /// Rewrites the movement speed of retained ticks after an `UpdateAttributes`

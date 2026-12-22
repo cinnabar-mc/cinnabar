@@ -361,6 +361,7 @@ impl CommittedGameplayState<'_> {
             }
             CommittedControlEvent::MovePlayer {
                 movement: correction,
+                riding_actor_resolved,
                 resolved,
                 ..
             } => {
@@ -371,8 +372,7 @@ impl CommittedGameplayState<'_> {
                 };
                 if self.movement.physics_is_authorized() {
                     let previous = self.physics.network_position().unwrap_or(resolved.position);
-                    // A teleport rewinds when nearby and retained, else snaps. Another
-                    // unmarked MovePlayer that cannot ease is classified like a correction
+                    // An unmarked Normal move that cannot ease is classified like a correction
                     // (Cinnabar policy). HandledTeleport arms on the teleport path only.
                     let outcome = if correction.teleported {
                         self.movement
@@ -385,6 +385,19 @@ impl CommittedGameplayState<'_> {
                             self.physics.sample_at(tick),
                         );
                         movement::reconcile_move_player_teleport(
+                            self.movement,
+                            self.physics,
+                            resolved.position,
+                            tick,
+                            correction.on_ground,
+                            world,
+                        )
+                        .ok()
+                    } else if correction.mode == protocol::MovePlayerMode::Reset
+                        && !riding_actor_resolved
+                    {
+                        self.movement.note_unmarked_local_move_player();
+                        movement::reconcile_move_player_reset(
                             self.movement,
                             self.physics,
                             resolved.position,
@@ -567,6 +580,7 @@ impl CommittedGameplayState<'_> {
         if movement.mode.is_rotation_only() {
             self.movement.note_unmarked_local_move_player();
             if !riding_actor_resolved && self.movement.physics_is_authorized() {
+                self.physics.adopt_server_move_offset(position);
                 self.physics.apply_server_ground(movement.on_ground);
             }
             return Some(ControlDisposition::Aim);
@@ -581,6 +595,7 @@ impl CommittedGameplayState<'_> {
             return None;
         }
         self.movement.note_unmarked_local_move_player();
+        self.physics.adopt_server_move_offset(position);
         if self
             .physics
             .start_server_movement_lerp(position, movement.on_ground, world)

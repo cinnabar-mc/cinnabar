@@ -50,8 +50,8 @@ pub use correction_shape::{
     PhysicsAnchor, reconcile_candidate_physics_correction, reconcile_physics_anchor,
 };
 pub use correction_shape::{
-    reconcile_committed_correction, reconcile_move_player_teleport,
-    reconcile_prediction_correction, reconcile_timeline_rewind,
+    reconcile_committed_correction, reconcile_move_player_reset, reconcile_move_player_teleport,
+    reconcile_prediction_correction, reconcile_timeline_rewind, settle_current_correction,
 };
 pub use diagnostics::{
     CorrectionContext, CorrectionContextLine, CorrectionContextLog, CorrectionKind,

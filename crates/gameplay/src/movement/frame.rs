@@ -341,6 +341,9 @@ impl LocomotionState {
         movement_speed: &mut LocalMovementSpeedAuthority,
         world: &impl sim::CollisionWorld,
     ) -> bool {
+        if frame.hold.is_none() && physics.ticks_due(frame.delta.min(MAX_FRAME_ELAPSED)) > 0 {
+            super::settle_current_correction(movement_ticker, physics, world);
+        }
         physics.publish_replayed_movement_speed(movement_speed);
         movement_ticker.settle_riptide_input(physics);
         movement_effects.begin_frame();
