@@ -13,8 +13,9 @@ use assets::{
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use meshing::{
     BIOME_NEIGHBOUR_SLOT_COUNT, BlockClassifier, CellOverlay, ChunkMesh, Face, MeshLightSample,
-    MeshOptions, PackedBiomeRecord, biome_neighbour_index, mesh_sub_chunk_in_neighbourhood,
-    mesh_sub_chunk_in_neighbourhood_with_lighting, mesh_sub_chunk_in_neighbourhood_with_options,
+    MeshOptions, MeshScratch, PackedBiomeRecord, biome_neighbour_index,
+    mesh_sub_chunk_in_neighbourhood, mesh_sub_chunk_in_neighbourhood_with_lighting,
+    mesh_sub_chunk_in_neighbourhood_with_options, mesh_sub_chunk_in_neighbourhood_with_scratch,
 };
 use world::{
     BiomeStorage, DecodedBiomeColumn, MeshNeighbourhood, RawBiomeIds, RawBlockIds, SubChunk,
@@ -328,6 +329,67 @@ fn surrounded_by<'a>(chunk: &'a SubChunk, neighbour: &'a SubChunk) -> MeshNeighb
     neighbourhood
 }
 
+/// Stone with scattered ore, as in most sections below the surface.
+fn buried_id(x: u8, y: u8, z: u8) -> u32 {
+    let vein = (u32::from(x) / 3 * 7 + u32::from(y) / 2 * 3 + u32::from(z) / 3 * 5) % 17;
+    if vein == 0 { 2 } else { 1 }
+}
+
+/// Buried stone and ore cut by a winding tunnel that runs from one side to the other.
+fn cave_id(x: u8, y: u8, z: u8) -> u32 {
+    let centre = 7 + i32::from(x) % 5 - 2;
+    let (dy, dz) = (i32::from(y) - 7, i32::from(z) - centre);
+    if dy * dy + dz * dz <= 9 {
+        AIR
+    } else {
+        buried_id(x, y, z)
+    }
+}
+
+/// Sections as streaming loads them: terrain continues past every boundary and the worker's
+/// scratch is warm.
+fn meshing_streamed(c: &mut Criterion) {
+    let assets = terrain_assets();
+    let classifier = BlockClassifier::new(AIR);
+    let empty = uniform_chunk(AIR);
+    let [buried, cave, surface] =
+        [buried_id, cave_id, mixed_id as fn(u8, u8, u8) -> u32].map(chunk_of);
+    let light = MeshLightSample::try_new(11, 3).unwrap();
+    let sampler = move |_coordinate: [i32; 3]| light;
+    let mut scratch = MeshScratch::default();
+    let mut group = c.benchmark_group("meshing/terrain_streamed");
+    for (name, chunk, side, above) in [
+        ("buried", &buried, &buried, &buried),
+        ("cave", &cave, &cave, &buried),
+        ("surface", &surface, &surface, &empty),
+    ] {
+        let mut neighbourhood = surrounded_by(chunk, side);
+        assert!(neighbourhood.insert([0, 1, 0], above));
+        assert!(neighbourhood.insert([0, -1, 0], &buried));
+        let mut mesh = |input: &MeshNeighbourhood<'_>| {
+            mesh_sub_chunk_in_neighbourhood_with_scratch(
+                &classifier,
+                &assets,
+                MODE,
+                input,
+                &sampler,
+                MeshOptions::default(),
+                &mut scratch,
+            )
+        };
+        let output = mesh(&neighbourhood);
+        assert_eq!(output.cube_quads().is_empty(), name == "buried");
+        group.bench_with_input(
+            BenchmarkId::from_parameter(name),
+            &neighbourhood,
+            |b, input| {
+                b.iter(|| black_box(mesh(black_box(input))));
+            },
+        );
+    }
+    group.finish();
+}
+
 /// The same terrain in a hashed-id session, where every block resolves through a hash lookup.
 fn meshing_hashed(c: &mut Criterion) {
     let sequential = terrain_assets();
@@ -628,6 +690,7 @@ fn biome_records(c: &mut Criterion) {
 criterion_group!(
     benches,
     meshing,
+    meshing_streamed,
     meshing_hashed,
     meshing_overlays,
     biome_records,

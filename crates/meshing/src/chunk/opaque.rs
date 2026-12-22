@@ -137,26 +137,28 @@ struct AxisColumns {
 }
 
 impl AxisColumns {
-    const fn empty() -> Self {
+    const fn uniform(occupied: bool) -> Self {
+        let columns = [[if occupied { FULL_COLUMN } else { 0 }; SIDE]; SIDE];
         Self {
-            x: [[0; SIDE]; SIDE],
-            y: [[0; SIDE]; SIDE],
-            z: [[0; SIDE]; SIDE],
+            x: columns,
+            y: columns,
+            z: columns,
         }
     }
 
-    const fn full() -> Self {
-        Self {
-            x: [[FULL_COLUMN; SIDE]; SIDE],
-            y: [[FULL_COLUMN; SIDE]; SIDE],
-            z: [[FULL_COLUMN; SIDE]; SIDE],
+    /// Derives the other two axes from Y columns, indexed `[x][z]`.
+    fn from_y(y: Columns) -> Self {
+        let mut x = y;
+        transpose_bits(&mut x, |low, high, width, mask| {
+            for (low, high) in low.iter_mut().zip(high) {
+                exchange_bits(low, high, width, mask);
+            }
+        });
+        let mut z = y;
+        for rows in &mut z {
+            transpose_bits(rows, exchange_bits);
         }
-    }
-
-    fn set(&mut self, x: usize, y: usize, z: usize) {
-        self.x[y][z] |= 1 << x;
-        self.y[x][z] |= 1 << y;
-        self.z[x][y] |= 1 << z;
+        Self { x, y, z }
     }
 
     const fn contains(&self, x: usize, y: usize, z: usize) -> bool {
@@ -172,6 +174,26 @@ impl AxisColumns {
     }
 }
 
+/// Transposes a 16x16 bit matrix, moving bit `n` of row `m` to bit `m` of row `n`. `exchange`
+/// is [`exchange_bits`] applied to one row pair, or to each lane of rows holding many matrices.
+fn transpose_bits<Row>(rows: &mut [Row; SIDE], exchange: impl Fn(&mut Row, &mut Row, usize, u64)) {
+    for (width, mask) in [(8, 0x00ff), (4, 0x0f0f), (2, 0x3333), (1, 0x5555)] {
+        for block in rows.chunks_exact_mut(2 * width) {
+            let (low, high) = block.split_at_mut(width);
+            for (low, high) in low.iter_mut().zip(high) {
+                exchange(low, high, width, mask);
+            }
+        }
+    }
+}
+
+/// Swaps the bits of `high` under `mask` with those of `low` lying `width` above them.
+const fn exchange_bits(low: &mut u64, high: &mut u64, width: usize, mask: u64) {
+    let changed = ((*low >> width) ^ *high) & mask;
+    *high ^= changed;
+    *low ^= changed << width;
+}
+
 pub(crate) struct VisibilityMasks {
     geometry: AxisColumns,
     occluders: AxisColumns,
@@ -179,49 +201,24 @@ pub(crate) struct VisibilityMasks {
 
 impl VisibilityMasks {
     pub(crate) fn from_facts(facts: &PaletteFacts<'_>) -> Self {
-        match &facts.source {
-            PaletteSource::Air => Self {
-                geometry: AxisColumns::empty(),
-                occluders: AxisColumns::empty(),
-            },
-            PaletteSource::Uniform(contributors) => {
-                let entry = contributors.geometry_entry();
-                Self {
-                    geometry: if entry.emits_cube_geometry() {
-                        AxisColumns::full()
-                    } else {
-                        AxisColumns::empty()
-                    },
-                    occluders: if entry.flags.contains(BlockFlags::OCCLUDES_FULL_FACE) {
-                        AxisColumns::full()
-                    } else {
-                        AxisColumns::empty()
-                    },
-                }
-            }
-            PaletteSource::Mixed(_) => {
-                let mut masks = Self {
-                    geometry: AxisColumns::empty(),
-                    occluders: AxisColumns::empty(),
-                };
-                facts.for_each_voxel_class(
-                    |entry| {
-                        (
-                            entry.emits_cube_geometry(),
-                            entry.flags.contains(BlockFlags::OCCLUDES_FULL_FACE),
-                        )
-                    },
-                    |x, y, z, (geometry, occluder)| {
-                        if geometry {
-                            masks.geometry.set(x, y, z);
-                        }
-                        if occluder {
-                            masks.occluders.set(x, y, z);
-                        }
-                    },
-                );
-                masks
-            }
+        let classify = |entry: &ResolvedPaletteEntry| {
+            [
+                entry.emits_cube_geometry(),
+                entry.flags.contains(BlockFlags::OCCLUDES_FULL_FACE),
+            ]
+        };
+        let shared = match &facts.source {
+            PaletteSource::Air => Some([false; 2]),
+            PaletteSource::Uniform(contributors) => Some(classify(&contributors.geometry_entry())),
+            PaletteSource::Mixed(_) => facts.shared_class(classify),
+        };
+        let [geometry, occluders] = shared.map_or_else(
+            || facts.y_columns(classify).map(AxisColumns::from_y),
+            |class| class.map(AxisColumns::uniform),
+        );
+        Self {
+            geometry,
+            occluders,
         }
     }
 
@@ -256,6 +253,7 @@ pub(crate) fn exposed_columns<'a>(
     } else {
         1_u64 << (SIDE - 1)
     };
+    let mut boundary_occluders = None::<[u16; SIDE]>;
     let mut exposed = [[0_u64; SIDE]; SIDE];
 
     for (v, exposed_row) in exposed.iter_mut().enumerate() {
@@ -270,13 +268,12 @@ pub(crate) fn exposed_columns<'a>(
             let mut faces = geometry_column & !neighbour_occluders & FULL_COLUMN;
 
             if faces & boundary_bit != 0 {
-                let neighbour = neighbour
-                    .as_ref()
-                    .map_or(ResolvedPaletteEntry::AIR, |facts| {
-                        let [x, y, z] = neighbour_boundary_coordinate(face, u, v);
-                        facts.at(x, y, z)
-                    });
-                if culls_face(neighbour.flags) {
+                let occluders = boundary_occluders.get_or_insert_with(|| {
+                    neighbour.map_or([0; SIDE], |facts| {
+                        facts.occluding_rows(|u, v| neighbour_boundary_coordinate(face, u, v))
+                    })
+                });
+                if occluders[v] & (1 << u) != 0 {
                     faces &= !boundary_bit;
                 }
             }
@@ -305,10 +302,6 @@ pub(crate) const fn face_offset(face: Face) -> [i8; 3] {
         Face::NegativeZ => [0, 0, -1],
         Face::PositiveZ => [0, 0, 1],
     }
-}
-
-const fn culls_face(neighbour: BlockFlags) -> bool {
-    neighbour.contains(BlockFlags::OCCLUDES_FULL_FACE)
 }
 
 const fn neighbour_boundary_coordinate(face: Face, u: usize, v: usize) -> [usize; 3] {
@@ -463,3 +456,6 @@ mod scratch_tests {
         assert_eq!(output.0.len(), SIDE * SIDE * 2);
     }
 }
+
+#[cfg(test)]
+mod tests;
