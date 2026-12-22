@@ -255,8 +255,8 @@ animated rig remotes use. All three below flow from that.
 - Presets, target, attach and detach are applied; orbit presets ignore collision. Not applied: view/entity offsets,
   spline instructions, blindness/darkness/night-vision consumers (`VisionEffects`), first-person hand consumer of
   `FirstPersonHandMotion` (MED).
-- Look sensitivity now follows a provisional slider curve, gamepad look is frame-rate normalized, optional
-  cinematic smoothing; pitch clamp 89.9 vs 90 still *(measure)*; FOV default 60 and range 30..110 match vanilla (MED).
+- Mouse and stick look follow vanilla's sensitivity curve and stick turn rate; the touch curve is provisional,
+  the stick dead zone and partial-deflection response are unverified, cinematic smoothing is optional; pitch clamp 89.9 vs 90 still *(measure)*; FOV default 60 and range 30..110 match vanilla (MED).
 
 ## Movement / physics / controls (Bedrock target)
 Core physics binary-confirmed correct (gravity/drag/friction/jump/speed). Gaps:

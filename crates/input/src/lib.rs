@@ -18,7 +18,7 @@ pub use action::{
 };
 pub use axes::clamp_movement_vector;
 pub use binding::{
-    ActionBinding, AxisDirection, BindingError, ControlSettings, DEFAULT_MOUSE_SENSITIVITY,
+    ActionBinding, AxisDirection, BindingError, ControlSettings, DEFAULT_LOOK_SENSITIVITY,
     InputChord, MAX_BINDINGS, ModifierChord, MouseAxis, PhysicalControl,
 };
 pub use desktop::{KEYBOARD_USAGES, KeyboardKey, ScrollUnit};

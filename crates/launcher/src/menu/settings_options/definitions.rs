@@ -454,7 +454,7 @@ settings! {
         [(SettingPanel::VideoCamera, 2)], [SettingsGroup::Video], None, None;
     GraphicsMode => "graphics_mode", dropdown("options.graphicsMode", GRAPHICS, 1),
         [(SettingPanel::VideoGraphics, 0)], [SettingsGroup::Video], None, Some("menu.video.mode");
-    KeyboardMouseSensitivity => "keyboard_mouse_sensitivity", slider("options.sensitivity", 0, 100, (semantic_input::DEFAULT_MOUSE_SENSITIVITY * 100.0) as i32),
+    KeyboardMouseSensitivity => "keyboard_mouse_sensitivity", slider("options.sensitivity", 0, 100, (semantic_input::DEFAULT_LOOK_SENSITIVITY * 100.0) as i32),
         [(SettingPanel::Keyboard, 0)], [], None, Some("options.sensitivity.Mouse.name");
     SpyglassMouseDampening => "spyglass_mouse_dampening", slider("options.spyglassdampen", 0, 100, 50),
         [(SettingPanel::Keyboard, 1)], [], None, Some("options.spyglassdampen.name");
