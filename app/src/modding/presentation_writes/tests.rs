@@ -6,7 +6,6 @@ use super::super::{
 };
 use crate::ui_runtime::presentation::{publish::PreparedUiPublication, publish_ui_runtime};
 use bevy::{
-    ecs::system::RunSystemOnce,
     input::{
         keyboard::KeyboardInput,
         mouse::{MouseButtonInput, MouseWheel},
@@ -124,17 +123,11 @@ fn load(guest: &str, grants: ModGrants) -> ModHost {
     host
 }
 
-/// The mod systems and UI publication in schedule order, with one loaded guest attached once the
-/// UI repeats its frames.
-fn app(guest: &str, grants: ModGrants) -> App {
-    let host = load(guest, grants);
+/// UI publication over an unchanging gameplay view, once it repeats its frames.
+fn ui_app() -> App {
     let mut presentation = client_ui::test_support::mini_hud_presentation();
     presentation.startup_mut().release(1);
     presentation.set_frame_reuse(FrameReuse::Skip);
-    let mut runtime = ModRuntime::new(host, HostMetadata::environment(0));
-    runtime
-        .hosts
-        .use_scheduling_clock(|| std::time::Duration::ZERO);
     let mut app = App::new();
     app.add_message::<KeyboardInput>()
         .add_message::<MouseButtonInput>()
@@ -157,17 +150,7 @@ fn app(guest: &str, grants: ModGrants) -> App {
         )))
         .insert_resource(UiRuntimeResource(UiRuntime::new(1)))
         .insert_resource(UiPresentationResource(presentation))
-        .add_systems(
-            Update,
-            (
-                begin_mod_frame,
-                prepare_mod_input,
-                drive_mod,
-                capture,
-                publish_ui_runtime,
-            )
-                .chain(),
-        );
+        .add_systems(Update, (capture, publish_ui_runtime).chain());
     app.world_mut().spawn((
         Window {
             focused: true,
@@ -179,7 +162,22 @@ fn app(guest: &str, grants: ModGrants) -> App {
     test_time::eventually("the UI repeats without a mod", || {
         frame(&mut app) == (false, false)
     });
-    app.insert_resource(runtime);
+    app
+}
+
+/// [`ui_app`] with one loaded guest and the mod systems running before publication, as in play.
+fn app(guest: &str, grants: ModGrants) -> App {
+    let mut runtime = ModRuntime::new(load(guest, grants), HostMetadata::environment(0));
+    runtime
+        .hosts
+        .use_scheduling_clock(|| std::time::Duration::ZERO);
+    let mut app = ui_app();
+    app.insert_resource(runtime).add_systems(
+        Update,
+        (begin_mod_frame, prepare_mod_input, drive_mod)
+            .chain()
+            .before(capture),
+    );
     app
 }
 
@@ -245,7 +243,7 @@ fn hiding_vanilla_hud_elements_builds_that_frame() {
     assert_eq!(changing_frames(&mut app), [CHANGE]);
 }
 
-/// A tapped mod button reaches its mod on that frame, and the button's removal draws on it.
+/// A tapped mod button reaches its mod on that frame, and the button's removal builds it.
 #[test]
 fn a_mod_touch_tap_builds_that_frame() {
     let controls = ModGrants {
@@ -264,43 +262,42 @@ fn a_mod_touch_tap_builds_that_frame() {
     assert_eq!(frame(&mut app), (false, false));
 }
 
-/// A panel marks the presentation changed on every frame it shows, including the ones that open
-/// and close it; a closed panel does not.
+/// Whether [`toggle_panel`] opens or closes the panel.
+#[derive(Resource)]
+struct PanelOpen(bool);
+
+/// Opens or closes the panel as a mod system does.
+fn toggle_panel(open: Res<PanelOpen>, presentation: ResMut<UiPresentationResource>) {
+    super::PresentationWrites::new(presentation)
+        .mod_ui_mut()
+        .set_mod_panel_open(open.0);
+}
+
+/// Every frame a panel shows builds the UI, including the ones that open and close it; a closed
+/// panel lets the UI repeat.
 #[test]
-fn a_mod_panel_marks_changes_only_while_it_shows() {
-    let mut world = World::new();
-    let mut presentation = client_ui::test_support::mini_hud_presentation();
+fn a_mod_panel_builds_only_the_frames_it_shows() {
+    let mut app = ui_app();
     let panel: ui::mod_panel::Panel = serde_json::from_value(serde_json::json!({
         "controls": [],
         "surface": mod_ui::test_support::sample_surface(&[]),
     }))
     .unwrap();
-    presentation
+    app.world_mut()
+        .resource_mut::<UiPresentationResource>()
+        .bypass_change_detection()
         .mod_ui_mut()
         .set_mod_panel(mod_ui::PanelUiOwner::Environment(0), Some(&panel))
         .unwrap();
-    world.insert_resource(UiPresentationResource(presentation));
-    for (open, changes) in [
+    app.add_systems(Update, toggle_panel.before(capture));
+    for (open, builds) in [
         (false, false),
         (true, true),
         (true, true),
         (false, true),
         (false, false),
     ] {
-        let before = world
-            .resource_ref::<UiPresentationResource>()
-            .last_changed();
-        world.increment_change_tick();
-        world
-            .run_system_once(move |presentation: ResMut<UiPresentationResource>| {
-                super::PresentationWrites::new(presentation)
-                    .mod_ui_mut()
-                    .set_mod_panel_open(open);
-            })
-            .unwrap();
-        let after = world
-            .resource_ref::<UiPresentationResource>()
-            .last_changed();
-        assert_eq!(before != after, changes, "panel open: {open}");
+        app.insert_resource(PanelOpen(open));
+        assert_eq!(frame(&mut app), (builds, builds), "panel open: {open}");
     }
 }
