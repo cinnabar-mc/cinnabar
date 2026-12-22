@@ -183,6 +183,8 @@ pub(super) struct ModeTracker {
     sprint_request_released: bool,
     /// Level sneaking dimensions; a session constant that resets keep.
     sneak_profile: SneakProfile,
+    /// The level predates crawling through low gaps; a session constant that resets keep.
+    crawl_unavailable: bool,
 }
 
 impl ModeTracker {
@@ -205,17 +207,19 @@ impl ModeTracker {
         );
     }
 
-    /// Clears pose state while keeping the level's sneaking dimensions.
+    /// Clears pose state while keeping the level's pose rules.
     pub(super) fn reset(&mut self) {
         *self = Self {
             sneak_profile: self.sneak_profile,
+            crawl_unavailable: self.crawl_unavailable,
             ..Self::default()
         };
     }
 
-    /// Installs the sneaking dimensions selected by the level's base game version.
-    pub(super) fn set_sneak_profile(&mut self, profile: SneakProfile) {
-        self.sneak_profile = profile;
+    /// Installs the pose rules selected by the level's base game version.
+    pub(super) fn set_base_game_version(&mut self, version: Option<[u16; 3]>) {
+        self.sneak_profile = SneakProfile::for_base_game_version(version);
+        self.crawl_unavailable = !sim::crawls_in_low_spaces(version);
     }
 
     /// Returns the level profile retained across movement-state resets.
@@ -597,7 +601,8 @@ impl ModeTracker {
                 kept
             });
         }
-        if !self.fits(world, observed.feet, MovementMode::Crawling, false)?
+        if self.crawl_unavailable
+            || !self.fits(world, observed.feet, MovementMode::Crawling, false)?
             || (was_swimming && observed.in_water)
         {
             return Ok(PoseChoice {

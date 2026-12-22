@@ -465,11 +465,10 @@ fn moving_between(before: Vec3, after: Vec3) -> bool {
 }
 
 impl LocalPhysicsController {
-    /// Sets the level's sneaking profile until the next StartGame replaces it.
+    /// Sets the level's pose rules until the next StartGame replaces it.
     pub fn set_base_game_version(&mut self, version: protocol::BaseGameVersion) {
-        let profile = sim::SneakProfile::for_base_game_version(version.version());
-        self.modes.set_sneak_profile(profile);
-        self.sync_state.sneak_profile = profile;
+        self.modes.set_base_game_version(version.version());
+        self.sync_state.sneak_profile = self.modes.sneak_profile();
     }
 
     /// Returns the level's sneaking dimensions for queries outside the tick.
