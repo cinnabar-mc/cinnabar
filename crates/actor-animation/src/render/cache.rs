@@ -8,6 +8,8 @@ struct Layer {
     color: [f32; 4],
     /// The damage state that chose between the overlay and hurt colours.
     hurt: bool,
+    /// The fire tint that replaced the overlay colour.
+    fire: Option<[f32; 4]>,
     output: Option<LayerOutput>,
     camera_read: bool,
 }
@@ -32,6 +34,7 @@ impl RenderCache {
         budget: &mut EvalBudget<'_>,
     ) -> Result<&LayerOutput, EvalError> {
         let hurt = evaluator.actor.shows_damage();
+        let fire = fire_overlay(evaluator);
         if index == self.layers.len() {
             self.layers.push(Layer {
                 inputs: Inputs::new(
@@ -40,6 +43,7 @@ impl RenderCache {
                 ),
                 color,
                 hurt,
+                fire,
                 output: None,
                 camera_read: false,
             });
@@ -51,7 +55,8 @@ impl RenderCache {
         };
         let unchanged = cached.inputs.update(&validator, variables, budget)
             && cached.color.map(f32::to_bits) == color.map(f32::to_bits)
-            && cached.hurt == hurt;
+            && cached.hurt == hurt
+            && cached.fire == fire;
         let reusable = unchanged
             && cached.inputs.pure()
             && crate::render_frame::cache::enabled()
@@ -61,6 +66,7 @@ impl RenderCache {
             cached.output = None;
             cached.color = color;
             cached.hurt = hurt;
+            cached.fire = fire;
             let camera_read = std::cell::Cell::new(false);
             let output = evaluate_layer(
                 &Evaluator {

@@ -443,3 +443,80 @@ fn inherited_and_authored_overlays_preserve_unmasked_worn_categories_for_each_pr
         }
     }
 }
+
+/// Vanilla tints a burning body orange without its worn equipment, and red as soon as it is hit.
+#[test]
+fn a_burning_body_is_tinted_without_its_armor_until_it_is_hit() {
+    let submit = |stream: &mut WorldStream, sequence, event| {
+        stream.submit(sequence, WorldEvent::Actor(event)).unwrap();
+    };
+    for local in [false, true] {
+        for profile in [CombatVisuals::Legacy112, CombatVisuals::Modern] {
+            let (entities, catalog) = compile_fixture(overlay_files(false, false));
+            let (mut runtime, pages) = build_runtime(&entities, Some(catalog));
+            let mut state = ActorFrameState::default();
+            let mut stream = equipped_stream(Arc::clone(&entities), &mut state);
+            let mut overlays = |stream: &WorldStream| {
+                let batch = publish_overlay(
+                    stream,
+                    &entities,
+                    &mut runtime,
+                    &pages,
+                    &mut state,
+                    local,
+                    profile,
+                    false,
+                );
+                [
+                    render_model::ACTOR_LAYER_BODY,
+                    crate::presentation::entity_layers::ACTOR_LAYER_TEXTURE_BASE,
+                    equipment::ELYTRA_LAYER,
+                ]
+                .map(|layer| drawn(&batch, layer).overlay_rgba8)
+            };
+            submit(
+                &mut stream,
+                4,
+                ActorEvent::Metadata(protocol::ActorMetadataUpdateEvent {
+                    runtime_id: 2,
+                    dimension: 0,
+                    tick: 0,
+                    metadata: Arc::from([protocol::ActorMetadata {
+                        key: protocol_ids::ActorDataKey::Flags.wire_value(),
+                        value: protocol::ActorMetadataValue::Flags(
+                            1 << protocol_ids::ActorFlag::OnFire.wire_value(),
+                        ),
+                    }]),
+                    properties: Arc::from([]),
+                }),
+            );
+            stream.advance_actor_interpolation_ticks(10);
+            let fire = pack_overlay_rgba8([0.8, 0.3, 0.0, 0.7]);
+            let worn = if profile == CombatVisuals::Legacy112 {
+                pack_overlay_rgba8(INHERITED)
+            } else {
+                0
+            };
+            assert_eq!(
+                overlays(&stream),
+                [fire, fire, worn],
+                "burning, local={local}, profile={profile:?}"
+            );
+
+            submit(
+                &mut stream,
+                5,
+                ActorEvent::Status(protocol::ActorStatusEvent {
+                    runtime_id: 2,
+                    kind: protocol::ActorStatusKind::Hurt,
+                    data: 0,
+                }),
+            );
+            assert_eq!(
+                overlays(&stream)[1],
+                pack_overlay_rgba8(INHERITED),
+                "hit, local={local}, profile={profile:?}"
+            );
+        }
+    }
+}

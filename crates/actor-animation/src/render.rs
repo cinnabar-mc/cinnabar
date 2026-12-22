@@ -459,6 +459,9 @@ mod profession_tests;
 mod projectile_tests;
 
 #[cfg(test)]
+#[path = "render/fire_color_tests.rs"]
+mod fire_color_tests;
+#[cfg(test)]
 #[path = "render/hurt_color_tests.rs"]
 mod hurt_color_tests;
 
@@ -485,6 +488,15 @@ fn layer_status(unresolved_artwork: bool) -> LayerStatus {
     } else {
         LayerStatus::Active
     }
+}
+
+/// The default fire tint while fire decides the overlay colour. Damage comes first, and vanilla
+/// draws attachables without their owner's tint.
+fn fire_overlay(evaluator: &Evaluator<'_>) -> Option<[f32; 4]> {
+    let actor = evaluator.actor;
+    let ticks = actor.on_fire_time()?;
+    (evaluator.context.attachable.is_none() && !actor.shows_damage() && actor.shows_fire())
+        .then(|| super::default_on_fire_color(actor.is_on_fire(), ticks))
 }
 
 /// Evaluates one controller independently while preserving its authored script order.
@@ -625,11 +637,20 @@ fn evaluate_layer_into(
         [1.0; 4]
     };
     let tint = color(evaluator, variables, layer.color, default_tint, budget)?;
-    let overlay = color(evaluator, variables, layer.overlay_color, [0.0; 4], budget)?;
-    let overlay = if evaluator.actor.shows_damage() {
-        color(evaluator, variables, layer.hurt_color, overlay, budget)?
+    let fire = fire_overlay(evaluator);
+    let overlay = if let Some(default) = fire {
+        if layer.on_fire_color.is_some() {
+            color(evaluator, variables, layer.on_fire_color, [0.0; 4], budget)?
+        } else {
+            default
+        }
     } else {
-        overlay
+        let overlay = color(evaluator, variables, layer.overlay_color, [0.0; 4], budget)?;
+        if evaluator.actor.shows_damage() {
+            color(evaluator, variables, layer.hurt_color, overlay, budget)?
+        } else {
+            overlay
+        }
     };
     let uv_anim = color(
         evaluator,

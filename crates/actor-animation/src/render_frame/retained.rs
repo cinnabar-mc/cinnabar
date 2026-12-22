@@ -12,6 +12,8 @@ pub(super) struct Key {
     legacy: bool,
     color: [u32; 4],
     hurt: bool,
+    /// Burning state and fire clock, while the fire tint shows.
+    fire: Option<(bool, Option<u32>)>,
     skin: bool,
     skin_tick: Option<u64>,
 }
@@ -99,6 +101,10 @@ impl Key {
             color: crate::query::tint::default_render_color(evaluator.actor, evaluator.life_tick)
                 .map(f32::to_bits),
             hurt: evaluator.actor.shows_damage(),
+            fire: evaluator
+                .actor
+                .shows_fire()
+                .then(|| (evaluator.actor.is_on_fire(), evaluator.actor.on_fire_time())),
             skin,
             skin_tick: (skin && !state.skin_layers.is_empty()).then_some(evaluator.life_tick),
         }

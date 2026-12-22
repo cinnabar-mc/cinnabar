@@ -504,7 +504,7 @@ pub(super) fn evaluate_state(
             || state.samples_camera_poses
             || state.samples_swing_poses
     });
-    let mut render_frame = (state.samples_render_frames
+    let mut render_frame = (state.samples_layers(actor)
         || samples_motion
         || (state.samples_swing_poses
             && (state.local_swing.is_some() || state.remote_swing().is_some())))

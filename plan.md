@@ -863,6 +863,11 @@ The exact pinned modern snow-golem sample restores the
 [retail arm cube binds](docs/reference/snow-golem-rendering.md) while
 preserving animated bone frames and authored replacements. Matched arm geometry,
 turning, lighting and depth qualification remains open.
+Burning entities take their controller's fire tint, or the default pulse, between the damage
+tint and the ordinary overlay, except thrown tridents, worn armor and held items. The charged
+blaze and the magma cube, shulker bullet and wither skull still follow the plain burning flag
+where native overrides it. Matched retail captures of the tint remain unavailable, and the tint
+does not follow the combat animation setting.
 Ocelot controllers receive the native movement-state variable from synced flags before
 authored pre-animation, including sitting and native flag precedence. Custom actors
 inherit their advertised ocelot base. Contributor gameplay captures confirm the sitting

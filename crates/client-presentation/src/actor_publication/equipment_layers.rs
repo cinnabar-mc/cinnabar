@@ -3,6 +3,7 @@
 use super::*;
 use crate::presentation::actors::ActorPresentationBatch;
 use crate::presentation::equipment::remote_input;
+use actor_animation::AnimatedActor;
 
 /// Adds held and worn layers using the local actor identity and inventory facts.
 /// Cape artwork is applied afterward and may replace a worn wing texture.
@@ -75,7 +76,14 @@ pub(super) fn attach(
             if let Some(style) = runtime_skin
                 .and_then(|runtime_skin| style_of(body, runtime_skin, render_frame.as_deref_mut()))
             {
-                styled_body.overlay_rgba8 = style.overlay_rgba8;
+                // Vanilla tints a burning body without its worn equipment.
+                let burning = stream
+                    .authority()
+                    .actor(runtime_id)
+                    .is_some_and(|actor| !actor.shows_damage() && actor.shows_fire());
+                if !burning {
+                    styled_body.overlay_rgba8 = style.overlay_rgba8;
+                }
                 styled_body.light = style.light;
             }
             let selected = equipment.layers_for_profile(

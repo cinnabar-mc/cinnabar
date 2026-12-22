@@ -266,6 +266,7 @@ fn number(evaluator: &QueryInputs<'_>, name: Q, arguments: &[MolangValue]) -> f3
         }
         Q::IsLocalPlayer => truth(context.is_local_player),
         Q::IsOnFire => truth(actor.is_on_fire()),
+        Q::OnFireTime => actor.on_fire_time().unwrap_or(0) as f32,
         Q::FrameAlpha => context.frame_alpha,
         Q::AnimTime => evaluator.anim_tick as f32 * ACTOR_TICK_DURATION.as_secs_f32(),
         Q::LifeTime => {
