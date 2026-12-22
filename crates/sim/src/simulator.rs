@@ -6,6 +6,7 @@ mod effects;
 mod environment;
 mod fall;
 mod flight;
+mod geyser;
 mod immobile;
 mod input;
 mod inside;

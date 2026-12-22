@@ -92,7 +92,7 @@ fn stand_on(velocity: &mut Vec3, surface: SurfaceResponse, sneaking: bool) {
     velocity.z = f64::from(velocity.z as f32 * factor);
 }
 
-/// Applies bubble-column then honey velocity changes for every cell the moved
+/// Applies the geyser lift, then bubble-column and honey velocity changes for every cell the moved
 /// body is inside, in x, y, z cell order, then the damping of the block it stands
 /// on, merging fresh reads into `identity`.
 pub(super) fn after_move(
@@ -103,6 +103,9 @@ pub(super) fn after_move(
     sampled: &mut SampledEnvironment,
     identity: &mut WorldCollisionIdentity,
 ) -> Result<(), WorldQueryError> {
+    if input.mode != MovementMode::Flying {
+        super::geyser::lift(world, player, &mut next.velocity);
+    }
     let velocity = &mut next.velocity;
     let (low, high) = environment::inside_cells(player)?;
     let was_in_water = sampled.movement.in_water;

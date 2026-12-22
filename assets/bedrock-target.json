@@ -20,7 +20,7 @@
     "block_registry": "41d119e793f093933e803bd971d61d907466278f2290d44b76cf3093d7e8998e",
     "fallback_inventory": "e05f09357cced864976db818b3243d7e25c5524ff68179095cd908a84e4c8e54",
     "light_registry": "42b8abac50448094a39c4321d8307ed4251808ece3c401320a47f2d69406115b",
-    "physics_registry": "4fbd32ebf5e1897173fad3e9563121ef6eea28c37a4cbb42ee783023c06749ee"
+    "physics_registry": "7f43e2cdce1bb3728f546f8543f517dc6facf54968f0c20fd7c4e03a6bb2b115"
   },
   "protocolgen_commit": "c88489e56a610df79aa1518c6a2bf1635047c107",
   "schema": "cinnabar.bedrock-target.v1",

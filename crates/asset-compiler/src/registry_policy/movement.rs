@@ -51,6 +51,21 @@ fn bubble_down(state: &str) -> Result<bool> {
     Ok(value == 1)
 }
 
+/// Whether a vent's canonical state throws a plume.
+fn erupting(state: &str) -> Result<bool> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Vent {
+        potent_sulfur_state: Scalar,
+    }
+    let state: Vent = serde_json::from_str(state)?;
+    match state.potent_sulfur_state.value.as_str() {
+        Some("erupting" | "continuous") => Ok(true),
+        Some("dry" | "wet" | "dormant") => Ok(false),
+        _ => Err("unknown potent_sulfur_state fact".into()),
+    }
+}
+
 /// Classifies every non-reserved identifier: declared rules and reviewed unmodeled behaviour
 /// are special, unresolved names stay unresolved and the rest are ordinary. The census is bound
 /// to the identifier set it reviewed, so a new identifier fails generation until classified.
@@ -205,6 +220,11 @@ pub(super) fn compile(
                     };
                 }
                 "Bed" => entry.surface_response = SurfaceResponse::Bed,
+                "Geyser" => {
+                    if erupting(&record.canonical_state)? {
+                        entry.surface_response = SurfaceResponse::Geyser;
+                    }
+                }
                 unknown => return Err(format!("unknown movement rule {unknown}").into()),
             }
         }
@@ -239,6 +259,22 @@ mod tests {
             assert!(bubble_down(state).is_err());
         }
         assert!(bubble_down(r#"{"drag_down":{"type":"byte","value":1}}"#).unwrap());
+    }
+
+    #[test]
+    fn only_erupting_vents_throw_a_plume() {
+        for (state, throws) in [
+            ("dry", false),
+            ("wet", false),
+            ("dormant", false),
+            ("erupting", true),
+            ("continuous", true),
+        ] {
+            let state =
+                format!(r#"{{"potent_sulfur_state":{{"type":"string","value":"{state}"}}}}"#);
+            assert_eq!(erupting(&state).unwrap(), throws, "{state}");
+        }
+        assert!(erupting(r#"{"potent_sulfur_state":{"type":"string","value":"other"}}"#).is_err());
     }
 
     /// Builds a policy whose census reviewed exactly `names`.

@@ -218,6 +218,7 @@ pub enum SurfaceResponse {
     SoulSand,
     BubbleUp,
     BubbleDown,
+    Geyser,
 }
 
 impl SurfaceResponse {
@@ -231,6 +232,7 @@ impl SurfaceResponse {
             4 => Some(Self::SoulSand),
             5 => Some(Self::BubbleUp),
             6 => Some(Self::BubbleDown),
+            7 => Some(Self::Geyser),
             _ => None,
         }
     }

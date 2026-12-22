@@ -11,6 +11,7 @@ use sim::{
 struct Cells {
     boxes: Vec<Aabb>,
     facts: BTreeMap<[i32; 3], BlockPhysicsFacts>,
+    unloaded_below: Option<i32>,
 }
 
 /// Bubble contact changes velocity even when the teleport tick has no travel request.
@@ -141,6 +142,11 @@ impl CollisionWorld for Cells {
     }
 
     fn block_physics(&self, block: [i32; 3]) -> Result<BlockPhysicsSample, WorldQueryError> {
+        if self.unloaded_below.is_some_and(|bottom| block[1] < bottom) {
+            return Err(WorldQueryError::UnloadedChunk(world::ChunkKey::new(
+                0, 0, 0,
+            )));
+        }
         let air = facts(BlockPhysicsFlags::PASSABLE, SurfaceResponse::None);
         Ok(BlockPhysicsSample {
             layers: Box::new([self.facts.get(&block).copied().unwrap_or(air)]),
@@ -489,4 +495,89 @@ fn weaving_eases_only_a_web_without_another_slowing_block() {
             [0.4_f32 * 0.25, -0.4_f32 * 0.05]
         );
     }
+}
+
+fn source_water() -> BlockPhysicsFacts {
+    BlockPhysicsFacts {
+        fluid_height_blocks: 8.0 / 9.0,
+        ..water(SurfaceResponse::None)
+    }
+}
+
+/// An erupting vent at y 0 under `depth` source water blocks.
+fn geyser(depth: i32) -> Cells {
+    let vent = facts(BlockPhysicsFlags::default(), SurfaceResponse::Geyser);
+    (1..=depth).fold(Cells::default().with([0, 0, 0], vent), |world, y| {
+        world.with([0, y, 0], source_water())
+    })
+}
+
+/// The vertical velocity a tick over `world` adds to the same tick over open air.
+fn geyser_lift(world: &Cells, feet: f64, vertical: f64, input: MovementInput) -> f32 {
+    let after = |world: &Cells| {
+        let mut state = PlayerState::new(Vec3::new(0.5, feet, 0.5));
+        state.velocity.y = vertical;
+        tick(world, &mut state, input).velocity.y as f32
+    };
+    after(world) - after(&Cells::default())
+}
+
+#[test]
+fn a_geyser_lifts_bodies_inside_its_plume() {
+    for depth in 1..=4 {
+        let world = geyser(depth);
+        let top = f64::from(6 * depth + 1);
+        for (feet, lifted) in [
+            (f64::from(depth) + 1.5, true),
+            (top - 0.5, true),
+            (top + 0.5, false),
+        ] {
+            let lift = geyser_lift(&world, feet, 0.0, MovementInput::default());
+            assert_eq!((lift - 0.2).abs() < 1e-6, lifted, "{depth} {feet}: {lift}");
+        }
+    }
+}
+
+#[test]
+fn a_deeper_vent_lifts_faster_bodies() {
+    // A tick turns the first velocity of each pair into one below the depth's limit and the
+    // second into one above it.
+    for (depth, below, above) in [
+        (1, 0.45, 0.5),
+        (2, 0.55, 0.65),
+        (3, 0.65, 0.75),
+        (4, 0.75, 0.85),
+    ] {
+        let world = geyser(depth);
+        let feet = f64::from(depth) + 1.5;
+        let lift = |vertical| geyser_lift(&world, feet, vertical, MovementInput::default());
+        assert!((lift(below) - 0.2).abs() < 1e-6, "{depth}");
+        assert_eq!(lift(above), 0.0, "{depth}");
+    }
+}
+
+#[test]
+fn a_covered_drowned_or_dry_vent_throws_no_plume() {
+    let stone = facts(BlockPhysicsFlags::default(), SurfaceResponse::None);
+    for world in [geyser(0), geyser(5), geyser(2).with([0, 3, 0], stone)] {
+        assert_eq!(geyser_lift(&world, 6.5, 0.0, MovementInput::default()), 0.0);
+    }
+}
+
+#[test]
+fn flying_players_ignore_geysers() {
+    let flying = MovementInput {
+        mode: MovementMode::Flying,
+        ..Default::default()
+    };
+    assert_eq!(geyser_lift(&geyser(2), 5.5, 0.0, flying), 0.0);
+}
+
+#[test]
+fn unloaded_cells_below_the_body_hold_no_geyser() {
+    let world = Cells {
+        unloaded_below: Some(0),
+        ..Cells::default()
+    };
+    assert_eq!(geyser_lift(&world, 6.5, 0.0, MovementInput::default()), 0.0);
 }

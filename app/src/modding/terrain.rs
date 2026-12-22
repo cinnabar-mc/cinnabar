@@ -245,7 +245,7 @@ fn physics(facts: sim::BlockPhysicsFacts) -> TerrainPhysics {
                 flags | *flag
             }),
         surface: match facts.surface_response {
-            SurfaceResponse::None => TerrainSurfaceResponse::None,
+            SurfaceResponse::None | SurfaceResponse::Geyser => TerrainSurfaceResponse::None,
             SurfaceResponse::Slime => TerrainSurfaceResponse::Slime,
             SurfaceResponse::Bed => TerrainSurfaceResponse::Bed,
             SurfaceResponse::Honey => TerrainSurfaceResponse::Honey,

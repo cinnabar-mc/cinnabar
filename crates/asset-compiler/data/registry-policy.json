@@ -657,6 +657,11 @@
       "states": 16
     },
     {
+      "name": "minecraft:potent_sulfur",
+      "behavior": "Geyser",
+      "states": 5
+    },
+    {
       "name": "minecraft:powder_snow",
       "behavior": "PowderSnow",
       "states": 1
