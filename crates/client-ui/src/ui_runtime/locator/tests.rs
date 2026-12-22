@@ -185,26 +185,17 @@ impl ListedWorld {
     }
 
     fn list(&mut self, uuid: u8, unique_id: i64) {
-        self.update_list(protocol::PlayerListEntry::Add {
-            uuid: [uuid; 16],
-            unique_id,
-            username: "Player".into(),
-            verified: true,
-            xuid: "".into(),
-            skin: protocol::PlayerSkin::Unavailable(
-                protocol::PlayerSkinUnavailable::InvalidDimensions,
-            ),
-        });
+        self.update_list(&[added(uuid, unique_id)]);
     }
 
     fn unlist(&mut self, uuid: u8) {
-        self.update_list(protocol::PlayerListEntry::Remove { uuid: [uuid; 16] });
+        self.update_list(&[removed(uuid)]);
     }
 
-    fn update_list(&mut self, entry: protocol::PlayerListEntry) {
+    fn update_list(&mut self, entries: &[protocol::PlayerListEntry]) {
         self.submit(protocol::WorldEvent::Actor(
             protocol::ActorEvent::PlayerList(protocol::PlayerListUpdateEvent {
-                entries: [entry].into(),
+                entries: entries.into(),
             }),
         ));
     }
@@ -243,6 +234,21 @@ impl ListedWorld {
         assert_eq!(locator.visible(0, 0), !markers.is_empty());
         markers.iter().map(|marker| marker.position).collect()
     }
+}
+
+fn added(uuid: u8, unique_id: i64) -> protocol::PlayerListEntry {
+    protocol::PlayerListEntry::Add {
+        uuid: [uuid; 16],
+        unique_id,
+        username: "Player".into(),
+        verified: true,
+        xuid: "".into(),
+        skin: protocol::PlayerSkin::Unavailable(protocol::PlayerSkinUnavailable::InvalidDimensions),
+    }
+}
+
+fn removed(uuid: u8) -> protocol::PlayerListEntry {
+    protocol::PlayerListEntry::Remove { uuid: [uuid; 16] }
 }
 
 const FIRST: [f32; 3] = [1.0, 64.0, 2.0];
@@ -289,6 +295,16 @@ fn a_rejoined_player_shows_only_the_location_sent_after_rejoining() {
         world.unlist(7);
         assert!(world.markers().is_empty());
     }
+}
+
+#[test]
+fn removal_clears_the_id_an_earlier_entry_of_the_same_update_assigned() {
+    let mut world = ListedWorld::new();
+    world.list(7, 70);
+    world.locate(71, Some(FIRST));
+    assert_eq!(world.markers(), [FIRST]);
+    world.update_list(&[added(7, 71), removed(7)]);
+    assert!(world.markers().is_empty());
 }
 
 /// Bedrock accepts a location without consulting the player list, so only a hide clears this one.

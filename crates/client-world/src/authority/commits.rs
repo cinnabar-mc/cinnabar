@@ -677,17 +677,27 @@ impl WorldAuthority {
 
     /// Hides the locations of players `update` removes. Runs before the roster applies it, while
     /// their UUIDs still resolve, and uses the UI queue to stay ordered with received locations.
+    /// An ID added earlier in the same update takes precedence over the roster's.
     fn publish_unlisted_player_locations(
         &mut self,
         sequence: u64,
         update: &protocol::PlayerListUpdateEvent,
     ) {
+        let mut added = hashbrown::HashMap::new();
         let hidden: Vec<_> = update
             .entries
             .iter()
             .filter_map(|entry| match entry {
-                protocol::PlayerListEntry::Remove { uuid } => self.actors.listed_unique_id(uuid),
-                protocol::PlayerListEntry::Add { .. } => None,
+                protocol::PlayerListEntry::Add {
+                    uuid, unique_id, ..
+                } => {
+                    added.insert(uuid, *unique_id);
+                    None
+                }
+                protocol::PlayerListEntry::Remove { uuid } => added
+                    .get(uuid)
+                    .copied()
+                    .or_else(|| self.actors.listed_unique_id(uuid)),
             })
             .map(|actor_unique_id| protocol::LocatorEvent::Player {
                 actor_unique_id,
