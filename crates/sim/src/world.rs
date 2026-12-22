@@ -502,7 +502,7 @@ impl CollisionRegistry {
 
     /// Drops every registration at or above `first_runtime_id`.
     pub fn remove_runtime_ids_from(&mut self, first_runtime_id: u32) {
-        Arc::make_mut(&mut self.blocks).remove_from(first_runtime_id);
+        physics_table::PhysicsTable::remove_from(&mut self.blocks, first_runtime_id);
     }
 
     /// Makes the interaction ray target `boxes` (empty: untargetable) instead of the

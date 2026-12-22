@@ -51,14 +51,15 @@ pub(super) fn projected_reconstruction_bytes(
     }
 }
 
+/// Splices every referenced blob into the pending packet in place. Positions and the cache flag
+/// stay as received, so the transaction can still be abandoned with exact recovery.
 pub(super) fn reconstruct(
     cache: &ClientBlobCache,
-    transaction: &PendingTransaction,
+    transaction: &mut PendingTransaction,
     stats: &mut BlobCacheStats,
-) -> Result<ResolverReady, BlobCacheError> {
-    match &transaction.packet {
+) -> Result<(), BlobCacheError> {
+    match &mut transaction.packet {
         PendingPacket::LevelChunk(packet) => {
-            let mut packet = (**packet).clone();
             let payload_len = transaction.hashes.iter().try_fold(
                 packet.serialized_chunk_data.len(),
                 |bytes, hash| {
@@ -79,16 +80,11 @@ pub(super) fn reconstruct(
             }
             payload.extend_from_slice(&packet.serialized_chunk_data);
             packet.serialized_chunk_data = payload.into();
-            // The hashes are inlined now, so the reconstructed packet is no
-            // longer cache-backed. 1.26.40 says that with the flag plus an empty
-            // metadata list rather than by dropping an optional.
-            packet.cache_enabled = false;
+            packet.cache_metadata.shrink_to_fit();
             packet.cache_metadata.clear();
             stats.reconstructed_level_chunks = stats.reconstructed_level_chunks.saturating_add(1);
-            Ok(ResolverReady::Packet(crate::Packet::new(packet)))
         }
         PendingPacket::SubChunk(packet) => {
-            let mut packet = (**packet).clone();
             if !packet.cache_enabled {
                 return Err(BlobCacheError::NotCachedPacket);
             }
@@ -119,9 +115,25 @@ pub(super) fn reconstruct(
                 };
                 entry.serialized_sub_chunk = Some(resolved);
             }
-            packet.cache_enabled = false;
+            packet.sub_chunk_data.shrink_to_fit();
             stats.reconstructed_sub_chunks = stats.reconstructed_sub_chunks.saturating_add(1);
-            Ok(ResolverReady::Packet(crate::Packet::new(packet)))
+        }
+    }
+    Ok(())
+}
+
+impl PendingPacket {
+    /// Hands a reconstructed packet on as one that no longer depends on the cache.
+    pub(super) fn into_uncached(self) -> Packet {
+        match self {
+            Self::LevelChunk(mut packet) => {
+                packet.cache_enabled = false;
+                Packet::new(packets::Packet::LevelChunk(packet))
+            }
+            Self::SubChunk(mut packet) => {
+                packet.cache_enabled = false;
+                Packet::new(*packet)
+            }
         }
     }
 }
