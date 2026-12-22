@@ -379,6 +379,18 @@ fn decoding_blocks_with_physics_matches_records_supplied_by_the_caller() {
 }
 
 #[test]
+fn caller_supplied_records_must_be_the_exact_decoded_records() {
+    let mut records = read_registry_for_protocol(BREG_V2259, 2259).unwrap();
+    records[0].name = "minecraft:renamed".into();
+    let error =
+        read_physics_registry_for_protocol(PREG_V2259, BREG_V2259, &records, 2259).unwrap_err();
+    assert_physics_error(
+        &error,
+        "supplied records are not the exact decoded BREG records",
+    );
+}
+
+#[test]
 fn unknown_physics_protocols_are_rejected_before_any_structural_read() {
     let v1001_records = read_registry(BREG).unwrap();
     let preg1001 = valid_preg(&v1001_records);
