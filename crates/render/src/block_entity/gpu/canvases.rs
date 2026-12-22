@@ -8,9 +8,12 @@ use std::{
 use bevy::render::{render_resource::Texture, renderer::RenderQueue};
 use render_model::DynamicCanvas;
 
-/// The canvases one atlas texture holds, keyed by their origin in its dynamic rows.
+/// Origin and size of a canvas in the dynamic rows.
+type Cell = ([u32; 2], [u32; 2]);
+
+/// The pixels one atlas texture holds in its dynamic rows, by cell.
 #[derive(Default)]
-pub(super) struct UploadedCanvases(HashMap<[u32; 2], DynamicCanvas>);
+pub(super) struct UploadedCanvases(HashMap<Cell, Arc<[u8]>>);
 
 impl UploadedCanvases {
     /// Makes the dynamic rows of `texture`, which start at `first_row`, show exactly `canvases` by
@@ -23,20 +26,25 @@ impl UploadedCanvases {
         first_row: u32,
         canvases: &[DynamicCanvas],
     ) {
-        let write = |canvas: &DynamicCanvas, rgba8: &[u8]| {
-            let [x, y] = canvas.origin;
-            super::write_pixels(queue, texture, [x, first_row + y], canvas.size, rgba8);
+        let write = |([x, y], size): Cell, rgba8: &[u8]| {
+            super::write_pixels(queue, texture, [x, first_row + y], size, rgba8);
         };
-        for canvas in canvases {
-            let held = self.0.insert(canvas.origin, canvas.clone());
-            if held.is_none_or(|held| !Arc::ptr_eq(&held.rgba8, &canvas.rgba8)) {
-                write(canvas, &canvas.rgba8);
+        let cell = |canvas: &DynamicCanvas| (canvas.origin, canvas.size);
+        let kept = canvases
+            .iter()
+            .filter(|canvas| self.0.contains_key(&cell(canvas)))
+            .count();
+        // Vacated cells are cleared first: a new session can place its canvases across them.
+        if kept != self.0.len() {
+            let occupied: HashSet<_> = canvases.iter().map(cell).collect();
+            for (vacated, rgba8) in self.0.extract_if(|held, _| !occupied.contains(held)) {
+                write(vacated, &vec![0; rgba8.len()]);
             }
         }
-        if self.0.len() != canvases.len() {
-            let occupied: HashSet<_> = canvases.iter().map(|canvas| canvas.origin).collect();
-            for (_, vacated) in self.0.extract_if(|origin, _| !occupied.contains(origin)) {
-                write(&vacated, &vec![0; vacated.rgba8.len()]);
+        for canvas in canvases {
+            let held = self.0.insert(cell(canvas), Arc::clone(&canvas.rgba8));
+            if held.is_none_or(|held| !Arc::ptr_eq(&held, &canvas.rgba8)) {
+                write(cell(canvas), &canvas.rgba8);
             }
         }
     }

@@ -98,6 +98,26 @@ impl Fixture {
         self.record(rect, painted);
     }
 
+    /// Keeps enough signs in use, without drawing, to put two on a second page.
+    fn fill_signs(&mut self, first_key: u64) {
+        for _ in 0..8 {
+            for key in first_key..first_key + TEXT_SLOT_COUNT as u64 + 2 {
+                self.sign(key);
+            }
+            self.update();
+        }
+    }
+
+    /// Keeps enough maps in use, without drawing, to put two on a second page.
+    fn fill_maps(&mut self, first_key: u64) {
+        for _ in 0..2 {
+            for key in first_key..first_key + 18 {
+                self.map(key);
+            }
+            self.update();
+        }
+    }
+
     /// Ends the scene's frame without the renderer seeing it.
     fn update(&mut self) {
         self.scene.update(SceneClock::default(), &[], &[]);
@@ -324,6 +344,30 @@ fn the_atlas_shows_every_painted_canvas_after_each_kind_of_change() {
         fixture.draw();
         fixture.assert_shown("the first signs of a session");
     }
+}
+
+/// Two sessions with equal artwork and atlas size place sign and map pages at the same rows when
+/// their pools grew in a different order.
+#[test]
+fn a_session_with_swapped_sign_and_map_pages_replaces_every_old_texel() {
+    let Some(mut fixture) = Fixture::new() else {
+        return;
+    };
+    fixture.fill_maps(0);
+    fixture.fill_signs(0);
+    fixture.draw();
+    fixture.assert_shown("the map page grew first");
+    let size = fixture.scene.atlas().unwrap().size();
+
+    fixture
+        .scene
+        .install_assets(&artwork(MIN_DYNAMIC_ATLAS_WIDTH, 64, 90));
+    fixture.painted.clear();
+    fixture.fill_signs(1_000);
+    fixture.fill_maps(1_000);
+    fixture.draw();
+    assert_eq!(fixture.scene.atlas().unwrap().size(), size);
+    fixture.assert_shown("the sign page grew first");
 }
 
 #[test]
