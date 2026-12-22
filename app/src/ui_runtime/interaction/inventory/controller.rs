@@ -151,6 +151,7 @@ pub(crate) fn drive_container(
     let opened_by_controller = runtime.input_mode() == InputMode::GamePad;
     let frame = presentation.engine_container_frame();
     let state = runtime.screen_state_mut();
+    let controller_had_screen = state.controller.position().is_some();
     let first_frame = state
         .controller
         .observe_mouse(window.cursor_position().map(|at| at.to_array()));
@@ -159,11 +160,16 @@ pub(crate) fn drive_container(
         input.steer = [0.0; 2];
         input.scroll = 0.0;
     }
-    if mouse.get_just_pressed().next().is_some() {
-        state.controller.yield_to_click();
+    let clicked = mouse.get_just_pressed().next().is_some();
+    if clicked {
+        state.controller.yield_to_mouse();
         input = input.releases();
     }
-    if input.points() || (first_frame && opened_by_controller) {
+    // The mouse does not carry on a drag that a held button began elsewhere.
+    if controller_had_screen && state.controller.position().is_none() {
+        state.pointer.reset();
+    }
+    if input.points() || (first_frame && opened_by_controller && !clicked) {
         state.controller.take(start);
     }
     let steered = state.controller.steer(frame, screen, input.steer, seconds);

@@ -1522,7 +1522,8 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   vanilla's speed and response and settles it on the control under it, a flick or the D-pad steps
   between controls, and the right stick scrolls. A takes or places a stack, X half or one, Y moves
   it to the other section, and LB and RB change the item tab. The sensitivity option, LT and RT,
-  on-screen text entry and mod overlays have no controller path yet. Unverified against
+  on-screen text entry and mod overlays have no controller path yet, and the fallback screens shown
+  when the UI pack cannot be drawn take only the free cursor and A, X and Y. Unverified against
   vanilla: the stick deadzone, where the cursor starts, how it is layered and splitting by holding
   A. No physical controller or side-by-side capture has been compared.
   Signs, command blocks, server forms, data-driven forms, emotes, mob effects, chat and inventories take keyboard

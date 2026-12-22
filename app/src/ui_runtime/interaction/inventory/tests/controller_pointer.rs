@@ -150,8 +150,8 @@ impl Harness {
         self.release(button);
     }
 
-    /// Puts the controller's cursor inside the cell for `hit`.
-    fn aim(&mut self, hit: InventoryCellHit) {
+    /// A GUI point inside the cell for `hit`.
+    fn cell(&self, hit: InventoryCellHit) -> [f32; 2] {
         let presentation = &self.app.world().resource::<UiPresentationResource>().0;
         let screen = InventoryScreen::of_runtime(self.player(), self.runtime());
         let origin =
@@ -160,7 +160,23 @@ impl Harness {
             .into_iter()
             .find(|slot| slot.hit == hit)
             .unwrap_or_else(|| panic!("{screen:?} has no {hit:?}"));
-        self.aim_at([origin[0] + slot.pos[0] + 1.0, origin[1] + slot.pos[1] + 1.0]);
+        [origin[0] + slot.pos[0] + 1.0, origin[1] + slot.pos[1] + 1.0]
+    }
+
+    /// Puts the controller's cursor inside the cell for `hit`.
+    fn aim(&mut self, hit: InventoryCellHit) {
+        self.aim_at(self.cell(hit));
+    }
+
+    /// Moves the mouse inside the cell for `hit`.
+    fn move_mouse(&mut self, hit: InventoryCellHit) {
+        let view = &self.app.world().resource::<UiPresentationResource>().0;
+        let at = window_point(view, self.cell(hit));
+        self.app
+            .world_mut()
+            .get_mut::<Window>(self.window)
+            .unwrap()
+            .set_cursor_position(Some(at));
     }
 
     fn aim_at(&mut self, gui: [f32; 2]) {
@@ -409,6 +425,49 @@ fn a_mouse_click_wins_over_a_pushed_stick() {
             .position()
             .is_some()
     );
+}
+
+#[test]
+fn a_moved_mouse_wins_over_a_pushed_stick() {
+    let mut inventory = Harness::personal(8);
+    inventory.aim(InventoryCellHit::Player(1));
+    inventory
+        .pad()
+        .analog_mut()
+        .set(GamepadAxis::LeftStickX, 1.0);
+    inventory.frame();
+    inventory.move_mouse(InventoryCellHit::Player(2));
+    for _ in 0..2 {
+        inventory.frame();
+        let state = inventory.runtime().screen_state();
+        assert_eq!(state.controller.position(), None);
+    }
+}
+
+#[test]
+fn a_moved_mouse_does_not_carry_on_a_controller_drag() {
+    let mut inventory = Harness::personal(8);
+    inventory.aim(InventoryCellHit::Player(0));
+    inventory.tap(GamepadButton::South);
+    inventory.aim(InventoryCellHit::Player(1));
+    inventory.press(GamepadButton::South);
+    inventory.move_mouse(InventoryCellHit::Player(2));
+    inventory.frame();
+    inventory.release(GamepadButton::South);
+    assert_eq!((inventory.slot(1), inventory.slot(2)), (8, 0));
+}
+
+#[test]
+fn a_click_as_a_controller_opens_the_inventory_lands_on_the_mouse() {
+    let (mut app, window) = ordered::personal_app(8);
+    app.world_mut()
+        .resource_mut::<UiRuntimeResource>()
+        .set_input_mode(InputMode::GamePad);
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Left);
+    let inventory = Harness::new((app, window));
+    assert_eq!((inventory.held(), inventory.slot(0)), (8, 0));
 }
 
 #[test]

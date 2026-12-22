@@ -41,7 +41,7 @@ pub struct ControllerCursor {
     focus: ViewState,
     /// Where the mouse last was, in window-logical px, once the screen has been seen.
     mouse: Option<Option<[f32; 2]>>,
-    /// A mouse click took the screen while a stick was pushed.
+    /// The mouse took the screen while a stick was pushed.
     awaits_rest: bool,
 }
 
@@ -73,8 +73,8 @@ impl ControllerCursor {
         self.focus = ViewState::default();
     }
 
-    /// Gives the screen to a mouse click, until both sticks have been let go.
-    pub fn yield_to_click(&mut self) {
+    /// Gives the screen to the mouse, until both sticks have been let go.
+    pub fn yield_to_mouse(&mut self) {
         self.release();
         self.awaits_rest = true;
     }
@@ -92,7 +92,7 @@ impl ControllerCursor {
             return true;
         };
         if mouse.is_some() && mouse != last {
-            self.release();
+            self.yield_to_mouse();
         }
         false
     }
