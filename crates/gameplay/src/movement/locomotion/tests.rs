@@ -738,9 +738,13 @@ fn sprint_starts_swimming_and_continuation_survives_sprint_clear() {
 }
 
 #[test]
-fn a_swimmer_retains_its_horizontal_pose_until_standing_fits() {
+fn a_stranded_swimmer_crawls_until_standing_fits() {
     let mut tracker = ModeTracker {
         mode: MovementMode::Swimming,
+        poses: crate::movement::PoseFlags {
+            swimming: true,
+            ..Default::default()
+        },
         ..ModeTracker::default()
     };
     let observed = ModeObservation {
@@ -751,7 +755,7 @@ fn a_swimmer_retains_its_horizontal_pose_until_standing_fits() {
     let low = tracker
         .select(ModeIntent::default(), observed, &Ceiling(Some(1.0)))
         .unwrap();
-    assert_eq!(low.mode, MovementMode::Swimming);
+    assert_eq!(low.mode, MovementMode::Crawling);
     let open = tracker
         .select(ModeIntent::default(), observed, &Ceiling(None))
         .unwrap();
@@ -826,6 +830,10 @@ fn a_swim_starts_only_with_the_head_in_water() {
 
     let mut swimmer = ModeTracker {
         mode: MovementMode::Swimming,
+        poses: crate::movement::PoseFlags {
+            swimming: true,
+            ..Default::default()
+        },
         ..ModeTracker::default()
     };
     let choice = swimmer

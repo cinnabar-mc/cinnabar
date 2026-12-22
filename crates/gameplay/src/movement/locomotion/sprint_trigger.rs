@@ -350,7 +350,7 @@ mod tests {
     }
 
     /// The trigger reads only the move vector it is given; a crouch blocks a sprint by scaling
-    /// that vector first (`ModeTracker::intent_vector`), not through the sneak request here.
+    /// that vector first (`ModeTracker::pose_speed_factor`), not through the sneak request here.
     #[test]
     fn the_trigger_judges_the_given_vector_not_the_crouch_request() {
         let mut trigger = SprintTrigger::default();

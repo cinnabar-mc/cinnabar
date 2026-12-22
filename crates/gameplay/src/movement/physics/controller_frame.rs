@@ -133,13 +133,14 @@ impl ControllerFrame {
             modes.restore_controls(false, modes.sneaking());
         }
         let previous_modes = *modes;
-        // Live intent reads the sneak request before this tick's pose can force a crouch, while
-        // the retained input already carries that forced pose.
-        let intent_input = MovementInput {
-            sneaking: self.sneak_override.unwrap_or(self.requested_sneak),
-            ..*input
-        };
-        let [move_sideways, move_forward] = modes.intent_vector(intent_input, environment.in_water);
+        input.pose_speed_factor = Some(modes.pose_speed_factor(
+            self.sneak_override.unwrap_or(self.requested_sneak),
+            environment.in_water,
+        ));
+        let [move_sideways, move_forward] = input
+            .processed_controls()
+            .move_vector
+            .map(|axis| axis as f32);
         let mut observed = ModeObservation {
             feet: state.position,
             on_ground: state.on_ground,
@@ -171,6 +172,7 @@ impl ControllerFrame {
                 *modes = previous_modes;
                 super::super::locomotion::ModeChoice {
                     mode: modes.mode(),
+                    sneaking: self.requested_sneak || self.forced_sneak,
                     forced_sneak: self.forced_sneak,
                     sprinting: input.sprinting,
                     start_sprinting: false,
@@ -195,7 +197,9 @@ impl ControllerFrame {
         if self.flight_request.is_some() {
             state.clear_fall_distance();
         }
-        input.sneaking = self.sneak_override.unwrap_or(self.requested_sneak) || choice.forced_sneak;
+        input.sneaking = self
+            .sneak_override
+            .map_or(choice.sneaking, |sneaking| sneaking || choice.forced_sneak);
         if matches!(
             input.mode,
             sim::MovementMode::Crawling | sim::MovementMode::Riding

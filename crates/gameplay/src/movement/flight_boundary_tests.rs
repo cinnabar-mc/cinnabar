@@ -357,7 +357,7 @@ fn loaded_flight_reversals_authority_replay_and_input_release_keep_advancing() {
             let sample = physics.sample_at(100 + index).unwrap();
             assert_eq!(sample.move_vector, [0.0, forward]);
             assert_eq!(sample.jumping, jump);
-            assert_eq!(sample.sneaking, down);
+            assert!(!sample.sneaking);
             let mut admitted = Vec::new();
             super::super::flush_player_auth_inputs(
                 &mut ticker,

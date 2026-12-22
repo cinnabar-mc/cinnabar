@@ -329,9 +329,12 @@ impl SyncState {
         self.resize()
     }
 
-    /// Whether the accepted sneak bit requests a crouching walking size.
+    /// Whether the accepted sneak bit requests a crouching upright size.
     fn sneaking_pose(&self) -> bool {
-        self.previous_mode == sim::MovementMode::Walking && self.flags.sneaking.unwrap_or(false)
+        matches!(
+            self.previous_mode,
+            sim::MovementMode::Walking | sim::MovementMode::Flying
+        ) && self.flags.sneaking.unwrap_or(false)
     }
 
     /// A pose change replaces an explicit request; unchanged poses retain its dimensions.

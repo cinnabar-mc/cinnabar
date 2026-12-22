@@ -652,6 +652,9 @@ implementation.
 Fixed-tick movement and correction replay apply liquid sprint stops and sprint
 speed-modifier edges before travel; see [swimming triggers](docs/reference/swimming-trigger.md).
 Speed authority follows actor lifetimes and survives prediction resets.
+The held sneak control guards edges, sinks in water and slows the coming tick, while the
+crouch pose follows the space around the player and ends in flight. The matched retail
+comparison of these poses and their timing remains outstanding.
 Steering and ground speed follow the 1.26.70 client's float product order. A
 byte-for-byte input packet comparison with the retail client is still unverified.
 Incomplete: live strict-server acceptance of the surface-exit and wet-jump sprint stops.

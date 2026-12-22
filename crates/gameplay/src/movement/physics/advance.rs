@@ -68,6 +68,7 @@ impl LocalPhysicsController {
         }
         movement_speed.adopt_server_sprinting(Some(self.modes.sprinting()));
         let sneak_request = input.sneaking;
+        input.sneak_control = Some(sneak_request);
         input.descent_request = Some(input_requests::descent_request(
             context.input_mode,
             sneak_request,
@@ -158,9 +159,14 @@ impl LocalPhysicsController {
             let mut before_flight_action = None;
             let mut mode_error = None;
             let previous_modes = self.modes;
-            let [move_sideways, move_forward] = self
-                .modes
-                .intent_vector(input, self.last_environment.in_water);
+            input.pose_speed_factor = Some(
+                self.modes
+                    .pose_speed_factor(sneak_request, self.last_environment.in_water),
+            );
+            let [move_sideways, move_forward] = input
+                .processed_controls()
+                .move_vector
+                .map(|axis| axis as f32);
             let mut observed = ModeObservation {
                 feet: state.position,
                 on_ground: state.on_ground,
@@ -196,7 +202,7 @@ impl LocalPhysicsController {
                     input.sprinting = choice.sprinting;
                     start_sprinting = choice.start_sprinting;
                     input.glide_ascent = choice.glide_ascent;
-                    input.sneaking = sneak_request || choice.forced_sneak;
+                    input.sneaking = choice.sneaking;
                     forced_sneak = choice.forced_sneak;
                     flight_request = choice.flight_request;
                     if flight_request.is_some() {

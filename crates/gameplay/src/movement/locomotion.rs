@@ -14,6 +14,8 @@ const FLY_TRIGGER_TICKS: i32 = 7;
 /// Gliding ticks after which a fresh jump press ends the glide without Instabuild,
 /// and held jump makes an Instabuild glide climb.
 const GLIDE_CANCEL_TICKS: u32 = 11;
+/// Squared move vector below which a swimmer under a sneak-high ceiling crouches instead.
+const MIN_SWIM_INPUT_SQUARED: f32 = 0.499_999_97;
 
 /// What the local player is mounted on; only the steering-relevant classes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,6 +123,7 @@ pub(super) struct ModeObservation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ModeChoice {
     pub mode: MovementMode,
+    pub sneaking: bool,
     pub forced_sneak: bool,
     pub sprinting: bool,
     /// A local start runs before any stop on this tick.
@@ -129,6 +132,23 @@ pub(super) struct ModeChoice {
     pub flight_request: Option<bool>,
     /// Instabuild jump input pushes this tick's glide upward.
     pub glide_ascent: bool,
+}
+
+/// What the player asks of this tick's pose before the space around them is considered.
+#[derive(Debug, Clone, Copy)]
+struct PoseRequest {
+    swimming: bool,
+    sneak: bool,
+    /// Spinning, gliding and free movement ignore the space.
+    unconfined: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PoseChoice {
+    sneaking: bool,
+    forced_sneak: bool,
+    crawling: bool,
+    swimming: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -145,6 +165,9 @@ pub(super) struct ModeTracker {
     previous_jumping: bool,
     sprinting: bool,
     sneaking: bool,
+    /// Swift Sneak level the next move vector uses, sampled only while already sneaking or
+    /// crawling, so the first slowed tick keeps the plain factor.
+    pose_swift_sneak: u8,
     previous_feet: Option<Vec3>,
     sprint_trigger: sprint_trigger::SprintTrigger,
     /// Ticks left for a second jump press to toggle flight; decremented every tick.
@@ -270,22 +293,19 @@ impl ModeTracker {
         self.sprinting
     }
 
-    /// The move vector sprint intent reads, from the previous tick's pose. A sneak request or
-    /// a sneaking or crawling pose scales it, except while flying, swimming or in water, so
-    /// crouching blocks and stops a sprint. Swift Sneak raises the factor only once the pose
-    /// is active; a fresh request uses the plain sneak factor.
-    pub(super) fn intent_vector(&self, input: sim::MovementInput, in_water: bool) -> [f32; 2] {
-        let pose = self.sneaking || self.mode == MovementMode::Crawling;
-        let exempt = matches!(self.mode, MovementMode::Flying | MovementMode::Swimming) || in_water;
-        sim::MovementInput {
-            sneaking: (input.sneaking || pose) && !exempt,
-            mode: MovementMode::Walking,
-            swift_sneak: if pose { input.swift_sneak } else { 0 },
-            ..input
+    /// Move vector factor for the coming tick, which must be read before `select`.
+    ///
+    /// Vanilla slows the vector before it updates the pose, so the held control counts at once
+    /// but a finished crouch or crawl still slows one more tick.
+    pub(super) fn pose_speed_factor(&self, sneak_control: bool, in_water: bool) -> f32 {
+        let exempt = matches!(self.mode, MovementMode::Flying | MovementMode::Riding)
+            || self.poses.swimming
+            || in_water;
+        if !exempt && (sneak_control || self.sneaking || self.poses.crawling) {
+            sim::sneak_factor(self.pose_swift_sneak)
+        } else {
+            1.0
         }
-        .processed_controls()
-        .move_vector
-        .map(|axis| axis as f32)
     }
 
     pub(super) fn restore_controls(&mut self, sprinting: bool, sneaking: bool) {
@@ -334,6 +354,11 @@ impl ModeTracker {
         world: &(impl CollisionWorld + ?Sized),
     ) -> Result<ModeChoice, WorldQueryError> {
         let was_sprinting = self.sprinting;
+        self.pose_swift_sneak = if self.sneaking || self.poses.crawling {
+            intent.swift_sneak
+        } else {
+            0
+        };
         if intent.spectator {
             self.sprinting =
                 self.sprint_trigger
@@ -346,9 +371,10 @@ impl ModeTracker {
             self.fly_countdown = 0;
             self.fall_fly_ticks = 0;
             self.previous_feet = Some(observed.feet);
-            self.sneaking = observed.sneaking;
+            self.sneaking = false;
             return Ok(ModeChoice {
                 mode: self.mode,
+                sneaking: false,
                 forced_sneak: false,
                 sprinting: self.sprinting,
                 start_sprinting: self.sprinting && !was_sprinting,
@@ -386,6 +412,7 @@ impl ModeTracker {
             self.fall_fly_ticks = 0;
             return Ok(ModeChoice {
                 mode: MovementMode::Riding,
+                sneaking: false,
                 forced_sneak: false,
                 sprinting: false,
                 start_sprinting: false,
@@ -448,59 +475,40 @@ impl ModeTracker {
                 observed.jump_edge
             }
             && !feet_end_glide(world, observed.feet, intent.can_stand_on_snow)?;
-        let mut swimming = !flying
+        // Flight only keeps a swim from starting.
+        let swimming = (self.poses.swimming || !held_flight)
             && swimming_trigger::select(
-                if self.poses.swimming {
-                    MovementMode::Swimming
-                } else {
-                    self.mode
-                },
-                self.sneak_profile,
+                self.poses.swimming,
+                self.contact_height(),
                 intent,
                 observed,
                 world,
             )?;
-
-        let (fit_mode, forced_sneak) = if gliding
-            || observed.spinning
-            || intent.no_clip
-            || (flying && !self.poses.crawling)
-            || self.fits(world, observed.feet, MovementMode::Walking, false)?
-        {
-            // Vanilla's sneak trigger stops crawling during a spin and forces no sneak.
-            (MovementMode::Walking, false)
-        } else if self.fits(world, observed.feet, MovementMode::Walking, true)? {
-            (MovementMode::Walking, true)
-        } else if self.fits(world, observed.feet, MovementMode::Crawling, false)? {
-            // Low-space entry does not require an existing horizontal pose or sprint input.
-            let low_mode = if observed.in_water {
-                MovementMode::Swimming
-            } else {
-                MovementMode::Crawling
-            };
-            (low_mode, false)
-        } else if self.poses.crawling {
-            // With no pose fitting, vanilla's sneak trigger leaves the crawl flag as it is.
-            (MovementMode::Crawling, false)
-        } else {
-            (MovementMode::Walking, false)
-        };
-        swimming |= fit_mode == MovementMode::Swimming;
+        let pose = self.select_pose(
+            PoseRequest {
+                swimming,
+                sneak: observed.sneaking && !held_flight,
+                unconfined: observed.spinning || intent.no_clip || (self.poses.gliding && gliding),
+            },
+            observed,
+            world,
+        )?;
         let poses = super::PoseFlags {
             gliding,
-            swimming,
-            crawling: fit_mode == MovementMode::Crawling,
+            swimming: pose.swimming,
+            crawling: pose.crawling,
         };
         let mode = if flying {
             MovementMode::Flying
         } else if gliding {
             MovementMode::Gliding
-        } else if swimming {
+        } else if pose.swimming {
             MovementMode::Swimming
+        } else if pose.crawling {
+            MovementMode::Crawling
         } else {
-            fit_mode
+            MovementMode::Walking
         };
-        let forced_sneak = forced_sneak && mode == MovementMode::Walking;
         self.last_flight = intent.flight;
         self.last_ability_sequence = intent.ability_sequence;
         // Holding jump climbs instead once the glide has outlasted its cancel window.
@@ -516,7 +524,7 @@ impl ModeTracker {
         };
         self.poses = poses;
         self.mode = mode;
-        self.sneaking = observed.sneaking || forced_sneak;
+        self.sneaking = pose.sneaking;
         self.sprinting = sprinting
             && !liquid_stop
             && !matches!(mode, MovementMode::Crawling | MovementMode::Riding);
@@ -524,11 +532,71 @@ impl ModeTracker {
             (self.sprint_request_released || liquid_stop) && !self.sprinting;
         Ok(ModeChoice {
             mode,
-            forced_sneak,
+            sneaking: pose.sneaking,
+            forced_sneak: pose.forced_sneak,
             sprinting: self.sprinting,
             start_sprinting: sprinting && !was_sprinting,
             flight_request,
             glide_ascent,
+        })
+    }
+
+    /// Chooses the sneaking, crawling and swimming flags from the tallest pose that fits.
+    ///
+    /// A space too low to stand in forces a pose but never ends one that still fits, so the
+    /// sneak flag can outlive its control there.
+    fn select_pose(
+        &self,
+        request: PoseRequest,
+        observed: ModeObservation,
+        world: &(impl CollisionWorld + ?Sized),
+    ) -> Result<PoseChoice, WorldQueryError> {
+        let kept = PoseChoice {
+            sneaking: self.sneaking,
+            forced_sneak: false,
+            crawling: self.poses.crawling,
+            swimming: request.swimming,
+        };
+        let was_swimming = self.poses.swimming;
+        if request.unconfined || self.fits(world, observed.feet, MovementMode::Walking, false)? {
+            return Ok(PoseChoice {
+                sneaking: request.sneak,
+                crawling: false,
+                ..kept
+            });
+        }
+        if self.fits(world, observed.feet, MovementMode::Walking, true)? {
+            let forced = PoseChoice {
+                sneaking: true,
+                forced_sneak: true,
+                crawling: false,
+                ..kept
+            };
+            let speed_squared = observed.move_sideways * observed.move_sideways
+                + observed.move_forward * observed.move_forward;
+            return Ok(if self.poses.crawling || !was_swimming {
+                forced
+            } else if speed_squared < MIN_SWIM_INPUT_SQUARED {
+                PoseChoice {
+                    swimming: false,
+                    ..forced
+                }
+            } else {
+                kept
+            });
+        }
+        if !self.fits(world, observed.feet, MovementMode::Crawling, false)?
+            || (was_swimming && observed.in_water)
+        {
+            return Ok(PoseChoice {
+                sneaking: self.sneaking || request.sneak,
+                ..kept
+            });
+        }
+        Ok(PoseChoice {
+            crawling: !observed.in_water,
+            swimming: observed.in_water,
+            ..kept
         })
     }
 
