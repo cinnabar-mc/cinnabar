@@ -5,7 +5,7 @@ use crate::{
     BeaconTintCatalog, NetworkIdMode,
     block_presentation_state::{BlockPresentationStates, pinned_block_presentation_states},
     facts::{
-        BlockEntityFacts, BlockProperty, StateValue,
+        BlockEntityFacts, BlockEntityFactsPayload, BlockProperty, StateValue,
         block::RESERVED_BLOCK_NAME,
         connection::{links_as_unit_cube, pinned_links_as_unit_cube},
         liquid::{BlockLiquidFacts, pinned_facts},
@@ -115,6 +115,17 @@ fn pinned_block_entities_match_the_checked_registry_binding() {
             assert_eq!(pinned.get(id), backing);
         }
     }
+}
+
+#[test]
+fn pinned_block_entities_reject_a_table_stamped_for_another_protocol() {
+    let mut payload: BlockEntityFactsPayload =
+        serde_json::from_slice(include_bytes!("../../data/block-entities-v2259.json")).unwrap();
+    payload.protocol = 0;
+    assert_eq!(
+        BlockEntityFacts::bind_pinned(payload).unwrap_err(),
+        "block-entity table is for another protocol"
+    );
 }
 
 #[test]

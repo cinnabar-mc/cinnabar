@@ -163,13 +163,19 @@ impl BlockEntityFacts {
         FACTS.get_or_init(|| {
             serde_json::from_slice(include_bytes!("../../data/block-entities-v2259.json"))
                 .map_err(|e| e.to_string())
-                .and_then(|payload: BlockEntityFactsPayload| {
-                    let hash = crate::pinned_world_provenance().block_registry_sha256;
-                    payload.check_registry(&hash)?;
-                    Self::bind(payload, hash, crate::registry::pinned_block_identities())
-                })
+                .and_then(Self::bind_pinned)
                 .expect("valid generated block-entity facts; regenerate with registryc")
         })
+    }
+
+    /// Binds a table to the pinned registry, rejecting one stamped for another protocol.
+    pub(crate) fn bind_pinned(payload: BlockEntityFactsPayload) -> Result<Self, String> {
+        if payload.protocol != crate::active_content_registry_protocol() {
+            return Err("block-entity table is for another protocol".into());
+        }
+        let hash = crate::pinned_world_provenance().block_registry_sha256;
+        payload.check_registry(&hash)?;
+        Self::bind(payload, hash, crate::registry::pinned_block_identities())
     }
 
     /// Rejects another palette, invalid state identities, duplicate bindings or empty routes.
