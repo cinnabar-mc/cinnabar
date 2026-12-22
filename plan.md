@@ -669,7 +669,8 @@ climbing, scaffolding, flowing liquids, bouncing blocks, touch, gamepad, server 
 drag and bounciness attributes, a full session of matched input packets and the raw jump and
 sneak flags under a server input lock have no such comparison and stay unverified. Incomplete:
 the touch control that toggles flight height. Lava's pull on a submerged player whose gravity
-the server cleared is unverified.
+the server cleared is unverified. Movement speed attributes above 32 are ignored to keep
+collision queries bounded; vanilla's limit is not confirmed.
 Water currents use each block's material and the faces its shape closes, including stairs and
 shelves. Incomplete: a custom block's `minecraft:liquid_detection` component is not read, and
 `red_shrub` is assumed to let water past like other plants. Also unverified: the tick a crawl
