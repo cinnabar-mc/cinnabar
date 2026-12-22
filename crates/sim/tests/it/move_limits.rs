@@ -157,3 +157,36 @@ fn boxes_without_thickness_do_not_collide() {
     let output = tick(&Boxes::new(vec![pane]), start, Vec3::new(1.0, 0.0, 0.0));
     assert!(!output.collisions.x);
 }
+
+#[test]
+fn only_a_held_sneak_control_guards_an_edge() {
+    let floor = Aabb::new(Vec3::new(-8.0, 63.0, -8.0), Vec3::new(1.0, 64.0, 8.0));
+    let world = Boxes::new(vec![floor]);
+    for (mode, sneaking, sneak_control, guarded) in [
+        (MovementMode::Walking, true, Some(true), true),
+        (MovementMode::Walking, true, Some(false), false),
+        (MovementMode::Walking, false, Some(true), true),
+        (MovementMode::Crawling, false, Some(true), true),
+        (MovementMode::Flying, false, Some(true), true),
+        (MovementMode::Flying, false, Some(false), false),
+    ] {
+        let mut state = PlayerState::new(Vec3::new(0.9, 64.0, 0.5));
+        state.on_ground = true;
+        state.velocity.x = 0.6;
+        let input = MovementInput {
+            mode,
+            sneaking,
+            sneak_control,
+            ..MovementInput::default()
+        };
+        let output = Simulator::default()
+            .tick(&mut state, input, &world)
+            .unwrap();
+        assert_eq!(
+            output.position.x < 1.3,
+            guarded,
+            "{mode:?}, sneaking {sneaking}, control {sneak_control:?}: {:?}",
+            output.position
+        );
+    }
+}

@@ -28,14 +28,14 @@ use crate::{
     Aabb, CollisionWorld, Vec3,
     math::{minecraft_cos, minecraft_sin},
 };
-use collision::{clip_sneak_edge, resolve_motion};
+use collision::{guard_sneak_edge, resolve_motion};
 use environment::sample;
 
 pub use boat::{
     BoatBody, BoatBuoyancy, BoatFloat, BoatPaddles, BoatState, BoatTick, boat_paddle_power,
     tick_boat,
 };
-pub use controls::{ControlledTickResult, ProcessedControls};
+pub use controls::{ControlledTickResult, ProcessedControls, sneak_factor};
 pub use effects::{MovementEffects, VerticalPhysics};
 pub use environment::MAX_BLOCK_SAMPLES_PER_TICK;
 pub use input::MovementInput;
@@ -317,6 +317,12 @@ impl Simulator {
                 &mut sampled,
             )?,
         };
+        if sampled.movement.in_water
+            && !matches!(input.mode, MovementMode::Flying | MovementMode::Riding)
+            && (input.sneak_control() || input.fly_down_slow)
+        {
+            water::sink(&mut next.velocity.y);
+        }
         // Sneaking over a climbable block descends through it at a fixed speed,
         // even on a tick whose travel is suppressed.
         sampled.descend_through = scaffold.descends(&input);
@@ -434,9 +440,6 @@ impl Simulator {
             }
         }
         if sampled.movement.in_water || sampled.movement.in_lava {
-            if sampled.movement.in_water && input.sneaking {
-                water::sink(&mut next.velocity.y);
-            }
             next.velocity.y =
                 f64::from(next.velocity.y as f32 * (sampled.movement.vertical_speed_factor) as f32);
         }
@@ -449,30 +452,14 @@ impl Simulator {
         // The move, its auto-step and the sneak edge share one mover context.
         let view = scaffolding::ScaffoldingView::new(world, collision_box, sampled.descend_through)
             .with_powder_snow(next.fall_distance, input.can_stand_on_snow);
-        // Edge avoidance shortens only the move request; velocity keeps each
-        // unclipped axis and loses an axis only once its clip reaches zero.
-        if !input.no_clip
-            && input.sneaking
-            && input.mode != MovementMode::Crawling
-            && grounded_at_start
-        {
-            let (clipped, edge_identity) = clip_sneak_edge(
+        if input.sneak_control() && !input.no_clip && grounded_at_start {
+            guard_sneak_edge(
                 &view,
-                next.position,
-                next.velocity,
-                next.hitbox_height(input),
+                &mut next,
+                &mut retained_velocity,
+                height,
+                &mut identity,
             )?;
-            let mut retained = retained_velocity.unwrap_or(next.velocity);
-            for axis in [0, 2] {
-                if (clipped[axis] as f32).abs() <= COLLISION_EPSILON as f32 {
-                    retained[axis] = 0.0;
-                }
-            }
-            retained_velocity = Some(retained);
-            next.velocity = clipped;
-            if let Some(edge_identity) = edge_identity {
-                identity = identity.merge(&edge_identity)?;
-            }
         }
 
         let pre_collision_velocity = next.velocity;

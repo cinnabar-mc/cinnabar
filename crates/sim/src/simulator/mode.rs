@@ -66,12 +66,12 @@ impl SneakProfile {
 }
 
 impl MovementMode {
-    /// Collision height of this pose; sneaking only changes walking, by `profile`.
+    /// Collision height of this pose; sneaking lowers the upright poses, by `profile`.
     #[must_use]
     pub fn hitbox_height(self, sneaking: bool, profile: SneakProfile) -> f64 {
         match self {
             Self::Swimming | Self::Crawling | Self::Gliding => LOW_POSE_HEIGHT,
-            Self::Walking if sneaking => profile.height(),
+            Self::Walking | Self::Flying if sneaking => profile.height(),
             Self::Walking | Self::Flying | Self::Riding => PLAYER_HEIGHT,
         }
     }
@@ -103,7 +103,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn low_poses_share_one_height_and_sneak_only_shrinks_walking() {
+    fn low_poses_share_one_height_and_sneaking_lowers_the_upright_poses() {
         let current = SneakProfile::Current;
         assert_eq!(
             MovementMode::Swimming.hitbox_height(false, current),
@@ -127,7 +127,7 @@ mod tests {
         );
         assert_eq!(
             MovementMode::Flying.hitbox_height(true, current),
-            PLAYER_HEIGHT
+            f64::from(1.49_f32)
         );
     }
 

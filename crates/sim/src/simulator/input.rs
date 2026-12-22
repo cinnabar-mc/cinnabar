@@ -93,6 +93,14 @@ pub struct MovementInput {
     /// Swift Sneak level on the leggings, captured for this tick and replay.
     #[serde(default, skip_serializing_if = "is_zero_level")]
     pub swift_sneak: u8,
+    /// Whether the sneak control is held, whatever the pose: flight descends, water sinks and
+    /// edges are guarded by the control alone. `None` uses `sneaking`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sneak_control: Option<bool>,
+    /// Factor the preceding tick's pose applies to the move vector. `None` derives it from this
+    /// tick's `sneaking` and `mode`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pose_speed_factor: Option<f32>,
     /// The input mode's request to descend through a climbable block, as
     /// vanilla's descent action reads it; `None` uses `sneaking`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -123,6 +131,10 @@ pub struct MovementInput {
 }
 
 impl MovementInput {
+    pub(super) fn sneak_control(&self) -> bool {
+        self.sneak_control.unwrap_or(self.sneaking)
+    }
+
     /// Returns the item- and pose-adjusted controls used by the simulator for this input.
     #[must_use]
     pub fn processed_controls(self) -> super::ProcessedControls {

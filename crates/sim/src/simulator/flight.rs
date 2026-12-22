@@ -39,19 +39,20 @@ pub(super) fn apply_vertical_control(
     input: &MovementInput,
     move_vector: [f64; 2],
 ) {
-    if input.jumping && input.sneaking {
+    if input.jumping && input.sneak_control() {
         velocity.y = 0.0;
         return;
     }
     let mut previous = velocity.y as f32;
-    let idle = !(input.jumping || input.sneaking || input.fly_up_slow || input.fly_down_slow);
+    let idle =
+        !(input.jumping || input.sneak_control() || input.fly_up_slow || input.fly_down_slow);
     if hovering(move_vector) && input.creative_flight && idle {
         previous *= CREATIVE_HOVER_MODIFIER;
     }
     let acceleration = [
         (input.jumping, FLY_ASCEND),
         (input.fly_up_slow, FLY_ASCEND_SLOW),
-        (input.sneaking, FLY_DESCEND),
+        (input.sneak_control(), FLY_DESCEND),
         (input.fly_down_slow, FLY_DESCEND_SLOW),
     ]
     .into_iter()

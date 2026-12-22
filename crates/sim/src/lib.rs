@@ -30,7 +30,8 @@ pub use simulator::{
     NORMAL_GRAVITY, PlayerState, ProcessedControls, RiptideLaunch, SNEAKING_HEIGHT_CHANGE_VERSION,
     SPRINT_SPEED_MULTIPLIER, SimulationError, Simulator, SneakProfile, TickResult, VerticalPhysics,
     boat_paddle_power, descends_through_block, mover_collision_boxes_with_provenance, pose_fits,
-    sample_actor_liquid_submersion, sample_liquid_submersion, sample_water_head, tick_boat,
+    sample_actor_liquid_submersion, sample_liquid_submersion, sample_water_head, sneak_factor,
+    tick_boat,
 };
 
 pub use world::{

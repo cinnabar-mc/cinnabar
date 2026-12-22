@@ -200,8 +200,34 @@ pub(super) fn has_collision(
     })
 }
 
+/// Keeps a grounded player from walking off an edge.
+///
+/// Only the move request shrinks. The retained velocity keeps each axis until its clip
+/// reaches zero.
+pub(super) fn guard_sneak_edge(
+    world: &impl CollisionWorld,
+    next: &mut super::PlayerState,
+    retained_velocity: &mut Option<Vec3>,
+    height: f64,
+    identity: &mut WorldCollisionIdentity,
+) -> Result<(), WorldQueryError> {
+    let (clipped, edge_identity) = clip_sneak_edge(world, next.position, next.velocity, height)?;
+    let mut retained = retained_velocity.unwrap_or(next.velocity);
+    for axis in [0, 2] {
+        if (clipped[axis] as f32).abs() <= COLLISION_EPSILON as f32 {
+            retained[axis] = 0.0;
+        }
+    }
+    *retained_velocity = Some(retained);
+    next.velocity = clipped;
+    if let Some(edge_identity) = edge_identity {
+        *identity = identity.merge(&edge_identity)?;
+    }
+    Ok(())
+}
+
 /// Shortens the horizontal move request until the current pose's box keeps support within a step below.
-pub(super) fn clip_sneak_edge(
+fn clip_sneak_edge(
     world: &impl CollisionWorld,
     position: Vec3,
     velocity: Vec3,

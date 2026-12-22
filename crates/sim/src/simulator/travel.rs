@@ -9,8 +9,11 @@ use crate::{
 
 use super::{
     AxisCollisions, ControlledTickResult, MovementInput, MovementMode, NORMAL_GRAVITY, PlayerState,
-    SimulationError, TickResult, apply_relative_movement, collision::resolve_motion, controls,
-    effects, environment::SampledEnvironment, scaffolding::ScaffoldingView,
+    SimulationError, TickResult, apply_relative_movement,
+    collision::{guard_sneak_edge, resolve_motion},
+    controls, effects,
+    environment::SampledEnvironment,
+    scaffolding::ScaffoldingView,
 };
 
 // Vanilla glide coefficients, applied in f32 in the order of `glide_velocity`.
@@ -173,9 +176,6 @@ pub(super) fn tick_mode(
                 &input,
                 attach.map(|sample| sample.value),
             );
-            if input.sneaking {
-                super::water::sink(&mut next.velocity.y);
-            }
         }
         MovementMode::Gliding => {
             // A slow glide keeps the fall distance at one block.
@@ -192,8 +192,17 @@ pub(super) fn tick_mode(
     let view = ScaffoldingView::new(world, collision_box, sampled.descend_through)
         .with_powder_snow(next.fall_distance, input.can_stand_on_snow);
     let stuck = super::inside::stuck_multiplier(&sampled, &input);
-    let retained_velocity =
+    let mut retained_velocity =
         super::move_limits::limit_request(&mut next.velocity, stuck, input.no_clip);
+    if input.sneak_control() && !input.no_clip && grounded_at_start {
+        guard_sneak_edge(
+            &view,
+            &mut next,
+            &mut retained_velocity,
+            height,
+            &mut identity,
+        )?;
+    }
     next.requested_movement = next.velocity;
     let motion = resolve_motion(
         &view,
