@@ -10,14 +10,18 @@ use super::{
         Program, Queries, Rng, V_EMITTER_AGE, V_EMITTER_LIFETIME, V_EMITTER_RANDOM, V_PARTICLE_AGE,
         V_PARTICLE_LIFETIME, V_PARTICLE_RANDOM,
     },
-    particle::Particle,
+    particle::{Particle, offset_exact},
 };
 
 mod events;
 mod manual;
 
+pub(super) use events::EventSource;
+
 #[cfg(test)]
 mod lifetime_tests;
+#[cfg(test)]
+mod placement_tests;
 
 /// Pixels for one dynamic terrain tile.
 #[derive(Clone, Debug)]
@@ -34,6 +38,8 @@ pub struct SpawnRequest {
     /// A compiled native route; server-authored effects retain their named path.
     pub native_effect: Option<assets::facts::ParticleEffect>,
     pub position: [f32; 3],
+    /// What 32-bit rounding took from `position`, for drawing only.
+    pub position_remainder: [f32; 3],
     /// Independent uniform offsets around the emitter origin, sampled once at creation.
     pub position_spread: [f32; 3],
     /// Emitter x, y, z axes in world space; identity when absent.
@@ -77,6 +83,8 @@ pub struct Emitter {
     pub def: Arc<EffectDef>,
     pub texture: Placement,
     pub pos: [f32; 3],
+    /// What 32-bit rounding took from `pos`; the particles are placed around their sum.
+    pub remainder: [f32; 3],
     pub basis: [[f32; 3]; 3],
     pub age: f32,
     pub vars: Vec<f32>,
@@ -167,6 +175,7 @@ impl Emitter {
             def,
             texture,
             pos,
+            remainder: request.position_remainder,
             basis: request
                 .basis
                 .unwrap_or([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]),
@@ -346,27 +355,28 @@ impl Emitter {
             ),
             None => (0.0, 0.0),
         };
-        let pos = if def.emitter.local_position {
-            offset
+        let (pos, remainder) = if def.emitter.local_position {
+            (offset, [0.0; 3])
         } else {
-            std::array::from_fn(|i| self.pos[i] + offset[i])
+            offset_exact(self.pos, self.remainder, offset)
         };
         let mut particle = Particle::new(pos, velocity, lifetime, vars);
+        particle.remainder = remainder;
         particle.rotation = rotation;
         particle.rotation_rate = rotation_rate;
         if let Some(plane) = def.particle.kill_plane {
-            let rel: [f32; 3] = if def.emitter.local_position {
-                pos
-            } else {
-                std::array::from_fn(|i| pos[i] - self.pos[i])
-            };
             particle.plane_side =
-                plane[0] * rel[0] + plane[1] * rel[1] + plane[2] * rel[2] + plane[3];
+                plane[0] * offset[0] + plane[1] * offset[1] + plane[2] * offset[2] + plane[3];
         }
         self.particles.push_back(particle);
-        let world_pos = self.world_position(self.particles.len() - 1);
+        let (position, remainder) = self.world_position(self.particles.len() - 1);
+        let source = EventSource {
+            position,
+            remainder,
+            velocity,
+        };
         for (index, event) in def.particle.creation_events.iter().enumerate() {
-            if !self.run_event(event, world_pos, velocity, output) {
+            if !self.run_event(event, source, output) {
                 output
                     .budget
                     .skip_work(def.particle.creation_events.len() - index - 1);
@@ -375,14 +385,22 @@ impl Emitter {
         }
     }
 
-    pub fn world_position(&self, index: usize) -> [f32; 3] {
-        let p = self.particles[index].pos;
+    /// A particle's world position and what 32-bit rounding took from it.
+    pub fn world_position(&self, index: usize) -> ([f32; 3], [f32; 3]) {
+        let particle = &self.particles[index];
         if self.def.emitter.local_position {
-            let rotated = transform(&self.basis, p);
-            std::array::from_fn(|i| self.pos[i] + rotated[i])
+            let offset = transform(&self.basis, particle.pos);
+            offset_exact(self.pos, self.remainder, offset)
         } else {
-            p
+            (particle.pos, particle.remainder)
         }
+    }
+
+    /// Moves the emitter to `position`, from which 32-bit rounding took `remainder`.
+    pub(super) fn place(&mut self, position: [f32; 3], remainder: [f32; 3], basis: [[f32; 3]; 3]) {
+        self.pos = position;
+        self.remainder = remainder;
+        self.basis = basis;
     }
 
     fn sample_shape(&mut self, vars: &mut Vec<f32>) -> ([f32; 3], [f32; 3]) {

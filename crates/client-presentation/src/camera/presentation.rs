@@ -8,6 +8,7 @@ use bevy::prelude::{
     EulerRot, Mat4, Quat, Query, Res, ResMut, Resource, Time, Transform, Vec3, With,
 };
 use render_model::hand_sway::HandSwaySpring;
+use render_scene::CameraPositionRemainder;
 use semantic_input::{Action, PerspectiveMode};
 use session_scope::SessionScoped;
 
@@ -393,6 +394,13 @@ fn effect_hides_sky(
         && effect.visible_at_tick(now_tick)
 }
 
+/// The player camera's pose and projection as [`apply_camera_presentation`] composes them.
+pub type PresentedCamera = (
+    &'static mut Transform,
+    &'static mut CameraPositionRemainder,
+    Option<&'static mut bevy::prelude::Projection>,
+);
+
 /// Composes camera motion while portal distortion stays in the projection.
 #[allow(clippy::too_many_arguments)]
 pub fn apply_camera_presentation(
@@ -405,9 +413,9 @@ pub fn apply_camera_presentation(
     client_world: Option<crate::observations::WorldObservation<'_>>,
     collisions: Option<&dyn crate::observations::CollisionLookup>,
     mut server: ResMut<ServerCameraView>,
-    mut cameras: Query<(&mut Transform, Option<&mut bevy::prelude::Projection>), With<FlyCamera>>,
+    mut cameras: Query<PresentedCamera, With<FlyCamera>>,
 ) {
-    let Ok((mut transform, projection)) = cameras.single_mut() else {
+    let Ok((mut transform, mut remainder, projection)) = cameras.single_mut() else {
         return;
     };
     let dt = time.delta_secs();
@@ -448,6 +456,10 @@ pub fn apply_camera_presentation(
 
     let override_pose = server.pose_override(&context);
     let mut pose = override_pose.unwrap_or(base);
+    let base_remainder = match override_pose {
+        Some(_) => Vec3::ZERO,
+        None => remainder.at(base.translation),
+    };
     if let (Some(stream), Some(collisions)) = (stream, collisions) {
         let world = sim::PaletteWorld::new(
             stream.collision_store(),
@@ -484,16 +496,19 @@ pub fn apply_camera_presentation(
         }
     }
 
+    let mut exact = pose.translation.as_dvec3() + base_remainder.as_dvec3();
     let shake = server.shake_offset();
     if settings.feel().camera_shake
         && (shake.translation != Vec3::ZERO || shake.rotation_radians.is_some())
     {
+        exact += shake.translation.as_dvec3();
         shake.apply(&mut pose);
         changed = true;
     }
 
     if changed && pose.translation.is_finite() && pose.rotation.is_finite() {
         *transform = pose;
+        *remainder = CameraPositionRemainder::new(exact, pose.translation);
     }
 }
 
@@ -549,7 +564,7 @@ mod tests {
         view: Res<LocalViewPose>,
         clock: Res<crate::environment::WorldClock>,
         server: ResMut<ServerCameraView>,
-        cameras: Query<(&mut Transform, Option<&mut bevy::prelude::Projection>), With<FlyCamera>>,
+        cameras: Query<PresentedCamera, With<FlyCamera>>,
     ) {
         apply_camera_presentation(
             time,

@@ -153,13 +153,12 @@ fn raster_chart(
         plane,
         material,
         actor_raster::RasterScene {
-            clip_from_world: clip,
+            view: &gpu_snapshot::view(clip, Vec3::ZERO),
             world_from_actor: [
                 [1.0, 0.0, 0.0, 0.0],
                 [0.0, 1.0, 0.0, 0.0],
                 [0.0, 0.0, 1.0, 0.0],
             ],
-            camera_position: Vec3::ZERO,
             texture_size: [CHART_TEXTURE_SIDE; 2],
             texels,
         },

@@ -66,6 +66,7 @@ fn same_presentation(left: &ActorRigPresentation, right: &ActorRigPresentation) 
         culling_bounds,
         input,
         world_from_actor,
+        position_remainder,
         texture_layer,
         route,
         tint,
@@ -95,6 +96,7 @@ fn same_presentation(left: &ActorRigPresentation, right: &ActorRigPresentation) 
         && *material == other.material
         && *culling_bounds == other.culling_bounds
         && *world_from_actor == other.world_from_actor
+        && *position_remainder == other.position_remainder
         && *texture_layer == other.texture_layer
         && *route == other.route
         && *tint == other.tint

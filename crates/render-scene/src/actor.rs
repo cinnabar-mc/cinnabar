@@ -523,6 +523,7 @@ impl ActorRenderScene {
                     [0.0, 1.0, 0.0, pose.position[1]],
                     [-sine, 0.0, cosine, pose.position[2]],
                 ],
+                position_remainder: [0.0; 3],
                 texture_layer: skin_layer,
                 route: ActorRigRoute::Diagnostic,
                 tint: 0,

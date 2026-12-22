@@ -844,6 +844,8 @@ fn particle_keys_cannot_replace_later_retained_draws_and_expire_with_the_phase()
     assert_eq!(phases[&view].items[&reserved].draw_function, other);
 }
 
+#[path = "depth_tests.rs"]
+mod depth_tests;
 #[path = "storage_tests.rs"]
 mod storage_tests;
 

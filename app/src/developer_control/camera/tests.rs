@@ -237,7 +237,10 @@ fn scripted_pose_survives_late_actor_camera_effects() {
         hand: ResMut<FirstPersonHandMotion>,
         shake: ResMut<actor_effects::PresentedDamageShake>,
         server: Res<ServerCameraView>,
-        cameras: Query<&mut Transform, With<FlyCamera>>,
+        cameras: Query<
+            (&mut Transform, &mut render_scene::CameraPositionRemainder),
+            With<FlyCamera>,
+        >,
     ) {
         actor_effects::apply_actor_damage_camera_rotation(
             settings, hand, shake, None, None, server, None, 0.0, 0.0, cameras,

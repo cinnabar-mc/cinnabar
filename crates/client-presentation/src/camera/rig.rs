@@ -10,6 +10,67 @@ use sim::{CollisionWorld, LenientSkipCounts, Vec3 as SimVec3};
 
 use super::{CameraRig, THIRD_PERSON_COLLISION_RADIUS_BLOCKS, THIRD_PERSON_RADIUS_BLOCKS};
 
+/// A camera held at `offset` from its subject. Adding the two rounds to 32 bits, which is coarse far
+/// from the origin, so the offset stays apart until the camera is placed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CameraBoom {
+    pub offset: Vec3,
+    pub rotation: Quat,
+}
+
+impl CameraBoom {
+    /// Computes preset placement before the collision stage shortens the boom.
+    #[must_use]
+    pub fn perspective(subject_rotation: Quat, perspective: PerspectiveMode) -> Self {
+        let forward = subject_rotation * Vec3::NEG_Z;
+        match perspective {
+            PerspectiveMode::FirstPerson => Self {
+                offset: Vec3::ZERO,
+                rotation: subject_rotation,
+            },
+            PerspectiveMode::ThirdPersonBack => Self {
+                offset: -forward * THIRD_PERSON_RADIUS_BLOCKS,
+                rotation: subject_rotation,
+            },
+            // Vanilla reverse orbit retains the full player look vector;
+            // looking at the player keeps global Y as up.
+            PerspectiveMode::ThirdPersonFront => Self {
+                offset: forward * THIRD_PERSON_RADIUS_BLOCKS,
+                rotation: Transform::IDENTITY.looking_to(-forward, Vec3::Y).rotation,
+            },
+        }
+    }
+
+    /// The rig's boom from the eye, keeping the eye's look direction.
+    #[must_use]
+    pub fn rig(subject_rotation: Quat, rig: CameraRig) -> Self {
+        Self {
+            offset: subject_rotation * rig.offset,
+            rotation: subject_rotation,
+        }
+    }
+
+    /// The boom from `subject_translation` as far as collision lets it reach.
+    #[must_use]
+    pub fn clipped(mut self, subject_translation: Vec3, world: &impl CollisionWorld) -> Self {
+        if self.offset != Vec3::ZERO
+            && let Some(offset) = sweep_boom(subject_translation, self.offset, world)
+        {
+            self.offset = offset;
+        }
+        self
+    }
+
+    #[must_use]
+    pub fn pose(self, subject_translation: Vec3) -> Transform {
+        Transform {
+            translation: subject_translation + self.offset,
+            rotation: self.rotation,
+            ..default()
+        }
+    }
+}
+
 /// Computes preset placement before the collision stage shortens its boom.
 #[must_use]
 pub fn perspective_pose(
@@ -17,28 +78,7 @@ pub fn perspective_pose(
     subject_rotation: Quat,
     perspective: PerspectiveMode,
 ) -> Transform {
-    let forward = subject_rotation * Vec3::NEG_Z;
-    match perspective {
-        PerspectiveMode::FirstPerson => Transform {
-            translation: subject_translation,
-            rotation: subject_rotation,
-            ..default()
-        },
-        PerspectiveMode::ThirdPersonBack => {
-            let translation = subject_translation - forward * THIRD_PERSON_RADIUS_BLOCKS;
-            Transform {
-                translation,
-                rotation: subject_rotation,
-                ..default()
-            }
-        }
-        PerspectiveMode::ThirdPersonFront => {
-            // Vanilla reverse orbit retains the full player look vector;
-            // looking at the player keeps global Y as up.
-            let translation = subject_translation + forward * THIRD_PERSON_RADIUS_BLOCKS;
-            Transform::from_translation(translation).looking_at(subject_translation, Vec3::Y)
-        }
-    }
+    CameraBoom::perspective(subject_rotation, perspective).pose(subject_translation)
 }
 
 /// Traces eight corner rays along the third-person boom, skipping unreadable cells.
@@ -50,21 +90,15 @@ pub fn collision_safe_perspective_pose(
     perspective: PerspectiveMode,
     world: &impl CollisionWorld,
 ) -> Transform {
-    let pose = perspective_pose(subject_translation, subject_rotation, perspective);
-    if perspective == PerspectiveMode::FirstPerson {
-        return pose;
-    }
-    sweep_boom(subject_translation, pose, world)
+    CameraBoom::perspective(subject_rotation, perspective)
+        .clipped(subject_translation, world)
+        .pose(subject_translation)
 }
 
 /// The rig's boom from the eye, keeping the eye's look direction.
 #[must_use]
 pub fn rig_pose(subject_translation: Vec3, subject_rotation: Quat, rig: CameraRig) -> Transform {
-    Transform {
-        translation: subject_translation + subject_rotation * rig.offset,
-        rotation: subject_rotation,
-        ..default()
-    }
+    CameraBoom::rig(subject_rotation, rig).pose(subject_translation)
 }
 
 /// Shortens a rig boom against collision exactly like the third-person boom.
@@ -75,20 +109,18 @@ pub fn collision_safe_rig_pose(
     rig: CameraRig,
     world: &impl CollisionWorld,
 ) -> Transform {
-    sweep_boom(
-        subject_translation,
-        rig_pose(subject_translation, subject_rotation, rig),
-        world,
-    )
+    CameraBoom::rig(subject_rotation, rig)
+        .clipped(subject_translation, world)
+        .pose(subject_translation)
 }
 
-/// Clips eight corner rays along the boom, walking only the cells each ray crosses.
+/// Clips eight corner rays along the boom `delta`, walking only the cells each ray crosses. Returns
+/// the shorter boom when one of them hits.
 pub(super) fn sweep_boom(
     subject_translation: Vec3,
-    mut pose: Transform,
+    delta: Vec3,
     world: &impl CollisionWorld,
-) -> Transform {
-    let delta = pose.translation - subject_translation;
+) -> Option<Vec3> {
     let origin = SimVec3::new(
         f64::from(subject_translation.x),
         f64::from(subject_translation.y),
@@ -121,12 +153,10 @@ pub(super) fn sweep_boom(
                 safe_distance.min((hit.length_squared().sqrt() - near_clip).max(near_clip));
         }
     }
-    if safe_distance < distance {
-        pose.translation =
-            subject_translation + delta.normalize_or_zero() * safe_distance.max(0.25) as f32;
-    }
-    record_boom_telemetry(pose.translation.distance(subject_translation), skipped);
-    pose
+    let shortened = (safe_distance < distance)
+        .then(|| delta.normalize_or_zero() * safe_distance.max(0.25) as f32);
+    record_boom_telemetry(shortened.unwrap_or(delta).length(), skipped);
+    shortened
 }
 
 /// Logs only changes to the resolved radius bucket or skip tally.

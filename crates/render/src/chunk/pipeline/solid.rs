@@ -5,16 +5,15 @@ use bevy::ecs::query::Has;
 use crate::chunk::*;
 
 /// Eye for whole-direction culling, or `None` to keep every direction: the view is not an
-/// unmirrored perspective with its eye at the view origin, or Enhanced may displace geometry.
+/// unmirrored perspective, or Enhanced may displace geometry. The projection may place the eye
+/// beside the view origin, as it does for a camera drawn from its exact position.
 pub(in crate::chunk) fn solid_cull_camera(
     view: &ExtractedView,
     enhanced: bool,
 ) -> Option<[f64; 3]> {
     let projection = view.clip_from_view;
-    let perspective = projection.x_axis.w == 0.0
-        && projection.y_axis.w == 0.0
-        && projection.z_axis.w != 0.0
-        && projection.w_axis.w == 0.0;
+    let perspective =
+        projection.x_axis.w == 0.0 && projection.y_axis.w == 0.0 && projection.z_axis.w != 0.0;
     // Mirroring flips which side of a face rasterises as front.
     let unmirrored = projection.determinant() > 0.0
         && view.world_from_view.affine().matrix3.determinant() > 0.0
@@ -22,7 +21,11 @@ pub(in crate::chunk) fn solid_cull_camera(
     if enhanced || view.clip_from_world.is_some() || !perspective || !unmirrored {
         return None;
     }
-    Some(view.world_from_view.translation().as_dvec3().to_array())
+    let offset = crate::world_projection::projection_eye(projection)?;
+    let world_from_view = view.world_from_view.affine();
+    let exact =
+        world_from_view.translation.as_dvec3() + (world_from_view.matrix3 * offset).as_dvec3();
+    Some(exact.to_array())
 }
 
 pub(in crate::chunk) struct ChunkSolidIndirectBatch {
@@ -255,6 +258,21 @@ mod tests {
         let mut explicit = view(perspective(), pose);
         explicit.clip_from_world = Some(perspective());
         assert_eq!(solid_cull_camera(&explicit, false), None);
+    }
+
+    /// A camera drawn from beside its 32-bit position still culls, and from the eye it draws from:
+    /// a face between the two would otherwise vanish or cost a draw.
+    #[test]
+    fn an_offset_eye_culls_from_where_it_draws() {
+        let pose = Transform::from_xyz(40.5, 70.25, -3.0).looking_to(Vec3::NEG_X, Vec3::Y);
+        let offset = Vec3::new(0.004, -0.002, 0.006);
+        let shifted = perspective() * Mat4::from_translation(-(pose.rotation.inverse() * offset));
+        let eye = solid_cull_camera(&view(shifted, pose), false).expect("still a perspective");
+        let expected = pose.translation.as_dvec3() + offset.as_dvec3();
+        assert!(
+            bevy::math::DVec3::from_array(eye).abs_diff_eq(expected, 1e-6),
+            "{eye:?} instead of {expected:?}"
+        );
     }
 
     fn allocation(layout: CubeQuadLayout) -> GpuChunkAllocation {

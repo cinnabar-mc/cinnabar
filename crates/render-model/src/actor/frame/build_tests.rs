@@ -93,6 +93,7 @@ fn submission(
             [0.0, 1.0, 0.0, 64.0],
             [0.0, 0.0, 1.0, layer as f32],
         ],
+        position_remainder: [0.0; 3],
         texture_layer: u32::from(layer),
         route: ActorRigRoute::Compiled,
         tint: 0,
@@ -289,6 +290,7 @@ fn reference(
         let instance_index = instances.len() as u32;
         instances.push(ActorGpuInstance {
             world_from_actor: submission.world_from_actor,
+            position_remainder: submission.position_remainder,
             previous_bone_base,
             current_bone_base,
             geometry_id: geometry_index,

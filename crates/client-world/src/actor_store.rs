@@ -262,6 +262,24 @@ impl ActorSnapshot {
             .then_some(Presented::new(position))
     }
 
+    /// What 32-bit rounding took horizontally from [`Self::interpolated_position`] at the same
+    /// fraction, for drawing only. Heights stay small enough not to need it.
+    #[must_use]
+    pub fn interpolated_position_remainder(&self, alpha: f32) -> [f32; 3] {
+        let remainder = |axis: usize| {
+            let from = self.previous_pose.position[axis];
+            let to = self.position[axis];
+            let exact = f64::from(from) + (f64::from(to) - f64::from(from)) * f64::from(alpha);
+            (exact - f64::from(from + (to - from) * alpha)) as f32
+        };
+        let position = [remainder(0), 0.0, remainder(2)];
+        if position.iter().all(|value| value.is_finite()) {
+            position
+        } else {
+            [0.0; 3]
+        }
+    }
+
     fn current_pose(&self) -> ActorPose {
         ActorPose {
             y_origin: self.status.movement_interpolation.current_y_origin,

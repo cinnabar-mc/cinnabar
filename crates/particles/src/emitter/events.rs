@@ -3,7 +3,19 @@
 use std::sync::Arc;
 
 use super::{Emitter, MAX_SPAWN_DEPTH, Outputs, ParticleSound, SpawnRequest};
-use crate::def::{EventNode, SpawnKind};
+use crate::{
+    def::{EventNode, SpawnKind},
+    particle::span_exact,
+};
+
+/// The particle that fired an event: where it was and how fast it moved.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct EventSource {
+    pub position: [f32; 3],
+    /// What 32-bit rounding took from `position`; spawned effects start at their sum.
+    pub remainder: [f32; 3],
+    pub velocity: [f32; 3],
+}
 
 impl Outputs {
     /// Supplies a small allowance to exercise admission without large authored fixtures.
@@ -35,13 +47,7 @@ impl Outputs {
 
 impl Emitter {
     /// Runs a named event, returning false when the shared allowance stops traversal.
-    pub fn run_event(
-        &mut self,
-        name: &str,
-        position: [f32; 3],
-        velocity: [f32; 3],
-        output: &mut Outputs,
-    ) -> bool {
+    pub fn run_event(&mut self, name: &str, source: EventSource, output: &mut Outputs) -> bool {
         if !output.budget.charge(1) {
             return false;
         }
@@ -51,20 +57,14 @@ impl Emitter {
                 return false;
             }
             if key.as_ref() == name {
-                return self.run_node(node, position, velocity, output);
+                return self.run_node(node, source, output);
             }
         }
         true
     }
 
     /// Interprets one admitted node, skipping unvisited siblings when work runs out.
-    fn run_node(
-        &mut self,
-        node: &EventNode,
-        position: [f32; 3],
-        velocity: [f32; 3],
-        output: &mut Outputs,
-    ) -> bool {
+    fn run_node(&mut self, node: &EventNode, source: EventSource, output: &mut Outputs) -> bool {
         if !output.budget.charge(1) {
             return false;
         }
@@ -77,38 +77,36 @@ impl Emitter {
                     output.budget.overflow.spawns = output.budget.overflow.spawns.saturating_add(1);
                     return true;
                 }
-                let bound = match kind {
-                    SpawnKind::EmitterBound => self.bound.map(|(actor, offset)| {
-                        (
-                            actor,
-                            std::array::from_fn(|i| offset[i] + position[i] - self.pos[i]),
-                        )
-                    }),
-                    _ => None,
-                };
+                let (mut bound, mut actor_attachment) = (None, None);
+                if matches!(kind, SpawnKind::EmitterBound) {
+                    let from_emitter = span_exact(
+                        (self.pos, self.remainder),
+                        (source.position, source.remainder),
+                    );
+                    let extend = |offset: [f32; 3]| {
+                        std::array::from_fn(|axis| offset[axis] + from_emitter[axis])
+                    };
+                    bound = self.bound.map(|(actor, offset)| (actor, extend(offset)));
+                    actor_attachment = self.actor_attachment.clone().map(|mut attachment| {
+                        attachment.world_offset = extend(attachment.world_offset);
+                        attachment
+                    });
+                }
                 output.spawns.push(SpawnRequest {
                     effect: effect.to_string(),
-                    position,
+                    position: source.position,
+                    position_remainder: source.remainder,
                     bound,
                     basis: Some(self.basis),
                     queries: self.queries.clone(),
-                    actor_attachment: if matches!(kind, SpawnKind::EmitterBound) {
-                        self.actor_attachment.clone().map(|mut attachment| {
-                            attachment.world_offset = std::array::from_fn(|axis| {
-                                attachment.world_offset[axis] + position[axis] - self.pos[axis]
-                            });
-                            attachment
-                        })
-                    } else {
-                        None
-                    },
+                    actor_attachment,
                     inherit_velocity: matches!(kind, SpawnKind::ParticleWithVelocity)
-                        .then_some(velocity),
+                        .then_some(source.velocity),
                     depth: self.depth + 1,
                     ..SpawnRequest::default()
                 });
             }
-            EventNode::Sound(name) => output.sound(name, position),
+            EventNode::Sound(name) => output.sound(name, source.position),
             EventNode::Expression(program) => {
                 if !output.budget.charge(1) {
                     return false;
@@ -117,7 +115,7 @@ impl Emitter {
             }
             EventNode::Sequence(nodes) => {
                 for (index, node) in nodes.iter().enumerate() {
-                    if !self.run_node(node, position, velocity, output) {
+                    if !self.run_node(node, source, output) {
                         output.budget.skip_work(nodes.len() - index - 1);
                         return false;
                     }
@@ -135,7 +133,7 @@ impl Emitter {
                 let mut pick = self.rng.unit() * total;
                 for (weight, node) in options {
                     if pick < *weight {
-                        return self.run_node(node, position, velocity, output);
+                        return self.run_node(node, source, output);
                     }
                     pick -= weight;
                 }

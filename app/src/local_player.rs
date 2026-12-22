@@ -13,6 +13,7 @@ use {
 
 use client_presentation::actor_publication::ActorFramePartialTick;
 use client_presentation::local_player::{CameraPose, LocalPlayerFrameCarrier, LocalViewPose};
+use render_scene::CameraPositionRemainder;
 
 const LOCAL_PLAYER_POINT_LIGHT_HEIGHT_ABOVE_FEET: f32 = 1.0;
 const MAX_ADDITIONAL_ITEM_POINT_LIGHTS: usize = 7;
@@ -50,7 +51,7 @@ pub(crate) fn resolve_camera_pose(
     view: Res<LocalViewPose>,
     published: ResMut<CameraPose>,
     publication: CameraPublicationContext,
-    camera_transform: Single<(Entity, &mut Transform), With<FlyCamera>>,
+    camera: Single<(Entity, &mut Transform, &mut CameraPositionRemainder), With<FlyCamera>>,
 ) {
     let CameraPublicationContext {
         clock,
@@ -73,7 +74,7 @@ pub(crate) fn resolve_camera_pose(
         view,
         published,
         observed,
-        camera_transform,
+        camera,
     );
 }
 

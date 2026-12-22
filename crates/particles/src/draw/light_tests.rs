@@ -71,7 +71,7 @@ fn one_cell_queries_light_once_and_matches_uncached_instances_bit_for_bit() {
         }
         for (_, instance, _) in &mut expected {
             let [x, y, z, _] = instance.center_light;
-            instance.center_light[3] = light_sample(&world, [x, y, z].map(|c| c.floor() as i32));
+            instance.set_light(light_sample(&world, [x, y, z].map(|c| c.floor() as i32)));
         }
         expected.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
         let expected: Vec<_> = expected
@@ -108,7 +108,7 @@ fn cells_are_distinct_and_light_is_refreshed_each_frame() {
     assert_eq!(world.cells.borrow().len(), 2);
     for (a, b) in first.opaque.iter().zip(&second.opaque) {
         let mut expected = *a;
-        expected.center_light[3] = f32::from(9u8 | (14u8 << 4));
+        expected.set_light(9 | (14 << 4));
         assert_eq!(*b, expected);
     }
 }

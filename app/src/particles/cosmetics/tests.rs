@@ -31,6 +31,7 @@ fn placement(runtime_id: u64, x: f32) -> CosmeticEmitterPlacement {
             position: [x, 1.0, 0.0],
             basis: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
         },
+        position_remainder: [0.0; 3],
     }
 }
 
@@ -139,6 +140,41 @@ fn cosmetic_emitters_register_lazily_follow_and_stop_with_their_placement() {
     );
     assert_eq!(system.emitter_count(), 0);
     assert!(drawn_uvs(&mut system).is_empty());
+}
+
+/// An effect that follows its wearer is drawn at the wearer's exact place, both when it starts and
+/// after a step too small to change the 32-bit position.
+#[test]
+fn cosmetic_emitters_start_and_move_by_exact_positions() {
+    let x = 100_000.0;
+    let view = particles::ParticleView {
+        position: [x, 1.0, 4.0],
+        right: [1.0, 0.0, 0.0],
+        up: [0.0, 1.0, 0.0],
+        forward: [0.0, 0.0, -1.0],
+        half_diagonal: 1.0,
+    };
+    let mut effect: serde_json::Value = serde_json::from_str(EFFECT).unwrap();
+    effect["particle_effect"]["components"]["minecraft:emitter_local_space"] =
+        serde_json::json!({"position": true});
+    let mut placement = CosmeticEmitterPlacement {
+        effect: serde_json::to_vec(&effect).unwrap().into(),
+        ..placement(7, x)
+    };
+    let mut system = ParticleSystem::default();
+    system.set_camera(view.position);
+    let mut tracker = CosmeticEmitters::default();
+    for remainder in [0.003, -0.002] {
+        placement.position_remainder = [remainder, 0.0, 0.0];
+        tracker.sync(&mut system, std::slice::from_ref(&placement));
+        system.tick(0.2, &EmptyWorld);
+        let drawn = system.build_draw(&view, &EmptyWorld).opaque;
+        assert!(!drawn.is_empty());
+        for particle in drawn {
+            assert_eq!(particle.center_light[0], x);
+            assert!((particle.center_remainder()[0] - remainder).abs() < 1.0e-6);
+        }
+    }
 }
 
 #[test]

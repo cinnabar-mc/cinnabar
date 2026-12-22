@@ -278,8 +278,7 @@ impl ParticleSystem {
                 continue;
             };
             if let Some((position, basis)) = transform(actor, offset) {
-                emitter.pos = position;
-                emitter.basis = basis;
+                emitter.place(position, [0.0; 3], basis);
             } else {
                 self.bookkeeping.edit(emitter, &mut self.atlas, |emitter| {
                     emitter.done = true;
@@ -302,8 +301,7 @@ impl ParticleSystem {
             };
             match transform(attachment) {
                 super::actor::ActorAttachmentUpdate::Placed(transform, queries) => {
-                    emitter.pos = transform.position;
-                    emitter.basis = transform.basis;
+                    emitter.place(transform.position, [0.0; 3], transform.basis);
                     emitter.queries = queries;
                 }
                 super::actor::ActorAttachmentUpdate::Pending => {}
@@ -343,11 +341,17 @@ impl ParticleSystem {
         self.emitters.get(index)
     }
 
-    /// Moves an attached emitter; ignored once the emitter is gone.
-    pub fn set_transform(&mut self, id: u64, position: [f32; 3], basis: [[f32; 3]; 3]) {
+    /// Moves an attached emitter; ignored once the emitter is gone. `remainder` is what 32-bit
+    /// rounding took from `position`.
+    pub fn set_transform(
+        &mut self,
+        id: u64,
+        position: [f32; 3],
+        remainder: [f32; 3],
+        basis: [[f32; 3]; 3],
+    ) {
         if let Some(emitter) = self.emitters.iter_mut().find(|e| e.id == id) {
-            emitter.pos = position;
-            emitter.basis = basis;
+            emitter.place(position, remainder, basis);
         }
     }
 
@@ -748,7 +752,7 @@ mod tests {
     ) {
         for (id, actor, offset) in system.bound_emitters() {
             match transform(actor, offset) {
-                Some((position, basis)) => system.set_transform(id, position, basis),
+                Some((position, basis)) => system.set_transform(id, position, [0.0; 3], basis),
                 None => system.stop(id),
             }
         }
@@ -856,7 +860,7 @@ mod tests {
         request.basis = Some([[0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]]);
         system.spawn(&request).unwrap();
         system.tick(0.01, &EmptyWorld);
-        assert_eq!(system.emitters[0].world_position(0), [0.0, 0.0, -1.0]);
+        assert_eq!(system.emitters[0].world_position(0).0, [0.0, 0.0, -1.0]);
     }
 
     #[test]

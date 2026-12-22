@@ -434,7 +434,7 @@ fn sealed_cube_vertex(vertex_index: u32, instance_index: u32, seal_pixels: f32) 
     let animation_sample = select_animation_frames_gpu(material);
 
     var out: VertexOutput;
-    out.clip_position = camera_offset_clip(view.clip_from_world, view.world_position, camera_offset);
+    out.clip_position = camera_offset_clip(view.clip_from_world, view.clip_from_view[3], camera_offset);
     @if(ENHANCED_SHADOW)
     out.clip_position = caster_clip(world_position, cube.material_id, 1.0);
     let uv_flags = material_uv_flags(material.flags, cube.chunk_origin.xyz + vec3<i32>(local_origin));
@@ -488,7 +488,7 @@ fn sealed_cube_vertex(vertex_index: u32, instance_index: u32, seal_pixels: f32) 
     @if(ENHANCED)
     out.clip_position = camera_offset_clip(
         view.clip_from_world,
-        view.world_position,
+        view.clip_from_view[3],
         camera_offset + (out.world_position - world_position),
     );
     // Grow within the face plane, moving positions and UVs while retaining corner light samples.

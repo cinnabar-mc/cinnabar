@@ -762,6 +762,7 @@ impl DroppedItemPublisher<'_, '_> {
                     instances.push(DroppedItemInstance {
                         model,
                         world_from_item: rows,
+                        position_remainder: [0.0; 3],
                         block_level: u32::from(block_level),
                         sky_level: u32::from(sky_level),
                         overlay_rgba8: 0,
@@ -811,6 +812,7 @@ impl DroppedItemPublisher<'_, '_> {
                             0.0,
                             base_scale * view.scale,
                         ),
+                        position_remainder: view.center_remainder,
                         block_level: u32::from(block_level),
                         sky_level: u32::from(sky_level),
                         overlay_rgba8: if view.flash {
@@ -856,6 +858,7 @@ impl DroppedItemPublisher<'_, '_> {
                     instances.push(DroppedItemInstance {
                         model,
                         world_from_item: carried.world_from_block,
+                        position_remainder: carried.position_remainder,
                         block_level: u32::from(block_level),
                         sky_level: u32::from(sky_level),
                         overlay_rgba8: 0,

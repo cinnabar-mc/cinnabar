@@ -288,6 +288,7 @@ impl HandSource {
             .map(|(paper, camera)| {
                 let mut paper = paper.clone();
                 paper.world_from_actor = camera_space_rows(self.motion * *camera);
+                paper.position_remainder = [0.0; 3];
                 paper
             })
             .chain(self.submissions().into_iter().flatten())
@@ -300,6 +301,7 @@ impl HandSource {
             body.world_from_actor = self
                 .body_camera
                 .map_or(placement, |camera| camera_space_rows(self.motion * camera));
+            body.position_remainder = [0.0; 3];
             body.texture_layer = 0;
             body
         });
@@ -311,6 +313,7 @@ impl HandSource {
                 None if layer.camera_space => camera_space_rows(self.motion),
                 None => placement,
             };
+            item.position_remainder = [0.0; 3];
             item.texture_layer = layer.presentation.location.layer()
                 | render_model::HAND_ITEM_LAYER_FLAG
                 | layer.alpha_mode.texture_layer_flag()

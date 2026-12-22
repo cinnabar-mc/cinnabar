@@ -25,7 +25,7 @@ use bevy::{
     platform::collections::HashMap,
     prelude::{
         App, BevyError, Commands, Entity, FromWorld, Handle, Msaa, Plugin, Query, Res, ResMut,
-        Resource, Result, Shader, Vec3, World, default,
+        Resource, Result, Shader, Vec3, Vec3A, World, default,
     },
     render::{
         Render, RenderApp, RenderStartup, RenderSystems,
@@ -33,7 +33,7 @@ use bevy::{
         render_phase::{
             DrawFunctions, PhaseItem, PhaseItemExtraIndex, RenderCommand, RenderCommandResult,
             SetItemPipeline, SortedPhaseItem, SortedRenderPhase, TrackedRenderPass,
-            ViewSortedRenderPhases,
+            ViewRangefinder3d, ViewSortedRenderPhases,
         },
         render_resource::{
             AddressMode, BindGroup, BindGroupEntry, BindGroupLayoutDescriptor,
@@ -582,15 +582,17 @@ fn queue_particles(
                 );
                 continue;
             }
-            let rangefinder = view.rangefinder3d();
+            let eye = view.world_from_view.translation();
+            let rangefinder = eye_rangefinder(view);
             let streams = pending.0.entry(view.retained_view_entity).or_default();
             streams.push(
                 phase.items.len(),
                 item(0.0, PhaseItemExtraIndex::None),
                 instances.iter().enumerate().map(|(index, instance)| {
-                    let position = Vec3::from_slice(&instance.center_light[..3]);
+                    let center = Vec3::from_slice(&instance.center_light[..3]);
+                    let remainder = Vec3::from_array(instance.center_remainder());
                     (
-                        FloatOrd(rangefinder.distance(&position)),
+                        FloatOrd(rangefinder.distance(&(center - eye + remainder))),
                         first + index as u32,
                     )
                 }),
@@ -600,6 +602,14 @@ fn queue_particles(
             streams.streams.truncate(streams.active);
         }
     }
+}
+
+/// Measures view-space depths of positions relative to the eye. Far from the origin, products
+/// with absolute positions round away more than the distance between two particles.
+fn eye_rangefinder(view: &ExtractedView) -> ViewRangefinder3d {
+    let mut world_from_view = view.world_from_view.affine();
+    world_from_view.translation = Vec3A::ZERO;
+    ViewRangefinder3d::from_world_from_view(&world_from_view)
 }
 
 /// Per-view particle streams and merge storage retained while the view queues particles.

@@ -218,3 +218,160 @@ fn absent_lifetime_component_preserves_existing_admission() {
     }});
     assert!(parse_effect(&serde_json::to_vec(&json).unwrap()).is_none());
 }
+
+/// A place where 32-bit positions are 1/64 block apart.
+const FAR: [f32; 3] = [150_000.5, 64.0, -150_000.5];
+
+/// How far one particle has moved from `origin` after each of 100 updates, rounding included.
+fn drift(
+    components: serde_json::Value,
+    origin: [f32; 3],
+    world: &dyn ParticleWorld,
+) -> Vec<[f64; 3]> {
+    let mut effect = emitter(components);
+    effect.pos = origin;
+    effect.particles[0].pos = origin;
+    (0..100)
+        .map(|_| {
+            update(&mut effect, 0.01, world);
+            let particle = &effect.particles[0];
+            [0, 1, 2].map(|axis| {
+                f64::from(particle.pos[axis]) + f64::from(particle.remainder[axis])
+                    - f64::from(origin[axis])
+            })
+        })
+        .collect()
+}
+
+fn assert_same_drift(near: &[[f64; 3]], far: &[[f64; 3]]) {
+    assert_eq!(near.len(), far.len());
+    for (update, (near, far)) in near.iter().zip(far).enumerate() {
+        for axis in 0..3 {
+            assert!(
+                (near[axis] - far[axis]).abs() < 1.0e-5,
+                "update {update}: {near:?} {far:?}"
+            );
+        }
+    }
+}
+
+/// Far from the origin a slow particle's step per frame is smaller than the spacing of 32-bit
+/// positions. It still drifts as it does near the origin.
+#[test]
+fn slow_particles_drift_alike_near_and_far_from_the_origin() {
+    for motion in [
+        serde_json::json!({"minecraft:particle_motion_dynamic": {}}),
+        serde_json::json!({"minecraft:particle_motion_parametric": {"relative_position": ["v.particle_age * 0.3", 0, 0]}}),
+    ] {
+        let mut components = motion;
+        components["minecraft:particle_initial_speed"] = 0.3.into();
+        let near = drift(components.clone(), [0.0; 3], &EmptyWorld);
+        assert!(near[99][0] > 0.29, "{:?}", near[99]);
+        assert_same_drift(&near, &drift(components, FAR, &EmptyWorld));
+    }
+}
+
+/// A contact places the particle on the face itself, so nothing is left to add when drawing.
+#[test]
+fn a_particle_resting_on_a_face_keeps_no_remainder_there() {
+    struct Ground;
+    impl ParticleWorld for Ground {
+        fn solid_boxes(&self, min: [f32; 3], _: [f32; 3], out: &mut Vec<[f32; 6]>) {
+            out.push([
+                min[0] - 9.0,
+                63.0,
+                min[2] - 9.0,
+                min[0] + 9.0,
+                64.0,
+                min[2] + 9.0,
+            ]);
+        }
+        fn light(&self, _: [i32; 3]) -> (u8, u8) {
+            (0, 15)
+        }
+        fn fluid(&self, _: [i32; 3]) -> Fluid {
+            Fluid::None
+        }
+    }
+    let mut effect = emitter(serde_json::json!({
+        "minecraft:particle_initial_speed": 0.3,
+        "minecraft:particle_motion_dynamic": {"linear_acceleration": [0, -10, 0]},
+        "minecraft:particle_motion_collision": {"collision_radius": 0.1}
+    }));
+    effect.particles[0].pos = [150_000.5, 64.5, 0.5];
+    for _ in 0..100 {
+        update(&mut effect, 0.01, &Ground);
+    }
+    let particle = &effect.particles[0];
+    assert!(
+        (particle.pos[1] - 64.1).abs() < 1.0e-3,
+        "{:?}",
+        particle.pos
+    );
+    assert_eq!(particle.remainder[1], 0.0);
+}
+
+/// Two walls facing each other along x. As in the world, a wall is found only by a query that
+/// reaches into it.
+struct Corridor([f32; 2]);
+impl ParticleWorld for Corridor {
+    fn solid_boxes(&self, min: [f32; 3], max: [f32; 3], out: &mut Vec<[f32; 6]>) {
+        let [west, east] = self.0;
+        if min[0] < west {
+            out.push([west - 1.0, f32::MIN, f32::MIN, west, f32::MAX, f32::MAX]);
+        }
+        if max[0] > east {
+            out.push([east, f32::MIN, f32::MIN, east + 1.0, f32::MAX, f32::MAX]);
+        }
+    }
+    fn light(&self, _: [i32; 3]) -> (u8, u8) {
+        (0, 15)
+    }
+    fn fluid(&self, _: [i32; 3]) -> Fluid {
+        Fluid::None
+    }
+}
+
+/// A step smaller than the spacing of 32-bit positions can carry a particle into a wall while its
+/// rounded position stays in front of it. It still bounces in the same update as near the origin,
+/// and keeps the motion along the wall that was too small to show.
+#[test]
+fn particles_bounce_off_walls_alike_near_and_far_from_the_origin() {
+    let bounce = |origin: [f32; 3]| {
+        drift(
+            serde_json::json!({
+                "minecraft:emitter_shape_point": {"direction": [4, 0, 3]},
+                "minecraft:particle_initial_speed": 1,
+                "minecraft:particle_motion_dynamic": {},
+                "minecraft:particle_motion_collision": {
+                    "collision_radius": 0.125, "coefficient_of_restitution": 1
+                }
+            }),
+            origin,
+            &Corridor([origin[0] - 0.375, origin[0] + 0.375]),
+        )
+    };
+    let near = bounce([0.0; 3]);
+    let farthest = |sign: f64| near.iter().map(|at| at[0] * sign).fold(0.0, f64::max);
+    assert_eq!([farthest(-1.0), farthest(1.0)], [0.25; 2]);
+    assert_same_drift(&near, &bounce(FAR));
+}
+
+/// The place where a particle touches a wall is rounded too, which must not put the particle
+/// inside the wall, where it would no longer collide.
+#[test]
+fn a_particle_pressed_against_a_far_wall_stays_in_front_of_it() {
+    for push in [-10, 10] {
+        let walls = [FAR[0] - 0.5, FAR[0] + 0.5];
+        for at in drift(
+            serde_json::json!({
+                "minecraft:particle_motion_dynamic": {"linear_acceleration": [push, 0, 0]},
+                "minecraft:particle_motion_collision": {"collision_radius": 0.1}
+            }),
+            FAR,
+            &Corridor(walls),
+        ) {
+            assert!(at[0].abs() < 0.41, "pushed by {push}: {at:?}");
+        }
+    }
+}
