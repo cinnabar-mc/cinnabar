@@ -20,7 +20,7 @@ pub(super) fn push(
     if input.travel() == MovementMode::Riding {
         return Ok(None);
     }
-    let height = next.hitbox_height(input);
+    let height = next.moving_height(next.hitbox_height(input));
     let mut mover = next.collision_box(height);
     let Some(pushes) = world.piston_pushes(mover, next.tick)? else {
         return Ok(None);

@@ -114,6 +114,14 @@ fn server_combination_flight_uses_the_crawling_body() {
     };
     tick(&mut physics, &mut ticker, context);
     physics.apply_server_movement_flags(0, flags(|flags| flags.crawling = Some(true)));
+    // The body changes shape after its next move, here beneath a roof that keeps it crawling.
+    let roof = LowRoof(physics.state().unwrap().position.y + 1.0);
+    physics.advance_with_context(
+        simulation_clock::TICK_DURATION,
+        MovementInput::default(),
+        context,
+        &roof,
+    );
     let before = physics.state().unwrap().position;
     let eye_before =
         physics.render_eye_position().unwrap()[1] - physics.render_feet_position().unwrap()[1];

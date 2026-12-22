@@ -357,3 +357,53 @@ fn a_sprinting_fall_steers_with_vanilla_rounding() {
         [-0.008_287_995, -0.230_527_36, 0.155_750_14]
     );
 }
+
+#[test]
+fn a_body_enters_a_low_opening_one_tick_after_it_crouches() {
+    let lintel = Aabb::new(Vec3::new(-8.0, 2.5, 3.0), Vec3::new(8.0, 4.0, 8.0));
+    let world = Solids {
+        boxes: vec![(unit_block(), [0, 0, 0]), (lintel, [0, 2, 3])],
+        flags: BlockPhysicsFlags::default(),
+    };
+    let mut state = PlayerState::new(Vec3::new(0.5, 1.0, f64::from(2.7_f32)));
+    state.on_ground = true;
+    let walk = |sneaking| MovementInput {
+        forward: 1.0,
+        sneaking,
+        ..Default::default()
+    };
+    let blocked = state.position.z;
+    for sneaking in [false, true] {
+        let result = tick(&mut state, walk(sneaking), &world);
+        assert!(result.collisions.z, "sneaking {sneaking}");
+        assert_eq!(state.position.z, blocked, "sneaking {sneaking}");
+    }
+    assert!(!tick(&mut state, walk(true), &world).collisions.z);
+    assert!(state.position.z > blocked);
+}
+
+#[test]
+fn a_placement_keeps_the_body_height_until_the_next_move() {
+    let world = empty(BlockPhysicsFlags::default());
+    let roof = Solids {
+        boxes: vec![(
+            Aabb::new(Vec3::new(-8.0, 12.0, -8.0), Vec3::new(8.0, 13.0, 8.0)),
+            [0, 12, 0],
+        )],
+        flags: BlockPhysicsFlags::default(),
+    };
+    let rise = |mode, height| {
+        let mut state = PlayerState::new(Vec3::new(0.5, 40.0, 0.5));
+        let mut input = MovementInput {
+            mode: MovementMode::Flying,
+            ..Default::default()
+        };
+        tick(&mut state, input, &world);
+        state.set_position(Vec3::new(0.5, height, 0.5));
+        state.velocity.y = 0.5;
+        input.mode = mode;
+        tick(&mut state, input, &roof).collisions.y
+    };
+    assert!(rise(MovementMode::Swimming, 10.0));
+    assert!(!rise(MovementMode::Swimming, 9.0));
+}

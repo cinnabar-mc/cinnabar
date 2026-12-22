@@ -97,6 +97,7 @@ impl LocalPhysicsController {
                 state.keep_climber_contact(previous);
                 state.keep_depenetration(previous);
                 state.keep_fall_distance(previous);
+                state.keep_body_height(previous);
             }
             if let Some(state) = self.state.as_mut() {
                 state.jump_delay = jump_delay;

@@ -66,9 +66,11 @@ pub(super) fn tick_without_travel(
     next.movement = Vec3::ZERO;
     next.requested_movement = Vec3::ZERO;
     let mut identity = sampled.identity.clone();
+    let height = next.hitbox_height(input);
+    next.reshape_collision_box(height);
     super::inside::after_move(
         world,
-        next.collision_box(next.hitbox_height(input)),
+        next.collision_box(height),
         &mut next,
         &input,
         &mut sampled,
@@ -187,7 +189,8 @@ pub(super) fn tick_mode(
         _ => {}
     }
 
-    let height = next.hitbox_height(input);
+    let pose_height = next.hitbox_height(input);
+    let height = next.moving_height(pose_height);
     let collision_box = next.collision_box(height);
     let view = ScaffoldingView::new(world, collision_box, sampled.descend_through)
         .with_powder_snow(next.fall_distance, input.can_stand_on_snow);
@@ -216,6 +219,7 @@ pub(super) fn tick_mode(
     let pre_collision_velocity = next.velocity;
     next.position = motion.position;
     next.retain_collision_box(motion.aabb, height);
+    next.reshape_collision_box(pose_height);
     next.on_ground = if input.no_clip {
         false
     } else if motion.collisions.y {

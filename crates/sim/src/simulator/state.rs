@@ -166,10 +166,42 @@ impl PlayerState {
     }
 
     /// Applies an external placement, rebuilding contact faces even at the same
-    /// position. Retained climber contact is kept.
+    /// position. Retained climber contact and body height are kept.
     pub fn set_position(&mut self, position: Vec3) {
         self.position = position;
-        self.collision_shape = None;
+        if let Some(shape) = self.collision_shape {
+            self.reset_collision_box(shape.height);
+        }
+    }
+
+    /// Keeps `previous`'s body height, which a placement leaves for the next move to change.
+    pub fn keep_body_height(&mut self, previous: &PlayerState) {
+        if let Some(shape) = previous.collision_shape {
+            self.reset_collision_box(shape.height);
+        }
+    }
+
+    /// Height of the box that moves this tick.
+    ///
+    /// A pose change reshapes the box only after the move, so the move still uses the retained
+    /// height. A body that never moved takes `pose_height` at once.
+    pub(super) fn moving_height(&self, pose_height: f64) -> f64 {
+        self.collision_shape
+            .map_or(pose_height, |shape| shape.height)
+    }
+
+    /// Rebuilds a moved box around the position when the pose changed its height.
+    pub(super) fn reshape_collision_box(&mut self, height: f64) {
+        if self
+            .collision_shape
+            .is_some_and(|shape| shape.height != height)
+        {
+            self.reset_collision_box(height);
+        }
+    }
+
+    fn reset_collision_box(&mut self, height: f64) {
+        self.retain_collision_box(Aabb::player_with_height_at(self.position, height), height);
     }
 
     /// Returns retained contact faces, rebuilding after a position correction.

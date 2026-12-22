@@ -237,7 +237,7 @@ impl Simulator {
         let mut sampled = sample(
             world,
             next.position,
-            next.hitbox_height(input),
+            next.moving_height(next.hitbox_height(input)),
             input.liquid_contact_height,
         )?;
         if let Some(pushed) = pushed {
@@ -267,7 +267,7 @@ impl Simulator {
         {
             let contact_height = input
                 .liquid_contact_height
-                .unwrap_or_else(|| next.hitbox_height(input));
+                .unwrap_or_else(|| next.moving_height(next.hitbox_height(input)));
             let contact = crate::Aabb::player_with_height_at(next.position, contact_height);
             if let Some(current) = world.liquid_current(contact)? {
                 sampled.identity = sampled.identity.merge(&current.identity)?;
@@ -305,7 +305,7 @@ impl Simulator {
             Some(contact) => contact,
             None => scaffolding::sample_climber(
                 world,
-                next.collision_box(next.hitbox_height(input)),
+                next.collision_box(next.moving_height(next.hitbox_height(input))),
                 input.can_stand_on_snow,
                 &mut sampled,
             )?,
@@ -444,7 +444,8 @@ impl Simulator {
         let mut retained_velocity =
             move_limits::limit_request(&mut next.velocity, stuck, input.no_clip);
         let mut identity = sampled.identity.clone();
-        let height = next.hitbox_height(input);
+        let pose_height = next.hitbox_height(input);
+        let height = next.moving_height(pose_height);
         let collision_box = next.collision_box(height);
         // The move, its auto-step and the sneak edge share one mover context.
         let view = scaffolding::ScaffoldingView::new(world, collision_box, sampled.descend_through)
@@ -473,6 +474,7 @@ impl Simulator {
         identity = identity.merge(&motion.identity)?;
         next.position = motion.position;
         next.retain_collision_box(motion.aabb, height);
+        next.reshape_collision_box(pose_height);
         // Ground comes only from a vertical collision under a downward request,
         // so a step taken while rising leaves the ground; a free move keeps it
         // only for an exactly zero vertical request.
