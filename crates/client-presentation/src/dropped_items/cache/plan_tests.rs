@@ -565,6 +565,30 @@ fn settled_frames_resolve_once_and_only_lost_items_compare_the_sprite_plan() {
 }
 
 #[test]
+fn resident_models_that_stop_fitting_compare_the_sprite_plan_the_same_frame() {
+    let cube = Artwork::new(16, true, false);
+    let icon = Artwork::new(16, false, false);
+    let models = [&cube, &icon, &icon, &icon, &icon, &icon];
+    let items: Vec<_> = std::iter::once([Some(0), Some(1), None, None])
+        .chain((2..6).map(|id| [None, Some(id), None, None]))
+        .collect();
+    let mut cache = ModelCache::default();
+    for _ in 0..2 {
+        let drawn = cache.prepare(|cache| resolve(cache, &models, &items));
+        assert!(drawn.iter().all(Option::is_some));
+        cache.finish_frame();
+    }
+    cache.budget = ItemModelBudget::new(assets::texture::policy::device_policy(), 8, u64::MAX);
+    let drawn = cache.prepare(|cache| resolve(cache, &models, &items));
+    cache.finish_frame();
+    assert_eq!(cache.cube_plan_downgrades, 1);
+    assert!(
+        drawn.iter().all(Option::is_some),
+        "every item draws as a sprite"
+    );
+}
+
+#[test]
 fn changing_scenes_prepare_exactly_what_three_separate_passes_prepare() {
     let cubes = [16, 128, 512].map(|side| Artwork::new(side, true, false));
     let sprites = [1, 16, 256].map(|side| Artwork::new(side, false, false));
