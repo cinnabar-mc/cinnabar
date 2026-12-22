@@ -653,10 +653,14 @@ Fixed-tick movement and correction replay apply liquid sprint stops and sprint
 speed-modifier edges before travel; see [swimming triggers](docs/reference/swimming-trigger.md).
 Speed authority follows actor lifetimes and survives prediction resets.
 The held sneak control guards edges, sinks in water and slows the coming tick, while the
-crouch pose follows the space around the player and ends in flight. The matched retail
-comparison of these poses and their timing remains outstanding.
-Steering and ground speed follow the 1.26.70 client's float product order. A
-byte-for-byte input packet comparison with the retail client is still unverified.
+crouch pose follows the space around the player and ends in flight. A pose changes the
+colliding body after the move of its tick.
+Local physics replays one recorded 1.26.70 session with identical positions, deltas and move
+vectors: flat walking and sprinting, sneaking, low openings, ledges, still water, creative
+flight, teleports, knockback, position corrections, attacks and mining. Gliding, riptide,
+climbing, scaffolding, flowing liquids, bouncing blocks, touch, gamepad, a full session of
+matched input packets and the raw jump and sneak flags under a server input lock have no such
+comparison and stay unverified.
 Incomplete: live strict-server acceptance of the surface-exit and wet-jump sprint stops.
 Server sprint metadata preserves the local Toggle Sprint request. Held sprint
 restarts after a server clear when admission conditions hold. Native rendered
@@ -1717,8 +1721,8 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   Desktop input retains every transition in a complete arrival batch, including
   repeated attack taps. An actor attack swings before and after its transaction. For 200 ms
   after an attack, an air use or a Survival touch miss, presses drop the leading swing and
-  cannot start a destroy or a use. The missed swing vanilla reports for items on attack
-  cooldown and its held touch miss remain incomplete.
+  cannot start a destroy or a use. Incomplete: vanilla replaces the second swing with a missed
+  swing for an item on attack cooldown that is not a piercing weapon, and reports a held touch miss.
   Held mining and placement follow the latest hand-action
   press; releasing a button does not resume an older held action. Item charging
   retains its separate use-button handling. Refused interaction admission and
