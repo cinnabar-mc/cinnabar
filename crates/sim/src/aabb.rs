@@ -169,6 +169,12 @@ impl Aabb {
         self.min == self.max
     }
 
+    /// Whether the box has no thickness on some axis, which vanilla's clip never collides with.
+    #[must_use]
+    pub(crate) fn is_flat(self) -> bool {
+        (0..3).any(|axis| self.min[axis] as f32 >= self.max[axis] as f32)
+    }
+
     /// Clips this moving box's velocity against one stationary box using the
     /// bedsim/Oomph swept-AABB algorithm.
     #[must_use]
@@ -184,7 +190,7 @@ impl Aabb {
         velocity: Vec3,
         limit: f32,
     ) -> (Vec3, f32) {
-        if stationary.is_zero_volume() {
+        if stationary.is_flat() {
             return (velocity, 0.0);
         }
 
@@ -275,7 +281,7 @@ impl Aabb {
     /// drift with recovery-policy evolution.
     #[must_use]
     pub fn overlap_minimal_translation(self, stationary: Self) -> Option<Vec3> {
-        if stationary.is_zero_volume() {
+        if stationary.is_flat() {
             return None;
         }
 
@@ -347,7 +353,7 @@ pub fn depenetrate_player(
         let player = Aabb::player_with_height_at(feet, height);
         let mut deepest: Option<(f64, Vec3)> = None;
         for collider in colliders.iter().copied() {
-            if collider.is_zero_volume() || !collider.min.is_finite() || !collider.max.is_finite() {
+            if !collider.min.is_finite() || !collider.max.is_finite() {
                 continue;
             }
             let Some(translation) = player.overlap_minimal_translation(collider) else {
@@ -375,9 +381,7 @@ pub fn depenetrate_player(
     let player = Aabb::player_with_height_at(feet, height);
     colliders
         .iter()
-        .all(|collider| {
-            collider.is_zero_volume() || player.overlap_minimal_translation(*collider).is_none()
-        })
+        .all(|collider| player.overlap_minimal_translation(*collider).is_none())
         .then_some(feet)
 }
 

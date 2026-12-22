@@ -144,3 +144,16 @@ fn slime_returns_the_full_speed_of_a_shortened_fall() {
     assert_eq!(output.movement.y, -3.0);
     assert!(output.velocity.y > 19.0);
 }
+
+#[test]
+fn boxes_without_thickness_do_not_collide() {
+    let sheet = Aabb::new(Vec3::new(-8.0, 64.0, -8.0), Vec3::new(8.0, 64.0, 8.0));
+    let start = Vec3::new(0.5, 64.05, 0.5);
+    let output = tick(&Boxes::new(vec![sheet]), start, Vec3::new(0.0, -0.2, 0.0));
+    assert!(output.position.y < 64.0);
+    assert!(!output.on_ground);
+
+    let pane = Aabb::new(Vec3::new(1.0, 60.0, -8.0), Vec3::new(1.0, 70.0, 8.0));
+    let output = tick(&Boxes::new(vec![pane]), start, Vec3::new(1.0, 0.0, 0.0));
+    assert!(!output.collisions.x);
+}
