@@ -184,6 +184,7 @@ pub(super) fn press(input_mode: PlayerInputMode) -> PressContext {
         swing_duration: 6,
         creative: false,
         item_attack: None,
+        attack_cooldown: None,
         now_millis: 1_000,
     }
 }

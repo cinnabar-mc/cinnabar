@@ -127,6 +127,7 @@ fn attack_and_throw_fixture(enabled: bool) -> (World, client_session::CapturedPa
         swing_duration: 6,
         creative: false,
         item_attack: None,
+        attack_cooldown: None,
         now_millis: 1_000,
     };
     world.resource_scope(|world, mut melee: Mut<MeleeRuntime>| {

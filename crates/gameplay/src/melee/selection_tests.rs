@@ -30,6 +30,7 @@ fn reject_block_press(
         swing_duration: actor_animation::ACTOR_SWING_TICKS,
         creative: false,
         item_attack: None,
+        attack_cooldown: None,
         now_millis: 1,
     };
     resolve_and_send(runtime, swings, Crosshair::Block, &press, 1, |packets| {
@@ -225,6 +226,7 @@ fn a_fresh_block_press_expires_while_waiting_for_a_physics_tick() {
         swing_duration: actor_animation::ACTOR_SWING_TICKS,
         creative: false,
         item_attack: None,
+        attack_cooldown: None,
         now_millis: 1,
     };
     assert!(
@@ -438,6 +440,7 @@ fn press_at(sample: crate::movement::InteractionSample) -> PressContext {
         swing_duration: actor_animation::ACTOR_SWING_TICKS,
         creative: false,
         item_attack: None,
+        attack_cooldown: None,
         now_millis: 1,
     }
 }

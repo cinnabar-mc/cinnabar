@@ -179,6 +179,7 @@ impl Harness {
                     now_millis: self.now,
                     creative: false,
                     item_attack: None,
+                    attack_cooldown: None,
                 },
             ))
         });

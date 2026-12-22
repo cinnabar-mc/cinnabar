@@ -61,6 +61,8 @@ pub struct PressContext {
     pub creative: bool,
     /// Piercing components route actor/air attacks through the item transaction.
     pub item_attack: Option<ItemAttackPress>,
+    /// The held item's attack timer, whichever way its attacks are sent.
+    pub attack_cooldown: Option<protocol::ItemAttackCooldown>,
     /// The reached block when the game mode or held item refuses to start destroying it.
     pub refused_destroy: Option<RefusedDestroy>,
     /// Current target life sampled for this admission attempt, never retained with a queued press.
@@ -111,11 +113,10 @@ impl RefusedDestroy {
     }
 }
 
-/// The sampled aim and authored cooldown for an item-directed attack.
+/// The sampled aim for an item-directed attack.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ItemAttackPress {
     pub direction: [f32; 3],
-    pub cooldown: Option<protocol::ItemAttackCooldown>,
 }
 
 /// Standalone packets in send order, plus whether the tick reports a missed swing.
@@ -363,16 +364,16 @@ impl MeleeRuntime {
             }
             swung
         };
+        self.attack_cooldowns
+            .retain(|(_, until)| press.tick < *until);
+        let on_cooldown = press.attack_cooldown.as_ref().is_some_and(|cooldown| {
+            self.attack_cooldowns
+                .iter()
+                .any(|(category, _)| *category == cooldown.category)
+        });
         if let Some(attack) = press.item_attack.as_ref()
             && let Some(selection) = press.selection.as_ref()
         {
-            self.attack_cooldowns
-                .retain(|(_, until)| press.tick < *until);
-            let on_cooldown = attack.cooldown.as_ref().is_some_and(|cooldown| {
-                self.attack_cooldowns
-                    .iter()
-                    .any(|(category, _)| *category == cooldown.category)
-            });
             let Ok(packet) = protocol::use_item_as_attack_packet(
                 protocol::HeldItemRequest {
                     hand: protocol::ItemUseHand::Mainhand,
@@ -388,12 +389,7 @@ impl MeleeRuntime {
             outcome.packets.push(packet);
             if !on_cooldown {
                 swing(&mut outcome, SwingSource::Attack);
-                if let Some(cooldown) = attack.cooldown.as_ref() {
-                    self.attack_cooldowns.push((
-                        std::sync::Arc::clone(&cooldown.category),
-                        press.tick.saturating_add(u64::from(cooldown.ticks)),
-                    ));
-                }
+                start_cooldown(&mut self.attack_cooldowns, press);
             }
             self.delay_actions(press.now_millis);
             return outcome;
@@ -415,6 +411,11 @@ impl MeleeRuntime {
                 }) {
                     outcome.packets.push(packet);
                 }
+                if on_cooldown {
+                    outcome.missed_swing = true;
+                    return outcome;
+                }
+                start_cooldown(&mut self.attack_cooldowns, press);
                 // A second swing before the same tick succeeds exactly when the first did.
                 match leading {
                     Some(true) => outcome.packets.push(protocol::swing_arm_packet(
@@ -459,6 +460,16 @@ impl MeleeRuntime {
             }
         }
         outcome
+    }
+}
+
+/// Starts the category timer of the item behind an attack that found it ready.
+fn start_cooldown(timers: &mut Vec<(std::sync::Arc<str>, u64)>, press: &PressContext) {
+    if let Some(cooldown) = press.attack_cooldown.as_ref() {
+        timers.push((
+            std::sync::Arc::clone(&cooldown.category),
+            press.tick.saturating_add(u64::from(cooldown.ticks)),
+        ));
     }
 }
 

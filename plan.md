@@ -661,7 +661,8 @@ flight, teleports, knockback, position corrections, attacks and mining. Gliding,
 climbing, scaffolding, flowing liquids, bouncing blocks, touch, gamepad, server friction, air
 drag and bounciness attributes, a full session of matched input packets and the raw jump and
 sneak flags under a server input lock have no such comparison and stay unverified. Incomplete:
-the bounce of a slime, bed or honey block while a piston moves it.
+the bounce of a slime, bed or honey block while a piston moves it, the touch control that toggles
+flight height, and lava's pull on a submerged player whose gravity the server cleared.
 Incomplete: live strict-server acceptance of the surface-exit and wet-jump sprint stops.
 Server sprint metadata preserves the local Toggle Sprint request. Held sprint
 restarts after a server clear when admission conditions hold. Native rendered
@@ -1722,8 +1723,9 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   Desktop input retains every transition in a complete arrival batch, including
   repeated attack taps. An actor attack swings before and after its transaction. For 200 ms
   after an attack, an air use or a Survival touch miss, presses drop the leading swing and
-  cannot start a destroy or a use. Incomplete: vanilla replaces the second swing with a missed
-  swing for an item on attack cooldown that is not a piercing weapon, and reports a held touch miss.
+  cannot start a destroy or a use. An actor hit with an item on attack cooldown reports a missed
+  swing in place of the second swing. Incomplete: vanilla reports a held touch miss, and servers can
+  start item cooldowns that the client ignores.
   Held mining and placement follow the latest hand-action
   press; releasing a button does not resume an older held action. Item charging
   retains its separate use-button handling. Refused interaction admission and

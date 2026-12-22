@@ -44,6 +44,7 @@ fn admit_attack(
         now_millis: time.elapsed().as_millis().try_into().unwrap(),
         creative: false,
         item_attack: None,
+        attack_cooldown: None,
     };
     let Attack {
         runtime,

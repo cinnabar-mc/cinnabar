@@ -49,6 +49,7 @@ fn attack_tap_then_use(crosshair: gameplay::melee::Crosshair) -> Vec<[i32; 3]> {
             swing_duration: 6,
             creative: false,
             item_attack: None,
+            attack_cooldown: None,
             now_millis: 1_000,
         },
         &mut gameplay::melee::SwingTracker::default(),

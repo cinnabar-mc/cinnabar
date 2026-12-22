@@ -23,6 +23,7 @@ fn attack_painting(ticker: &MovementTicker, support: &DestroyTarget) -> MeleeRun
             swing_duration: 6,
             creative: false,
             item_attack: None,
+            attack_cooldown: None,
             now_millis: 0,
         },
         &mut SwingTracker::default(),

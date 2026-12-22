@@ -770,6 +770,7 @@ fn a_local_attack_sends_the_swing_and_swings_the_vanilla_pack_arm() {
         swing_duration: 6,
         creative: false,
         item_attack: None,
+        attack_cooldown: None,
         now_millis: 1_000,
     };
     let target = Crosshair::Actor(ActorHit {

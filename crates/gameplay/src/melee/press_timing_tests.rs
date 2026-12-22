@@ -113,6 +113,7 @@ fn press(tick: u64) -> PressContext {
         now_millis: 1_000,
         creative: false,
         item_attack: None,
+        attack_cooldown: None,
     }
 }
 
@@ -337,7 +338,6 @@ fn an_actor_attack_is_reported_for_its_sound_in_the_frame_it_is_sent() {
     let mut piercing = press(101);
     piercing.item_attack = Some(ItemAttackPress {
         direction: [0.0, 0.0, -1.0],
-        cooldown: None,
     });
     let (item, sent) = admit_fresh_press(&piercing, Crosshair::Actor(hit), false);
     assert!(item.admitted.is_some() && !sent.is_empty());

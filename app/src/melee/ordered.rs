@@ -108,10 +108,10 @@ pub(crate) fn press(
         creative: player.facts.player_game_mode() == Some(protocol::PlayerGameMode::Creative),
         item_attack: timing
             .filter(|timing| timing.piercing_weapon)
-            .map(|timing| ItemAttackPress {
+            .map(|_| ItemAttackPress {
                 direction: picked.direction,
-                cooldown: timing.attack_cooldown.clone(),
             }),
+        attack_cooldown: timing.and_then(|timing| timing.attack_cooldown.clone()),
     };
     let caps = player.facts.game_mode_capabilities();
     let focused =

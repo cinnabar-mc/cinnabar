@@ -100,6 +100,7 @@ impl MiningAdmission {
             now_millis: self.now_millis,
             creative: false,
             item_attack: None,
+            attack_cooldown: None,
         })
     }
 

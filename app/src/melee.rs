@@ -333,12 +333,12 @@ fn maintain_attacks(
                 now_millis,
                 creative: player.facts.player_game_mode()
                     == Some(protocol::PlayerGameMode::Creative),
-                item_attack: item.filter(|timing| timing.piercing_weapon).map(|timing| {
+                item_attack: item.filter(|timing| timing.piercing_weapon).map(|_| {
                     gameplay::melee::ItemAttackPress {
                         direction: picked.direction,
-                        cooldown: timing.attack_cooldown.clone(),
                     }
                 }),
+                attack_cooldown: item.and_then(|timing| timing.attack_cooldown.clone()),
             },
         ))
     })();
