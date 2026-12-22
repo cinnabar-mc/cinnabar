@@ -128,6 +128,9 @@ pub(super) fn input_flags(sample: &PhysicsMovementSample, previous: HeldInput) -
             PlayerInputFlags::STOP_SPRINTING
         };
     }
+    if sample.processed.refused_sprint {
+        flags |= PlayerInputFlags::START_SPRINTING | PlayerInputFlags::STOP_SPRINTING;
+    }
     if sample.input_mode.persists_sneak() {
         flags |= PlayerInputFlags::PERSIST_SNEAK;
     }

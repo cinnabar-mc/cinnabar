@@ -18,6 +18,7 @@ pub(super) struct ControllerFrame {
     /// Modifier state and actor flag after this tick, including ticks before an attribute arrives.
     pub speed: crate::movement::speed_authority::EffectiveMovementSpeed,
     pub start_sprinting: bool,
+    pub refused_sprint: bool,
     /// Accepted attribute, effect and live metadata edits before this tick's local sprint edges.
     pub speed_updates: Vec<crate::movement::speed_authority::MovementSpeedUpdate>,
     pub sync_state: posture::SyncState,
@@ -35,6 +36,8 @@ pub(super) struct ControllerFrame {
     pub jump_edge: bool,
     pub jump_down: bool,
     pub requested_sneak: bool,
+    /// The physical sneak control, which gates the next tick's sprint double tap.
+    pub sneak_down: bool,
     pub requested_sprint: bool,
     pub sprint_down: bool,
     /// Server sprint flag applied before this tick, live or from a delayed write.
@@ -179,12 +182,14 @@ impl ControllerFrame {
                     forced_sneak: self.forced_sneak,
                     sprinting: input.sprinting,
                     start_sprinting: false,
+                    refused_sprint: false,
                     flight_request: None,
                     glide_ascent: false,
                 }
             }
             Err(error) => return Err(error.into()),
         };
+        self.refused_sprint = choice.refused_sprint;
         self.start_sprinting = choice.start_sprinting && self.sprint_override != Some(false);
         input.mode = self.mode_override.unwrap_or(choice.mode);
         input.travel_mode = choice.travel_mode.filter(|_| self.mode_override.is_none());
@@ -234,7 +239,7 @@ impl ControllerFrame {
             ]);
             state.position = seat;
         }
-        modes.record_controls(*input, self.requested_sneak);
+        modes.record_controls(*input, self.sneak_down);
         self.entry_velocity = [
             state.velocity.x as f32,
             state.velocity.y as f32,

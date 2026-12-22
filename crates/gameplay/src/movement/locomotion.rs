@@ -130,6 +130,8 @@ pub(super) struct ModeChoice {
     pub sprinting: bool,
     /// A local start runs before any stop on this tick.
     pub start_sprinting: bool,
+    /// The sprint started on this tick also stopped on it.
+    pub refused_sprint: bool,
     /// The double-tap requested starting (true) or stopping (false) flight this tick.
     pub flight_request: Option<bool>,
     /// Instabuild jump input pushes this tick's glide upward.
@@ -348,16 +350,19 @@ impl ModeTracker {
         observed: ModeObservation,
         world: &(impl CollisionWorld + ?Sized),
     ) -> Result<ModeChoice, WorldQueryError> {
-        let was_sprinting = self.sprinting;
         self.pose_swift_sneak = if self.sneaking || self.poses.crawling {
             intent.swift_sneak
         } else {
             0
         };
         if intent.spectator {
-            self.sprinting =
+            let sprint =
                 self.sprint_trigger
                     .select(self.sprinting, self.previous_feet, intent, observed);
+            self.sprinting = sprint.sustained;
+            if !self.sprinting {
+                self.sprint_trigger.clear_latch();
+            }
             self.mode = MovementMode::Flying;
             self.poses = Default::default();
             self.flying = true;
@@ -373,7 +378,8 @@ impl ModeTracker {
                 sneaking: false,
                 forced_sneak: false,
                 sprinting: self.sprinting,
-                start_sprinting: self.sprinting && !was_sprinting,
+                start_sprinting: sprint.started,
+                refused_sprint: sprint.started && !self.sprinting,
                 flight_request: None,
                 glide_ascent: false,
             });
@@ -413,6 +419,7 @@ impl ModeTracker {
                 forced_sneak: false,
                 sprinting: false,
                 start_sprinting: false,
+                refused_sprint: false,
                 flight_request,
                 glide_ascent: false,
             });
@@ -443,13 +450,14 @@ impl ModeTracker {
         // The sprint trigger runs before the swim trigger and keeps the previous actor
         // sprint flag while its previous swimming pose still contacts water; once that
         // pose leaves the water, the same intent stops the sprint.
-        let sprint_candidate =
+        let sprint =
             self.sprint_trigger
                 .select(self.sprinting, self.previous_feet, intent, observed);
         let swim_retains = self.poses.swimming && observed.in_water;
-        let sprinting = (swim_retains && self.sprinting) || sprint_candidate;
+        let sprinting = sprint.sustained || (swim_retains && (self.sprinting || sprint.started));
         let liquid_stop = self.liquid_sprint_stop(observed.in_water);
-        if liquid_stop {
+        let stopped = liquid_stop || !sprinting;
+        if stopped {
             self.sprint_trigger.clear_latch();
         }
         self.previous_feet = Some(observed.feet);
@@ -538,7 +546,8 @@ impl ModeTracker {
             sneaking: pose.sneaking,
             forced_sneak: pose.forced_sneak,
             sprinting: self.sprinting,
-            start_sprinting: sprinting && !was_sprinting,
+            start_sprinting: sprint.started,
+            refused_sprint: sprint.started && stopped,
             flight_request,
             glide_ascent,
         })

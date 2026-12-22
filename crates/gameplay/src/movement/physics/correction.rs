@@ -550,6 +550,7 @@ impl LocalPhysicsController {
                 retained.jump_repeated = frame.jump_repeated;
                 retained.processed.forced_sneak = frame.forced_sneak;
                 retained.processed.flight_request = frame.flight_request;
+                retained.processed.refused_sprint = frame.refused_sprint;
                 retained.processed.ride = frame.intent.ride;
                 retained.input.server_sprinting = frame.server_sprinting;
                 if let Some(delta) = frame.ride_delta {

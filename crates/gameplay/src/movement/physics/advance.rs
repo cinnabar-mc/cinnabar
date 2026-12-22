@@ -159,6 +159,7 @@ impl LocalPhysicsController {
             input.liquid_flow_enabled = Some(self.modes.mode() != sim::MovementMode::Flying);
             let mut forced_sneak = false;
             let mut start_sprinting = false;
+            let mut refused_sprint = false;
             let mut flight_request = None;
             let mut before_flight_action = None;
             let mut mode_error = None;
@@ -206,6 +207,7 @@ impl LocalPhysicsController {
                     input.travel_mode = choice.travel_mode;
                     input.sprinting = choice.sprinting;
                     start_sprinting = choice.start_sprinting;
+                    refused_sprint = choice.refused_sprint;
                     input.glide_ascent = choice.glide_ascent;
                     input.sneaking = choice.sneaking;
                     forced_sneak = choice.forced_sneak;
@@ -293,6 +295,7 @@ impl LocalPhysicsController {
                         tick: state.tick,
                         speed: movement_speed,
                         start_sprinting,
+                        refused_sprint,
                         speed_updates: std::mem::take(&mut speed_updates),
                         sync_state: Default::default(),
                         sync_server: std::mem::take(&mut self.sync_pending),
@@ -305,6 +308,7 @@ impl LocalPhysicsController {
                         jump_edge: self.jump_edge_pending,
                         jump_down: observed.jump_down,
                         requested_sneak: sneak_request,
+                        sneak_down: context.input.sneak_down,
                         requested_sprint: sprint_request,
                         sprint_down: context.input.sprint_down,
                         server_sprinting: tick_input.server_sprinting,
@@ -357,6 +361,7 @@ impl LocalPhysicsController {
                     processed.vehicle = self.vehicle.commit(state.tick);
                     processed.forced_sneak = forced_sneak;
                     processed.flight_request = flight_request;
+                    processed.refused_sprint = refused_sprint;
                     if input.immobile || input.mode == sim::MovementMode::Riding {
                         // Frozen travel and mount-owned jumping cannot continue a local jump arc.
                         processed.jump_initiated = false;
