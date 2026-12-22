@@ -691,6 +691,27 @@ fn gamepad_digital_buttons_separate_the_raw_and_analogue_carriers() {
 }
 
 #[test]
+fn right_stick_press_descends_slowly_by_default() {
+    let mut router = SemanticInputRouter::default();
+    router
+        .route(DeviceFrame {
+            controllers: vec![ControllerFrame {
+                button_edges: Default::default(),
+                device_id: 1,
+                activity_sequence: 1,
+                axes: [0.0; 8],
+                buttons: vec![9],
+            }],
+            ..DeviceFrame::default()
+        })
+        .unwrap();
+    let snapshot = router.finalize().unwrap();
+
+    assert!(snapshot.phases[Action::FlyDownSlow as usize].held);
+    assert!(!snapshot.phases[Action::FlyUpSlow as usize].held);
+}
+
+#[test]
 fn all_digital_gamepad_layout_reports_an_empty_analogue_axis_sample() {
     let mut bindings = ControlSettings::default().bindings().to_vec();
     for (action, button) in [

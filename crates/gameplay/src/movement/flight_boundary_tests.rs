@@ -288,6 +288,8 @@ fn flight_frame(
         sprint: Default::default(),
         toggle_sprint: false,
         always_sprint: false,
+        fly_up_slow: Default::default(),
+        fly_down_slow: Default::default(),
         toggle_sneak: true,
         facts: super::super::local_facts::LocalMovementFacts {
             can_fly: true,

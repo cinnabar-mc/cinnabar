@@ -123,6 +123,8 @@ impl Motion {
             jump: actions.phases[Action::Jump as usize],
             sprint: actions.phases[Action::Sprint as usize],
             sneak: actions.phases[Action::Sneak as usize],
+            fly_up_slow: actions.phases[Action::FlyUpSlow as usize],
+            fly_down_slow: actions.phases[Action::FlyDownSlow as usize],
             toggle_sprint: false,
             always_sprint: false,
             toggle_sneak: false,

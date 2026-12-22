@@ -67,6 +67,8 @@ pub struct PhysicsFrameInput {
     pub jump: ActionPhase,
     pub sprint: ActionPhase,
     pub sneak: ActionPhase,
+    pub fly_up_slow: ActionPhase,
+    pub fly_down_slow: ActionPhase,
     pub toggle_sprint: bool,
     pub always_sprint: bool,
     pub toggle_sneak: bool,
@@ -354,6 +356,8 @@ impl LocomotionState {
             jump,
             sprint,
             sneak,
+            fly_up_slow,
+            fly_down_slow,
             facts,
             ..
         } = frame;
@@ -462,6 +466,8 @@ impl LocomotionState {
                     controlled.sneaking && !facts.input_locks.blocks(ClientInputLock::Sneak);
             }
             input.immobile = facts.immobile;
+            input.fly_up_slow = active && fly_up_slow.held;
+            input.fly_down_slow = active && fly_down_slow.held;
             input.vertical_physics = facts.vertical_physics;
             input.push_towards_closest_space = facts.push_towards_closest_space;
             input.movement_speed = movement_speed.requested_prediction_speed(input.sprinting);
@@ -514,6 +520,8 @@ impl LocomotionState {
                         ),
                         jump,
                         sneak: processed_sneak,
+                        fly_up_slow,
+                        fly_down_slow,
                         sprint_down: controlled.sprint_down,
                         sneak_down: input.sneaking,
                         // A gamepad's sneak control is vanilla's toggle-sneak

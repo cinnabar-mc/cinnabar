@@ -104,6 +104,10 @@ pub struct MovementInput {
     /// Ability vertical flight speed (per-tick acceleration scale); `None` selects 1.0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vertical_fly_speed: Option<f64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fly_up_slow: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fly_down_slow: bool,
     /// Creative flight hovers with stronger damping than other flying modes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub creative_flight: bool,

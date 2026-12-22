@@ -57,6 +57,8 @@ mod tests {
             sneak: Default::default(),
             toggle_sprint: false,
             always_sprint: false,
+            fly_up_slow: Default::default(),
+            fly_down_slow: Default::default(),
             toggle_sneak: false,
             facts: Default::default(),
             item_use_modifier: None,

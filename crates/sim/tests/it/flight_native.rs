@@ -319,6 +319,54 @@ fn vertical_controls_and_hover_precede_movement_with_independent_drag() {
             [[0, 0], [0, 0]],
         ),
         (
+            "slow climb replaces hover damping",
+            MovementInput {
+                fly_up_slow: true,
+                ..flying()
+            },
+            1.0,
+            [[0x3f86_6666, 0x3f21_47ae], [0x3f2e_147b, 0x3ed0_e561]],
+        ),
+        (
+            "slow descent replaces hover damping",
+            MovementInput {
+                fly_down_slow: true,
+                ..flying()
+            },
+            1.0,
+            [[0x3f59_999a, 0x3f02_8f5d], [0x3eb8_51ed, 0x3e5d_2f1d]],
+        ),
+        (
+            "slow climb adds to held jump",
+            MovementInput {
+                jumping: true,
+                fly_up_slow: true,
+                ..flying()
+            },
+            0.0,
+            [[0x3e4c_cccd, 0x3df5_c290], [0x3ea3_d70a, 0x3e44_9ba6]],
+        ),
+        (
+            "slow descent adds to held sneak",
+            MovementInput {
+                sneaking: true,
+                fly_down_slow: true,
+                ..flying()
+            },
+            0.0,
+            [[0xbebd_70a4, 0xbe63_53f9], [0xbf17_8d50, 0xbeb5_dcc7]],
+        ),
+        (
+            "opposed slow controls sum",
+            MovementInput {
+                fly_up_slow: true,
+                fly_down_slow: true,
+                ..flying()
+            },
+            0.0,
+            [[0xbdcc_ccce, 0xbd75_c291], [0xbe23_d70b, 0xbdc4_9ba7]],
+        ),
+        (
             "custom vertical ability",
             MovementInput {
                 jumping: true,

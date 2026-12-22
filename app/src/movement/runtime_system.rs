@@ -145,6 +145,8 @@ pub(crate) fn advance_local_physics(
         jump: input.phase(Action::Jump),
         sprint: input.phase(Action::Sprint),
         sneak: input.phase(Action::Sneak),
+        fly_up_slow: input.phase(Action::FlyUpSlow),
+        fly_down_slow: input.phase(Action::FlyDownSlow),
         toggle_sprint: gameplay.toggle_sprint,
         always_sprint: gameplay.always_sprint && input_mode != PlayerInputMode::GamePad,
         toggle_sneak: gameplay.toggle_sneak,

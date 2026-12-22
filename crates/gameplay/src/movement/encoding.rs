@@ -35,6 +35,18 @@ pub(super) fn direction_flags(buttons: semantic_input::MovementButtons) -> Playe
         .with_mask(PlayerInputFlags::UP_RIGHT, buttons.forward_right)
 }
 
+/// The raw jump and sneak lanes also cover their slow flight controls, flying or not.
+fn merge_phases(
+    control: semantic_input::ActionPhase,
+    slow: semantic_input::ActionPhase,
+) -> semantic_input::ActionPhase {
+    semantic_input::ActionPhase {
+        pressed: control.pressed || slow.pressed,
+        held: control.held || slow.held,
+        released: control.released || slow.released,
+    }
+}
+
 /// Encodes independent input requests, raw button edges and resulting actor transitions.
 pub(super) fn input_flags(sample: &PhysicsMovementSample, previous: HeldInput) -> PlayerInputFlags {
     let mut flags = direction_flags(sample.input.movement_buttons);
@@ -54,17 +66,16 @@ pub(super) fn input_flags(sample: &PhysicsMovementSample, previous: HeldInput) -
         flags |= PlayerInputFlags::VERTICAL_COLLISION;
     }
 
+    let raw_jump = merge_phases(sample.input.jump, sample.input.fly_up_slow);
     flags = flags
         .with_mask(PlayerInputFlags::JUMP_DOWN, sample.input.jump.held)
-        .with_mask(PlayerInputFlags::JUMP_CURRENT_RAW, sample.input.jump.held)
         .with_mask(
-            PlayerInputFlags::JUMP_PRESSED_RAW,
-            sample.input.jump.pressed,
+            PlayerInputFlags::WANT_UP_SLOW,
+            sample.input.fly_up_slow.held,
         )
-        .with_mask(
-            PlayerInputFlags::JUMP_RELEASED_RAW,
-            sample.input.jump.released,
-        )
+        .with_mask(PlayerInputFlags::JUMP_CURRENT_RAW, raw_jump.held)
+        .with_mask(PlayerInputFlags::JUMP_PRESSED_RAW, raw_jump.pressed)
+        .with_mask(PlayerInputFlags::JUMP_RELEASED_RAW, raw_jump.released)
         .with_mask(PlayerInputFlags::JUMPING, sample.jumping)
         .with_mask(PlayerInputFlags::WANT_UP, sample.jumping);
     // Vanilla maps held jump to Jumping.
@@ -73,6 +84,7 @@ pub(super) fn input_flags(sample: &PhysicsMovementSample, previous: HeldInput) -
         flags |= PlayerInputFlags::START_JUMPING;
     }
 
+    let raw_sneak = merge_phases(sample.input.sneak, sample.input.fly_down_slow);
     // Touch replaces its sneak control with a descend control while flying.
     let touch_descend = sample.input_mode == protocol::PlayerInputMode::Touch
         && sample.processed.mode == sim::MovementMode::Flying;
@@ -91,15 +103,13 @@ pub(super) fn input_flags(sample: &PhysicsMovementSample, previous: HeldInput) -
             PlayerInputFlags::SNEAK_TOGGLE_DOWN,
             sample.input.sneak_toggle_down,
         )
-        .with_mask(PlayerInputFlags::SNEAK_CURRENT_RAW, sample.input.sneak.held)
         .with_mask(
-            PlayerInputFlags::SNEAK_PRESSED_RAW,
-            sample.input.sneak.pressed,
+            PlayerInputFlags::WANT_DOWN_SLOW,
+            sample.input.fly_down_slow.held,
         )
-        .with_mask(
-            PlayerInputFlags::SNEAK_RELEASED_RAW,
-            sample.input.sneak.released,
-        )
+        .with_mask(PlayerInputFlags::SNEAK_CURRENT_RAW, raw_sneak.held)
+        .with_mask(PlayerInputFlags::SNEAK_PRESSED_RAW, raw_sneak.pressed)
+        .with_mask(PlayerInputFlags::SNEAK_RELEASED_RAW, raw_sneak.released)
         .with_mask(PlayerInputFlags::SPRINT_DOWN, sample.input.sprint_down)
         .with_mask(PlayerInputFlags::SPRINTING, sample.input.sprint_down);
     let previous_sneaking = sample.input.server_sneaking.unwrap_or(previous.sneaking);

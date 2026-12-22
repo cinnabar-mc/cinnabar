@@ -43,6 +43,8 @@ pub enum Action {
     /// Vanilla's "Open Notification": opens what the showing toast offers.
     InteractWithToast,
     PickItem,
+    FlyUpSlow,
+    FlyDownSlow,
 }
 
 impl Action {
@@ -88,6 +90,8 @@ impl Action {
             Self::Freelook => "freelook",
             Self::InteractWithToast => "interact-with-toast",
             Self::PickItem => "pick-item",
+            Self::FlyUpSlow => "fly-up-slow",
+            Self::FlyDownSlow => "fly-down-slow",
         }
     }
 
@@ -98,7 +102,7 @@ impl Action {
             .find(|action| action.binding_name() == name)
     }
 
-    pub const COUNT: usize = 39;
+    pub const COUNT: usize = 41;
 
     pub(crate) const ALL: [Self; Self::COUNT] = [
         Self::MoveForward,
@@ -140,6 +144,8 @@ impl Action {
         Self::Freelook,
         Self::InteractWithToast,
         Self::PickItem,
+        Self::FlyUpSlow,
+        Self::FlyDownSlow,
     ];
 
     pub(crate) const fn is_ui_preview(self) -> bool {

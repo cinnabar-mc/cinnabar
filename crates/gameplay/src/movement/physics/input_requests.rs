@@ -51,11 +51,17 @@ impl LocalPhysicsController {
             input.jump_pressed = false;
             context.input.jump.pressed = false;
             context.input.jump.held = false;
+            input.fly_up_slow = false;
+            context.input.fly_up_slow.pressed = false;
+            context.input.fly_up_slow.held = false;
         }
         if locks.blocks(ClientInputLock::Sneak) {
             input.sneaking = false;
             context.input.sneak.pressed = false;
             context.input.sneak.held = false;
+            input.fly_down_slow = false;
+            context.input.fly_down_slow.pressed = false;
+            context.input.fly_down_slow.held = false;
             context.input.sneak_down = false;
             context.input.sneak_toggle_down = false;
         }

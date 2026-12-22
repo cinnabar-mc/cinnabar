@@ -363,6 +363,7 @@ fn default_bindings() -> Vec<ActionBinding> {
         (Back, 6),
         (Menu, 7),
         (Sprint, 8),
+        (FlyDownSlow, 9),
         (CyclePerspective, 11),
     ] {
         bind(&mut bindings, action, Gameplay, GamepadButton(button));
