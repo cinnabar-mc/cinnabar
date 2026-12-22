@@ -4,8 +4,10 @@ use render_scene::{ChunkRenderInstance, ChunkUploadPriority};
 pub(in crate::chunk) mod buffers;
 mod free_ranges;
 mod priority;
+mod residents;
 
 pub(in crate::chunk) use free_ranges::FreeRanges;
+pub(in crate::chunk) use residents::ResidentAllocations;
 
 /// Storage retained before the first chunk and after an idle arena is released.
 pub(in crate::chunk::gpu) const INITIAL_ARENA_CAPACITIES: ArenaRequiredLengths =
@@ -143,7 +145,7 @@ pub(in crate::chunk) struct ChunkGpuArena {
     pub(in crate::chunk) free_origins: Vec<u32>,
     pub(in crate::chunk) free_biomes: FreeRanges,
     pub(in crate::chunk) shared_biome_ranges: SharedBiomeRanges,
-    pub(in crate::chunk) allocations: HashMap<Entity, ArenaAllocation>,
+    pub(in crate::chunk) allocations: ResidentAllocations,
     /// The transparent water of `allocations`, updated wherever an allocation changes.
     pub(in crate::chunk) transparent_liquids: TransparentLiquidResidents,
     /// Changes to the transparent models of `allocations`, recorded wherever an allocation

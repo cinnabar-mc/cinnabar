@@ -138,7 +138,7 @@ use gpu::arena::buffers::create_indirect_buffer;
 use gpu::arena::{
     ArenaLimits, ChunkGpuArena, ChunkGpuUploadStats, FreeRanges, FreshChunkRanges,
     GPU_UPDATE_OVERDUE_FRAMES, GPU_UPDATE_STARVED_FRAMES, GpuUpdateCandidate, GpuUpdateFairness,
-    MAX_GPU_UPDATE_FAIRNESS_ENTRIES, allocate_aligned_quad_range,
+    MAX_GPU_UPDATE_FAIRNESS_ENTRIES, ResidentAllocations, allocate_aligned_quad_range,
     allocate_aligned_range_for_update, allocate_origin, allocate_quad_range,
     allocate_range_for_update, arena_limits_from_device_limits, checked_geometry_range,
     chunk_tint_identity_is_active, commit_fresh_chunk_ranges, create_storage_buffer,
@@ -231,6 +231,8 @@ use render_scene::chunk::api::{
 #[allow(unused_imports)]
 use render_scene::chunk::biome_tints::ChunkBiomeTintResourceIdentity;
 use render_scene::chunk::biome_tints::ChunkBiomeTints;
+#[cfg(feature = "publication-test-support")]
+pub use visibility::benchmark::ChunkVisibilityBenchmark;
 
 use render_scene::chunk::model_witness::ModelWitnessRequest;
 use render_scene::chunk::textures::{ChunkAnimationClock, ChunkTextureAssets, TexturePageBinding};

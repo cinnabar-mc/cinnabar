@@ -173,7 +173,7 @@ pub use chunk::{
 };
 #[cfg(feature = "publication-test-support")]
 pub use chunk::{
-    PublicationRenderTerminalSnapshot, publication_noop_render_plugin,
+    ChunkVisibilityBenchmark, PublicationRenderTerminalSnapshot, publication_noop_render_plugin,
     publication_render_terminal_snapshot, publication_terrain_draws, settle_publication_noop_frame,
 };
 pub use chunk::{minimum_vertex_storage_buffers, required_vertex_storage_buffers};

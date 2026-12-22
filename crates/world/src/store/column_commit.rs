@@ -12,11 +12,11 @@ impl ChunkStore {
         key: ChunkKey,
         decoded: DecodedLevelChunk,
     ) -> Result<ApplyLevelChunk, DecodeError> {
-        let newly_loaded = !self.loaded_chunks.contains(&key);
+        let newly_loaded = !self.loaded_chunks.contains_key(&key);
         let old = self.chunks.get(&key);
         let DecodedLevelChunk {
             mut sub_chunks,
-            mut biomes,
+            biomes,
             block_entities,
             block_bytes_consumed,
             bytes_consumed,
@@ -35,11 +35,14 @@ impl ChunkStore {
                 *replacement = Arc::clone(previous);
             }
         }
-        if biomes.is_none() {
-            biomes = old.and_then(|chunk| chunk.biomes.clone());
-        } else if let Some(replacement) = biomes.as_mut() {
-            reuse_equal_biome_arcs(replacement, old.and_then(|chunk| chunk.biomes.as_ref()));
-        }
+        let old_biomes = old.and_then(|chunk| chunk.biomes.as_ref());
+        let biomes = match biomes {
+            Some(mut replacement) => {
+                reuse_equal_biome_arcs(&mut replacement, old_biomes.map(Arc::as_ref));
+                Some(Arc::new(replacement))
+            }
+            None => old_biomes.cloned(),
+        };
         let mut block_entities = match block_entities {
             Some(replacement) => replacement.into_entities(),
             None => old
@@ -76,8 +79,7 @@ impl ChunkStore {
                 }
             })
             .collect::<BTreeSet<_>>();
-        let biome_changed =
-            changed_biome_ys(old.and_then(|chunk| chunk.biomes.as_ref()), biomes.as_ref());
+        let biome_changed = changed_biome_ys(old_biomes.map(Arc::as_ref), biomes.as_deref());
         let collision_changed = !block_changed.is_empty();
         let revision = if newly_loaded || collision_changed {
             Some(self.collision_revision_allocator.allocate()?)
@@ -125,7 +127,7 @@ impl ChunkStore {
         if newly_loaded {
             self.loaded_chunks
                 .edit(&mut self.content_revision)
-                .insert(key);
+                .insert(key, ());
             self.authoritative_sub_chunks
                 .edit(&mut self.content_revision)
                 .remove(&key);

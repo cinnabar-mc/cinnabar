@@ -154,6 +154,9 @@ use vertices::VertexList;
 #[path = "gpu/shaderpack_source.rs"]
 mod shaderpack_source;
 pub(crate) use shaderpack_source::shaderpack_block_entities;
+#[path = "gpu/canvases.rs"]
+mod canvases;
+use canvases::UploadedCanvases;
 
 /// The vertex lists last passed to each [`VertexList::upload`], shared rather than copied.
 #[derive(Default)]
@@ -191,6 +194,7 @@ pub(crate) struct BlockEntityGpu {
     atlas_identity: [u8; 32],
     atlas_size: [u32; 2],
     dynamic_revision: u64,
+    canvases: UploadedCanvases,
     atlas_upload: crate::gpu_allocation::UploadRetry,
     sampler: Sampler,
     view_buffer_id: Option<BufferId>,
@@ -224,6 +228,7 @@ fn init_gpu(mut commands: Commands, render_device: Res<RenderDevice>) {
         atlas_identity: [0; 32],
         atlas_size: [0; 2],
         dynamic_revision: u64::MAX,
+        canvases: UploadedCanvases::default(),
         atlas_upload: crate::gpu_allocation::UploadRetry::default(),
         sampler: render_device.create_sampler(&SamplerDescriptor {
             label: Some("block-entity nearest atlas sampler"),
@@ -294,6 +299,7 @@ pub(crate) fn prepare_resources(
         gpu.atlas_size = atlas.size;
         gpu.texture_raw_views = raw_views;
         gpu.dynamic_revision = u64::MAX;
+        gpu.canvases = UploadedCanvases::default();
         let uploaded = upload_atlas(&uploads.device, &uploads.queue, atlas, raw_views);
         gpu.atlas_upload
             .record(uploaded.is_some(), released.then_some(&*uploads.queue));
@@ -302,18 +308,14 @@ pub(crate) fn prepare_resources(
             gpu.texture = Some(texture);
         }
     }
-    let dynamic_rows = atlas.size[1].saturating_sub(atlas.static_height);
-    if gpu.dynamic_revision != frame.dynamic_revision
-        && frame.dynamic_rgba8.len() == atlas.size[0] as usize * dynamic_rows as usize * 4
-    {
+    if gpu.dynamic_revision != frame.dynamic_revision {
+        let gpu = &mut *gpu;
         if let Some(texture) = &gpu.texture {
-            write_rows(
+            gpu.canvases.upload(
                 &uploads.queue,
                 texture,
                 atlas.static_height,
-                atlas.size[0],
-                dynamic_rows,
-                &frame.dynamic_rgba8,
+                &frame.canvases,
             );
         }
         gpu.dynamic_revision = frame.dynamic_revision;
@@ -430,12 +432,11 @@ fn upload_atlas(
     )?;
     let bytes = atlas.static_rgba8.len() as u64;
     crate::gpu_allocation::checked(device, "block-entity atlas upload", bytes, || {
-        write_rows(
+        write_pixels(
             queue,
             &texture,
-            0,
-            width,
-            atlas.static_height,
+            [0, 0],
+            [width, atlas.static_height],
             &atlas.static_rgba8,
         );
     })?;
@@ -445,37 +446,33 @@ fn upload_atlas(
     Some((texture, view))
 }
 
-fn write_rows(
+/// Writes a tightly packed RGBA8 image of `size` pixels with its top-left corner at `origin`.
+fn write_pixels(
     render_queue: &RenderQueue,
     texture: &Texture,
-    first_row: u32,
-    width: u32,
-    rows: u32,
+    [x, y]: [u32; 2],
+    [width, height]: [u32; 2],
     rgba8: &[u8],
 ) {
-    if rows == 0 {
+    if height == 0 {
         return;
     }
     render_queue.profiled_write_texture(
         TexelCopyTextureInfo {
             texture,
             mip_level: 0,
-            origin: Origin3d {
-                x: 0,
-                y: first_row,
-                z: 0,
-            },
+            origin: Origin3d { x, y, z: 0 },
             aspect: default(),
         },
         rgba8,
         TexelCopyBufferLayout {
             offset: 0,
             bytes_per_row: Some(width * 4),
-            rows_per_image: Some(rows),
+            rows_per_image: Some(height),
         },
         Extent3d {
             width,
-            height: rows,
+            height,
             depth_or_array_layers: 1,
         },
     );
@@ -950,6 +947,10 @@ mod prewarm_tests;
 #[cfg(test)]
 #[path = "gpu/reinstall_tests.rs"]
 mod reinstall_tests;
+
+#[cfg(test)]
+#[path = "gpu/canvas_tests.rs"]
+mod canvas_tests;
 
 #[cfg(test)]
 #[path = "gpu/live_reload_tests.rs"]

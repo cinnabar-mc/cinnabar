@@ -40,8 +40,8 @@ mod statue;
 
 pub use artwork::{BlockEntityArtworkPreparer, PreparedBlockEntityArtwork};
 pub use atlas::{
-    AtlasRect, BlockEntityAtlas, MAP_CELL, MIN_DYNAMIC_ATLAS_WIDTH, TEXT_CELL, TEXT_SLOT_COUNT,
-    TextureRef,
+    AtlasRect, BlockEntityAtlas, DynamicCanvas, MAP_CELL, MIN_DYNAMIC_ATLAS_WIDTH, TEXT_CELL,
+    TEXT_SLOT_COUNT, TextureRef,
 };
 pub use banner::{BannerLayer, BannerModel, BannerMount};
 pub use beam::BeaconModel;
