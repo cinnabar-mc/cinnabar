@@ -342,6 +342,43 @@ fn cross_version_bindings_are_rejected_in_both_directions() {
 }
 
 #[test]
+fn decoding_blocks_with_physics_matches_records_supplied_by_the_caller() {
+    let records = read_registry_for_protocol(BREG_V2259, 2259).unwrap();
+    let supplied =
+        read_physics_registry_for_protocol(PREG_V2259, BREG_V2259, &records, 2259).unwrap();
+    let (blocks, physics) =
+        PhysicsRegistry::read_with_blocks(PREG_V2259, BREG_V2259, 2259).unwrap();
+    assert_eq!(blocks, records);
+    assert_eq!(physics.len(), supplied.len());
+    assert_eq!(physics.protocol(), supplied.protocol());
+    assert_eq!(physics.sha256(), supplied.sha256());
+    assert_eq!(physics.breg_sha256(), supplied.breg_sha256());
+    for record in &records {
+        let expected = supplied.by_sequential_id(record.sequential_id);
+        assert!(expected.is_some());
+        assert_eq!(physics.by_sequential_id(record.sequential_id), expected);
+        assert_eq!(physics.by_network_hash(record.network_hash), expected);
+    }
+
+    let mut corrupt = PREG_V2259.to_vec();
+    corrupt[60] ^= 1;
+    let error = PhysicsRegistry::read_with_blocks(&corrupt, BREG_V2259, 2259).unwrap_err();
+    assert_physics_error(&error, "carrier SHA-256 mismatch");
+    // A changed network hash still decodes, so only the digest binding can reject it.
+    let mut other_blocks = BREG_V2259.to_vec();
+    let first_network_hash = 36 + 4;
+    other_blocks[first_network_hash] ^= 1;
+    let error = PhysicsRegistry::read_with_blocks(PREG_V2259, &other_blocks, 2259).unwrap_err();
+    assert_physics_error(&error, "exact BREG SHA-256 mismatch");
+    let preg1001 = valid_preg(&read_registry(BREG).unwrap());
+    let error = PhysicsRegistry::read_with_blocks(&preg1001, BREG_V2259, 2259).unwrap_err();
+    assert_physics_error(&error, "protocol is not 2259");
+    assert!(PhysicsRegistry::read_with_blocks(PREG_V2259, BREG, 2259).is_err());
+    let truncated = &BREG_V2259[..BREG_V2259.len() - 1];
+    assert!(PhysicsRegistry::read_with_blocks(PREG_V2259, truncated, 2259).is_err());
+}
+
+#[test]
 fn unknown_physics_protocols_are_rejected_before_any_structural_read() {
     let v1001_records = read_registry(BREG).unwrap();
     let preg1001 = valid_preg(&v1001_records);

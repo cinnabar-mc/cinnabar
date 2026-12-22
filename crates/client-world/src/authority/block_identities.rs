@@ -104,6 +104,22 @@ impl WorldAuthority {
 type NameIndex = HashMap<Box<str>, Box<[u32]>>;
 type SharedNameIndex = Arc<OnceLock<NameIndex>>;
 
+/// Groups the pinned states under their block names, in registry order.
+fn pinned_names(mode: NetworkIdMode) -> NameIndex {
+    let mut names: HashMap<&str, Vec<u32>> = HashMap::new();
+    for record in assets::registry::pinned_block_identities() {
+        let id = match mode {
+            NetworkIdMode::Sequential => record.sequential_id,
+            NetworkIdMode::Hashed => record.network_hash,
+        };
+        names.entry(record.name).or_default().push(id);
+    }
+    names
+        .into_iter()
+        .map(|(name, ids)| (name.into(), ids.into()))
+        .collect()
+}
+
 /// Names resolve to internal store identities, including all admitted custom states.
 #[derive(Debug)]
 pub(super) struct BlockNames {
@@ -129,28 +145,7 @@ impl BlockNames {
         };
         Self::from_loader(
             cache,
-            move || {
-                let records = assets::read_registry_for_protocol(
-                    assets::pinned_block_registry_bytes(),
-                    assets::active_content_registry_protocol(),
-                )
-                .unwrap_or_else(|error| {
-                    tracing::warn!("block name registry unavailable: {error}");
-                    Box::default()
-                });
-                let mut names: HashMap<Box<str>, Vec<u32>> = HashMap::new();
-                for record in records {
-                    let id = match mode {
-                        NetworkIdMode::Sequential => record.sequential_id,
-                        NetworkIdMode::Hashed => record.network_hash,
-                    };
-                    names.entry(record.name).or_default().push(id);
-                }
-                names
-                    .into_iter()
-                    .map(|(name, ids)| (name, ids.into()))
-                    .collect()
-            },
+            move || pinned_names(mode),
             |work| {
                 #[cfg(not(target_arch = "wasm32"))]
                 std::thread::spawn(work);
@@ -271,6 +266,30 @@ mod tests {
         assert_eq!(names.ids("example:pinned"), [7, 8]);
         assert_eq!(shared.ids("example:pinned"), [7, 8]);
         assert_ne!(names.revision(), before);
+    }
+
+    #[test]
+    fn pinned_names_group_every_registry_state_in_order_for_both_id_modes() {
+        let records = assets::read_registry_for_protocol(
+            assets::pinned_block_registry_bytes(),
+            assets::active_content_registry_protocol(),
+        )
+        .unwrap();
+        for mode in [NetworkIdMode::Sequential, NetworkIdMode::Hashed] {
+            let mut expected: HashMap<Box<str>, Vec<u32>> = HashMap::new();
+            for record in &records {
+                let id = match mode {
+                    NetworkIdMode::Sequential => record.sequential_id,
+                    NetworkIdMode::Hashed => record.network_hash,
+                };
+                expected.entry(record.name.clone()).or_default().push(id);
+            }
+            let names = pinned_names(mode);
+            assert_eq!(names.len(), expected.len());
+            for (name, ids) in expected {
+                assert_eq!(names[&name].as_ref(), ids, "{name} {mode:?}");
+            }
+        }
     }
 
     #[test]

@@ -145,8 +145,9 @@ impl PhysicsCollisionRegistries {
             }
             _ => {}
         }
-        let records = assets::read_registry_for_protocol(breg_bytes, expected_protocol)?;
-        Self::from_assets(breg_bytes, &records, preg_bytes, expected_protocol)
+        let (records, physics) =
+            assets::PhysicsRegistry::read_with_blocks(preg_bytes, breg_bytes, expected_protocol)?;
+        Self::from_decoded(&records, &physics)
     }
 
     pub fn from_assets(

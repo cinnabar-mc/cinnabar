@@ -41,6 +41,11 @@ tracing.workspace = true
 [dev-dependencies]
 meshing = { path = "../meshing" }
 protocol = { path = "../protocol", features = ["test-support"] }
+test-alloc = { path = "../test-alloc" }
+
+[[bench]]
+name = "registry_tables"
+harness = false
 
 [lints]
 workspace = true
