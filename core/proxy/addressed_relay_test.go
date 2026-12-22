@@ -263,6 +263,37 @@ func TestSignaledJoinGathersWithoutTURN(t *testing.T) {
 	}
 }
 
+// A fresh signaling connection answers Credentials with no servers until its first TURN answer
+// arrives, so a dial waits through AwaitCredentials before gathering. The STUN-only wrapper must
+// keep that wait visible, or the dial gathers host candidates only and a friend behind NAT is
+// unreachable.
+func TestSignaledJoinWaitsForCredentials(t *testing.T) {
+	signaling := stunOnlySignaling{awaitingSignaling{credentials: relayConfig()}}
+	awaiter, ok := any(signaling).(nethernet.CredentialsAwaiter)
+	if !ok {
+		t.Fatal("STUN-only signaling hides the credentials wait, so a fresh dial gathers without ICE servers")
+	}
+	credentials, err := awaiter.AwaitCredentials(t.Context())
+	if err != nil || !reflect.DeepEqual(credentials, gatheringConfig()) {
+		t.Fatalf("awaited gathering config = %+v, %v; want STUN only", credentials, err)
+	}
+}
+
+// awaitingSignaling is signaling whose Credentials answer is still in flight: Credentials reports
+// no servers yet, and only AwaitCredentials returns them.
+type awaitingSignaling struct {
+	minecraft.SignalingConn
+	credentials *nethernet.Credentials
+}
+
+func (awaitingSignaling) Credentials(context.Context) (*nethernet.Credentials, error) {
+	return &nethernet.Credentials{}, nil
+}
+
+func (s awaitingSignaling) AwaitCredentials(context.Context) (*nethernet.Credentials, error) {
+	return s.credentials, nil
+}
+
 // credentialsSignaling is signaling that only answers Credentials.
 type credentialsSignaling struct {
 	minecraft.SignalingConn

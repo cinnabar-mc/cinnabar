@@ -1,0 +1,164 @@
+"""Check when the CI cache workflow warms caches or dispatches a full CI run, and that it saves first."""
+
+import contextlib
+import importlib.util
+import io
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+
+GITHUB = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location("ci_cache_plan", GITHUB / "scripts/ci_cache_plan.py")
+plan = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(plan)
+
+
+def git(root, *args):
+    """Run git in a fixture repository and return its output."""
+    identity = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+    return subprocess.check_output(["git", *identity, *args], cwd=root, text=True).strip()
+
+
+def steps(**conclusions):
+    """Return a run's jobs with every warming step successful except those given."""
+    names = {name: "success" for name in plan.WARM_STEPS} | conclusions
+    return [{"steps": [{"name": name, "conclusion": conclusion}]} for name, conclusion in names.items()]
+
+
+class PlanTests(unittest.TestCase):
+    """Run the whole decision against a real repository and a fake GitHub API."""
+
+    def setUp(self):
+        """Create an origin with two commits: a full CI run covers `base`, and main is at `tip`."""
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.origin, self.checkout = Path(temp.name, "origin"), Path(temp.name, "checkout")
+        self.origin.mkdir()
+        git(self.origin, "init", "-q", "-b", "main")
+        git(self.origin, "config", "uploadpack.allowAnySHA1InWant", "true")
+        for name in ("Cargo.lock", "core/go.sum", "src.rs", ".github/workflows/ci-cache.yml"):
+            path = self.origin / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("before")
+        self.base = self.commit()
+        self.full_runs = [self.full_run(self.base)]
+        self.warm_jobs = {}
+
+    def commit(self, *changed):
+        """Change files on main and return the new tip."""
+        for name in changed:
+            (self.origin / name).write_text("after")
+        git(self.origin, "add", ".")
+        git(self.origin, "commit", "-q", "--allow-empty", "-m", "change")
+        return git(self.origin, "rev-parse", "HEAD")
+
+    @staticmethod
+    def full_run(sha, created="2026-01-01", event="schedule", status="completed", conclusion="failure"):
+        return {"head_sha": sha, "created_at": created, "event": event, "status": status,
+                "conclusion": conclusion, "html_url": "run"}
+
+    def api(self, path):
+        """Serve the workflow run lists and the jobs of earlier warming runs."""
+        if "ci-cache.yml/runs" in path:
+            return {"workflow_runs": [{"id": run} for run in [9, *self.warm_jobs]]}
+        if "ci.yml/runs" in path:
+            return {"workflow_runs": self.full_runs}
+        # Without `filter=all`, GitHub lists only the latest attempt's jobs.
+        self.assertIn("filter=all", path)
+        return {"jobs": self.warm_jobs[int(path.split("/")[2])]}
+
+    def decide(self, event="schedule", ref="refs/heads/main"):
+        """Return the workflow outputs for main's current tip."""
+        subprocess.check_call(["git", "clone", "-q", "--depth=1", self.origin.as_uri(), self.checkout])
+        output = self.checkout.parent / "output"
+        env = {"EVENT": event, "REF": ref, "DEFAULT_BRANCH": "main", "RUN_ID": "9", "GITHUB_OUTPUT": str(output),
+               "SHA": git(self.checkout, "rev-parse", "HEAD")}
+        previous = os.getcwd()
+        os.chdir(self.checkout)
+        self.addCleanup(os.chdir, previous)
+        with patch.dict(os.environ, env), patch.object(plan, "api", self.api), \
+                contextlib.redirect_stdout(io.StringIO()):
+            plan.main()
+        return dict(line.split("=") for line in output.read_text().splitlines())
+
+    def test_red_full_run_on_the_same_inputs_is_not_repeated(self):
+        """main's tests staying red used to dispatch a full run on every tick."""
+        self.commit("src.rs", ".github/workflows/ci-cache.yml")
+        self.assertEqual(self.decide(), {"run": "true", "full": "false"})
+
+    def test_changed_platform_inputs_dispatch_a_full_run(self):
+        for name in ("Cargo.lock", "core/go.sum"):
+            with self.subTest(name):
+                self.setUp()
+                self.commit(name)
+                self.assertEqual(self.decide()["full"], "true")
+
+    def test_queued_full_run_covers_the_change(self):
+        tip = self.commit("Cargo.lock")
+        self.full_runs.insert(0, self.full_run(tip, "2026-01-02", "workflow_dispatch", "queued", None))
+        self.assertEqual(self.decide()["full"], "false")
+
+    def test_cancelled_and_pull_request_runs_do_not_cover_the_change(self):
+        tip = self.commit("Cargo.lock")
+        self.full_runs = [self.full_run(tip, "2026-01-03", conclusion="cancelled"),
+                          self.full_run(tip, "2026-01-02", "pull_request", conclusion="success"), *self.full_runs]
+        self.assertEqual(self.decide()["full"], "true")
+
+    def test_missing_full_run_dispatches_one(self):
+        self.full_runs = []
+        self.assertEqual(self.decide()["full"], "true")
+
+    def test_failed_fetch_stops_the_check_without_dispatching(self):
+        self.full_runs = [self.full_run("0" * 40)]
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.decide()
+
+    def test_other_branches_never_dispatch_a_full_run(self):
+        self.commit("Cargo.lock")
+        self.assertEqual(self.decide("workflow_dispatch", "refs/heads/feature"), {"run": "true", "full": "false"})
+
+    def test_saved_commit_is_not_warmed_again_after_red_tests(self):
+        self.warm_jobs = {1: steps(**{"Test Rust workspace": "failure"})}
+        self.assertEqual(self.decide(), {"run": "false", "full": "false"})
+
+    def test_unsaved_commit_is_warmed_again(self):
+        for name in plan.WARM_STEPS:
+            with self.subTest(name):
+                self.assertFalse(plan.warmed(steps(**{name: "cancelled"})))
+        self.assertFalse(plan.warmed([{"steps": []}, {"steps": None}]))
+
+    def test_manual_run_always_warms(self):
+        self.warm_jobs = {1: steps()}
+        self.assertEqual(self.decide("workflow_dispatch")["run"], "true")
+
+
+class WorkflowTests(unittest.TestCase):
+    """The saves come straight after the builds they save, and cannot fail silently."""
+
+    def setUp(self):
+        text = (GITHUB / "workflows/ci-cache.yml").read_text()
+        self.steps = {match[1]: match[0] for match in
+                      re.finditer(r"^      - name: (.+)\n(?:(?!      - ).*\n?)*", text, re.M)}
+
+    def test_every_step_the_plan_reads_exists(self):
+        self.assertLessEqual(plan.WARM_STEPS, self.steps.keys())
+
+    def test_saves_follow_their_build_and_precede_the_tests(self):
+        names = list(self.steps)
+        for build, save in (("Build Rust tests", "Save Rust build cache"), ("Warm Go caches", "Save Go build cache")):
+            self.assertEqual(names.index(save), names.index(build) + 1)
+        self.assertGreater(names.index("Test Rust workspace"), names.index("Save Rust build cache"))
+
+    def test_failed_save_is_reported(self):
+        """The plan reads step conclusions, which `continue-on-error` turns into successes."""
+        for name in plan.WARM_STEPS:
+            self.assertNotIn("continue-on-error", self.steps[name], name)
+
+
+if __name__ == "__main__":
+    unittest.main()
