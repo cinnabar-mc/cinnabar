@@ -41,6 +41,18 @@ pub fn terrain_block_bytes(stream: &WorldStream) -> usize {
         .sum()
 }
 
+/// Lets every poll finish the work it can reach, so counts do not depend on machine speed.
+pub fn remove_poll_deadline(stream: &mut WorldStream) {
+    stream.poll_budget = Duration::from_secs(3600);
+}
+
+/// Whether every dispatched worker job has published its result.
+pub fn workers_are_quiet(stream: &WorldStream) -> bool {
+    stream.decode_rx.len() >= stream.in_flight_decode_jobs
+        && stream.lighting.rx.len() >= stream.lighting.jobs.in_flight.len()
+        && stream.mesh_rx.len() >= stream.admitted_mesh_jobs.load(Ordering::Acquire)
+}
+
 /// Checks completion without performing the diagnostic population scans being benchmarked.
 pub fn work_is_idle(stream: &WorldStream) -> bool {
     stream.pending_decode.is_empty()
