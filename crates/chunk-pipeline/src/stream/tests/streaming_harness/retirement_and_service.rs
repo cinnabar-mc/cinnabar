@@ -1,4 +1,4 @@
-use super::*;
+use super::{super::eviction_neighbours::retire_one_item, *};
 
 /// Batch retirement preserves overlap and snapshots while invalidating removed authority.
 #[test]
@@ -85,65 +85,149 @@ fn between_frames_service_converges_to_the_frame_polled_view() {
     );
 }
 
+/// A settled view that only the player's own grid keeps, serviced between frames.
+fn player_scoped_view() -> Harness {
+    let mut harness = Harness::for_tests();
+    harness.send_view(ChunkKey::new(0, 0, 0), false);
+    // The published scope alone would keep the whole view.
+    harness
+        .wire
+        .push_back(WorldEvent::PublisherUpdate(PublisherUpdateEvent {
+            center: [16_000, 80, 16_000],
+            radius_blocks: (RADIUS * 16) as u32,
+        }));
+    harness.run();
+    harness.stream.between_frames_service = true;
+    harness
+}
+
+/// Every resident cell's block light, sky light and direct-sky provenance.
+fn settled_light(stream: &WorldStream) -> HashMap<SubChunkKey, Vec<(u8, u8, bool)>> {
+    stream
+        .resident
+        .iter()
+        .map(|key| {
+            let light = stream.lighting.store.light(*key).expect("settled light");
+            let direct = stream
+                .lighting
+                .direct_sky
+                .get(key)
+                .filter(|direct| direct.light_revision == light.generation());
+            let cells = (0..4096_u16)
+                .map(|cell| {
+                    let [x, y, z] = [cell >> 8, cell >> 4 & 15, cell & 15].map(|axis| axis as u8);
+                    let level = |channel| light.get(channel, x, y, z).expect("cell in range");
+                    (
+                        level(LightChannel::Block),
+                        level(LightChannel::Sky),
+                        direct.is_some_and(|direct| direct.mask.get(x, y, z)),
+                    )
+                })
+                .collect();
+            (*key, cells)
+        })
+        .collect()
+}
+
+/// Settles the stream back at the camera, then asserts that rebuilding every surviving section
+/// from scratch changes no mesh or light.
+fn assert_settles_to_a_full_rebuild(harness: &mut Harness, context: &str) {
+    harness.stream.poll_deadline = None;
+    harness.stream.between_frames_service = false;
+    harness.run();
+    let settled = (harness.presented.clone(), settled_light(&harness.stream));
+    let keys = harness.stream.resident.iter().copied().collect::<Vec<_>>();
+    for key in keys {
+        harness.stream.mark_light_dirty_exact(key);
+    }
+    harness.stream.invalidate_meshes(Instant::now());
+    harness.run();
+    assert!(
+        settled == (harness.presented.clone(), settled_light(&harness.stream)),
+        "stale mesh or light after {context}"
+    );
+}
+
+const OUTBOUND: [f32; 3] = [20.0 * 16.0, 81.62, 4.0 * 16.0];
+
 /// Turning back part-way through a retention pass settles on exactly the meshes and light that
 /// rebuilding every surviving section from scratch gives.
 #[test]
 fn turning_back_mid_retention_converges_to_a_full_rebuild() {
     for retired in [1, 9, 30, 64] {
-        let mut harness = Harness::for_tests();
-        harness.send_view(ChunkKey::new(0, 0, 0), false);
-        // The published scope alone would keep the whole view.
-        harness
-            .wire
-            .push_back(WorldEvent::PublisherUpdate(PublisherUpdateEvent {
-                center: [16_000, 80, 16_000],
-                radius_blocks: (RADIUS * 16) as u32,
-            }));
-        harness.run();
-        let loaded = harness.stream.loaded_columns.len();
-
+        let mut harness = player_scoped_view();
         let stream = &mut harness.stream;
-        stream.between_frames_service = true;
-        assert!(stream.retain_local([20.0 * 16.0, 81.62, 4.0 * 16.0]));
+        let loaded = stream.loaded_columns.len();
+        assert!(stream.retain_local(OUTBOUND));
         while stream.loaded_columns.len() > loaded - retired {
-            stream.poll_deadline = Some(Instant::now());
-            stream.maintenance_guarantee = true;
-            stream.apply_due_chunk_retention();
+            retire_one_item(stream);
         }
         assert!(stream.retention_due);
-        stream.poll_deadline = None;
         assert!(stream.retain_local(harness.camera));
-        stream.between_frames_service = false;
-        harness.run();
+        assert_settles_to_a_full_rebuild(&mut harness, &format!("{retired} columns"));
         assert_eq!(harness.stream.loaded_columns.len(), loaded - retired);
-        let light = |stream: &WorldStream| {
-            stream
-                .resident
-                .iter()
-                .map(|key| {
-                    let light = stream.lighting.store.light(*key).expect("settled light");
-                    let cells = (0..4096_u16)
-                        .flat_map(|cell| {
-                            let [x, y, z] = [cell >> 8, cell >> 4 & 15, cell & 15].map(|v| v as u8);
-                            [LightChannel::Block, LightChannel::Sky]
-                                .map(|channel| light.get(channel, x, y, z))
-                        })
-                        .collect::<Vec<_>>();
-                    (*key, cells)
-                })
-                .collect::<HashMap<_, _>>()
-        };
-        let settled = (harness.presented.clone(), light(&harness.stream));
+    }
+}
 
-        let keys = harness.stream.resident.iter().copied().collect::<Vec<_>>();
-        for key in keys {
-            harness.stream.mark_light_dirty_exact(key);
+/// A restart that keeps many unmarked columns marks at most one per spent allocation and none
+/// while the frame reclaims the stream, and loses none when it restarts again part-way.
+#[test]
+fn restarted_retention_marks_kept_neighbours_within_each_allocation() {
+    let pending_columns = |stream: &WorldStream| {
+        stream
+            .mesh_jobs
+            .pending
+            .keys()
+            .map(|key| key.chunk())
+            .collect::<BTreeSet<_>>()
+    };
+    for restarts_again in [false, true] {
+        let mut harness = player_scoped_view();
+        let camera = harness.camera;
+        let stream = &mut harness.stream;
+        assert!(stream.retain_local(OUTBOUND));
+        while stream.unmarked_neighbours.len() < RADIUS as usize {
+            retire_one_item(stream);
         }
-        harness.stream.invalidate_meshes(Instant::now());
-        harness.run();
-        assert!(
-            settled == (harness.presented.clone(), light(&harness.stream)),
-            "stale mesh or light after {retired} columns"
+        let mut restart = restarts_again;
+        let mut unmarked = stream.unmarked_neighbours.clone();
+        assert!(unmarked.is_disjoint(&pending_columns(stream)));
+
+        assert!(stream.retain_local(camera));
+        let reclaim = Arc::new(AtomicBool::new(true));
+        stream.service_yield = Some(Arc::clone(&reclaim));
+        retire_one_item(stream);
+        assert!(unmarked.is_disjoint(&pending_columns(stream)));
+        reclaim.store(false, Ordering::Release);
+
+        while stream.retention_due {
+            let left = unmarked.len();
+            let items = stream.maintenance_items;
+            retire_one_item(stream);
+            let pending = pending_columns(stream);
+            unmarked.retain(|column| !pending.contains(column));
+            assert!(left - unmarked.len() <= 1, "one column per allocation");
+            assert!(stream.maintenance_items - items <= 1);
+            if unmarked.len() < left {
+                assert_eq!(
+                    stream.maintenance_items - items,
+                    1,
+                    "the marking is counted"
+                );
+            }
+            if restart && unmarked.len() == RADIUS as usize / 2 {
+                restart = false;
+                assert!(stream.retain_local(OUTBOUND));
+                retire_one_item(stream);
+                assert!(stream.retain_local(camera));
+                unmarked.retain(|column| stream.loaded_columns.contains(column));
+            }
+        }
+        assert!(unmarked.is_empty(), "never marked {unmarked:?}");
+        stream.service_yield = None;
+        assert_settles_to_a_full_rebuild(
+            &mut harness,
+            &format!("a restart, then another: {restarts_again}"),
         );
     }
 }

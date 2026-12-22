@@ -92,7 +92,7 @@ fn assert_survivors_marked(
 }
 
 /// Runs one retention item, as a service whose allocation is already spent would.
-fn retire_one_item(stream: &mut WorldStream) {
+pub(super) fn retire_one_item(stream: &mut WorldStream) {
     stream.poll_deadline = Some(Instant::now());
     stream.maintenance_guarantee = true;
     stream.apply_due_chunk_retention();
@@ -132,6 +132,34 @@ fn crossing_marks_each_affected_section_once() {
             "crossing to {center:?}"
         );
     }
+}
+
+/// Air whose removal awaits its acknowledgement does not queue another for a second eviction.
+#[test]
+fn a_second_eviction_leaves_an_unacknowledged_air_removal_alone() {
+    let mut stream = settled_view();
+    let air = SubChunkKey::new(0, 0, UNSETTLED_AIR_Y, 0);
+    stream.evict_column(ChunkKey::new(0, -1, 0));
+    assert!(stream.mesh_jobs.pending.contains_key(&air));
+    stream.dispatch_mesh_jobs_with_limits([0.0; 3], 0, stream.mesh_jobs.pending.len());
+    let (generation, dirty_since) = stream
+        .take_mesh_changes()
+        .into_iter()
+        .find_map(|change| match change {
+            WorldMeshChange::Remove {
+                key,
+                generation,
+                dirty_since,
+                ..
+            } if key == air => Some((generation, dirty_since)),
+            _ => None,
+        })
+        .expect("the first eviction published the air");
+
+    stream.evict_column(ChunkKey::new(0, 0, -1));
+    assert!(!stream.mesh_jobs.pending.contains_key(&air));
+    stream.acknowledge_mesh_upload(air, generation, dirty_since, dirty_since);
+    assert!(stream.has_settled_air_publication(air));
 }
 
 /// Wherever a pass is interrupted, a player who turns back keeps no column beside a retired one
