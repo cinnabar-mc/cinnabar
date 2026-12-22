@@ -14,6 +14,10 @@ reads = [
 [features]
 test-support = []
 
+[[bench]]
+name = "block_target_ray"
+harness = false
+
 [dependencies]
 hashbrown = "0.16"
 web-time.workspace = true
@@ -39,6 +43,7 @@ tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+criterion.workspace = true
 meshing = { path = "../meshing" }
 protocol = { path = "../protocol", features = ["test-support"] }
 test-alloc = { path = "../test-alloc" }

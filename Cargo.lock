@@ -4379,6 +4379,7 @@ dependencies = [
  "assets",
  "block-transform",
  "client-world",
+ "criterion",
  "env-compat",
  "hashbrown 0.16.1",
  "inventory 0.3.6",
