@@ -293,6 +293,30 @@ fn probes_air(
     Ok(air.value)
 }
 
+/// Whether blocks other than air stand half a body height above and below the network position
+/// of a player with feet at `feet`.
+pub(super) fn blocks_above_and_below(
+    world: &impl CollisionWorld,
+    feet: Vec3,
+    height: f64,
+    identity: &mut WorldCollisionIdentity,
+) -> Result<bool, WorldQueryError> {
+    let centre = f64::from(feet.y as f32 + super::PLAYER_NETWORK_OFFSET);
+    let half = f64::from(height as f32) * 0.5;
+    for y in [centre + half, centre - half] {
+        let block = block_at(Vec3::new(feet.x, f64::from(y as f32), feet.z))?;
+        let mut probed = Some(identity.clone());
+        let air = probes_air(world, block, &mut probed)?;
+        if let Some(probed) = probed {
+            *identity = probed;
+        }
+        if air {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Checks a bounded volume against the same block-physics authority used for
 /// movement, returning every queried identity so an exit probe cannot treat an
 /// unloaded or mismatched liquid region as clear.

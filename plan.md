@@ -664,8 +664,8 @@ flight, teleports, knockback, position corrections, attacks and mining. Gliding,
 climbing, scaffolding, flowing liquids, bouncing blocks, touch, gamepad, server friction, air
 drag and bounciness attributes, a full session of matched input packets and the raw jump and
 sneak flags under a server input lock have no such comparison and stay unverified. Incomplete:
-the bounce of a slime, bed or honey block while a piston moves it, the touch control that toggles
-flight height, and lava's pull on a submerged player whose gravity the server cleared.
+the bounce of a slime, bed or honey block while a piston moves it, and the touch control that toggles
+flight height. Lava's pull on a submerged player whose gravity the server cleared is unverified.
 Water currents use each block's material and the faces its shape closes, including stairs and
 shelves. Incomplete: a custom block's `minecraft:liquid_detection` component is not read, and
 `red_shrub` is assumed to let water past like other plants. Also unverified: the tick a crawl

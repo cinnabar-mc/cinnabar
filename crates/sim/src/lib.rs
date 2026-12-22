@@ -29,11 +29,12 @@ pub use simulator::{
     AxisCollisions, BoatBody, BoatBuoyancy, BoatFloat, BoatPaddles, BoatState, BoatTick,
     ControlledTickResult, DEFAULT_LIQUID_MOVEMENT_SPEED, DEFAULT_MOVEMENT_SPEED, JUMP_DELAY_TICKS,
     MAX_BLOCK_SAMPLES_PER_TICK, MovementEffects, MovementEnvironment, MovementInput, MovementMode,
-    NORMAL_GRAVITY, PlayerState, ProcessedControls, RiptideLaunch, SNEAKING_HEIGHT_CHANGE_VERSION,
-    SPRINT_SPEED_MULTIPLIER, SimulationError, Simulator, SneakProfile, TickResult, VerticalPhysics,
-    boat_paddle_power, crawls_in_low_spaces, descends_through_block,
-    mover_collision_boxes_with_provenance, pose_fits, sample_actor_liquid_submersion,
-    sample_liquid_submersion, sample_water_head, sneak_factor, tick_boat,
+    NORMAL_GRAVITY, PLAYER_NETWORK_OFFSET, PlayerState, ProcessedControls, RiptideLaunch,
+    SNEAKING_HEIGHT_CHANGE_VERSION, SPRINT_SPEED_MULTIPLIER, SimulationError, Simulator,
+    SneakProfile, TickResult, VerticalPhysics, boat_paddle_power, crawls_in_low_spaces,
+    descends_through_block, mover_collision_boxes_with_provenance, pose_fits,
+    sample_actor_liquid_submersion, sample_liquid_submersion, sample_water_head, sneak_factor,
+    tick_boat,
 };
 
 pub use world::{

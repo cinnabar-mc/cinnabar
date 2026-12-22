@@ -54,6 +54,8 @@ const DEFAULT_JUMP_HEIGHT: f64 = 0.42;
 const DEFAULT_AIR_FRICTION: f64 = 0.91;
 const NORMAL_GRAVITY_MULTIPLIER: f64 = 0.98;
 pub const NORMAL_GRAVITY: f64 = 0.08;
+/// Height of a player's network position above its feet.
+pub const PLAYER_NETWORK_OFFSET: f32 = 1.62001;
 const STEP_HEIGHT: f64 = 0.5625;
 /// Player movement-speed attribute before any modifier.
 pub const DEFAULT_MOVEMENT_SPEED: f64 = 0.1;
@@ -567,6 +569,15 @@ impl Simulator {
             // non-swimming gravity from lava's ordinary liquid gravity.
             let gravity = if sampled.movement.in_water {
                 0.005
+            } else if !vertical.has_gravity
+                && environment::blocks_above_and_below(
+                    world,
+                    next.position,
+                    pose_height,
+                    &mut identity,
+                )?
+            {
+                0.0
             } else {
                 0.02
             };

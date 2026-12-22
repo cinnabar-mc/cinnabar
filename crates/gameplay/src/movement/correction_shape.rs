@@ -10,6 +10,8 @@ use super::{
     MovementTicker, PhysicsAuthorityFault, PhysicsCorrectionMode, PhysicsCorrectionOutcome,
 };
 
+const _: () = assert!(sim::PLAYER_NETWORK_OFFSET == PLAYER_NETWORK_OFFSET);
+
 /// How one committed correction must be applied to prediction state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CorrectionShape {
