@@ -631,7 +631,7 @@ ignores them, also right after a teleport or correction. Under the server's
 push-towards-closest-space flag it ignores them at once and a 0.1 horizontal velocity push
 follows the tick. Boats eject for the same two ticks. Solid actors within two blocks raise the
 ejection limit, a happy ghast's the most. A shulker raises it along its lid
-only. Incomplete: boats collide with every solid actor instead of the stackable ones, and only a
+only. Boats collide with stackable actors, players with collidable ones. Incomplete: only a
 teleport into one block has a retail packet comparison.
 
 View Bobbing offers Off, Full and Minimal. Minimal retains first-person hand bobbing

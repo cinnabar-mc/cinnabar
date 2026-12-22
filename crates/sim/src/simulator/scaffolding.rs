@@ -394,8 +394,8 @@ impl<W: CollisionWorld + ?Sized> CollisionWorld for ScaffoldingView<'_, W> {
         self.inner.piston_pushes(query, tick)
     }
 
-    fn actor_ejection_limit(&self, mover: Aabb) -> [f32; 3] {
-        self.inner.actor_ejection_limit(mover)
+    fn actor_ejection_limit(&self, mover: crate::ActorMover, body: Aabb) -> [f32; 3] {
+        self.inner.actor_ejection_limit(mover, body)
     }
 
     fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {

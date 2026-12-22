@@ -112,12 +112,23 @@ impl<'a> PaletteWorld<'a> {
         }
     }
 
+    /// Visits every collider a player meets: terrain, then solid actors.
+    pub(super) fn visit_collision_instances(
+        &self,
+        query: Aabb,
+        emit: &mut impl FnMut(CollisionInstance),
+    ) -> Result<WorldCollisionIdentity, WorldQueryError> {
+        let identity = self.visit_terrain_instances(query, emit)?;
+        self.emit_actor_instances(ActorMover::Player, query, emit);
+        Ok(identity)
+    }
+
     /// Shared emission core behind both public collision surfaces so their
     /// outputs structurally cannot diverge: one translated registry shape
     /// instance per (block, layer, shape) triple in block-scan order, each
     /// kept only when it intersects `query`. Returns the scanned columns' identity;
     /// on error the instances already emitted must be discarded.
-    pub(super) fn visit_collision_instances(
+    pub(super) fn visit_terrain_instances(
         &self,
         query: Aabb,
         emit: &mut impl FnMut(CollisionInstance),
@@ -214,20 +225,27 @@ impl<'a> PaletteWorld<'a> {
         if !owner_columns.is_empty() {
             identity = self.identity_for_chunks(chunks.iter().chain(&owner_columns).copied())?;
         }
-        if let Some(colliders) = &self.actor_colliders {
-            for shape in colliders.iter().map(|collider| collider.bounds) {
-                if shape.intersects(query) {
-                    emit(CollisionInstance {
-                        shape,
-                        block: None,
-                        runtime_id: None,
-                        cell_has_scaffolding: None,
-                        powder_snow: false,
-                    });
-                }
+        Ok(identity)
+    }
+
+    /// Emits the boxes of the solid actors that block `mover`.
+    pub(super) fn emit_actor_instances(
+        &self,
+        mover: ActorMover,
+        query: Aabb,
+        emit: &mut impl FnMut(CollisionInstance),
+    ) {
+        for collider in self.actor_colliders.iter().flat_map(|all| all.iter()) {
+            if collider.blocks(mover) && collider.bounds.intersects(query) {
+                emit(CollisionInstance {
+                    shape: collider.bounds,
+                    block: None,
+                    runtime_id: None,
+                    cell_has_scaffolding: None,
+                    powder_snow: false,
+                });
             }
         }
-        Ok(identity)
     }
 }
 

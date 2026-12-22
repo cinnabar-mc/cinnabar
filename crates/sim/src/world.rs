@@ -18,7 +18,7 @@ mod flow;
 mod pistons;
 mod selection;
 mod terrain;
-pub use actor_collider::ActorCollider;
+pub use actor_collider::{ActorCollider, ActorMover};
 pub use block_facts::{BlockPhysicsFacts, BlockPhysicsFlags, BlockPhysicsSample, SurfaceResponse};
 pub use camera_collision::CameraShapeCache;
 pub use contracts::CollisionWorld;
@@ -717,8 +717,24 @@ impl CollisionWorld for PaletteWorld<'_> {
         self.registry.identity()
     }
 
-    fn actor_ejection_limit(&self, mover: Aabb) -> [f32; 3] {
-        actor_collider::ejection_limit(self.actor_colliders.as_deref().unwrap_or_default(), mover)
+    fn actor_ejection_limit(&self, mover: ActorMover, body: Aabb) -> [f32; 3] {
+        let colliders = self.actor_colliders.as_deref().unwrap_or_default();
+        actor_collider::ejection_limit(colliders, mover, body)
+    }
+
+    fn collision_boxes_for_boat(
+        &self,
+        query: Aabb,
+    ) -> Result<CollisionQuery<Vec<ProvenancedCollider>>, WorldQueryError> {
+        let mut value = Vec::new();
+        let mut emit = |instance: CollisionInstance| {
+            if !instance.powder_snow {
+                value.push(instance.provenanced());
+            }
+        };
+        let identity = self.visit_terrain_instances(query, &mut emit)?;
+        self.emit_actor_instances(ActorMover::Boat, query, &mut emit);
+        Ok(CollisionQuery { value, identity })
     }
 
     fn liquid_current(

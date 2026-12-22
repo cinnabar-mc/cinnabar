@@ -20,6 +20,10 @@ const HAPPY_GHAST_EJECTION_LIMIT: [f32; 3] = [0.1, 2.0, 0.1];
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ActorCollider {
     pub bounds: ActorCollisionBounds,
+    /// Blocks players.
+    pub collidable: bool,
+    /// Blocks boats.
+    pub stackable: bool,
     /// Deepest overlap, per axis in blocks, that movers around the actor are ejected from.
     pub ejection_limit: [f32; 3],
 }
@@ -28,6 +32,8 @@ impl ActorCollider {
     fn of(actor: &ActorSnapshot) -> Option<Self> {
         Some(Self {
             bounds: actor.movement_collision_bounds()?,
+            collidable: actor.is_collidable(),
+            stackable: actor.is_stackable(),
             ejection_limit: match actor.entity_fact.native_class {
                 NativeEntityClass::HappyGhast => HAPPY_GHAST_EJECTION_LIMIT,
                 NativeEntityClass::Shulker => actor.shulker_ejection_limit(),
@@ -37,9 +43,12 @@ impl ActorCollider {
     }
 
     /// Exact coordinates, including retained non-finite values and signed zeroes.
-    fn bits(self) -> [[u32; 3]; 3] {
+    fn bits(self) -> ([[u32; 3]; 3], [bool; 2]) {
         let (min, max) = self.bounds;
-        [min, max, self.ejection_limit].map(|corner| corner.map(f32::to_bits))
+        (
+            [min, max, self.ejection_limit].map(|corner| corner.map(f32::to_bits)),
+            [self.collidable, self.stackable],
+        )
     }
 }
 
@@ -76,7 +85,7 @@ pub(super) struct ActorColliders {
 impl ActorColliders {
     /// Refreshes one actor after its pose, collision metadata or constructor changes.
     pub(super) fn update(&mut self, actor: &ActorSnapshot) {
-        let member = actor.is_collidable().then(|| Member {
+        let member = (actor.is_collidable() || actor.is_stackable()).then(|| Member {
             unique_id: actor.unique_id,
             collider: ActorCollider::of(actor),
         });

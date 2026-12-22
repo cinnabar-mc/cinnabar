@@ -37,11 +37,11 @@ pub use simulator::{
 };
 
 pub use world::{
-    ActorCollider, BLOCK_USE_SUPPORT_DEPTH, BLOCK_USE_SUPPORT_MAX_Y, BlockHit, BlockPhysicsFacts,
-    BlockPhysicsFlags, BlockPhysicsSample, CameraBlockHit, CameraShapeCache, CollisionIdSpace,
-    CollisionQuery, CollisionRegistry, CollisionRegistryIdentity, CollisionSnapshot,
-    CollisionWorld, DEFAULT_SURFACE_FRICTION, DoorFacing, DoorState, FlowBlockFacts,
-    LenientCollisionBoxes, LenientSkipCounts, MAX_COLLISION_IDENTITY_CHUNKS,
+    ActorCollider, ActorMover, BLOCK_USE_SUPPORT_DEPTH, BLOCK_USE_SUPPORT_MAX_Y, BlockHit,
+    BlockPhysicsFacts, BlockPhysicsFlags, BlockPhysicsSample, CameraBlockHit, CameraShapeCache,
+    CollisionIdSpace, CollisionQuery, CollisionRegistry, CollisionRegistryIdentity,
+    CollisionSnapshot, CollisionWorld, DEFAULT_SURFACE_FRICTION, DoorFacing, DoorState,
+    FlowBlockFacts, LenientCollisionBoxes, LenientSkipCounts, MAX_COLLISION_IDENTITY_CHUNKS,
     MAX_COLLISION_QUERY_EXTENT, MoverColliders, OverlayHit, PaletteWorld, PistonPush,
     ProvenancedCollider, RegistryError, SurfaceResponse, TERRAIN_EMPTY_SHAPE, TERRAIN_NO_LAYER,
     TerrainColumn, TerrainGeometry, TerrainSample, TerrainSampleError, TerrainSampler,

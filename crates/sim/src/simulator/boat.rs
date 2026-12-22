@@ -9,7 +9,7 @@ use crate::{
     Aabb, BlockPhysicsFlags, CollisionWorld, Vec3, WorldCollisionIdentity, WorldQueryError,
 };
 
-use super::{collision::resolve_unstepped_motion, depenetration::Depenetration};
+use super::{collision::resolve_boat_motion, depenetration::Depenetration};
 
 /// A boat's collision box and position origin, from its actor facts.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -222,7 +222,7 @@ pub fn tick_boat(
     }
 
     let request = super::move_limits::shorten(state.velocity);
-    let motion = resolve_unstepped_motion(
+    let motion = resolve_boat_motion(
         world,
         state.collision_box(),
         Vec3::new(

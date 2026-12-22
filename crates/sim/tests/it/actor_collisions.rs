@@ -1,6 +1,6 @@
 use sim::{
-    Aabb, ActorCollider, CollisionRegistry, CollisionWorld, MovementInput, PaletteWorld,
-    PlayerState, Simulator, Vec3,
+    Aabb, ActorCollider, ActorMover, CollisionRegistry, CollisionWorld, MovementInput,
+    PaletteWorld, PlayerState, Simulator, Vec3,
 };
 use world::{ChunkStore, SubChunkKey};
 
@@ -18,6 +18,8 @@ fn terrain() -> (ChunkStore, CollisionRegistry) {
 fn solid(bounds: Aabb) -> ActorCollider {
     ActorCollider {
         bounds,
+        collidable: true,
+        stackable: false,
         ejection_limit: [0.1; 3],
     }
 }
@@ -141,6 +143,7 @@ fn feet_after_a_deep_overlap(vertical_limit: f32) -> f64 {
         ActorCollider {
             bounds,
             ejection_limit: [0.1, vertical_limit, 0.1],
+            ..solid(bounds)
         },
     ]);
     let mut state = PlayerState::new(Vec3::new(8.0, 6.5, 8.0));
@@ -162,6 +165,8 @@ fn ejection_limits_take_the_largest_of_the_solid_actors_within_two_blocks() {
     let at = |x: f64, ejection_limit| ActorCollider {
         bounds: Aabb::new(Vec3::new(x, 4.0, 8.0), Vec3::new(x + 1.0, 5.0, 9.0)),
         ejection_limit,
+        collidable: true,
+        stackable: false,
     };
     let world = PaletteWorld::for_movement(&store, &registry, 0).with_actor_colliders(vec![
         at(10.9, [0.1, 2.0, 0.1]),
@@ -169,11 +174,66 @@ fn ejection_limits_take_the_largest_of_the_solid_actors_within_two_blocks() {
         at(11.1, [9.0; 3]),
     ]);
     let mover = Aabb::new(Vec3::new(8.0, 4.0, 8.0), Vec3::new(9.0, 6.0, 9.0));
-    assert_eq!(world.actor_ejection_limit(mover), [0.3, 2.0, 0.2]);
     assert_eq!(
-        world.snapshot().unwrap().actor_ejection_limit(mover),
+        world.actor_ejection_limit(ActorMover::Player, mover),
+        [0.3, 2.0, 0.2]
+    );
+    assert_eq!(
+        world
+            .snapshot()
+            .unwrap()
+            .actor_ejection_limit(ActorMover::Player, mover),
         [0.3, 2.0, 0.2]
     );
     let away = mover.translated(Vec3::new(0.0, 8.0, 0.0));
-    assert_eq!(world.actor_ejection_limit(away), [0.0; 3]);
+    assert_eq!(
+        world.actor_ejection_limit(ActorMover::Player, away),
+        [0.0; 3]
+    );
+}
+
+#[test]
+fn boats_meet_stackable_actors_and_players_collidable_ones() {
+    let (store, registry) = terrain();
+    let at = |x: f64, collidable, stackable| ActorCollider {
+        bounds: Aabb::new(Vec3::new(x, 4.0, 8.0), Vec3::new(x + 1.0, 5.0, 9.0)),
+        collidable,
+        stackable,
+        ejection_limit: [x as f32; 3],
+    };
+    let [shulker, pile, boat] = [
+        at(4.0, true, false),
+        at(6.0, false, true),
+        at(8.0, true, true),
+    ];
+    let world = PaletteWorld::for_movement(&store, &registry, 0)
+        .with_actor_colliders(vec![shulker, pile, boat]);
+    let query = Aabb::new(Vec3::new(3.0, 4.0, 7.0), Vec3::new(10.0, 6.0, 10.0));
+    let boxes = |colliders: Vec<sim::ProvenancedCollider>| {
+        colliders
+            .into_iter()
+            .map(|collider| collider.aabb)
+            .collect::<Vec<_>>()
+    };
+    let snapshot = world.snapshot().unwrap();
+    let boat_boxes = world.collision_boxes_for_boat(query).unwrap();
+    assert_eq!(boxes(boat_boxes.value.clone()), [pile.bounds, boat.bounds]);
+    assert_eq!(
+        snapshot.collision_boxes_for_boat(query).unwrap(),
+        boat_boxes
+    );
+    assert_eq!(
+        boxes(world.collision_boxes_with_provenance(query).unwrap().value),
+        [shulker.bounds, boat.bounds]
+    );
+
+    let beside_the_shulker = Aabb::new(Vec3::new(2.0, 4.0, 8.0), Vec3::new(3.0, 5.0, 9.0));
+    assert_eq!(
+        world.actor_ejection_limit(ActorMover::Player, beside_the_shulker),
+        [4.0; 3]
+    );
+    assert_eq!(
+        world.actor_ejection_limit(ActorMover::Boat, beside_the_shulker),
+        [0.0; 3]
+    );
 }

@@ -30,6 +30,8 @@ impl MovementColliderCache {
                 let (min, max) = collider.bounds;
                 sim::ActorCollider {
                     bounds: sim::Aabb::new(vector(min), vector(max)),
+                    collidable: collider.collidable,
+                    stackable: collider.stackable,
                     ejection_limit: collider.ejection_limit,
                 }
             })

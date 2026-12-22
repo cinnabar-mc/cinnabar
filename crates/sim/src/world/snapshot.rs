@@ -104,8 +104,8 @@ impl CollisionWorld for CollisionSnapshot {
         self.world().liquid_current(previous_pose)
     }
 
-    fn actor_ejection_limit(&self, mover: Aabb) -> [f32; 3] {
-        self.world().actor_ejection_limit(mover)
+    fn actor_ejection_limit(&self, mover: ActorMover, body: Aabb) -> [f32; 3] {
+        self.world().actor_ejection_limit(mover, body)
     }
 
     fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
@@ -117,6 +117,13 @@ impl CollisionWorld for CollisionSnapshot {
         query: Aabb,
     ) -> Result<CollisionQuery<Vec<ProvenancedCollider>>, WorldQueryError> {
         self.world().collision_boxes_with_provenance(query)
+    }
+
+    fn collision_boxes_for_boat(
+        &self,
+        query: Aabb,
+    ) -> Result<CollisionQuery<Vec<ProvenancedCollider>>, WorldQueryError> {
+        self.world().collision_boxes_for_boat(query)
     }
 
     fn collision_boxes_for_mover(

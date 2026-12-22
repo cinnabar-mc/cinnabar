@@ -223,3 +223,27 @@ fn a_solid_happy_ghast_ejects_from_deeper_vertical_overlaps() {
     assert_eq!(limit("minecraft:happy_ghast"), [0.1, 2.0, 0.1]);
     assert_eq!(limit("minecraft:boat"), [0.1; 3]);
 }
+
+#[test]
+fn stackable_actors_block_boats_without_blocking_players() {
+    let mut store = ActorStore::new(1, 0);
+    spawn(&mut store, 1, "minecraft:pig");
+    assert!(store.movement_collider_snapshot(0, 0).is_empty());
+    store.apply(
+        1,
+        2,
+        ActorEvent::Metadata(ActorMetadataUpdateEvent {
+            dimension: 0,
+            runtime_id: 1,
+            metadata: [ActorMetadata {
+                key: ActorDataKey::Flags.wire_value(),
+                value: ActorMetadataValue::Flags(1 << ActorFlag::Stackable.wire_value()),
+            }]
+            .into(),
+            properties: [].into(),
+            tick: 2,
+        }),
+    );
+    let collider = store.movement_collider_snapshot(0, 0)[0];
+    assert_eq!((collider.collidable, collider.stackable), (false, true));
+}

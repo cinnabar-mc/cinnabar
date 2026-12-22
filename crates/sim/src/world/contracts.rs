@@ -1,7 +1,7 @@
 //! Collision query contract shared by live palettes and synthetic worlds.
 
 use super::{
-    Aabb, BlockPhysicsFacts, BlockPhysicsFlags, BlockPhysicsSample, CollisionQuery,
+    Aabb, ActorMover, BlockPhysicsFacts, BlockPhysicsFlags, BlockPhysicsSample, CollisionQuery,
     CollisionRegistryIdentity, CollisionSnapshot, DEFAULT_SURFACE_FRICTION, LenientCollisionBoxes,
     LenientSkipCounts, PistonPush, ProvenancedCollider, SurfaceResponse, Vec3, WorldQueryError,
 };
@@ -52,9 +52,9 @@ pub trait CollisionWorld {
         Ok(None)
     }
 
-    /// Deepest overlap, per axis in blocks, that the solid actors around `mover` let it be
-    /// ejected from. Zero without any, which leaves the mover's own limit in force.
-    fn actor_ejection_limit(&self, _mover: Aabb) -> [f32; 3] {
+    /// Deepest overlap, per axis in blocks, that the solid actors around `body` let a
+    /// `mover` be ejected from. Zero without any, which leaves its own limit in force.
+    fn actor_ejection_limit(&self, _mover: ActorMover, _body: Aabb) -> [f32; 3] {
         [0.0; 3]
     }
 
@@ -170,6 +170,14 @@ pub trait CollisionWorld {
                 powder_snow: Vec::new(),
             },
         })
+    }
+
+    /// Colliders for a boat's move. The solid actors among them may differ from a player's.
+    fn collision_boxes_for_boat(
+        &self,
+        query: Aabb,
+    ) -> Result<CollisionQuery<Vec<ProvenancedCollider>>, WorldQueryError> {
+        self.collision_boxes_with_provenance(query)
     }
 
     /// Visits material facts from the primary layer upward, without retaining an identity.

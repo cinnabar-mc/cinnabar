@@ -29,6 +29,11 @@ impl ActorSnapshot {
         }
     }
 
+    /// Whether boats collide with this actor.
+    pub(super) fn is_stackable(&self) -> bool {
+        self.flag(ActorFlag::Stackable.wire_value())
+    }
+
     /// Feet-anchored `(min, max)` box with server scale applied once.
     /// Omitted dimensions retain the actor definition's defaults independently.
     #[must_use]

@@ -6,6 +6,8 @@ use sim::CollisionWorld;
 fn solid(bounds: ActorCollisionBounds) -> ActorCollider {
     ActorCollider {
         bounds,
+        collidable: true,
+        stackable: false,
         ejection_limit: [0.1, 2.0, 0.1],
     }
 }
@@ -25,6 +27,8 @@ fn unchanged_source_reuses_conversion_without_allocating() {
         first[0],
         sim::ActorCollider {
             bounds: sim::Aabb::new(sim::Vec3::new(1.0, 2.0, 3.0), sim::Vec3::new(4.0, 5.0, 6.0)),
+            collidable: true,
+            stackable: false,
             ejection_limit: source[0].ejection_limit,
         }
     );
@@ -45,7 +49,8 @@ fn replacement_sources_drop_unused_conversions_and_keep_old_readers_immutable() 
     assert!(old_source.upgrade().is_none());
     drop(first);
     assert!(old.upgrade().is_none());
-    let same_values_new_session = cache.snapshot([solid(([7.0, 8.0, 9.0], [10.0, 11.0, 12.0]))].into());
+    let same_values_new_session =
+        cache.snapshot([solid(([7.0, 8.0, 9.0], [10.0, 11.0, 12.0]))].into());
     assert!(!Arc::ptr_eq(&replacement, &same_values_new_session));
     assert_eq!(replacement, same_values_new_session);
     assert!(cache.snapshot(Arc::from([])).is_empty());

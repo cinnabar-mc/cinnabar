@@ -21,7 +21,7 @@ impl BoxWorld {
 }
 
 impl CollisionWorld for BoxWorld {
-    fn actor_ejection_limit(&self, _mover: Aabb) -> [f32; 3] {
+    fn actor_ejection_limit(&self, _mover: sim::ActorMover, _body: Aabb) -> [f32; 3] {
         self.actor_ejection_limit
     }
 

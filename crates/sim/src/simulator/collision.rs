@@ -1,5 +1,6 @@
 use crate::{
-    Aabb, CollisionWorld, ProvenancedCollider, Vec3, WorldCollisionIdentity, WorldQueryError,
+    Aabb, ActorMover, CollisionWorld, ProvenancedCollider, Vec3, WorldCollisionIdentity,
+    WorldQueryError,
 };
 
 use super::{AxisCollisions, COLLISION_EPSILON, STEP_HEIGHT};
@@ -49,7 +50,7 @@ pub(super) fn resolve_motion(
             support: None,
         });
     }
-    let ejection_limit = raised_ejection_limit(world, start, ejection_limit);
+    let ejection_limit = raised_ejection_limit(world, ActorMover::Player, start, ejection_limit);
     let mut colliders = bounded_collision_boxes(world, start.swept(velocity))?;
     let mut identity = colliders.identity.clone();
     let (mut normal_box, mut normal, overlapped) =
@@ -113,15 +114,17 @@ pub(super) fn resolve_motion(
     ))
 }
 
-/// Resolves terrain clipping for a body that never auto-steps, such as a boat.
-pub(super) fn resolve_unstepped_motion(
+/// Resolves clipping for a boat, which never auto-steps.
+pub(super) fn resolve_boat_motion(
     world: &impl CollisionWorld,
     start: Aabb,
     velocity: Vec3,
     ejection_limit: f32,
 ) -> Result<ResolvedMotion, WorldQueryError> {
-    let ejection_limit = raised_ejection_limit(world, start, ejection_limit);
-    let colliders = bounded_collision_boxes(world, start.swept(velocity))?;
+    let ejection_limit = raised_ejection_limit(world, ActorMover::Boat, start, ejection_limit);
+    let query = start.swept(velocity);
+    crate::world::validate_collision_query(query)?;
+    let colliders = world.collision_boxes_for_boat(query)?;
     let (aabb, resolved, overlapped) =
         resolve_axes_reverse(start, velocity, &colliders.value, ejection_limit);
     let support = supporting_block(aabb, &colliders.value, start.swept(velocity));
@@ -137,9 +140,14 @@ pub(super) fn resolve_unstepped_motion(
 }
 
 /// The mover's own limit on each axis, raised to that of the solid actors around `start`.
-fn raised_ejection_limit(world: &impl CollisionWorld, start: Aabb, own: f32) -> [f32; 3] {
+fn raised_ejection_limit(
+    world: &impl CollisionWorld,
+    mover: ActorMover,
+    start: Aabb,
+    own: f32,
+) -> [f32; 3] {
     world
-        .actor_ejection_limit(start)
+        .actor_ejection_limit(mover, start)
         .map(|nearby| nearby.max(own))
 }
 

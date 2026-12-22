@@ -347,7 +347,7 @@ struct Pocket {
 }
 
 impl CollisionWorld for Pocket {
-    fn actor_ejection_limit(&self, _mover: Aabb) -> [f32; 3] {
+    fn actor_ejection_limit(&self, _mover: crate::ActorMover, _body: Aabb) -> [f32; 3] {
         self.actor_ejection_limit
     }
 
