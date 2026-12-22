@@ -548,3 +548,23 @@ fn review_expiry_removes_acknowledgement_from_a_restored_retry() {
     .unwrap();
     assert!(retried);
 }
+
+#[test]
+fn each_teleport_is_acknowledged_by_the_first_input_after_it() {
+    let mut ticker = armed_session_ticker(false);
+    let mut acknowledged = Vec::new();
+    for tick in 101..=105 {
+        ticker
+            .enqueue_completed_physics(completed_sample(tick, [1.0, 2.0, 3.0]))
+            .unwrap();
+        if matches!(tick, 101 | 103) {
+            ticker.note_server_teleport(ServerTeleportKind::MovePlayer);
+            ticker.note_server_teleport(ServerTeleportKind::MovePlayer);
+        }
+    }
+    for packet in flush_capturing(&mut ticker, None) {
+        acknowledged.push(carries_handled_teleport(&packet));
+    }
+    assert_eq!(acknowledged, [false, true, false, true, false]);
+    assert_eq!(ticker.pending_teleport_ack_admitted_ticks(), None);
+}

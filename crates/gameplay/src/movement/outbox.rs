@@ -310,6 +310,7 @@ pub fn flush_player_auth_inputs_guarded<E>(
             .expect("encoded sample remains at the FIFO front");
         let identity = ticker.next_send_identity(&sample);
         let sampled_at = sample.sampled_at;
+        let input_tick = sample.snapshot.tick;
         ticker.note_command_admitted(
             identity,
             sample,
@@ -326,7 +327,7 @@ pub fn flush_player_auth_inputs_guarded<E>(
             return Err(MovementSendError::Transport(error));
         }
         if carried_teleport_ack {
-            ticker.consume_pending_teleport_ack();
+            ticker.consume_pending_teleport_ack(input_tick);
         }
         sent += 1;
     }

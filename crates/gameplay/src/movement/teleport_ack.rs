@@ -73,18 +73,21 @@ pub(super) fn expired_marker() -> String {
 }
 
 impl MovementTicker {
-    /// Arms one single-shot assertion on the next transmitted sample.
+    /// Arms one single-shot assertion on the first input completed after now.
     ///
     /// Called ONLY from the three qualifying sites in the world-stream
-    /// reconciliation; arming while already armed is a bounded no-op so a
-    /// burst of teleports cannot queue multiple assertions.
+    /// reconciliation. Teleports between the same two inputs share one
+    /// assertion, and the admitted-tick budget bounds how many stay armed.
     pub fn note_server_teleport(&mut self, kind: ServerTeleportKind) {
         if (!self.teleport_ack_enabled && kind != ServerTeleportKind::MovePlayer)
-            || self.pending_teleport_ack.is_some()
+            || self
+                .pending_teleport_acks
+                .back()
+                .is_some_and(|pending| pending.after_tick == self.completed_tick())
         {
             return;
         }
-        self.pending_teleport_ack = Some(TeleportAckPending {
+        self.pending_teleport_acks.push_back(TeleportAckPending {
             after_tick: self.completed_tick(),
             remaining_admitted_ticks: TELEPORT_ACK_ADMITTED_TICK_BUDGET,
         });
@@ -127,25 +130,26 @@ impl MovementTicker {
     /// source transitions, dimension changes); none of those may leak a stale
     /// assertion into a later transmission.
     pub fn clear_pending_teleport_ack(&mut self) {
-        self.pending_teleport_ack = None;
+        self.pending_teleport_acks.clear();
     }
 
-    /// Charges one admitted completed tick against the armed budget.
+    /// Charges one admitted completed tick against each armed budget.
     ///
     /// An assertion that survives its whole budget without finding a
     /// transmission expires on the next admission: cleared, counted, and
     /// reported through one bounded stdout marker.
     pub(super) fn observe_admitted_tick_for_teleport_ack(&mut self) {
-        let Some(pending) = self.pending_teleport_ack.as_mut() else {
-            return;
-        };
-        if pending.remaining_admitted_ticks == 0 {
-            self.pending_teleport_ack = None;
+        while self
+            .pending_teleport_acks
+            .pop_front_if(|pending| pending.remaining_admitted_ticks == 0)
+            .is_some()
+        {
             self.teleport_acks_expired = self.teleport_acks_expired.saturating_add(1);
             write_trace_line(&expired_marker());
-            return;
         }
-        pending.remaining_admitted_ticks -= 1;
+        for pending in &mut self.pending_teleport_acks {
+            pending.remaining_admitted_ticks -= 1;
+        }
     }
 
     /// Projects the armed assertion onto the sample popped for encoding,
@@ -161,7 +165,8 @@ impl MovementTicker {
             .flags
             .with_mask(PlayerInputFlags::HANDLED_TELEPORT, false);
         if self
-            .pending_teleport_ack
+            .pending_teleport_acks
+            .front()
             .is_none_or(|pending| sample.snapshot.tick <= pending.after_tick)
         {
             return false;
@@ -170,11 +175,12 @@ impl MovementTicker {
         true
     }
 
-    /// Consumes the armed assertion after the transport accepted the flagged
-    /// packet. Never called on pop or on send failure, so a failed write
+    /// Consumes the assertions the input at `tick` answered after the transport accepted the
+    /// flagged packet. Never called on pop or on send failure, so a failed write
     /// retries with the assertion still armed.
-    pub(super) fn consume_pending_teleport_ack(&mut self) {
-        self.pending_teleport_ack = None;
+    pub(super) fn consume_pending_teleport_ack(&mut self, tick: u64) {
+        self.pending_teleport_acks
+            .retain(|pending| tick <= pending.after_tick);
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -184,8 +190,8 @@ impl MovementTicker {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn pending_teleport_ack_admitted_ticks(&self) -> Option<u64> {
-        self.pending_teleport_ack
-            .as_ref()
+        self.pending_teleport_acks
+            .front()
             .map(|pending| pending.remaining_admitted_ticks)
     }
 

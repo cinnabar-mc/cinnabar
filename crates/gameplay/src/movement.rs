@@ -167,7 +167,7 @@ pub struct MovementTicker {
     terminal_drain: bool,
     pending_control_fence: bool,
     teleport_ack_enabled: bool,
-    pending_teleport_ack: Option<teleport_ack::TeleportAckPending>,
+    pending_teleport_acks: VecDeque<teleport_ack::TeleportAckPending>,
     teleport_acks_expired: u64,
     replayed_corrections_observed: u64,
     unmarked_move_players_observed: u64,
@@ -224,7 +224,7 @@ impl MovementTicker {
             terminal_drain: false,
             pending_control_fence: false,
             teleport_ack_enabled: teleport_ack::enabled_from_env(),
-            pending_teleport_ack: None,
+            pending_teleport_acks: VecDeque::new(),
             teleport_acks_expired: 0,
             replayed_corrections_observed: 0,
             unmarked_move_players_observed: 0,
@@ -272,7 +272,7 @@ impl MovementTicker {
         self.next_admission_id = 0;
         self.terminal_drain = false;
         self.pending_control_fence = false;
-        self.pending_teleport_ack = None;
+        self.clear_pending_teleport_ack();
         self.stop_emote();
         self.anchor_tick_end(initial_position);
     }
@@ -290,7 +290,7 @@ impl MovementTicker {
         self.previous_input = HeldInput::default();
         self.terminal_drain = false;
         self.pending_control_fence = false;
-        self.pending_teleport_ack = None;
+        self.clear_pending_teleport_ack();
         self.stop_emote();
         self.tick_ends.clear();
     }
@@ -453,7 +453,7 @@ impl MovementTicker {
         self.sent_history.clear();
         self.outbox_reconciliation = MovementOutboxReconciliation::NotAuthoritative;
         self.previous_input = HeldInput::default();
-        self.pending_teleport_ack = None;
+        self.clear_pending_teleport_ack();
     }
 
     fn snapshot(&mut self, sample: &PhysicsMovementSample) -> PlayerAuthInputSnapshot {
