@@ -557,8 +557,8 @@ fn twin_cube_assets() -> assets::RuntimeAssets {
     assets::RuntimeAssets::decode(&assets::encode_blob(&compiled).unwrap()).unwrap()
 }
 
-/// Exercises equivalent block identities with and without a retained surface selector.
-fn check_equivalent_state_change(surface_rules: bool) {
+/// Changes a block to a visually equivalent one while a surface rule selects `states`.
+fn check_equivalent_state_change(states: Option<Vec<u32>>, neutral: bool) {
     let mut stream = WorldStream::new_with_assets(
         WorldBootstrap {
             local_player_unique_id: 1,
@@ -602,21 +602,21 @@ fn check_equivalent_state_change(surface_rules: bool) {
         );
     };
 
-    if surface_rules {
+    if let Some(states) = states {
         stream.surface_rules = std::sync::Arc::from([meshing::surface::SurfaceRule {
-            states: vec![1],
+            states,
             border: 16,
             clauses: vec![],
         }]);
     }
     update(&mut stream, 2);
-    if surface_rules {
-        assert!(stream.mesh_jobs.pending.contains_key(&source));
-        assert!(stream.mesh_jobs.pending.contains_key(&east));
-    } else {
+    if neutral {
         assert!(stream.mesh_jobs.pending.is_empty());
         assert!(stream.revisions.dirty(source).is_none());
         assert!(stream.revisions.dirty(east).is_none());
+    } else {
+        assert!(stream.mesh_jobs.pending.contains_key(&source));
+        assert!(stream.mesh_jobs.pending.contains_key(&east));
     }
 
     update(&mut stream, 3);
@@ -626,12 +626,15 @@ fn check_equivalent_state_change(surface_rules: bool) {
 
 #[test]
 fn mesh_neutral_block_changes_keep_their_meshes() {
-    check_equivalent_state_change(false);
+    check_equivalent_state_change(None, true);
 }
 
 #[test]
-fn surface_rules_invalidate_visually_equivalent_state_changes() {
-    check_equivalent_state_change(true);
+fn surface_rules_invalidate_only_equivalent_changes_across_their_membership() {
+    check_equivalent_state_change(Some(vec![1]), false);
+    check_equivalent_state_change(Some(vec![2]), false);
+    check_equivalent_state_change(Some(vec![1, 2]), true);
+    check_equivalent_state_change(Some(vec![9]), true);
 }
 
 #[test]
@@ -656,10 +659,13 @@ fn surface_snapshot_preserves_authoritative_empty_neighbours() {
     assert_eq!(
         stream.surface_rules[0]
             .coverage(
-                &missing.neighbourhood(),
-                [15, 8, 8],
-                meshing::Face::PositiveZ,
-                stream.classifier.air_network_id()
+                &mut meshing::surface::Neighbours::new(
+                    &stream.surface_rules[0],
+                    &missing.neighbourhood(),
+                    [15, 8, 8],
+                    stream.classifier.air_network_id()
+                ),
+                meshing::Face::PositiveZ
             )
             .tiles,
         0x1ff
@@ -677,10 +683,13 @@ fn surface_snapshot_preserves_authoritative_empty_neighbours() {
     assert_eq!(
         stream.surface_rules[0]
             .coverage(
-                &known.neighbourhood(),
-                [15, 8, 8],
-                meshing::Face::PositiveZ,
-                stream.classifier.air_network_id()
+                &mut meshing::surface::Neighbours::new(
+                    &stream.surface_rules[0],
+                    &known.neighbourhood(),
+                    [15, 8, 8],
+                    stream.classifier.air_network_id()
+                ),
+                meshing::Face::PositiveZ
             )
             .tiles,
         1

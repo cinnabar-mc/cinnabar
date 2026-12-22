@@ -64,10 +64,6 @@ impl WorldStream {
         prepared: &[PreparedSubChunkMutation],
         relight: &BTreeSet<SubChunkKey>,
     ) -> BTreeSet<SubChunkKey> {
-        // Surface clauses observe raw state membership beyond the base visual equivalence.
-        if !self.surface_rules.is_empty() {
-            return BTreeSet::new();
-        }
         if !prepared
             .windows(2)
             .all(|pair| pair[0].key() < pair[1].key())
@@ -75,6 +71,12 @@ impl WorldStream {
             return BTreeSet::new();
         }
         let terrain = self.authority.terrain();
+        let groups: Vec<&[u32]> = self
+            .java_meshing
+            .as_deref()
+            .into_iter()
+            .chain(self.surface_rules.iter().map(|rule| rule.states.as_slice()))
+            .collect();
         prepared
             .iter()
             .filter(|mutation| {
@@ -112,7 +114,7 @@ impl WorldStream {
                         [position.x, position.y, position.z]
                             .map(|axis| axis.rem_euclid(world::SUB_CHUNK_SIDE as i32) as u8)
                     }),
-                    self.java_meshing.as_deref().unwrap_or_default(),
+                    &groups,
                 )
             })
             .map(PreparedSubChunkMutation::key)

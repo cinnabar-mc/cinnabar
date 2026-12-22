@@ -25,9 +25,8 @@ fn cube_and_cropped_model_faces_preserve_exponents_before_light_interpolation() 
     let source = format!(
         "{}\n{FIXTURE}\n{coordinates}\n{LIGHTING_FIXTURE}\n{lighting}\nreturn out;\n}}\n{CUBE_LIGHTING_FIXTURE}\n{cube_lighting}\nreturn out;\n}}\n{LIGHTING_WITNESS}",
         include_str!("../../src/material.wesl"),
-    )
-    .replace("SURFACE_TILE_MASK", &format!("{}u", meshing::surface::TILE_MASK))
-    .replace("SURFACE_BORDER_REL_SHIFT", &format!("{}u", meshing::surface::BORDER_SHIFT - meshing::surface::TILE_SHIFT));
+    );
+    let source = surface_constants(&source);
     for definitions in [&[][..], &["ENHANCED"][..]] {
         let shader = shader_source::standalone(&source, definitions);
         let pixels = gpu.render(
@@ -60,18 +59,12 @@ fn adjacent_surface_tiles_interpolate_one_continuous_light_gradient() {
         .find("/// Template-space position")
         .unwrap()
         + start;
-    let shader = format!("{}\n{}\n{}", FIXTURE, &production[start..end], WITNESS)
-        .replace(
-            "SURFACE_TILE_MASK",
-            &format!("{}u", meshing::surface::TILE_MASK),
-        )
-        .replace(
-            "SURFACE_BORDER_REL_SHIFT",
-            &format!(
-                "{}u",
-                meshing::surface::BORDER_SHIFT - meshing::surface::TILE_SHIFT
-            ),
-        );
+    let shader = surface_constants(&format!(
+        "{}\n{}\n{}",
+        FIXTURE,
+        &production[start..end],
+        WITNESS
+    ));
     let pixels = gpu.render(
         &shader,
         "witness_vertex",
@@ -84,6 +77,22 @@ fn adjacent_surface_tiles_interpolate_one_continuous_light_gradient() {
         }],
     );
     assert_eq!(&pixels[(128 * 256 + 128) * 4..][..4], &[0, 255, 0, 255]);
+}
+
+/// Substitutes the draw-word layout the production shader loader supplies.
+fn surface_constants(source: &str) -> String {
+    use meshing::surface::{BORDER_MASK, BORDER_SHIFT, SPAN_SHIFT, TILE_MASK, TILE_SHIFT};
+    [
+        ("SURFACE_TILE_SHIFT", TILE_SHIFT),
+        ("SURFACE_TILE_MASK", TILE_MASK),
+        ("SURFACE_BORDER_SHIFT", BORDER_SHIFT),
+        ("SURFACE_BORDER_MASK", BORDER_MASK),
+        ("SURFACE_SPAN_SHIFT", SPAN_SHIFT),
+    ]
+    .into_iter()
+    .fold(source.to_owned(), |source, (name, value)| {
+        source.replace(name, &format!("{value}u"))
+    })
 }
 
 const FIXTURE: &str = r#"
@@ -106,7 +115,7 @@ struct Witness { @builtin(position) position: vec4<f32> }
     let samples = array(2.0, 6.0, 14.0, 10.0);
     var valid = true;
     for (var tile = 0u; tile < 9u; tile += 1u) {
-        let quad = ModelQuad(tile | (16u << 4u), 5u);
+        let quad = ModelQuad((tile << 5u) | (16u << 9u), 5u);
         for (var corner = 0u; corner < 4u; corner += 1u) {
             let point = patch_coordinate(quad, corner);
             var light = 0.0;
@@ -121,8 +130,15 @@ struct Witness { @builtin(position) position: vec4<f32> }
         }
     }
     // The neighbouring edge and corner patches share these exact physical corners.
-    valid = valid && all(patch_coordinate(ModelQuad(16u << 4u, 5u), 1u)
-        == patch_coordinate(ModelQuad(1u | (16u << 4u), 5u), 0u));
+    valid = valid && all(patch_coordinate(ModelQuad(16u << 9u, 5u), 1u)
+        == patch_coordinate(ModelQuad((1u << 5u) | (16u << 9u), 5u), 0u));
+    // A merged top row spans the whole width, and a merged right column the two upper rows.
+    let row = ModelQuad((16u << 9u) | (2u << 16u), 5u);
+    valid = valid && all(patch_coordinate(row, 0u) == vec2(0.0));
+    valid = valid && all(patch_coordinate(row, 2u) == vec2(1.0, 0.0625));
+    let column = ModelQuad((5u << 5u) | (16u << 9u) | (1u << 18u), 5u);
+    valid = valid && all(patch_coordinate(column, 0u) == vec2(0.9375, 0.0625));
+    valid = valid && all(patch_coordinate(column, 2u) == vec2(1.0));
     return select(vec4(1.0, 0.0, 0.0, 1.0), vec4(0.0, 1.0, 0.0, 1.0), valid);
 }
 "#;
@@ -186,7 +202,7 @@ const LIGHTING_WITNESS: &str = r#"
                 valid = valid && abs(actual.ambient_occlusion - ao) < 0.00001;
             }
             for (var tile = 0u; tile < 9u; tile += 1u) {
-                let tile_quad = ModelQuad(tile | (16u << 4u), face.quad_flags);
+                let tile_quad = ModelQuad((tile << 5u) | (16u << 9u), face.quad_flags);
                 for (var corner = 0u; corner < 4u; corner += 1u) {
                     let point = patch_coordinate(tile_quad, corner);
                     let expected = mix(mix(a, b, point.x), mix(d, c, point.x), point.y);
