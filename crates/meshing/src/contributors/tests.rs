@@ -327,16 +327,16 @@ fn occluding_rows_match_each_voxels_answer() {
                     facts.scratch.offsets.push(end);
                 }
                 for plane in [0, 9, SIDE - 1] {
-                    let coordinates: [fn(usize, usize, usize) -> [usize; 3]; 3] = [
-                        |plane, u, v| [plane, v, u],
-                        |plane, u, v| [u, plane, v],
-                        |plane, u, v| [u, v, plane],
-                    ];
-                    for coordinate in coordinates {
-                        let rows = facts.occluding_rows(|u, v| coordinate(plane, u, v));
+                    for axis in 0..3 {
+                        let coordinate = |u, v| match axis {
+                            0 => [plane, v, u],
+                            1 => [u, plane, v],
+                            _ => [u, v, plane],
+                        };
+                        let rows = facts.occluding_rows(coordinate);
                         for (v, row) in rows.into_iter().enumerate() {
                             for u in 0..SIDE {
-                                let [x, y, z] = coordinate(plane, u, v);
+                                let [x, y, z] = coordinate(u, v);
                                 assert_eq!(
                                     row & (1 << u) != 0,
                                     facts
