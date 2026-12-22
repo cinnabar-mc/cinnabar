@@ -61,7 +61,7 @@ fn layer(palette: &[u32]) -> [u32; BLOCKS_PER_SUB_CHUNK] {
 /// Every way a section answers: constant, one shared class, one layer, several layers, and more
 /// layer combinations than a section decodes. Ids past the overlay resolve as diagnostics.
 fn sections() -> Vec<SubChunk> {
-    let many = (0..100).collect::<Vec<_>>();
+    let many_and = |id| (0..100).chain([id; 100]).collect::<Vec<_>>();
     [
         vec![layer(&[AIR])],
         vec![layer(&[STONE])],
@@ -73,7 +73,10 @@ fn sections() -> Vec<SubChunk> {
         vec![layer(&[AIR, STONE, GLASS, ORE, 40])],
         vec![layer(&[STONE, ORE, AIR]), layer(&[AIR])],
         vec![layer(&[AIR, STONE, GLASS]), layer(&[AIR, AIR, ORE])],
-        vec![layer(&many), layer(&many)],
+        vec![layer(&many_and(STONE)), layer(&many_and(AIR))],
+        vec![std::array::from_fn(
+            |linear| if linear < 3000 { AIR } else { STONE },
+        )],
     ]
     .iter()
     .map(|layers| SubChunk::from_runtime_layers(layers))

@@ -148,6 +148,9 @@ impl AxisColumns {
 
     /// Derives the other two axes from Y columns, indexed `[x][z]`.
     fn from_y(y: Columns) -> Self {
+        if y == [[0; SIDE]; SIDE] {
+            return Self::uniform(false);
+        }
         let mut x = y;
         transpose_bits(&mut x, |low, high, width, mask| {
             for (low, high) in low.iter_mut().zip(high) {

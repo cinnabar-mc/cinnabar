@@ -620,9 +620,12 @@ impl<'a> PaletteFacts<'a> {
     ) -> [[[u64; SIDE]; SIDE]; 2] {
         let mut columns = [[[0; SIDE]; SIDE]; 2];
         if !self.decoded {
-            self.for_each_voxel_class(classify, |x, y, z, class| {
-                for (columns, set) in columns.iter_mut().zip(class) {
-                    columns[x][z] |= u64::from(set) << y;
+            self.for_each_voxel_class(classify, |x, y, z, [low, high]| {
+                if low {
+                    columns[0][x][z] |= 1 << y;
+                }
+                if high {
+                    columns[1][x][z] |= 1 << y;
                 }
             });
             return columns;
