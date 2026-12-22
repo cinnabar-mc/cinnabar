@@ -209,9 +209,7 @@ fn settings_video_graphics_options_expanded() {
         );
         view.focused_action = Some(target);
         let hits = super::test_support::draw_menu_actions(&player, &mut presentation, view);
-        assert!(hits.contains(&launcher::menu::MenuAction::SettingsFavorite(
-            SettingId::Vrr
-        )));
+        assert!(hits.contains(&launcher::menu::MenuAction::SettingsFavorite(id)));
         assert!(hits.contains(&target));
     });
 }
