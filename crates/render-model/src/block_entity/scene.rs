@@ -13,7 +13,7 @@ type LayerBuffers = crate::FrameBuffers<BlockEntityVertex, 16>;
 
 use super::{
     artwork::{BlockEntityArtworkPreparer, MAX_ATLAS_SIDE, PreparedBlockEntityArtwork},
-    atlas::{AtlasRect, BlockEntityAtlas, DynamicCells},
+    atlas::{AtlasRect, BlockEntityAtlas, DynamicCanvas, DynamicCells},
     banner::BannerModel,
     beam::BeaconModel,
     bed::BedModel,
@@ -199,7 +199,8 @@ pub struct BlockEntityFrame {
     pub revision: u64,
     pub atlas: Option<Arc<BlockEntityAtlasImage>>,
     pub dynamic_revision: u64,
-    pub dynamic_rgba8: Arc<[u8]>,
+    /// Maps and texts drawn in the atlas rows below the static ones.
+    pub canvases: Arc<[DynamicCanvas]>,
     pub solid: Arc<[BlockEntityVertex]>,
     pub overlay: Arc<[BlockEntityVertex]>,
     pub crack: Arc<[BlockEntityVertex]>,
@@ -317,8 +318,6 @@ impl BlockEntityScene {
             );
             return false;
         }
-        text.resize_width(atlas.size()[0])
-            .expect("prepared artwork admits dynamic atlas rows");
         atlas.set_layout(text.layout());
         self.prepared = Some(artwork.clone());
         self.chalkboards = artwork.chalkboards.clone();
@@ -327,7 +326,6 @@ impl BlockEntityScene {
         self.frame = BlockEntityFrame {
             revision: self.frame.revision,
             dynamic_revision: self.frame.dynamic_revision,
-            dynamic_rgba8: Arc::clone(&self.frame.dynamic_rgba8),
             ..Default::default()
         };
         self.reusable = None;
@@ -488,10 +486,10 @@ impl BlockEntityScene {
             revision: self.frame.revision.wrapping_add(1),
             atlas: self.image.clone(),
             dynamic_revision: text.revision(),
-            dynamic_rgba8: if dynamic_changed || self.frame.dynamic_rgba8.is_empty() {
-                Arc::from(text.pixels())
+            canvases: if dynamic_changed || self.frame.atlas.is_none() {
+                text.canvases()
             } else {
-                Arc::clone(&self.frame.dynamic_rgba8)
+                Arc::clone(&self.frame.canvases)
             },
             solid: shared_layer(&self.frame.solid, &builder.solid, &mut self.buffers),
             overlay: shared_layer(&self.frame.overlay, &builder.overlay, &mut self.buffers),
