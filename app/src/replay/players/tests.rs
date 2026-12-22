@@ -131,3 +131,131 @@ fn an_unchanged_look_is_shared_between_samples() {
         [Duration::ZERO, STEP].map(|at| capture.sample(&moment(&stream, at, 0.0)).remove(0));
     assert!(Arc::ptr_eq(&first.look, &second.look));
 }
+
+#[test]
+fn every_vanilla_trim_is_recorded() {
+    let registry = protocol::vanilla_item_registry();
+    let templates = registry.iter().filter_map(|entry| {
+        entry
+            .identifier
+            .strip_suffix("_armor_trim_smithing_template")
+    });
+    let mut count = 0;
+    for pattern in templates {
+        assert!(
+            assets::item::trim::is_vanilla("minecraft:resin", pattern),
+            "{pattern}"
+        );
+        count += 1;
+    }
+    assert!(count > 0);
+    assert!(!assets::item::trim::is_vanilla("Somebody", "sentry"));
+    assert!(!assets::item::trim::is_vanilla("gold", "Somebody"));
+}
+
+fn caped(shade: u8) -> PlayerSkin {
+    PlayerSkin::Standard(StandardSkin {
+        width: 512,
+        height: 512,
+        rgba8: vec![shade; 512 * 512 * 4].into(),
+        cape: Some(render_api::CapeImage {
+            width: 1024,
+            height: 512,
+            rgba8: vec![shade; 1024 * 512 * 4].into(),
+        }),
+        geometry: None,
+    })
+}
+
+/// The pixels a window's samples keep allocated.
+fn retained(window: &std::collections::VecDeque<(Duration, PlayerFrame)>) -> usize {
+    let mut rasters = BTreeMap::new();
+    for skin in window
+        .iter()
+        .filter_map(|(_, frame)| frame.look.skin.as_ref())
+    {
+        rasters.insert(skin.rgba8.as_ptr(), skin.rgba8.len());
+        let cape = skin.cape.as_ref().unwrap();
+        rasters.insert(cape.rgba8.as_ptr(), cape.rgba8.len());
+    }
+    rasters.values().sum()
+}
+
+#[test]
+fn a_player_changing_skins_all_the_time_cannot_outgrow_a_clip() {
+    const CHANGES: u8 = 60;
+    let mut stream = crowd(0);
+    let uuid = 10_u128.to_le_bytes();
+    stream
+        .submit(
+            1,
+            WorldEvent::Actor(ActorEvent::PlayerList(protocol::PlayerListUpdateEvent {
+                entries: Arc::from([protocol::PlayerListEntry::Add {
+                    uuid,
+                    unique_id: -10,
+                    username: "Somebody".into(),
+                    verified: true,
+                    xuid: "".into(),
+                    skin: caped(0),
+                }]),
+            })),
+        )
+        .unwrap();
+    spawn(&mut stream, 2, 10, 0.0);
+    let mut capture = PlayerCapture::default();
+    let mut window = std::collections::VecDeque::new();
+    let mut shades = std::collections::BTreeSet::new();
+    for change in 0..CHANGES * 2 {
+        let skin = caped(change);
+        stream
+            .submit(
+                u64::from(change) + 3,
+                WorldEvent::Actor(ActorEvent::Skin { uuid, skin }),
+            )
+            .unwrap();
+        stream.take_committed_controls();
+        stream.take_committed_ui();
+        stream.take_committed_audio();
+        let at = WINDOW * u32::from(change) / u32::from(CHANGES);
+        window.retain(|(taken, _): &(Duration, PlayerFrame)| at - *taken <= WINDOW);
+        let frame = capture.sample(&moment(&stream, at, 0.0)).remove(0);
+        shades.insert(frame.look.skin.as_ref().unwrap().rgba8[0]);
+        window.push_back((at, frame));
+        assert!(retained(&window) <= MAX_SKIN_BYTES, "after {change}");
+    }
+    assert!(shades.first() == Some(&0) && shades.last() > Some(&CHANGES));
+}
+
+#[test]
+fn a_look_past_the_skin_budget_is_still_shared_between_samples() {
+    let mut capture = PlayerCapture::default();
+    let PlayerSkin::Standard(skin) = caped(1) else {
+        unreachable!()
+    };
+    let held: Vec<_> = std::iter::from_fn(|| capture.skins.hold(&skin)).collect();
+    assert_eq!(held.len(), MAX_SKIN_BYTES / skin_bytes(&skin));
+    let lifetime = ActorLifetimeId {
+        session_id: 1,
+        dimension: 0,
+        runtime_id: 10,
+        spawn_revision: 1,
+    };
+    let mut follow = |at| {
+        capture.skins.release();
+        capture
+            .follow(
+                at,
+                lifetime,
+                1,
+                moved(0.0, 0.0, 0.0),
+                Some(&skin),
+                Default::default(),
+            )
+            .unwrap()
+            .look
+    };
+    let [first, second] = [Duration::ZERO, STEP].map(&mut follow);
+    assert!(first.skin.is_none() && Arc::ptr_eq(&first, &second));
+    drop(held);
+    assert_eq!(follow(STEP * 2).skin.as_deref(), Some(&skin));
+}

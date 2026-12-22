@@ -7,7 +7,11 @@ use client_presentation::presentation::equipment::{ActorEquipmentInput, WornItem
 use client_world::{ActorSnapshot, PlayerProfile, RecordedEquipment, RecordedItem};
 use protocol::PlayerSkin;
 use render_api::StandardSkin;
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Weak},
+    time::Duration,
+};
 
 /// The number every clip gives the player who recorded it.
 pub(super) const RECORDER: u32 = 0;
@@ -16,6 +20,8 @@ pub(super) const MAX_PLAYERS: usize = 128;
 const MAX_NEARBY: usize = 64;
 /// The recorder and the nearest others.
 pub(super) const MAX_PLAYERS_PER_SAMPLE: usize = MAX_NEARBY + 1;
+/// All skins of one clip together, both while it is recorded and in its file.
+pub(super) const MAX_SKIN_BYTES: usize = 64 * 1024 * 1024;
 const RADIUS_BLOCKS: f32 = 64.0;
 /// Faster than a player falls or glides; anything above it is a teleport.
 const TELEPORT_BLOCKS_PER_SECOND: f32 = 80.0;
@@ -24,7 +30,7 @@ const TELEPORT_BLOCKS_PER_SECOND: f32 = 80.0;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Look {
     /// `None` draws the default skin.
-    pub(super) skin: Option<StandardSkin>,
+    pub(super) skin: Option<Arc<StandardSkin>>,
     pub(super) equipment: RecordedEquipment,
 }
 
@@ -48,6 +54,15 @@ pub(super) struct PlayerFrame {
     pub(super) player: u32,
     pub(super) look: Arc<Look>,
     pub(super) motion: Motion,
+}
+
+pub(super) fn skin_bytes(skin: &StandardSkin) -> usize {
+    skin.rgba8.len()
+        + skin.cape.as_ref().map_or(0, |cape| cape.rgba8.len())
+        + skin
+            .geometry
+            .as_ref()
+            .map_or(0, |geometry| geometry.byte_len())
 }
 
 fn turn(from: f32, to: f32, alpha: f32) -> f32 {
@@ -118,6 +133,33 @@ impl Motion {
     }
 }
 
+/// The skins that samples still show, however often their players have changed since.
+#[derive(Default)]
+struct HeldSkins {
+    held: Vec<(Weak<StandardSkin>, usize)>,
+    bytes: usize,
+}
+
+impl HeldSkins {
+    /// Forgets the skins whose last sample left the window.
+    fn release(&mut self) {
+        self.held.retain(|(skin, _)| skin.strong_count() > 0);
+        self.bytes = self.held.iter().map(|(_, bytes)| bytes).sum();
+    }
+
+    /// Shares `skin` between samples, or `None` while the skins of the window leave it no room.
+    fn hold(&mut self, skin: &StandardSkin) -> Option<Arc<StandardSkin>> {
+        let bytes = skin_bytes(skin);
+        if self.bytes + bytes > MAX_SKIN_BYTES {
+            return None;
+        }
+        let skin = Arc::new(skin.clone());
+        self.held.push((Arc::downgrade(&skin), bytes));
+        self.bytes += bytes;
+        Some(skin)
+    }
+}
+
 struct Tracked {
     player: u32,
     look: Arc<Look>,
@@ -144,6 +186,7 @@ pub(super) struct Moment<'a> {
 #[derive(Default)]
 pub(super) struct PlayerCapture {
     tracked: BTreeMap<ActorLifetimeId, Tracked>,
+    skins: HeldSkins,
     last: Duration,
 }
 
@@ -159,6 +202,7 @@ impl PlayerCapture {
         } = *moment;
         self.tracked
             .retain(|_, tracked| at.saturating_sub(tracked.last_seen) <= WINDOW);
+        self.skins.release();
         let authority = stream.authority();
         let mut frames = Vec::new();
         if let Some(recorder) = &moment.recorder {
@@ -173,12 +217,9 @@ impl PlayerCapture {
                     position: recorder.feet,
                     ..motion
                 };
-                let look = look(
-                    stream,
-                    authority.actor_player_profile(runtime_id),
-                    recorder.equipment,
-                );
-                frames.extend(self.follow(at, lifetime, RECORDER, motion, look));
+                let skin = authority.actor_player_profile(runtime_id).and_then(skin);
+                let equipment = equipment(stream, recorder.equipment);
+                frames.extend(self.follow(at, lifetime, RECORDER, motion, skin, equipment));
             }
         }
         let camera = bevy::prelude::Vec3::from(moment.camera);
@@ -206,12 +247,11 @@ impl PlayerCapture {
             let Some(number) = number else {
                 continue;
             };
-            let look = look(
-                stream,
-                authority.actor_player_profile(lifetime.runtime_id),
-                &remote_input(stream, lifetime.runtime_id),
-            );
-            frames.extend(self.follow(at, lifetime, number, motion, look));
+            let skin = authority
+                .actor_player_profile(lifetime.runtime_id)
+                .and_then(skin);
+            let equipment = equipment(stream, &remote_input(stream, lifetime.runtime_id));
+            frames.extend(self.follow(at, lifetime, number, motion, skin, equipment));
         }
         self.last = at;
         frames
@@ -230,13 +270,15 @@ impl PlayerCapture {
         })
     }
 
+    /// A player whose new skin has no room keeps the last one the recording holds.
     fn follow(
         &mut self,
         at: Duration,
         lifetime: ActorLifetimeId,
         player: u32,
         motion: Motion,
-        look: Look,
+        skin: Option<&StandardSkin>,
+        equipment: RecordedEquipment,
     ) -> Option<PlayerFrame> {
         if !motion.is_finite() {
             return None;
@@ -247,6 +289,14 @@ impl PlayerCapture {
             last_seen: at,
         });
         tracked.last_seen = at;
+        let worn = &tracked.look.skin;
+        let skin = skin.and_then(|skin| {
+            if worn.as_deref() == Some(skin) {
+                return worn.clone();
+            }
+            self.skins.hold(skin).or_else(|| worn.clone())
+        });
+        let look = Look { skin, equipment };
         if *tracked.look != look {
             tracked.look = Arc::new(look);
         }
@@ -258,39 +308,40 @@ impl PlayerCapture {
     }
 }
 
-fn look(
-    stream: &WorldStream,
-    profile: Option<&PlayerProfile>,
-    equipment: &ActorEquipmentInput,
-) -> Look {
+fn skin(profile: &PlayerProfile) -> Option<&StandardSkin> {
+    match &profile.skin {
+        PlayerSkin::Standard(skin) => Some(skin),
+        PlayerSkin::Unavailable(_) => None,
+    }
+}
+
+fn equipment(stream: &WorldStream, worn: &ActorEquipmentInput) -> RecordedEquipment {
     let item = |item: &Option<WornItem>| {
         item.as_ref().map(|item| RecordedItem {
             identifier: Arc::clone(&item.identifier),
             metadata: item.metadata,
             enchanted: item.enchanted,
             dye_rgb: item.dye_rgb,
-            trim: item.trim.clone(),
+            // Any other trim is text of the server's choosing, which draws nothing in a clip.
+            trim: item
+                .trim
+                .clone()
+                .filter(|trim| assets::item::trim::is_vanilla(&trim.material, &trim.pattern)),
             block_runtime_id: match item.variant.block_runtime_id {
                 0 => 0,
                 id => stream.resolve_block_network_id(id as u32) as i32,
             },
         })
     };
-    let [helmet, chestplate, leggings, boots] = equipment.armor.each_ref().map(item);
-    Look {
-        skin: profile.and_then(|profile| match &profile.skin {
-            PlayerSkin::Standard(skin) => Some(skin.clone()),
-            PlayerSkin::Unavailable(_) => None,
-        }),
-        equipment: [
-            item(&equipment.main),
-            item(&equipment.off),
-            helmet,
-            chestplate,
-            leggings,
-            boots,
-        ],
-    }
+    let [helmet, chestplate, leggings, boots] = worn.armor.each_ref().map(item);
+    [
+        item(&worn.main),
+        item(&worn.off),
+        helmet,
+        chestplate,
+        leggings,
+        boots,
+    ]
 }
 
 #[cfg(test)]

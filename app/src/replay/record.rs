@@ -352,7 +352,11 @@ fn make_looks_portable(samples: &mut [Sample], assets: &RuntimeAssets, mode: Net
     for frame in samples.iter_mut().flat_map(|sample| &mut sample.players) {
         let portable = looks.entry(Arc::as_ptr(&frame.look)).or_insert_with(|| {
             let mut look = Look::clone(&frame.look);
-            if let Some(model) = look.skin.as_mut().map(|skin| &mut skin.geometry) {
+            if let Some(model) = look
+                .skin
+                .as_mut()
+                .map(|skin| &mut Arc::make_mut(skin).geometry)
+            {
                 *model = model.as_ref().and_then(|model| {
                     models
                         .entry(Arc::as_ptr(model))
@@ -492,6 +496,26 @@ mod tests {
         assert_eq!(clip.pose_at(clip.duration()).fov, fov);
     }
 
+    /// A vanilla chestplate whose trim names no vanilla material.
+    fn trimmed_by(name: &str) -> protocol::NetworkItemStack {
+        let trim = render_api::ItemTrim {
+            material: name.into(),
+            pattern: "sentry".into(),
+        };
+        let extra_data = protocol::apply_item_trim(&[], &trim).unwrap();
+        protocol::NetworkItemStack {
+            network_id: protocol::vanilla_item_registry()
+                .iter()
+                .find(|entry| *entry.identifier == *"minecraft:iron_chestplate")
+                .unwrap()
+                .network_id,
+            count: 1,
+            nbt_digest: <sha2::Sha256 as sha2::Digest>::digest(&extra_data).into(),
+            extra_data,
+            ..Default::default()
+        }
+    }
+
     /// A recording app over loaded air, with the local player looking out of its own eyes and one other player beside it.
     fn app_among_players(directory: &std::path::Path) -> App {
         let mut app = crate::tests::gameplay_click::gameplay_app(false);
@@ -531,6 +555,9 @@ mod tests {
             position: [320.0, 70.0, 0.0],
             ..crate::tests::player_animation::local_feed(None)
         });
+        stream.seed_item_registry(protocol::ItemRegistryEvent {
+            entries: protocol::vanilla_item_registry(),
+        });
         for (sequence, event) in [
             (
                 2,
@@ -549,7 +576,10 @@ mod tests {
                             geometry: Some(Arc::new(SkinGeometrySource {
                                 resource_patch:
                                     r#"{"geometry":{"default":"geometry.OtherName.model"}}"#.into(),
-                                geometry_data: r#"{"geometry.OtherName.model":{"bones":[]}}"#
+                                geometry_data: r#"{"geometry.OtherName.model":{"bones":[
+                                    {"name":"body","cubes":[{"name":"OtherName"}]},
+                                    {"name":"OtherNameWings","parent":"body"}
+                                ]}}"#
                                     .into(),
                                 animations: Arc::from([]),
                             })),
@@ -573,7 +603,7 @@ mod tests {
                     yaw: 90.0,
                     head_yaw: 90.0,
                     body_yaw: 90.0,
-                    held_item: Default::default(),
+                    held_item: trimmed_by("OtherName"),
                     metadata: Arc::from([]),
                     attributes: Arc::from([]),
                     properties: Arc::from([]),
@@ -664,7 +694,14 @@ mod tests {
         assert_eq!([Duration::ZERO, step].map(|at| x(other, at)), [3.0, 6.0]);
         let (look, motion) = clip.player_at(other, Duration::ZERO).unwrap();
         assert_eq!(motion.yaw, 90.0);
-        assert_eq!(look.skin.as_ref().unwrap().rgba8[0], 77);
+        let skin = look.skin.as_ref().unwrap();
+        assert_eq!(skin.rgba8[0], 77);
+        let model = skin.geometry.as_ref().unwrap();
+        let model = assets::parse_skin_geometry(&model.resource_patch, &model.geometry_data);
+        assert_eq!(model.unwrap().unwrap().bones.len(), 2);
+        let held = look.equipment[0].as_ref().unwrap();
+        assert_eq!(&*held.identifier, "minecraft:iron_chestplate");
+        assert_eq!(held.trim, None);
 
         let bytes = std::fs::read(&path).unwrap();
         for private in [

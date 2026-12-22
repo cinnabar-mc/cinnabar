@@ -25,7 +25,7 @@ fn dressed(skin: StandardSkin) -> Arc<Look> {
         block_runtime_id: 17,
     };
     Arc::new(Look {
-        skin: Some(skin),
+        skin: Some(Arc::new(skin)),
         equipment: [Some(item), None, None, None, None, None],
     })
 }

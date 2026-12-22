@@ -4,6 +4,7 @@ use super::GEOMETRY_NO_HEAD_BOB_FIELD;
 use crate::starter_skins::{CLASSIC_SKIN_GEOMETRY, SLIM_SKIN_GEOMETRY};
 use render_api::{SkinAnimationKind, SkinGeometrySource};
 use serde_json::{Map, Value, json};
+use std::collections::HashMap;
 
 const MODERN_MODELS: &str = "minecraft:geometry";
 const DESCRIPTION_FIELDS: [&str; 5] = [
@@ -13,19 +14,16 @@ const DESCRIPTION_FIELDS: [&str; 5] = [
     "visible_bounds_height",
     "visible_bounds_offset",
 ];
-const MODEL_FIELDS: [&str; 2] = ["bones", GEOMETRY_NO_HEAD_BOB_FIELD];
-const LEGACY_MODEL_FIELDS: [&str; 7] = [
+const MODEL_FIELDS: [&str; 1] = [GEOMETRY_NO_HEAD_BOB_FIELD];
+const LEGACY_MODEL_FIELDS: [&str; 6] = [
     "texturewidth",
     "textureheight",
     "visible_bounds_width",
     "visible_bounds_height",
     "visible_bounds_offset",
-    "bones",
     GEOMETRY_NO_HEAD_BOB_FIELD,
 ];
-const BONE_FIELDS: [&str; 11] = [
-    "name",
-    "parent",
+const BONE_FIELDS: [&str; 9] = [
     "pivot",
     "rotation",
     "bind_pose_rotation",
@@ -35,6 +33,60 @@ const BONE_FIELDS: [&str; 11] = [
     "reset",
     "poly_mesh",
     "cubes",
+];
+/// Fields of the cubes, cube faces and polygon meshes inside a bone.
+const PART_FIELDS: [&str; 19] = [
+    "origin",
+    "size",
+    "pivot",
+    "rotation",
+    "inflate",
+    "mirror",
+    "uv",
+    "uv_size",
+    "north",
+    "south",
+    "east",
+    "west",
+    "up",
+    "down",
+    "normalized_uvs",
+    "positions",
+    "normals",
+    "uvs",
+    "polys",
+];
+const TRIANGLE_LIST: &str = "tri_list";
+/// Bones the player's animations, render controllers and equipment find by name.
+const BODY_BONES: [&str; 28] = [
+    "root",
+    "waist",
+    "body",
+    "head",
+    "hat",
+    "cape",
+    "jacket",
+    "helmet",
+    "bodyArmor",
+    "belt",
+    "leftArm",
+    "leftSleeve",
+    "leftItem",
+    "leftArmArmor",
+    "leftLeg",
+    "leftPants",
+    "leftLegging",
+    "leftBoot",
+    "leftSock",
+    "rightArm",
+    "rightSleeve",
+    "rightItem",
+    "rightArmArmor",
+    "rightLeg",
+    "rightPants",
+    "rightLegging",
+    "rightBoot",
+    "rightSock",
 ];
 
 /// The models a skin draws, renamed, with only the fields [`super::parse_skin_geometry`] reads.
@@ -70,7 +122,7 @@ pub fn anonymous_skin_geometry(source: &SkinGeometrySource) -> Option<SkinGeomet
             };
             classic.to_owned()
         } else {
-            names.rename(name)
+            names.model(name)
         };
         geometry.insert(slot.to_owned(), name.into());
     }
@@ -88,21 +140,40 @@ pub fn anonymous_skin_geometry(source: &SkinGeometrySource) -> Option<SkinGeomet
     })
 }
 
-/// Original model names in the order their replacements are numbered.
 #[derive(Default)]
-struct Names(Vec<String>);
+struct Names {
+    /// Original model names in the order their replacements are numbered.
+    models: Vec<String>,
+    /// Numbers of the other bones by lowercase name, shared by every model of the skin.
+    bones: HashMap<String, usize>,
+}
 
 impl Names {
-    fn rename(&mut self, original: &str) -> String {
+    fn model(&mut self, original: &str) -> String {
         let index = self
-            .0
+            .models
             .iter()
             .position(|name| name.eq_ignore_ascii_case(original))
             .unwrap_or_else(|| {
-                self.0.push(original.to_owned());
-                self.0.len() - 1
+                self.models.push(original.to_owned());
+                self.models.len() - 1
             });
         format!("geometry.recorded.{index}")
+    }
+
+    fn bone(&mut self, original: &str) -> String {
+        if BODY_BONES
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(original))
+        {
+            return original.to_owned();
+        }
+        let next = self.bones.len();
+        let index = self
+            .bones
+            .entry(original.to_ascii_lowercase())
+            .or_insert(next);
+        format!("b{index}")
     }
 }
 
@@ -111,7 +182,7 @@ fn renamed_models(models: &Map<String, Value>, names: &mut Names) -> Value {
     let mut modern = Vec::new();
     let mut output = Map::new();
     let mut index = 0;
-    while let Some(name) = names.0.get(index).cloned() {
+    while let Some(name) = names.models.get(index).cloned() {
         index += 1;
         let entry = models
             .get(MODERN_MODELS)
@@ -125,8 +196,8 @@ fn renamed_models(models: &Map<String, Value>, names: &mut Names) -> Value {
             });
         if let Some(entry) = entry {
             let mut description = keep(&entry["description"], &DESCRIPTION_FIELDS);
-            description.insert("identifier".to_owned(), names.rename(&name).into());
-            let mut model = kept_model(entry, &MODEL_FIELDS);
+            description.insert("identifier".to_owned(), names.model(&name).into());
+            let mut model = kept_model(entry, &MODEL_FIELDS, names);
             model.insert("description".to_owned(), description.into());
             modern.push(Value::Object(model));
             continue;
@@ -138,11 +209,12 @@ fn renamed_models(models: &Map<String, Value>, names: &mut Names) -> Value {
                 && identifier.eq_ignore_ascii_case(&name)
         });
         if let Some((key, model)) = legacy {
-            let mut renamed = names.rename(&name);
+            let mut renamed = names.model(&name);
             if let Some((_, parent)) = key.split_once(':') {
-                renamed = format!("{renamed}:{}", names.rename(parent));
+                renamed = format!("{renamed}:{}", names.model(parent));
             }
-            output.insert(renamed, kept_model(model, &LEGACY_MODEL_FIELDS).into());
+            let model = kept_model(model, &LEGACY_MODEL_FIELDS, names);
+            output.insert(renamed, model.into());
         }
     }
     if !modern.is_empty() {
@@ -151,27 +223,51 @@ fn renamed_models(models: &Map<String, Value>, names: &mut Names) -> Value {
     output.into()
 }
 
-fn kept_model(model: &Value, fields: &[&str]) -> Map<String, Value> {
-    let mut model = keep(model, fields);
-    if let Some(bones) = model.get_mut("bones").and_then(Value::as_array_mut) {
-        for bone in bones {
-            *bone = keep(bone, &BONE_FIELDS).into();
-        }
+fn kept_model(model: &Value, fields: &[&str], names: &mut Names) -> Map<String, Value> {
+    let mut kept = keep(model, fields);
+    if let Some(bones) = model.get("bones").and_then(Value::as_array) {
+        let bones: Value = bones.iter().map(|bone| kept_bone(bone, names)).collect();
+        kept.insert("bones".to_owned(), bones);
     }
-    model
+    kept
+}
+
+fn kept_bone(bone: &Value, names: &mut Names) -> Value {
+    let mut kept = keep(bone, &BONE_FIELDS);
+    let text = |field| bone.get(field).and_then(Value::as_str);
+    // The parser drops a bone whose name it rejects, so that name must not become a valid one.
+    let is_valid = |name: &&str| !name.is_empty() && !name.chars().any(char::is_control);
+    if let Some(name) = text("name").filter(is_valid) {
+        kept.insert("name".to_owned(), names.bone(name).into());
+    }
+    if let Some(parent) = text("parent").filter(|parent| !parent.is_empty()) {
+        kept.insert("parent".to_owned(), names.bone(parent).into());
+    }
+    kept.into()
 }
 
 fn keep(value: &Value, fields: &[&str]) -> Map<String, Value> {
     fields
         .iter()
-        .filter_map(|field| Some(((*field).to_owned(), value.get(field)?.clone())))
+        .filter_map(|field| Some(((*field).to_owned(), without_text(value.get(field)?))))
         .collect()
+}
+
+/// A value without unknown fields or authored text. Only a mesh's polygon list reads a string,
+/// and it takes every string but one for the same kind of list.
+fn without_text(value: &Value) -> Value {
+    match value {
+        Value::Object(_) => keep(value, &PART_FIELDS).into(),
+        Value::Array(items) => items.iter().map(without_text).collect(),
+        Value::String(text) if text != TRIANGLE_LIST => "".into(),
+        _ => value.clone(),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{parse_skin_geometry, parse_skin_geometry_layer};
+    use crate::{EntityGeometryBone, SkinGeometry, parse_skin_geometry, parse_skin_geometry_layer};
 
     fn source(patch: Value, data: &str) -> SkinGeometrySource {
         SkinGeometrySource {
@@ -181,6 +277,23 @@ mod tests {
         }
     }
 
+    /// The bones with each parent as its index, for comparing models whose names differ.
+    fn unnamed(model: &SkinGeometry) -> Vec<(Option<usize>, EntityGeometryBone)> {
+        let find = |name: &str| {
+            let is = |bone: &EntityGeometryBone| bone.name.eq_ignore_ascii_case(name);
+            model.bones.iter().position(is)
+        };
+        let unnamed = |bone: &EntityGeometryBone| {
+            let mut unnamed = bone.clone();
+            unnamed.name = "".into();
+            (
+                unnamed.parent.take().and_then(|parent| find(&parent)),
+                unnamed,
+            )
+        };
+        model.bones.iter().map(unnamed).collect()
+    }
+
     #[test]
     fn renamed_models_parse_the_same_and_drop_names_that_identify_a_player() {
         let bone = |name: &str| {
@@ -188,6 +301,30 @@ mod tests {
                 {"origin": [-4, 24, -4], "size": [8, 8, 8], "uv": [0, 0]}
             ]})
         };
+        let worn_by_steve = json!({
+            "name": "SteveWings", "parent": "HEAD", "mirror": true, "inflate": "Steve",
+            "cubes": [
+                {"name": "Steve", "origin": [0, 1, 2], "size": [3, 4, 5], "uv": {
+                    "north": {"uv": [6, 7], "uv_size": [8, 9], "owner": "Steve"},
+                    "steve": {"uv": [0, 0]}
+                }}
+            ],
+            "poly_mesh": {
+                "steve": "2535400000000001",
+                "normalized_uvs": true,
+                "positions": [[0, 0, 0], [1, 0, 0], [0, 1, 0]],
+                "normals": [[0, 0, 1], [0, 0, 1], [0, 0, 1]],
+                "uvs": [[0, 0], [1, 0], [0, 1]],
+                "polys": "tri_list"
+            }
+        });
+        let feather = json!({"name": "2535400000000001", "parent": "stevewings"});
+        let quad = json!({"name": "Quad of Steve", "parent": "Steve", "poly_mesh": {
+            "positions": [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]],
+            "normals": [[0, 0, 1], [0, 0, 1], [0, 0, 1], [0, 0, 1]],
+            "uvs": [[0, 0], [1, 0], [1, 1], [0, 1]],
+            "polys": "Steve"
+        }});
         let source = source(
             json!({"geometry": {
                 "default": "geometry.humanoid.custom.2535400000000001",
@@ -196,7 +333,9 @@ mod tests {
             &json!({
                 "geometry.humanoid.custom.2535400000000001:geometry.steve.base": {
                     "texturewidth": 128, "visible_bounds_width": 2, "visible_bounds_height": 3,
-                    "bones": [bone("head")]
+                    "bones": [
+                        bone("Head"), worn_by_steve, feather, quad, bone("steve\n"), bone("body")
+                    ]
                 },
                 "geometry.Steve.base": {"textureheight": 128, "bones": [bone("body")]},
                 "geometry.Steve.unused": {"bones": [bone("hat")]},
@@ -222,7 +361,11 @@ mod tests {
                     .unwrap()
             };
             let (before, after) = (parse(&source), parse(&anonymous));
-            assert_eq!(after.bones, before.bones);
+            assert_eq!(unnamed(&after), unnamed(&before));
+            for (before, after) in before.bones.iter().zip(&after.bones) {
+                let known = ["Head", "body"].contains(&&*before.name);
+                assert_eq!(after.name == before.name, known, "{}", after.name);
+            }
             assert_eq!(
                 [after.texture_width, after.texture_height],
                 [before.texture_width, before.texture_height]

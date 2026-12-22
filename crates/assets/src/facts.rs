@@ -36,7 +36,8 @@ pub use item::{
     GLASS_BOTTLE_IDENTIFIER, HARNESS_TAG, ItemFact, ItemFactRecord, ItemFactsPayload,
     ItemRepairMaterial, ItemTag, ItemTagDefinition, ItemTagSet, ItemTier, ItemTraits,
     ItemUseAnimationFact, LEGACY_ITEM_ALIASES, PotionForm, SPAWN_EGG_IDENTIFIER, SPAWN_EGG_SUFFIX,
-    TIPPED_ARROW_ATLAS_KEY, TOTEM_IDENTIFIER, harness_color, has_bucket_name, is_boat_item,
+    TIPPED_ARROW_ATLAS_KEY, TOTEM_IDENTIFIER, VANILLA_TRIM_MATERIALS, VANILLA_TRIM_PATTERNS,
+    harness_color, has_bucket_name, is_boat_item,
 };
 pub use item_carrier::{
     ITEM_FACTS_EXPANSION_PATH, ITEM_FACTS_FILENAME, ITEM_FACTS_INPUTS, ITEM_FACTS_SOURCE_PATH,

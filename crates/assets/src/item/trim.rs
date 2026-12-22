@@ -1,5 +1,8 @@
 //! Trim palette substitution over the active pack's item and armor artwork.
-use crate::{ArmorSlot, EquipmentTexture, facts::ArmourMaterial};
+use crate::{
+    ArmorSlot, EquipmentTexture,
+    facts::{ArmourMaterial, VANILLA_TRIM_MATERIALS, VANILLA_TRIM_PATTERNS},
+};
 use std::sync::Arc;
 #[cfg(test)]
 mod tests;
@@ -76,6 +79,12 @@ pub struct TrimAliases<'a> {
 /// aliases name it.
 pub fn short_name(name: &str) -> &str {
     name.strip_prefix("minecraft:").unwrap_or(name)
+}
+
+/// Whether the vanilla game registers both the material and the pattern.
+pub fn is_vanilla(material: &str, pattern: &str) -> bool {
+    VANILLA_TRIM_MATERIALS.contains(&short_name(material))
+        && VANILLA_TRIM_PATTERNS.contains(&short_name(pattern))
 }
 
 /// Resolves the trim's mask and material palettes, applying an attachable's authored

@@ -3,7 +3,9 @@
 use super::{MAX_CAMERA_OFFSET, invalid, read_float, read_word, write_words};
 use crate::replay::{
     Sample,
-    players::{Look, MAX_PLAYERS, MAX_PLAYERS_PER_SAMPLE, Motion, PlayerFrame},
+    players::{
+        Look, MAX_PLAYERS, MAX_PLAYERS_PER_SAMPLE, MAX_SKIN_BYTES, Motion, PlayerFrame, skin_bytes,
+    },
 };
 use client_world::{RECORDED_FLAG_MASK, RecordedItem};
 use render_api::{
@@ -16,8 +18,6 @@ use std::{
     sync::Arc,
 };
 
-/// All skins of one clip together; a player past it wears the default skin.
-const MAX_SKIN_BYTES: usize = 64 * 1024 * 1024;
 const MAX_NAME_BYTES: usize = 256;
 const NONE: u32 = u32::MAX;
 const ENCHANTED: u32 = 1;
@@ -30,19 +30,20 @@ const ANIMATION_KINDS: [SkinAnimationKind; MAX_SKIN_ANIMATION_LAYERS] = [
     SkinAnimationKind::Body128,
 ];
 
+/// Writes every look once. A player whose skin no longer fits wears the default one.
 pub(super) fn write(samples: &[Sample], out: &mut impl Write) -> io::Result<()> {
     let mut skins = Vec::<&StandardSkin>::new();
-    let mut skin_bytes = 0;
+    let mut total_bytes = 0;
     let mut looks = Vec::<(u32, &Look)>::new();
     let mut indices = HashMap::<*const Look, u32>::new();
     for frame in samples.iter().flat_map(|sample| &sample.players) {
         indices.entry(Arc::as_ptr(&frame.look)).or_insert_with(|| {
-            let skin = frame.look.skin.as_ref().and_then(|skin| {
+            let skin = frame.look.skin.as_deref().and_then(|skin| {
                 let known = skins.iter().position(|known| *known == skin);
                 known.or_else(|| {
-                    let bytes = skin_bytes + byte_len(skin);
+                    let bytes = total_bytes + skin_bytes(skin);
                     (is_valid(skin) && bytes <= MAX_SKIN_BYTES).then(|| {
-                        skin_bytes = bytes;
+                        total_bytes = bytes;
                         skins.push(skin);
                         skins.len() - 1
                     })
@@ -94,7 +95,7 @@ pub(super) fn read(samples: &mut [Sample], input: &mut impl Read) -> io::Result<
     let max_looks = samples.len() * MAX_PLAYERS_PER_SAMPLE;
     let mut skins = Vec::new();
     for _ in 0..read_count(input, max_looks)? {
-        skins.push(read_skin(input, &mut budget)?);
+        skins.push(Arc::new(read_skin(input, &mut budget)?));
     }
     let mut looks = Vec::new();
     for _ in 0..read_count(input, max_looks)? {
@@ -165,15 +166,6 @@ fn read_count(input: &mut impl Read, limit: usize) -> io::Result<usize> {
         return Err(invalid("replay player count exceeds its bounds"));
     }
     Ok(count)
-}
-
-fn byte_len(skin: &StandardSkin) -> usize {
-    skin.rgba8.len()
-        + skin.cape.as_ref().map_or(0, |cape| cape.rgba8.len())
-        + skin
-            .geometry
-            .as_ref()
-            .map_or(0, |geometry| geometry.byte_len())
 }
 
 fn raster_bytes(width: u32, height: u32) -> Option<usize> {

@@ -162,7 +162,7 @@ impl ReplayPlayers {
                 username: "".into(),
                 verified: true,
                 xuid: "".into(),
-                skin: self.skin(look.skin.as_ref()),
+                skin: self.skin(look.skin.as_deref()),
             }]),
         }))?;
         self.submit(ActorEvent::Spawn(ActorSpawnEvent {
@@ -265,7 +265,7 @@ impl ReplayPlayers {
         self.stream
             .dress_recorded_player(runtime_id, &look.equipment);
         if previous.skin != look.skin {
-            let skin = self.skin(look.skin.as_ref());
+            let skin = self.skin(look.skin.as_deref());
             if let Err(error) = self.submit(ActorEvent::Skin { uuid, skin }) {
                 bevy::log::warn!("{error:#}");
             }
