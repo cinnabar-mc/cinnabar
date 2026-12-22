@@ -398,8 +398,8 @@ acceptance remain incomplete; see the [backend contract](crates/render/src/frame
   preserving scan order, visibility priority and tick advancement. World changes retain base
   catalog analysis while replacing display lifetimes and server-pack bindings. Native visual
   and hardware frame qualification remain open.
-  Shulker lids still need animated collision bounds and standing-on-open-lid acceptance;
-  accepting server actor displacement alone does not complete this behavior.
+  Shulker boxes follow their lids and attached blocks each tick; standing on an opening lid
+  still needs retail acceptance.
   Local actor displacement also needs matched interpolation-timing acceptance.
 - [ ] Close protocol/content integration findings and required upstream fixes through
   the current PR, review and acceptance workflow. Follow the current branch policy.
@@ -630,9 +630,9 @@ A move ejects the player from overlapped blocks on the shallowest axis for two t
 ignores them, also right after a teleport or correction. Under the server's
 push-towards-closest-space flag it ignores them at once and a 0.1 horizontal velocity push
 follows the tick. Boats eject for the same two ticks. Solid actors within two blocks raise the
-ejection limit, a happy ghast's the most. Incomplete: an opening shulker does not raise it along
-its lid, boats collide with every solid actor instead of the stackable ones, and only a teleport
-into one block has a retail packet comparison.
+ejection limit, a happy ghast's the most. A shulker raises it along its lid
+only. Incomplete: boats collide with every solid actor instead of the stackable ones, and only a
+teleport into one block has a retail packet comparison.
 
 View Bobbing offers Off, Full and Minimal. Minimal retains first-person hand bobbing
 with a steady movement camera in both animation modes; hurt and death effects remain

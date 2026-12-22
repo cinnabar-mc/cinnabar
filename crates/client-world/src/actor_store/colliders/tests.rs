@@ -537,7 +537,10 @@ fn falling_block_offset_and_dedicated_painting_bounds_follow_the_live_actor() {
         apply(&mut store, ActorEvent::PaintingSpawn { spawn, painting });
         let boxes = current(&store, 0, 0);
         assert_eq!(boxes.len(), 2);
-        assert_eq!(boxes[1].bounds, store.get(91).unwrap().bounding_box().unwrap());
+        assert_eq!(
+            boxes[1].bounds,
+            store.get(91).unwrap().bounding_box().unwrap()
+        );
     }
 }
 

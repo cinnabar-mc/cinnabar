@@ -58,6 +58,9 @@ impl ActorSnapshot {
                 std::array::from_fn(|axis| position[axis] + half[axis]),
             ));
         }
+        if let Some(bounds) = self.shulker_box_at(position) {
+            return Some(bounds);
+        }
         let defaults = self.entity_fact.collision.unwrap_or([
             DEFAULT_ACTOR_COLLISION_WIDTH,
             DEFAULT_ACTOR_COLLISION_HEIGHT,

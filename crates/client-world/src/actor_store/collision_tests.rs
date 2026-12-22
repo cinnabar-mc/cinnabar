@@ -27,6 +27,9 @@ fn collidable_definitions_supply_bounds_and_exclude_self_and_mount() {
     let boxes = store.movement_collider_snapshot(0, 0);
     assert_eq!(boxes.len(), records.len());
     for (collider, record) in boxes.iter().zip(&records) {
+        if record.fact.native_class == NativeEntityClass::Shulker {
+            continue;
+        }
         let bounds = collider.bounds;
         let [width, height] = record.fact.collision.unwrap_or([
             DEFAULT_ACTOR_COLLISION_WIDTH,
@@ -53,7 +56,10 @@ fn collidable_actors_without_definition_sizes_use_the_server_box() {
     let record = EntityFacts::pinned()
         .records
         .iter()
-        .find(|record| record.fact.collidable && record.fact.collision.is_none())
+        .find(|record| {
+            record.fact.native_class != NativeEntityClass::Shulker
+                && record.fact.collision.is_none()
+        })
         .unwrap();
     let size = 1.0;
     store.apply(
@@ -64,6 +70,12 @@ fn collidable_actors_without_definition_sizes_use_the_server_box() {
             1,
             &record.identifier,
             [
+                ActorMetadata {
+                    key: ActorDataKey::FlagsTwo.wire_value(),
+                    value: ActorMetadataValue::FlagsExtended(
+                        1 << (ActorFlag::Collidable.wire_value() - 64),
+                    ),
+                },
                 ActorMetadata {
                     key: ActorDataKey::Width.wire_value(),
                     value: ActorMetadataValue::Float(size),

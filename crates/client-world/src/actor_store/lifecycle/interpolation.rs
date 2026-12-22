@@ -119,7 +119,11 @@ impl ActorStore {
             let mut state = actor.motion_state();
             state.tick();
             actor.apply_motion_state(state);
-            if actor.position.map(f32::to_bits) != actor.previous_pose.position.map(f32::to_bits) {
+            let reshaped = actor.advance_shulker();
+            if reshaped
+                || actor.position.map(f32::to_bits)
+                    != actor.previous_pose.position.map(f32::to_bits)
+            {
                 self.effect_members.collidable.update(actor);
             }
             actor.advance_creeper_swell();

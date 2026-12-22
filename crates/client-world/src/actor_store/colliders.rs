@@ -30,6 +30,7 @@ impl ActorCollider {
             bounds: actor.movement_collision_bounds()?,
             ejection_limit: match actor.entity_fact.native_class {
                 NativeEntityClass::HappyGhast => HAPPY_GHAST_EJECTION_LIMIT,
+                NativeEntityClass::Shulker => actor.shulker_ejection_limit(),
                 _ => EJECTION_LIMIT,
             },
         })

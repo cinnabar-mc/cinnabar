@@ -789,6 +789,7 @@ mod projectile;
 pub(crate) mod properties;
 mod query;
 mod shadow;
+mod shulker;
 mod spatial;
 pub use spatial::MIN_COLLISION_DIMENSION;
 mod synchronized_audio;
