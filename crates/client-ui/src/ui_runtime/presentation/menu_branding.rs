@@ -73,20 +73,22 @@ impl PreparedMenuBranding {
 impl UiPresentationRuntime {
     /// Changes only the selected local mod's branding; `None` immediately restores base lookup.
     /// PNG decoding and font/UI preparation must finish on the admission worker before this call.
-    pub fn set_mod_menu_branding(&mut self, branding: Option<Arc<PreparedMenuBranding>>) {
+    /// Whether it changed.
+    pub fn set_mod_menu_branding(&mut self, branding: Option<Arc<PreparedMenuBranding>>) -> bool {
         let same = match (&self.mod_menu_branding, &branding) {
             (None, None) => true,
             (Some(old), Some(new)) => old.same(new),
             _ => false,
         };
         if same {
-            return;
+            return false;
         }
         self.mod_menu_branding = branding;
         // A superseded logo never draws while the next artwork atlas is prepared.
         self.menu_artwork.refs.remove(MOD_MENU_TITLE_KEY);
         self.retained_menu = None;
         self.sync_artwork_set(self.menu_artwork_set.clone());
+        true
     }
 
     /// The active prepared logo only after its latest immutable artwork pages were admitted.

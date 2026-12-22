@@ -97,15 +97,16 @@ impl HudSurfaces {
 
 impl ModUi {
     /// Replaces the set of HUD layers, in load order. Unchanged revisions keep everything;
-    /// binding-only changes repaint only the controls that read them.
+    /// binding-only changes repaint only the controls that read them. Whether any layer changed.
     pub fn set_hud_surfaces<'a>(
         &mut self,
         surfaces: impl Iterator<Item = PublishedHudSurface<'a>>,
-    ) {
+    ) -> bool {
         let state = &mut self.hud_surfaces;
         let root = state.root.size;
         let layers = &mut state.layers;
         let mut index = 0;
+        let mut changed = false;
         for published in surfaces {
             match layers[index..]
                 .iter()
@@ -114,6 +115,7 @@ impl ModUi {
                 Some(offset) => {
                     layers[index..=index + offset].rotate_right(1);
                     let layer = &mut layers[index];
+                    changed |= offset != 0 || layer.revision != published.revision;
                     if layer.revision != published.revision
                         && !layer.publish(
                             published.revision,
@@ -130,20 +132,25 @@ impl ModUi {
                         );
                     }
                 }
-                None => layers.insert(
-                    index,
-                    Layer::new(
-                        published.owner,
-                        published.revision,
-                        Arc::clone(published.surface),
-                        published.authority,
-                        root,
-                    ),
-                ),
+                None => {
+                    changed = true;
+                    layers.insert(
+                        index,
+                        Layer::new(
+                            published.owner,
+                            published.revision,
+                            Arc::clone(published.surface),
+                            published.authority,
+                            root,
+                        ),
+                    );
+                }
             }
             index += 1;
         }
+        changed |= layers.len() > index;
         layers.truncate(index);
+        changed
     }
 
     /// Actors the layers' projections follow this frame.
@@ -159,7 +166,7 @@ impl ModUi {
 
     /// Projects every layer's world and actor points through the current camera; `actor`
     /// returns an actor's interpolated feet. Without a camera every projection hides.
-    /// Whether a surface or panel may have moved: any exists. The camera alone draws nothing.
+    /// Whether a drawn surface or panel may have moved. The camera alone draws nothing.
     pub fn set_hud_projection(
         &mut self,
         clip_from_world: Option<[f32; 16]>,
@@ -178,7 +185,7 @@ impl ModUi {
         if let Some(panel) = self.mod_panel.as_mut() {
             panel.project(root, camera.as_ref(), actor, self.panel_actor_authority);
         }
-        !surfaces.layers.is_empty() || self.mod_panel.is_some()
+        self.has_hud_surfaces() || self.mod_panel_painting()
     }
 
     /// Which actors the selected panel's projections may follow.

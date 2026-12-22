@@ -799,14 +799,17 @@ fn script(harness: &mut Harness, carriers: bool) {
         presentation
             .mod_ui_mut()
             .set_mod_label(Some("Mod HUD"))
-            .unwrap();
-        true
+            .unwrap()
     });
     harness.assert_changes("mod HUD drawn", true);
     harness.present(|presentation| {
-        presentation.mod_ui_mut().set_mod_label(None).unwrap();
-        true
+        presentation
+            .mod_ui_mut()
+            .set_mod_label(Some("Mod HUD"))
+            .unwrap()
     });
+    harness.assert_repeats("idle mod HUD");
+    harness.present(|presentation| presentation.mod_ui_mut().set_mod_label(None).unwrap());
     harness.assert_changes("mod HUD removed", true);
     harness.present(|presentation| {
         presentation.set_gui_scale_preference(Some(1));

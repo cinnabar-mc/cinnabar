@@ -12,10 +12,10 @@ use super::super::UiPresentationRuntime;
 use crate::ui_runtime::UiRuntime;
 
 /// A paint frame over the runtime's text caches with no renderers. It reads the frame's clock only
-/// when `$drawn` and paints at time zero otherwise: a surface with nothing set paints nothing at
-/// any time.
+/// when `$timed` and paints at time zero otherwise: a surface with nothing set paints nothing at
+/// any time, and one without animations paints the same at any time.
 macro_rules! paint_frame {
-    ($runtime:ident, $ui:expr, $nodes:expr, $next:expr, $metrics:expr, $content:expr, $translate:expr, $drawn:expr) => {
+    ($runtime:ident, $ui:expr, $nodes:expr, $next:expr, $metrics:expr, $content:expr, $translate:expr, $timed:expr) => {
         PaintFrame {
             layouts: &mut $runtime.layouts,
             font: &$runtime.font,
@@ -25,7 +25,7 @@ macro_rules! paint_frame {
             content: $content,
             translate: $translate,
             language: $ui.text_generation(),
-            now: if $drawn {
+            now: if $timed {
                 $runtime.clock.seconds()
             } else {
                 0.0
@@ -51,14 +51,17 @@ impl UiPresentationRuntime {
     }
 
     /// Replaces the merged native presentation parameters, first revoking chat links bound to
-    /// chat actions the new parameters no longer publish.
+    /// chat actions the new parameters no longer publish. Whether they were replaced.
     pub fn set_mod_presentation(
         &mut self,
         presentation: std::sync::Arc<ui::mod_presentation::Presentation>,
-    ) {
-        if self.screens.mod_ui.set_mod_presentation(presentation) {
+    ) -> bool {
+        let mod_ui = &mut self.screens.mod_ui;
+        let replaced = !std::sync::Arc::ptr_eq(mod_ui.mod_presentation(), &presentation);
+        if mod_ui.set_mod_presentation(presentation) {
             self.screens.chat.forget_annotations();
         }
+        replaced
     }
 
     /// Follows the client part's modal in the dynamic pages reserved to its atlas.
@@ -129,7 +132,6 @@ impl UiPresentationRuntime {
         let Some(renderer) = self.engine.as_deref() else {
             return;
         };
-        let drawn = self.screens.mod_ui.has_mod_hud();
         let mut paint = paint_frame!(
             self,
             runtime,
@@ -138,7 +140,7 @@ impl UiPresentationRuntime {
             metrics,
             content,
             &|_| None,
-            drawn
+            false
         );
         self.screens.mod_ui.paint_mod_hud(renderer, &mut paint);
     }

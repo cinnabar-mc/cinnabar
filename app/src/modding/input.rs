@@ -5,7 +5,7 @@ mod physical;
 mod scroll;
 use field::PanelSample;
 
-use super::{MenuRuntime, ModRuntime};
+use super::{MenuRuntime, ModRuntime, presentation_writes::PresentationWrites};
 use bevy::{
     ecs::{message::MessageCursor, system::SystemParam},
     input::{
@@ -114,7 +114,7 @@ pub(super) fn prepare_mod_input(
     ui: Res<UiRuntimeResource>,
     player: Res<client_state::PlayerRuntime>,
     menu: Option<Res<MenuRuntime>>,
-    mut presentation: ResMut<UiPresentationResource>,
+    presentation: ResMut<UiPresentationResource>,
     time: Option<Res<Time>>,
     mut focus: Option<ResMut<client_state::CursorFocus>>,
     driven: Option<Res<client_state::DrivenInput>>,
@@ -129,6 +129,7 @@ pub(super) fn prepare_mod_input(
         wheel_events,
         mut reserved,
     } = input;
+    let mut presentation = PresentationWrites::new(presentation);
     if let Some(reserved) = reserved.as_mut() {
         reserved.keys.clear();
         reserved.scroll = false;
@@ -149,14 +150,14 @@ pub(super) fn prepare_mod_input(
             .and_then(|packets| packets.panel_open_order())
             .is_none_or(|packet| order > packet)
     {
-        super::drive::present_frame_panel(extension, &mut presentation);
+        let changed = super::drive::present_frame_panel(extension, &mut presentation);
+        presentation.record(changed);
     }
     let viewport = windows
         .single()
         .ok()
         .map(|(_, window, _)| presentation.mod_panel_viewport([window.width(), window.height()]))
         .filter(|size| size.iter().all(|extent| *extent > 0.0));
-    // A detached panel leaves the presentation unchanged for the UI frame's revision.
     if let Some(packets) = packets.as_mut()
         && !super::packet_panel::poll_detached(packets)
     {

@@ -28,18 +28,18 @@ pub(super) fn blank_page() -> UiTexturePage {
 
 impl UiPresentationRuntime {
     /// Replaces only the personal panel's font; carrier glyphs and session page slots stay fixed.
-    /// Sources must be prepared off-thread as a single bounded outline atlas.
+    /// Sources must be prepared off-thread as a single bounded outline atlas. Whether it changed.
     pub fn set_mod_panel_font(
         &mut self,
         font: Option<Arc<RuntimeFontCatalog>>,
-    ) -> Result<(), UiPresentationError> {
+    ) -> Result<bool, UiPresentationError> {
         let unchanged = match (&self.mod_panel_font, &font) {
             (None, None) => true,
             (Some(current), Some(next)) => current.source.identity() == next.identity(),
             _ => false,
         };
         if unchanged {
-            return Ok(());
+            return Ok(false);
         }
         let first = self.textures.dynamic_start() + UI_LOCAL_FONT_PAGE_OFFSET;
         let installed = font.map(|source| prepare(source, first)).transpose()?;
@@ -56,7 +56,7 @@ impl UiPresentationRuntime {
         self.textures = Arc::new(textures);
         self.font = session_glyphs::font(self);
         self.screens.mod_ui.invalidate_mod_panel_font();
-        Ok(())
+        Ok(true)
     }
 }
 

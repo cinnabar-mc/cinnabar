@@ -1,6 +1,6 @@
 //! Applies extension observations through the shared gameplay and presentation owners.
 
-use super::*;
+use super::{presentation_writes::PresentationWrites, *};
 
 /// Native presentation facts and retained observers available to one mod frame.
 #[derive(SystemParam)]
@@ -47,7 +47,7 @@ pub(super) fn drive_mod(
     mut windows: Query<(&mut Window, Option<&CursorOptions>), With<PrimaryWindow>>,
     mut ui: ResMut<UiRuntimeResource>,
     menu: Option<Res<MenuRuntime>>,
-    mut presentation: ResMut<UiPresentationResource>,
+    presentation: ResMut<UiPresentationResource>,
     time_override: Option<ResMut<VisualTimeOverride>>,
     mut gameplay: gameplay::GameplayContext,
     mut interaction: Option<ResMut<interaction::ModInteraction>>,
@@ -78,6 +78,7 @@ pub(super) fn drive_mod(
         #[cfg(all(feature = "developer-control", not(target_arch = "wasm32")))]
         mut pointer_isolation,
     } = observation;
+    let mut presentation = PresentationWrites::new(presentation);
     let now = time.elapsed_secs_f64();
     let (network, mut camera, cues, mut item_use) = outputs;
     if let Some(interaction) = interaction.as_deref_mut() {
@@ -655,23 +656,25 @@ pub(super) fn drive_mod(
     *action_scope = world_observation
         .as_ref()
         .map(|world| (world.session, world.dimension));
-    if let Err(error) = presentation
-        .mod_ui_mut()
-        .set_mod_label(extension.hosts.merged_label())
-    {
-        warn!("Cinnabar extension HUD rejected: {error}");
-    }
-    let hidden = extension.hosts.hidden_hud_elements();
     let mod_ui = presentation.mod_ui_mut();
-    mod_ui.set_hud_surfaces(extension.hud_surfaces());
-    mod_ui.set_hidden_hud_elements(hidden);
+    let label_changed = mod_ui
+        .set_mod_label(extension.hosts.merged_label())
+        .unwrap_or_else(|error| {
+            warn!("Cinnabar extension HUD rejected: {error}");
+            false
+        });
+    let hud_changed = label_changed
+        | mod_ui.set_hud_surfaces(extension.hud_surfaces())
+        | mod_ui.set_hidden_hud_elements(extension.hosts.hidden_hud_elements());
+    presentation.record(hud_changed);
     let mod_presentation = extension.hosts.merged_presentation();
     if let Some(style) = actor_style.as_mut()
         && !std::sync::Arc::ptr_eq(&style.presentation, &mod_presentation)
     {
         style.presentation = std::sync::Arc::clone(&mod_presentation);
     }
-    presentation.set_mod_presentation(mod_presentation);
+    let restyled = presentation.set_mod_presentation(mod_presentation);
+    presentation.record(restyled);
     let packet_owns_panel = packets.as_ref().is_some_and(|packets| {
         packets.panel.owned
             && packets
@@ -691,15 +694,17 @@ pub(super) fn drive_mod(
         {
             handle.close();
         }
-        present_frame_panel(&mut extension, &mut presentation);
+        let changed = present_frame_panel(&mut extension, &mut presentation);
+        presentation.record(changed);
     }
     let hosts = &extension.hosts;
-    presentation.set_mod_touch_buttons(
+    let buttons_changed = presentation.set_mod_touch_buttons(
         hosts
             .touch_buttons()
             .into_iter()
             .map(|(index, button)| (hosts.host(index).touch_owner(), button)),
     );
+    presentation.record(buttons_changed);
     if let Some(owner) = extension.hosts.screen_owner() {
         screens::publish(extension.hosts.host(owner), &mut presentation);
     } else {
@@ -708,11 +713,10 @@ pub(super) fn drive_mod(
 }
 
 /// Removes mod touch buttons and drops their taps while no mod can receive them.
-fn clear_touch_buttons(presentation: &mut ResMut<UiPresentationResource>) {
-    client_shell::ui_resources::update(presentation, |presentation| {
-        !presentation.take_mod_touch_taps().is_empty()
-            | presentation.set_mod_touch_buttons(std::iter::empty())
-    });
+fn clear_touch_buttons(presentation: &mut PresentationWrites) {
+    presentation.take_mod_touch_taps();
+    let changed = presentation.set_mod_touch_buttons(std::iter::empty());
+    presentation.record(changed);
 }
 
 /// Builds this frame's packet observation with its captured look and real time, hands it to
@@ -784,15 +788,17 @@ pub(super) fn container_pointer_available(
             .is_some_and(|scene| scene.key == Scene::Container)
 }
 
-/// Publishes the selected frame owner's surface through the shared presentation path.
+/// Publishes the selected frame owner's surface through the shared presentation path. Whether the
+/// menu branding or panel font changed; the panel itself is not reported.
 pub(super) fn present_frame_panel(
     extension: &mut ModRuntime,
     presentation: &mut UiPresentationResource,
-) {
+) -> bool {
     let owner = extension.hosts.panel_owner();
-    presentation.set_mod_menu_branding(extension.menu_branding());
-    if let Err(error) = presentation.set_mod_panel_font(extension.metadata[owner].font.clone()) {
-        warn!("Cinnabar extension panel font rejected: {error}");
+    let mut changed = presentation.set_mod_menu_branding(extension.menu_branding());
+    match presentation.set_mod_panel_font(extension.metadata[owner].font.clone()) {
+        Ok(replaced) => changed |= replaced,
+        Err(error) => warn!("Cinnabar extension panel font rejected: {error}"),
     }
     presentation
         .mod_ui_mut()
@@ -807,6 +813,7 @@ pub(super) fn present_frame_panel(
     presentation
         .mod_ui_mut()
         .set_mod_panel_open(extension.hosts.host(owner).panel_open());
+    changed
 }
 
 #[cfg(test)]
