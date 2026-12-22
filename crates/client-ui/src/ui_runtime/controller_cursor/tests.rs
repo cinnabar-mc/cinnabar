@@ -205,6 +205,24 @@ fn the_right_stick_scrolls_the_list_under_the_cursor() {
 }
 
 #[test]
+fn a_replaced_window_ends_the_push_and_keeps_the_cursor() {
+    let frame = row();
+    let mut state = crate::ui_runtime::screen_state::ScreenState::default();
+    state.controller.take([49.0, 49.0]);
+    for _ in 0..4 {
+        state
+            .controller
+            .steer(Some(&frame), SCREEN, [1.0, 0.0], FRAME);
+    }
+    let pushed = state.controller.position();
+    state.observe_window(Some(1));
+    state
+        .controller
+        .steer(Some(&frame), SCREEN, [0.0; 2], FRAME);
+    assert_eq!(state.controller.position(), pushed);
+}
+
+#[test]
 fn moving_the_mouse_takes_the_screen_back() {
     let mut cursor = ControllerCursor::default();
     assert!(cursor.observe_mouse(Some([5.0, 5.0])));

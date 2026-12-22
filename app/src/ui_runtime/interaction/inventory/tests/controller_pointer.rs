@@ -58,7 +58,7 @@ impl Harness {
         Self::new(ordered::inventory_app(player, runtime))
     }
 
-    /// The creative inventory drawn with its five item tabs and the first catalog entry.
+    /// The creative inventory drawn with its five item tabs and a catalog that shows its first entry.
     fn creative() -> Self {
         let mut player = client_state::PlayerRuntime(player_state::PlayerState::new(1));
         let mut runtime = client_ui::test_support::creative_with(&mut player, 64);
@@ -74,11 +74,34 @@ impl Harness {
                 "toggle_name": "navigation_tab", "toggle_group_forced_index": tab,
             }})
         });
-        let entry = serde_json::json!({"entry": {
-            "type": "button", "size": [18, 18], "offset": [-40, 30],
-            "collection_scope": "recipe_book", "collection_index": 0,
+        let row = |index: usize| {
+            serde_json::json!({(format!("row_{index}")): {
+                "type": "button", "size": [18, 18], "focus_enabled": true,
+                "collection_scope": "recipe_book", "collection_index": index,
+            }})
+        };
+        let catalog = serde_json::json!({"catalog": {
+            "type": "scroll_view", "size": [22, 20], "offset": [-40, 30],
+            "scroll_view_port": "port", "scroll_content": "content",
+            "scrollbar_track": "track", "scrollbar_box": "box",
+            "controls": [
+                {"port": {
+                    "type": "panel", "size": [18, 20], "clips_children": true,
+                    "anchor_from": "top_left", "anchor_to": "top_left",
+                    "controls": [{"content": {
+                        "type": "stack_panel", "size": [18, "100%c"],
+                        "anchor_from": "top_left", "anchor_to": "top_left",
+                        "controls": [row(0), row(1)],
+                    }}],
+                }},
+                {"track": {
+                    "type": "scroll_track", "size": [4, 20],
+                    "anchor_from": "top_right", "anchor_to": "top_right",
+                    "controls": [{"box": {"type": "scrollbar_box", "size": [4, 20]}}],
+                }},
+            ],
         }});
-        let extra: Vec<_> = tabs.chain([entry]).collect();
+        let extra: Vec<_> = tabs.chain([catalog]).collect();
         let view = presentation_with_controls(&player, &runtime, &extra);
         let (mut app, window) = ordered::inventory_app(player, runtime);
         app.insert_resource(UiPresentationResource(view));
@@ -280,6 +303,112 @@ fn the_bumpers_change_the_creative_tab() {
     creative.tap(GamepadButton::RightTrigger);
     creative.tap(GamepadButton::LeftTrigger);
     assert_eq!(open(&creative), first);
+}
+
+/// The last tab is still drawn when a bumper and A arrive together, so A takes nothing from the
+/// tab that opens.
+#[test]
+fn a_press_beside_a_bumper_does_not_take_an_unseen_item() {
+    let mut creative = Harness::creative();
+    let stocked = creative.runtime().creative_tab(creative.player());
+    creative.tap(GamepadButton::RightTrigger);
+    creative.aim_control(InventoryCellHit::RecipeBook(0));
+    creative
+        .pad()
+        .digital_mut()
+        .press(GamepadButton::LeftTrigger);
+    creative.tap(GamepadButton::South);
+    assert_eq!(creative.runtime().creative_tab(creative.player()), stocked);
+    assert_eq!(creative.held(), 0);
+    creative.tap(GamepadButton::South);
+    assert_eq!(creative.held(), 64);
+}
+
+/// Until the list is drawn scrolled, another entry is still under the cursor.
+#[test]
+fn a_press_beside_a_step_that_scrolls_does_not_take_the_entry_scrolled_away() {
+    let mut creative = Harness::creative();
+    creative.aim_control(InventoryCellHit::RecipeBook(0));
+    creative.pad().digital_mut().press(GamepadButton::DPadDown);
+    creative.tap(GamepadButton::South);
+    let state = creative.runtime().screen_state();
+    assert!(state.container_scroll.values().any(|offset| *offset > 0.0));
+    assert_eq!(creative.held(), 0);
+}
+
+/// Off the screen's panels the held stack is dropped: all of it by A or Y, one item by X.
+#[test]
+fn buttons_off_the_panels_drop_the_held_stack() {
+    for (button, left) in [
+        (GamepadButton::South, 0),
+        (GamepadButton::North, 0),
+        (GamepadButton::West, 7),
+    ] {
+        let mut inventory = Harness::personal(8);
+        inventory.aim(InventoryCellHit::Player(0));
+        inventory.tap(GamepadButton::South);
+        assert_eq!(inventory.held(), 8);
+        inventory.aim_at([2.0, 2.0]);
+        inventory.tap(button);
+        assert_eq!(
+            (inventory.held(), inventory.slot(0)),
+            (left, 0),
+            "{button:?}"
+        );
+    }
+}
+
+/// A click lands where the mouse is, and the held stick steers again only after it is let go.
+#[test]
+fn a_mouse_click_wins_over_a_pushed_stick() {
+    let mut inventory = Harness::personal(8);
+    let push = |harness: &mut Harness, x| {
+        harness.pad().analog_mut().set(GamepadAxis::LeftStickX, x);
+    };
+    inventory.aim(InventoryCellHit::Player(1));
+    push(&mut inventory, 1.0);
+    inventory.frame();
+    assert!(
+        inventory
+            .runtime()
+            .screen_state()
+            .controller
+            .position()
+            .is_some()
+    );
+    inventory
+        .app
+        .world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Left);
+    inventory.frame();
+    let window = inventory.window;
+    inventory
+        .app
+        .world_mut()
+        .write_message(bevy::input::mouse::MouseButtonInput {
+            button: MouseButton::Left,
+            state: ButtonState::Released,
+            window,
+        });
+    inventory.frame();
+    assert_eq!((inventory.held(), inventory.slot(0)), (8, 0));
+    assert_eq!(
+        inventory.runtime().screen_state().controller.position(),
+        None
+    );
+    push(&mut inventory, 0.0);
+    inventory.frame();
+    push(&mut inventory, 1.0);
+    inventory.frame();
+    assert!(
+        inventory
+            .runtime()
+            .screen_state()
+            .controller
+            .position()
+            .is_some()
+    );
 }
 
 #[test]

@@ -41,6 +41,8 @@ pub struct ControllerCursor {
     focus: ViewState,
     /// Where the mouse last was, in window-logical px, once the screen has been seen.
     mouse: Option<Option<[f32; 2]>>,
+    /// A mouse click took the screen while a stick was pushed.
+    awaits_rest: bool,
 }
 
 impl ControllerCursor {
@@ -51,7 +53,7 @@ impl ControllerCursor {
 
     /// Whether nothing is remembered: what a closed screen leaves.
     pub fn is_idle(&self) -> bool {
-        self.at.is_none() && self.push.is_none() && self.mouse.is_none()
+        self.at.is_none() && self.push.is_none() && self.mouse.is_none() && !self.awaits_rest
     }
 
     /// Gives the screen to the controller, starting from `start` if the mouse had it.
@@ -63,6 +65,24 @@ impl ControllerCursor {
     pub fn release(&mut self) {
         self.at = None;
         self.push = None;
+    }
+
+    /// Ends a push whose controls belonged to a window that has been replaced. The cursor stays.
+    pub fn enter_window(&mut self) {
+        self.push = None;
+        self.focus = ViewState::default();
+    }
+
+    /// Gives the screen to a mouse click, until both sticks have been let go.
+    pub fn yield_to_click(&mut self) {
+        self.release();
+        self.awaits_rest = true;
+    }
+
+    /// Whether the sticks may take the screen this frame; `resting` when neither is pushed.
+    pub fn sticks_available(&mut self, resting: bool) -> bool {
+        self.awaits_rest &= !resting;
+        !self.awaits_rest
     }
 
     /// Follows the mouse, which takes the screen back when it moves. Whether this is the
@@ -151,10 +171,12 @@ impl ControllerCursor {
         let region = frame.hits.iter().find(|region| region.key == key)?;
         json_ui::set_focus(&mut self.focus, &frame.hits, Some(key));
         let mut to = centre(region);
-        let scroll = engine_focus::reveal(frame, region).map(|(view, metrics, offset)| {
-            to[usize::from(!metrics.horizontal)] -= (offset - metrics.offset) as f32;
-            (view.key.clone(), offset)
-        });
+        let scroll = engine_focus::reveal(frame, region)
+            .filter(|(_, metrics, offset)| *offset != metrics.offset)
+            .map(|(view, metrics, offset)| {
+                to[usize::from(!metrics.horizontal)] -= (offset - metrics.offset) as f32;
+                (view.key.clone(), offset)
+            });
         self.at = Some([
             to[0].clamp(0.0, screen.w as f32),
             to[1].clamp(0.0, screen.h as f32),

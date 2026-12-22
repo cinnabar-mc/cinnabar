@@ -35,10 +35,32 @@ impl HudLayout<'_> {
                 self.window_screen(player_runtime, runtime, frame, kind, cells)?
             }
             InventoryScreen::Creative => self.creative_screen(player_runtime, runtime, frame)?,
-            InventoryScreen::Book => return self.book_screen(runtime, frame),
+            InventoryScreen::Book => {
+                self.book_screen(runtime, frame)?;
+                return self.controller_cross(runtime);
+            }
             _ => self.classic_screen(player_runtime, runtime, frame, screen)?,
         }
-        self.inventory_overlays(player_runtime, runtime, frame, screen)
+        self.inventory_overlays(player_runtime, runtime, frame, screen)?;
+        self.controller_cross(runtime)
+    }
+
+    /// Marks where a controller points with an outlined cross, as no pack artwork is at hand.
+    fn controller_cross(&mut self, runtime: &UiRuntime) -> Result<(), UiPresentationError> {
+        let Some([x, y]) = runtime.screen_state().controller.position() else {
+            return Ok(());
+        };
+        for (edge, color) in [(1.0, [0, 0, 0, 255]), (0.0, [255; 4])] {
+            for half in [[4.0, 0.5], [0.5, 4.0]] {
+                let half = half.map(|half| half + edge);
+                self.solid_gui(
+                    [x - half[0], y - half[1]],
+                    half.map(|half| half * 2.0),
+                    color,
+                )?;
+            }
+        }
+        Ok(())
     }
 
     fn classic_screen(

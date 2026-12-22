@@ -136,6 +136,7 @@ impl ScreenState {
             self.window = generation;
             self.reset_field_keyboard();
             self.pointer.reset();
+            self.controller.enter_window();
             self.container_close_armed = false;
             self.beacon = (0, 0);
             self.search_focused = false;

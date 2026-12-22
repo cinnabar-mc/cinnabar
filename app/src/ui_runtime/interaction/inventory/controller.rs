@@ -99,6 +99,19 @@ impl PadInput {
             || self.take_half.pressed
             || self.quick_move
     }
+
+    /// Only what ends an earlier press, for a frame whose new input belongs elsewhere.
+    fn releases(self) -> Self {
+        let release = |edge: Edge| Edge {
+            released: edge.released,
+            ..Default::default()
+        };
+        Self {
+            take_all: release(self.take_all),
+            take_half: release(self.take_half),
+            ..Default::default()
+        }
+    }
 }
 
 /// The physical button that acts as `button` under the A/B and X/Y swap settings.
@@ -131,7 +144,7 @@ pub(crate) fn drive_container(
         runtime.screen_state_mut().controller.release();
         return PointerEdges::default();
     };
-    let input = PadInput::read(pads, menu);
+    let mut input = PadInput::read(pads, menu);
     let start = runtime
         .inventory_pointer_gui()
         .unwrap_or(screen.map(|side| side / 2.0));
@@ -141,8 +154,14 @@ pub(crate) fn drive_container(
     let first_frame = state
         .controller
         .observe_mouse(window.cursor_position().map(|at| at.to_array()));
+    let resting = input.steer == [0.0; 2] && input.scroll == 0.0;
+    if !state.controller.sticks_available(resting) {
+        input.steer = [0.0; 2];
+        input.scroll = 0.0;
+    }
     if mouse.get_just_pressed().next().is_some() {
-        state.controller.release();
+        state.controller.yield_to_click();
+        input = input.releases();
     }
     if input.points() || (first_frame && opened_by_controller) {
         state.controller.take(start);
@@ -151,6 +170,13 @@ pub(crate) fn drive_container(
     let stepped = frame
         .zip(input.step)
         .and_then(|(frame, direction)| state.controller.step(frame, direction));
+    // The cursor now points at where the scrolled list will be, not at what is still drawn.
+    if steered.is_some() || stepped.is_some() {
+        input = PadInput {
+            tab: input.tab,
+            ..input.releases()
+        };
+    }
     state
         .container_scroll
         .extend(steered.into_iter().chain(stepped));
@@ -161,8 +187,11 @@ pub(crate) fn drive_container(
     });
     state.container_scroll.extend(scrolled);
     let at = state.controller.position();
-    if let Some(forward) = input.tab {
-        step_tab(player, runtime, presentation, forward);
+    // The drawn cells are still the last tab's, so a press waits for the new tab to show.
+    if let Some(forward) = input.tab
+        && step_tab(player, runtime, presentation, forward)
+    {
+        input = input.releases();
     }
 
     let screen = InventoryScreen::of_runtime(player, runtime);
@@ -182,20 +211,22 @@ pub(crate) fn drive_container(
 }
 
 /// Opens the item tab beside the open one, wrapping past either end. Screens without item tabs
-/// ignore it.
+/// ignore it. Whether a tab was opened.
 fn step_tab(
     player: &mut player_state::PlayerState,
     runtime: &mut UiRuntime,
     presentation: &UiPresentationRuntime,
     forward: bool,
-) {
+) -> bool {
     let open = runtime.creative_tab(player);
-    if let Some(tab) = tab_beside(presentation.engine_container_tabs(), open, forward) {
-        runtime.perform_pointer_action(
-            player,
-            PointerAction::Click(InventoryCellHit::CreativeTab(tab)),
-        );
-    }
+    let Some(tab) = tab_beside(presentation.engine_container_tabs(), open, forward) else {
+        return false;
+    };
+    runtime.perform_pointer_action(
+        player,
+        PointerAction::Click(InventoryCellHit::CreativeTab(tab)),
+    );
+    true
 }
 
 /// The tab before or after `open` among the `shown` ones, in the order the screen lays them out.

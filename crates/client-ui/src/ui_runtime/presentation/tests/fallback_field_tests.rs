@@ -48,6 +48,30 @@ fn drawn(
     (drawn_texts(nodes), solids)
 }
 
+/// The desktop pointer is hidden while a controller points, so the fallback draws its own mark.
+#[test]
+fn fallback_screens_show_where_a_controller_points() {
+    let mut player = player_state::PlayerState::new(1);
+    let mut inventory = crate::test_support::inventory_session(&mut player);
+    inventory.toggle_inventory(&mut player, None);
+    let mut book = crate::test_support::inventory_session(&mut player);
+    book.open_book(crate::ui_runtime::book_screen::BookState::new(
+        crate::ui_runtime::book_screen::BookSource::Held(0),
+        vec!["page".into()],
+        true,
+        String::new(),
+        String::new(),
+    ));
+    for mut runtime in [inventory, book] {
+        let mut presentation =
+            UiPresentationRuntime::with_hud(field_font(), fixture_hud()).unwrap();
+        let (_, before) = drawn(&mut presentation, &player, &runtime);
+        runtime.screen_state_mut().controller.take([20.0, 20.0]);
+        let (_, pointing) = drawn(&mut presentation, &player, &runtime);
+        assert_eq!(pointing, before + 4);
+    }
+}
+
 #[test]
 fn fallback_search_draws_its_caret_and_selection_at_the_edit_point() {
     let mut player = player_state::PlayerState::new(1);
