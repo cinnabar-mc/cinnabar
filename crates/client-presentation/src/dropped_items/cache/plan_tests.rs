@@ -447,3 +447,231 @@ fn animation_warming_reuses_rejection_after_later_consumers_fill_the_budget() {
         assert_eq!(artwork[1].builds.get(), 1);
     }
 }
+
+/// Runs the cube plan, the sprite-only plan and the draws separately, whatever each pass finds.
+fn prepare_in_three_passes<T>(
+    cache: &mut ModelCache,
+    mut prepare: impl FnMut(&mut ModelCache) -> T,
+) -> T {
+    cache.settling = false;
+    cache.planning = true;
+    cache.sprite_only = false;
+    cache.begin_frame();
+    prepare(cache);
+    let cube_items = cache.prepared_items;
+    std::mem::swap(&mut cache.planned, &mut cache.selected);
+    cache.sprite_only = true;
+    cache.begin_frame();
+    prepare(cache);
+    let downgrade = cache.prepared_items > cube_items;
+    if downgrade {
+        std::mem::swap(&mut cache.planned, &mut cache.selected);
+    }
+    cache.planning = false;
+    cache.sprite_only = downgrade;
+    cache.begin_frame();
+    for key in &cache.selected {
+        if let Some(&slot) = cache.index.get(key) {
+            cache.residents[slot].as_mut().unwrap().requested = cache.frame;
+        }
+    }
+    cache.collect_reclaimable();
+    let output = prepare(cache);
+    cache.prune_rejections();
+    cache.cube_plan_downgrades = u64::from(downgrade);
+    output
+}
+
+/// Resolves items as [`resolve`] does and captures the spawn pose of each one drawn.
+fn resolve_with_poses(
+    cache: &mut ModelCache,
+    models: &[&Artwork],
+    items: &[(u64, [Option<usize>; 4])],
+    frame: usize,
+) -> Vec<Option<u32>> {
+    items
+        .iter()
+        .map(|(lifetime, routes)| {
+            let model = resolve(cache, models, std::slice::from_ref(routes))[0]?;
+            if !cache.is_planning() {
+                cache.spawn_pose((*lifetime, 0), || {
+                    DroppedItemSpawnPose::new([0.0; 3], Some(([0.0; 3], frame as f32)))
+                });
+            }
+            Some(model)
+        })
+        .collect()
+}
+
+#[test]
+fn settled_frames_resolve_once_and_only_lost_items_compare_the_sprite_plan() {
+    let cube = Artwork::new(16, true, false);
+    let icon = Artwork::new(16, false, false);
+    let models: Vec<_> = (0..8).flat_map(|_| [&cube, &icon]).collect();
+    let items: Vec<_> = (0..8)
+        .map(|id| [Some(id * 2), Some(id * 2 + 1), None, None])
+        .collect();
+    let budget =
+        |layers| ItemModelBudget::new(assets::texture::policy::device_policy(), layers, u64::MAX);
+    let mut cache = ModelCache {
+        budget: budget(MAX_ITEM_LAYERS),
+        ..Default::default()
+    };
+    let passes = |cache: &mut ModelCache, items: &[[Option<usize>; 4]]| {
+        let mut passes = 0;
+        cache.prepare(|cache| {
+            passes += 1;
+            resolve(cache, &models, items)
+        });
+        cache.finish_frame();
+        passes
+    };
+    assert_eq!(
+        passes(&mut cache, &items[..6]),
+        2,
+        "cold models are planned"
+    );
+    assert_eq!(passes(&mut cache, &items[..6]), 1);
+    assert_eq!(
+        passes(&mut cache, &items[2..5]),
+        1,
+        "less demand still fits"
+    );
+    assert_eq!(passes(&mut cache, &items), 2, "new models are planned");
+    assert_eq!(passes(&mut cache, &items), 1);
+    cache.sync(0, None, 1);
+    cache.budget = budget(MAX_ITEM_LAYERS);
+    assert_eq!(passes(&mut cache, &items), 2, "replaced artwork is planned");
+    assert_eq!(passes(&mut cache, &items), 1);
+    cache.budget = budget(46);
+    assert_eq!(
+        passes(&mut cache, &items),
+        2,
+        "one cube falls back to its icon"
+    );
+    assert_eq!(passes(&mut cache, &items), 2);
+    cache.budget = budget(16);
+    for _ in 0..2 {
+        assert_eq!(passes(&mut cache, &items), 3, "cubes would lose items");
+        assert_eq!(cache.cube_plan_downgrades, 1);
+    }
+    cache.budget = budget(MAX_ITEM_LAYERS);
+    assert_eq!(
+        passes(&mut cache, &items),
+        2,
+        "recovered capacity is planned"
+    );
+    assert_eq!(passes(&mut cache, &items), 1);
+}
+
+#[test]
+fn changing_scenes_prepare_exactly_what_three_separate_passes_prepare() {
+    let cubes = [16, 128, 512].map(|side| Artwork::new(side, true, false));
+    let sprites = [1, 16, 256].map(|side| Artwork::new(side, false, false));
+    let checkerboards = [8, 32, 128].map(|side| Artwork::new(side, false, true));
+    let unavailable = Artwork {
+        model: DroppedItemModel::Vacant,
+        vertices: 0,
+        builds: std::cell::Cell::new(0),
+    };
+    let icons: Vec<_> = sprites.iter().chain(&checkerboards).collect();
+    let mut seed = 0x51a7_90bd_2c4e_f683;
+    let mut frames_by_passes = [0; 4];
+    let mut downgrades = 0;
+    for _ in 0..24 {
+        let mut models = Vec::new();
+        let catalog: Vec<[Option<usize>; 4]> = (0..96)
+            .map(|_| {
+                std::array::from_fn(|route| {
+                    models.push(match random(&mut seed, 12) {
+                        0..3 => return None,
+                        3 => &unavailable,
+                        _ if route % 2 == 0 => &cubes[random(&mut seed, cubes.len())],
+                        _ => icons[random(&mut seed, icons.len())],
+                    });
+                    Some(models.len() - 1)
+                })
+            })
+            .collect();
+        let mut budget = ItemModelBudget::default();
+        let mut caches = [(); 2].map(|()| ModelCache {
+            budget,
+            ..Default::default()
+        });
+        let mut items = Vec::new();
+        let mut spawned = 0;
+        let mut generation = 0;
+        for frame in 0..64 {
+            match random(&mut seed, 8) {
+                0..3 => {
+                    for _ in 0..random(&mut seed, 24) {
+                        let place = random(&mut seed, items.len() + 1);
+                        items.insert(place, (spawned, catalog[random(&mut seed, catalog.len())]));
+                        spawned += 1;
+                    }
+                }
+                3 => {
+                    for _ in 0..random(&mut seed, items.len() + 1) {
+                        items.remove(random(&mut seed, items.len()));
+                    }
+                }
+                4 if random(&mut seed, 3) == 0 => generation += 1,
+                5 if random(&mut seed, 2) == 0 => {
+                    let layers = [16, 64, 256, MAX_ITEM_LAYERS][random(&mut seed, 4)];
+                    let bytes = [512 * 1024, u64::MAX][random(&mut seed, 2)];
+                    budget = ItemModelBudget::new(
+                        assets::texture::policy::device_policy(),
+                        layers,
+                        bytes,
+                    );
+                }
+                _ => {}
+            }
+            let warmed = random(&mut seed, models.len());
+            let mut passes = 0;
+            let [settling, separate] = &mut caches;
+            let mut chosen = Vec::new();
+            for cache in [&mut *settling, &mut *separate] {
+                cache.sync(0, None, generation);
+                cache.budget = budget;
+                cache
+                    .spawn_poses
+                    .retain(|(lifetime, _), _| items.iter().any(|item| item.0 == *lifetime));
+            }
+            chosen.push(settling.prepare(|cache| {
+                passes += 1;
+                resolve_with_poses(cache, &models, &items, frame)
+            }));
+            chosen.push(prepare_in_three_passes(separate, |cache| {
+                resolve_with_poses(cache, &models, &items, frame)
+            }));
+            assert_eq!(chosen[0], chosen[1], "frame {frame}");
+            frames_by_passes[passes] += 1;
+            downgrades += settling.cube_plan_downgrades;
+            for cache in [&mut *settling, &mut *separate] {
+                let artwork = models[warmed];
+                cache.warm_icon(
+                    ModelKey::Block {
+                        hashed: false,
+                        id: warmed as u32,
+                    },
+                    || ItemModelCost::from_model(&artwork.model),
+                    || Some(artwork.model.clone()),
+                );
+                cache.finish_frame();
+            }
+            assert_eq!(settling.shared, separate.shared);
+            assert_eq!(settling.models, separate.models);
+            assert_eq!(settling.revision, separate.revision);
+            assert_eq!(settling.model_builds, separate.model_builds);
+            assert_eq!(settling.prepared_items, separate.prepared_items);
+            assert_eq!(settling.omitted_items, separate.omitted_items);
+            assert_eq!(settling.cube_plan_downgrades, separate.cube_plan_downgrades);
+            assert_eq!(settling.spawn_poses, separate.spawn_poses);
+        }
+    }
+    assert!(
+        frames_by_passes[1..].iter().all(|&frames| frames > 50) && downgrades > 0,
+        "every preparation route is compared: {frames_by_passes:?}, {downgrades} downgrades"
+    );
+}
