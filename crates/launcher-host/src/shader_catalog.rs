@@ -5,7 +5,7 @@ use sha2::{Digest, Sha512};
 
 use crate::remote_images::{self, Surface};
 
-/// Stages an exact creator-hosted release under its published filename.
+/// Stages an exact creator-hosted release under its library filename.
 pub fn download_pack(id: PackId, staging: &Path, import_limit: usize) -> anyhow::Result<()> {
     let pack = id.pack();
     let release = pack

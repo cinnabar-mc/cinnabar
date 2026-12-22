@@ -612,6 +612,27 @@ fn discovery_filters_packs_and_offers_actions_for_the_right_release() {
 }
 
 #[test]
+fn a_local_pack_with_the_published_name_does_not_pass_for_the_pinned_release() {
+    use launcher::menu::shader_catalog::{Action, Category, PackId, Page};
+
+    let id = PackId::B3Pvp;
+    let release = id.pack().release.unwrap();
+    let install = MenuAction::ShaderCatalog(Action::Install(id));
+    let mut view = settings_view(SettingSection::Shaders.definition().name);
+    view.over_world = true;
+    view.shader_catalog.page = Page::Detail(Category::All, id);
+    let compare = MenuAction::ShaderCatalog(Action::Compare(0, view.shader_packs_revision));
+
+    view.shader_packs = Arc::from([release.published_filename.to_owned()]);
+    let (actions, _) = controls(&view);
+    assert!(actions.contains(&install) && !actions.contains(&compare));
+
+    view.shader_packs = Arc::from([release.filename.to_owned()]);
+    let (actions, _) = controls(&view);
+    assert!(!actions.contains(&install) && actions.contains(&compare));
+}
+
+#[test]
 fn an_imported_pack_can_be_compared_before_activation() {
     use launcher::menu::shader_catalog::Action;
     let mut view = settings_view(SettingSection::Shaders.definition().name);
