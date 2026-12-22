@@ -2,6 +2,7 @@ use thiserror::Error;
 
 use crate::{
     BLOCKS_PER_SUB_CHUNK, LightChannel, LightStorageError, LightStoreSnapshot, SubChunkKey,
+    SubChunkLight,
 };
 
 #[cfg(test)]
@@ -107,6 +108,12 @@ pub trait LightBlockAccess {
     /// Sources that know which sections they hold answer without reading block properties.
     fn is_known(&self, position: BlockPos) -> bool {
         self.sample(position) != LightBlockSample::Unknown
+    }
+
+    /// Whether every block of sub-chunk `key` is known or none is, as [`Self::is_known`] would
+    /// answer for each. Sources that cannot tell for a whole section return `None`.
+    fn is_section_known(&self, _key: SubChunkKey) -> Option<bool> {
+        None
     }
 
     /// Explicit sky seed at this coordinate. Unknown cells are always ignored.
@@ -331,6 +338,50 @@ impl BoundaryLightSample {
     }
 }
 
+/// One sub-chunk's [`LightReadAccess::boundary_light`] answers, resolved together.
+#[derive(Debug, Clone, Copy)]
+pub enum BoundaryLightSection<'a> {
+    Unknown,
+    Untrusted,
+    Trusted {
+        light: &'a SubChunkLight,
+        /// One bit per block with direct-sky provenance, indexed `x << 8 | z << 4 | y` in section
+        /// coordinates; `None` when no block has any.
+        direct_sky: Option<&'a [u64; BLOCKS_PER_SUB_CHUNK / 64]>,
+    },
+}
+
+impl BoundaryLightSection<'_> {
+    /// The sample of the block at section index `x << 8 | z << 4 | y`.
+    #[inline]
+    #[must_use]
+    pub fn sample(self, channel: LightChannel, index: usize) -> BoundaryLightSample {
+        match self {
+            Self::Unknown => BoundaryLightSample::unknown(),
+            Self::Untrusted => BoundaryLightSample::untrusted(),
+            Self::Trusted { light, direct_sky } => BoundaryLightSample {
+                state: BoundaryLightState::Trusted {
+                    level: light.channel(channel).get(index).unwrap_or(0),
+                    direct_sky: channel == LightChannel::Sky
+                        && direct_sky
+                            .is_some_and(|words| words[index / 64] & (1 << (index % 64)) != 0),
+                },
+            },
+        }
+    }
+
+    /// Whether no block of the section sends trusted light to a neighbour.
+    pub(super) fn is_dark(self) -> bool {
+        match self {
+            Self::Unknown | Self::Untrusted => true,
+            Self::Trusted { light, .. } => [LightChannel::Block, LightChannel::Sky]
+                .into_iter()
+                .map(|channel| light.channel(channel))
+                .all(|levels| levels.is_uniform() && levels.get(0) == Some(0)),
+        }
+    }
+}
+
 /// Read-only old-light contract, implemented by store snapshots and solve output.
 ///
 /// `read_light` and `has_direct_sky_provenance` are called only inside the
@@ -354,6 +405,12 @@ pub trait LightReadAccess {
         _channel: LightChannel,
     ) -> BoundaryLightSample {
         BoundaryLightSample::unknown()
+    }
+
+    /// Returns every [`Self::boundary_light`] answer in sub-chunk `key` at once, or `None` from
+    /// sources that must be asked for each block.
+    fn boundary_section(&self, _key: SubChunkKey) -> Option<BoundaryLightSection<'_>> {
+        None
     }
 }
 
