@@ -159,6 +159,12 @@ impl<T> Mailbox<T> {
         self.shared.len.load(Ordering::Acquire) == 0
     }
 
+    /// Counts fully published results, without locking the queue.
+    #[cfg(any(test, feature = "benchmark-support"))]
+    pub(in crate::stream) fn len(&self) -> usize {
+        self.shared.len.load(Ordering::Acquire)
+    }
+
     /// Ready after any publication since its last receive. Drain it, check the mailbox, then
     /// select on it to sleep without missing a later result.
     pub(in crate::stream) fn doorbell(&self) -> &Receiver<()> {
@@ -168,11 +174,6 @@ impl<T> Mailbox<T> {
 
 #[cfg(test)]
 impl<T> Mailbox<T> {
-    /// Counts published results without waiting on a producer.
-    pub(in crate::stream) fn len(&self) -> usize {
-        self.shared.len.load(Ordering::Acquire)
-    }
-
     /// Waits up to `timeout` for a result, blocking on producers as a test may.
     pub(in crate::stream) fn recv_timeout(
         &self,

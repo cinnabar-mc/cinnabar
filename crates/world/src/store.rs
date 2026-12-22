@@ -889,16 +889,13 @@ impl ChunkStore {
             .get(&key)
             .and_then(|chunk| chunk.biomes.as_ref());
         reuse_equal_biome_arcs(&mut replacement, previous);
-        let changed = changed_biome_ys(previous, Some(&replacement))
-            .into_iter()
-            .map(|y| SubChunkKey::from_chunk(key, y))
-            .collect();
+        let changed = changed_biome_ys(previous, Some(&replacement));
         self.chunks
             .edit(&mut self.content_revision)
             .entry(key)
             .or_default()
             .biomes = Some(replacement);
-        expand_biome_mesh_dependents(changed)
+        column_mesh_dependents(key, &changed, &changed)
     }
 
     /// Returns whether a request-mode biome replacement is byte-for-byte
