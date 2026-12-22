@@ -1,4 +1,4 @@
-//! The light work of one block edit in settled overworld terrain, per kind of edit.
+//! The light job of one block edit in settled overworld terrain, per kind of edit.
 //! `relight_costs [--case NAME/changed] [--iterations N]` prints CSV; `RelightFixture::relight`
 //! holds exactly the measured work for an instruction profiler to collect on.
 #![expect(
@@ -46,48 +46,48 @@ const CAVE: SubChunkKey = SubChunkKey::new(0, 0, 3, 0);
 
 struct Case {
     name: &'static str,
-    edits: Vec<(SubChunkKey, BlockUpdate)>,
+    key: SubChunkKey,
+    edit: BlockUpdate,
 }
 
 /// Edits a player makes all the time, each at a cell of the block it changes.
-fn cases() -> [Case; 7] {
+fn cases() -> [Case; 6] {
     let at = |key: SubChunkKey, [x, y, z]: [i32; 3], from: u32, to: u32| {
         let [bx, by, bz] = [key.x * 16 + x, key.y * 16 + y, key.z * 16 + z];
         assert_eq!(block(bx, by, bz), from, "edited cell");
-        (key, BlockUpdate::new(x as u8, y as u8, z as u8, 0, to))
+        BlockUpdate::new(x as u8, y as u8, z as u8, 0, to)
     };
     let ground = |x, z| ground(x, z) - SURFACE.y * 16;
     [
         Case {
             name: "dig_surface",
-            edits: vec![at(SURFACE, [12, ground(12, 9), 9], GRASS, AIR)],
+            key: SURFACE,
+            edit: at(SURFACE, [12, ground(12, 9), 9], GRASS, AIR),
         },
         Case {
             name: "build_surface",
-            edits: vec![at(SURFACE, [12, ground(12, 9) + 1, 9], AIR, PLANKS)],
+            key: SURFACE,
+            edit: at(SURFACE, [12, ground(12, 9) + 1, 9], AIR, PLANKS),
         },
         Case {
             name: "mine_wall",
-            edits: vec![at(CAVE, [6, 4, 3], STONE, AIR)],
+            key: CAVE,
+            edit: at(CAVE, [6, 4, 3], STONE, AIR),
         },
         Case {
             name: "mine_solid",
-            edits: vec![at(CAVE, [6, 12, 8], STONE, AIR)],
+            key: CAVE,
+            edit: at(CAVE, [6, 12, 8], STONE, AIR),
         },
         Case {
             name: "place_torch",
-            edits: vec![at(CAVE, [10, 3, 8], AIR, TORCH)],
+            key: CAVE,
+            edit: at(CAVE, [10, 3, 8], AIR, TORCH),
         },
         Case {
             name: "break_torch",
-            edits: vec![at(CAVE, [2, 3, 6], TORCH, AIR)],
-        },
-        Case {
-            name: "mine_two_sections",
-            edits: vec![
-                at(SURFACE, [6, 1, 8], STONE, AIR),
-                at(CAVE, [6, 12, 8], STONE, AIR),
-            ],
+            key: CAVE,
+            edit: at(CAVE, [2, 3, 6], TORCH, AIR),
         },
     ]
 }
@@ -201,7 +201,7 @@ fn fixture(assets: &Arc<RuntimeAssets>, case: &Case) -> RelightFixture {
         .flat_map(|(x, z)| (CAVE.y - 1..ceiling).map(move |y| SubChunkKey::new(0, x, y, z)))
         .map(|key| (key, section(key)))
         .collect();
-    RelightFixture::new(stream, sections, &case.edits)
+    RelightFixture::new(stream, sections, case.key, case.edit)
 }
 
 fn main() {

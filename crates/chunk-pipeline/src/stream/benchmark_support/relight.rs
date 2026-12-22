@@ -1,20 +1,21 @@
-//! Measures the light work of one block edit without scheduling or executing workers.
+//! Measures the light job of one block edit without scheduling or executing workers.
 
 use super::*;
 
-/// Sections of one column edited inside settled terrain, ready to relight repeatedly.
+/// A section edited inside settled terrain, ready to relight repeatedly.
 pub struct RelightFixture {
-    jobs: Vec<PreparedLightJob>,
+    job: PreparedLightJob,
     scratch: world::LightSolverScratch,
 }
 
 impl RelightFixture {
-    /// Settles the light of `sections`, where `None` is known air, then applies `edits`, each to
-    /// its own section, one after the other through the path a block update takes.
+    /// Settles the light of `sections`, where `None` is known air, then applies `edit` to section
+    /// `key` through the path a block update takes.
     pub fn new(
         mut stream: WorldStream,
         sections: Vec<(SubChunkKey, Option<SubChunk>)>,
-        edits: &[(SubChunkKey, BlockUpdate)],
+        key: SubChunkKey,
+        edit: BlockUpdate,
     ) -> Self {
         let mut keys = Vec::with_capacity(sections.len());
         for (key, section) in sections {
@@ -47,46 +48,34 @@ impl RelightFixture {
                 });
             }
         }
-        for (key, edit) in edits {
-            let mutation = ChunkStore::prepare_sub_chunk_blocks(
-                *key,
-                stream.authority.terrain().sub_chunk(*key).as_deref(),
-                &[*edit],
-                stream.classifier.air_network_id(),
-            )
-            .unwrap();
-            assert!(stream.commit_block_mutations(vec![mutation]));
-        }
-        let jobs = edits
-            .iter()
-            .map(|(key, _)| stream.take_pending_light_job(*key))
-            .collect::<Vec<_>>();
-        assert!(
-            jobs.iter().all(|job| job.changed.is_some()),
-            "each edit must keep its cell"
-        );
-        Self { jobs, scratch }
+        let mutation = ChunkStore::prepare_sub_chunk_blocks(
+            key,
+            stream.authority.terrain().sub_chunk(key).as_deref(),
+            &[edit],
+            stream.classifier.air_network_id(),
+        )
+        .unwrap();
+        assert!(stream.commit_block_mutations(vec![mutation]));
+        let job = stream.take_pending_light_job(key);
+        assert!(job.changed.is_some(), "the edit must keep its cell");
+        Self { job, scratch }
     }
 
-    /// Runs the edit's light batch as a light worker does, or with `whole` as one that lost track
-    /// of what changed.
+    /// Runs the edit's light job as a light worker does, or with `whole` as one that lost track of
+    /// what changed.
     #[inline(never)]
     pub fn relight(&mut self, whole: bool) {
-        let jobs = self
-            .jobs
-            .iter()
-            .map(|job| PreparedLightJob {
-                key: job.key,
-                identity: job.identity,
-                blocks: job.blocks.clone(),
-                prior: job.prior.clone(),
-                bounds: job.bounds,
-                queued_at: job.queued_at,
-                changed: job.changed.clone().filter(|_| !whole),
-            })
-            .collect();
+        let job = PreparedLightJob {
+            key: self.job.key,
+            identity: self.job.identity,
+            blocks: self.job.blocks.clone(),
+            prior: self.job.prior.clone(),
+            bounds: self.job.bounds,
+            queued_at: self.job.queued_at,
+            changed: self.job.changed.clone().filter(|_| !whole),
+        };
         std::hint::black_box(solve_prepared_light_batch_with_scratch(
-            jobs,
+            vec![job],
             &mut self.scratch,
         ));
     }

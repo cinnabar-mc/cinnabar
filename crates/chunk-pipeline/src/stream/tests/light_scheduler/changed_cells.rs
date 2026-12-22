@@ -80,7 +80,7 @@ fn changed_cell_relights_match_whole_solves_while_neighbours_change() {
         let mut seeded = 0;
         for step in 0..3_000 {
             let context = format!("dimension {dimension}, step {step}");
-            if next(3) == 0 {
+            if next(8) == 0 {
                 let key =
                     SubChunkKey::new(dimension, next(2) as i32, next(3) as i32, next(2) as i32);
                 let mut axis = || match next(4) {
