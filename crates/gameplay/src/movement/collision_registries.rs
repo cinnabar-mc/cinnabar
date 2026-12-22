@@ -380,7 +380,9 @@ impl PhysicsCollisionRegistries {
     ) -> Option<(Range<u32>, assets::SequentialIdRemap)> {
         let first = u32::try_from(self.sequential_count).ok()?;
         self.sequential.remove_runtime_ids_from(first);
-        Arc::make_mut(&mut self.interaction_blocks).split_off(&first);
+        if self.interaction_blocks.range(first..).next().is_some() {
+            Arc::make_mut(&mut self.interaction_blocks).split_off(&first);
+        }
         Arc::make_mut(&mut self.session_defaults).clear();
         let vanilla_remap = self.admit_server_definitions(custom);
         if custom.blocks.is_empty() {
