@@ -8,15 +8,23 @@ use sim::{
 
 struct BoxWorld {
     colliders: Vec<Aabb>,
+    actor_ejection_limit: [f32; 3],
 }
 
 impl BoxWorld {
     fn new(colliders: Vec<Aabb>) -> Self {
-        Self { colliders }
+        Self {
+            colliders,
+            actor_ejection_limit: [0.0; 3],
+        }
     }
 }
 
 impl CollisionWorld for BoxWorld {
+    fn actor_ejection_limit(&self, _mover: Aabb) -> [f32; 3] {
+        self.actor_ejection_limit
+    }
+
     fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
         Ok(CollisionQuery::synthetic(
             self.colliders
@@ -99,6 +107,26 @@ fn a_horizontal_overlap_is_ejected_without_leaving_velocity() {
     assert_eq!(after.position.z, 0.5);
     assert_eq!((after.velocity.x, after.velocity.z), (0.0, 0.0));
     assert!(overlap_free(&world, after.position));
+}
+
+#[test]
+fn a_nearby_solid_actor_keeps_ejecting_a_stuck_player() {
+    let mut world = walled_floor(&[
+        (Vec3::new(-2.0, 0.0, -2.0), Vec3::new(0.0, 3.0, 2.0)),
+        (Vec3::new(0.52, 0.0, -2.0), Vec3::new(2.0, 3.0, 2.0)),
+    ]);
+    for (limit, moves) in [(0.0, false), (0.1, true)] {
+        world.actor_ejection_limit = [limit; 3];
+        let states = ticks(
+            &world,
+            Vec3::new(0.26, 0.0, 0.0),
+            MovementInput::default(),
+            6,
+        );
+        for state in &states[2..] {
+            assert_eq!(state.movement.x != 0.0, moves, "limit {limit}");
+        }
+    }
 }
 
 #[test]

@@ -6,6 +6,7 @@ use world::{ChunkCollisionRevision, ChunkKey, ChunkStore, SubChunkKey};
 
 use crate::{Aabb, Vec3};
 
+mod actor_collider;
 mod bamboo;
 mod block_facts;
 mod camera_collision;
@@ -17,6 +18,7 @@ mod flow;
 mod pistons;
 mod selection;
 mod terrain;
+pub use actor_collider::ActorCollider;
 pub use block_facts::{BlockPhysicsFacts, BlockPhysicsFlags, BlockPhysicsSample, SurfaceResponse};
 pub use camera_collision::CameraShapeCache;
 pub use contracts::CollisionWorld;
@@ -558,7 +560,7 @@ pub struct PaletteWorld<'a> {
     registry: &'a CollisionRegistry,
     dimension: i32,
     unloaded_collision_barriers: bool,
-    actor_colliders: Option<std::sync::Arc<[Aabb]>>,
+    actor_colliders: Option<std::sync::Arc<[ActorCollider]>>,
     dimension_bottom: Option<i32>,
     /// Resolves the block states of the cell overlays the interaction ray also picks; without
     /// it overlays cannot be picked.
@@ -632,7 +634,10 @@ impl<'a> PaletteWorld<'a> {
 
     /// Adds immutable actor bounds for movement and retains them in prediction snapshots.
     #[must_use]
-    pub fn with_actor_colliders(mut self, colliders: impl Into<std::sync::Arc<[Aabb]>>) -> Self {
+    pub fn with_actor_colliders(
+        mut self,
+        colliders: impl Into<std::sync::Arc<[ActorCollider]>>,
+    ) -> Self {
         self.actor_colliders = Some(colliders.into());
         self
     }
@@ -710,6 +715,10 @@ impl CollisionWorld for PaletteWorld<'_> {
 
     fn registry_identity(&self) -> CollisionRegistryIdentity {
         self.registry.identity()
+    }
+
+    fn actor_ejection_limit(&self, mover: Aabb) -> [f32; 3] {
+        actor_collider::ejection_limit(self.actor_colliders.as_deref().unwrap_or_default(), mover)
     }
 
     fn liquid_current(

@@ -215,7 +215,7 @@ impl<'a> PaletteWorld<'a> {
             identity = self.identity_for_chunks(chunks.iter().chain(&owner_columns).copied())?;
         }
         if let Some(colliders) = &self.actor_colliders {
-            for &shape in colliders.iter() {
+            for shape in colliders.iter().map(|collider| collider.bounds) {
                 if shape.intersects(query) {
                     emit(CollisionInstance {
                         shape,

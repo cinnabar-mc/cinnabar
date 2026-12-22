@@ -194,7 +194,7 @@ impl ActorStore {
         &self,
         mover: u64,
         rider: i64,
-    ) -> std::sync::Arc<[ActorCollisionBounds]> {
+    ) -> std::sync::Arc<[ActorCollider]> {
         let skipped = self
             .ridden_unique_id(rider)
             .or_else(|| self.passed_through_vehicle(rider))

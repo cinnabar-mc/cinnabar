@@ -37,7 +37,7 @@ pub use simulator::{
 };
 
 pub use world::{
-    BLOCK_USE_SUPPORT_DEPTH, BLOCK_USE_SUPPORT_MAX_Y, BlockHit, BlockPhysicsFacts,
+    ActorCollider, BLOCK_USE_SUPPORT_DEPTH, BLOCK_USE_SUPPORT_MAX_Y, BlockHit, BlockPhysicsFacts,
     BlockPhysicsFlags, BlockPhysicsSample, CameraBlockHit, CameraShapeCache, CollisionIdSpace,
     CollisionQuery, CollisionRegistry, CollisionRegistryIdentity, CollisionSnapshot,
     CollisionWorld, DEFAULT_SURFACE_FRICTION, DoorFacing, DoorState, FlowBlockFacts,

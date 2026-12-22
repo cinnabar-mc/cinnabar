@@ -1,6 +1,6 @@
-//! Limits on ejecting a player from blocks it overlaps.
+//! Limits on ejecting a player or boat from blocks it overlaps.
 //!
-//! Two consecutive overlapping ticks eject freely. A player still embedded after them stops
+//! Two consecutive overlapping ticks eject freely. A mover still embedded after them stops
 //! colliding with what it overlaps, so a sealed pocket cannot bounce it back and forth.
 
 use serde::{Deserialize, Serialize};
@@ -10,7 +10,8 @@ use crate::{Aabb, CollisionWorld, Vec3, WorldCollisionIdentity};
 
 /// In blocks. A deeper overlap does not collide at all, letting the player walk out of it.
 pub(super) const EJECTION_LIMIT: f32 = 1.0;
-const SUPPRESSED_EJECTION_LIMIT: f32 = 0.01;
+/// A player's limit once ejection is suppressed. Boats have none.
+const SUPPRESSED_PLAYER_LIMIT: f32 = 0.01;
 const NUDGE_SPEED: f32 = 0.1;
 const MIN_DIRECTION_LENGTH: f32 = 1.0e-4;
 
@@ -33,15 +34,23 @@ impl Depenetration {
         *self == Self::default()
     }
 
-    pub(super) fn ejection_limit(self) -> f32 {
+    pub(super) fn player_limit(self) -> f32 {
+        self.limit(SUPPRESSED_PLAYER_LIMIT)
+    }
+
+    pub(super) fn boat_limit(self) -> f32 {
+        self.limit(0.0)
+    }
+
+    fn limit(self, suppressed: f32) -> f32 {
         if self.stuck || self.pushes_to_space {
-            SUPPRESSED_EJECTION_LIMIT
+            suppressed
         } else {
             EJECTION_LIMIT
         }
     }
 
-    fn after_move(self, overlapped: bool, pushes_to_space: bool) -> Self {
+    pub(super) fn after_move(self, overlapped: bool, pushes_to_space: bool) -> Self {
         Self {
             overlapped,
             stuck: overlapped && (self.overlapped || self.stuck),

@@ -687,7 +687,7 @@ impl WorldAuthority {
 
     /// Shares solid bounds for prediction, excluding the local actor, its current mount and
     /// its own riders.
-    pub fn movement_actor_colliders(&self) -> std::sync::Arc<[crate::ActorCollisionBounds]> {
+    pub fn movement_actor_colliders(&self) -> std::sync::Arc<[crate::ActorCollider]> {
         self.actors
             .movement_collider_snapshot(self.local_player_runtime_id, self.local_player_unique_id)
     }

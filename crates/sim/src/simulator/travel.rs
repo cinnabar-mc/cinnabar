@@ -229,7 +229,7 @@ pub(super) fn tick_mode(
         next.velocity,
         grounded_at_start,
         input.no_clip,
-        next.depenetration.ejection_limit(),
+        next.depenetration.player_limit(),
     )?;
     let mut identity = identity.merge(&motion.identity)?;
     let pre_collision_velocity = next.velocity;

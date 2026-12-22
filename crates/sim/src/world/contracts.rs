@@ -52,6 +52,12 @@ pub trait CollisionWorld {
         Ok(None)
     }
 
+    /// Deepest overlap, per axis in blocks, that the solid actors around `mover` let it be
+    /// ejected from. Zero without any, which leaves the mover's own limit in force.
+    fn actor_ejection_limit(&self, _mover: Aabb) -> [f32; 3] {
+        [0.0; 3]
+    }
+
     fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError>;
 
     /// Camera-only lenient companion to [`Self::collision_boxes`]: a cell with an

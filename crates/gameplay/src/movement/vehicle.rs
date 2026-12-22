@@ -142,9 +142,10 @@ impl VehiclePrediction {
             _ => Session {
                 owner,
                 seat: vehicle.seat,
-                state: BoatState {
-                    velocity: vehicle.velocity,
-                    ..BoatState::at_rest(vehicle.body, vehicle.position, vehicle.yaw)
+                state: {
+                    let mut state = BoatState::at_rest(vehicle.body, vehicle.position, vehicle.yaw);
+                    state.velocity = vehicle.velocity;
+                    state
                 },
                 motion_revision: vehicle.revision.motion,
                 previous_yaw: vehicle.yaw,
@@ -287,16 +288,13 @@ impl VehiclePrediction {
         session.stale_through = Some(correction.tick);
         session.previous_yaw = correction.rotation[1];
         session.previous_position = correction.position;
-        session.state = BoatState {
-            position: correction.position,
-            velocity: correction.velocity,
-            yaw: correction.rotation[1],
-            angular_velocity: correction
-                .angular_velocity
-                .unwrap_or(session.state.angular_velocity),
-            on_ground: correction.on_ground,
-            ..session.state
-        };
+        session.state.position = correction.position;
+        session.state.velocity = correction.velocity;
+        session.state.yaw = correction.rotation[1];
+        if let Some(angular_velocity) = correction.angular_velocity {
+            session.state.angular_velocity = angular_velocity;
+        }
+        session.state.on_ground = correction.on_ground;
         self.pending = None;
         Some(seat_feet(&session.state, session.seat))
     }

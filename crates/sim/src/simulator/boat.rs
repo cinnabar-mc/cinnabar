@@ -9,7 +9,7 @@ use crate::{
     Aabb, BlockPhysicsFlags, CollisionWorld, Vec3, WorldCollisionIdentity, WorldQueryError,
 };
 
-use super::collision::resolve_unstepped_motion;
+use super::{collision::resolve_unstepped_motion, depenetration::Depenetration};
 
 /// A boat's collision box and position origin, from its actor facts.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -98,6 +98,7 @@ pub struct BoatState {
     pub out_of_control_ticks: u32,
     /// Phase of the surface wave.
     pub wave_timer: f64,
+    pub(super) depenetration: Depenetration,
 }
 
 impl BoatState {
@@ -114,6 +115,7 @@ impl BoatState {
             paddles: BoatPaddles::default(),
             out_of_control_ticks: 0,
             wave_timer: 0.0,
+            depenetration: Depenetration::NONE,
         }
     }
 
@@ -228,7 +230,9 @@ pub fn tick_boat(
             f64::from(request[1]),
             f64::from(request[2]),
         ),
+        state.depenetration.boat_limit(),
     )?;
+    state.depenetration = state.depenetration.after_move(motion.overlapped, false);
     identity = identity.merge(&motion.identity)?;
     let moved = [motion.resolved.x, motion.resolved.y, motion.resolved.z].map(|axis| axis as f32);
     let collided = std::array::from_fn::<bool, 3, _>(|axis| {

@@ -340,3 +340,44 @@ fn an_unloaded_origin_pauses_the_boat_instead_of_moving_it() {
         Err(WorldQueryError::UnloadedChunk(_))
     ));
 }
+
+/// Two walls closer together than a boat is wide.
+struct Pocket {
+    actor_ejection_limit: [f32; 3],
+}
+
+impl CollisionWorld for Pocket {
+    fn actor_ejection_limit(&self, _mover: Aabb) -> [f32; 3] {
+        self.actor_ejection_limit
+    }
+
+    fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
+        let wall =
+            |min: f64, max: f64| Aabb::new(Vec3::new(min, 0.0, -8.0), Vec3::new(max, 128.0, 8.0));
+        Ok(CollisionQuery::synthetic(
+            [wall(-8.0, 0.0), wall(1.36, 8.0)]
+                .into_iter()
+                .filter(|shape| shape.intersects(query))
+                .collect(),
+        ))
+    }
+}
+
+#[test]
+fn a_boat_stuck_between_walls_is_ejected_for_two_ticks_unless_a_solid_actor_is_near() {
+    for (limit, keeps_moving) in [(0.0, false), (0.1, true)] {
+        let world = Pocket {
+            actor_ejection_limit: [limit; 3],
+        };
+        let mut state = BoatState::at_rest(OAK, [0.68, 64.0, 0.0], 90.0);
+        let moves: Vec<bool> = (0..6)
+            .map(|_| {
+                let from = state.position[0];
+                state = tick_boat(&world, &state, [0.0; 2], CALM).unwrap().state;
+                state.position[0] != from
+            })
+            .collect();
+        assert_eq!(moves[..2], [true; 2]);
+        assert_eq!(moves[2..], [keeps_moving; 4], "limit {limit}");
+    }
+}

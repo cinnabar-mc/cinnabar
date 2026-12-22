@@ -1,6 +1,6 @@
 use sim::{
-    Aabb, CollisionRegistry, CollisionWorld, MovementInput, PaletteWorld, PlayerState, Simulator,
-    Vec3,
+    Aabb, ActorCollider, CollisionRegistry, CollisionWorld, MovementInput, PaletteWorld,
+    PlayerState, Simulator, Vec3,
 };
 use world::{ChunkStore, SubChunkKey};
 
@@ -13,6 +13,13 @@ fn terrain() -> (ChunkStore, CollisionRegistry) {
         .mark_sub_chunk_loaded(SubChunkKey::new(0, 0, 0, 0))
         .unwrap();
     (store, registry)
+}
+
+fn solid(bounds: Aabb) -> ActorCollider {
+    ActorCollider {
+        bounds,
+        ejection_limit: [0.1; 3],
+    }
 }
 
 /// Derives every default solid actor box from the pinned constructor facts.
@@ -47,8 +54,8 @@ fn lowest_actor() -> Aabb {
 fn actor_collisions_support_landings_and_standing_without_terrain() {
     let (store, registry) = terrain();
     for shape in actors() {
-        let world =
-            PaletteWorld::for_movement(&store, &registry, 0).with_actor_colliders(vec![shape]);
+        let world = PaletteWorld::for_movement(&store, &registry, 0)
+            .with_actor_colliders(vec![solid(shape)]);
         let mut state = PlayerState::new(Vec3::new(8.0, shape.max.y + 0.1, 8.0));
         state.velocity.y = -0.2;
         let simulator = Simulator::default();
@@ -71,8 +78,8 @@ fn actor_collisions_support_landings_and_standing_without_terrain() {
 fn actor_collisions_block_the_side_and_allow_steps_onto_low_actors() {
     let (store, registry) = terrain();
     for shape in actors() {
-        let world =
-            PaletteWorld::for_movement(&store, &registry, 0).with_actor_colliders(vec![shape]);
+        let world = PaletteWorld::for_movement(&store, &registry, 0)
+            .with_actor_colliders(vec![solid(shape)]);
         let start = Vec3::new(shape.min.x - 0.4, 4.0, 8.0);
         let mut state = PlayerState::new(start);
         state.velocity.x = 0.4;
@@ -100,10 +107,11 @@ fn actor_collisions_block_the_side_and_allow_steps_onto_low_actors() {
 fn actor_collisions_follow_new_bounds_and_keep_old_bounds_for_replay() {
     let (store, registry) = terrain();
     let shape = lowest_actor();
-    let before = PaletteWorld::for_movement(&store, &registry, 0).with_actor_colliders(vec![shape]);
+    let before =
+        PaletteWorld::for_movement(&store, &registry, 0).with_actor_colliders(vec![solid(shape)]);
     let snapshot = before.snapshot().unwrap();
     let after = PaletteWorld::for_movement(&store, &registry, 0)
-        .with_actor_colliders(vec![shape.translated(Vec3::new(3.0, 0.0, 0.0))]);
+        .with_actor_colliders(vec![solid(shape.translated(Vec3::new(3.0, 0.0, 0.0)))]);
     let mut initial = PlayerState::new(Vec3::new(8.0, shape.max.y, 8.0));
     initial.on_ground = true;
     initial.velocity.y = -0.08;
@@ -123,4 +131,49 @@ fn actor_collisions_follow_new_bounds_and_keep_old_bounds_for_replay() {
     assert_eq!(hits.value.len(), 1);
     assert_eq!(hits.value[0].block, None);
     assert_eq!(hits.value[0].runtime_id, None);
+}
+
+/// Feet height after one tick 1.5 blocks deep in a solid actor with this vertical limit.
+fn feet_after_a_deep_overlap(vertical_limit: f32) -> f64 {
+    let (store, registry) = terrain();
+    let bounds = Aabb::new(Vec3::new(4.0, 4.0, 4.0), Vec3::new(12.0, 8.0, 12.0));
+    let world = PaletteWorld::for_movement(&store, &registry, 0).with_actor_colliders(vec![
+        ActorCollider {
+            bounds,
+            ejection_limit: [0.1, vertical_limit, 0.1],
+        },
+    ]);
+    let mut state = PlayerState::new(Vec3::new(8.0, 6.5, 8.0));
+    Simulator::default()
+        .tick(&mut state, MovementInput::default(), &world)
+        .unwrap();
+    state.position.y
+}
+
+#[test]
+fn a_solid_actor_can_eject_deeper_overlaps_than_terrain_does() {
+    assert!((feet_after_a_deep_overlap(2.0) - 8.0).abs() < 1e-6);
+    assert!(feet_after_a_deep_overlap(0.1) <= 6.5);
+}
+
+#[test]
+fn ejection_limits_take_the_largest_of_the_solid_actors_within_two_blocks() {
+    let (store, registry) = terrain();
+    let at = |x: f64, ejection_limit| ActorCollider {
+        bounds: Aabb::new(Vec3::new(x, 4.0, 8.0), Vec3::new(x + 1.0, 5.0, 9.0)),
+        ejection_limit,
+    };
+    let world = PaletteWorld::for_movement(&store, &registry, 0).with_actor_colliders(vec![
+        at(10.9, [0.1, 2.0, 0.1]),
+        at(5.1, [0.3, 0.0, 0.2]),
+        at(11.1, [9.0; 3]),
+    ]);
+    let mover = Aabb::new(Vec3::new(8.0, 4.0, 8.0), Vec3::new(9.0, 6.0, 9.0));
+    assert_eq!(world.actor_ejection_limit(mover), [0.3, 2.0, 0.2]);
+    assert_eq!(
+        world.snapshot().unwrap().actor_ejection_limit(mover),
+        [0.3, 2.0, 0.2]
+    );
+    let away = mover.translated(Vec3::new(0.0, 8.0, 0.0));
+    assert_eq!(world.actor_ejection_limit(away), [0.0; 3]);
 }

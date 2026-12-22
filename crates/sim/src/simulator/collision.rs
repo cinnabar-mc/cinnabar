@@ -2,7 +2,7 @@ use crate::{
     Aabb, CollisionWorld, ProvenancedCollider, Vec3, WorldCollisionIdentity, WorldQueryError,
 };
 
-use super::{AxisCollisions, COLLISION_EPSILON, STEP_HEIGHT, depenetration::EJECTION_LIMIT};
+use super::{AxisCollisions, COLLISION_EPSILON, STEP_HEIGHT};
 
 /// Sneak support extends slightly below the ordinary step height, rounded before translation.
 const SNEAK_SUPPORT_DEPTH: f64 = (STEP_HEIGHT as f32 * 1.01_f32) as f64;
@@ -49,6 +49,7 @@ pub(super) fn resolve_motion(
             support: None,
         });
     }
+    let ejection_limit = raised_ejection_limit(world, start, ejection_limit);
     let mut colliders = bounded_collision_boxes(world, start.swept(velocity))?;
     let mut identity = colliders.identity.clone();
     let (mut normal_box, mut normal, overlapped) =
@@ -117,10 +118,12 @@ pub(super) fn resolve_unstepped_motion(
     world: &impl CollisionWorld,
     start: Aabb,
     velocity: Vec3,
+    ejection_limit: f32,
 ) -> Result<ResolvedMotion, WorldQueryError> {
+    let ejection_limit = raised_ejection_limit(world, start, ejection_limit);
     let colliders = bounded_collision_boxes(world, start.swept(velocity))?;
     let (aabb, resolved, overlapped) =
-        resolve_axes_reverse(start, velocity, &colliders.value, EJECTION_LIMIT);
+        resolve_axes_reverse(start, velocity, &colliders.value, ejection_limit);
     let support = supporting_block(aabb, &colliders.value, start.swept(velocity));
     Ok(resolved_motion(
         aabb,
@@ -131,6 +134,13 @@ pub(super) fn resolve_unstepped_motion(
         overlapped,
         support,
     ))
+}
+
+/// The mover's own limit on each axis, raised to that of the solid actors around `start`.
+fn raised_ejection_limit(world: &impl CollisionWorld, start: Aabb, own: f32) -> [f32; 3] {
+    world
+        .actor_ejection_limit(start)
+        .map(|nearby| nearby.max(own))
 }
 
 /// Builds the motion result: the box's floor-centre position and the per-axis collisions
@@ -299,7 +309,7 @@ fn resolve_axes_reverse(
     start: Aabb,
     velocity: Vec3,
     colliders: &[ProvenancedCollider],
-    ejection_limit: f32,
+    ejection_limit: [f32; 3],
 ) -> (Aabb, Vec3, bool) {
     let mut current = start;
     let mut resolved = Vec3::ZERO;
@@ -323,7 +333,7 @@ fn resolve_step(
     start: Aabb,
     velocity: Vec3,
     colliders: &[ProvenancedCollider],
-    ejection_limit: f32,
+    ejection_limit: [f32; 3],
 ) -> (Aabb, Vec3) {
     let head = start.max.y as f32;
     let clip = |player: Aabb, motion: Vec3| {

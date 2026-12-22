@@ -38,7 +38,7 @@ pub(super) fn push(
             delta,
             next.on_ground,
             input.no_clip,
-            next.depenetration.ejection_limit(),
+            next.depenetration.player_limit(),
         )?;
         identity = identity.merge(&motion.identity)?;
         next.position = motion.position;

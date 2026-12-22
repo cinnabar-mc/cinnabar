@@ -21,7 +21,7 @@ struct SnapshotData {
     registry: CollisionRegistry,
     dimension: i32,
     unloaded_collision_barriers: bool,
-    actor_colliders: Option<Arc<[Aabb]>>,
+    actor_colliders: Option<Arc<[ActorCollider]>>,
     dimension_bottom: Option<i32>,
 }
 
@@ -102,6 +102,10 @@ impl CollisionWorld for CollisionSnapshot {
         previous_pose: Aabb,
     ) -> Result<Option<CollisionQuery<Vec3>>, WorldQueryError> {
         self.world().liquid_current(previous_pose)
+    }
+
+    fn actor_ejection_limit(&self, mover: Aabb) -> [f32; 3] {
+        self.world().actor_ejection_limit(mover)
     }
 
     fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {

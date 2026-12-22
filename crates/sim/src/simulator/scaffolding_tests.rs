@@ -302,7 +302,12 @@ fn actors_and_unloaded_boundaries_keep_their_shapes_without_material_queries() {
     store.mark_chunk_loaded(ChunkKey::new(0, 0, 0)).unwrap();
     let actor = Aabb::new(Vec3::new(15.5, 4.0, 7.5), Vec3::new(15.9, 5.0, 8.5));
     let world = CountingWorld {
-        inner: PaletteWorld::for_movement(&store, &registry, 0).with_actor_colliders(vec![actor]),
+        inner: PaletteWorld::for_movement(&store, &registry, 0).with_actor_colliders(vec![
+            crate::ActorCollider {
+                bounds: actor,
+                ejection_limit: [0.0; 3],
+            },
+        ]),
         carry_facts: true,
         physics_queries: Cell::new(0),
     };

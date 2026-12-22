@@ -6368,6 +6368,16 @@
       }
     },
     {
+      "id": "class-HappyGhast",
+      "status": "provisional",
+      "members": [
+        "minecraft:happy_ghast"
+      ],
+      "facts": {
+        "native_class": "HappyGhast"
+      }
+    },
+    {
       "id": "class-DragonFireball",
       "status": "provisional",
       "members": [
