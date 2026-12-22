@@ -67,6 +67,11 @@ impl PredictionHistory {
         })
     }
 
+    /// Changes how many ticks later predictions retain. Zero counts as one.
+    pub fn set_capacity(&mut self, capacity: usize) {
+        self.capacity = capacity.max(1);
+    }
+
     #[must_use]
     pub fn len(&self) -> usize {
         self.frames.len()
@@ -159,7 +164,7 @@ impl PredictionHistory {
             });
         }
         let result = simulator.tick_with_controls(state, input, world)?;
-        if self.frames.len() == self.capacity {
+        while self.frames.len() >= self.capacity {
             self.frames.pop_front();
         }
         self.frames.push_back(PredictedFrame {

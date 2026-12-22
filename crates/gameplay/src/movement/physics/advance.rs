@@ -88,6 +88,10 @@ impl LocalPhysicsController {
         let item_use_modifier = input.item_use_movement_modifier;
         let mut rotation = [input.yaw_degrees as f32, context.pitch];
         let mut rotation_changed = false;
+        let retained_ticks = self
+            .history_capacity
+            .max(1 + usize::from(self.current_correction.is_some()));
+        self.history.set_capacity(retained_ticks);
         for tick_index in 0..allowed {
             let fall_distance_override = self
                 .history
@@ -281,7 +285,7 @@ impl LocalPhysicsController {
                     let previous = self.live_climber;
                     let climber = ClimberFlags::after_tick(&input, &result.environment, previous);
                     self.live_climber = climber;
-                    while self.controller_history.len() >= self.history_capacity {
+                    while self.controller_history.len() >= retained_ticks {
                         self.controller_history.pop_front();
                     }
                     flags.climber_write = self.pending_climber.consume_live();
@@ -404,7 +408,7 @@ impl LocalPhysicsController {
                     if let (Some(seated), Some(sample)) = (seated, frame.samples.last_mut()) {
                         sample.movement = seated.delta;
                     }
-                    while self.sample_history.len() >= self.history_capacity {
+                    while self.sample_history.len() >= retained_ticks {
                         self.sample_history.pop_front();
                     }
                     self.sample_history.push_back(

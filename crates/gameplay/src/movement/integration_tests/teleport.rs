@@ -357,8 +357,15 @@ fn queued_inputs_older_than_a_teleport_do_not_acknowledge_it() {
 
 #[test]
 fn a_correction_of_the_current_tick_takes_effect_one_tick_later() {
+    for rewind_history_size in [20, 0] {
+        check_current_tick_correction(rewind_history_size);
+    }
+}
+
+fn check_current_tick_correction(rewind_history_size: i32) {
     let world = VersionedFloor(1);
     let (mut physics, mut ticker) = walked_physics(4);
+    physics.set_rewind_history_size(rewind_history_size);
     let (mut plain, _) = walked_physics(4);
     let corrected = [3.0, 2.620_01, 6.0];
     let outcome = super::reconcile_prediction_correction(
