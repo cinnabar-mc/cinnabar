@@ -175,7 +175,7 @@ fn an_unreadable_payload_does_not_hide_the_actor_that_carries_the_item() {
     }
 }
 
-/// Reads user data without a compound as a strict server does: nothing for an empty buffer,
+/// Models how gophertunnel reads user data without a compound: nothing for an empty buffer,
 /// otherwise both block lists and, for a shield, a blocking tick.
 fn read_strictly(mut data: &[u8], shield: bool) -> Option<()> {
     if data.is_empty() {
