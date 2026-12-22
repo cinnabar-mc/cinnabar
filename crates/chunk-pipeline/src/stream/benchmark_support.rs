@@ -59,6 +59,9 @@ mod dispatch;
 pub use dispatch::DispatchFixture;
 pub mod biomes;
 
+mod light_solve;
+pub use light_solve::{LightJobs, LightSolveFixture};
+
 mod mutations;
 pub use mutations::MutationBurstFixture;
 
