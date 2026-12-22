@@ -74,7 +74,7 @@ impl PlayerState {
         let launching = input
             .riptide
             .is_some_and(super::RiptideLaunch::is_supported)
-            && input.mode != super::MovementMode::Riding
+            && input.travel() != super::MovementMode::Riding
             && !input.spectator;
         if self.spin_attack_ticks.is_some() || launching || input.horizontal_pose {
             crate::PLAYER_WIDTH

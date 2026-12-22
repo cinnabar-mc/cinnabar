@@ -531,3 +531,54 @@ fn flight_leaves_the_ground_without_a_downward_collision() {
         }
     }
 }
+
+#[test]
+fn a_flight_toggle_moves_the_controls_a_tick_before_the_physics() {
+    let holding_jump = MovementInput {
+        jumping: true,
+        ..flying()
+    };
+    let start = MovementInput {
+        travel_mode: Some(MovementMode::Walking),
+        ..holding_jump
+    };
+    let stop = MovementInput {
+        mode: MovementMode::Walking,
+        travel_mode: Some(MovementMode::Flying),
+        ..holding_jump
+    };
+    // Vertical velocities the retail 1.26.70 client reported around each toggle.
+    for (name, before, input, after) in [
+        ("start", 0.164_773_29_f32, start, 0.230_077_83_f32),
+        ("cruise", 0.230_077_83, holding_jump, 0.228_046_72),
+        ("stop", 0.001_983_000_4, stop, 0.001_189_800_3),
+    ] {
+        let mut state = PlayerState::new(Vec3::new(0.5, 5.0, 0.5));
+        state.velocity.y = f64::from(before);
+        let output = Simulator::default()
+            .tick(&mut state, input, &FlightWorld { water: false })
+            .unwrap();
+        assert_eq!(output.velocity.y, f64::from(after), "{name}");
+    }
+}
+
+#[test]
+fn hover_friction_follows_the_flight_controls_across_a_toggle() {
+    let start = MovementInput {
+        travel_mode: Some(MovementMode::Walking),
+        ..flying()
+    };
+    let stop = MovementInput {
+        mode: MovementMode::Walking,
+        travel_mode: Some(MovementMode::Flying),
+        ..flying()
+    };
+    for (name, input, friction) in [("start", start, 0.375_f32 * 0.91), ("stop", stop, 0.91)] {
+        let mut state = PlayerState::new(Vec3::new(0.5, 5.0, 0.5));
+        state.velocity.x = 0.5;
+        let output = Simulator::default()
+            .tick(&mut state, input, &FlightWorld { water: false })
+            .unwrap();
+        assert_eq!(output.velocity.x, f64::from(0.5 * friction), "{name}");
+    }
+}

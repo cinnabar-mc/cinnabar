@@ -55,7 +55,7 @@ pub(super) fn tick_without_travel(
     jump_initiated: bool,
     world: &impl CollisionWorld,
 ) -> Result<ControlledTickResult, SimulationError> {
-    let controls = if input.mode == MovementMode::Flying {
+    let controls = if input.travel() == MovementMode::Flying {
         controls::process(MovementInput {
             sneaking: false,
             ..input
@@ -102,7 +102,7 @@ pub(super) fn tick_mode(
     grounded_at_start: bool,
     world: &impl CollisionWorld,
 ) -> Result<ControlledTickResult, SimulationError> {
-    if input.mode == MovementMode::Riding {
+    if input.travel() == MovementMode::Riding {
         // Vehicles reset their passengers' fall distance.
         next.fall_distance = 0.0;
         next.velocity = Vec3::ZERO;
@@ -130,12 +130,12 @@ pub(super) fn tick_mode(
     let mut controls = controls;
     let in_water = sampled.movement.in_water;
     let mut identity = sampled.identity.clone();
-    let flight_ground_friction = if input.mode == MovementMode::Flying && grounded_at_start {
+    let flight_ground_friction = if input.travel() == MovementMode::Flying && grounded_at_start {
         sampled.friction
     } else {
         1.0
     };
-    match input.mode {
+    match input.travel() {
         MovementMode::Flying => {
             // Sneak descends while flying instead of slowing the walk.
             controls = controls::process(MovementInput {
@@ -149,7 +149,6 @@ pub(super) fn tick_mode(
                 input.yaw_degrees,
                 super::flight::horizontal_speed(&input),
             );
-            super::flight::apply_vertical_control(&mut next.velocity, &input, controls.move_vector);
             super::flight::lift_off(&mut next.velocity, grounded_at_start);
         }
         MovementMode::Swimming if in_water => {
@@ -254,7 +253,7 @@ pub(super) fn tick_mode(
         next.fall_distance = 0.0;
     }
 
-    match input.mode {
+    match input.travel() {
         MovementMode::Flying => {
             // Flight drag clears the fall distance.
             next.fall_distance = 0.0;
@@ -283,7 +282,7 @@ pub(super) fn tick_mode(
             next.velocity.z = horizontal.z;
         }
     }
-    if input.mode == MovementMode::Swimming
+    if input.travel() == MovementMode::Swimming
         && in_water
         && (motion.collisions.x || motion.collisions.z)
     {

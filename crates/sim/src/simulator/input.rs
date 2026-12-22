@@ -61,6 +61,10 @@ pub struct MovementInput {
     /// Client-selected locomotion mode; `Walking` runs the oracle-validated path.
     #[serde(default, skip_serializing_if = "is_walking")]
     pub mode: MovementMode,
+    /// Mode whose physics this tick runs. A local flight toggle reaches the vertical controls and
+    /// hover through `mode` at once but travel only on the next tick; `None` uses `mode`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub travel_mode: Option<MovementMode>,
     /// Look pitch, degrees positive downward. Read only by swimming and gliding.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub pitch_degrees: f64,
@@ -133,6 +137,14 @@ pub struct MovementInput {
 impl MovementInput {
     pub(super) fn sneak_control(&self) -> bool {
         self.sneak_control.unwrap_or(self.sneaking)
+    }
+
+    pub(super) fn travel(&self) -> MovementMode {
+        self.travel_mode.unwrap_or(self.mode)
+    }
+
+    pub(super) fn flight_controls(&self) -> bool {
+        self.mode == MovementMode::Flying
     }
 
     /// Returns the item- and pose-adjusted controls used by the simulator for this input.

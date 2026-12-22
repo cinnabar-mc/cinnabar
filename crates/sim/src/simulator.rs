@@ -191,7 +191,8 @@ impl Simulator {
             }
             // The descent action and block climber still run in place; see
             // `scaffolding::finish_tick`. Without a move request, there is no fall check.
-            let output = immobile::tick(state, input.mode, controls, world.registry_identity())?;
+            let output =
+                immobile::tick(state, input.travel(), controls, world.registry_identity())?;
             world.begin_tick(state.tick);
             riptide::launch(state, input, false);
             return Ok(output);
@@ -199,12 +200,12 @@ impl Simulator {
         let mut next = state.clone();
         next.position = next.position.rounded();
         next.velocity = next.velocity.rounded();
-        if input.glide_ascent && input.mode == MovementMode::Gliding {
+        if input.glide_ascent && input.travel() == MovementMode::Gliding {
             next.velocity = travel::glide_ascent(next.velocity);
         }
         next.swim_amount = water::advance_swim_amount(next.swim_amount, next.swim_pose_active);
         next.swim_pose_active = input.swim_pose_active.unwrap_or(matches!(
-            input.mode,
+            input.travel(),
             MovementMode::Swimming | MovementMode::Crawling
         ));
         next.tick = next
@@ -258,10 +259,10 @@ impl Simulator {
             false
         };
         riptide::launch(&mut next, input, shallow_water);
-        if input.mode != MovementMode::Riding
+        if input.travel() != MovementMode::Riding
             && input
                 .liquid_flow_enabled
-                .unwrap_or(input.mode != MovementMode::Flying)
+                .unwrap_or(input.travel() != MovementMode::Flying)
         {
             let contact_height = input
                 .liquid_contact_height
@@ -277,7 +278,7 @@ impl Simulator {
             }
         }
         let head_in_water = if input.jumping
-            && input.mode == MovementMode::Swimming
+            && input.travel() == MovementMode::Swimming
             && let Some(attach_height) = input.liquid_attach_height
         {
             if sampled.block_samples == MAX_BLOCK_SAMPLES_PER_TICK {
@@ -308,8 +309,11 @@ impl Simulator {
                 &mut sampled,
             )?,
         };
+        if input.flight_controls() {
+            flight::apply_vertical_control(&mut next.velocity, &input, controls.move_vector);
+        }
         if sampled.movement.in_water
-            && !matches!(input.mode, MovementMode::Flying | MovementMode::Riding)
+            && !matches!(input.travel(), MovementMode::Flying | MovementMode::Riding)
             && (input.sneak_control() || input.fly_down_slow)
         {
             water::sink(&mut next.velocity.y);
@@ -322,14 +326,15 @@ impl Simulator {
             next.velocity.y = -scaffolding::CLIMB_SPEED;
             next.fall_distance = 0.0;
         }
-        let jump_suppressed = water::jump_suppressed(input.mode, next.swim_amount, head_in_water);
+        let jump_suppressed =
+            water::jump_suppressed(input.travel(), next.swim_amount, head_in_water);
         // The climbing-block ascent precedes every other jump response.
         let scaffold_jump = input.jumping
-            && input.mode != MovementMode::Flying
+            && input.travel() != MovementMode::Flying
             && !jump_suppressed
             && !sampled.descend_through
             && (scaffold.inside || scaffold.ascending);
-        if input.jumping && input.mode != MovementMode::Flying {
+        if input.jumping && input.travel() != MovementMode::Flying {
             if jump_suppressed {
                 if sampled.movement.in_water {
                     next.velocity.y = 0.0;
@@ -341,12 +346,12 @@ impl Simulator {
                 water::jump(&mut next.velocity.y);
             }
         }
-        if input.skip_travel && input.mode != MovementMode::Riding {
+        if input.skip_travel && input.travel() != MovementMode::Riding {
             if input.jumping
                 && !scaffold_jump
                 && !jump_suppressed
                 && sampled.movement.on_climbable
-                && !matches!(input.mode, MovementMode::Flying | MovementMode::Riding)
+                && !matches!(input.travel(), MovementMode::Flying | MovementMode::Riding)
             {
                 next.velocity.y = CLIMB_SPEED;
             }
@@ -366,9 +371,9 @@ impl Simulator {
         // independent of the retained swimming pose on a dry low ceiling.
         // Water and lava travel also take precedence over gliding.
         let liquid = sampled.movement.in_water || sampled.movement.in_lava;
-        if matches!(input.mode, MovementMode::Flying | MovementMode::Riding)
-            || (input.mode == MovementMode::Gliding && !liquid)
-            || (input.mode == MovementMode::Swimming && sampled.movement.in_water)
+        if matches!(input.travel(), MovementMode::Flying | MovementMode::Riding)
+            || (input.travel() == MovementMode::Gliding && !liquid)
+            || (input.travel() == MovementMode::Swimming && sampled.movement.in_water)
         {
             return travel::tick_mode(
                 next,
@@ -380,11 +385,12 @@ impl Simulator {
                 world,
             );
         }
-        let friction = if grounded_at_start {
-            f64::from(DEFAULT_AIR_FRICTION as f32 * sampled.friction as f32)
+        let block_friction = if grounded_at_start {
+            sampled.friction as f32
         } else {
-            DEFAULT_AIR_FRICTION
+            1.0
         };
+        let hover_friction = flight::hover_friction(&input, controls.move_vector);
         // Liquid and ground speeds come from attributes and friction only; block
         // speed factors never scale the acceleration.
         let relative_speed = if sampled.movement.in_water {
@@ -553,9 +559,10 @@ impl Simulator {
             if sampled.movement.in_water {
                 water::apply_drag(&mut next.velocity, &input, next.on_ground);
             } else {
-                next.velocity.x = f64::from(next.velocity.x as f32 * 0.5_f32);
+                let drag = 0.5 * hover_friction;
+                next.velocity.x = f64::from(next.velocity.x as f32 * drag);
                 next.velocity.y = f64::from(next.velocity.y as f32 * 0.5_f32);
-                next.velocity.z = f64::from(next.velocity.z as f32 * 0.5_f32);
+                next.velocity.z = f64::from(next.velocity.z as f32 * drag);
             }
             // Pinned v0.1.5 open-water and ledge controls distinguish water's
             // non-swimming gravity from lava's ordinary liquid gravity.
@@ -598,8 +605,9 @@ impl Simulator {
                     f64::from(vertical.vertical_drag_retention())
                 },
             );
-            next.velocity.x = effects::damp_horizontal(next.velocity.x, friction as f32);
-            next.velocity.z = effects::damp_horizontal(next.velocity.z, friction as f32);
+            let friction = block_friction * hover_friction * DEFAULT_AIR_FRICTION as f32;
+            next.velocity.x = effects::damp_horizontal(next.velocity.x, friction);
+            next.velocity.z = effects::damp_horizontal(next.velocity.z, friction);
         }
         if liquid_ledge_exit {
             if motion.collisions.x {
@@ -679,7 +687,7 @@ fn water_travel_speed(input: &MovementInput, grounded: bool) -> f64 {
 
 /// Swimming with a dolphin boost doubles water speed and disables Depth Strider's drag blend.
 fn swim_speed_multiplier(input: &MovementInput) -> f32 {
-    if input.mode == MovementMode::Swimming && input.effects.dolphin_boost {
+    if input.travel() == MovementMode::Swimming && input.effects.dolphin_boost {
         DOLPHIN_SWIM_SPEED_MULTIPLIER
     } else {
         1.0
@@ -762,7 +770,7 @@ fn jump_from_ground(
     jump_suppressed: bool,
 ) -> bool {
     let climb_jump = input.jumping && !scaffold_jump && sampled.movement.on_climbable;
-    let jump_initiated = !matches!(input.mode, MovementMode::Flying | MovementMode::Riding)
+    let jump_initiated = !matches!(input.travel(), MovementMode::Flying | MovementMode::Riding)
         && input.jump_pressed
         && !scaffold_jump
         && !climb_jump

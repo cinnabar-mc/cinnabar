@@ -31,7 +31,7 @@ pub(super) fn stuck_multiplier(
 ) -> Option<[f32; 3]> {
     // Creative flight and NoClip pass through block movement slowdowns; spectator
     // travel never reaches this path.
-    if input.no_clip || (input.mode == MovementMode::Flying && input.creative_flight) {
+    if input.no_clip || (input.travel() == MovementMode::Flying && input.creative_flight) {
         return None;
     }
     if !sampled.movement.in_cobweb {
@@ -103,7 +103,7 @@ pub(super) fn after_move(
     sampled: &mut SampledEnvironment,
     identity: &mut WorldCollisionIdentity,
 ) -> Result<(), WorldQueryError> {
-    if input.mode != MovementMode::Flying {
+    if input.travel() != MovementMode::Flying {
         super::geyser::lift(world, player, &mut next.velocity);
     }
     let velocity = &mut next.velocity;
@@ -127,7 +127,7 @@ pub(super) fn after_move(
                     _ => continue,
                 };
                 // Ability flight ignores bubble columns.
-                if input.mode == MovementMode::Flying
+                if input.travel() == MovementMode::Flying
                     || !cell.flags.contains(BlockPhysicsFlags::WATER)
                 {
                     continue;

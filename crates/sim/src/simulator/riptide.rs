@@ -42,7 +42,7 @@ pub(super) fn launch(state: &mut PlayerState, input: MovementInput, shallow_wate
     let Some(launch) = input.riptide.filter(|launch| launch.is_supported()) else {
         return;
     };
-    if input.mode == MovementMode::Riding || input.spectator {
+    if input.travel() == MovementMode::Riding || input.spectator {
         return;
     }
     state.spin_attack_ticks = Some(0);

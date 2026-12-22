@@ -174,6 +174,7 @@ impl ControllerFrame {
                 *modes = previous_modes;
                 super::super::locomotion::ModeChoice {
                     mode: modes.mode(),
+                    travel_mode: None,
                     sneaking: self.requested_sneak || self.forced_sneak,
                     forced_sneak: self.forced_sneak,
                     sprinting: input.sprinting,
@@ -186,6 +187,7 @@ impl ControllerFrame {
         };
         self.start_sprinting = choice.start_sprinting && self.sprint_override != Some(false);
         input.mode = self.mode_override.unwrap_or(choice.mode);
+        input.travel_mode = choice.travel_mode.filter(|_| self.mode_override.is_none());
         input.sprinting = self
             .sprint_override
             .filter(|sprinting| !sprinting)

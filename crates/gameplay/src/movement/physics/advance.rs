@@ -199,6 +199,7 @@ impl LocalPhysicsController {
             match self.modes.select(context.mode_intent, observed, world) {
                 Ok(choice) => {
                     input.mode = choice.mode;
+                    input.travel_mode = choice.travel_mode;
                     input.sprinting = choice.sprinting;
                     start_sprinting = choice.start_sprinting;
                     input.glide_ascent = choice.glide_ascent;
@@ -214,6 +215,7 @@ impl LocalPhysicsController {
                     // Missing terrain cannot turn an authoritative freeze into a blocked tick.
                     self.modes = previous_modes;
                     input.mode = self.modes.mode();
+                    input.travel_mode = None;
                     input.glide_ascent = false;
                     input.sneaking = sneak_request;
                 }

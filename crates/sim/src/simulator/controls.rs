@@ -28,7 +28,7 @@ pub(super) fn process(input: MovementInput) -> ProcessedControls {
         |value| value as f32,
     );
     let pose = input.pose_speed_factor.unwrap_or_else(|| {
-        if input.sneaking || input.mode == MovementMode::Crawling {
+        if input.sneaking || input.travel() == MovementMode::Crawling {
             sneak_factor(input.swift_sneak)
         } else {
             1.0

@@ -17,7 +17,7 @@ pub(super) fn push(
     next: &mut PlayerState,
     input: MovementInput,
 ) -> Result<Option<WorldCollisionIdentity>, SimulationError> {
-    if input.mode == MovementMode::Riding {
+    if input.travel() == MovementMode::Riding {
         return Ok(None);
     }
     let height = next.hitbox_height(input);

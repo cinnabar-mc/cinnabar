@@ -123,6 +123,8 @@ pub(super) struct ModeObservation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ModeChoice {
     pub mode: MovementMode,
+    /// Set on a flight toggle tick, whose physics keep the preceding flight state.
+    pub travel_mode: Option<MovementMode>,
     pub sneaking: bool,
     pub forced_sneak: bool,
     pub sprinting: bool,
@@ -374,6 +376,7 @@ impl ModeTracker {
             self.sneaking = false;
             return Ok(ModeChoice {
                 mode: self.mode,
+                travel_mode: None,
                 sneaking: false,
                 forced_sneak: false,
                 sprinting: self.sprinting,
@@ -412,6 +415,7 @@ impl ModeTracker {
             self.fall_fly_ticks = 0;
             return Ok(ModeChoice {
                 mode: MovementMode::Riding,
+                travel_mode: None,
                 sneaking: false,
                 forced_sneak: false,
                 sprinting: false,
@@ -498,17 +502,22 @@ impl ModeTracker {
             swimming: pose.swimming,
             crawling: pose.crawling,
         };
-        let mode = if flying {
-            MovementMode::Flying
-        } else if gliding {
-            MovementMode::Gliding
-        } else if pose.swimming {
-            MovementMode::Swimming
-        } else if pose.crawling {
-            MovementMode::Crawling
-        } else {
-            MovementMode::Walking
+        let mode_for = |flying| {
+            if flying {
+                MovementMode::Flying
+            } else if gliding {
+                MovementMode::Gliding
+            } else if pose.swimming {
+                MovementMode::Swimming
+            } else if pose.crawling {
+                MovementMode::Crawling
+            } else {
+                MovementMode::Walking
+            }
         };
+        let mode = mode_for(flying);
+        let travel_mode =
+            (flying == !held_flight && flight_request.is_some()).then(|| mode_for(held_flight));
         self.last_flight = intent.flight;
         self.last_ability_sequence = intent.ability_sequence;
         // Holding jump climbs instead once the glide has outlasted its cancel window.
@@ -532,6 +541,7 @@ impl ModeTracker {
             (self.sprint_request_released || liquid_stop) && !self.sprinting;
         Ok(ModeChoice {
             mode,
+            travel_mode,
             sneaking: pose.sneaking,
             forced_sneak: pose.forced_sneak,
             sprinting: self.sprinting,
