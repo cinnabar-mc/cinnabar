@@ -63,7 +63,8 @@ const DOLPHIN_SWIM_SPEED_MULTIPLIER: f32 = 2.0;
 // A boosted swimmer's speed scales by `level / 3 * 0.3 + 0.7` instead of Depth Strider's blend.
 const BOOSTED_DEPTH_STRIDER_SCALE: f32 = 0.3;
 const BOOSTED_SWIM_BASE_SCALE: f32 = 0.7;
-const SPRINT_AIR_SPEED: f64 = 0.026;
+/// One float step below `0.026_f32`, which rounds differently in the first airborne tick.
+const SPRINT_AIR_SPEED: f64 = 0.025_999_999;
 /// Native total/current sprint attribute modifier, applied once on sprint entry.
 pub const SPRINT_SPEED_MULTIPLIER: f64 = 1.3;
 const SNEAK_INPUT_MULTIPLIER: f64 = 0.3;

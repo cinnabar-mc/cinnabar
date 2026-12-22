@@ -327,3 +327,33 @@ fn scaffold_support_does_not_extend_a_millimetre_below_the_top() {
     assert!(!result.collisions.y);
     assert_eq!(result.movement.y, f64::from(-0.03_f32));
 }
+
+/// Values recorded from a retail client falling at a sprint.
+#[test]
+fn a_sprinting_fall_steers_with_vanilla_rounding() {
+    let mut state = PlayerState::new(Vec3::new(
+        f64::from(20.256_464_f32),
+        f64::from(-56.078_4_f32),
+        f64::from(1.655_045_4_f32),
+    ));
+    state.velocity = Vec3::new(
+        f64::from(-0.007_756_683_5_f32),
+        f64::from(-0.155_232_f32),
+        f64::from(0.145_709_84_f32),
+    );
+    let input = MovementInput {
+        forward: 1.0,
+        sprinting: true,
+        yaw_degrees: f64::from(3.039_367_7_f32),
+        ..Default::default()
+    };
+    let result = tick(&mut state, input, &empty(BlockPhysicsFlags::default()));
+    assert_eq!(
+        [
+            result.velocity.x as f32,
+            result.velocity.y as f32,
+            result.velocity.z as f32
+        ],
+        [-0.008_287_995, -0.230_527_36, 0.155_750_14]
+    );
+}
