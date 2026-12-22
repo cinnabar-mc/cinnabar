@@ -1,11 +1,68 @@
 //! Conservative rejection after model admission and before per-copy publication and lighting.
 
 use super::{ModelCache, ModelKey};
+use bevy::{
+    asset::Assets,
+    camera::RenderTarget,
+    ecs::system::SystemParam,
+    image::Image,
+    prelude::{Camera, Camera3d, Entity, Has, Query, Res, With},
+    render::camera::TemporalJitter,
+    window::{PrimaryWindow, Window, WindowRef},
+};
 use client_world::{DroppedItemView, MAX_DROPPED_ITEM_COPIES};
 use render_model::{
     ActorCullView, DroppedItemInstance, DroppedItemShape, DroppedItemSpawnPose,
     dropped_item::DroppedItemFrustum, native_dropped_item_transform,
 };
+
+/// The 3D cameras and outputs that decide whether publication culls.
+#[derive(SystemParam)]
+pub(super) struct PublicationCameras<'w, 's> {
+    cameras: Query<
+        'w,
+        's,
+        (&'static Camera, &'static RenderTarget, Has<TemporalJitter>),
+        With<Camera3d>,
+    >,
+    primary: Query<'w, 's, (Entity, &'static Window), With<PrimaryWindow>>,
+    images: Option<Res<'w, Assets<Image>>>,
+}
+
+impl PublicationCameras<'_, '_> {
+    /// Retains draws for multiple cameras, and for jitter, subviews or output shapes absent from
+    /// the publication view.
+    pub(super) fn frustum(&self, view: Option<ActorCullView>) -> Option<DroppedItemFrustum> {
+        publication_frustum(
+            view,
+            self.cameras.single().is_ok_and(|(camera, target, jitter)| {
+                !jitter
+                    && camera.sub_camera_view.is_none()
+                    && camera.viewport.is_none()
+                    && self.has_primary_window_shape(target)
+            }),
+        )
+    }
+
+    /// The publication view has the primary window's aspect ratio. Bevy reshapes the drawn view
+    /// to the camera's own output after publication, so any other output may show more.
+    fn has_primary_window_shape(&self, target: &RenderTarget) -> bool {
+        match target {
+            RenderTarget::Window(WindowRef::Primary) => true,
+            RenderTarget::Window(WindowRef::Entity(window)) => self
+                .primary
+                .single()
+                .is_ok_and(|(primary, _)| primary == *window),
+            RenderTarget::Image(output) => self
+                .images
+                .as_deref()
+                .and_then(|images| images.get(&output.handle))
+                .zip(self.primary.single().ok())
+                .is_some_and(|(image, (_, window))| image.size() == window.physical_size()),
+            RenderTarget::TextureView(_) | RenderTarget::None { .. } => false,
+        }
+    }
+}
 
 /// A shared draw list may reject against one view only when it has exactly one 3D camera.
 pub(super) fn publication_frustum(

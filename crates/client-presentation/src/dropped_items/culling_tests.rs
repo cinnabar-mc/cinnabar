@@ -746,6 +746,6 @@ impl DroppedItemPublisher<'_, '_> {
         &self,
         view: Option<ActorCullView>,
     ) -> Option<render_model::dropped_item::DroppedItemFrustum> {
-        Self::frustum_for(&self.cameras, view)
+        self.cameras.frustum(view)
     }
 }

@@ -8,7 +8,7 @@ use assets::{
 use bevy::{
     ecs::system::SystemParam,
     platform::collections::HashMap,
-    prelude::{Camera, Camera3d, Local, Query, Res, ResMut, With},
+    prelude::{Local, Res, ResMut},
 };
 use chunk_pipeline::WorldStream;
 use client_world::{BlockEntityKind, RopeKind};
@@ -43,7 +43,7 @@ use crate::actor_publication::carried_blocks::CarriedBlockId;
 use crate::session_artwork::ItemArtwork;
 mod special;
 mod trims;
-use preparation::DropPreparation;
+use preparation::{DropPreparation, PublicationCameras};
 use trims::{placed_trim_model, trimmed_model};
 
 // Provisional world sizes and colours; each needs independent measurement.
@@ -64,17 +64,6 @@ mod cache;
 use cache::{ModelCache, ModelKey};
 mod publication;
 use publication::{IdlePublication, cached_device_budget};
-
-/// The 3d cameras whose jitter and subviews decide whether publication culls.
-type PublicationCameras<'w, 's> = Query<
-    'w,
-    's,
-    (
-        &'static Camera,
-        Option<&'static bevy::render::camera::TemporalJitter>,
-    ),
-    With<Camera3d>,
->;
 
 #[derive(SystemParam)]
 pub(super) struct DroppedItemPublisher<'w, 's> {
@@ -294,19 +283,6 @@ fn template_model(
 }
 
 impl DroppedItemPublisher<'_, '_> {
-    /// Retains draws for multiple cameras, jitter or subviews absent from the publication view.
-    fn frustum_for(
-        cameras: &PublicationCameras<'_, '_>,
-        view: Option<ActorCullView>,
-    ) -> Option<render_model::dropped_item::DroppedItemFrustum> {
-        preparation::publication_frustum(
-            view,
-            cameras
-                .single()
-                .is_ok_and(|(camera, jitter)| jitter.is_none() && camera.sub_camera_view.is_none()),
-        )
-    }
-
     /// Resolves a plant's separate potted geometry through the current terrain carrier.
     fn potted_model(cache: &mut ModelCache, assets: &RuntimeAssets, id: u32) -> Option<u32> {
         let template = assets.potted_model_template(NetworkIdMode::Sequential, id)?;
@@ -705,7 +681,7 @@ impl DroppedItemPublisher<'_, '_> {
             return;
         }
         // Built only for a frame that publishes: an idle frame needs no culling view.
-        let frustum = Self::frustum_for(&self.cameras, cull_view);
+        let frustum = self.cameras.frustum(cull_view);
         let start_revision = cache.revision;
         preparation::retain_lifetimes(cache, dropped);
         cache.prepare(|cache| {

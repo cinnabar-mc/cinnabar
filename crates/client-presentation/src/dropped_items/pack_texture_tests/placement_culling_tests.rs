@@ -1,6 +1,13 @@
 //! Items shown by frames, pots, campfires and overlays skip only frames that cannot draw them.
 use super::*;
-use bevy::prelude::Camera3d;
+use bevy::{
+    asset::Assets,
+    camera::{RenderTarget, Viewport},
+    image::Image,
+    math::UVec2,
+    prelude::{Camera, Camera3d, PerspectiveProjection, Projection, Transform},
+    window::{PrimaryWindow, Window, WindowRef},
+};
 use glam::{Mat4, Vec3};
 use render_model::{DroppedItemInstance, StaticItemPlacement, StaticItemPlacements};
 use render_scene::StaticItemPlacementsResource;
@@ -296,4 +303,81 @@ fn moved_items_replaced_artwork_and_other_cameras_redraw_at_once() {
     client.world.spawn(Camera3d::default());
     let every_view = shown(client.publish(source, Some(away)));
     assert!(every_view.contains(&ahead.world_from_item));
+}
+
+/// The view Bevy draws from `eye` with a 70 degree projection reshaped to `size`.
+fn drawn_view(eye: Vec3, yaw_degrees: f32, size: UVec2) -> ActorCullView {
+    let mut projection = Projection::Perspective(PerspectiveProjection {
+        fov: 70_f32.to_radians(),
+        ..Default::default()
+    });
+    projection.update(size.x as f32, size.y as f32);
+    let pose = Transform::from_translation(eye)
+        .with_rotation(glam::Quat::from_rotation_y(yaw_degrees.to_radians()));
+    ActorCullView {
+        clip_from_world: projection.get_clip_from_view() * pose.to_matrix().inverse(),
+        camera_position: eye,
+        max_distance: 100.0,
+    }
+}
+
+#[test]
+fn a_camera_output_wider_than_the_window_keeps_items_at_its_edges() {
+    let (mut icons, stream) = fixture(0);
+    install(&mut icons, Some(90), true, 0);
+    let source = (&icons, &stream);
+    let mut unculled = Client::new(room(ITEM));
+    let mut client = Client::new(room(ITEM));
+    let window = Window::default();
+    let full = window.physical_size();
+    let wide = UVec2::new(full.x, full.y / 2);
+    client.world.spawn((window, PrimaryWindow));
+    let other_window = client.world.spawn(Window::default()).id();
+    let mut images = Assets::<Image>::default();
+    let [full_image, wide_image] = [full, wide].map(|size| {
+        RenderTarget::Image(
+            images
+                .add(Image::new_target_texture(
+                    size.x,
+                    size.y,
+                    render_scene::SCENE_COLOR_FORMAT,
+                    None,
+                ))
+                .into(),
+        )
+    });
+    client.world.insert_resource(images);
+    let camera = client
+        .world
+        .query_filtered::<bevy::prelude::Entity, bevy::prelude::With<Camera3d>>()
+        .single(&client.world)
+        .unwrap();
+    let letterbox = Viewport {
+        physical_size: wide,
+        ..Default::default()
+    };
+    let primary = RenderTarget::Window(WindowRef::Primary);
+    for (viewport, target, size) in [
+        (None, primary.clone(), full),
+        (None, full_image, full),
+        (Some(letterbox), primary, wide),
+        (None, wide_image, wide),
+        (
+            None,
+            RenderTarget::Window(WindowRef::Entity(other_window)),
+            wide,
+        ),
+    ] {
+        client.world.get_mut::<Camera>(camera).unwrap().viewport = viewport;
+        client.world.entity_mut(camera).insert(target);
+        let mut omitted = 0;
+        for yaw in (0..360).step_by(9) {
+            // Publication sees the window's shape before Bevy applies the camera's own output.
+            let published = drawn_view(EYE, yaw as f32, full);
+            let drawn = client.publish(source, Some(published));
+            let all = unculled.publish(source, None);
+            omitted += omitted_only_unseen(&drawn_view(EYE, yaw as f32, size), all, drawn);
+        }
+        assert_eq!(omitted > 0, size == full, "only a matching output culls");
+    }
 }
