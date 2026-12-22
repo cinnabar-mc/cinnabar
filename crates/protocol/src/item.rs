@@ -66,7 +66,7 @@ pub use seed::ItemSeed;
 pub use shield::item_shield_pattern;
 pub use shooter::ItemShooter;
 pub use user_data::{ItemBlockList, item_block_list, item_user_data_equal};
-pub(crate) use user_data::{item_user_data_complete, item_user_data_identity};
+pub(crate) use user_data::{item_user_data_complete, item_user_data_identity, readable_user_data};
 
 /// The single item shape 1.26.40 puts on the wire.
 ///
@@ -502,9 +502,7 @@ pub enum ItemPacketError {
     ItemExtraTooLarge { bytes: usize, max: usize },
     #[error("item extra string has {bytes} UTF-8 bytes, exceeding {max}")]
     ItemExtraStringTooLarge { bytes: usize, max: usize },
-    #[error("item NBT has unsupported version {0}; expected version 1")]
-    UnsupportedItemNbtVersion(u8),
-    #[error("item NBT is malformed")]
+    #[error("item registry NBT is malformed")]
     InvalidItemNbt,
     #[error("item packet has malformed or truncated canonical wire data")]
     MalformedWire,
@@ -542,7 +540,12 @@ pub enum ItemPacketError {
 pub(crate) fn normalize_item(
     item: ItemStackDescriptor,
 ) -> Result<NetworkItemStack, ItemPacketError> {
-    validate_item_user_data(&item.user_data_buffer)?;
+    if item.user_data_buffer.len() > MAX_ITEM_EXTRA_BYTES {
+        return Err(ItemPacketError::ItemExtraTooLarge {
+            bytes: item.user_data_buffer.len(),
+            max: MAX_ITEM_EXTRA_BYTES,
+        });
+    }
     if item.id.0 == 0 {
         return Ok(NetworkItemStack::empty());
     }
@@ -582,12 +585,7 @@ fn make_stack(
         return Err(ItemPacketError::InvalidStackNetworkId(stack_network_id));
     }
     let metadata = u32::from_ne_bytes(metadata.to_ne_bytes());
-    if extra.len() > MAX_ITEM_EXTRA_BYTES {
-        return Err(ItemPacketError::ItemExtraTooLarge {
-            bytes: extra.len(),
-            max: MAX_ITEM_EXTRA_BYTES,
-        });
-    }
+    let extra = readable_user_data(extra);
     Ok(NetworkItemStack {
         network_id,
         metadata,
@@ -597,46 +595,6 @@ fn make_stack(
         block_runtime_id,
         extra_data: Arc::from(extra),
     })
-}
-
-/// Bounds an item's user-data buffer and checks the compound it may carry.
-///
-/// The generated decoder hands this over as opaque bytes, so the header
-/// is interpreted here exactly as gophertunnel's `Writer.itemUserData` writes it
-/// (`minecraft/protocol/writer.go`): an `int16` of `-1` introduces a `uint8`
-/// version and a fixed little-endian compound, and `0` means no compound.
-/// Anything else is malformed. The trailing `canPlaceOn` / `canBreak` lists and
-/// the shield blocking tick are not re-validated: they are carried through
-/// verbatim and never re-encoded field-by-field, which is what made the
-/// protocol-1001 per-string length checks necessary.
-fn validate_item_user_data(extra: &[u8]) -> Result<(), ItemPacketError> {
-    if extra.len() > MAX_ITEM_EXTRA_BYTES {
-        return Err(ItemPacketError::ItemExtraTooLarge {
-            bytes: extra.len(),
-            max: MAX_ITEM_EXTRA_BYTES,
-        });
-    }
-    if extra.is_empty() {
-        return Ok(());
-    }
-    let header = extra.get(..2).ok_or(ItemPacketError::InvalidItemNbt)?;
-    match i16::from_le_bytes([header[0], header[1]]) {
-        0 => Ok(()),
-        -1 => {
-            let version = *extra.get(2).ok_or(ItemPacketError::InvalidItemNbt)?;
-            if version != 1 {
-                return Err(ItemPacketError::UnsupportedItemNbtVersion(version));
-            }
-            // Only the compound is validated. The canPlaceOn/canBreak lists and
-            // the shield blocking tick follow it in the same buffer, so unlike
-            // the standalone NBT checks trailing bytes here are expected.
-            wire::Reader::new(&extra[3..])
-                .read_nbt(wire::NbtVariant::Persistent)
-                .map_err(|_| ItemPacketError::InvalidItemNbt)?;
-            Ok(())
-        }
-        _ => Err(ItemPacketError::InvalidItemNbt),
-    }
 }
 
 fn validate_registry_nbt(nbt: &wire::NetworkNbt) -> Result<(), ItemPacketError> {

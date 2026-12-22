@@ -929,6 +929,9 @@ mod wire_provenance_tests;
 mod recipe_ingress_tests;
 
 #[cfg(test)]
+mod item_payload_tests;
+
+#[cfg(test)]
 mod ability_ingress_tests;
 
 #[cfg(test)]

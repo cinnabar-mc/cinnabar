@@ -5,7 +5,7 @@ use std::{collections::HashMap, sync::Arc};
 use bedrock_protocol_1_26_70::enums::CreativeItemCategory as Category;
 use bedrock_protocol_1_26_70::packets::CreativeContent;
 
-use super::{InventoryEvent, InventoryPacketError, make_stack, validate_item_user_data};
+use super::{InventoryEvent, InventoryPacketError, make_stack};
 use crate::item::NetworkItemStack;
 
 /// Client policy bound on retained creative entries.
@@ -104,7 +104,7 @@ pub fn normalize_creative_content(
                 -1,
                 group.group_icon_item.stack_size.0,
                 group.group_icon_item.block_runtime_id.0,
-                group.group_icon_item.user_data_buffer.to_vec(),
+                &group.group_icon_item.user_data_buffer,
             )
             .ok(),
         };
@@ -126,20 +126,13 @@ pub fn normalize_creative_content(
     let mut items = Vec::with_capacity(packet.entries.len());
     for entry in packet.entries {
         let item = entry.item_instance;
-        match validate_item_user_data(&item.user_data_buffer) {
-            Err(InventoryPacketError::UnsupportedItemNbtVersion(_)) => {
-                skipped += 1;
-                continue;
-            }
-            result => result?,
-        }
         let Ok(stack) = make_stack(
             item.id.0,
             i32::from_ne_bytes(item.aux_value.0.to_ne_bytes()),
             -1,
             item.stack_size.0,
             item.block_runtime_id.0,
-            item.user_data_buffer.to_vec(),
+            &item.user_data_buffer,
         ) else {
             skipped += 1;
             continue;
@@ -214,31 +207,6 @@ mod tests {
         assert_eq!(catalog.item(2).unwrap().stack.count, 1);
         assert!(catalog.item(4).is_none());
         assert_eq!(catalog.groups[0].category, CreativeCategory::Construction);
-    }
-
-    #[test]
-    fn review_unsupported_item_nbt_skips_only_its_creative_entry() {
-        let mut unsupported = entry(2, 1);
-        unsupported.item_instance.user_data_buffer = vec![255, 255, 2].into();
-        let packet = CreativeContent {
-            groups: Vec::new(),
-            entries: vec![entry(1, 1), unsupported],
-        };
-        let Some(InventoryEvent::Creative(catalog)) = normalize_creative_content(packet).unwrap()
-        else {
-            panic!("catalog")
-        };
-        assert_eq!(catalog.items.len(), 1);
-        assert_eq!(catalog.skipped, 1);
-        let mut truncated = entry(2, 1);
-        truncated.item_instance.user_data_buffer = vec![255, 255].into();
-        assert!(
-            normalize_creative_content(CreativeContent {
-                groups: Vec::new(),
-                entries: vec![truncated]
-            })
-            .is_err()
-        );
     }
 
     #[test]

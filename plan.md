@@ -1430,6 +1430,9 @@ Multi-action inventory requests retain intra-request stack references for partia
 moves and gathers. A pinned Gophertunnel wire check covers partial moves only.
 Gather wire evidence and live shift-move, gather and follow-up drop qualification
 remain incomplete.
+Items whose user data cannot be read keep their identity and count without that data,
+and the rest of their packet applies. A retail comparison of these items, including the
+user data later sent back for them, remains unverified.
 Built-in armor retains its equipment slot when the registry sends an empty compound
 named after the item. A version-matched retail equip packet comparison remains unverified.
 Outgoing chat uses the session's login name and XUID. Server-authored actor names

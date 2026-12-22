@@ -1,12 +1,57 @@
-//! Bounded comparison of retained item user data.
+//! Admission and bounded comparison of item user data.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use bedrock_protocol_1_26_70::wire::MAX_NBT_DEPTH;
+use bedrock_protocol_1_26_70::wire::{self, MAX_NBT_DEPTH};
 use sha2::{Digest, Sha256};
 
+use super::nbt_edit::EMPTY_USER_DATA;
 use super::{read_i32_le, read_u8, read_u16_le, skip_le_payload, skip_le_string};
+
+/// Received items whose user data was replaced since the client started.
+static UNREADABLE_USER_DATA: AtomicU64 = AtomicU64::new(0);
+
+/// The user data an item received from the server keeps. A length prefix frames the data, so
+/// unreadable contents leave the rest of the packet intact: they are counted, logged at each
+/// doubling of the count, and replaced with the envelope of an item without user data.
+pub(crate) fn readable_user_data(extra: &[u8]) -> &[u8] {
+    let Err(reason) = check_user_data(extra) else {
+        return extra;
+    };
+    let total = UNREADABLE_USER_DATA.fetch_add(1, Ordering::Relaxed) + 1;
+    if total.is_power_of_two() {
+        tracing::warn!(
+            reason,
+            bytes = extra.len(),
+            total,
+            "dropping unreadable item user data"
+        );
+    }
+    &EMPTY_USER_DATA
+}
+
+/// Checks the marker and the compound it may introduce. The block lists and shield tick that
+/// follow stay unchecked.
+fn check_user_data(extra: &[u8]) -> Result<(), &'static str> {
+    if extra.is_empty() {
+        return Ok(());
+    }
+    let marker = extra.first_chunk().ok_or("truncated marker")?;
+    match i16::from_le_bytes(*marker) {
+        0 => Ok(()),
+        -1 => match extra.get(2) {
+            None => Err("missing version"),
+            Some(1) => wire::Reader::new(&extra[3..])
+                .read_nbt(wire::NbtVariant::Persistent)
+                .map(|_| ())
+                .map_err(|_| "malformed compound"),
+            Some(_) => Err("unsupported version"),
+        },
+        _ => Err("unknown marker"),
+    }
+}
 
 /// Compares typed NBT independently of compound order and restriction-list order.
 /// Restriction names are compared directly; resolving block-name aliases needs a block registry.
@@ -62,7 +107,7 @@ pub fn item_block_list(extra: &[u8], list: ItemBlockList) -> Option<Vec<Cow<'_, 
         return None;
     }
     let extra: &[u8] = if extra.is_empty() {
-        &super::nbt_edit::EMPTY_USER_DATA
+        &EMPTY_USER_DATA
     } else {
         extra
     };
@@ -113,7 +158,7 @@ fn read_extra(extra: &[u8]) -> Option<Extra<'_>> {
         return None;
     }
     let extra: &[u8] = if extra.is_empty() {
-        &super::nbt_edit::EMPTY_USER_DATA
+        &EMPTY_USER_DATA
     } else {
         extra
     };

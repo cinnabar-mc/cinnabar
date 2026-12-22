@@ -191,3 +191,17 @@ fn item_block_lists_read_after_the_compound_or_its_absence() {
         None
     );
 }
+
+#[test]
+fn unreadable_user_data_is_replaced_and_counted() {
+    let before = UNREADABLE_USER_DATA.load(Ordering::Relaxed);
+    let unreadable: [&[u8]; 4] = [&[1], &[5, 0], &[255, 255, 2], &[255, 255, 1, 10]];
+    for data in unreadable {
+        assert_eq!(readable_user_data(data), &EMPTY_USER_DATA[..]);
+    }
+    assert!(UNREADABLE_USER_DATA.load(Ordering::Relaxed) >= before + unreadable.len() as u64);
+    let tagged = extra(&[(1, "b", &[2])]);
+    for data in [&[][..], &EMPTY_USER_DATA[..], &tagged] {
+        assert_eq!(readable_user_data(data), data);
+    }
+}
