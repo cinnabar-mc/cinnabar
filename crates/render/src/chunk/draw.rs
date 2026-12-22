@@ -459,7 +459,7 @@ pub(in crate::chunk) fn queue_chunks(
             !probing && enhanced.is_none() && !units.disabled && pipeline.unit_supported;
         if use_units {
             lists.drawable(admit);
-            let sources = lists.units(&allocations);
+            let sources = lists.units(&allocations, &changes);
             let draws = [
                 draw_functions.id::<pipeline::units::commands::DrawTerrainUnits<0>>(),
                 draw_functions.id::<pipeline::units::commands::DrawTerrainUnits<1>>(),
