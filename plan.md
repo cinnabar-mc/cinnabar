@@ -2297,9 +2297,12 @@ Flathub submission remain incomplete.
   workarounds and target-device visual acceptance stay incomplete.
   Qualcomm's proprietary Adreno driver (not Mesa Turnip) also takes the device lock: Snapdragon
   tombstones from v0.1.29 to v0.1.31 show two pipeline-creation threads in its compiler, in half of
-  them both faulting at the same instruction, with the failing program changing between launches. No
-  Adreno phone has confirmed that serializing avoids the crash; if it persists, the single
-  compiling thread identifies the failing program. On these drivers the lock also covers
+  them both faulting at the same instruction, with the failing program changing between launches.
+  Serializing does not stop this crash: an Adreno 730 tombstone from a build with the lock faults at
+  the same instruction with one thread in the compiler. In the shaders v0.1.31 and that build
+  generate, the storage buffer named in the tombstones is `biome_records`, read by the biome tint
+  blend in the terrain, liquid and model vertex stages. The construct that trips the compiler is
+  unknown. On these drivers the lock also covers
   shader-module destruction, including each pipeline's temporary stage modules, and
   pipeline-cache creation, reads and destruction. Builds with the lock still stop on Adreno 619,
   735 and 740 (drivers dated July to November 2025) a few hundred milliseconds after the first
