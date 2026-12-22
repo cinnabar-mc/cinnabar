@@ -50,8 +50,7 @@ impl<'a> ActorRenderFrame<'a> {
         }
         let mut samples = Vec::with_capacity(runtime_ids.len());
         for &id in runtime_ids {
-            if let std::collections::hash_map::Entry::Vacant(entry) = self.sampled_layers.entry(id)
-            {
+            if let hashbrown::hash_map::Entry::Vacant(entry) = self.sampled_layers.entry(id) {
                 entry.insert(None);
                 samples.push(Sample {
                     id,

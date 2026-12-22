@@ -189,9 +189,9 @@ fn retained_source_byte_budget_evicts_before_the_entry_limit() {
     assert_ne!(first.words().as_ptr(), rebuilt.words().as_ptr());
 }
 
-/// Extruded missing biomes retain palette counts even when their encoded words match raw input.
+/// Extruded missing biomes cost no more than raw input that encodes the same words.
 #[test]
-fn biome_cache_charges_edit_metadata_in_identically_encoded_sources() {
+fn biome_cache_charges_extruded_and_raw_sources_alike() {
     let mut bytes = vec![3];
     for _ in 0..world::BLOCKS_PER_SUB_CHUNK / u32::BITS as usize {
         bytes.extend(0xffff0000_u32.to_le_bytes());
@@ -201,8 +201,10 @@ fn biome_cache_charges_edit_metadata_in_identically_encoded_sources() {
     let raw = column.storage(0).unwrap();
     let extruded = column.storage(1).unwrap();
     assert_eq!(raw, extruded);
-    let extra = extruded.retained_heap_bytes_bound() - raw.retained_heap_bytes_bound();
-    assert!(extra > 0);
+    assert_eq!(
+        raw.retained_heap_bytes_bound(),
+        extruded.retained_heap_bytes_bound()
+    );
     let mut stream = stream();
     let cache = stream.biome_record_cache(0);
     let first = cache.record(&std::array::from_fn(|_| Some(Arc::clone(&raw))));
@@ -211,10 +213,6 @@ fn biome_cache_charges_edit_metadata_in_identically_encoded_sources() {
     assert_eq!(first, second);
     let entries = cache.entries.lock().unwrap();
     assert_eq!(entries.records.len(), 2);
-    let extruded_bytes = entries.bytes - raw_bytes;
-    assert_eq!(
-        extruded_bytes - raw_bytes,
-        (BIOME_NEIGHBOUR_SLOT_COUNT * extra) as u64
-    );
+    assert_eq!(entries.bytes, 2 * raw_bytes);
     assert!(entries.bytes <= CACHE_BYTES);
 }

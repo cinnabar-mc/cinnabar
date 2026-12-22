@@ -93,6 +93,11 @@ spirv = "0.4"
 workspace = true
 
 [[bench]]
+name = "chunk_visibility"
+harness = false
+required-features = ["publication-test-support"]
+
+[[bench]]
 name = "actor_artwork"
 harness = false
 required-features = ["publication-test-support"]

@@ -94,6 +94,7 @@ pub(super) fn resolve_binding(
         state_time: 0.0,
         bones: &[],
         bone_names: &[],
+        camera_read: None,
     };
     let random_seed = actor.runtime_id() ^ actor.spawn_revision().rotate_left(32);
     let mut variables = layout.fresh(random_seed);
@@ -555,6 +556,7 @@ fn reselect_geometry_with_checkpoint(
         state_time: 0.0,
         bones: &state.bones,
         bone_names: &state.bone_names,
+        camera_read: None,
     };
     let replay = match mode {
         GeometrySelectionMode::Replay(tick) => state.replay_at(tick),

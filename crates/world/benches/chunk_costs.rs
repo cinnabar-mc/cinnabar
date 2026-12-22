@@ -15,10 +15,11 @@ use std::hint::black_box;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group};
 use world::{
-    BLOCKS_PER_SUB_CHUNK, BlockPos, ChunkKey, ChunkStore, DecodedLevelChunk, DimensionLightProfile,
-    DimensionSlots, EmptyLight, LightBlockAccess, LightBlockSample, LightBounds, LightChannel,
-    LightProperties, LightSolverScratch, RawBiomeIds, RawBlockIds, SolverLimits, SubChunk,
-    SubChunkKey, solve_light, solve_light_with_scratch,
+    BLOCKS_PER_SUB_CHUNK, BlockPos, BlockUpdate, ChunkKey, ChunkStore, DecodedBiomeColumn,
+    DecodedLevelChunk, DimensionLightProfile, DimensionSlots, EmptyLight, LightBlockAccess,
+    LightBlockSample, LightBounds, LightChannel, LightProperties, LightSolverScratch,
+    PreparedSubChunkMutation, RawBiomeIds, RawBlockIds, SolverLimits, SubChunk, SubChunkKey,
+    solve_light, solve_light_with_scratch,
 };
 
 const IDS: RawBlockIds = RawBlockIds { air: 0 };
@@ -199,6 +200,106 @@ fn decode_benches(c: &mut Criterion) {
     group.finish();
 }
 
+/// A two-bit biome section mixing three biomes in four-block cells, as a biome border does.
+fn biome_border_wire() -> Vec<u8> {
+    let mut bytes = vec![(2 << 1) | 1];
+    for word in 0..BLOCKS_PER_SUB_CHUNK as u32 / 16 {
+        let (x, z) = (word >> 4, word & 15);
+        let biome = (x / 4 + z / 4) % 3;
+        bytes.extend_from_slice(&(biome * 0x5555_5555).to_le_bytes());
+    }
+    push_var_i32(&mut bytes, 3);
+    for biome in [7, 4, 18] {
+        push_var_i32(&mut bytes, biome);
+    }
+    bytes
+}
+
+fn biome_benches(c: &mut Criterion) {
+    const SLOTS: usize = 24;
+    let uniform = [1, 14];
+    let border = biome_border_wire();
+    let mut group = c.benchmark_group("world/biome_column_decode");
+    for (name, section, sent) in [
+        ("uniform_every_slot", uniform.as_slice(), SLOTS),
+        ("border_every_slot", border.as_slice(), SLOTS),
+        ("uniform_open_top", uniform.as_slice(), SLOTS - 8),
+        ("border_open_top", border.as_slice(), SLOTS - 8),
+    ] {
+        let mut payload = section.repeat(sent);
+        payload.resize(payload.len() + SLOTS - sent, 0xff);
+        group.throughput(Throughput::Bytes(payload.len() as u64));
+        group.bench_with_input(BenchmarkId::new(name, SLOTS), &payload, |b, bytes| {
+            b.iter(|| {
+                drop(black_box(DecodedBiomeColumn::decode(
+                    -4,
+                    SLOTS,
+                    black_box(bytes.as_slice()),
+                    &BIOMES,
+                )));
+            });
+        });
+    }
+    group.finish();
+}
+
+/// Prepares one section's block changes behind a stable symbol for instruction counting.
+#[inline(never)]
+fn prepare_block_updates(source: &SubChunk, updates: &[BlockUpdate]) -> PreparedSubChunkMutation {
+    ChunkStore::prepare_sub_chunk_blocks(
+        SubChunkKey::new(0, 0, -4, 0),
+        Some(source),
+        updates,
+        IDS.air,
+    )
+    .expect("valid block updates")
+}
+
+/// Changes cells the way one block, a door, spreading fluid, an explosion and a whole-section fill
+/// do, in a section as received and in one an earlier batch already edited.
+fn block_update_benches(c: &mut Criterion) {
+    let received = SubChunk::decode(&partial_palette_wire(-4), &IDS);
+    let changes = |count: u32| -> Vec<BlockUpdate> {
+        (0..count)
+            .map(|cell| {
+                let runtime_id = match count {
+                    1 => 25,
+                    2 => 100 + cell,
+                    16 => 110 + cell % 8,
+                    128 => IDS.air,
+                    _ => 120,
+                };
+                let [x, y, z] = match count {
+                    4096 => [cell >> 8, cell & 15, (cell >> 4) & 15],
+                    _ => [4 + cell / 36, 4 + cell % 6, 4 + cell / 6 % 6],
+                };
+                BlockUpdate::new(x as u8, y as u8, z as u8, 0, runtime_id)
+            })
+            .collect()
+    };
+    let edited = prepare_block_updates(
+        &received,
+        &[
+            BlockUpdate::new(9, 9, 9, 0, 200),
+            BlockUpdate::new(9, 10, 9, 0, 201),
+        ],
+    )
+    .replacement()
+    .expect("edited section keeps its blocks")
+    .clone();
+    let mut group = c.benchmark_group("world/block_updates");
+    for (name, source) in [("received", &received), ("edited", &edited)] {
+        for count in [1, 2, 16, 128, 4096] {
+            let updates = changes(count);
+            group.throughput(Throughput::Elements(u64::from(count)));
+            group.bench_function(BenchmarkId::new(name, count), |b| {
+                b.iter(|| prepare_block_updates(black_box(source), black_box(&updates)));
+            });
+        }
+    }
+    group.finish();
+}
+
 struct LightFixture {
     bounds: LightBounds,
     source: Option<LightProperties>,
@@ -325,6 +426,8 @@ fn light_benches(c: &mut Criterion) {
 criterion_group!(
     benches,
     decode_benches,
+    biome_benches,
+    block_update_benches,
     light_benches,
     lighting_columns::benches
 );

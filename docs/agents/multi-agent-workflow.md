@@ -51,8 +51,11 @@ runs catch platform-only breakage reached through another crate's API. Packaging
 physics-bootstrap, and PowerShell-harness jobs run when their inputs change.
 
 The full three-platform matrix runs on `main` every six hours and can be requested
-with `gh workflow run ci.yml --ref <branch>`. `ci-cache.yml` tests `main` on Linux
-hourly. Fix failing scheduled checks promptly.
+with `gh workflow run ci.yml --ref <branch>`. `ci-cache.yml` checks
+hourly for commits on `main` whose Linux caches aren't saved yet, saves them right after the
+build, then tests them on Linux. It requests the full matrix only when inputs to the Windows and
+macOS caches changed since the last full run, even a failed one. Fix failing scheduled checks
+promptly.
 
 ### Offloaded checks
 

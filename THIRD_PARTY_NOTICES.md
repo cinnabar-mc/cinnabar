@@ -82,6 +82,12 @@ carry the notice “(c) Mojang AB. All rights reserved.” and are subject to th
   `cinnabar_badge.png`)
 - Provenance: original pixel art drawn for Cinnabar; not Mojang content.
 
+## Touch control icons
+
+- Files: `assets/touch/` (`cinnabar_touch_utilities.png`)
+- Provenance: original pixel art drawn for Cinnabar, with a button frame coloured to sit beside
+  the vanilla touch buttons; no Mojang pixels are copied.
+
 ## Window and installer icon
 
 - Files: `packaging/icons/cinnabar.svg`, `assets/branding/icon.png`

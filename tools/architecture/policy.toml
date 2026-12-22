@@ -46,6 +46,10 @@ path = "assets/java-hud/textures/"
 ownership_record = "THIRD_PARTY_NOTICES.md"
 
 [[owned_artifacts]]
+path = "assets/touch/"
+ownership_record = "THIRD_PARTY_NOTICES.md"
+
+[[owned_artifacts]]
 path = "crates/render-model/src/hats/"
 ownership_record = "THIRD_PARTY_NOTICES.md"
 

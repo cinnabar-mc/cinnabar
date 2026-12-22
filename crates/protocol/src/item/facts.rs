@@ -6,8 +6,8 @@ use std::{
 };
 
 use super::{
-    ItemDisplay, item_charged_projectile, item_custom_color, item_display, item_extra_damage,
-    item_extra_unbreakable, item_has_enchantment_list,
+    ContainedItems, ItemDisplay, item_charged_projectile, item_contents, item_custom_color,
+    item_display, item_extra_damage, item_extra_unbreakable, item_has_enchantment_list,
 };
 
 const MAX_FACT_ENTRIES: usize = 1_024;
@@ -22,12 +22,20 @@ pub struct ItemStackFacts {
     pub has_enchantment_list: bool,
     charged_projectile: OnceLock<Option<Arc<str>>>,
     pub custom_color: Option<u32>,
+    contents: OnceLock<ContainedItems>,
+    // Retaining the source prevents its address being reused while it is cached.
+    source: Arc<[u8]>,
 }
 
 impl ItemStackFacts {
     /// Returns a shared projectile after a crossbow consumer has requested its decoding.
     pub fn charged_projectile(&self) -> Option<Arc<str>> {
         self.charged_projectile.get().cloned().flatten()
+    }
+
+    /// The items a container item stores, decoded on the first request and then kept.
+    pub fn contents(&self) -> &ContainedItems {
+        self.contents.get_or_init(|| item_contents(&self.source))
     }
 
     /// Decodes the optional projectile once, leaving ordinary stack consumers on the cheap path.
@@ -43,8 +51,6 @@ type Key = (usize, usize);
 
 #[derive(Debug)]
 struct Entry {
-    // Retaining the source prevents its address being reused while it is cached.
-    _source: Arc<[u8]>,
     facts: Arc<ItemStackFacts>,
     bytes: usize,
     touched: u64,
@@ -87,9 +93,11 @@ impl ItemStackFactsCache {
             has_enchantment_list: item_has_enchantment_list(source),
             charged_projectile: OnceLock::new(),
             custom_color: item_custom_color(source),
+            contents: OnceLock::new(),
+            source: Arc::clone(source),
         });
         facts.prepare_projectile(source, crossbow);
-        // Reserve source-sized credit for a projectile that a later crossbow lookup may decode.
+        // Reserve source-sized credit for the projectile or contents a later lookup may decode.
         let bytes = source.len() * 2
             + facts.display.name.as_ref().map_or(0, |name| name.len())
             + facts
@@ -119,7 +127,6 @@ impl ItemStackFactsCache {
         cache.entries.insert(
             key,
             Entry {
-                _source: Arc::clone(source),
                 facts: Arc::clone(&facts),
                 bytes,
                 touched,

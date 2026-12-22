@@ -269,7 +269,7 @@ async fn check_handed_off_packs(cached: bool) {
                 archive.version,
                 archive.sub_pack_name,
                 archive.content_key.expose().to_vec(),
-                archive.archive,
+                archive.archive.into_bytes(),
             )
         })
         .collect();

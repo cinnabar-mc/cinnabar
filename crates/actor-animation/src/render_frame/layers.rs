@@ -153,6 +153,7 @@ impl ActorAnimationStore {
         context.frame_alpha = partial_tick;
         context.camera_rotation = camera_rotation;
         context.camera_position = camera_position;
+        let camera_read = std::cell::Cell::new(false);
         let evaluator = evaluation::Evaluator {
             assets,
             pack: state.pack,
@@ -171,6 +172,7 @@ impl ActorAnimationStore {
             state_time: 0.0,
             bones: state.posed_bones(),
             bone_names: state.posed_bone_names(),
+            camera_read: Some(&camera_read),
         };
         let mut budget = EvalBudget {
             actor_left: FRAME_PASSES_PER_ACTOR * molang_tick_budget(assets, state.rig_binding),
@@ -730,6 +732,7 @@ impl ActorAnimationStore {
                 },
                 held_item_scale,
                 head_rotation,
+                camera_read.get() || (state.samples_camera_poses && !pose_inputs_changed),
             );
         }
         Some(ActorRenderLayers {
