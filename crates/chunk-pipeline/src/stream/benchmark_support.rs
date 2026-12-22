@@ -119,3 +119,58 @@ impl RetentionFixture {
         std::hint::black_box(self.stream.loaded_column_count());
     }
 }
+
+/// A view filling nearest column first, without decoding, worker timing or terrain below the sky.
+pub struct ViewFillFixture {
+    stream: WorldStream,
+    air: Vec<SubChunkKey>,
+}
+
+impl ViewFillFixture {
+    /// Air sections above ordinary overworld terrain in each arriving column.
+    const AIR_SECTIONS: usize = 15;
+
+    /// Prepares every column the client retains for `radius` around the origin.
+    pub fn new(radius: i32) -> Self {
+        let mut stream = WorldStream::new(WorldBootstrap {
+            local_player_unique_id: 1,
+            dimension: 0,
+            local_player_runtime_id: 1,
+            player_position: [0.0; 3],
+            world_spawn_position: [0; 3],
+            air_network_id: 0,
+            block_network_ids_are_hashes: false,
+        });
+        stream.chunk_radius = Some(radius);
+        stream.reserve_connectivity_for_view();
+        let range = vanilla_dimension_range(0).unwrap();
+        let top = range.base_sub_chunk_y + range.sub_chunk_count as i32;
+        let reach = radius + world::CHUNK_VIEW_SLACK;
+        let mut columns = (-reach..=reach)
+            .flat_map(|x| (-reach..=reach).map(move |z| ChunkKey::new(0, x, z)))
+            .filter(|column| chunk_in_view(radius, [column.x, column.z], [0, 0]))
+            .collect::<Vec<_>>();
+        columns.sort_by_key(|column| column.x.pow(2) + column.z.pow(2));
+        let air = columns
+            .into_iter()
+            .flat_map(|column| {
+                (top - Self::AIR_SECTIONS as i32..top)
+                    .map(move |y| SubChunkKey::from_chunk(column, y))
+            })
+            .collect();
+        Self { stream, air }
+    }
+
+    /// Columns [`Self::fill`] admits.
+    pub fn columns(&self) -> usize {
+        self.air.len() / Self::AIR_SECTIONS
+    }
+
+    /// Admits every column's air in arrival order.
+    #[inline(never)]
+    pub fn fill(&mut self) {
+        for key in &self.air {
+            std::hint::black_box(self.stream.record_known_air(*key));
+        }
+    }
+}
