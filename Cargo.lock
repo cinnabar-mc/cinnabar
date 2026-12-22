@@ -4393,6 +4393,7 @@ dependencies = [
  "sha2",
  "sim",
  "simulation-clock",
+ "test-alloc",
  "thiserror 2.0.18",
  "tokio",
  "tracing",
