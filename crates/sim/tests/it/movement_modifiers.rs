@@ -184,3 +184,30 @@ fn the_higher_of_block_and_actor_rebound_wins() {
     assert_eq!(land(SurfaceResponse::Slime, -0.5, 0.5), 0.5);
     assert_eq!(land(SurfaceResponse::Honey, -0.5, 0.5), 0.0);
 }
+
+#[test]
+fn extreme_legacy_friction_keeps_the_velocity_finite() {
+    let mut state = PlayerState::new(Vec3::new(0.0, 3.0, 0.0));
+    state.velocity = Vec3::new(10.0, 0.0, -10.0);
+    let input = MovementInput {
+        vertical_physics: VerticalPhysics {
+            legacy_friction: true,
+            friction_modifier: Some(f64::from(f32::MAX)),
+            has_gravity: false,
+            ..VerticalPhysics::default()
+        },
+        ..MovementInput::default()
+    };
+    let world = Room {
+        boxes: Vec::new(),
+        surface: SurfaceResponse::None,
+    };
+    for _ in 0..3 {
+        let result = Simulator::default()
+            .tick(&mut state, input, &world)
+            .unwrap();
+        for velocity in [state.velocity, result.velocity] {
+            assert!(velocity.is_finite(), "{velocity:?}");
+        }
+    }
+}

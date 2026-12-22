@@ -89,14 +89,18 @@ const DEPTH_STRIDER_MAX_LEVEL: u8 = 3;
 const WATER_DRAG: f64 = 0.8;
 /// Ground drag depth strider blends water drag toward (default ground friction times air friction).
 const DEPTH_STRIDER_TARGET_DRAG: f64 = GROUND_BASE_FRICTION as f64;
-// Known modelling limitation: bedsim distinguishes `state.Sneaking` (the
-// latched sneak state, which start/stop edges can drive independently) from
-// `state.PressingSneak` (the raw held button), and `walkOnBlock` and
-// `landOnBlock` each consult both. `MovementInput` carries only one `sneaking`
-// field, so both map to it. Every conformance fixture drives sneak purely from
-// the held button, where the two are always equal, so no pinned observation
-// distinguishes them. A future input model that latches sneak across start/stop
-// edges must split this field before it can claim parity on those ticks.
+
+/// Bounds each axis to finite `f32` values, turning NaN into rest.
+fn saturated(velocity: Vec3) -> Vec3 {
+    let axis = |value: f64| {
+        if value.is_nan() {
+            0.0
+        } else {
+            value.clamp(f64::from(f32::MIN), f64::from(f32::MAX))
+        }
+    };
+    Vec3::new(axis(velocity.x), axis(velocity.y), axis(velocity.z))
+}
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Simulator {
@@ -172,6 +176,10 @@ impl Simulator {
         scaffolding::finish_tick(world, &mut next, &input, start, &mut output.tick_result)?;
         riptide::finish(&mut next);
         next.previous_rotation = Some(rotation);
+        // Server modifiers can scale a velocity past f32, which the next tick would refuse.
+        for velocity in [&mut next.velocity, &mut output.tick_result.velocity] {
+            *velocity = saturated(*velocity);
+        }
         *state = next;
         Ok(output)
     }
