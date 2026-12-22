@@ -46,6 +46,12 @@ fn relight_one(stream: &mut WorldStream, key: SubChunkKey, context: &str) -> boo
     seeded
 }
 
+/// Whether open sky reaches some but not all of the section.
+fn has_partial_direct_sky(stream: &WorldStream, key: SubChunkKey) -> bool {
+    let direct = &stream.lighting.direct_sky[&key];
+    matches!(direct.mask.as_ref(), DirectSkyMask::Packed(_))
+}
+
 /// Commits one block and the relight it asks for.
 fn set_block(stream: &mut WorldStream, key: SubChunkKey, [x, y, z]: [u8; 3], id: u32) {
     let mutation = ChunkStore::prepare_sub_chunk_blocks(
@@ -97,11 +103,18 @@ fn an_edit_relights_the_whole_section_when_its_light_left_out_a_neighbour() {
 
 /// Edits land while neighbours still wait for theirs, so light around an edited section is often
 /// stale, replaced or missing by the time it relights; whatever a relight keeps as its changed
-/// cells must still give what solving the whole section gives.
+/// cells must still give what solving the whole section gives. The overworld ends just above the
+/// edited sections, so daylight enters what the edits open.
 #[test]
 fn changed_cell_relights_match_whole_solves_while_neighbours_change() {
     for dimension in [0, 1] {
         let mut stream = lit_stream(dimension);
+        stream
+            .authority
+            .set_start_game_overworld_range(DimensionRange {
+                base_sub_chunk_y: 0,
+                sub_chunk_count: 4,
+            });
         let mut random = 0x6c07_8965_u32;
         let mut next = move |below: u32| {
             random ^= random << 13;
@@ -127,6 +140,7 @@ fn changed_cell_relights_match_whole_solves_while_neighbours_change() {
         }
         stream.mark_light_changed_sources(keys.iter().copied());
         let mut seeded = 0;
+        let mut sunlit = 0;
         for step in 0..3_000 {
             let context = format!("dimension {dimension}, step {step}");
             if next(8) == 0 {
@@ -156,8 +170,14 @@ fn changed_cell_relights_match_whole_solves_while_neighbours_change() {
                 continue;
             }
             let key = ready[next(ready.len() as u32) as usize];
-            seeded += usize::from(relight_one(&mut stream, key, &context));
+            let kept_cells = relight_one(&mut stream, key, &context);
+            seeded += usize::from(kept_cells);
+            sunlit += usize::from(kept_cells && has_partial_direct_sky(&stream, key));
         }
         assert!(seeded > 100, "only {seeded} relights kept their cells");
+        assert!(
+            dimension != 0 || sunlit > 20,
+            "only {sunlit} of them in daylight"
+        );
     }
 }
