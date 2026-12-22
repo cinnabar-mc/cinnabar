@@ -240,7 +240,7 @@ fn powder_snow_medium_follows_the_camera_block_except_for_spectators() {
         .world_mut()
         .spawn((FlyCamera::default(), Transform::default()))
         .id();
-    let mut medium_at = |app: &mut App, position: [f32; 3]| {
+    let medium_at = |app: &mut App, position: [f32; 3]| {
         app.world_mut()
             .get_mut::<Transform>(camera)
             .unwrap()
