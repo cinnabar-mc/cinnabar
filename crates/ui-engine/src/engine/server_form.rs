@@ -119,9 +119,14 @@ impl FormEngine {
                 components: components.clone(),
                 model: model.clone(),
                 catalog: Arc::clone(&self.catalog),
-                bound: bind_form_over(model, &self.catalog, self.registry.context(), components),
+                bound: bind_form_over(
+                    model,
+                    &self.catalog,
+                    self.registry.context(),
+                    components,
+                    &mut self.form_templates,
+                ),
                 laid: None,
-                screen_cancel: json_ui::form_screen_cancel(&self.catalog),
             });
         }
         let px = frame.metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
@@ -135,10 +140,6 @@ impl FormEngine {
             animator: &self.animator,
             dependencies: &self.dependencies,
         };
-        let screen_cancel = self
-            .cache
-            .as_ref()
-            .and_then(|cache| cache.screen_cancel.clone());
         let (cache, passes) = (&mut self.cache, &mut self.passes[1]);
         let screen_art = ScreenArt {
             view: Some(view),
@@ -173,7 +174,10 @@ impl FormEngine {
                 .map(|laid| laid.render.frame(art.animator, now, env, view))
         })?;
         Ok(drawn.map(|mut drawn| {
-            drawn.cancel_target = drawn.cancel_target.or(screen_cancel);
+            drawn.cancel_target = drawn.cancel_target.or_else(|| {
+                let target = self.form_templates.screen_cancel(&self.catalog);
+                target.map(str::to_owned)
+            });
             drawn
         }))
     }

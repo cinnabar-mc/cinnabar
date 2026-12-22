@@ -20,6 +20,8 @@ use world::{
     BiomeStorage, DecodedBiomeColumn, MeshNeighbourhood, RawBiomeIds, RawBlockIds, SubChunk,
 };
 
+#[path = "chunk_costs/forest.rs"]
+mod forest;
 #[path = "chunk_costs/liquids.rs"]
 mod liquids;
 #[path = "chunk_costs/models.rs"]
@@ -137,6 +139,15 @@ fn mixed_id(x: u8, y: u8, z: u8) -> u32 {
     }
 }
 
+/// Level ground filling the lower half of its section.
+fn flat_id(_x: u8, y: u8, _z: u8) -> u32 {
+    match y {
+        0..5 => 1,
+        5..8 => 2,
+        _ => AIR,
+    }
+}
+
 /// Scattered blocks in open air, as in sections above the surface or in large caves.
 fn sparse_id(x: u8, y: u8, z: u8) -> u32 {
     match (u32::from(x) * 7 + u32::from(y) * 3 + u32::from(z) * 5) % 23 {
@@ -244,6 +255,7 @@ fn meshing(c: &mut Criterion) {
     let empty = uniform_chunk(AIR);
     let solid = uniform_chunk(1);
     let mixed = mixed_chunk();
+    let flat = chunk_of(flat_id);
     let sparse = chunk_of(sparse_id);
     let light = MeshLightSample::try_new(11, 3).unwrap();
     let sampler = move |_coordinate: [i32; 3]| light;
@@ -252,6 +264,7 @@ fn meshing(c: &mut Criterion) {
         ("empty", &empty),
         ("uniform_solid", &solid),
         ("mixed", &mixed),
+        ("flat", &flat),
         ("sparse", &sparse),
     ] {
         let mut neighbourhood = MeshNeighbourhood::new(chunk);
@@ -634,6 +647,7 @@ criterion_group!(
     meshing_overlays,
     models::meshing_models,
     biome_records,
-    liquids::meshing_liquids
+    liquids::meshing_liquids,
+    forest::meshing_forest
 );
 criterion_main!(benches);

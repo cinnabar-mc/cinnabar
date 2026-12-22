@@ -16,6 +16,7 @@ use crate::{
     text_metrics::TextMetrics,
 };
 
+mod pack_replacement;
 mod placement;
 
 struct Offline;

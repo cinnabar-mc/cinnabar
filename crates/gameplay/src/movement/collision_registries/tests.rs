@@ -23,6 +23,9 @@ mod palette_path;
 #[path = "tests/multipart.rs"]
 mod multipart;
 
+#[path = "tests/session_replacement.rs"]
+mod session_replacement;
+
 #[path = "tests/sleeping.rs"]
 mod sleeping;
 
