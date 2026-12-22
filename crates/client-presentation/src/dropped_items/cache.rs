@@ -227,6 +227,11 @@ impl ModelCache {
         self.planning
     }
 
+    /// Whether this pass draws and has met no missing or refused model so far.
+    pub(super) fn is_settling(&self) -> bool {
+        self.settling
+    }
+
     /// Replaces residents when their immutable carried geometry and pixel source changes.
     pub(super) fn sync_prepared_blocks(&mut self, source: Option<&Arc<PreparedBlockItems>>) {
         let unchanged = match (self.prepared_blocks.as_ref(), source) {
@@ -272,6 +277,19 @@ impl ModelCache {
         }
         self.request(key);
         Some(slot as u32)
+    }
+
+    /// Counts an item whose artwork settled on `slot` at the current revision, without resolving it
+    /// again. `None` when the pass is planning or the model no longer fits.
+    pub(super) fn readmit(&mut self, slot: u32) -> Option<u32> {
+        if !self.settling || !self.admit_resident(slot as usize) {
+            return None;
+        }
+        self.residents[slot as usize]
+            .as_mut()
+            .expect("settled resident")
+            .requested = self.frame;
+        self.count_item(Some(slot))
     }
 
     /// Charges a cached model once per frame before returning it to an artwork chain.

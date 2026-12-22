@@ -62,6 +62,8 @@ pub(super) const DAYLIGHT: f32 = 1.0;
 
 mod cache;
 use cache::{ModelCache, ModelKey};
+mod placed_models;
+use placed_models::PlacedModels;
 mod publication;
 use publication::{IdlePublication, cached_device_budget};
 
@@ -86,8 +88,8 @@ pub(crate) struct PublishScratch {
     lines: Vec<ItemMeshVertex>,
     /// Light runs over `lines`, one per rope.
     line_lights: Vec<DynamicLightRun>,
-    /// The startup icon each static placement resolved during demand collection.
-    placement_icons: Vec<Option<ui::IconRef>>,
+    /// Models of placed items, kept across frames while their artwork is unchanged.
+    placed_models: PlacedModels,
     transitions: HashMap<i64, Vec<TerrainItemTransition>>,
     /// This frame's dropped-item views, block actors and ropes from the world authority;
     /// emptied again once published so no view outlives its frame.
@@ -606,7 +608,7 @@ impl DroppedItemPublisher<'_, '_> {
             terrain_instances,
             lines,
             line_lights,
-            placement_icons,
+            placed_models,
             transitions,
             dropped,
             candidates,
@@ -652,16 +654,10 @@ impl DroppedItemPublisher<'_, '_> {
             }
         };
         cache.budget = budget;
-        placement_icons.clear();
-        if let Some(placements) = self.placements.as_ref() {
-            placement_icons.extend(placements.0.0.iter().map(|placement| {
-                placement
-                    .potted_block
-                    .is_none()
-                    .then(|| icons.startup_item_icon(&placement.identifier, placement.metadata))
-                    .flatten()
-            }));
-        }
+        let placements = self
+            .placements
+            .as_ref()
+            .map_or(&[][..], |placements| &placements.0.0);
         for view in dropped.iter() {
             if let Some(identifier) = view.item.identifier.as_ref() {
                 dial_models.observe(icons, identifier, view.item.identity.metadata);
@@ -674,7 +670,7 @@ impl DroppedItemPublisher<'_, '_> {
             stream.authority().ropes_into(partial_tick, ropes);
         }
         let empty = dropped.is_empty() && candidates.is_empty() && carried_blocks.is_empty();
-        let empty = empty && ropes.is_empty() && placement_icons.is_empty();
+        let empty = empty && ropes.is_empty() && placements.is_empty();
         let held = idle.holds((cache.revision, budget, glint.0.as_ref()), empty, &scene);
         #[cfg(not(any(test, debug_assertions)))]
         if held.is_some() {
@@ -684,6 +680,7 @@ impl DroppedItemPublisher<'_, '_> {
         let frustum = self.cameras.frustum(cull_view);
         let start_revision = cache.revision;
         preparation::retain_lifetimes(cache, dropped);
+        placed_models.begin(cache, placements.len());
         cache.prepare(|cache| {
             instances.clear();
             terrain_instances.clear();
@@ -713,44 +710,46 @@ impl DroppedItemPublisher<'_, '_> {
             }
 
             // Static items share carried models and icon fallbacks with dropped items.
-            if let Some(placements) = self.placements.as_ref() {
-                for (placement, &icon) in placements.0.0.iter().zip(placement_icons.iter()) {
-                    let model = Self::placement_model(cache, icons, assets, placement, icon);
-                    let Some(model) = model else {
-                        continue;
-                    };
-                    if cache.is_planning() {
-                        continue;
-                    }
-                    let rows = match &cache.models[model as usize] {
-                        DroppedItemModel::Block(_)
-                            if placement.identifier.as_ref()
-                                == assets::gui_item::SHIELD_IDENTIFIER =>
-                        {
-                            render_model::equipment::shield::framed_transform(
-                                placement.world_from_item,
-                            )
-                        }
-                        DroppedItemModel::Block(_) | DroppedItemModel::Cube(_) => placement
-                            .world_from_block
-                            .unwrap_or(placement.world_from_item),
-                        _ => placement.world_from_item,
-                    };
-                    if preparation::outside_view(cache, model, &[rows], frustum.as_ref()) {
-                        continue;
-                    }
-                    let (block_level, sky_level) = placement.light.unwrap_or_else(|| {
-                        stream.light_level_at([rows[0][3], rows[1][3], rows[2][3]])
-                    });
-                    instances.push(DroppedItemInstance {
-                        model,
-                        world_from_item: rows,
-                        block_level: u32::from(block_level),
-                        sky_level: u32::from(sky_level),
-                        overlay_rgba8: 0,
-                        glint: false,
-                    });
+            for (index, placement) in placements.iter().enumerate() {
+                let model = placed_models.model(cache, index, placement, |cache| {
+                    let icon = placement
+                        .potted_block
+                        .is_none()
+                        .then(|| icons.startup_item_icon(&placement.identifier, placement.metadata))
+                        .flatten();
+                    Self::placement_model(cache, icons, assets, placement, icon)
+                });
+                let Some(model) = model else {
+                    continue;
+                };
+                if cache.is_planning() {
+                    continue;
                 }
+                let rows = match &cache.models[model as usize] {
+                    DroppedItemModel::Block(_)
+                        if placement.identifier.as_ref() == assets::gui_item::SHIELD_IDENTIFIER =>
+                    {
+                        render_model::equipment::shield::framed_transform(placement.world_from_item)
+                    }
+                    DroppedItemModel::Block(_) | DroppedItemModel::Cube(_) => placement
+                        .world_from_block
+                        .unwrap_or(placement.world_from_item),
+                    _ => placement.world_from_item,
+                };
+                if preparation::outside_view(cache, model, &[rows], frustum.as_ref()) {
+                    continue;
+                }
+                let (block_level, sky_level) = placement
+                    .light
+                    .unwrap_or_else(|| stream.light_level_at([rows[0][3], rows[1][3], rows[2][3]]));
+                instances.push(DroppedItemInstance {
+                    model,
+                    world_from_item: rows,
+                    block_level: u32::from(block_level),
+                    sky_level: u32::from(sky_level),
+                    overlay_rgba8: 0,
+                    glint: false,
+                });
             }
 
             if let Some(assets) = assets {

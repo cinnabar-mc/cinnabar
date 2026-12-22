@@ -305,6 +305,108 @@ fn moved_items_replaced_artwork_and_other_cameras_redraw_at_once() {
     assert!(every_view.contains(&ahead.world_from_item));
 }
 
+/// Each published copy with the artwork its slot holds, so caches with other slots compare equal.
+fn artwork(scene: &DroppedItemScene) -> Vec<(DroppedItemModel, DroppedItemInstance)> {
+    let copies = scene.instances.iter();
+    copies
+        .map(|copy| {
+            let model = scene.models[copy.model as usize].clone();
+            (model, DroppedItemInstance { model: 0, ..*copy })
+        })
+        .collect()
+}
+
+/// How often `client` has looked up the artwork of a placed item.
+fn resolutions(client: &mut Client) -> usize {
+    let publisher = client.publisher.get_mut(&mut client.world).unwrap();
+    publisher.scratch.placed_models.resolutions
+}
+
+#[test]
+fn a_turning_camera_looks_up_unchanged_artwork_once() {
+    let (mut icons, stream) = fixture(0);
+    install(&mut icons, Some(160), true, 0);
+    let mut client = Client::new(room(ITEM));
+    for _ in 0..3 {
+        client.publish((&icons, &stream), Some(look(EYE, 0.0, 0.0)));
+    }
+    let settled = resolutions(&mut client);
+    for yaw in 0..360 {
+        client.publish((&icons, &stream), Some(look(EYE, yaw as f32, 0.0)));
+    }
+    assert_eq!(resolutions(&mut client), settled);
+}
+
+/// A client that has settled on its artwork publishes each change exactly as a new client does.
+#[test]
+fn settled_items_publish_changed_artwork_like_a_new_client() {
+    type Change<'a> = (&'a str, &'a dyn Fn(&mut Vec<StaticItemPlacement>));
+    let changes: [Change; 9] = [
+        ("cube to sprite", &|items| {
+            items[0].allow_block_models = false
+        }),
+        ("sprite to cube", &|items| {
+            items[0].allow_block_models = true
+        }),
+        ("variant", &|items| items[1].metadata = 3),
+        ("unknown item", &|items| {
+            items[0].identifier = "test:missing".into();
+        }),
+        ("known item", &|items| items[0].identifier = ITEM.into()),
+        ("potted plant", &|items| items[2].potted_block = Some(1)),
+        ("missing plant", &|items| {
+            items[2].potted_block = Some(u32::MAX);
+        }),
+        ("reordered", &|items| items.reverse()),
+        ("removed", &|items| {
+            items.pop();
+        }),
+    ];
+    let (mut icons, _) = fixture(0);
+    // No drop shares the cache, so only the placements themselves notice replaced slots.
+    let stream = stream(false, 1);
+    install(&mut icons, Some(160), true, 0);
+    let mut placements = vec![
+        framed(ITEM, [-1, 65, -WALL], 3, 0.0, true),
+        framed(ITEM, [0, 65, -WALL], 3, 45.0, false),
+        framed(ITEM, [1, 65, -WALL], 3, 90.0, false),
+    ];
+    let mut client = Client::new(placements.clone());
+    let view = Some(look(EYE, 0.0, 0.0));
+    let mut check = |icons: &UiPresentationRuntime, placements: &[StaticItemPlacement], name| {
+        let source = (icons, &stream);
+        client
+            .world
+            .resource_mut::<StaticItemPlacementsResource>()
+            .0
+            .0 = placements.to_vec();
+        let expected = artwork(Client::new(placements.to_vec()).publish(source, view));
+        for _ in 0..3 {
+            assert_eq!(artwork(client.publish(source, view)), expected, "{name}");
+        }
+        expected
+    };
+    let mut before = check(&icons, &placements, "first frame");
+    assert_eq!(before.len(), 3);
+    for (name, change) in changes {
+        change(&mut placements);
+        let after = check(&icons, &placements, name);
+        assert!(after != before || name == "variant", "{name} must show");
+        before = after;
+    }
+    for placement in &mut placements {
+        placement.potted_block = None;
+        placement.allow_block_models = true;
+    }
+    before = check(&icons, &placements, "every item");
+    for (color, cube) in [(Some(90), true), (Some(90), false), (None, false)] {
+        install(&mut icons, color, cube, 0);
+        let after = check(&icons, &placements, "session artwork");
+        assert_ne!(after, before);
+        before = after;
+    }
+}
+
 /// The view Bevy draws from `eye` with a 70 degree projection reshaped to `size`.
 fn drawn_view(eye: Vec3, yaw_degrees: f32, size: UVec2) -> ActorCullView {
     let mut projection = Projection::Perspective(PerspectiveProjection {
