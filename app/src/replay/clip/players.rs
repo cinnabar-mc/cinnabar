@@ -9,8 +9,9 @@ use crate::replay::{
 };
 use client_world::{RECORDED_FLAG_MASK, RecordedItem};
 use render_api::{
-    CLASSIC_SKIN_SIDE, CapeImage, MAX_SKIN_ANIMATION_LAYERS, MAX_SKIN_GEOMETRY_SOURCE_BYTES,
-    MAX_STANDARD_SKIN_SIDE, SkinAnimation, SkinAnimationKind, SkinGeometrySource, StandardSkin,
+    CAPE_DIMENSIONS, CLASSIC_SKIN_SIDE, CapeImage, MAX_SKIN_ANIMATION_LAYERS,
+    MAX_SKIN_GEOMETRY_SOURCE_BYTES, MAX_STANDARD_SKIN_SIDE, SkinAnimation, SkinAnimationKind,
+    SkinGeometrySource, StandardSkin,
 };
 use std::{
     collections::HashMap,
@@ -174,24 +175,37 @@ fn raster_bytes(width: u32, height: u32) -> Option<usize> {
         .checked_mul(4)
 }
 
+fn is_skin_size(width: u32, height: u32) -> bool {
+    let classic = CLASSIC_SKIN_SIDE as u32;
+    let square = width == height
+        && width.is_power_of_two()
+        && (classic..=MAX_STANDARD_SKIN_SIDE).contains(&width);
+    square || (width, height) == (classic, classic / 2)
+}
+
+fn is_geometry_size(patch: usize, data: usize, animations: usize) -> bool {
+    patch.saturating_add(data) <= MAX_SKIN_GEOMETRY_SOURCE_BYTES
+        && animations <= MAX_SKIN_ANIMATION_LAYERS
+}
+
+fn is_animation_size(width: u32, height: u32, frames: u32) -> bool {
+    width > 0 && (1..=height).contains(&frames)
+}
+
 /// Whether the renderer accepts the skin, as protocol admission checks one from a server.
 fn is_valid(skin: &StandardSkin) -> bool {
-    let classic = CLASSIC_SKIN_SIDE as u32;
-    let square = skin.width == skin.height
-        && skin.width.is_power_of_two()
-        && (classic..=MAX_STANDARD_SKIN_SIDE).contains(&skin.width);
-    (square || (skin.width, skin.height) == (classic, classic / 2))
+    is_skin_size(skin.width, skin.height)
         && raster_bytes(skin.width, skin.height) == Some(skin.rgba8.len())
         && skin.cape.as_ref().is_none_or(CapeImage::is_valid)
         && skin.geometry.as_ref().is_none_or(|geometry| {
-            geometry.resource_patch.len() + geometry.geometry_data.len()
-                <= MAX_SKIN_GEOMETRY_SOURCE_BYTES
-                && geometry.animations.len() <= MAX_SKIN_ANIMATION_LAYERS
-                && geometry.animations.iter().all(|image| {
-                    !image.rgba8.is_empty()
-                        && raster_bytes(image.width, image.height) == Some(image.rgba8.len())
-                        && (1..=image.height).contains(&image.frames)
-                })
+            is_geometry_size(
+                geometry.resource_patch.len(),
+                geometry.geometry_data.len(),
+                geometry.animations.len(),
+            ) && geometry.animations.iter().all(|image| {
+                is_animation_size(image.width, image.height, image.frames)
+                    && raster_bytes(image.width, image.height) == Some(image.rgba8.len())
+            })
         })
 }
 
@@ -236,10 +250,17 @@ fn write_skin(skin: &StandardSkin, out: &mut impl Write) -> io::Result<()> {
     Ok(())
 }
 
+/// Reads a skin, checking every size the renderer limits before the data it announces.
 fn read_skin(input: &mut impl Read, budget: &mut usize) -> io::Result<StandardSkin> {
     let [width, height, cape_width, cape_height, has_geometry] = read_array(input)?;
+    let cape_size = (cape_width, cape_height);
+    if !is_skin_size(width, height)
+        || !(cape_size == (0, 0) || CAPE_DIMENSIONS.contains(&cape_size))
+    {
+        return Err(invalid("invalid replay skin"));
+    }
     let rgba8 = read_raster(input, width, height, budget)?;
-    let cape = match (cape_width, cape_height) {
+    let cape = match cape_size {
         (0, 0) => None,
         (width, height) => Some(CapeImage {
             width,
@@ -252,29 +273,28 @@ fn read_skin(input: &mut impl Read, budget: &mut usize) -> io::Result<StandardSk
         1 => Some(Arc::new(read_geometry(input, budget)?)),
         _ => return Err(invalid("invalid replay skin")),
     };
-    let skin = StandardSkin {
+    Ok(StandardSkin {
         width,
         height,
         rgba8: rgba8.into(),
         cape,
         geometry,
-    };
-    if !is_valid(&skin) {
-        return Err(invalid("invalid replay skin"));
-    }
-    Ok(skin)
+    })
 }
 
 fn read_geometry(input: &mut impl Read, budget: &mut usize) -> io::Result<SkinGeometrySource> {
     let [patch, data, animations] = read_array(input)?;
-    let resource_patch = read_text(input, patch, budget)?;
-    let geometry_data = read_text(input, data, budget)?;
-    if animations as usize > MAX_SKIN_ANIMATION_LAYERS {
+    if !is_geometry_size(patch as usize, data as usize, animations as usize) {
         return Err(invalid("invalid replay skin"));
     }
+    let resource_patch = read_text(input, patch, budget)?;
+    let geometry_data = read_text(input, data, budget)?;
     let mut images = Vec::new();
     for _ in 0..animations {
         let [kind, width, height, frames, blinking] = read_array(input)?;
+        if !is_animation_size(width, height, frames) {
+            return Err(invalid("invalid replay skin"));
+        }
         images.push(SkinAnimation {
             kind: *ANIMATION_KINDS
                 .get(kind as usize)

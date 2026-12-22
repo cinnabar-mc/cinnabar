@@ -75,7 +75,8 @@ struct VideoExport {
 struct ExportRun {
     encoder: Encoder,
     target: Handle<Image>,
-    /// Set once the current camera pose has rendered with all its terrain sorted and uploaded.
+    /// Set once the current moment has rendered with all its terrain sorted and uploaded and its
+    /// players in their own skins.
     rendered: Arc<AtomicBool>,
     previous: RenderTarget,
     saved_playhead: Duration,
@@ -174,7 +175,7 @@ fn advance(
         } else if cancelled {
             Some(Err(CANCELLED.into()))
         } else {
-            run.advance(&mut commands, &mut playback, now)
+            run.advance(&mut commands, &mut playback, now, scene.ready())
         };
         let Some(result) = result else { return };
         let run = export.run.take().expect("export in progress");
@@ -263,6 +264,7 @@ impl ExportRun {
         commands: &mut Commands,
         playback: &mut Playback,
         now: Duration,
+        scene_ready: bool,
     ) -> Option<Result<PathBuf, String>> {
         match self.encoder.progress.try_recv() {
             Ok(Progress::Finished(result)) => {
@@ -285,6 +287,9 @@ impl ExportRun {
         }
         if now.saturating_sub(self.last_progress) > TIMEOUT {
             return Some(Err("The video export stopped making progress".into()));
+        }
+        if !scene_ready {
+            self.rendered = Arc::default();
         }
         if self.capture.is_none()
             && self.captured < self.count
@@ -509,6 +514,40 @@ mod tests {
             encoder.frames.send(Ok(pixels)).unwrap();
             test_time::eventually("encoded frame", || !encoder.progress.is_empty());
         }
+    }
+
+    #[test]
+    fn an_exported_frame_waits_for_the_skins_its_players_wear() {
+        if video_encode::find_ffmpeg().is_err() {
+            eprintln!("missing fixture: FFmpeg");
+            return;
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = export_app(directory.path(), Some(VideoFormat::Landscape));
+        app.insert_resource(ShaderPackStatus::Ready("pack".into()));
+        app.update();
+        app.update();
+        let unsettled = ReplayPlayers::new(
+            &app.world().resource::<Playback>().clip,
+            Arc::new(assets::RuntimeAssets::diagnostic()),
+            crate::tests::player_animation::entities(),
+            client_shell::player_skin::LocalPlayerSkin::generated_default("").standard_skin(),
+        )
+        .unwrap();
+        assert!(!unsettled.settled());
+        app.insert_resource(unsettled);
+        let captures = |app: &mut App, rendered: bool| {
+            let export = app.world().resource::<VideoExport>();
+            let run = export.run.as_ref().unwrap();
+            run.rendered.fetch_or(rendered, Ordering::AcqRel);
+            app.update();
+            let export = app.world().resource::<VideoExport>();
+            export.run.as_ref().unwrap().capture.is_some()
+        };
+        assert!(!captures(&mut app, true));
+        app.world_mut().remove_resource::<ReplayPlayers>();
+        assert!(!captures(&mut app, false));
+        assert!(captures(&mut app, true));
     }
 
     #[test]

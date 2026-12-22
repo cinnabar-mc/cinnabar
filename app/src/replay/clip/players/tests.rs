@@ -155,19 +155,29 @@ fn damaged_player_data_is_rejected() {
 }
 
 #[test]
-fn a_skin_the_renderer_cannot_take_is_rejected_before_its_pixels_are_reserved() {
-    let mut bytes = Vec::new();
-    write_words(&mut bytes, [1, 65_536, 65_536, 0, 0, 0]).unwrap();
-    assert_eq!(
-        reopen(&bytes).err().unwrap().kind(),
-        io::ErrorKind::InvalidData
-    );
-    let mut odd = skin(64, 1);
-    odd.width = 65;
-    let mut bytes = Vec::new();
-    write_words(&mut bytes, [1]).unwrap();
-    write_skin(&odd, &mut bytes).unwrap();
-    assert!(reopen(&bytes).is_err());
+fn a_skin_the_renderer_cannot_take_is_rejected_before_its_data_is_read() {
+    let side = MAX_STANDARD_SKIN_SIDE * 2;
+    let text = MAX_SKIN_GEOMETRY_SOURCE_BYTES as u32;
+    let layers = MAX_SKIN_ANIMATION_LAYERS as u32;
+    let with_model = [64, 64, 0, 0, 1];
+    for (name, skin, model) in [
+        ("odd size", [65, 64, 0, 0, 0], &[][..]),
+        ("large size", [side, side, 0, 0, 0], &[]),
+        ("cape size", [64, 64, 65, 32, 0], &[]),
+        ("model text", with_model, &[text, 1, 0]),
+        ("animations", with_model, &[0, 0, layers + 1]),
+        ("frames", with_model, &[0, 0, 1, 0, 2, 2, 3, 0]),
+        ("empty animation", with_model, &[0, 0, 1, 0, 0, 2, 1, 0]),
+    ] {
+        let mut bytes = Vec::new();
+        write_words(&mut bytes, [1].into_iter().chain(skin)).unwrap();
+        if !model.is_empty() {
+            bytes.extend([0; 64 * 64 * 4]);
+            write_words(&mut bytes, model.iter().copied()).unwrap();
+        }
+        let error = reopen(&bytes).err().unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{name}");
+    }
 }
 
 #[test]

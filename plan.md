@@ -75,7 +75,8 @@ speed, temporary camera keyframes, sky adjustments and an optional shader pack,
 with mouse, touch and keyboard input. Desktop export supports silent landscape
 and vertical MP4 at a fixed frame rate with FFmpeg. World changes over time,
 mobs and other entities, players' cosmetics, emotes, vehicles, deaths and
-server-pack models, chat and coordinates with their visibility options, audio,
+server-pack models, a check of recorded players from a live session, chat and
+coordinates with their visibility options, audio,
 custom-pack fidelity, terrain beyond the saved area, saved edits, moving the free
 camera by touch, opening and exporting on mobile, and device qualification
 remain incomplete.

@@ -1,6 +1,6 @@
 //! Rewrites a skin's model inputs so they draw the same without its author's names.
 
-use super::GEOMETRY_NO_HEAD_BOB_FIELD;
+use super::{GEOMETRY_NO_HEAD_BOB_FIELD, MAX_INHERITANCE_DEPTH};
 use crate::starter_skins::{CLASSIC_SKIN_GEOMETRY, SLIM_SKIN_GEOMETRY};
 use render_api::{SkinAnimationKind, SkinGeometrySource};
 use serde_json::{Map, Value, json};
@@ -57,6 +57,14 @@ const PART_FIELDS: [&str; 19] = [
     "polys",
 ];
 const TRIANGLE_LIST: &str = "tri_list";
+const LAYERS: [SkinAnimationKind; 3] = [
+    SkinAnimationKind::Face,
+    SkinAnimationKind::Body32,
+    SkinAnimationKind::Body128,
+];
+/// The most models the parser reads for the default model and the layers, each at the end of its
+/// own chain. Names are followed one link of every chain at a time, so later ones never draw.
+const MAX_MODELS: usize = (1 + LAYERS.len()) * (MAX_INHERITANCE_DEPTH + 1);
 /// Bones the player's animations, render controllers and equipment find by name.
 const BODY_BONES: [&str; 28] = [
     "root",
@@ -103,13 +111,10 @@ pub fn anonymous_skin_geometry(source: &SkinGeometrySource) -> Option<SkinGeomet
     };
     let mut names = Names::default();
     let mut geometry = Map::new();
-    let slots = [
-        SkinAnimationKind::Face,
-        SkinAnimationKind::Body32,
-        SkinAnimationKind::Body128,
-    ]
-    .map(SkinAnimationKind::geometry_key);
-    for slot in ["default"].into_iter().chain(slots) {
+    for slot in ["default"]
+        .into_iter()
+        .chain(LAYERS.map(SkinAnimationKind::geometry_key))
+    {
         let Some(name) = aliases.get(slot).and_then(Value::as_str) else {
             continue;
         };
@@ -181,9 +186,10 @@ impl Names {
 fn renamed_models(models: &Map<String, Value>, names: &mut Names) -> Value {
     let mut modern = Vec::new();
     let mut output = Map::new();
-    let mut index = 0;
-    while let Some(name) = names.models.get(index).cloned() {
-        index += 1;
+    for index in 0..MAX_MODELS {
+        let Some(name) = names.models.get(index).cloned() else {
+            break;
+        };
         let entry = models
             .get(MODERN_MODELS)
             .and_then(Value::as_array)
@@ -394,6 +400,34 @@ mod tests {
                     Ok(None)
                 );
             }
+        }
+    }
+
+    #[test]
+    fn only_models_the_parser_can_reach_are_followed() {
+        let chain = |length: usize| {
+            let mut models: Map<String, Value> = (1..length)
+                .map(|link| {
+                    let key = format!("geometry.m{link}:geometry.m{}", link + 1);
+                    (key, json!({}))
+                })
+                .collect();
+            let bones = json!([{"name": "body", "pivot": [0, 24, 0]}]);
+            models.insert(format!("geometry.m{length}"), json!({ "bones": bones }));
+            let patch = json!({"geometry": {"default": "geometry.m1"}});
+            let source = source(patch, &Value::from(models).to_string());
+            (anonymous_skin_geometry(&source).unwrap(), source)
+        };
+        let (kept, original) = chain(MAX_INHERITANCE_DEPTH + 1);
+        let parsed = parse_skin_geometry(&kept.resource_patch, &kept.geometry_data);
+        assert_eq!(unnamed(&parsed.unwrap().unwrap()).len(), 1);
+        assert!(parse_skin_geometry(&original.resource_patch, &original.geometry_data).is_ok());
+
+        let (kept, original) = chain(MAX_MODELS * 10);
+        let models: Map<String, Value> = serde_json::from_str(&kept.geometry_data).unwrap();
+        assert_eq!(models.len(), MAX_MODELS);
+        for source in [kept, original] {
+            assert!(parse_skin_geometry(&source.resource_patch, &source.geometry_data).is_err());
         }
     }
 }
