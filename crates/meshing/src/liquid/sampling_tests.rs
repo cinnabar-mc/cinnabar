@@ -226,6 +226,7 @@ fn broken_sea() -> world::SubChunk {
             12..=13 => 1 + (hash >> 8) % 32,
             14..=16 => fixtures::SOLID,
             17 => fixtures::GLASS,
+            18 => fixtures::HALF_OPAQUE,
             _ => fixtures::AIR,
         }
     })])
