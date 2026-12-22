@@ -1,5 +1,6 @@
 use super::*;
 
+mod batch_layout;
 mod lazy_compaction;
 mod memory;
 

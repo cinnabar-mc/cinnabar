@@ -16,7 +16,7 @@ use json_ui::{
 use serde_json::Value;
 
 /// Independent control trees have distinct opaque lifetimes but identical presentation.
-fn presentation_tree(tree: &ResolvedControl) -> ResolvedControl {
+pub(crate) fn presentation_tree(tree: &ResolvedControl) -> ResolvedControl {
     let mut tree = tree.clone();
     tree.properties.remove(json_ui::CUSTOM_CONTROL_INSTANCE_KEY);
     tree.children = tree.children.iter().map(presentation_tree).collect();

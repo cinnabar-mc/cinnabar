@@ -2,6 +2,8 @@ use super::*;
 
 #[path = "culling_tests.rs"]
 mod culling;
+#[path = "frame_tests.rs"]
+mod frames;
 #[path = "pack_texture_tests.rs"]
 mod pack_textures;
 
