@@ -180,7 +180,6 @@ fn pending_remote_ticks_do_not_advance_sent_hit_positions() {
         let hit = pick_actor_by(
             world.remote_actors(),
             |actor| world.pick_hit_boxes(actor),
-            None,
             [12.0, 64.9, 20.0],
             [-1.0, 0.0, 0.0],
             3.0,
@@ -192,7 +191,6 @@ fn pending_remote_ticks_do_not_advance_sent_hit_positions() {
             pick_actor_by(
                 world.remote_actors(),
                 |actor| world.pick_hit_boxes(actor),
-                None,
                 [max[0] + 0.01, 64.9, 22.0],
                 [0.0, 0.0, -1.0],
                 3.0,
@@ -217,7 +215,6 @@ fn check_box(world: &WorldAuthority, feet: [f32; 3], size: [f32; 2]) {
         pick_actor_by(
             world.remote_actors().filter(|actor| actor.runtime_id == 1),
             |actor| world.pick_hit_boxes(actor),
-            None,
             eye,
             [0.0, 0.0, -1.0],
             3.0,

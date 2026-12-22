@@ -453,7 +453,6 @@ pub(super) fn ray_hit(world: &World) -> ([f32; 3], f64) {
     let authority = client.stream.as_ref().unwrap().authority();
     let hit = gameplay::melee::pick_actor(
         authority.remote_actors(),
-        None,
         [4.5, 2.5, 8.5],
         [0.0, 0.0, -1.0],
         gameplay::mining::survival_reach(protocol::PlayerInputMode::Mouse),

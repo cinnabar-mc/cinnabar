@@ -159,7 +159,6 @@ fn pick_player(
                 .into_iter()
                 .flat_map(move |position| actor.hit_boxes_at(position))
         },
-        None,
         origin.to_array(),
         direction.to_array(),
         ray_length,

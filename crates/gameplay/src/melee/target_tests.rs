@@ -29,19 +29,11 @@ fn actor_pick_trim_keeps_the_pick_range_boundary_and_uses_its_frame_position() {
 fn shulker_pick_does_not_expand_its_interaction_box() {
     let actor =
         super::super::tests::actor(1, "minecraft:shulker", [0.0, 0.0, -2.0], Some((1.0, 1.0)));
-    let hit = pick_actor(
-        [&actor].into_iter(),
-        None,
-        [0.0, 0.5, 0.0],
-        [0.0, 0.0, -1.0],
-        3.0,
-    )
-    .unwrap();
+    let hit = pick_actor([&actor].into_iter(), [0.0, 0.5, 0.0], [0.0, 0.0, -1.0], 3.0).unwrap();
     assert_eq!(hit.point, [0.0, 0.5, -1.5]);
     assert!(
         pick_actor(
             [&actor].into_iter(),
-            None,
             [0.55, 0.5, 0.0],
             [0.0, 0.0, -1.0],
             3.0
@@ -85,7 +77,6 @@ fn segment_endpoint_rounding_controls_the_world_space_hit() {
     let hit = pick_actor_by(
         [&actor].into_iter(),
         |_| [([16_385.0, 0.0, 0.0], [16_386.0, 2.0, 3.0])],
-        None,
         origin,
         [0.6, 0.0, 0.8],
         3.0,
@@ -188,15 +179,7 @@ fn captured_box_uses_the_same_order_and_inflation_as_the_actor_pick() {
     ];
     let origin = [0.0, 1.0, 0.0];
     let direction = [0.0, 0.0, -2.0];
-    let picked = pick_actor_by(
-        std::iter::once(&actor),
-        |_| boxes,
-        None,
-        origin,
-        direction,
-        5.0,
-    )
-    .unwrap();
+    let picked = pick_actor_by(std::iter::once(&actor), |_| boxes, origin, direction, 5.0).unwrap();
     let (point, bounds) =
         pick_box(boxes, actor.entity_fact.pick_radius, origin, direction, 5.0).unwrap();
     assert_eq!(point, picked.point);

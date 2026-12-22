@@ -102,7 +102,6 @@ fn observe(
                 .value
                 .as_ref()
                 .map(|observed| observed.hit_distance()),
-            stream.authority().local_mount_unique_id(),
         )
     {
         return Some(PickAttempt {

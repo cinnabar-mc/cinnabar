@@ -337,14 +337,12 @@ fn resolve_frame(
     let actor_reach = reach.actor;
     let attack_reach = reach.attack;
     let origin = ray.origin().to_array();
-    let mount = world.local_mount_unique_id();
     let eligible = |identity: ActorLifetimeId| {
         world.actor(identity.runtime_id).filter(|actor| {
             world.actor_lifetime(identity.runtime_id) == Some(identity)
                 && !actor.status.dead
                 && identity.runtime_id != stream.local_player_runtime_id()
-                && Some(actor.unique_id) != mount
-                && !world.rides_local_player(actor.unique_id)
+                && world.ride_allows_pick(actor)
                 && gameplay::melee::actor_is_pickable(actor)
         })
     };
@@ -355,7 +353,6 @@ fn resolve_frame(
                 .iter()
                 .filter_map(|actor| eligible(actor.identity)),
             |actor| frame.hit_boxes(actor.runtime_id),
-            mount,
             origin,
             ray.direction().to_array(),
             actor_reach,

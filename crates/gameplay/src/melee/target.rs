@@ -87,19 +87,11 @@ impl TargetRange {
 /// Nearest actor with an inflated hitbox the ray enters within `reach`.
 pub fn pick_actor<'a>(
     actors: impl Iterator<Item = &'a ActorSnapshot>,
-    excluded_unique_id: Option<i64>,
     origin: [f32; 3],
     direction: [f32; 3],
     reach: f64,
 ) -> Option<ActorHit> {
-    pick_actor_by(
-        actors,
-        ActorSnapshot::hit_boxes,
-        excluded_unique_id,
-        origin,
-        direction,
-        reach,
-    )
+    pick_actor_by(actors, ActorSnapshot::hit_boxes, origin, direction, reach)
 }
 
 /// Returns the nearest actor's persistent pick ID when it wins the current actor/block ray.
@@ -109,12 +101,10 @@ pub fn actor_pick_unique_id(
     direction: [f32; 3],
     range: TargetRange,
     block_distance: Option<f64>,
-    excluded_unique_id: Option<i64>,
 ) -> Option<i64> {
     let actor = pick_actor_by(
         world.pick_candidates(),
         |actor| world.pick_hit_boxes(actor),
-        excluded_unique_id,
         origin,
         direction,
         f64::from(range.pick),
@@ -130,7 +120,6 @@ pub fn actor_pick_unique_id(
 pub fn pick_actor_by<'a, Boxes>(
     actors: impl Iterator<Item = &'a ActorSnapshot>,
     hit_boxes: impl Fn(&'a ActorSnapshot) -> Boxes,
-    excluded_unique_id: Option<i64>,
     origin: [f32; 3],
     direction: [f32; 3],
     reach: f64,
@@ -144,7 +133,13 @@ where
     let direction = sim::normalize_direction(direction)?;
     let end = std::array::from_fn(|axis| origin[axis] + direction[axis] * reach as f32);
     actors
-        .filter(|actor| Some(actor.unique_id) != excluded_unique_id && actor_is_pickable(actor))
+        .filter(|actor| {
+            actor_is_pickable(actor)
+                && !(actor.is_unpickable_from_inside()
+                    && actor.bounding_box().is_some_and(|(min, max)| {
+                        (0..3).all(|axis| (min[axis]..=max[axis]).contains(&origin[axis]))
+                    }))
+        })
         .filter_map(|actor| {
             let (point, _) =
                 pick_box_normalized(hit_boxes(actor), actor.entity_fact.pick_radius, origin, end)?;

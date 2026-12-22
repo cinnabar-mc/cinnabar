@@ -132,7 +132,6 @@ fn target(
         .ok()?;
     let actor = pick_actor(
         stream.authority().pick_candidates(),
-        stream.authority().local_mount_unique_id(),
         ray.origin().to_array(),
         ray.direction().to_array(),
         reach,

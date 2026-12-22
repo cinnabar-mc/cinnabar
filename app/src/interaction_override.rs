@@ -103,7 +103,6 @@ mod tests {
         let attack = effective_reach(SURVIVAL_ATTACK_REACH, interaction);
         let actor = pick_actor(
             std::iter::once(actor),
-            None,
             [0.0, 1.62, 0.0],
             [0.0, 0.0, -1.0],
             pick,

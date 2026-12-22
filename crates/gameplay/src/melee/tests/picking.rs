@@ -12,7 +12,7 @@ fn ordered_hitboxes_use_the_first_intersection_within_reach() {
         ([-0.5, 0.0, -4.0], [0.5, 3.0, -3.0]),
         ([-0.5, 0.0, -2.0], [0.5, 3.0, -1.0]),
     ];
-    let hit = pick_actor_by([&actor].into_iter(), |_| boxes, None, EYE, NORTH, 5.0).unwrap();
+    let hit = pick_actor_by([&actor].into_iter(), |_| boxes, EYE, NORTH, 5.0).unwrap();
     assert!((hit.distance - 2.9).abs() < 1e-6, "{}", hit.distance);
 }
 
@@ -34,10 +34,7 @@ fn advertised_projectile_base_excludes_picking_and_placement_obstruction() {
             ),
         ]),
     );
-    assert_eq!(
-        pick_actor(std::iter::once(&actor), None, EYE, NORTH, 5.0),
-        None
-    );
+    assert_eq!(pick_actor(std::iter::once(&actor), EYE, NORTH, 5.0), None);
     assert!(!obstructs_placement(&actor));
 }
 
@@ -48,15 +45,12 @@ fn nearest_pickable_actor_wins_and_reports_the_inflated_entry_point() {
     let drop = actor(3, "minecraft:item", [0.0, 0.0, -1.0], Some((0.25, 0.25)));
     let invalid = actor(4, "minecraft:cow", [0.0, 0.0, -1.5], Some((f32::NAN, 1.95)));
     let actors = [far, drop, invalid, near];
-    let hit = pick_actor(actors.iter(), None, EYE, NORTH, 5.7).unwrap();
+    let hit = pick_actor(actors.iter(), EYE, NORTH, 5.7).unwrap();
     assert_eq!(hit.runtime_id, 1);
     // Front face at z = -2 + 0.3, grown by the pick radius.
     assert!((hit.distance - 1.6).abs() < 1e-6, "{}", hit.distance);
     assert!((hit.point[2] + 1.6).abs() < 1e-6);
-    // The ridden vehicle is never picked.
-    let hit = pick_actor(actors.iter(), Some(10), EYE, NORTH, 5.7).unwrap();
-    assert_eq!(hit.runtime_id, 2);
-    assert_eq!(pick_actor(actors[..1].iter(), None, EYE, NORTH, 3.0), None);
+    assert_eq!(pick_actor(actors[..1].iter(), EYE, NORTH, 3.0), None);
 }
 
 /// A zombie whose only hitbox is a 1×1×1 cube centred 3 blocks above its feet.
@@ -102,12 +96,9 @@ fn actor_with_raised_hitbox(identifier: &str, base: Option<&str>, feet: [f32; 3]
 fn custom_hitbox_replaces_the_collision_box_for_picks() {
     let zombie = zombie_with_raised_hitbox([0.0, 0.0, -2.0]);
     // Eye-level ray passes through the collision box but under the raised hitbox.
-    assert_eq!(
-        pick_actor([&zombie].into_iter(), None, EYE, NORTH, 3.0),
-        None
-    );
+    assert_eq!(pick_actor([&zombie].into_iter(), EYE, NORTH, 3.0), None);
     let raised = [0.0, 3.0, 0.0];
-    let hit = pick_actor([&zombie].into_iter(), None, raised, NORTH, 3.0)
+    let hit = pick_actor([&zombie].into_iter(), raised, NORTH, 3.0)
         .expect("the ray enters the raised hitbox");
     assert_eq!(hit.runtime_id, 5);
     // Front face at z = -2 + 0.5, grown by the pick radius.
@@ -119,7 +110,7 @@ fn custom_hitbox_replaces_the_collision_box_for_picks() {
 fn unresolved_custom_actor_is_picked_through_its_server_hitbox() {
     for base in [None, Some("example:unadmitted_base")] {
         let npc = actor_with_raised_hitbox("example:hub_npc", base, [0.0, 0.0, -2.0]);
-        let hit = pick_actor([&npc].into_iter(), None, [0.0, 3.0, 0.0], NORTH, 3.0)
+        let hit = pick_actor([&npc].into_iter(), [0.0, 3.0, 0.0], NORTH, 3.0)
             .unwrap_or_else(|| panic!("base {base:?}: the ray enters the server hitbox"));
         assert_eq!(hit.runtime_id, 5);
         assert!((hit.distance - 1.4).abs() < 1e-6, "{}", hit.distance);
@@ -137,7 +128,7 @@ fn custom_npc_without_size_metadata_sends_attack_for_picked_world_point() {
         HashMap::new(),
     );
     let origin = [10.0, 21.0, 30.0];
-    let hit = pick_actor([npc].iter(), None, origin, NORTH, 3.0)
+    let hit = pick_actor([npc].iter(), origin, NORTH, 3.0)
         .expect("a custom NPC retains its default collision box before size metadata arrives");
     assert_eq!(hit.runtime_id, 70);
     assert_eq!([hit.point[0], hit.point[1]], [origin[0], origin[1]]);
@@ -176,12 +167,12 @@ fn a_positive_actor_scale_expands_the_pick_box() {
         [0.0, 0.0, -2.0],
         Some((0.6, 1.0)),
     );
-    assert_eq!(pick_actor([&npc].into_iter(), None, EYE, NORTH, 3.0), None);
+    assert_eq!(pick_actor([&npc].into_iter(), EYE, NORTH, 3.0), None);
     npc.metadata.insert(
         ActorDataKey::Scale.wire_value(),
         ActorMetadataValue::Float(2.0),
     );
-    let hit = pick_actor([npc].iter(), None, EYE, NORTH, 3.0)
+    let hit = pick_actor([npc].iter(), EYE, NORTH, 3.0)
         .expect("the ray intersects the scaled actor above its unscaled height");
     assert_eq!(hit.runtime_id, 71);
     assert_eq!(hit.point[1], EYE[1]);
@@ -190,9 +181,9 @@ fn a_positive_actor_scale_expands_the_pick_box() {
 #[test]
 fn an_eye_inside_the_box_hits_at_zero_distance() {
     let around = actor(5, "minecraft:slime", [0.0, 0.0, 0.0], Some((2.0, 2.0)));
-    let hit = pick_actor([around].iter(), None, EYE, [1.0, 0.0, 0.0], 3.0).unwrap();
+    let hit = pick_actor([around].iter(), EYE, [1.0, 0.0, 0.0], 3.0).unwrap();
     assert_eq!(hit.distance, 0.0);
-    assert_eq!(pick_actor([].iter(), None, EYE, [0.0; 3], 3.0), None);
+    assert_eq!(pick_actor([].iter(), EYE, [0.0; 3], 3.0), None);
 }
 
 #[test]
@@ -335,7 +326,6 @@ fn pick_box_inflation_rounds_before_intersection() {
     let hit = pick_actor_by(
         [&actor].into_iter(),
         |_| [(min, max)],
-        None,
         EYE,
         [1.0, 0.0, 0.0],
         5.0,
@@ -378,26 +368,10 @@ fn distinct_squared_distances_keep_the_nearer_actor_when_roots_tie() {
         let x = f32::from_bits(2.1_f32.to_bits() + offset);
         [([x, 8193.0, -0.5], [3.0, 8195.0, 0.5])]
     };
-    let far = pick_actor_by(
-        actors[..1].iter(),
-        boxes,
-        None,
-        origin,
-        [1.0, 1.0, 0.0],
-        5.0,
-    )
-    .unwrap();
-    let near = pick_actor_by(
-        actors[1..].iter(),
-        boxes,
-        None,
-        origin,
-        [1.0, 1.0, 0.0],
-        5.0,
-    )
-    .unwrap();
+    let far = pick_actor_by(actors[..1].iter(), boxes, origin, [1.0, 1.0, 0.0], 5.0).unwrap();
+    let near = pick_actor_by(actors[1..].iter(), boxes, origin, [1.0, 1.0, 0.0], 5.0).unwrap();
     assert!(near.point[0] < far.point[0]);
     assert_eq!(near.distance, far.distance);
-    let hit = pick_actor_by(actors.iter(), boxes, None, origin, [1.0, 1.0, 0.0], 5.0).unwrap();
+    let hit = pick_actor_by(actors.iter(), boxes, origin, [1.0, 1.0, 0.0], 5.0).unwrap();
     assert_eq!(hit.runtime_id, near.runtime_id);
 }

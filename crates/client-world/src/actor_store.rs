@@ -341,6 +341,18 @@ impl ActorSnapshot {
         self.flag(ActorFlag::Sheared.wire_value())
     }
 
+    /// Whether passengers and fellow riders can pick the actor despite the ride between them.
+    #[must_use]
+    pub fn is_pickable_by_passengers(&self) -> bool {
+        self.flag(ActorFlag::PassengerCanPick.wire_value())
+    }
+
+    /// Whether rays starting inside the actor's box pass through it.
+    #[must_use]
+    pub fn is_unpickable_from_inside(&self) -> bool {
+        self.flag(ActorFlag::NotPickableFromInside.wire_value())
+    }
+
     /// Reads a rendering flag, including the local rig's visual primary word.
     pub(crate) fn flag(&self, bit: u32) -> bool {
         if bit < u64::BITS

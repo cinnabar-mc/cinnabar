@@ -271,7 +271,7 @@ fn a_sizeless_player_is_picked() {
         uuid: [6; 16],
         username: "p".into(),
     };
-    let hit = pick_actor([player].iter(), None, EYE, NORTH, 5.7).unwrap();
+    let hit = pick_actor([player].iter(), EYE, NORTH, 5.7).unwrap();
     assert_eq!(hit.runtime_id, 6);
 }
 

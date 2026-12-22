@@ -117,7 +117,6 @@ pub(super) fn current_target(
                 None => true,
             }),
         |actor| authority.pick_hit_boxes(actor),
-        authority.local_mount_unique_id(),
         ray_origin,
         ray.direction().to_array(),
         actor_reach,

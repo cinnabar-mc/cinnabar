@@ -478,7 +478,6 @@ impl GameplayContext<'_> {
         let actor = gameplay::melee::pick_actor_by(
             authority.pick_candidates(),
             |actor| authority.pick_hit_boxes(actor),
-            authority.local_mount_unique_id(),
             origin.origin().to_array(),
             origin.direction().to_array(),
             reach,
