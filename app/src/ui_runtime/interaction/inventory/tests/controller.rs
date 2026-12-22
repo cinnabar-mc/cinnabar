@@ -1,4 +1,5 @@
 //! A controller reaches the open container without a mouse or keyboard.
+use super::super::super::drive_inventory_ui_actions;
 use super::*;
 use bevy::input::gamepad::{Gamepad, GamepadButton};
 use client_shell::menu::{MenuRuntime, test_support::remap_control};
@@ -52,4 +53,48 @@ fn controller_b_bound_to_the_inventory_still_closes_it() {
     ));
     app.insert_resource(menu);
     assert!(!open_after_press(&mut app, GamepadButton::East));
+}
+
+/// The press that closes the screen is not also the world drop bound to the same button, nor is
+/// the default drop button pressed alongside it; the next press drops one item.
+#[test]
+fn closing_with_the_controller_does_not_drop_the_held_item() {
+    for (drop, extra) in [(1, None), (12, Some(GamepadButton::DPadDown))] {
+        let (mut app, _) = ordered::personal_app(2);
+        let mut menu = menu();
+        let row = BindingId::Drop.row(true).unwrap();
+        assert!(remap_control(
+            &mut menu,
+            row,
+            PhysicalControl::GamepadButton(drop)
+        ));
+        app.insert_resource(menu).add_systems(
+            Update,
+            drive_world_inventory_keys.after(drive_inventory_ui_actions),
+        );
+        app.world_mut()
+            .resource_mut::<client_state::PlayerRuntime>()
+            .facts
+            .publish_player_game_mode(protocol::PlayerGameMode::Survival);
+        let held = |app: &App| {
+            let player = app.world().resource::<client_state::PlayerRuntime>();
+            let stack = player.inventory.ledger().displayed_stack(0);
+            stack.map(|stack| stack.count)
+        };
+        if let Some(button) = extra {
+            let mut pad = Gamepad::default();
+            pad.digital_mut().press(button);
+            app.world_mut().spawn(pad);
+        }
+        assert!(!open_after_press(&mut app, GamepadButton::East));
+        assert_eq!(held(&app), Some(2), "{drop}");
+        app.update();
+        assert_eq!(held(&app), Some(2), "{drop}");
+
+        assert!(!open_after_press(
+            &mut app,
+            extra.unwrap_or(GamepadButton::East)
+        ));
+        assert_eq!(held(&app), Some(1), "{drop}");
+    }
 }

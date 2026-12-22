@@ -252,7 +252,7 @@ pub(crate) fn inventory_consumes_key(
 )]
 pub(crate) fn drive_chat_keyboard_input(
     mut player_runtime: bevy::prelude::ResMut<client_state::PlayerRuntime>,
-    gamepads: Query<&Gamepad>,
+    mut gamepads: Query<&mut Gamepad>,
     mut keyboard_messages: MessageReader<KeyboardInput>,
     time: Res<Time<Real>>,
     window: Single<(&Window, &mut CursorOptions), With<PrimaryWindow>>,
@@ -470,12 +470,13 @@ pub(crate) fn drive_chat_keyboard_input(
         mouse_buttons.clear_just_pressed(button);
     }
     // `drive_chat_ui_actions` already gave chat its controller buttons this frame.
-    let controller_cancelled = menu_cancel::controller_cancel_pressed(menu.as_deref(), &gamepads)
-        && inventory::handle_menu_cancel(
-            &mut player_runtime,
-            &mut runtime,
-            presentation.as_deref().map(|view| &view.0),
-        );
+    let controller_cancelled = menu_cancel::cancel_container_from_controller(
+        &mut gamepads,
+        menu.as_deref(),
+        &mut player_runtime,
+        &mut runtime,
+        presentation.as_deref().map(|view| &view.0),
+    );
     if controller_cancelled {
         dismissed |= !runtime.ui_focused(&player_runtime);
         inventory_ownership_changed = true;
@@ -485,7 +486,11 @@ pub(crate) fn drive_chat_keyboard_input(
         && !mod_text
     {
         if (mouse_bindings && binding_mouse(menu.as_deref(), BindingId::Inventory, &mouse_buttons))
-            || binding_gamepad(menu.as_deref(), BindingId::Inventory, &gamepads)
+            || binding_gamepad(
+                menu.as_deref(),
+                BindingId::Inventory,
+                &gamepads.as_readonly(),
+            )
         {
             runtime.toggle_inventory(
                 &mut player_runtime,
@@ -496,7 +501,7 @@ pub(crate) fn drive_chat_keyboard_input(
             consumed_gameplay = true;
         } else if !runtime.inventory_open()
             && ((mouse_bindings && binding_mouse(menu.as_deref(), BindingId::Chat, &mouse_buttons))
-                || binding_gamepad(menu.as_deref(), BindingId::Chat, &gamepads))
+                || binding_gamepad(menu.as_deref(), BindingId::Chat, &gamepads.as_readonly()))
         {
             runtime.open_chat(&mut player_runtime);
             consumed_gameplay = true;

@@ -28,13 +28,25 @@ pub(super) fn cancel_screen(
     }
 }
 
-/// Whether a controller freshly pressed its cancel button, honouring the A/B swap setting.
-pub(super) fn controller_cancel_pressed(
+/// Cancels the open container when a controller freshly pressed its cancel button, honouring the
+/// A/B swap setting. Every pad's edges this frame end with it, so no gameplay action bound to one
+/// also runs once the container is closed.
+pub(super) fn cancel_container_from_controller(
+    pads: &mut Query<&mut Gamepad>,
     menu: Option<&MenuRuntime>,
-    pads: &Query<&Gamepad>,
+    player: &mut player_state::PlayerState,
+    runtime: &mut UiRuntime,
+    presentation: Option<&UiPresentationRuntime>,
 ) -> bool {
     let button = menu.map_or(GamepadButton::East, |menu| {
         gamepad_button(&menu.settings_snapshot().0, GamepadButton::East)
     });
-    pads.iter().any(|pad| pad.just_pressed(button))
+    let cancelled = pads.iter().any(|pad| pad.just_pressed(button))
+        && inventory::handle_menu_cancel(player, runtime, presentation);
+    if cancelled {
+        for mut pad in pads.iter_mut() {
+            pad.digital_mut().clear();
+        }
+    }
+    cancelled
 }
