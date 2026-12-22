@@ -170,7 +170,9 @@ fn mode_flags(sample: &PhysicsMovementSample, previous: HeldInput) -> PlayerInpu
             flags |= PlayerInputFlags::PADDLING_RIGHT;
         }
     }
-    if current == Flying {
+    // Keyboard, mouse and gamepad flight only reports WantUp and WantDown.
+    // Reporting these for touch is provisional.
+    if current == Flying && sample.input_mode == protocol::PlayerInputMode::Touch {
         if sample.jumping {
             flags |= PlayerInputFlags::ASCEND;
         }

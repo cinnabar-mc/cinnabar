@@ -265,7 +265,7 @@ fn flight_start_ascend_and_stop_edges_follow_the_simulated_mode() {
     assert_eq!(start.processed.mode, MovementMode::Flying);
     let start_flags = input_flags(&start, HeldInput::default());
     assert!(has(start_flags, PlayerInputFlags::START_FLYING));
-    assert!(has(start_flags, PlayerInputFlags::ASCEND));
+    assert!(has(start_flags, PlayerInputFlags::WANT_UP));
 
     let cruise = step(&mut physics, hold_jump, can_fly, &world);
     assert_eq!(cruise.processed.mode, MovementMode::Flying);
@@ -315,6 +315,8 @@ fn keyboard_vertical_intents_reach_server_flight_controls() {
         assert_eq!(server_vertical_controls, expected);
         assert_eq!(has(flags, PlayerInputFlags::WANT_UP), jumping);
         assert_eq!(has(flags, PlayerInputFlags::WANT_DOWN), sneaking);
+        assert!(!has(flags, PlayerInputFlags::ASCEND));
+        assert!(!has(flags, PlayerInputFlags::DESCEND));
         let released = step(
             &mut physics,
             MovementInput::default(),
