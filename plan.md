@@ -799,8 +799,8 @@ Snapped corrections and teleports keep the local input tick when the server stam
 unretained or ahead; acceptance on servers that stamp their own clock is outstanding.
 Teleports land live without replaying. Within 16 blocks they keep retained history for later
 rewinds; farther ones and Reset moves with a retained stamp clear it. A correction of the newest tick takes effect
-one tick later; frames that complete two ticks at once settle it a tick late, which is
-incomplete. Normal and Rotation moves leave their offset as velocity.
+one tick later, after that tick's input is sent as sampled. Normal and Rotation moves leave
+their offset as velocity.
 A Normal-mode local `MovePlayer` with resident target terrain eases position and rotation over three ticks,
 including correction replay, preserving the packet's position precision. Vehicle IDs resolve at each
 packet's ordered commit: unknown IDs take this path; resolved vehicles keep the correction path.

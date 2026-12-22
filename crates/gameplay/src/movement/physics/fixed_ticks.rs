@@ -9,6 +9,18 @@ impl LocalPhysicsController {
         whole_ticks(self.accumulated_seconds + elapsed.as_secs_f64())
     }
 
+    /// Shortest frame that completes the next fixed tick.
+    pub(in crate::movement) fn time_to_next_tick(&self) -> Duration {
+        let remaining = (LOCAL_PHYSICS_TICK_SECONDS - self.accumulated_seconds).max(0.0);
+        let elapsed = Duration::from_secs_f64(remaining);
+        if whole_ticks(self.accumulated_seconds + elapsed.as_secs_f64()) == 0 {
+            // Rounding to whole nanoseconds can fall just short of the boundary.
+            elapsed + Duration::from_nanos(1)
+        } else {
+            elapsed
+        }
+    }
+
     /// Time already accrued toward the next tick while prediction runs.
     pub(in crate::movement) fn tick_clock(&self) -> Option<TickClock> {
         self.state.is_some().then_some(TickClock {

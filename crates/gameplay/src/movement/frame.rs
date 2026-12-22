@@ -37,6 +37,7 @@ pub fn frame_simulates_tick(
 }
 
 /// Immutable input and modifier facts sampled at the existing physics phase.
+#[derive(Clone)]
 pub struct PhysicsFrameInput {
     pub delta: Duration,
     pub now: Duration,
@@ -67,6 +68,30 @@ pub struct PhysicsFrameInput {
     pub facts: LocalMovementFacts,
     pub item_use_modifier: Option<f64>,
     pub hold: Option<PhysicsFrameHold>,
+}
+
+impl PhysicsFrameInput {
+    /// Splits the frame after `first`; button edges stay with the part they arrived in.
+    fn split_at(self, first: Duration) -> (Self, Self) {
+        let after = |phase: ActionPhase| ActionPhase {
+            held: phase.held,
+            ..ActionPhase::default()
+        };
+        let rest = Self {
+            delta: self.delta.saturating_sub(first),
+            jump: after(self.jump),
+            sprint: after(self.sprint),
+            sneak: after(self.sneak),
+            fly_up_slow: after(self.fly_up_slow),
+            fly_down_slow: after(self.fly_down_slow),
+            ..self.clone()
+        };
+        let first = Self {
+            delta: first,
+            ..self
+        };
+        (first, rest)
+    }
 }
 
 /// Loading freezes movement; spawn search also suppresses wire input.
@@ -325,6 +350,48 @@ impl LocomotionState {
     /// Runs each fixed tick and admits its sample before any interaction producers run.
     pub fn advance(
         &mut self,
+        mut frame: PhysicsFrameInput,
+        physics: &mut LocalPhysicsController,
+        movement_ticker: &mut MovementTicker,
+        movement_effects: &mut LocalMovementEffectTimeline,
+        movement_speed: &mut LocalMovementSpeedAuthority,
+        world: &impl sim::CollisionWorld,
+    ) -> bool {
+        movement_effects.begin_frame();
+        frame.delta = frame.delta.min(MAX_FRAME_ELAPSED);
+        // A held correction settles between the next tick and the one after it, even when a
+        // slow frame completes both.
+        if frame.hold.is_none()
+            && physics.holds_current_correction()
+            && physics.ticks_due(frame.delta) > 1
+        {
+            let (first, rest) = frame.split_at(physics.time_to_next_tick());
+            if !self.advance_span(
+                first,
+                physics,
+                movement_ticker,
+                movement_effects,
+                movement_speed,
+                world,
+            ) {
+                return false;
+            }
+            movement_effects.frame_remainder = None;
+            frame = rest;
+        }
+        self.advance_span(
+            frame,
+            physics,
+            movement_ticker,
+            movement_effects,
+            movement_speed,
+            world,
+        )
+    }
+
+    /// Runs the ticks due in one uninterrupted part of a frame.
+    fn advance_span(
+        &mut self,
         frame: PhysicsFrameInput,
         physics: &mut LocalPhysicsController,
         movement_ticker: &mut MovementTicker,
@@ -332,13 +399,19 @@ impl LocomotionState {
         movement_speed: &mut LocalMovementSpeedAuthority,
         world: &impl sim::CollisionWorld,
     ) -> bool {
-        if frame.hold.is_none() && physics.ticks_due(frame.delta.min(MAX_FRAME_ELAPSED)) > 0 {
+        if frame.hold.is_none() && physics.ticks_due(frame.delta) > 0 {
             super::settle_current_correction(movement_ticker, physics, world);
         }
         physics.publish_replayed_movement_speed(movement_speed);
         movement_ticker.settle_riptide_input(physics);
-        movement_effects.begin_frame();
         self.observe_dismount(&frame, movement_ticker.session_generation);
+        // A correction that had to snap waits for transport to give up the inputs it cancelled.
+        if frame.hold.is_none()
+            && movement_ticker.physics_is_authorized()
+            && !movement_ticker.accepting_physics_admissions()
+        {
+            return true;
+        }
         let PhysicsFrameInput {
             now,
             active,
@@ -366,7 +439,7 @@ impl LocomotionState {
             semantic_input::clamp_movement_vector(facts.input_locks.movement(raw_movement))
         };
         let head_yaw = wire_head_yaw(yaw);
-        let delta = frame.delta.min(MAX_FRAME_ELAPSED);
+        let delta = frame.delta;
         let withhold_input = frame.hold.is_some_and(|hold| hold.withhold_input);
         let has_speed_history = physics.latest_movement_speed().is_some();
         let movement_speed_attribute = if has_speed_history {

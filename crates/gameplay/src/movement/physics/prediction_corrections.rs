@@ -185,6 +185,13 @@ impl LocalPhysicsController {
         self.current_correction = Some(anchor);
     }
 
+    /// Whether a correction still waits for the tick after it to complete.
+    pub(in crate::movement) fn holds_current_correction(&self) -> bool {
+        self.current_correction
+            .zip(self.state.as_ref())
+            .is_some_and(|(anchor, state)| anchor.tick >= state.tick)
+    }
+
     /// Takes the held correction once its following tick has completed.
     pub(in crate::movement) fn take_due_correction(&mut self) -> Option<PhysicsAnchor> {
         let completed = self.state.as_ref()?.tick;

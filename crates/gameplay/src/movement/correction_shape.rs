@@ -4,6 +4,7 @@
 use protocol::PLAYER_NETWORK_OFFSET;
 use sim::CollisionWorld;
 
+use super::correction_plan::UnsentInputs;
 use super::physics::{self, LocalPhysicsController};
 use super::{
     MovementTicker, PhysicsAuthorityFault, PhysicsCorrectionMode, PhysicsCorrectionOutcome,
@@ -186,6 +187,9 @@ pub fn reconcile_prediction_correction(
 }
 
 /// Rewinds a correction held for the tick it arrived on once the following tick completed.
+///
+/// That tick was sampled before the rewind, so its packet keeps reporting the uncorrected pose
+/// even when it has not reached the socket.
 pub fn settle_current_correction(
     ticker: &mut MovementTicker,
     physics: &mut LocalPhysicsController,
@@ -201,11 +205,12 @@ pub fn settle_current_correction(
         anchor.on_ground,
         physics.sample_at(anchor.tick),
     );
-    match reconcile_physics_anchor(
+    match reconcile_anchor(
         ticker,
         physics,
         anchor,
         PhysicsCorrectionMode::ReplayIfRetained,
+        UnsentInputs::Keep,
         world,
     ) {
         Ok(outcome) => ticker.note_committed_correction_outcome(outcome),
@@ -345,6 +350,17 @@ pub fn reconcile_physics_anchor(
     mode: PhysicsCorrectionMode,
     world: &impl CollisionWorld,
 ) -> Result<PhysicsCorrectionOutcome, PhysicsAuthorityFault> {
+    reconcile_anchor(ticker, physics, anchor, mode, UnsentInputs::Rewrite, world)
+}
+
+fn reconcile_anchor(
+    ticker: &mut MovementTicker,
+    physics: &mut LocalPhysicsController,
+    anchor: PhysicsAnchor,
+    mode: PhysicsCorrectionMode,
+    inputs: UnsentInputs,
+    world: &impl CollisionWorld,
+) -> Result<PhysicsCorrectionOutcome, PhysicsAuthorityFault> {
     if !ticker.physics_is_authorized() {
         return Err(PhysicsAuthorityFault::Unauthorized);
     }
@@ -365,10 +381,11 @@ pub fn reconcile_physics_anchor(
         if matches!(mode, PhysicsCorrectionMode::ReplayIfRetained)
             && let Some(pending) = candidate_physics.rewind_before(aligned_tick)
         {
-            reconcile_timeline_rewind(
+            rewind_timeline(
                 &mut candidate_ticker,
                 &mut candidate_physics,
                 pending,
+                inputs,
                 world,
             )?;
         }
@@ -380,6 +397,7 @@ pub fn reconcile_physics_anchor(
                 .unconfirmed_riptide_release_tick()
                 .is_some_and(|tick| candidate_physics.launched_riptide_after(tick));
         if matches!(mode, PhysicsCorrectionMode::ReplayIfRetained)
+            && inputs == UnsentInputs::Rewrite
             && let Some(tick) = candidate_ticker.unconfirmed_riptide_release_tick()
         {
             candidate_physics
@@ -415,7 +433,7 @@ pub fn reconcile_physics_anchor(
         if cancelled_launch {
             candidate_physics.end_cancelled_launch_spin();
         }
-        candidate_ticker.apply_correction_plan(&plan)?;
+        candidate_ticker.apply_correction_plan(&plan, inputs)?;
         Ok((candidate_ticker, candidate_physics, plan.outcome))
     };
 
@@ -480,13 +498,24 @@ pub fn reconcile_timeline_rewind(
     tick: u64,
     world: &impl CollisionWorld,
 ) -> Result<PhysicsCorrectionOutcome, PhysicsAuthorityFault> {
+    rewind_timeline(ticker, physics, tick, UnsentInputs::Rewrite, world)
+}
+
+fn rewind_timeline(
+    ticker: &mut MovementTicker,
+    physics: &mut LocalPhysicsController,
+    tick: u64,
+    inputs: UnsentInputs,
+    world: &impl CollisionWorld,
+) -> Result<PhysicsCorrectionOutcome, PhysicsAuthorityFault> {
     if !ticker.physics_is_authorized() {
         return Err(PhysicsAuthorityFault::Unauthorized);
     }
     physics.require_timeline_rewind(tick);
     let mut candidate_physics = physics.clone();
     let mut candidate_ticker = ticker.clone();
-    if let Some(release_tick) = candidate_ticker.unconfirmed_riptide_release_tick()
+    if inputs == UnsentInputs::Rewrite
+        && let Some(release_tick) = candidate_ticker.unconfirmed_riptide_release_tick()
         && candidate_physics
             .discard_riptide_release_after(release_tick, world)
             .is_err()
@@ -518,7 +547,7 @@ pub fn reconcile_timeline_rewind(
             return Err(fault);
         }
     };
-    if let Err(fault) = candidate_ticker.apply_correction_plan(&plan) {
+    if let Err(fault) = candidate_ticker.apply_correction_plan(&plan, inputs) {
         // The replay succeeded, so vanilla's rewind happened even though the
         // queued samples could not adopt it.
         physics.prediction_sync.arm();
