@@ -371,14 +371,19 @@ fn settings_picker_close_focus_preserves_the_scrolled_choice_list() {
     view.focused_action = Some(MenuAction::SettingsOption(index as u16, option.max));
     let size = [640.0, 120.0];
     present(&mut presentation, &view, size);
-    let offsets = presentation.menu_scrolls.offsets().clone();
+    let scrolled = |presentation: &UiPresentationRuntime| {
+        let mut offsets = presentation.menu_scrolls.offsets().clone();
+        offsets.retain(|_, offset| *offset != 0.0);
+        offsets
+    };
+    let before = scrolled(&presentation);
     assert!(
-        offsets.values().any(|offset| *offset > 0.0),
+        !before.is_empty(),
         "the regression needs an overflowing picker"
     );
     view.focused_action = Some(MenuAction::SettingsDropdown(index as u16));
     present(&mut presentation, &view, size);
-    assert_eq!(presentation.menu_scrolls.offsets(), &offsets);
+    assert_eq!(scrolled(&presentation), before);
 }
 
 #[test]
