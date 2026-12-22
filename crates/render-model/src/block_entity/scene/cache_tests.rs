@@ -385,12 +385,12 @@ fn assert_cached_fragment_capacity(
         MAX_BLOCK_ENTITY_VERTICES - emitted,
         BlockEntityVertex::default(),
     );
-    assert!(fragment.matches(&submission, &fitting_prefix));
+    assert!(fragment.fits(&fitting_prefix));
     fragment.append_to(&mut fitting_prefix);
     assert_eq!(layer(&mut fitting_prefix).len(), MAX_BLOCK_ENTITY_VERTICES);
 
     assert!(
-        !fragment.matches(&submission, &fitting_prefix),
+        !fragment.fits(&fitting_prefix),
         "a moved cached fragment cannot bypass its saturated draw-layer budget"
     );
     emit(&mut fitting_prefix);
@@ -866,3 +866,6 @@ fn artwork_publication_shares_prepared_static_pixels() {
     );
     assert_eq!(scene.atlas().unwrap().texel("mob/test", 0, 0), Some([7; 4]));
 }
+
+#[path = "animated_tests.rs"]
+mod animated_tests;

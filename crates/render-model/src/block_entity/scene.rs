@@ -4,8 +4,11 @@ use std::sync::Arc;
 
 use assets::block_entity_geometry::heads::HeadModel;
 
+#[path = "scene/animated.rs"]
+mod animated;
 #[path = "scene/cache.rs"]
 mod cache;
+use animated::RebuiltLayout;
 use cache::{CachedSubmission, PreviousFragments};
 
 /// Retired arrays cover multiple draw layers and overlapping render frames.
@@ -242,8 +245,8 @@ pub struct BlockEntityScene {
     bed: Option<HeadModel>,
     chalkboards: Arc<ChalkboardModels>,
     rejected_quads: u64,
-    /// Inputs of the current frame when it holds no clock-driven kind; unchanged inputs reuse it.
-    reusable: Option<(Vec<CrackInstance>, Vec<BlockEntitySubmission>)>,
+    /// Layout of the current frame's last full rebuild, reused while only clock-driven kinds move.
+    reusable: Option<RebuiltLayout>,
     /// Static geometry in the last frame's submission order; see [`PreviousFragments`].
     cached_submissions: Vec<Option<Box<CachedSubmission>>>,
     /// An emptied fragment list kept so each rebuild reuses its allocation.
@@ -408,42 +411,46 @@ impl BlockEntityScene {
         self.frame.portal_time_seconds =
             (clock.ticks / f64::from(simulation_clock::TICKS_PER_SECOND)) as f32;
         self.frame.portal_star_rect = super::portal::star_rect(atlas);
-        // Rebuilding would emit the same vertices; keeping the revision spares the GPU upload.
-        if self.frame.dynamic_revision == text.revision()
-            && self
-                .reusable
-                .as_ref()
-                .is_some_and(|(previous_cracks, previous)| {
-                    previous_cracks.as_slice() == cracks && previous.as_slice() == submissions
-                })
-        {
-            return &self.frame;
-        }
-        if submissions
-            .iter()
-            .any(|submission| submission.kind.is_clock_driven())
-        {
-            self.reusable = None;
-        } else {
-            let (previous_cracks, previous) = self.reusable.get_or_insert_default();
-            previous_cracks.clear();
-            previous_cracks.extend_from_slice(cracks);
-            previous.clear();
-            previous.extend_from_slice(submissions);
-        }
         let builder = self
             .mesh
             .get_or_insert_with(|| MeshBuilder::new(atlas.size()));
+        if self.frame.dynamic_revision == text.revision()
+            && let Some(layout) = &self.reusable
+            && layout.matches(cracks, submissions, &self.cached_submissions)
+        {
+            // Rebuilding would emit the same vertices; keeping the revision spares the GPU upload.
+            if layout.is_static() {
+                return &self.frame;
+            }
+            builder.reset(atlas.size());
+            if self.rejected_quads == 0
+                && layout.emit_animated(builder, submissions, |builder, submission| {
+                    emit_submission(
+                        builder,
+                        atlas,
+                        (&self.heads, self.bed.as_ref(), &self.chalkboards),
+                        submission,
+                        clock,
+                    );
+                })
+            {
+                layout.publish(&mut self.frame, builder, &mut self.buffers);
+                self.frame.revision = self.frame.revision.wrapping_add(1);
+                return &self.frame;
+            }
+        }
+        let mut layout = self.reusable.take().unwrap_or_default();
+        layout.restart(cracks);
         builder.reset(atlas.size());
         let mut previous_fragments = PreviousFragments::new(std::mem::replace(
             &mut self.cached_submissions,
             std::mem::take(&mut self.spare_submissions),
         ));
-        for submission in submissions {
+        for (index, submission) in submissions.iter().enumerate() {
             let is_static = !submission.kind.is_clock_driven();
             if is_static
                 && let Some(previous) = previous_fragments.take(submission)
-                && previous.matches(submission, builder)
+                && previous.fits(builder)
             {
                 previous.append_to(builder);
                 self.cached_submissions.push(Some(previous));
@@ -473,6 +480,8 @@ impl BlockEntityScene {
                         rejected_before,
                         builder,
                     ))));
+            } else {
+                layout.record_animated(index, start, builder);
             }
         }
         self.spare_submissions = previous_fragments.into_cleared_list();
@@ -499,6 +508,7 @@ impl BlockEntityScene {
             portal_star_rect: self.frame.portal_star_rect,
             portal_time_seconds: self.frame.portal_time_seconds,
         };
+        self.reusable = Some(layout);
         &self.frame
     }
 
