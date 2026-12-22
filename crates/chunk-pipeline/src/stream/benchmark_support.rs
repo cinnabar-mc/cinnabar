@@ -77,6 +77,9 @@ pub use light_solve::{LightJobs, LightSolveFixture};
 mod mutations;
 pub use mutations::MutationBurstFixture;
 
+mod relight;
+pub use relight::RelightFixture;
+
 /// A resident grid for measuring retention discovery and retirement without worker timing.
 pub struct RetentionFixture {
     stream: WorldStream,
