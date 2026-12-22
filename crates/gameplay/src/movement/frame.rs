@@ -361,7 +361,12 @@ impl LocomotionState {
             self.input_mode = input_mode;
         }
         let input_mode = self.input_mode;
-        let movement = facts.input_locks.movement(movement);
+        // Vanilla normalizes what the locks leave, so a locked side never shortens the other axis.
+        let movement = if facts.input_locks.movement(raw_movement) == raw_movement {
+            facts.input_locks.movement(movement)
+        } else {
+            semantic_input::clamp_movement_vector(facts.input_locks.movement(raw_movement))
+        };
         let sprint_allowed = !facts.input_locks.blocks(ClientInputLock::MoveForward);
         let processed_sneak = ActionPhase {
             pressed: sneak.pressed && !facts.input_locks.blocks(ClientInputLock::Sneak),
