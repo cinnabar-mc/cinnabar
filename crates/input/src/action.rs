@@ -284,6 +284,10 @@ pub struct MovementButtons {
     pub backward: bool,
     pub left: bool,
     pub right: bool,
+    /// The D-pad's own forward-left cell, which presses neither `forward` nor `left`.
+    pub forward_left: bool,
+    /// The D-pad's own forward-right cell, which presses neither `forward` nor `right`.
+    pub forward_right: bool,
 }
 
 impl MovementButtons {
@@ -295,6 +299,18 @@ impl MovementButtons {
             Action::MoveLeft => self.left = true,
             Action::MoveRight => self.right = true,
             _ => {}
+        }
+    }
+
+    pub(crate) fn from_dpad([right, forward]: [f32; 2]) -> Self {
+        let (ahead, left, right) = (forward > 0.0, right < 0.0, right > 0.0);
+        Self {
+            forward: ahead && !left && !right,
+            backward: forward < 0.0,
+            left: left && !ahead,
+            right: right && !ahead,
+            forward_left: ahead && left,
+            forward_right: ahead && right,
         }
     }
 }

@@ -646,10 +646,19 @@ fn filtered_movement_buttons(
     buttons: semantic_input::MovementButtons,
     locks: protocol::ClientInputLocks,
 ) -> semantic_input::MovementButtons {
+    let forward_locked = locks.blocks(ClientInputLock::MoveForward);
+    let left_locked = locks.blocks(ClientInputLock::MoveLeft);
+    let right_locked = locks.blocks(ClientInputLock::MoveRight);
+    // A diagonal with one locked side presses the plain button of its other side.
+    let forward = buttons.forward
+        || (buttons.forward_left && left_locked)
+        || (buttons.forward_right && right_locked);
     semantic_input::MovementButtons {
-        forward: buttons.forward && !locks.blocks(ClientInputLock::MoveForward),
+        forward: forward && !forward_locked,
         backward: buttons.backward && !locks.blocks(ClientInputLock::MoveBackward),
-        left: buttons.left && !locks.blocks(ClientInputLock::MoveLeft),
-        right: buttons.right && !locks.blocks(ClientInputLock::MoveRight),
+        left: (buttons.left || (buttons.forward_left && forward_locked)) && !left_locked,
+        right: (buttons.right || (buttons.forward_right && forward_locked)) && !right_locked,
+        forward_left: buttons.forward_left && !forward_locked && !left_locked,
+        forward_right: buttons.forward_right && !forward_locked && !right_locked,
     }
 }

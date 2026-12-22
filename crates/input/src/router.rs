@@ -17,6 +17,7 @@ use crate::{
     axes::{
         axis_is_positive, clamp_vector, directional_axis, merged_touch_movement, mouse_axis_value,
         radial_deadzone, scale_look_axis, synthesize_directions, touch_control_strength,
+        touch_dpad_direction,
     },
 };
 
@@ -609,7 +610,13 @@ impl SemanticInputRouter {
         };
         if input_mode == InputMode::Touch && self.context == InputContext::Gameplay {
             movement = touch_movement;
-            analogue = touch_movement;
+            // The D-pad is a digital control, so its direction is not an analogue vector.
+            if let Some(direction) = touch_dpad_direction(frame) {
+                movement_buttons = MovementButtons::from_dpad(direction);
+                analogue = [0.0; 2];
+            } else {
+                analogue = touch_movement;
+            }
             synthesize_directions(
                 &mut strengths,
                 movement,

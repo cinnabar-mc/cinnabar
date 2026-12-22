@@ -31,6 +31,8 @@ pub(super) fn direction_flags(buttons: semantic_input::MovementButtons) -> Playe
         .with_mask(PlayerInputFlags::DOWN, buttons.backward)
         .with_mask(PlayerInputFlags::LEFT, buttons.left)
         .with_mask(PlayerInputFlags::RIGHT, buttons.right)
+        .with_mask(PlayerInputFlags::UP_LEFT, buttons.forward_left)
+        .with_mask(PlayerInputFlags::UP_RIGHT, buttons.forward_right)
 }
 
 /// Encodes independent input requests, raw button edges and resulting actor transitions.
@@ -71,9 +73,19 @@ pub(super) fn input_flags(sample: &PhysicsMovementSample, previous: HeldInput) -
         flags |= PlayerInputFlags::START_JUMPING;
     }
 
+    // Touch replaces its sneak control with a descend control while flying.
+    let touch_descend = sample.input_mode == protocol::PlayerInputMode::Touch
+        && sample.processed.mode == sim::MovementMode::Flying;
     flags = flags
         .with_mask(PlayerInputFlags::SNEAKING, sample.input.sneak_down)
-        .with_mask(PlayerInputFlags::SNEAK_DOWN, sample.input.sneak_down)
+        .with_mask(
+            PlayerInputFlags::SNEAK_DOWN,
+            sample.input.sneak_down && !touch_descend,
+        )
+        .with_mask(
+            PlayerInputFlags::DESCEND,
+            sample.input.sneak_down && touch_descend,
+        )
         .with_mask(PlayerInputFlags::WANT_DOWN, sample.input.sneak_down)
         .with_mask(
             PlayerInputFlags::SNEAK_TOGGLE_DOWN,
@@ -112,12 +124,12 @@ pub(super) fn input_flags(sample: &PhysicsMovementSample, previous: HeldInput) -
     flags | mode_flags(sample, previous)
 }
 
-/// Start/stop edges for each locomotion mode, plus flight's vertical intent.
+/// Start/stop edges for each locomotion mode.
 ///
 /// Flight edges follow the double-tap request alone: ability updates and ground
 /// contact change flight without one, as in vanilla.
 fn mode_flags(sample: &PhysicsMovementSample, previous: HeldInput) -> PlayerInputFlags {
-    use sim::MovementMode::{Crawling, Flying, Gliding, Swimming};
+    use sim::MovementMode::{Crawling, Gliding, Swimming};
     let mut flags = PlayerInputFlags::NONE;
     let current = sample.processed.mode;
     let previous_mode = sample.input.server_mode.unwrap_or(previous.mode);
@@ -168,16 +180,6 @@ fn mode_flags(sample: &PhysicsMovementSample, previous: HeldInput) -> PlayerInpu
         }
         if forward || sample.move_vector[0] > 0.0 {
             flags |= PlayerInputFlags::PADDLING_RIGHT;
-        }
-    }
-    // Keyboard, mouse and gamepad flight only reports WantUp and WantDown.
-    // Reporting these for touch is provisional.
-    if current == Flying && sample.input_mode == protocol::PlayerInputMode::Touch {
-        if sample.jumping {
-            flags |= PlayerInputFlags::ASCEND;
-        }
-        if sample.sneaking {
-            flags |= PlayerInputFlags::DESCEND;
         }
     }
     flags
