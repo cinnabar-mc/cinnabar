@@ -268,6 +268,7 @@ fn synthetic_light_completion(
 
 mod air_fixed_point;
 mod boundary_dominance;
+mod changed_cells;
 mod column_propagation;
 mod convergence;
 mod dependency_lifecycle;

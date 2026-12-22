@@ -8028,6 +8028,7 @@ version = "0.3.6"
 dependencies = [
  "aes",
  "crc32fast",
+ "criterion",
  "image",
  "java-resource-pack",
  "miniz_oxide",

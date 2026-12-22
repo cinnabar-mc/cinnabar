@@ -94,6 +94,13 @@ impl WorldStream {
         self.service_item_max = self.service_item_max.max(started.elapsed());
     }
 
+    /// Attributes and counts one resumable maintenance item, spending the poll's guarantee.
+    pub(super) fn finish_maintenance_item(&mut self, started: Instant) {
+        self.record_service_item(started);
+        self.maintenance_guarantee = false;
+        self.maintenance_items += 1;
+    }
+
     /// Attributes a service operation, including any nested commits, to this poll's maximum.
     pub(super) fn service_item<T>(
         &mut self,

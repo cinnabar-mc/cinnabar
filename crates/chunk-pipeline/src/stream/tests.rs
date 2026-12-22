@@ -879,6 +879,7 @@ mod column_admission;
 mod entity_occlusion;
 mod environment_admission;
 mod environment_sampling;
+mod eviction_neighbours;
 mod far_summaries;
 mod forced_remesh;
 mod full_detail;
