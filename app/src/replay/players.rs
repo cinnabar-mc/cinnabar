@@ -138,18 +138,31 @@ impl Motion {
 struct HeldSkins {
     held: Vec<(Weak<StandardSkin>, usize)>,
     bytes: usize,
+    /// Whether the last release made room.
+    freed: bool,
 }
 
 impl HeldSkins {
     /// Forgets the skins whose last sample left the window.
     fn release(&mut self) {
         self.held.retain(|(skin, _)| skin.strong_count() > 0);
-        self.bytes = self.held.iter().map(|(_, bytes)| bytes).sum();
+        let bytes = self.held.iter().map(|(_, bytes)| bytes).sum::<usize>();
+        self.freed = bytes < self.bytes;
+        self.bytes = bytes;
     }
 
-    /// Shares `skin` between samples, or `None` while the skins of the window leave it no room.
+    /// Shares `skin` between samples and with every player wearing an equal one, or `None` while
+    /// the skins of the window leave it no room.
     fn hold(&mut self, skin: &StandardSkin) -> Option<Arc<StandardSkin>> {
         let bytes = skin_bytes(skin);
+        let equal = self
+            .held
+            .iter()
+            .filter(|(_, held)| *held == bytes)
+            .find_map(|(held, _)| held.upgrade().filter(|held| **held == *skin));
+        if equal.is_some() {
+            return equal;
+        }
         if self.bytes + bytes > MAX_SKIN_BYTES {
             return None;
         }
@@ -163,6 +176,11 @@ impl HeldSkins {
 struct Tracked {
     player: u32,
     look: Arc<Look>,
+    /// The live skin of the last sample that showed the player. The recording may hold an equal
+    /// skin in other allocations, and comparing those every sample would scan their bytes.
+    live: Option<StandardSkin>,
+    /// Whether the recording had no room for `live`.
+    refused: bool,
     last_seen: Duration,
 }
 
@@ -253,6 +271,11 @@ impl PlayerCapture {
             let equipment = equipment(stream, &remote_input(stream, lifetime.runtime_id));
             frames.extend(self.follow(at, lifetime, number, motion, skin, equipment));
         }
+        for tracked in self.tracked.values_mut() {
+            if tracked.last_seen != at {
+                tracked.live = None;
+            }
+        }
         self.last = at;
         frames
     }
@@ -286,15 +309,21 @@ impl PlayerCapture {
         let tracked = self.tracked.entry(lifetime).or_insert_with(|| Tracked {
             player,
             look: Arc::default(),
+            live: None,
+            refused: false,
             last_seen: at,
         });
         tracked.last_seen = at;
-        let worn = &tracked.look.skin;
+        let previous = std::mem::replace(&mut tracked.live, skin.cloned());
         let skin = skin.and_then(|skin| {
-            if worn.as_deref() == Some(skin) {
-                return worn.clone();
+            let worn = tracked.look.skin.clone();
+            let has_new_room = tracked.refused && self.skins.freed;
+            if previous.as_ref() == Some(skin) && !has_new_room {
+                return worn;
             }
-            self.skins.hold(skin).or_else(|| worn.clone())
+            let held = self.skins.hold(skin);
+            tracked.refused = held.is_none();
+            held.or(worn)
         });
         let look = Look { skin, equipment };
         if *tracked.look != look {

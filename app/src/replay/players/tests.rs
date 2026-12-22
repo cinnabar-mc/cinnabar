@@ -153,6 +153,32 @@ fn every_vanilla_trim_is_recorded() {
     assert!(!assets::item::trim::is_vanilla("gold", "Somebody"));
 }
 
+fn list(stream: &mut WorldStream, sequence: u64, runtime_id: u64, skin: PlayerSkin) {
+    let entry = protocol::PlayerListEntry::Add {
+        uuid: u128::from(runtime_id).to_le_bytes(),
+        unique_id: -(runtime_id as i64),
+        username: "Somebody".into(),
+        verified: true,
+        xuid: "".into(),
+        skin,
+    };
+    let entries = Arc::from([entry]);
+    stream
+        .submit(
+            sequence,
+            WorldEvent::Actor(ActorEvent::PlayerList(protocol::PlayerListUpdateEvent {
+                entries,
+            })),
+        )
+        .unwrap();
+}
+
+fn take_committed(stream: &mut WorldStream) {
+    stream.take_committed_controls();
+    stream.take_committed_ui();
+    stream.take_committed_audio();
+}
+
 fn caped(shade: u8) -> PlayerSkin {
     PlayerSkin::Standard(StandardSkin {
         width: 512,
@@ -186,21 +212,7 @@ fn a_player_changing_skins_all_the_time_cannot_outgrow_a_clip() {
     const CHANGES: u8 = 60;
     let mut stream = crowd(0);
     let uuid = 10_u128.to_le_bytes();
-    stream
-        .submit(
-            1,
-            WorldEvent::Actor(ActorEvent::PlayerList(protocol::PlayerListUpdateEvent {
-                entries: Arc::from([protocol::PlayerListEntry::Add {
-                    uuid,
-                    unique_id: -10,
-                    username: "Somebody".into(),
-                    verified: true,
-                    xuid: "".into(),
-                    skin: caped(0),
-                }]),
-            })),
-        )
-        .unwrap();
+    list(&mut stream, 1, 10, caped(0));
     spawn(&mut stream, 2, 10, 0.0);
     let mut capture = PlayerCapture::default();
     let mut window = std::collections::VecDeque::new();
@@ -213,9 +225,7 @@ fn a_player_changing_skins_all_the_time_cannot_outgrow_a_clip() {
                 WorldEvent::Actor(ActorEvent::Skin { uuid, skin }),
             )
             .unwrap();
-        stream.take_committed_controls();
-        stream.take_committed_ui();
-        stream.take_committed_audio();
+        take_committed(&mut stream);
         let at = WINDOW * u32::from(change) / u32::from(CHANGES);
         window.retain(|(taken, _): &(Duration, PlayerFrame)| at - *taken <= WINDOW);
         let frame = capture.sample(&moment(&stream, at, 0.0)).remove(0);
@@ -229,10 +239,14 @@ fn a_player_changing_skins_all_the_time_cannot_outgrow_a_clip() {
 #[test]
 fn a_look_past_the_skin_budget_is_still_shared_between_samples() {
     let mut capture = PlayerCapture::default();
-    let PlayerSkin::Standard(skin) = caped(1) else {
-        unreachable!()
+    let standard = |shade| match caped(shade) {
+        PlayerSkin::Standard(skin) => skin,
+        PlayerSkin::Unavailable(_) => unreachable!(),
     };
-    let held: Vec<_> = std::iter::from_fn(|| capture.skins.hold(&skin)).collect();
+    let skin = standard(u8::MAX);
+    let held: Vec<_> = (0..u8::MAX)
+        .map_while(|shade| capture.skins.hold(&standard(shade)))
+        .collect();
     assert_eq!(held.len(), MAX_SKIN_BYTES / skin_bytes(&skin));
     let lifetime = ActorLifetimeId {
         session_id: 1,
@@ -258,4 +272,49 @@ fn a_look_past_the_skin_budget_is_still_shared_between_samples() {
     assert!(first.skin.is_none() && Arc::ptr_eq(&first, &second));
     drop(held);
     assert_eq!(follow(STEP * 2).skin.as_deref(), Some(&skin));
+}
+
+/// Every life arrives as a new copy of the same skin, as a server lists a respawned player again.
+#[test]
+fn players_respawning_in_one_skin_all_keep_it_and_share_its_memory() {
+    const PLAYERS: std::ops::Range<u64> = 10..18;
+    let mut stream = crowd(0);
+    let mut sequences = 1..;
+    let mut capture = PlayerCapture::default();
+    let mut window = std::collections::VecDeque::new();
+    for life in 0..5 {
+        for player in PLAYERS {
+            list(&mut stream, sequences.next().unwrap(), player, caped(9));
+            spawn(&mut stream, sequences.next().unwrap(), player, 0.0);
+        }
+        take_committed(&mut stream);
+        for at in [WINDOW / 6 * life, WINDOW / 6 * life + STEP] {
+            let frames = capture.sample(&moment(&stream, at, 0.0));
+            assert_eq!(frames.len(), PLAYERS.count());
+            assert!(
+                frames.iter().all(|frame| frame.look.skin.is_some()),
+                "life {life}"
+            );
+            window.extend(frames.into_iter().map(|frame| (at, frame)));
+        }
+        for player in PLAYERS {
+            let removed = protocol::ActorRemoveEvent {
+                dimension: 0,
+                unique_id: -(player as i64),
+            };
+            stream
+                .submit(
+                    sequences.next().unwrap(),
+                    WorldEvent::Actor(ActorEvent::Remove(removed)),
+                )
+                .unwrap();
+        }
+        take_committed(&mut stream);
+    }
+    let PlayerSkin::Standard(skin) = caped(9) else {
+        unreachable!()
+    };
+    assert_eq!(retained(&window), skin_bytes(&skin));
+    assert!(capture.sample(&moment(&stream, WINDOW, 0.0)).is_empty());
+    assert!(capture.tracked.values().all(|gone| gone.live.is_none()));
 }
