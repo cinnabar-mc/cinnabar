@@ -283,6 +283,17 @@ fn a_replacement_waits_for_the_next_session_and_a_policy_names_the_running_progr
     assert!(loader.revoke_sessions(|id| id == "example.old"));
     assert_eq!(live.outbound(&[1]), None);
 
+    loader.select_prepared(selected.clone(), program("example.old"));
+    let ended = loader.session_relay().unwrap();
+    ended.start(&identity(), "{}", &[1]);
+    loader.replace(selected.clone());
+    assert_eq!(ended.outbound(&[1]), Some(vec![0]));
+    let recompiled = loader.session_relay().unwrap();
+    assert_eq!(ended.outbound(&[1]), None, "the next session ends this one");
+    recompiled.start(&identity(), "{}", &[1]);
+    assert_eq!(recompiled.outbound(&[1]), Some(vec![0]));
+
+    loader.select_prepared(selected.clone(), program("example.new"));
     let joined = loader.session_relay().unwrap();
     joined.start(&identity(), "{}", &[1]);
     assert!(!loader.revoke_sessions(|id| id == "example.old"));

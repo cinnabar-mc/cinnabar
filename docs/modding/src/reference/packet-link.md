@@ -24,8 +24,9 @@ publish: func(state: list<u8>) -> bool;
 
 Replaces the state the other instance reads; unread earlier state is dropped. The
 ordinary instance publishes when its callback succeeds, and its state stays for later
-sessions, so `start` can read settings. False when the state exceeds 65536 bytes, when
-this mod is not the one handling the session's packets, or after its session ended.
+sessions, so `start` can read settings. False when the state exceeds 65536 bytes or this
+mod is not the one selected to handle packets, and for a packet instance whose session
+ended.
 
 <a id="read"></a>
 

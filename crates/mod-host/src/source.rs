@@ -44,6 +44,9 @@ enum ComponentKind {
     Invalid,
 }
 
+/// The exports that together make a component handle packets; one alone is an unrelated name.
+const PACKET_CALLBACKS: [&str; 4] = ["start", "on-batch", "tick", "stop"];
+
 /// The callbacks a component exports at its top level, read without compiling it.
 pub(crate) struct Callbacks {
     pub(crate) ordinary: bool,
@@ -56,6 +59,7 @@ impl Callbacks {
             ordinary: false,
             packets: false,
         };
+        let mut found = [false; PACKET_CALLBACKS.len()];
         let mut depth = 0usize;
         for payload in Parser::new(0).parse_all(bytes) {
             match payload {
@@ -64,13 +68,16 @@ impl Callbacks {
                 Ok(Payload::ComponentExportSection(exports)) if depth == 0 => {
                     for export in exports.into_iter().flatten() {
                         callbacks.ordinary |= export.name.0 == FRAME;
-                        callbacks.packets |= export.name.0 == "on-batch";
+                        for (found, name) in found.iter_mut().zip(PACKET_CALLBACKS) {
+                            *found |= export.name.0 == name;
+                        }
                     }
                 }
                 Ok(_) => {}
                 Err(_) => break,
             }
         }
+        callbacks.packets = found == [true; PACKET_CALLBACKS.len()];
         callbacks
     }
 
@@ -207,15 +214,30 @@ mod tests {
             .unwrap_or_default();
         grants.packets = true;
         grants.wasi = true;
-        let old_error = packet_mod::CompiledPacketMod::compile(&bytes, &grants)
-            .err()
-            .expect("old grant-based routing rejects this frame component");
-        assert!(format!("{old_error:#}").contains("link packet mod"));
+        assert!(
+            packet_mod::CompiledPacketMod::compile(&bytes, &grants).is_err(),
+            "old grant-based routing rejects this frame component"
+        );
         assert!(!is_packet_source(&bytes));
         grants.packets = false;
         grants.wasi = false;
         let host = ModHost::load_with_grants(path, grants).unwrap();
         assert!(host.is_active());
+    }
+
+    #[test]
+    fn an_unrelated_packet_callback_name_leaves_an_ordinary_component_valid() {
+        let bytes = wat::parse_str(
+            r#"(component
+                (core module $code (func (export "run")))
+                (core instance $run (instantiate $code))
+                (func (export "init") (canon lift (core func $run "run")))
+                (func (export "frame") (canon lift (core func $run "run")))
+                (func (export "on-batch") (canon lift (core func $run "run"))))"#,
+        )
+        .unwrap();
+        validate_source(&bytes).unwrap();
+        assert!(is_frame_source(&bytes) && !handles_packets(&bytes));
     }
 
     #[test]

@@ -120,6 +120,21 @@ impl PacketMods {
             self.environment_selected = true;
         }
     }
+
+    /// Prepares the developer-selected component's new file for the next session, once its
+    /// ordinary guest was replaced.
+    pub(super) fn reload_environment(&mut self, component: &Path) {
+        let selection = self
+            .environment
+            .as_ref()
+            .filter(|selection| self.environment_selected && selection.path == component);
+        let Some(selection) = selection.cloned() else {
+            return;
+        };
+        self.revision += 1;
+        self.retired.extend(self.loader.replace(selection));
+    }
+
     /// Captures revocable authority only when login was configured for complete chunk bodies.
     pub(crate) fn session_relay(
         &self,
@@ -233,6 +248,7 @@ impl PacketMods {
         }
         self.select(entries);
         if let Some(running) = self.loader.outgoing()
+            && self.environment.as_ref() != Some(&running)
             && !entries.iter().any(|entry| {
                 entry.enabled && entry.component == running.path && entry.grants == running.grants
             })
@@ -295,11 +311,13 @@ impl PacketMods {
             } else {
                 self.loader.select_prepared(selection, program)
             }
-        } else if replaced && self.environment.is_none() {
-            self.loader.replace_prepared(None)
         } else {
             self.environment_selected = self.environment.is_some();
-            self.loader.select(self.environment.clone())
+            match self.environment.clone() {
+                Some(fallback) if replaced => self.loader.replace(fallback),
+                None if replaced => self.loader.replace_prepared(None),
+                fallback => self.loader.select(fallback),
+            }
         };
         if let Some(old) = retired {
             self.retired.push(old);
@@ -340,7 +358,7 @@ impl PacketMods {
     pub(super) fn link_guests(&self, hosts: &mut client_extensions::modding::multi::ModHosts) {
         for host in hosts.iter_mut().filter(|host| host.grants().packets) {
             let link = match host.source() {
-                mod_host::Source::Component(path) => self.loader.link(path),
+                mod_host::Source::Component(path) => self.loader.link(path, host.source_digest()),
                 mod_host::Source::Package(_) => None,
             };
             host.set_packet_link(link);

@@ -1323,8 +1323,9 @@ world packet-mod {
 interface packet-link {
     /// Replaces the state the other instance reads; unread earlier state is dropped. The
     /// ordinary instance publishes when its callback succeeds, and its state stays for later
-    /// sessions, so `start` can read settings. False when the state exceeds 65536 bytes, when
-    /// this mod is not the one handling the session's packets, or after its session ended.
+    /// sessions, so `start` can read settings. False when the state exceeds 65536 bytes or this
+    /// mod is not the one selected to handle packets, and for a packet instance whose session
+    /// ended.
     publish: func(state: list<u8>) -> bool;
     /// The other instance's state if it changed since this instance last read it. The ordinary
     /// instance reads an empty list once the session's packet handling ends.
@@ -1332,7 +1333,7 @@ interface packet-link {
 }
 
 /// A clock for timed work in packet callbacks, which cannot read the ordinary `clock`.
-/// Grants: `packets`.
+/// Grants: None; elapsed time grants no game capability.
 interface packet-clock {
     /// Milliseconds since this instance started. It never goes back.
     elapsed-ms: func() -> u64;

@@ -32,6 +32,8 @@ struct Shared {
     from_packets: Slot,
     /// The packet instance that may publish; an older session's instance no longer can.
     session: u64,
+    /// Whether that instance still runs, so the ordinary instance learns once that it ended.
+    live: bool,
 }
 
 /// The exchange of one compiled program, shared by its ordinary guest and session instances.
@@ -57,16 +59,19 @@ pub(crate) struct FrameEnd {
 impl FrameEnd {
     /// Joins `link`, reading its current value again unless it is already joined.
     pub(crate) fn attach(&mut self, link: Option<Arc<PacketLink>>) {
-        let same = match (&self.link, &link) {
-            (Some(old), Some(new)) => Arc::ptr_eq(old, new),
-            (old, new) => old.is_none() && new.is_none(),
-        };
-        if !same {
+        if !self.joined(&link) {
             *self = Self {
                 link,
                 ended: self.ended || self.seen != 0,
                 ..Self::default()
             };
+        }
+    }
+
+    fn joined(&self, link: &Option<Arc<PacketLink>>) -> bool {
+        match (&self.link, link) {
+            (Some(current), Some(link)) => Arc::ptr_eq(current, link),
+            (current, link) => current.is_none() && link.is_none(),
         }
     }
 
@@ -99,9 +104,7 @@ impl FrameEnd {
 
     /// Takes a suspended callback's reads and output, unless the link changed meanwhile.
     pub(crate) fn accept(&mut self, transaction: Self) {
-        if let (Some(current), Some(link)) = (&self.link, &transaction.link)
-            && Arc::ptr_eq(current, link)
-        {
+        if self.joined(&transaction.link) {
             *self = transaction;
         }
     }
@@ -124,8 +127,8 @@ impl PacketEnd {
     /// Takes over the link from any earlier session.
     pub(super) fn open(link: &Arc<PacketLink>) -> Self {
         let mut shared = link.shared();
-        shared.session += 1;
-        shared.clear_packets();
+        shared.end_session();
+        shared.live = true;
         let session = shared.session;
         drop(shared);
         Self {
@@ -155,15 +158,15 @@ impl PacketEnd {
     pub(super) fn close(&mut self) {
         let mut shared = self.link.shared();
         if shared.session == self.session {
-            shared.session += 1;
-            shared.clear_packets();
+            shared.end_session();
         }
     }
 }
 
 impl Shared {
-    fn clear_packets(&mut self) {
-        if !self.from_packets.state.is_empty() {
+    fn end_session(&mut self) {
+        self.session += 1;
+        if std::mem::take(&mut self.live) {
             self.from_packets.replace(Arc::default());
         }
     }
@@ -195,6 +198,37 @@ mod tests {
         assert_eq!(frame.read(), Some(Vec::new()));
         assert_eq!(frame.read(), None);
         assert!(!frame.publish(vec![2]));
+    }
+
+    #[test]
+    fn a_suspended_callback_learns_only_once_that_its_link_is_gone() {
+        let link = Arc::default();
+        let (mut frame, mut packets) = (frame(&link), PacketEnd::open(&link));
+        packets.publish(vec![1]);
+        assert_eq!(frame.read(), Some(vec![1]));
+        frame.attach(None);
+        let mut suspended = frame.clone();
+        assert_eq!(suspended.read(), Some(Vec::new()));
+        frame.accept(suspended);
+        assert_eq!(frame.read(), None);
+    }
+
+    #[test]
+    fn a_session_that_published_nothing_still_ends_once() {
+        let link = Arc::default();
+        let mut frame = frame(&link);
+        for states in [&[][..], &[vec![]]] {
+            let mut packets = PacketEnd::open(&link);
+            assert_eq!(frame.read(), None);
+            for state in states {
+                assert!(packets.publish(state.clone()));
+                assert_eq!(frame.read(), Some(Vec::new()));
+            }
+            packets.close();
+            assert_eq!(frame.read(), Some(Vec::new()));
+            drop(packets);
+            assert_eq!(frame.read(), None);
+        }
     }
 
     #[test]

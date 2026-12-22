@@ -6,7 +6,7 @@
 
 A clock for timed work in packet callbacks, which cannot read the ordinary `clock`.
 
-**Grants:** `packets`.
+**Grants:** None; elapsed time grants no game capability.
 
 ## Types
 

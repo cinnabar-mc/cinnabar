@@ -1034,3 +1034,71 @@ fn removed_environment_sources_release_cached_components_and_packages() {
     assert!(component_bytes.upgrade().is_none());
     assert!(package_bytes.upgrade().is_none());
 }
+
+#[test]
+fn a_reloaded_component_handles_packets_from_the_next_join_only() {
+    const BOTH: &str = include_str!("../../../../crates/mod-host/src/packet_mod/tests/both.wat");
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("both.wasm");
+    let first = wat::parse_str(BOTH).unwrap();
+    std::fs::write(&path, &first).unwrap();
+    let grants = ModGrants {
+        packets: true,
+        ..Default::default()
+    };
+    let previous =
+        admission::prepare(&path, &first, grants.clone(), None, None, None, None).unwrap();
+    let mut changed = request(&path, previous.host.source_digest());
+    changed.source.grants = grants.clone();
+    let mut world = world(previous);
+    let mut packets = super::super::packets::PacketMods::default();
+    packets.select_environment(
+        client_extensions::modding::packet_relay::PacketModSelection {
+            path: path.clone(),
+            grants,
+        },
+    );
+    world.insert_resource(packets);
+    let join = |world: &World| {
+        let relay = world
+            .resource::<super::super::packets::PacketMods>()
+            .session_relay(false)
+            .unwrap();
+        let identity = protocol::session_wire::SessionIdentity {
+            display_name: "Steve".into(),
+            xuid: "1".into(),
+            uuid: "u".into(),
+        };
+        relay.start(&identity, "{}", &[1]);
+        relay
+    };
+    let frame = |world: &mut World| {
+        world.resource_scope(|world, mut runtime: Mut<ModRuntime>| {
+            world
+                .resource::<super::super::packets::PacketMods>()
+                .link_guests(&mut runtime.hosts);
+            let host = runtime.hosts.host_mut(0);
+            host.frame(false).unwrap();
+            host.label().map(str::to_owned)
+        })
+    };
+    let running = join(&world);
+    running.inbound(b"a");
+    assert_eq!(frame(&mut world).as_deref(), Some("a"));
+
+    let next = BOTH.replace("settingsended", "replacedended");
+    std::fs::write(&path, wat::parse_str(next).unwrap()).unwrap();
+    let update = prepare(changed, &mut WorkerState::default(), Instant::now()).unwrap();
+    assert!(apply(&mut world, update).is_some());
+    world
+        .resource_mut::<super::super::packets::PacketMods>()
+        .authorize(&[]);
+    assert_eq!(running.inbound(b"b"), Some(b"settings".to_vec()));
+    assert_eq!(frame(&mut world), None, "the two files share no state");
+
+    let joined = join(&world);
+    assert_eq!(running.inbound(b"c"), None);
+    joined.inbound(b"d");
+    assert_eq!(frame(&mut world).as_deref(), Some("d"));
+    assert_eq!(joined.inbound(b"e"), Some(b"replaced".to_vec()));
+}

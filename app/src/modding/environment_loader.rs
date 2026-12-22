@@ -293,6 +293,7 @@ fn apply(world: &mut World, update: Update) -> Option<ModHost> {
         // bounded poll retries this source with the current committed preferences.
         return Some(prepared.host);
     }
+    let replaced_source = prepared.host.source_digest() != update.previous;
     let Some(mut presentation) = world.remove_resource::<UiPresentationResource>() else {
         return Some(prepared.host);
     };
@@ -301,6 +302,12 @@ fn apply(world: &mut World, update: Update) -> Option<ModHost> {
         runtime.replace_host(index, prepared, &mut presentation)
     };
     world.insert_resource(presentation);
+    if replaced_source
+        && let mod_host::Source::Component(path) = &update.source.location
+        && let Some(mut packets) = world.get_resource_mut::<super::packets::PacketMods>()
+    {
+        packets.reload_environment(path);
+    }
     if let Some(mut cues) = world.get_resource_mut::<super::ModCueFeed>() {
         cues.0.clear();
     }

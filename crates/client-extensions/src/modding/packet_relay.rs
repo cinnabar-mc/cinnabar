@@ -52,6 +52,8 @@ struct LoaderState {
     selection: Option<PacketModSelection>,
     compiled: Option<Result<Arc<CompiledPacketMod>, String>>,
     generation: u64,
+    /// Identifies the latest program request, so a superseded compilation is discarded.
+    compilation: u64,
     authority: Arc<AtomicBool>,
     outgoing: Option<Outgoing>,
 }
@@ -68,6 +70,27 @@ impl LoaderState {
         self.outgoing = None;
         self.authority.store(false, Ordering::Release);
         self.authority = Arc::new(AtomicBool::new(self.selection.is_some()));
+    }
+
+    /// Changes what the next session runs while the started sessions keep their program.
+    fn hand_over(
+        &mut self,
+        selection: Option<PacketModSelection>,
+        compiled: Option<Arc<CompiledPacketMod>>,
+    ) -> Option<Arc<CompiledPacketMod>> {
+        self.compilation += 1;
+        let replaced = std::mem::replace(&mut self.selection, selection);
+        let retired = std::mem::replace(&mut self.compiled, compiled.map(Ok)).and_then(Result::ok);
+        if self.outgoing.is_none() {
+            self.outgoing = replaced.map(|selection| Outgoing {
+                selection,
+                id: retired
+                    .as_ref()
+                    .and_then(|program| program.id())
+                    .map(Arc::from),
+            });
+        }
+        retired
     }
 }
 
@@ -91,13 +114,20 @@ impl PacketModLoader {
         state.selection.clone_from(&selection);
         state.revoke();
         state.generation += 1;
+        state.compilation += 1;
         let retired = state.compiled.take().and_then(Result::ok);
         self.inner.ready.notify_all();
         let Some(selection) = selection else {
             return retired;
         };
-        let generation = state.generation;
+        let compilation = state.compilation;
         drop(state);
+        self.compile(selection, compilation);
+        retired
+    }
+
+    /// Compiles `selection` on a background thread and keeps the result unless superseded.
+    fn compile(&self, selection: PacketModSelection, compilation: u64) {
         let loader = self.clone();
         let compile = move || {
             let result = CompiledPacketMod::load(&selection.path, &selection.grants)
@@ -111,7 +141,7 @@ impl PacketModLoader {
                 );
             }
             let mut state = loader.state();
-            if state.generation == generation {
+            if state.compilation == compilation {
                 state.compiled = Some(result);
                 loader.inner.ready.notify_all();
             }
@@ -122,13 +152,14 @@ impl PacketModLoader {
         {
             tracing::warn!(%error, "packet mod compile thread unavailable");
         }
-        retired
     }
 
     /// A relay for one new session, or `None` when no packet mod is selected.
     pub fn session_relay(&self) -> Option<Arc<dyn PacketRelay>> {
         let mut state = self.state();
-        state.outgoing = None;
+        if state.outgoing.is_some() {
+            self.end_sessions(&mut state);
+        }
         state.selection.as_ref()?;
         let relay =
             PacketModRelay::spawn(self.clone(), state.generation, Arc::clone(&state.authority));
@@ -156,6 +187,7 @@ impl PacketModLoader {
         state.selection = Some(selection);
         state.revoke();
         state.generation += 1;
+        state.compilation += 1;
         let retired = state.compiled.replace(Ok(compiled)).and_then(Result::ok);
         self.inner.ready.notify_all();
         retired
@@ -168,20 +200,20 @@ impl PacketModLoader {
         &self,
         next: Option<(PacketModSelection, Arc<CompiledPacketMod>)>,
     ) -> Option<Arc<CompiledPacketMod>> {
-        let mut state = self.state();
         let (selection, compiled) = next.unzip();
-        let replaced = std::mem::replace(&mut state.selection, selection);
-        let retired = std::mem::replace(&mut state.compiled, compiled.map(Ok)).and_then(Result::ok);
-        if state.outgoing.is_none() {
-            state.outgoing = replaced.map(|selection| Outgoing {
-                selection,
-                id: retired
-                    .as_ref()
-                    .and_then(|program| program.id())
-                    .map(Arc::from),
-            });
-        }
+        let retired = self.state().hand_over(selection, compiled);
         self.inner.ready.notify_all();
+        retired
+    }
+
+    /// Compiles `selection`'s current file for the next session, as [`Self::select`] does, while
+    /// the sessions already started keep the replaced program as in [`Self::replace_prepared`].
+    pub fn replace(&self, selection: PacketModSelection) -> Option<Arc<CompiledPacketMod>> {
+        let mut state = self.state();
+        let retired = state.hand_over(Some(selection.clone()), None);
+        let compilation = state.compilation;
+        drop(state);
+        self.compile(selection, compilation);
         retired
     }
 
@@ -245,15 +277,18 @@ impl PacketModLoader {
         }
     }
 
-    /// The selected program's exchange with its ordinary guest, if `path` is its component.
-    pub fn link(&self, path: &Path) -> Option<Arc<PacketLink>> {
+    /// The selected program's exchange with its ordinary guest, if both come from the same bytes
+    /// of the component at `path`.
+    pub fn link(&self, path: &Path, source: [u8; 32]) -> Option<Arc<PacketLink>> {
         let state = self.state();
         let selected = state
             .selection
             .as_ref()
             .is_some_and(|selection| selection.path == path);
         match &state.compiled {
-            Some(Ok(compiled)) if selected => Some(Arc::clone(compiled.link())),
+            Some(Ok(compiled)) if selected && compiled.source_digest() == source => {
+                Some(Arc::clone(compiled.link()))
+            }
             _ => None,
         }
     }
