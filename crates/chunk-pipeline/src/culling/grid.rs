@@ -92,6 +92,7 @@ pub(crate) struct ConnectivityGrid {
     journal: ChangeJournal,
     #[cfg(test)]
     promotion_visits: usize,
+    /// Overflow keys inspected by growth decisions.
     #[cfg(test)]
     growth_visits: usize,
 }
@@ -394,12 +395,6 @@ impl ConnectivityGrid {
         std::mem::take(&mut self.promotion_visits)
     }
 
-    /// Counts overflow keys inspected by growth decisions since the last test observation.
-    #[cfg(test)]
-    fn take_growth_visits(&mut self) -> usize {
-        std::mem::take(&mut self.growth_visits)
-    }
-
     /// Doubles the axis most overflow keys collide on; false when the cell budget has no room.
     fn grow(&mut self) -> bool {
         if 2 * self.xz_bits + self.y_bits >= MAX_CELL_BITS {
@@ -541,11 +536,12 @@ mod tests {
             .collect();
         for key in &keys {
             assert_eq!(grid.insert(*key, value(*key)), None);
+            assert!(grid.growth_visits <= 2 * grid.overflow.len());
         }
 
         assert_eq!(grid.dims(), (7, 5));
         assert!(grid.overflow.len() > grid.len() / 16);
-        assert!((1..2 * grid.overflow.len()).contains(&grid.take_growth_visits()));
+        assert!(grid.growth_visits > 0);
         assert_eq!(grid.len(), keys.len());
         assert!(keys.iter().all(|key| grid.get(key) == Some(value(*key))));
     }
