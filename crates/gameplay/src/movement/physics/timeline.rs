@@ -517,13 +517,12 @@ impl LocalPhysicsController {
         {
             flags.sprinting = None;
         }
-        let flags = self
-            .modes
-            .adopt_actor_flags(client_world::MovementFlagUpdate {
-                sneaking: flags.sneaking,
-                sprinting: flags.sprinting,
-                ..Default::default()
-            });
+        let flags = client_world::MovementFlagUpdate {
+            sneaking: flags.sneaking,
+            sprinting: flags.sprinting,
+            ..Default::default()
+        };
+        self.modes.adopt_actor_flags(flags);
         self.sync_pending.push(posture::ServerWrite::Controls(
             client_world::MovementFlagUpdate {
                 sprinting: if rewound { None } else { flags.sprinting },
@@ -543,9 +542,16 @@ impl LocalPhysicsController {
         if flags.sprinting.is_some() {
             self.live_posture.sprint_stamp = stamp;
         }
+        // In flight the sneak control descends, so the actor's sneak flag must not end it.
+        let sneaking = flags
+            .sneaking
+            .filter(|_| self.modes.mode() != sim::MovementMode::Flying);
+        if flags.sprinting.is_none() && sneaking.is_none() {
+            return;
+        }
         let pending = self.server_control_flags.get_or_insert_default();
         pending.sprinting = flags.sprinting.or(pending.sprinting);
-        pending.sneaking = flags.sneaking.or(pending.sneaking);
+        pending.sneaking = sneaking.or(pending.sneaking);
     }
 }
 

@@ -387,11 +387,14 @@ impl LocalPhysicsController {
                     // Accepted pose changes resize before local producers can end them.
                     // Replay them with dimensions in their original arrival order.
                     sync_state.replay_server(&frame.sync_server);
+                    let mut entry_modes = modes;
+                    posture::replay_actor_modes(&frame.sync_server, &mut entry_modes);
                     baselines.push((
                         frame.tick,
                         modes.mode(),
                         modes.pose_flags(),
                         state.spin_attack_ticks.is_some(),
+                        entry_modes.sneaking(),
                     ));
                     let environment = previous.map_or(anchor_controller.environment, |output| {
                         output.tick_result.environment
@@ -474,11 +477,12 @@ impl LocalPhysicsController {
             else {
                 return Err(PhysicsCorrectionError::NotRetained { tick: result.tick });
             };
-            if let Some((_, mode, poses, spinning)) =
+            if let Some((_, mode, poses, spinning, sneaking)) =
                 baselines.iter().find(|(tick, ..)| *tick == result.tick)
             {
                 retained.input.server_mode = Some(*mode);
                 retained.input.server_pose_flags = Some(*poses);
+                retained.input.server_sneaking = Some(*sneaking);
                 retained.input.server_spinning = Some(*spinning);
             }
             if self.history.world_at(result.tick).is_none()

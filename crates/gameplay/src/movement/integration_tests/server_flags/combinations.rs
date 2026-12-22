@@ -199,3 +199,23 @@ impl sim::CollisionWorld for LowRoof {
         )]))
     }
 }
+
+#[test]
+fn a_server_sneak_in_flight_stops_once() {
+    let (mut physics, mut ticker) = airborne();
+    let context = PhysicsSampleContext {
+        mode_intent: super::super::super::ModeIntent {
+            can_fly: true,
+            flight: client_world::game_mode_capabilities::FlightAuthority::Mutable(true),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    tick(&mut physics, &mut ticker, context);
+    physics.apply_server_movement_flags(0, flags(|flags| flags.sneaking = Some(true)));
+    for _ in 0..3 {
+        tick(&mut physics, &mut ticker, context);
+        assert_eq!(count(&ticker, PlayerInputFlags::STOP_SNEAKING), 1);
+        assert_eq!(count(&ticker, PlayerInputFlags::START_SNEAKING), 0);
+    }
+}

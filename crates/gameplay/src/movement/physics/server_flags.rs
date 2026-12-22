@@ -377,6 +377,7 @@ pub(super) fn capture_tick(
         .filter(|(tick, _)| Some(*tick) == next)
         .map_or_else(FlagCorrection::default, |(_, correction)| correction);
     input.server_mode = Some(modes.mode());
+    input.server_sneaking.get_or_insert(modes.sneaking());
     input.server_pose_flags = Some(modes.pose_flags());
     input.server_spinning = Some(state.spin_attack_ticks.is_some());
     (entry, correction, counters)
