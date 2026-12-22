@@ -407,7 +407,6 @@ fn maintain_attacks(
                         .physics
                         .as_deref()
                         .and_then(|physics| physics.network_position()),
-                    held: mining.destroying_target().map(|(position, _)| position),
                 },
                 caps,
                 input.input_mode,

@@ -28,9 +28,6 @@ pub(crate) struct DestroyPick<'a> {
     pub(crate) origin: &'a client_presentation::local_player::InteractionOriginSnapshot,
     /// Ticked position the pick is trimmed from; the ray origin without one.
     pub(crate) ticked: Option<[f32; 3]>,
-    /// Block already being destroyed: refreshing an accepted pick keeps it past the centre
-    /// distance, so a later position does not drop it.
-    pub(crate) held: Option<[i32; 3]>,
 }
 
 /// Reads the destroy facts used for this frame's block press.
@@ -69,13 +66,11 @@ pub(crate) fn observe_destroy_target(
             position_authority_generation,
         ),
     )?;
-    if pick.held != Some(observed.target.position)
-        && !block_pick_in_range(
-            observed.target.position,
-            pick.ticked.unwrap_or(observed.ray.origin),
-            observed.reach,
-        )
-    {
+    if !block_pick_in_range(
+        observed.target.position,
+        pick.ticked.unwrap_or(observed.ray.origin),
+        observed.reach,
+    ) {
         return None;
     }
     let stream = context.client_world.stream.as_ref()?;

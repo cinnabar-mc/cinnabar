@@ -125,11 +125,7 @@ pub(crate) fn press(
                 &context,
                 {
                     let (origin, ticked) = input.context.attack.block_pick();
-                    crate::survival_mining::DestroyPick {
-                        origin,
-                        ticked,
-                        held: None,
-                    }
+                    crate::survival_mining::DestroyPick { origin, ticked }
                 },
                 caps,
                 input.context.mode,
