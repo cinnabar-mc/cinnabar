@@ -39,7 +39,7 @@ What `frame` publishes appears once its callback succeeds, and stays for the nex
 
 For timed work in `tick`, `packet_clock::elapsed_ms` counts milliseconds since the instance started. Only `packet_link` and `packet_clock` work in the packet callbacks. Any other ordinary import, such as `hud` or `gameplay`, traps there and ends packet handling for that session, while the ordinary callbacks continue. An ordinary mod cannot import WASI, and keeps the ordinary component size limit.
 
-Granting `packets` or replacing the file during a session takes effect at the next join. Withdrawing the grant, disabling or removing the mod stops packet handling at once.
+Granting `packets` or replacing the file during a session takes effect at the next join. After a replacement, the new ordinary callbacks start at once, while the session's packets keep going to the old file's packet callbacks. The two share no state. Withdrawing the grant, disabling or removing the mod stops packet handling at once.
 
 ## Building one
 

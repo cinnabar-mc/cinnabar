@@ -27,6 +27,9 @@ pub(crate) struct PacketMods {
     loader: PacketModLoader,
     programs: BTreeMap<PathBuf, Prepared>,
     selected: Option<[u8; 32]>,
+    /// The selected component's file was replaced, so its running session keeps the old packet
+    /// callbacks when the next selection is made.
+    replaced: bool,
     environment: Option<PacketModSelection>,
     environment_selected: bool,
     retired: Vec<Arc<CompiledPacketMod>>,
@@ -158,7 +161,7 @@ impl PacketMods {
 
     /// Adds or removes the packet callbacks of a component whose ordinary guest is being replaced.
     /// Joining a world replaces that guest too, so an unchanged source under unchanged grants keeps
-    /// its running program. Returns the program that is no longer needed.
+    /// its program. Returns the program that is no longer needed.
     fn publish_part(
         &mut self,
         entry: &Entry,
@@ -166,6 +169,7 @@ impl PacketMods {
         program: Option<Arc<CompiledPacketMod>>,
     ) -> Option<Arc<CompiledPacketMod>> {
         let Some(program) = program else {
+            self.note_replacement(entry);
             return self.remove(&entry.component);
         };
         let unchanged = self.programs.get(&entry.component).is_some_and(|current| {
@@ -179,6 +183,19 @@ impl PacketMods {
         self.insert(entry.clone(), identity, program, true)
     }
 
+    /// Recognises a new file for the component whose packet callbacks a session may be running.
+    fn note_replacement(&mut self, entry: &Entry) {
+        let selected = self.programs.get(&entry.component).is_some_and(|current| {
+            current.part
+                && current.registration.entry.grants == entry.grants
+                && self.selected == Some(current.registration.identity)
+        });
+        self.replaced |= selected
+            || self.loader.outgoing().is_some_and(|running| {
+                running.path == entry.component && running.grants == entry.grants
+            });
+    }
+
     fn insert(
         &mut self,
         entry: Entry,
@@ -186,6 +203,7 @@ impl PacketMods {
         program: Arc<CompiledPacketMod>,
         part: bool,
     ) -> Option<Arc<CompiledPacketMod>> {
+        self.note_replacement(&entry);
         self.revision += 1;
         self.programs
             .insert(
@@ -214,6 +232,13 @@ impl PacketMods {
             }
         }
         self.select(entries);
+        if let Some(running) = self.loader.outgoing()
+            && !entries.iter().any(|entry| {
+                entry.enabled && entry.component == running.path && entry.grants == running.grants
+            })
+        {
+            self.loader.end_outgoing();
+        }
         std::mem::take(&mut self.retired)
     }
 
@@ -249,6 +274,7 @@ impl PacketMods {
                     .get(&entry.component)
                     .filter(|program| program.authorized)
             });
+        let replaced = std::mem::take(&mut self.replaced);
         let identity = selected.map(|program| program.registration.identity);
         if identity == self.selected
             && (identity.is_some() || self.environment_selected == self.environment.is_some())
@@ -259,13 +285,18 @@ impl PacketMods {
         self.selected = identity;
         let retired = if let Some(program) = selected {
             self.environment_selected = false;
-            self.loader.select_prepared(
-                PacketModSelection {
-                    path: program.registration.entry.component.clone(),
-                    grants: program.registration.entry.grants.clone(),
-                },
-                Arc::clone(&program.program),
-            )
+            let selection = PacketModSelection {
+                path: program.registration.entry.component.clone(),
+                grants: program.registration.entry.grants.clone(),
+            };
+            let program = Arc::clone(&program.program);
+            if replaced {
+                self.loader.replace_prepared(Some((selection, program)))
+            } else {
+                self.loader.select_prepared(selection, program)
+            }
+        } else if replaced && self.environment.is_none() {
+            self.loader.replace_prepared(None)
         } else {
             self.environment_selected = self.environment.is_some();
             self.loader.select(self.environment.clone())

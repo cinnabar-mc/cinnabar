@@ -262,3 +262,40 @@ fn a_packet_mod_without_a_stable_id_cannot_be_named() {
     loader.select_prepared(selected, Arc::new(program));
     assert!(!loader.revoke_sessions(|_| true));
 }
+
+#[test]
+fn a_replacement_waits_for_the_next_session_and_a_policy_names_the_running_program() {
+    let directory = tempfile::tempdir().unwrap();
+    let selected = selection(guest(directory.path()));
+    let program = |id: &str| {
+        let program = CompiledPacketMod::load(&selected.path, &selected.grants).unwrap();
+        Arc::new(program.with_signed_id(Some(id.into())))
+    };
+    let next = |id| Some((selected.clone(), program(id)));
+    let loader = PacketModLoader::default();
+    loader.select_prepared(selected.clone(), program("example.old"));
+    let live = loader.session_relay().unwrap();
+    live.start(&identity(), "{}", &[1]);
+    loader.replace_prepared(next("example.new"));
+    assert_eq!(live.outbound(&[1]), Some(vec![0]));
+    assert!(!loader.revoke_sessions(|id| id == "example.new"));
+    assert_eq!(live.outbound(&[1]), Some(vec![0]));
+    assert!(loader.revoke_sessions(|id| id == "example.old"));
+    assert_eq!(live.outbound(&[1]), None);
+
+    let joined = loader.session_relay().unwrap();
+    joined.start(&identity(), "{}", &[1]);
+    assert!(!loader.revoke_sessions(|id| id == "example.old"));
+    assert_eq!(joined.outbound(&[1]), Some(vec![0]));
+    loader.replace_prepared(None);
+    assert_eq!(joined.outbound(&[1]), Some(vec![0]));
+    assert!(loader.session_relay().is_none());
+
+    loader.select_prepared(selected.clone(), program("example.old"));
+    let joining = loader.session_relay().unwrap();
+    loader.replace_prepared(next("example.new"));
+    joining.start(&identity(), "{}", &[1]);
+    assert_eq!(joining.outbound(&[1]), Some(vec![0]));
+    assert!(loader.revoke_sessions(|id| id == "example.new"));
+    assert_eq!(joining.outbound(&[1]), None);
+}

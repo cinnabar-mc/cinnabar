@@ -53,6 +53,22 @@ struct LoaderState {
     compiled: Option<Result<Arc<CompiledPacketMod>, String>>,
     generation: u64,
     authority: Arc<AtomicBool>,
+    outgoing: Option<Outgoing>,
+}
+
+/// A replaced program that the sessions already started keep running until the next join.
+struct Outgoing {
+    selection: PacketModSelection,
+    id: Option<Arc<str>>,
+}
+
+impl LoaderState {
+    /// Stops the sessions already handed a relay; later ones start under a fresh authority.
+    fn revoke(&mut self) {
+        self.outgoing = None;
+        self.authority.store(false, Ordering::Release);
+        self.authority = Arc::new(AtomicBool::new(self.selection.is_some()));
+    }
 }
 
 impl PacketModLoader {
@@ -72,10 +88,9 @@ impl PacketModLoader {
         if state.selection == selection {
             return None;
         }
-        state.authority.store(false, Ordering::Release);
-        state.authority = Arc::new(AtomicBool::new(selection.is_some()));
-        state.generation += 1;
         state.selection.clone_from(&selection);
+        state.revoke();
+        state.generation += 1;
         let retired = state.compiled.take().and_then(Result::ok);
         self.inner.ready.notify_all();
         let Some(selection) = selection else {
@@ -112,7 +127,8 @@ impl PacketModLoader {
 
     /// A relay for one new session, or `None` when no packet mod is selected.
     pub fn session_relay(&self) -> Option<Arc<dyn PacketRelay>> {
-        let state = self.state();
+        let mut state = self.state();
+        state.outgoing = None;
         state.selection.as_ref()?;
         let relay =
             PacketModRelay::spawn(self.clone(), state.generation, Arc::clone(&state.authority));
@@ -137,28 +153,73 @@ impl PacketModLoader {
         compiled: Arc<CompiledPacketMod>,
     ) -> Option<Arc<CompiledPacketMod>> {
         let mut state = self.state();
-        state.authority.store(false, Ordering::Release);
-        state.authority = Arc::new(AtomicBool::new(true));
-        state.generation += 1;
         state.selection = Some(selection);
+        state.revoke();
+        state.generation += 1;
         let retired = state.compiled.replace(Ok(compiled)).and_then(Result::ok);
         self.inner.ready.notify_all();
         retired
     }
 
+    /// Publishes what the next session runs, as [`Self::select_prepared`] does, while the sessions
+    /// already started keep the replaced program until they end or [`Self::end_outgoing`] stops
+    /// them.
+    pub fn replace_prepared(
+        &self,
+        next: Option<(PacketModSelection, Arc<CompiledPacketMod>)>,
+    ) -> Option<Arc<CompiledPacketMod>> {
+        let mut state = self.state();
+        let (selection, compiled) = next.unzip();
+        let replaced = std::mem::replace(&mut state.selection, selection);
+        let retired = std::mem::replace(&mut state.compiled, compiled.map(Ok)).and_then(Result::ok);
+        if state.outgoing.is_none() {
+            state.outgoing = replaced.map(|selection| Outgoing {
+                selection,
+                id: retired
+                    .as_ref()
+                    .and_then(|program| program.id())
+                    .map(Arc::from),
+            });
+        }
+        self.inner.ready.notify_all();
+        retired
+    }
+
+    /// The source and grants of the replaced program that started sessions still run.
+    pub fn outgoing(&self) -> Option<PacketModSelection> {
+        let state = self.state();
+        let outgoing = state.outgoing.as_ref()?;
+        Some(outgoing.selection.clone())
+    }
+
+    /// Stops the sessions that still run a replaced program.
+    pub fn end_outgoing(&self) {
+        let mut state = self.state();
+        if state.outgoing.is_some() {
+            self.end_sessions(&mut state);
+        }
+    }
+
     /// Stops the mod in the sessions already handed a relay when `disabled` names its ID; their
     /// packets pass through unchanged from then on. The selection, its grants and its compiled
-    /// code stay for the next session. Returns whether the selected mod was named.
+    /// code stay for the next session. Returns whether those sessions' mod was named.
     pub fn revoke_sessions(&self, disabled: impl FnOnce(&str) -> bool) -> bool {
         let mut state = self.state();
-        let Some(Ok(compiled)) = &state.compiled else {
-            return false;
+        let id = match (&state.outgoing, &state.compiled) {
+            (Some(outgoing), _) => outgoing.id.as_deref(),
+            (None, Some(Ok(compiled))) => compiled.id(),
+            _ => None,
         };
-        if !compiled.id().is_some_and(disabled) {
+        if !id.is_some_and(disabled) {
             return false;
         }
-        state.authority.store(false, Ordering::Release);
-        state.authority = Arc::new(AtomicBool::new(true));
+        self.end_sessions(&mut state);
+        true
+    }
+
+    /// Revokes the sessions already started, with their native frames and panel.
+    fn end_sessions(&self, state: &mut LoaderState) {
+        state.revoke();
         let frames = std::mem::take(
             &mut *self
                 .inner
@@ -182,7 +243,6 @@ impl PacketModLoader {
                 panel.deactivate();
             }
         }
-        true
     }
 
     /// The selected program's exchange with its ordinary guest, if `path` is its component.
@@ -201,7 +261,7 @@ impl PacketModLoader {
     /// Waits up to `wait` for the selected packet mod's compiled code.
     fn compiled(&self, wait: Duration, generation: u64) -> Option<Arc<CompiledPacketMod>> {
         let state = self.state();
-        let (state, _) = self
+        let (mut state, _) = self
             .inner
             .ready
             .wait_timeout_while(state, wait, |state| {
@@ -213,10 +273,12 @@ impl PacketModLoader {
         if state.generation != generation {
             return None;
         }
-        match &state.compiled {
-            Some(Ok(compiled)) => Some(Arc::clone(compiled)),
-            _ => None,
-        }
+        let compiled = match &state.compiled {
+            Some(Ok(compiled)) => Arc::clone(compiled),
+            _ => return None,
+        };
+        state.outgoing = None;
+        Some(compiled)
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, LoaderState> {
