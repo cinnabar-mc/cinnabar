@@ -1,5 +1,6 @@
 use crate::chunk::*;
-use std::{collections::hash_map::Entry, ops::Deref};
+use bevy::platform::collections::{HashMap as FastHashMap, hash_map::Entry};
+use std::ops::Deref;
 
 /// The arena's resident allocations, read as a map by entity. Every change goes through this
 /// type, which keeps the count of allocations per section in step.
@@ -7,7 +8,7 @@ use std::{collections::hash_map::Entry, ops::Deref};
 pub(in crate::chunk) struct ResidentAllocations {
     by_entity: HashMap<Entity, ArenaAllocation>,
     /// Counts, since an entity and its replacement can hold the same section together.
-    per_section: HashMap<SubChunkKey, u32>,
+    per_section: FastHashMap<SubChunkKey, u32>,
 }
 
 impl ResidentAllocations {
