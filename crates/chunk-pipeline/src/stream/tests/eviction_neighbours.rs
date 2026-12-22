@@ -224,3 +224,68 @@ fn a_column_the_server_republishes_mid_pass_is_marked() {
     );
     assert_survivors_marked(&stream, &dependents, "republished");
 }
+
+/// Kept columns are marked over several polls. A teleport, an unload or a scope update that lands
+/// in between loses none of them, and the scope update commits only after the last.
+#[test]
+fn interrupting_the_marking_of_kept_neighbours_loses_none() {
+    const FAR: [i32; 3] = [16_000, 0, 16_000];
+    type Interruption = fn(&mut WorldStream);
+    let interruptions: [(&str, Interruption); 3] = [
+        ("teleport", |stream| {
+            let destination = block_position([-1, 1]);
+            stream.provisionally_rebase_for_local_teleport(destination);
+            assert_ne!(stream.publisher.center, Some(FAR));
+            assert!(stream.retain_local(destination));
+        }),
+        ("unload", |stream| {
+            let unloaded = *stream.unmarked_neighbours.last().unwrap();
+            stream.evict_column(unloaded);
+            assert!(!stream.unmarked_neighbours.contains(&unloaded));
+        }),
+        ("scope update", |stream| {
+            let update = PublisherUpdateEvent {
+                center: [0; 3],
+                radius_blocks: 32,
+            };
+            stream
+                .submit(2, WorldEvent::PublisherUpdate(update))
+                .unwrap();
+            while stream.retention_due {
+                assert_eq!(stream.publisher.center, Some(FAR));
+                stream.poll_deadline = Some(Instant::now());
+                stream.maintenance_guarantee = true;
+                stream.apply_ready();
+            }
+            assert_eq!(stream.publisher.center, Some([0; 3]));
+        }),
+    ];
+    for (name, interrupt) in interruptions {
+        let mut stream = settled_view();
+        let dependents = dependents(&stream);
+        stream.between_frames_service = true;
+        stream.publisher.center = Some(FAR);
+        stream.publisher.radius_chunks = Some(1);
+        assert!(stream.retain_local(block_position([20, 0])));
+        while stream.unmarked_neighbours.len() < 4 {
+            retire_one_item(&mut stream);
+        }
+        let deferred = stream.unmarked_neighbours.len();
+        assert!(stream.retain_local(block_position([0, 0])));
+        while stream.unmarked_neighbours.len() == deferred {
+            retire_one_item(&mut stream);
+        }
+        let unmarked = stream.unmarked_neighbours.clone();
+        assert_eq!(unmarked.len(), deferred - 1);
+
+        interrupt(&mut stream);
+        finish_retention(&mut stream);
+        assert!(
+            unmarked
+                .iter()
+                .any(|column| stream.resident.column(*column).next().is_some()),
+            "{name}"
+        );
+        assert_survivors_marked(&stream, &dependents, name);
+    }
+}
