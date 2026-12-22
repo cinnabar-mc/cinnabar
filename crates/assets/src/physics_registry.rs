@@ -43,6 +43,7 @@ pub enum SurfaceResponse {
     BubbleUp = 5,
     BubbleDown = 6,
     Geyser = 7,
+    Carpet = 8,
 }
 
 impl SurfaceResponse {
@@ -56,6 +57,7 @@ impl SurfaceResponse {
             5 => Ok(Self::BubbleUp),
             6 => Ok(Self::BubbleDown),
             7 => Ok(Self::Geyser),
+            8 => Ok(Self::Carpet),
             _ => invalid(format!("unknown surface response {value}")),
         }
     }

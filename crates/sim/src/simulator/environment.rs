@@ -177,7 +177,7 @@ pub(super) fn sample(
     let mut friction = DEFAULT_SURFACE_FRICTION;
     let mut stuck = None;
     let mut friction_surface = SurfaceResponse::None;
-    let (mut feet_honey, mut support_honey) = (false, false);
+    let (mut feet_honey, mut feet_carpet, mut support_honey) = (false, false, false);
     for block in blocks {
         let sample = world.block_physics(block)?;
         cells.push((block, CachedPhysics::from_sample(&sample)));
@@ -198,6 +198,8 @@ pub(super) fn sample(
         }
         let honey = sample.primary().surface_response == SurfaceResponse::Honey;
         feet_honey |= block == feet && honey;
+        feet_carpet |=
+            block == feet && sample.primary().surface_response == SurfaceResponse::Carpet;
         support_honey |= block == support && honey;
         if block == support {
             let response = active_surface_response(sample.primary(), player, block);
@@ -270,8 +272,8 @@ pub(super) fn sample(
         cells,
         stuck,
         friction_surface,
-        // Integer-aligned feet also read the block below the feet cell.
-        honey_jump: feet_honey || (feet_aligned && support_honey),
+        // Integer-aligned feet and carpets also read the block below the feet cell.
+        honey_jump: feet_honey || ((feet_aligned || feet_carpet) && support_honey),
     })
 }
 
@@ -380,15 +382,16 @@ fn active_surface_response(
     player: Aabb,
     block: [i32; 3],
 ) -> SurfaceResponse {
-    if matches!(
-        facts.surface_response,
+    match facts.surface_response {
         SurfaceResponse::BubbleUp | SurfaceResponse::BubbleDown
-    ) && !(facts.flags.contains(BlockPhysicsFlags::WATER)
-        && fluid_intersects(player, block, facts.fluid_height_blocks))
-    {
-        SurfaceResponse::None
-    } else {
-        facts.surface_response
+            if !(facts.flags.contains(BlockPhysicsFlags::WATER)
+                && fluid_intersects(player, block, facts.fluid_height_blocks)) =>
+        {
+            SurfaceResponse::None
+        }
+        // Carpets only redirect the jump probe.
+        SurfaceResponse::Carpet => SurfaceResponse::None,
+        response => response,
     }
 }
 

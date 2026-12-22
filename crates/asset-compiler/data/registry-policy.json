@@ -612,6 +612,21 @@
       "states": 16
     },
     {
+      "name": "minecraft:black_carpet",
+      "behavior": "Carpet",
+      "states": 1
+    },
+    {
+      "name": "minecraft:blue_carpet",
+      "behavior": "Carpet",
+      "states": 1
+    },
+    {
+      "name": "minecraft:brown_carpet",
+      "behavior": "Carpet",
+      "states": 1
+    },
+    {
       "name": "minecraft:bubble_column",
       "behavior": "Bubble",
       "states": 2
@@ -632,6 +647,11 @@
       "states": 26
     },
     {
+      "name": "minecraft:cyan_carpet",
+      "behavior": "Carpet",
+      "states": 1
+    },
+    {
       "name": "minecraft:flowing_lava",
       "behavior": "Lava",
       "states": 16
@@ -640,6 +660,16 @@
       "name": "minecraft:flowing_water",
       "behavior": "Water",
       "states": 16
+    },
+    {
+      "name": "minecraft:gray_carpet",
+      "behavior": "Carpet",
+      "states": 1
+    },
+    {
+      "name": "minecraft:green_carpet",
+      "behavior": "Carpet",
+      "states": 1
     },
     {
       "name": "minecraft:honey_block",
@@ -657,6 +687,46 @@
       "states": 16
     },
     {
+      "name": "minecraft:light_blue_carpet",
+      "behavior": "Carpet",
+      "states": 1
+    },
+    {
+      "name": "minecraft:light_gray_carpet",
+      "behavior": "Carpet",
+      "states": 1
+    },
+    {
+      "name": "minecraft:lime_carpet",
+      "behavior": "Carpet",
+      "states": 1
+    },
+    {
+      "name": "minecraft:magenta_carpet",
+      "behavior": "Carpet",
+      "states": 1
+    },
+    {
+      "name": "minecraft:moss_carpet",
+      "behavior": "Carpet",
+      "states": 1
+    },
+    {
+      "name": "minecraft:orange_carpet",
+      "behavior": "Carpet",
+      "states": 1
+    },
+    {
+      "name": "minecraft:pale_moss_carpet",
+      "behavior": "Carpet",
+      "states": 162
+    },
+    {
+      "name": "minecraft:pink_carpet",
+      "behavior": "Carpet",
+      "states": 1
+    },
+    {
       "name": "minecraft:potent_sulfur",
       "behavior": "Geyser",
       "states": 5
@@ -664,6 +734,16 @@
     {
       "name": "minecraft:powder_snow",
       "behavior": "PowderSnow",
+      "states": 1
+    },
+    {
+      "name": "minecraft:purple_carpet",
+      "behavior": "Carpet",
+      "states": 1
+    },
+    {
+      "name": "minecraft:red_carpet",
+      "behavior": "Carpet",
       "states": 1
     },
     {
@@ -710,6 +790,16 @@
       "name": "minecraft:weeping_vines",
       "behavior": "Climbable",
       "states": 26
+    },
+    {
+      "name": "minecraft:white_carpet",
+      "behavior": "Carpet",
+      "states": 1
+    },
+    {
+      "name": "minecraft:yellow_carpet",
+      "behavior": "Carpet",
+      "states": 1
     }
   ],
   "movement_census": {

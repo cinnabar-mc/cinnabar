@@ -198,6 +198,7 @@ pub(super) fn compile(
                     entry.vertical_speed_q1e8 = SCALE * 3 / 2;
                 }
                 "Scaffolding" => entry.flags |= Flags::SCAFFOLDING,
+                "Carpet" => entry.surface_response = SurfaceResponse::Carpet,
                 "Slime" => entry.surface_response = SurfaceResponse::Slime,
                 "Honey" => entry.surface_response = SurfaceResponse::Honey,
                 "InsideSlowdown" => {

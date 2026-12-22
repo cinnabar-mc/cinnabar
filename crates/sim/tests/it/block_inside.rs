@@ -199,6 +199,25 @@ fn honey_under_the_feet_scales_the_jump_power() {
     );
 }
 
+#[test]
+fn a_carpet_does_not_shield_the_jump_from_honey_below() {
+    let honey = facts(BlockPhysicsFlags::default(), SurfaceResponse::Honey);
+    for (cover, expected) in [
+        (SurfaceResponse::Carpet, 0.42_f32 * 0.6),
+        (SurfaceResponse::None, 0.42_f32),
+    ] {
+        let world = Cells::floor(1.0625)
+            .with([0, 0, 0], honey)
+            .with([0, 1, 0], facts(BlockPhysicsFlags::default(), cover));
+        let mut state = grounded(Vec3::new(0.5, 1.0625, 0.5));
+        assert_eq!(
+            tick(&world, &mut state, jump()).movement.y as f32,
+            expected,
+            "{cover:?}"
+        );
+    }
+}
+
 /// Honey the body merely touches beside it leaves the ordinary jump.
 #[test]
 fn a_honey_wall_beside_the_body_does_not_scale_the_jump() {
