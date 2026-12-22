@@ -125,8 +125,6 @@ pub(super) fn link(
         forward!("set-attack-reach", set_attack_reach, reach: Option<f32>);
         forward!("pulse-attack", pulse_attack);
         forward!("set-block-mining", set_block_mining, held: bool);
-        forward!("set-packet-delay", set_packet_delay, delay: u32);
-        forward!("read-relayed-position", read_relayed_position);
         forward!("read-camera", read_camera);
         forward!("set-camera-rig", set_camera_rig, rig: Option<gameplay::CameraRig>);
         forward!("request-command", request_command, command: String);

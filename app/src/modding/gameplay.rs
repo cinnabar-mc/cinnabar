@@ -357,13 +357,12 @@ impl GameplayContext<'_> {
     }
 
     /// Captures the facts gameplay capabilities read: the last presented camera and the use
-    /// control while gameplay owns input, and the relayed feet position, the last presented
-    /// damage shake and the player's own perspective in a connected world.
+    /// control while gameplay owns input, and the last presented damage shake and the player's
+    /// own perspective in a connected world.
     pub(super) fn facts(
         &self,
         input_owned: bool,
         camera: Option<&GlobalTransform>,
-        relayed: Option<[f32; 3]>,
         damage_shake: Option<client_presentation::camera::actor_effects::DamageShake>,
         perspective: Option<semantic_input::PerspectiveMode>,
     ) -> mod_host::GameplayFacts {
@@ -424,10 +423,6 @@ impl GameplayContext<'_> {
                     Native::ThirdPersonFront => Mod::ThirdPersonFront,
                 }
             }),
-            relayed_position: relayed
-                .map(Vec3::from_array)
-                .filter(|position| position.is_finite())
-                .map(vector),
             use_held: input_owned
                 && self
                     .input

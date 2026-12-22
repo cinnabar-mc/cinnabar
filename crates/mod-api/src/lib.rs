@@ -65,8 +65,6 @@ pub const MAX_ITEM_IDENTIFIER_BYTES: usize = 128;
 pub const MAX_CAMERA_DELTA_RADIANS: f32 = 0.25;
 /// Personal attack overrides never extend actor selection beyond this local bound.
 pub const MAX_ENTITY_REACH_BLOCKS: f32 = 6.0;
-/// Maximum opt-in delay of post-login application packets in either direction.
-pub const MAX_PACKET_DELAY_MS: u32 = 1_000;
 /// Bounded serialized personal settings.
 pub const MAX_SETTINGS_BYTES: usize = 16 * 1024;
 /// Inventory requests one player-mod callback may make.

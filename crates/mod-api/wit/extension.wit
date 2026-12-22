@@ -688,7 +688,7 @@ interface environment {
 }
 
 /// Explicit local gameplay capabilities; no raw packet access.
-/// Grants: Per operation: `players`, `terrain`, `movement`, `camera`, `interaction`, `commands` or `packet_delay`; see each function.
+/// Grants: Per operation: `players`, `terrain`, `movement`, `camera`, `interaction` or `commands`; see each function.
 interface gameplay {
     /// Three coordinates; the containing record or function specifies their units and frame.
     record vector3 { x: f32, y: f32, z: f32 }
@@ -780,14 +780,6 @@ interface gameplay {
     /// discarded on focus loss or world changes. No camera or physical input is changed.
     /// The cells change only when the server updates them; a rejected cell simply stays.
     break-blocks: func(positions: list<block-position>) -> result<_, string>;
-    /// Requires packet-delay authority; 0 drains the queue, maximum 1000 milliseconds.
-    /// Delays post-login application packets in both directions, without raw packet access.
-    /// Retained only after a successful callback; no current gameplay frame required.
-    set-packet-delay: func(delay-ms: u32) -> result<_, string>;
-    /// Requires packet-delay authority: the local feet position last relayed to the server, which
-    /// trails the presented position while packets are delayed. None outside gameplay or while no
-    /// delay is active.
-    read-relayed-position: func() -> result<option<vector3>, string>;
     /// The last rendered camera, including third-person and rig offsets. Angles are actor YXZ
     /// radians.
     record camera-pose { position: vector3, yaw: f32, pitch: f32 }

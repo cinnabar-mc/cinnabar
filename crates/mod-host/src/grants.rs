@@ -181,9 +181,6 @@ grants! {
     /// Command names this instance may request; empty denies command requests.
     #[permission("Commands", true)]
     pub commands: Vec<String>,
-    /// Allows bounded post-login packet delay through the private core endpoint.
-    #[permission("Packet delay", true)]
-    pub packet_delay: bool,
     /// Allows a package's overlay and view beside the container screens.
     #[permission("Screens", false)]
     pub screen: bool,
@@ -323,7 +320,6 @@ mod tests {
             "camera",
             "item_use",
             "interaction",
-            "packet_delay",
             "packets",
             "controls",
             "movement",

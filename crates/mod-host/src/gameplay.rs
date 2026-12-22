@@ -239,8 +239,7 @@ pub(super) fn validate_facts(facts: &GameplayFacts) -> Result<()> {
             && camera.pitch.is_finite())
             && facts
                 .damage_shake
-                .is_none_or(|shake| shake.roll.is_finite() && shake.pitch.is_finite())
-            && facts.relayed_position.as_ref().is_none_or(finite),
+                .is_none_or(|shake| shake.roll.is_finite() && shake.pitch.is_finite()),
         "invalid gameplay facts"
     );
     Ok(())
@@ -363,33 +362,6 @@ impl cinnabar::extension::gameplay::Host for State {
             ));
         }
         self.motion.pending_jump = true;
-        Ok(Ok(()))
-    }
-
-    /// The feet position the client last relayed to the server, in a connected world.
-    fn read_relayed_position(&mut self) -> Result<Result<Option<GameplayVector3>, String>> {
-        self.packet_delay_writes += 1;
-        if self.packet_delay_writes > MAX_IMPORT_WRITES {
-            bail!("packet delay import budget exhausted");
-        }
-        if !self.grants.packet_delay {
-            return Ok(Err("packet delay capability denied".into()));
-        }
-        Ok(Ok(self.gameplay_facts.relayed_position))
-    }
-
-    fn set_packet_delay(&mut self, delay_ms: u32) -> Result<Result<(), String>> {
-        self.packet_delay_writes += 1;
-        if self.packet_delay_writes > MAX_IMPORT_WRITES {
-            bail!("packet delay import budget exhausted");
-        }
-        if !self.grants.packet_delay {
-            return Ok(Err("packet delay capability denied".into()));
-        }
-        if delay_ms > mod_api::MAX_PACKET_DELAY_MS {
-            return Ok(Err("packet delay exceeds the capability limit".into()));
-        }
-        self.pending_packet_delay = Some(delay_ms);
         Ok(Ok(()))
     }
 

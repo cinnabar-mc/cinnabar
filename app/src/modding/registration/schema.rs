@@ -50,6 +50,25 @@ struct Single {
     grants: ModGrants,
 }
 
+/// Grants earlier versions wrote into every saved entry and this one no longer has.
+const RETIRED_GRANTS: [&str; 1] = ["packet_delay"];
+
+/// Keeps a list saved by an earlier version readable after a grant is removed.
+fn drop_retired_grants(saved: &mut serde_json::Value) {
+    fn clean(entry: &mut serde_json::Value) {
+        if let Some(grants) = entry
+            .get_mut("grants")
+            .and_then(|grants| grants.as_object_mut())
+        {
+            grants.retain(|name, _| !RETIRED_GRANTS.contains(&name.as_str()));
+        }
+    }
+    clean(saved);
+    if let Some(mods) = saved.get_mut("mods").and_then(|mods| mods.as_array_mut()) {
+        mods.iter_mut().for_each(clean);
+    }
+}
+
 impl Registration {
     /// Creates an empty list ready for its first Settings command.
     pub(super) fn empty() -> Self {
@@ -63,11 +82,11 @@ impl Registration {
 
     /// Decodes either supported format, normalizing the single selection without losing grants.
     pub(super) fn decode(bytes: &[u8]) -> Result<Self, String> {
-        let version = serde_json::from_slice::<serde_json::Value>(bytes)
-            .map_err(|error| error.to_string())?["version"]
-            .as_u64();
-        let mut result = if version == Some(1) {
-            let old: Single = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+        let mut saved: serde_json::Value =
+            serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+        drop_retired_grants(&mut saved);
+        let mut result = if saved["version"].as_u64() == Some(1) {
+            let old: Single = serde_json::from_value(saved).map_err(|error| error.to_string())?;
             debug_assert_eq!(old.version, 1);
             Self {
                 version: VERSION,
@@ -83,7 +102,7 @@ impl Registration {
                 }],
             }
         } else {
-            serde_json::from_slice(bytes).map_err(|error| error.to_string())?
+            serde_json::from_value(saved).map_err(|error| error.to_string())?
         };
         for entry in &mut result.mods {
             if entry.grants.has_packet_only()
