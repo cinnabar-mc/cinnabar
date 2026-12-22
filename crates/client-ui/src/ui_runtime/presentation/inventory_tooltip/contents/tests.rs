@@ -56,6 +56,7 @@ fn stack(entries: &[(&str, i16, u8, Option<&str>)]) -> NetworkItemStack {
 fn listed(identifier: &str, stack: &NetworkItemStack) -> Vec<String> {
     let mut runtime = UiRuntime::new(1);
     let input = "tile.dirt.name=Terre\n\
+        item.fireball.name=Boule de feu\n\
         potion.moveSpeed.name=Potion of Swiftness\n\
         container.shulkerboxContains=et %d de plus...\n";
     runtime.set_server_lang(assets::ServerLangOverlay::read(input.len(), |target| {
@@ -135,6 +136,12 @@ fn unknown_items_are_left_out_but_still_take_a_place() {
     assert_eq!(listed(BOX, &stack(&[unknown, dirt])), ["", "§7Terre x1"]);
     assert_eq!(listed(BOX, &stack(&[unknown; 6])), ["", "et 1 de plus..."]);
     assert!(listed(BOX, &stack(&[unknown])).is_empty());
+}
+
+#[test]
+fn a_retired_name_lists_its_current_item() {
+    let stack = stack(&[("minecraft:fireball", 0, 2, None)]);
+    assert_eq!(listed(BOX, &stack), ["§7Boule de feu x2"]);
 }
 
 #[test]

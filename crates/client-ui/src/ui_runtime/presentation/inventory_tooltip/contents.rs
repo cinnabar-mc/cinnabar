@@ -1,7 +1,7 @@
 //! Hover lines listing what a shulker box item holds.
 
 use assets::block_entity_geometry::shulker_color_from_block_name;
-use protocol::{ContainedItem, ItemStackFacts};
+use protocol::ItemStackFacts;
 
 use super::{NAME_COLOR, PlayerInventoryLedger, TooltipLine, UiRuntime, default_name};
 
@@ -20,14 +20,17 @@ pub(super) fn lines(
     }
     let contents = facts.contents();
     for (index, item) in contents.listed.iter().enumerate() {
-        let Some(item) = item.as_ref().filter(|item| is_known(ledger, item)) else {
+        let Some((item, identifier)) = item
+            .as_ref()
+            .and_then(|item| Some((item, known_identifier(ledger, &item.identifier)?)))
+        else {
             continue;
         };
         if index > 0 {
             lines.break_after_missing_first();
         }
         let name = item.custom_name.as_deref().map_or_else(
-            || default_name(runtime, &item.identifier, item.metadata),
+            || default_name(runtime, identifier, item.metadata),
             str::to_owned,
         );
         lines.push("§7", &format!("{name} x{}", item.count));
@@ -44,10 +47,14 @@ pub(super) fn lines(
     lines.0
 }
 
-/// Whether the session or the retail registry has the item.
-fn is_known(ledger: &PlayerInventoryLedger, item: &ContainedItem) -> bool {
-    ledger.item_facts().contains(&item.identifier)
-        || assets::item::names::serialization_ids(&item.identifier).is_some()
+/// The session or retail item a stored name means, following retired names to their current item.
+fn known_identifier<'a>(ledger: &PlayerInventoryLedger, stored: &'a str) -> Option<&'a str> {
+    if ledger.item_facts().contains(stored)
+        || assets::item::names::serialization_ids(stored).is_some()
+    {
+        return Some(stored);
+    }
+    assets::item::retail::canonical_identifier(stored)
 }
 
 /// Lines of one continuous text: formatting left on by an item's name carries into the next line.

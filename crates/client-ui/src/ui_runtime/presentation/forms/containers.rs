@@ -632,11 +632,14 @@ impl UiPresentationRuntime {
 }
 
 /// Tooltip lines as one `#hover_text`, each coloured by its format code.
+///
+/// Item text can hold any number of line breaks; text layout refuses more than it can wrap, which
+/// would drop the whole tooltip, so the text ends at that limit.
 pub(super) fn tooltip_text(
     lines: &[crate::ui_runtime::presentation::hud_layout::TooltipLine],
 ) -> Option<String> {
     (!lines.is_empty()).then(|| {
-        lines
+        let mut text = lines
             .iter()
             .map(|line| {
                 let rgb = [line.color[0], line.color[1], line.color[2]];
@@ -651,7 +654,11 @@ pub(super) fn tooltip_text(
                 }
             })
             .collect::<Vec<_>>()
-            .join("\n")
+            .join("\n");
+        if let Some((end, _)) = text.match_indices('\n').nth(ui::MAX_WRAP_LINES - 1) {
+            text.truncate(end);
+        }
+        text
     })
 }
 
