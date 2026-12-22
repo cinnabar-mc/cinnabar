@@ -6,6 +6,7 @@ pub mod context;
 mod death;
 pub(super) mod mode;
 mod modifiers;
+mod pause;
 use modifiers::MenuModifiers;
 pub(super) mod fields;
 mod ime;
@@ -514,19 +515,13 @@ pub fn drive_menu_input(
         // Gameplay/chat handled these messages already. In particular, do not
         // replay the Escape that opens pause as "back" on the following frame.
         *modifiers = MenuModifiers::default();
-        // An Escape held since a screen closed reaches `keys` as a fresh press on each OS repeat.
-        let (mut escape_pressed, mut escape_fresh) = (false, false);
-        for input in keyboard_messages.read() {
-            if input.key_code == KeyCode::Escape && input.state == ButtonState::Pressed {
-                escape_pressed = true;
-                escape_fresh |= !input.repeat;
-            }
-        }
         menu.hovered = None;
         menu.pointer_down = false;
-        if keys.just_pressed(KeyCode::Escape) && (escape_fresh || !escape_pressed) {
+        let ui_focused = runtime
+            .as_ref()
+            .is_some_and(|runtime| runtime.ui_focused(&player_runtime));
+        if menu.open_pause_from_input(&keys, &mut keyboard_messages, &gamepads, ui_focused) {
             modifiers.capture_pressed(&keys);
-            menu.open_pause();
             crate::physical_input::release_cursor(&mut cursor);
             keys.reset_all();
         } else if cursor.grab_mode == CursorGrabMode::None
@@ -807,6 +802,7 @@ pub fn drive_menu_input(
     {
         menu.place_caret(byte);
     }
+    menu.resume_from_start(&gamepads);
     for gamepad in &gamepads {
         if gamepad.get_just_pressed().next().is_some() {
             menu.input_mode = MenuInputMode::Gamepad;
