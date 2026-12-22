@@ -1708,6 +1708,10 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   remain incomplete.
   Equipment tooltip stats still lack native captures confirming line order, colour and the
   knockback resistance unit, and native acceptance for each equipment family.
+  Shulker box tooltips list their first five stored items and count the rest. Stored items under a
+  retired name that Bedrock still maps to a current item, or under a numeric ID, are left out as
+  unknown. The selected-item label does not list contents yet. A matched retail tooltip capture is
+  still missing.
   Actor-backed storage menus keep every cell up to an implementation bound of 1,024, not a
   verified native limit. Stack requests for cells above 255 send the low byte with the stack
   network ID, normal transactions send the full cell, and each response entry means the next cell
