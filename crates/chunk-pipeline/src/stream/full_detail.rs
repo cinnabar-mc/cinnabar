@@ -294,9 +294,7 @@ impl WorldStream {
                 }
                 return;
             }
-            self.record_service_item(started);
-            self.maintenance_guarantee = false;
-            self.maintenance_items += 1;
+            self.finish_maintenance_item(started);
             items += 1;
         }
         self.full_detail.scan = Some(scan);
