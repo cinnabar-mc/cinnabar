@@ -2,7 +2,9 @@
 
 use super::{geometry::ShaderpackGeometrySettings, plugin::LoadedShaderPack};
 use bevy::{
-    prelude::*,
+    prelude::{
+        AssetEvent, Assets, Commands, MessageReader, Query, Res, ResMut, Resource, Shader, With,
+    },
     render::{render_resource::PipelineCache, renderer::RenderDevice},
 };
 use render_scene::shaderpack::ShaderPackRendering;
@@ -105,7 +107,7 @@ pub(super) fn prepare_kernels(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::ecs::system::RunSystemOnce;
+    use bevy::{ecs::system::RunSystemOnce, prelude::*};
 
     /// Checks complete pipeline budgets, including output groups, at the device boundary.
     #[test]
