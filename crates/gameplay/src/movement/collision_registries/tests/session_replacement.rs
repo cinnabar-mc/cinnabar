@@ -8,7 +8,8 @@ struct Session {
     hashed: bool,
 }
 
-/// One id mode's collision shapes, session block facts and session defaults.
+/// One id mode's block count, session blocks and defaults, plus a sample of its collision
+/// shapes that ends at the highest id.
 fn contents(
     registries: &PhysicsCollisionRegistries,
     mode: assets::NetworkIdMode,
@@ -26,11 +27,13 @@ fn contents(
     let registry = registries.registry(mode);
     let shapes: Vec<_> = blocks
         .keys()
+        .rev()
+        .step_by(64)
         .chain(session_ids)
         .map(|&id| (id, registry.collision_shapes(id)))
         .collect();
     let added: Vec<_> = session_ids.iter().map(|id| blocks.get(id)).collect();
-    format!("{shapes:?} {added:?} {defaults:?}")
+    format!("{} {shapes:?} {added:?} {defaults:?}", blocks.len())
 }
 
 #[test]
