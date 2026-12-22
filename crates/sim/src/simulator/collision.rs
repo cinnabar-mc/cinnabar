@@ -279,31 +279,32 @@ fn clamp_toward_zero(value: f64, limit: f64) -> f64 {
     }
 }
 
+/// Shapes above the starting head are ignored, so the caller checks the final box against them.
 fn resolve_step(start: Aabb, velocity: Vec3, colliders: &[ProvenancedCollider]) -> (Aabb, Vec3) {
-    let mut current = start;
-    let mut up = Vec3::new(0.0, STEP_HEIGHT, 0.0);
-    for collider in colliders.iter().copied() {
-        up = current.clip_against(collider.aabb, up);
-    }
-    current = current.translated(up);
+    let head = start.max.y as f32;
+    let clip = |player: Aabb, motion: Vec3| {
+        colliders
+            .iter()
+            .rev()
+            .filter(|collider| (collider.aabb.min.y as f32) < head)
+            .fold(motion, |motion, collider| {
+                player.clip_against(collider.aabb, motion)
+            })
+    };
+    let up = clip(start, Vec3::new(0.0, STEP_HEIGHT, 0.0));
+    let mut current = start.translated(up);
 
     let mut horizontal = Vec3::ZERO;
     for axis in [0, 2] {
-        let mut axis_velocity = Vec3::ZERO;
-        axis_velocity[axis] = velocity[axis];
-        for collider in colliders.iter().copied() {
-            axis_velocity = current.clip_against(collider.aabb, axis_velocity);
-        }
-        current = current.translated(axis_velocity);
-        horizontal += axis_velocity;
+        let mut requested = Vec3::ZERO;
+        requested[axis] = velocity[axis];
+        let resolved = clip(current, requested);
+        current = current.translated(resolved);
+        horizontal += resolved;
     }
 
-    let mut down = up * -1.0;
-    for collider in colliders.iter().copied() {
-        down = current.clip_against(collider.aabb, down);
-    }
-    current = current.translated(down);
-    (current, horizontal + up + down)
+    let down = clip(current, up * -1.0);
+    (current.translated(down), horizontal + up + down)
 }
 
 /// Selects the highest collider center below the feet plane, then the closest.

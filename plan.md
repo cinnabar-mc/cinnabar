@@ -623,6 +623,10 @@ is a broader claim than the presence of these features.
   Touch remains open even when an owner-deprioritized touch witness does not gate a
   narrower scenario verdict.
 
+Auto-steps ignore ceilings above the starting head along the path and need room only at the
+landing, so carpet and closed trapdoors are walkable under a two-block roof; a retail packet
+comparison of that step is outstanding.
+
 View Bobbing offers Off, Full and Minimal. Minimal retains first-person hand bobbing
 with a steady movement camera in both animation modes; hurt and death effects remain
 independent. Full also bobs the native third-person cameras, while hurt, death and
