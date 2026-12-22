@@ -57,8 +57,8 @@ fn unchanged_icon_subscribers_reuse_outputs_without_baking_block_art() {
     assert!(reads.is_some());
 }
 
-/// Serializes fixtures that share the retained block-overlay cache.
-pub(super) fn overlay_cache() -> std::sync::MutexGuard<'static, ()> {
+/// Serializes fixtures that share the retained block-overlay cache or the stacks joins keep.
+pub(in crate::runtime::network) fn overlay_cache() -> std::sync::MutexGuard<'static, ()> {
     OVERLAY_CACHE_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)

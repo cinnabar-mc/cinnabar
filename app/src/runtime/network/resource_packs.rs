@@ -990,7 +990,7 @@ pub(super) fn install_server_language(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 #[cfg(test)]
 mod fingerprint_bench;

@@ -118,6 +118,14 @@ impl CompiledStacks {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// The kept stacks, newest first, for work that must not hold the lock.
+    pub(in crate::runtime::network) fn stacks(&self) -> Vec<Arc<ValidatedPackStack>> {
+        self.lock()
+            .iter()
+            .map(|kept| Arc::clone(&kept.stack))
+            .collect()
+    }
+
     /// The kept stack and application compiled from contents every read of `stack` matches,
     /// under `environment`.
     fn matching(
@@ -187,12 +195,8 @@ impl CompiledStacks {
         let PackAdmission::Validated(stack) = &application.admission else {
             return;
         };
-        let kept_stacks: Vec<_> = self
-            .lock()
-            .iter()
-            .map(|kept| Arc::clone(&kept.stack))
-            .collect();
-        let replaced: Vec<_> = kept_stacks
+        let replaced: Vec<_> = self
+            .stacks()
             .into_iter()
             .filter(|kept| same(kept, stack))
             .collect();

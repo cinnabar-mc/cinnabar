@@ -43,9 +43,12 @@ impl Preparation {
             },
         );
         let compiled = prepared.iter().flatten();
+        // A refused or cancelled compile returns no stack, but may have read a kept one.
+        let kept = super::super::resource_packs::compiled_stacks().stacks();
         super::super::resource_packs::reuse::release_reads(
             compiled
                 .filter_map(|packs| packs.admission.stack())
+                .chain(kept.iter().map(Arc::as_ref))
                 .chain(self.globals.as_deref()),
         );
         drop(compilation);

@@ -386,11 +386,15 @@ impl PackReload {
                         elapsed,
                     }
                 });
-            let replaced = previous.as_ref().and_then(|old| old.admission.stack());
+            // Without a previous application the compile may have read a kept stack instead.
+            let compiled = result.as_ref().ok().map(|prepared| &prepared.application);
             resource_packs::reuse::release_reads(
-                [globals.as_ref(), server.as_ref()]
-                    .into_iter()
-                    .chain(replaced),
+                [globals.as_ref(), server.as_ref()].into_iter().chain(
+                    [previous.as_ref(), compiled]
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|application| application.admission.stack()),
+                ),
             );
             let _ = tx.send(result);
         };
