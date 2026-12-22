@@ -131,6 +131,13 @@ impl MenuRuntime {
         self.begin_sign_in(false);
     }
 
+    /// Checks the saved account again after the account core reported its sign-in rejected; a
+    /// sign-in Microsoft still refuses then prompts the player.
+    pub(super) fn recheck_saved_sign_in(&mut self) {
+        self.auth_process = None;
+        self.auth_attempted = false;
+    }
+
     /// The saved account's background check is running, as opposed to an interactive prompt.
     fn cached_sign_in_checking(&self) -> bool {
         !self.sign_in_requested

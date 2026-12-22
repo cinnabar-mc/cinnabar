@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -608,4 +609,72 @@ func TestDeviceFlowFollowsARedirectedTokenEndpoint(t *testing.T) {
 			t.Fatalf("Request() = %v, %v after %v; want the token from the redirect on the first poll", token, err, time.Since(start))
 		}
 	})
+}
+
+// seedExpiredSignIn stores a sign-in whose access token has expired, so a check must refresh it.
+func seedExpiredSignIn(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "token.json")
+	seedLicense(t, path, "saved-refresh")
+	return path
+}
+
+func TestTemporaryRefreshFailureKeepsTheSavedAccountSignedIn(t *testing.T) {
+	const secret = "provider-secret-sentinel"
+	path := seedExpiredSignIn(t)
+	var output, logs bytes.Buffer
+	err := Run(context.Background(), Config{
+		Path: path, Writer: &output, Logger: slog.New(slog.NewTextHandler(&logs, nil)),
+		Refresh: func(*oauth2.Token, io.Writer) oauth2.TokenSource {
+			return tokenFunc(func() (*oauth2.Token, error) {
+				return nil, &url.Error{Op: "Post", URL: "https://login.example.test/" + secret, Err: errors.New(secret)}
+			})
+		},
+		DeviceAuth: func(context.Context) (*oauth2.DeviceAuthResponse, error) {
+			t.Error("a temporary failure requested a device code")
+			return nil, errors.New("offline")
+		},
+		CompleteSignIn: func(context.Context, string, oauth2.TokenSource) error {
+			t.Error("the join prerequisites were requested while Microsoft was unreachable")
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	events := decodeEvents(t, output.Bytes())
+	if last := events[len(events)-1]; last.Kind != "authenticated" || last.Method != "cached" {
+		t.Fatalf("terminal event = %#v, want the saved account", last)
+	}
+	if !strings.Contains(logs.String(), "reason=transport") || strings.Contains(logs.String()+output.String(), secret) {
+		t.Fatalf("log = %q, want the credential-free cause", logs.String())
+	}
+}
+
+func TestRejectedSavedAccountPromptsAndCompletesTheNewSignIn(t *testing.T) {
+	var output bytes.Buffer
+	completed := false
+	err := Run(context.Background(), Config{
+		Path: seedExpiredSignIn(t), Writer: &output,
+		Refresh: func(token *oauth2.Token, _ io.Writer) oauth2.TokenSource {
+			if token.RefreshToken != "saved-refresh" {
+				return oauth2.StaticTokenSource(token)
+			}
+			return tokenFunc(func() (*oauth2.Token, error) { return nil, &oauth2.RetrieveError{ErrorCode: "invalid_grant"} })
+		},
+		DeviceAuth: func(context.Context) (*oauth2.DeviceAuthResponse, error) {
+			return &oauth2.DeviceAuthResponse{VerificationURI: "https://login.example.test/device", UserCode: "ABCD-1234"}, nil
+		},
+		DeviceToken: func(context.Context, *oauth2.DeviceAuthResponse) (*oauth2.Token, error) {
+			return validToken("new-access", "new-refresh"), nil
+		},
+		CompleteSignIn: func(context.Context, string, oauth2.TokenSource) error {
+			completed = true
+			return nil
+		},
+	})
+	events := decodeEvents(t, output.Bytes())
+	if last := events[len(events)-1]; err != nil || last.Kind != "authenticated" || last.Method != "device_code" || !completed {
+		t.Fatalf("Run() = %v, terminal event %#v, completed %v; want a completed device sign-in", err, last, completed)
+	}
 }

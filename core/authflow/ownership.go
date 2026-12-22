@@ -103,7 +103,10 @@ func Ownership(ctx context.Context, config OwnershipConfig) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return finish(LicenseCheck{Result: ResultUnverifiable, Reason: "token:" + failureReason(err)})
+		if refreshErr != nil {
+			return finish(refreshFailure(refreshErr))
+		}
+		return finish(LicenseCheck{Result: ResultUnverifiable, Reason: "token:" + authcache.OAuthFailureReason(err)})
 	}
 	// The source's own sign-in, which its token always belongs to; rereading the cache could name a replacement.
 	account := authcache.Generation(source)
@@ -130,10 +133,10 @@ func refreshFailure(refreshErr error) LicenseCheck {
 	switch {
 	case refreshErr == nil:
 		return LicenseCheck{Result: ResultSignInRequired, Reason: "no_license_account"}
-	case credentialsRejected(refreshErr):
-		return LicenseCheck{Result: ResultSignInRequired, Reason: "refresh:" + failureReason(refreshErr)}
+	case authcache.CredentialsRejected(refreshErr):
+		return LicenseCheck{Result: ResultSignInRequired, Reason: "refresh:" + authcache.OAuthFailureReason(refreshErr)}
 	default:
-		return LicenseCheck{Result: ResultUnverifiable, Reason: "refresh:" + failureReason(refreshErr)}
+		return LicenseCheck{Result: ResultUnverifiable, Reason: "refresh:" + authcache.OAuthFailureReason(refreshErr)}
 	}
 }
 
@@ -149,20 +152,6 @@ func signInFailure(err error) LicenseCheck {
 	default:
 		return LicenseCheck{Result: ResultUnverifiable, Reason: authcache.FailureDiagnostic(err)}
 	}
-}
-
-// credentialsRejected reports whether Microsoft refused the stored refresh token, rather than
-// being unreachable.
-func credentialsRejected(err error) bool {
-	var provider *oauth2.RetrieveError
-	if !errors.As(err, &provider) {
-		return false
-	}
-	switch provider.ErrorCode {
-	case "invalid_grant", "interaction_required", "consent_required", "login_required":
-		return true
-	}
-	return false
 }
 
 // recordingSource keeps the last refresh failure so a missing token can be told apart from an

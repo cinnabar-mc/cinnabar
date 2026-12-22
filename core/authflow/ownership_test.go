@@ -195,7 +195,7 @@ func TestOwnershipRefreshFailuresSplitOfflineFromRejected(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "license.json")
 		seedLicense(t, path, "refresh-sentinel")
 		licenses := &fakeLicenses{t: t, refreshErr: c.err}
-		if got := last(runOwnership(t, path, false, licenses)); got.Result != c.want {
+		if got := last(runOwnership(t, path, false, licenses)); got.Result != c.want || !strings.HasPrefix(got.Reason, "refresh:") {
 			t.Fatalf("refresh error %v: result = %+v, want %s", c.err, got, c.want)
 		}
 		if len(licenses.checked) != 0 {

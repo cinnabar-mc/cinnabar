@@ -316,7 +316,7 @@ func runWithResourcePackCacheFactory(
 	if opts.authCache != "" {
 		authentication = "microsoft"
 		logger.Info("authentication starting", "mode", authentication)
-		authConfig := authcache.Config{Path: opts.authCache, Writer: stdout}
+		authConfig := authcache.Config{Path: opts.authCache, Writer: stdout, Logger: logger}
 		if statusStore != nil {
 			authConfig.Request = launcher.DeviceRequest(statusStore)
 		}
@@ -458,7 +458,10 @@ func runWithResourcePackCacheFactory(
 		controlServer.SetServices(launcherControl{service})
 		sessionTarget = service.SessionTarget
 		if account != nil {
-			go service.PublishSignedIn(ctx)
+			go func() {
+				service.PublishSignedIn(ctx)
+				service.ReportRejectedSignIn(ctx)
+			}()
 			service.Prefetch()
 		}
 		statusStore.SetLifecycle(control.LifecycleRunning)

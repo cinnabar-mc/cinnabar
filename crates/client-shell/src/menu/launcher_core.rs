@@ -168,6 +168,13 @@ impl LauncherCoreSlot {
             return;
         }
         if idle && !menu.sign_in_in_flight() {
+            if self.core.as_ref().is_some_and(|core| core.authenticated)
+                && matches!(menu.control_auth, Some(AuthState::Failed(_)))
+            {
+                self.retire(commands, menu, worlds);
+                menu.recheck_saved_sign_in();
+                return;
+            }
             let auth_cache = menu.launcher_auth_cache();
             let wanted = auth_cache.is_some();
             let current = self.core.as_ref().map(|core| core.authenticated);

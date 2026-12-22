@@ -122,7 +122,8 @@ Brittle ice, ice balls, ice crystals and icicles retain missing-item
 presentation until their current pack routes are verified.
 Invalid saved-token contents recover through device sign-in, preserving the cache
 until authentication succeeds. Filesystem failures retain credential-free operation
-and numeric OS diagnostics. Live Windows recovery acceptance remains open.
+and numeric OS diagnostics. A saved sign-in whose refresh fails is kept and refreshed again on its
+next use; only Microsoft's rejection asks for a new sign-in. Live Windows recovery acceptance remains open.
 Login device claims report a compatible platform and detected hardware model, keeping a stable
 install ID and migrating old profiles. Linux uses the Windows desktop login platform to avoid
 Lifeboat rejecting its Linux device claim. Live Linux authentication through StartGame is verified;
