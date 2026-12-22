@@ -190,7 +190,7 @@ fn retained_snapshots_match_a_full_copy_through_every_kind_of_change() {
             section.y * 16,
             column.z * 16,
         );
-        match (random >> 16) % 10 {
+        match (random >> 16) % 11 {
             0..=2 => {
                 store
                     .update_block(section, BlockUpdate::new(1, 0, 0, 0, tick % 3), 0)
@@ -221,6 +221,15 @@ fn retained_snapshots_match_a_full_copy_through_every_kind_of_change() {
                     &crate::RawBlockIds { air: 0 },
                 );
                 store.commit_level_chunk(column, replacement).unwrap();
+            }
+            9 => {
+                let biomes = DecodedBiomeColumn::decode(
+                    0,
+                    1,
+                    &[1, 2 * (tick % 3) as u8],
+                    &crate::RawBiomeIds { default_biome: 0 },
+                );
+                store.commit_biome_column(column, biomes);
             }
             _ => {
                 store.evict_chunk(column);

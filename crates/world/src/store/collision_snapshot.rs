@@ -3,6 +3,7 @@ use super::*;
 impl ChunkStore {
     /// Shares one snapshot until authority, palettes or geometry-bearing actors change. A new
     /// snapshot shares every region of columns that has not been edited since the last one.
+    /// Biome edits do not renew it, so its biomes may be out of date.
     pub fn collision_snapshot(&self) -> Arc<Self> {
         let mut cached = self
             .collision_snapshot

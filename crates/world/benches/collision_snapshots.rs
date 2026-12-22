@@ -31,7 +31,7 @@ const SLOTS: DimensionSlots = DimensionSlots {
     count: 24,
 };
 const RADII: [i32; 2] = [12, 50];
-const SCENARIOS: [&str; 3] = ["block_edit", "streaming", "lookups"];
+const SCENARIOS: [&str; 4] = ["block_edit", "streaming", "section_reads", "authority_reads"];
 const TICKS: usize = 400;
 /// Prediction frames the client keeps, each holding the world it simulated.
 const HISTORY: usize = 32;
@@ -148,15 +148,31 @@ fn play_tick(
     started.elapsed()
 }
 
-/// Reads every block-owning section around the player and across the whole view.
+/// Counts the sections that own blocks.
 #[inline(never)]
-fn play_tick_lookups(store: &ChunkStore, near: &[SubChunkKey], far: &[SubChunkKey]) -> usize {
-    let resident = |keys: &[SubChunkKey]| {
-        keys.iter()
-            .filter(|&&key| store.is_sub_chunk_loaded(key) && store.sub_chunk_ref(key).is_some())
-            .count()
-    };
-    black_box(resident(near) + resident(far))
+fn play_tick_section_reads(store: &ChunkStore, keys: &[SubChunkKey]) -> usize {
+    keys.iter()
+        .filter(|&&key| store.sub_chunk_ref(key).is_some())
+        .count()
+}
+
+/// Counts the sections whose blocks are known.
+#[inline(never)]
+fn play_tick_authority_reads(store: &ChunkStore, keys: &[SubChunkKey]) -> usize {
+    keys.iter()
+        .filter(|&&key| store.is_sub_chunk_loaded(key))
+        .count()
+}
+
+/// Sections around the player, then one section of every column in view.
+fn read_keys(radius: i32) -> Vec<SubChunkKey> {
+    let near = (0..4096)
+        .map(|index| SubChunkKey::new(0, index % 3 - 1, index / 9 % 3, index / 3 % 3 - 1));
+    let far = (-radius..=radius).flat_map(|x| {
+        let span = half_span(radius, x);
+        (-span..=span).map(move |z| SubChunkKey::new(0, x, 0, z))
+    });
+    near.chain(far).collect()
 }
 
 fn median(mut samples: Vec<Duration>) -> u128 {
@@ -172,21 +188,18 @@ fn run(scenario: &str, radius: i32) {
     let mut total = Vec::with_capacity(TICKS);
     let mut snapshot = Vec::with_capacity(TICKS);
     let mut allocated = Allocations::default();
-    if scenario == "lookups" {
-        let near: Vec<_> = (0..4096)
-            .map(|index| SubChunkKey::new(0, index % 3 - 1, index / 9 % 3, index / 3 % 3 - 1))
-            .collect();
-        let far: Vec<_> = (-radius..=radius)
-            .flat_map(|x| {
-                let span = half_span(radius, x);
-                (-span..=span).map(move |z| SubChunkKey::new(0, x, 0, z))
-            })
-            .collect();
+    if let "section_reads" | "authority_reads" = scenario {
+        let read = if scenario == "section_reads" {
+            play_tick_section_reads
+        } else {
+            play_tick_authority_reads
+        };
+        let keys = read_keys(radius);
         for _ in 0..TICKS {
             let started = Instant::now();
-            let resident = play_tick_lookups(&store, &near, &far);
+            let resident = black_box(read(&store, black_box(&keys)));
             total.push(started.elapsed());
-            assert_eq!(resident, near.len() + far.len());
+            assert_eq!(resident, keys.len());
         }
     } else {
         let changes = match scenario {
