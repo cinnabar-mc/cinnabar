@@ -769,11 +769,14 @@ fn apply_relative_movement(
         return;
     }
     let force = relative_speed as f32 / force_squared.sqrt().max(1.0);
+    // Scaling both axes before rotating them keeps the last bit equal to vanilla.
+    let strafe = strafe * force;
+    let forward = forward * force;
     let yaw = (yaw_degrees as f32).to_radians();
     let sin = yaw.sin();
     let cos = yaw.cos();
-    velocity.x = f64::from((strafe * force * cos - sin * forward * force) + velocity.x as f32);
-    velocity.z = f64::from((strafe * force * sin + forward * force * cos) + velocity.z as f32);
+    velocity.x = f64::from((strafe * cos - forward * sin) + velocity.x as f32);
+    velocity.z = f64::from((strafe * sin + forward * cos) + velocity.z as f32);
 }
 
 /// Uses the current ground-speed ratio; Soul Speed removes only the terrain penalty here.
@@ -790,7 +793,7 @@ fn ground_relative_speed(input: MovementInput, sampled: &environment::SampledEnv
         GROUND_BASE_FRICTION / drag
     };
     let speed = effective_movement_speed(&input);
-    f64::from(speed * ratio * ratio * ratio)
+    f64::from(speed * (ratio * ratio * ratio))
 }
 
 /// Rounds the control impulse before the relative-movement calculation.

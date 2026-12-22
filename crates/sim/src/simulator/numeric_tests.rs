@@ -140,7 +140,7 @@ fn explicit_position_rebuilds_faces_without_resetting_motion() {
 #[test]
 fn ordinary_steering_uses_native_float_trigonometry_and_product_order() {
     for (yaw, strafe, speed, initial, expected) in [
-        (33.333, 0.0, 0.02, [0.0, 0.0], [0xbc30_75d4, 0x3c86_262c]),
+        (33.333, 0.0, 0.02, [0.0, 0.0], [0xbc30_75d5, 0x3c86_262c]),
         (5.625, 0.98, 0.1, [0.07, -0.03], [0x3e08_a452, 0x3d41_bebe]),
         (90.0, 0.0, 0.02, [0.0, 0.0], [0xbca0_902e, 0xb06b_7ff2]),
     ] {
@@ -228,5 +228,26 @@ fn ejected_boxes_move_and_step_as_vanilla_does() {
         .unwrap();
         assert!(motion.overlapped);
         assert_eq!(motion.resolved.rounded(), vec3(expected));
+    }
+}
+
+#[test]
+fn ground_speed_cubes_the_friction_ratio_before_scaling_speed() {
+    use super::environment::SampledEnvironment;
+    use crate::{CollisionQuery, SurfaceResponse};
+
+    let input = super::MovementInput {
+        sprinting: true,
+        ..Default::default()
+    };
+    for (friction, surface, expected) in [
+        (0.98, SurfaceResponse::None, 0x3cf4_6784),
+        (0.6, SurfaceResponse::SoulSand, 0x3d90_d50c),
+    ] {
+        let mut sampled = SampledEnvironment::unsampled(CollisionQuery::synthetic(()).identity);
+        sampled.friction = friction;
+        sampled.friction_surface = surface;
+        let speed = super::ground_relative_speed(input, &sampled);
+        assert_eq!((speed as f32).to_bits(), expected, "{surface:?}");
     }
 }

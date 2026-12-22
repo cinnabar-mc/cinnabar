@@ -652,6 +652,8 @@ implementation.
 Fixed-tick movement and correction replay apply liquid sprint stops and sprint
 speed-modifier edges before travel; see [swimming triggers](docs/reference/swimming-trigger.md).
 Speed authority follows actor lifetimes and survives prediction resets.
+Steering and ground speed follow the 1.26.70 client's float product order. A
+byte-for-byte input packet comparison with the retail client is still unverified.
 Incomplete: live strict-server acceptance of the surface-exit and wet-jump sprint stops.
 Server sprint metadata preserves the local Toggle Sprint request. Held sprint
 restarts after a server clear when admission conditions hold. Native rendered
