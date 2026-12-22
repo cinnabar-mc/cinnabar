@@ -147,7 +147,8 @@ async fn injected_web_join_verifies_packs_and_preserves_play_order_and_trace() {
         assert!(packs.required());
         let archives = packs.into_archives();
         assert_eq!(archives.len(), 1);
-        assert_eq!(archives[0].archive, b"abc");
+        assert_eq!(&*archives[0].archive, b"abc");
+        assert!(archives[0].archive.verified_sha256().is_some());
         assert_eq!(archives[0].sub_pack_name, "high");
         assert_eq!(archives[0].content_key.expose(), b"key");
         for (expected_time, expected_frame) in [(1, 0), (2, 1)] {

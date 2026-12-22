@@ -390,6 +390,96 @@ fn admission_hashes_each_archive_once_and_composition_reuses_the_digests() {
     }
 }
 
+/// Archives as the client receives them, each declared with its digest when `declared`.
+#[cfg(feature = "handoff")]
+fn received_stack(
+    archives: &[(Uuid, Vec<u8>)],
+    declared: bool,
+) -> std::sync::Arc<ValidatedPackStack> {
+    use protocol::session_wire::{
+        HandoffPack, HandoffPackReceiver, PackContentKey, SessionHandoff,
+    };
+    let handoff = SessionHandoff {
+        packs: archives
+            .iter()
+            .map(|(id, bytes)| HandoffPack {
+                sha256: declared.then(|| sha2::Sha256::digest(bytes).into()),
+                uuid: id.to_string(),
+                version: "1.0.0".into(),
+                sub_pack: String::new(),
+                content_key: PackContentKey::new(Vec::new()),
+                size: bytes.len() as u64,
+                cache: None,
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let mut receiver = HandoffPackReceiver::new(&handoff, None).unwrap();
+    for (index, (_, bytes)) in archives.iter().enumerate() {
+        if !bytes.is_empty() {
+            receiver.accept(index as u32, bytes).unwrap();
+        }
+    }
+    let received = receiver.into_archives().unwrap();
+    crate::validate_handoff(protocol::ResourcePackHandoff::from_archives(
+        archives
+            .iter()
+            .zip(received)
+            .map(|((id, _), archive)| {
+                protocol::ResourcePackArchive::unencrypted(
+                    *id,
+                    "1.0.0".into(),
+                    String::new(),
+                    archive,
+                )
+            })
+            .collect(),
+    ))
+}
+
+/// Reusing the received digest leaves every identity as hashing the admitted bytes gives it. A
+/// ZIP comment is stripped at admission, so that archive must be hashed again.
+#[test]
+#[cfg(feature = "handoff")]
+fn received_digests_are_reused_only_for_unchanged_archives() {
+    let plain = zip_files(&[("a.txt", b"plain")]);
+    let bare = zip_files(&[("b.txt", b"commented")]);
+    let mut commented = bare.clone();
+    let comment_len = commented.len() - 2;
+    commented[comment_len..].copy_from_slice(&7u16.to_le_bytes());
+    commented.extend_from_slice(b"comment");
+    let archives = [
+        (Uuid::from_u128(1), commented.clone()),
+        (Uuid::from_u128(2), Vec::new()),
+        (Uuid::from_u128(3), plain.clone()),
+        (Uuid::from_u128(3), bare.clone()),
+    ];
+    let reused = received_stack(&archives, true);
+    let hashed = received_stack(&archives, false);
+    let computations = |stack: &ValidatedPackStack| {
+        let packs = stack.packs().iter();
+        packs
+            .map(|pack| pack.content_hash.computations())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(computations(&reused), [0, 1]);
+    assert_eq!(computations(&hashed), [1, 1]);
+    assert_eq!(reused.rejections().len(), 2);
+    assert!(reused.same_contents(&hashed));
+    let digests: Vec<[u8; 32]> = reused.fingerprint().iter().map(|entry| entry.3).collect();
+    assert_eq!(
+        digests,
+        [
+            <[u8; 32]>::from(sha2::Sha256::digest(&plain)),
+            sha2::Sha256::digest(&bare).into(),
+        ]
+    );
+    for (reused, hashed) in reused.packs().iter().zip(hashed.packs()) {
+        assert_eq!(reused.compile_identity(), hashed.compile_identity());
+    }
+    assert_eq!(computations(&reused), [0, 1]);
+}
+
 #[test]
 fn keyed_jsonc_reads_keep_the_previous_plaintext_selection() {
     for body in [

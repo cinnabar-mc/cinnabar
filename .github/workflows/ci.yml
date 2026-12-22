@@ -74,7 +74,9 @@ jobs:
             packaging:
               - .github/workflows/ci.yml
               - .github/workflows/package.yml
+              - .github/workflows/ci-cache.yml
               - .github/actions/**
+              - .github/scripts/**
               - .github/tests/**
               - packaging/**
             physics:
