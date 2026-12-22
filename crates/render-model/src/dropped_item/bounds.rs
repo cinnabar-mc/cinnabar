@@ -76,21 +76,30 @@ impl DroppedItemFrustum {
             return false;
         }
         let magnitude = bounds.min.abs().max(bounds.max.abs()).extend(1.0);
+        let (min, max) = (bounds.min.extend(1.0), bounds.max.extend(1.0));
         self.planes
             .iter()
             .zip(self.rounding)
             .any(|(plane, rounding)| {
-                let farthest = Vec3::from_array(std::array::from_fn(|axis| {
-                    if plane[axis] >= 0.0 {
-                        bounds.max[axis]
-                    } else {
-                        bounds.min[axis]
-                    }
-                }));
-                let distance = plane.dot(farthest.extend(1.0));
+                let farthest = Vec4::select(plane.cmpge(Vec4::ZERO), max, min);
+                let distance = plane.dot(farthest);
                 let error = rounding.dot(magnitude);
                 distance.is_finite() && error.is_finite() && distance < -error
             })
+    }
+
+    /// Whether `bounds` placed by `rows` is wholly outside the view. A centre inside every plane
+    /// settles the common visible case before the box is transformed.
+    pub fn rejects_placed(&self, bounds: DroppedItemBounds, rows: [[f32; 4]; 3]) -> bool {
+        let center = ((bounds.min + bounds.max) * 0.5).extend(1.0);
+        let [x, y, z] = rows.map(|row| Vec4::from_array(row).dot(center));
+        let center = Vec4::new(x, y, z, 1.0);
+        if self.planes.iter().all(|plane| plane.dot(center) >= 0.0) {
+            return false;
+        }
+        bounds
+            .transformed(rows)
+            .is_some_and(|bounds| self.rejects(bounds))
     }
 }
 

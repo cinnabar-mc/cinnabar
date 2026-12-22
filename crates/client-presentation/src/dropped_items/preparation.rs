@@ -28,11 +28,9 @@ pub(super) fn outside_view(
     frustum
         .and_then(|frustum| cache.bounds(model).map(|bounds| (frustum, bounds)))
         .is_some_and(|(frustum, bounds)| {
-            transforms.iter().all(|rows| {
-                bounds
-                    .transformed(*rows)
-                    .is_some_and(|bounds| frustum.rejects(bounds))
-            })
+            transforms
+                .iter()
+                .all(|rows| frustum.rejects_placed(bounds, *rows))
         })
 }
 

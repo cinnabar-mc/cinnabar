@@ -286,3 +286,37 @@ fn reverse_z_infinite_frustum_keeps_near_intersections_and_camera_inside() {
     }
     assert!(DroppedItemFrustum::new(clip, Vec3::splat(f32::INFINITY)).is_none());
 }
+
+#[test]
+fn placed_rejection_matches_the_transformed_box_across_the_view_edge() {
+    let eye = Vec3::new(-1203.5, 65.62, 804.25);
+    let clip = glam::camera::rh::proj::directx::perspective_infinite_reverse(
+        70_f32.to_radians(),
+        16.0 / 9.0,
+        0.05,
+    ) * Mat4::from_translation(-eye);
+    let frustum = DroppedItemFrustum::new(clip, eye).unwrap();
+    let (mut kept, mut rejected) = (0, 0);
+    for step in 0..8000 {
+        let [x, y, z] = [step % 20, step / 20 % 20, step / 400].map(|cell| cell as f32 - 9.5);
+        let turn = Mat4::from_rotation_y(step as f32) * Mat4::from_rotation_x(step as f32 * 0.3);
+        let pose = Mat4::from_translation(eye + Vec3::new(x, y, z) * 0.7)
+            * turn
+            * Mat4::from_scale(Vec3::new(1.5, 0.5, 2.0))
+            * Mat4::from_translation(Vec3::new(0.4, 0.0, -0.3));
+        let rows = [0, 1, 2].map(|row| pose.row(row).to_array());
+        let boxed = cube()
+            .transformed(rows)
+            .is_some_and(|bounds| frustum.rejects(bounds));
+        assert_eq!(frustum.rejects_placed(cube(), rows), boxed, "{rows:?}");
+        if boxed {
+            rejected += 1;
+        } else {
+            kept += 1;
+        }
+    }
+    assert!(kept > 500 && rejected > 500, "{kept} {rejected}");
+    for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert!(!frustum.rejects_placed(cube(), [[invalid; 4]; 3]));
+    }
+}
