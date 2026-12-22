@@ -186,7 +186,7 @@ impl ChunkGpuArena {
             free_origins: Vec::new(),
             free_biomes: FreeRanges::default(),
             shared_biome_ranges: SharedBiomeRanges::default(),
-            allocations: HashMap::new(),
+            allocations: ResidentAllocations::default(),
             transparent_liquids: TransparentLiquidResidents::default(),
             // A new arena may replace one whose allocations the orders still witness.
             transparent_model_changes: TransparentModelResidentChanges::all_changed(),
