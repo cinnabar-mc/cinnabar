@@ -1,5 +1,7 @@
 use super::*;
-use crate::dropped_items::preparation::{DropPreparation, publication_frustum, retain_lifetimes};
+use crate::dropped_items::preparation::{
+    DropPreparation, outside_view, publication_frustum, retain_lifetimes,
+};
 use client_world::{CanonicalItemStack, DroppedItemView, MAX_DROPPED_ITEM_COPIES};
 use glam::{Mat4, Vec3};
 use render_model::{
@@ -464,32 +466,28 @@ fn bob_lift_and_close_spawn_rise_are_applied_before_rejection() {
 #[test]
 fn oversized_unknown_or_invalid_bounds_and_multiple_views_fail_open() {
     let frustum = frustum();
-    for model in [
+    let hidden = render_model::dropped_item_transform([10.0, 0.0, 0.5], 0.0, 1.0);
+    let unknown = &mut ModelCache::default();
+    assert!(!outside_view(unknown, 0, &[hidden], Some(&frustum)));
+    let mut cache = ModelCache::default();
+    let key = ModelKey::Block {
+        hashed: false,
+        id: 1,
+    };
+    frame(&mut cache, std::slice::from_ref(&key));
+    let view = item([2.0, 0.0, 0.5]);
+    let mut output = Vec::new();
+    draw(
+        &mut cache,
+        preparation(&view, Some(&frustum)),
+        &key,
         block(4096),
-        DroppedItemModel::Sprite(DroppedItemSprite {
-            width: 1,
-            height: 1,
-            rgba8: Arc::from([255; 4]),
-        }),
-    ] {
-        let mut cache = ModelCache::default();
-        let key = ModelKey::Block {
-            hashed: false,
-            id: 1,
-        };
-        frame(&mut cache, std::slice::from_ref(&key));
-        let view = item([2.0, 0.0, 0.5]);
-        let mut output = Vec::new();
-        draw(
-            &mut cache,
-            preparation(&view, Some(&frustum)),
-            &key,
-            model,
-            &Work::default(),
-            &mut output,
-        );
-        assert_eq!(output.len(), 1);
-    }
+        &Work::default(),
+        &mut output,
+    );
+    assert_eq!(output.len(), 1);
+    let invalid = [[f32::NAN; 4]; 3];
+    assert!(!outside_view(&mut cache, 0, &[invalid], Some(&frustum)));
     for invalid in 0..6 {
         let mut cache = ModelCache::default();
         let key = ModelKey::Block {

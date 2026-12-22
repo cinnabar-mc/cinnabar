@@ -6,6 +6,8 @@ use client_ui::ui_runtime::{
     presentation::{SessionIcon, SessionIcons},
 };
 
+#[path = "pack_texture_tests/placement_culling_tests.rs"]
+mod placement_culling;
 #[path = "pack_texture_tests/shield_tests.rs"]
 mod shields;
 #[path = "pack_texture_tests/trim_tests.rs"]

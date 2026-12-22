@@ -1,4 +1,6 @@
-use super::{DroppedItemModel, ItemMeshVertex, cube_mesh, native_dropped_sprite_mesh};
+use super::{
+    DroppedItemModel, ItemMeshVertex, cube_mesh, extruded_sprite_mesh, native_dropped_sprite_mesh,
+};
 use glam::{Mat4, Vec3, Vec4};
 use std::sync::OnceLock;
 
@@ -114,21 +116,21 @@ impl DroppedItemCullView {
 
 impl DroppedItemBounds {
     /// Derives native bounds without scanning pixels or tessellating the retained model.
-    /// A square sprite encloses every aspect ratio; block bounds include all authored corners.
+    /// One solid texel spans the largest square and the deepest slab, so it encloses every sprite;
+    /// block bounds include all authored corners.
     pub fn from_model(model: &DroppedItemModel) -> Option<Self> {
         static CUBE: OnceLock<Option<DroppedItemBounds>> = OnceLock::new();
         static SPRITE: OnceLock<Option<DroppedItemBounds>> = OnceLock::new();
+        static NATIVE_SPRITE: OnceLock<Option<DroppedItemBounds>> = OnceLock::new();
         match model {
             DroppedItemModel::Cube(_) => {
                 *CUBE.get_or_init(|| Self::from_mesh(&cube_mesh([0; 6], [0; 6], 1, 1)?))
             }
-            DroppedItemModel::NativeSprite(_) => *SPRITE.get_or_init(|| {
-                let mut bounds =
-                    Self::from_mesh(&native_dropped_sprite_mesh(1, 1, &[255; 4], 1, 0)?)?;
-                // Pixel normalization and default-origin corrections each round before upload.
-                bounds.min -= Vec3::splat(ROUNDING_ALLOWANCE);
-                bounds.max += Vec3::splat(ROUNDING_ALLOWANCE);
-                Some(bounds)
+            DroppedItemModel::Sprite(_) => *SPRITE.get_or_init(|| {
+                Self::sprite_envelope(&extruded_sprite_mesh(1, 1, &[255; 4], 1, 0)?)
+            }),
+            DroppedItemModel::NativeSprite(_) => *NATIVE_SPRITE.get_or_init(|| {
+                Self::sprite_envelope(&native_dropped_sprite_mesh(1, 1, &[255; 4], 1, 0)?)
             }),
             DroppedItemModel::Block(block) => {
                 Self::from_positions(block.quads.iter().flat_map(|quad| {
@@ -136,8 +138,17 @@ impl DroppedItemBounds {
                         .map(|point| super::native::block_item_position(point, block.rotation))
                 }))
             }
-            DroppedItemModel::Vacant | DroppedItemModel::Sprite(_) => None,
+            DroppedItemModel::Vacant => None,
         }
+    }
+
+    /// Pads a one-texel mesh for the pixel normalization and origin corrections that round
+    /// before upload.
+    fn sprite_envelope(mesh: &[ItemMeshVertex]) -> Option<Self> {
+        let mut bounds = Self::from_mesh(mesh)?;
+        bounds.min -= Vec3::splat(ROUNDING_ALLOWANCE);
+        bounds.max += Vec3::splat(ROUNDING_ALLOWANCE);
+        Some(bounds)
     }
 
     /// Encloses all emitted positions; an empty or non-finite mesh cannot justify culling.

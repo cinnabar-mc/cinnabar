@@ -131,7 +131,7 @@ struct Resident {
     layers: usize,
     vertices: usize,
     admitted: u64,
-    /// Uninspected until a dropped consumer needs bounds; an inspected unknown stays unknown.
+    /// Uninspected until a culled consumer needs bounds; an inspected unknown stays unknown.
     bounds: Option<Option<DroppedItemBounds>>,
 }
 

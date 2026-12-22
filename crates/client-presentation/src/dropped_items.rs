@@ -760,6 +760,9 @@ impl DroppedItemPublisher<'_, '_> {
                             .unwrap_or(placement.world_from_item),
                         _ => placement.world_from_item,
                     };
+                    if preparation::outside_view(cache, model, &[rows], frustum.as_ref()) {
+                        continue;
+                    }
                     let (block_level, sky_level) = placement.light.unwrap_or_else(|| {
                         stream.light_level_at([rows[0][3], rows[1][3], rows[2][3]])
                     });

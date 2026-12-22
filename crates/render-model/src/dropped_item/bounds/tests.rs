@@ -1,6 +1,7 @@
 use super::*;
 use crate::dropped_item::{
-    OPAQUE_WHITE, cube_mesh, dropped_item_transform, native_dropped_sprite_mesh,
+    OPAQUE_WHITE, cube_mesh, dropped_item_transform, extruded_sprite_mesh,
+    native_dropped_sprite_mesh,
 };
 
 /// Builds bounds from the same cube vertices the item renderer uploads.
@@ -132,14 +133,18 @@ fn retained_native_bounds_enclose_cube_and_sprite_mesh_contracts() {
     );
     for (width, height) in [(1, 1), (4, 1), (1, 4), (16, 16), (23, 16), (32, 64)] {
         let pixels = vec![255; (width * height * 4) as usize];
-        let model = DroppedItemModel::NativeSprite(DroppedItemSprite {
+        let sprite = DroppedItemSprite {
             width,
             height,
             rgba8: pixels.clone().into(),
-        });
+        };
         encloses(
-            DroppedItemBounds::from_model(&model).unwrap(),
+            DroppedItemBounds::from_model(&DroppedItemModel::NativeSprite(sprite.clone())).unwrap(),
             &native_dropped_sprite_mesh(width, height, &pixels, width.max(height), 0).unwrap(),
+        );
+        encloses(
+            DroppedItemBounds::from_model(&DroppedItemModel::Sprite(sprite)).unwrap(),
+            &extruded_sprite_mesh(width, height, &pixels, width.max(height), 0).unwrap(),
         );
     }
     assert!(DroppedItemBounds::from_model(&DroppedItemModel::Vacant).is_none());

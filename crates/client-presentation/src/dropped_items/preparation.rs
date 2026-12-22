@@ -17,6 +17,25 @@ pub(super) fn publication_frustum(
     DroppedItemFrustum::new(view.clip_from_world, view.camera_position)
 }
 
+/// Whether every copy of an admitted model lies outside the only view that draws it. A missing
+/// view, unknown bounds or a non-finite transform cannot prove that.
+pub(super) fn outside_view(
+    cache: &mut ModelCache,
+    model: u32,
+    transforms: &[[[f32; 4]; 3]],
+    frustum: Option<&DroppedItemFrustum>,
+) -> bool {
+    frustum
+        .and_then(|frustum| cache.bounds(model).map(|bounds| (frustum, bounds)))
+        .is_some_and(|(frustum, bounds)| {
+            transforms.iter().all(|rows| {
+                bounds
+                    .transformed(*rows)
+                    .is_some_and(|bounds| frustum.rejects(bounds))
+            })
+        })
+}
+
 /// Removes first-render captures only when their actor lifetime is no longer published.
 pub(super) fn retain_lifetimes(cache: &mut ModelCache, dropped: &[DroppedItemView]) {
     let live = dropped
@@ -96,17 +115,8 @@ impl DropPreparation<'_> {
                 shape,
             );
         }
-        let hidden = self.valid_inputs()
-            && self
-                .frustum
-                .and_then(|frustum| cache.bounds(model).map(|bounds| (frustum, bounds)))
-                .is_some_and(|(frustum, bounds)| {
-                    transforms[..count].iter().all(|rows| {
-                        bounds
-                            .transformed(*rows)
-                            .is_some_and(|bounds| frustum.rejects(bounds))
-                    })
-                });
+        let hidden =
+            self.valid_inputs() && outside_view(cache, model, &transforms[..count], self.frustum);
         Some(PreparedDrop {
             model,
             position,

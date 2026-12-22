@@ -5,6 +5,59 @@ mod culling;
 #[path = "pack_texture_tests.rs"]
 mod pack_textures;
 
+/// Supplies block 1 with separate potted geometry of `quad` and `cropped` over one texture.
+fn potted_assets(
+    pixels: &[u8],
+    side: u32,
+    grid: u8,
+    [quad, cropped]: [assets::ModelQuad; 2],
+) -> RuntimeAssets {
+    let overlay = assets::BlockOverlay {
+        visuals: vec![assets::BlockVisual {
+            faces: [0; 6],
+            flags: assets::BlockFlags::empty(),
+            kind: VisualKind::Model,
+            support: assets::VisualSupport::VanillaFallback,
+            contributor_role: assets::ContributorRole::Primary,
+            model_template: 1,
+            animation: assets::NO_ANIMATION,
+            variant: 0,
+            destroy: assets::compiled::block_destroy::BlockDestroyFacts::Unresolved,
+            native_material: assets::native_material::NativeMaterialFacts::Unresolved,
+        }],
+        light_properties: vec![assets::LightProperties::default()],
+        materials: vec![assets::Material {
+            texture: assets::TextureRef::new(1, 0).unwrap(),
+            ..assets::Material::unvaried()
+        }],
+        model_templates: vec![
+            assets::ModelTemplate {
+                quad_start: 0,
+                quad_count: 2,
+                flags: assets::MODEL_TEMPLATE_FLAG_POTTED_PLANT,
+            },
+            assets::ModelTemplate {
+                quad_start: 2,
+                quad_count: 1,
+                flags: 0,
+            },
+        ],
+        model_quads: vec![quad, cropped, quad],
+        textures: vec![assets::TextureArray {
+            layers: 1,
+            mips: assets::build_texture_mip_chain(pixels.into(), side)
+                .unwrap()
+                .into(),
+        }],
+        texture_source_sizes: vec![[side as u16 >> grid; 2]],
+        texture_source_grids: vec![grid],
+        ..assets::BlockOverlay::default()
+    };
+    RuntimeAssets::diagnostic()
+        .with_block_overlay(1, &overlay)
+        .unwrap()
+}
+
 #[test]
 fn potted_models_sample_the_exposed_server_texture_grid() {
     let side = 64;
@@ -23,50 +76,7 @@ fn potted_models_sample_the_exposed_server_texture_grid() {
         ..quad
     };
     for grid in [0, 1, 2] {
-        let overlay = assets::BlockOverlay {
-            visuals: vec![assets::BlockVisual {
-                faces: [0; 6],
-                flags: assets::BlockFlags::empty(),
-                kind: VisualKind::Model,
-                support: assets::VisualSupport::VanillaFallback,
-                contributor_role: assets::ContributorRole::Primary,
-                model_template: 1,
-                animation: assets::NO_ANIMATION,
-                variant: 0,
-                destroy: assets::compiled::block_destroy::BlockDestroyFacts::Unresolved,
-                native_material: assets::native_material::NativeMaterialFacts::Unresolved,
-            }],
-            light_properties: vec![assets::LightProperties::default()],
-            materials: vec![assets::Material {
-                texture: assets::TextureRef::new(1, 0).unwrap(),
-                ..assets::Material::unvaried()
-            }],
-            model_templates: vec![
-                assets::ModelTemplate {
-                    quad_start: 0,
-                    quad_count: 2,
-                    flags: assets::MODEL_TEMPLATE_FLAG_POTTED_PLANT,
-                },
-                assets::ModelTemplate {
-                    quad_start: 2,
-                    quad_count: 1,
-                    flags: 0,
-                },
-            ],
-            model_quads: vec![quad, cropped, quad],
-            textures: vec![assets::TextureArray {
-                layers: 1,
-                mips: assets::build_texture_mip_chain(pixels.clone().into(), side)
-                    .unwrap()
-                    .into(),
-            }],
-            texture_source_sizes: vec![[side as u16 >> grid; 2]],
-            texture_source_grids: vec![grid],
-            ..assets::BlockOverlay::default()
-        };
-        let runtime = RuntimeAssets::diagnostic()
-            .with_block_overlay(1, &overlay)
-            .unwrap();
+        let runtime = potted_assets(&pixels, side, grid, [quad, cropped]);
         let mut cache = ModelCache::default();
         cache.begin_frame();
         cache.finish_demand();

@@ -2,7 +2,7 @@
 use super::*;
 
 /// Installs an original shield model and texture through normal GUI source preparation.
-fn shield_fixture() -> (UiPresentationRuntime, WorldStream) {
+pub(super) fn shield_fixture() -> (UiPresentationRuntime, WorldStream) {
     let (_, stream) = fixture_item(assets::gui_item::SHIELD_IDENTIFIER, 0, 0);
     let files = [
         (
