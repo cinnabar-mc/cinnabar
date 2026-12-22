@@ -619,9 +619,156 @@ fn snapshot_knows_exactly_the_blocks_it_can_sample() {
                         != world::LightBlockSample::Unknown,
                     "{position:?}"
                 );
+                assert_eq!(
+                    world::LightBlockAccess::is_section_known(
+                        &blocks,
+                        split(key.dimension, position).0
+                    ),
+                    Some(world::LightBlockAccess::is_known(&blocks, position)),
+                    "{position:?}"
+                );
             }
         }
     }
+}
+
+/// What a neighbour can vouch for when a light job captures it.
+#[derive(Clone, Copy, Debug)]
+enum NeighbourLight {
+    Unloaded,
+    Outdated,
+    OpenSky,
+    Dark,
+    Packed,
+    StaleProvenance,
+}
+
+impl NeighbourLight {
+    const ALL: [Self; 6] = [
+        Self::Unloaded,
+        Self::Outdated,
+        Self::OpenSky,
+        Self::Dark,
+        Self::Packed,
+        Self::StaleProvenance,
+    ];
+
+    fn install(self, stream: &mut WorldStream, key: SubChunkKey) {
+        if matches!(self, Self::Unloaded) {
+            return;
+        }
+        let section = uniform_sub_chunk(3);
+        stream.authority.commit_sub_chunk(key, section).unwrap();
+        let sky = if matches!(self, Self::Dark) { 0 } else { 15 };
+        install_current_light(stream, key, 0, sky, sky == 15);
+        if matches!(self, Self::Packed | Self::StaleProvenance) {
+            let revision = stream.lighting.store.light(key).unwrap().generation();
+            let mut light = SubChunkLight::uniform(0, 15, revision).unwrap();
+            let mut words = Box::new([u64::MAX; 64]);
+            for index in (0..4_096_usize).filter(|index| index * 7 % 5 < 2) {
+                let [x, y, z] = [index >> 8, index & 15, index >> 4 & 15].map(|axis| axis as u8);
+                light
+                    .set(LightChannel::Block, x, y, z, (index % 16) as u8)
+                    .unwrap();
+                if index % 3 == 0 {
+                    light
+                        .set(LightChannel::Sky, x, y, z, (index % 13) as u8)
+                        .unwrap();
+                }
+                words[index / 64] &= !(1 << (index % 64));
+            }
+            stream.lighting.store.insert_resident(key, light);
+            stream.lighting.direct_sky.insert(
+                key,
+                StoredDirectSky {
+                    light_revision: revision,
+                    mask: Arc::new(DirectSkyMask::Packed(words)),
+                },
+            );
+        }
+        if matches!(self, Self::Outdated) {
+            *stream.lighting.block_generations.get_mut(&key).unwrap() += 1;
+        }
+        assert_eq!(
+            stream.light_is_current(key),
+            !matches!(self, Self::Outdated)
+        );
+    }
+}
+
+/// A full solve reading each neighbour section once matches the incremental solver reading every
+/// block through independent maps, whichever face each kind of neighbour is on.
+#[test]
+fn full_solve_halo_matches_per_block_reads_for_every_neighbour_state() {
+    let key = SubChunkKey::new(0, 0, 0, 0);
+    let profile = DimensionLightProfile::Overworld {
+        direct_sky_down: true,
+    };
+    let bounds = light_bounds(key).unwrap();
+    let mut solved = Vec::new();
+    for rotation in 0..NeighbourLight::ALL.len() {
+        let mut stream = lit_stream(0);
+        stream
+            .authority
+            .commit_sub_chunk(key, cave_test_slab(2))
+            .unwrap();
+        install_current_light(&mut stream, key, 0, 0, false);
+        let mut stale = Vec::new();
+        for (face, offset) in LIGHT_NEIGHBOUR_OFFSETS.into_iter().enumerate() {
+            let neighbour = offset_sub_chunk_key(key, offset).unwrap();
+            let state = NeighbourLight::ALL[(face + rotation) % 6];
+            state.install(&mut stream, neighbour);
+            if matches!(state, NeighbourLight::StaleProvenance) {
+                stale.push(neighbour);
+            }
+        }
+        let mut legacy = LegacySnapshot::capture(&stream, key);
+        let mut blocks = stream.light_block_snapshot(key);
+        blocks.resolve_palette_light();
+        let mut prior = stream.light_prior_snapshot(key);
+        for neighbour in stale {
+            legacy.direct.get_mut(&neighbour).unwrap().light_revision += 1;
+            prior.direct_sky.get_mut(&neighbour).unwrap().light_revision += 1;
+        }
+        for (face, offset) in LIGHT_NEIGHBOUR_OFFSETS.into_iter().enumerate() {
+            let neighbour = offset_sub_chunk_key(key, offset).unwrap();
+            let section = prior.boundary_section(neighbour).unwrap();
+            for (a, b) in (0..16).flat_map(|a| (0..16).map(move |b| (a, b))) {
+                let position = light_boundary_position(key, offset, a, b).unwrap();
+                let [x, y, z] = split(key.dimension, position).1;
+                for channel in [LightChannel::Block, LightChannel::Sky] {
+                    let expected = legacy.boundary_light(key.dimension, position, channel);
+                    assert_eq!(
+                        section.sample(channel, light_local_index(x, y, z)),
+                        expected,
+                        "face {face}, rotation {rotation}, {position:?}"
+                    );
+                    assert_eq!(
+                        prior.boundary_light(key.dimension, position, channel),
+                        expected
+                    );
+                }
+            }
+        }
+        let expected =
+            solve_light(&legacy, &legacy, bounds, 9, profile, LIGHT_SOLVE_LIMITS).unwrap();
+        let actual = world::solve_light_full_with_scratch(
+            &blocks,
+            &prior,
+            bounds,
+            9,
+            profile,
+            LIGHT_SOLVE_LIMITS,
+            &mut world::LightSolverScratch::default(),
+        )
+        .unwrap();
+        assert_eq!(actual.sub_chunks(), expected.sub_chunks());
+        let direct = DirectSkyMask::from_output(&actual, key);
+        assert_eq!(direct, DirectSkyMask::from_output(&expected, key));
+        solved.push(direct);
+    }
+    assert!(solved.contains(&DirectSkyMask::Uniform(false)));
+    assert!(solved.iter().any(|mask| *mask != solved[0]));
 }
 
 #[test]
