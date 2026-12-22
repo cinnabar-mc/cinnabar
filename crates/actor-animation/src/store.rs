@@ -64,11 +64,6 @@ impl<'a> ActorRigRef<'a> {
                 .is_some_and(|frame| frame.samples_rig_scale(actor))
     }
 
-    /// The rig's [`PresentationRevision`], without building its snapshot.
-    pub fn presentation_revision(self) -> PresentationRevision {
-        self.store.revision_of(*self.lifetime, self.state)
-    }
-
     /// Materializes the presentation inputs for this admitted rig.
     pub fn snapshot(self) -> ActorRigSnapshot<'a> {
         self.store.snapshot(*self.lifetime, self.state)

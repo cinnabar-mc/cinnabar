@@ -3,13 +3,11 @@ use super::*;
 use bevy::math::Quat;
 
 mod cosmetic_visibility;
-mod retained;
 mod spectator_view;
 
 /// Adds two remote players sharing skin data but using opposite head rotations, standing in a
 /// resident column so their moves interpolate instead of snapping as moves into unloaded terrain.
-/// Returns the next ingress sequence.
-fn spawn_remotes(stream: &mut WorldStream) -> u64 {
+fn spawn_remotes(stream: &mut WorldStream) {
     let skin = stream
         .authority()
         .actor_player_profile(1)
@@ -138,7 +136,6 @@ fn spawn_remotes(stream: &mut WorldStream) -> u64 {
     }
     // Retain two evaluated samples after the appearance warmup.
     stream.advance_actor_interpolation_ticks(2);
-    sequence
 }
 
 #[test]
@@ -259,8 +256,6 @@ fn remote_body_and_persona_publish_sampled_clamps_and_preserve_java_overrides() 
                         skin_rigs: &mut skin_rigs,
                         equipment: Some(&mut equipment),
                         scratch: &mut super::super::bodies::BodyScratch::default(),
-                        crowd_mode: super::super::bodies::CrowdMode::Exact,
-                        retained: &mut Default::default(),
                     },
                     |_, _, _, _| false,
                     &mut geometries,
@@ -632,8 +627,6 @@ fn sample_shared_bodies<'a>(
             skin_rigs: &mut Default::default(),
             equipment: None,
             scratch: &mut Default::default(),
-            crowd_mode: super::super::bodies::CrowdMode::Exact,
-            retained: &mut Default::default(),
         },
         |_, _, _, _| false,
         &mut Vec::new(),

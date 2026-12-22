@@ -9,7 +9,6 @@ use bevy::math::Vec3;
 use render_model::ActorCullView;
 
 mod parallel;
-pub(super) use parallel::CrowdMode;
 
 type BodyRig<'a> = (
     &'a client_world::ActorSnapshot,
@@ -39,9 +38,6 @@ pub(super) struct BodyCaches<'a> {
     pub skin_rigs: &'a mut SkinRigCache,
     pub equipment: Option<&'a mut EquipmentRuntime>,
     pub scratch: &'a mut BodyScratch,
-    pub crowd_mode: CrowdMode,
-    /// Remote players whose recorded layers may stand in for sampling them.
-    pub retained: &'a mut super::retained::RetainedRemotes,
 }
 
 /// Admitted remotes with persona layers. Only native frame samples need their own storage.
@@ -89,6 +85,26 @@ pub(super) struct SampledBodies<'a> {
     pub render_frame: Option<actor_animation::ActorRenderFrame<'a>>,
 }
 
+/// Counts every rig and yields those that can draw a body, so neither scale nor body sampling
+/// charges the shared budget for the rest: paintings, the watched player, and remote actors with
+/// a zero server scale, which placement rejects.
+pub(super) fn body_candidates<'a>(
+    stream: &'a WorldStream,
+    camera_subject: Option<actor_animation::ActorLifetimeId>,
+    local_runtime_id: u64,
+    rigged: &mut usize,
+) -> impl Iterator<Item = BodyRig<'a>> {
+    stream
+        .authority()
+        .actor_body_rigs()
+        .inspect(|_| *rigged += 1)
+        .filter(move |(actor, rig)| {
+            actor.painting.is_none()
+                && (actor.render_scale() != 0.0 || rig.runtime_id() == local_runtime_id)
+                && camera_subject != Some(rig.lifetime())
+        })
+}
+
 /// Samples visible bodies in authority order, sharing one controller budget for the frame.
 pub(super) fn sample<'a>(
     stream: Option<&'a WorldStream>,
@@ -120,14 +136,7 @@ pub(super) fn sample<'a>(
         skin_rigs,
         mut equipment,
         scratch,
-        crowd_mode,
-        retained,
     } = caches;
-    let reuse = super::retained::ReuseFrame {
-        partial_tick,
-        combat_visuals,
-        cull_view,
-    };
     let mut java_posed = std::mem::take(&mut scratch.java_posed);
     java_posed.clear();
     let local_emote_pose = (!first_person)
@@ -155,19 +164,12 @@ pub(super) fn sample<'a>(
                 let mut canonical_local = None;
                 let mut rigged = 0;
                 let mut pending = Vec::new();
-                let mut rigs = stream.authority().actor_body_rigs().peekable();
+                let mut rigs =
+                    body_candidates(stream, camera_subject, local_runtime_id, &mut rigged)
+                        .peekable();
                 let mut scaled = std::collections::VecDeque::new();
                 while let Some((actor, candidate)) = scaled.pop_front().or_else(|| rigs.next()) {
-                    rigged += 1;
                     let runtime_id = candidate.runtime_id();
-                    // A zero server scale collapses every layer, which placement rejects
-                    // anyway; floating-text carriers skip sampling, culling and conversion.
-                    if actor.painting.is_some()
-                        || (actor.render_scale() == 0.0 && runtime_id != local_runtime_id)
-                        || camera_subject == Some(candidate.lifetime())
-                    {
-                        continue;
-                    }
                     let coverage = coverage.contains(&runtime_id);
                     let needs_scale = candidate.samples_rig_scale(actor);
                     let remote_emote = || {
@@ -181,12 +183,6 @@ pub(super) fn sample<'a>(
                         && !needs_scale
                         && matches!(actor.kind, protocol::ActorKind::Player { .. })
                         && remote_emote().is_none();
-                    if ordinary_player
-                        && retained.replays(stream, actor, candidate.presentation_revision(), reuse)
-                    {
-                        occlusion_work.candidates += 1;
-                        continue;
-                    }
                     // A native player without its first pose cannot publish a body. Keep its
                     // distance accounting, but leave the rig and pose-conversion cache untouched.
                     if ordinary_player && !java_mode && candidate.needs_initial_pose() {
@@ -204,8 +200,8 @@ pub(super) fn sample<'a>(
                         parallel::publish(
                             &mut pending,
                             frame,
-                            (cull_view, combat_visuals, crowd_mode),
-                            retained,
+                            cull_view,
+                            combat_visuals,
                             poses,
                             skin_rigs,
                             equipment.as_deref_mut(),
@@ -442,11 +438,12 @@ pub(super) fn sample<'a>(
                         remotes.push(presentation);
                     }
                 }
+                drop(rigs);
                 parallel::publish(
                     &mut pending,
                     render_frame.as_mut(),
-                    (cull_view, combat_visuals, crowd_mode),
-                    retained,
+                    cull_view,
+                    combat_visuals,
                     poses,
                     skin_rigs,
                     equipment.as_deref_mut(),

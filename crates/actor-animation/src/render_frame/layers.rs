@@ -14,52 +14,6 @@ impl ActorRigState {
     }
 }
 
-impl ActorRenderFrame<'_> {
-    /// Lets an ordinary remote player's body and equipment share the two completed tick poses.
-    /// An earlier admission sample wins. Pack controllers and local poses stay frame accurate.
-    /// Returns whether this call gave the player its completed tick poses.
-    pub fn prefer_remote_player_tick(&mut self, runtime_id: u64) -> bool {
-        let Some(actor) = self.actors.animated_actor(runtime_id) else {
-            return false;
-        };
-        let Some(state) = self
-            .store
-            .runtime_to_lifetime
-            .get(&runtime_id)
-            .filter(|lifetime| lifetime.spawn_revision == actor.spawn_revision())
-            .and_then(|lifetime| self.store.rigs.get(lifetime))
-        else {
-            return false;
-        };
-        if state.pack
-            || !state.initialized
-            || state.reset_pending
-            || !matches!(actor.kind(), ActorKind::Player { .. })
-            || !state.skin_layers.is_empty()
-            || state.may_use_occlusion_bypass_material
-        {
-            return false;
-        }
-        let Some(frame) = &state.render_frame else {
-            return false;
-        };
-        let context = &frame.motion.context;
-        if context.is_local
-            || context.is_local_player
-            || context.is_local_first_person
-            || frame.samples_rig_scale(actor)
-        {
-            return false;
-        }
-        if self.sampled_layers.contains_key(&runtime_id) {
-            return false;
-        }
-        self.sampled_layers
-            .insert(runtime_id, Some(state.completed_layers()));
-        true
-    }
-}
-
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Request {
     Layers,

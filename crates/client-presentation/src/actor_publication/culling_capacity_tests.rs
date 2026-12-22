@@ -346,8 +346,6 @@ impl Caches {
                 skin_rigs: &mut self.skin_rigs,
                 equipment: None,
                 scratch: &mut self.scratch,
-                crowd_mode: bodies::CrowdMode::Exact,
-                retained: &mut Default::default(),
             },
             |_, _, _, _| self.occluded,
             &mut geometries,
@@ -750,6 +748,43 @@ fn a_remote_player_containing_the_camera_reaches_the_draw_frame() {
             .manifest
             .iter()
             .any(|draw| draw.identity.runtime_id == 1)
+    );
+}
+
+#[test]
+fn body_candidates_leave_out_the_watched_player_and_zero_scale_entities() {
+    let (assets, _) = catalog(None, true, "Geometry.default");
+    let mut stream = player_world(&assets, 2, |id| skin(id, false), [0.0, 0.0, -5.0]);
+    let mut label = spawn(
+        4,
+        ActorKind::Entity {
+            identifier: "minecraft:creeper".into(),
+        },
+        [0.0, 0.0, -5.0],
+    );
+    label.metadata = Arc::from([protocol::ActorMetadata {
+        key: protocol_ids::ActorDataKey::Scale.wire_value(),
+        value: protocol::ActorMetadataValue::Float(0.0),
+    }]);
+    stream
+        .submit(5, WorldEvent::Actor(ActorEvent::Spawn(label)))
+        .unwrap();
+    stream.advance_actor_interpolation_frame(3);
+    let mut subject = stream.authority().actor_lifetime(2).unwrap();
+    let candidates = |subject| {
+        let mut count = 0;
+        let ids = bodies::body_candidates(&stream, Some(subject), 1, &mut count)
+            .map(|(_, rig)| rig.runtime_id())
+            .collect::<Vec<_>>();
+        assert_eq!(count, 4, "every rig is counted");
+        ids
+    };
+    assert_eq!(candidates(subject), [1, 3]);
+    subject.spawn_revision += 1;
+    assert_eq!(
+        candidates(subject),
+        [1, 2, 3],
+        "another lifetime is not watched"
     );
 }
 

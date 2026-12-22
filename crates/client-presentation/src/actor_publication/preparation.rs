@@ -31,10 +31,6 @@ pub struct ActorFrameState {
     pub(super) java_hand: java::HandCache,
     pub(super) java_poses: java::PoseScratch,
     pub(super) body_scratch: super::bodies::BodyScratch,
-    pub(super) crowd_mode: super::bodies::CrowdMode,
-    /// Set only by tests that compare reuse with the full path in the same crowd mode.
-    pub(super) skip_layer_reuse: bool,
-    pub(super) retained: super::retained::RetainedRemotes,
     pub(super) input: Option<ActorFrameInput>,
     pub(super) step: Option<crate::actor_clock::ActorFrameStep>,
     motion_step: Option<crate::actor_clock::ActorFrameStep>, // Taken by early remote motion.
@@ -69,14 +65,6 @@ impl ActorFrameState {
         startup: &'a render_model::ActorArtworkPages,
     ) -> &'a render_model::ActorArtworkPages {
         self.session_artwork.as_ref().unwrap_or(startup)
-    }
-
-    /// Draws remote players at their completed tick, reusing their finished layers between ticks
-    /// unless `reuse_layers` is false, regardless of the launch setting.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn use_crowd_tick_mode(&mut self, reuse_layers: bool) {
-        self.crowd_mode = super::bodies::CrowdMode::Tick;
-        self.skip_layer_reuse = !reuse_layers;
     }
 
     /// Returns the clock step used to evaluate and publish every actor in this frame.
@@ -190,7 +178,6 @@ pub fn advance_actor_frame(
         java_mode: captured_java_mode,
         combat_visuals: captured_combat_visuals,
         hand_use: captured_hand_use,
-        retained,
         ..
     } = &mut *state;
     let ActorPresentationState {
@@ -258,7 +245,6 @@ pub fn advance_actor_frame(
             .as_deref()
             .map(|profiler| profiler.time(render_scene::RuntimeStage::ActorSessionSetup));
         hand_reuse.invalidate();
-        retained.invalidate();
         *published_pack = pack.clone();
         *published_items = items.clone();
         *published_artwork = prepared.clone();

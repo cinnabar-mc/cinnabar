@@ -312,7 +312,17 @@ fn place(
     partial_tick: f32,
 ) -> Option<ActorRigPresentation> {
     let alpha = partial_tick.clamp(0.0, 1.0);
-    let placement = RigPlacementInputs::body(rig).place(actor, alpha)?;
+    let placement = sampled_rig_placement(
+        rig,
+        actor,
+        alpha,
+        [
+            rig.scale,
+            rig.axis_scale[0],
+            rig.axis_scale[1],
+            rig.axis_scale[2],
+        ],
+    )?;
     let mut presentation = tick.presentation;
     let submission = &mut presentation.submission;
     let identity = &mut submission.input.identity;
@@ -348,88 +358,46 @@ pub(crate) fn sampled_rig_placement(
     alpha: f32,
     authored: [f32; 4],
 ) -> Option<RigPlacement> {
-    RigPlacementInputs::new(rig, authored).place(actor, alpha)
-}
-
-/// The rig facts a placement reads, which hold for the rig's whole tick, so a later frame of
-/// the tick can be placed from the actor alone.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct RigPlacementInputs {
-    absolute_yaw: bool,
-    previous_body_yaw: f32,
-    body_yaw: f32,
-    /// Authored model scale, then the model's own axis scales.
-    authored: [f32; 4],
-}
-
-impl RigPlacementInputs {
-    pub(crate) fn new(rig: &ActorRigSnapshot<'_>, authored: [f32; 4]) -> Self {
-        Self {
-            absolute_yaw: rig.placement_frame.placement()
-                == Some(assets::placement::ActorYawFrame::Absolute),
-            previous_body_yaw: rig.previous_body_yaw,
-            body_yaw: rig.body_yaw,
-            authored,
-        }
+    let alpha = alpha.clamp(0.0, 1.0);
+    let position = interpolated_position(actor, alpha)?;
+    let yaw = if rig.placement_frame.placement() == Some(assets::placement::ActorYawFrame::Absolute)
+    {
+        0.0
+    } else {
+        actor
+            .status
+            .predicted_render_yaw
+            .unwrap_or_else(|| lerp_degrees(rig.previous_body_yaw, rig.body_yaw, alpha))
+    };
+    let scale = authored[0] * actor.render_scale();
+    if !yaw.is_finite()
+        || !scale.is_finite()
+        || scale <= 0.0
+        || authored.iter().any(|x| !x.is_finite())
+    {
+        return None;
     }
-
-    /// The inputs of a body drawn at the rig's own authored scales.
-    pub(crate) fn body(rig: &ActorRigSnapshot<'_>) -> Self {
-        Self::new(
-            rig,
-            [
-                rig.scale,
-                rig.axis_scale[0],
-                rig.axis_scale[1],
-                rig.axis_scale[2],
-            ],
-        )
-    }
-
-    /// Places the actor's model at frame `alpha`: interpolated feet, facing, scale and tilts in
-    /// the actor class's model frame.
-    pub(crate) fn place(&self, actor: &ActorSnapshot, alpha: f32) -> Option<RigPlacement> {
-        let authored = self.authored;
-        let alpha = alpha.clamp(0.0, 1.0);
-        let position = interpolated_position(actor, alpha)?;
-        let yaw = if self.absolute_yaw {
-            0.0
-        } else {
-            actor
-                .status
-                .predicted_render_yaw
-                .unwrap_or_else(|| lerp_degrees(self.previous_body_yaw, self.body_yaw, alpha))
-        };
-        let scale = authored[0] * actor.render_scale();
-        if !yaw.is_finite()
-            || !scale.is_finite()
-            || scale <= 0.0
-            || authored.iter().any(|x| !x.is_finite())
-        {
-            return None;
-        }
-        let frame = ModelFrame::of(actor);
-        let world_from_model = glide_tilted(
-            death_tilted(
-                scaled_axes(
-                    boat_hurt_tilted(
-                        frame.world_from_model(actor, alpha, position, yaw, scale, authored[2]),
-                        actor,
-                        alpha,
-                    ),
-                    [authored[1], authored[2], authored[3]],
+    let frame = ModelFrame::of(actor);
+    let world_from_model = glide_tilted(
+        death_tilted(
+            scaled_axes(
+                boat_hurt_tilted(
+                    frame.world_from_model(actor, alpha, position, yaw, scale, authored[2]),
+                    actor,
+                    alpha,
                 ),
-                actor.death_rotation_progress(alpha),
+                [authored[1], authored[2], authored[3]],
             ),
-            spin_rotation(actor, alpha).or_else(|| glide_rotation(actor, alpha)),
-        );
-        Some(RigPlacement {
-            world_from_model,
-            position,
-            yaw,
-            frame,
-        })
-    }
+            actor.death_rotation_progress(alpha),
+        ),
+        spin_rotation(actor, alpha).or_else(|| glide_rotation(actor, alpha)),
+    );
+    Some(RigPlacement {
+        world_from_model,
+        position,
+        yaw,
+        frame,
+    })
 }
 
 pub fn local_diagnostic_presentation(
@@ -668,27 +636,17 @@ pub fn body_light(
     submission: &ActorRigSubmission,
     stream: &chunk_pipeline::WorldStream,
 ) -> Option<(u8, u8)> {
-    body_light_at(
-        stream,
-        submission.input.identity.runtime_id,
-        &submission.world_from_actor,
-    )
-}
-
-/// [`body_light`] of `runtime_id`'s body placed by `world_from_actor`.
-pub(crate) fn body_light_at(
-    stream: &chunk_pipeline::WorldStream,
-    runtime_id: u64,
-    world_from_actor: &[[f32; 4]; 3],
-) -> Option<(u8, u8)> {
-    let feet = world_from_actor.map(|row| row[3]);
-    stream.authority().actor(runtime_id).map_or_else(
-        || stream.solved_light_at(feet),
-        |actor| {
-            let position = ModelFrame::of(actor).actor_position(world_from_actor);
-            stream.actor_light_at(actor, position)
-        },
-    )
+    let feet = submission.world_from_actor.map(|row| row[3]);
+    stream
+        .authority()
+        .actor(submission.input.identity.runtime_id)
+        .map_or_else(
+            || stream.solved_light_at(feet),
+            |actor| {
+                let position = ModelFrame::of(actor).actor_position(&submission.world_from_actor);
+                stream.actor_light_at(actor, position)
+            },
+        )
 }
 
 /// Places a rig-frame model, which faces -Z with its right side at +X, so it faces the

@@ -36,16 +36,6 @@ impl CapeState {
         }
         Some((self.rig.as_ref()?, &mut self.preparation))
     }
-
-    /// Keeps the capes of players drawn after this frame's cape pass ready for later frames,
-    /// as drawing them through the pass would.
-    pub(crate) fn keep<'a>(&mut self, profiles: impl IntoIterator<Item = &'a PlayerProfile>) {
-        if self.rig.is_some() {
-            for profile in profiles {
-                let _ = cape_of(profile, &mut self.preparation);
-            }
-        }
-    }
 }
 
 /// Converts one immutable body rest bone from model pixels to block coordinates.

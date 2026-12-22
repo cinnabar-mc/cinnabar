@@ -311,8 +311,6 @@ fn sampled_remote_equipment_matches_direct_publication_through_removal() {
                 skin_rigs: &mut state.skin_rigs,
                 equipment: Some(&mut runtime),
                 scratch: &mut state.body_scratch,
-                crowd_mode: super::bodies::CrowdMode::Exact,
-                retained: &mut Default::default(),
             },
             |_, _, _, _| false,
             &mut Vec::new(),

@@ -5,9 +5,9 @@ use bevy::time::Real;
 use native_tests::{fixture_with_clock, fixture_with_visibility};
 
 /// Runs the production readiness and final publication owners frame by frame.
-pub(super) struct Frames {
-    pub(super) world: World,
-    pub(super) stream: WorldStream,
+struct Frames {
+    world: World,
+    stream: WorldStream,
     entities: Arc<assets::RuntimeEntityAssets>,
     input: ActorEquipmentInput,
     params: SystemState<super::super::ActorFramePublication<'static, 'static>>,
@@ -19,7 +19,7 @@ impl Frames {
     }
 
     /// Runs the production owners over an already built player fixture.
-    pub(super) fn with_fixture(
+    fn with_fixture(
         ((stream, equipment, artwork, input), entities): (
             (
                 WorldStream,
@@ -75,11 +75,7 @@ impl Frames {
     }
 
     /// One rendered frame advancing `millis` with an optional admitted swing.
-    pub(super) fn frame(
-        &mut self,
-        millis: u64,
-        swing: Option<actor_animation::LocalSwingProgress>,
-    ) {
+    fn frame(&mut self, millis: u64, swing: Option<actor_animation::LocalSwingProgress>) {
         self.world
             .resource_mut::<Time<Real>>()
             .advance_by(std::time::Duration::from_millis(millis));

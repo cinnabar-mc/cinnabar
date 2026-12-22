@@ -14,8 +14,7 @@ pub(super) fn sample_scales<'a>(
     view: Option<ActorCullView>,
 ) {
     while let Some(next) = rigs.next_if(|&(actor, rig)| {
-        actor.painting.is_none()
-            && rig.samples_rig_scale(actor)
+        rig.samples_rig_scale(actor)
             && crate::presentation::actors::actor_is_render_candidate(actor, partial_tick, view)
     }) {
         scaled.push_back(next);
@@ -60,49 +59,13 @@ impl actor_animation::FrameBody for RemoteBody<'_> {
     }
 }
 
-/// How remote player animation trades detail for crowd frame time.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::actor_publication) enum CrowdMode {
-    Exact,
-    Adaptive,
-    /// Remote players draw their completed tick, and their finished layers are reused
-    /// between ticks.
-    Tick,
-}
-
-impl CrowdMode {
-    /// Remote players reuse recent layers by default; `0` samples every frame and `1` draws
-    /// completed ticks.
-    fn from_setting(value: Option<&str>) -> Self {
-        match value {
-            Some("0") => Self::Exact,
-            Some("1") => Self::Tick,
-            _ => Self::Adaptive,
-        }
-    }
-}
-
-impl Default for CrowdMode {
-    /// The `CINNABAR_CROWD_MODE` launch setting, read once per process.
-    fn default() -> Self {
-        static MODE: std::sync::LazyLock<CrowdMode> = std::sync::LazyLock::new(|| {
-            CrowdMode::from_setting(std::env::var("CINNABAR_CROWD_MODE").as_deref().ok())
-        });
-        *MODE
-    }
-}
-
 /// Finishes every queued body before the next admission step can spend the shared budget.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn publish(
     pending: &mut Vec<RemoteBody<'_>>,
     frame: Option<&mut actor_animation::ActorRenderFrame<'_>>,
-    (cull_view, combat_visuals, mode): (
-        Option<ActorCullView>,
-        render_api::CombatVisuals,
-        CrowdMode,
-    ),
-    retained: &mut super::super::retained::RetainedRemotes,
+    cull_view: Option<ActorCullView>,
+    combat_visuals: render_api::CombatVisuals,
     poses: &mut PoseConversions,
     skin_rigs: &mut SkinRigCache,
     mut equipment: Option<&mut EquipmentRuntime>,
@@ -119,35 +82,19 @@ pub(super) fn publish(
     };
     let poses_timer = profiler.map(|p| p.time(RuntimeStage::ActorRemotePoses));
     // Share the selected body sample with all equipment and layer readers this frame.
-    // Only bodies drawn from their completed tick poses may be reused until the next tick.
-    let mut ticked = Vec::new();
-    match mode {
-        CrowdMode::Exact => frame.sample_bodies(pending),
-        CrowdMode::Adaptive => frame.sample_remote_bodies(pending),
-        CrowdMode::Tick => {
-            ticked.extend(
-                pending
-                    .iter()
-                    .map(|body| frame.prefer_remote_player_tick(body.rig.actor.runtime_id)),
-            );
-            frame.sample_bodies(pending);
-        }
-    }
+    frame.sample_remote_bodies(pending);
     drop(poses_timer);
     let _admission = profiler.map(|p| p.time(RuntimeStage::ActorRemoteAdmission));
-    for (
-        index,
-        RemoteBody {
-            rig,
-            actor,
-            mut presentation,
-            endpoints,
-            skin,
-            items,
-            stream: _,
-            view: _,
-        },
-    ) in pending.drain(..).enumerate()
+    for RemoteBody {
+        rig,
+        actor,
+        mut presentation,
+        endpoints,
+        skin,
+        items,
+        stream: _,
+        view: _,
+    } in pending.drain(..)
     {
         if let Some(slot) = poses.sampled_endpoints(rig.actor.runtime_id) {
             *slot = endpoints;
@@ -179,23 +126,6 @@ pub(super) fn publish(
         );
         presentation.submission.overlay_rgba8 =
             crate::presentation::combat::overlay(actor, combat_visuals);
-        if ticked.get(index).copied().unwrap_or(false) {
-            retained.sampled(&rig);
-        }
         remotes.push(presentation);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::CrowdMode;
-
-    #[test]
-    fn remote_players_reuse_recent_layers_unless_a_mode_is_chosen() {
-        for setting in [None, Some(""), Some("adaptive"), Some("unknown")] {
-            assert_eq!(CrowdMode::from_setting(setting), CrowdMode::Adaptive);
-        }
-        assert_eq!(CrowdMode::from_setting(Some("0")), CrowdMode::Exact);
-        assert_eq!(CrowdMode::from_setting(Some("1")), CrowdMode::Tick);
     }
 }
