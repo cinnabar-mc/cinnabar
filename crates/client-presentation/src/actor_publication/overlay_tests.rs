@@ -85,6 +85,7 @@ fn publish_overlay(
     local: bool,
     profile: CombatVisuals,
     java_mode: bool,
+    partial_tick: f32,
 ) -> ActorPresentationBatch {
     let authority = stream.authority();
     let actor = authority.actor(2).unwrap();
@@ -94,7 +95,8 @@ fn publish_overlay(
         ..equipment::remote_input(stream, 2)
     };
     let mut body =
-        crate::presentation::actors::actor_rig_presentation(&rig, actor, None, 1.0).unwrap();
+        crate::presentation::actors::actor_rig_presentation(&rig, actor, None, partial_tick)
+            .unwrap();
     let mut java_posed = Vec::new();
     if java_mode {
         let third = java::third_person(
@@ -102,11 +104,11 @@ fn publish_overlay(
             &rig,
             actor,
             local.then_some(&input),
-            1.0,
+            partial_tick,
             &mut java::PoseScratch::default(),
         )
         .expect("the original player fixture supports Java posing");
-        java::apply_pose(&mut body, &third.bones, local, actor, 1.0);
+        java::apply_pose(&mut body, &third.bones, local, actor, partial_tick);
         java_posed.push(third.posed);
     }
     body.submission.overlay_rgba8 = pack_overlay_rgba8(INHERITED);
@@ -116,7 +118,7 @@ fn publish_overlay(
     } else {
         crate::presentation::actors::select_actor_presentations(1, false, None, [body])
     };
-    let mut frame = authority.actor_render_frame(1.0);
+    let mut frame = authority.actor_render_frame(partial_tick);
     state.layer_poses.begin_frame();
     layers::attach(
         &mut batch,
@@ -251,6 +253,7 @@ fn primary_player_lighting_reaches_held_and_worn_equipment_without_masking_their
                             local,
                             profile,
                             false,
+                            1.0,
                         );
                         let expected = if unlit {
                             render_model::pack_actor_light_without_lightmap()
@@ -366,6 +369,7 @@ fn inherited_and_authored_overlays_preserve_unmasked_worn_categories_for_each_pr
                                     local,
                                     profile,
                                     java_mode,
+                                    1.0,
                                 );
                                 let rig_id = if authored_armor {
                                     render_model::pack_equipment_rig_id
@@ -456,7 +460,7 @@ fn a_burning_body_is_tinted_without_its_armor_until_it_is_hit() {
             let (mut runtime, pages) = build_runtime(&entities, Some(catalog));
             let mut state = ActorFrameState::default();
             let mut stream = equipped_stream(Arc::clone(&entities), &mut state);
-            let mut overlays = |stream: &WorldStream| {
+            let mut overlays = |stream: &WorldStream, partial_tick| {
                 let batch = publish_overlay(
                     stream,
                     &entities,
@@ -466,6 +470,7 @@ fn a_burning_body_is_tinted_without_its_armor_until_it_is_hit() {
                     local,
                     profile,
                     false,
+                    partial_tick,
                 );
                 [
                     render_model::ACTOR_LAYER_BODY,
@@ -498,7 +503,7 @@ fn a_burning_body_is_tinted_without_its_armor_until_it_is_hit() {
                 0
             };
             assert_eq!(
-                overlays(&stream),
+                overlays(&stream, 1.0),
                 [fire, fire, worn],
                 "burning, local={local}, profile={profile:?}"
             );
@@ -512,11 +517,13 @@ fn a_burning_body_is_tinted_without_its_armor_until_it_is_hit() {
                     data: 0,
                 }),
             );
-            assert_eq!(
-                overlays(&stream)[1],
-                pack_overlay_rgba8(INHERITED),
-                "hit, local={local}, profile={profile:?}"
-            );
+            for partial_tick in [0.0, 1.0] {
+                assert_eq!(
+                    overlays(&stream, partial_tick)[1],
+                    pack_overlay_rgba8(INHERITED),
+                    "hit, local={local}, profile={profile:?}, partial_tick={partial_tick}"
+                );
+            }
         }
     }
 }

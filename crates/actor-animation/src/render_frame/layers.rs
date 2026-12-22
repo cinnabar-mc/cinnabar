@@ -64,6 +64,7 @@ impl ActorAnimationStore {
         };
         let Some(frame) = state.render_frame.as_ref().filter(|frame| {
             (partial_tick > 0.0
+                || (actor.shows_fire() && actor.shows_damage())
                 || state.samples_camera_poses
                 || state.samples_swing_poses
                 || frame.needs_swell_sampling(actor)
