@@ -647,10 +647,12 @@ impl<'a> PaletteFacts<'a> {
         columns
     }
 
-    /// Rows `v` with bit `u` set where the voxel at `coordinate(u, v)` fully occludes its faces,
-    /// as [`Self::at`] answers it. A section of one layer reads only its packed indices.
+    /// Keeps bit `u` of row `v` of `wanted` where the voxel at `coordinate(u, v)` fully occludes
+    /// its faces, as [`Self::at`] answers it. Only wanted voxels are resolved, and a section of
+    /// one layer reads only its packed indices.
     pub(crate) fn occluding_rows(
         &self,
+        wanted: [u16; SIDE],
         coordinate: impl Fn(usize, usize) -> [usize; 3],
     ) -> [u16; SIDE] {
         let occludes =
@@ -658,22 +660,22 @@ impl<'a> PaletteFacts<'a> {
         match &self.source {
             PaletteSource::Air => [0; SIDE],
             PaletteSource::Uniform(contributors) => {
-                [if occludes(contributors.geometry_entry()) {
-                    u16::MAX
+                if occludes(contributors.geometry_entry()) {
+                    wanted
                 } else {
-                    0
-                }; SIDE]
+                    [0; SIDE]
+                }
             }
             PaletteSource::Mixed(_) if !self.scratch.entries.iter().copied().any(occludes) => {
                 [0; SIDE]
             }
-            PaletteSource::Mixed([storage]) => pack_rows(|u, v| {
+            PaletteSource::Mixed([storage]) => filter_rows(wanted, |u, v| {
                 let [x, y, z] = coordinate(u, v);
                 packed_palette_index(storage, x, y, z)
                     .and_then(|index| self.scratch.entries.get(index))
                     .is_some_and(ResolvedPaletteEntry::occludes_alone)
             }),
-            PaletteSource::Mixed(_) => pack_rows(|u, v| {
+            PaletteSource::Mixed(_) => filter_rows(wanted, |u, v| {
                 let [x, y, z] = coordinate(u, v);
                 occludes(self.at(x, y, z))
             }),
@@ -701,9 +703,19 @@ impl<'a> PaletteFacts<'a> {
     }
 }
 
-/// Rows `v` with bit `u` set where `set(u, v)`.
-fn pack_rows(set: impl Fn(usize, usize) -> bool) -> [u16; SIDE] {
-    std::array::from_fn(|v| (0..SIDE).fold(0, |row, u| row | u16::from(set(u, v)) << u))
+/// Keeps bit `u` of row `v` where `keep(u, v)`, asking only about set bits.
+fn filter_rows(mut rows: [u16; SIDE], keep: impl Fn(usize, usize) -> bool) -> [u16; SIDE] {
+    for (v, row) in rows.iter_mut().enumerate() {
+        let mut unread = *row;
+        while unread != 0 {
+            let u = unread.trailing_zeros() as usize;
+            unread &= unread - 1;
+            if !keep(u, v) {
+                *row &= !(1 << u);
+            }
+        }
+    }
+    rows
 }
 
 /// A contributor the model pass tessellates: a crossed or model visual with a template.

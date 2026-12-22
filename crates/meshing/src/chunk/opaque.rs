@@ -172,6 +172,16 @@ impl AxisColumns {
             Face::NegativeZ | Face::PositiveZ => self.z[u][v],
         }
     }
+
+    /// Bit `slice` of every [`Self::column`] of row `v`, with bit `u` for column `u`.
+    const fn row(&self, face: Face, slice: usize, v: usize) -> u16 {
+        let bits = match face {
+            Face::NegativeX | Face::PositiveX => self.z[slice][v],
+            Face::NegativeY | Face::PositiveY => self.x[slice][v],
+            Face::NegativeZ | Face::PositiveZ => self.x[v][slice],
+        };
+        bits as u16
+    }
 }
 
 /// Transposes a 16x16 bit matrix, moving bit `n` of row `m` to bit `m` of row `n`. `exchange`
@@ -248,12 +258,13 @@ pub(crate) fn exposed_columns<'a>(
                 )
             })
         });
-    let boundary_bit = if face.is_negative() {
-        1_u64
-    } else {
-        1_u64 << (SIDE - 1)
-    };
-    let mut boundary_occluders = None::<[u16; SIDE]>;
+    let boundary = if face.is_negative() { 0 } else { SIDE - 1 };
+    let boundary_occluders = neighbour.map_or([0; SIDE], |facts| {
+        facts.occluding_rows(
+            std::array::from_fn(|v| masks.geometry.row(face, boundary, v)),
+            |u, v| neighbour_boundary_coordinate(face, u, v),
+        )
+    });
     let mut exposed = [[0_u64; SIDE]; SIDE];
 
     for (v, exposed_row) in exposed.iter_mut().enumerate() {
@@ -265,18 +276,8 @@ pub(crate) fn exposed_columns<'a>(
             } else {
                 occluder_column >> 1
             };
-            let mut faces = geometry_column & !neighbour_occluders & FULL_COLUMN;
-
-            if faces & boundary_bit != 0 {
-                let occluders = boundary_occluders.get_or_insert_with(|| {
-                    neighbour.map_or([0; SIDE], |facts| {
-                        facts.occluding_rows(|u, v| neighbour_boundary_coordinate(face, u, v))
-                    })
-                });
-                if occluders[v] & (1 << u) != 0 {
-                    faces &= !boundary_bit;
-                }
-            }
+            let hidden_boundary = u64::from((boundary_occluders[v] >> u) & 1) << boundary;
+            let mut faces = geometry_column & !neighbour_occluders & !hidden_boundary & FULL_COLUMN;
             // Native leaf adjacency is directional, not the full-solid mask.
             // Do not emit both coincident planes when cutout material is two-sided.
             let mut candidates = faces;

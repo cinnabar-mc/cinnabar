@@ -333,8 +333,13 @@ fn occluding_rows_match_each_voxels_answer() {
                             1 => [u, plane, v],
                             _ => [u, v, plane],
                         };
-                        let rows = facts.occluding_rows(coordinate);
-                        for (v, row) in rows.into_iter().enumerate() {
+                        let every = facts.occluding_rows([u16::MAX; SIDE], coordinate);
+                        let wanted = std::array::from_fn(|v| 0x9d2b_u16.rotate_left(v as u32));
+                        assert_eq!(
+                            facts.occluding_rows(wanted, coordinate),
+                            std::array::from_fn(|v| every[v] & wanted[v])
+                        );
+                        for (v, row) in every.into_iter().enumerate() {
                             for u in 0..SIDE {
                                 let [x, y, z] = coordinate(u, v);
                                 assert_eq!(
