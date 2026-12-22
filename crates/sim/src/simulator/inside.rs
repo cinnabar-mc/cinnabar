@@ -67,7 +67,7 @@ pub(super) fn landing_surface(
 }
 
 /// Vertical velocity a collision at `impact_speed` leaves, before drag and gravity. The block and
-/// the actor's own bounciness compete, and the higher rebound wins.
+/// the actor's own bounciness compete, and the higher rebound wins. Honey cancels both.
 pub(super) fn rebound(surface: SurfaceResponse, impact_speed: f64, input: &MovementInput) -> f64 {
     let descent = impact_speed as f32;
     if input.sneaking || (descent < 0.0 && descent > -MIN_REBOUND_SPEED) {
@@ -82,6 +82,7 @@ pub(super) fn rebound(surface: SurfaceResponse, impact_speed: f64, input: &Movem
     match surface {
         SurfaceResponse::Slime => reflected.max(-impact_speed),
         SurfaceResponse::Bed => reflected.max(f64::from(-BED_RESTITUTION * descent)),
+        SurfaceResponse::Honey => reflected.min(0.0),
         _ => reflected,
     }
 }

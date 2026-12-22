@@ -661,7 +661,7 @@ flight, teleports, knockback, position corrections, attacks and mining. Gliding,
 climbing, scaffolding, flowing liquids, bouncing blocks, touch, gamepad, server friction, air
 drag and bounciness attributes, a full session of matched input packets and the raw jump and
 sneak flags under a server input lock have no such comparison and stay unverified. Incomplete:
-a block that cancels an actor's own bounce.
+the bounce of a slime, bed or honey block while a piston moves it.
 Incomplete: live strict-server acceptance of the surface-exit and wet-jump sprint stops.
 Server sprint metadata preserves the local Toggle Sprint request. Held sprint
 restarts after a server clear when admission conditions hold. Native rendered

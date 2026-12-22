@@ -182,4 +182,5 @@ fn the_higher_of_block_and_actor_rebound_wins() {
     assert_eq!(land(SurfaceResponse::Bed, -0.5, 0.5), 0.375);
     assert_eq!(land(SurfaceResponse::Bed, -0.5, 1.0), 0.5);
     assert_eq!(land(SurfaceResponse::Slime, -0.5, 0.5), 0.5);
+    assert_eq!(land(SurfaceResponse::Honey, -0.5, 0.5), 0.0);
 }
