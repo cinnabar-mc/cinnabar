@@ -20,6 +20,8 @@ use world::{
     BiomeStorage, DecodedBiomeColumn, MeshNeighbourhood, RawBiomeIds, RawBlockIds, SubChunk,
 };
 
+#[path = "chunk_costs/forest.rs"]
+mod forest;
 #[path = "chunk_costs/liquids.rs"]
 mod liquids;
 
@@ -631,6 +633,7 @@ criterion_group!(
     meshing_hashed,
     meshing_overlays,
     biome_records,
-    liquids::meshing_liquids
+    liquids::meshing_liquids,
+    forest::meshing_forest
 );
 criterion_main!(benches);
