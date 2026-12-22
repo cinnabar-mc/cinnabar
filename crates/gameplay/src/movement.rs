@@ -6,8 +6,6 @@ use std::{collections::VecDeque, time::Duration};
 use protocol::PlayerInputMode;
 use protocol::{PlayerAuthInputSnapshot, PlayerInputFlags};
 
-mod anchor_probe;
-mod anchor_probe_evidence;
 mod authority;
 mod boosts;
 pub mod bootstrap;
@@ -963,13 +961,13 @@ impl MovementTicker {
 mod tests;
 
 #[cfg(test)]
-mod anchor_probe_context_tests;
-#[cfg(test)]
-mod anchor_probe_tests;
+mod contextual_placement_tests;
 #[cfg(test)]
 mod correction_tests;
 #[cfg(test)]
 mod effects_tests;
+#[cfg(test)]
+mod embedded_placement_tests;
 #[cfg(test)]
 mod integration_tests;
 #[cfg(test)]

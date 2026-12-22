@@ -25,8 +25,6 @@ pub(super) struct ControllerFrame {
     pub sync_server: Vec<posture::ServerWrite>,
     /// Feet position before travel, retained independently of live position updates.
     pub position_before_tick: Vec3,
-    /// Recovery state after this tick, including freezes that defer the first probe.
-    pub anchor_state: AnchorProbeState,
     /// Velocity before this tick applies liquid travel and drag.
     pub entry_velocity: [f32; 3],
     /// A live fall-distance restoration consumed before this tick's movement actions.
@@ -86,7 +84,6 @@ impl ControllerFrame {
     pub(super) fn prepare(
         &mut self,
         modes: &mut ModeTracker,
-        anchor_state: &mut AnchorProbeState,
         environment: sim::MovementEnvironment,
         state: &mut PlayerState,
         input: &mut MovementInput,
@@ -100,7 +97,6 @@ impl ControllerFrame {
         if let Some(position) = self.actor_position {
             position.apply(state);
             self.network_height = Some(position.height);
-            anchor_state.note_hard_anchor();
             input.skip_travel |= position.skips_travel();
         }
         if let Some(on_ground) = self.server_ground {
@@ -146,7 +142,7 @@ impl ControllerFrame {
             .processed_controls()
             .move_vector
             .map(|axis| axis as f32);
-        let mut observed = ModeObservation {
+        let observed = ModeObservation {
             feet: state.position,
             on_ground: state.on_ground,
             in_water: environment.in_water,
@@ -168,8 +164,6 @@ impl ControllerFrame {
             jump_down: self.jump_down,
             spinning: state.spin_attack_ticks.is_some(),
         };
-        anchor_state.prepare_tick(world, *modes, self.intent, &mut observed, state, *input);
-        state.position = observed.feet;
         let choice = modes.select(self.intent, observed, world);
         let choice = match choice {
             Ok(choice) => choice,
@@ -248,7 +242,6 @@ impl ControllerFrame {
         ];
         self.position_before_tick = state.position;
         self.modes = *modes;
-        self.anchor_state = *anchor_state;
         self.input = *input;
         Ok(())
     }

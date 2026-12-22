@@ -27,7 +27,7 @@ Values marked *(measure)* may now be taken directly from the client references (
   to intended velocity so an embedded start injects no inputless drift; `pos_delta` is
   the per-tick displacement. Independently reviewed (APPROVE, FIX1 proven red→green).
   Provisional pending native measurement: the retained **vertical** MTV push-out is the
-  sole recovery envelope, plus the anchor-probe budgets, the 32-tick history window, and
+  sole recovery envelope, plus the 32-tick history window, and
   the 16-block teleport-snap bound. Owner gate: AC server stops kicking + normal server
   feels unchanged.
 - Camera third-person boom: lenient camera collision query skips unknown/unloaded cells

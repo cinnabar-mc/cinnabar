@@ -6,10 +6,6 @@ use sim::{
     WorldQueryError,
 };
 
-/// The app-side anchor-probe displacement budget this file pins against
-/// (kept in literal sync with the app's provisional constant).
-const PROBE_MAX_DISPLACEMENT_BLOCKS: f64 = 1.5;
-
 struct BoxWorld {
     colliders: Vec<Aabb>,
 }
@@ -182,58 +178,4 @@ fn no_clip_is_never_pushed() {
     };
     let states = ticks(&world, Vec3::new(0.4, 0.0, 0.5), input, 4);
     assert!(states.iter().all(|state| state.velocity.x == 0.0));
-}
-
-#[test]
-fn depenetrate_resolves_a_single_overlapping_block() {
-    let block = Aabb::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 1.0, 1.0));
-    let cleared = sim::depenetrate_player(
-        Vec3::new(0.5, 0.5, 0.5),
-        sim::PLAYER_HEIGHT,
-        &[block],
-        8,
-        PROBE_MAX_DISPLACEMENT_BLOCKS,
-    )
-    .expect("a single-block embedment resolves inside the bounds");
-    assert!(!Aabb::player_at(cleared).intersects(block));
-    // The minimal axis is vertical here; the fix must not wander sideways.
-    assert_eq!(cleared.x, 0.5);
-    assert_eq!(cleared.z, 0.5);
-}
-
-#[test]
-fn depenetrate_refuses_displacement_beyond_the_bound() {
-    // Deeply embedded in one huge box: every minimal translation alone
-    // exceeds the provisional bound, so the probe must fail closed instead
-    // of inventing a large teleport.
-    let huge = Aabb::new(Vec3::new(-10.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0));
-    assert_eq!(
-        sim::depenetrate_player(
-            Vec3::ZERO,
-            sim::PLAYER_HEIGHT,
-            &[huge],
-            8,
-            PROBE_MAX_DISPLACEMENT_BLOCKS,
-        ),
-        None,
-    );
-}
-
-#[test]
-fn depenetrate_reports_clear_when_no_collider_overlaps() {
-    let elsewhere = Aabb::new(Vec3::new(50.0, 50.0, 50.0), Vec3::new(51.0, 51.0, 51.0));
-    assert_eq!(
-        sim::depenetrate_player(
-            Vec3::ONE,
-            sim::PLAYER_HEIGHT,
-            &[elsewhere],
-            8,
-            PROBE_MAX_DISPLACEMENT_BLOCKS,
-        ),
-        Some(Vec3::ONE),
-    );
-    assert_eq!(
-        sim::depenetrate_player(Vec3::ONE, sim::PLAYER_HEIGHT, &[], 8, 1.5),
-        Some(Vec3::ONE)
-    );
 }

@@ -130,10 +130,13 @@ fn snapped_teleport_recovers_floor_overlap_before_catch_up_travel() {
     let frame = physics.advance(Duration::from_millis(150), MovementInput::default(), &world);
     assert_eq!(frame.samples.len(), 3);
     assert_eq!(frame.samples[0].position, target);
-    for sample in &frame.samples {
-        assert_eq!(sample.movement, [0.0; 3]);
-        assert!(sample.grounded_after_tick);
-    }
+    let movements = frame.samples.iter().map(|sample| sample.movement);
+    let [skipped, ejected, settled] = movements.collect::<Vec<_>>().try_into().unwrap();
+    assert_eq!([skipped, settled], [[0.0; 3]; 2]);
+    assert!((ejected[1] - 0.1).abs() < 1e-5);
+    assert_eq!([ejected[0], ejected[2]], [0.0; 2]);
+    assert!(frame.samples[1].vertical_collision);
+    assert!(frame.samples[2].grounded_after_tick);
     assert!((physics.state().unwrap().position.y - 1.0).abs() < 1e-5);
 
     let expected = physics.state().cloned();
@@ -164,8 +167,9 @@ fn snapped_teleport_recovers_floor_overlap_before_catch_up_travel() {
     assert_eq!(physics.state(), expected.as_ref());
     for sample in &frame.samples[1..] {
         let replayed = physics.sample_at(sample.tick).unwrap();
-        assert_eq!(replayed.movement, [0.0; 3]);
-        assert!(replayed.grounded_after_tick);
+        assert_eq!(replayed.movement, sample.movement);
+        assert_eq!(replayed.vertical_collision, sample.vertical_collision);
+        assert_eq!(replayed.grounded_after_tick, sample.grounded_after_tick);
     }
 }
 

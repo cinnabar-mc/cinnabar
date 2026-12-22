@@ -627,9 +627,11 @@ Auto-steps ignore ceilings above the starting head along the path and need room 
 landing, so carpet and closed trapdoors are walkable under a two-block roof; a retail packet
 comparison of that step is outstanding.
 A move ejects the player from overlapped blocks on the shallowest axis for two ticks, then
-ignores them. Under the server's push-towards-closest-space flag it ignores them at once and a
-0.1 horizontal velocity push follows the tick. Incomplete: nearby solid actors do not raise the
-ejection limit, boats keep the first tick's limit, and none of this has a retail packet comparison.
+ignores them, also right after a teleport or correction. Under the server's
+push-towards-closest-space flag it ignores them at once and a 0.1 horizontal velocity push
+follows the tick. Incomplete: nearby solid actors do not raise the
+ejection limit, boats keep the first tick's limit, and only a teleport into one block has a retail
+packet comparison.
 
 View Bobbing offers Off, Full and Minimal. Minimal retains first-person hand bobbing
 with a steady movement camera in both animation modes; hurt and death effects remain
@@ -848,13 +850,6 @@ the animation. Live bench camera/body alignment and special passenger families
 remain unqualified.
 Remote alive notices restore depleted health to the streamed maximum while keeping
 movement interpolation intact. Repeated notices preserve a living actor's hurt timing.
-
-The anchor probe after teleports and replayed corrections reads the mover's contextual
-collision, so scaffolding and powder snow the player's own move passes through never push
-the anchor. Its instantaneous, bounded push-out from real solids remains a provisional
-recovery policy: vanilla runs no separate push-out after a teleport, and its closest-space
-push instead nudges horizontal velocity toward free space by at most 0.1 block per tick
-for actors with the push-towards-closest-space flag, which is not modelled.
 
 Camera aim-policy reports are sent only for cameras configured by server presets,
 distinguish both third-person views and retry changes that have not entered the outbound

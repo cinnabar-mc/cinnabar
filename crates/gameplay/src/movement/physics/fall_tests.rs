@@ -180,7 +180,6 @@ fn flight_actions_clear_fall_distance_before_movement() {
     let mut state = original.clone();
     let mut frame = physics.controller_history.back().unwrap().clone();
     let mut modes = ModeTracker::default();
-    let mut anchor = AnchorProbeState::new();
     let mut input = frame.input;
     frame.intent = ModeIntent {
         can_fly: true,
@@ -195,7 +194,6 @@ fn flight_actions_clear_fall_distance_before_movement() {
             frame
                 .prepare(
                     &mut modes,
-                    &mut anchor,
                     sim::MovementEnvironment::default(),
                     &mut state,
                     &mut input,

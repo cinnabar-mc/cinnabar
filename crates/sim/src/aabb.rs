@@ -276,9 +276,7 @@ impl Aabb {
     /// already separated under exactly [`Self::clip_against`]'s epsilon
     /// rules (touching counts as separated).
     ///
-    /// Mirrors the fully-overlapped branch of [`Self::clip_against`]; kept
-    /// deliberately separate so the pinned swept-clip byte behavior cannot
-    /// drift with recovery-policy evolution.
+    /// Mirrors the fully-overlapped branch of [`Self::clip_against`].
     #[must_use]
     pub fn overlap_minimal_translation(self, stationary: Self) -> Option<Vec3> {
         if stationary.is_flat() {
@@ -323,66 +321,6 @@ impl Aabb {
             f64::from(axis_penetrations[best_axis] * normal_directions[best_axis]);
         Some(translation)
     }
-}
-
-/// PROVISIONAL bounded recovery policy for spawn anchors installed inside
-/// solids — explicitly NOT a vanilla-parity claim and not part of the pinned
-/// tick equations.
-///
-/// Iteratively applies each overlapping collider's
-/// [`Aabb::overlap_minimal_translation`] to the `height`-tall player box until no
-/// collider overlaps, [`max_iterations`] is exhausted, or the net feet
-/// displacement would exceed `max_displacement_blocks`. Returns the adjusted
-/// feet origin only when the final box is provably clear under the same
-/// epsilon rules as [`Aabb::clip_against`]; `None` lets the caller fail
-/// closed instead of transmitting depenetration garbage.
-#[must_use]
-pub fn depenetrate_player(
-    feet: Vec3,
-    height: f64,
-    colliders: &[Aabb],
-    max_iterations: usize,
-    max_displacement_blocks: f64,
-) -> Option<Vec3> {
-    if !feet.is_finite() || !max_displacement_blocks.is_finite() {
-        return None;
-    }
-    let origin = feet;
-    let mut feet = feet;
-    for _ in 0..max_iterations {
-        let player = Aabb::player_with_height_at(feet, height);
-        let mut deepest: Option<(f64, Vec3)> = None;
-        for collider in colliders.iter().copied() {
-            if !collider.min.is_finite() || !collider.max.is_finite() {
-                continue;
-            }
-            let Some(translation) = player.overlap_minimal_translation(collider) else {
-                continue;
-            };
-            let magnitude_squared = translation.length_squared();
-            if magnitude_squared == 0.0 {
-                continue;
-            }
-            if deepest.is_none_or(|(best, _)| magnitude_squared < best) {
-                deepest = Some((magnitude_squared, translation));
-            }
-        }
-        let Some((_, translation)) = deepest else {
-            // No collider overlaps this box: provably clear.
-            return Some(feet);
-        };
-        feet += translation;
-        if !feet.is_finite()
-            || (feet - origin).length_squared() > max_displacement_blocks * max_displacement_blocks
-        {
-            return None;
-        }
-    }
-    let player = Aabb::player_with_height_at(feet, height);
-    colliders
-        .iter()
-        .all(|collider| player.overlap_minimal_translation(*collider).is_none())
-        .then_some(feet)
 }
 
 #[cfg(test)]

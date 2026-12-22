@@ -909,12 +909,6 @@ producer = "crates/diagnostics/src/markers.rs"
 consumer = "crates/client-interaction/src/movement.rs"
 
 [[markers]]
-literal = "CINNABAR_ANCHOR_PROBE"
-kind = "environment_variable"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "crates/client-interaction/src/movement.rs"
-
-[[markers]]
 literal = "CINNABAR_BUILD_COMMIT"
 kind = "environment_variable"
 producer = "crates/diagnostics/src/markers.rs"

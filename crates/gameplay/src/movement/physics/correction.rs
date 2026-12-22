@@ -271,7 +271,6 @@ impl LocalPhysicsController {
             .ok_or(PhysicsCorrectionError::NotRetained { tick })?;
         let mut modes = anchor_controller.modes;
         let mut movement_speed = anchor_controller.speed;
-        let mut anchor_state = anchor_controller.anchor_state;
         let mut eye = anchor_controller.eye_offset;
         let mut sync_state = anchor_controller.sync_state;
         let deferred_corrections = self.deferred_corrections.clone();
@@ -386,14 +385,7 @@ impl LocalPhysicsController {
                     });
                     frame.prepare_speed(&mut movement_speed, modes.sprinting());
                     frame.network_height = network_height;
-                    frame.prepare(
-                        &mut modes,
-                        &mut anchor_state,
-                        environment,
-                        state,
-                        input,
-                        world,
-                    )?;
+                    frame.prepare(&mut modes, environment, state, input, world)?;
                     frame.finish_speed(&mut movement_speed, input);
                     network_height = frame.network_height;
                     spun = frame.flags.pose_word().spinning() || input.riptide.is_some();
@@ -676,12 +668,6 @@ impl LocalPhysicsController {
             .last()
             .map(|sample| sample.world_identity.clone())
             .or(Some(corrected_world_identity));
-        // A replay re-anchors the corrected tick and rebuilds later ticks from
-        // it; that landing can sit inside solids just like a hard anchor. Re-arm
-        // the depenetration probe so the next tick pushes the anchor out
-        // positionally instead of streaming an embedded pose indefinitely.
-        self.anchor_state.rearm();
-
         self.rewind_pending = None;
         Ok(PhysicsCorrectionPlan {
             outcome: PhysicsCorrectionOutcome::Replayed {

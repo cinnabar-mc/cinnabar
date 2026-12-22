@@ -172,7 +172,7 @@ impl LocalPhysicsController {
                 .processed_controls()
                 .move_vector
                 .map(|axis| axis as f32);
-            let mut observed = ModeObservation {
+            let observed = ModeObservation {
                 feet: state.position,
                 on_ground: state.on_ground,
                 in_water: self.last_environment.in_water,
@@ -192,15 +192,6 @@ impl LocalPhysicsController {
                 jump_down: context.input.jump_down() || self.jump_pulse_pending,
                 spinning: state.spin_attack_ticks.is_some(),
             };
-            self.anchor_state.prepare_tick(
-                world,
-                self.modes,
-                context.mode_intent,
-                &mut observed,
-                state,
-                input,
-            );
-            state.position = observed.feet;
             match self.modes.select(context.mode_intent, observed, world) {
                 Ok(choice) => {
                     input.mode = choice.mode;
@@ -301,7 +292,6 @@ impl LocalPhysicsController {
                         sync_state: Default::default(),
                         sync_server: std::mem::take(&mut self.sync_pending),
                         position_before_tick: before,
-                        anchor_state: self.anchor_state,
                         entry_velocity,
                         fall_distance_override,
                         eye_offset: self.eye_offset,

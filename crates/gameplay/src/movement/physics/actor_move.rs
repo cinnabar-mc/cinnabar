@@ -136,7 +136,6 @@ impl LocalPhysicsController {
         self.server_ground_pending = None;
         self.previous_position = update.feet;
         self.actor_position_pending = Some(update);
-        self.anchor_state.note_hard_anchor();
     }
 
     /// Places the player at a `MovePlayer` teleport and suppresses the next tick's travel.
@@ -168,7 +167,6 @@ impl LocalPhysicsController {
         self.network_height = Some(update.height);
         self.previous_position = update.feet;
         self.visual_correction = visual_correction::VisualCorrection::default();
-        self.anchor_state.note_hard_anchor();
         self.skip_travel_pending = true;
 
         let boundary = recorded.then(|| {

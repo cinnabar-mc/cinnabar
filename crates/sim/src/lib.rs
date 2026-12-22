@@ -10,7 +10,7 @@ mod prediction;
 mod simulator;
 mod world;
 
-pub use aabb::{Aabb, PLAYER_HEIGHT, PLAYER_WIDTH, depenetrate_player};
+pub use aabb::{Aabb, PLAYER_HEIGHT, PLAYER_WIDTH};
 pub use conformance::{
     ConformanceError, LegacyTickResult, LegacyTraceRecord, ScenarioAudit, ScenarioEvidence,
     ScenarioScript, ScenarioStep, ScenarioWorld, TraceRecord, audit_scenario_trace_jsonl,
