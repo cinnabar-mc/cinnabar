@@ -473,6 +473,7 @@ impl MovementTicker {
             .next_tick_rotation
             .take()
             .unwrap_or((sample.pitch, sample.yaw));
+        let interaction_model = self.interaction_model(sample.input_mode);
         let snapshot = PlayerAuthInputSnapshot {
             tick: self.next_tick,
             position: sample.position,
@@ -487,10 +488,11 @@ impl MovementTicker {
             camera_orientation: sample.camera_orientation,
             interact_rotation: interaction_rotation::from_facing(sample.pitch, sample.yaw),
             flags: input_flags(sample, self.previous_input)
+                | Self::block_breaking_delay_flag(interaction_model)
                 | self.take_next_tick_flags()
                 | self.advance_emote_input(),
             input_mode: sample.input_mode,
-            interaction_model: self.interaction_model(sample.input_mode),
+            interaction_model,
             vehicle: sample.processed.vehicle.map(|vehicle| vehicle.input()),
         };
         self.next_tick = self.next_tick.saturating_add(1);

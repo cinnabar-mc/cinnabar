@@ -81,6 +81,7 @@ impl PlayerInputFlags {
     pub const IN_CLIENT_PREDICTED_VEHICLE: Self = Self(1 << 45);
     pub const PADDLING_LEFT: Self = Self(1 << 46);
     pub const PADDLING_RIGHT: Self = Self(1 << 47);
+    pub const BLOCK_BREAKING_DELAY_ENABLED: Self = Self(1 << 48);
     pub const HORIZONTAL_COLLISION: Self = Self(1 << 49);
     pub const VERTICAL_COLLISION: Self = Self(1 << 50);
     pub const DOWN_LEFT: Self = Self(1 << 51);
@@ -469,6 +470,10 @@ mod locomotion_flag_tests {
             (PlayerInputFlags::STOP_CRAWLING, "StopCrawling"),
             (PlayerInputFlags::START_FLYING, "StartFlying"),
             (PlayerInputFlags::STOP_FLYING, "StopFlying"),
+            (
+                PlayerInputFlags::BLOCK_BREAKING_DELAY_ENABLED,
+                "BlockBreakingDelayEnabled",
+            ),
             (PlayerInputFlags::START_USING_ITEM, "StartUsingItem"),
             (PlayerInputFlags::START_SPIN_ATTACK, "StartSpinAttack"),
             (PlayerInputFlags::STOP_SPIN_ATTACK, "StopSpinAttack"),
