@@ -189,7 +189,7 @@ impl LocalPhysicsController {
                 liquid_attach_height: self.eye_offset.height(1.0),
                 liquid_contact_height: input.liquid_contact_height,
                 jump_edge: self.jump_edge_pending,
-                jump_down: context.input.jump.held || self.jump_pulse_pending,
+                jump_down: context.input.jump_down() || self.jump_pulse_pending,
                 spinning: state.spin_attack_ticks.is_some(),
             };
             self.anchor_state.prepare_tick(

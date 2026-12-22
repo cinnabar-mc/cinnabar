@@ -116,9 +116,8 @@ pub struct SeatedInteractions {
 }
 
 impl LocomotionState {
-    /// Revokes retained mode requests and dismounts, including their triggering category.
+    /// Revokes a waiting dismount, including through its triggering category.
     pub fn revoke_input_requests(&mut self, locks: protocol::ClientInputLocks) {
-        self.controls.revoke_input_requests(locks);
         if self.pending_dismount.is_some_and(|pending| {
             locks.blocks(ClientInputLock::Dismount) || locks.blocks(pending.trigger)
         }) {
@@ -366,12 +365,6 @@ impl LocomotionState {
         } else {
             semantic_input::clamp_movement_vector(facts.input_locks.movement(raw_movement))
         };
-        let sprint_allowed = !facts.input_locks.blocks(ClientInputLock::MoveForward);
-        let processed_sneak = ActionPhase {
-            pressed: sneak.pressed && !facts.input_locks.blocks(ClientInputLock::Sneak),
-            held: sneak.held && !facts.input_locks.blocks(ClientInputLock::Sneak),
-            released: sneak.released,
-        };
         let head_yaw = wire_head_yaw(yaw);
         let delta = frame.delta.min(MAX_FRAME_ELAPSED);
         let withhold_input = frame.hold.is_some_and(|hold| hold.withhold_input);
@@ -431,12 +424,12 @@ impl LocomotionState {
                 forward: sprint_direction[1],
                 sideways: sprint_direction[0],
                 touch_input: input_mode == protocol::PlayerInputMode::Touch,
-                sprint_pressed: sprint.pressed && sprint_allowed,
-                sprint_held: sprint.held && sprint_allowed,
-                sneak_pressed: processed_sneak.pressed,
-                sneak_held: processed_sneak.held,
+                sprint_pressed: sprint.pressed,
+                sprint_held: sprint.held,
+                sneak_pressed: sneak.pressed,
+                sneak_held: sneak.held,
                 toggle_sprint: frame.toggle_sprint,
-                always_sprint: active && frame.always_sprint && sprint_allowed,
+                always_sprint: active && frame.always_sprint,
                 toggle_sneak: frame.toggle_sneak,
                 sprint_blocked: facts.sprint_blocked,
                 sprint_start_blocked: facts.sprint_start_blocked,
@@ -507,23 +500,23 @@ impl LocomotionState {
                         stop_sprinting: controlled.stop_sprinting,
                     },
                     release_use_modifier: movement_ticker.release_use_modifier(),
-                    input_locks: facts.input_locks,
                     input: super::TickInput {
                         movement_buttons: filtered_movement_buttons(
                             frame.movement_buttons,
                             facts.input_locks,
                         ),
                         jump,
-                        sneak: processed_sneak,
+                        sneak,
                         fly_up_slow,
                         fly_down_slow,
+                        locks: facts.input_locks,
                         sprint_down: controlled.sprint_down,
                         sneak_down: input.sneaking,
                         // A gamepad's sneak control is vanilla's toggle-sneak
                         // control under either sneak setting.
                         sneak_toggle_down: (frame.toggle_sneak
                             || input_mode == protocol::PlayerInputMode::GamePad)
-                            && processed_sneak.held,
+                            && sneak.held,
                         server_sprinting: physics.unrecorded_live_sprinting(),
                         server_sneaking: server.and_then(|flags| flags.sneaking),
                         server_mode: None,

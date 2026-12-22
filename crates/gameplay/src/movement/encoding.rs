@@ -68,10 +68,10 @@ pub(super) fn input_flags(sample: &PhysicsMovementSample, previous: HeldInput) -
 
     let raw_jump = merge_phases(sample.input.jump, sample.input.fly_up_slow);
     flags = flags
-        .with_mask(PlayerInputFlags::JUMP_DOWN, sample.input.jump.held)
+        .with_mask(PlayerInputFlags::JUMP_DOWN, sample.input.jump_down())
         .with_mask(
             PlayerInputFlags::WANT_UP_SLOW,
-            sample.input.fly_up_slow.held,
+            sample.input.ascend_slow_down(),
         )
         .with_mask(PlayerInputFlags::JUMP_CURRENT_RAW, raw_jump.held)
         .with_mask(PlayerInputFlags::JUMP_PRESSED_RAW, raw_jump.pressed)
@@ -105,7 +105,7 @@ pub(super) fn input_flags(sample: &PhysicsMovementSample, previous: HeldInput) -
         )
         .with_mask(
             PlayerInputFlags::WANT_DOWN_SLOW,
-            sample.input.fly_down_slow.held,
+            sample.input.descend_slow_down(),
         )
         .with_mask(PlayerInputFlags::SNEAK_CURRENT_RAW, raw_sneak.held)
         .with_mask(PlayerInputFlags::SNEAK_PRESSED_RAW, raw_sneak.pressed)

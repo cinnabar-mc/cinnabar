@@ -10,6 +10,8 @@ pub struct TickInput {
     pub sneak: ActionPhase,
     pub fly_up_slow: ActionPhase,
     pub fly_down_slow: ActionPhase,
+    /// Server locks over this tick, which mask its controls and leave the buttons raw.
+    pub locks: protocol::ClientInputLocks,
     /// Sprint control after the hold/toggle setting, before sprint admission.
     pub sprint_down: bool,
     /// Sneak control after the hold/toggle setting, before forced-pose admission.
@@ -30,6 +32,23 @@ pub struct TickInput {
     pub server_spinning: Option<bool>,
 }
 
+impl TickInput {
+    /// The held jump control, which a jump lock masks.
+    pub(super) fn jump_down(&self) -> bool {
+        self.jump.held && !self.locks.blocks(protocol::ClientInputLock::Jump)
+    }
+
+    /// The held slow-ascend control, which a jump lock masks.
+    pub(super) fn ascend_slow_down(&self) -> bool {
+        self.fly_up_slow.held && !self.locks.blocks(protocol::ClientInputLock::Jump)
+    }
+
+    /// The held slow-descend control, which a sneak lock masks.
+    pub(super) fn descend_slow_down(&self) -> bool {
+        self.fly_down_slow.held && !self.locks.blocks(protocol::ClientInputLock::Sneak)
+    }
+}
+
 /// Button edges and server stance updates wait for a completed tick.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct PendingInputEdges {
@@ -42,18 +61,6 @@ pub(super) struct PendingInputEdges {
 }
 
 impl PendingInputEdges {
-    /// Discards blocked presses without suppressing retained release edges.
-    pub(super) fn apply_input_locks(&mut self, locks: protocol::ClientInputLocks) {
-        if locks.blocks(protocol::ClientInputLock::Jump) {
-            self.jump.pressed = false;
-            self.fly_up_slow.pressed = false;
-        }
-        if locks.blocks(protocol::ClientInputLock::Sneak) {
-            self.sneak.pressed = false;
-            self.fly_down_slow.pressed = false;
-        }
-    }
-
     /// Accumulates button edges and keeps the latest server sprint state.
     pub(super) fn observe(&mut self, input: TickInput) {
         for (pending, observed) in [
