@@ -172,6 +172,15 @@ impl Lighting {
         }
         probes
     }
+
+    /// Whether `key`'s light left out a stale neighbour's, whose landing would relight all of it.
+    fn awaits_neighbour_light(&self, key: SubChunkKey) -> bool {
+        key.mesh_dependents().any(|source| {
+            self.waiters
+                .get(&source)
+                .is_some_and(|targets| targets.contains(&key))
+        })
+    }
 }
 
 impl WorldStream {
@@ -216,6 +225,7 @@ impl WorldStream {
                 let key = *sources.first()?;
                 let earlier = self.lighting.changed_cells.get(&key);
                 let current = self.light_is_current(key)
+                    && !self.lighting.awaits_neighbour_light(key)
                     && !self.lighting.jobs.pending.contains_key(&key)
                     && !self.lighting.jobs.in_flight.contains_key(&key);
                 (earlier.is_some() || current).then(|| {
