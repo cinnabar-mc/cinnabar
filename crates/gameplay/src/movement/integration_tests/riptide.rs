@@ -96,6 +96,79 @@ fn correction_replays_the_launch_once_and_rebuilds_spin_flags() {
     );
 }
 
+/// [`VersionedFloor`] with one mob standing over it.
+struct MobAhead(Aabb);
+
+impl CollisionWorld for MobAhead {
+    fn registry_identity(&self) -> sim::CollisionRegistryIdentity {
+        VersionedFloor(1).registry_identity()
+    }
+
+    fn mobs_within(&self, region: Aabb) -> u32 {
+        self.0.intersects(region).into()
+    }
+
+    fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
+        VersionedFloor(1).collision_boxes(query)
+    }
+
+    fn block_physics(&self, block: [i32; 3]) -> Result<sim::BlockPhysicsSample, WorldQueryError> {
+        VersionedFloor(1).block_physics(block)
+    }
+}
+
+#[test]
+fn a_spin_bounces_off_a_mob_and_replays_the_strike_after_the_mob_moves() {
+    let mut physics = LocalPhysicsController::default();
+    let mut ticker = MovementTicker::default();
+    let origin = [0.0, 65.620_01, 0.0];
+    physics.reanchor_network_position(origin, 100, false);
+    ticker.reset(7, 100, origin);
+    ticker.set_source(MovementSource::Physics);
+    let world = MobAhead(Aabb::new(
+        Vec3::new(-0.5, 64.0, 3.5),
+        Vec3::new(0.5, 65.0, 4.5),
+    ));
+    let before = physics.advance(
+        simulation_clock::TICK_DURATION,
+        MovementInput::default(),
+        &world,
+    );
+    ticker
+        .enqueue_completed_physics(before.samples[0].clone())
+        .unwrap();
+    physics.request_riptide(3, [0.0; 2]);
+    for spinning in [true, false] {
+        let frame = physics.advance(
+            simulation_clock::TICK_DURATION,
+            MovementInput::default(),
+            &world,
+        );
+        assert_eq!(
+            physics.state().unwrap().spin_attack_ticks.is_some(),
+            spinning
+        );
+        for sample in frame.samples {
+            ticker.enqueue_completed_physics(sample).unwrap();
+        }
+    }
+    let expected = physics.state().unwrap().clone();
+    assert!(expected.velocity.z < 0.0);
+    let anchor = ticker.pending_samples()[0].clone();
+    reconcile_candidate_physics_correction(
+        &mut ticker,
+        &mut physics,
+        anchor.snapshot.position,
+        101,
+        false,
+        PhysicsCorrectionMode::ReplayIfRetained,
+        &VersionedFloor(1),
+    )
+    .unwrap();
+    assert_eq!(physics.state().unwrap().velocity, expected.velocity);
+    assert_eq!(physics.state().unwrap().spin_attack_ticks, None);
+}
+
 #[test]
 fn riptide_keeps_release_facing_when_look_changes_and_replays() {
     let mut physics = LocalPhysicsController::default();

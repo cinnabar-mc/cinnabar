@@ -233,6 +233,8 @@ pub(crate) fn advance_local_physics(
             return;
         };
         world
+    } else if physics.may_spin() {
+        world.with_mobs(super::mob_boxes(stream))
     } else {
         world
     };

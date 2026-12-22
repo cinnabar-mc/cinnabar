@@ -62,6 +62,11 @@ pub trait CollisionWorld {
         [0.0; 3]
     }
 
+    /// Mobs other than the player whose box meets `region`.
+    fn mobs_within(&self, _region: Aabb) -> u32 {
+        0
+    }
+
     fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError>;
 
     /// Camera-only lenient companion to [`Self::collision_boxes`]: a cell with an

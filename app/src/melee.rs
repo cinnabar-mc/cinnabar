@@ -530,6 +530,14 @@ fn maintain_attacks(
     }
 }
 
+/// Whether `actor` is a mob, which every player is.
+pub(crate) fn is_mob(actor: &client_world::ActorSnapshot) -> bool {
+    match actor.kind {
+        protocol::ActorKind::Player { .. } => true,
+        protocol::ActorKind::Entity { .. } => gameplay::melee::is_mob(&actor.entity_fact),
+    }
+}
+
 /// The local attack sound for an actor attack sent this frame, chosen from the player's
 /// latest completed tick. Without local physics the player counts as standing.
 pub(crate) fn attack_cue(
@@ -541,10 +549,7 @@ pub(crate) fn attack_cue(
         .stream
         .as_ref()
         .and_then(|stream| stream.authority().actor(target_runtime_id))
-        .is_none_or(|actor| match actor.kind {
-            protocol::ActorKind::Player { .. } => true,
-            protocol::ActorKind::Entity { .. } => gameplay::melee::is_mob(&actor.entity_fact),
-        });
+        .is_none_or(is_mob);
     let physics = context.physics.as_deref();
     let state = physics.and_then(|physics| physics.state());
     let attacker = gameplay::melee::AttackerState {

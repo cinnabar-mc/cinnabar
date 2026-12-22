@@ -53,11 +53,6 @@ impl FlagWord {
         self.0 & bit != 0
     }
 
-    /// Whether the word's Riptide spin flag is set.
-    pub(super) fn spinning(self) -> bool {
-        self.has(SPINNING)
-    }
-
     /// Replaces only the item-use bit while retaining the other captured flags.
     pub(super) fn with_using_item(self, using: bool) -> Self {
         Self((self.0 & !USING_ITEM) | if using { USING_ITEM } else { 0 })
@@ -189,16 +184,6 @@ pub(super) fn impose(
     set_spin(state, word.has(SPINNING), dormant);
 }
 
-/// The inactive spin counter a tick leaves in `state` when a spin was active
-/// during it (`spun`). Vanilla's post-spin step zeroes the counter on a side
-/// collision and then counts the stopping tick, so it is one until the next
-/// tick processes the clear flag; every other inactive counter is zero.
-pub(super) fn dormant_spin(spun: bool, state: &PlayerState) -> u8 {
-    u8::from(
-        spun && state.spin_attack_ticks.is_none() && (state.collisions.x || state.collisions.z),
-    )
-}
-
 /// Per-frame state beside the flag word: the glide counter, the swim blend
 /// and its pending pose input, and the spin counter retained while its flag is clear.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -308,18 +293,14 @@ fn write_live_spin(state: &mut PlayerState, authority: &mut ServerFlagAuthority,
     }
 }
 
-/// Records the counter of a spin that `spun` during the tick, whether it
-/// started from the tick's entry word or the tick launched it, and that the
-/// tick ended by a side collision. Vanilla's post-spin step zeroes the counter
-/// and then counts the stopping tick, so it stays at one until the next tick
-/// processes the clear flag; a server set before then resumes from it.
+/// Records the counter of a spin the tick ended, which a server set before the
+/// next tick resumes from.
 pub(super) fn note_spin_end(
     authority: &mut ServerFlagAuthority,
-    spun: bool,
     launched: bool,
     state: &PlayerState,
 ) {
-    let dormant = dormant_spin(spun, state);
+    let dormant = state.stopped_spin_ticks();
     if dormant > 0 {
         authority.save_cleared_spin(state.tick, dormant);
     }

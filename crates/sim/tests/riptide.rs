@@ -67,9 +67,10 @@ fn a_grounded_spin_ends_on_its_sixth_tick() {
 }
 
 #[test]
-fn a_side_collision_ends_the_spin_on_the_launch_tick() {
+fn a_side_collision_ends_the_spin_on_the_next_tick() {
     let mut player = PlayerState::new(Vec3::new(0.0, 64.0, 0.0));
-    Simulator::default()
+    let simulator = Simulator::default();
+    simulator
         .tick(
             &mut player,
             MovementInput {
@@ -81,7 +82,71 @@ fn a_side_collision_ends_the_spin_on_the_launch_tick() {
         .unwrap();
     assert!(player.collisions.z);
     assert!(player.movement.z < 1.0);
+    assert_eq!(player.spin_attack_ticks, Some(1));
+    simulator
+        .tick(&mut player, MovementInput::default(), &Wall)
+        .unwrap();
     assert_eq!(player.spin_attack_ticks, None);
+}
+
+#[test]
+fn a_launch_against_a_wall_keeps_its_impulse_without_spinning() {
+    let mut player = PlayerState::new(Vec3::new(0.0, 64.0, 0.0));
+    player.collisions.x = true;
+    let input = MovementInput {
+        riptide: sim::RiptideLaunch::new(3, [0.0; 2]),
+        ..Default::default()
+    };
+    assert!(!player.spins_through(&input));
+    Simulator::default().tick(&mut player, input, &Air).unwrap();
+    assert_eq!(player.movement.z, 3.0);
+    assert_eq!(player.spin_attack_ticks, None);
+}
+
+#[test]
+fn a_spin_that_lands_ends_on_the_tick_after_its_contact() {
+    let mut player = PlayerState::new(Vec3::new(0.0, 1.5, 0.0));
+    player.velocity.y = -1.0;
+    player.spin_attack_ticks = Some(6);
+    let simulator = Simulator::default();
+    simulator
+        .tick(&mut player, MovementInput::default(), &Floor)
+        .unwrap();
+    assert!(player.on_ground);
+    assert_eq!(player.spin_attack_ticks, Some(7));
+    simulator
+        .tick(&mut player, MovementInput::default(), &Floor)
+        .unwrap();
+    assert_eq!(player.spin_attack_ticks, None);
+}
+
+#[test]
+fn struck_mobs_bounce_the_player_and_end_the_spin() {
+    for (struck_mobs, factor) in [(1, -0.2_f32), (2, -0.2 * -0.2)] {
+        let mut player = PlayerState::new(Vec3::new(0.0, 64.0, 0.0));
+        player.velocity.z = 2.0;
+        player.spin_attack_ticks = Some(3);
+        player.restore_fall_distance(5.0);
+        let input = MovementInput {
+            struck_mobs,
+            ..Default::default()
+        };
+        Simulator::default().tick(&mut player, input, &Air).unwrap();
+        assert_eq!(player.movement.z as f32, 2.0 * factor);
+        assert_eq!(player.spin_attack_ticks, None);
+        assert!(player.fall_distance() < 1.0);
+    }
+}
+
+#[test]
+fn a_spin_strikes_within_a_block_of_the_body() {
+    let mut player = PlayerState::new(Vec3::new(0.0, 64.0, 0.0));
+    assert_eq!(player.spin_reach(&MovementInput::default()), None);
+    player.spin_attack_ticks = Some(1);
+    let reach = player.spin_reach(&MovementInput::default()).unwrap();
+    let mob = |x: f64| Aabb::new(Vec3::new(x, 64.0, 0.0), Vec3::new(x + 1.0, 65.0, 1.0));
+    assert!(reach.intersects(mob(1.2)));
+    assert!(!reach.intersects(mob(1.4)));
 }
 
 #[test]

@@ -839,10 +839,12 @@ keep the slowdown their live tick recorded. Glide, swim and crawl retain indepen
 their own trigger transitions produce actions, and their combined state feeds
 the compact body, swim blend and eye offset. Replay preserves the pending swim-blend
 input across immobile pose transitions; only changed swim or crawl corrections replace it.
-Still incomplete: the Riptide spin's entity-hit end, which
-needs a mob classification the entity facts lack (vanilla counts mobs whose box meets the
-player's grown by one block, scaling velocity by -0.2 per hit); block-climber flags; and
-live-server evidence for these adoptions.
+Before travel, each tick of a Riptide spin strikes the mobs within a block of the player's box,
+scaling velocity by -0.2 for each and ending the spin; the previous move's side collision, its
+ground contact after five ticks, and age end it too. Replay reuses the count struck live.
+Still incomplete: block-climber flags, and live-server evidence for these adoptions and for
+Riptide. The tick on which a mob strike lands is unverified: a local dedicated server
+bounced the player about two ticks after the client did.
 Live-server pickup and remote-player stance acceptance remains outstanding.
 Sneaking box height, pose fit and crouch eye follow StartGame's base game version
 (standing height before 1.20.10), including server resizes after prediction resets.

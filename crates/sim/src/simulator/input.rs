@@ -136,6 +136,10 @@ pub struct MovementInput {
     /// so the glide input pushes it upward before this tick's travel.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub glide_ascent: bool,
+    /// Mobs within [`super::PlayerState::spin_reach`] when the tick ran live. Replay reuses the
+    /// count instead of searching for mobs that have moved since.
+    #[serde(default, skip_serializing_if = "is_zero_count")]
+    pub struck_mobs: u32,
 }
 
 impl MovementInput {
@@ -163,6 +167,10 @@ fn is_walking(mode: &MovementMode) -> bool {
 }
 
 fn is_zero_level(value: &u8) -> bool {
+    *value == 0
+}
+
+fn is_zero_count(value: &u32) -> bool {
     *value == 0
 }
 

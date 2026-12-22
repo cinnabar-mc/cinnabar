@@ -288,10 +288,6 @@ impl LocalPhysicsController {
             .state
             .as_ref()
             .map(|state| (state.spin_attack_ticks, state.swim_pose_active));
-        // Whether a spin was active during the previous replayed tick, which
-        // decides the inactive counter a spin set on the next frame resumes.
-        let mut spun = anchor_controller.flags.pose_word().spinning()
-            || anchor_controller.input.riptide.is_some();
         // Each replayed tick's action baseline: the pose and spin it starts with.
         let mut baselines = Vec::new();
         // The item-use bit the last replayed word carries.
@@ -364,7 +360,6 @@ impl LocalPhysicsController {
                         &mut modes,
                         state,
                         restore,
-                        spun,
                         pending_climber.for_replay(next_tick),
                         &mut effective_climber,
                     );
@@ -400,7 +395,6 @@ impl LocalPhysicsController {
                     )?;
                     frame.finish_speed(&mut movement_speed, input);
                     network_height = frame.network_height;
-                    spun = frame.flags.pose_word().spinning() || input.riptide.is_some();
                     Ok(())
                 },
             )

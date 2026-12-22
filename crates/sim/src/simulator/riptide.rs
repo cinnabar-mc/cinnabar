@@ -1,8 +1,17 @@
 //! Riptide launch and spin lifetime.
 
 use super::{MovementInput, MovementMode, PlayerState};
+use crate::Aabb;
 use crate::math::{MIN_DIRECTION_LENGTH, minecraft_cos, minecraft_sin};
 use serde::{Deserialize, Serialize};
+
+/// Velocity factor for each mob a spin strikes.
+const STRUCK_MOB_BOUNCE: f32 = -0.2;
+/// Reach, in blocks past the body on every side, within which a spin strikes mobs.
+const STRIKE_REACH: f64 = 1.0;
+/// Ticks after which touching the ground ends a spin.
+const GROUNDED_SPIN_TICKS: u8 = 5;
+const MAX_SPIN_TICKS: u8 = 19;
 
 /// A released trident's level and `[pitch, yaw]` in degrees.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -35,14 +44,54 @@ impl RiptideLaunch {
     }
 }
 
+/// The launch this tick starts with, which riders and spectators cannot make.
+fn launch_of(input: &MovementInput) -> Option<RiptideLaunch> {
+    input.riptide.filter(|launch| {
+        launch.is_supported() && input.travel() != MovementMode::Riding && !input.spectator
+    })
+}
+
+impl PlayerState {
+    /// Where the spin this tick starts or continues strikes mobs, or `None` without one.
+    #[must_use]
+    pub fn spin_reach(&self, input: &MovementInput) -> Option<Aabb> {
+        (self.spin_attack_ticks.is_some() || launch_of(input).is_some()).then(|| {
+            let height = self.moving_height(self.hitbox_height(*input));
+            self.collision_box(height).grown(STRIKE_REACH)
+        })
+    }
+
+    /// Whether a spin is still active once this tick has launched, struck mobs and settled it.
+    #[must_use]
+    pub fn spins_through(&self, input: &MovementInput) -> bool {
+        let elapsed = launch_of(input).map_or(self.spin_attack_ticks, |_| Some(0));
+        elapsed.is_some_and(|elapsed| self.keeps_spinning(elapsed, input.struck_mobs))
+    }
+
+    /// Counter of a spin the latest tick ended, which a spin starting before the next tick resumes.
+    /// A side or mob contact restarts the count and then counts the stopping tick.
+    #[must_use]
+    pub fn stopped_spin_ticks(&self) -> u8 {
+        self.stopped_spin_ticks
+    }
+
+    /// Whether the preceding move or this tick's strikes stop a spin by contact.
+    fn spin_blocked(&self, struck_mobs: u32) -> bool {
+        struck_mobs > 0 || self.collisions.x || self.collisions.z
+    }
+
+    fn keeps_spinning(&self, elapsed: u8, struck_mobs: u32) -> bool {
+        !self.spin_blocked(struck_mobs)
+            && elapsed < MAX_SPIN_TICKS
+            && !(elapsed >= GROUNDED_SPIN_TICKS && self.on_ground)
+    }
+}
+
 /// Starts a released trident's spin and adds its impulse when movement is allowed.
 pub(super) fn launch(state: &mut PlayerState, input: MovementInput, shallow_water: bool) {
-    let Some(launch) = input.riptide.filter(|launch| launch.is_supported()) else {
+    let Some(launch) = launch_of(&input) else {
         return;
     };
-    if input.travel() == MovementMode::Riding || input.spectator {
-        return;
-    }
     state.spin_attack_ticks = Some(0);
     if input.immobile {
         return;
@@ -73,18 +122,25 @@ pub(super) fn launch(state: &mut PlayerState, input: MovementInput, shallow_wate
     state.velocity.z = f64::from(state.velocity.z as f32 + speed * z);
 }
 
-/// Ends a spin on side collision, on ground after six ticks, or after twenty ticks.
-pub(super) fn finish(state: &mut PlayerState) {
+/// Bounces a spin off the mobs it strikes, then ends it or counts the tick.
+///
+/// Runs after [`launch`] and before travel, so contacts made by a move end the spin a tick later.
+pub(super) fn settle(state: &mut PlayerState, struck_mobs: u32) {
+    state.stopped_spin_ticks = 0;
     let Some(elapsed) = state.spin_attack_ticks else {
         return;
     };
-    state.spin_attack_ticks = if state.collisions.x
-        || state.collisions.z
-        || elapsed >= 19
-        || (elapsed >= 5 && state.on_ground)
-    {
-        None
-    } else {
-        Some(elapsed + 1)
-    };
+    if struck_mobs > 0 {
+        let bounce = |velocity: f64| {
+            f64::from((0..struck_mobs).fold(velocity as f32, |v, _| v * STRUCK_MOB_BOUNCE))
+        };
+        state.velocity.x = bounce(state.velocity.x);
+        state.velocity.y = bounce(state.velocity.y);
+        state.velocity.z = bounce(state.velocity.z);
+        state.clear_fall_distance();
+    }
+    state.stopped_spin_ticks = state.spin_blocked(struck_mobs).into();
+    state.spin_attack_ticks = state
+        .keeps_spinning(elapsed, struck_mobs)
+        .then(|| elapsed + 1);
 }

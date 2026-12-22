@@ -563,6 +563,7 @@ pub struct PaletteWorld<'a> {
     dimension: i32,
     unloaded_collision_barriers: bool,
     actor_colliders: Option<std::sync::Arc<[ActorCollider]>>,
+    mobs: Vec<Aabb>,
     dimension_bottom: Option<i32>,
     /// Resolves the block states of the cell overlays the interaction ray also picks; without
     /// it overlays cannot be picked.
@@ -630,6 +631,7 @@ impl<'a> PaletteWorld<'a> {
             dimension,
             unloaded_collision_barriers: false,
             actor_colliders: None,
+            mobs: Vec::new(),
             dimension_bottom: None,
             overlay_ids: None,
         }
@@ -642,6 +644,14 @@ impl<'a> PaletteWorld<'a> {
         colliders: impl Into<std::sync::Arc<[ActorCollider]>>,
     ) -> Self {
         self.actor_colliders = Some(colliders.into());
+        self
+    }
+
+    /// Adds the boxes of the mobs a spin attack can strike. Prediction snapshots leave them out,
+    /// as each tick's input retains the number it struck.
+    #[must_use]
+    pub fn with_mobs(mut self, mobs: Vec<Aabb>) -> Self {
+        self.mobs = mobs;
         self
     }
 
@@ -723,6 +733,11 @@ impl CollisionWorld for PaletteWorld<'_> {
     fn actor_ejection_limit(&self, mover: ActorMover, body: Aabb) -> [f32; 3] {
         let colliders = self.actor_colliders.as_deref().unwrap_or_default();
         actor_collider::ejection_limit(colliders, mover, body)
+    }
+
+    fn mobs_within(&self, region: Aabb) -> u32 {
+        let struck = self.mobs.iter().filter(|mob| mob.intersects(region));
+        u32::try_from(struck.count()).unwrap_or(u32::MAX)
     }
 
     fn collision_boxes_for_boat(

@@ -172,6 +172,9 @@ impl LocalPhysicsController {
                 .processed_controls()
                 .move_vector
                 .map(|axis| axis as f32);
+            input.struck_mobs = state
+                .spin_reach(&input)
+                .map_or(0, |reach| world.mobs_within(reach));
             let observed = ModeObservation {
                 feet: state.position,
                 on_ground: state.on_ground,
@@ -190,7 +193,7 @@ impl LocalPhysicsController {
                 liquid_contact_height: input.liquid_contact_height,
                 jump_edge: self.jump_edge_pending,
                 jump_down: context.input.jump_down() || self.jump_pulse_pending,
-                spinning: state.spin_attack_ticks.is_some(),
+                spinning: state.spins_through(&input),
             };
             match self.modes.select(context.mode_intent, observed, world) {
                 Ok(choice) => {
@@ -274,8 +277,7 @@ impl LocalPhysicsController {
                     let launched = input.riptide.is_some()
                         && input.mode != sim::MovementMode::Riding
                         && !input.spectator;
-                    let spun = flags.pose_entry.spinning() || launched;
-                    server_flags::note_spin_end(&mut self.server_flags, spun, launched, state);
+                    server_flags::note_spin_end(&mut self.server_flags, launched, state);
                     let previous = self.live_climber;
                     let climber = ClimberFlags::after_tick(&input, &result.environment, previous);
                     self.live_climber = climber;

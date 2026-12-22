@@ -10,6 +10,9 @@ pub struct PlayerState {
     /// Completed ticks in the current spin attack; absence means the pose is inactive.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spin_attack_ticks: Option<u8>,
+    /// Ticks an ended spin still counts until the next tick clears them.
+    #[serde(default, skip_serializing_if = "is_zero_ticks")]
+    pub(super) stopped_spin_ticks: u8,
     pub tick: u64,
     pub position: Vec3,
     pub velocity: Vec3,
@@ -68,12 +71,7 @@ pub(super) struct CollisionShape {
 impl PlayerState {
     /// Uses the compact collision pose throughout a spin attack.
     pub(super) fn hitbox_height(&self, input: super::MovementInput) -> f64 {
-        let launching = input
-            .riptide
-            .is_some_and(super::RiptideLaunch::is_supported)
-            && input.travel() != super::MovementMode::Riding
-            && !input.spectator;
-        if self.spin_attack_ticks.is_some() || launching || input.horizontal_pose {
+        if self.spin_attack_ticks.is_some() || input.horizontal_pose {
             crate::PLAYER_WIDTH
         } else {
             input
@@ -85,6 +83,7 @@ impl PlayerState {
     pub const fn new(position: Vec3) -> Self {
         Self {
             spin_attack_ticks: None,
+            stopped_spin_ticks: 0,
             tick: 0,
             position,
             velocity: Vec3::ZERO,
@@ -317,6 +316,10 @@ pub enum SimulationError {
     World(#[from] WorldQueryError),
     #[error("movement tick overflow")]
     TickOverflow,
+}
+
+fn is_zero_ticks(value: &u8) -> bool {
+    *value == 0
 }
 
 /// Omits a zero fall distance from serialized states.

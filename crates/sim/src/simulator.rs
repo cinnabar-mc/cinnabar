@@ -176,7 +176,6 @@ impl Simulator {
         let mut next = state.clone();
         let mut output = self.advance(&mut next, input, world)?;
         scaffolding::finish_tick(world, &mut next, &input, start, &mut output.tick_result)?;
-        riptide::finish(&mut next);
         next.previous_rotation = Some(rotation);
         // Server modifiers can scale a velocity past f32, which the next tick would refuse.
         for velocity in [&mut next.velocity, &mut output.tick_result.velocity] {
@@ -208,6 +207,7 @@ impl Simulator {
                 immobile::tick(state, input.travel(), controls, world.registry_identity())?;
             world.begin_tick(state.tick);
             riptide::launch(state, input, false);
+            riptide::settle(state, input.struck_mobs);
             return Ok(output);
         }
         let mut next = state.clone();
@@ -238,6 +238,7 @@ impl Simulator {
         };
         world.begin_tick(next.tick);
         if input.spectator {
+            riptide::settle(&mut next, input.struck_mobs);
             return spectator::tick(next, state, input, world.registry_identity());
         }
 
@@ -271,6 +272,7 @@ impl Simulator {
             false
         };
         riptide::launch(&mut next, input, shallow_water);
+        riptide::settle(&mut next, input.struck_mobs);
         if input.travel() != MovementMode::Riding
             && input
                 .liquid_flow_enabled
