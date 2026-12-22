@@ -669,11 +669,14 @@ fn published_lists_never_lag_a_change() {
     );
 
     let mut changed = [0; 7];
+    let mut in_place_remeshes = 0;
     for step in 0..700 {
         let key = keys[rng.below(keys.len() as u64) as usize];
         let entity = app.world().resource::<ChunkEntities>().0.get(&key).copied();
         let camera = cameras[rng.below(2) as usize];
         let before = cameras.map(|camera| chunk_list(&app, camera));
+        let revision = app.world().resource::<ChunkVisibilitySet>().revision;
+        let mut remeshed = None;
         let event = step % changed.len();
         match (event, entity) {
             (0, _) => {
@@ -694,7 +697,13 @@ fn published_lists_never_lag_a_change() {
                     .unwrap();
             }
             (3, None) => load(&mut app, key),
-            (4, Some(_)) => load(&mut app, key),
+            (4, Some(entity)) => {
+                let instance = app.world().get::<ChunkRenderInstance>(entity).unwrap();
+                if instance.model_refs.is_empty() {
+                    remeshed = Some((entity, instance.generation));
+                }
+                load(&mut app, key);
+            }
             (5, Some(entity)) => {
                 let mut instance = app
                     .world()
@@ -715,6 +724,16 @@ fn published_lists_never_lag_a_change() {
             _ => continue,
         }
         app.update();
+        if let Some((entity, generation)) = remeshed {
+            let instance = app.world().get::<ChunkRenderInstance>(entity).unwrap();
+            assert_ne!(instance.generation, generation, "step {step} remeshes");
+            assert_eq!(
+                app.world().resource::<ChunkVisibilitySet>().revision,
+                revision,
+                "step {step} keeps the bounds, so nothing is culled again"
+            );
+            in_place_remeshes += 1;
+        }
         let after = cameras.map(|camera| chunk_list(&app, camera));
         changed[event] += usize::from(before != after);
         for (camera, list) in cameras.into_iter().zip(after) {
@@ -736,4 +755,5 @@ fn published_lists_never_lag_a_change() {
     for event in [0, 1, 2, 3, 5] {
         assert!(changed[event] > 0, "event {event} never changed a list");
     }
+    assert!(in_place_remeshes > 0, "no section was remeshed in place");
 }
