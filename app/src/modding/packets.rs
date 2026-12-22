@@ -3,7 +3,7 @@
 use super::registration::{Entry, RegisteredHost, Retired, Watcher};
 use bevy::prelude::*;
 use client_extensions::modding::packet_relay::{PacketModLoader, PacketModSelection};
-use mod_host::packet_mod::CompiledPacketMod;
+use mod_host::{ModGrants, packet_mod::CompiledPacketMod};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -119,6 +119,13 @@ impl PacketMods {
             }
             self.environment_selected = true;
         }
+    }
+
+    /// The developer selection's grants, if it names this source.
+    pub(super) fn environment_grants(&self, source: &mod_host::Source) -> Option<ModGrants> {
+        let selection = self.environment.as_ref()?;
+        matches!(source, mod_host::Source::Component(path) if *path == selection.path)
+            .then(|| selection.grants.clone())
     }
 
     /// Selects the developer-selected component's new packet callbacks, if its file still has any,

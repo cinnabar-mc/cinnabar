@@ -136,6 +136,7 @@ fn request(path: &std::path::Path, previous: [u8; 32]) -> Request {
         previous,
         settings: None,
         drawing: None,
+        packets: None,
     }
 }
 
@@ -696,6 +697,7 @@ fn worker_sources_retain_loader_consent_before_a_component_requests_drawing() {
             previous: previous.host.source_digest(),
             settings: None,
             drawing: None,
+            packets: None,
         },
         &mut WorkerState::default(),
         Instant::now(),
@@ -1035,30 +1037,58 @@ fn removed_environment_sources_release_cached_components_and_packages() {
     assert!(package_bytes.upgrade().is_none());
 }
 
+/// Has ordinary and packet callbacks.
+const BOTH: &str = include_str!("../../../../crates/mod-host/src/packet_mod/tests/both.wat");
+
+/// Loads `path` with the ordinary callbacks' own grants, and selects it for packets.
+fn combined(path: &std::path::Path, grants: ModGrants) -> (World, Source) {
+    let bytes = std::fs::read(path).unwrap();
+    let host = admission::prepare(path, &bytes, grants, None, None, None, None).unwrap();
+    let source = Source::from_host(mod_ui::PanelUiOwner::Environment(0), &host.host);
+    let mut world = world(host);
+    let mut packets = super::super::packets::PacketMods::default();
+    packets.select_environment(
+        client_extensions::modding::packet_relay::PacketModSelection {
+            path: path.to_owned(),
+            grants: ModGrants {
+                packets: true,
+                ..Default::default()
+            },
+        },
+    );
+    world.insert_resource(packets);
+    (world, source)
+}
+
 #[test]
-fn a_reloaded_component_handles_packets_from_the_next_join_only() {
-    const BOTH: &str = include_str!("../../../../crates/mod-host/src/packet_mod/tests/both.wat");
+fn a_reload_keeps_a_packet_selection_that_has_its_own_grants() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("both.wasm");
-    let first = wat::parse_str(BOTH).unwrap();
-    std::fs::write(&path, &first).unwrap();
+    std::fs::write(&path, wat::parse_str(BOTH).unwrap()).unwrap();
+    let (mut world, source) = combined(&path, ModGrants::default());
+    let next = BOTH.replace("settingsended", "replacedended");
+    for (file, handles_packets) in [(wat::parse_str(next).unwrap(), true), (executable(), false)] {
+        std::fs::write(&path, file).unwrap();
+        let request = queued_request(&mut world, source.clone());
+        let update = prepare(request, &mut WorkerState::default(), Instant::now()).unwrap();
+        assert!(apply(&mut world, update).is_some());
+        let relay = world
+            .resource::<super::super::packets::PacketMods>()
+            .session_relay(false);
+        assert_eq!(relay.is_some(), handles_packets);
+    }
+}
+
+#[test]
+fn a_reloaded_component_handles_packets_from_the_next_join_only() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("both.wasm");
+    std::fs::write(&path, wat::parse_str(BOTH).unwrap()).unwrap();
     let grants = ModGrants {
         packets: true,
         ..Default::default()
     };
-    let previous =
-        admission::prepare(&path, &first, grants.clone(), None, None, None, None).unwrap();
-    let mut changed = request(&path, previous.host.source_digest());
-    changed.source.grants = grants.clone();
-    let mut world = world(previous);
-    let mut packets = super::super::packets::PacketMods::default();
-    packets.select_environment(
-        client_extensions::modding::packet_relay::PacketModSelection {
-            path: path.clone(),
-            grants,
-        },
-    );
-    world.insert_resource(packets);
+    let (mut world, source) = combined(&path, grants);
     let join = |world: &World| {
         let relay = world
             .resource::<super::super::packets::PacketMods>()
@@ -1088,6 +1118,7 @@ fn a_reloaded_component_handles_packets_from_the_next_join_only() {
 
     let next = BOTH.replace("settingsended", "replacedended");
     std::fs::write(&path, wat::parse_str(next).unwrap()).unwrap();
+    let changed = queued_request(&mut world, source);
     let update = prepare(changed, &mut WorkerState::default(), Instant::now()).unwrap();
     std::fs::remove_file(&path).unwrap();
     assert!(apply(&mut world, update).is_some());

@@ -39,6 +39,8 @@ struct Request {
     previous: [u8; 32],
     settings: Option<SettingsSnapshot>,
     drawing: Option<admission::DrawingContext>,
+    /// The packet selection's own grants, when it names this component.
+    packets: Option<ModGrants>,
 }
 struct Update {
     drawing: Option<admission::DrawingContext>,
@@ -214,11 +216,11 @@ fn prepare(request: Request, state: &mut WorkerState, now: Instant) -> Option<Up
             .as_ref()
             .map(|seed| (seed.path.as_path(), seed.json.as_str()));
         if hash != request.previous
-            && request.source.grants.packets
+            && let Some(grants) = &request.packets
             && mod_host::handles_packets(&bytes)
         {
-            let program = CompiledPacketMod::compile(&bytes, &request.source.grants)
-                .map_err(|error| format!("{error:#}"))?;
+            let program =
+                CompiledPacketMod::compile(&bytes, grants).map_err(|error| format!("{error:#}"))?;
             packets = Some(Arc::new(program));
         }
         let prepared = match &request.source.location {
@@ -353,6 +355,7 @@ pub(super) fn poll(world: &mut World) {
     {
         loader.last_poll = Instant::now();
         if let Some(runtime) = world.get_resource::<ModRuntime>() {
+            let packets = world.get_resource::<super::packets::PacketMods>();
             let requests = loader
                 .sources
                 .iter()
@@ -368,6 +371,8 @@ pub(super) fn poll(world: &mut World) {
                         source: source.clone(),
                         previous: host.source_digest(),
                         settings: SettingsSnapshot::capture(host),
+                        packets: packets
+                            .and_then(|packets| packets.environment_grants(host.source())),
                     })
                 })
                 .collect();
