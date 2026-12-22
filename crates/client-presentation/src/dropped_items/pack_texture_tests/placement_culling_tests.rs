@@ -38,7 +38,7 @@ fn framed(
 /// overlay items.
 fn room(identifier: &str) -> Vec<StaticItemPlacement> {
     let mut placements = Vec::new();
-    for along in -4..=4 {
+    for along in -4_i32..=4 {
         for up in 0..3 {
             let turn = (along + up).rem_euclid(8) as f32 * 45.0;
             let cube = (along + up) % 2 == 0;
