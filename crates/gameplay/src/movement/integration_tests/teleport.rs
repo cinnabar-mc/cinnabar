@@ -319,6 +319,55 @@ fn a_later_correction_replays_only_a_recorded_teleport() {
 }
 
 #[test]
+fn a_correction_after_a_late_teleport_resumes_travel_on_the_next_tick() {
+    let world = VersionedFloor(1);
+    let target = [1.0, 2.620_01, 3.0];
+    for (stamp, resumes) in [(0, false), (103, true), (104, false)] {
+        let (mut physics, mut ticker) = walked_physics(4);
+        super::reconcile_move_player_teleport(
+            &mut ticker,
+            &mut physics,
+            target,
+            stamp,
+            true,
+            &world,
+        )
+        .unwrap();
+        super::reconcile_prediction_correction(
+            &mut ticker,
+            &mut physics,
+            target,
+            104,
+            true,
+            [0.0; 3],
+            &world,
+        )
+        .unwrap();
+        let landed = run_one_tick(&mut physics, &world);
+        assert_eq!(landed.position, target, "stamp {stamp}");
+        ticker.enqueue_completed_physics(landed).unwrap();
+        super::settle_current_correction(&mut ticker, &mut physics, &world);
+
+        let mut expected = LocalPhysicsController::default();
+        expected.reanchor_network_position(target, 104, true);
+        if !resumes {
+            expected.skip_next_travel_tick();
+        }
+        run_one_tick(&mut expected, &world);
+        assert_eq!(
+            physics.network_position(),
+            expected.network_position(),
+            "stamp {stamp}"
+        );
+        assert_eq!(
+            run_one_tick(&mut physics, &world).position,
+            run_one_tick(&mut expected, &world).position,
+            "stamp {stamp}"
+        );
+    }
+}
+
+#[test]
 fn an_impulse_after_a_teleport_survives_its_replay() {
     let world = VersionedFloor(1);
     let (mut physics, mut ticker) = walked_physics(4);

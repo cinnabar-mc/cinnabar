@@ -162,10 +162,12 @@ fn riptide_liquid_probe_changes_at_start_and_expiry_without_a_stale_glide_gate()
     let (mut physics, mut ticker) = controller(0.6);
     assert!(physics.request_riptide(3, [0.0; 2]));
     let mut anchor = None;
-    // Travel suppression holds the partial-contact origin while real spin ticks age.
+    // Recorded teleports hold the partial-contact origin while real spin ticks age.
+    let origin = physics.network_position().unwrap();
     for index in 0..LOCAL_PHYSICS_HISTORY_CAPACITY {
         let spinning_before = physics.state().unwrap().spin_attack_ticks.is_some();
-        physics.skip_next_travel_tick();
+        let tick = physics.state().unwrap().tick;
+        physics.place_teleport(origin, tick, false);
         let sample = advance(&mut physics, &mut ticker, false);
         if anchor.is_none() {
             anchor = Some(sample.clone());

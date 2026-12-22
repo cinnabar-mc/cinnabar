@@ -142,7 +142,8 @@ impl LocalPhysicsController {
     ///
     /// Vanilla never replays for a teleport alone. A stamp inside retained history records it
     /// on the following frame, and a newer stamp on the current one, for later rewinds to
-    /// reapply. Unstamped, expired and mounted teleports only change live state.
+    /// reapply. A rewind also starts no later than a completed frame so recorded. Unstamped,
+    /// expired and mounted teleports only change live state.
     pub(in crate::movement) fn place_teleport(
         &mut self,
         position: [f32; 3],
@@ -187,6 +188,9 @@ impl LocalPhysicsController {
             Some(boundary) => {
                 if let Some(frame) = self.controller_frame_mut(boundary) {
                     frame.actor_position = Some(update);
+                }
+                if tick < current {
+                    self.require_timeline_rewind(tick);
                 }
             }
             None => {}

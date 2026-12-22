@@ -383,6 +383,10 @@ impl LocalPhysicsController {
                     let environment = previous.map_or(anchor_controller.environment, |output| {
                         output.tick_result.environment
                     });
+                    // Only the frame a rewind starts from keeps its captured travel suppression.
+                    if frame.tick != tick + 1 {
+                        frame.input.skip_travel = false;
+                    }
                     frame.prepare_speed(&mut movement_speed, modes.sprinting());
                     frame.network_height = network_height;
                     frame.prepare(&mut modes, environment, state, input, world)?;
