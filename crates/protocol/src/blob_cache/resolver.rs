@@ -7,17 +7,19 @@ mod ordering;
 mod pressure;
 mod reconstruction;
 mod recovery;
+mod replacement;
 mod status;
 pub use self::status::BlobCacheStatus;
 use self::{
-    accounting::cached_packet_retained_bytes,
+    accounting::pending_packet_retained_bytes,
     helpers::stable_unique,
-    ordering::{pending_packet_columns, ready_value_columns},
+    ordering::{pending_packet_columns, ready_value_columns, sub_chunk_column, sub_chunk_position},
     reconstruction::{projected_reconstruction_bytes, reconstruct},
     recovery::{
         cached_sub_chunk_admission, chunk_recovery, pending_packet_recovery,
         unadmitted_packet_recovery,
     },
+    replacement::{answered_terrain, pending_blocks, split_event_by_column},
 };
 
 // Every variant moves through the resolver queue by value; the enum is no larger than the
@@ -183,7 +185,7 @@ impl BlobCacheResolver {
         packet: Packet,
         accounted_bytes: usize,
     ) -> Result<(), BlobCacheError> {
-        self.accept_immediate(ResolverReady::Packet(packet), accounted_bytes)
+        self.accept_immediate(vec![ResolverReady::Packet(packet)], accounted_bytes)
     }
 
     /// Makes a normalized hash-free event ready independently of blob-cache pressure.
@@ -192,7 +194,11 @@ impl BlobCacheResolver {
         event: WorldEvent,
         accounted_bytes: usize,
     ) -> Result<(), BlobCacheError> {
-        self.accept_immediate(ResolverReady::WorldEvent(event), accounted_bytes)
+        let parts = split_event_by_column(event)
+            .into_iter()
+            .map(ResolverReady::WorldEvent)
+            .collect();
+        self.accept_immediate(parts, accounted_bytes)
     }
 
     pub(crate) fn accept_level_chunk_bytes(
@@ -202,14 +208,15 @@ impl BlobCacheResolver {
         accounted_bytes: usize,
     ) -> Result<(), BlobCacheError> {
         self.accept_immediate(
-            ResolverReady::LevelChunkBytes(event, payload),
+            vec![ResolverReady::LevelChunkBytes(event, payload)],
             accounted_bytes,
         )
     }
 
+    /// Admits the parts of one ordinary packet against the lane's quota as a single event.
     fn accept_immediate(
         &mut self,
-        value: ResolverReady,
+        parts: Vec<ResolverReady>,
         accounted_bytes: usize,
     ) -> Result<(), BlobCacheError> {
         if !self.can_accept_ordinary(accounted_bytes)? {
@@ -221,18 +228,22 @@ impl BlobCacheResolver {
                 max_bytes: MAX_CLIENT_BLOB_ORDINARY_READY_BYTES,
             });
         }
-        let columns = ready_value_columns(&value);
-        let sequence = self.take_ready_sequence()?;
-        self.immediate_ready.insert(
-            sequence,
-            ImmediateReady {
-                value,
-                columns,
-                accounted_bytes,
+        let accounted_bytes = accounted_bytes.div_ceil(parts.len());
+        for value in parts {
+            let columns = ready_value_columns(&value);
+            let sequence = self.take_ready_sequence()?;
+            self.replace_waiting_slots(sequence, &columns, &answered_terrain(&value))?;
+            self.immediate_ready.insert(
                 sequence,
-            },
-        );
-        self.refresh_pending_accounting()
+                ImmediateReady {
+                    value,
+                    columns,
+                    accounted_bytes,
+                    sequence,
+                },
+            );
+        }
+        self.drain_ready()
     }
 
     fn accept_cached_packet_inner(
@@ -240,7 +251,6 @@ impl BlobCacheResolver {
         packet: Packet,
         raw_packet_bytes: Option<usize>,
     ) -> Result<BlobCacheStatus, BlobCacheError> {
-        let packet_retained_bytes = cached_packet_retained_bytes(&packet)?;
         let (packet, hashes) = match *packet.data {
             packets::Packet::LevelChunk(packet) => {
                 // The blob hashes are no longer optional; whether the packet
@@ -290,22 +300,6 @@ impl BlobCacheResolver {
             _ => return Err(BlobCacheError::NotCachedPacket),
         };
         let unique_hashes = stable_unique(&hashes);
-        let packet_retained_bytes =
-            raw_packet_bytes.map_or(packet_retained_bytes, |raw| raw.max(packet_retained_bytes));
-        let accounted_bytes = packet_retained_bytes
-            .checked_add(
-                hashes
-                    .capacity()
-                    .checked_mul(size_of::<u64>())
-                    .ok_or(BlobCacheError::ByteCountOverflow)?,
-            )
-            .and_then(|bytes| {
-                unique_hashes
-                    .capacity()
-                    .checked_mul(size_of::<u64>())
-                    .and_then(|hash_bytes| bytes.checked_add(hash_bytes))
-            })
-            .ok_or(BlobCacheError::ByteCountOverflow)?;
         if projected_reconstruction_bytes(&self.cache, &packet, &hashes)?
             .is_some_and(|bytes| bytes > MAX_CLIENT_BLOB_RECONSTRUCTED_BYTES)
         {
@@ -384,68 +378,25 @@ impl BlobCacheResolver {
             self.refresh_pending_accounting()?;
             return Ok(status);
         }
-        let missing = status.missing().to_vec();
-        let unresolved_hashes = missing.len().saturating_add(status.outstanding().len());
-        let accounted_bytes = accounted_bytes
-            .checked_add(
-                missing
-                    .capacity()
-                    .checked_mul(size_of::<u64>())
-                    .ok_or(BlobCacheError::ByteCountOverflow)?,
-            )
-            .ok_or(BlobCacheError::ByteCountOverflow)?;
         debug_assert!(
             self.retained_recovery_slot_count()
                 .saturating_add(columns.len())
                 <= MAX_CLIENT_BLOB_RECOVERY_READY_EVENTS
         );
-        let admission = cached_sub_chunk_admission(&packet);
-        let sequence = self.take_ready_sequence()?;
-        if matches!(packet, PendingPacket::SubChunk(_)) {
-            self.retryable_pending.insert(sequence);
-        }
-        self.pending.insert(
-            sequence,
-            PendingTransaction {
-                packet,
-                hashes,
-                unique_hashes,
-                owned_hashes: missing,
-                unresolved_hashes,
-                staged_bytes,
-                columns: columns.clone(),
-                accounted_bytes,
-            },
-        );
-        self.pending_accounted_bytes += accounted_bytes;
-        self.retained_column_slots += columns.len();
-        self.pending_order.insert(sequence);
-        for hash in status.missing().iter().chain(status.outstanding().iter()) {
-            let pending = self.pending_by_hash.entry(*hash).or_default();
-            pending.status_outstanding = true;
-            let transactions = &mut pending.transactions;
-            let previous_capacity = transactions.capacity();
-            transactions.insert(sequence);
-            self.pending_hash_set_capacity += transactions.capacity() - previous_capacity;
-        }
+        let retained = self.retain_by_column(packet, columns, &status, raw_packet_bytes)?;
         self.relieve_cached_ready_pressure()?;
         self.refresh_pending_accounting()?;
         if self.stats.pending_bytes > MAX_CLIENT_BLOB_PENDING_BYTES {
             self.record_pending_skip();
-            let recovery = self.abandon_pending_transaction_with_recovery(sequence, true)?;
-            self.merge_status_recovery(&mut status, recovery);
+            for (sequence, _) in retained {
+                let recovery = self.abandon_pending_transaction_with_recovery(sequence, true)?;
+                self.merge_status_recovery(&mut status, recovery);
+            }
             self.refresh_pending_accounting()?;
             return Ok(status);
         }
-        if unresolved_hashes == 0 {
-            self.resolved_pending.insert(sequence);
-            self.drain_ready()?;
-        }
-        status.accepted =
-            self.pending.contains_key(&sequence) || self.ready.contains_key(&sequence);
-        if admission.is_some() && status.accepted {
-            status.set_admission(admission);
-        }
+        self.drain_ready()?;
+        self.admit_retained(&mut status, retained);
         Ok(status)
     }
 
@@ -513,12 +464,16 @@ impl BlobCacheResolver {
         let cached_sequence = self
             .ready
             .iter()
-            .find(|(_, ready)| self.sequence_is_unblocked(ready.sequence, &ready.columns))
+            .find(|(_, ready)| {
+                self.sequence_is_unblocked(ready.sequence, &ready.value, &ready.columns)
+            })
             .map(|(sequence, _)| *sequence);
         let immediate_sequence = self
             .immediate_ready
             .iter()
-            .find(|(_, ready)| self.sequence_is_unblocked(ready.sequence, &ready.columns))
+            .find(|(_, ready)| {
+                self.sequence_is_unblocked(ready.sequence, &ready.value, &ready.columns)
+            })
             .map(|(sequence, _)| *sequence);
         let next_sequence = [cached_sequence, immediate_sequence]
             .into_iter()
@@ -615,6 +570,7 @@ impl BlobCacheResolver {
             .remove_pending_transaction(sequence)
             .expect("resolved transaction remains pending");
         self.cache.unpin_all(&transaction.unique_hashes);
+        self.replace_waiting_slots(sequence, &transaction.columns, &answered_terrain(&packet))?;
         self.retained_column_slots += transaction.columns.len();
         self.ready.insert(
             sequence,
@@ -655,19 +611,7 @@ impl BlobCacheResolver {
         self.pending_accounted_bytes -= transaction.accounted_bytes;
         self.retained_column_slots -= transaction.columns.len();
         for hash in &transaction.unique_hashes {
-            let remove_hash = if let Some(pending) = self.pending_by_hash.get_mut(hash) {
-                let transactions = &mut pending.transactions;
-                // A removal that leaves a tombstone reduces the set's reported capacity.
-                let previous_capacity = transactions.capacity();
-                transactions.remove(&sequence);
-                self.pending_hash_set_capacity -= previous_capacity - transactions.capacity();
-                transactions.is_empty()
-            } else {
-                false
-            };
-            if remove_hash && let Some(removed) = self.pending_by_hash.remove(hash) {
-                self.pending_hash_set_capacity -= removed.transactions.capacity();
-            }
+            self.forget_waiter(*hash, sequence);
         }
         Some(transaction)
     }
@@ -682,11 +626,9 @@ impl BlobCacheResolver {
         sequence: u64,
         return_first: bool,
     ) -> Result<Option<ChunkResyncEvent>, BlobCacheError> {
-        self.promote_waiters(sequence)?;
-        let Some(transaction) = self.remove_pending_transaction(sequence) else {
+        let Some(transaction) = self.release_pending_transaction(sequence)? else {
             return Ok(None);
         };
-        self.cache.unpin_all(&transaction.unique_hashes);
         self.stats.abandoned_cached_transactions =
             self.stats.abandoned_cached_transactions.saturating_add(1);
         let recoveries = pending_packet_recovery(&transaction.packet);
@@ -696,6 +638,19 @@ impl BlobCacheResolver {
             self.enqueue_recoveries(recoveries);
             Ok(None)
         }
+    }
+
+    /// Removes a transaction that will never publish, passing on its fetches and pins.
+    fn release_pending_transaction(
+        &mut self,
+        sequence: u64,
+    ) -> Result<Option<PendingTransaction>, BlobCacheError> {
+        self.promote_waiters(sequence)?;
+        let transaction = self.remove_pending_transaction(sequence);
+        if let Some(transaction) = &transaction {
+            self.cache.unpin_all(&transaction.unique_hashes);
+        }
+        Ok(transaction)
     }
 
     fn promote_waiters(&mut self, owner: u64) -> Result<(), BlobCacheError> {
@@ -761,11 +716,18 @@ impl BlobCacheResolver {
             .saturating_add(self.retained_column_slots)
     }
 
-    /// Conservative, unverified ordering: ordinary updates for a column wait until every earlier
-    /// cached chunk for that column has reconstructed and been emitted. Mojang's behavior here is
-    /// connection-wide rather than per-column; aligning this scan remains open parity work.
+    /// Work for a column waits until every earlier item for that column has been emitted, except
+    /// that newer terrain does not wait for earlier SubChunk replies still missing a body. Vanilla
+    /// installs SubChunk entries independently and gives each its own deadline. How it orders
+    /// block updates and full columns behind missing bodies is unverified, so those waits stay
+    /// conservative.
     /// Work naming no column can conflict with nothing, so it skips the retained-work scan.
-    fn sequence_is_unblocked(&self, sequence: u64, columns: &[ColumnKey]) -> bool {
+    fn sequence_is_unblocked(
+        &self,
+        sequence: u64,
+        value: &ResolverReady,
+        columns: &[ColumnKey],
+    ) -> bool {
         if columns.is_empty() {
             return true;
         }
@@ -775,14 +737,12 @@ impl BlobCacheResolver {
                     .iter()
                     .any(|column| columns.contains(column))
         };
-        !self
-            .pending
+        !self.pending.iter().any(|(earlier, transaction)| {
+            *earlier < sequence && pending_blocks(transaction, value, columns)
+        }) && !self
+            .ready
             .iter()
             .any(|(earlier, transaction)| conflicts(earlier, &transaction.columns))
-            && !self
-                .ready
-                .iter()
-                .any(|(earlier, transaction)| conflicts(earlier, &transaction.columns))
             && !self
                 .immediate_ready
                 .iter()

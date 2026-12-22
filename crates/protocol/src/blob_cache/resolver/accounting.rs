@@ -150,38 +150,37 @@ impl BlobCacheResolver {
 }
 
 /// Counts the decoded containers and inline bodies retained by a cached packet before resolution.
-pub(super) fn cached_packet_retained_bytes(packet: &Packet) -> Result<usize, BlobCacheError> {
-    let bytes = match &*packet.data {
-        packets::Packet::LevelChunk(packet) => packet
-            .cache_metadata
-            .capacity()
-            .checked_mul(size_of::<u64>())
-            .and_then(|hash_bytes| {
-                size_of::<LevelChunk>()
-                    .checked_add(packet.serialized_chunk_data.len())
-                    .and_then(|bytes| bytes.checked_add(hash_bytes))
-            }),
-        packets::Packet::SubChunk(packet) => packet
-            .sub_chunk_data
-            .capacity()
-            .checked_mul(size_of::<SubChunkData>())
-            .and_then(|bytes| bytes.checked_add(size_of::<SubChunk>()))
-            .and_then(|bytes| {
-                packet
-                    .sub_chunk_data
-                    .iter()
-                    .try_fold(bytes, |total, entry| {
-                        total.checked_add(
-                            entry
-                                .serialized_sub_chunk
-                                .as_ref()
-                                .map_or(0, bytes::Bytes::len),
-                        )
-                    })
-            }),
-        _ => return Err(BlobCacheError::NotCachedPacket),
-    };
-    bytes.ok_or(BlobCacheError::ByteCountOverflow)
+pub(super) fn pending_packet_retained_bytes(
+    packet: &PendingPacket,
+) -> Result<usize, BlobCacheError> {
+    match packet {
+        PendingPacket::LevelChunk(packet) => level_chunk_retained_bytes(packet),
+        PendingPacket::SubChunk(packet) => sub_chunk_retained_bytes(packet),
+    }
+    .ok_or(BlobCacheError::ByteCountOverflow)
+}
+
+fn level_chunk_retained_bytes(packet: &LevelChunk) -> Option<usize> {
+    packet
+        .cache_metadata
+        .capacity()
+        .checked_mul(size_of::<u64>())?
+        .checked_add(size_of::<LevelChunk>())?
+        .checked_add(packet.serialized_chunk_data.len())
+}
+
+fn sub_chunk_retained_bytes(packet: &SubChunk) -> Option<usize> {
+    let containers = packet
+        .sub_chunk_data
+        .capacity()
+        .checked_mul(size_of::<SubChunkData>())?
+        .checked_add(size_of::<SubChunk>())?;
+    packet
+        .sub_chunk_data
+        .iter()
+        .try_fold(containers, |total, entry| {
+            total.checked_add(entry.serialized_sub_chunk.as_ref().map_or(0, Bytes::len))
+        })
 }
 
 impl BlobCacheResolver {
@@ -196,8 +195,12 @@ impl BlobCacheResolver {
         } else {
             self.stats.pending_bytes
         };
-        cached_packet_retained_bytes(packet)
-            .ok()
+        let packet_bytes = match &*packet.data {
+            packets::Packet::LevelChunk(packet) => level_chunk_retained_bytes(packet),
+            packets::Packet::SubChunk(packet) => sub_chunk_retained_bytes(packet),
+            _ => None,
+        };
+        packet_bytes
             .and_then(|bytes| {
                 bytes
                     .max(raw_bytes)

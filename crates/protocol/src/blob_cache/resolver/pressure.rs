@@ -28,29 +28,15 @@ impl BlobCacheResolver {
         )
     }
 
-    /// Abandons the cached transactions that block retained ordinary work, including those
-    /// that block it through a reconstructed cached packet naming another column. Returns
-    /// whether anything was abandoned; a lane that cannot be unblocked is counted once.
+    /// Abandons the cached transactions that block retained ordinary work. Cached work names one
+    /// column, so a blocker always shares the ordinary item's own column. Returns whether
+    /// anything was abandoned; a lane that cannot be unblocked is counted once.
     pub fn unblock_ordinary_lane(&mut self) -> Result<bool, BlobCacheError> {
         let mut blocked_before = HashMap::<ColumnKey, u64>::new();
         for ready in self.immediate_ready.values() {
             for column in &ready.columns {
                 let bound = blocked_before.entry(*column).or_default();
                 *bound = (*bound).max(ready.sequence);
-            }
-        }
-        // Dependencies always point to earlier work. Walking backwards visits each dependent
-        // before its blockers, so one pass carries the sequence bounds through every column.
-        for ready in self.ready.values().rev() {
-            if ready.columns.iter().any(|column| {
-                blocked_before
-                    .get(column)
-                    .is_some_and(|bound| ready.sequence < *bound)
-            }) {
-                for column in &ready.columns {
-                    let bound = blocked_before.entry(*column).or_default();
-                    *bound = (*bound).max(ready.sequence);
-                }
             }
         }
         let blockers = self
@@ -127,10 +113,7 @@ impl BlobCacheResolver {
             .filter(|(pending_sequence, pending)| {
                 self.ready.values().any(|ready| {
                     **pending_sequence < ready.sequence
-                        && pending
-                            .columns
-                            .iter()
-                            .any(|column| ready.columns.contains(column))
+                        && pending_blocks(pending, &ready.value, &ready.columns)
                 })
             })
             .map(|(sequence, _)| *sequence)

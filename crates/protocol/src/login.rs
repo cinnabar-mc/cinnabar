@@ -69,7 +69,7 @@ pub struct PlaySession<R = bridge::FramedReader> {
     unused_packets: u64,
     transfer_skips: u64,
     blob_cache: Option<BlobCacheResolver>,
-    blob_recovery: Option<blob_recovery::BlobRecovery>,
+    blob_recovery: blob_recovery::BlobRecovery,
     packet_id_trace: PacketIdTraceState,
     pending_blob_cache_events: VecDeque<WorldEvent>,
     cache_status: cache_status::SharedCacheStatus,
@@ -140,7 +140,7 @@ impl<R: bridge::FrameRead> PlaySession<R> {
             unused_packets: 0,
             transfer_skips: 0,
             blob_cache: cache.map(BlobCacheResolver::new),
-            blob_recovery: None,
+            blob_recovery: Default::default(),
             packet_id_trace: PacketIdTraceState::default(),
             pending_blob_cache_events: VecDeque::new(),
             cache_status: Default::default(),
@@ -434,7 +434,7 @@ impl<R: bridge::FrameRead> PlaySession<R> {
 
     /// Drops only session-scoped transactions; verified cache entries remain shared.
     pub fn reset_blob_cache_pending(&mut self) {
-        self.blob_recovery = None;
+        self.blob_recovery = Default::default();
         if let Some(resolver) = self.blob_cache.as_mut() {
             resolver.reset_pending();
         }
@@ -532,9 +532,9 @@ impl<R: bridge::FrameRead> PlaySession<R> {
 
             if self.pending_blob_prefetch.is_some() {
                 let status = self.cache_status.clone();
-                if blob_recovery::BlobRecovery::until(
-                    &mut self.blob_recovery,
-                    blob_prefetch::prefetch_while_reading(
+                if self
+                    .blob_recovery
+                    .until(blob_prefetch::prefetch_while_reading(
                         std::future::poll_fn(|cx| {
                             status.lock().expect("cache status lock").poll_capacity(cx)
                         }),
@@ -544,10 +544,9 @@ impl<R: bridge::FrameRead> PlaySession<R> {
                                 cx,
                             )
                         },
-                    ),
-                )
-                .await
-                .is_none()
+                    ))
+                    .await
+                    .is_none()
                 {
                     continue;
                 }
@@ -560,8 +559,9 @@ impl<R: bridge::FrameRead> PlaySession<R> {
                 .as_ref()
                 .expect("enabled cache")
                 .fast_transfer_reset_armed();
-            let Some(inbound) =
-                blob_recovery::BlobRecovery::until(&mut self.blob_recovery, async {
+            let Some(inbound) = self
+                .blob_recovery
+                .until(async {
                     if ordinary_blocked {
                         self.transport
                             .recv_blob_body(
@@ -645,7 +645,7 @@ impl<R: bridge::FrameRead> PlaySession<R> {
                         .as_mut()
                         .expect("enabled path owns a resolver");
                     if resolver.reset_pending_for_fast_transfer_candidate()? {
-                        self.blob_recovery = None;
+                        self.blob_recovery = Default::default();
                         self.cache_status.lock().expect("cache status lock").reset();
                     }
                     self.pending_ordinary =
@@ -658,7 +658,7 @@ impl<R: bridge::FrameRead> PlaySession<R> {
                         .expect("enabled path owns a resolver"),
                     &packet,
                 )? {
-                    self.blob_recovery = None;
+                    self.blob_recovery = Default::default();
                     self.cache_status.lock().expect("cache status lock").reset();
                 }
                 if let packets::Packet::ClientCacheMissResponse(response) = *packet.data {
