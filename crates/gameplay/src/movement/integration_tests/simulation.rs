@@ -496,8 +496,8 @@ fn fast_diagonal_flight_exit_keeps_walking_physics_active() {
     assert_eq!(physics.mode(), sim::MovementMode::Walking);
     let after = physics.state().unwrap();
     assert_eq!(after.tick, before.tick + 1);
-    assert!(after.position.x > before.position.x + 16.0);
-    assert!(after.position.z > before.position.z + 16.0);
+    assert!(after.position.x > before.position.x + 11.0);
+    assert!(after.position.z > before.position.z + 11.0);
 }
 
 #[test]

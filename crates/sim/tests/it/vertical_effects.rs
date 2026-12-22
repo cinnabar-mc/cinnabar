@@ -80,12 +80,12 @@ fn signed_levitation_matrix_reverses_and_extremes_remain_finite() {
 }
 
 #[test]
-fn extreme_positive_jump_boost_fails_transactionally_at_the_sweep_bound() {
+fn extreme_positive_jump_boost_cancels_the_move_but_keeps_its_velocity() {
     let mut state = PlayerState::new(Vec3::new(0.0, 1.0, 0.0));
     state.on_ground = true;
-    let original = state.clone();
+    let start = state.position;
 
-    let error = Simulator::default()
+    let result = Simulator::default()
         .tick(
             &mut state,
             MovementInput {
@@ -99,13 +99,10 @@ fn extreme_positive_jump_boost_fails_transactionally_at_the_sweep_bound() {
             },
             &EmptyWorld,
         )
-        .unwrap_err();
+        .unwrap();
 
-    assert!(matches!(
-        error,
-        sim::SimulationError::World(WorldQueryError::QueryExtentExceeded)
-    ));
-    assert_eq!(state, original);
+    assert_eq!(state.position, start);
+    assert!(result.velocity.y > 2.0e8);
 }
 
 #[test]

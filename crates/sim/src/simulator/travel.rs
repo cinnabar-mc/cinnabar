@@ -192,9 +192,8 @@ pub(super) fn tick_mode(
     let view = ScaffoldingView::new(world, collision_box, sampled.descend_through)
         .with_powder_snow(next.fall_distance, input.can_stand_on_snow);
     let stuck = super::inside::stuck_multiplier(&sampled, &input);
-    if let Some(multiplier) = stuck {
-        super::inside::slow_request(&mut next.velocity, multiplier);
-    }
+    let retained_velocity =
+        super::move_limits::limit_request(&mut next.velocity, stuck, input.no_clip);
     next.requested_movement = next.velocity;
     let motion = resolve_motion(
         &view,
@@ -224,7 +223,7 @@ pub(super) fn tick_mode(
         motion.resolved.y,
     )?;
     next.movement = motion.resolved;
-    next.velocity = motion.resolved;
+    next.velocity = retained_velocity.unwrap_or(motion.resolved);
     if motion.stepped || motion.collisions.y {
         next.velocity.y = 0.0;
     }

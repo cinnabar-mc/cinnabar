@@ -334,12 +334,5 @@ pub(super) fn validate(state: &PlayerState) -> Result<(), SimulationError> {
     {
         return Err(WorldQueryError::CoordinateOutOfRange.into());
     }
-    let max_sweep_component = crate::world::MAX_COLLISION_QUERY_EXTENT - crate::PLAYER_HEIGHT;
-    if [state.velocity.x, state.velocity.y, state.velocity.z]
-        .into_iter()
-        .any(|value| value.abs() > max_sweep_component)
-    {
-        return Err(WorldQueryError::QueryExtentExceeded.into());
-    }
     Ok(())
 }

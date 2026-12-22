@@ -429,7 +429,7 @@ impl LocalPhysicsController {
         self.discard_next_elapsed = self.is_active();
     }
 
-    /// Advances only when a finite, simulable server motion enters live prediction.
+    /// Advances only when a finite server motion enters live prediction.
     pub const fn knockback_sequence(&self) -> u64 {
         self.knockback_sequence
     }

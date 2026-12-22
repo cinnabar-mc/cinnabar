@@ -71,7 +71,7 @@ impl DeferredPredictionCorrections {
         state.collisions = sim::AxisCollisions::default();
         if let Some(velocity) = anchor
             .velocity
-            .filter(|velocity| super::timeline::motion_is_simulable(*velocity))
+            .filter(|velocity| velocity.iter().all(|axis| axis.is_finite()))
         {
             state.velocity = Vec3::new(
                 f64::from(velocity[0]),

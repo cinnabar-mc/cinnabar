@@ -389,30 +389,26 @@ fn an_item_use_modifier_slows_the_simulated_walk() {
     );
 }
 
-/// An oversized finite motion is skipped instead of pushing the next sweep past the query extent.
 #[test]
-fn an_unsimulable_server_motion_is_skipped_and_prediction_keeps_running() {
-    let (mut physics, _) = walked_physics(1);
-    let mut unguarded = physics.clone();
-    unguarded.replace_live_velocity([1.0e6, 0.0, 0.0]);
-    let failed = unguarded.advance(
-        Duration::from_millis(50),
-        forward_physics_input(),
-        &VersionedFloor(1),
-    );
-    assert!(
-        failed.blocked.is_some(),
-        "the raw value would stop prediction"
-    );
-    let before = physics.state().unwrap().velocity;
-    assert_eq!(physics.queue_server_motion([1.0e6, 0.0, 0.0], 0), None);
-    assert_eq!(physics.state().unwrap().velocity, before);
-    let frame = physics.advance(
-        Duration::from_millis(50),
-        forward_physics_input(),
-        &VersionedFloor(1),
-    );
-    assert!(frame.blocked.is_none(), "{:?}", frame.blocked);
+fn server_motion_of_any_size_is_adopted_and_prediction_keeps_running() {
+    for (motion, travelled) in [([0.0, 200.0, 0.0], 16.0), ([0.0, 1.0e6, 0.0], 0.0)] {
+        let (mut physics, _) = walked_physics(1);
+        let start = physics.state().unwrap().position.y;
+        assert_eq!(physics.queue_server_motion(motion, 0), None);
+        assert_eq!(
+            physics.state().unwrap().velocity.y,
+            f64::from(motion[1])
+        );
+        let frame = physics.advance(
+            Duration::from_millis(50),
+            MovementInput::default(),
+            &VersionedFloor(1),
+        );
+        assert!(frame.blocked.is_none(), "{:?}", frame.blocked);
+        let moved = physics.state().unwrap().position.y - start;
+        assert!((moved - travelled).abs() < 1.0e-5, "moved {moved}");
+        assert!(physics.state().unwrap().velocity.y > f64::from(motion[1]) * 0.9);
+    }
 }
 
 fn vertical_input(vertical_physics: sim::VerticalPhysics) -> MovementInput {

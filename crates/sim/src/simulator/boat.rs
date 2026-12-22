@@ -46,8 +46,6 @@ const WATER_MOMENTUM: f32 = 0.9;
 const AIR_MOMENTUM: f32 = 1.0;
 /// The rider loses control after resurfacing for this many ticks.
 const OUT_OF_CONTROL_TICKS: u32 = 25;
-/// Moves longer than this many blocks are shortened to it.
-const MAX_MOVE_DISTANCE: f32 = 16.0;
 /// Buoyancy gravity and drag.
 const GRAVITY: f32 = 0.04;
 const VERTICAL_DRAG: f32 = 0.98;
@@ -221,12 +219,7 @@ pub fn tick_boat(
         steer(&mut state, momentum, airborne);
     }
 
-    let mut request = state.velocity;
-    let length_squared = request.iter().map(|axis| axis * axis).sum::<f32>();
-    if length_squared > MAX_MOVE_DISTANCE * MAX_MOVE_DISTANCE {
-        let scale = MAX_MOVE_DISTANCE / length_squared.sqrt();
-        request = request.map(|axis| axis * scale);
-    }
+    let request = super::move_limits::shorten(state.velocity);
     let motion = resolve_unstepped_motion(
         world,
         state.collision_box(),

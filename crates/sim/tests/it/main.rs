@@ -25,6 +25,7 @@ mod liquid_contact_native;
 mod liquid_exit_native;
 mod liquid_native;
 mod modes;
+mod move_limits;
 mod movement_parity;
 mod palette_world;
 mod piston_arm;

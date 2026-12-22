@@ -10,6 +10,7 @@ mod immobile;
 mod input;
 mod inside;
 mod mode;
+mod move_limits;
 #[cfg(test)]
 mod numeric_tests;
 mod piston;
@@ -440,9 +441,8 @@ impl Simulator {
                 f64::from(next.velocity.y as f32 * (sampled.movement.vertical_speed_factor) as f32);
         }
         let stuck = inside::stuck_multiplier(&sampled, &input);
-        if let Some(multiplier) = stuck {
-            inside::slow_request(&mut next.velocity, multiplier);
-        }
+        let mut retained_velocity =
+            move_limits::limit_request(&mut next.velocity, stuck, input.no_clip);
         let mut identity = sampled.identity.clone();
         let height = next.hitbox_height(input);
         let collision_box = next.collision_box(height);
@@ -451,7 +451,6 @@ impl Simulator {
             .with_powder_snow(next.fall_distance, input.can_stand_on_snow);
         // Edge avoidance shortens only the move request; velocity keeps each
         // unclipped axis and loses an axis only once its clip reaches zero.
-        let mut edge_velocity = None;
         if !input.no_clip
             && input.sneaking
             && input.mode != MovementMode::Crawling
@@ -463,13 +462,13 @@ impl Simulator {
                 next.velocity,
                 next.hitbox_height(input),
             )?;
-            let mut retained = next.velocity;
+            let mut retained = retained_velocity.unwrap_or(next.velocity);
             for axis in [0, 2] {
                 if (clipped[axis] as f32).abs() <= COLLISION_EPSILON as f32 {
                     retained[axis] = 0.0;
                 }
             }
-            edge_velocity = Some(retained);
+            retained_velocity = Some(retained);
             next.velocity = clipped;
             if let Some(edge_identity) = edge_identity {
                 identity = identity.merge(&edge_identity)?;
@@ -478,6 +477,7 @@ impl Simulator {
 
         let pre_collision_velocity = next.velocity;
         next.requested_movement = pre_collision_velocity;
+        let impact_speed = retained_velocity.unwrap_or(pre_collision_velocity).y;
         let motion = resolve_motion(
             &view,
             collision_box,
@@ -529,11 +529,7 @@ impl Simulator {
         };
 
         next.movement = motion.resolved;
-        next.velocity = motion.resolved;
-        if let Some(retained) = edge_velocity {
-            next.velocity.x = retained.x;
-            next.velocity.z = retained.z;
-        }
+        next.velocity = retained_velocity.unwrap_or(motion.resolved);
         if motion.stepped {
             next.velocity.y = 0.0;
         }
@@ -541,12 +537,12 @@ impl Simulator {
             next.velocity.x = 0.0;
         }
         if motion.collisions.y {
-            let bounces = !input.sneaking && pre_collision_velocity.y as f32 <= -MIN_REBOUND_SPEED;
+            let bounces = !input.sneaking && impact_speed as f32 <= -MIN_REBOUND_SPEED;
             next.velocity.y = match landing_surface {
-                crate::SurfaceResponse::Slime if bounces => -pre_collision_velocity.y,
+                crate::SurfaceResponse::Slime if bounces => -impact_speed,
                 crate::SurfaceResponse::Bed if bounces => {
                     // Vanilla bed restitution.
-                    f64::from(-0.75_f32 * pre_collision_velocity.y as f32)
+                    f64::from(-0.75_f32 * impact_speed as f32)
                 }
                 _ => 0.0,
             };
