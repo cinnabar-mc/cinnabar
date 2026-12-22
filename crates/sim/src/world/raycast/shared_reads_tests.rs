@@ -152,7 +152,7 @@ fn inspect(
 }
 
 /// Counts what the compared rays met, so the scene cannot silently lose a case.
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Met {
     hits: usize,
     misses: usize,
@@ -220,15 +220,15 @@ fn shared_reads_match_reading_every_cell_across_edits() {
             scene.store.set_simulation_tick(tick).unwrap();
             compare(&scene, space, &mut random, 120, &mut met);
         }
-        scene.place_unregistered([-3, 4, 5]);
+        for _ in 0..100 {
+            scene.place_unregistered(&mut random);
+        }
         compare(&scene, space, &mut random, 200, &mut met);
+        assert!(met.hits > 300 && met.misses > 50, "{met:?}");
         assert!(
-            met.hits > 300 && met.misses > 50,
-            "{} {}",
-            met.hits,
-            met.misses
+            met.overlays > 0 && met.unloaded > 50 && met.stale > 0 && met.unregistered > 0,
+            "{met:?}"
         );
-        assert!(met.overlays > 0 && met.unloaded > 50 && met.stale > 0 && met.unregistered > 0);
-        assert!(met.blocks.len() > 15, "{:?}", met.blocks);
+        assert!(met.blocks.len() > 15, "{met:?}");
     }
 }

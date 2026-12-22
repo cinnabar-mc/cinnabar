@@ -78,9 +78,14 @@ impl Scene {
         scene
     }
 
+    /// Any cell of the scene, loaded or not.
+    fn position(random: &mut Random) -> [i32; 3] {
+        [(); 3].map(|()| random.below(64) as i32 - 32)
+    }
+
     /// Changes one random cell to a block, air or an actor-driven structure.
     pub(super) fn edit(&mut self, random: &mut Random) {
-        let position = [(); 3].map(|()| random.below(64) as i32 - 32);
+        let position = Self::position(random);
         // One section stays free of palette storage and one column of edits.
         if position.map(|axis| axis >> 4) == [-1, 1, -1] {
             return;
@@ -100,9 +105,9 @@ impl Scene {
         }
     }
 
-    /// Puts one block the registry does not know into the world.
-    pub(super) fn place_unregistered(&mut self, position: [i32; 3]) {
-        self.set(position, 0, UNREGISTERED);
+    /// Changes one random cell to a block the registry does not know.
+    pub(super) fn place_unregistered(&mut self, random: &mut Random) {
+        self.set(Self::position(random), 0, UNREGISTERED);
     }
 
     fn loaded(&self, [x, y, z]: [i32; 3]) -> bool {
@@ -264,7 +269,7 @@ pub(super) fn ray(random: &mut Random) -> (Vec3, Vec3, f64) {
             random.within(1, steps),
         );
     }
-    let reach = [3.0, f64::from(5.7_f32), 12.0][random.below(3) as usize];
+    let reach = [3.0, f64::from(5.7_f32), 12.0, 48.0][random.below(4) as usize];
     (origin, direction, reach)
 }
 
