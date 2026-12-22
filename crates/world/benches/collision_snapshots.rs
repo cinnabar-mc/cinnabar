@@ -31,7 +31,12 @@ const SLOTS: DimensionSlots = DimensionSlots {
     count: 24,
 };
 const RADII: [i32; 2] = [12, 50];
-const SCENARIOS: [&str; 4] = ["block_edit", "streaming", "section_reads", "authority_reads"];
+const SCENARIOS: [&str; 4] = [
+    "block_edit",
+    "streaming",
+    "section_reads",
+    "authority_reads",
+];
 const TICKS: usize = 400;
 /// Prediction frames the client keeps, each holding the world it simulated.
 const HISTORY: usize = 32;
