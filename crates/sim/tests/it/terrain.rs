@@ -450,7 +450,7 @@ fn query_failure_is_transactional_and_sampling_is_bounded() {
 }
 
 #[test]
-fn adversarial_finite_inputs_fail_without_mutation_and_large_sweeps_stop_before_sampling() {
+fn adversarial_finite_inputs_fail_without_mutation() {
     let simulator = Simulator::default();
     for position in [
         Vec3::new(0.0, 1.0, 0.0),

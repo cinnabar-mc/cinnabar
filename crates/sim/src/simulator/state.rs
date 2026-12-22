@@ -27,11 +27,8 @@ pub struct PlayerState {
     /// this tick's local swim/pose trigger applies its new choice.
     #[serde(default)]
     pub swim_pose_active: bool,
-    /// Axis collisions resolved by the previous tick. Bedrock reads these one
-    /// tick late — `bedsim v0.1.3` `simulateMovement` consults `state.CollideX`
-    /// and `state.CollideZ` before the current tick resolves motion — so they
-    /// are retained state, not a derived output. Traces recorded before this
-    /// field existed default to "no retained collision".
+    /// Axis collisions of the latest move, kept through ticks that do not move.
+    /// Traces recorded before this field existed default to no collision.
     #[serde(default)]
     pub collisions: AxisCollisions,
     /// Previous tick's `[pitch, yaw]` in degrees. Glide steering reads the

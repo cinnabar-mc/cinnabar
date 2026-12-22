@@ -612,24 +612,21 @@ fn local_movement_authority_commits_in_fifo_order_and_accepts_zero_updates() {
         .unwrap();
     assert_eq!(stream.local_movement_speed(), Some(0.0));
     assert!(matches!(
-           stream.take_committed_controls().as_slice(),
-           [
-               CommittedControlEvent::SetTime { sequence: 1, .. },
-               CommittedControlEvent::LocalMovementSpeed {
-                   sequence: 2,
-                   dimension: 0,
-                   movement: Some(value),
-                   movement_received: true,
-                   underwater: None,
-                   lava: None,
-                   modifiers: client_world::MovementModifiers {
-    air_drag: None,
-    ..
-    },
-                   tick: 2,
-               }
-           ] if value.current == 0.0 && value.sprint_modifier().is_none()
-       ));
+        stream.take_committed_controls().as_slice(),
+        [
+            CommittedControlEvent::SetTime { sequence: 1, .. },
+            CommittedControlEvent::LocalMovementSpeed {
+                sequence: 2,
+                dimension: 0,
+                movement: Some(value),
+                movement_received: true,
+                underwater: None,
+                lava: None,
+                modifiers: client_world::MovementModifiers { air_drag: None, .. },
+                tick: 2,
+            }
+        ] if value.current == 0.0 && value.sprint_modifier().is_none()
+    ));
 }
 
 #[test]

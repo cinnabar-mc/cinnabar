@@ -68,7 +68,8 @@ pub struct MovementInput {
     /// hover through `mode` at once but travel only on the next tick; `None` uses `mode`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub travel_mode: Option<MovementMode>,
-    /// Look pitch, degrees positive downward. Read only by swimming and gliding.
+    /// Look pitch, degrees positive downward. Read by gliding and by the swim
+    /// steering that a flyer keeps.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub pitch_degrees: f64,
     /// Tick-captured height of the pose-adjusted eye anchor above the feet. The
