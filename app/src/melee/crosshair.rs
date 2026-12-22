@@ -441,11 +441,7 @@ fn resolve_frame(
             .as_ref()
             .and_then(|observed| observed.value.as_ref())
             .is_some_and(|block| {
-                !gameplay::interaction_authority::block_pick_in_range(
-                    block.target.position,
-                    frame.pick_position.unwrap_or(origin),
-                    reach.block,
-                )
+                !block.in_pick_range(frame.pick_position.unwrap_or(origin), reach.block)
             })
     {
         crosshair = Crosshair::Miss;

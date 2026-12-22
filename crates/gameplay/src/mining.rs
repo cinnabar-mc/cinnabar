@@ -85,6 +85,8 @@ pub struct FrozenMiningFrame {
 pub struct FrozenMiningRay {
     pub origin: [f32; 3],
     pub direction: [f32; 3],
+    /// A finger aims this ray instead of the crosshair.
+    pub freeform: bool,
     pub movement_world_identity: WorldCollisionIdentity,
     pub world_identity: WorldCollisionIdentity,
 }

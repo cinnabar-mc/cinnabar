@@ -5,7 +5,6 @@ use crate::interaction_authority::observe_block;
 use client_interaction::mining::hand_interaction_selection;
 use client_world::game_mode_capabilities::GameModeCapabilities;
 use gameplay::{
-    interaction_authority::block_pick_in_range,
     melee::{RefusedDestroy, RefusedDestroyReason},
     mining::{creative_reach, protocol_input_mode, survival_reach},
     survival_mining::{
@@ -66,11 +65,7 @@ pub(crate) fn observe_destroy_target(
             position_authority_generation,
         ),
     )?;
-    if !block_pick_in_range(
-        observed.target.position,
-        pick.ticked.unwrap_or(observed.ray.origin),
-        observed.reach,
-    ) {
+    if !observed.in_pick_range(pick.ticked.unwrap_or(observed.ray.origin), observed.reach) {
         return None;
     }
     let stream = context.client_world.stream.as_ref()?;

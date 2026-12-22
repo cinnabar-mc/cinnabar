@@ -153,7 +153,17 @@ fn target(
         .as_deref()
         .and_then(|physics| physics.network_position())
         .unwrap_or(ray.origin().to_array());
-    if !gameplay::interaction_authority::block_pick_in_range(hit.block_pos, position, reach) {
+    let in_range = if ray.freeform() {
+        let hit = hit.hit_world;
+        gameplay::interaction_authority::pick_point_in_range(
+            [hit.x as f32, hit.y as f32, hit.z as f32],
+            position,
+            reach,
+        )
+    } else {
+        gameplay::interaction_authority::block_pick_in_range(hit.block_pos, position, reach)
+    };
+    if !in_range {
         return None;
     }
     if !context.collisions.selection_overlay_visible(

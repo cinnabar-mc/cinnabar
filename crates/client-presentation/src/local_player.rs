@@ -449,6 +449,7 @@ pub struct FrozenInteractionOrigin {
     world_collision_identity: WorldCollisionIdentity,
     origin: Vec3,
     direction: Vec3,
+    freeform: bool,
 }
 
 impl FrozenInteractionOrigin {
@@ -496,6 +497,12 @@ impl FrozenInteractionOrigin {
     pub const fn direction(&self) -> Vec3 {
         self.direction
     }
+
+    /// Whether a finger aims this ray instead of the crosshair.
+    #[must_use]
+    pub const fn freeform(&self) -> bool {
+        self.freeform
+    }
 }
 
 /// Frame-frozen interaction/outbound ray. Absence is authoritative after a
@@ -515,6 +522,14 @@ impl InteractionOriginSnapshot {
         }
     }
 
+    /// Aims the frozen interaction along a finger instead of the crosshair.
+    pub fn aim_freeform(&mut self, direction: Vec3) {
+        self.assist_direction(direction);
+        if let Some(ray) = self.0.as_mut() {
+            ray.freeform = true;
+        }
+    }
+
     pub fn publish_from_local_player_frame(&mut self, carrier: &LocalPlayerFrameCarrier) {
         self.0 = carrier.snapshot().map(|frame| FrozenInteractionOrigin {
             session_generation: frame.session_generation(),
@@ -526,6 +541,7 @@ impl InteractionOriginSnapshot {
             world_collision_identity: frame.world_collision_identity().clone(),
             origin: frame.eye(),
             direction: frame.direction(),
+            freeform: false,
         });
     }
 
