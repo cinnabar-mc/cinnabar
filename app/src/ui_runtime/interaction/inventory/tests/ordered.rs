@@ -4,8 +4,28 @@ use bevy::input::mouse::MouseButtonInput;
 
 /// Runs the inventory adapters with an admitted inventory and a known stone stack.
 pub(super) fn personal_app(count: u16) -> (App, Entity) {
-    use super::super::super::{drive_chat_keyboard_input, drive_inventory_ui_actions};
-    use bevy::input::{keyboard::KeyboardInput, mouse::MouseButtonInput};
+    let (mut player, mut runtime) = stone_session(count);
+    runtime.toggle_inventory(&mut player, None);
+    admit_personal(&mut player, &mut runtime);
+    inventory_app(player, runtime)
+}
+
+/// Has the server answer the personal inventory the player opened.
+pub(super) fn admit_personal(player: &mut client_state::PlayerRuntime, runtime: &mut UiRuntime) {
+    let ledger = runtime.inventory_ledger_mut(player);
+    assert!(ledger.mark_transport_enqueued(0));
+    ledger.apply(&protocol::InventoryEvent::Open(
+        protocol::ContainerOpenEvent {
+            container: protocol::ContainerIdentity::window(2),
+            window_type: inventory::inventory_ledger::PERSONAL_INVENTORY_WINDOW_TYPE,
+            position: [0, 0, 0],
+            runtime_entity_id: -1,
+        },
+    ));
+}
+
+/// A session whose first hotbar slot holds `count` stone, with no screen open.
+pub(super) fn stone_session(count: u16) -> (client_state::PlayerRuntime, UiRuntime) {
     use inventory::inventory_ledger::PLAYER_INVENTORY_SLOT_COUNT;
     use protocol::{ContainerIdentity, InventoryContentEvent, InventoryEvent, NetworkItemStack};
 
@@ -31,15 +51,17 @@ pub(super) fn personal_app(count: u16) -> (App, Entity) {
         slots: slots.into(),
         storage_item: NetworkItemStack::empty(),
     }));
-    runtime.toggle_inventory(&mut player, None);
-    let ledger = runtime.inventory_ledger_mut(&mut player);
-    assert!(ledger.mark_transport_enqueued(0));
-    ledger.apply(&InventoryEvent::Open(protocol::ContainerOpenEvent {
-        container: ContainerIdentity::window(2),
-        window_type: inventory::inventory_ledger::PERSONAL_INVENTORY_WINDOW_TYPE,
-        position: [0, 0, 0],
-        runtime_entity_id: -1,
-    }));
+    (player, runtime)
+}
+
+/// Runs the inventory adapters over `runtime` with the fallback renderer's geometry.
+pub(super) fn inventory_app(
+    player: client_state::PlayerRuntime,
+    runtime: UiRuntime,
+) -> (App, Entity) {
+    use super::super::super::{drive_chat_keyboard_input, drive_inventory_ui_actions};
+    use bevy::input::{keyboard::KeyboardInput, mouse::MouseButtonInput};
+
     let presentation = UiPresentationRuntime::with_hud(
         ui_engine::test_support::fixture_font(),
         client_ui::test_support::fixture_hud(),

@@ -20,6 +20,8 @@ pub struct ScreenState {
     /// A primary press on the container's close control, awaiting its release.
     pub container_close_armed: bool,
     pub hover: Option<InventoryCellHit>,
+    /// Points at the screen in the mouse's place while a controller drives it.
+    pub controller: super::controller_cursor::ControllerCursor,
     /// Chosen beacon effects; `0` means none.
     pub beacon: (i32, i32),
     /// First visible row of the creative grid.

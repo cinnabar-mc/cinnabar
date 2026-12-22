@@ -78,7 +78,8 @@ pub(crate) fn directional_axis(value: f32, positive: bool) -> f32 {
     }
 }
 
-pub(crate) fn radial_deadzone(value: [f32; 2], deadzone: f32) -> [f32; 2] {
+/// A stick's deflection with the rest zone removed and the remaining travel stretched to `1`.
+pub fn radial_deadzone(value: [f32; 2], deadzone: f32) -> [f32; 2] {
     let value = [value[0].clamp(-1.0, 1.0), value[1].clamp(-1.0, 1.0)];
     let magnitude = value[0].hypot(value[1]);
     if magnitude <= deadzone || magnitude == 0.0 {

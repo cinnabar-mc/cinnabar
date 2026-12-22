@@ -10,6 +10,7 @@ pub(crate) mod inventory;
 mod menu_cancel;
 mod screen_text;
 pub(crate) use chat::drive_chat_ui_actions;
+pub(crate) use inventory::drive_inventory_ui_actions;
 
 use bevy::{
     ecs::message::{MessageCursor, Messages},
@@ -17,10 +18,7 @@ use bevy::{
         ButtonState,
         gamepad::{Gamepad, GamepadButton},
         keyboard::KeyboardInput,
-        mouse::{
-            AccumulatedMouseMotion, AccumulatedMouseScroll, MouseButtonInput, MouseScrollUnit,
-            MouseWheel,
-        },
+        mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit},
     },
     math::Vec2,
     prelude::{
@@ -70,95 +68,6 @@ pub(crate) fn dispatch_bound_inventory_hotbar(
         matched = true;
     }
     matched
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn drive_inventory_ui_actions(
-    mut player_runtime: bevy::prelude::ResMut<client_state::PlayerRuntime>,
-    time: Option<Res<Time<Real>>>,
-    window: Single<&Window, With<PrimaryWindow>>,
-    menu: Option<Res<client_shell::menu::MenuRuntime>>,
-    mut mouse_buttons: ResMut<ButtonInput<MouseButton>>,
-    mouse_messages: Option<Res<Messages<MouseButtonInput>>>,
-    mut release_cursor: Local<MessageCursor<MouseButtonInput>>,
-    wheel_messages: Option<Res<Messages<MouseWheel>>>,
-    mut wheel_cursor: Local<MessageCursor<MouseWheel>>,
-    presentation: Res<UiPresentationResource>,
-    mut runtime: ResMut<UiRuntimeResource>,
-    mut focus: Option<ResMut<client_state::CursorFocus>>,
-    driven: Option<Res<client_state::DrivenInput>>,
-    consent: Option<Res<client_state::ConsentInput>>,
-    owner: InputOwner,
-) {
-    let input_available = !consent.is_some_and(|consent| consent.0)
-        && (driven.is_some()
-            || (window.focused && focus.as_ref().is_none_or(|focus| focus.available())));
-    let notches: Vec<(f32, MouseScrollUnit)> = wheel_messages
-        .as_deref()
-        .map(|messages| {
-            wheel_cursor
-                .read(messages)
-                .map(|event| (event.y, event.unit))
-                .collect()
-        })
-        .unwrap_or_default();
-    // Button state is reset below while the inventory owns the pointer, so a later
-    // physical release no longer surfaces as `just_released`; read raw edges too.
-    let (mut primary_edge, mut secondary_edge) = (None, None);
-    if let Some(messages) = mouse_messages.as_deref() {
-        for input in release_cursor.read(messages) {
-            match input.button {
-                MouseButton::Left => primary_edge = Some(input.state),
-                MouseButton::Right => secondary_edge = Some(input.state),
-                _ => {}
-            }
-        }
-    }
-    // Presses are this frame's only; modifiers stay held across frames.
-    let (presses, shift, control) = if runtime.inventory_keys().has_presses() {
-        runtime.inventory_keys_mut().take_frame()
-    } else {
-        let (shift, control) = runtime.inventory_keys().modifiers();
-        (Vec::new(), shift, control)
-    };
-    let frame = owner.frame(&runtime, &player_runtime, menu.as_deref());
-    if menu.as_ref().is_some_and(|menu| menu.is_visible())
-        || !runtime.inventory_open()
-        || !input_available
-        || !frame.reads(|scene| scene == Scene::Container)
-    {
-        client_shell::ui_resources::update(&mut runtime, |runtime| {
-            runtime.release_container_pointer()
-        });
-        return;
-    }
-    // ButtonInput retains both edge flags for a release followed by a press.
-    // The last raw edge decides whether that new inventory gesture remains held.
-    if primary_edge == Some(ButtonState::Pressed) {
-        mouse_buttons.clear_just_released(MouseButton::Left);
-    }
-    if secondary_edge == Some(ButtonState::Pressed) {
-        mouse_buttons.clear_just_released(MouseButton::Right);
-    }
-    let now_millis = time.map_or(0, |time| {
-        u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX)
-    });
-    inventory::apply_inventory_pointer(
-        &mut player_runtime,
-        &mut runtime,
-        &window,
-        &presentation,
-        menu.as_deref(),
-        &mut mouse_buttons,
-        (
-            primary_edge == Some(ButtonState::Released),
-            secondary_edge == Some(ButtonState::Released),
-        ),
-        (presses, shift, control),
-        &notches,
-        focus.as_deref_mut(),
-        now_millis,
-    );
 }
 
 /// Routes one press against the screen in force now. A press bound to a screen toggle triggers
@@ -486,11 +395,12 @@ pub(crate) fn drive_chat_keyboard_input(
         && !mod_text
     {
         if (mouse_bindings && binding_mouse(menu.as_deref(), BindingId::Inventory, &mouse_buttons))
-            || binding_gamepad(
-                menu.as_deref(),
-                BindingId::Inventory,
-                &gamepads.as_readonly(),
-            )
+            || ((!runtime.inventory_open() || mod_view)
+                && binding_gamepad(
+                    menu.as_deref(),
+                    BindingId::Inventory,
+                    &gamepads.as_readonly(),
+                ))
         {
             runtime.toggle_inventory(
                 &mut player_runtime,

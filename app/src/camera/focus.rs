@@ -15,7 +15,10 @@ use bevy::{
     },
     window::{CursorOptions, PrimaryWindow, WindowFocused, WindowOccluded},
 };
-use client_shell::physical_input::{OS_CURSOR_GRAB, release_cursor, set_cursor_capture};
+use client_shell::{
+    physical_input::{OS_CURSOR_GRAB, release_cursor, set_cursor_capture},
+    ui_resources::UiRuntimeResource,
+};
 use client_state::CursorFocus;
 
 use {client_presentation::camera::AutoFly, client_state::DrivenInput};
@@ -275,10 +278,12 @@ fn apply_cursor_policy(
     captured
 }
 
-/// Prevents any screen or developer adapter from submitting an unauthorized OS grab.
+/// Prevents any screen or developer adapter from submitting an unauthorized OS grab, and hides
+/// the OS pointer while a controller moves the cursor a container draws itself.
 fn enforce_cursor_ownership(
     focus: Res<CursorFocus>,
     driven: Option<Res<DrivenInput>>,
+    runtime: Option<Res<UiRuntimeResource>>,
     mut cursors: Query<&mut CursorOptions, With<PrimaryWindow>>,
     #[cfg(all(windows, not(test)))] native: Res<native::NativeCaptureReady>,
 ) {
@@ -288,6 +293,14 @@ fn enforce_cursor_ownership(
     if driven.is_some() || !allowed {
         for mut cursor in &mut cursors {
             release_cursor(&mut cursor);
+        }
+    } else if OS_CURSOR_GRAB
+        && runtime.is_some_and(|runtime| {
+            runtime.inventory_open() && runtime.screen_state().controller.position().is_some()
+        })
+    {
+        for mut cursor in cursors.iter_mut().filter(|cursor| cursor.visible) {
+            cursor.visible = false;
         }
     }
 }

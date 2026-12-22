@@ -1518,6 +1518,13 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   swapped, closes the inventory and containers through the same cancel; it is untested on a physical
   controller. Vanilla's handling of a keyboard Menu Cancel inside text boxes is unverified, and
   cross-platform device acceptance remains incomplete.
+  A controller works the inventory and containers with a free cursor: the left stick moves it at
+  vanilla's speed and response and settles it on the control under it, a flick or the D-pad steps
+  between controls, and the right stick scrolls. A takes or places a stack, X half or one, Y moves
+  it to the other section, and LB and RB change the item tab. The sensitivity option, LT and RT,
+  on-screen text entry and mod overlays have no controller path yet. Unverified against
+  vanilla: the stick deadzone, where the cursor starts, how it is layered and splitting by holding
+  A. No physical controller or side-by-side capture has been compared.
   Signs, command blocks, server forms, data-driven forms, emotes, mob effects, chat and inventories take keyboard
   Signs, server forms, data-driven forms, emotes, mob effects, chat and inventories take keyboard
   and pointer input as the frame's owner: the scene on top when the frame began, while it stays on
