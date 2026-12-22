@@ -29,7 +29,7 @@ const (
 	// MaxPingTargets bounds one ping request.
 	MaxPingTargets = bridgecontract.MaxPingTargets
 	pingTimeout    = 2 * time.Second
-	// pingConnectTimeout bounds connecting to one signaling endpoint.
+	// pingConnectTimeout bounds each step of asking one signaling endpoint.
 	pingConnectTimeout = pingTimeout / 2
 	pingWorkers        = 8
 	defaultPort        = bridgecontract.DefaultBedrockPortText
@@ -43,8 +43,24 @@ func PingServers(ctx context.Context, addresses []string) []PingResult {
 // pingFunc returns a server's status as RakNet pong data and the round trip it took.
 type pingFunc func(ctx context.Context, address string) ([]byte, time.Duration, error)
 
-// pingServer asks for the status over NetherNet HTTP signaling and RakNet at once and returns the
-// first answer.
+// pingTransports returns the host:port in address and how to ping it: over the transport an explicit
+// target names, as joining does, or over both.
+func pingTransports(address string) (string, []pingFunc) {
+	for _, target := range []struct {
+		prefix string
+		ping   pingFunc
+	}{
+		{bridgecontract.NetherNetTargetPrefix + bridgecontract.NetherNetSignalingHTTP + "/", pingNetherNet},
+		{bridgecontract.RakNetTargetPrefix, pingRakNet},
+	} {
+		if n := len(target.prefix); len(address) > n && strings.EqualFold(address[:n], target.prefix) {
+			return address[n:], []pingFunc{target.ping}
+		}
+	}
+	return address, []pingFunc{pingNetherNet, pingRakNet}
+}
+
+// pingServer asks for the status over every transport at once and returns the first valid pong.
 func pingServer(ctx context.Context, address string) ([]byte, time.Duration, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -53,11 +69,14 @@ func pingServer(ctx context.Context, address string) ([]byte, time.Duration, err
 		roundTrip time.Duration
 		err       error
 	}
-	transports := [...]pingFunc{pingNetherNet, pingRakNet}
+	address, transports := pingTransports(address)
 	answers := make(chan answer, len(transports))
 	for _, ping := range transports {
 		go func() {
 			pong, roundTrip, err := ping(ctx, address)
+			if err == nil {
+				_, err = minecraft.ParsePong(pong)
+			}
 			answers <- answer{pong, roundTrip, err}
 		}()
 	}
@@ -84,6 +103,7 @@ var pingTransport = func() *http.Transport {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.DialContext = (&net.Dialer{Timeout: pingConnectTimeout}).DialContext
 	transport.TLSHandshakeTimeout = pingConnectTimeout
+	transport.ResponseHeaderTimeout = pingConnectTimeout
 	transport.DisableKeepAlives = true
 	return transport
 }()

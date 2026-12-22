@@ -10,6 +10,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/hashimthearab/rust-mcbe/core/internal/bridgecontract"
 )
 
 const netherNetStatus = `{"name":"NetherNet Server","protocol":900,"version":"1.26.70","level":"World","players":7,"maxPlayers":50,"gameType":0}`
@@ -35,7 +37,12 @@ func requireNetherNetServerOnline(t *testing.T, address string) {
 func TestNetherNetServersReadOnline(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(serveNetherNetStatus))
 	defer server.Close()
-	requireNetherNetServerOnline(t, server.Listener.Addr().String())
+	address := server.Listener.Addr().String()
+	requireNetherNetServerOnline(t, address)
+	requireNetherNetServerOnline(t, bridgecontract.NetherNetTargetPrefix+bridgecontract.NetherNetSignalingHTTP+"/"+address)
+	if result := PingServers(t.Context(), []string{bridgecontract.RakNetTargetPrefix + address})[0]; result.Online {
+		t.Fatalf("explicit RakNet target answered over NetherNet: %+v", result)
+	}
 }
 
 // tlsStallListener never answers TLS clients, like a firewall that drops HTTPS.
