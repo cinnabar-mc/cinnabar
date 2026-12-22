@@ -1,74 +1,101 @@
 package catalog
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/http/httptrace"
-	"strings"
 	"testing"
-	"testing/synctest"
 	"time"
 )
 
-// A server without RakNet answers with the status of its NetherNet signaling endpoint.
-func TestNetherNetServersReadOnline(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/v1/join" {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"name":"NetherNet Server","protocol":900,"version":"1.26.70","level":"World","players":7,"maxPlayers":50,"gameType":0}`)
-	}))
-	defer server.Close()
-	address := strings.TrimPrefix(server.URL, "http://")
+const netherNetStatus = `{"name":"NetherNet Server","protocol":900,"version":"1.26.70","level":"World","players":7,"maxPlayers":50,"gameType":0}`
 
+func serveNetherNetStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet || r.URL.Path != "/v1/join" {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = io.WriteString(w, netherNetStatus)
+}
+
+func requireNetherNetServerOnline(t *testing.T, address string) {
+	t.Helper()
 	result := PingServers(t.Context(), []string{address})[0]
 	if !result.Online || result.Address != address || result.MOTD != "NetherNet Server" || result.Players != 7 || result.MaxPlayers != 50 {
 		t.Fatalf("result = %+v", result)
 	}
 }
 
-type roundTripperFunc func(*http.Request) (*http.Response, error)
+// A server without RakNet answers with the status of its NetherNet signaling endpoint.
+func TestNetherNetServersReadOnline(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(serveNetherNetStatus))
+	defer server.Close()
+	requireNetherNetServerOnline(t, server.Listener.Addr().String())
+}
 
-func (f roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+// tlsStallListener never answers TLS clients, like a firewall that drops HTTPS.
+type tlsStallListener struct {
+	net.Listener
+	stalled chan net.Conn
+}
 
-// Connecting takes several round trips, so counting it would overstate the ping.
-func TestHTTPPingLeavesOutConnecting(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		status := http.StatusNotFound
-		timed := &timedTransport{base: roundTripperFunc(func(r *http.Request) (*http.Response, error) {
-			trace := httptrace.ContextClientTrace(r.Context())
-			time.Sleep(120 * time.Millisecond)
-			trace.WroteRequest(httptrace.WroteRequestInfo{})
-			time.Sleep(40 * time.Millisecond)
-			trace.GotFirstResponseByte()
-			return &http.Response{StatusCode: status, Body: http.NoBody}, nil
-		})}
-		send := func() {
-			request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://play.example.invalid/v1/join", nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			response, err := timed.RoundTrip(request)
-			if err != nil {
-				t.Fatal(err)
-			}
-			_ = response.Body.Close()
+type peekedConn struct {
+	net.Conn
+	reader io.Reader
+}
+
+func (c peekedConn) Read(b []byte) (int, error) { return c.reader.Read(b) }
+
+func (l tlsStallListener) Accept() (net.Conn, error) {
+	const tlsHandshakeRecord = 0x16
+	for {
+		conn, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
 		}
-		send()
-		if got := timed.roundTrip.Load(); got != 0 {
-			t.Fatalf("refused request timed as %v", time.Duration(got))
+		first := make([]byte, 1)
+		if _, err := io.ReadFull(conn, first); err != nil {
+			_ = conn.Close()
+			continue
 		}
-		status = http.StatusOK
-		send()
-		if got := time.Duration(timed.roundTrip.Load()); got != 40*time.Millisecond {
-			t.Fatalf("round trip = %v", got)
+		if first[0] == tlsHandshakeRecord {
+			l.stalled <- conn
+			continue
 		}
-	})
+		return peekedConn{conn, io.MultiReader(bytes.NewReader(first), conn)}, nil
+	}
+}
+
+func TestStalledHTTPSLeavesTimeForHTTP(t *testing.T) {
+	server := httptest.NewUnstartedServer(http.HandlerFunc(serveNetherNetStatus))
+	stalled := make(chan net.Conn, 1)
+	server.Listener = tlsStallListener{server.Listener, stalled}
+	server.Start()
+	defer server.Close()
+	requireNetherNetServerOnline(t, server.Listener.Addr().String())
+	_ = (<-stalled).Close()
+}
+
+func TestRoundTripIsTheFastestSuccessfulConnect(t *testing.T) {
+	var connects connectTimer
+	if got := connects.roundTrip(); got != 0 {
+		t.Fatalf("round trip before connecting = %v", got)
+	}
+	now := time.Unix(0, 0)
+	for _, address := range []string{"game", "website", "refused"} {
+		connects.start(address, now)
+	}
+	connects.done("refused", errors.New("refused"), now.Add(time.Millisecond))
+	connects.done("game", nil, now.Add(40*time.Millisecond))
+	connects.done("website", nil, now.Add(90*time.Millisecond))
+	if got := connects.roundTrip(); got != 40*time.Millisecond {
+		t.Fatalf("round trip = %v", got)
+	}
 }
 
 // A malformed pong reads offline instead of as a zero-player server.

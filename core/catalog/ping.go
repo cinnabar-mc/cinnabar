@@ -8,7 +8,6 @@ import (
 	"net/http/httptrace"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/hashimthearab/rust-mcbe/core/internal/bridgecontract"
@@ -30,8 +29,10 @@ const (
 	// MaxPingTargets bounds one ping request.
 	MaxPingTargets = bridgecontract.MaxPingTargets
 	pingTimeout    = 2 * time.Second
-	pingWorkers    = 8
-	defaultPort    = bridgecontract.DefaultBedrockPortText
+	// pingConnectTimeout bounds connecting to one signaling endpoint.
+	pingConnectTimeout = pingTimeout / 2
+	pingWorkers        = 8
+	defaultPort        = bridgecontract.DefaultBedrockPortText
 )
 
 // PingServers pings each address concurrently; unreachable servers come back offline.
@@ -77,34 +78,63 @@ func pingRakNet(ctx context.Context, address string) ([]byte, time.Duration, err
 	return pong, time.Since(started), err
 }
 
+// pingTransport connects afresh for every ping, so each one times a connection, and gives up on a
+// stalled one early enough for the probe to go on from HTTPS to HTTP.
+var pingTransport = func() *http.Transport {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DialContext = (&net.Dialer{Timeout: pingConnectTimeout}).DialContext
+	transport.TLSHandshakeTimeout = pingConnectTimeout
+	transport.DisableKeepAlives = true
+	return transport
+}()
+
 func pingNetherNet(ctx context.Context, address string) ([]byte, time.Duration, error) {
-	timed := &timedTransport{base: http.DefaultTransport}
-	status, err := minecraft.AddressNetwork{HTTPClient: &http.Client{Transport: timed}}.Status(ctx, address)
+	var connects connectTimer
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		ConnectStart: func(_, address string) { connects.start(address, time.Now()) },
+		ConnectDone:  func(_, address string, err error) { connects.done(address, err, time.Now()) },
+	})
+	status, err := minecraft.AddressNetwork{HTTPClient: &http.Client{Transport: pingTransport}}.Status(ctx, address)
 	if err != nil {
 		return nil, 0, err
 	}
-	return status.RakNet(), time.Duration(timed.roundTrip.Load()), nil
+	return status.RakNet(), connects.roundTrip(), nil
 }
 
-// timedTransport records the round trip of the last request that succeeded, from the request
-// being sent to its first response byte. Connecting takes several round trips of its own.
-type timedTransport struct {
-	base      http.RoundTripper
-	roundTrip atomic.Int64 // nanoseconds; zero until a request succeeds
+// connectTimer measures a server's round trip as its fastest TCP connect. A whole HTTPS request
+// takes several round trips and includes the server's own work.
+type connectTimer struct {
+	mu      sync.Mutex
+	started map[string]time.Time
+	fastest time.Duration
 }
 
-// RoundTrip implements http.RoundTripper.
-func (t *timedTransport) RoundTrip(request *http.Request) (*http.Response, error) {
-	var sent, answered atomic.Int64
-	started := time.Now()
-	response, err := t.base.RoundTrip(request.WithContext(httptrace.WithClientTrace(request.Context(), &httptrace.ClientTrace{
-		WroteRequest:         func(httptrace.WroteRequestInfo) { sent.Store(int64(time.Since(started))) },
-		GotFirstResponseByte: func() { answered.Store(int64(time.Since(started))) },
-	})))
-	if err == nil && response.StatusCode >= 200 && response.StatusCode <= 299 {
-		t.roundTrip.Store(max(answered.Load()-sent.Load(), 0))
+func (c *connectTimer) start(address string, now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.started == nil {
+		c.started = make(map[string]time.Time)
 	}
-	return response, err
+	c.started[address] = now
+}
+
+func (c *connectTimer) done(address string, err error, now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	started, ok := c.started[address]
+	if err != nil || !ok {
+		return
+	}
+	if took := now.Sub(started); c.fastest == 0 || took < c.fastest {
+		c.fastest = took
+	}
+}
+
+// roundTrip returns the fastest connect, or zero when none succeeded.
+func (c *connectTimer) roundTrip() time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.fastest
 }
 
 func pingWith(ctx context.Context, addresses []string, ping pingFunc) []PingResult {
