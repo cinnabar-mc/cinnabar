@@ -345,6 +345,17 @@ impl GpuArtwork {
         true
     }
 
+    /// Whether every page `demanded` names has its current pixels. Artwork over the device's
+    /// limits never uploads, so nothing waits for it.
+    pub fn uploaded(&self, pages: &ActorArtworkPages, demanded: &[ActorArtworkPageId]) -> bool {
+        self.rejected
+            || demanded
+                .iter()
+                .filter_map(|&id| usize::from(id).checked_sub(1))
+                .filter_map(|index| Some((index, pages.pages.get(index)?)))
+                .all(|(index, page)| self.page_is_current(index, page))
+    }
+
     /// Reports whether a completed page has the current pixels and view formats.
     fn page_is_current(&self, index: usize, source: &render_model::ActorTexturePage) -> bool {
         self.page(index).is_some_and(|page| {

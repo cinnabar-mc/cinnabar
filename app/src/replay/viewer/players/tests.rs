@@ -152,9 +152,9 @@ fn a_clip_with_as_many_players_as_it_can_hold_opens_and_changes_every_skin() {
     let skins = [40, 200].map(|shade: u8| {
         Arc::new(Look {
             skin: Some(Arc::new(StandardSkin {
-                width: 64,
-                height: 64,
-                rgba8: vec![shade; 64 * 64 * 4].into(),
+                width: 512,
+                height: 512,
+                rgba8: vec![shade; 512 * 512 * 4].into(),
                 cape: None,
                 geometry: None,
             })),

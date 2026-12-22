@@ -301,6 +301,11 @@ impl WorldAuthority {
         self.actors
             .sync_local_swing(self.local_player_runtime_id, progress);
     }
+    /// Lets every player wear its own skin when the recording bounds the memory they share, which
+    /// the live limit counts again for each player.
+    pub fn share_recorded_skins(&mut self) {
+        self.actors.share_recorded_skins();
+    }
     /// Publishes new and changed appearances whether or not time passes; true while any remain.
     pub fn prepare_recorded_appearances(&mut self) -> bool {
         self.actors.prepare_recorded_appearances()

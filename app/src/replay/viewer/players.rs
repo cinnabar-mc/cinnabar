@@ -98,6 +98,7 @@ impl ReplayPlayers {
             base_sub_chunk_y: 0,
             sub_chunk_count: 0,
         });
+        stream.share_recorded_skins();
         stream.seed_item_registry(protocol::ItemRegistryEvent {
             entries: protocol::vanilla_item_registry(),
         });

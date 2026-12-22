@@ -69,6 +69,12 @@ impl ActorSnapshot {
 }
 
 impl ActorStore {
+    /// Lets every player wear its own skin when the recording bounds the memory they share, which
+    /// the live limit counts again for each player.
+    pub(crate) fn share_recorded_skins(&mut self) {
+        self.max_player_skin_bytes = usize::MAX;
+    }
+
     /// Publishes new and changed appearances whether or not time passes; true while any remain.
     pub(crate) fn prepare_recorded_appearances(&mut self) -> bool {
         self.prepare_appearances(true) > 0 || self.appearance_preparation_pending()

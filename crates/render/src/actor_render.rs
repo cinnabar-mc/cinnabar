@@ -227,6 +227,17 @@ pub(crate) struct ActorGpu {
     manifest: std::sync::Arc<[render_model::ActorDrawManifestEntry]>,
 }
 
+/// Whether render preparation uploaded every texture page the current frame's actors draw with.
+pub fn actor_uploads_complete(world: &World) -> bool {
+    let (Some(frame), Some(gpu)) = (
+        world.get_resource::<ActorRenderFrame>(),
+        world.get_resource::<ActorGpu>(),
+    ) else {
+        return true;
+    };
+    gpu.artwork.uploaded(&frame.artwork, &frame.instance_pages)
+}
+
 /// Whether every player-page instance samples a resident skin slot.
 fn player_skins_resident(frame: &ActorRenderFrame) -> bool {
     !frame.rig.instances.is_empty()

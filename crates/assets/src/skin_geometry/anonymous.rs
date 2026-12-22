@@ -198,6 +198,7 @@ fn renamed_models(models: &Map<String, Value>, names: &mut Names) -> Value {
             .find(|model| {
                 model["description"]["identifier"]
                     .as_str()
+                    .filter(|identifier| !identifier.contains(':'))
                     .is_some_and(|identifier| identifier.eq_ignore_ascii_case(&name))
             });
         if let Some(entry) = entry {
@@ -400,6 +401,23 @@ mod tests {
                     Ok(None)
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_modern_model_the_parser_skips_stays_undrawable() {
+        let name = "geometry.steve:geometry.base";
+        let source = source(
+            json!({"geometry": {"default": name}}),
+            &json!({"minecraft:geometry": [{
+                "description": {"identifier": name},
+                "bones": [{"name": "body", "pivot": [0, 24, 0]}]
+            }]})
+            .to_string(),
+        );
+        let anonymous = anonymous_skin_geometry(&source).unwrap();
+        for source in [source, anonymous] {
+            assert!(parse_skin_geometry(&source.resource_patch, &source.geometry_data).is_err());
         }
     }
 

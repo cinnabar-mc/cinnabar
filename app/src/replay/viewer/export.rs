@@ -76,7 +76,7 @@ struct ExportRun {
     encoder: Encoder,
     target: Handle<Image>,
     /// Set once the current moment has rendered with all its terrain sorted and uploaded and its
-    /// players in their own skins.
+    /// players in their own skins, armour and items.
     rendered: Arc<AtomicBool>,
     previous: RenderTarget,
     saved_playhead: Duration,
@@ -114,7 +114,8 @@ pub(super) fn prepare_rendering(app: &mut App) {
             Render,
             finish_export_warmup
                 .in_set(RenderSystems::Cleanup)
-                .run_if(render::terrain_uploads_complete),
+                .run_if(render::terrain_uploads_complete)
+                .run_if(render::actor_uploads_complete),
         );
 }
 
@@ -350,7 +351,7 @@ fn report(
 mod tests {
     use super::*;
     use bevy::{
-        prelude::{AssetEvent, Camera, PostUpdate, UVec2},
+        prelude::{AssetEvent, Camera, Mut, PostUpdate, UVec2},
         render::{camera::camera_system, texture::ManualTextureViews},
         window::{PrimaryWindow, Window, WindowCreated, WindowResized, WindowScaleFactorChanged},
     };
@@ -545,7 +546,14 @@ mod tests {
             export.run.as_ref().unwrap().capture.is_some()
         };
         assert!(!captures(&mut app, true));
-        app.world_mut().remove_resource::<ReplayPlayers>();
+        app.world_mut()
+            .resource_scope(|world, mut players: Mut<ReplayPlayers>| {
+                let clip = &world.resource::<Playback>().clip;
+                test_time::eventually("the players' skins", || {
+                    players.seek(clip, Duration::ZERO);
+                    players.settled()
+                });
+            });
         assert!(!captures(&mut app, false));
         assert!(captures(&mut app, true));
     }

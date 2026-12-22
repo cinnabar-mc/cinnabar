@@ -281,6 +281,11 @@ impl WorldStream {
     pub fn sync_local_swing(&mut self, progress: actor_animation::LocalSwingProgress) {
         self.authority.sync_local_swing(progress);
     }
+    /// Lets every player wear its own skin when the recording bounds the memory they share, which
+    /// the live limit counts again for each player.
+    pub fn share_recorded_skins(&mut self) {
+        self.authority.share_recorded_skins();
+    }
     /// Publishes new and changed appearances whether or not time passes; true while any remain.
     pub fn prepare_recorded_appearances(&mut self) -> bool {
         self.authority.prepare_recorded_appearances()
