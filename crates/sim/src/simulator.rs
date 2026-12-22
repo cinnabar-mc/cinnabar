@@ -1,6 +1,7 @@
 mod boat;
 mod collision;
 mod controls;
+mod depenetration;
 mod effects;
 mod environment;
 mod fall;
@@ -483,6 +484,7 @@ impl Simulator {
             next.velocity,
             grounded_at_start,
             input.no_clip,
+            next.depenetration.ejection_limit(),
         )?;
         identity = identity.merge(&motion.identity)?;
         next.position = motion.position;
@@ -677,6 +679,14 @@ impl Simulator {
             &mut next.fall_distance,
             &input,
             &mut sampled,
+            &mut identity,
+        )?;
+        depenetration::finish_tick(
+            world,
+            &mut next,
+            &input,
+            motion.overlapped,
+            sampled.descend_through,
             &mut identity,
         )?;
         next.jump_delay = next.jump_delay.saturating_sub(1);

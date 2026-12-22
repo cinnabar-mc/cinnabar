@@ -626,6 +626,10 @@ is a broader claim than the presence of these features.
 Auto-steps ignore ceilings above the starting head along the path and need room only at the
 landing, so carpet and closed trapdoors are walkable under a two-block roof; a retail packet
 comparison of that step is outstanding.
+A move ejects the player from overlapped blocks on the shallowest axis for two ticks, then
+ignores them. Under the server's push-towards-closest-space flag it ignores them at once and a
+0.1 horizontal velocity push follows the tick. Incomplete: nearby solid actors do not raise the
+ejection limit, boats keep the first tick's limit, and none of this has a retail packet comparison.
 
 View Bobbing offers Off, Full and Minimal. Minimal retains first-person hand bobbing
 with a steady movement camera in both animation modes; hurt and death effects remain

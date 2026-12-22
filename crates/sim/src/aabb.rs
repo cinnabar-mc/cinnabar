@@ -173,8 +173,19 @@ impl Aabb {
     /// bedsim/Oomph swept-AABB algorithm.
     #[must_use]
     pub fn clip_against(self, stationary: Self, velocity: Vec3) -> Vec3 {
+        self.clip_with_limit(stationary, velocity, f32::INFINITY).0
+    }
+
+    /// [`Self::clip_against`], except that an overlap deeper than `limit` leaves `velocity`
+    /// untouched. The returned depth is zero unless the boxes already overlap.
+    pub(crate) fn clip_with_limit(
+        self,
+        stationary: Self,
+        velocity: Vec3,
+        limit: f32,
+    ) -> (Vec3, f32) {
         if stationary.is_zero_volume() {
-            return velocity;
+            return (velocity, 0.0);
         }
 
         let mut axis_penetrations = [0.0; 3];
@@ -218,7 +229,7 @@ impl Aabb {
             }
 
             if separating_axes > 1 {
-                return velocity;
+                return (velocity, 0.0);
             }
         }
 
@@ -229,25 +240,29 @@ impl Aabb {
                     best_axis = axis;
                 }
             }
-            let desired = axis_penetrations[best_axis] * normal_directions[best_axis];
+            let depth = axis_penetrations[best_axis];
+            if limit < depth {
+                return (velocity, depth);
+            }
+            let desired = depth * normal_directions[best_axis];
             let mut depenetrated = velocity;
             depenetrated[best_axis] = if desired > 0.0 {
                 f64::from(desired.max(velocity[best_axis] as f32))
             } else {
                 f64::from(desired.min(velocity[best_axis] as f32))
             };
-            return depenetrated;
+            return (depenetrated, depth);
         }
 
         let swept_penetration = signed_penetrations[separating_axis]
             - normal_directions[separating_axis] * velocity[separating_axis] as f32;
         if swept_penetration <= 0.0 {
-            return velocity;
+            return (velocity, 0.0);
         }
         let mut clipped = velocity;
         clipped[separating_axis] =
             f64::from(signed_penetrations[separating_axis] * normal_directions[separating_axis]);
-        clipped
+        (clipped, 0.0)
     }
 
     /// Pure minimal-translation vector separating two fully overlapping

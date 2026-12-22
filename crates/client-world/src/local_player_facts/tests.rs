@@ -239,6 +239,7 @@ fn replacement_clears_actor_movement_authority() {
         immobile: true,
         gravity_cleared: true,
         uniform_air_drag: true,
+        push_towards_closest_space: true,
         air_drag_modifier: Some(2.0),
     };
     facts.clear_actor_movement_authority(3);
@@ -248,5 +249,6 @@ fn replacement_clears_actor_movement_authority() {
     assert!(!facts.is_immobile());
     assert!(facts.has_gravity());
     assert!(!facts.uses_uniform_air_drag());
+    assert!(!facts.pushes_towards_closest_space());
     assert_eq!(facts.air_drag_modifier(), None);
 }

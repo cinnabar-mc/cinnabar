@@ -37,6 +37,7 @@ struct ActorMovementFacts {
     /// A cleared gravity bit overrides the default player gravity.
     gravity_cleared: bool,
     uniform_air_drag: bool,
+    push_towards_closest_space: bool,
     air_drag_modifier: Option<f32>,
 }
 
@@ -252,6 +253,9 @@ impl LocalPlayerFacts {
         if let Some(uniform_air_drag) = flags.uniform_air_drag {
             self.movement.uniform_air_drag = uniform_air_drag;
         }
+        if let Some(push) = flags.push_towards_closest_space {
+            self.movement.push_towards_closest_space = push;
+        }
         true
     }
 
@@ -272,6 +276,11 @@ impl LocalPlayerFacts {
     #[must_use]
     pub const fn uses_uniform_air_drag(&self) -> bool {
         self.movement.uniform_air_drag
+    }
+
+    #[must_use]
+    pub const fn pushes_towards_closest_space(&self) -> bool {
+        self.movement.push_towards_closest_space
     }
 
     /// Returns None until the server defines the attribute.

@@ -16,6 +16,7 @@ pub struct LocalMovementFacts {
     pub immobile: bool,
     pub input_locks: protocol::ClientInputLocks,
     pub vertical_physics: sim::VerticalPhysics,
+    pub push_towards_closest_space: bool,
     pub ride: Option<super::RideKind>,
     /// Runtime identity of the retained mount, when its actor is available.
     pub mount_runtime_id: Option<u64>,
@@ -143,6 +144,7 @@ pub fn read(
             uniform_air_drag: player.facts.uses_uniform_air_drag(),
             air_drag_modifier: player.facts.air_drag_modifier().map(f64::from),
         },
+        push_towards_closest_space: player.facts.pushes_towards_closest_space(),
         ride,
         mount_runtime_id: mount_unique_id
             .and_then(|unique| stream.actor_by_unique_id(unique))

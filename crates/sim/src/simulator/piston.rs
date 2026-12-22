@@ -32,7 +32,14 @@ pub(super) fn push(
         };
         let view = ScaffoldingView::new(world, mover, false)
             .with_powder_snow(next.fall_distance, input.can_stand_on_snow);
-        let motion = resolve_motion(&view, mover, delta, next.on_ground, input.no_clip)?;
+        let motion = resolve_motion(
+            &view,
+            mover,
+            delta,
+            next.on_ground,
+            input.no_clip,
+            next.depenetration.ejection_limit(),
+        )?;
         identity = identity.merge(&motion.identity)?;
         next.position = motion.position;
         next.retain_collision_box(motion.aabb, height);

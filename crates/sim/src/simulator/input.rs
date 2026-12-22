@@ -15,6 +15,9 @@ pub struct MovementInput {
     /// the selected travel physics.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_clip: bool,
+    /// Server actor flag that replaces ejection from overlapped blocks with a gentle push.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub push_towards_closest_space: bool,
     /// Independent pose flags request a compact body even when flight owns travel.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub horizontal_pose: bool,

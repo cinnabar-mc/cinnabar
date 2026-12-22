@@ -202,6 +202,7 @@ pub(super) fn tick_mode(
         next.velocity,
         grounded_at_start,
         input.no_clip,
+        next.depenetration.ejection_limit(),
     )?;
     let mut identity = identity.merge(&motion.identity)?;
     let pre_collision_velocity = next.velocity;
@@ -298,6 +299,14 @@ pub(super) fn tick_mode(
         &mut next.fall_distance,
         &input,
         &mut sampled,
+        &mut identity,
+    )?;
+    super::depenetration::finish_tick(
+        world,
+        &mut next,
+        &input,
+        motion.overlapped,
+        sampled.descend_through,
         &mut identity,
     )?;
     next.jump_delay = next.jump_delay.saturating_sub(1);

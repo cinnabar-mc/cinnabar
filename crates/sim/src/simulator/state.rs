@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use super::depenetration::Depenetration;
 use crate::{Aabb, SurfaceResponse, Vec3, WorldCollisionIdentity, WorldQueryError};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -55,6 +56,8 @@ pub struct PlayerState {
     /// direction. Unreadable terrain keeps the last measurement.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) on_climbable: bool,
+    #[serde(default, skip_serializing_if = "Depenetration::is_default")]
+    pub(super) depenetration: Depenetration,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -104,6 +107,7 @@ impl PlayerState {
             fall_distance: 0.0,
             climber: None,
             on_climbable: false,
+            depenetration: Depenetration::NONE,
         }
     }
 
@@ -155,6 +159,10 @@ impl PlayerState {
     /// vanilla's corrections and teleports leave the climber's flags untouched.
     pub fn keep_climber_contact(&mut self, previous: &PlayerState) {
         self.climber = previous.climber;
+    }
+
+    pub fn keep_depenetration(&mut self, previous: &PlayerState) {
+        self.depenetration = previous.depenetration;
     }
 
     /// Applies an external placement, rebuilding contact faces even at the same

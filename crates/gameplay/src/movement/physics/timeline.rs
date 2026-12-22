@@ -367,6 +367,13 @@ impl LocalPhysicsController {
                 uniform,
             );
         }
+        if let Some(push) = flags.push_towards_closest_space {
+            changed |= rewrite_server_owned(
+                self.history.retained_inputs_after_mut(tick),
+                |input| &mut input.push_towards_closest_space,
+                push,
+            );
+        }
         if let Some(sprinting) = flags.sprinting
             && let Some((edited, reached)) = self.rewrite_sprint(tick, anchor.sprinting, sprinting)
         {

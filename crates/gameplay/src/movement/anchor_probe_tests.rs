@@ -225,11 +225,10 @@ fn reanchor_into_solid_probes_before_first_sample() {
 }
 
 #[test]
-fn unresolvable_embedment_streams_driftless_instead_of_freezing() {
+fn unresolvable_embedment_streams_and_settles_instead_of_freezing() {
     // A sealed pocket cannot be walked clear. Rather than freeze transmission,
-    // the tick proceeds: the simulator reports no inputless horizontal motion
-    // from an embedded start, so every tick still transmits and carries no
-    // horizontal PosDelta the server could read as a movement cheat.
+    // the tick proceeds: the first tick ejects as vanilla does, and staying
+    // embedded then stops further ejection, so the body settles.
     let mut physics = LocalPhysicsController::default();
     let mut ticker = MovementTicker::default();
     ticker.reset(7, 40, [0.5, 66.620_01, 0.5]);
@@ -248,10 +247,25 @@ fn unresolvable_embedment_streams_driftless_instead_of_freezing() {
         "an unresolvable embedment still simulates and transmits"
     );
     let sample = frame.samples.into_iter().next().expect("one sample");
+    let mut settling = physics.clone();
+    let settled = (0..3)
+        .map(|_| {
+            settling
+                .advance(
+                    Duration::from_millis(50),
+                    MovementInput::default(),
+                    &SealedRoom,
+                )
+                .samples
+                .pop()
+                .expect("one sample per tick")
+        })
+        .last()
+        .expect("three ticks ran");
     assert_eq!(
-        (sample.movement[0], sample.movement[2]),
+        (settled.movement[0], settled.movement[2]),
         (0.0, 0.0),
-        "a sealed embedment reports no inputless horizontal PosDelta",
+        "a body that stays embedded stops being ejected",
     );
 
     ticker.enqueue_completed_physics(sample).unwrap();
@@ -536,14 +550,11 @@ fn transient_collision_unavailability_keeps_todays_blocked_behavior() {
     assert_eq!(blocked.dropped_ticks, 0);
 
     // Once data arrives the probe observes the sealed pocket, fails to clear it,
-    // and proceeds — the tick simulates and produces a driftless sample rather
-    // than freezing.
+    // and proceeds — the tick simulates and produces a sample rather than freezing.
     room.available.set(true);
     let resumed = physics.advance(Duration::from_millis(50), MovementInput::default(), &room);
     assert!(resumed.blocked.is_none());
     assert_eq!(resumed.samples.len(), 1);
-    let sample = resumed.samples.into_iter().next().expect("one sample");
-    assert_eq!((sample.movement[0], sample.movement[2]), (0.0, 0.0));
 }
 
 // ---------------------------------------------------------------------------
