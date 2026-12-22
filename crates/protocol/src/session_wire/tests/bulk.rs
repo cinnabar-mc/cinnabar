@@ -38,7 +38,7 @@ fn web_pack_receiver_checks_digest_admission_and_chunks() {
     receiver.accept(0, b"a").unwrap();
     assert!(!receiver.is_complete());
     receiver.accept(0, b"bc").unwrap();
-    assert_eq!(receiver.into_archives().unwrap(), [b"abc".to_vec()]);
+    assert_eq!(received_bytes(receiver), [b"abc".to_vec()]);
     let mut receiver = HandoffPackReceiver::web(&handoff).unwrap();
     assert!(receiver.accept(0, b"abd").is_err());
     assert!(receiver.into_archives().is_err());
@@ -68,7 +68,7 @@ fn bulk_pack_stream_rejects_stale_truncated_extra_and_corrupt_bytes() {
         });
         received.unwrap();
         sent.unwrap();
-        assert_eq!(receiver.into_archives().unwrap(), [b"abc".to_vec()]);
+        assert_eq!(received_bytes(receiver), [b"abc".to_vec()]);
     });
 }
 
@@ -114,7 +114,7 @@ fn web_handoff_preserves_play_batches_and_inline_fallback() {
             )
             .await
             .unwrap();
-            assert_eq!(archives, [b"abc".to_vec()]);
+            assert_eq!(archive_bytes(archives), [b"abc".to_vec()]);
             assert_eq!(reader.next().await.unwrap().unwrap(), batch);
         }
     });
@@ -138,7 +138,7 @@ fn bulk_handoff_ready_archives_precede_ready_play_batches() {
             .now_or_never()
             .expect("ready archives must complete despite ready gameplay")
             .expect("ready gameplay must not reject completed archive delivery");
-            assert_eq!(archives, [b"abc".to_vec()]);
+            assert_eq!(archive_bytes(archives), [b"abc".to_vec()]);
             for _ in 0..count {
                 assert_eq!(reader.next().await.unwrap().unwrap(), batch);
             }
@@ -169,7 +169,7 @@ fn bulk_handoff_replays_many_play_batches_while_archives_are_pending() {
         assert!(receiving.as_mut().now_or_never().is_none());
         ready.send(()).unwrap();
         let (_, archives, mut reader) = receiving.await.unwrap();
-        assert_eq!(archives, [b"abc".to_vec()]);
+        assert_eq!(archive_bytes(archives), [b"abc".to_vec()]);
         for _ in 0..count {
             assert_eq!(reader.next().await.unwrap().unwrap(), batch);
         }
@@ -370,7 +370,7 @@ fn bulk_handoff_replays_batches_crossing_the_byte_budget() {
         let extra = encode_batch([b"\x09\x00"]).unwrap();
         send.unbounded_send(Ok(extra.clone())).unwrap();
         let (_, archives, mut reader) = receiving.await.unwrap();
-        assert_eq!(archives, [b"abc".to_vec()]);
+        assert_eq!(archive_bytes(archives), [b"abc".to_vec()]);
         for batch in &batches {
             assert_eq!(&reader.next().await.unwrap().unwrap(), batch);
         }
