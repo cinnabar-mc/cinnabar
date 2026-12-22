@@ -121,9 +121,13 @@ impl PacketMods {
         }
     }
 
-    /// Prepares the developer-selected component's new file for the next session, once its
-    /// ordinary guest was replaced.
-    pub(super) fn reload_environment(&mut self, component: &Path) {
+    /// Selects the developer-selected component's new packet callbacks, if its file still has any,
+    /// for the next session.
+    pub(super) fn replace_environment(
+        &mut self,
+        component: &Path,
+        program: Option<Arc<CompiledPacketMod>>,
+    ) {
         let selection = self
             .environment
             .as_ref()
@@ -132,7 +136,8 @@ impl PacketMods {
             return;
         };
         self.revision += 1;
-        self.retired.extend(self.loader.replace(selection));
+        let next = program.map(|program| (selection, program));
+        self.retired.extend(self.loader.replace_prepared(next));
     }
 
     /// Captures revocable authority only when login was configured for complete chunk bodies.

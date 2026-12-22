@@ -1089,6 +1089,7 @@ fn a_reloaded_component_handles_packets_from_the_next_join_only() {
     let next = BOTH.replace("settingsended", "replacedended");
     std::fs::write(&path, wat::parse_str(next).unwrap()).unwrap();
     let update = prepare(changed, &mut WorkerState::default(), Instant::now()).unwrap();
+    std::fs::remove_file(&path).unwrap();
     assert!(apply(&mut world, update).is_some());
     world
         .resource_mut::<super::super::packets::PacketMods>()

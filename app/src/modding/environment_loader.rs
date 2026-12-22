@@ -5,10 +5,10 @@ use bevy::prelude::*;
 use client_extensions::modding::font;
 use client_shell::ui_resources::UiPresentationResource;
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded, select};
-use mod_host::{ModGrants, ModHost, SettingsSnapshot};
+use mod_host::{ModGrants, ModHost, SettingsSnapshot, packet_mod::CompiledPacketMod};
 #[cfg(test)]
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, path::PathBuf, thread::JoinHandle, time::Instant};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc, thread::JoinHandle, time::Instant};
 
 mod inputs;
 
@@ -45,6 +45,8 @@ struct Update {
     source: Source,
     previous: [u8; 32],
     result: Result<admission::PreparedMod, String>,
+    /// The changed component's packet callbacks, compiled from the same bytes as `result`.
+    packets: Option<Arc<CompiledPacketMod>>,
 }
 enum Message {
     Updated(Box<Update>),
@@ -167,6 +169,7 @@ impl WorkerState {
 fn prepare(request: Request, state: &mut WorkerState, now: Instant) -> Option<Update> {
     let key = (request.source.owner, request.source.location.clone());
     let mut candidate_identity = None;
+    let mut packets = None;
     let result = (|| {
         let (bytes, hash, package) = match &request.source.location {
             mod_host::Source::Component(path) => {
@@ -183,7 +186,7 @@ fn prepare(request: Request, state: &mut WorkerState, now: Instant) -> Option<Up
                     .or_default()
                     .read(path, now)
                     .map_err(|error| format!("{error:#}"))?;
-                (std::sync::Arc::from([]), package.digest, Some(package))
+                (Arc::from([]), package.digest, Some(package))
             }
         };
         if hash == request.previous
@@ -210,6 +213,14 @@ fn prepare(request: Request, state: &mut WorkerState, now: Instant) -> Option<Up
         let settings = settings
             .as_ref()
             .map(|seed| (seed.path.as_path(), seed.json.as_str()));
+        if hash != request.previous
+            && request.source.grants.packets
+            && mod_host::handles_packets(&bytes)
+        {
+            let program = CompiledPacketMod::compile(&bytes, &request.source.grants)
+                .map_err(|error| format!("{error:#}"))?;
+            packets = Some(Arc::new(program));
+        }
         let prepared = match &request.source.location {
             mod_host::Source::Component(path) => admission::prepare(
                 path,
@@ -239,6 +250,7 @@ fn prepare(request: Request, state: &mut WorkerState, now: Instant) -> Option<Up
             source: request.source,
             previous: request.previous,
             result: Ok(prepared),
+            packets,
         }),
         Err(error) => {
             if let Some(identity) = candidate_identity {
@@ -249,6 +261,7 @@ fn prepare(request: Request, state: &mut WorkerState, now: Instant) -> Option<Up
                 source: request.source,
                 previous: request.previous,
                 result: Err(error),
+                packets: None,
             })
         }
     }
@@ -306,7 +319,7 @@ fn apply(world: &mut World, update: Update) -> Option<ModHost> {
         && let mod_host::Source::Component(path) = &update.source.location
         && let Some(mut packets) = world.get_resource_mut::<super::packets::PacketMods>()
     {
-        packets.reload_environment(path);
+        packets.replace_environment(path, update.packets);
     }
     if let Some(mut cues) = world.get_resource_mut::<super::ModCueFeed>() {
         cues.0.clear();
