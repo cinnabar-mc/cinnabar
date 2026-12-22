@@ -39,8 +39,14 @@ tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+criterion.workspace = true
 meshing = { path = "../meshing" }
 protocol = { path = "../protocol", features = ["test-support"] }
+test-alloc = { path = "../test-alloc" }
+
+[[bench]]
+name = "block_target_ray"
+harness = false
 
 [lints]
 workspace = true
