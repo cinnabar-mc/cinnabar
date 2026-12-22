@@ -311,9 +311,13 @@ acceptance remain incomplete; see the [backend contract](crates/render/src/frame
   back down once; whether the vanilla client draws the same correction is unverified. The
   client tick order of arm
   updates against the player's move, pushes while immobile or riding, chunk-resend actor
-  lifetime, camera collision against arms, and collision and pushes of blocks a piston moves
-  are unverified. Blocks a piston pushes (`MovingBlock`
-  rendering) are incomplete. The body's up and down faces keep their own UV table, not yet
+  lifetime and camera collision against arms are unverified. Blocks a piston moves
+  (`MovingBlock`) collide in the whole cells their last step crossed, carry a player standing
+  on them sideways, push the ones they overlap, and slime reverses the player's fall; none of
+  it is compared against a recording. A carried block collides as one box around its own
+  shapes, which is provisional for blocks whose native box differs. Incomplete: a push of more
+  than half a block plus half the player's height, which native starts with a teleport when the
+  way is clear, camera collision against moved blocks, and `MovingBlock` rendering. The body's up and down faces keep their own UV table, not yet
   reconciled with the shared flips for cropped spans. Native-server captures remain.
 - [ ] Close chiseled-bookshelf native-gallery acceptance with two consecutive exact
   GPU-completed model-stream witnesses.
@@ -664,8 +668,8 @@ flight, teleports, knockback, position corrections, attacks and mining. Gliding,
 climbing, scaffolding, flowing liquids, bouncing blocks, touch, gamepad, server friction, air
 drag and bounciness attributes, a full session of matched input packets and the raw jump and
 sneak flags under a server input lock have no such comparison and stay unverified. Incomplete:
-the bounce of a slime, bed or honey block while a piston moves it, and the touch control that toggles
-flight height. Lava's pull on a submerged player whose gravity the server cleared is unverified.
+the touch control that toggles flight height. Lava's pull on a submerged player whose gravity
+the server cleared is unverified.
 Water currents use each block's material and the faces its shape closes, including stairs and
 shelves. Incomplete: a custom block's `minecraft:liquid_detection` component is not read, and
 `red_shrub` is assumed to let water past like other plants. Also unverified: the tick a crawl

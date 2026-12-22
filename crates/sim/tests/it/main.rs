@@ -31,6 +31,7 @@ mod movement_modifiers;
 mod movement_parity;
 mod palette_world;
 mod piston_arm;
+mod piston_blocks;
 mod powder_snow;
 mod prediction;
 mod primary_block_lookup;

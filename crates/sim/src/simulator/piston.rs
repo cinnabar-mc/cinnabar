@@ -1,13 +1,14 @@
-//! Piston arms pushing the player.
+//! Piston arms and the blocks they move, pushing the player.
 
 use super::{
     MovementInput, MovementMode, PlayerState, SimulationError, collision::resolve_motion,
     scaffolding::ScaffoldingView,
 };
-use crate::{CollisionWorld, WorldCollisionIdentity};
+use crate::{Aabb, CollisionWorld, Vec3, WorldCollisionIdentity};
 
-/// Moves the player clear of each piston arm that moves on the update of `next.tick`, and
-/// returns the identity of the terrain read. A rider moves with its vehicle instead.
+/// Carries the player along with the moved blocks it stands on and moves it clear of each
+/// piston arm and moved block that advances on the update of `next.tick`. Returns the identity
+/// of the terrain read. A rider moves with its vehicle instead.
 ///
 /// The world still shows the preceding tick, as native
 /// `PistonBlockActor::moveEntityLastProgress` restores the arm's last progress while it moves
@@ -26,24 +27,48 @@ pub(super) fn push(
         return Ok(None);
     };
     let mut identity = pushes.identity;
+    if !pushes.value.is_empty() {
+        world.settle_pistons();
+    }
     for push in pushes.value {
-        let Some(delta) = push.delta(mover) else {
-            continue;
-        };
-        let view = ScaffoldingView::new(world, mover, false)
-            .with_powder_snow(next.fall_distance, input.can_stand_on_snow);
-        let motion = resolve_motion(
-            &view,
-            mover,
-            delta,
-            next.on_ground,
-            input.no_clip,
-            next.depenetration.player_limit(),
-        )?;
-        identity = identity.merge(&motion.identity)?;
-        next.position = motion.position;
-        next.retain_collision_box(motion.aabb, height);
-        mover = motion.aabb;
+        let carried = push.carried(mover, next.position);
+        if let Some(delta) = carried {
+            mover = shift(world, next, input, height, mover, delta, &mut identity)?;
+        }
+        if push.bounces && push.cube.intersects(mover) {
+            next.velocity.y = -next.velocity.y;
+        }
+        if carried.is_none()
+            && let Some(delta) = push.delta(mover)
+        {
+            mover = shift(world, next, input, height, mover, delta, &mut identity)?;
+        }
     }
     Ok(Some(identity))
+}
+
+/// Moves the player's box by `delta` as far as terrain lets it and returns the box it reached.
+fn shift(
+    world: &impl CollisionWorld,
+    next: &mut PlayerState,
+    input: MovementInput,
+    height: f64,
+    mover: Aabb,
+    delta: Vec3,
+    identity: &mut WorldCollisionIdentity,
+) -> Result<Aabb, SimulationError> {
+    let view = ScaffoldingView::new(world, mover, false)
+        .with_powder_snow(next.fall_distance, input.can_stand_on_snow);
+    let motion = resolve_motion(
+        &view,
+        mover,
+        delta,
+        next.on_ground,
+        input.no_clip,
+        next.depenetration.player_limit(),
+    )?;
+    *identity = identity.merge(&motion.identity)?;
+    next.position = motion.position;
+    next.retain_collision_box(motion.aabb, height);
+    Ok(motion.aabb)
 }

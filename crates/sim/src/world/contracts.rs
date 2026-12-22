@@ -42,8 +42,12 @@ pub trait CollisionWorld {
     /// at that tick's progress. Worlds without tick-dependent geometry ignore it.
     fn begin_tick(&self, _tick: u64) {}
 
-    /// Piston arms that move on the update of client simulation tick `tick` and whose push
-    /// cube may overlap `query`. Worlds without piston actors push nothing.
+    /// Holds every block a piston moves at the progress the shown tick reached, dropping where
+    /// the tick started, until [`Self::begin_tick`]. Pistons move actors in this state.
+    fn settle_pistons(&self) {}
+
+    /// Piston arms and the blocks they move that advance on the update of client simulation
+    /// tick `tick` and may meet `query`. Worlds without piston actors push nothing.
     fn piston_pushes(
         &self,
         _query: Aabb,

@@ -386,6 +386,10 @@ impl<W: CollisionWorld + ?Sized> CollisionWorld for ScaffoldingView<'_, W> {
         self.inner.begin_tick(tick);
     }
 
+    fn settle_pistons(&self) {
+        self.inner.settle_pistons();
+    }
+
     fn piston_pushes(
         &self,
         query: Aabb,
