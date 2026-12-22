@@ -643,6 +643,10 @@ impl WorldAuthority {
     pub fn item_use_profile(&self, network_id: i32) -> crate::EffectiveItemUse {
         self.actors.item_use_profile(network_id)
     }
+    /// Resolves a category named by [`protocol::cooldown_category`] that a registered item uses.
+    pub fn use_cooldown_category(&self, name: &str) -> Option<crate::UseCooldownCategory> {
+        self.actors.use_cooldown_category(name)
+    }
     /// Installs effective item-directed attack and kinetic presentation facts.
     pub fn set_item_attack_timings(
         &mut self,

@@ -1333,6 +1333,7 @@ exports = [
     "protocol::DimensionRange",
     "protocol::GameModeUpdate",
     "protocol::HeightmapDiagnostic",
+    "protocol::ItemCooldownEvent",
     "protocol::ItemRegistryEvent",
     "protocol::LevelChunkEvent",
     "protocol::LevelChunkMode",

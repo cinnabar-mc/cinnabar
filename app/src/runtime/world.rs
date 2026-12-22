@@ -259,6 +259,7 @@ pub(crate) struct WorldPollInputs<'w, 's> {
     server_camera_view: Option<Res<'w, client_presentation::camera::ServerCameraView>>,
     correction_log: Local<'s, gameplay::movement::CorrectionContextLog>,
     item_use: Option<ResMut<'w, client_interaction::item_use::ItemUseRuntime>>,
+    melee: Option<ResMut<'w, client_interaction::melee::MeleeRuntime>>,
     locomotion: ResMut<'w, client_interaction::movement::LocomotionState>,
     look_smoother: ResMut<'w, client_presentation::camera::look::LookSmoother>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -300,6 +301,7 @@ pub(crate) fn reconcile_world_stream_before_physics(
         server_camera_view,
         mut correction_log,
         mut item_use,
+        mut melee,
         mut locomotion,
         mut look_smoother,
         #[cfg(not(target_arch = "wasm32"))]
@@ -406,6 +408,12 @@ pub(crate) fn reconcile_world_stream_before_physics(
         clock.session_generation(),
         stream.current_dimension(),
         &mut server_camera,
+    );
+    crate::item_use::server_cooldowns::apply(
+        stream,
+        movement.completed_tick(),
+        item_use.as_deref_mut(),
+        melee.as_deref_mut(),
     );
     if let Some(error) = stream.take_fatal_error() {
         movement.deactivate();

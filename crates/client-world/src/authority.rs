@@ -162,6 +162,7 @@ pub struct WorldAuthority {
     committed_audio: VecDeque<CommittedAudioEvent>,
     committed_camera: VecDeque<CommittedCameraEvent>,
     committed_primitive_shapes: VecDeque<PrimitiveShapesEvent>,
+    committed_item_cooldowns: VecDeque<protocol::ItemCooldownEvent>,
     committed_particles: VecDeque<CommittedParticleEvent>,
 }
 
@@ -270,6 +271,7 @@ impl WorldAuthority {
             committed_audio: VecDeque::new(),
             committed_camera: VecDeque::new(),
             committed_primitive_shapes: VecDeque::new(),
+            committed_item_cooldowns: VecDeque::new(),
             committed_particles: VecDeque::new(),
         }
     }

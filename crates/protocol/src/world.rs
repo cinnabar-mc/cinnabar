@@ -699,6 +699,7 @@ world_packets! {
         };
         event
     },
+    PlayerStartItemCooldown(packet) => WorldEvent::ItemCooldown(packet.into()),
     PrimitiveShapes(packet) => {
         WorldEvent::PrimitiveShapes(crate::primitive_shapes::normalize(packet))
     },

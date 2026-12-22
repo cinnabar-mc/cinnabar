@@ -287,6 +287,9 @@ impl ActorStore {
     pub(crate) fn item_use_profile(&self, network_id: i32) -> crate::EffectiveItemUse {
         self.items.item_use_profile(network_id)
     }
+    pub(crate) fn use_cooldown_category(&self, name: &str) -> Option<crate::UseCooldownCategory> {
+        self.items.use_cooldown_category(name)
+    }
     /// Retrieves the item's effective attack facts without guessing from its name.
     pub(crate) fn item_attack_timing(
         &self,

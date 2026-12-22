@@ -1724,8 +1724,8 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   repeated attack taps. An actor attack swings before and after its transaction. For 200 ms
   after an attack, an air use or a Survival touch miss, presses drop the leading swing and
   cannot start a destroy or a use. An actor hit with an item on attack cooldown reports a missed
-  swing in place of the second swing. Incomplete: vanilla reports a held touch miss, and servers can
-  start item cooldowns that the client ignores.
+  swing in place of the second swing. Servers can start and end item cooldowns, without a matched
+  retail comparison. Incomplete: vanilla reports a held touch miss.
   Held mining and placement follow the latest hand-action
   press; releasing a button does not resume an older held action. Item charging
   retains its separate use-button handling. Refused interaction admission and

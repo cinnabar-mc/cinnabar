@@ -175,8 +175,8 @@ pub struct ItemUseRuntime {
     reported_using_item: Option<bool>,
     session: Option<u64>,
     rearm_millis: Option<u64>,
-    /// Cooldown category and the tick it ends.
-    cooldowns: Vec<(client_world::UseCooldownCategory, u64)>,
+    /// Cooldown category, the tick it ends and its whole length.
+    cooldowns: Vec<(client_world::UseCooldownCategory, u64, u32)>,
     predicted: Option<PredictedStack>,
     /// The admitted throw change and its source revision, until the inventory ledger takes it.
     inventory_change: Option<(u8, u64, PredictedSlotChange)>,
@@ -290,9 +290,9 @@ impl ItemUseRuntime {
         }
         self.cooldowns
             .iter()
-            .find(|(category, _)| *category == cooldown.category)
-            .map_or(0.0, |(_, until)| {
-                (until.saturating_sub(tick) as f32 / cooldown.ticks as f32).min(1.0)
+            .find(|(category, ..)| *category == cooldown.category)
+            .map_or(0.0, |(_, until, ticks)| {
+                (until.saturating_sub(tick) as f32 / *ticks as f32).min(1.0)
             })
     }
     /// Predicted crossbow charge for one authoritative inventory revision.
@@ -519,7 +519,7 @@ impl ItemUseRuntime {
                         .as_ref()
                         .is_none_or(|selection| selection.item.block_runtime_id() == 0));
         }
-        self.cooldowns.retain(|(_, until)| frame.tick < *until);
+        self.cooldowns.retain(|(_, until, _)| frame.tick < *until);
         self.observe_use_button(frame.held);
         let release = std::mem::take(&mut self.release);
         let completed = self.end_use(frame, &mut outcome, release);
@@ -835,7 +835,9 @@ impl ItemUseRuntime {
     }
 
     fn on_cooldown(&self, category: client_world::UseCooldownCategory) -> bool {
-        self.cooldowns.iter().any(|(active, _)| *active == category)
+        self.cooldowns
+            .iter()
+            .any(|(active, ..)| *active == category)
     }
 }
 
