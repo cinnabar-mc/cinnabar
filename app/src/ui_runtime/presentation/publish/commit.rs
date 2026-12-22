@@ -217,7 +217,7 @@ mod tests {
 
     #[test]
     fn rejected_ui_frame_does_not_end_the_session_and_next_frame_publishes() {
-        for size in [[0, 0], [1, 1]] {
+        for size in [[0, 0], [0, 720], [1280, 0]] {
             let mut world = world();
             publish(&mut world, size);
             assert!(fatal_error(&world).is_none(), "{:?}", fatal_error(&world));
