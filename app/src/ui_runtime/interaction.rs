@@ -386,6 +386,7 @@ pub(crate) fn drive_chat_keyboard_input(
         &mut runtime,
         presentation.as_deref().map(|view| &view.0),
     );
+    let gamepads = gamepads.as_readonly();
     if controller_cancelled {
         dismissed |= !runtime.ui_focused(&player_runtime);
         inventory_ownership_changed = true;
@@ -396,11 +397,7 @@ pub(crate) fn drive_chat_keyboard_input(
     {
         if (mouse_bindings && binding_mouse(menu.as_deref(), BindingId::Inventory, &mouse_buttons))
             || ((!runtime.inventory_open() || mod_view)
-                && binding_gamepad(
-                    menu.as_deref(),
-                    BindingId::Inventory,
-                    &gamepads.as_readonly(),
-                ))
+                && binding_gamepad(menu.as_deref(), BindingId::Inventory, &gamepads))
         {
             runtime.toggle_inventory(
                 &mut player_runtime,
@@ -411,7 +408,7 @@ pub(crate) fn drive_chat_keyboard_input(
             consumed_gameplay = true;
         } else if !runtime.inventory_open()
             && ((mouse_bindings && binding_mouse(menu.as_deref(), BindingId::Chat, &mouse_buttons))
-                || binding_gamepad(menu.as_deref(), BindingId::Chat, &gamepads.as_readonly()))
+                || binding_gamepad(menu.as_deref(), BindingId::Chat, &gamepads))
         {
             runtime.open_chat(&mut player_runtime);
             consumed_gameplay = true;
