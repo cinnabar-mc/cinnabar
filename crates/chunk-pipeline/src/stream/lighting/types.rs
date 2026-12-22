@@ -321,6 +321,10 @@ impl LightBlockAccess for LightBlockSnapshot {
         self.blocks.get(&key).is_some()
     }
 
+    fn is_section_known(&self, key: SubChunkKey) -> Option<bool> {
+        (key.dimension == self.dimension).then(|| self.blocks.contains_key(&key))
+    }
+
     fn sky_seed(&self, position: BlockPos) -> u8 {
         if self.overworld_top_y == Some(position.y)
             && matches!(self.profile, DimensionLightProfile::Overworld { .. })
@@ -366,24 +370,12 @@ impl LightReadAccess for LightPriorSnapshot {
         channel: LightChannel,
     ) -> BoundaryLightSample {
         let (key, [x, y, z]) = split_light_position(dimension, position);
-        if !self.trusted_boundaries.contains_key(&key) {
-            return if self.light.kind(key) == LightSubChunkKind::Unknown {
-                BoundaryLightSample::unknown()
-            } else {
-                BoundaryLightSample::untrusted()
-            };
-        }
-        let Some(light) = self.light.light(key) else {
-            return BoundaryLightSample::unknown();
-        };
-        BoundaryLightSample::trusted(
-            light.get(channel, x, y, z).unwrap_or(0),
-            channel == LightChannel::Sky
-                && self.direct_sky.get(&key).is_some_and(|direct| {
-                    direct.light_revision == light.generation() && direct.mask.get(x, y, z)
-                }),
-        )
-        .expect("stored light is nibble-bounded")
+        self.boundary(key, channel == LightChannel::Sky)
+            .sample(channel, light_local_index(x, y, z))
+    }
+
+    fn boundary_section(&self, key: SubChunkKey) -> Option<BoundaryLightSection<'_>> {
+        Some(self.boundary(key, true))
     }
 }
 

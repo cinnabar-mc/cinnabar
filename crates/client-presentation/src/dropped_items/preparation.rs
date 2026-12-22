@@ -65,10 +65,9 @@ impl DropPreparation<'_> {
                 copies: 0,
             });
         }
-        let pose = *cache
-            .spawn_poses
-            .entry((self.view.runtime_id, self.view.spawn_revision))
-            .or_insert_with(|| DroppedItemSpawnPose::new(self.native_origin, self.camera));
+        let pose = cache.spawn_pose((self.view.runtime_id, self.view.spawn_revision), || {
+            DroppedItemSpawnPose::new(self.native_origin, self.camera)
+        });
         let mut position = self.view.position;
         position[1] +=
             pose.bob(self.view.age_ticks, self.view.bob_phase, shape) * self.view.bob_multiplier;
