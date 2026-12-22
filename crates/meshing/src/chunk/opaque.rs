@@ -128,7 +128,7 @@ impl<'a> CubeMeshOutput<'a> {
 }
 
 type Columns = [[u64; SIDE]; SIDE];
-const FULL_COLUMN: u64 = (1_u64 << SIDE) - 1;
+pub(crate) const FULL_COLUMN: u64 = (1_u64 << SIDE) - 1;
 
 struct AxisColumns {
     x: Columns,
@@ -251,11 +251,8 @@ pub(crate) fn exposed_columns<'a>(
                 )
             })
         });
-    let boundary_bit = if face.is_negative() {
-        1_u64
-    } else {
-        1_u64 << (SIDE - 1)
-    };
+    let boundary_bit = boundary_bit(face);
+    let leaf_slices = leaves.cullable_slices(face);
     let mut exposed = [[0_u64; SIDE]; SIDE];
 
     for (v, exposed_row) in exposed.iter_mut().enumerate() {
@@ -282,7 +279,7 @@ pub(crate) fn exposed_columns<'a>(
             }
             // Native leaf adjacency is directional, not the full-solid mask.
             // Do not emit both coincident planes when cutout material is two-sided.
-            let mut candidates = faces;
+            let mut candidates = faces & leaf_slices;
             while candidates != 0 {
                 let slice = candidates.trailing_zeros() as usize;
                 candidates &= candidates - 1;
@@ -294,6 +291,15 @@ pub(crate) fn exposed_columns<'a>(
         }
     }
     exposed
+}
+
+/// Column bit of the slice whose neighbour toward `face` lies in the adjacent sub-chunk.
+pub(crate) const fn boundary_bit(face: Face) -> u64 {
+    if face.is_negative() {
+        1
+    } else {
+        1 << (SIDE - 1)
+    }
 }
 
 pub(crate) const fn face_offset(face: Face) -> [i8; 3] {
