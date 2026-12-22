@@ -3,7 +3,7 @@
 //! Assertions are structural (instance counts, order, presence of image/text nodes,
 //! content sizing) — never pixels.
 
-use crate::support;
+use crate::{incremental_bind::presentation_tree, support};
 
 use json_ui::{
     ActionElement, ActionForm, ButtonImage, Catalog, Context, CustomElement, CustomForm, Draw,
@@ -738,4 +738,99 @@ fn dropdown_options_belong_to_their_own_form_element() {
             .collect::<Vec<_>>(),
         [false, true, true]
     );
+}
+
+#[test]
+fn vanilla_forms_bind_over_kept_templates_as_over_fresh_ones() {
+    let Some(catalog) = catalog() else {
+        return;
+    };
+    let custom = |volume: f64, name: &str, on: bool, open: bool| {
+        FormModel::Custom(CustomForm {
+            title: "Settings".into(),
+            submit_text: "Submit".into(),
+            submit_visible: true,
+            icon: None,
+            elements: vec![
+                CustomElement::Slider {
+                    text: format!("Volume: {volume}"),
+                    enabled: true,
+                    fraction: volume,
+                    timeout: 0.0,
+                    tooltip: String::new(),
+                },
+                CustomElement::StepSlider {
+                    text: "Quality".into(),
+                    enabled: true,
+                    steps: 2 + usize::from(on),
+                    index: 1,
+                    tooltip: "Tip".into(),
+                },
+                CustomElement::Input {
+                    text: "Name".into(),
+                    enabled: true,
+                    value: name.into(),
+                    placeholder: "Name".into(),
+                    tooltip: String::new(),
+                },
+                CustomElement::Toggle {
+                    text: "Chat".into(),
+                    enabled: true,
+                    on,
+                    tooltip: String::new(),
+                },
+                CustomElement::Dropdown {
+                    text: "Language".into(),
+                    options: vec!["A".into(), "B".into()],
+                    index: i32::from(on),
+                    open,
+                    tooltip: String::new(),
+                },
+                CustomElement::MultiSelect {
+                    text: "Channels".into(),
+                    options: vec!["C".into(), "D".into()],
+                    selected: vec![i32::from(on)],
+                    open,
+                    tooltip: String::new(),
+                },
+            ],
+        })
+    };
+    let button = |image| {
+        FormModel::Action(ActionForm {
+            title: "Shop".into(),
+            body: "Choose".into(),
+            elements: vec![ActionElement::Button(FormButton {
+                text: "Apple".into(),
+                image,
+            })],
+        })
+    };
+    let context = Context::desktop();
+    let components = json_ui::Components::default();
+    let mut templates = json_ui::FormTemplates::default();
+    for model in [
+        custom(0.0, "", false, false),
+        custom(0.5, "", false, false),
+        custom(0.5, "ab", true, true),
+        button(Some(ButtonImage::Loading)),
+        button(Some(ButtonImage::Url("downloaded".into()))),
+        FormModel::Modal(ModalForm {
+            title: "Sure?".into(),
+            body: "Really".into(),
+            button1: "Yes".into(),
+            button2: "No".into(),
+        }),
+        custom(0.0, "", false, false),
+        button(None),
+    ] {
+        let kept = json_ui::bind_form_over(&model, &catalog, &context, &components, &mut templates)
+            .expect("form binds");
+        let fresh = json_ui::bind_form(&model, &catalog, &context).expect("form binds");
+        assert_eq!(
+            presentation_tree(&kept),
+            presentation_tree(&fresh),
+            "{model:?}"
+        );
+    }
 }
