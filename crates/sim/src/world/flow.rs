@@ -24,6 +24,8 @@ pub struct FlowBlockFacts {
     pub is_solid: bool,
     pub blocked_faces: u8,
     pub allowed_faces: u8,
+    /// A stair also closes the side its front neighbor turns into an inner corner.
+    pub stairs: bool,
     pub liquid_depth: Option<u8>,
 }
 
@@ -97,9 +99,14 @@ impl Samples<'_, '_> {
         } else {
             return Ok(None);
         };
-        // A water-like block without native LiquidDepth (including bubble
-        // columns) keeps its material but provides no current authority.
-        let depth = physics.flow.and_then(|facts| facts.liquid_depth);
+        let depth = match physics.flow {
+            // A bubble column is not water by itself.
+            Some(FlowBlockFacts {
+                liquid_depth: None, ..
+            }) => return Ok(None),
+            // Missing facts keep the material but provide no current authority.
+            facts => facts.and_then(|facts| facts.liquid_depth),
+        };
         Ok(Some(LiquidCell {
             material,
             depth: depth.unwrap_or_default(),
@@ -121,9 +128,32 @@ impl Samples<'_, '_> {
                 is_solid: false,
                 blocked_faces: 0,
                 allowed_faces: 0x3f,
+                stairs: false,
                 liquid_depth: None,
             })
         }))
+    }
+
+    /// Tests whether liquid crosses a horizontal face of the block at `block`.
+    fn admits(
+        &mut self,
+        block: [i32; 3],
+        facts: FlowBlockFacts,
+        facing: u8,
+    ) -> Result<bool, WorldQueryError> {
+        if !facts.admits(facing) {
+            return Ok(false);
+        }
+        let Some((axis, step, back)) = facts.stair_back() else {
+            return Ok(true);
+        };
+        if facing == back ^ 1 {
+            return Ok(true);
+        }
+        let front = self.primary(neighbor(block, axis, -step)?)?;
+        Ok(front
+            .and_then(FlowBlockFacts::stair_back)
+            .is_none_or(|(_, _, corner)| corner != facing))
     }
 
     fn finish<T>(self, value: T) -> Result<CollisionQuery<T>, WorldQueryError> {
@@ -141,9 +171,22 @@ fn neighbor(mut block: [i32; 3], axis: usize, step: i32) -> Result<[i32; 3], Wor
     Ok(block)
 }
 
-fn admits(facts: FlowBlockFacts, facing: u8) -> bool {
-    let mask = 1 << facing;
-    facts.blocked_faces & mask == 0 && facts.allowed_faces & mask != 0
+impl FlowBlockFacts {
+    fn admits(self, facing: u8) -> bool {
+        let mask = 1 << facing;
+        self.blocked_faces & mask == 0 && self.allowed_faces & mask != 0
+    }
+
+    /// Returns the direction of a stair's back, which its shape closes.
+    fn stair_back(self) -> Option<(usize, i32, u8)> {
+        self.stairs
+            .then(|| {
+                DIRECTIONS
+                    .into_iter()
+                    .find(|(_, _, facing)| self.allowed_faces & (1 << facing) == 0)
+            })
+            .flatten()
+    }
 }
 
 fn normalize([x, y, z]: [f32; 3]) -> [f32; 3] {
@@ -200,7 +243,9 @@ pub(super) fn flow_at(
             let Some(current_facts) = samples.primary(block)? else {
                 return Ok(None);
             };
-            if admits(other_facts, facing ^ 1) && admits(current_facts, facing) {
+            if samples.admits(next, other_facts, facing ^ 1)?
+                && samples.admits(block, current_facts, facing)?
+            {
                 flow[axis] += ((other.effective_depth() - depth) * step) as f32;
                 continue;
             }

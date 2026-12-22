@@ -665,6 +665,11 @@ drag and bounciness attributes, a full session of matched input packets and the 
 sneak flags under a server input lock have no such comparison and stay unverified. Incomplete:
 the bounce of a slime, bed or honey block while a piston moves it, the touch control that toggles
 flight height, and lava's pull on a submerged player whose gravity the server cleared.
+Water currents use each block's material and the faces its shape closes, including stairs and
+shelves. Incomplete: a custom block's `minecraft:liquid_detection` component is not read, and
+`red_shrub` is assumed to let water past like other plants. Also unverified: the tick a crawl
+resizes the player, lifts by a piston whose arm block arrives a tick after it moves, and the
+position change when farmland is trampled.
 Incomplete: live strict-server acceptance of the surface-exit and wet-jump sprint stops.
 Server sprint metadata preserves the local Toggle Sprint request. Held sprint
 restarts after a server clear when admission conditions hold. Native rendered

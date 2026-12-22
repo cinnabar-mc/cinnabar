@@ -22,6 +22,7 @@ mod historical_world;
 mod immobile;
 mod liquid;
 mod liquid_contact_native;
+mod liquid_current;
 mod liquid_exit_native;
 mod liquid_native;
 mod modes;
