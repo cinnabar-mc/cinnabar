@@ -269,11 +269,13 @@ fn interrupting_the_marking_of_kept_neighbours_loses_none() {
         assert!(stream.retain_local(block_position([20, 0])));
         while stream.unmarked_neighbours.len() < 4 {
             retire_one_item(&mut stream);
+            assert!(stream.retention_due);
         }
         let deferred = stream.unmarked_neighbours.len();
         assert!(stream.retain_local(block_position([0, 0])));
         while stream.unmarked_neighbours.len() == deferred {
             retire_one_item(&mut stream);
+            assert!(stream.retention_due);
         }
         let unmarked = stream.unmarked_neighbours.clone();
         assert_eq!(unmarked.len(), deferred - 1);

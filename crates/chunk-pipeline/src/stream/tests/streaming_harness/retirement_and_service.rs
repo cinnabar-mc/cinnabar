@@ -188,6 +188,7 @@ fn restarted_retention_marks_kept_neighbours_within_each_allocation() {
         assert!(stream.retain_local(OUTBOUND));
         while stream.unmarked_neighbours.len() < RADIUS as usize {
             retire_one_item(stream);
+            assert!(stream.retention_due);
         }
         let mut restart = restarts_again;
         let mut unmarked = stream.unmarked_neighbours.clone();
