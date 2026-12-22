@@ -519,7 +519,9 @@ pub fn drive_menu_input(
         menu.hovered = None;
         menu.pointer_down = false;
         let world_owns_input = owner.is_none_or(|owner| owner.0 == Scene::Gameplay)
-            && !(runtime.as_ref()).is_some_and(|runtime| runtime.ui_focused(&player_runtime));
+            && !(runtime.as_ref()).is_some_and(|runtime| {
+                presentation.absorbs_gameplay_input(&player_runtime, runtime, &*menu)
+            });
         if menu.open_pause_from_input(&keys, &mut keyboard_messages, &gamepads, world_owns_input) {
             modifiers.capture_pressed(&keys);
             crate::physical_input::release_cursor(&mut cursor);
