@@ -30,7 +30,8 @@ fn shulker_pick_does_not_expand_its_interaction_box() {
     let actor =
         super::super::tests::actor(1, "minecraft:shulker", [0.0, 0.0, -2.0], Some((1.0, 1.0)));
     let hit = pick_actor([&actor].into_iter(), [0.0, 0.5, 0.0], [0.0, 0.0, -1.0], 3.0).unwrap();
-    assert_eq!(hit.point, [0.0, 0.5, -1.5]);
+    assert_eq!(hit.point[..2], [0.0, 0.5]);
+    assert!((hit.point[2] + 1.5001).abs() < 1.0e-6);
     assert!(
         pick_actor(
             [&actor].into_iter(),

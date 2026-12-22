@@ -298,19 +298,15 @@ fn hit_position_packets_cover_player_poses_and_moving_simulation_boxes() {
 
 #[test]
 fn hit_position_packets_cover_mob_defaults_babies_and_scale() {
-    for (identifier, size_metadata) in [
-        ("minecraft:chicken", None),
-        ("minecraft:pig", None),
-        ("minecraft:cow", None),
-        ("minecraft:zombie", None),
-        ("minecraft:shulker", Some([1.0, 1.0])),
+    for identifier in [
+        "minecraft:chicken",
+        "minecraft:pig",
+        "minecraft:cow",
+        "minecraft:zombie",
     ] {
-        let size = size_metadata
-            .or_else(|| {
-                assets::facts::entity::EntityFacts::pinned()
-                    .get(identifier)
-                    .collision
-            })
+        let size = assets::facts::entity::EntityFacts::pinned()
+            .get(identifier)
+            .collision
             .unwrap();
         for scale in [0.5, 1.0, 2.0] {
             let flags = if scale < 1.0 {
@@ -322,12 +318,27 @@ fn hit_position_packets_cover_mob_defaults_babies_and_scale() {
                 ActorKind::Entity {
                     identifier: identifier.into(),
                 },
-                size_metadata,
+                None,
                 scale,
                 flags,
             );
             check_box(&world, [10.0, 64.0, 20.0], size.map(|side| side * scale));
         }
+    }
+}
+
+#[test]
+fn hit_position_packets_use_the_lid_box_of_a_shulker_at_any_scale() {
+    for scale in [0.5, 1.0, 2.0] {
+        let world = target(
+            ActorKind::Entity {
+                identifier: "minecraft:shulker".into(),
+            },
+            Some([1.0, 1.0]),
+            scale,
+            0,
+        );
+        check_box(&world, [10.0, 64.0001, 20.0], [0.9998, 0.9798]);
     }
 }
 
