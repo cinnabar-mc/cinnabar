@@ -194,7 +194,32 @@ pub fn read_physics_registry_for_protocol(
     records: &[RegistryRecord],
     expected_protocol: u32,
 ) -> Result<PhysicsRegistry, AssetError> {
-    decode_physics_registry(preg, breg, records, expected_protocol, false)
+    decode_physics_registry(
+        preg,
+        breg,
+        records,
+        expected_protocol,
+        BlockRecords::Supplied,
+    )
+}
+
+impl PhysicsRegistry {
+    /// Decodes the block registry once and the compiled physics bound to those exact records.
+    pub fn read_with_blocks(
+        preg: &[u8],
+        breg: &[u8],
+        expected_protocol: u32,
+    ) -> Result<(Box<[RegistryRecord]>, Self), AssetError> {
+        let records = read_registry_for_protocol(breg, expected_protocol)?;
+        let physics = decode_physics_registry(
+            preg,
+            breg,
+            &records,
+            expected_protocol,
+            BlockRecords::Decoded,
+        )?;
+        Ok((records, physics))
+    }
 }
 
 /// Reads a movement seed for compilation, including active seeds without compiled shapes.
@@ -204,7 +229,18 @@ pub fn read_physics_registry_seed_for_protocol(
     records: &[RegistryRecord],
     expected_protocol: u32,
 ) -> Result<PhysicsRegistry, AssetError> {
-    decode_physics_registry(preg, breg, records, expected_protocol, true)
+    decode_physics_registry(preg, breg, records, expected_protocol, BlockRecords::Seed)
+}
+
+/// Where the block records checked against a physics carrier came from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BlockRecords {
+    /// Supplied by a caller alongside a compiled carrier.
+    Supplied,
+    /// Supplied by a caller alongside a movement seed without compiled shapes.
+    Seed,
+    /// Decoded here from the same bytes the carrier is bound to.
+    Decoded,
 }
 
 /// Validates exact identities and movement facts before decoding optional compiled shapes.
@@ -213,7 +249,7 @@ fn decode_physics_registry(
     breg: &[u8],
     records: &[RegistryRecord],
     expected_protocol: u32,
-    seed: bool,
+    source: BlockRecords,
 ) -> Result<PhysicsRegistry, AssetError> {
     if expected_protocol != LEGACY_PHYSICS_REGISTRY_PROTOCOL
         && expected_protocol != crate::active_content_registry_protocol()
@@ -241,6 +277,7 @@ fn decode_physics_registry(
         return invalid(format!("protocol is not {expected_protocol}"));
     }
     let compiled = magic == PHYSICS_REGISTRY_MAGIC;
+    let seed = source == BlockRecords::Seed;
     if (seed && compiled)
         || (!seed && expected_protocol != LEGACY_PHYSICS_REGISTRY_PROTOCOL && !compiled)
     {
@@ -265,8 +302,9 @@ fn decode_physics_registry(
     if encoded_breg_sha != actual_breg_sha {
         return invalid("exact BREG SHA-256 mismatch");
     }
-    let decoded_breg = read_registry_for_protocol(breg, expected_protocol)?;
-    if decoded_breg.as_ref() != records {
+    if source != BlockRecords::Decoded
+        && read_registry_for_protocol(breg, expected_protocol)?.as_ref() != records
+    {
         return invalid("supplied records are not the exact decoded BREG records");
     }
 

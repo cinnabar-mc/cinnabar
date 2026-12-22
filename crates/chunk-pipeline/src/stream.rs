@@ -31,13 +31,13 @@ use render_api::sub_chunk_requests::{
 };
 use thiserror::Error;
 use world::{
-    BiomeStorage, BlockEntityKey, BlockIds, BlockPos, BlockUpdate, BoundaryLightSample, ChunkKey,
-    ChunkStore, DecodeError, DecodedBiomeColumn, DecodedBlockEntities, DimensionLightProfile,
-    LightBlockAccess, LightBlockSample, LightBounds, LightChannel,
-    LightProperties as SolverLightProperties, LightReadAccess, LightSolveError, LightSolveOutput,
-    LightStore, LightStoreSnapshot, LightSubChunkKind, MeshDependencyMask, MeshNeighbourhood,
-    NeighbourReach, PreparedSubChunkMutation, SectionSnapshot, SolverLimits, SubChunk, SubChunkKey,
-    SubChunkLight, chunk_in_view,
+    BiomeStorage, BlockEntityKey, BlockIds, BlockPos, BlockUpdate, BoundaryLightSample,
+    BoundaryLightSection, ChunkKey, ChunkStore, DecodeError, DecodedBiomeColumn,
+    DecodedBlockEntities, DimensionLightProfile, LightBlockAccess, LightBlockSample, LightBounds,
+    LightChannel, LightProperties as SolverLightProperties, LightReadAccess, LightSolveError,
+    LightSolveOutput, LightStore, LightStoreSnapshot, LightSubChunkKind, MeshDependencyMask,
+    MeshNeighbourhood, NeighbourReach, PreparedSubChunkMutation, SectionSnapshot, SolverLimits,
+    SubChunk, SubChunkKey, SubChunkLight, chunk_in_view,
 };
 
 #[cfg(test)]
@@ -454,6 +454,9 @@ pub struct WorldStream {
     retention_due: bool,
     /// Last column visited by the current retention change.
     retention_cursor: Option<ChunkKey>,
+    /// Resident columns due to retire when unfinished retention retired one beside them, so left
+    /// unmarked. A restarted pass keeps them; any that outlive its scan are marked whole.
+    unmarked_neighbours: BTreeSet<ChunkKey>,
     /// Maintenance items completed since construction, including interior row skips.
     maintenance_items: u64,
     /// Maximum elapsed time of a maintenance item, commit or worker-result acceptance.

@@ -13,7 +13,7 @@ use bevy::{
     ecs::system::RunSystemOnce,
     math::{Mat4, Vec3, Vec4},
     mesh::MeshPlugin,
-    prelude::{App, Entity, GlobalTransform, MinimalPlugins, Transform, World},
+    prelude::{App, Component, Entity, GlobalTransform, MinimalPlugins, Transform, World},
     shape::{HalfSpace, ViewFrustum},
 };
 use render_scene::{ChunkRenderInstance, ChunkRenderQueue, ChunkUploadPriority};
@@ -406,6 +406,7 @@ fn incremental_updates_match_full_recomputation() {
     let frusta: Vec<_> = (0..4)
         .map(|_| random_frustum(&mut rng, [0; 3], 10))
         .collect();
+    let mut retained = CulledList::default();
     for step in 0..12_000 {
         let roll = rng.below(100);
         if roll < 45 || reference.is_empty() {
@@ -443,6 +444,13 @@ fn incremental_updates_match_full_recomputation() {
         if !reference.contains_key(&stray) {
             set.set_shown(stray, true);
         }
+        // The camera holds still for a few changes at a time.
+        let frustum = &frusta[step / 5 % frusta.len()];
+        assert_eq!(
+            retained.update(&set, frustum),
+            culled(&set, frustum),
+            "step {step}"
+        );
         if step % 97 == 0 {
             for frustum in &frusta {
                 let expected: Vec<_> = reference
@@ -586,4 +594,205 @@ fn published_lists_follow_spawns_hidden_sections_and_despawns() {
         chunk_list(&app, unculled),
         sorted(vec![entities[1], entities[3]])
     );
+}
+
+/// A sparse disabling component makes every query with default filters non-dense.
+#[test]
+fn published_lists_follow_visibility_beside_a_sparse_disabling_component() {
+    #[derive(Component)]
+    #[component(storage = "SparseSet")]
+    struct Paused;
+
+    let mut app = culling_app();
+    app.world_mut().register_disabling_component::<Paused>();
+    let frustum = orthographic(Vec3::splat(-4.0), Vec3::splat(20.0));
+    let camera = app
+        .world_mut()
+        .spawn((Camera::default(), frustum, VisibleEntities::default()))
+        .id();
+    let key = SubChunkKey::new(0, 0, 0, 0);
+    app.world_mut()
+        .resource_mut::<ChunkRenderQueue>()
+        .try_insert(
+            key,
+            crate::chunk::tests::solid_test_mesh(),
+            ChunkUploadPriority::new(0.0),
+        )
+        .unwrap();
+    app.update();
+    let entity = app.world().resource::<ChunkEntities>().0[&key];
+    assert_eq!(chunk_list(&app, camera), [entity]);
+
+    for (visibility, expected) in [
+        (Visibility::Hidden, vec![]),
+        (Visibility::Inherited, vec![entity]),
+    ] {
+        *app.world_mut().get_mut::<Visibility>(entity).unwrap() = visibility;
+        app.update();
+        assert_eq!(chunk_list(&app, camera), expected);
+        app.update();
+        assert_eq!(chunk_list(&app, camera), expected);
+    }
+}
+
+#[test]
+fn remeshing_a_section_in_place_keeps_the_culled_list() {
+    let mut rng = Rng(0x5EED_0006);
+    let scene = sections(&mut rng, [0; 3], 700, 8);
+    let (_, _, entities) = bevy_reference(&scene);
+    let mut set = set_of(&entities, &scene);
+    let revision = set.revision;
+    for (&entity, chunk) in entities.iter().zip(&scene) {
+        set.insert(entity, chunk.origin, chunk.models, chunk.shown);
+        set.set_shown(entity, chunk.shown);
+    }
+    assert_eq!(set.revision, revision);
+}
+
+/// Every resident section the camera should list, decided from the components as they are now.
+fn expected_list(app: &mut App, camera: Entity) -> Vec<Entity> {
+    let frustum = *app.world().get::<Frustum>(camera).unwrap();
+    let mut chunks = app
+        .world_mut()
+        .query::<(Entity, &ChunkRenderInstance, &InheritedVisibility)>();
+    sorted(
+        chunks
+            .iter(app.world())
+            .filter(|(_, instance, inherited)| {
+                inherited.get()
+                    && bevy_visible(
+                        &frustum,
+                        Vec3::from_array(instance.origin.map(|value| value as f32)),
+                        &crate::chunk::bounds::aabb(!instance.model_refs.is_empty()),
+                    )
+            })
+            .map(|(entity, _, _)| entity)
+            .collect(),
+    )
+}
+
+/// Each change follows a frame that changed nothing, so a list kept one frame too long shows.
+#[test]
+fn published_lists_never_lag_a_change() {
+    let mut rng = Rng(0x5EED_0007);
+    let mut app = culling_app();
+    let cameras = [(); 2].map(|()| {
+        app.world_mut()
+            .spawn((
+                Camera::default(),
+                random_frustum(&mut rng, [0; 3], 3),
+                VisibleEntities::default(),
+            ))
+            .id()
+    });
+    let mesh = crate::chunk::tests::solid_test_mesh();
+    let load = |app: &mut App, key| {
+        app.world_mut()
+            .resource_mut::<ChunkRenderQueue>()
+            .try_insert(key, mesh.clone(), ChunkUploadPriority::new(0.0))
+            .unwrap();
+    };
+    let keys: Vec<_> = (0..216)
+        .map(|index| SubChunkKey::new(0, index % 6 - 3, index / 36, index / 6 % 6 - 3))
+        .collect();
+    for &key in &keys {
+        load(&mut app, key);
+    }
+    for _ in 0..40 {
+        app.update();
+    }
+    assert_eq!(
+        app.world().resource::<ChunkEntities>().0.len(),
+        keys.len(),
+        "every section loads before the changes start"
+    );
+
+    let mut changed = [0; 7];
+    let mut in_place_remeshes = 0;
+    for step in 0..700 {
+        let key = keys[rng.below(keys.len() as u64) as usize];
+        let entity = app.world().resource::<ChunkEntities>().0.get(&key).copied();
+        let camera = cameras[rng.below(2) as usize];
+        let before = cameras.map(|camera| chunk_list(&app, camera));
+        let revision = app.world().resource::<ChunkVisibilitySet>().revision;
+        let mut remeshed = None;
+        let event = step % changed.len();
+        match (event, entity) {
+            (0, _) => {
+                *app.world_mut().get_mut::<Frustum>(camera).unwrap() =
+                    random_frustum(&mut rng, [0; 3], 3);
+            }
+            (1, Some(entity)) => {
+                let mut visibility = app.world_mut().get_mut::<Visibility>(entity).unwrap();
+                *visibility = match *visibility {
+                    Visibility::Hidden => Visibility::Inherited,
+                    _ => Visibility::Hidden,
+                };
+            }
+            (2, Some(_)) => {
+                app.world_mut()
+                    .resource_mut::<ChunkRenderQueue>()
+                    .try_remove(key)
+                    .unwrap();
+            }
+            (3, None) => load(&mut app, key),
+            (4, Some(entity)) => {
+                let instance = app.world().get::<ChunkRenderInstance>(entity).unwrap();
+                if instance.model_refs.is_empty() {
+                    remeshed = Some((entity, instance.generation));
+                }
+                load(&mut app, key);
+            }
+            (5, Some(entity)) => {
+                let mut instance = app
+                    .world()
+                    .get::<ChunkRenderInstance>(entity)
+                    .unwrap()
+                    .clone();
+                instance.model_refs = if instance.model_refs.is_empty() {
+                    std::sync::Arc::from([meshing::PackedModelRef::default()])
+                } else {
+                    std::sync::Arc::from([])
+                };
+                app.world_mut().entity_mut(entity).insert(instance);
+            }
+            (6, _) => {
+                let mut camera = app.world_mut().get_mut::<Camera>(camera).unwrap();
+                camera.is_active = !camera.is_active;
+            }
+            _ => continue,
+        }
+        app.update();
+        if let Some((entity, generation)) = remeshed {
+            let instance = app.world().get::<ChunkRenderInstance>(entity).unwrap();
+            assert_ne!(instance.generation, generation, "step {step} remeshes");
+            assert_eq!(
+                app.world().resource::<ChunkVisibilitySet>().revision,
+                revision,
+                "step {step} keeps the bounds, so nothing is culled again"
+            );
+            in_place_remeshes += 1;
+        }
+        let after = cameras.map(|camera| chunk_list(&app, camera));
+        changed[event] += usize::from(before != after);
+        for (camera, list) in cameras.into_iter().zip(after) {
+            if app.world().get::<Camera>(camera).unwrap().is_active {
+                assert_eq!(list, expected_list(&mut app, camera), "step {step}");
+            }
+        }
+        app.update();
+        for camera in cameras {
+            if app.world().get::<Camera>(camera).unwrap().is_active {
+                assert_eq!(
+                    chunk_list(&app, camera),
+                    expected_list(&mut app, camera),
+                    "idle after step {step}"
+                );
+            }
+        }
+    }
+    for event in [0, 1, 2, 3, 5] {
+        assert!(changed[event] > 0, "event {event} never changed a list");
+    }
+    assert!(in_place_remeshes > 0, "no section was remeshed in place");
 }

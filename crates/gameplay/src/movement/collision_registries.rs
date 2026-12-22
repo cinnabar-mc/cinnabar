@@ -155,8 +155,9 @@ impl PhysicsCollisionRegistries {
             }
             _ => {}
         }
-        let records = assets::read_registry_for_protocol(breg_bytes, expected_protocol)?;
-        Self::from_assets(breg_bytes, &records, preg_bytes, expected_protocol)
+        let (records, physics) =
+            assets::PhysicsRegistry::read_with_blocks(preg_bytes, breg_bytes, expected_protocol)?;
+        Self::from_decoded(&records, &physics)
     }
 
     pub fn from_assets(
@@ -391,7 +392,9 @@ impl PhysicsCollisionRegistries {
     ) -> Option<(Range<u32>, assets::SequentialIdRemap)> {
         let first = u32::try_from(self.sequential_count).ok()?;
         self.sequential.remove_runtime_ids_from(first);
-        Arc::make_mut(&mut self.interaction_blocks).split_off(&first);
+        if self.interaction_blocks.range(first..).next().is_some() {
+            Arc::make_mut(&mut self.interaction_blocks).split_off(&first);
+        }
         Arc::make_mut(&mut self.session_defaults).clear();
         let vanilla_remap = self.admit_server_definitions(custom);
         if custom.blocks.is_empty() {

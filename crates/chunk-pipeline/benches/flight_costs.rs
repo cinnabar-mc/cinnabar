@@ -35,6 +35,8 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 mod biomes;
 #[path = "flight_costs/camera.rs"]
 mod camera;
+#[path = "flight_costs/loading.rs"]
+mod loading;
 
 const AIR: u32 = 0;
 const STONE: u32 = 1;
@@ -233,6 +235,13 @@ impl Flight {
         radius: i32,
         full_detail: Option<i32>,
     ) -> Self {
+        let mut flight = Self::joining(assets, radius, full_detail);
+        flight.settle();
+        flight
+    }
+
+    /// The same view at the start of its join, with every column still queued.
+    fn joining(assets: &Arc<RuntimeAssets>, radius: i32, full_detail: Option<i32>) -> Self {
         let camera = [8.0, EYE_Y, 8.0];
         let mut stream = WorldStream::new_with_assets(
             WorldBootstrap {
@@ -270,7 +279,6 @@ impl Flight {
             .push_back(Ingress::Position(flight.server_position()));
         flight.publish_view();
         flight.enqueue_entering_columns(None);
-        flight.settle();
         flight
     }
 
@@ -451,6 +459,21 @@ impl Flight {
         self.settle();
         elapsed
     }
+
+    /// Columns held after one crossing from a settled full view: the player's new grid, plus
+    /// what the old one held inside the scope the server published before the crossing.
+    fn columns_after_crossing(&self) -> usize {
+        let (radius, center, published) = (self.radius, self.center_x, self.center_x - 1);
+        let reach = radius + world::CHUNK_VIEW_SLACK;
+        (published - reach..=center + reach)
+            .flat_map(|x| (-reach..=reach).map(move |z| (x, z)))
+            .filter(|&(x, z)| {
+                chunk_in_view(radius, [x, z], [center, 0])
+                    || (chunk_in_view(radius, [x, z], [published, 0])
+                        && x.abs_diff(published).max(z.unsigned_abs()) <= radius.unsigned_abs())
+            })
+            .count()
+    }
 }
 
 fn percentile(sorted: &[Duration], percent: usize) -> Duration {
@@ -607,11 +630,17 @@ fn eviction_benches(c: &mut Criterion) {
                 let mut flight = Flight::new(&assets, radius);
                 let columns = flight.stream.loaded_column_count();
                 let sub_chunks = flight.stream.stats().resident_sub_chunks;
+                let queued = flight.stream.stats().publication_stages.mesh_changes_queued;
                 let elapsed = flight.cross_one_chunk();
-                assert_eq!(flight.stream.loaded_column_count(), columns);
-                assert_eq!(flight.stream.stats().resident_sub_chunks, sub_chunks);
+                let queued = flight.stream.stats().publication_stages.mesh_changes_queued - queued;
+                let held = flight.columns_after_crossing();
+                assert_eq!(flight.stream.loaded_column_count(), held);
+                assert_eq!(
+                    flight.stream.stats().resident_sub_chunks * columns,
+                    sub_chunks * held
+                );
                 eprintln!(
-                    "EVICTION_PREFLIGHT radius={radius} resident_columns={columns} resident_sub_chunks={sub_chunks} retire_row_us={}",
+                    "EVICTION_PREFLIGHT radius={radius} resident_columns={columns} resident_sub_chunks={sub_chunks} mesh_changes_queued={queued} retire_row_us={}",
                     elapsed.as_micros()
                 );
                 flight
@@ -674,6 +703,7 @@ fn cave_visibility_benches(c: &mut Criterion) {
 
 criterion_group!(
     benches,
+    loading::loading_benches,
     flight_benches,
     eviction_benches,
     cave_visibility_benches,

@@ -247,7 +247,7 @@ pub fn solve_light_with_scratch<A: LightBlockAccess, P: LightReadAccess>(
 }
 
 /// Validates a lazily cached raw prior value at an already mapped interior cell.
-pub(super) fn read_prior<P: LightReadAccess>(
+fn read_prior<P: LightReadAccess>(
     prior: &CachedLightReadAccess<'_, P>,
     index: usize,
     position: BlockPos,
@@ -262,7 +262,7 @@ pub(super) fn read_prior<P: LightReadAccess>(
 }
 
 /// Reads local emission and validates sky seeds without remapping an interior cell.
-pub(super) fn local_base<A: LightBlockAccess>(
+fn local_base<A: LightBlockAccess>(
     blocks: &CachedLightBlockAccess<'_, A>,
     index: usize,
     channel: LightChannel,
@@ -290,7 +290,7 @@ pub(super) fn local_base<A: LightBlockAccess>(
 
 /// Stops once cached neighbour support reaches the retained light level.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn prior_supports_level<A: LightBlockAccess, P: LightReadAccess>(
+fn prior_supports_level<A: LightBlockAccess, P: LightReadAccess>(
     blocks: &CachedLightBlockAccess<'_, A>,
     prior: &CachedLightReadAccess<'_, P>,
     bounds: LightBounds,
@@ -385,7 +385,7 @@ fn incoming_level(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn propagate<A: LightBlockAccess, P: LightReadAccess>(
+fn propagate<A: LightBlockAccess, P: LightReadAccess>(
     blocks: &CachedLightBlockAccess<'_, A>,
     prior: &P,
     bounds: LightBounds,
