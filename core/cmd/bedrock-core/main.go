@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/hashimthearab/rust-mcbe/core/authcache"
@@ -309,6 +310,7 @@ func runWithResourcePackCacheFactory(
 	authentication := "offline"
 	var tokenSource oauth2.TokenSource
 	var account *authcache.Account
+	var signInAgain func() (*authcache.Account, error)
 	closeCredentials := context.CancelFunc(func() {})
 	if statusStore != nil {
 		statusStore.SetAuth(control.AuthV1{State: control.AuthOffline})
@@ -338,6 +340,15 @@ func runWithResourcePackCacheFactory(
 			tokenSource = account
 			defer func() { closeCredentials(); _ = account.Close() }()
 		}
+		if statusStore == nil {
+			signInAgain = func() (*authcache.Account, error) {
+				renewed, err := source(credentialCtx, authConfig)
+				if err != nil {
+					return nil, err
+				}
+				return authcache.NewAccount(credentialCtx, authcache.DerivedCachePath(opts.authCache), renewed, logger), nil
+			}
+		}
 		// Initialization follows shutdown; afterward credentials survive title cleanup.
 		cancelAuthentication()
 		if err := ctx.Err(); err != nil {
@@ -361,17 +372,20 @@ func runWithResourcePackCacheFactory(
 		logger.Info("launcher catalog written", "path", opts.catalogFile)
 		return nil
 	}
+	var currentAccount atomic.Pointer[authcache.Account]
 	if account != nil {
-		// Sign-out or an account change closes the account, which ends the refresher.
-		refreshed := make(chan struct{})
+		currentAccount.Store(account)
+		signedInCtx, stopSignedIn := context.WithCancel(ctx)
+		signedInDone := make(chan struct{})
 		go func() {
-			defer close(refreshed)
-			keepAccountFresh(account, ctx)
+			defer close(signedInDone)
+			keepSignedIn(signedInCtx, &currentAccount, signInAgain, logger)
 		}()
 		defer func() {
+			stopSignedIn()
 			closeCredentials()
-			_ = account.Close()
-			<-refreshed
+			<-signedInDone
+			_ = currentAccount.Load().Close()
 		}()
 	}
 	var resourcePackCache minecraft.ResourcePackCache
@@ -499,6 +513,7 @@ func runWithResourcePackCacheFactory(
 		SocketDir:           opts.socketDir,
 		Upstream:            opts.upstream,
 		Account:             account,
+		CurrentAccount:      currentAccount.Load,
 		Logger:              logger,
 		UpstreamClientCache: opts.upstreamClientCache,
 		Transfers:           transfers,
