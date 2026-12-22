@@ -60,6 +60,7 @@ const fn column_at(region: ChunkKey, slot: usize) -> ChunkKey {
 }
 
 impl<T> ColumnMap<T> {
+    #[inline]
     pub(super) fn get(&self, column: &ChunkKey) -> Option<&T> {
         let (region, slot) = locate(*column);
         self.regions.get(&region)?[slot].as_ref()

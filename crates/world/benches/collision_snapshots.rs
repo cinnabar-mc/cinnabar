@@ -166,8 +166,8 @@ fn play_tick_authority_reads(store: &ChunkStore, keys: &[SubChunkKey]) -> usize 
 
 /// Sections around the player, then one section of every column in view.
 fn read_keys(radius: i32) -> Vec<SubChunkKey> {
-    let near = (0..4096)
-        .map(|index| SubChunkKey::new(0, index % 3 - 1, index / 9 % 3, index / 3 % 3 - 1));
+    let near =
+        (0..4096).map(|index| SubChunkKey::new(0, index % 3 - 1, index / 9 % 3, index / 3 % 3 - 1));
     let far = (-radius..=radius).flat_map(|x| {
         let span = half_span(radius, x);
         (-span..=span).map(move |z| SubChunkKey::new(0, x, 0, z))
