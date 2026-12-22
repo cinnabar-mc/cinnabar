@@ -47,7 +47,7 @@ use std::sync::Arc;
 use wgpu::{TextureFormat, TextureUsages};
 
 /// Bumped when translated output or the cache layout changes, invalidating cached data.
-const CACHE_VERSION: u32 = 3;
+const CACHE_VERSION: u32 = 4;
 
 /// The GPU pipeline of one program.
 pub(crate) enum ProgramPipeline {
