@@ -36,9 +36,10 @@ impl ReadyAppearances {
 impl ActorStore {
     /// Publishes bounded ready profiles, retaining old replacements until a tick.
     /// First appearances may publish without a tick; retained bytes have their own ceiling.
-    pub(crate) fn prepare_appearances(&mut self, tick: bool) {
+    /// Returns how many it published.
+    pub(crate) fn prepare_appearances(&mut self, tick: bool) -> usize {
         if !self.animation.has_skin_preparation() {
-            return;
+            return 0;
         }
         self.animation.begin_skin_preparation();
         let ready = &mut self.ready_appearances;
@@ -110,6 +111,7 @@ impl ActorStore {
             published += 1;
         }
         self.animation.submit_skin_preparation();
+        published
     }
 
     /// Tests explicitly await their own immutable job without assuming any wall-clock duration.

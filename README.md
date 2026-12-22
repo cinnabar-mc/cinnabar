@@ -80,9 +80,13 @@ rain, the selected shader pack and video export. Keyboard shortcuts:
 | V / Shift+V | Export a landscape / vertical MP4 at the current playback speed and camera mode |
 | H | Hide or show the interface, which never appears in exported video |
 
-A clip holds up to 30 seconds of camera movement and a nearby terrain snapshot from the moment
-it was saved, with base block artwork. Coordinates are relative, and chat, player names and
-other session data are excluded. Camera keyframes last for the current editing session.
+A clip holds up to 30 seconds of camera movement, you and up to 64 players within 64 blocks at
+a time, and a nearby terrain snapshot from the moment it was saved, with base block artwork.
+Players keep their skins, armor, held vanilla items and movement; the free and path cameras show
+your own body too. Mobs, cosmetics and server-pack models are left out, and clips saved before
+players were recorded still open without them. Coordinates are relative, and chat, player names,
+account IDs and other session data are excluded. Camera keyframes last for the current editing
+session.
 
 Export uses an FFmpeg with the `libx264` encoder on `PATH` and saves a silent 30 fps H.264 video
 in the `replays` directory, at 1280×720 or 720×1280. Export in free camera mode holds the

@@ -1,8 +1,12 @@
 mod encoder;
 
-use super::{Playback, ReplayCamera, SPEEDS, TerrainUpload, update_playback, upload_terrain};
+use super::{
+    Playback, ReplayCamera, SPEEDS, TerrainUpload, players::ReplayPlayers, update_playback,
+    upload_terrain,
+};
 use bevy::{
     camera::{NormalizedRenderTarget, RenderTarget},
+    ecs::system::SystemParam,
     prelude::{
         App, AppExit, Assets, ButtonInput, Commands, DetectChangesMut, Entity, Handle, Image,
         IntoScheduleConfigs, KeyCode, MessageReader, MessageWriter, On, Projection, Query, Res,
@@ -41,6 +45,23 @@ const CANCELLED: &str = "Video export cancelled";
 
 type ExportView<'w, 's> =
     Single<'w, 's, (&'static mut RenderTarget, &'static mut Projection), With<ReplayCamera>>;
+
+/// What the clip draws, which a video waits for before its first frame.
+#[derive(SystemParam)]
+struct ExportScene<'w> {
+    terrain: Res<'w, TerrainUpload>,
+    players: Option<Res<'w, ReplayPlayers>>,
+}
+
+impl ExportScene<'_> {
+    fn ready(&self) -> bool {
+        self.terrain.complete
+            && self
+                .players
+                .as_ref()
+                .is_none_or(|players| players.settled())
+    }
+}
 
 #[derive(Resource)]
 struct VideoExport {
@@ -131,8 +152,8 @@ fn advance(
     mut playback: ResMut<Playback>,
     (camera, mut images): (ExportView<'_, '_>, ResMut<Assets<Image>>),
     (input, time): (Res<ButtonInput<KeyCode>>, Res<Time<Real>>),
-    (terrain, queue, pipelines, shader): (
-        Res<TerrainUpload>,
+    (scene, queue, pipelines, shader): (
+        ExportScene,
         Res<ChunkRenderQueue>,
         Res<PipelineWarmupReadiness>,
         Option<Res<ShaderPackStatus>>,
@@ -182,7 +203,7 @@ fn advance(
         report(Err(reason), &mut playback, export.automatic, &mut exit);
         return;
     }
-    if !terrain.complete
+    if !scene.ready()
         || queue.pending_len() != 0
         || !pipelines.is_ready()
         || shader.as_deref().is_some_and(|status| {

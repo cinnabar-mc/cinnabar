@@ -59,7 +59,7 @@ mod runtime;
 pub mod seasonal_foliage;
 mod server_lang;
 mod session_entities;
-mod skin_geometry;
+pub mod skin_geometry;
 mod skybox;
 pub mod sound_bank;
 mod sound_events;

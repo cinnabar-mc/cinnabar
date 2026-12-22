@@ -1,6 +1,9 @@
 //! Prepares world resources after the first menu frame and installs them atomically.
 
-use super::*;
+use super::{
+    actor_art::{ActorArt, ActorArtSources},
+    *,
+};
 use bevy::{
     ecs::world::CommandQueue,
     prelude::{App, IntoScheduleConfigs, Last, Resource, World},
@@ -164,25 +167,25 @@ fn prepare(input: WorldInput, ui: WorldUi) -> Result<CommandQueue> {
     super::super::logging::loaded_assets(&assets);
     let entities = Arc::clone(assets.entities.runtime());
     let actor = actor.context("load exact entity-linked neutral actor artwork")?;
-    let artwork = crate::asset_bindings::actor_artwork(&actor, &entities);
     let default_skin =
         client_shell::player_skin::LocalPlayerSkin::generated_default("").standard_skin();
-    let hand_geometry = render_model::ViewmodelGeometry::from_runtime(&entities, &artwork);
     crate::runtime::network::install_vanilla_item_assets(&entities, &ui.icons);
-    let (equipment_runtime, artwork, geometries) =
-        client_presentation::presentation::equipment::EquipmentRuntime::build(
-            Arc::clone(&entities),
-            equipment.clone(),
-            Arc::clone(&ui.icons),
-            Some(Arc::clone(&assets.runtime)),
-            block_entities.clone(),
-            artwork,
-        );
-    let flame = particles
-        .as_deref()
-        .and_then(|assets| assets.texture(assets::ACTOR_FLAME_TEXTURE));
-    let (flames, artwork) =
-        client_presentation::actor_publication::WorldActorFlames::prepare(artwork, flame);
+    let ActorArt {
+        artwork,
+        viewmodel,
+        equipment: equipment_runtime,
+        flames,
+        scene: actors,
+        hands,
+    } = ActorArt::prepare(ActorArtSources {
+        actors: &actor,
+        entities: &entities,
+        equipment: equipment.clone(),
+        icons: Arc::clone(&ui.icons),
+        terrain: Arc::clone(&assets.runtime),
+        block_entities: block_entities.clone(),
+        particles: particles.as_deref(),
+    })?;
     let mut block_scene = crate::block_entities::block_entity_scene(block_entities.as_deref());
     block_scene.install_entity_assets(&entities);
     crate::runtime::network::block_entity_art::install_base(block_entities, &block_scene);
@@ -192,19 +195,6 @@ fn prepare(input: WorldInput, ui: WorldUi) -> Result<CommandQueue> {
             .prepare(&assets.runtime, &entities, equipment.as_deref())
     })
     .context("prepare native GUI model geometry and original texture pages")?;
-    let mut actors = render_scene::ActorRenderScene::with_runtime_entity_assets_and_equipment(
-        &entities,
-        &geometries,
-    )
-    .map_err(|error| anyhow::anyhow!("prepare actor geometry: {error:?}"))?;
-    actors.configure_artwork(artwork.clone());
-    if let Some(geometry) = flames.geometry() {
-        actors
-            .insert_geometry(geometry)
-            .map_err(|error| anyhow::anyhow!("prepare actor flames: {error:?}"))?;
-    }
-    let hands =
-        client_presentation::actor_publication::HandRigBuilder::from_runtime_assets(&entities)?;
     let collision = collision?;
     bevy::log::info!(
         "loaded {} authoritative collision records for local physics",
@@ -253,7 +243,7 @@ fn prepare(input: WorldInput, ui: WorldUi) -> Result<CommandQueue> {
         world.insert_resource(render_scene::ChunkTextureAssets::new(runtime));
         world.insert_resource(authored_texture_loading);
         world.insert_resource(render_scene::BlockEntitySceneResource(block_scene));
-        if let Some(geometry) = hand_geometry {
+        if let Some(geometry) = viewmodel {
             world.insert_resource(render_scene::ViewmodelGeometryResource(geometry));
         }
         if let Some(assets) = &particles {

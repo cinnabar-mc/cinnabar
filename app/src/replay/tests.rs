@@ -9,14 +9,22 @@ pub(super) fn sample(ms: u64, x: f32) -> Sample {
             rotation: Quat::IDENTITY,
             fov: 1.0 + x / 1000.0,
         },
+        eyes: None,
+        players: Vec::new(),
+    }
+}
+
+fn observe(recent: &mut RollingSamples, generation: (u64, u64), sample: Sample) {
+    if recent.advance(generation, sample.at) {
+        recent.samples.push_back(sample);
     }
 }
 
 #[test]
 fn a_saved_rolling_clip_reopens_with_local_terrain_and_seekable_camera() {
-    let mut buffer = RollingPoses::default();
-    for tick in 0..=350 {
-        buffer.observe((1, 0), sample(tick * 100, tick as f32));
+    let mut buffer = RollingSamples::default();
+    for tick in 0..=700 {
+        observe(&mut buffer, (1, 0), sample(tick * 50, tick as f32 / 2.0));
     }
     let origin = Vec3::X * 320.0;
     let key = SubChunkKey::new(0, -1, 0, 2);
@@ -24,7 +32,7 @@ fn a_saved_rolling_clip_reopens_with_local_terrain_and_seekable_camera() {
         carrier: [42; 32],
         sky_ticks: 100,
         weather: [0.5, 0.0],
-        samples: buffer.relative_samples(sample(35_000, 350.0), origin),
+        samples: buffer.relative_samples(&sample(35_000, 350.0), origin),
         sections: [(key, vec![[17; BLOCKS_PER_SUB_CHUNK]].into_boxed_slice())].into(),
     };
     let dir = tempfile::tempdir().unwrap();
@@ -38,11 +46,11 @@ fn a_saved_rolling_clip_reopens_with_local_terrain_and_seekable_camera() {
     assert_eq!(reopened.samples.len(), MAX_SAMPLES);
     assert_eq!(reopened.pose_at(Duration::ZERO).position.x, -270.0);
     assert_eq!(
-        reopened.pose_at(Duration::from_millis(50)).position.x,
-        -269.5
+        reopened.pose_at(Duration::from_millis(25)).position.x,
+        -269.75
     );
     assert_eq!(reopened.pose_at(WINDOW).position.x, 30.0);
-    for (at, fov) in [(0, 1.05), (50, 1.0505), (30_000, 1.35)] {
+    for (at, fov) in [(0, 1.05), (25, 1.05025), (30_000, 1.35)] {
         let pose = reopened.pose_at(Duration::from_millis(at));
         assert!((pose.fov - fov).abs() < 1e-5, "{} at {at}", pose.fov);
     }
@@ -56,11 +64,11 @@ fn a_saved_rolling_clip_reopens_with_local_terrain_and_seekable_camera() {
 
 #[test]
 fn a_new_terrain_generation_clears_the_previous_camera_history() {
-    let mut poses = RollingPoses::default();
-    poses.observe((5, 1), sample(1_000, 900.0));
-    poses.observe((5, 2), sample(2_000, 0.0));
-    poses.observe((5, 2), sample(2_050, 0.5));
-    let result = poses.relative_samples(sample(2_075, 0.75), Vec3::ZERO);
+    let mut recent = RollingSamples::default();
+    observe(&mut recent, (5, 1), sample(1_000, 900.0));
+    observe(&mut recent, (5, 2), sample(2_000, 0.0));
+    observe(&mut recent, (5, 2), sample(2_040, 0.5));
+    let result = recent.relative_samples(&sample(2_075, 0.75), Vec3::ZERO);
     assert_eq!(result.len(), 2);
     assert_eq!(result[0].pose.position.x, 0.0);
     assert_eq!(result[1].at, Duration::from_millis(75));

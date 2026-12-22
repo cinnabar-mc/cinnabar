@@ -99,7 +99,7 @@ impl Drop for Pack {
     }
 }
 
-fn entities() -> Arc<RuntimeEntityAssets> {
+pub(crate) fn entities() -> Arc<RuntimeEntityAssets> {
     let pack = Pack::new();
     let manifest = include_bytes!("../../../assets/vanilla-source.json");
     let compiled = pack_entity_compiler::compile_entity_assets(&pack.0, manifest).unwrap();
@@ -448,7 +448,7 @@ fn player_list_with(skin: u8, cape: Option<u8>, geometry: Option<(&str, &str)>) 
     }))
 }
 
-fn local_feed(main_hand: Option<&str>) -> LocalPlayerFeed {
+pub(crate) fn local_feed(main_hand: Option<&str>) -> LocalPlayerFeed {
     LocalPlayerFeed {
         game_mode: None,
         uuid: [5; 16],

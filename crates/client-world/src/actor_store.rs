@@ -17,6 +17,10 @@ pub use colliders::ActorCollisionBounds;
 pub use local_vehicle::{LocalVehicleFeed, VehicleRevision};
 pub use offered_use::{HandStack, UseEquipment, equipment_enchantments};
 mod death_visibility;
+mod recorded_players;
+pub use recorded_players::{
+    RECORDED_FLAG_MASK, RecordedEquipment, RecordedItem, RecordedPlayerTick,
+};
 mod local_presentation;
 mod local_vehicle;
 mod native_facts;

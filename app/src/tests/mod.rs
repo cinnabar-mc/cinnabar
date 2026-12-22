@@ -331,7 +331,7 @@ mod inventory_schedule;
 mod inventory_secondary_input;
 mod menu_scene;
 mod pack_entity_metadata;
-mod player_animation;
+pub(crate) mod player_animation;
 mod publication;
 mod publication_evidence;
 mod runtime_metrics;

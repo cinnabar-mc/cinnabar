@@ -1479,6 +1479,11 @@ literal = "minecraft:obsidian"
 reason = "The standalone guest example supplies a concrete named block for its retained frame."
 
 [[identifier_literal_exceptions]]
+path = "crates/assets/src/skin_geometry/anonymous.rs"
+literal = "rotation"
+reason = "Skin geometry JSON bone and cube field, not a block state property."
+
+[[identifier_literal_exceptions]]
 path = "crates/java-resource-pack/src/hud.rs"
 literal = "air"
 reason = "Java HUD sprite file name (gui/sprites/hud/air.png) translated into a Bedrock UI texture, not a block identifier."

@@ -5,7 +5,9 @@ use crate::entity::GEOMETRY_NO_HEAD_BOB_FIELD;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
+mod anonymous;
 mod bounds;
+pub use anonymous::anonymous_skin_geometry;
 pub use bounds::SkinGeometryBounds;
 
 use crate::{

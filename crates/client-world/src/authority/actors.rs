@@ -301,6 +301,18 @@ impl WorldAuthority {
         self.actors
             .sync_local_swing(self.local_player_runtime_id, progress);
     }
+    /// Publishes new and changed appearances whether or not time passes; true while any remain.
+    pub fn prepare_recorded_appearances(&mut self) -> bool {
+        self.actors.prepare_recorded_appearances()
+    }
+    /// Sets where the next interpolation tick leaves a recorded player, without easing.
+    pub fn feed_recorded_player(&mut self, runtime_id: u64, tick: &crate::RecordedPlayerTick) {
+        self.actors.feed_recorded_player(runtime_id, tick);
+    }
+    /// Dresses a recorded player; an item the registry does not name draws nothing.
+    pub fn dress_recorded_player(&mut self, runtime_id: u64, equipment: &crate::RecordedEquipment) {
+        self.actors.dress_recorded_player(runtime_id, equipment);
+    }
     /// Drops the local player's Java equip progress to zero at its next tick.
     pub fn reset_local_java_equip(&mut self) {
         self.actors.reset_java_equip(self.local_player_runtime_id);

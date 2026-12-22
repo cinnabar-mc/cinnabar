@@ -77,6 +77,14 @@ impl ActorFrameState {
         self.motion_step
     }
 
+    /// Stages a frame between ticks for a caller that runs the stream's actor ticks itself.
+    pub fn stage_between_ticks(&mut self, partial_tick: f32) {
+        self.motion_step = Some(crate::actor_clock::ActorFrameStep {
+            ticks: 0,
+            partial_tick,
+        });
+    }
+
     /// Returns the resolved camera rotation and position captured for actor evaluation.
     pub fn sampling_camera(&self) -> Option<([f32; 2], [f32; 3])> {
         self.captured_sampling_camera

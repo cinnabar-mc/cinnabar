@@ -28,6 +28,7 @@ mod grip;
 mod map_tests;
 #[cfg(test)]
 mod presentation_tests;
+mod recorded;
 #[cfg(test)]
 mod shield_tests;
 mod visual;
