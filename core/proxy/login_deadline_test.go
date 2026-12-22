@@ -102,6 +102,7 @@ var (
 	scriptedSettings = &packet.NetworkSettings{CompressionThreshold: 1, CompressionAlgorithm: packet.FlateCompression.EncodeCompression()}
 	scriptedSuccess  = &packet.PlayStatus{Status: packet.PlayStatusLoginSuccess}
 	scriptedOffer    = &packet.ResourcePacksInfo{}
+	scriptedProbe    = &packet.NetworkStackLatency{Timestamp: 1, NeedsResponse: true}
 )
 
 // A server that goes silent during the login ends the join with a message saying so, counted from
@@ -118,6 +119,8 @@ func TestSilentServerEndsTheLogin(t *testing.T) {
 		{name: "never answers after a long trust prompt", connect: time.Hour, want: time.Hour + loginAnswerLimit},
 		{name: "silent after network settings", answers: []scriptedAnswer{{wait: slow, pk: scriptedSettings}}, want: slow + loginAnswerLimit},
 		{name: "silent after login success", answers: []scriptedAnswer{{wait: slow, pk: scriptedSettings}, {wait: slow, pk: scriptedSuccess}}, want: 2*slow + packOfferLimit},
+		{name: "silent after latency probes before login success", answers: []scriptedAnswer{{wait: slow, pk: scriptedSettings}, {wait: slow, pk: scriptedProbe}, {wait: slow, pk: scriptedProbe}}, want: 3*slow + loginAnswerLimit},
+		{name: "silent after latency probes before the pack offer", answers: []scriptedAnswer{{wait: slow, pk: scriptedSettings}, {wait: slow, pk: scriptedSuccess}, {wait: packOfferLimit - time.Second, pk: scriptedProbe}, {wait: packOfferLimit - time.Second, pk: scriptedProbe}}, want: 2*slow + 2*(packOfferLimit-time.Second) + packOfferLimit},
 		{name: "offers packs only to a subclient", answers: []scriptedAnswer{{wait: slow, pk: scriptedSettings}, {wait: slow, pk: scriptedSuccess}, {wait: time.Second, pk: scriptedOffer, subClient: 1}}, want: 2*slow + packOfferLimit},
 	} {
 		t.Run(test.name, func(t *testing.T) {
