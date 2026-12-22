@@ -159,7 +159,8 @@ fn invalid_updates_are_consumed_without_overwriting_last_valid_authority() {
         (9, 1.0 + (-0.999_999_94_f32)),
     ] {
         let mut invalid = attribute(0.3, 0.1, None);
-        invalid.sprint_modifier = Some(factor);
+        invalid.set_sprint_modifier(Some(factor));
+        invalid.current = 0.3;
         assert!(!authority.apply(7, sequence, 0, invalid));
         assert_eq!(
             authority.current(),
@@ -263,6 +264,42 @@ fn speed_effect_before_the_first_attribute_uses_the_default_and_local_sprint() {
     assert_eq!(authority.current(), None);
 }
 
+/// Slowness slows the next tick at once and leaves an active Speed effect in place.
+#[test]
+fn slowness_changes_the_speed_without_waiting_for_an_attribute() {
+    use protocol::ActorEffectAction::{Add, Remove};
+    use protocol_ids::Effect::{Slowness, Speed};
+
+    let mut authority = LocalMovementSpeedAuthority::default();
+    authority.begin_session(7, 0);
+    let default = sim::DEFAULT_MOVEMENT_SPEED as f32;
+    let speed_ii = 1.0 + 2.0 * 0.2_f32;
+    let slowness_ii = 1.0 - 2.0 * 0.15_f32;
+    for (sequence, action, effect, expected) in [
+        (1, Add, Speed, default * speed_ii),
+        (2, Add, Slowness, default * speed_ii * slowness_ii),
+        (3, Remove, Speed, default * slowness_ii),
+        (4, Remove, Slowness, default),
+    ] {
+        authority.apply_effect(
+            7,
+            sequence,
+            protocol::ActorEffectEvent {
+                dimension: 0,
+                actor_runtime_id: 42,
+                action,
+                effect_id: effect.wire_value(),
+                amplifier: 1,
+                particles: false,
+                ambient: false,
+                duration_ticks: 600,
+                tick: 100,
+            },
+        );
+        assert_eq!(authority.current(), Some(f64::from(expected)));
+    }
+}
+
 /// Effect admission checks the actual sprint factor and retains the last safe state.
 #[test]
 fn speed_effect_rejects_an_unsafe_current_with_a_custom_sprint_factor() {
@@ -286,7 +323,7 @@ fn speed_effect_rejects_an_unsafe_current_with_a_custom_sprint_factor() {
     };
     authority.apply_effect(7, 2, event);
     assert_eq!(authority.current(), Some(current));
-    assert_eq!(authority.active_speed_effect, None);
+    assert_eq!(authority.active_effects, [None; 2]);
     assert!(!authority.apply(7, 2, 0, received));
 
     event.amplifier = 0;

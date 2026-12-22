@@ -1,4 +1,4 @@
-use client_world::MovementSpeedAttribute;
+use client_world::{MovementSpeedAttribute, SpeedEffect};
 
 /// Largest effective speed that stays inside the collision query extent.
 const MAX_SIMULABLE_MOVEMENT_SPEED: f64 = sim::MAX_COLLISION_QUERY_EXTENT / 4.0;
@@ -18,6 +18,7 @@ pub(crate) enum MovementSpeedUpdate {
     Attribute(MovementSpeedAttribute),
     Sprinting(bool),
     Effect {
+        effect: SpeedEffect,
         action: protocol::ActorEffectAction,
         amplifier: i32,
     },
@@ -32,7 +33,11 @@ impl MovementSpeedUpdate {
                 *speed = EffectiveMovementSpeed::authoritative(attribute, speed.sprinting());
             }
             Self::Sprinting(sprinting) => speed.adopt_server_sprinting(Some(sprinting)),
-            Self::Effect { action, amplifier } => {
+            Self::Effect {
+                effect,
+                action,
+                amplifier,
+            } => {
                 let sprinting = speed.sprinting();
                 let attribute = speed.attribute.get_or_insert_with(|| {
                     let mut attribute =
@@ -42,7 +47,7 @@ impl MovementSpeedUpdate {
                     }
                     attribute
                 });
-                attribute.apply_speed_effect(action, amplifier);
+                attribute.apply_speed_effect(effect, action, amplifier);
             }
         }
     }
@@ -75,7 +80,7 @@ impl EffectiveMovementSpeed {
             return;
         };
         if sprinting {
-            if attribute.sprint_modifier.is_none() {
+            if attribute.sprint_modifier().is_none() {
                 attribute.set_sprint_modifier(Some(sim::SPRINT_SPEED_MULTIPLIER as f32));
             }
         } else {
@@ -151,8 +156,9 @@ pub struct LocalMovementSpeedAuthority {
     reported_speed: EffectiveMovementSpeed,
     /// Unsupported attribute models leave reporting with the current actor attribute.
     report_from_actor: bool,
-    active_speed_effect: Option<i32>,
-    reported_active_speed_effect: Option<i32>,
+    /// Active amplifier of each [`SpeedEffect`].
+    active_effects: [Option<i32>; SpeedEffect::ALL.len()],
+    reported_active_effects: [Option<i32>; SpeedEffect::ALL.len()],
     /// Liquid speed attributes share the movement attribute's packet, so they order separately.
     last_liquid_sequence: Option<u64>,
     liquid: LiquidMovementSpeeds,
@@ -252,7 +258,7 @@ impl LocalMovementSpeedAuthority {
         if current.is_finite()
             && current >= 0.0
             && attribute
-                .sprint_modifier
+                .sprint_modifier()
                 .is_none_or(|factor| factor.is_finite() && factor > 0.0)
         {
             let attribute = attribute.succeeding(self.reported_speed.attribute);
@@ -261,7 +267,7 @@ impl LocalMovementSpeedAuthority {
             self.report_from_actor = false;
         }
         if !(0.0..=MAX_SIMULABLE_MOVEMENT_SPEED).contains(&current)
-            || attribute.sprint_modifier.is_some_and(|factor| {
+            || attribute.sprint_modifier().is_some_and(|factor| {
                 !factor.is_finite()
                     || factor <= 0.0
                     || !(0.0..=MAX_SIMULABLE_MOVEMENT_SPEED)
@@ -313,7 +319,7 @@ impl LocalMovementSpeedAuthority {
         }
     }
 
-    /// Applies arrival-ordered Speed effect packets to effective movement current.
+    /// Applies arrival-ordered Speed and Slowness packets to effective movement current.
     pub(crate) fn apply_effect(
         &mut self,
         session_id: u64,
@@ -326,27 +332,27 @@ impl LocalMovementSpeedAuthority {
         {
             return;
         }
-        if event.effect_id != protocol_ids::Effect::Speed.wire_value() {
+        let Some(effect) = SpeedEffect::from_effect_id(event.effect_id) else {
             return;
-        }
+        };
         self.last_sequence = Some(sequence);
         if let Some((action, active)) =
-            speed_effect_update(self.reported_active_speed_effect, event)
+            speed_effect_update(self.reported_active_effects[effect as usize], event)
         {
             let mut attribute = self.reported_speed.attribute_or_default();
-            attribute.apply_speed_effect(action, active.unwrap_or_default());
+            attribute.apply_speed_effect(effect, action, active.unwrap_or_default());
             if attribute.current.is_finite() {
                 self.reported_speed.attribute = Some(attribute);
-                self.reported_active_speed_effect = active;
+                self.reported_active_effects[effect as usize] = active;
             }
         }
-        let Some((action, active_speed_effect)) =
-            speed_effect_update(self.active_speed_effect, event)
+        let Some((action, active)) =
+            speed_effect_update(self.active_effects[effect as usize], event)
         else {
             return;
         };
         let mut attribute = self.speed.attribute_or_default();
-        attribute.apply_speed_effect(action, active_speed_effect.unwrap_or_default());
+        attribute.apply_speed_effect(effect, action, active.unwrap_or_default());
         if !(0.0..=MAX_SIMULABLE_MOVEMENT_SPEED).contains(&attribute.current) {
             super::diagnostics::note_skipped_authority("movement_speed", attribute.current);
             return;
@@ -361,10 +367,11 @@ impl LocalMovementSpeedAuthority {
         }
         self.speed.attribute = Some(attribute);
         self.pending_updates.push(MovementSpeedUpdate::Effect {
+            effect,
             action,
-            amplifier: active_speed_effect.unwrap_or_default(),
+            amplifier: active.unwrap_or_default(),
         });
-        self.active_speed_effect = active_speed_effect;
+        self.active_effects[effect as usize] = active;
     }
 
     /// Returns the attribute fixed-tick prediction must update with sprint edges.
