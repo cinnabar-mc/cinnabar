@@ -3,7 +3,7 @@ use std::sync::Arc;
 use hashbrown::HashMap;
 use thiserror::Error;
 
-use crate::{ChunkKey, SubChunkKey};
+use crate::{ChunkKey, LightCellChange, SUB_CHUNK_SIDE, SubChunkKey};
 
 #[cfg(test)]
 thread_local! {
@@ -409,6 +409,29 @@ impl SubChunkLight {
     pub fn with_generation(mut self, generation: u64) -> Self {
         self.generation = generation;
         self
+    }
+
+    /// This light with a relight's `changes` to the sub-chunk applied, owned by `generation`.
+    /// Channels no change touches keep sharing their packed bytes.
+    #[must_use]
+    pub fn with_changes(&self, changes: &[LightCellChange], generation: u64) -> Self {
+        let mut light = self.clone().with_generation(generation);
+        for change in changes {
+            let [x, y, z] = [change.position.x, change.position.y, change.position.z]
+                .map(|axis| axis.rem_euclid(SUB_CHUNK_SIDE as i32) as usize);
+            let index = (x << 8) | (z << 4) | y;
+            for (channel, value) in [
+                (&mut light.block, change.block),
+                (&mut light.sky, change.sky),
+            ] {
+                channel
+                    .set_without_collapse(index, value)
+                    .expect("solved levels are nibbles inside the sub-chunk");
+            }
+        }
+        light.block.collapse_if_uniform();
+        light.sky.collapse_if_uniform();
+        light
     }
 
     /// Reads one local coordinate from a channel.

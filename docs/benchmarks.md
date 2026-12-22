@@ -37,6 +37,9 @@ preflight line prints its p50, p99 and maximum. Eviction cases time only the ser
 position update that retires the trailing row. Cave cases time one full
 connectivity search from the surface and from a sealed pocket.
 
+`relight_costs` times the light work of one block edit in settled terrain, once from the
+cells it changed and once as a whole solve, and counts its allocations.
+
 ```sh
 cargo bench --locked -p world -p meshing -p chunk-pipeline --features chunk-pipeline/benchmark-support --bench flight_costs
 ```
