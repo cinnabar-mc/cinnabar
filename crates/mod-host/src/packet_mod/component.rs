@@ -1,12 +1,15 @@
 //! Packet mods built as components of the `packet-mod` world, called through generated bindings.
 
 use super::{
-    Direction, Guest, Outbound, PACKET_MOD_LOAD_DEADLINE, PACKET_MOD_TRANSFER_BYTES,
-    SessionIdentity, SessionPack, limits::PacketLimits, wasi,
+    Direction, Guest, Outbound, PACKET_MOD_LOAD_DEADLINE, PACKET_MOD_TRANSFER_BYTES, PacketLink,
+    SessionIdentity, SessionPack, limits::PacketLimits, link::PacketEnd, wasi,
 };
 use crate::{ModGrants, execution};
 use anyhow::{Context, Result};
-use std::time::Duration;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use wasmtime::{
     Engine, Store,
     component::{Component, Linker, ResourceTable},
@@ -20,18 +23,37 @@ pub(super) mod bindings {
             "../experience-sdk/wit/session",
             "../mod-api/wit",
         ],
-        world: "cinnabar:extension/packet-mod@0.1.0",
+        world: "cinnabar:extension/packet-handler@0.1.0",
         exports: { default: async },
         additional_derives: [PartialEq, Eq],
     });
 }
 
-/// Store data: the locked-down WASI context, its resources and the memory limiter.
+/// Store data: the locked-down WASI context, its resources, the memory limiter and the link to
+/// the component's ordinary instance.
 struct State {
     wasi: WasiCtx,
     table: ResourceTable,
     limits: PacketLimits,
     log: wasi::LogBudget,
+    link: PacketEnd,
+    started: Instant,
+}
+
+impl bindings::cinnabar::extension::packet_clock::Host for State {
+    fn elapsed_ms(&mut self) -> u64 {
+        super::elapsed_ms(self.started)
+    }
+}
+
+impl bindings::cinnabar::extension::packet_link::Host for State {
+    fn publish(&mut self, state: Vec<u8>) -> bool {
+        self.link.publish(state)
+    }
+
+    fn read(&mut self) -> Option<Vec<u8>> {
+        self.link.read()
+    }
 }
 
 impl WasiView for State {
@@ -46,28 +68,40 @@ impl WasiView for State {
 /// A compiled component linked against WASI preview 2 only with the `wasi` grant.
 #[derive(Clone)]
 pub(super) struct Program {
-    pre: bindings::PacketModPre<State>,
+    pre: bindings::PacketHandlerPre<State>,
 }
 
 impl Program {
     /// Compiles the component, checks its imports and exports, and reports its native image size.
+    /// A component with ordinary callbacks imports what only its ordinary instance may use, so
+    /// those imports link here but trap.
     pub(super) fn new(engine: &Engine, bytes: &[u8], grants: &ModGrants) -> Result<(Self, usize)> {
         let component = Component::new(engine, bytes).context("compile packet mod")?;
         let image = component.image_range();
         let image_bytes = image.end as usize - image.start as usize;
         let mut linker = Linker::new(engine);
+        if crate::source::Callbacks::of(bytes).ordinary {
+            // Real definitions below replace these traps.
+            linker.allow_shadowing(true);
+            linker.define_unknown_imports_as_traps(&component)?;
+        }
         if grants.wasi {
             wasmtime_wasi::p2::add_to_linker_async(&mut linker)?;
         }
+        super::link_imports(&mut linker)?;
         let pre = linker
             .instantiate_pre(&component)
             .context("link packet mod")?;
-        let pre = bindings::PacketModPre::new(pre).context("packet mod exports")?;
+        let pre = bindings::PacketHandlerPre::new(pre).context("packet mod exports")?;
         Ok((Self { pre }, image_bytes))
     }
 
     /// Instantiates the component; its start function runs under the load deadline.
-    pub(super) fn instantiate(&self, engine: &Engine) -> Result<Box<dyn Guest>> {
+    pub(super) fn instantiate(
+        &self,
+        engine: &Engine,
+        link: &Arc<PacketLink>,
+    ) -> Result<Box<dyn Guest>> {
         let log = wasi::LogBudget::default();
         let mut store = Store::new(
             engine,
@@ -76,6 +110,8 @@ impl Program {
                 table: ResourceTable::new(),
                 limits: PacketLimits::default(),
                 log,
+                link: PacketEnd::open(link),
+                started: Instant::now(),
             },
         );
         store.limiter(|state| &mut state.limits);
@@ -93,7 +129,7 @@ impl Program {
 
 struct ComponentGuest {
     store: Store<State>,
-    bindings: bindings::PacketMod,
+    bindings: bindings::PacketHandler,
     deadline: wasi::CallDeadline,
 }
 
@@ -133,6 +169,10 @@ impl Guest for ComponentGuest {
 
     fn stop(&mut self) -> Result<()> {
         self.deadline.run(self.bindings.call_stop(&mut self.store))
+    }
+
+    fn close_link(&mut self) {
+        self.store.data_mut().link.close();
     }
 
     fn peak_memory(&self) -> usize {

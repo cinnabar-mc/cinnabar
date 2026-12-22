@@ -208,7 +208,7 @@ grants! {
     /// Allows sound handlers that observe and cancel local sound playback requests.
     #[permission("Sound filtering", false)]
     pub audio: bool,
-    /// Lets a trusted packet mod see and change every session packet, and add resource packs.
+    /// Lets a trusted mod see and change every session packet, and add resource packs.
     #[permission("Session packets", true, true)]
     pub packets: bool,
     /// Links WASI clocks, randomness and captured output into a packet mod, never files or network.

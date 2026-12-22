@@ -1,0 +1,270 @@
+//! Latest-value state shared by the ordinary and packet instances of one component. Each side
+//! swaps whole values under a short lock, so neither instance ever waits for the other's guest.
+
+use mod_api::MAX_PACKET_LINK_BYTES;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+/// The latest value one side published; the revision tells a reader whether it is new.
+#[derive(Default)]
+struct Slot {
+    state: Arc<[u8]>,
+    revision: u64,
+}
+
+impl Slot {
+    fn replace(&mut self, state: Arc<[u8]>) {
+        self.state = state;
+        self.revision += 1;
+    }
+
+    /// Returns a value `seen` has not covered yet and marks it as read.
+    fn read(&self, seen: &mut u64) -> Option<Arc<[u8]>> {
+        (self.revision != *seen).then(|| {
+            *seen = self.revision;
+            Arc::clone(&self.state)
+        })
+    }
+}
+
+#[derive(Default)]
+struct Shared {
+    from_frame: Slot,
+    from_packets: Slot,
+    /// The packet instance that may publish; an older session's instance no longer can.
+    session: u64,
+}
+
+/// The exchange of one compiled program, shared by its ordinary guest and session instances.
+#[derive(Default)]
+pub struct PacketLink(Mutex<Shared>);
+
+impl PacketLink {
+    fn shared(&self) -> MutexGuard<'_, Shared> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The ordinary instance's side. Its output is staged until the running callback succeeds.
+#[derive(Clone, Default)]
+pub(crate) struct FrameEnd {
+    link: Option<Arc<PacketLink>>,
+    seen: u64,
+    pending: Option<Arc<[u8]>>,
+    /// The guest read a link that is gone, and has not been told yet.
+    ended: bool,
+}
+
+impl FrameEnd {
+    /// Joins `link`, reading its current value again unless it is already joined.
+    pub(crate) fn attach(&mut self, link: Option<Arc<PacketLink>>) {
+        let same = match (&self.link, &link) {
+            (Some(old), Some(new)) => Arc::ptr_eq(old, new),
+            (old, new) => old.is_none() && new.is_none(),
+        };
+        if !same {
+            *self = Self {
+                link,
+                ended: self.ended || self.seen != 0,
+                ..Self::default()
+            };
+        }
+    }
+
+    pub(crate) fn publish(&mut self, state: Vec<u8>) -> bool {
+        let accepted = self.link.is_some() && state.len() <= MAX_PACKET_LINK_BYTES;
+        if accepted {
+            self.pending = Some(state.into());
+        }
+        accepted
+    }
+
+    pub(crate) fn read(&mut self) -> Option<Vec<u8>> {
+        let ended = std::mem::take(&mut self.ended).then(Vec::new);
+        let link = self.link.as_ref();
+        let state = link.and_then(|link| link.shared().from_packets.read(&mut self.seen));
+        state.map(|state| state.to_vec()).or(ended)
+    }
+
+    /// Starts a fresh guest, which has read nothing yet.
+    pub(crate) fn restart_guest(&mut self) {
+        *self = Self {
+            link: self.link.take(),
+            ..Self::default()
+        };
+    }
+
+    pub(crate) fn rollback(&mut self) {
+        self.pending = None;
+    }
+
+    /// Takes a suspended callback's reads and output, unless the link changed meanwhile.
+    pub(crate) fn accept(&mut self, transaction: Self) {
+        if let (Some(current), Some(link)) = (&self.link, &transaction.link)
+            && Arc::ptr_eq(current, link)
+        {
+            *self = transaction;
+        }
+    }
+
+    pub(crate) fn commit(&mut self) {
+        if let (Some(link), Some(state)) = (&self.link, self.pending.take()) {
+            link.shared().from_frame.replace(state);
+        }
+    }
+}
+
+/// One session instance's side. Closing it leaves an empty value for the ordinary instance.
+pub(super) struct PacketEnd {
+    link: Arc<PacketLink>,
+    session: u64,
+    seen: u64,
+}
+
+impl PacketEnd {
+    /// Takes over the link from any earlier session.
+    pub(super) fn open(link: &Arc<PacketLink>) -> Self {
+        let mut shared = link.shared();
+        shared.session += 1;
+        shared.clear_packets();
+        let session = shared.session;
+        drop(shared);
+        Self {
+            link: Arc::clone(link),
+            session,
+            seen: 0,
+        }
+    }
+
+    pub(super) fn publish(&mut self, state: Vec<u8>) -> bool {
+        if state.len() > MAX_PACKET_LINK_BYTES {
+            return false;
+        }
+        let mut shared = self.link.shared();
+        let current = shared.session == self.session;
+        if current {
+            shared.from_packets.replace(state.into());
+        }
+        current
+    }
+
+    pub(super) fn read(&mut self) -> Option<Vec<u8>> {
+        let state = self.link.shared().from_frame.read(&mut self.seen);
+        state.map(|state| state.to_vec())
+    }
+
+    pub(super) fn close(&mut self) {
+        let mut shared = self.link.shared();
+        if shared.session == self.session {
+            shared.session += 1;
+            shared.clear_packets();
+        }
+    }
+}
+
+impl Shared {
+    fn clear_packets(&mut self) {
+        if !self.from_packets.state.is_empty() {
+            self.from_packets.replace(Arc::default());
+        }
+    }
+}
+
+impl Drop for PacketEnd {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(link: &Arc<PacketLink>) -> FrameEnd {
+        let mut end = FrameEnd::default();
+        end.attach(Some(Arc::clone(link)));
+        end
+    }
+
+    #[test]
+    fn a_reader_learns_that_its_link_is_gone() {
+        let link = Arc::default();
+        let (mut frame, mut packets) = (frame(&link), PacketEnd::open(&link));
+        assert!(packets.publish(vec![1]));
+        assert_eq!(frame.read(), Some(vec![1]));
+        frame.attach(None);
+        assert_eq!(frame.read(), Some(Vec::new()));
+        assert_eq!(frame.read(), None);
+        assert!(!frame.publish(vec![2]));
+    }
+
+    #[test]
+    fn each_side_reads_the_latest_value_once() {
+        let link = Arc::default();
+        let (mut frame, mut packets) = (frame(&link), PacketEnd::open(&link));
+        assert_eq!(packets.read(), None);
+        assert!(frame.publish(vec![1]));
+        assert_eq!(packets.read(), None, "output waits for the callback");
+        assert!(frame.publish(vec![2]));
+        frame.commit();
+        assert_eq!(packets.read(), Some(vec![2]));
+        assert_eq!(packets.read(), None);
+        assert!(packets.publish(vec![3]));
+        assert_eq!(frame.read(), Some(vec![3]));
+        assert_eq!(frame.read(), None);
+        assert!(!frame.publish(vec![0; MAX_PACKET_LINK_BYTES + 1]));
+        assert!(!packets.publish(vec![0; MAX_PACKET_LINK_BYTES + 1]));
+    }
+
+    #[test]
+    fn failed_callbacks_publish_nothing() {
+        let link = Arc::default();
+        let (mut frame, mut packets) = (frame(&link), PacketEnd::open(&link));
+        assert!(frame.publish(vec![1]));
+        frame.rollback();
+        frame.commit();
+        assert_eq!(packets.read(), None);
+    }
+
+    #[test]
+    fn packet_state_ends_with_its_session_and_settings_reach_the_next_one() {
+        let link = Arc::default();
+        let (mut frame, mut old) = (frame(&link), PacketEnd::open(&link));
+        frame.publish(vec![7]);
+        frame.commit();
+        old.publish(vec![1]);
+        assert_eq!(frame.read(), Some(vec![1]));
+        let mut next = PacketEnd::open(&link);
+        assert_eq!(frame.read(), Some(Vec::new()));
+        assert!(!old.publish(vec![2]), "an ended session stays silent");
+        assert_eq!(next.read(), Some(vec![7]));
+        next.publish(vec![3]);
+        drop(old);
+        assert_eq!(
+            frame.read(),
+            Some(vec![3]),
+            "the live session keeps its state"
+        );
+        drop(next);
+        assert_eq!(frame.read(), Some(Vec::new()));
+        assert_eq!(frame.read(), None);
+    }
+
+    #[test]
+    fn a_detached_or_replaced_guest_starts_over() {
+        let link = Arc::default();
+        let mut packets = PacketEnd::open(&link);
+        packets.publish(vec![1]);
+        let mut frame = frame(&link);
+        assert_eq!(frame.read(), Some(vec![1]));
+        frame.restart_guest();
+        assert_eq!(frame.read(), Some(vec![1]));
+        let mut suspended = frame.clone();
+        suspended.publish(vec![4]);
+        frame.attach(None);
+        assert!(!frame.publish(vec![2]));
+        assert_eq!(frame.read(), Some(Vec::new()));
+        frame.accept(suspended);
+        frame.commit();
+        assert_eq!(packets.read(), None, "a detached guest cannot publish");
+    }
+}

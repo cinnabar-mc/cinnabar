@@ -1,9 +1,13 @@
 //! Source admission shared by mod imports, metadata reads and instance preparation.
 
-use crate::{MAX_COMPONENT_SOURCE_BYTES, ModGrants, ModHost, local_files, packet_mod};
+use crate::{
+    MAX_COMPONENT_SOURCE_BYTES, ModGrants, ModHost, local_files, packet_mod,
+    runtime::exports::FRAME,
+};
 use anyhow::{Result, ensure};
 use sha2::{Digest, Sha256};
 use std::{path::Path, time::Instant};
+use wasmparser::{Parser, Payload};
 
 /// The binary forms accepted by the library; core reactors run on the packet host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,7 +39,44 @@ impl SourceKind {
 enum ComponentKind {
     Frame,
     Packet,
+    /// Ordinary callbacks and packet callbacks in one component.
+    Both,
     Invalid,
+}
+
+/// The callbacks a component exports at its top level, read without compiling it.
+pub(crate) struct Callbacks {
+    pub(crate) ordinary: bool,
+    packets: bool,
+}
+
+impl Callbacks {
+    pub(crate) fn of(bytes: &[u8]) -> Self {
+        let mut callbacks = Self {
+            ordinary: false,
+            packets: false,
+        };
+        let mut depth = 0usize;
+        for payload in Parser::new(0).parse_all(bytes) {
+            match payload {
+                Ok(Payload::ModuleSection { .. } | Payload::ComponentSection { .. }) => depth += 1,
+                Ok(Payload::End(_)) => depth = depth.saturating_sub(1),
+                Ok(Payload::ComponentExportSection(exports)) if depth == 0 => {
+                    for export in exports.into_iter().flatten() {
+                        callbacks.ordinary |= export.name.0 == FRAME;
+                        callbacks.packets |= export.name.0 == "on-batch";
+                    }
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        callbacks
+    }
+
+    fn both(&self) -> bool {
+        self.ordinary && self.packets
+    }
 }
 
 /// Retains bounded admission facts to avoid recompiling unchanged registrations.
@@ -53,7 +94,13 @@ fn component_kind(bytes: &[u8]) -> ComponentKind {
     {
         return *kind;
     }
-    let kind = if validate_packet_source(bytes).is_ok() {
+    let kind = if Callbacks::of(bytes).both() {
+        if validate_source(bytes).is_ok() {
+            ComponentKind::Both
+        } else {
+            ComponentKind::Invalid
+        }
+    } else if validate_packet_source(bytes).is_ok() {
         ComponentKind::Packet
     } else if ModHost::validate_component(bytes).is_ok() {
         ComponentKind::Frame
@@ -73,7 +120,13 @@ pub fn is_packet_source(bytes: &[u8]) -> bool {
     SourceKind::of(bytes) == SourceKind::Packet || component_kind(bytes) == ComponentKind::Packet
 }
 
-/// Recognizes a valid frame component without executing its initialization or trusting grants.
+/// Whether the source handles session packets, alone or beside ordinary callbacks.
+pub fn handles_packets(bytes: &[u8]) -> bool {
+    is_packet_source(bytes) || component_kind(bytes) == ComponentKind::Both
+}
+
+/// Recognizes a valid frame component that has no packet callbacks, without executing its
+/// initialization or trusting grants.
 pub fn is_frame_source(bytes: &[u8]) -> bool {
     SourceKind::of(bytes) == SourceKind::Component && component_kind(bytes) == ComponentKind::Frame
 }
@@ -97,6 +150,10 @@ impl local_files::ObservationCache {
 /// Validates a source without running it; larger reactors use the packet host's ABI and cache.
 pub fn validate_source(bytes: &[u8]) -> Result<()> {
     check_size(bytes)?;
+    if Callbacks::of(bytes).both() {
+        ModHost::validate_component(bytes)?;
+        return validate_packet_source(bytes);
+    }
     match SourceKind::of(bytes) {
         SourceKind::Component => ModHost::validate_component(bytes).or_else(|component_error| {
             validate_packet_source(bytes).map_err(|packet_error| {

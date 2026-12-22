@@ -354,8 +354,9 @@ each kind, so an entities-only mod reads at least as many mobs as `read-mobs` ga
 ## Trusted packet mods
 
 `CINNABAR_PACKET_MOD` selects a packet mod on its own; the `packets` grant exposes
-session packets and pack insertion through the private core relay. A packet mod
-cannot share a registration with gameplay/package mod authority. Grant changes
+session packets and pack insertion through the private core relay. A component with
+ordinary callbacks too runs both under one registration; `CINNABAR_PACKET_MOD` runs
+only its packet callbacks. Grant changes
 revoke current authority; reload selects the next session's source. Optional
 `CINNABAR_PACKET_MOD_WASI=1` adds clocks, randomness and captured output, never
 files or network. See [packet WIT](https://github.com/cinnabar-mc/cinnabar/blob/main/crates/mod-api/wit/extension.wit) for callbacks.

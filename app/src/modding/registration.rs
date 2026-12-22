@@ -224,6 +224,9 @@ impl Candidate {
 
     /// Moves executable resources into the registration worker's retirement lane.
     fn retire(self, watcher: &Watcher) {
+        if let Some(program) = self.packet_part {
+            watcher.retire(Retired::Packet(program));
+        }
         match self.runtime {
             CandidateRuntime::Frame(prepared) => watcher.retire(prepared.host),
             CandidateRuntime::Packet(program) => watcher.retire(Retired::Packet(program)),

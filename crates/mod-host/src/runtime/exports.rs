@@ -16,7 +16,7 @@ type Index = Option<u32>;
 type Row = Option<(String, u32)>;
 type KeyParams = (String, Option<player_mod::GuestStack>, Row);
 const INIT: &str = "init";
-const FRAME: &str = "frame";
+pub(crate) const FRAME: &str = "frame";
 
 /// Defines the optional callback signatures once for admission and live instances.
 macro_rules! event_callbacks {

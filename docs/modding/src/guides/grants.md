@@ -56,7 +56,7 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 | `keys` | Keys | Delivering a package's declared keys |
 | `inventory` | Inventory requests | Offhand exchanges, creative takes and recipe fills |
 | `block_highlights` | Block highlights | A packet mod's full-block highlights in its render frame |
-| `packets` | Session packets | A packet mod relaying every session packet |
+| `packets` | Session packets | Reading, changing and dropping every session packet, in a packet mod or an ordinary mod's packet callbacks |
 | `wasi` | WASI runtime | WASI clocks, randomness and captured output for a packet mod; never files or network |
 
 The [facts](../reference/facts.md), [player-state](../reference/player-state.md) and other reference pages name the grant each function checks.

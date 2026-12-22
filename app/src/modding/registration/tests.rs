@@ -1070,3 +1070,115 @@ fn frame_permission_edits_reject_packet_only_authority() {
         }
     }
 }
+
+#[test]
+fn a_component_with_both_kinds_of_callbacks_keeps_its_session_when_a_join_replaces_its_guest() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut world, messages, _retiring) = world();
+    let path = root.path().join("both.wasm");
+    let bytes = wat::parse_str(include_str!(
+        "../../../../crates/mod-host/src/packet_mod/tests/both.wat"
+    ))
+    .unwrap();
+    fs::write(&path, bytes).unwrap();
+    let mut entry = Entry {
+        component: path.clone(),
+        enabled: true,
+        grants: mod_host::ModGrants {
+            packets: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let prepare = |world: &World, entry: &Entry| {
+        let mut snapshot = source_snapshot(entry.clone()).unwrap();
+        snapshot.drawing = world.get_resource::<ModRuntime>().and_then(|runtime| {
+            super::super::admission::DrawingContext::capture(runtime.hosts.host(0))
+        });
+        change(Box::new(build_candidate(snapshot).unwrap()))
+    };
+    let frame = |world: &mut World| {
+        world.resource_scope(|world, mut runtime: Mut<ModRuntime>| {
+            world
+                .resource::<crate::modding::packets::PacketMods>()
+                .link_guests(&mut runtime.hosts);
+            let host = runtime.hosts.host_mut(0);
+            host.frame(false).unwrap();
+            host.label().map(str::to_owned)
+        })
+    };
+    let first = prepare(&world, &entry);
+    apply(&mut world, vec![entry.clone()], vec![first]);
+    let Message::Acknowledge {
+        installed,
+        statuses,
+        ..
+    } = messages.try_recv().unwrap()
+    else {
+        panic!("admission was not acknowledged")
+    };
+    assert_eq!(statuses[0].state, "loaded");
+    assert_eq!(installed.len(), 1);
+    let relay = world
+        .resource::<crate::modding::packets::PacketMods>()
+        .session_relay(false)
+        .unwrap();
+    let identity = protocol::session_wire::SessionIdentity {
+        display_name: "Steve".into(),
+        xuid: "1".into(),
+        uuid: "u".into(),
+    };
+    relay.start(&identity, "{}", &[1]);
+    assert_eq!(relay.inbound(b"a"), None);
+    assert_eq!(frame(&mut world).as_deref(), Some("a"));
+    assert_eq!(relay.inbound(b"b"), Some(b"settings".to_vec()));
+
+    world
+        .resource_mut::<ModRuntime>()
+        .hosts
+        .host_mut(0)
+        .bind_drawing_session(mod_api::drawing::DrawingSession {
+            connection: 1,
+            ..Default::default()
+        });
+    assert!(world.resource::<ModRuntime>().hosts.host(0).is_revoked());
+    let joined = prepare(&world, &entry);
+    apply(&mut world, vec![entry.clone()], vec![joined]);
+    assert_eq!(
+        frame(&mut world).as_deref(),
+        Some("b"),
+        "the new guest reads the running session's state"
+    );
+    assert_eq!(relay.inbound(b"c"), Some(b"settings".to_vec()));
+
+    entry.grants.packets = false;
+    let revoked = prepare(&world, &entry);
+    apply(&mut world, vec![entry.clone()], vec![revoked]);
+    assert_eq!(relay.inbound(b"d"), None);
+    assert!(world.resource::<ModRuntime>().hosts.host(0).is_active());
+    assert!(
+        world
+            .resource::<crate::modding::packets::PacketMods>()
+            .session_relay(false)
+            .is_none()
+    );
+}
+
+#[test]
+fn the_packets_permission_is_offered_to_components_that_handle_packets() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config");
+    let component = root.path().join("both.wasm");
+    let bytes = wat::parse_str(include_str!(
+        "../../../../crates/mod-host/src/packet_mod/tests/both.wat"
+    ))
+    .unwrap();
+    fs::write(&component, bytes).unwrap();
+    selection::select(&config, &component, true, "enable".into()).unwrap();
+    selection::grant_all(&config, &component, "grant".into()).unwrap();
+    let entry = selection::registered(&config).pop().unwrap().entry;
+    assert!(entry.grants.packets);
+    let candidate = build_candidate(source_snapshot(entry).unwrap()).unwrap();
+    assert!(candidate.packet_part.is_some());
+    assert!(candidate.frame_host().unwrap().grants().packets);
+}

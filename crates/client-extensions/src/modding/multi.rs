@@ -149,11 +149,17 @@ pub fn packet_mod_entry(mods: &[(ModSource, ModGrants)]) -> Option<PacketModSele
     selected
 }
 
+/// Whether an entry has no ordinary callbacks to load.
+fn packet_only(source: &ModSource) -> bool {
+    matches!(source, ModSource::Component(path)
+        if mod_host::read_source(path).is_ok_and(|bytes| mod_host::is_packet_source(&bytes)))
+}
+
 /// Loads valid entries in order and reports failures without discarding the other entries.
-/// Packet mods are left to the session's relay.
+/// Components with only packet callbacks are left to the session's relay.
 pub fn load_entries(mods: Vec<(ModSource, ModGrants)>) -> Vec<ModHost> {
     mods.into_iter()
-        .filter(|(_, grants)| !grants.packets)
+        .filter(|(source, grants)| !(grants.packets && packet_only(source)))
         .filter_map(|(source, grants)| {
             source
                 .load(grants)

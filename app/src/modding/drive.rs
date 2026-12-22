@@ -233,6 +233,9 @@ pub(super) fn drive_mod(
     for (owner, id) in presentation.take_mod_touch_taps() {
         extension.hosts.queue_touch_press(owner, &id);
     }
+    if let Some(packets) = packets.as_ref() {
+        packets.link_guests(&mut extension.hosts);
+    }
     drawing_policy::bind(&mut extension.hosts, &gameplay);
     anchors::reconcile(&mut extension.hosts, &gameplay);
     // Reconcile screen departures before frame callbacks retry deferred edits.

@@ -55,7 +55,7 @@ mod controls;
 mod drawing;
 #[cfg(test)]
 mod drawing_tests;
-mod exports;
+pub(crate) mod exports;
 #[path = "facts_host.rs"]
 mod facts_host;
 #[path = "gameplay.rs"]
@@ -69,6 +69,7 @@ mod item_use;
 mod loading;
 #[path = "masks.rs"]
 mod masks;
+mod packet_link;
 mod permissions;
 pub(crate) mod player_mod;
 #[path = "player_state.rs"]
@@ -137,6 +138,7 @@ pub(crate) struct State {
     events: player_mod::EventContext,
     touch: touch::TouchState,
     clock: Option<cinnabar::extension::clock::LocalTime>,
+    packet_link: crate::packet_mod::FrameEnd,
 }
 
 impl State {
@@ -192,6 +194,7 @@ impl State {
             events: Default::default(),
             touch: Default::default(),
             clock: None,
+            packet_link: Default::default(),
         }
     }
 }

@@ -1106,3 +1106,34 @@ fn native_editing_reaches_only_the_sampled_open_owner() {
     assert!(!editing_for(0, Some(0), false));
     assert!(!editing_for(0, None, true));
 }
+
+#[test]
+fn sets_load_the_ordinary_callbacks_of_a_component_that_also_handles_packets() {
+    let directory = tempfile::tempdir().unwrap();
+    let write = |name: &str, source: &str| {
+        let path = directory.path().join(name);
+        std::fs::write(&path, wat::parse_str(source).unwrap()).unwrap();
+        path
+    };
+    let both = write(
+        "both.wasm",
+        include_str!("../../../mod-host/src/packet_mod/tests/both.wat"),
+    );
+    let packets = write(
+        "packets.wasm",
+        &include_str!("../../../mod-host/src/packet_mod/tests/guest.wat")
+            .replace("$IMPORTS", "")
+            .replace("$START", ""),
+    );
+    let grants = ModGrants {
+        packets: true,
+        ..Default::default()
+    };
+    let entries: Vec<_> = [&both, &packets]
+        .map(|path| (ModSource::Component(path.clone()), grants.clone()))
+        .into();
+    assert_eq!(packet_mod_entry(&entries).unwrap().path, both);
+    let hosts = load_entries(entries);
+    assert_eq!(hosts.len(), 1);
+    assert_eq!(hosts[0].source(), &mod_host::Source::Component(both));
+}

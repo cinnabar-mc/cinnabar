@@ -17,6 +17,8 @@ struct Prepared {
     registration: RegisteredHost,
     program: Arc<CompiledPacketMod>,
     authorized: bool,
+    /// The program is part of a component whose ordinary guest the frame host owns and reports.
+    part: bool,
 }
 
 /// The registration owner's packet programs and the selected source used by joins.
@@ -137,11 +139,11 @@ impl PacketMods {
         }
     }
 
-    /// Whether this component remains admitted under its current grants.
+    /// Whether this packet-only component remains admitted under its current grants.
     pub(super) fn admitted(&self, path: &Path) -> bool {
         self.programs
             .get(path)
-            .is_some_and(|program| program.authorized)
+            .is_some_and(|program| program.authorized && !program.part)
     }
 
     /// Adds one immutable prepared source; the list's order chooses the source used by joins.
@@ -151,6 +153,39 @@ impl PacketMods {
         identity: [u8; 32],
         program: Arc<CompiledPacketMod>,
     ) -> Option<Arc<CompiledPacketMod>> {
+        self.insert(entry, identity, program, false)
+    }
+
+    /// Adds or removes the packet callbacks of a component whose ordinary guest is being replaced.
+    /// Joining a world replaces that guest too, so an unchanged source under unchanged grants keeps
+    /// its running program. Returns the program that is no longer needed.
+    fn publish_part(
+        &mut self,
+        entry: &Entry,
+        identity: [u8; 32],
+        program: Option<Arc<CompiledPacketMod>>,
+    ) -> Option<Arc<CompiledPacketMod>> {
+        let Some(program) = program else {
+            return self.remove(&entry.component);
+        };
+        let unchanged = self.programs.get(&entry.component).is_some_and(|current| {
+            current.part
+                && current.registration.entry.grants == entry.grants
+                && current.program.source_digest() == program.source_digest()
+        });
+        if unchanged {
+            return Some(program);
+        }
+        self.insert(entry.clone(), identity, program, true)
+    }
+
+    fn insert(
+        &mut self,
+        entry: Entry,
+        identity: [u8; 32],
+        program: Arc<CompiledPacketMod>,
+        part: bool,
+    ) -> Option<Arc<CompiledPacketMod>> {
         self.revision += 1;
         self.programs
             .insert(
@@ -159,6 +194,7 @@ impl PacketMods {
                     registration: RegisteredHost { entry, identity },
                     program,
                     authorized: true,
+                    part,
                 },
             )
             .map(|old| old.program)
@@ -269,11 +305,23 @@ impl PacketMods {
         removed
     }
 
-    /// Source identities join the watcher's existing acknowledgment protocol.
+    /// Offers every ordinary guest the exchange with its component's selected packet callbacks.
+    pub(super) fn link_guests(&self, hosts: &mut client_extensions::modding::multi::ModHosts) {
+        for host in hosts.iter_mut().filter(|host| host.grants().packets) {
+            let link = match host.source() {
+                mod_host::Source::Component(path) => self.loader.link(path),
+                mod_host::Source::Package(_) => None,
+            };
+            host.set_packet_link(link);
+        }
+    }
+
+    /// Source identities join the watcher's existing acknowledgment protocol. The frame host
+    /// reports components that also have ordinary callbacks.
     pub(super) fn identities(&self) -> impl Iterator<Item = (PathBuf, [u8; 32])> + '_ {
         self.programs
             .iter()
-            .filter(|(_, program)| program.authorized)
+            .filter(|(_, program)| program.authorized && !program.part)
             .map(|(path, program)| (path.clone(), program.registration.identity))
     }
 }
@@ -290,6 +338,24 @@ pub(super) fn publish(
         .resource_mut::<PacketMods>()
         .publish(entry, identity, program)
     {
+        world.resource::<Watcher>().retire(Retired::Packet(old));
+    }
+}
+
+/// Installs or removes the packet callbacks beside a component's ordinary guest.
+pub(super) fn publish_part(
+    world: &mut World,
+    entry: &Entry,
+    identity: [u8; 32],
+    program: Option<Arc<CompiledPacketMod>>,
+) {
+    if program.is_some() {
+        world.init_resource::<PacketMods>();
+    }
+    let retired = world
+        .get_resource_mut::<PacketMods>()
+        .and_then(|mut packets| packets.publish_part(entry, identity, program));
+    if let Some(old) = retired {
         world.resource::<Watcher>().retire(Retired::Packet(old));
     }
 }

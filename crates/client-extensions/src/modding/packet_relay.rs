@@ -3,11 +3,11 @@
 
 use mod_host::{
     ModGrants,
-    packet_mod::{CompiledPacketMod, Direction, PacketMod, SessionIdentity},
+    packet_mod::{CompiledPacketMod, Direction, PacketLink, PacketMod, SessionIdentity},
 };
 use protocol::{PacketRelay, RelayOutput, RelayPack};
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -183,6 +183,19 @@ impl PacketModLoader {
             }
         }
         true
+    }
+
+    /// The selected program's exchange with its ordinary guest, if `path` is its component.
+    pub fn link(&self, path: &Path) -> Option<Arc<PacketLink>> {
+        let state = self.state();
+        let selected = state
+            .selection
+            .as_ref()
+            .is_some_and(|selection| selection.path == path);
+        match &state.compiled {
+            Some(Ok(compiled)) if selected => Some(Arc::clone(compiled.link())),
+            _ => None,
+        }
     }
 
     /// Waits up to `wait` for the selected packet mod's compiled code.

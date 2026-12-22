@@ -69,6 +69,8 @@ pub const MAX_ENTITY_REACH_BLOCKS: f32 = 6.0;
 pub const MAX_PACKET_DELAY_MS: u32 = 1_000;
 /// Bounded serialized personal settings.
 pub const MAX_SETTINGS_BYTES: usize = 16 * 1024;
+/// State one publication through `packet-link` may carry.
+pub const MAX_PACKET_LINK_BYTES: usize = 64 * 1024;
 /// Inventory requests one player-mod callback may make.
 pub const MAX_INVENTORY_REQUESTS: usize = 4;
 /// Optional top-level component data containing one existing personal panel bundle.
@@ -218,18 +220,15 @@ pub mod handled_player_mod;
     clippy::too_many_arguments,
     reason = "wit-bindgen flattens the start identity into canonical ABI parameters"
 )]
-pub mod packet_mod {
-    wit_bindgen::generate!({
-        path: [
-            "../experience-sdk/wit/client/deps/server-experience",
-            "../experience-sdk/wit/session",
-            "wit",
-        ],
-        world: "cinnabar:extension/packet-mod@0.1.0",
-        pub_export_macro: true,
-        export_macro_name: "export_packet_mod",
-    });
-}
+pub mod packet_mod;
+
+/// The `packet-handler` world: the packet callbacks of a component that also exports an ordinary
+/// world. Export both from one guest.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "wit-bindgen flattens the start identity into canonical ABI parameters"
+)]
+pub mod packet_handler;
 
 mod observations;
 pub use observations::{

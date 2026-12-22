@@ -1316,6 +1316,38 @@ world packet-mod {
     export stop: func();
 }
 
+/// State shared by the two instances of a component that also handles session packets. The
+/// ordinary callbacks and the packet callbacks run in separate instances with separate memory:
+/// globals set by one are never visible to the other, and only bytes published here cross.
+/// Grants: `packets`.
+interface packet-link {
+    /// Replaces the state the other instance reads; unread earlier state is dropped. The
+    /// ordinary instance publishes when its callback succeeds, and its state stays for later
+    /// sessions, so `start` can read settings. False when the state exceeds 65536 bytes, when
+    /// this mod is not the one handling the session's packets, or after its session ended.
+    publish: func(state: list<u8>) -> bool;
+    /// The other instance's state if it changed since this instance last read it. The ordinary
+    /// instance reads an empty list once the session's packet handling ends.
+    read: func() -> option<list<u8>>;
+}
+
+/// A clock for timed work in packet callbacks, which cannot read the ordinary `clock`.
+/// Grants: `packets`.
+interface packet-clock {
+    /// Milliseconds since this instance started. It never goes back.
+    elapsed-ms: func() -> u64;
+}
+
+/// `packet-mod` for a component that also has ordinary callbacks. Export this world beside
+/// `extension` or `player-mod`; the host then runs the packet callbacks in their own instance
+/// for each session while the player grants `packets`, and the ordinary callbacks either way.
+/// Ordinary imports trap in the packet instance; only `packet-link` and `packet-clock` work there.
+world packet-handler {
+    include packet-mod;
+    import packet-link;
+    import packet-clock;
+}
+
 /// The optional event handlers. Each receives a context of the event's facts and changeable
 /// values and returns it; the host applies only the changeable values. Handlers run in load
 /// order, each receiving the previous handler's changes. They cannot call host imports and

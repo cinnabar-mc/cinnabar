@@ -294,7 +294,7 @@ pub(in crate::modding) fn permission(
             .ok_or("Unknown capability.")?;
         if enabled && descriptor.packet_only {
             let bytes = mod_host::read_source(component).map_err(|error| error.to_string())?;
-            if !mod_host::is_packet_source(&bytes) {
+            if !mod_host::handles_packets(&bytes) {
                 return Err("This permission requires a packet component.".into());
             }
         }
@@ -323,7 +323,7 @@ pub(in crate::modding) fn allow_requested(
     request_id: String,
 ) -> Result<(), String> {
     let bytes = mod_host::read_source(component).map_err(|error| error.to_string())?;
-    let packet = mod_host::is_packet_source(&bytes);
+    let packet = mod_host::handles_packets(&bytes);
     let mut requested = mod_host::declarations_snapshot(&bytes)
         .and_then(|declared| declared.requested)
         .map_err(|error| error.to_string())?
@@ -344,7 +344,7 @@ pub(in crate::modding) fn grant_all(
     request_id: String,
 ) -> Result<(), String> {
     let bytes = mod_host::read_source(component).map_err(|error| error.to_string())?;
-    let packet = mod_host::is_packet_source(&bytes);
+    let packet = mod_host::handles_packets(&bytes);
     let requested = mod_host::declarations_snapshot(&bytes)
         .and_then(|declared| declared.requested)
         .map_err(|error| error.to_string())?;
