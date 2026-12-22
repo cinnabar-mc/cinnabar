@@ -364,3 +364,53 @@ fn replacement_stays_behind_an_earlier_block_update() {
         [([4, 0, 9], SubChunkRequestResult::SuccessAllAir)]
     );
 }
+
+/// Splitting a reply by column cannot push the ordinary lane past its event quota.
+#[test]
+fn inline_reply_stays_whole_when_its_columns_exceed_the_ordinary_quota() {
+    let mut resolver = BlobCacheResolver::new(ClientBlobCache::default());
+    for _ in 0..protocol::MAX_CLIENT_BLOB_ORDINARY_READY_EVENTS - 1 {
+        resolver
+            .accept_world_event(column_update(40, 40), size_of::<BlockUpdateEvent>())
+            .unwrap();
+    }
+    let reply = WorldEvent::SubChunks(SubChunkBatchEvent {
+        dimension: 0,
+        entries: vec![
+            inline_entry([4, 0, 9], SubChunkResult::AllAir),
+            inline_entry([7, 0, 9], SubChunkResult::AllAir),
+        ],
+    });
+    resolver.accept_world_event(reply.clone(), 64).unwrap();
+    assert_eq!(
+        resolver.stats().ordinary_ready_events,
+        protocol::MAX_CLIENT_BLOB_ORDINARY_READY_EVENTS
+    );
+    let mut last = None;
+    while let Some(ready) = resolver.pop_ready() {
+        last = Some(ready);
+    }
+    assert!(matches!(last, Some(BlobCacheReady::WorldEvent(event)) if event == reply));
+}
+
+/// Every column of a cached reply needs its own transaction slot.
+#[test]
+fn cached_reply_is_refused_when_its_columns_exceed_the_transaction_bound() {
+    let mut resolver = BlobCacheResolver::new(ClientBlobCache::default());
+    for _ in 0..protocol::MAX_CLIENT_BLOB_PENDING_TRANSACTIONS - 1 {
+        resolver.accept_cached_packet(reply(&[])).unwrap();
+    }
+    let missing = |body: &[u8]| Terrain::Blob(client_blob_hash(body));
+    let mut status = resolver
+        .accept_cached_packet(reply(&[
+            ([4, 0, 9], missing(b"first column")),
+            ([7, 0, 9], missing(b"second column")),
+        ]))
+        .unwrap();
+    assert!(!status.accepted());
+    assert!(status.take_admission().is_none());
+    assert_eq!(
+        resolver.stats().retained_cached_transactions,
+        protocol::MAX_CLIENT_BLOB_PENDING_TRANSACTIONS - 1
+    );
+}

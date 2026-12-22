@@ -19,7 +19,7 @@ use self::{
         cached_sub_chunk_admission, chunk_recovery, pending_packet_recovery,
         unadmitted_packet_recovery,
     },
-    replacement::{answered_terrain, pending_blocks, split_event_by_column},
+    replacement::{answered_terrain, pending_blocks, split_batch_by_column},
 };
 
 // Every variant moves through the resolver queue by value; the enum is no larger than the
@@ -185,7 +185,7 @@ impl BlobCacheResolver {
         packet: Packet,
         accounted_bytes: usize,
     ) -> Result<(), BlobCacheError> {
-        self.accept_immediate(vec![ResolverReady::Packet(packet)], accounted_bytes)
+        self.accept_immediate(ResolverReady::Packet(packet), accounted_bytes)
     }
 
     /// Makes a normalized hash-free event ready independently of blob-cache pressure.
@@ -194,11 +194,7 @@ impl BlobCacheResolver {
         event: WorldEvent,
         accounted_bytes: usize,
     ) -> Result<(), BlobCacheError> {
-        let parts = split_event_by_column(event)
-            .into_iter()
-            .map(ResolverReady::WorldEvent)
-            .collect();
-        self.accept_immediate(parts, accounted_bytes)
+        self.accept_immediate(ResolverReady::WorldEvent(event), accounted_bytes)
     }
 
     pub(crate) fn accept_level_chunk_bytes(
@@ -208,15 +204,16 @@ impl BlobCacheResolver {
         accounted_bytes: usize,
     ) -> Result<(), BlobCacheError> {
         self.accept_immediate(
-            vec![ResolverReady::LevelChunkBytes(event, payload)],
+            ResolverReady::LevelChunkBytes(event, payload),
             accounted_bytes,
         )
     }
 
-    /// Admits the parts of one ordinary packet against the lane's quota as a single event.
+    /// Retains one ordinary item. A SubChunk reply gets one record per column while the lane has
+    /// room for all of them, and otherwise stays whole.
     fn accept_immediate(
         &mut self,
-        parts: Vec<ResolverReady>,
+        value: ResolverReady,
         accounted_bytes: usize,
     ) -> Result<(), BlobCacheError> {
         if !self.can_accept_ordinary(accounted_bytes)? {
@@ -228,7 +225,15 @@ impl BlobCacheResolver {
                 max_bytes: MAX_CLIENT_BLOB_ORDINARY_READY_BYTES,
             });
         }
-        let accounted_bytes = accounted_bytes.div_ceil(parts.len());
+        let columns = ready_value_columns(&value).len().max(1);
+        let part_bytes = accounted_bytes.div_ceil(columns);
+        let splits = self.can_accept_ordinary_parts(columns, part_bytes)?;
+        let (parts, accounted_bytes) = match value {
+            ResolverReady::WorldEvent(WorldEvent::SubChunks(batch)) if splits => {
+                (split_batch_by_column(batch), part_bytes)
+            }
+            value => (vec![value], accounted_bytes),
+        };
         for value in parts {
             let columns = ready_value_columns(&value);
             let sequence = self.take_ready_sequence()?;
@@ -310,13 +315,7 @@ impl BlobCacheResolver {
             return Ok(self.classify_status(&packet, recovery, false));
         }
         let columns = pending_packet_columns(&packet);
-        let transaction_pressure =
-            self.retained_cached_transaction_count() >= MAX_CLIENT_BLOB_PENDING_TRANSACTIONS;
-        let recovery_slot_pressure = self
-            .retained_recovery_slot_count()
-            .saturating_add(columns.len())
-            > MAX_CLIENT_BLOB_RECOVERY_READY_EVENTS;
-        let pressure = transaction_pressure || recovery_slot_pressure;
+        let pressure = !self.has_cached_room(columns.len());
         let mut pressure_recovery = None;
         if pressure {
             self.stats.cached_packet_transaction_pressure = self
@@ -327,12 +326,7 @@ impl BlobCacheResolver {
                 pressure_recovery = self.rotate_oldest_pending_transaction()?;
             }
         }
-        let pressure_remains = self.retained_cached_transaction_count()
-            >= MAX_CLIENT_BLOB_PENDING_TRANSACTIONS
-            || self
-                .retained_recovery_slot_count()
-                .saturating_add(columns.len())
-                > MAX_CLIENT_BLOB_RECOVERY_READY_EVENTS;
+        let pressure_remains = !self.has_cached_room(columns.len());
         let recovery_must_precede_admission = matches!(packet, PendingPacket::SubChunk(_));
         if pressure_recovery.is_some() && (pressure_remains || recovery_must_precede_admission) {
             self.stats.skipped_cached_packets = self.stats.skipped_cached_packets.saturating_add(1);
@@ -345,12 +339,8 @@ impl BlobCacheResolver {
             self.refresh_pending_accounting()?;
             return Ok(self.classify_status(&packet, Some(recovery), false));
         }
-        if self.retained_cached_transaction_count() >= MAX_CLIENT_BLOB_PENDING_TRANSACTIONS
+        if !self.has_cached_room(columns.len())
             || self.recovery_ready.len() >= MAX_CLIENT_BLOB_RECOVERY_READY_EVENTS
-            || self
-                .retained_recovery_slot_count()
-                .saturating_add(columns.len())
-                > MAX_CLIENT_BLOB_RECOVERY_READY_EVENTS
         {
             self.stats.skipped_cached_packets = self.stats.skipped_cached_packets.saturating_add(1);
             if !pressure {

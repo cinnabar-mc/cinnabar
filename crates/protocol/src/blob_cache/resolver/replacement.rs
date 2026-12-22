@@ -34,17 +34,13 @@ fn split_by_column(
         .collect()
 }
 
-/// Splits an inline SubChunk reply the same way; every other event stays whole.
-pub(super) fn split_event_by_column(event: WorldEvent) -> Vec<WorldEvent> {
-    let batch = match event {
-        WorldEvent::SubChunks(batch) => batch,
-        event => return vec![event],
-    };
+/// Splits an inline SubChunk reply the same way. A reply without entries stays whole.
+pub(super) fn split_batch_by_column(batch: SubChunkBatchEvent) -> Vec<ResolverReady> {
     let mut parts = Vec::<SubChunkBatchEvent>::new();
     let mut indices = HashMap::new();
     let dimension = batch.dimension;
     if batch.entries.is_empty() {
-        return vec![WorldEvent::SubChunks(batch)];
+        return vec![ResolverReady::WorldEvent(WorldEvent::SubChunks(batch))];
     }
     for entry in batch.entries {
         let column = (entry.position[0], entry.position[2]);
@@ -57,7 +53,10 @@ pub(super) fn split_event_by_column(event: WorldEvent) -> Vec<WorldEvent> {
         });
         parts[index].entries.push(entry);
     }
-    parts.into_iter().map(WorldEvent::SubChunks).collect()
+    parts
+        .into_iter()
+        .map(|part| ResolverReady::WorldEvent(WorldEvent::SubChunks(part)))
+        .collect()
 }
 
 /// Each slot a ready SubChunk reply names and whether the reply carries terrain for it.

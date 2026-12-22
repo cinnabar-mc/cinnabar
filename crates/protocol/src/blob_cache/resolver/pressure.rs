@@ -17,15 +17,33 @@ impl BlobCacheResolver {
         &self,
         accounted_bytes: usize,
     ) -> Result<bool, BlobCacheError> {
-        let retained_bytes = self
-            .retained_ordinary_bytes()?
-            .checked_add(accounted_bytes)
-            .and_then(|bytes| bytes.checked_add(size_of::<(u64, ImmediateReady)>()))
+        self.can_accept_ordinary_parts(1, accounted_bytes)
+    }
+
+    /// Whether the ordinary lane has room for `count` more items of `accounted_bytes` each.
+    pub(super) fn can_accept_ordinary_parts(
+        &self,
+        count: usize,
+        accounted_bytes: usize,
+    ) -> Result<bool, BlobCacheError> {
+        let retained_bytes = accounted_bytes
+            .checked_add(size_of::<(u64, ImmediateReady)>())
+            .and_then(|bytes| bytes.checked_mul(count))
+            .and_then(|bytes| bytes.checked_add(self.retained_ordinary_bytes().ok()?))
             .ok_or(BlobCacheError::ByteCountOverflow)?;
-        Ok(
-            self.immediate_ready.len() < MAX_CLIENT_BLOB_ORDINARY_READY_EVENTS
-                && retained_bytes <= MAX_CLIENT_BLOB_ORDINARY_READY_BYTES,
-        )
+        Ok(self.immediate_ready.len().saturating_add(count)
+            <= MAX_CLIENT_BLOB_ORDINARY_READY_EVENTS
+            && retained_bytes <= MAX_CLIENT_BLOB_ORDINARY_READY_BYTES)
+    }
+
+    /// Whether the cached lane can retain a reply as one transaction and one recovery slot per
+    /// column. A reply naming no column still takes a transaction.
+    pub(super) fn has_cached_room(&self, columns: usize) -> bool {
+        self.retained_cached_transaction_count()
+            .saturating_add(columns.max(1))
+            <= MAX_CLIENT_BLOB_PENDING_TRANSACTIONS
+            && self.retained_recovery_slot_count().saturating_add(columns)
+                <= MAX_CLIENT_BLOB_RECOVERY_READY_EVENTS
     }
 
     /// Abandons the cached transactions that block retained ordinary work. Cached work names one
