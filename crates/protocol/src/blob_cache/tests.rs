@@ -96,16 +96,12 @@ fn ready_subchunk_accounting_uses_retained_entry_capacity_and_payload_bytes() {
             .as_ref()
             .expect("fixture payload")
             .len();
-    let value = BlobCacheReady::Packet(crate::Packet::new(SubChunk {
-        cache_enabled: false,
+    let packet = PendingPacket::SubChunk(Box::new(SubChunk {
         sub_chunk_data: entries,
         ..Default::default()
     }));
 
-    assert_eq!(
-        ready_value_accounted_bytes(&ResolverReady::from(value)),
-        Ok(expected)
-    );
+    assert_eq!(packet.retained_bytes(), Ok(expected));
 }
 
 #[test]

@@ -176,17 +176,19 @@ impl BlobCacheResolver {
             .collect())
     }
 
-    /// Retains an admitted packet as one transaction per column. `status` already pinned each
-    /// hash once; parts sharing a hash add their own pins. Returns each part's sequence and
-    /// scheduler admission.
+    /// Retains an admitted packet as one transaction per column. `hashes` are the packet's
+    /// references in order, then without repeats. `status` already pinned each hash once; parts
+    /// sharing a hash add their own pins. Returns each part's sequence and scheduler admission.
     pub(super) fn retain_by_column(
         &mut self,
         packet: PendingPacket,
         columns: Vec<ColumnKey>,
+        hashes: (Vec<u64>, Vec<u64>),
         status: &BlobCacheStatus,
         raw_packet_bytes: Option<usize>,
     ) -> Result<Vec<(u64, Option<SubChunkReplyAdmissionEvent>)>, BlobCacheError> {
-        let raw_packet_bytes = raw_packet_bytes.filter(|_| columns.len() <= 1);
+        let mut whole_hashes = (columns.len() <= 1).then_some(hashes);
+        let raw_packet_bytes = raw_packet_bytes.filter(|_| whole_hashes.is_some());
         let mut unowned = status.missing().iter().copied().collect::<HashSet<_>>();
         let unresolved = unowned
             .iter()
@@ -196,14 +198,17 @@ impl BlobCacheResolver {
         let mut pinned = HashSet::new();
         let mut retained = Vec::new();
         for (packet, columns) in split_by_column(packet, columns) {
-            let hashes = packet.referenced_blob_hashes();
-            let unique_hashes = stable_unique(&hashes);
-            let repeated = unique_hashes
-                .iter()
-                .copied()
-                .filter(|hash| !pinned.insert(*hash))
-                .collect::<Vec<_>>();
-            self.cache.pin_again(&repeated);
+            let (hashes, unique_hashes) = whole_hashes.take().unwrap_or_else(|| {
+                let hashes = packet.referenced_blob_hashes();
+                let unique_hashes = stable_unique(&hashes);
+                let repeated = unique_hashes
+                    .iter()
+                    .copied()
+                    .filter(|hash| !pinned.insert(*hash))
+                    .collect::<Vec<_>>();
+                self.cache.pin_again(&repeated);
+                (hashes, unique_hashes)
+            });
             let owned_hashes = unique_hashes
                 .iter()
                 .copied()
@@ -218,7 +223,8 @@ impl BlobCacheResolver {
                         .and_then(|added| bytes.checked_add(added))
                 })
                 .ok_or(BlobCacheError::ByteCountOverflow)?;
-            let accounted_bytes = pending_packet_retained_bytes(&packet)?
+            let accounted_bytes = packet
+                .retained_bytes()?
                 .max(raw_packet_bytes.unwrap_or(0))
                 .checked_add(hash_bytes)
                 .ok_or(BlobCacheError::ByteCountOverflow)?;
@@ -303,6 +309,7 @@ impl BlobCacheResolver {
             .rev()
             .copied()
             .collect::<Vec<_>>();
+        let oldest = newest_first.last().copied();
         for sequence in newest_first {
             let Some(column) = self.pending[&sequence].columns.first().copied() else {
                 continue;
@@ -310,7 +317,8 @@ impl BlobCacheResolver {
             if let Some(terrain) = newer.get(&column) {
                 self.drop_slots(sequence, terrain)?;
             }
-            if self.resolved_pending.contains(&sequence)
+            if Some(sequence) != oldest
+                && self.resolved_pending.contains(&sequence)
                 && let PendingPacket::SubChunk(packet) = &self.pending[&sequence].packet
             {
                 newer.entry(column).or_default().extend(

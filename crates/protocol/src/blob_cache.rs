@@ -157,10 +157,6 @@ pub struct BlobCacheStats {
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum BlobCacheError {
-    #[error("cached LevelChunk hash count {actual} does not match expected {expected}")]
-    InvalidLevelChunkHashCount { actual: usize, expected: usize },
-    #[error("cached LevelChunk has invalid sub-chunk count {0}")]
-    InvalidLevelChunkCount(u32),
     #[error("packet is not a cached LevelChunk or SubChunk")]
     NotCachedPacket,
     #[error("cache miss response contains unsolicited hash {0:#018x}")]
@@ -528,52 +524,6 @@ struct TraceOrigins {
     current: crate::packet_tap::PacketOrigin,
     by_sequence: HashMap<u64, crate::packet_tap::PacketOrigin>,
     popped: crate::packet_tap::PacketOrigin,
-}
-
-fn ready_value_accounted_bytes(value: &ResolverReady) -> Result<usize, BlobCacheError> {
-    let ResolverReady::Packet(packet) = value else {
-        return Err(BlobCacheError::NotCachedPacket);
-    };
-    match &*packet.data {
-        packets::Packet::LevelChunk(packet) => {
-            // 1.26.40 writes the blob hashes unconditionally rather than
-            // nesting them behind an optional, so they are always accounted.
-            let hash_bytes = packet
-                .cache_metadata
-                .capacity()
-                .checked_mul(size_of::<u64>())
-                .ok_or(BlobCacheError::ByteCountOverflow)?;
-            size_of::<LevelChunk>()
-                .checked_add(packet.serialized_chunk_data.len())
-                .and_then(|bytes| bytes.checked_add(hash_bytes))
-                .ok_or(BlobCacheError::ByteCountOverflow)
-        }
-        packets::Packet::SubChunk(packet) => {
-            // Caching is now a packet-level flag plus a per-entry optional
-            // blob ID rather than two separate entry types, so an already
-            // resolved reply is one whose cache flag is clear.
-            if packet.cache_enabled {
-                return Err(BlobCacheError::NotCachedPacket);
-            }
-            let entries = &packet.sub_chunk_data;
-            entries
-                .capacity()
-                .checked_mul(size_of::<SubChunkData>())
-                .and_then(|bytes| bytes.checked_add(size_of::<SubChunk>()))
-                .and_then(|bytes| {
-                    entries.iter().try_fold(bytes, |total, entry| {
-                        total.checked_add(
-                            entry
-                                .serialized_sub_chunk
-                                .as_ref()
-                                .map_or(0, bytes::Bytes::len),
-                        )
-                    })
-                })
-                .ok_or(BlobCacheError::ByteCountOverflow)
-        }
-        _ => Err(BlobCacheError::NotCachedPacket),
-    }
 }
 
 /// Validates one insertion before changing cache metadata.

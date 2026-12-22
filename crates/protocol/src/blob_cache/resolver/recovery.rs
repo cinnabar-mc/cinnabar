@@ -1,22 +1,5 @@
 use super::*;
 
-pub(super) fn chunk_recovery(packet: &Packet) -> Option<ChunkResyncEvent> {
-    match &*packet.data {
-        packets::Packet::LevelChunk(packet) => Some(ChunkResyncEvent {
-            dimension: dimension_id(&packet.dimension_id),
-            x: packet.chunk_position.x.0,
-            z: packet.chunk_position.z.0,
-            requested_sub_chunks: None,
-            requested_sub_chunk_ys: None,
-        }),
-        // Cached SubChunk packets are responses to scheduler-owned requests. Discarding the
-        // response deliberately leaves that request outstanding, so its existing deadline and
-        // bounded retry path performs recovery without a duplicate full-column request.
-        packets::Packet::SubChunk(_) => None,
-        _ => None,
-    }
-}
-
 pub(super) fn unadmitted_packet_recovery(packet: &PendingPacket) -> Vec<ChunkResyncEvent> {
     match packet {
         PendingPacket::LevelChunk(packet) => vec![ChunkResyncEvent {
@@ -26,7 +9,9 @@ pub(super) fn unadmitted_packet_recovery(packet: &PendingPacket) -> Vec<ChunkRes
             requested_sub_chunks: None,
             requested_sub_chunk_ys: None,
         }],
-        // No admission reached the scheduler, so its existing deadline owns this retry.
+        // Cached SubChunk packets are responses to scheduler-owned requests. No admission reached
+        // the scheduler, so the request stays outstanding and its existing deadline and bounded
+        // retry path performs recovery without a duplicate full-column request.
         PendingPacket::SubChunk(_) => Vec::new(),
     }
 }

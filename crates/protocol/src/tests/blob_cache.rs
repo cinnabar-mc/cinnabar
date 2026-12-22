@@ -26,6 +26,8 @@ mod ordinary_pressure;
 mod outstanding_recovery;
 #[path = "blob_cache/replacements.rs"]
 mod replacements;
+#[path = "blob_cache/reply_ownership.rs"]
+mod reply_ownership;
 #[path = "blob_cache/resolver_lifecycle.rs"]
 mod resolver_lifecycle;
 
