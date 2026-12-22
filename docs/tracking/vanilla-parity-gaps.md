@@ -81,7 +81,7 @@ carrier's full-resolution cube faces (FOV 85°, 2°/s turn, 25±5° tilt follow 
 cube; the real values remain unresolved and need measurement).
 The Servers tab lists featured servers then gatherings with the vanilla info panel (description,
 news, screenshots, games; artwork up to 512 px, read-more toggles, selected-row highlight,
-RakNet player counts and ping icons with provisional 150/300 ms thresholds); Realms split
+NetherNet or RakNet player counts and ping icons with provisional 150/300 ms thresholds); Realms split
 owned/member with players and expiry; the start screen shows the profile gamertag and gamerpic
 (else the persona head), messaging tile art (first GIF frame), inbox badge, Realms invite
 count and the live-event button. OreUI screens that 26.30 shows by default are drawn with our code-drawn OreUI design system
