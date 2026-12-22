@@ -801,6 +801,11 @@ impl ItemUseRuntime {
                 .is_some_and(|selection| self.last_air_use == Some((frame.tick, selection.slot)))
     }
 
+    /// Wall-clock end of the delay the last air use put on the next action.
+    pub const fn rearm_millis(&self) -> Option<u64> {
+        self.rearm_millis
+    }
+
     /// The client's use rearm delay after an air use, which only a pulse skips.
     fn rearm_pending(&self, frame: &UseFrame, pulse: bool) -> bool {
         !pulse

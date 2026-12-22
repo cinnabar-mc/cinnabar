@@ -246,7 +246,10 @@ fn admit(
     // Only a fresh mining start waits; existing progress, aborts and held delay still advance.
     let input = if !frame.attack_held {
         DestroyInput::Released
-    } else if frame.allow_mining_start && !runtime.queue.pending() {
+    } else if frame.allow_mining_start
+        && !runtime.queue.pending()
+        && !runtime.delays_attack_at(frame.now_millis)
+    {
         DestroyInput::Held(frame.mining_target)
     } else {
         DestroyInput::Continue(frame.mining_target)

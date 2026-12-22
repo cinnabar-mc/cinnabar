@@ -3,9 +3,8 @@ use crate::{BatchSendError, mining::FrozenMiningSelection, movement::MiningEffec
 use protocol::{ActorUseAction, ActorUseRequest, PlayerGameMode, PlayerInputMode, SwingSource};
 use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
 
-/// Wall-clock time after an attack during which block use is suppressed. Needs
-/// independent measurement.
-const ATTACK_BUILD_BLOCK_MILLIS: u64 = 200;
+/// Wall-clock delay an attack puts on the next use, block destroy and leading swing.
+const ATTACK_DELAY_MILLIS: u64 = 200;
 
 #[cfg(test)]
 mod actor_pick_tests;
@@ -58,6 +57,8 @@ pub struct PressContext {
     pub selection: Option<FrozenMiningSelection>,
     pub swing_duration: i32,
     pub now_millis: u64,
+    /// Creative touch misses do not delay the next action.
+    pub creative: bool,
     /// Piercing components route actor/air attacks through the item transaction.
     pub item_attack: Option<ItemAttackPress>,
     /// The reached block when the game mode or held item refuses to start destroying it.
@@ -141,7 +142,8 @@ pub struct MeleeRuntime {
     attack_revision: u64,
     admitted_attack: Option<AdmittedActorAttack>,
     actor_in_front: bool,
-    last_attack_millis: Option<u64>,
+    action_delay_until: Option<u64>,
+    item_use_delay_until: Option<u64>,
     position_authority: Option<(SessionGeneration, PositionAuthorityGeneration)>,
     attack_cooldowns: Vec<(std::sync::Arc<str>, u64)>,
 }
@@ -185,9 +187,22 @@ impl MeleeRuntime {
 
     /// Whether a recent attack still suppresses block use.
     pub fn blocks_use_at(&self, now_millis: u64) -> bool {
-        self.last_attack_millis.is_some_and(|attack| {
-            now_millis >= attack && now_millis - attack < ATTACK_BUILD_BLOCK_MILLIS
-        })
+        self.action_delay_until
+            .is_some_and(|until| now_millis <= until)
+    }
+
+    /// Records the delay an air use puts on attacks.
+    pub fn observe_item_use_delay(&mut self, until: Option<u64>) {
+        self.item_use_delay_until = until;
+    }
+
+    /// Whether a recent attack or item use still holds off a leading swing and a new destroy.
+    pub(crate) fn delays_attack_at(&self, now_millis: u64) -> bool {
+        self.action_delay_until.max(self.item_use_delay_until) >= Some(now_millis)
+    }
+
+    fn delay_actions(&mut self, now_millis: u64) {
+        self.action_delay_until = Some(now_millis.saturating_add(ATTACK_DELAY_MILLIS));
     }
 
     /// Drops queued presses when the session or interaction identity changes.
@@ -197,6 +212,7 @@ impl MeleeRuntime {
             .is_some_and(|previous| previous.0 != authority.0)
         {
             self.attack_cooldowns.clear();
+            self.action_delay_until = None;
         }
         if self
             .position_authority
@@ -205,7 +221,6 @@ impl MeleeRuntime {
             self.queue.entries.clear();
             self.actor_in_front = false;
             self.admitted_attack = None;
-            self.last_attack_millis = None;
         }
         self.position_authority = Some(authority);
     }
@@ -327,7 +342,8 @@ impl MeleeRuntime {
         if self.queue.front_pending().is_none() {
             return outcome;
         }
-        if crosshair == Crosshair::Block {
+        let delayed = self.delays_attack_at(press.now_millis);
+        if crosshair == Crosshair::Block && !delayed {
             self.queue.entries.front_mut().unwrap().work = match press.refused_destroy {
                 Some(refused) => queue::Work::Refused {
                     tick: press.tick,
@@ -339,11 +355,13 @@ impl MeleeRuntime {
             self.queue.entries.pop_front();
         }
         let mut swing = |outcome: &mut MeleeOutcome, source| {
-            if swings.try_attack_swing(press.tick, press.swing_duration) {
+            let swung = swings.try_attack_swing(press.tick, press.swing_duration);
+            if swung {
                 outcome
                     .packets
                     .push(protocol::swing_arm_packet(press.local_runtime_id, source));
             }
+            swung
         };
         if let Some(attack) = press.item_attack.as_ref()
             && let Some(selection) = press.selection.as_ref()
@@ -377,14 +395,14 @@ impl MeleeRuntime {
                     ));
                 }
             }
-            self.last_attack_millis = Some(press.now_millis);
+            self.delay_actions(press.now_millis);
             return outcome;
         }
         match crosshair {
             Crosshair::Actor(hit) => {
-                self.last_attack_millis = Some(press.now_millis);
+                let leading = (!delayed).then(|| swing(&mut outcome, SwingSource::Attack));
+                self.delay_actions(press.now_millis);
                 let Some(selection) = press.selection.clone() else {
-                    swing(&mut outcome, SwingSource::Attack);
                     return outcome;
                 };
                 if let Ok(packet) = protocol::use_actor_packet(ActorUseRequest {
@@ -397,10 +415,24 @@ impl MeleeRuntime {
                 }) {
                     outcome.packets.push(packet);
                 }
-                swing(&mut outcome, SwingSource::Attack);
+                // A second swing before the same tick succeeds exactly when the first did.
+                match leading {
+                    Some(true) => outcome.packets.push(protocol::swing_arm_packet(
+                        press.local_runtime_id,
+                        SwingSource::Attack,
+                    )),
+                    Some(false) => {}
+                    None => {
+                        swing(&mut outcome, SwingSource::Attack);
+                    }
+                }
             }
+            // A held button starts the destroy once the delay ends.
+            Crosshair::Block if delayed => {}
             Crosshair::Block => match press.refused_destroy {
-                None => swing(&mut outcome, SwingSource::Mine),
+                None => {
+                    swing(&mut outcome, SwingSource::Mine);
+                }
                 // A refused start swings as an attack, reports a denial, and misses.
                 Some(refused) => {
                     swing(&mut outcome, SwingSource::Attack);
@@ -415,9 +447,13 @@ impl MeleeRuntime {
                 }
             },
             Crosshair::Miss => {
-                // Touch skips the early swing on a miss but still reports it.
+                // Touch skips the leading swing on a miss and delays the next action instead.
                 if press.input_mode != PlayerInputMode::Touch {
-                    swing(&mut outcome, SwingSource::Attack);
+                    if !delayed {
+                        swing(&mut outcome, SwingSource::Attack);
+                    }
+                } else if !press.creative {
+                    self.delay_actions(press.now_millis);
                 }
                 outcome.missed_swing = true;
             }

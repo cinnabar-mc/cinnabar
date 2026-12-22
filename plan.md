@@ -1711,7 +1711,11 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   range; the matched retail comparison of its boundary bands remains outstanding.
   Matched server-box packet acceptance remains incomplete.
   Desktop input retains every transition in a complete arrival batch, including
-  repeated attack taps. Held mining and placement follow the latest hand-action
+  repeated attack taps. An actor attack swings before and after its transaction. For 200 ms
+  after an attack, an air use or a Survival touch miss, presses drop the leading swing and
+  cannot start a destroy or a use. The missed swing vanilla reports for items on attack
+  cooldown and its held touch miss remain incomplete.
+  Held mining and placement follow the latest hand-action
   press; releasing a button does not resume an older held action. Item charging
   retains its separate use-button handling. Refused interaction admission and
   comparative combat animation/audio latency acceptance remain incomplete.

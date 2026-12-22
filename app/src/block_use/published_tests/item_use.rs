@@ -125,6 +125,7 @@ fn attack_and_throw_fixture(enabled: bool) -> (World, client_session::CapturedPa
             world.resource::<UiRuntimeResource>(),
         ),
         swing_duration: 6,
+        creative: false,
         item_attack: None,
         now_millis: 1_000,
     };

@@ -189,6 +189,7 @@ fn hotbar_publishes_shared_attack_cooldowns_and_expiry() {
             }),
             swing_duration: 20,
             now_millis: 0,
+            creative: false,
             item_attack: Some(gameplay::melee::ItemAttackPress {
                 direction: [0.0, 0.0, 1.0],
                 cooldown: Some(cooldown),

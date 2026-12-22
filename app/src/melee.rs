@@ -278,6 +278,7 @@ fn maintain_attacks(
         mut block_use,
     } = state;
     let now_millis = u64::try_from(context.time.elapsed().as_millis()).unwrap_or(u64::MAX);
+    runtime.observe_item_use_delay(item_use.rearm_millis());
     let mut attack = (|| {
         if context
             .input
@@ -330,6 +331,8 @@ fn maintain_attacks(
                         )
                     }),
                 now_millis,
+                creative: player.facts.player_game_mode()
+                    == Some(protocol::PlayerGameMode::Creative),
                 item_attack: item.filter(|timing| timing.piercing_weapon).map(|timing| {
                     gameplay::melee::ItemAttackPress {
                         direction: picked.direction,

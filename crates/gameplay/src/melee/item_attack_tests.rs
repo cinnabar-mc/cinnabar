@@ -21,6 +21,7 @@ fn press(tick: u64) -> PressContext {
         }),
         swing_duration: 19,
         now_millis: tick * 50,
+        creative: false,
         item_attack: Some(ItemAttackPress {
             direction: [0.0, 0.0, -1.0],
             cooldown: Some(protocol::ItemAttackCooldown {

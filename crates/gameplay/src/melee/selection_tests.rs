@@ -28,6 +28,7 @@ fn reject_block_press(
         local_runtime_id: 1,
         selection: None,
         swing_duration: actor_animation::ACTOR_SWING_TICKS,
+        creative: false,
         item_attack: None,
         now_millis: 1,
     };
@@ -222,6 +223,7 @@ fn a_fresh_block_press_expires_while_waiting_for_a_physics_tick() {
         local_runtime_id: 1,
         selection: None,
         swing_duration: actor_animation::ACTOR_SWING_TICKS,
+        creative: false,
         item_attack: None,
         now_millis: 1,
     };
@@ -434,6 +436,7 @@ fn press_at(sample: crate::movement::InteractionSample) -> PressContext {
                 .unwrap(),
         }),
         swing_duration: actor_animation::ACTOR_SWING_TICKS,
+        creative: false,
         item_attack: None,
         now_millis: 1,
     }
@@ -522,7 +525,7 @@ fn an_actor_attack_between_ticks_does_not_wait_for_the_next_tick() {
             Ok(())
         },
     );
-    assert_eq!(sent.len(), 2, "swing and attack leave together");
+    assert_eq!(sent.len(), 3, "swings and attack leave together");
     let mut movement = ticker_with_ticks(1);
     assert!(
         movement.between_ticks_sample().is_none(),

@@ -146,6 +146,8 @@ impl Harness {
         self.runtime
             .synchronize(self.movement.interaction_authority_identity());
         self.runtime.defer(self.now);
+        // The model orders the queue; the attack delay has its own tests.
+        self.runtime.action_delay_until = None;
         self.swings.sync_ticks(
             self.movement.interaction_authority_identity(),
             self.movement.completed_tick(),
@@ -175,6 +177,7 @@ impl Harness {
                     selection: Some(target.selection.clone()),
                     swing_duration: actor_animation::ACTOR_SWING_TICKS,
                     now_millis: self.now,
+                    creative: false,
                     item_attack: None,
                 },
             ))
