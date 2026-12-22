@@ -25,6 +25,8 @@ use world::{
 mod forest;
 #[path = "chunk_costs/liquids.rs"]
 mod liquids;
+#[path = "chunk_costs/models.rs"]
+mod models;
 
 #[cfg(feature = "benchmark-mimalloc")]
 #[global_allocator]
@@ -706,6 +708,7 @@ criterion_group!(
     meshing_streamed,
     meshing_hashed,
     meshing_overlays,
+    models::meshing_models,
     biome_records,
     liquids::meshing_liquids,
     forest::meshing_forest
