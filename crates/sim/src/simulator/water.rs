@@ -170,7 +170,8 @@ pub(super) fn climb_out(
 /// Water drag modifies each retained velocity after movement. Depth Strider
 /// adjusts the horizontal axes unless a dolphin boost speeds the swimmer;
 /// vertical retention remains the water default.
-pub(super) fn apply_drag(velocity: &mut Vec3, input: &MovementInput, depth_strider: f64) {
+pub(super) fn apply_drag(velocity: &mut Vec3, input: &MovementInput, on_ground: bool) {
+    let depth_strider = super::depth_strider_level(input.depth_strider, on_ground);
     let base = if input.sprinting {
         SPRINT_WATER_DRAG
     } else {
@@ -199,11 +200,19 @@ pub(super) fn sink(velocity_y: &mut f64) {
 
 /// Swimming pitch steering runs only without a held jump; a held jump ascends
 /// through the jump step instead.
-pub(super) fn steer(velocity_y: &mut f64, input: &MovementInput, attach_in_liquid: Option<bool>) {
+pub(super) fn steer(
+    velocity_y: &mut f64,
+    input: &MovementInput,
+    previous_rotation: Option<[f32; 2]>,
+    attach_in_liquid: Option<bool>,
+) {
     if input.jumping {
         return;
     }
     let pitch = input.pitch_degrees as f32;
+    let pitch = previous_rotation.map_or(pitch, |[previous, _]| {
+        super::travel::interpolated_degrees(previous, pitch)
+    });
     let target = minecraft_sin(f64::from(-pitch.to_radians())) as f32;
     // Ordinary upward steering requires the liquid material flag written by
     // the bounding-box input update, even if velocity was falling.

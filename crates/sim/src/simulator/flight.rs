@@ -64,6 +64,13 @@ pub(super) fn apply_vertical_control(
     velocity.y = f64::from(acceleration * speed + previous);
 }
 
+/// Gives a resting flyer the smallest upward request, which releases its ground contact.
+pub(super) fn lift_off(velocity: &mut Vec3, on_ground: bool) {
+    if on_ground && velocity.y == 0.0 {
+        velocity.y = f64::from(f32::from_bits(1));
+    }
+}
+
 /// Horizontal hover overrides the ordinary air friction. Native flight
 /// vertical drag runs separately and never multiplies by that override.
 pub(super) fn apply_drag(

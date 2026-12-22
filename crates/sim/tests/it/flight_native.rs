@@ -181,7 +181,7 @@ fn flight_ground_friction_uses_start_contact_and_native_support_probe() {
             true,
             flying(),
             0x3e51_a9fd,
-            true,
+            false,
         ),
         (
             "other ground hover",
@@ -194,7 +194,7 @@ fn flight_ground_friction_uses_start_contact_and_native_support_probe() {
                 ..flying()
             },
             0x3ed1_a9fd,
-            true,
+            false,
         ),
         (
             "moving on ground",
@@ -204,7 +204,7 @@ fn flight_ground_friction_uses_start_contact_and_native_support_probe() {
             true,
             moving,
             0x3f0b_c6a9,
-            true,
+            false,
         ),
         (
             "takeoff keeps starting friction",
@@ -240,7 +240,7 @@ fn flight_ground_friction_uses_start_contact_and_native_support_probe() {
             true,
             moving,
             0x3f64_4d02,
-            true,
+            false,
         ),
     ];
     for (name, height, surface_block_y, friction, grounded, input, expected, final_grounded) in
@@ -492,9 +492,9 @@ fn ability_flight_in_water_keeps_flight_controls_and_drag() {
     }
 }
 
-/// Ground survives only an exact-zero vertical request while collisions are enabled.
+/// A resting flyer requests the smallest upward move, so only a collision grounds flight.
 #[test]
-fn flight_retains_ground_only_for_exact_zero_vertical_request() {
+fn flight_leaves_the_ground_without_a_downward_collision() {
     for no_clip in [false, true] {
         for requested_y in [0.0, -0.0, f32::EPSILON / 2.0, -f32::EPSILON / 2.0] {
             let mut state = PlayerState::new(Vec3::new(0.5, 1.0, 0.5));
@@ -517,11 +517,15 @@ fn flight_retains_ground_only_for_exact_zero_vertical_request() {
                     },
                 )
                 .unwrap();
-            assert_eq!(state.requested_movement.y, f64::from(requested_y));
+            let lifted = if requested_y == 0.0 {
+                f32::from_bits(1)
+            } else {
+                requested_y
+            };
+            assert_eq!(state.requested_movement.y, f64::from(lifted));
             assert!(!result.collisions.y);
-            assert_eq!(
-                result.on_ground,
-                !no_clip && requested_y == 0.0,
+            assert!(
+                !result.on_ground,
                 "request {requested_y}, no_clip {no_clip}"
             );
         }

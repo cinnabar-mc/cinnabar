@@ -69,8 +69,7 @@ pub(super) fn tick_without_travel(
     super::inside::after_move(
         world,
         next.collision_box(next.hitbox_height(input)),
-        &mut next.velocity,
-        &mut next.fall_distance,
+        &mut next,
         &input,
         &mut sampled,
         &mut identity,
@@ -151,6 +150,7 @@ pub(super) fn tick_mode(
                 super::flight::horizontal_speed(&input),
             );
             super::flight::apply_vertical_control(&mut next.velocity, &input, controls.move_vector);
+            super::flight::lift_off(&mut next.velocity, grounded_at_start);
         }
         MovementMode::Swimming if in_water => {
             apply_relative_movement(
@@ -174,6 +174,7 @@ pub(super) fn tick_mode(
             super::water::steer(
                 &mut next.velocity.y,
                 &input,
+                next.previous_rotation,
                 attach.map(|sample| sample.value),
             );
         }
@@ -232,9 +233,15 @@ pub(super) fn tick_mode(
         motion.resolved.y,
     )?;
     next.movement = motion.resolved;
+    let impact_speed = retained_velocity.unwrap_or(pre_collision_velocity).y;
     next.velocity = retained_velocity.unwrap_or(motion.resolved);
-    if motion.stepped || motion.collisions.y {
+    if motion.stepped {
         next.velocity.y = 0.0;
+    }
+    if motion.collisions.y {
+        let surface =
+            super::inside::landing_surface(world, motion.support, &mut sampled, &mut identity)?;
+        next.velocity.y = super::inside::rebound(surface, impact_speed, input.sneaking);
     }
     if motion.collisions.x {
         next.velocity.x = 0.0;
@@ -259,11 +266,7 @@ pub(super) fn tick_mode(
             );
         }
         MovementMode::Swimming if in_water => {
-            super::water::apply_drag(
-                &mut next.velocity,
-                &input,
-                super::depth_strider_level(input.depth_strider, grounded_at_start),
-            );
+            super::water::apply_drag(&mut next.velocity, &input, next.on_ground);
             effects::apply_vertical(&mut next.velocity.y, input.effects, 0.0, 1.0);
         }
         MovementMode::Gliding => {}
@@ -303,8 +306,7 @@ pub(super) fn tick_mode(
     super::inside::after_move(
         world,
         motion.aabb,
-        &mut next.velocity,
-        &mut next.fall_distance,
+        &mut next,
         &input,
         &mut sampled,
         &mut identity,
@@ -350,7 +352,7 @@ fn wrap_degrees(degrees: f32) -> f32 {
 }
 
 /// The previous rotation advanced by the wrapped difference to the current one.
-fn interpolated_degrees(previous: f32, current: f32) -> f32 {
+pub(super) fn interpolated_degrees(previous: f32, current: f32) -> f32 {
     wrap_degrees(current - previous) + previous
 }
 

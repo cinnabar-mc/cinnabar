@@ -423,3 +423,70 @@ fn soul_sand_acceleration_reads_the_friction_probe_block() {
     let plain = tick(&Cells::floor(1.125), &mut on_plain, forward());
     assert_eq!(covered.movement, plain.movement);
 }
+
+#[test]
+fn a_swimmer_resting_on_slime_feels_its_damping() {
+    let rest = |response| {
+        let world = Cells::floor(1.0)
+            .with([0, 0, 0], facts(BlockPhysicsFlags::default(), response))
+            .with([0, 1, 0], water(SurfaceResponse::None));
+        let mut state = grounded(Vec3::new(0.5, 1.0, 0.5));
+        state.swim_pose_active = true;
+        state.swim_amount = 1.0;
+        state.velocity = Vec3::new(0.2, 0.0, 0.0);
+        let input = MovementInput {
+            mode: MovementMode::Swimming,
+            ..MovementInput::default()
+        };
+        tick(&world, &mut state, input);
+        state.velocity
+    };
+    let (damped, free) = (rest(SurfaceResponse::Slime), rest(SurfaceResponse::None));
+    assert_eq!(damped.y, free.y);
+    let factor = (damped.y as f32).abs() * 0.2 + 0.4;
+    assert_eq!(damped.x as f32, free.x as f32 * factor);
+}
+
+#[test]
+fn honey_contact_damps_velocity_before_the_floor_does() {
+    let honey = facts(BlockPhysicsFlags::default(), SurfaceResponse::Honey);
+    let plain = facts(BlockPhysicsFlags::default(), SurfaceResponse::None);
+    let sticky = Cells::floor(1.0)
+        .with([0, 0, 0], honey)
+        .with([0, 1, 0], honey);
+    let free = Cells::floor(1.0).with([0, 0, 0], plain);
+    for step in 1..100_u8 {
+        let run = |world: &Cells| {
+            let mut state = grounded(Vec3::new(0.5, 1.0, 0.5));
+            state.velocity.x = f64::from(f32::from(step) * 0.001);
+            tick(world, &mut state, MovementInput::default());
+            state.velocity
+        };
+        let (damped, free) = (run(&sticky), run(&free));
+        let floor = (free.y as f32).abs() * 0.2 + 0.4;
+        assert_eq!(damped.x as f32, free.x as f32 * 0.4 * floor, "step {step}");
+    }
+}
+
+#[test]
+fn weaving_eases_only_a_web_without_another_slowing_block() {
+    let web = slowing(BlockPhysicsFlags::COBWEB, 0.25, 0.05);
+    let bush = slowing(BlockPhysicsFlags::PASSABLE, 0.8, 0.75);
+    let snow = slowing(BlockPhysicsFlags::POWDER_SNOW, 0.9, 1.5);
+    let moved = |world: &Cells| {
+        let mut state = PlayerState::new(Vec3::new(0.5, 4.2, 0.5));
+        state.velocity = Vec3::new(0.4, -0.4, 0.4);
+        let mut input = MovementInput::default();
+        input.effects.weaving = true;
+        let movement = tick(world, &mut state, input).movement;
+        [movement.x as f32, movement.y as f32]
+    };
+    let webbed = || Cells::default().with([0, 4, 0], web);
+    assert_eq!(moved(&webbed()), [0.4_f32 * 0.5, -0.4_f32 * 0.25]);
+    for other in [bush, snow] {
+        assert_eq!(
+            moved(&webbed().with([0, 5, 0], other)),
+            [0.4_f32 * 0.25, -0.4_f32 * 0.05]
+        );
+    }
+}

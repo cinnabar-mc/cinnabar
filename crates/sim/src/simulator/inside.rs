@@ -2,7 +2,7 @@
 //! honey, and the post-move honey and bubble-column velocity changes.
 
 use crate::{
-    Aabb, BlockPhysicsFacts, BlockPhysicsFlags, CollisionWorld, SurfaceResponse, Vec3,
+    Aabb, BlockPhysicsFacts, BlockPhysicsFlags, CollisionWorld, PlayerState, SurfaceResponse, Vec3,
     WorldCollisionIdentity, WorldQueryError,
 };
 
@@ -15,6 +15,9 @@ const COBWEB: [f32; 3] = [0.25, 0.05, 0.25];
 const WEAVING_COBWEB: [f32; 3] = [0.5, 0.25, 0.5];
 /// Standing on slime or honey damps horizontal velocity below this vertical speed.
 const STAND_ON_MAX_VERTICAL: f32 = 0.1;
+/// Restitution ignores descents below the ordinary gravity step.
+const MIN_REBOUND_SPEED: f32 = 0.080_000_12;
+const BED_RESTITUTION: f32 = 0.75;
 const HONEY_HORIZONTAL: f32 = 0.4;
 const HONEY_MIN_VERTICAL: f32 = -0.12;
 /// Per-cell bubble-column impulse: (step, limit) at the surface, then inside the column.
@@ -31,18 +34,14 @@ pub(super) fn stuck_multiplier(
     if input.no_clip || (input.mode == MovementMode::Flying && input.creative_flight) {
         return None;
     }
-    let cobweb = sampled
-        .movement
-        .in_cobweb
-        .then_some(if input.effects.weaving {
-            WEAVING_COBWEB
-        } else {
-            COBWEB
-        });
-    match cobweb {
-        Some(cobweb) => Some(environment::merge_stuck(sampled.stuck, cobweb)),
-        None => sampled.stuck,
+    if !sampled.movement.in_cobweb {
+        return sampled.stuck;
     }
+    // Weaving eases a web alone, never one shared with powder snow or a berry bush.
+    if input.effects.weaving && sampled.stuck.is_none() {
+        return Some(WEAVING_COBWEB);
+    }
+    Some(environment::merge_stuck(sampled.stuck, COBWEB))
 }
 
 /// Scales the move request; the caller zeroes velocity once the move resolves.
@@ -52,8 +51,35 @@ pub(super) fn slow_request(velocity: &mut Vec3, multiplier: [f32; 3]) {
     velocity.z = f64::from(velocity.z as f32 * multiplier[2]);
 }
 
-/// Damps horizontal velocity on slime or honey after friction, unless sneaking.
-pub(super) fn stand_on(velocity: &mut Vec3, surface: SurfaceResponse, sneaking: bool) {
+/// The block a downward collision landed on.
+pub(super) fn landing_surface(
+    world: &impl CollisionWorld,
+    support: Option<[i32; 3]>,
+    sampled: &mut SampledEnvironment,
+    identity: &mut WorldCollisionIdentity,
+) -> Result<SurfaceResponse, WorldQueryError> {
+    let Some(block) = support else {
+        return Ok(SurfaceResponse::None);
+    };
+    let support = environment::sample_primary(world, block, &mut sampled.block_samples)?;
+    *identity = identity.merge(&support.identity)?;
+    Ok(support.value.surface_response)
+}
+
+/// Vertical velocity a collision at `impact_speed` leaves, before drag and gravity.
+pub(super) fn rebound(surface: SurfaceResponse, impact_speed: f64, sneaking: bool) -> f64 {
+    if sneaking || impact_speed as f32 > -MIN_REBOUND_SPEED {
+        return 0.0;
+    }
+    match surface {
+        SurfaceResponse::Slime => -impact_speed,
+        SurfaceResponse::Bed => f64::from(-BED_RESTITUTION * impact_speed as f32),
+        _ => 0.0,
+    }
+}
+
+/// Damps horizontal velocity on slime or honey, unless sneaking.
+fn stand_on(velocity: &mut Vec3, surface: SurfaceResponse, sneaking: bool) {
     let vertical = velocity.y as f32;
     if sneaking
         || vertical >= STAND_ON_MAX_VERTICAL
@@ -67,16 +93,17 @@ pub(super) fn stand_on(velocity: &mut Vec3, surface: SurfaceResponse, sneaking: 
 }
 
 /// Applies bubble-column then honey velocity changes for every cell the moved
-/// body is inside, in x, y, z cell order, merging fresh reads into `identity`.
+/// body is inside, in x, y, z cell order, then the damping of the block it stands
+/// on, merging fresh reads into `identity`.
 pub(super) fn after_move(
     world: &impl CollisionWorld,
     player: Aabb,
-    velocity: &mut Vec3,
-    fall_distance: &mut f32,
+    next: &mut PlayerState,
     input: &MovementInput,
     sampled: &mut SampledEnvironment,
     identity: &mut WorldCollisionIdentity,
 ) -> Result<(), WorldQueryError> {
+    let velocity = &mut next.velocity;
     let (low, high) = environment::inside_cells(player)?;
     let was_in_water = sampled.movement.in_water;
     let mut honey_cells = 0;
@@ -110,7 +137,7 @@ pub(super) fn after_move(
                 } else {
                     pushed.max(limit)
                 };
-                *fall_distance = 0.0;
+                next.fall_distance = 0.0;
             }
         }
     }
@@ -125,7 +152,12 @@ pub(super) fn after_move(
     // Honey's fall reset reads selected water, including contact reached during this move.
     let in_water = super::fall::selected_water(&sampled.movement) || sampled.entered_water;
     if sliding_on_honey && velocity.y < 0.0 && !in_water {
-        *fall_distance = 0.0;
+        next.fall_distance = 0.0;
+    }
+    if next.on_ground {
+        let below = environment::block_below(next.position)?;
+        let standing = primary(world, sampled, identity, below)?;
+        stand_on(velocity, standing.surface_response, input.sneaking);
     }
     Ok(())
 }

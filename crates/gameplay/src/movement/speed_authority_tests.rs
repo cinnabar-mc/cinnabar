@@ -310,19 +310,19 @@ fn liquid_speeds_order_independently_and_keep_omitted_values() {
     assert_eq!(authority.liquid().underwater, Some(0.05));
 }
 
-/// Liquid speeds beyond the sweep-safe bounds are skipped; the largest admitted
-/// speeds keep worst-case liquid travel inside every simulator query budget.
+/// Liquid speeds share the land bound, and the largest admitted ones keep worst-case
+/// liquid travel inside every simulator query budget.
 #[test]
 fn liquid_speed_admission_keeps_liquid_travel_simulable() {
     let mut authority = LocalMovementSpeedAuthority::default();
     authority.begin_session(1, 0);
     let skipped = authority
-        .apply_liquid(1, 1, 0, Some(30.0), Some(30.0))
+        .apply_liquid(1, 1, 0, Some(33.0), Some(33.0))
         .unwrap();
     assert_eq!((skipped.underwater, skipped.lava), (None, None));
     assert_eq!(authority.liquid(), super::LiquidMovementSpeeds::default());
-    let underwater = super::MAX_SIMULABLE_UNDERWATER_SPEED;
-    let lava = super::MAX_SIMULABLE_LAVA_SPEED;
+    let underwater = super::MAX_SIMULABLE_MOVEMENT_SPEED;
+    let lava = super::MAX_SIMULABLE_MOVEMENT_SPEED;
     let admitted = authority
         .apply_liquid(1, 2, 0, Some(underwater), Some(lava))
         .unwrap();

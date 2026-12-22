@@ -1,13 +1,7 @@
 use client_world::MovementSpeedAttribute;
-use sim::MAX_SAFE_LIQUID_VELOCITY;
 
 /// Largest effective speed that stays inside the collision query extent.
 const MAX_SIMULABLE_MOVEMENT_SPEED: f64 = sim::MAX_COLLISION_QUERY_EXTENT / 4.0;
-/// Sprint drag 0.9 settles water velocity at nine accelerations and a dolphin
-/// boost doubles them, with a tenth of headroom for liquid currents.
-pub(crate) const MAX_SIMULABLE_UNDERWATER_SPEED: f64 = MAX_SAFE_LIQUID_VELOCITY / 20.0;
-/// Lava's 0.5 drag settles at one acceleration, again with headroom for currents.
-pub(crate) const MAX_SIMULABLE_LAVA_SPEED: f64 = MAX_SAFE_LIQUID_VELOCITY / 1.1;
 
 /// Attribute current and the native sprint modifier currently installed on it.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
@@ -211,9 +205,9 @@ impl LocalMovementSpeedAuthority {
             return None;
         }
         self.last_liquid_sequence = Some(sequence);
-        let admitted = |name, value: Option<f64>, maximum: f64| {
+        let admitted = |name, value: Option<f64>| {
             value.filter(|current| {
-                let valid = (0.0..=maximum).contains(current);
+                let valid = (0.0..=MAX_SIMULABLE_MOVEMENT_SPEED).contains(current);
                 if !valid {
                     super::diagnostics::note_skipped_authority(name, *current);
                 }
@@ -221,12 +215,8 @@ impl LocalMovementSpeedAuthority {
             })
         };
         let update = LiquidMovementSpeeds {
-            underwater: admitted(
-                "underwater_movement",
-                underwater,
-                MAX_SIMULABLE_UNDERWATER_SPEED,
-            ),
-            lava: admitted("lava_movement", lava, MAX_SIMULABLE_LAVA_SPEED),
+            underwater: admitted("underwater_movement", underwater),
+            lava: admitted("lava_movement", lava),
         };
         self.liquid.underwater = update.underwater.or(self.liquid.underwater);
         self.liquid.lava = update.lava.or(self.liquid.lava);
