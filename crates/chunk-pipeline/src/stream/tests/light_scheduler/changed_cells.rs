@@ -46,6 +46,55 @@ fn relight_one(stream: &mut WorldStream, key: SubChunkKey, context: &str) -> boo
     seeded
 }
 
+/// Commits one block and the relight it asks for.
+fn set_block(stream: &mut WorldStream, key: SubChunkKey, [x, y, z]: [u8; 3], id: u32) {
+    let mutation = ChunkStore::prepare_sub_chunk_blocks(
+        key,
+        stream.authority.terrain().sub_chunk(key).as_deref(),
+        &[BlockUpdate::new(x, y, z, 0, id)],
+        stream.classifier.air_network_id(),
+    )
+    .unwrap();
+    stream.commit_block_mutations(vec![mutation]);
+}
+
+/// A section relit while its neighbour's light is stale leaves that light out, so an edit made
+/// before the neighbour lands unchanged must not relight only its own cell.
+#[test]
+fn an_edit_relights_the_whole_section_when_its_light_left_out_a_neighbour() {
+    let mut stream = lit_stream(1);
+    let [edited, source] = [0, 1].map(|x| SubChunkKey::new(1, x, 0, 0));
+    for key in [edited, source] {
+        stream
+            .authority
+            .commit_sub_chunk(key, uniform_sub_chunk(3))
+            .unwrap();
+        stream.resident.insert(key);
+    }
+    stream.mark_light_changed_sources([edited, source]);
+    set_block(&mut stream, source, [0, 7, 7], 1);
+    let settle = |stream: &mut WorldStream| {
+        while let Some(&key) = stream.lighting.jobs.pending.keys().min() {
+            relight_one(stream, key, "settling");
+        }
+    };
+    let beside_the_source = |stream: &WorldStream| {
+        let light = stream.lighting.store.light(edited).unwrap();
+        light.get(LightChannel::Block, 15, 7, 7)
+    };
+    settle(&mut stream);
+    assert_eq!(beside_the_source(&stream), Some(14));
+
+    stream.mark_light_dirty_exact(source);
+    stream.mark_light_dirty_exact(edited);
+    relight_one(&mut stream, edited, "without the source");
+    assert_eq!(beside_the_source(&stream), Some(0));
+    set_block(&mut stream, edited, [7, 7, 7], 2);
+    relight_one(&mut stream, source, "unchanged source");
+    settle(&mut stream);
+    assert_eq!(beside_the_source(&stream), Some(14));
+}
+
 /// Edits land while neighbours still wait for theirs, so light around an edited section is often
 /// stale, replaced or missing by the time it relights; whatever a relight keeps as its changed
 /// cells must still give what solving the whole section gives.
@@ -91,14 +140,7 @@ fn changed_cell_relights_match_whole_solves_while_neighbours_change() {
                 };
                 let [x, y, z] = [axis(), axis(), axis()];
                 let id = [0, 0, 0, 1, 2, 3][next(6) as usize];
-                let mutation = ChunkStore::prepare_sub_chunk_blocks(
-                    key,
-                    stream.authority.terrain().sub_chunk(key).as_deref(),
-                    &[BlockUpdate::new(x, y, z, 0, id)],
-                    stream.classifier.air_network_id(),
-                )
-                .unwrap();
-                stream.commit_block_mutations(vec![mutation]);
+                set_block(&mut stream, key, [x, y, z], id);
                 continue;
             }
             let mut ready = stream
