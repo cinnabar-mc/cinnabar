@@ -517,10 +517,19 @@ fn a_burning_body_is_tinted_without_its_armor_until_it_is_hit() {
                     data: 0,
                 }),
             );
+            let worn = if profile == CombatVisuals::Legacy112 {
+                pack_overlay_rgba8(BODY_OVERLAY)
+            } else {
+                0
+            };
             for partial_tick in [0.0, 1.0] {
                 assert_eq!(
-                    overlays(&stream, partial_tick)[1],
-                    pack_overlay_rgba8(INHERITED),
+                    overlays(&stream, partial_tick),
+                    [
+                        pack_overlay_rgba8(BODY_OVERLAY),
+                        pack_overlay_rgba8(INHERITED),
+                        worn
+                    ],
                     "hit, local={local}, profile={profile:?}, partial_tick={partial_tick}"
                 );
             }
