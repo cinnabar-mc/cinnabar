@@ -13,9 +13,9 @@ pub use output::LightSolveOutput;
 pub use scratch::LightSolverScratch;
 pub use solve::{solve_light, solve_light_with_scratch};
 pub use types::{
-    BlockPos, BoundaryLightSample, DimensionLightProfile, EmptyLight, LightBlockAccess,
-    LightBlockSample, LightBounds, LightProperties, LightReadAccess, LightSolveError,
-    LightSolveStats, SolverLimits,
+    BlockPos, BoundaryLightSample, BoundaryLightSection, DimensionLightProfile, EmptyLight,
+    LightBlockAccess, LightBlockSample, LightBounds, LightProperties, LightReadAccess,
+    LightSolveError, LightSolveStats, SolverLimits,
 };
 
 #[cfg(test)]
@@ -41,3 +41,6 @@ mod oracle_tests;
 
 #[cfg(test)]
 mod changes_tests;
+
+#[cfg(test)]
+mod halo_tests;

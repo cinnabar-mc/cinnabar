@@ -1,4 +1,5 @@
 mod air_fixed_point;
+mod boundary;
 mod diagnostics;
 mod dominance;
 mod edits;
