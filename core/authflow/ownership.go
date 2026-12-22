@@ -98,6 +98,7 @@ func Ownership(ctx context.Context, config OwnershipConfig) error {
 		}
 		return finish(signInFailure(err))
 	}
+	refreshErr = nil
 	token, err := source.Token()
 	if err != nil {
 		if ctx.Err() != nil {
