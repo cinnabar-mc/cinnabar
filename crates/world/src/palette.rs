@@ -360,6 +360,27 @@ impl PalettedStorage {
         Self::new(0, Vec::new(), vec![runtime_id])
     }
 
+    /// Repeats one value over every Y of each column, given in `x << 4 | z` order, with the
+    /// palette in first-appearance order and the narrowest index width.
+    pub(crate) fn from_columns(columns: &[u32; SUB_CHUNK_SIDE * SUB_CHUNK_SIDE]) -> Self {
+        let mut palette = Vec::new();
+        let indices = columns.map(|value| {
+            palette
+                .iter()
+                .position(|&known| known == value)
+                .unwrap_or_else(|| {
+                    palette.push(value);
+                    palette.len() - 1
+                })
+        });
+        let bits = bits_for_palette_len(palette.len());
+        let mut words = vec![0; word_count(bits)];
+        for linear in 0..BLOCKS_PER_SUB_CHUNK {
+            write_palette_index(&mut words, bits, linear, indices[linear / SUB_CHUNK_SIDE]);
+        }
+        Self::new(bits, words, palette)
+    }
+
     /// Patches stable physical slots and defers canonical repacking until words are observed.
     /// Noncanonical decoded input uses the preserved batch normalizer after its first real edit.
     pub(crate) fn apply_runtime_update(&mut self, linear: usize, runtime_id: u32) -> bool {
