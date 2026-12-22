@@ -56,7 +56,7 @@ const STEP_HEIGHT: f64 = 0.5625;
 pub const DEFAULT_MOVEMENT_SPEED: f64 = 0.1;
 const DEFAULT_AIR_SPEED: f64 = 0.02;
 /// Default `minecraft:underwater_movement` and `minecraft:lava_movement` value.
-const DEFAULT_LIQUID_MOVEMENT_SPEED: f64 = 0.02;
+pub const DEFAULT_LIQUID_MOVEMENT_SPEED: f64 = 0.02;
 /// Swimming with a dolphin boost doubles water travel speed.
 const DOLPHIN_SWIM_SPEED_MULTIPLIER: f32 = 2.0;
 // A boosted swimmer's speed scales by `level / 3 * 0.3 + 0.7` instead of Depth Strider's blend.
@@ -694,11 +694,11 @@ fn depth_strider_level(level: u8, grounded: bool) -> f64 {
 /// Reconstructs the attribute current from the simulator's pre-sprint input.
 /// Both land travel and Depth Strider read the same effective native speed.
 fn effective_movement_speed(input: &MovementInput) -> f32 {
-    let speed = input.movement_speed.unwrap_or(DEFAULT_MOVEMENT_SPEED) as f32;
+    let speed = input.movement_speed.unwrap_or(DEFAULT_MOVEMENT_SPEED);
     if input.sprinting {
-        speed * SPRINT_SPEED_MULTIPLIER as f32
+        (speed * f64::from(SPRINT_SPEED_MULTIPLIER as f32)) as f32
     } else {
-        speed
+        speed as f32
     }
 }
 

@@ -114,9 +114,10 @@ impl EffectiveMovementSpeed {
 }
 
 /// Removes the simulator sprint factor from an already effective attribute value.
+/// The quotient stays in f64 so the simulator's product rounds back to the same f32.
 fn prediction_speed(current: f64, sprinting: bool) -> f64 {
     if sprinting {
-        f64::from(current as f32 / sim::SPRINT_SPEED_MULTIPLIER as f32)
+        current / f64::from(sim::SPRINT_SPEED_MULTIPLIER as f32)
     } else {
         current
     }
@@ -130,7 +131,7 @@ pub(crate) fn preserve_effective_speed(input: &mut sim::MovementInput, previous_
     }
     if let Some(speed) = input.movement_speed {
         let current = if previous_sprinting {
-            f64::from(speed as f32 * sim::SPRINT_SPEED_MULTIPLIER as f32)
+            f64::from((speed * f64::from(sim::SPRINT_SPEED_MULTIPLIER as f32)) as f32)
         } else {
             speed
         };
@@ -205,18 +206,21 @@ impl LocalMovementSpeedAuthority {
             return None;
         }
         self.last_liquid_sequence = Some(sequence);
-        let admitted = |name, value: Option<f64>| {
-            value.filter(|current| {
-                let valid = (0.0..=MAX_SIMULABLE_MOVEMENT_SPEED).contains(current);
-                if !valid {
-                    super::diagnostics::note_skipped_authority(name, *current);
-                }
-                valid
-            })
+        let admitted = |name, value: Option<f64>, previous: Option<f64>| {
+            let previous = previous.unwrap_or(sim::DEFAULT_LIQUID_MOVEMENT_SPEED);
+            value
+                .filter(|current| {
+                    let valid = (0.0..=MAX_SIMULABLE_MOVEMENT_SPEED).contains(current);
+                    if !valid {
+                        super::diagnostics::note_skipped_authority(name, *current);
+                    }
+                    valid
+                })
+                .map(|current| f64::from(client_world::approach(previous as f32, current as f32)))
         };
         let update = LiquidMovementSpeeds {
-            underwater: admitted("underwater_movement", underwater),
-            lava: admitted("lava_movement", lava),
+            underwater: admitted("underwater_movement", underwater, self.liquid.underwater),
+            lava: admitted("lava_movement", lava, self.liquid.lava),
         };
         self.liquid.underwater = update.underwater.or(self.liquid.underwater);
         self.liquid.lava = update.lava.or(self.liquid.lava);
@@ -251,6 +255,7 @@ impl LocalMovementSpeedAuthority {
                 .sprint_modifier
                 .is_none_or(|factor| factor.is_finite() && factor > 0.0)
         {
+            let attribute = attribute.succeeding(self.reported_speed.attribute);
             self.reported_speed =
                 EffectiveMovementSpeed::authoritative(attribute, self.reported_speed.sprinting);
             self.report_from_actor = false;
@@ -266,6 +271,7 @@ impl LocalMovementSpeedAuthority {
             super::diagnostics::note_skipped_authority("movement_speed", current);
             return false;
         }
+        let attribute = attribute.succeeding(self.speed.attribute);
         for factor in [None, Some(sim::SPRINT_SPEED_MULTIPLIER as f32)] {
             let mut recalculated = attribute;
             recalculated.set_sprint_modifier(factor);

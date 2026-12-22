@@ -169,7 +169,12 @@ fn delayed_effective_speed_replays_only_sprint_edges_after_its_stamp() {
         .retime_movement_speed(101, attribute(f64::from(0.13_f32), 0.1, None))
         .unwrap();
     // Re-entry recalculates from packet default after the empty-modifier stop.
-    assert_eq!(speed.prediction_speed(), Some(f64::from(0.1_f32)));
+    assert_eq!(
+        speed.prediction_speed(),
+        Some(crate::test_support::pre_sprint_speed(
+            0.1 * sim::SPRINT_SPEED_MULTIPLIER as f32
+        ))
+    );
 }
 
 fn sprinting_input(sprinting: bool) -> MovementInput {

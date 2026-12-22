@@ -62,7 +62,7 @@ fn server_effective_sprint_without_modifiers_is_never_boosted_twice() {
     assert_eq!(authority.current(), Some(f64::from(0.13_f32)));
     assert_eq!(
         authority.prediction_speed(),
-        Some(f64::from(0.13_f32 / sim::SPRINT_SPEED_MULTIPLIER as f32))
+        Some(crate::test_support::pre_sprint_speed(0.13))
     );
 
     // The packet removed the local modifier: native sprint stop cannot remove it again.
@@ -90,17 +90,13 @@ fn sprint_restart_after_attribute_resend_does_not_compound_speed() {
 #[test]
 fn local_edges_preserve_custom_speed_and_remove_only_installed_modifier() {
     let mut authority = started(0.12);
-    let base = authority.current().unwrap() as f32;
     authority.set_sprinting(true);
-    let boosted = base * sim::SPRINT_SPEED_MULTIPLIER as f32;
+    let boosted = 0.12_f32 * sim::SPRINT_SPEED_MULTIPLIER as f32;
     assert_eq!(authority.current(), Some(f64::from(boosted)));
     authority.set_sprinting(true);
     assert_eq!(authority.current(), Some(f64::from(boosted)));
     authority.set_sprinting(false);
-    assert_eq!(
-        authority.current(),
-        Some(f64::from(boosted / sim::SPRINT_SPEED_MULTIPLIER as f32))
-    );
+    assert_eq!(authority.current(), Some(f64::from(0.12_f32)));
 
     authority.adopt_server_sprinting(Some(true));
     assert!(authority.apply(7, 2, 0, attribute(f64::from(0.18_f32), 0.12, Some(1.5))));
@@ -113,10 +109,16 @@ fn metadata_adopts_sprint_without_modifying_attribute() {
     let mut authority = started(0.12);
     authority.adopt_server_sprinting(Some(true));
     authority.set_sprinting(true);
-    assert_eq!(authority.current(), Some(f64::from(0.12_f32)));
+    assert_eq!(
+        authority.current(),
+        Some(crate::test_support::joined_speed(0.12))
+    );
     authority.adopt_server_sprinting(Some(false));
     authority.set_sprinting(false);
-    assert_eq!(authority.current(), Some(f64::from(0.12_f32)));
+    assert_eq!(
+        authority.current(),
+        Some(crate::test_support::joined_speed(0.12))
+    );
 }
 
 #[test]
@@ -144,7 +146,10 @@ fn invalid_updates_are_consumed_without_overwriting_last_valid_authority() {
     let mut authority = started(0.2);
     for (sequence, value) in [(2, f64::NAN), (3, f64::INFINITY), (4, -0.1), (5, 1.0e6)] {
         assert!(!authority.apply(7, sequence, 0, attribute(value, 0.1, None)));
-        assert_eq!(authority.current(), Some(f64::from(0.2_f32)));
+        assert_eq!(
+            authority.current(),
+            Some(crate::test_support::joined_speed(0.2))
+        );
     }
     assert!(!authority.apply(7, 5, 0, attribute(0.9, 0.9, None)));
     for (sequence, factor) in [
@@ -156,7 +161,10 @@ fn invalid_updates_are_consumed_without_overwriting_last_valid_authority() {
         let mut invalid = attribute(0.3, 0.1, None);
         invalid.sprint_modifier = Some(factor);
         assert!(!authority.apply(7, sequence, 0, invalid));
-        assert_eq!(authority.current(), Some(f64::from(0.2_f32)));
+        assert_eq!(
+            authority.current(),
+            Some(crate::test_support::joined_speed(0.2))
+        );
     }
 }
 
@@ -164,7 +172,7 @@ fn invalid_updates_are_consumed_without_overwriting_last_valid_authority() {
 fn processed_sprint_rewrites_keep_the_effective_attribute() {
     let mut input = sim::MovementInput {
         sprinting: true,
-        movement_speed: Some(f64::from(0.13_f32 / sim::SPRINT_SPEED_MULTIPLIER as f32)),
+        movement_speed: Some(crate::test_support::pre_sprint_speed(0.13)),
         ..sim::MovementInput::default()
     };
     input.sprinting = false;
@@ -174,7 +182,7 @@ fn processed_sprint_rewrites_keep_the_effective_attribute() {
     preserve_effective_speed(&mut input, false);
     assert_eq!(
         input.movement_speed,
-        Some(f64::from(0.13_f32 / sim::SPRINT_SPEED_MULTIPLIER as f32))
+        Some(crate::test_support::pre_sprint_speed(0.13))
     );
 }
 
@@ -293,13 +301,13 @@ fn liquid_speeds_order_independently_and_keep_omitted_values() {
     authority.begin_session(1, 0);
     assert!(authority.apply(1, 5, 0, attribute(0.1, 0.1, None)));
     let update = authority.apply_liquid(1, 5, 0, Some(0.05), None).unwrap();
-    assert_eq!(update.underwater, Some(0.05));
+    assert_eq!(update.underwater, Some(f64::from(0.05_f32)));
     authority.apply_liquid(1, 6, 0, None, Some(0.03)).unwrap();
     assert_eq!(
         authority.liquid(),
         super::LiquidMovementSpeeds {
-            underwater: Some(0.05),
-            lava: Some(0.03),
+            underwater: Some(f64::from(0.05_f32)),
+            lava: Some(f64::from(0.03_f32)),
         }
     );
     assert!(authority.apply_liquid(1, 6, 0, Some(0.2), None).is_none());
@@ -307,7 +315,7 @@ fn liquid_speeds_order_independently_and_keep_omitted_values() {
         .apply_liquid(1, 7, 0, Some(f64::NAN), None)
         .unwrap();
     assert_eq!(invalid.underwater, None);
-    assert_eq!(authority.liquid().underwater, Some(0.05));
+    assert_eq!(authority.liquid().underwater, Some(f64::from(0.05_f32)));
 }
 
 /// Liquid speeds share the land bound, and the largest admitted ones keep worst-case
@@ -404,7 +412,10 @@ fn liquid_speed_admission_keeps_liquid_travel_simulable() {
 fn sync_reported_speed_retains_large_attributes_and_local_sprint_edges() {
     let mut authority = started(0.1);
     assert!(!authority.apply(7, 2, 0, attribute(33.0, 33.0, None)));
-    assert_eq!(authority.current(), Some(f64::from(0.1_f32)));
+    assert_eq!(
+        authority.current(),
+        Some(crate::test_support::joined_speed(0.1))
+    );
     assert_eq!(authority.reported_current(), Some(33.0));
     authority.set_sprinting(true);
     assert_eq!(
@@ -414,7 +425,10 @@ fn sync_reported_speed_retains_large_attributes_and_local_sprint_edges() {
     authority.set_sprinting(false);
     assert_eq!(authority.reported_current(), Some(33.0));
     assert!(authority.apply(7, 3, 0, attribute(0.2, 0.2, None)));
-    assert_eq!(authority.reported_current(), authority.current());
+    assert_eq!(
+        authority.reported_current(),
+        Some(f64::from(client_world::approach(33.0, 0.2)))
+    );
 }
 
 /// Completed ticks and corrections update the reported modifier state together with prediction.

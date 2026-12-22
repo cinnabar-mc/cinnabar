@@ -130,6 +130,7 @@ impl CommittedGameplayState<'_> {
                     .speed
                     .apply(self.session_generation, sequence, dimension, attribute)
                 && self.movement.physics_is_authorized()
+                && let Some(attribute) = self.speed.attribute()
                 && let Some((edited, speed)) = self.physics.retime_movement_speed(tick, attribute)
             {
                 self.speed.adopt_recorded_speed(speed);

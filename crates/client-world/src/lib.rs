@@ -55,6 +55,7 @@ pub use authority::{
     COMMITTED_PARTICLE_CAPACITY, COMMITTED_UI_CAPACITY, CommittedAudioEvent, CommittedCameraEvent,
     CommittedControlEvent, CommittedParticleEvent, CommittedUiEvent, MapImage,
     MovementSpeedAttribute, PublisherViewGeometry, SignEditRequest, ViewCohort, WorldAuthority,
+    approach,
 };
 pub use protocol::ItemAttackTiming;
 

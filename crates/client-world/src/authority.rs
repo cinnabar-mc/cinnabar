@@ -83,7 +83,7 @@ pub use contracts::{
     CommittedUiEvent, PublisherViewGeometry, ViewCohort,
 };
 pub use map_data::MapImage;
-pub use movement_attribute::MovementSpeedAttribute;
+pub use movement_attribute::{MovementSpeedAttribute, approach};
 pub use sign_edit::SignEditRequest;
 
 static NEXT_BIOME_TINT_STREAM_ID: AtomicU64 = AtomicU64::new(1);
@@ -148,6 +148,8 @@ pub struct WorldAuthority {
     local_player_unique_id: i64,
     local_actor_position: Option<local_actor_move::LocalActorPosition>,
     local_movement_speed: Option<f64>,
+    /// Default the local player's next movement attribute replaces.
+    local_movement_default: f32,
     /// The bootstrap lifetime is zero; session setup already clears its consumers.
     published_local_actor_revision: u64,
     resolved_server_position: ResolvedServerPosition,
@@ -257,6 +259,7 @@ impl WorldAuthority {
             local_player_unique_id: bootstrap.local_player_unique_id,
             local_actor_position: None,
             local_movement_speed: None,
+            local_movement_default: movement_attribute::REGISTERED_MOVEMENT_SPEED,
             published_local_actor_revision: 0,
             resolved_server_position,
             latest_movement_correction_tick: None,

@@ -2,6 +2,9 @@ use protocol::ActorAttribute;
 
 const SPEED_EFFECT_STEP: f32 = 0.2;
 
+/// Default a player's movement attribute is registered with before the server sends one.
+pub(super) const REGISTERED_MOVEMENT_SPEED: f32 = 0.7;
+
 /// Effective movement current and the defaults needed to recalculate a sprint edge.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MovementSpeedAttribute {
@@ -15,6 +18,8 @@ pub struct MovementSpeedAttribute {
     min: f32,
     max: f32,
     other_modifiers: bool,
+    /// Received modifiers evaluated over the default they arrived on, when they change it.
+    installed: Option<f32>,
 }
 
 impl MovementSpeedAttribute {
@@ -29,6 +34,7 @@ impl MovementSpeedAttribute {
             min: 0.0,
             max: f32::MAX,
             other_modifiers: false,
+            installed: None,
         }
     }
 
@@ -92,7 +98,46 @@ impl MovementSpeedAttribute {
             min: attribute.min,
             max,
             other_modifiers: modifiers().next().is_some(),
+            installed: None,
         })
+    }
+
+    /// Reads an attribute received while the actor still holds `previous_default`.
+    pub(super) fn received(attribute: &ActorAttribute, previous_default: f32) -> Option<Self> {
+        let speed = Self::from_attribute(attribute)?;
+        let installed = modified(previous_default, attribute);
+        Some(Self {
+            installed: (installed != previous_default).then_some(installed),
+            ..speed
+        })
+    }
+
+    pub(super) const fn default(&self) -> f32 {
+        self.default
+    }
+
+    /// Lands on the received current by adding its distance from the value `previous` leaves.
+    ///
+    /// Vanilla never assigns the received value, so the sum's rounding stays in the speed
+    /// until a modifier edit recalculates it.
+    pub fn succeeding(self, previous: Option<Self>) -> Self {
+        let previous = previous.unwrap_or_else(|| Self::unmodified(REGISTERED_MOVEMENT_SPEED));
+        let computed = self.installed.unwrap_or(if previous.has_modifiers() {
+            previous.default
+        } else {
+            previous.current as f32
+        });
+        let current = approach(computed, self.current as f32);
+        Self {
+            current: f64::from(current.clamp(self.min, self.max)),
+            ..self
+        }
+    }
+
+    fn has_modifiers(&self) -> bool {
+        self.other_modifiers
+            || self.speed_effect_modifier.is_some()
+            || self.sprint_modifier.is_some()
     }
 
     /// Adds a finite positive sprint factor or removes it, recalculating from defaults on a change.
@@ -130,17 +175,32 @@ impl MovementSpeedAttribute {
         let computed = self.base
             * self.speed_effect_modifier.unwrap_or(1.0)
             * self.sprint_modifier.unwrap_or(1.0);
-        let current = if computed == self.default
-            && (self.other_modifiers
-                || self.speed_effect_modifier.is_some()
-                || self.sprint_modifier.is_some())
-        {
+        let current = if computed == self.default && self.has_modifiers() {
             self.current as f32
         } else {
             computed
         };
         self.current = f64::from(current.clamp(self.min, self.max));
     }
+}
+
+/// Moves an attribute to `target` by its difference, keeping the rounding of the sum.
+pub fn approach(current: f32, target: f32) -> f32 {
+    current + (target - current)
+}
+
+/// Evaluates an attribute's current-value modifiers over `default` in received order.
+fn modified(default: f32, attribute: &ActorAttribute) -> f32 {
+    let amounts = |operation| {
+        attribute
+            .modifiers
+            .iter()
+            .filter(move |modifier| modifier.operation == operation && modifier.operand == 2)
+            .map(|modifier| modifier.amount)
+    };
+    let added = amounts(0).fold(default, |value, amount| value + amount);
+    let scaled = amounts(1).fold(added, |value, amount| value + added * amount);
+    amounts(2).fold(scaled, |value, amount| value * (1.0 + amount))
 }
 
 /// Identifies the current-value movement modifier owned by the Speed effect.
@@ -229,6 +289,39 @@ mod tests {
             speed.set_sprint_modifier(None);
             assert_eq!(speed.current, f64::from(0.1_f32));
         }
+    }
+
+    #[test]
+    fn the_first_attribute_keeps_the_rounding_of_its_distance_from_the_registered_default() {
+        let received = packet(0.1, 0.1, &[]);
+        let join = MovementSpeedAttribute::received(&received, REGISTERED_MOVEMENT_SPEED)
+            .unwrap()
+            .succeeding(None);
+        assert_eq!((join.current as f32).to_bits(), 0x3dcc_ccd0);
+
+        let resent = MovementSpeedAttribute::received(&received, join.default())
+            .unwrap()
+            .succeeding(Some(join));
+        assert_eq!(resent.current, f64::from(0.1_f32));
+
+        let mut sprinted = join;
+        sprinted.set_sprint_modifier(Some(1.3));
+        sprinted.set_sprint_modifier(None);
+        assert_eq!(sprinted.current, f64::from(0.1_f32));
+    }
+
+    #[test]
+    fn received_modifiers_are_evaluated_over_the_default_they_arrive_on() {
+        let boosted = 0.1_f32 * 1.4;
+        let speed = MovementSpeedAttribute::received(
+            &packet(boosted, 0.1, &[modifier(0.4, 2, false)]),
+            REGISTERED_MOVEMENT_SPEED,
+        )
+        .unwrap()
+        .succeeding(None);
+        let computed = REGISTERED_MOVEMENT_SPEED * 1.4;
+        assert_eq!(speed.current, f64::from(computed + (boosted - computed)));
+        assert_ne!(speed.current, f64::from(boosted));
     }
 
     #[test]
