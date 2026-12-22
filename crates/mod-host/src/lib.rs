@@ -12,7 +12,7 @@ pub use declarations::{
     declarations_snapshot,
 };
 pub mod helper;
-pub use grants::{Capability, ModGrants};
+pub use grants::{Capability, ModGrants, saved_grants};
 mod action_filter;
 mod handlers;
 pub use runtime::cinnabar::extension::sound_handling::{Position as SoundPosition, SoundContext};

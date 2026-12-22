@@ -213,6 +213,20 @@ grants! {
     pub wasi: bool,
 }
 
+/// Grants earlier versions wrote into saved mod lists and this one no longer has.
+const RETIRED_GRANTS: [&str; 1] = ["packet_delay"];
+
+/// Reads one saved entry's grants, dropping retired names and still rejecting unknown ones.
+pub fn saved_grants<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<ModGrants, D::Error> {
+    let mut saved = <serde_json::Value as serde::Deserialize>::deserialize(deserializer)?;
+    if let Some(grants) = saved.as_object_mut() {
+        grants.retain(|name, _| !RETIRED_GRANTS.contains(&name.as_str()));
+    }
+    serde_json::from_value(saved).map_err(serde::de::Error::custom)
+}
+
 impl ModGrants {
     /// Whether retained authority includes any capability restricted to packet runtimes.
     pub fn has_packet_only(&self) -> bool {

@@ -69,7 +69,7 @@ struct SetEntry {
     component: Option<PathBuf>,
     #[serde(default)]
     package: Option<PathBuf>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "mod_host::saved_grants")]
     grants: ModGrants,
 }
 
