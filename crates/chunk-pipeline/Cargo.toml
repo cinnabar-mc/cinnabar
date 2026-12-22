@@ -63,6 +63,11 @@ harness = false
 required-features = ["benchmark-support"]
 
 [[bench]]
+name = "relight_costs"
+harness = false
+required-features = ["benchmark-support"]
+
+[[bench]]
 name = "retention_costs"
 harness = false
 required-features = ["benchmark-support"]

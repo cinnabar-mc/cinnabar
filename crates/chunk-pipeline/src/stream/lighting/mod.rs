@@ -1,6 +1,7 @@
 mod air_fixed_point;
 mod diagnostics;
 mod dominance;
+mod edits;
 pub(in crate::stream) mod equality;
 mod jobs;
 mod prefix;

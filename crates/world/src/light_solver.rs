@@ -7,7 +7,7 @@ mod scratch;
 mod solve;
 mod types;
 
-pub use changes::solve_light_changes_with_scratch;
+pub use changes::{LightCellChange, solve_light_changes_with_scratch};
 pub use full::solve_light_full_with_scratch;
 pub use output::LightSolveOutput;
 pub use scratch::LightSolverScratch;
@@ -26,7 +26,7 @@ use {
     cache::DensePositionSet,
     output::{MutableOutput, MutableOutputScratch},
     solve::{IncreaseEntry, NEIGHBOURS, seed_boundary_from_halo},
-    types::light_channel_index,
+    types::{light_channel_index, split_position},
 };
 
 #[cfg(test)]
