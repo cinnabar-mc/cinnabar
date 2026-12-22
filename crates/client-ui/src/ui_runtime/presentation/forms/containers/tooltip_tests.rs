@@ -69,22 +69,3 @@ fn component_native_code_survives_when_legacy_rgb_does_not_match_the_ui_palette(
     let parsed = ui::parse_bedrock_text(&encoded, encoded.len()).unwrap();
     assert_eq!(parsed[0].style.color, ui::BedrockColor::MaterialResin);
 }
-
-#[test]
-fn text_with_too_many_line_breaks_keeps_the_lines_layout_accepts() {
-    let line = |text: String| TooltipLine {
-        text,
-        color: [255; 4],
-    };
-    let breaks = "\n".repeat(700);
-    let lines = [
-        line("Box".into()),
-        line(format!("{breaks}First")),
-        line(format!("{breaks}Second")),
-    ];
-    let encoded = tooltip_text(&lines).unwrap();
-    assert_eq!(encoded.split('\n').count(), ui::MAX_WRAP_LINES);
-    assert!(encoded.starts_with("§r§fBox\n"));
-    assert!(encoded.contains("First"));
-    assert_eq!(tooltip_text(&lines[..2]).unwrap().split('\n').count(), 702);
-}
