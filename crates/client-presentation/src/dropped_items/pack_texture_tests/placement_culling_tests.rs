@@ -160,12 +160,9 @@ impl Client {
 /// Whether every uploaded vertex of `instance` lies beyond one clip plane of `view`.
 fn cannot_be_seen(
     view: &ActorCullView,
-    scene: &DroppedItemScene,
+    mesh: &[render_model::ItemMeshVertex],
     instance: &DroppedItemInstance,
 ) -> bool {
-    let mesh = scene.models[instance.model as usize]
-        .mesh(64, 0)
-        .expect("a published item has geometry");
     let clip: Vec<_> = mesh
         .iter()
         .map(|vertex| {
@@ -198,11 +195,14 @@ fn omitted_only_unseen(
 ) -> usize {
     assert_eq!(drawn.models, all.models, "hidden items keep their artwork");
     assert_eq!(drawn.models_revision, all.models_revision);
+    let meshes: Vec<_> = all.models.iter().map(|model| model.mesh(64, 0)).collect();
     let mut kept = drawn.instances.iter().peekable();
     let mut omitted = 0;
     for instance in all.instances.iter() {
         if kept.next_if_eq(&instance).is_none() {
-            assert!(cannot_be_seen(view, all, instance), "popped: {instance:?}");
+            let mesh = meshes[instance.model as usize].as_ref();
+            let mesh = mesh.expect("a published item has geometry");
+            assert!(cannot_be_seen(view, mesh, instance), "popped: {instance:?}");
             omitted += 1;
         }
     }
