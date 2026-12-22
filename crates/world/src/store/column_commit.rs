@@ -75,13 +75,9 @@ impl ChunkStore {
                     _ => true,
                 }
             })
-            .map(|y| SubChunkKey::from_chunk(key, y))
             .collect::<BTreeSet<_>>();
         let biome_changed =
-            changed_biome_ys(old.and_then(|chunk| chunk.biomes.as_ref()), biomes.as_ref())
-                .into_iter()
-                .map(|y| SubChunkKey::from_chunk(key, y))
-                .collect::<Vec<_>>();
+            changed_biome_ys(old.and_then(|chunk| chunk.biomes.as_ref()), biomes.as_ref());
         let collision_changed = !block_changed.is_empty();
         let revision = if newly_loaded || collision_changed {
             Some(self.collision_revision_allocator.allocate()?)
@@ -92,17 +88,13 @@ impl ChunkStore {
                 block_entities.iter().map(|(&key, nbt)| (key, nbt.as_ref())),
             )?
         };
-        let block_changed = block_changed.into_iter().collect::<Vec<_>>();
-        let mut changed = block_changed.clone();
-        changed.extend(biome_changed.iter().copied());
-        changed.sort_unstable();
-        changed.dedup();
-        let dirty = expand_mesh_dependents(changed.clone())
-            .into_iter()
-            .chain(expand_biome_mesh_dependents(biome_changed))
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
+        let changed = &block_changed | &biome_changed;
+        let dirty = column_mesh_dependents(key, &changed, &biome_changed);
+        let sources = |ys: BTreeSet<i32>| {
+            ys.into_iter()
+                .map(|y| SubChunkKey::from_chunk(key, y))
+                .collect()
+        };
 
         let column = (!sub_chunks.is_empty() || biomes.is_some() || !block_entities.is_empty())
             .then(|| Chunk {
@@ -141,8 +133,8 @@ impl ChunkStore {
         self.apply_reserved_revision(key, revision);
         self.moving_pistons.extend(moving);
         Ok(ApplyLevelChunk {
-            block_changed,
-            changed,
+            block_changed: sources(block_changed),
+            changed: sources(changed),
             dirty,
             bytes_consumed,
             block_bytes_consumed,
