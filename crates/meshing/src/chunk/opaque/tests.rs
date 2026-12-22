@@ -136,12 +136,18 @@ fn exposed_faces_match_every_voxels_own_answer_beside_every_kind_of_neighbour() 
         for x in 0..SIDE {
             for y in 0..SIDE {
                 for z in 0..SIDE {
+                    let occluded = answers
+                        .at(x, y, z)
+                        .flags
+                        .contains(BlockFlags::OCCLUDES_FULL_FACE);
                     assert_eq!(
-                        masks.occludes(x, y, z),
-                        answers
-                            .at(x, y, z)
-                            .flags
-                            .contains(BlockFlags::OCCLUDES_FULL_FACE),
+                        [
+                            masks.occluders.x[y][z] >> x,
+                            masks.occluders.y[x][z] >> y,
+                            masks.occluders.z[x][y] >> z,
+                        ]
+                        .map(|column| column & 1 == 1),
+                        [occluded; 3],
                         "section {own_index} voxel {x},{y},{z}"
                     );
                 }
