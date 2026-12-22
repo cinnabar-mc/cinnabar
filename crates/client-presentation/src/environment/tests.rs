@@ -710,6 +710,46 @@ fn powder_snow_keeps_the_built_in_fog_until_a_profile_replaces_it() {
     assert_ne!(replaced.fog_color(), built_in.fog_color());
 }
 #[test]
+fn partial_powder_snow_override_blends_with_the_built_in_fog() {
+    let mut fogs = fog_profiles();
+    let index = |fogs: &[FogProfile], name: &str| {
+        let position = fogs.iter().position(|fog| fog.identifier.as_ref() == name);
+        Some(super::fog::FogProfileIndex(position.unwrap()))
+    };
+    let default_fog = index(&fogs, "minecraft:fog_default");
+    let overriding = index(&fogs, "minecraft:fog_hell");
+    fogs[overriding.unwrap().0].distances = Box::new([FogDistance {
+        end_bits: 29.0_f32.to_bits(),
+        ..render_scene::POWDER_SNOW_FOG
+    }]);
+    let mut samples = [default_fog; render_model::PRECIPITATION_SAMPLE_OFFSETS.len()];
+    samples[0] = overriding;
+    let context = EnvironmentContext {
+        fog_registry_generation: Some(Default::default()),
+        fog_biomes: Some(samples),
+        camera_biome_identifier: Some("minecraft:plains".into()),
+        camera_fog: default_fog,
+        profile_route: Some(Default::default()),
+        default_fog,
+        render_distance_blocks: Some(256.0),
+        ..Default::default()
+    };
+    let (frame, _) = derive_profiled_atmosphere_frame(
+        WorldClock::default(),
+        WeatherState::default(),
+        0.0,
+        meshing::CameraMedium::PowderSnow,
+        &context,
+        &profiles(),
+        &fogs,
+        Default::default(),
+        None,
+        0.0,
+    );
+    let expected = 2.0 + (29.0 - 2.0) / samples.len() as f32;
+    assert!((frame.fog_end() - expected).abs() < 1e-4);
+}
+#[test]
 fn server_fog_draws_above_the_biome_fog_and_skips_unknown_and_missing_media() {
     let mut fogs = fog_profiles();
     fogs.push(FogProfile {

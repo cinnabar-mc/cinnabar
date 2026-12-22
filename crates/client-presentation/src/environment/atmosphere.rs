@@ -1,5 +1,7 @@
 //! Derives atmosphere frames from clock, weather, sampled profiles, and explicit boss requests.
 
+use std::sync::LazyLock;
+
 use assets::{BiomeVisualProfile, FogMedium, FogProfile, facts::dimension_fallback_biome};
 use meshing::CameraMedium;
 use render_scene::{AtmosphereFrame, SkyKind};
@@ -9,6 +11,12 @@ use super::{
     EnvironmentContext, EnvironmentProfileRoute, WeatherState, WorldClock,
     profile_lookup::find_biome_profile, visual_world_time,
 };
+
+/// Lowest fog layer for powder snow, below a default profile that omits the medium.
+static BUILT_IN_POWDER_SNOW_FOG: LazyLock<FogProfile> = LazyLock::new(|| FogProfile {
+    identifier: "".into(),
+    distances: [render_scene::POWDER_SNOW_FOG].into(),
+});
 
 /// Derives the air-medium atmosphere from server clock and weather state.
 #[must_use]
@@ -141,9 +149,16 @@ pub fn derive_profiled_atmosphere_frame(
                 .collect();
             &with_server
         };
+        let fallback = if requested == FogMedium::PowderSnow {
+            default_fog
+                .filter(|fog| fog.distance(requested).is_some())
+                .or(Some(&BUILT_IN_POWDER_SNOW_FOG))
+        } else {
+            default_fog
+        };
         assets::resolve_fog_layers(
             layers,
-            default_fog,
+            fallback,
             requested,
             render_distance,
             transition_seconds.filter(|_| requested == FogMedium::Water),

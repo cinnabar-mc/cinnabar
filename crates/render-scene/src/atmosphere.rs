@@ -2,7 +2,7 @@ use crate::native_sunlight;
 use render_model::celestial;
 use std::sync::Arc;
 
-use assets::{ResolvedFog, RuntimeAtmosphereAssets};
+use assets::{FogDistance, FogDistanceMode, FogMedium, ResolvedFog, RuntimeAtmosphereAssets};
 use bevy::{
     prelude::{Resource, Vec4},
     render::{extract_resource::ExtractResource, render_resource::ShaderType},
@@ -28,8 +28,15 @@ const WATER_FOG_RGB8: u32 = 0x0044_AFF5;
 const WATER_FOG_END: f32 = 60.0;
 const LAVA_FOG_RGB8: u32 = 0x0099_1A00;
 const LAVA_FOG_END: f32 = 0.64;
-const POWDER_SNOW_FOG_RGB8: u32 = 0x009F_BBC8;
-const POWDER_SNOW_FOG_END: f32 = 2.0;
+/// Also fills any weight the loaded fog profiles leave uncovered.
+pub const POWDER_SNOW_FOG: FogDistance = FogDistance {
+    medium: FogMedium::PowderSnow,
+    mode: FogDistanceMode::Fixed,
+    start_bits: 0.0_f32.to_bits(),
+    end_bits: 2.0_f32.to_bits(),
+    rgb8: 0x009F_BBC8,
+    transition: None,
+};
 const AIR_FOG_RGB8: u32 = 0x00AB_D2FF;
 const WEATHER_FOG_RGB8: u32 = 0x0066_6666;
 const FALLBACK_RENDER_DISTANCE: f32 = 256.0;
@@ -426,7 +433,7 @@ impl AtmosphereFrame {
             CameraMedium::Air => return self,
             CameraMedium::Water => (WATER_FOG_RGB8, WATER_FOG_END, 1.0),
             CameraMedium::Lava => (LAVA_FOG_RGB8, LAVA_FOG_END, 2.0),
-            CameraMedium::PowderSnow => (POWDER_SNOW_FOG_RGB8, POWDER_SNOW_FOG_END, 3.0),
+            CameraMedium::PowderSnow => (POWDER_SNOW_FOG.rgb8, POWDER_SNOW_FOG.end(), 3.0),
         };
         let color = rgb8_to_linear(rgb8);
         self.fog_color_start = Vec4::new(color[0], color[1], color[2], 0.0);
