@@ -191,7 +191,11 @@ fn cannot_be_seen(
 
 /// Checks that `drawn` is `all` in order without items that `view` cannot show, and returns how
 /// many were left out.
-fn omitted_only_unseen(view: &ActorCullView, all: &DroppedItemScene, drawn: &DroppedItemScene) -> usize {
+fn omitted_only_unseen(
+    view: &ActorCullView,
+    all: &DroppedItemScene,
+    drawn: &DroppedItemScene,
+) -> usize {
     assert_eq!(drawn.models, all.models, "hidden items keep their artwork");
     assert_eq!(drawn.models_revision, all.models_revision);
     let mut kept = drawn.instances.iter().peekable();
@@ -202,7 +206,11 @@ fn omitted_only_unseen(view: &ActorCullView, all: &DroppedItemScene, drawn: &Dro
             omitted += 1;
         }
     }
-    assert_eq!(kept.next(), None, "surviving items keep their order and light");
+    assert_eq!(
+        kept.next(),
+        None,
+        "surviving items keep their order and light"
+    );
     omitted
 }
 
