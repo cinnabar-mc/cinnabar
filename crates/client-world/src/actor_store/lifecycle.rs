@@ -445,6 +445,7 @@ impl ActorStore {
                 uuid,
                 PlayerProfile {
                     unique_id,
+                    listed_unique_id: unique_id,
                     username: std::sync::Arc::clone(&feed.username),
                     verified: false,
                     xuid: "".into(),
@@ -680,6 +681,7 @@ impl ActorStore {
                                 *uuid,
                                 PlayerProfile {
                                     unique_id: *unique_id,
+                                    listed_unique_id: *unique_id,
                                     username: username.clone(),
                                     verified: *verified,
                                     xuid: xuid.clone(),

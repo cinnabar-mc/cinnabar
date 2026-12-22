@@ -150,6 +150,13 @@ impl ActorStore {
         roster
     }
 
+    /// The entity ID the player list sent for `uuid`, even if its actor spawned with another.
+    pub(crate) fn listed_unique_id(&self, uuid: &[u8; 16]) -> Option<i64> {
+        self.players
+            .get(uuid)
+            .map(|profile| profile.listed_unique_id)
+    }
+
     /// Borrows the retained skin of a listed UUID, whether or not its actor has spawned.
     pub(crate) fn player_list_skin(&self, uuid: &[u8; 16]) -> Option<&PlayerSkin> {
         self.players.get(uuid).map(|profile| &profile.skin)

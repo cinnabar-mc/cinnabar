@@ -6,6 +6,7 @@ fn profiles(legacy: bool) -> Vec<PlayerProfile> {
     (0..=MAX_RENDERED_PLAYERS)
         .map(|index| PlayerProfile {
             unique_id: 2,
+            listed_unique_id: 2,
             username: "fixture".into(),
             verified: true,
             xuid: "".into(),

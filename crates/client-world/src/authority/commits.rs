@@ -259,6 +259,9 @@ impl WorldAuthority {
                     ActorEvent::Attributes(update) => Some(update.runtime_id),
                     _ => None,
                 };
+                if let ActorEvent::PlayerList(update) = &event {
+                    self.publish_unlisted_player_locations(sequence, update);
+                }
                 let target_resident = self.player_move_target_resident(&event);
                 let result = self.actors.apply_with_player_move_terrain(
                     self.actor_session_id,
@@ -670,6 +673,34 @@ impl WorldAuthority {
             "camera admission invariant exceeded bounded commit-delta capacity"
         );
         self.committed_camera.push_back(event);
+    }
+
+    /// Hides the locations of players `update` removes. Runs before the roster applies it, while
+    /// their UUIDs still resolve, and uses the UI queue to stay ordered with received locations.
+    fn publish_unlisted_player_locations(
+        &mut self,
+        sequence: u64,
+        update: &protocol::PlayerListUpdateEvent,
+    ) {
+        let hidden: Vec<_> = update
+            .entries
+            .iter()
+            .filter_map(|entry| match entry {
+                protocol::PlayerListEntry::Remove { uuid } => self.actors.listed_unique_id(uuid),
+                protocol::PlayerListEntry::Add { .. } => None,
+            })
+            .map(|actor_unique_id| protocol::LocatorEvent::Player {
+                actor_unique_id,
+                position: None,
+                dimension: self.current_dimension,
+            })
+            .collect();
+        if !hidden.is_empty() {
+            self.push_committed_ui(CommittedUiEvent::Ui {
+                sequence,
+                event: UiEvent::Locator(hidden),
+            });
+        }
     }
 
     /// Publishes a local mount change after the actor mutation that caused it.

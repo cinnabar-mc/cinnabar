@@ -75,6 +75,7 @@ fn actor_render_source_uses_only_remote_actor_pose_and_roster_skin() {
     };
     let profile = client_world::PlayerProfile {
         unique_id: 9,
+        listed_unique_id: 9,
         username: "remote".into(),
         verified: true,
         xuid: "".into(),

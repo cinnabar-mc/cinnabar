@@ -1554,8 +1554,11 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
 - [ ] `P5.2-HUD` — Close received text, titles, actionbar, toasts, survival/status HUD
   and lifecycle behavior without leaking UI-owned input into movement.
   Server locator packets now reach session-owned locations and the pack-positioned bar
-  in Survival and Creative, with explicit hiding and temporary XP display. Locator
-  distance-dependent icons, legacy color selection, tracked-actor fallback behavior,
+  in Survival and Creative, with explicit hiding and temporary XP display. Leaving the
+  player list clears that player's location. A tracked waypoint whose actor unloads falls
+  back to the last server-sent position, while vanilla keeps the last live one; that and a
+  matched retail comparison of players leaving or changing dimension remain open. Locator
+  distance-dependent icons, legacy color selection,
   XP/anvil/enchanting timing and exact projection remain provisional and incomplete
   pending native-reference and rendered-frame acceptance; they do not close this gate.
   Server language values decode newline and backslash escapes before text arguments
