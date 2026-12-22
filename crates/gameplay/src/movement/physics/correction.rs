@@ -160,12 +160,8 @@ impl LocalPhysicsController {
         // every chunk in that identity is still loaded at the same revision.
         // Cinnabar provisionally interprets that combination as confirmation of
         // the motion behind the position; this is a client replay policy, not
-        // an established vanilla or protocol guarantee. Retaining the flags
-        // avoids stuttering a legitimate wall climb on matching corrections.
-        // Any missing proof or mismatch clears the flags and keeps the discrete
-        // climb branch closed. An upward velocity produced while a stale
-        // horizontal collision was retained is the same unconfirmed ladder
-        // response, so it is cleared with those flags. Identity query failure
+        // an established vanilla or protocol guarantee. Any missing proof or
+        // mismatch clears the flags. Identity query failure
         // is semantic unavailability and does not disconnect. The position
         // comparison is exact in the sent `f32` network space because that is
         // the serialized position available to compare. The loss is bounded
@@ -195,17 +191,6 @@ impl LocalPhysicsController {
                     .unwrap_or(false)
         });
         if !server_confirmed_prediction {
-            let was_climbing = self.controller_history.iter().any(|frame| {
-                frame.tick == tick
-                    && frame.environment.on_climbable
-                    && frame.input.mode == sim::MovementMode::Walking
-            });
-            if was_climbing
-                && (corrected.collisions.x || corrected.collisions.z)
-                && corrected.velocity.y > 0.0
-            {
-                corrected.velocity.y = 0.0;
-            }
             corrected.collisions = sim::AxisCollisions::default();
         }
         if let Some(velocity) = velocity {

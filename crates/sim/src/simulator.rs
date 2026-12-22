@@ -233,7 +233,6 @@ impl Simulator {
             next.jump_delay = 0;
         }
         let grounded_at_start = next.on_ground;
-        let retained_collisions = next.collisions;
         let mut sampled = sample(
             world,
             next.position,
@@ -329,7 +328,8 @@ impl Simulator {
         }
         let jump_suppressed =
             water::jump_suppressed(input.travel(), next.swim_amount, head_in_water);
-        // The climbing-block ascent precedes every other jump response.
+        // The climbing-block ascent precedes every other jump response, then the
+        // ladder climb, whichever travel follows.
         let scaffold_jump = input.jumping
             && input.travel() != MovementMode::Flying
             && !jump_suppressed
@@ -343,19 +343,13 @@ impl Simulator {
             } else if scaffold_jump {
                 next.velocity.y = scaffolding::CLIMB_SPEED;
                 next.jump_delay = JUMP_DELAY_TICKS;
+            } else if sampled.movement.on_climbable && input.travel() != MovementMode::Riding {
+                next.velocity.y = CLIMB_SPEED;
             } else if sampled.movement.in_water || sampled.movement.in_lava {
                 water::jump(&mut next.velocity.y);
             }
         }
         if input.skip_travel && input.travel() != MovementMode::Riding {
-            if input.jumping
-                && !scaffold_jump
-                && !jump_suppressed
-                && sampled.movement.on_climbable
-                && !matches!(input.travel(), MovementMode::Flying | MovementMode::Riding)
-            {
-                next.velocity.y = CLIMB_SPEED;
-            }
             let jump_initiated =
                 jump_from_ground(&mut next, &input, &sampled, scaffold_jump, jump_suppressed);
             return travel::tick_without_travel(
@@ -408,9 +402,6 @@ impl Simulator {
             DEFAULT_AIR_SPEED
         };
 
-        // A held jump on a climbable feet cell climbs instead: no ground jump,
-        // sprint impulse, jump delay or start-jump report.
-        let climb_jump = input.jumping && !scaffold_jump && sampled.movement.on_climbable;
         let jump_initiated =
             jump_from_ground(&mut next, &input, &sampled, scaffold_jump, jump_suppressed);
 
@@ -422,16 +413,10 @@ impl Simulator {
             relative_speed,
         );
 
-        if sampled.movement.on_climbable {
+        if sampled.movement.on_climbable && !liquid {
             next.fall_distance = 0.0;
             next.velocity.y = next.velocity.y.max(-CLIMB_SPEED);
-            // `bedsim v0.1.3` `simulateMovement` ascends a climbable block on a
-            // held jump *or* on the previous tick's horizontal collision, which
-            // is how walking into a ladder climbs it.
-            let wall_climb = retained_collisions.x || retained_collisions.z;
-            if climb_jump || wall_climb {
-                next.velocity.y = CLIMB_SPEED;
-            } else if input.sneaking && next.velocity.y < 0.0 && !snow_climb {
+            if input.sneak_control() && next.velocity.y < 0.0 && !snow_climb {
                 // Only climbable blocks carry the hold property; powder snow does not.
                 next.velocity.y = 0.0;
             }
@@ -774,6 +759,8 @@ fn jump_from_ground(
     scaffold_jump: bool,
     jump_suppressed: bool,
 ) -> bool {
+    // A held jump on a climbable feet cell climbs instead: no ground jump,
+    // sprint impulse, jump delay or start-jump report.
     let climb_jump = input.jumping && !scaffold_jump && sampled.movement.on_climbable;
     let jump_initiated = !matches!(input.travel(), MovementMode::Flying | MovementMode::Riding)
         && input.jump_pressed
