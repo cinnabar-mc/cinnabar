@@ -98,14 +98,13 @@ func Ownership(ctx context.Context, config OwnershipConfig) error {
 		}
 		return finish(signInFailure(err))
 	}
-	refreshErr = nil
+	if refreshErr != nil {
+		return finish(refreshFailure(refreshErr))
+	}
 	token, err := source.Token()
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
-		}
-		if refreshErr != nil {
-			return finish(refreshFailure(refreshErr))
 		}
 		return finish(LicenseCheck{Result: ResultUnverifiable, Reason: "token:" + authcache.OAuthFailureReason(err)})
 	}

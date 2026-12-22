@@ -103,7 +103,11 @@ func Run(ctx context.Context, config Config) error {
 	signedIn, err := source(ctx, authcache.Config{
 		Path: config.Path, Writer: io.Discard, Request: request, Logger: config.Logger,
 		Refresh: func(token *oauth2.Token, writer io.Writer) oauth2.TokenSource {
-			return recordingSource{source: refresh(token, writer), failure: &refreshErr}
+			saved := refresh(token, writer)
+			if saved == nil {
+				return nil
+			}
+			return recordingSource{source: saved, failure: &refreshErr}
 		},
 	})
 	if err != nil {

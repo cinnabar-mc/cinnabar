@@ -57,11 +57,15 @@ var temporaryRefreshFailures = map[string]struct {
 	reason string
 	answer func(*http.Request) (*http.Response, error)
 }{
-	"offline":        {"transport", endpointFailure(syscall.ENETUNREACH)},
-	"dns":            {"transport", endpointFailure(&net.DNSError{Err: "no such host", Name: "login.live.com", IsNotFound: true})},
-	"timeout":        {"timeout", endpointFailure(context.DeadlineExceeded)},
-	"rate limited":   {"http_429", endpointReply(http.StatusTooManyRequests, "text/plain", providerSecret)},
-	"server error":   {"http_503", endpointReply(http.StatusServiceUnavailable, "text/html", providerSecret)},
+	"offline":      {"transport", endpointFailure(syscall.ENETUNREACH)},
+	"dns":          {"transport", endpointFailure(&net.DNSError{Err: "no such host", Name: "login.live.com", IsNotFound: true})},
+	"timeout":      {"timeout", endpointFailure(context.DeadlineExceeded)},
+	"rate limited": {"http_429", endpointReply(http.StatusTooManyRequests, "text/plain", providerSecret)},
+	"server error": {"http_503", endpointReply(http.StatusServiceUnavailable, "text/html", providerSecret)},
+	"limited refusal": {"http_429:invalid_grant", endpointReply(http.StatusTooManyRequests, "application/json",
+		`{"error":"invalid_grant","error_description":"`+providerSecret+`"}`)},
+	"gateway refusal": {"http_503:invalid_grant", endpointReply(http.StatusServiceUnavailable, "application/json",
+		`{"error":"invalid_grant","error_description":"`+providerSecret+`"}`)},
 	"provider busy":  {"http_400:temporarily_unavailable", oauthRefusal("temporarily_unavailable")},
 	"captive portal": {"invalid_response", endpointReply(http.StatusOK, "text/html", "<html>"+providerSecret+"</html>")},
 	"proxy refusal":  {"http_403", endpointReply(http.StatusForbidden, "text/html", providerSecret)},
@@ -206,7 +210,10 @@ func TestAccountStartedOfflineEndsOnlyWhenMicrosoftRejectsIt(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "token.json")
 	writeToken(t, path, expiredToken())
 	endpoint := &tokenEndpoint{answer: endpointFailure(syscall.ENETUNREACH)}
-	source, err := Source(context.Background(), Config{Path: path, Refresh: endpoint.refresh})
+	var output bytes.Buffer
+	source, err := Source(context.Background(), Config{
+		Path: path, Refresh: endpoint.refresh, Logger: slog.New(slog.NewTextHandler(&output, nil)),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,6 +221,11 @@ func TestAccountStartedOfflineEndsOnlyWhenMicrosoftRejectsIt(t *testing.T) {
 	defer account.Close()
 	if _, err := account.Token(); err == nil || account.Closed() {
 		t.Fatalf("offline refresh = %v, closed = %v; want a failure that keeps the account", err, account.Closed())
+	}
+	output.Reset()
+	endpoint.answer = endpointReply(http.StatusTooManyRequests, "text/plain", providerSecret)
+	if _, err := account.Token(); err == nil || !strings.Contains(output.String(), "reason=http_429\n") {
+		t.Fatalf("later failure = %v, log = %q; want its own cause logged", err, output.String())
 	}
 	endpoint.answer = oauthRefusal("invalid_grant")
 	if _, err := account.Token(); !errors.Is(err, errSignInRejected) || strings.Contains(err.Error(), providerSecret) {

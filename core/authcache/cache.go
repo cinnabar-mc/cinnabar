@@ -86,14 +86,9 @@ func Source(ctx context.Context, config Config) (oauth2.TokenSource, error) {
 		s.source = s.refresh(&cached.Token, s.writer)
 		s.last = cloneToken(&cached.Token)
 		if s.source != nil {
-			current, refreshErr := s.source.Token()
-			if refreshErr != nil && ctx.Err() == nil {
-				if CredentialsRejected(refreshErr) {
-					s.logger.Warn("saved sign-in rejected", "reason", OAuthFailureReason(refreshErr))
-				} else {
-					s.logger.Warn("saved sign-in not refreshed; keeping it", "reason", OAuthFailureReason(refreshErr))
-					current, refreshErr = &cached.Token, nil
-				}
+			current, refreshErr := s.refreshSaved()
+			if refreshErr != nil && !errors.Is(refreshErr, errSignInRejected) && ctx.Err() == nil {
+				current, refreshErr = &cached.Token, nil
 			}
 			if refreshErr == nil && validToken(current) {
 				if err := s.persist(current); err != nil {
@@ -201,11 +196,7 @@ func (s *persistingSource) token(ctx context.Context) (*oauth2.Token, error) {
 	if s.source == nil {
 		return nil, errors.New("create Microsoft refresh source: nil token source")
 	}
-	token, err := s.source.Token()
-	if CredentialsRejected(err) {
-		s.logger.Warn("saved sign-in rejected", "reason", OAuthFailureReason(err))
-		return nil, errSignInRejected
-	}
+	token, err := s.refreshSaved()
 	if err != nil {
 		return nil, err
 	}
@@ -213,6 +204,20 @@ func (s *persistingSource) token(ctx context.Context) (*oauth2.Token, error) {
 		return nil, err
 	}
 	return token, nil
+}
+
+// refreshSaved returns the saved sign-in's token, refreshed if it expired, and logs why a refresh
+// failed. errSignInRejected replaces Microsoft's rejection; any other failure may pass.
+func (s *persistingSource) refreshSaved() (*oauth2.Token, error) {
+	token, err := s.source.Token()
+	if CredentialsRejected(err) {
+		s.logger.Warn("saved sign-in rejected", "reason", OAuthFailureReason(err))
+		return nil, errSignInRejected
+	}
+	if err != nil {
+		s.logger.Warn("saved sign-in not refreshed; keeping it", "reason", OAuthFailureReason(err))
+	}
+	return token, err
 }
 
 // persist publishes a changed token while the caller holds the cache lease.

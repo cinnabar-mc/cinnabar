@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"syscall"
 
@@ -53,10 +54,14 @@ func credentialError(err error, operation string) error {
 }
 
 // CredentialsRejected reports whether Microsoft refused the stored refresh token, rather than
-// being unreachable.
+// being unreachable. A rate limit or server error never settles it, whatever its body says.
 func CredentialsRejected(err error) bool {
 	var provider *oauth2.RetrieveError
 	if !errors.As(err, &provider) {
+		return false
+	}
+	if provider.Response != nil && (provider.Response.StatusCode == http.StatusTooManyRequests ||
+		provider.Response.StatusCode >= http.StatusInternalServerError) {
 		return false
 	}
 	switch provider.ErrorCode {

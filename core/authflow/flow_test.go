@@ -678,3 +678,26 @@ func TestRejectedSavedAccountPromptsAndCompletesTheNewSignIn(t *testing.T) {
 		t.Fatalf("Run() = %v, terminal event %#v, completed %v; want a completed device sign-in", err, last, completed)
 	}
 }
+
+func TestRefresherWithoutASourceRequestsANewSignIn(t *testing.T) {
+	var output bytes.Buffer
+	err := Run(context.Background(), Config{
+		Path: seedExpiredSignIn(t), Writer: &output,
+		Refresh: func(token *oauth2.Token, _ io.Writer) oauth2.TokenSource {
+			if token.RefreshToken == "saved-refresh" {
+				return nil
+			}
+			return oauth2.StaticTokenSource(token)
+		},
+		DeviceAuth: func(context.Context) (*oauth2.DeviceAuthResponse, error) {
+			return &oauth2.DeviceAuthResponse{VerificationURI: "https://login.example.test/device", UserCode: "ABCD-1234"}, nil
+		},
+		DeviceToken: func(context.Context, *oauth2.DeviceAuthResponse) (*oauth2.Token, error) {
+			return validToken("new-access", "new-refresh"), nil
+		},
+	})
+	events := decodeEvents(t, output.Bytes())
+	if last := events[len(events)-1]; err != nil || last.Method != "device_code" {
+		t.Fatalf("Run() = %v, terminal event %#v; want a device sign-in", err, last)
+	}
+}

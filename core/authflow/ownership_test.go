@@ -255,3 +255,30 @@ func TestOwnershipEventsMatchTheSharedFixture(t *testing.T) {
 		t.Fatalf("events =\n%s\nfixture =\n%s", output.String(), want)
 	}
 }
+
+// One failed refresh settles the check, so a later answer cannot turn it into a refusal.
+func TestOwnershipCheckRefreshesOnlyOnceWhenMicrosoftIsUnreachable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "license.json")
+	seedLicense(t, path, "refresh-sentinel")
+	refreshes := 0
+	licenses := &changingLicenses{fakeLicenses: &fakeLicenses{t: t}, source: tokenFunc(func() (*oauth2.Token, error) {
+		refreshes++
+		if refreshes == 1 {
+			return nil, &oauth2.RetrieveError{ErrorCode: "temporarily_unavailable"}
+		}
+		return nil, &oauth2.RetrieveError{ErrorCode: "invalid_grant"}
+	})}
+	if got := last(runOwnership(t, path, false, licenses)); got.Result != ResultUnverifiable || refreshes != 1 {
+		t.Fatalf("result = %+v after %d refreshes, want unverifiable after one", got, refreshes)
+	}
+}
+
+// changingLicenses serves every refresh from source.
+type changingLicenses struct {
+	*fakeLicenses
+	source oauth2.TokenSource
+}
+
+func (l *changingLicenses) TokenSource(context.Context, *oauth2.Token) oauth2.TokenSource {
+	return l.source
+}
