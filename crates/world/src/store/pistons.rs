@@ -5,7 +5,7 @@ use std::{
     sync::Arc,
 };
 
-use super::ChunkStore;
+use super::{ChunkStore, column_map::ColumnMap};
 use crate::{
     BlockEntityKey, BlockEntityNbt, Chunk, ChunkKey, CollisionRevisionError, PistonMotion,
 };
@@ -90,7 +90,7 @@ impl ChunkStore {
                     .values()
                     .any(|nbt| nbt.piston_motion().is_some())
             })
-            .map(|(&key, _)| key)
+            .map(|(key, _)| key)
             .collect();
         for &column in &columns {
             let chunk = self
@@ -152,10 +152,7 @@ pub(super) fn report(
 }
 
 /// The stored motion of the arm actor at `key`.
-fn piston_motion(
-    chunks: &hashbrown::HashMap<ChunkKey, Chunk>,
-    key: BlockEntityKey,
-) -> Option<PistonMotion> {
+fn piston_motion(chunks: &ColumnMap<Chunk>, key: BlockEntityKey) -> Option<PistonMotion> {
     chunks
         .get(&key.chunk())?
         .block_entities
