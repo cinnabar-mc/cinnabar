@@ -15,7 +15,8 @@ static UNREADABLE_USER_DATA: AtomicU64 = AtomicU64::new(0);
 
 /// The user data an item received from the server keeps. A length prefix frames the data, so
 /// unreadable contents leave the rest of the packet intact: they are counted, logged at each
-/// doubling of the count, and replaced with the envelope of an item without user data.
+/// doubling of the count, and replaced with an empty buffer. Every item may carry that one, while
+/// an envelope needs a blocking tick for shields, which cannot be told apart here.
 pub(crate) fn readable_user_data(extra: &[u8]) -> &[u8] {
     let Err(reason) = check_user_data(extra) else {
         return extra;
@@ -29,7 +30,7 @@ pub(crate) fn readable_user_data(extra: &[u8]) -> &[u8] {
             "dropping unreadable item user data"
         );
     }
-    &EMPTY_USER_DATA
+    &[]
 }
 
 /// Checks the marker and the compound it may introduce. The block lists and shield tick that

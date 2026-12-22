@@ -1,6 +1,6 @@
 use bedrock_protocol_1_26_70::packets::{
     AddItemActor, AddPlayer, CreativeContent, InventoryContent, InventorySlot, MobArmorEquipment,
-    MobEquipment, PacketId, VirtualContainerOpen,
+    MobEquipment, Packet, PacketId, VirtualContainerOpen,
 };
 use bedrock_protocol_1_26_70::types::{
     ActorRuntimeID, CreativeItemEntry, CreativeItemNetID,
@@ -24,9 +24,6 @@ const UNREADABLE: [&[u8]; 7] = [
     &[0xff, 0xff, 1, 0xff],
     &[0xff, 0xff, 1, 10, 0, 0, 99, 0, 0],
 ];
-
-/// What an item without user data carries: no compound and two empty block lists.
-const NO_USER_DATA: [u8; 10] = [0; 10];
 
 fn item(id: i16, user_data: &[u8]) -> ItemStackDescriptor {
     ItemStackDescriptor {
@@ -75,7 +72,7 @@ fn assert_kept_without_user_data(stack: &NetworkItemStack, id: i32, stack_networ
     assert_eq!(stack.metadata, 7);
     assert_eq!(stack.block_runtime_id, 13);
     assert_eq!(stack.stack_network_id, stack_network_id);
-    assert_eq!(&stack.extra_data[..], &NO_USER_DATA[..]);
+    assert!(stack.extra_data.is_empty());
     crate::VerifiedNetworkItemStack::try_new(stack.clone(), stack.nbt_digest)
         .expect("the retained digest covers the replaced user data");
 }
@@ -175,6 +172,47 @@ fn an_unreadable_payload_does_not_hide_the_actor_that_carries_the_item() {
         };
         assert_eq!(spawn.runtime_id, 42);
         assert_kept_without_user_data(&spawn.held_item, 2, 11);
+    }
+}
+
+/// Reads user data without a compound as a strict server does: nothing for an empty buffer,
+/// otherwise both block lists and, for a shield, a blocking tick.
+fn read_strictly(mut data: &[u8], shield: bool) -> Option<()> {
+    if data.is_empty() {
+        return Some(());
+    }
+    let marker = data.try_get_i16_le().ok()?;
+    let lists = [data.try_get_u32_le().ok()?, data.try_get_u32_le().ok()?];
+    if shield {
+        data.try_get_i64_le().ok()?;
+    }
+    (marker == 0 && lists == [0, 0]).then_some(())
+}
+
+#[test]
+fn a_recovered_item_is_sent_back_with_data_a_strict_server_reads() {
+    for payload in UNREADABLE {
+        let WorldEvent::Inventory(InventoryEvent::Slot(slot)) =
+            applied(crate::Packet::new(InventorySlot {
+                item: item(2, payload),
+                ..Default::default()
+            }))
+        else {
+            panic!("inventory slot");
+        };
+        let selected = crate::select_hotbar_slot_packet(42, 0, &slot.stack).expect("selection");
+        let mut batch = crate::decode_batch(crate::encode(&selected).expect("encode")).unwrap();
+        let Packet::MobEquipment(sent) = *batch.remove(0).data else {
+            panic!("mob equipment");
+        };
+        assert_eq!(sent.item.id.0, 2);
+        for shield in [false, true] {
+            assert_eq!(
+                read_strictly(&sent.item.user_data_buffer, shield),
+                Some(()),
+                "shield: {shield}, received {payload:?}"
+            );
+        }
     }
 }
 
