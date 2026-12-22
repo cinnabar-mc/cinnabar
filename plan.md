@@ -658,9 +658,10 @@ colliding body after the move of its tick.
 Local physics replays one recorded 1.26.70 session with identical positions, deltas and move
 vectors: flat walking and sprinting, sneaking, low openings, ledges, still water, creative
 flight, teleports, knockback, position corrections, attacks and mining. Gliding, riptide,
-climbing, scaffolding, flowing liquids, bouncing blocks, touch, gamepad, a full session of
-matched input packets and the raw jump and sneak flags under a server input lock have no such
-comparison and stay unverified.
+climbing, scaffolding, flowing liquids, bouncing blocks, touch, gamepad, server friction, air
+drag and bounciness attributes, a full session of matched input packets and the raw jump and
+sneak flags under a server input lock have no such comparison and stay unverified. Incomplete:
+a block that cancels an actor's own bounce.
 Incomplete: live strict-server acceptance of the surface-exit and wet-jump sprint stops.
 Server sprint metadata preserves the local Toggle Sprint request. Held sprint
 restarts after a server clear when admission conditions hold. Native rendered

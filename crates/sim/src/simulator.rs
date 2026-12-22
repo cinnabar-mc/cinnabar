@@ -462,7 +462,8 @@ impl Simulator {
 
         let pre_collision_velocity = next.velocity;
         next.requested_movement = pre_collision_velocity;
-        let impact_speed = retained_velocity.unwrap_or(pre_collision_velocity).y;
+        let impact = retained_velocity.unwrap_or(pre_collision_velocity);
+        let reflected = |axis| input.vertical_physics.reflected(axis, input.sneaking);
         let motion = resolve_motion(
             &view,
             collision_box,
@@ -514,20 +515,20 @@ impl Simulator {
             next.velocity.y = 0.0;
         }
         if motion.collisions.x {
-            next.velocity.x = 0.0;
+            next.velocity.x = reflected(impact.x);
         }
         if motion.collisions.y {
-            next.velocity.y = inside::rebound(landing_surface, impact_speed, input.sneaking);
+            next.velocity.y = inside::rebound(landing_surface, impact.y, &input);
         }
         if motion.collisions.z {
-            next.velocity.z = 0.0;
+            next.velocity.z = reflected(impact.z);
         }
         // A slowed move leaves no residual velocity or fall distance.
         if stuck.is_some() {
             next.velocity = Vec3::ZERO;
             next.fall_distance = 0.0;
         }
-        let bounced = motion.collisions.y && next.velocity.y > f64::from(f32::EPSILON);
+        let bounced = motion.collisions.y && next.velocity.y.abs() > f64::from(f32::EPSILON);
         let bounce_corrected_gravity = |gravity| {
             if bounced {
                 effects::gravity_after_bounce(gravity, pre_collision_velocity.y, motion.resolved.y)
@@ -562,7 +563,7 @@ impl Simulator {
             if sampled.movement.in_water {
                 water::apply_drag(&mut next.velocity, &input, next.on_ground);
             } else {
-                let drag = 0.5 * hover_friction;
+                let drag = 0.5 * hover_friction.unwrap_or(1.0);
                 next.velocity.x = f64::from(next.velocity.x as f32 * drag);
                 next.velocity.y = f64::from(next.velocity.y as f32 * 0.5_f32);
                 next.velocity.z = f64::from(next.velocity.z as f32 * drag);
@@ -608,7 +609,8 @@ impl Simulator {
                     f64::from(vertical.vertical_drag_retention())
                 },
             );
-            let friction = block_friction * hover_friction * DEFAULT_AIR_FRICTION as f32;
+            let friction =
+                vertical.horizontal_retention(block_friction, hover_friction, grounded_at_start);
             next.velocity.x = effects::damp_horizontal(next.velocity.x, friction);
             next.velocity.z = effects::damp_horizontal(next.velocity.z, friction);
         }

@@ -1,4 +1,5 @@
 use protocol::ActorAttribute;
+use protocol_ids::Attribute;
 
 const SPEED_EFFECT_STEP: f32 = 0.2;
 
@@ -241,6 +242,44 @@ pub(super) fn effective_speed(attribute: &ActorAttribute) -> Option<(f64, Option
     }
     let sprint_modifier = modifier_factor(attribute, protocol_ids::SPRINT_SPEED_MODIFIER_ID)?;
     Some((f64::from(speed), sprint_modifier))
+}
+
+/// Finite currents of the attributes that scale the local player's drag and rebounds; `None`
+/// leaves an attribute as it was.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct MovementModifiers {
+    pub friction: Option<f32>,
+    pub bounciness: Option<f32>,
+    pub air_drag: Option<f32>,
+}
+
+impl MovementModifiers {
+    pub(super) fn received<'a>(attribute: impl Fn(&str) -> Option<&'a ActorAttribute>) -> Self {
+        let current = |name: Attribute| {
+            attribute(name.wire_name())
+                .map(|value| value.current)
+                .filter(|value| value.is_finite())
+        };
+        Self {
+            friction: current(Attribute::FrictionModifier),
+            bounciness: current(Attribute::Bounciness),
+            air_drag: current(Attribute::AirDragModifier),
+        }
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Overwrites only the attributes `update` carries.
+    pub fn merge(&mut self, update: Self) {
+        *self = Self {
+            friction: update.friction.or(self.friction),
+            bounciness: update.bounciness.or(self.bounciness),
+            air_drag: update.air_drag.or(self.air_drag),
+        };
+    }
 }
 
 #[cfg(test)]

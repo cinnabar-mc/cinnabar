@@ -96,14 +96,12 @@ fn movement_attributes<'a>(
     let underwater =
         attribute(Attribute::UnderwaterMovement.wire_name()).map(|value| f64::from(value.current));
     let lava = attribute(Attribute::LavaMovement.wire_name()).map(|value| f64::from(value.current));
-    let air_drag_modifier = attribute(Attribute::AirDragModifier.wire_name())
-        .map(|value| value.current)
-        .filter(|value| value.is_finite());
+    let modifiers = MovementModifiers::received(&attribute);
     (replacement
         || received.is_some()
         || underwater.is_some()
         || lava.is_some()
-        || air_drag_modifier.is_some())
+        || !modifiers.is_empty())
     .then_some(CommittedControlEvent::LocalMovementSpeed {
         sequence,
         dimension,
@@ -111,7 +109,7 @@ fn movement_attributes<'a>(
         movement_received: replacement || received.is_some(),
         underwater,
         lava,
-        air_drag_modifier,
+        modifiers,
         tick,
     })
 }

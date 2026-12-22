@@ -83,7 +83,7 @@ pub use contracts::{
     CommittedUiEvent, PublisherViewGeometry, ViewCohort,
 };
 pub use map_data::MapImage;
-pub use movement_attribute::{MovementSpeedAttribute, approach};
+pub use movement_attribute::{MovementModifiers, MovementSpeedAttribute, approach};
 pub use sign_edit::SignEditRequest;
 
 static NEXT_BIOME_TINT_STREAM_ID: AtomicU64 = AtomicU64::new(1);

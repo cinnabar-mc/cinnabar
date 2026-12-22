@@ -2,7 +2,7 @@
 
 use crate::Vec3;
 
-use super::{DEFAULT_AIR_FRICTION, MovementInput, effects::damp_horizontal};
+use super::{MovementInput, effects::damp_horizontal};
 
 const DEFAULT_FLY_SPEED: f32 = 0.05;
 const DEFAULT_VERTICAL_FLY_SPEED: f32 = 1.0;
@@ -79,8 +79,11 @@ pub(super) fn apply_drag(
     move_vector: [f64; 2],
     ground_friction: f64,
 ) {
-    let horizontal =
-        ground_friction as f32 * hover_friction(input, move_vector) * DEFAULT_AIR_FRICTION as f32;
+    let horizontal = input.vertical_physics.horizontal_retention(
+        ground_friction as f32,
+        hover_friction(input, move_vector),
+        false,
+    );
     velocity.x = damp_horizontal(velocity.x, horizontal);
     velocity.z = damp_horizontal(velocity.z, horizontal);
     let retention = input.vertical_physics.modified_retention(VERTICAL_FRICTION);
@@ -88,14 +91,12 @@ pub(super) fn apply_drag(
 }
 
 /// Factor on horizontal friction while the flight controls are active without steering.
-pub(super) fn hover_friction(input: &MovementInput, move_vector: [f64; 2]) -> f32 {
-    if !input.flight_controls() || !hovering(move_vector) {
-        1.0
-    } else if input.creative_flight {
+pub(super) fn hover_friction(input: &MovementInput, move_vector: [f64; 2]) -> Option<f32> {
+    (input.flight_controls() && hovering(move_vector)).then_some(if input.creative_flight {
         CREATIVE_HOVER_MODIFIER
     } else {
         OTHER_HOVER_MODIFIER
-    }
+    })
 }
 
 fn hovering(move_vector: [f64; 2]) -> bool {

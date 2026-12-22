@@ -191,14 +191,20 @@ pub(super) fn validate(input: MovementInput) -> Result<(), SimulationError> {
     {
         return Err(SimulationError::InvalidLiquidContactHeight);
     }
-    if input
-        .vertical_physics
-        .air_drag_modifier
-        .is_some_and(|modifier| !modifier.is_finite())
-    {
-        return Err(SimulationError::NonFiniteInput {
-            field: "air_drag_modifier",
-        });
+    for (field, modifier) in [
+        (
+            "air_drag_modifier",
+            input.vertical_physics.air_drag_modifier,
+        ),
+        (
+            "friction_modifier",
+            input.vertical_physics.friction_modifier,
+        ),
+        ("bounciness", input.vertical_physics.bounciness),
+    ] {
+        if modifier.is_some_and(|modifier| !modifier.is_finite()) {
+            return Err(SimulationError::NonFiniteInput { field });
+        }
     }
     if input
         .item_use_movement_modifier

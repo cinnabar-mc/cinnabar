@@ -172,20 +172,37 @@ impl LocalPhysicsController {
         Some((changed.then_some(tick), speed))
     }
 
-    /// Rewrites the air-drag modifier of retained ticks after an `UpdateAttributes`
-    /// stamped `tick`; returns the tick to replay from when an input changed.
-    pub(crate) fn retime_air_drag_modifier(&mut self, tick: u64, current: f32) -> Option<u64> {
+    /// Rewrites the modifiers of retained ticks after an `UpdateAttributes` stamped `tick`.
+    /// Returns the tick to replay from when an input changed.
+    pub(crate) fn retime_movement_modifiers(
+        &mut self,
+        tick: u64,
+        modifiers: client_world::MovementModifiers,
+    ) -> Option<u64> {
         let tick = match self.timeline_slot(tick) {
             TimelineSlot::Live => return None,
             TimelineSlot::Rewind(tick) => tick,
             TimelineSlot::Stale => self.history.oldest_tick()?,
         };
-        rewrite_server_owned(
-            self.history.retained_inputs_after_mut(tick),
-            |input| &mut input.vertical_physics.air_drag_modifier,
-            Some(f64::from(current)),
-        )
-        .then_some(tick)
+        let mut rewrite = |current: Option<f32>, lane: fn(&mut MovementInput) -> &mut _| {
+            current.is_some_and(|current| {
+                rewrite_server_owned(
+                    self.history.retained_inputs_after_mut(tick),
+                    lane,
+                    Some(f64::from(current)),
+                )
+            })
+        };
+        let mut changed = rewrite(modifiers.friction, |input| {
+            &mut input.vertical_physics.friction_modifier
+        });
+        changed |= rewrite(modifiers.bounciness, |input| {
+            &mut input.vertical_physics.bounciness
+        });
+        changed |= rewrite(modifiers.air_drag, |input| {
+            &mut input.vertical_physics.air_drag_modifier
+        });
+        changed.then_some(tick)
     }
 
     /// Records a server boost stamped `tick`, which starts on the tick after
@@ -381,6 +398,13 @@ impl LocalPhysicsController {
                 self.history.retained_inputs_after_mut(tick),
                 |input| &mut input.vertical_physics.uniform_air_drag,
                 uniform,
+            );
+        }
+        if let Some(legacy) = flags.legacy_friction {
+            changed |= rewrite_server_owned(
+                self.history.retained_inputs_after_mut(tick),
+                |input| &mut input.vertical_physics.legacy_friction,
+                legacy,
             );
         }
         if let Some(push) = flags.push_towards_closest_space {

@@ -423,16 +423,19 @@ fn speed_attribute_burst_behind_a_pending_decode_commits_one_control_per_update(
     assert_eq!(controls.len() as u64, updates);
     let last = sequence as f32 / 1000.0;
     assert!(matches!(
-        controls.last(),
-        Some(super::CommittedControlEvent::LocalMovementSpeed {
-            movement: Some(movement),
-            underwater: Some(underwater),
-            lava: Some(lava),
-            air_drag_modifier: Some(air_drag),
-            ..
-        }) if movement.current == f64::from(last)
-            && *underwater == f64::from(last / 2.0)
-            && *lava == f64::from(last / 4.0)
-            && *air_drag == last * 2.0
-    ));
+           controls.last(),
+           Some(super::CommittedControlEvent::LocalMovementSpeed {
+               movement: Some(movement),
+               underwater: Some(underwater),
+               lava: Some(lava),
+               modifiers: client_world::MovementModifiers {
+    air_drag: Some(air_drag),
+    ..
+    },
+               ..
+           }) if movement.current == f64::from(last)
+               && *underwater == f64::from(last / 2.0)
+               && *lava == f64::from(last / 4.0)
+               && *air_drag == last * 2.0
+       ));
 }

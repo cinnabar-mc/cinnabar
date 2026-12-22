@@ -415,6 +415,13 @@ fn server_motion_of_any_size_is_adopted_and_prediction_keeps_running() {
     }
 }
 
+fn air_drag(current: f32) -> client_world::MovementModifiers {
+    client_world::MovementModifiers {
+        air_drag: Some(current),
+        ..Default::default()
+    }
+}
+
 fn vertical_input(vertical_physics: sim::VerticalPhysics) -> MovementInput {
     MovementInput {
         vertical_physics,
@@ -457,16 +464,42 @@ fn delayed_air_drag_modifier_rewinds_to_its_tick_and_matches_on_time_delivery() 
 
     let (mut delayed, mut ticker) = walked_physics(4);
     assert_ne!(delayed.state(), on_time.state());
-    assert_eq!(delayed.retime_air_drag_modifier(102, 2.0), Some(102));
+    assert_eq!(delayed.retime_movement_modifiers(102, air_drag(2.0)), Some(102));
     reconcile_timeline_rewind(&mut ticker, &mut delayed, 102, &VersionedFloor(1)).unwrap();
     assert_eq!(delayed.state(), on_time.state());
     assert_eq!(
-        delayed.retime_air_drag_modifier(102, 2.0),
+        delayed.retime_movement_modifiers(102, air_drag(2.0)),
         None,
         "a repeated value changes nothing and needs no replay"
     );
-    assert_eq!(delayed.retime_air_drag_modifier(0, 3.0), None);
-    assert_eq!(delayed.retime_air_drag_modifier(150, 3.0), None);
+    assert_eq!(delayed.retime_movement_modifiers(0, air_drag(3.0)), None);
+    assert_eq!(delayed.retime_movement_modifiers(150, air_drag(3.0)), None);
+}
+
+#[test]
+fn delayed_friction_and_bounciness_rewind_to_their_tick() {
+    let modified = sim::VerticalPhysics {
+        friction_modifier: Some(0.5),
+        bounciness: Some(0.25),
+        ..sim::VerticalPhysics::default()
+    };
+    let (mut on_time, _) = walked_physics(2);
+    run_tick_with(&mut on_time, vertical_input(modified));
+    run_tick_with(&mut on_time, vertical_input(modified));
+
+    let (mut delayed, mut ticker) = walked_physics(4);
+    assert_ne!(delayed.state(), on_time.state());
+    let modifiers = client_world::MovementModifiers {
+        friction: Some(0.5),
+        bounciness: Some(0.25),
+        ..Default::default()
+    };
+    assert_eq!(
+        delayed.retime_movement_modifiers(102, modifiers),
+        Some(102)
+    );
+    reconcile_timeline_rewind(&mut ticker, &mut delayed, 102, &VersionedFloor(1)).unwrap();
+    assert_eq!(delayed.state(), on_time.state());
 }
 
 /// A later update with the same stamp replaces the earlier one in replay and sync.
@@ -481,8 +514,8 @@ fn same_tick_server_updates_replay_the_latest_value() {
     run_tick_with(&mut on_time, vertical_input(tripled));
 
     let (mut delayed, mut ticker) = walked_physics(4);
-    assert_eq!(delayed.retime_air_drag_modifier(102, 2.0), Some(102));
-    assert_eq!(delayed.retime_air_drag_modifier(102, 3.0), Some(102));
+    assert_eq!(delayed.retime_movement_modifiers(102, air_drag(2.0)), Some(102));
+    assert_eq!(delayed.retime_movement_modifiers(102, air_drag(3.0)), Some(102));
     reconcile_timeline_rewind(&mut ticker, &mut delayed, 102, &VersionedFloor(1)).unwrap();
     assert_eq!(delayed.state(), on_time.state());
 

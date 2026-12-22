@@ -21,7 +21,7 @@ pub struct Motion {
     pub controls: Controls,
     speed: LocalMovementSpeedAuthority,
     time: Duration,
-    air_drag: Option<f32>,
+    modifiers: client_world::MovementModifiers,
 }
 
 impl Motion {
@@ -53,7 +53,7 @@ impl Motion {
             controls: Default::default(),
             speed,
             time: Duration::ZERO,
-            air_drag: None,
+            modifiers: Default::default(),
         })
     }
     pub fn apply(
@@ -68,11 +68,10 @@ impl Motion {
             }
             CommittedControlEvent::LocalMovementFlags {
                 replacement: true, ..
-            } => self.air_drag = None,
-            CommittedControlEvent::LocalMovementSpeed {
-                air_drag_modifier: Some(value),
-                ..
-            } if value.is_finite() => self.air_drag = Some(value),
+            } => self.modifiers = Default::default(),
+            CommittedControlEvent::LocalMovementSpeed { modifiers, .. } => {
+                self.modifiers.merge(modifiers);
+            }
             _ => {}
         }
         gameplay::committed_control::CommittedGameplayState {
@@ -130,7 +129,9 @@ impl Motion {
             toggle_sneak: false,
             facts: gameplay::movement::local_facts::LocalMovementFacts {
                 vertical_physics: sim::VerticalPhysics {
-                    air_drag_modifier: self.air_drag.map(f64::from),
+                    air_drag_modifier: self.modifiers.air_drag.map(f64::from),
+                    friction_modifier: self.modifiers.friction.map(f64::from),
+                    bounciness: self.modifiers.bounciness.map(f64::from),
                     ..Default::default()
                 },
                 ..Default::default()
@@ -154,7 +155,7 @@ impl Motion {
         send_movement_prediction_sync_for_actor(
             &mut self.physics,
             || Some((authority.local_actor()?, authority.local_player_unique_id())),
-            self.air_drag,
+            self.modifiers.air_drag,
             self.speed.reported_current(),
             Some(using_item),
             |packet| net.send_movement_packet(packet).is_ok(),

@@ -66,15 +66,23 @@ pub(super) fn landing_surface(
     Ok(support.value.surface_response)
 }
 
-/// Vertical velocity a collision at `impact_speed` leaves, before drag and gravity.
-pub(super) fn rebound(surface: SurfaceResponse, impact_speed: f64, sneaking: bool) -> f64 {
-    if sneaking || impact_speed as f32 > -MIN_REBOUND_SPEED {
+/// Vertical velocity a collision at `impact_speed` leaves, before drag and gravity. The block and
+/// the actor's own bounciness compete, and the higher rebound wins.
+pub(super) fn rebound(surface: SurfaceResponse, impact_speed: f64, input: &MovementInput) -> f64 {
+    let descent = impact_speed as f32;
+    if input.sneaking || (descent < 0.0 && descent > -MIN_REBOUND_SPEED) {
         return 0.0;
     }
+    let reflected = input
+        .vertical_physics
+        .reflected(impact_speed, input.sneaking);
+    if descent >= 0.0 {
+        return reflected;
+    }
     match surface {
-        SurfaceResponse::Slime => -impact_speed,
-        SurfaceResponse::Bed => f64::from(-BED_RESTITUTION * impact_speed as f32),
-        _ => 0.0,
+        SurfaceResponse::Slime => reflected.max(-impact_speed),
+        SurfaceResponse::Bed => reflected.max(f64::from(-BED_RESTITUTION * descent)),
+        _ => reflected,
     }
 }
 

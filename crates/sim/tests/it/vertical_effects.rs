@@ -218,6 +218,7 @@ fn physics(has_gravity: bool, uniform_air_drag: bool, modifier: Option<f64>) -> 
         has_gravity,
         uniform_air_drag,
         air_drag_modifier: modifier,
+        ..VerticalPhysics::default()
     }
 }
 

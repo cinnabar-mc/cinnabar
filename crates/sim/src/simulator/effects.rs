@@ -37,17 +37,27 @@ impl MovementEffects {
     }
 }
 
-/// Server-owned actor facts that select gravity and vertical drag.
+/// Server-owned actor facts that select gravity, drag and rebounds.
 ///
-/// The default is the vanilla player: `HasGravity` set, no `UsesUniformAirDrag`,
-/// and no `minecraft:air_drag_modifier` attribute.
+/// The default is the vanilla player: `HasGravity` set, neither `UsesUniformAirDrag` nor
+/// `UsesLegacyFriction`, and no modifier attribute.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct VerticalPhysics {
     pub has_gravity: bool,
     pub uniform_air_drag: bool,
-    /// Scales the vertical and flight drag fractions; absence reads as 1.
+    /// `UsesLegacyFriction`: the friction modifier multiplies the retained speed instead of
+    /// the drag, and the air drag modifier leaves horizontal motion alone.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub legacy_friction: bool,
+    /// Scales the air, vertical and flight drag fractions; absence reads as 1.
     pub air_drag_modifier: Option<f64>,
+    /// Scales the ground's drag fraction; absence reads as 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub friction_modifier: Option<f64>,
+    /// Share of the impact speed a collision reflects; absence reads as 0.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bounciness: Option<f64>,
 }
 
 impl Default for VerticalPhysics {
@@ -55,7 +65,10 @@ impl Default for VerticalPhysics {
         Self {
             has_gravity: true,
             uniform_air_drag: false,
+            legacy_friction: false,
             air_drag_modifier: None,
+            friction_modifier: None,
+            bounciness: None,
         }
     }
 }
@@ -84,14 +97,54 @@ impl VerticalPhysics {
         self.modified_retention(1.0 - retention)
     }
 
-    /// Retention after scaling `drag` by the modifier, clamped to `[0, 1]`.
+    /// Retention after scaling `drag` by the air drag modifier.
     pub(super) fn modified_retention(self, drag: f32) -> f32 {
-        let drag = drag
-            * self
-                .air_drag_modifier
-                .map_or(1.0, |modifier| modifier as f32);
-        if drag > 1.0 { 0.0 } else { 1.0 - drag.max(0.0) }
+        scaled_retention(drag, self.air_drag_modifier)
     }
+
+    /// Horizontal retention over a block of `friction`. A hover factor replaces both modifiers,
+    /// and only a tick that travels along the ground reads the friction modifier.
+    pub(super) fn horizontal_retention(
+        self,
+        friction: f32,
+        hover: Option<f32>,
+        ground_travel: bool,
+    ) -> f32 {
+        let air = super::DEFAULT_AIR_FRICTION as f32;
+        if let Some(hover) = hover {
+            return friction * hover * air;
+        }
+        if self.legacy_friction {
+            return friction * modifier_or_one(self.friction_modifier) * air;
+        }
+        let surface = if ground_travel {
+            scaled_retention(1.0 - friction, self.friction_modifier)
+        } else {
+            self.modified_retention(1.0 - friction)
+        };
+        surface * self.modified_retention(1.0 - air)
+    }
+
+    /// Velocity left on an axis whose collision stopped `impact`.
+    pub(super) fn reflected(self, impact: f64, sneaking: bool) -> f64 {
+        let bounciness = self.bounciness.unwrap_or(0.0) as f32;
+        let reflected = -(impact as f32) * bounciness;
+        if sneaking || bounciness.abs() <= f32::EPSILON || reflected.abs() < f32::EPSILON {
+            0.0
+        } else {
+            f64::from(reflected)
+        }
+    }
+}
+
+fn modifier_or_one(modifier: Option<f64>) -> f32 {
+    modifier.map_or(1.0, |modifier| modifier as f32)
+}
+
+/// Retention after scaling `drag` by an optional modifier, clamped to `[0, 1]`.
+fn scaled_retention(drag: f32, modifier: Option<f64>) -> f32 {
+    let drag = drag * modifier_or_one(modifier);
+    if drag > 1.0 { 0.0 } else { 1.0 - drag.max(0.0) }
 }
 
 const UNIFORM_AIR_DRAG_RETENTION: f32 = 0.91;

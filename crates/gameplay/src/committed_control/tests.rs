@@ -444,7 +444,7 @@ fn a_combined_delayed_speed_update_replays_once() {
                 movement_received: true,
                 underwater,
                 lava: None,
-                air_drag_modifier: None,
+                modifiers: Default::default(),
                 tick: 102,
             },
             &world,

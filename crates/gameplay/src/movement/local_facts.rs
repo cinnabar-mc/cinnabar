@@ -134,6 +134,7 @@ pub fn read(
             .map(|actor| super::RideKind::from_native_class(actor.entity_fact.native_class))
             .unwrap_or(super::RideKind::Other)
     });
+    let modifiers = player.facts.movement_modifiers();
     LocalMovementFacts {
         spectator,
         no_clip,
@@ -142,7 +143,10 @@ pub fn read(
         vertical_physics: sim::VerticalPhysics {
             has_gravity: player.facts.has_gravity(),
             uniform_air_drag: player.facts.uses_uniform_air_drag(),
-            air_drag_modifier: player.facts.air_drag_modifier().map(f64::from),
+            legacy_friction: player.facts.uses_legacy_friction(),
+            air_drag_modifier: modifiers.air_drag.map(f64::from),
+            friction_modifier: modifiers.friction.map(f64::from),
+            bounciness: modifiers.bounciness.map(f64::from),
         },
         push_towards_closest_space: player.facts.pushes_towards_closest_space(),
         ride,

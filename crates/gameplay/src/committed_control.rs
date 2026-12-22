@@ -115,7 +115,7 @@ impl CommittedGameplayState<'_> {
             movement_received,
             underwater,
             lava,
-            air_drag_modifier,
+            modifiers,
             tick,
         } = control
         {
@@ -149,9 +149,8 @@ impl CommittedGameplayState<'_> {
             {
                 rewind = Some(rewind.map_or(edited, |earlier: u64| earlier.min(edited)));
             }
-            if let Some(current) = air_drag_modifier
-                && self.movement.physics_is_authorized()
-                && let Some(edited) = self.physics.retime_air_drag_modifier(tick, current)
+            if self.movement.physics_is_authorized()
+                && let Some(edited) = self.physics.retime_movement_modifiers(tick, modifiers)
             {
                 rewind = Some(rewind.map_or(edited, |earlier: u64| earlier.min(edited)));
             }

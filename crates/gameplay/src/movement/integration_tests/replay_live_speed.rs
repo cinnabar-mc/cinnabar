@@ -189,7 +189,7 @@ fn pending_speed_attribute_survives_correction_and_frame_replay_adoption() {
                 movement_received: true,
                 underwater: None,
                 lava: None,
-                air_drag_modifier: None,
+                modifiers: Default::default(),
                 tick: 0,
             },
             0.2,
@@ -433,7 +433,7 @@ fn actor_replacement_without_movement_resets_live_and_replayed_speed() {
                 movement_received: true,
                 underwater: None,
                 lava: None,
-                air_drag_modifier: None,
+                modifiers: Default::default(),
                 tick: 0,
             },
         ] {

@@ -527,14 +527,10 @@ pub(crate) fn reconcile_world_stream_before_physics(
                 );
             }
         }
-        if let CommittedControlEvent::LocalMovementSpeed {
-            air_drag_modifier: Some(current),
-            ..
-        } = control
-        {
+        if let CommittedControlEvent::LocalMovementSpeed { modifiers, .. } = control {
             player_runtime
                 .facts
-                .apply_air_drag_modifier(clock.session_generation(), current);
+                .apply_movement_modifiers(clock.session_generation(), modifiers);
         }
         if respawn.consume_nonspatial_phase(
             clock.session_generation(),

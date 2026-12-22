@@ -236,7 +236,7 @@ pub(super) fn tick_mode(
         motion.resolved.y,
     )?;
     next.movement = motion.resolved;
-    let impact_speed = retained_velocity.unwrap_or(pre_collision_velocity).y;
+    let impact = retained_velocity.unwrap_or(pre_collision_velocity);
     next.velocity = retained_velocity.unwrap_or(motion.resolved);
     if motion.stepped {
         next.velocity.y = 0.0;
@@ -244,13 +244,14 @@ pub(super) fn tick_mode(
     if motion.collisions.y {
         let surface =
             super::inside::landing_surface(world, motion.support, &mut sampled, &mut identity)?;
-        next.velocity.y = super::inside::rebound(surface, impact_speed, input.sneaking);
+        next.velocity.y = super::inside::rebound(surface, impact.y, &input);
     }
+    let reflected = |axis| input.vertical_physics.reflected(axis, input.sneaking);
     if motion.collisions.x {
-        next.velocity.x = 0.0;
+        next.velocity.x = reflected(impact.x);
     }
     if motion.collisions.z {
-        next.velocity.z = 0.0;
+        next.velocity.z = reflected(impact.z);
     }
     if stuck.is_some() {
         next.velocity = Vec3::ZERO;

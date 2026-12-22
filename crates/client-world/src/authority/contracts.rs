@@ -135,8 +135,7 @@ pub enum CommittedControlEvent {
         movement_received: bool,
         underwater: Option<f64>,
         lava: Option<f64>,
-        /// Finite `minecraft:air_drag_modifier` current.
-        air_drag_modifier: Option<f32>,
+        modifiers: MovementModifiers,
         /// Local input tick the server stamped; zero when unstamped.
         tick: u64,
     },
