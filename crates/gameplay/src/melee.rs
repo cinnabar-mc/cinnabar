@@ -473,13 +473,13 @@ impl MeleeRuntime {
     }
 }
 
-/// Replaces one category's timer.
+/// Replaces one category's timer and drops the expired ones, since a server can name any category.
 fn start_cooldown(
     timers: &mut Vec<(std::sync::Arc<str>, u64, u32)>,
     cooldown: &protocol::ItemAttackCooldown,
     tick: u64,
 ) {
-    timers.retain(|(category, ..)| *category != cooldown.category);
+    timers.retain(|(category, until, _)| *category != cooldown.category && tick < *until);
     if cooldown.ticks > 0 {
         timers.push((
             std::sync::Arc::clone(&cooldown.category),

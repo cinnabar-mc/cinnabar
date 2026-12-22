@@ -236,3 +236,17 @@ fn an_actor_hit_on_attack_cooldown_reports_a_missed_swing() {
         assert_eq!(outcome.missed_swing, missed);
     }
 }
+
+#[test]
+fn starting_a_cooldown_drops_expired_categories() {
+    let mut runtime = MeleeRuntime::default();
+    for tick in 0..100 {
+        let cooldown = protocol::ItemAttackCooldown {
+            category: format!("test:{tick}").into(),
+            ticks: 2,
+        };
+        runtime.start_cooldown(&cooldown, tick);
+        assert_eq!(runtime.cooldown_progress(&cooldown, tick), 1.0);
+    }
+    assert_eq!(runtime.attack_cooldowns.len(), 2);
+}
