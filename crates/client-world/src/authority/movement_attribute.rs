@@ -54,8 +54,9 @@ struct TotalFactors {
 }
 
 impl TotalFactors {
-    /// Leaves room for every local owner beside several server modifiers.
     const CAPACITY: usize = 8;
+    /// Entries past the ones kept free for sprint and the effects.
+    const OTHER_CAPACITY: usize = Self::CAPACITY - 1 - SpeedEffect::ALL.len();
     const EMPTY: Self = Self {
         entries: [None; Self::CAPACITY],
     };
@@ -68,11 +69,26 @@ impl TotalFactors {
             .map(|entry| entry.1)
     }
 
-    /// Appends a factor. Past capacity it merges into the last one, which costs only rounding.
+    /// Appends a factor. A local owner's repeated factor and server factors past their capacity
+    /// merge into the owner's last entry, which costs only rounding.
     fn push(&mut self, owner: FactorOwner, factor: f32) {
-        if let Some(free) = self.entries.iter_mut().find(|entry| entry.is_none()) {
-            *free = Some((owner, factor));
-        } else if let Some((_, last)) = self.entries.last_mut().and_then(Option::as_mut) {
+        let capacity = match owner {
+            FactorOwner::Other => Self::OTHER_CAPACITY,
+            FactorOwner::Sprint | FactorOwner::Effect(_) => 1,
+        };
+        let owned = |entry: &&mut Option<(FactorOwner, f32)>| {
+            entry.is_some_and(|(other, _)| other == owner)
+        };
+        if self.entries.iter_mut().filter(owned).count() < capacity {
+            if let Some(free) = self.entries.iter_mut().find(|entry| entry.is_none()) {
+                *free = Some((owner, factor));
+            }
+        } else if let Some((_, last)) = self
+            .entries
+            .iter_mut()
+            .rfind(owned)
+            .and_then(Option::as_mut)
+        {
             *last *= factor;
         }
     }
@@ -177,7 +193,7 @@ impl MovementSpeedAttribute {
         for modifier in modifiers().filter(|modifier| modifier.operation == 3) {
             max = max.min(modifier.amount);
         }
-        if !base.is_finite()
+        if !totals.apply(base).is_finite()
             || max < attribute.min
             || attribute
                 .modifiers
@@ -203,6 +219,9 @@ impl MovementSpeedAttribute {
     pub(super) fn received(attribute: &ActorAttribute, previous_default: f32) -> Option<Self> {
         let speed = Self::from_attribute(attribute)?;
         let installed = modified(previous_default, attribute);
+        if !installed.is_finite() {
+            return None;
+        }
         Some(Self {
             installed: (installed != previous_default).then_some(installed),
             ..speed
@@ -604,6 +623,42 @@ mod tests {
         assert_eq!(
             effect_first.current,
             f64::from(default * speed_iii * sprint)
+        );
+    }
+
+    #[test]
+    fn local_factors_stay_editable_beside_any_number_of_server_modifiers() {
+        use protocol::ActorEffectAction::{Add, Remove};
+
+        for count in [5, 8, 40] {
+            let modifiers = vec![modifier(0.01, 2, false); count];
+            let mut speed =
+                MovementSpeedAttribute::from_attribute(&packet(0.1, 0.1, &modifiers)).unwrap();
+            speed.set_sprint_modifier(None);
+            let plain = 0.1 * 1.01_f64.powi(count as i32);
+            for _ in 0..3 {
+                speed.set_sprint_modifier(Some(1.3));
+                speed.apply_speed_effect(SpeedEffect::Speed, Add, 0);
+                speed.apply_speed_effect(SpeedEffect::Slowness, Add, 0);
+                let expected = plain * 1.3 * 1.2 * 0.85;
+                assert!((speed.current - expected).abs() < 1e-6, "{count}");
+                speed.set_sprint_modifier(None);
+                speed.apply_speed_effect(SpeedEffect::Speed, Remove, 0);
+                speed.apply_speed_effect(SpeedEffect::Slowness, Remove, 0);
+                assert!((speed.current - plain).abs() < 1e-6, "{count}");
+            }
+        }
+    }
+
+    #[test]
+    fn modifiers_that_overflow_the_speed_are_rejected() {
+        let overflowing = [modifier(f32::MAX, 2, false), modifier(f32::MAX, 2, false)];
+        assert!(
+            MovementSpeedAttribute::received(
+                &packet(0.1, 0.1, &overflowing),
+                REGISTERED_MOVEMENT_SPEED
+            )
+            .is_none()
         );
     }
 
