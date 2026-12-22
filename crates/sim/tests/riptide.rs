@@ -192,3 +192,27 @@ fn supported_levels_above_three_keep_their_unclamped_impulse() {
     assert_eq!(player.movement.z, 3.75);
     assert_eq!(player.spin_attack_ticks, Some(1));
 }
+
+#[test]
+fn the_launch_direction_rounds_in_vanilla_order() {
+    let mut player = PlayerState::new(Vec3::new(0.5, 200.0, 0.5));
+    let [x, y, z] =
+        [0xbfdf_048e, 0x3e0e_f7a8, 0xbf74_5e04].map(|axis| f64::from(f32::from_bits(axis)));
+    player.velocity = Vec3::new(x, y, z);
+    let rotation = [0xc013_b080, 0x41dd_a9c0].map(f32::from_bits);
+    Simulator::default()
+        .tick(
+            &mut player,
+            MovementInput {
+                riptide: sim::RiptideLaunch::new(3, rotation),
+                ..Default::default()
+            },
+            &Air,
+        )
+        .unwrap();
+    let requested = player.requested_movement;
+    assert_eq!(
+        [requested.x, requested.y, requested.z].map(|axis| (axis as f32).to_bits()),
+        [0xc048_b562, 0x3e85_512a, 0x3fd9_822e]
+    );
+}

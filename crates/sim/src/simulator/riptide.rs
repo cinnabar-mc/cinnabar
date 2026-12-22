@@ -55,7 +55,7 @@ pub(super) fn launch(state: &mut PlayerState, input: MovementInput, shallow_wate
     let x = -sin(yaw) * cos(pitch);
     let y = -sin(pitch);
     let z = cos(yaw) * cos(pitch);
-    let length = (z * z + y * y + x * x).sqrt();
+    let length = (z * z + (y * y + x * x)).sqrt();
     let [x, y, z] = if length >= MIN_DIRECTION_LENGTH {
         [x / length, y / length, z / length]
     } else {

@@ -382,7 +382,7 @@ fn glide_velocity(
     };
     y -= (GLIDE_LIFT_SCALE * lift + -1.0) * gravity;
     if look_horizontal_squared > 0.0 && y < 0.0 {
-        let converted = lift * GLIDE_FALL_CONVERSION * y;
+        let converted = lift * (GLIDE_FALL_CONVERSION * y);
         x += (look[0] * converted) / look_horizontal;
         y += converted;
         z += (look[2] * converted) / look_horizontal;
@@ -400,7 +400,8 @@ fn glide_velocity(
     }
     if input.effects.glide_boost {
         let boost = |axis: f32, look: f32| {
-            axis + (GLIDE_BOOST_TARGET * look - axis) * GLIDE_BOOST_BLEND + look * GLIDE_BOOST_PUSH
+            axis + ((GLIDE_BOOST_TARGET * look - axis) * GLIDE_BOOST_BLEND
+                + look * GLIDE_BOOST_PUSH)
         };
         x = boost(x, look[0]);
         y = boost(y, look[1]);
