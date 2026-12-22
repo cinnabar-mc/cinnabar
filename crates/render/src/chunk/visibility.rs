@@ -22,8 +22,8 @@ use bevy::{
     },
     math::Vec3,
     prelude::{
-        App, Entity, GlobalTransform, Has, InheritedVisibility, Insert, IntoScheduleConfigs, Local,
-        On, PostUpdate, Query, Ref, Remove, ResMut, Resource, With,
+        App, DetectChanges, Entity, GlobalTransform, Has, InheritedVisibility, Insert,
+        IntoScheduleConfigs, Local, On, PostUpdate, Query, Ref, Remove, ResMut, Resource, With,
     },
     shape::{HalfSpace, ViewFrustum},
 };
@@ -447,9 +447,15 @@ type ShownChunks<'w, 's> =
 
 /// Applies the `InheritedVisibility` changes since the calling system last ran.
 fn track_shown_chunks(set: &mut ChunkVisibilitySet, shown: &ShownChunks) {
-    let tables = shown
-        .contiguous_iter()
-        .expect("chunk instances and their visibility use table storage");
+    // A host's sparse disabling component leaves the query without contiguous tables.
+    let Ok(tables) = shown.contiguous_iter() else {
+        for (entity, inherited) in shown {
+            if inherited.is_changed() {
+                set.set_shown(entity, inherited.get());
+            }
+        }
+        return;
+    };
     for (entities, inherited) in tables {
         let (last_run, this_run) = (inherited.last_run_tick(), inherited.this_run_tick());
         let ticks = inherited.changed_ticks_slice().chunks(TICK_RUN);

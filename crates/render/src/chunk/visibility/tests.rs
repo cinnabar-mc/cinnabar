@@ -13,7 +13,7 @@ use bevy::{
     ecs::system::RunSystemOnce,
     math::{Mat4, Vec3, Vec4},
     mesh::MeshPlugin,
-    prelude::{App, Entity, GlobalTransform, MinimalPlugins, Transform, World},
+    prelude::{App, Component, Entity, GlobalTransform, MinimalPlugins, Transform, World},
     shape::{HalfSpace, ViewFrustum},
 };
 use render_scene::{ChunkRenderInstance, ChunkRenderQueue, ChunkUploadPriority};
@@ -594,6 +594,45 @@ fn published_lists_follow_spawns_hidden_sections_and_despawns() {
         chunk_list(&app, unculled),
         sorted(vec![entities[1], entities[3]])
     );
+}
+
+/// A sparse disabling component makes every query with default filters non-dense.
+#[test]
+fn published_lists_follow_visibility_beside_a_sparse_disabling_component() {
+    #[derive(Component)]
+    #[component(storage = "SparseSet")]
+    struct Paused;
+
+    let mut app = culling_app();
+    app.world_mut().register_disabling_component::<Paused>();
+    let frustum = orthographic(Vec3::splat(-4.0), Vec3::splat(20.0));
+    let camera = app
+        .world_mut()
+        .spawn((Camera::default(), frustum, VisibleEntities::default()))
+        .id();
+    let key = SubChunkKey::new(0, 0, 0, 0);
+    app.world_mut()
+        .resource_mut::<ChunkRenderQueue>()
+        .try_insert(
+            key,
+            crate::chunk::tests::solid_test_mesh(),
+            ChunkUploadPriority::new(0.0),
+        )
+        .unwrap();
+    app.update();
+    let entity = app.world().resource::<ChunkEntities>().0[&key];
+    assert_eq!(chunk_list(&app, camera), [entity]);
+
+    for (visibility, expected) in [
+        (Visibility::Hidden, vec![]),
+        (Visibility::Inherited, vec![entity]),
+    ] {
+        *app.world_mut().get_mut::<Visibility>(entity).unwrap() = visibility;
+        app.update();
+        assert_eq!(chunk_list(&app, camera), expected);
+        app.update();
+        assert_eq!(chunk_list(&app, camera), expected);
+    }
 }
 
 #[test]
