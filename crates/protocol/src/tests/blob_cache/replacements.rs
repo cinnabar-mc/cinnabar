@@ -222,6 +222,44 @@ fn unresolved_replacement_takes_over_when_its_own_body_arrives_first() {
     assert_eq!(resolver.stats().pending_transactions, 0);
 }
 
+/// Old and new bodies in one response publish only the new terrain, whatever their order.
+#[test]
+fn bodies_arriving_together_publish_only_the_newest_terrain() {
+    let [old, new, sibling] = [b"old section".as_slice(), b"new section", b"sibling"];
+    let body = |body: &[u8]| (client_blob_hash(body), body.to_vec());
+    for bodies in [[old, sibling, new], [new, sibling, old]] {
+        let missing = |body| Terrain::Blob(client_blob_hash(body));
+        let mut resolver = BlobCacheResolver::new(ClientBlobCache::default());
+        resolver
+            .accept_cached_packet(reply(&[
+                ([4, 0, 9], missing(old)),
+                ([4, 1, 9], missing(sibling)),
+            ]))
+            .unwrap();
+        resolver
+            .accept_cached_packet(reply(&[([4, 0, 9], missing(new))]))
+            .unwrap();
+        resolver
+            .accept_miss_response(miss_response(bodies.map(body).to_vec()))
+            .unwrap();
+        for expected in [sibling, new] {
+            let packet = pop_packet(&mut resolver, "resolved terrain");
+            let packets::Packet::SubChunk(packet) = &*packet.data else {
+                panic!("expected SubChunk");
+            };
+            assert_eq!(packet.sub_chunk_data.len(), 1);
+            assert_eq!(
+                packet.sub_chunk_data[0].serialized_sub_chunk.as_deref(),
+                Some(expected)
+            );
+        }
+        assert!(resolver.pop_ready().is_none());
+        assert_eq!(resolver.stats().pending_transactions, 0);
+        assert_eq!(resolver.stats().cache_pinned_bytes, 0);
+        assert_eq!(resolver.stats().recovery_requests, 0);
+    }
+}
+
 /// Replacing one slot keeps the other slots of the same reply, including a shared body.
 #[test]
 fn replaced_slot_leaves_its_siblings_waiting_for_their_own_bodies() {
@@ -391,6 +429,49 @@ fn inline_reply_stays_whole_when_its_columns_exceed_the_ordinary_quota() {
         last = Some(ready);
     }
     assert!(matches!(last, Some(BlobCacheReady::WorldEvent(event)) if event == reply));
+}
+
+/// Small columns that publish at once cannot take a blocked column's payload charge with them.
+#[test]
+fn split_inline_reply_charges_each_column_for_its_own_payload() {
+    let mut resolver = BlobCacheResolver::new(ClientBlobCache::default());
+    resolver
+        .accept_cached_packet(protocol::Packet::new(cached_level_chunk(
+            4,
+            9,
+            vec![client_blob_hash(b"missing biome")],
+            b"",
+        )))
+        .unwrap();
+    let payload_bytes = 1024 * 1024;
+    let mut blocked_bytes = 0;
+    loop {
+        let mut entries = vec![inline_entry(
+            [4, 0, 9],
+            SubChunkResult::Success {
+                payload: vec![0; payload_bytes],
+            },
+        )];
+        entries.extend((10..17).map(|x| inline_entry([x, 0, 9], SubChunkResult::AllAir)));
+        let reply = WorldEvent::SubChunks(SubChunkBatchEvent {
+            dimension: 0,
+            entries,
+        });
+        match resolver.accept_world_event(reply, payload_bytes + 128) {
+            Ok(()) => blocked_bytes += payload_bytes,
+            Err(error) => {
+                assert!(matches!(error, BlobCacheError::OrdinaryLaneFull { .. }));
+                break;
+            }
+        }
+        while resolver.pop_ready().is_some() {}
+        let charged = resolver.stats().ordinary_ready_bytes;
+        assert!(
+            (blocked_bytes..=protocol::MAX_CLIENT_BLOB_ORDINARY_READY_BYTES).contains(&charged),
+            "{blocked_bytes} payload bytes stay queued but only {charged} are charged"
+        );
+    }
+    assert!(blocked_bytes > 0);
 }
 
 /// Every column of a cached reply needs its own transaction slot.

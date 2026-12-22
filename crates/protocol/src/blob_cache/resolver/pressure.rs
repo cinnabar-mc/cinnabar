@@ -20,15 +20,15 @@ impl BlobCacheResolver {
         self.can_accept_ordinary_parts(1, accounted_bytes)
     }
 
-    /// Whether the ordinary lane has room for `count` more items of `accounted_bytes` each.
+    /// Whether the ordinary lane has room for `count` more items of `accounted_bytes` in total.
     pub(super) fn can_accept_ordinary_parts(
         &self,
         count: usize,
         accounted_bytes: usize,
     ) -> Result<bool, BlobCacheError> {
-        let retained_bytes = accounted_bytes
-            .checked_add(size_of::<(u64, ImmediateReady)>())
-            .and_then(|bytes| bytes.checked_mul(count))
+        let retained_bytes = size_of::<(u64, ImmediateReady)>()
+            .checked_mul(count)
+            .and_then(|bytes| bytes.checked_add(accounted_bytes))
             .and_then(|bytes| bytes.checked_add(self.retained_ordinary_bytes().ok()?))
             .ok_or(BlobCacheError::ByteCountOverflow)?;
         Ok(self.immediate_ready.len().saturating_add(count)

@@ -19,7 +19,7 @@ use self::{
         cached_sub_chunk_admission, chunk_recovery, pending_packet_recovery,
         unadmitted_packet_recovery,
     },
-    replacement::{answered_terrain, pending_blocks, split_batch_by_column},
+    replacement::{answered_terrain, pending_blocks},
 };
 
 // Every variant moves through the resolver queue by value; the enum is no larger than the
@@ -225,19 +225,16 @@ impl BlobCacheResolver {
                 max_bytes: MAX_CLIENT_BLOB_ORDINARY_READY_BYTES,
             });
         }
-        let columns = ready_value_columns(&value).len().max(1);
-        let part_bytes = accounted_bytes.div_ceil(columns);
-        let splits = self.can_accept_ordinary_parts(columns, part_bytes)?;
-        let (parts, accounted_bytes) = match value {
-            ResolverReady::WorldEvent(WorldEvent::SubChunks(batch)) if splits => {
-                (split_batch_by_column(batch), part_bytes)
+        let parts = match value {
+            ResolverReady::WorldEvent(WorldEvent::SubChunks(batch)) => {
+                self.split_inline_reply(batch, accounted_bytes)?
             }
-            value => (vec![value], accounted_bytes),
+            value => vec![(value, accounted_bytes)],
         };
-        for value in parts {
+        for (value, accounted_bytes) in parts {
             let columns = ready_value_columns(&value);
             let sequence = self.take_ready_sequence()?;
-            self.replace_waiting_slots(sequence, &columns, &answered_terrain(&value))?;
+            self.replace_waiting_slots(sequence, answered_terrain(&value))?;
             self.immediate_ready.insert(
                 sequence,
                 ImmediateReady {
@@ -500,7 +497,12 @@ impl BlobCacheResolver {
         None
     }
 
+    /// Publishes every resolved transaction, oldest first. Replacement runs before any of them
+    /// moves, so an older reply completed together with newer terrain cannot publish first.
     fn drain_ready(&mut self) -> Result<(), BlobCacheError> {
+        if let Some(newest) = self.resolved_pending.last().copied() {
+            self.replace_waiting_slots(newest + 1, HashMap::new())?;
+        }
         while let Some(sequence) = self.resolved_pending.first().copied() {
             self.move_pending_to_ready(sequence)?;
         }
@@ -560,7 +562,6 @@ impl BlobCacheResolver {
             .remove_pending_transaction(sequence)
             .expect("resolved transaction remains pending");
         self.cache.unpin_all(&transaction.unique_hashes);
-        self.replace_waiting_slots(sequence, &transaction.columns, &answered_terrain(&packet))?;
         self.retained_column_slots += transaction.columns.len();
         self.ready.insert(
             sequence,
@@ -576,9 +577,10 @@ impl BlobCacheResolver {
         self.refresh_pending_accounting()
     }
 
-    fn resolve_hash(&mut self, hash: u64) -> Result<(), BlobCacheError> {
+    /// Counts `hash` as arrived for its waiters. The caller drains the replies this completes.
+    fn resolve_hash(&mut self, hash: u64) {
         let Some(transactions) = self.pending_by_hash.remove(&hash) else {
-            return Ok(());
+            return;
         };
         self.pending_hash_set_capacity -= transactions.transactions.capacity();
         for sequence in transactions.transactions {
@@ -590,7 +592,6 @@ impl BlobCacheResolver {
                 self.resolved_pending.insert(sequence);
             }
         }
-        self.drain_ready()
     }
 
     fn remove_pending_transaction(&mut self, sequence: u64) -> Option<PendingTransaction> {

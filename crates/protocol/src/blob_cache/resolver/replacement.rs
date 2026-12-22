@@ -34,48 +34,31 @@ fn split_by_column(
         .collect()
 }
 
-/// Splits an inline SubChunk reply the same way. A reply without entries stays whole.
-pub(super) fn split_batch_by_column(batch: SubChunkBatchEvent) -> Vec<ResolverReady> {
-    let mut parts = Vec::<SubChunkBatchEvent>::new();
-    let mut indices = HashMap::new();
-    let dimension = batch.dimension;
-    if batch.entries.is_empty() {
-        return vec![ResolverReady::WorldEvent(WorldEvent::SubChunks(batch))];
+fn inline_payload_bytes(entry: &SubChunkEntryEvent) -> usize {
+    match &entry.result {
+        SubChunkResult::Success { payload } => payload.len(),
+        _ => 0,
     }
-    for entry in batch.entries {
-        let column = (entry.position[0], entry.position[2]);
-        let index = *indices.entry(column).or_insert_with(|| {
-            parts.push(SubChunkBatchEvent {
-                dimension,
-                entries: Vec::new(),
-            });
-            parts.len() - 1
-        });
-        parts[index].entries.push(entry);
-    }
-    parts
-        .into_iter()
-        .map(|part| ResolverReady::WorldEvent(WorldEvent::SubChunks(part)))
-        .collect()
+}
+
+/// Each slot a SubChunk packet names and whether it answers that slot with terrain.
+fn packet_slots(packet: &SubChunk) -> impl Iterator<Item = ([i32; 3], bool)> {
+    packet.sub_chunk_data.iter().map(|entry| {
+        (
+            sub_chunk_position(packet, entry),
+            matches!(
+                entry.sub_chunk_request_result,
+                SubChunkRequestResult::Success | SubChunkRequestResult::SuccessAllAir
+            ),
+        )
+    })
 }
 
 /// Each slot a ready SubChunk reply names and whether the reply carries terrain for it.
 fn answered_slots(value: &ResolverReady) -> Vec<([i32; 3], bool)> {
     match value {
         ResolverReady::Packet(packet) => match &*packet.data {
-            packets::Packet::SubChunk(packet) => packet
-                .sub_chunk_data
-                .iter()
-                .map(|entry| {
-                    (
-                        sub_chunk_position(packet, entry),
-                        matches!(
-                            entry.sub_chunk_request_result,
-                            SubChunkRequestResult::Success | SubChunkRequestResult::SuccessAllAir
-                        ),
-                    )
-                })
-                .collect(),
+            packets::Packet::SubChunk(packet) => packet_slots(packet).collect(),
             _ => Vec::new(),
         },
         ResolverReady::WorldEvent(WorldEvent::SubChunks(batch)) => batch
@@ -92,12 +75,26 @@ fn answered_slots(value: &ResolverReady) -> Vec<([i32; 3], bool)> {
     }
 }
 
-/// The slots `value` carries terrain for.
-pub(super) fn answered_terrain(value: &ResolverReady) -> HashSet<[i32; 3]> {
-    answered_slots(value)
-        .into_iter()
-        .filter_map(|(position, terrain)| terrain.then_some(position))
-        .collect()
+/// Slots answered with terrain, grouped by column.
+type AnsweredTerrain = HashMap<ColumnKey, HashSet<[i32; 3]>>;
+
+/// The slots an ordinary item carries terrain for.
+pub(super) fn answered_terrain(value: &ResolverReady) -> AnsweredTerrain {
+    let ResolverReady::WorldEvent(WorldEvent::SubChunks(batch)) = value else {
+        return HashMap::new();
+    };
+    let mut answered = AnsweredTerrain::new();
+    for (position, terrain) in answered_slots(value) {
+        if terrain {
+            let column = ColumnKey {
+                dimension: batch.dimension,
+                x: position[0],
+                z: position[2],
+            };
+            answered.entry(column).or_default().insert(position);
+        }
+    }
+    answered
 }
 
 /// Whether unresolved `pending` must be emitted before the later `value`. Ready terrain has
@@ -122,6 +119,63 @@ pub(super) fn pending_blocks(
 }
 
 impl BlobCacheResolver {
+    /// Splits an inline SubChunk reply the same way, charging each part for its own terrain. The
+    /// reply stays whole when it names one column or the ordinary lane lacks room for every part.
+    pub(super) fn split_inline_reply(
+        &self,
+        batch: SubChunkBatchEvent,
+        accounted_bytes: usize,
+    ) -> Result<Vec<(ResolverReady, usize)>, BlobCacheError> {
+        let entry_count = batch.entries.len();
+        let payload_bytes = batch
+            .entries
+            .iter()
+            .map(inline_payload_bytes)
+            .sum::<usize>();
+        let entry_overhead = accounted_bytes
+            .saturating_sub(payload_bytes)
+            .div_ceil(entry_count.max(1));
+        let split_bytes = entry_overhead
+            .checked_mul(entry_count)
+            .and_then(|bytes| bytes.checked_add(payload_bytes))
+            .ok_or(BlobCacheError::ByteCountOverflow)?;
+        let dimension = batch.dimension;
+        let whole = ResolverReady::WorldEvent(WorldEvent::SubChunks(batch));
+        let columns = ready_value_columns(&whole).len();
+        let splits = columns > 1 && self.can_accept_ordinary_parts(columns, split_bytes)?;
+        let batch = match whole {
+            ResolverReady::WorldEvent(WorldEvent::SubChunks(batch)) if splits => batch,
+            whole => return Ok(vec![(whole, accounted_bytes)]),
+        };
+        let mut parts = Vec::<(SubChunkBatchEvent, usize)>::with_capacity(columns);
+        let mut indices = HashMap::new();
+        for entry in batch.entries {
+            let column = (entry.position[0], entry.position[2]);
+            let index = *indices.entry(column).or_insert_with(|| {
+                parts.push((
+                    SubChunkBatchEvent {
+                        dimension,
+                        entries: Vec::new(),
+                    },
+                    0,
+                ));
+                parts.len() - 1
+            });
+            let (part, part_bytes) = &mut parts[index];
+            *part_bytes += entry_overhead + inline_payload_bytes(&entry);
+            part.entries.push(entry);
+        }
+        Ok(parts
+            .into_iter()
+            .map(|(part, bytes)| {
+                (
+                    ResolverReady::WorldEvent(WorldEvent::SubChunks(part)),
+                    bytes,
+                )
+            })
+            .collect())
+    }
+
     /// Retains an admitted packet as one transaction per column. `status` already pinned each
     /// hash once; parts sharing a hash add their own pins. Returns each part's sequence and
     /// scheduler admission.
@@ -231,67 +285,84 @@ impl BlobCacheResolver {
         status.set_admission(admission);
     }
 
-    /// Drops the slots in `terrain` from replies older than `sequence` that still wait for a
-    /// body, so newer terrain neither waits for them nor is overwritten by a late body. Full
-    /// columns keep their biomes and stay. The caller drains the replies this completes.
+    /// Drops waiting slots that newer terrain answers, so that terrain neither waits for them
+    /// nor is overwritten by a late body. Newer terrain is `newer`, plus every reply before
+    /// `before` whose bodies have all arrived. Full columns keep their biomes and stay. The caller
+    /// drains the replies this completes.
     pub(super) fn replace_waiting_slots(
         &mut self,
-        sequence: u64,
-        columns: &[ColumnKey],
-        terrain: &HashSet<[i32; 3]>,
+        before: u64,
+        mut newer: AnsweredTerrain,
     ) -> Result<(), BlobCacheError> {
-        if terrain.is_empty() {
+        if newer.is_empty() && self.resolved_pending.is_empty() {
             return Ok(());
         }
-        let older = self
+        let newest_first = self
             .retryable_pending
-            .range(..sequence)
+            .range(..before)
+            .rev()
             .copied()
-            .filter(|older| {
-                self.pending[older]
-                    .columns
-                    .iter()
-                    .any(|column| columns.contains(column))
-            })
             .collect::<Vec<_>>();
-        for older in older {
-            let transaction = self
-                .pending
-                .get_mut(&older)
-                .expect("retryable index references a pending transaction");
-            let PendingPacket::SubChunk(packet) = &mut transaction.packet else {
+        for sequence in newest_first {
+            let Some(column) = self.pending[&sequence].columns.first().copied() else {
                 continue;
             };
-            let mut entries = std::mem::take(&mut packet.sub_chunk_data);
-            let before = entries.len();
-            entries.retain(|entry| !terrain.contains(&sub_chunk_position(packet, entry)));
-            packet.sub_chunk_data = entries;
-            if packet.sub_chunk_data.len() == before {
-                continue;
+            if let Some(terrain) = newer.get(&column) {
+                self.drop_slots(sequence, terrain)?;
             }
-            if packet.sub_chunk_data.is_empty() {
-                self.release_pending_transaction(older)?;
-                continue;
+            if self.resolved_pending.contains(&sequence)
+                && let PendingPacket::SubChunk(packet) = &self.pending[&sequence].packet
+            {
+                newer.entry(column).or_default().extend(
+                    packet_slots(packet).filter_map(|(slot, terrain)| terrain.then_some(slot)),
+                );
             }
-            transaction.hashes = subchunk_referenced_blob_hashes(packet);
-            let kept = transaction.hashes.iter().copied().collect::<HashSet<_>>();
-            let (kept, dropped): (Vec<_>, Vec<_>) = std::mem::take(&mut transaction.unique_hashes)
-                .into_iter()
-                .partition(|hash| kept.contains(hash));
-            transaction.unique_hashes = kept;
-            let resolved = dropped
-                .iter()
-                .filter(|hash| self.forget_waiter(**hash, older))
-                .count();
-            self.cache.unpin_all(&dropped);
-            let transaction = self
-                .pending
-                .get_mut(&older)
-                .expect("the shortened transaction remains pending");
-            transaction.unresolved_hashes -= resolved;
-            if transaction.unresolved_hashes == 0 {
-                self.resolved_pending.insert(older);
-            }
+        }
+        Ok(())
+    }
+
+    /// Removes the slots in `terrain` from one waiting SubChunk reply, releasing an emptied one.
+    fn drop_slots(
+        &mut self,
+        sequence: u64,
+        terrain: &HashSet<[i32; 3]>,
+    ) -> Result<(), BlobCacheError> {
+        let transaction = self
+            .pending
+            .get_mut(&sequence)
+            .expect("retryable index references a pending transaction");
+        let PendingPacket::SubChunk(packet) = &mut transaction.packet else {
+            return Ok(());
+        };
+        let mut entries = std::mem::take(&mut packet.sub_chunk_data);
+        let before = entries.len();
+        entries.retain(|entry| !terrain.contains(&sub_chunk_position(packet, entry)));
+        packet.sub_chunk_data = entries;
+        if packet.sub_chunk_data.len() == before {
+            return Ok(());
+        }
+        if packet.sub_chunk_data.is_empty() {
+            self.release_pending_transaction(sequence)?;
+            return Ok(());
+        }
+        transaction.hashes = subchunk_referenced_blob_hashes(packet);
+        let kept = transaction.hashes.iter().copied().collect::<HashSet<_>>();
+        let (kept, dropped): (Vec<_>, Vec<_>) = std::mem::take(&mut transaction.unique_hashes)
+            .into_iter()
+            .partition(|hash| kept.contains(hash));
+        transaction.unique_hashes = kept;
+        let resolved = dropped
+            .iter()
+            .filter(|hash| self.forget_waiter(**hash, sequence))
+            .count();
+        self.cache.unpin_all(&dropped);
+        let transaction = self
+            .pending
+            .get_mut(&sequence)
+            .expect("the shortened transaction remains pending");
+        transaction.unresolved_hashes -= resolved;
+        if transaction.unresolved_hashes == 0 {
+            self.resolved_pending.insert(sequence);
         }
         Ok(())
     }

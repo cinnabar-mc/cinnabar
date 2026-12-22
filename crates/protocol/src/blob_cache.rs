@@ -17,8 +17,8 @@ pub(crate) fn dimension_id(dimension: &DimensionType) -> i32 {
 }
 
 use crate::{
-    ChunkResyncEvent, LevelChunkEvent, Packet, SubChunkBatchEvent, SubChunkReplyAdmissionEvent,
-    SubChunkResult, WorldEvent,
+    ChunkResyncEvent, LevelChunkEvent, Packet, SubChunkBatchEvent, SubChunkEntryEvent,
+    SubChunkReplyAdmissionEvent, SubChunkResult, WorldEvent,
 };
 use bytes::Bytes;
 
