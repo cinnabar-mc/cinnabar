@@ -1,5 +1,8 @@
 //! Actor picking and attack-target classification.
-use client_world::ActorSnapshot;
+use client_world::{
+    ActorSnapshot,
+    game_mode_capabilities::{CREATIVE_ATTACK_REACH, GameModeCapabilities, SURVIVAL_ATTACK_REACH},
+};
 
 /// Actor-versus-block bias stays fixed when an actor overrides its pick-box inflation.
 const ACTOR_PICK_RADIUS: f32 = assets::facts::entity::DEFAULT_ACTOR_PICK_RADIUS;
@@ -18,6 +21,67 @@ pub enum Crosshair {
     Block,
     /// Nothing in reach, including an actor in front but beyond melee reach.
     Miss,
+}
+
+/// How far a pick ray runs and how far along it an actor may become the target.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TargetRange {
+    pick: f32,
+    attack: f32,
+    can_attack: bool,
+    /// Actors between the attack and pick ranges hide the blocks around them, except in Creative.
+    far_actors_hide_blocks: bool,
+}
+
+impl TargetRange {
+    /// An `attack` range of zero still finds actors in front of blocks, but never targets them.
+    pub const fn new(pick: f64, attack: f64, creative: bool) -> Self {
+        let can_attack = attack > 0.0;
+        let attack = match (can_attack, creative) {
+            (true, _) => attack,
+            (false, true) => CREATIVE_ATTACK_REACH,
+            (false, false) => SURVIVAL_ATTACK_REACH,
+        };
+        Self {
+            pick: pick as f32,
+            attack: attack as f32,
+            can_attack,
+            far_actors_hide_blocks: !creative,
+        }
+    }
+
+    /// The vanilla range for `caps`, treating a player without any as Survival.
+    pub fn for_player(
+        caps: Option<GameModeCapabilities>,
+        input_mode: protocol::PlayerInputMode,
+    ) -> Self {
+        let creative = caps.is_some_and(|caps| caps.creative_reach);
+        let pick = if creative {
+            crate::mining::creative_reach(input_mode)
+        } else {
+            crate::mining::survival_reach(input_mode)
+        };
+        let attack = caps.map_or(SURVIVAL_ATTACK_REACH, |caps| caps.attack_reach);
+        Self::new(pick, attack, creative)
+    }
+
+    /// Targets actors along the whole ray.
+    pub const fn uncapped(pick: f64) -> Self {
+        Self::new(pick, pick, false)
+    }
+
+    /// The part of the ray whose blocks can still change the target when `actor` is the nearest
+    /// actor.
+    pub fn block_range(self, actor: ActorHit) -> f64 {
+        let occlusion = actor.distance as f32 + ACTOR_PICK_RADIUS;
+        let settled = occlusion < self.attack
+            || (self.far_actors_hide_blocks && actor.distance as f32 > self.attack);
+        f64::from(if settled {
+            occlusion.min(self.pick)
+        } else {
+            self.pick
+        })
+    }
 }
 
 /// Nearest actor with an inflated hitbox the ray enters within `reach`.
@@ -43,7 +107,7 @@ pub fn actor_pick_unique_id(
     world: &client_world::WorldAuthority,
     origin: [f32; 3],
     direction: [f32; 3],
-    reach: f64,
+    range: TargetRange,
     block_distance: Option<f64>,
     excluded_unique_id: Option<i64>,
 ) -> Option<i64> {
@@ -53,9 +117,9 @@ pub fn actor_pick_unique_id(
         excluded_unique_id,
         origin,
         direction,
-        reach,
+        f64::from(range.pick),
     );
-    let Crosshair::Actor(hit) = classify(actor, block_distance, reach) else {
+    let Crosshair::Actor(hit) = classify(actor, block_distance, range) else {
         return None;
     };
     Some(world.actor(hit.runtime_id)?.unique_id)
@@ -173,7 +237,7 @@ pub fn classify_block_hit(
     actor: Option<ActorHit>,
     origin: [f32; 3],
     block: Option<&sim::BlockHit>,
-    reach: f64,
+    range: TargetRange,
 ) -> Crosshair {
     let distance = block.map(|hit| {
         block_pick_distance(
@@ -185,21 +249,30 @@ pub fn classify_block_hit(
             ],
         )
     });
-    classify(actor, distance, reach)
+    classify(actor, distance, range)
 }
 
-/// Resolves the press target; an actor wins only when clearly in front of the block.
+/// Resolves the press target from the nearest actor and block along the ray.
+///
+/// An actor wins only when clearly in front of the block and within attack range. Outside
+/// Creative, an actor beyond that range leaves no target even when a block is nearer, unless the
+/// block itself is within attack range.
 pub fn classify(
     actor: Option<ActorHit>,
     block_distance: Option<f64>,
-    attack_reach: f64,
+    range: TargetRange,
 ) -> Crosshair {
-    let limit = block_distance.map_or(f32::INFINITY, |distance| distance as f32);
+    let open = block_distance.map_or(range.pick, |distance| distance as f32);
+    let hidden = range.far_actors_hide_blocks && open > range.attack;
     match actor {
-        Some(hit) if hit.distance as f32 + ACTOR_PICK_RADIUS < limit.min(attack_reach as f32) => {
-            Crosshair::Actor(hit)
+        Some(hit) if hidden && hit.distance as f32 > range.attack => Crosshair::Miss,
+        Some(hit) if hit.distance as f32 + ACTOR_PICK_RADIUS < open.min(range.attack) => {
+            if range.can_attack {
+                Crosshair::Actor(hit)
+            } else {
+                Crosshair::Miss
+            }
         }
-        Some(hit) if hit.distance as f32 + ACTOR_PICK_RADIUS < limit => Crosshair::Miss,
         _ if block_distance.is_some() => Crosshair::Block,
         _ => Crosshair::Miss,
     }

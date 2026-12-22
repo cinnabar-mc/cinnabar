@@ -13,9 +13,9 @@ mod actor_pick_tests;
 mod hit_position_tests;
 mod target;
 pub use target::{
-    ActorHit, Crosshair, actor_is_pickable, actor_pick_unique_id, block_pick_distance, classify,
-    classify_block_hit, obstructs_placement, pick_actor, pick_actor_by, pick_box, pick_distance,
-    ray_box_entry, trim_actor_pick,
+    ActorHit, Crosshair, TargetRange, actor_is_pickable, actor_pick_unique_id, block_pick_distance,
+    classify, classify_block_hit, obstructs_placement, pick_actor, pick_actor_by, pick_box,
+    pick_distance, ray_box_entry, trim_actor_pick,
 };
 
 /// Bedrock swing length in ticks, with the stronger Haste or Conduit Power taking priority.

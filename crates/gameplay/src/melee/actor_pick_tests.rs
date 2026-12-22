@@ -35,7 +35,14 @@ fn native_painting_pick_resolves_unique_id_and_respects_walls_and_removal() {
     world.apply_ordered_event(event, Some(1)).unwrap();
     for block in [None, Some(4.0)] {
         assert_eq!(
-            actor_pick_unique_id(&world, [0.0, 70.5, 0.0], [0.0, 0.0, 1.0], 5.0, block, None),
+            actor_pick_unique_id(
+                &world,
+                [0.0, 70.5, 0.0],
+                [0.0, 0.0, 1.0],
+                TargetRange::uncapped(5.0),
+                block,
+                None
+            ),
             Some(-73)
         );
     }
@@ -44,14 +51,21 @@ fn native_painting_pick_resolves_unique_id_and_respects_walls_and_removal() {
             &world,
             [0.0, 70.5, 0.0],
             [0.0, 0.0, 1.0],
-            5.0,
+            TargetRange::uncapped(5.0),
             Some(2.0),
             None
         ),
         None
     );
     assert_eq!(
-        actor_pick_unique_id(&world, [2.0, 70.5, 0.0], [0.0, 0.0, 1.0], 5.0, None, None),
+        actor_pick_unique_id(
+            &world,
+            [2.0, 70.5, 0.0],
+            [0.0, 0.0, 1.0],
+            TargetRange::uncapped(5.0),
+            None,
+            None
+        ),
         None
     );
     assert_eq!(
@@ -59,7 +73,7 @@ fn native_painting_pick_resolves_unique_id_and_respects_walls_and_removal() {
             &world,
             [0.0, 70.5, 0.0],
             [0.0, 0.0, 1.0],
-            5.0,
+            TargetRange::uncapped(5.0),
             None,
             Some(-73)
         ),
@@ -75,7 +89,14 @@ fn native_painting_pick_resolves_unique_id_and_respects_walls_and_removal() {
         )
         .unwrap();
     assert_eq!(
-        actor_pick_unique_id(&world, [0.0, 70.5, 0.0], [0.0, 0.0, 1.0], 5.0, None, None),
+        actor_pick_unique_id(
+            &world,
+            [0.0, 70.5, 0.0],
+            [0.0, 0.0, 1.0],
+            TargetRange::uncapped(5.0),
+            None,
+            None
+        ),
         None
     );
 }
@@ -116,7 +137,7 @@ fn mob_pick_resolves_the_unique_id_instead_of_the_backing_block() {
                     &world,
                     [0.0, 70.5, 0.0],
                     [0.0, 0.0, 1.0],
-                    5.0,
+                    TargetRange::uncapped(5.0),
                     block_distance,
                     None
                 ),
@@ -134,7 +155,7 @@ fn mob_pick_resolves_the_unique_id_instead_of_the_backing_block() {
                     &world,
                     [0.0, 70.5, 0.0],
                     [0.0, 0.0, 1.0],
-                    reach,
+                    TargetRange::uncapped(reach),
                     block_distance,
                     excluded
                 ),

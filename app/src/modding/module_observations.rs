@@ -123,7 +123,15 @@ pub(super) fn current_target(
         actor_reach,
     );
     Some(
-        match gameplay::melee::classify(hit, block_distance, attack_reach) {
+        match gameplay::melee::classify(
+            hit,
+            block_distance,
+            gameplay::melee::TargetRange::new(
+                actor_reach,
+                attack_reach,
+                caps.is_some_and(|caps| caps.creative_reach),
+            ),
+        ) {
             gameplay::melee::Crosshair::Actor(hit) => Some(hit.runtime_id),
             _ => None,
         },

@@ -7,7 +7,7 @@ use protocol::{AbilitiesUpdate, AbilityLayerEvidence, AbilityLayersEvidence, Pla
 /// Documented survival/adventure melee reach from the eye.
 pub const SURVIVAL_ATTACK_REACH: f64 = 3.0;
 /// Creative actor comparison cap; the input mode's shorter pick ray still applies.
-const CREATIVE_ATTACK_REACH: f64 = 7.0;
+pub const CREATIVE_ATTACK_REACH: f64 = 7.0;
 
 /// Bedrock ability bit positions, per the pinned gophertunnel
 /// `minecraft/protocol/ability.go`. Only the bits the client gates on are named.

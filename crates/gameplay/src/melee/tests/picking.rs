@@ -1,6 +1,8 @@
 use super::*;
 use protocol_ids::ActorDataKey;
 
+const SURVIVAL_MOUSE: TargetRange = TargetRange::new(5.7, 3.0, false);
+
 #[test]
 fn ordered_hitboxes_use_the_first_intersection_within_reach() {
     let actor = actor(9, "minecraft:pig", [0.0; 3], None);
@@ -146,7 +148,7 @@ fn custom_npc_without_size_metadata_sends_attack_for_picked_world_point() {
     let mut press = press(PlayerInputMode::Mouse);
     press.player_position = origin;
     let outcome = runtime.resolve(
-        classify(Some(hit), None, 3.0),
+        classify(Some(hit), None, SURVIVAL_MOUSE),
         &press,
         &mut SwingTracker::default(),
     );
@@ -201,20 +203,89 @@ fn survival_reach_and_block_occlusion_decide_the_press() {
         point: [0.0; 3],
     };
     assert_eq!(
-        classify(Some(hit(2.0)), Some(4.0), 3.0),
+        classify(Some(hit(2.0)), Some(4.0), SURVIVAL_MOUSE),
         Crosshair::Actor(hit(2.0))
     );
     // In front of the block but beyond melee reach: nothing is targeted.
-    assert_eq!(classify(Some(hit(3.5)), Some(5.0), 3.0), Crosshair::Miss);
-    assert_eq!(classify(Some(hit(3.5)), None, 3.0), Crosshair::Miss);
-    // The actor must beat the block by the pick radius.
-    assert_eq!(classify(Some(hit(1.95)), Some(2.0), 3.0), Crosshair::Block);
-    assert_eq!(classify(None, Some(2.0), 3.0), Crosshair::Block);
-    assert_eq!(classify(None, None, 3.0), Crosshair::Miss);
     assert_eq!(
-        classify(Some(hit(5.0)), None, 7.0),
+        classify(Some(hit(3.5)), Some(5.0), SURVIVAL_MOUSE),
+        Crosshair::Miss
+    );
+    assert_eq!(
+        classify(Some(hit(3.5)), None, SURVIVAL_MOUSE),
+        Crosshair::Miss
+    );
+    // The actor must beat the block by the pick radius.
+    assert_eq!(
+        classify(Some(hit(1.95)), Some(2.0), SURVIVAL_MOUSE),
+        Crosshair::Block
+    );
+    assert_eq!(classify(None, Some(2.0), SURVIVAL_MOUSE), Crosshair::Block);
+    assert_eq!(classify(None, None, SURVIVAL_MOUSE), Crosshair::Miss);
+    let creative = TargetRange::new(5.7, 7.0, true);
+    assert_eq!(
+        classify(Some(hit(5.0)), None, creative),
         Crosshair::Actor(hit(5.0))
     );
+}
+
+#[test]
+fn an_actor_beyond_attack_range_hides_a_nearer_block_outside_creative() {
+    let hit = |distance| ActorHit {
+        runtime_id: 7,
+        distance,
+        point: [0.0; 3],
+    };
+    let far = Some(hit(5.0));
+    assert_eq!(classify(far, Some(4.0), SURVIVAL_MOUSE), Crosshair::Miss);
+    assert_eq!(classify(far, Some(3.0), SURVIVAL_MOUSE), Crosshair::Block);
+    let creative = TargetRange::new(5.7, 7.0, true);
+    assert_eq!(classify(far, Some(4.0), creative), Crosshair::Block);
+}
+
+#[test]
+fn an_actor_in_the_attack_margin_leaves_the_block_behind_it_targeted() {
+    let hit = Some(ActorHit {
+        runtime_id: 7,
+        distance: 2.95,
+        point: [0.0; 3],
+    });
+    assert_eq!(classify(hit, Some(3.5), SURVIVAL_MOUSE), Crosshair::Block);
+    assert_eq!(classify(hit, None, SURVIVAL_MOUSE), Crosshair::Miss);
+}
+
+#[test]
+fn creative_attacks_stop_a_margin_short_of_the_pick_range() {
+    let hit = |distance| ActorHit {
+        runtime_id: 7,
+        distance,
+        point: [0.0; 3],
+    };
+    let mouse = TargetRange::new(5.7, 7.0, true);
+    assert_eq!(classify(Some(hit(5.65)), None, mouse), Crosshair::Miss);
+    assert_eq!(
+        classify(Some(hit(5.55)), None, mouse),
+        Crosshair::Actor(hit(5.55))
+    );
+    let touch = TargetRange::new(12.0, 7.0, true);
+    assert_eq!(
+        classify(Some(hit(6.95)), Some(10.0), touch),
+        Crosshair::Block
+    );
+}
+
+#[test]
+fn a_player_who_cannot_attack_still_mines_only_unobstructed_blocks() {
+    let hit = |distance| {
+        Some(ActorHit {
+            runtime_id: 7,
+            distance,
+            point: [0.0; 3],
+        })
+    };
+    let range = TargetRange::new(5.7, 0.0, false);
+    assert_eq!(classify(hit(2.0), Some(4.0), range), Crosshair::Miss);
+    assert_eq!(classify(hit(2.5), Some(2.0), range), Crosshair::Block);
 }
 
 #[test]
@@ -226,18 +297,20 @@ fn rounded_attack_margin_rejects_the_boundary_in_every_attacking_mode() {
         protocol::PlayerGameMode::Adventure,
         protocol::PlayerGameMode::Creative,
     ] {
-        let reach = GameModeCapabilities::for_mode(mode).attack_reach;
+        let caps = GameModeCapabilities::for_mode(mode);
+        let reach = caps.attack_reach;
+        let range = TargetRange::new(12.0, reach, caps.creative_reach);
         let hit = ActorHit {
             runtime_id: 7,
             distance: reach - 0.1 - 0.000_000_01,
             point: [0.0; 3],
         };
-        assert_eq!(classify(Some(hit), None, reach), Crosshair::Miss);
+        assert_eq!(classify(Some(hit), None, range), Crosshair::Miss);
         let near = ActorHit {
             distance: hit.distance - 0.001,
             ..hit
         };
-        assert_eq!(classify(Some(near), None, reach), Crosshair::Actor(near));
+        assert_eq!(classify(Some(near), None, range), Crosshair::Actor(near));
     }
 }
 
@@ -248,7 +321,10 @@ fn rounded_occlusion_margin_keeps_a_nearly_tied_actor_behind_the_block() {
         distance: f64::from(1.9_f32),
         point: [0.0; 3],
     };
-    assert_eq!(classify(Some(hit), Some(2.0), 3.0), Crosshair::Block);
+    assert_eq!(
+        classify(Some(hit), Some(2.0), SURVIVAL_MOUSE),
+        Crosshair::Block
+    );
 }
 
 #[test]

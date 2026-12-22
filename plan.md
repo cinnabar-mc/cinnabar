@@ -1704,9 +1704,9 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   Remote actors share local simulation ticks. Advancing on elapsed time during local
   pauses is provisional. Parity across pauses and resumption remains incomplete.
   Hover precedes held equipment and movement for its tick.
-  Matched server-box packet acceptance remains incomplete. The survival
-  block-versus-miss bands at that cap, the creative cap's shortening by the pick ray and
-  actor occlusion of the block outline remain incomplete.
+  Actors and blocks on the crosshair ray resolve to one target within the game mode's attack
+  range; the matched retail comparison of its boundary bands remains outstanding.
+  Matched server-box packet acceptance remains incomplete.
   Desktop input retains every transition in a complete arrival batch, including
   repeated attack taps. Held mining and placement follow the latest hand-action
   press; releasing a button does not resume an older held action. Item charging

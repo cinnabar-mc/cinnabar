@@ -3,7 +3,7 @@ use bevy::{
     ecs::{change_detection::DetectChanges, system::SystemParam},
     prelude::*,
 };
-use gameplay::melee::{Crosshair, classify_block_hit, pick_actor};
+use gameplay::melee::{Crosshair, TargetRange, classify_block_hit, pick_actor};
 use render_model::{BlockSelectionTarget, CrackShape, crack_shape_for_block};
 use simulation_clock::identity::SessionGeneration;
 
@@ -137,11 +137,12 @@ fn target(
         ray.direction().to_array(),
         reach,
     );
-    if let Crosshair::Actor(hit) =
-        classify_block_hit(actor, ray.origin().to_array(), direct.as_ref(), reach)
-    {
-        return Some((None, Some(hit.runtime_id)));
-    }
+    let range = TargetRange::for_player(player_runtime.facts.game_mode_capabilities(), mode);
+    let direct = match classify_block_hit(actor, ray.origin().to_array(), direct.as_ref(), range) {
+        Crosshair::Actor(hit) => return Some((None, Some(hit.runtime_id))),
+        Crosshair::Block => direct,
+        Crosshair::Miss => None,
+    };
     let hit = match direct {
         Some(hit) => hit,
         None => picks

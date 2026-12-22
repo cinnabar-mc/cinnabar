@@ -10,7 +10,7 @@ use client_presentation::{
 };
 use client_state::{PlayerRuntime, ScreenFocus, SemanticInputSnapshot};
 use gameplay::{
-    melee::{Crosshair, classify_block_hit, pick_actor_by, trim_actor_pick},
+    melee::{Crosshair, TargetRange, classify_block_hit, pick_actor_by, trim_actor_pick},
     mining::{protocol_input_mode, survival_reach},
     movement::player_pose_eye_drop,
 };
@@ -179,7 +179,12 @@ fn pick_player(
     let block = picks
         .ray_prefix(vector(origin), vector(direction), ray_length, prefix)
         .ok()?;
-    let crosshair = classify_block_hit(Some(hit), origin.to_array(), block.as_ref(), ray_length);
+    let crosshair = classify_block_hit(
+        Some(hit),
+        origin.to_array(),
+        block.as_ref(),
+        TargetRange::uncapped(ray_length),
+    );
     match trim_actor_pick(crosshair, eye.to_array(), reach) {
         Crosshair::Actor(hit) => authority.actor_lifetime(hit.runtime_id),
         _ => None,

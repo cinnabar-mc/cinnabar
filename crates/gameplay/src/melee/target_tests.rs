@@ -1,5 +1,7 @@
 use super::*;
 
+const SURVIVAL_MOUSE: TargetRange = TargetRange::new(5.7, 3.0, false);
+
 #[test]
 fn actor_pick_trim_keeps_the_pick_range_boundary_and_uses_its_frame_position() {
     let range = crate::mining::survival_reach(protocol::PlayerInputMode::Mouse);
@@ -63,7 +65,7 @@ fn block_occlusion_rounds_the_world_intercept_before_measuring() {
         point: [0.0; 3],
     });
     assert!(matches!(
-        classify(actor, Some(distance), 3.0),
+        classify(actor, Some(distance), SURVIVAL_MOUSE),
         Crosshair::Block
     ));
     let unrounded = (0..3)
@@ -71,7 +73,7 @@ fn block_occlusion_rounds_the_world_intercept_before_measuring() {
         .sum::<f64>()
         .sqrt();
     assert!(matches!(
-        classify(actor, Some(unrounded), 3.0),
+        classify(actor, Some(unrounded), SURVIVAL_MOUSE),
         Crosshair::Actor(_)
     ));
 }
@@ -126,11 +128,11 @@ fn actor_use_occlusion_ignores_the_cached_double_distance() {
         point: [0.0; 3],
     });
     assert_eq!(
-        classify_block_hit(actor, origin, Some(&block), 3.0),
+        classify_block_hit(actor, origin, Some(&block), SURVIVAL_MOUSE),
         Crosshair::Block
     );
     assert!(matches!(
-        classify(actor, Some(block.distance), 3.0),
+        classify(actor, Some(block.distance), SURVIVAL_MOUSE),
         Crosshair::Actor(_)
     ));
 }
@@ -154,7 +156,7 @@ fn block_occlusion_uses_the_intercept_outside_the_block_cell() {
         point: [1.3, 0.5, 0.5],
     });
     assert_eq!(
-        classify_block_hit(actor, origin, Some(&block), 3.0),
+        classify_block_hit(actor, origin, Some(&block), SURVIVAL_MOUSE),
         Crosshair::Block
     );
 
@@ -171,7 +173,7 @@ fn block_occlusion_uses_the_intercept_outside_the_block_cell() {
     observed.target.hit_world = [1.5, 0.5, 0.5];
     assert_eq!(observed.hit_distance(), 1.5);
     assert_eq!(
-        classify(actor, Some(observed.hit_distance()), 3.0),
+        classify(actor, Some(observed.hit_distance()), SURVIVAL_MOUSE),
         Crosshair::Block
     );
 }

@@ -117,12 +117,13 @@ fn nametag_pick_reuses_eye_ray_reach_occlusion_and_mount_exclusion() {
         (
             semantic_input::InputMode::Touch,
             false,
-            6.2,
+            2.5,
             false,
             Some(99),
         ),
-        (semantic_input::InputMode::Touch, false, 9.0, false, None),
-        (semantic_input::InputMode::Touch, true, 9.0, false, Some(99)),
+        (semantic_input::InputMode::Touch, false, 6.2, false, None),
+        (semantic_input::InputMode::Touch, true, 6.2, false, Some(99)),
+        (semantic_input::InputMode::Touch, true, 9.0, false, None),
         (
             semantic_input::InputMode::KeyboardMouse,
             false,

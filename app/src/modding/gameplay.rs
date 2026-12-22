@@ -488,7 +488,10 @@ impl GameplayContext<'_> {
                 actor,
                 origin.origin().to_array(),
                 Some(&hit),
-                reach
+                gameplay::melee::TargetRange::for_player(
+                    player.facts.game_mode_capabilities(),
+                    input_mode
+                )
             ),
             gameplay::melee::Crosshair::Block
         ) {

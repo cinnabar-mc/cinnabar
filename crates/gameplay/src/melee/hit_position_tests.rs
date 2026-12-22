@@ -240,7 +240,11 @@ fn check_box(world: &WorldAuthority, feet: [f32; 3], size: [f32; 2]) {
         "a ray above the body must miss"
     );
     assert_eq!(
-        classify(Some(pick(origin).unwrap()), Some(0.5), 3.0),
+        classify(
+            Some(pick(origin).unwrap()),
+            Some(0.5),
+            TargetRange::new(5.7, 3.0, false)
+        ),
         Crosshair::Block
     );
 }
