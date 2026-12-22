@@ -155,7 +155,7 @@ fn unsupported_riptide_does_not_fail_a_tick() {
     let result = Simulator::default().tick(
         &mut player,
         MovementInput {
-            riptide: sim::RiptideLaunch::new(u8::MAX, [0.0; 2]),
+            riptide: sim::RiptideLaunch::new(0, [0.0; 2]),
             ..Default::default()
         },
         &Air,
@@ -170,9 +170,9 @@ fn unsupported_riptide_does_not_fail_a_tick() {
 }
 
 #[test]
-fn serialized_riptide_cannot_bypass_the_query_budget() {
+fn serialized_riptide_cannot_bypass_the_level_check() {
     let mut value = serde_json::to_value(MovementInput::default()).unwrap();
-    value["riptide"] = serde_json::json!({ "level": u8::MAX, "rotation": [0.0, 0.0] });
+    value["riptide"] = serde_json::json!({ "level": 0, "rotation": [0.0, 0.0] });
     let input = serde_json::from_value(value).unwrap();
     let mut player = PlayerState::new(Vec3::new(0.0, 64.0, 0.0));
     Simulator::default().tick(&mut player, input, &Air).unwrap();
@@ -190,6 +190,18 @@ fn supported_levels_above_three_keep_their_unclamped_impulse() {
     };
     Simulator::default().tick(&mut player, input, &Air).unwrap();
     assert_eq!(player.movement.z, 3.75);
+    assert_eq!(player.spin_attack_ticks, Some(1));
+}
+
+#[test]
+fn the_strongest_level_moves_as_far_as_one_tick_allows() {
+    let mut player = PlayerState::new(Vec3::new(0.0, 64.0, 0.0));
+    let input = MovementInput {
+        riptide: sim::RiptideLaunch::new(u8::MAX, [0.0; 2]),
+        ..Default::default()
+    };
+    Simulator::default().tick(&mut player, input, &Air).unwrap();
+    assert_eq!(player.movement.z, 16.0);
     assert_eq!(player.spin_attack_ticks, Some(1));
 }
 

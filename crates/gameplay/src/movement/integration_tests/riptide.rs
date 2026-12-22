@@ -157,7 +157,7 @@ fn riptide_keeps_release_facing_when_look_changes_and_replays() {
 }
 
 #[test]
-fn unsupported_riptide_is_retired_without_stalling_later_ticks() {
+fn the_strongest_riptide_launches_without_stalling_later_ticks() {
     let mut physics = LocalPhysicsController::default();
     physics.reanchor_network_position([0.0, 65.620_01, 0.0], 100, false);
     physics.request_riptide(u8::MAX, [0.0; 2]);
@@ -169,13 +169,13 @@ fn unsupported_riptide_is_retired_without_stalling_later_ticks() {
         );
         assert!(
             frame.blocked.is_none(),
-            "an unsupported release must not block later movement: {:?}",
+            "a strong release must not block later movement: {:?}",
             frame.blocked
         );
         assert_eq!(frame.samples.len(), 1);
         assert_eq!(frame.samples[0].tick, tick);
-        assert!(!frame.samples[0].processed.spin_started);
-        assert_eq!(physics.state().unwrap().spin_attack_ticks, None);
+        assert_eq!(frame.samples[0].processed.spin_started, tick == 101);
+        assert!(physics.state().unwrap().spin_attack_ticks.is_some());
     }
 }
 

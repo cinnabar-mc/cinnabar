@@ -54,7 +54,7 @@ pub struct RiptideFacing {
 }
 
 /// An admitted launch carrying the same facing as its preceding action input.
-/// Movement still validates the raw level against its collision-query budget.
+/// Movement skips level zero and a facing that is not finite.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RiptideLaunch {
     pub level: u8,

@@ -13,7 +13,7 @@ pub struct RiptideLaunch {
 }
 
 impl RiptideLaunch {
-    /// Retains finite facing and a level whose impulse fits the collision-query budget.
+    /// Retains a finite facing and a nonzero level.
     pub fn new(level: u8, rotation: [f32; 2]) -> Option<Self> {
         let launch = Self { level, rotation };
         launch.is_supported().then_some(launch)
@@ -26,9 +26,7 @@ impl RiptideLaunch {
 
     /// Rejects unsupported releases even when deserialization bypassed the constructor.
     pub(super) fn is_supported(self) -> bool {
-        self.level > 0
-            && self.rotation.into_iter().all(f32::is_finite)
-            && f64::from(self.speed()) <= crate::MAX_COLLISION_QUERY_EXTENT - crate::PLAYER_HEIGHT
+        self.level > 0 && self.rotation.into_iter().all(f32::is_finite)
     }
 
     /// Returns the additive impulse magnitude before ground and water adjustment.
