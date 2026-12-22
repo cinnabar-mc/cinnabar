@@ -454,6 +454,9 @@ pub struct WorldStream {
     retention_due: bool,
     /// Last column visited by the current retention change.
     retention_cursor: Option<ChunkKey>,
+    /// Resident columns the unfinished retention pass will still retire, left unmarked beside
+    /// the ones it already did. Any the pass ends up keeping are marked whole instead.
+    unmarked_neighbours: BTreeSet<ChunkKey>,
     /// Maintenance items completed since construction, including interior row skips.
     maintenance_items: u64,
     /// Maximum elapsed time of a maintenance item, commit or worker-result acceptance.

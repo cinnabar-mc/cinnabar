@@ -85,6 +85,69 @@ fn between_frames_service_converges_to_the_frame_polled_view() {
     );
 }
 
+/// Turning back part-way through a retention pass settles on exactly the meshes and light that
+/// rebuilding every surviving section from scratch gives.
+#[test]
+fn turning_back_mid_retention_converges_to_a_full_rebuild() {
+    for retired in [1, 9, 30, 64] {
+        let mut harness = Harness::for_tests();
+        harness.send_view(ChunkKey::new(0, 0, 0), false);
+        // The published scope alone would keep the whole view.
+        harness
+            .wire
+            .push_back(WorldEvent::PublisherUpdate(PublisherUpdateEvent {
+                center: [16_000, 80, 16_000],
+                radius_blocks: (RADIUS * 16) as u32,
+            }));
+        harness.run();
+        let loaded = harness.stream.loaded_columns.len();
+
+        let stream = &mut harness.stream;
+        stream.between_frames_service = true;
+        assert!(stream.retain_local([20.0 * 16.0, 81.62, 4.0 * 16.0]));
+        while stream.loaded_columns.len() > loaded - retired {
+            stream.poll_deadline = Some(Instant::now());
+            stream.maintenance_guarantee = true;
+            stream.apply_due_chunk_retention();
+        }
+        assert!(stream.retention_due);
+        stream.poll_deadline = None;
+        assert!(stream.retain_local(harness.camera));
+        stream.between_frames_service = false;
+        harness.run();
+        assert_eq!(harness.stream.loaded_columns.len(), loaded - retired);
+        let light = |stream: &WorldStream| {
+            stream
+                .resident
+                .iter()
+                .map(|key| {
+                    let light = stream.lighting.store.light(*key).expect("settled light");
+                    let cells = (0..4096_u16)
+                        .flat_map(|cell| {
+                            let [x, y, z] = [cell >> 8, cell >> 4 & 15, cell & 15].map(|v| v as u8);
+                            [LightChannel::Block, LightChannel::Sky]
+                                .map(|channel| light.get(channel, x, y, z))
+                        })
+                        .collect::<Vec<_>>();
+                    (*key, cells)
+                })
+                .collect::<HashMap<_, _>>()
+        };
+        let settled = (harness.presented.clone(), light(&harness.stream));
+
+        let keys = harness.stream.resident.iter().copied().collect::<Vec<_>>();
+        for key in keys {
+            harness.stream.mark_light_dirty_exact(key);
+        }
+        harness.stream.invalidate_meshes(Instant::now());
+        harness.run();
+        assert!(
+            settled == (harness.presented.clone(), light(&harness.stream)),
+            "stale mesh or light after {retired} columns"
+        );
+    }
+}
+
 /// Reports complete initial-load and disjoint-teleport convergence through real stream polling.
 #[test]
 #[ignore = "offline streaming timing comparison"]
