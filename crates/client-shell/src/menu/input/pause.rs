@@ -8,16 +8,16 @@ impl MenuRuntime {
     /// Opens pause on a fresh Escape or controller Start, draining the frame's keyboard messages.
     ///
     /// Screens that own input consume their Escape before the menu runs. Nothing consumes Start,
-    /// so `ui_focused` keeps it from opening pause over them.
+    /// so it opens pause only while `world_owns_input`.
     pub(super) fn open_pause_from_input(
         &mut self,
         keys: &ButtonInput<KeyCode>,
         keyboard_messages: &mut MessageReader<KeyboardInput>,
         gamepads: &Query<&Gamepad>,
-        ui_focused: bool,
+        world_owns_input: bool,
     ) -> bool {
         let escape = escape_pressed(keys, keyboard_messages);
-        let start = !ui_focused && start_pressed(gamepads);
+        let start = world_owns_input && !self.is_connecting() && start_pressed(gamepads);
         if start {
             self.input_mode = MenuInputMode::Gamepad;
         }
@@ -165,6 +165,33 @@ mod tests {
             fixture.tap(GamepadButton::Start);
             assert_eq!(fixture.menu().scene(), None);
         }
+    }
+
+    #[test]
+    fn start_does_not_pause_on_the_frame_a_screen_closes() {
+        let mut fixture = Fixture::new();
+        fixture
+            .app
+            .insert_resource(crate::ui_resources::FrameInputOwner(Scene::Chat));
+        fixture.tap(GamepadButton::Start);
+        assert_eq!(fixture.menu().scene(), None);
+        fixture
+            .app
+            .insert_resource(crate::ui_resources::FrameInputOwner(Scene::Gameplay));
+        fixture.tap(GamepadButton::Start);
+        assert_eq!(fixture.menu().scene(), Some(MenuScreen::Pause));
+    }
+
+    #[test]
+    fn start_is_ignored_while_joining() {
+        let mut fixture = Fixture::new();
+        fixture.menu().observe_session(client_state::SessionStatus {
+            connecting: true,
+            ..Default::default()
+        });
+        fixture.tap(GamepadButton::Start);
+        assert_eq!(fixture.menu().scene(), None);
+        assert!(!matches!(fixture.menu().input_mode, MenuInputMode::Gamepad));
     }
 
     #[test]

@@ -39,7 +39,7 @@ use bevy::{
 use ui::{ChatEditor, UiPoint};
 
 use crate::ui_resources::{UiPresentationResource, UiRuntimeResource};
-use client_ui::ui_runtime::presentation::UiPresentationRuntime;
+use client_ui::ui_runtime::{presentation::UiPresentationRuntime, scene_stack::Scene};
 use launcher::menu::view::MenuCaret;
 use {super::MenuRuntime, launcher::menu::MenuField};
 
@@ -294,6 +294,7 @@ pub fn drive_menu_input(
         mut touch_cursor,
         mut focus,
         driven,
+        owner,
     } = context;
     let touch_events: Vec<_> = touch_messages
         .as_deref()
@@ -517,10 +518,9 @@ pub fn drive_menu_input(
         *modifiers = MenuModifiers::default();
         menu.hovered = None;
         menu.pointer_down = false;
-        let ui_focused = runtime
-            .as_ref()
-            .is_some_and(|runtime| runtime.ui_focused(&player_runtime));
-        if menu.open_pause_from_input(&keys, &mut keyboard_messages, &gamepads, ui_focused) {
+        let world_owns_input = owner.is_none_or(|owner| owner.0 == Scene::Gameplay)
+            && !(runtime.as_ref()).is_some_and(|runtime| runtime.ui_focused(&player_runtime));
+        if menu.open_pause_from_input(&keys, &mut keyboard_messages, &gamepads, world_owns_input) {
             modifiers.capture_pressed(&keys);
             crate::physical_input::release_cursor(&mut cursor);
             keys.reset_all();
