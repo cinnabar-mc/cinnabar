@@ -31,13 +31,13 @@ use render_api::sub_chunk_requests::{
 };
 use thiserror::Error;
 use world::{
-    BiomeStorage, BlockEntityKey, BlockIds, BlockPos, BlockUpdate, BoundaryLightSample, ChunkKey,
-    ChunkStore, DecodeError, DecodedBiomeColumn, DecodedBlockEntities, DimensionLightProfile,
-    LightBlockAccess, LightBlockSample, LightBounds, LightChannel,
-    LightProperties as SolverLightProperties, LightReadAccess, LightSolveError, LightSolveOutput,
-    LightStore, LightStoreSnapshot, LightSubChunkKind, MeshDependencyMask, MeshNeighbourhood,
-    NeighbourReach, PreparedSubChunkMutation, SectionSnapshot, SolverLimits, SubChunk, SubChunkKey,
-    SubChunkLight, chunk_in_view,
+    BiomeStorage, BlockEntityKey, BlockIds, BlockPos, BlockUpdate, BoundaryLightSample,
+    BoundaryLightSection, ChunkKey, ChunkStore, DecodeError, DecodedBiomeColumn,
+    DecodedBlockEntities, DimensionLightProfile, LightBlockAccess, LightBlockSample, LightBounds,
+    LightChannel, LightProperties as SolverLightProperties, LightReadAccess, LightSolveError,
+    LightSolveOutput, LightStore, LightStoreSnapshot, LightSubChunkKind, MeshDependencyMask,
+    MeshNeighbourhood, NeighbourReach, PreparedSubChunkMutation, SectionSnapshot, SolverLimits,
+    SubChunk, SubChunkKey, SubChunkLight, chunk_in_view,
 };
 
 #[cfg(test)]

@@ -86,7 +86,9 @@ pub struct FormEngine {
     pub server_ui: bool,
     /// The last form's bound tree and laid-out output, reused while unchanged.
     pub cache: Option<FormCache>,
-    /// Base form resolve/bind and layout passes, excluding sampled geometry refreshes.
+    /// What form binds resolved from `catalog`, reused by the next.
+    form_templates: json_ui::FormTemplates,
+    /// Base form bind and layout passes, excluding sampled geometry refreshes.
     pub passes: [usize; 2],
     screens: screen_cache::ScreenCache,
     /// Logical dependencies of recent immutable draw-node snapshots.
@@ -113,8 +115,6 @@ pub struct FormCache {
     /// A rejected bind retains its input key without publishing a partial tree.
     bound: Option<ResolvedControl>,
     laid: Option<server_form::LaidForm>,
-    /// The screen's Escape target; flattening the screen per frame deep-clones pack controls.
-    screen_cancel: Option<String>,
 }
 
 /// Borrowed texture sources a paint reads.
@@ -195,6 +195,7 @@ impl FormEngine {
             server_sheet_pages: Vec::new(),
             server_ui: false,
             cache: None,
+            form_templates: json_ui::FormTemplates::default(),
             passes: [0; 2],
             animator: std::sync::Mutex::default(),
             dependencies: std::sync::Mutex::default(),
@@ -318,6 +319,7 @@ impl FormEngine {
         self.formatting_palette = formatting_colors::from_catalog(&catalog);
         self.catalog = catalog;
         self.cache = None;
+        self.form_templates = json_ui::FormTemplates::default();
         self.screens = screen_cache::ScreenCache::default();
         *self
             .dependencies

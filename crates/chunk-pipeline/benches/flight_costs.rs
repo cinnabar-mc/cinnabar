@@ -35,6 +35,8 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 mod biomes;
 #[path = "flight_costs/camera.rs"]
 mod camera;
+#[path = "flight_costs/loading.rs"]
+mod loading;
 
 const AIR: u32 = 0;
 const STONE: u32 = 1;
@@ -233,6 +235,13 @@ impl Flight {
         radius: i32,
         full_detail: Option<i32>,
     ) -> Self {
+        let mut flight = Self::joining(assets, radius, full_detail);
+        flight.settle();
+        flight
+    }
+
+    /// The same view at the start of its join, with every column still queued.
+    fn joining(assets: &Arc<RuntimeAssets>, radius: i32, full_detail: Option<i32>) -> Self {
         let camera = [8.0, EYE_Y, 8.0];
         let mut stream = WorldStream::new_with_assets(
             WorldBootstrap {
@@ -270,7 +279,6 @@ impl Flight {
             .push_back(Ingress::Position(flight.server_position()));
         flight.publish_view();
         flight.enqueue_entering_columns(None);
-        flight.settle();
         flight
     }
 
@@ -695,6 +703,7 @@ fn cave_visibility_benches(c: &mut Criterion) {
 
 criterion_group!(
     benches,
+    loading::loading_benches,
     flight_benches,
     eviction_benches,
     cave_visibility_benches,
