@@ -353,7 +353,7 @@ mod tests {
         let position = [0.5, 2.620_01, 0.5];
         let mut physics = super::LocalPhysicsController::default();
         physics.reanchor_network_position(position, 100, true);
-        assert!(physics.start_server_movement_lerp(position, true, &Air));
+        assert!(physics.start_server_movement_lerp(position, true, Default::default(), &Air));
         physics.set_server_movement_lerp_rotation([90.0, 30.0]);
         let frame = physics.advance(
             simulation_clock::TICK_DURATION,

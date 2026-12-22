@@ -810,6 +810,9 @@ A Normal-mode local `MovePlayer` with resident target terrain eases position and
 including correction replay, preserving the packet's position precision. Vehicle IDs resolve at each
 packet's ordered commit: unknown IDs take this path; resolved vehicles keep the correction path.
 An unloaded target is placed directly without replacing an active ease.
+Actor moves the server forces on the local player ease the same way, toward their aim as well, over
+the packet's duration when it is longer; only unloaded targets and marked teleports of at least half
+a block are placed. A move that must complete holds later ones until it lands.
 Incomplete: travel ordering, using collision-origin availability as terrain residency, the grounded
 interpolation adjustment, correction-path handling for mounted targets, broader exact-version
 confirmation and live acceptance.

@@ -316,7 +316,8 @@ impl LocalPhysicsController {
                         ride_delta: seated.map(|seated| seated.delta),
                         actor_position: self.actor_position_pending.take(),
                         server_ground: self.server_ground_pending.take(),
-                        movement_lerp,
+                        movement_lerp: movement_lerp
+                            .filter(movement_lerp::MovementLerp::is_retained),
                         network_height: self.network_height,
                         input,
                         modes: self.modes,

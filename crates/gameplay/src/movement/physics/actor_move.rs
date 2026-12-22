@@ -291,7 +291,12 @@ mod tests {
                 .advance(simulation_clock::TICK_DURATION, input, &Air)
                 .samples
                 .remove(0);
-            assert!(physics.start_server_movement_lerp(anchor.position, ground, &Air));
+            assert!(physics.start_server_movement_lerp(
+                anchor.position,
+                ground,
+                Default::default(),
+                &Air
+            ));
             physics
                 .apply_correction(
                     super::super::super::PhysicsAnchor {
@@ -333,6 +338,7 @@ mod tests {
                     assert!(physics.start_server_movement_lerp(
                         anchor.position,
                         !final_ground,
+                        Default::default(),
                         &Air
                     ));
                     physics.apply_server_actor_position(anchor.position, Some(final_ground));
@@ -341,6 +347,7 @@ mod tests {
                     assert!(physics.start_server_movement_lerp(
                         anchor.position,
                         final_ground,
+                        Default::default(),
                         &Air
                     ));
                 }

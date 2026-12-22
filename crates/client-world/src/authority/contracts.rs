@@ -171,6 +171,8 @@ pub enum CommittedControlEvent {
     LocalActorMove {
         sequence: u64,
         movement: protocol::ActorMoveEvent,
+        /// Yaw and pitch after merging the axes the move left out.
+        aim: [f32; 2],
         resolved: ResolvedServerPosition,
     },
     /// A server-predicted movement effect (firework glide boost and similar)

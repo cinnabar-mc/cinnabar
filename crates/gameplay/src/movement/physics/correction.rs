@@ -255,6 +255,7 @@ impl LocalPhysicsController {
         let motion_overlays: Vec<sim::MotionOverlay> =
             self.server_motions.iter().copied().collect();
         let mut controller_frames = self.controller_history.clone();
+        let mut movement_lerp = self.movement_lerp;
         let immobility_edits: Vec<u64> = controller_frames
             .iter()
             .filter(|frame| {
@@ -389,7 +390,14 @@ impl LocalPhysicsController {
                     }
                     frame.prepare_speed(&mut movement_speed, modes.sprinting());
                     frame.network_height = network_height;
-                    frame.prepare(&mut modes, environment, state, input, world)?;
+                    frame.prepare(
+                        &mut modes,
+                        environment,
+                        state,
+                        input,
+                        &mut movement_lerp,
+                        world,
+                    )?;
                     frame.finish_speed(&mut movement_speed, input);
                     network_height = frame.network_height;
                     spun = frame.flags.pose_word().spinning() || input.riptide.is_some();
@@ -600,6 +608,7 @@ impl LocalPhysicsController {
             controller_frames.back().map_or(tick, |frame| frame.tick),
         );
         self.controller_history = controller_frames;
+        self.movement_lerp = movement_lerp;
         self.replayed_speed = Some(movement_speed);
         self.network_height = network_height;
         // Without replayed ticks, no producer superseded the live size or its owner.

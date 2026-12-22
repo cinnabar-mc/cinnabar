@@ -80,13 +80,15 @@ impl ControllerFrame {
         self.eye_offset = *eye;
     }
 
-    /// Re-evaluates pose, jump edges and ride placement from the corrected pre-tick state.
+    /// Re-evaluates pose, jump edges and ride placement from the corrected pre-tick state,
+    /// stepping the ease this frame retained or, without one, `movement_lerp`.
     pub(super) fn prepare(
         &mut self,
         modes: &mut ModeTracker,
         environment: sim::MovementEnvironment,
         state: &mut PlayerState,
         input: &mut MovementInput,
+        movement_lerp: &mut Option<super::movement_lerp::MovementLerp>,
         world: &dyn CollisionWorld,
     ) -> Result<(), SimulationError> {
         if let Some(distance) = self.fall_distance_override {
@@ -102,8 +104,8 @@ impl ControllerFrame {
         if let Some(on_ground) = self.server_ground {
             state.on_ground = on_ground;
         }
-        if let Some(lerp) = self.movement_lerp {
-            lerp.step(state, &mut self.network_height);
+        if let Some(lerp) = self.movement_lerp.or(*movement_lerp) {
+            *movement_lerp = lerp.step(state, &mut self.network_height);
         }
         input.no_clip = self.intent.no_clip;
         let previous_sprinting = input.sprinting;

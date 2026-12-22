@@ -269,6 +269,47 @@ fn a_correction_replay_reproduces_the_ease() {
     assert_eq!(physics.network_position(), Some(target));
 }
 
+#[test]
+fn a_replay_starting_inside_an_ease_continues_the_live_one() {
+    // An ease from x = 0.5 to 9.5 corrected at its first step: a finished ease leaves the
+    // player there, and one with a single step left lands in the first replayed tick.
+    for (ticks, expected) in [(3, 3.5), (2, 9.5)] {
+        let (mut movement, mut physics, _, _) = owners();
+        let start = physics.network_position().unwrap();
+        apply(
+            &mut movement,
+            &mut physics,
+            normal_move([start[0] + 9.0, start[1], start[2]]),
+        );
+        let samples = advance(&mut physics, ticks);
+        for sample in &samples {
+            movement.enqueue_completed_physics(sample.clone()).unwrap();
+        }
+        crate::movement::reconcile_physics_anchor(
+            &mut movement,
+            &mut physics,
+            crate::movement::PhysicsAnchor {
+                network_position: samples[0].position,
+                tick: samples[0].tick,
+                on_ground: true,
+                velocity: Some([0.0; 3]),
+            },
+            PhysicsCorrectionMode::ReplayIfRetained,
+            &Floor,
+        )
+        .unwrap();
+        assert_near(
+            physics.network_position().unwrap(),
+            [expected, start[1], start[2]],
+        );
+        advance(&mut physics, 1);
+        assert_near(
+            physics.network_position().unwrap(),
+            [expected, start[1], start[2]],
+        );
+    }
+}
+
 /// A teleport snap ends an ease in flight, as a Bedrock teleport clears the interpolator.
 #[test]
 fn a_teleport_snap_cancels_the_ease() {
@@ -329,7 +370,8 @@ fn raised_landing_corrections_do_not_pull_the_player_back() {
                 &mut physics,
                 corrected.position,
                 corrected.tick,
-                false,
+                // Eased ticks have no vertical travel, so they keep the packet's ground flag.
+                step - 2 < expected.len(),
                 corrected.velocity,
                 &Floor,
             )
@@ -435,6 +477,7 @@ fn an_actor_position_then_teleport_cancels_a_normal_landing() {
         CommittedControlEvent::LocalActorMove {
             sequence: 4,
             movement: actor_move,
+            aim: [0.0; 2],
             resolved: ResolvedServerPosition {
                 position: target,
                 surface_anchor: None,

@@ -40,7 +40,14 @@ pub(crate) fn apply_committed_control(
     rotation_filter: &mut dyn FnMut(MovePlayerRotation) -> Option<[f32; 2]>,
 ) {
     let resolved = match control {
-        CommittedControlEvent::LocalActorMove { resolved, .. } => resolved,
+        CommittedControlEvent::LocalActorMove {
+            aim: [yaw, pitch],
+            resolved,
+            ..
+        } => {
+            view.set_rotation(bedrock_camera_rotation(yaw, pitch));
+            resolved
+        }
         CommittedControlEvent::MovePlayer {
             movement, resolved, ..
         } => {
@@ -106,8 +113,9 @@ pub(crate) fn apply_committed_control(
     *pending_surface_spawn = resolved.surface_anchor;
 }
 
-/// Applies the filtered aim of a MovePlayer that keeps the eye and camera history.
+/// Applies the aim of a server move that keeps the eye and camera history.
 ///
+/// An eased actor move gives physics its unfiltered aim.
 /// A Normal move gives physics the target and leaves the view continuous. A rotation-only
 /// move turns the view at once. As in Bedrock, an in-flight ease keeps its own target and
 /// overrides that turn; only a replacement from `rotation_filter` retargets it.
@@ -117,8 +125,13 @@ pub(crate) fn apply_committed_aim(
     physics: &mut gameplay::movement::LocalPhysicsController,
     rotation_filter: &mut dyn FnMut(MovePlayerRotation) -> Option<[f32; 2]>,
 ) {
-    let CommittedControlEvent::MovePlayer { movement, .. } = control else {
-        return;
+    let movement = match control {
+        CommittedControlEvent::MovePlayer { movement, .. } => movement,
+        CommittedControlEvent::LocalActorMove { aim, .. } => {
+            physics.set_server_movement_lerp_rotation(aim);
+            return;
+        }
+        _ => return,
     };
     let target = if movement.mode.is_rotation_only() {
         apply_move_player_rotation(&movement, view, rotation_filter)
@@ -224,7 +237,7 @@ mod tests {
             );
             let mut physics = gameplay::movement::LocalPhysicsController::default();
             physics.reanchor_network_position(position, 100, true);
-            assert!(physics.start_server_movement_lerp(position, true, &Air));
+            assert!(physics.start_server_movement_lerp(position, true, Default::default(), &Air));
             let before_rotation = view.rotation();
             let before_epoch = view.camera_reanchor_epoch();
             let mut offered = None;
@@ -320,6 +333,58 @@ mod tests {
     }
 
     #[test]
+    fn an_actor_move_turns_the_view_when_placed_and_the_physical_aim_when_eased() {
+        let position = [0.5, 2.620_01, 0.5];
+        let control = CommittedControlEvent::LocalActorMove {
+            sequence: 1,
+            movement: protocol::ActorMoveEvent {
+                dimension: 0,
+                runtime_id: 1,
+                position: [None; 3],
+                position_origin: protocol::ActorPositionOrigin::NetworkOffset,
+                pitch: None,
+                yaw: None,
+                head_yaw: None,
+                on_ground: Some(true),
+                teleported: false,
+                force_local_move: true,
+                player_mode: None,
+                source_tick: None,
+                interpolation: Default::default(),
+            },
+            aim: [90.0, 30.0],
+            resolved: client_world::ResolvedServerPosition {
+                position,
+                surface_anchor: None,
+            },
+        };
+        let facing = bedrock_camera_rotation(0.0, 0.0);
+        let mut view = LocalViewPose::new(Vec3::from_array(position), facing);
+        let mut physics = gameplay::movement::LocalPhysicsController::default();
+        physics.reanchor_network_position(position, 100, true);
+        assert!(physics.start_server_movement_lerp(position, true, Default::default(), &Air));
+        apply_committed_aim(control, &mut view, &mut physics, &mut server_rotation);
+        assert_eq!(view.rotation(), facing);
+        let frame = physics.advance(
+            simulation_clock::TICK_DURATION,
+            sim::MovementInput::default(),
+            &Air,
+        );
+        assert_eq!([frame.samples[0].yaw, frame.samples[0].pitch], [30.0, 10.0]);
+        apply_committed_control(
+            control,
+            &mut view,
+            &mut CameraSettingsAuthority::default(),
+            &mut None,
+            &mut server_rotation,
+        );
+        assert!(
+            view.rotation()
+                .abs_diff_eq(bedrock_camera_rotation(90.0, 30.0), 0.0001)
+        );
+    }
+
+    #[test]
     fn a_rotation_only_move_turns_the_filtered_view_without_moving_the_eye() {
         for replacement in [None, Some([120.0, 45.0])] {
             let eye = Vec3::new(1.0, 2.0, 3.0);
@@ -327,7 +392,12 @@ mod tests {
             let previous_epoch = view.camera_reanchor_epoch();
             let mut physics = gameplay::movement::LocalPhysicsController::default();
             physics.reanchor_network_position(eye.to_array(), 100, true);
-            assert!(physics.start_server_movement_lerp(eye.to_array(), true, &Air));
+            assert!(physics.start_server_movement_lerp(
+                eye.to_array(),
+                true,
+                Default::default(),
+                &Air
+            ));
             let ease_target = [60.0, 20.0];
             physics.set_server_movement_lerp_rotation(ease_target);
             let mut offered = None;

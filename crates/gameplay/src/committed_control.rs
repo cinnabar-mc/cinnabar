@@ -310,6 +310,13 @@ impl CommittedGameplayState<'_> {
             }
             return disposition;
         }
+        if let CommittedControlEvent::LocalActorMove {
+            movement, resolved, ..
+        } = control
+            && self.ease_actor_move(&movement, resolved.position, world)
+        {
+            return ControlDisposition::Aim;
+        }
         observe(ControlObservation::BeforeSpatial(control));
         let reset = match &control {
             CommittedControlEvent::PlayerMovementCorrection {
@@ -568,6 +575,34 @@ impl CommittedGameplayState<'_> {
         ControlDisposition::Spatial(reset)
     }
 
+    /// Eases toward a marked actor move, returning `false` for one that must be placed: a
+    /// teleport of at least half a block, or a target in unloaded terrain.
+    fn ease_actor_move(
+        &mut self,
+        movement: &protocol::ActorMoveEvent,
+        position: [f32; 3],
+        world: &impl CollisionWorld,
+    ) -> bool {
+        const PLACED_TELEPORT_DISTANCE_SQUARED: f32 = 0.25;
+        if !self.movement.physics_is_authorized() || !self.physics.is_active() {
+            return false;
+        }
+        let Some(current) = self.physics.network_position() else {
+            return false;
+        };
+        if movement.teleported {
+            let [x, y, z]: [f32; 3] = std::array::from_fn(|axis| position[axis] - current[axis]);
+            if z * z + (x * x + y * y) >= PLACED_TELEPORT_DISTANCE_SQUARED {
+                return false;
+            }
+        }
+        let on_ground = movement
+            .on_ground
+            .unwrap_or_else(|| self.physics.state().is_some_and(|state| state.on_ground));
+        self.physics
+            .start_server_movement_lerp(position, on_ground, movement.interpolation, world)
+    }
+
     /// Keeps the position on rotation-only moves, eases resident Normal targets and places
     /// unloaded targets without replacing an ease.
     fn apply_in_place_move_player(
@@ -596,10 +631,12 @@ impl CommittedGameplayState<'_> {
         }
         self.movement.note_unmarked_local_move_player();
         self.physics.adopt_server_move_offset(position);
-        if self
-            .physics
-            .start_server_movement_lerp(position, movement.on_ground, world)
-        {
+        if self.physics.start_server_movement_lerp(
+            position,
+            movement.on_ground,
+            protocol::ActorInterpolation::default(),
+            world,
+        ) {
             Some(ControlDisposition::Aim)
         } else {
             Some(ControlDisposition::Spatial(SpatialReset::Correction))

@@ -147,6 +147,8 @@ pub struct WorldAuthority {
     local_player_runtime_id: u64,
     local_player_unique_id: i64,
     local_actor_position: Option<local_actor_move::LocalActorPosition>,
+    /// Yaw and pitch last sent in actor moves for the local player; moves omit unchanged axes.
+    local_actor_aim: [f32; 2],
     local_movement_speed: Option<f64>,
     /// Default the local player's next movement attribute replaces.
     local_movement_default: f32,
@@ -259,6 +261,7 @@ impl WorldAuthority {
             local_player_runtime_id: bootstrap.local_player_runtime_id,
             local_player_unique_id: bootstrap.local_player_unique_id,
             local_actor_position: None,
+            local_actor_aim: [0.0; 2],
             local_movement_speed: None,
             local_movement_default: movement_attribute::REGISTERED_MOVEMENT_SPEED,
             published_local_actor_revision: 0,
