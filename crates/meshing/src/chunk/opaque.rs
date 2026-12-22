@@ -159,10 +159,6 @@ impl AxisColumns {
         self.z[x][y] |= 1 << z;
     }
 
-    const fn contains(&self, x: usize, y: usize, z: usize) -> bool {
-        self.x[y][z] & (1 << x) != 0
-    }
-
     const fn column(&self, face: Face, u: usize, v: usize) -> u64 {
         match face {
             Face::NegativeX | Face::PositiveX => self.x[v][u],
@@ -225,9 +221,9 @@ impl VisibilityMasks {
         }
     }
 
-    /// Whether the voxel fully occludes its faces; cave connectivity walks the voxels that don't.
-    pub(crate) const fn occludes(&self, x: usize, y: usize, z: usize) -> bool {
-        self.occluders.contains(x, y, z)
+    /// Voxels that fully occlude their faces, as a column of `y` bits per `[x][z]`.
+    pub(crate) const fn vertical_occluders(&self) -> &[[u64; SIDE]; SIDE] {
+        &self.occluders.y
     }
 }
 
