@@ -2,6 +2,7 @@ use std::collections::VecDeque;
 
 use super::{
     cache::{BlockCacheScratch, PriorCacheScratch},
+    changes::ChangesScratch,
     full::FullSolveScratch,
     output::MutableOutputScratch,
     queue::IncreaseQueue,
@@ -19,6 +20,7 @@ pub struct LightSolverScratch {
     pub(super) block_increase: IncreaseQueue,
     pub(super) sky_increase: IncreaseQueue,
     pub(super) full: FullSolveScratch,
+    pub(super) changes: ChangesScratch,
 }
 
 #[cfg(test)]

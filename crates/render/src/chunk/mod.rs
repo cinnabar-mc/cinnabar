@@ -231,6 +231,8 @@ use render_scene::chunk::api::{
 #[allow(unused_imports)]
 use render_scene::chunk::biome_tints::ChunkBiomeTintResourceIdentity;
 use render_scene::chunk::biome_tints::ChunkBiomeTints;
+#[cfg(feature = "publication-test-support")]
+pub use visibility::benchmark::ChunkVisibilityBenchmark;
 
 use render_scene::chunk::model_witness::ModelWitnessRequest;
 use render_scene::chunk::textures::{ChunkAnimationClock, ChunkTextureAssets, TexturePageBinding};
