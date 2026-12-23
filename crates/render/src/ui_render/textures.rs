@@ -311,11 +311,10 @@ impl UiGpuTextures {
             failed_bytes += self.reallocate(catalog, device);
         }
         let dirty = self.state.dirty(catalog)?;
-        if dirty
-            .iter()
-            .any(|&page| catalog.pages()[page].font_atlas_side().is_some())
-        {
-            self.fonts.clear();
+        for &page in &dirty {
+            if catalog.pages()[page].font_atlas_side().is_some() {
+                self.fonts.forget(page);
+            }
         }
         for (index, bucket) in self.buckets.iter().enumerate() {
             let Some(bucket) = bucket else {

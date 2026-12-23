@@ -1,5 +1,7 @@
 //! Resolve font rectangles before the first draw, retaining bounded atlas slots between frames.
 
+use std::cmp::Reverse;
+
 use crate::{
     FONT_ATLAS_GUTTER, FontAtlas, FontRect, UiRenderInput, UiRenderRejectReason, UiRenderVertex,
 };
@@ -27,10 +29,33 @@ pub struct FontAtlasFrame {
     pub vertices: Vec<FontAtlasVertex>,
     pub previous_vertices: Vec<FontAtlasVertex>,
     scratch: Vec<u8>,
+    /// The page and rectangle of each glyph the last accepted frame left out.
+    dropped: Vec<(usize, FontRect)>,
+    /// The same for the frame being prepared.
+    next_dropped: Vec<(usize, FontRect)>,
+    dropped_changed: bool,
 }
 
 impl FontAtlasFrame {
-    /// Drops placements when the GPU textures have been replaced.
+    /// Drops one page's placements when its GPU texels or source have been replaced.
+    pub fn forget(&mut self, page: usize) {
+        if let Some(page) = self.pages.get_mut(page) {
+            page.atlas.clear();
+        }
+    }
+
+    /// Glyphs the last accepted frame left out because their glyph-sheet page was full.
+    pub fn dropped_glyphs(&self) -> usize {
+        self.dropped.len()
+    }
+
+    /// Whether the last accepted frame left out other glyphs than the one before it, so an
+    /// unchanged quad may have appeared or vanished.
+    pub fn dropped_changed(&self) -> bool {
+        self.dropped_changed
+    }
+
+    /// Drops every page's placements after a failed upload or a rejected frame.
     pub fn clear(&mut self) {
         for page in &mut self.pages {
             page.atlas.clear();
@@ -43,9 +68,13 @@ impl FontAtlasFrame {
         input: &UiRenderInput,
         write: impl FnMut(usize, [u32; 2], [u32; 2], &[u8]),
     ) -> Result<(), UiRenderRejectReason> {
+        self.dropped_changed = false;
         let result = self.prepare_inner(input, write);
         if result.is_err() {
             self.clear();
+        } else {
+            self.dropped_changed = self.dropped != self.next_dropped;
+            std::mem::swap(&mut self.dropped, &mut self.next_dropped);
         }
         result
     }
@@ -56,6 +85,7 @@ impl FontAtlasFrame {
         input: &UiRenderInput,
         mut write: impl FnMut(usize, [u32; 2], [u32; 2], &[u8]),
     ) -> Result<(), UiRenderRejectReason> {
+        self.next_dropped.clear();
         self.pages
             .resize_with(input.textures.pages().len(), Page::default);
         for (page, source) in self.pages.iter_mut().zip(input.textures.pages()) {
@@ -87,7 +117,24 @@ impl FontAtlasFrame {
                 page.requests.push(rect);
             }
         }
-        for page in &mut self.pages {
+        let sources = input.textures.pages();
+        for (index, (page, source)) in self.pages.iter_mut().zip(sources).enumerate() {
+            if source.is_glyph_sheet() {
+                // Tallest first wastes the least room when a frame nearly fills the page.
+                page.requests
+                    .sort_unstable_by_key(|rect| (Reverse(rect[3] - rect[1]), *rect));
+                page.requests.dedup();
+                if page.atlas.prepare_available(&page.requests) > 0 {
+                    let missing = |rect: &&FontRect| page.atlas.origin(**rect).is_none();
+                    self.next_dropped.extend(
+                        page.requests
+                            .iter()
+                            .filter(missing)
+                            .map(|&rect| (index, rect)),
+                    );
+                }
+                continue;
+            }
             page.requests.sort_unstable();
             page.requests.dedup();
             if !page.atlas.prepare(&page.requests) {
@@ -114,10 +161,15 @@ impl FontAtlasFrame {
                 .iter()
             {
                 let rect = triangle_rect(input, triangle, source.dimensions())?;
-                let origin = page
-                    .atlas
-                    .origin(rect)
-                    .ok_or(UiRenderRejectReason::InvalidTextureExtent)?;
+                let Some(origin) = page.atlas.origin(rect) else {
+                    if !source.is_glyph_sheet() {
+                        return Err(UiRenderRejectReason::InvalidTextureExtent);
+                    }
+                    for &vertex in triangle {
+                        collapse(&mut self.vertices[vertex as usize]);
+                    }
+                    continue;
+                };
                 for &vertex in triangle {
                     let offset = [
                         (i32::from(origin[0]) - i32::from(rect[0])) as f32,
@@ -181,6 +233,14 @@ impl FontAtlasFrame {
     pub fn commit_vertices(&mut self) {
         std::mem::swap(&mut self.vertices, &mut self.previous_vertices);
     }
+}
+
+/// Moves a dropped glyph's corner to the shared point where its triangles cover nothing.
+fn collapse(vertex: &mut FontAtlasVertex) {
+    vertex.source.position = [0.; 2];
+    vertex.source.clip_z = 0.;
+    vertex.source.clip_w = 1.;
+    vertex.atlas_offset = [0.; 2];
 }
 
 /// Covers all samples of one glyph triangle while retaining fractional UVs for remapping.

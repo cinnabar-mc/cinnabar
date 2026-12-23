@@ -426,10 +426,8 @@ fn resize_and_session_reset_do_not_reload_static_pixels_or_retain_dynamic_owners
     // Session pages clear, except that the glyph pages keep the built-in emoticons; the art
     // pages keep the launcher's title logo.
     let dynamic = reset.textures.dynamic_start();
-    let builtin = assets::pack_cells(
-        &assets::emoticons::builtin_emoticon_cells(),
-        0,
-        render_model::UI_SESSION_GLYPH_PAGE_SIDE,
+    let builtin = assets::pack_faces(
+        &[&assets::emoticons::builtin_emoticon_cells()],
         ui_engine::pages::GLYPH_PAGES,
     );
     assert!(!builtin.pages.is_empty());
@@ -442,7 +440,9 @@ fn resize_and_session_reset_do_not_reload_static_pixels_or_retain_dynamic_owners
             .checked_sub(ui_engine::pages::FIRST_GLYPH_PAGE)
             .and_then(|glyph_page| builtin.pages.get(glyph_page))
         {
-            Some(emoticons) => assert_eq!(page.pixels(), &emoticons[..], "glyph page {index}"),
+            Some(emoticons) => {
+                assert_eq!(page.pixels(), &emoticons.rgba8[..], "glyph page {index}")
+            }
             None => assert!(
                 page.pixels().iter().all(|&v| v == 0),
                 "dynamic page {index} is cleared"
