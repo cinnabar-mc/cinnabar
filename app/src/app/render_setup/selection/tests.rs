@@ -1,5 +1,5 @@
 use super::*;
-use launcher::graphics_backend::INTEL_PCI_VENDOR;
+use launcher::graphics_backend::{INTEL_PCI_VENDOR, NVIDIA_PCI_VENDOR};
 use std::sync::Arc;
 
 /// Builds a candidate with no native resources so selection policy can be tested offline.
@@ -105,7 +105,7 @@ fn discrete_vulkan_beats_integrated_or_software_dx12_and_dx12_breaks_ties_for_ev
         );
         assert_eq!(adapters[0].backend, Backend::Vulkan);
     }
-    for vendor in [0x10de, 0x1002, INTEL_PCI_VENDOR] {
+    for vendor in [NVIDIA_PCI_VENDOR, 0x1002, INTEL_PCI_VENDOR] {
         let mut adapters = vec![
             candidate(Backend::Vulkan, wgpu::DeviceType::DiscreteGpu, vendor),
             candidate(Backend::Dx12, wgpu::DeviceType::DiscreteGpu, vendor),
@@ -142,24 +142,82 @@ fn discrete_vulkan_beats_integrated_or_software_dx12_and_dx12_breaks_ties_for_ev
     );
 }
 
+/// One integrated Intel GPU listed by both APIs with the version each reports.
+fn intel(vulkan: &str, dx12: &str) -> Vec<Candidate<()>> {
+    [(Backend::Vulkan, vulkan), (Backend::Dx12, dx12)]
+        .map(|(api, version)| {
+            let mut gpu = candidate(api, wgpu::DeviceType::IntegratedGpu, INTEL_PCI_VENDOR);
+            gpu.identity.driver_version = version.into();
+            gpu
+        })
+        .into()
+}
+
+#[test]
+fn auto_moves_old_intel_drivers_to_vulkan_then_software_in_one_pass() {
+    for (vulkan, dx12, expected, skips) in [
+        ("101.3430", "31.0.101.3430", (Backend::Dx12, false), 0),
+        ("101.3429", "31.0.101.3429", (Backend::Vulkan, false), 1),
+        ("101.2111", "30.0.101.2111", (Backend::Dx12, true), 2),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let mut guard = StartupGuard::open(root.path()).unwrap();
+        let mut passes = 0;
+        let mut skipped = Vec::new();
+        let allowed = Platform::Windows.automatic_backends();
+        let selected = with_recovery(&mut guard, allowed, false, |guard| {
+            passes += 1;
+            let mut adapters = intel(vulkan, dx12);
+            adapters.push(candidate(Backend::Dx12, wgpu::DeviceType::Cpu, 0x1414));
+            adapters.retain(|a| {
+                let skip = driver_skip(a, Platform::Windows, false);
+                skipped.extend(skip.clone());
+                skip.is_none()
+            });
+            rank(
+                &mut adapters,
+                Platform::Windows,
+                wgpu::PowerPreference::HighPerformance,
+            );
+            try_candidates(adapters, guard, false, |a| {
+                Ok((a.backend, a.device_type == wgpu::DeviceType::Cpu))
+            })
+        })
+        .unwrap();
+        assert_eq!(selected, expected, "{dx12}");
+        assert_eq!((passes, skipped.len()), (1, skips), "{dx12}");
+        let line = summary(None, None, selected.0, None, &skipped);
+        assert_eq!(line.matches("; skipped test GPU (").count(), skips);
+        assert_eq!(line.contains("(Dx12): Intel drivers older"), skips > 0);
+    }
+}
+
+#[test]
+fn explicit_apis_bypass_driver_rules() {
+    let old_intel = intel("101.2111", "30.0.101.2111");
+    let mut old_nvidia = candidate(
+        Backend::Vulkan,
+        wgpu::DeviceType::DiscreteGpu,
+        NVIDIA_PCI_VENDOR,
+    );
+    old_nvidia.identity.driver_version = "429.99".into();
+    for gpu in old_intel.iter().chain([&old_nvidia]) {
+        assert!(driver_skip(gpu, Platform::Windows, false).is_some());
+        assert!(driver_skip(gpu, Platform::Windows, true).is_none());
+    }
+}
+
 #[test]
 fn blocklisted_vulkan_is_removed_before_trying_working_dx12() {
     let root = tempfile::tempdir().unwrap();
     let mut guard = StartupGuard::open(root.path()).unwrap();
-    let mut adapters: Vec<_> = [Backend::Vulkan, Backend::Dx12]
-        .into_iter()
-        .map(|api| {
-            let mut candidate = candidate(api, wgpu::DeviceType::IntegratedGpu, INTEL_PCI_VENDOR);
-            candidate.identity.driver_version = "101.2114".into();
-            candidate
-        })
-        .collect();
+    let mut adapters = intel("100.9126", "32.0.100.9126");
     assert!(
         adapters
             .iter()
-            .all(|a| eligible(a, Platform::Windows, None, false, true))
+            .all(|a| driver_skip(a, Platform::Windows, true).is_none())
     );
-    adapters.retain(|a| eligible(a, Platform::Windows, None, false, false));
+    adapters.retain(|a| driver_skip(a, Platform::Windows, false).is_none());
     assert_eq!(adapters.len(), 1);
     let selected = try_candidates(adapters, &mut guard, false, |a| Ok(a.backend)).unwrap();
     assert_eq!(selected, Backend::Dx12);
@@ -169,21 +227,9 @@ fn blocklisted_vulkan_is_removed_before_trying_working_dx12() {
 fn a_name_restricts_every_api_without_unnamed_fallback() {
     for backend in [Backend::Vulkan, Backend::Dx12] {
         let a = candidate(backend, wgpu::DeviceType::DiscreteGpu, 0);
-        assert!(eligible(
-            &a,
-            Platform::Windows,
-            Some("TEST gpu"),
-            false,
-            false
-        ));
-        assert!(!eligible(
-            &a,
-            Platform::Windows,
-            Some("missing"),
-            false,
-            false
-        ));
-        assert!(!eligible(&a, Platform::Windows, None, true, false));
+        assert!(matches_request(&a, Some("TEST gpu"), false));
+        assert!(!matches_request(&a, Some("missing"), false));
+        assert!(!matches_request(&a, None, true));
     }
 }
 
@@ -589,7 +635,13 @@ fn startup_summary_names_the_request_the_api_in_use_and_the_reason() {
         requested: Backend::Dx12,
         reason: "device rejected".into(),
     };
-    let line = summary(None, Some(Backend::Dx12), Backend::Vulkan, Some(&fallback));
+    let line = summary(
+        None,
+        Some(Backend::Dx12),
+        Backend::Vulkan,
+        Some(&fallback),
+        &[],
+    );
     for expected in [
         "Dx12 from the Video setting",
         "using Vulkan",
@@ -597,6 +649,8 @@ fn startup_summary_names_the_request_the_api_in_use_and_the_reason() {
     ] {
         assert!(line.contains(expected), "{line}");
     }
-    assert!(summary(Some(&[Backend::Dx12]), None, Backend::Dx12, None).contains("WGPU_BACKEND"));
-    assert!(summary(None, None, Backend::Vulkan, None).contains("requested Auto"));
+    assert!(
+        summary(Some(&[Backend::Dx12]), None, Backend::Dx12, None, &[]).contains("WGPU_BACKEND")
+    );
+    assert!(summary(None, None, Backend::Vulkan, None, &[]).contains("requested Auto"));
 }

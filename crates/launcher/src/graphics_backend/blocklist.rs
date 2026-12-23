@@ -3,7 +3,8 @@
 use super::{Adapter, Backend, Platform};
 use serde::Deserialize;
 
-/// One known driver failure; bounds are inclusive and absent bounds are open.
+/// One driver Auto avoids; absent bounds are open. `min_version` and `max_version` are inclusive,
+/// `below_version` is exclusive.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rule {
@@ -14,6 +15,7 @@ pub struct Rule {
     pub driver_contains: Option<String>,
     pub min_version: Option<Vec<u32>>,
     pub max_version: Option<Vec<u32>>,
+    pub below_version: Option<Vec<u32>>,
     pub backend: Backend,
     pub reason: String,
 }
@@ -25,6 +27,14 @@ pub fn rules() -> &'static [Rule] {
         serde_json::from_str(include_str!("../../data/graphics-driver-blocklist.json"))
             .expect("tracked graphics driver rules must parse")
     })
+}
+
+/// Why Auto skips `backend` on this adapter, from the first shipped rule that matches.
+pub fn rejection(platform: Platform, backend: Backend, adapter: &Adapter) -> Option<&'static str> {
+    rules()
+        .iter()
+        .find(|rule| rule.backend == backend && rule.matches(platform, adapter))
+        .map(|rule| rule.reason.as_str())
 }
 
 /// Extracts the first dotted numeric version, allowing prefixes such as `Mesa`.
@@ -53,7 +63,8 @@ fn compare(a: &[u32], b: &[u32]) -> std::cmp::Ordering {
 }
 
 impl Rule {
-    /// Matches only the specified platform, hardware, driver and inclusive numeric range.
+    /// Matches only the specified platform, hardware, driver and numeric range. A version with fewer
+    /// components than `below_version` is unknown, so a truncated string never matches.
     pub fn matches(&self, platform: Platform, adapter: &Adapter) -> bool {
         if self.platform != platform
             || self.vendor != adapter.vendor
@@ -68,7 +79,8 @@ impl Rule {
         {
             return false;
         }
-        if self.min_version.is_none() && self.max_version.is_none() {
+        if self.min_version.is_none() && self.max_version.is_none() && self.below_version.is_none()
+        {
             return true;
         }
         let Some(version) = version(&adapter.driver_version)
@@ -84,5 +96,8 @@ impl Rule {
                 .max_version
                 .as_ref()
                 .is_none_or(|max| !compare(&version, max).is_gt())
+            && self.below_version.as_ref().is_none_or(|below| {
+                version.len() >= below.len() && compare(&version, below).is_lt()
+            })
     }
 }

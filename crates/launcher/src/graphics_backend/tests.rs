@@ -96,7 +96,10 @@ fn shipped_rules_are_valid_and_only_avoid_supported_apis() {
     for rule in blocklist::rules() {
         assert!(rule.platform.backends().contains(&rule.backend));
         assert!(!rule.reason.trim().is_empty());
-        for version in [&rule.min_version, &rule.max_version].into_iter().flatten() {
+        for version in [&rule.min_version, &rule.max_version, &rule.below_version]
+            .into_iter()
+            .flatten()
+        {
             assert!(!version.is_empty());
         }
     }
@@ -121,6 +124,104 @@ fn older_intel_windows_vulkan_rule_ends_at_the_known_working_driver() {
     gpu.driver_version = "101.2114".into();
     gpu.integrated = false;
     assert!(!matches(&gpu));
+}
+
+/// The shipped rejection for a Windows adapter reporting `version`.
+fn rejected(backend: Backend, vendor: u32, version: &str) -> bool {
+    let mut gpu = adapter(vendor, true);
+    gpu.driver = version.into();
+    gpu.driver_info = String::new();
+    gpu.driver_version = version.into();
+    let integrated = blocklist::rejection(Platform::Windows, backend, &gpu);
+    gpu.integrated = false;
+    if (backend, vendor) != (Backend::Vulkan, INTEL_PCI_VENDOR) {
+        assert_eq!(
+            integrated,
+            blocklist::rejection(Platform::Windows, backend, &gpu)
+        );
+    }
+    assert!(blocklist::rejection(Platform::Linux, backend, &gpu).is_none());
+    integrated.is_some()
+}
+
+#[test]
+fn intel_dx12_needs_driver_31_0_101_3430() {
+    for (version, expected) in [
+        ("23.20.16.4905", true),
+        ("30.0.101.2111", true),
+        ("31.0.100.9999", true),
+        ("31.0.101.3429", true),
+        ("31.0.101.3430", false),
+        ("31.0.101.3431", false),
+        ("31.0.101.5590", false),
+        ("32.0.100.1", false),
+    ] {
+        assert_eq!(
+            rejected(Backend::Dx12, INTEL_PCI_VENDOR, version),
+            expected,
+            "{version}"
+        );
+        for vendor in [NVIDIA_PCI_VENDOR, 0x1002, 0x1414] {
+            assert!(!rejected(Backend::Dx12, vendor, version), "{version}");
+        }
+    }
+}
+
+#[test]
+fn nvidia_vulkan_needs_driver_430() {
+    for (version, expected) in [
+        ("391.35", true),
+        ("429.99", true),
+        ("430.00", false),
+        ("430.64", false),
+        ("566.36", false),
+    ] {
+        assert_eq!(
+            rejected(Backend::Vulkan, NVIDIA_PCI_VENDOR, version),
+            expected,
+            "{version}"
+        );
+        assert!(!rejected(Backend::Dx12, NVIDIA_PCI_VENDOR, version));
+        assert!(!rejected(Backend::Vulkan, 0x1002, version), "{version}");
+    }
+}
+
+/// A version nobody can read must not cost a working GPU its API.
+#[test]
+fn unreadable_driver_versions_are_never_rejected() {
+    for version in [
+        "",
+        "unknown",
+        "0.0.0.0",
+        "31",
+        "31.0.101",
+        "31.0.101.",
+        "31.0.x.3429",
+        "31.0.101.99999999999",
+    ] {
+        assert!(
+            !rejected(Backend::Dx12, INTEL_PCI_VENDOR, version),
+            "{version}"
+        );
+    }
+    for version in ["", "unknown", "0.00", "429", "429."] {
+        assert!(
+            !rejected(Backend::Vulkan, NVIDIA_PCI_VENDOR, version),
+            "{version}"
+        );
+    }
+}
+
+#[test]
+fn windows_vulkan_versions_decode_by_vendor() {
+    for (vendor, packed, expected) in [
+        (INTEL_PCI_VENDOR, (101 << 14) | 2114, "101.2114"),
+        (NVIDIA_PCI_VENDOR, (429 << 22) | (6 << 14), "429.06"),
+        (NVIDIA_PCI_VENDOR, (430 << 22) | (64 << 14), "430.64"),
+        (0x1002, 8_388_910, "8388910"),
+    ] {
+        assert_eq!(windows_vulkan_driver_version(vendor, packed), expected);
+    }
 }
 
 #[test]

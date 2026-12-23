@@ -2553,6 +2553,13 @@ Flathub submission remain incomplete.
   their later v0.1.31 recording shows direct terrain drawing on that adapter with occlusion culling
   on. No log confirms the compiler of that run, automatic FXC selection has not run on that
   hardware, and its terrain stays far over the frame budget.
+  Auto now skips DX12 on every Intel driver below `31.0.101.3430`, the bound the 1.26.71.1 Windows
+  client applies, so those paths serve only an explicit DX12 choice. Unlike that client, Auto keeps
+  drivers whose version cannot be read. Drivers from `31.0.101.2115` move to Vulkan; older
+  integrated ones also match the Intel Vulkan rule and are left with WARP, since there is no other
+  hardware path. Auto also skips Vulkan on NVIDIA drivers below 430, a provisional bound with no
+  vanilla counterpart identified. The startup log and performance report name each skipped
+  adapter. Neither rule has run on affected hardware.
   Devices on WARP, the DX12 software adapter, also compile with FXC: two Windows 10 players
   (WARP `10.0.19041.5794`, DXC) crashed in `d3d10warp.dll` on the pipeline compile workers
   after a few seconds in the menus, while Windows CI runs its GPU tests on WARP with FXC. The FXC

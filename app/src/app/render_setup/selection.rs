@@ -57,12 +57,14 @@ pub(super) fn with_video_fallback<T>(
     }
 }
 
-/// States the requested API, the API in use and why, for the startup log.
+/// States the requested API, the API in use, why, and the drivers Auto skipped, for the startup log
+/// and the performance report.
 pub(super) fn summary(
     environment: Option<&[Backend]>,
     video: Option<Backend>,
     chosen: Backend,
     fallback: Option<&VideoFallback>,
+    skipped: &[String],
 ) -> String {
     let requested = match (environment, video) {
         (Some(apis), _) => format!("{apis:?} from WGPU_BACKEND"),
@@ -77,7 +79,13 @@ pub(super) fn summary(
         None if environment.is_some() || video.is_some() => "the requested API".to_owned(),
         None => "the first working API in automatic order".to_owned(),
     };
-    format!("Renderer API: requested {requested}; using {chosen:?}; reason: {why}")
+    let mut summary =
+        format!("Renderer API: requested {requested}; using {chosen:?}; reason: {why}");
+    for skip in skipped {
+        summary.push_str("; skipped ");
+        summary.push_str(skip);
+    }
+    summary
 }
 
 /// Retries exhausted automatic selection once with previously excluded APIs restored.
@@ -153,13 +161,11 @@ pub(super) fn probe_backend<T>(
     result
 }
 
-/// Restricts names and software requests before applying automatic driver blocklist rules.
-pub(super) fn eligible<T>(
+/// Applies the adapter name and software requests, which bind Auto and explicit APIs alike.
+pub(super) fn matches_request<T>(
     candidate: &Candidate<T>,
-    platform: Platform,
     name: Option<&str>,
     software: bool,
-    explicit: bool,
 ) -> bool {
     name.is_none_or(|name| {
         candidate
@@ -168,10 +174,25 @@ pub(super) fn eligible<T>(
             .to_lowercase()
             .contains(&name.to_lowercase())
     }) && (!software || candidate.device_type == wgpu::DeviceType::Cpu)
-        && (explicit
-            || !blocklist::rules().iter().any(|rule| {
-                rule.backend == candidate.backend && rule.matches(platform, &candidate.identity)
-            }))
+}
+
+/// Names the adapter, API and driver rule when Auto must skip it; explicit APIs bypass the rules.
+pub(super) fn driver_skip<T>(
+    candidate: &Candidate<T>,
+    platform: Platform,
+    explicit: bool,
+) -> Option<String> {
+    if explicit {
+        return None;
+    }
+    blocklist::rejection(platform, candidate.backend, &candidate.identity).map(|reason| {
+        format!(
+            "{} ({:?}): {}",
+            candidate.identity.name,
+            candidate.backend,
+            reason.trim_end_matches('.')
+        )
+    })
 }
 
 /// Honors low-power hardware preference while keeping software behind unclassified hardware.

@@ -9,5 +9,21 @@
     "max_version": [101, 2114],
     "backend": "vulkan",
     "reason": "Prefer DX12 for older Intel integrated drivers with Vulkan robustness issues."
+  },
+  {
+    "platform": "windows",
+    "vendor": 32902,
+    "min_version": [1],
+    "below_version": [31, 0, 101, 3430],
+    "backend": "dx12",
+    "reason": "Intel drivers older than 31.0.101.3430 are not used with DX12 automatically."
+  },
+  {
+    "platform": "windows",
+    "vendor": 4318,
+    "min_version": [1],
+    "below_version": [430],
+    "backend": "vulkan",
+    "reason": "NVIDIA drivers older than 430 are not used with Vulkan automatically."
   }
 ]
