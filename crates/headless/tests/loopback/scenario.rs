@@ -238,7 +238,7 @@ fn a_script_plays_through_one_session() {
         min: Some(20.),
         max: None,
     });
-    assert_eq!(client.state()["respawn_input_held"], false);
+    assert_eq!(client.state()["player_motion"]["respawn_input_held"], false);
 
     // Only the second server is in Creative.
     client.chat(&format!("/localtransfer {}", second.port));

@@ -16,8 +16,18 @@ Use the developer-control client with the published endpoint. Each process owns
 its user directory and joins one offline loopback fixture at a time. The first
 join starts one `bedrock-core`, which every later join and transfer reuses; it is
 replaced only if it stops answering. It inherits `GOMAXPROCS` and `GOMEMLIMIT`.
-Connect with a numeric loopback address and port. Wait for `state` to report
-`in_world`, a positive `tick` and a server position before sending input.
+Connect with a loopback IP or `localhost`; the port defaults to 19132. The core
+finds out whether the server speaks NetherNet, as BDS and Geyser do, or RakNet.
+Wait for `state` to report `in_world`, a positive `tick` and a server position
+before sending input.
+
+### Server trust
+
+The core keeps trusted NetherNet server keys in `data/trusted_server_public_keys.json` under the
+user root, where the graphical client keeps its own. A harness can add its server's key there before
+connecting. The client accepts an unknown key from a server on this machine, and the core then saves
+it. A login redirect to an unknown `http` server elsewhere ends the session with an error. A file the
+core cannot read is left as it is, and its keys count as unknown.
 
 ## Commands
 
@@ -119,10 +129,11 @@ Fields share the graphical client's names where both report them.
 
 - **Player:** `feet`, `eye`, `rotation`, `server_position`, `grounded`, `health`, `hunger`,
   `game_mode`, `immobile`, and `player_motion` with `mode`, `velocity`, `on_ground`, `in_water`,
-  `fall_distance`, `sneaking`, `sprinting`, `flying`, `item_use` and `mining`. `server_position` is
-  the last authoritative one; `feet` and `eye` are predicted.
-- **World:** `dimension`, `dimension_transfer`, `respawn_input_held`, `chunks.loaded_columns`,
-  `actor_count`, the 32 nearest `actors`, and `target`, which is null while the player is frozen.
+  `fall_distance`, `sneaking`, `sprinting`, `flying`, `item_use`, `mining`, `selected_item`,
+  `dimension_transfer` and `respawn_input_held`. `server_position` is the last authoritative one;
+  `feet` and `eye` are predicted.
+- **World:** `dimension`, `chunks.loaded_columns`, `actor_count`, the 32 nearest `actors`, and
+  `target`, which is null while the player is frozen.
 - **Items:** `held_item`, and `inventory` with `open`, `screen`, `window`, `ready`,
   `selected_hotbar_slot` (zero-based), `cursor`, `inventory`, `armor`, `offhand`, `crafting`,
   `container` and `pending_requests`.
@@ -149,8 +160,8 @@ only after every earlier movement input is queued.
 
 A dimension change drops the old terrain and freezes the player until the server
 acknowledges it and the columns around the destination arrive; `state` reports
-`dimension` and `dimension_transfer`. Death withholds input and requests a respawn
-at once, since there is no death screen; `respawn_input_held` stays true until the
+`dimension` and `player_motion.dimension_transfer`. Death withholds input and requests a respawn
+at once, since there is no death screen; `player_motion.respawn_input_held` stays true until the
 server's spawn is accepted. A server transfer starts a new session on the same
 core, with `in_world` false until it loads. A target off this machine, or more
 redirects than the graphical client follows, ends the session with an error. These

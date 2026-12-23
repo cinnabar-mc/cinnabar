@@ -97,6 +97,9 @@ pub fn control_endpoint_path(socket_dir: &Path) -> std::path::PathBuf {
 /// How long a freshly spawned core has to publish its bridge endpoint.
 pub const CORE_START_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// The file in a user's data directory holding the server keys the core trusts.
+pub const SERVER_TRUST_FILE: &str = "trusted_server_public_keys.json";
+
 /// Returns every endpoint the core publishes in `socket_dir`, for cleanup after a lost core.
 #[must_use]
 #[cfg(not(target_arch = "wasm32"))]

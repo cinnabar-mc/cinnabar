@@ -1,5 +1,5 @@
 use super::*;
-use crate::core_process::tests::{LEAVING, requests, stand_in};
+use crate::core_process::tests::{LEAVING, asking, requests, stand_in};
 use crate::interact::tests::Rig;
 use crate::items::tests::holding;
 use crate::messages::tests::text;
@@ -45,6 +45,70 @@ fn reconnecting_keeps_the_core_and_drops_the_session() -> Result<()> {
     assert!(cores[0].is_some());
     assert_eq!(cores[0], cores[1]);
     assert_eq!(client.generation(), 2);
+    Ok(())
+}
+
+/// Fixtures are named as the graphical client accepts them, but only on this machine.
+#[test]
+fn connect_accepts_any_spelling_of_this_machine_and_nothing_else() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut client = Client::new(root.path().to_owned(), stand_in)?;
+    for address in ["192.0.2.1:19132", "fixture.example:19132", "0.0.0.0:19132"] {
+        let error = client.command(connect(address)).unwrap_err();
+        assert!(format!("{error:#}").contains("local fixtures only"));
+        assert!(client.session().is_none());
+        assert_eq!(client.core.id(), None);
+    }
+    client.command(connect("localhost:19133"))?;
+    client.command(Command::Disconnect)?;
+    client.command(connect("::1"))?;
+    let default = format!("[::1]:{}", bridge::contract::DEFAULT_BEDROCK_PORT);
+    assert_eq!(
+        requests(client.core.core_mut()),
+        ["127.0.0.1:19133", LEAVING, default.as_str()]
+    );
+    Ok(())
+}
+
+/// An unanswered trust question stalls the join, and a login redirect may ask about a server
+/// elsewhere. Only the core reads or writes the trust file, so a missing or broken one is no error.
+#[test]
+fn unknown_servers_are_trusted_only_on_this_machine() -> Result<()> {
+    let here: CoreCommand = |dir, files| asking("http://127.0.0.1:19132", dir, files);
+    let elsewhere: CoreCommand = |dir, files| asking("http://192.0.2.1:19132", dir, files);
+    for (core, answer) in [(here, "trusted true"), (elsewhere, "trusted false")] {
+        for contents in [None, Some("{")] {
+            let root = tempfile::tempdir()?;
+            let trust = root.path().join("data").join(bridge::SERVER_TRUST_FILE);
+            if let Some(contents) = contents {
+                std::fs::create_dir_all(trust.parent().unwrap())?;
+                std::fs::write(&trust, contents)?;
+            }
+            let mut client = Client::new(root.path().to_owned(), core)?;
+            client.command(connect("127.0.0.1:19132"))?;
+            test_time::eventually("the trust answer", || {
+                client.advance();
+                requests(client.core.core_mut()).len() > 1
+            });
+            assert_eq!(
+                requests(client.core.core_mut()),
+                ["127.0.0.1:19132", answer]
+            );
+            match client.command(Command::State) {
+                Ok(state) => {
+                    assert_eq!(answer, "trusted true");
+                    assert_eq!(state["session_active"], true);
+                }
+                Err(error) => {
+                    assert_eq!(answer, "trusted false");
+                    let error = error.to_string();
+                    assert!(error.contains("http://192.0.2.1:19132 is not trusted"));
+                    assert!(client.session().is_none());
+                }
+            }
+            assert_eq!(std::fs::read_to_string(&trust).ok().as_deref(), contents);
+        }
+    }
     Ok(())
 }
 

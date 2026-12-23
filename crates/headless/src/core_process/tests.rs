@@ -1,7 +1,10 @@
 //! Runs the process owner against a stand-in core: this test binary, started again as a child.
 
 use super::*;
-use bridge::contract::{CONTROL_SCHEMA_VERSION, JSON_RPC_VERSION, METHOD_CONNECT};
+use bridge::contract::{
+    CONTROL_SCHEMA_VERSION, JSON_RPC_VERSION, METHOD_CONNECT, METHOD_EVENTS,
+    METHOD_SERVER_TRUST_ANSWER,
+};
 use serde_json::{Value, json};
 use std::{
     fs::{self, File, Permissions},
@@ -14,11 +17,13 @@ use std::{
 };
 
 const STAND_IN: &str = "CINNABAR_HEADLESS_STAND_IN_CORE";
+/// The URL of the server a stand-in's joins ask about.
+const ASKS: &str = "CINNABAR_HEADLESS_STAND_IN_ASKS";
 /// What the stand-in records when asked for status before its last session has left.
 pub(crate) const LEAVING: &str = "leaving";
 
 /// Starts [`stand_in_core`] as the process serving `socket_dir`.
-pub(crate) fn stand_in(socket_dir: &Path, _pack_cache: &Path) -> Result<Command> {
+pub(crate) fn stand_in(socket_dir: &Path, _files: &UserFiles) -> Result<Command> {
     let mut command = Command::new(env::current_exe()?);
     command
         .args([
@@ -31,7 +36,14 @@ pub(crate) fn stand_in(socket_dir: &Path, _pack_cache: &Path) -> Result<Command>
     Ok(command)
 }
 
-/// The targets `core` was given, with [`LEAVING`] wherever it was asked to wait.
+/// A stand-in that asks whether to trust the server at `url`.
+pub(crate) fn asking(url: &str, socket_dir: &Path, files: &UserFiles) -> Result<Command> {
+    let mut command = stand_in(socket_dir, files)?;
+    command.env(ASKS, url);
+    Ok(command)
+}
+
+/// The targets and trust answers `core` was given, with [`LEAVING`] wherever it was asked to wait.
 pub(crate) fn requests(core: &Core) -> Vec<String> {
     let log = fs::read_to_string(core.socket_dir().join("requests")).unwrap();
     log.lines().map(str::to_owned).collect()
@@ -53,16 +65,23 @@ fn stand_in_core() {
     let control = bind(bridge::control_endpoint_path(&dir));
     thread::spawn(move || {
         let mut occupied = false;
+        let mut asks = env::var(ASKS).ok();
         for stream in control.incoming() {
-            answer(stream.unwrap(), &log, &mut occupied).unwrap();
+            answer(stream.unwrap(), &log, &mut occupied, &mut asks).unwrap();
         }
     });
     let _sessions = bind(bridge::session_endpoint_path(&dir));
     io::copy(&mut io::stdin(), &mut io::sink()).unwrap();
 }
 
-/// Answers one control request, reporting a session in progress once after every selection.
-fn answer(mut stream: UnixStream, mut log: &File, occupied: &mut bool) -> Result<()> {
+/// Answers one control request, reporting a session in progress once after every selection and
+/// the question in `asks` until it is answered.
+fn answer(
+    mut stream: UnixStream,
+    mut log: &File,
+    occupied: &mut bool,
+    asks: &mut Option<String>,
+) -> Result<()> {
     let mut length = [0; 4];
     stream.read_exact(&mut length)?;
     let mut request = vec![0; u32::from_be_bytes(length) as usize];
@@ -72,6 +91,15 @@ fn answer(mut stream: UnixStream, mut log: &File, occupied: &mut bool) -> Result
     if request["method"] == METHOD_CONNECT {
         writeln!(log, "{}", request["params"]["value"].as_str().unwrap())?;
         *occupied = true;
+    } else if request["method"] == METHOD_EVENTS {
+        result["auth"] = json!({"state": "offline"});
+        if let Some(url) = asks {
+            result["server_trust"] = json!({"id": 1, "url": url});
+        }
+    } else if request["method"] == METHOD_SERVER_TRUST_ANSWER {
+        writeln!(log, "trusted {}", request["params"]["trusted"])?;
+        *asks = None;
+        result["answered"] = json!(true);
     } else {
         result["lifecycle"] = json!("running");
         result["pack_admission"] = json!({
@@ -99,6 +127,31 @@ fn answer(mut stream: UnixStream, mut log: &File, occupied: &mut bool) -> Result
     )?;
     stream.write_all(&u32::try_from(response.len())?.to_be_bytes())?;
     stream.write_all(&response)?;
+    Ok(())
+}
+
+/// Without its trust file the core joins servers the graphical client would ask about.
+#[test]
+fn the_real_core_is_given_the_files_under_the_user_root() -> Result<()> {
+    let data = Path::new("root").join("data");
+    let command = sibling(Path::new("sockets"), &UserFiles::new(Path::new("root")))?;
+    let args: Vec<_> = command.get_args().collect();
+    // The core accepts a trust file only with its control endpoint.
+    assert!(args.iter().any(|arg| *arg == "-control-status"));
+    for (flag, path) in [
+        ("-socket-dir", PathBuf::from("sockets")),
+        (
+            "-resource-pack-cache-dir",
+            data.join("resource-packs/v1/objects"),
+        ),
+        ("-server-trust-file", data.join(bridge::SERVER_TRUST_FILE)),
+    ] {
+        assert!(
+            args.windows(2)
+                .any(|pair| pair[0] == flag && Path::new(pair[1]) == path),
+            "{flag} {path:?} missing from {args:?}"
+        );
+    }
     Ok(())
 }
 

@@ -2,6 +2,7 @@
 
 use crate::{
     core_process::{CoreCommand, CoreSlot},
+    local_address,
     session::Session,
     terrain,
 };
@@ -10,10 +11,7 @@ use client_session::{MAX_TRANSFER_CHAIN_HOPS, SessionTransferTarget};
 use developer_control::protocol::{Command, InputCommand};
 use gameplay::movement::PhysicsCollisionRegistries;
 use serde_json::{Value, json};
-use std::{
-    net::{IpAddr, Ipv4Addr, SocketAddr},
-    path::PathBuf,
-};
+use std::path::PathBuf;
 
 pub struct Client {
     physics: PhysicsCollisionRegistries,
@@ -26,22 +24,6 @@ pub struct Client {
     /// Ticks run by every session so far, so a wait can span a transfer.
     ticks: u64,
     failure: Option<String>,
-}
-
-/// Resolves a transfer target to a numeric address on this machine.
-fn loopback_address(target: &SessionTransferTarget) -> Result<String> {
-    let host = target.host.trim();
-    let host = host
-        .strip_prefix('[')
-        .and_then(|host| host.strip_suffix(']'))
-        .unwrap_or(host);
-    let ip = if host.eq_ignore_ascii_case("localhost") {
-        IpAddr::from(Ipv4Addr::LOCALHOST)
-    } else {
-        host.parse::<IpAddr>().context("local fixtures only")?
-    };
-    ensure!(ip.is_loopback(), "local fixtures only");
-    Ok(SocketAddr::new(ip, target.port).to_string())
 }
 
 impl Client {
@@ -92,11 +74,10 @@ impl Client {
                 auth_cache: None,
             } => {
                 ensure!(self.session.is_none(), "disconnect before joining again");
-                let addr: SocketAddr = address.parse()?;
-                ensure!(addr.ip().is_loopback(), "local fixtures only");
+                let address = local_address::parse(&address)?;
                 self.failure = None;
                 self.transfers_left = MAX_TRANSFER_CHAIN_HOPS;
-                self.join(address)?;
+                self.join(address.to_string())?;
             }
             Command::Disconnect => {
                 self.session = None;
@@ -133,7 +114,13 @@ impl Client {
             return;
         };
         let before = session.ticks();
-        let pumped = session.pump(&mut self.physics);
+        // The core asks about a server only while it joins, before any world arrives.
+        let trusted = if session.terrain.is_none() {
+            self.core.answer_trust()
+        } else {
+            Ok(())
+        };
+        let pumped = trusted.and_then(|()| session.pump(&mut self.physics));
         self.ticks += session.ticks() - before;
         let outcome = match pumped {
             Ok(None) => return,
@@ -152,13 +139,13 @@ impl Client {
     }
 
     fn follow(&mut self, target: &SessionTransferTarget) -> Result<()> {
-        let address = loopback_address(target)
+        let address = local_address::resolve(&target.host, target.port)
             .with_context(|| format!("server transfer to {}:{}", target.host, target.port))?;
         self.transfers_left = self
             .transfers_left
             .checked_sub(1)
             .context("server transfer limit reached")?;
-        self.join(address)
+        self.join(address.to_string())
     }
 
     /// Starts a session at `address` on the shared core, carrying nothing over from the last.

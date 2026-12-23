@@ -1,5 +1,6 @@
 //! The one `bedrock-core` process every session of this client shares.
 
+use crate::local_address;
 use anyhow::{Context, Result, ensure};
 use std::{
     env, io,
@@ -14,13 +15,32 @@ const POLL: Duration = Duration::from_millis(5);
 const SELECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a closing core may take to leave its server before it is killed.
 const STOP_TIMEOUT: Duration = Duration::from_secs(2);
+/// How often a joining core is asked for its trust question, and how long it may take to reply.
+const TRUST_POLL: Duration = Duration::from_millis(250);
 
-/// Builds the command that serves `socket_dir`, sharing packs through `pack_cache`.
-pub type CoreCommand = fn(socket_dir: &Path, pack_cache: &Path) -> Result<Command>;
+/// Files under the user root that every core of this client shares.
+pub struct UserFiles {
+    pack_cache: PathBuf,
+    /// Server keys the core trusts, in the graphical client's place and format.
+    server_trust: PathBuf,
+}
+
+impl UserFiles {
+    fn new(root: &Path) -> Self {
+        let data = root.join("data");
+        Self {
+            pack_cache: data.join("resource-packs/v1/objects"),
+            server_trust: data.join(bridge::SERVER_TRUST_FILE),
+        }
+    }
+}
+
+/// Builds the command that serves `socket_dir` with `files`.
+pub type CoreCommand = fn(socket_dir: &Path, files: &UserFiles) -> Result<Command>;
 
 /// Runs the `bedrock-core` beside this executable, which joins whatever [`Core::select`] names.
 /// `GOMAXPROCS` and `GOMEMLIMIT` reach it from this process's environment.
-pub fn sibling(socket_dir: &Path, pack_cache: &Path) -> Result<Command> {
+pub fn sibling(socket_dir: &Path, files: &UserFiles) -> Result<Command> {
     let name = format!("bedrock-core{}", env::consts::EXE_SUFFIX);
     let mut command = Command::new(env::current_exe()?.with_file_name(name));
     command
@@ -28,7 +48,9 @@ pub fn sibling(socket_dir: &Path, pack_cache: &Path) -> Result<Command> {
         .arg("-socket-dir")
         .arg(socket_dir)
         .arg("-resource-pack-cache-dir")
-        .arg(pack_cache);
+        .arg(&files.pack_cache)
+        .arg("-server-trust-file")
+        .arg(&files.server_trust);
     Ok(command)
 }
 
@@ -59,27 +81,30 @@ pub struct Core {
     // Dropped before the directory holding its sockets.
     process: Process,
     dir: tempfile::TempDir,
-    pack_cache: PathBuf,
+    files: UserFiles,
     control: tokio::runtime::Runtime,
+    /// When to look for a trust question next.
+    trust_due: Instant,
 }
 
 impl Core {
     /// Starts a core and waits until it accepts sessions.
     fn launch(root: &Path, command: CoreCommand) -> Result<Self> {
         let dir = tempfile::tempdir()?;
-        let pack_cache = root.join("data/resource-packs/v1/objects");
-        std::fs::create_dir_all(&pack_cache)?;
-        let child = command(dir.path(), &pack_cache)?
+        let files = UserFiles::new(root);
+        std::fs::create_dir_all(&files.pack_cache)?;
+        let child = command(dir.path(), &files)?
             .stdin(Stdio::piped())
             .spawn()
             .context("start bedrock-core")?;
         let mut core = Self {
             process: Process(child),
             dir,
-            pack_cache,
+            files,
             control: tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()?,
+            trust_due: Instant::now(),
         };
         let deadline = Instant::now() + bridge::CORE_START_TIMEOUT;
         while !bridge::bridge_endpoint_exists(core.socket_dir()) {
@@ -110,12 +135,41 @@ impl Core {
         Ok(())
     }
 
+    /// Answers the core's question whether to trust a server it does not know: yes on this
+    /// machine, no elsewhere, where a redirect during login can lead. A refusal is an error.
+    fn answer_trust(&mut self) -> Result<()> {
+        let now = Instant::now();
+        if now < self.trust_due {
+            return Ok(());
+        }
+        self.trust_due = now + TRUST_POLL;
+        let dir = self.dir.path();
+        let events = self
+            .control
+            .block_on(async { tokio::time::timeout(TRUST_POLL, bridge::poll_events(dir)).await });
+        let Some(prompt) = events
+            .ok()
+            .and_then(Result::ok)
+            .and_then(|e| e.server_trust)
+        else {
+            return Ok(());
+        };
+        let trusted = local_address::from_url(&prompt.url)
+            .with_context(|| format!("server at {} is not trusted", prompt.url));
+        let answer = bridge::answer_server_trust(dir, prompt.id, trusted.is_ok());
+        // An undelivered answer leaves the question pending for the next poll.
+        let _ = self
+            .control
+            .block_on(async { tokio::time::timeout(TRUST_POLL, answer).await });
+        trusted.map(drop)
+    }
+
     pub fn socket_dir(&self) -> &Path {
         self.dir.path()
     }
 
     pub fn pack_cache(&self) -> &Path {
-        &self.pack_cache
+        &self.files.pack_cache
     }
 }
 
@@ -146,6 +200,11 @@ impl CoreSlot {
             }
         };
         Ok(self.core.insert(core))
+    }
+
+    /// Settles a joining core's trust question; an error means the server was refused.
+    pub fn answer_trust(&mut self) -> Result<()> {
+        self.core.as_mut().map_or(Ok(()), Core::answer_trust)
     }
 
     #[cfg(all(test, unix))]
