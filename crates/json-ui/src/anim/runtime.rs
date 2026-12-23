@@ -6,7 +6,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use super::def::{AnimKind, AnimNode};
-use super::paint::{ControlAnims, Motion};
+use super::fade::Fade;
+use super::paint::{ControlAnims, Motion, NodeAnim};
 use crate::sidecar::TextureSource;
 
 /// Floor under a duration when normalizing elapsed time.
@@ -155,13 +156,26 @@ pub struct AnimationRecord {
     ticked: Vec<String>,
     met: Vec<String>,
     playing: bool,
+    /// Whether running fades are kept in `fades` instead of making the paint `playing`.
+    holds_fades: bool,
+    /// Draws whose running fades the paint drew at the alpha each names.
+    fades: Vec<Fade>,
 }
 
 impl AnimationRecord {
     /// Whether the next frame may draw differently: a drawn animation changes every frame, which a
-    /// `wait` does not, or its end removed a control the paint had already drawn.
+    /// `wait` or a fade held by [`Animator::hold_fades`] does not, or its end removed a control the
+    /// paint had already drawn.
     pub fn playing(&self) -> bool {
         self.playing
+    }
+
+    /// Makes the paint unreplayable, so nothing else it did matters.
+    fn stop(&mut self) {
+        *self = Self {
+            playing: true,
+            ..Self::default()
+        };
     }
 }
 
@@ -420,6 +434,37 @@ impl Animator {
         self.destroyed_before = self.destroyed.len();
     }
 
+    /// Lets the paint that follows this screen's layout repeat while its running fades still
+    /// paint the same 8-bit alpha. Only for a caller that paints each draw's opacity unscaled;
+    /// custom renderers read the opacity itself, so their fades still change every frame.
+    pub fn hold_fades(&mut self) {
+        self.laid_out.holds_fades = true;
+    }
+
+    /// Notes that a draw of `anim` painted its colour's `alpha` at `opacity`, or that it draws
+    /// from the opacity itself when `alpha` is none.
+    pub(super) fn note_fade(&mut self, anim: &NodeAnim, alpha: Option<u8>, opacity: f32) {
+        let Some(record) = self
+            .recording
+            .as_mut()
+            .filter(|record| record.holds_fades && !record.playing)
+        else {
+            return;
+        };
+        let fades = anim.alpha.iter().any(|control| {
+            self.components
+                .get(&control.key)
+                .is_some_and(|component| component.changing(false))
+        });
+        if !fades {
+            return;
+        }
+        match alpha {
+            Some(alpha) => record.fades.push(Fade::new(anim, alpha, opacity)),
+            None => record.stop(),
+        }
+    }
+
     /// Ends the recording [`Self::record`] started.
     pub fn finish_record(&mut self) -> AnimationRecord {
         let mut record = self.recording.take().unwrap_or_default();
@@ -443,7 +488,8 @@ impl Animator {
     /// The clock value from which a paint recorded as `record` may draw differently: the end of
     /// the earliest `wait` it drew, infinite once settled. None when it already may: a component
     /// it drew is gone, changing or has finished an animation since, one it only ticked is gone
-    /// or waits for its texture, or a root it found destroyed is back.
+    /// or waits for its texture, or a root it found destroyed is back. A held fade bounds nothing
+    /// here: only [`Self::replay`] finds the frame its painted alpha changes on.
     pub fn holds_until(&self, record: &AnimationRecord) -> Option<f64> {
         let kept = !record.playing
             && record
@@ -460,17 +506,18 @@ impl Animator {
         let mut until = f64::INFINITY;
         for (key, turns) in &record.sampled {
             let component = self.components.get(key)?;
-            if component.turns != *turns || component.changing() {
+            if component.turns != *turns || component.changing(record.holds_fades) {
                 return None;
             }
-            until = until.min(component.holds_until());
+            until = until.min(component.holds_until(record.holds_fades));
         }
         Some(until)
     }
 
     /// Repeats a replayable paint's bookkeeping at `now` without painting: its components tick
     /// and survive [`Self::end_frame`], and its destroyed roots stay removed. Returns `false`
-    /// when an animation it drew finished, such as a `wait`, or a ticked one destroyed a control,
+    /// when an animation it drew finished, such as a `wait`, a held fade would now paint another
+    /// alpha, or a ticked one destroyed a control,
     /// so the paint must run again; sampling the same components again at the same `now` changes
     /// nothing further.
     pub fn replay(&mut self, record: &AnimationRecord, now: f64) -> bool {
@@ -492,7 +539,12 @@ impl Animator {
                 removed.met = true;
             }
         }
-        holds && self.destroyed.len() == destroyed
+        holds
+            && self.destroyed.len() == destroyed
+            && record
+                .fades
+                .iter()
+                .all(|fade| fade.holds(|key| Some(self.components.get(key)?.written.alpha)))
     }
 
     /// End and destroy events not yet taken.
@@ -526,11 +578,8 @@ fn note_sample(recording: &mut Option<AnimationRecord>, component: &Component, q
     let key = &component.anims.key;
     if quiet {
         record.ticked.push(key.clone());
-    } else if component.changing() {
-        *record = AnimationRecord {
-            playing: true,
-            ..AnimationRecord::default()
-        };
+    } else if component.changing(record.holds_fades) {
+        record.stop();
     } else {
         record.sampled.push((key.clone(), component.turns));
     }
@@ -614,7 +663,8 @@ impl Component {
 
     /// The clock value from which the component may write something else: `last` itself while an
     /// animation plays or awaits its texture, else the end of its earliest `wait`, else never.
-    fn holds_until(&self) -> f64 {
+    /// With `fades_hold`, a playing alpha animation counts as writing nothing.
+    fn holds_until(&self, fades_hold: bool) -> f64 {
         if self.destroyed {
             return f64::INFINITY;
         }
@@ -623,6 +673,7 @@ impl Component {
             let instance = &self.instances[index];
             match instance.state {
                 State::Waiting => f64::INFINITY,
+                State::Playing if fades_hold && node.kind == AnimKind::Alpha => f64::INFINITY,
                 State::Playing if node.kind == AnimKind::Wait => {
                     // Each head that reached a shared wait advances it.
                     let heads = self.active.iter().filter(|&&head| head == index).count();
@@ -634,9 +685,10 @@ impl Component {
         self.active.iter().map(end).fold(f64::INFINITY, f64::min)
     }
 
-    /// Whether the component may write something else on the very next tick.
-    fn changing(&self) -> bool {
-        self.holds_until() <= self.last
+    /// Whether the component may write something else on the very next tick; see
+    /// [`Self::holds_until`] for `fades_hold`.
+    fn changing(&self, fades_hold: bool) -> bool {
+        self.holds_until(fades_hold) <= self.last
     }
 
     /// The control painted with its texture loaded, so waiting instances start.
@@ -874,104 +926,4 @@ fn flip_step(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::anim::{AnimGraph, Easing};
-
-    struct Ready;
-    impl TextureSource for Ready {
-        fn texture(&self, _: &str) -> Option<crate::TextureMeta> {
-            Some(crate::TextureMeta::plain([16.0; 2]))
-        }
-    }
-
-    fn node(kind: &str, from: f32, to: f32) -> AnimNode {
-        let props = serde_json::json!({"anim_type":kind,"duration":1});
-        let mut node = AnimNode::parse(props.as_object().unwrap()).unwrap();
-        node.from = [from, 0.0, 0.0, 0.0];
-        node.to = [to, 0.0, 0.0, 0.0];
-        node
-    }
-
-    fn control(nodes: Vec<AnimNode>, heads: Vec<usize>) -> Arc<ControlAnims> {
-        Arc::new(ControlAnims {
-            key: "/root".into(),
-            graph: AnimGraph { nodes, heads },
-            rest_alpha: 1.0,
-            rest_offset: [0.0; 2],
-            rect: [0.0, 0.0, 10.0, 10.0],
-            anchor: [0.0; 2],
-            born: None,
-            clock: None,
-            disable_fast_forward: false,
-            reset_name: None,
-            has_sprite: false,
-            render_texture: None,
-            size_motion: Motion::Placeable,
-            offset_motion: Motion::Placeable,
-        })
-    }
-
-    #[test]
-    fn layout_sample_identifies_the_last_write_when_a_chain_yields() {
-        let count = MAX_LINKS_PER_TICK + 2;
-        let nodes = (0..count)
-            .map(|index| {
-                let mut node = node("offset", index as f32, index as f32 + 1.0);
-                node.next = (index + 1 < count).then_some(index + 1);
-                node
-            })
-            .collect();
-        let anim = control(nodes, vec![0]);
-        let mut animator = Animator::new();
-        animator.sample_layout(&anim, 0.0, None, &Ready);
-        let samples = animator.sample_layout(&anim, count as f64, None, &Ready);
-        assert_eq!(samples.size, None);
-        let Some(LayoutSample::At { node, progress }) = samples.offset else {
-            panic!("a played offset is sampled");
-        };
-        let written = animator.sample(&anim, count as f64, None).offset.unwrap();
-        let node = &anim.graph.nodes[node];
-        assert_eq!(
-            written[0],
-            Easing::Linear.apply(node.from[0], node.to[0], progress)
-        );
-        assert_eq!(written[0], MAX_LINKS_PER_TICK as f32);
-    }
-
-    // Two heads writing one channel resolve in head order, whichever other channels they skip.
-    #[test]
-    fn the_last_head_to_write_a_channel_wins_it() {
-        let at = |node, progress| Some(LayoutSample::At { node, progress });
-        for (heads, winner) in [(vec![0, 1, 2], 1), (vec![1, 2, 0], 0)] {
-            let nodes = vec![
-                node("size", 0.0, 10.0),
-                node("size", 50.0, 60.0),
-                node("offset", 0.0, 4.0),
-            ];
-            let anim = control(nodes, heads);
-            let mut animator = Animator::new();
-            animator.sample_layout(&anim, 0.0, None, &Ready);
-            let samples = animator.sample_layout(&anim, 0.5, None, &Ready);
-            assert_eq!(samples.size, at(winner, 0.5));
-            assert_eq!(samples.offset, at(2, 0.5));
-            let node = &anim.graph.nodes[winner];
-            let written = animator.sample(&anim, 0.5, None).size.unwrap();
-            assert_eq!(written[0], node.from[0] + 5.0);
-        }
-    }
-
-    // Two heads advance the wait they share twice per tick, so it ends in half its time.
-    #[test]
-    fn a_shared_wait_holds_only_until_its_heads_end_it() {
-        let anim = control(vec![node("wait", 0.0, 0.0)], vec![0, 0]);
-        let mut animator = Animator::new();
-        animator.record();
-        animator.sample(&anim, 0.0, None);
-        let record = animator.finish_record();
-        let until = animator.holds_until(&record).unwrap();
-        assert!((0.4999..0.5).contains(&until), "{until}");
-        assert!(animator.replay(&record, 0.499));
-        assert!(!animator.replay(&record, 0.5));
-    }
-}
+mod tests;

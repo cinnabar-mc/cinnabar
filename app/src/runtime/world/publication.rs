@@ -21,6 +21,7 @@ use client_runtime::{
     network::NetworkHandle,
     publication::{PublicationController, PublicationFrameWork},
 };
+use client_shell::ui_resources::UiRuntimeResource;
 use render_scene::{
     ChunkBiomeTints, ChunkRenderQueue, ChunkUploadAcknowledgements, ChunkUploadPriority,
     ChunkUploadToken, RuntimeStage, RuntimeStageProfiler,
@@ -41,6 +42,13 @@ pub(crate) fn mesh_change_has_publication_permit(change: &WorldMeshChange) -> bo
             permit.is_some()
         }
     }
+}
+
+/// Records the world's cracks for the UI runtime's diagnostics. The world draws them and no UI
+/// frame does, so their progress on every frame leaves the runtime unmarked.
+pub(super) fn project_block_cracks(ui: &mut ResMut<UiRuntimeResource>, stream: &WorldStream) {
+    ui.bypass_change_detection()
+        .project_block_cracks(stream.block_crack_snapshot());
 }
 
 /// Publishes ready terrain, handles upload acknowledgements and anchors resolved spawns.
@@ -168,9 +176,7 @@ pub(crate) fn drive_world_stream(
     } else {
         time.delta_secs()
     });
-    client_shell::ui_resources::update(&mut ui_runtime, |runtime| {
-        runtime.project_block_cracks(stream.block_crack_snapshot())
-    });
+    project_block_cracks(&mut ui_runtime, stream);
     let camera_position = view.eye_translation();
     let resolved_surface_spawn = client_world.session.as_ref().and_then(|session| {
         let [x, z] = session.pending_surface_spawn?;

@@ -300,6 +300,12 @@ impl DrawNode {
             out.clip = moved(mover, &written, out.clip);
         }
         animator.set_quiet(quiet);
+        let alpha = match &self.draw {
+            Draw::Text { color, .. } | Draw::Solid { color } => Some(color[3]),
+            Draw::Sprite { color, .. } => Some(out.color.unwrap_or(*color)[3]),
+            Draw::Custom { .. } => None,
+        };
+        animator.note_fade(anim, alpha, out.opacity);
         out
     }
 }

@@ -157,3 +157,21 @@ fn a_hud_holds_for_the_earliest_of_its_waits_once_nothing_else_animates() {
         assert_settled(harness);
     });
 }
+
+/// Chat lines leave on this ease, whose painted alpha rests on many of its frames: those repeat,
+/// and each frame still draws what a fresh build does.
+#[test]
+fn a_slowly_easing_fade_repeats_frames_its_alpha_does_not_move_on() {
+    let animations = json!({
+        "leave":{"anim_type":"alpha","easing":"in_quart","from":1,"to":0,"duration":1}});
+    let controls: [(&str, &[&str]); 2] = [("spacer", &[]), ("notice", &["@hud.leave"])];
+    let mut harness =
+        Harness::new(|| waiting_hud(&animations, &controls), FrameReuse::Skip).unwrap();
+    assert!(harness.frame());
+    let (before, repeated) = (paints(&harness), harness.repeats);
+    harness.run(1_000, 5);
+    let (painted, repeats) = (paints(&harness) - before, harness.repeats - repeated);
+    assert!(repeats > 40, "{repeats} of 200 frames repeat");
+    assert!(painted > 60, "{painted} of 200 frames fade");
+    assert_settled(&mut harness);
+}

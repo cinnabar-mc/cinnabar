@@ -74,12 +74,15 @@ pub(super) fn plan_segment(
     {
         return UiDamage::Full;
     }
-    if bytemuck::cast_slice::<_, u8>(&previous.vertices)
-        == bytemuck::cast_slice::<_, u8>(&current.vertices)
-    {
-        return model_damage(previous, current, &segment);
-    }
+    let Some(changed) = drawn_vertices(current, &segment)
+        .and_then(|drawn| changed_vertices(previous, current, drawn))
+    else {
+        return UiDamage::Full;
+    };
     let mut damage = model_damage(previous, current, &segment);
+    if changed.is_empty() {
+        return damage;
+    }
     // Backdrops draw into the scene, never into a retained layer.
     for batch in current.batches[segment]
         .iter()
@@ -88,10 +91,14 @@ pub(super) fn plan_segment(
         let start = batch.first_index as usize;
         let end = start + batch.index_count as usize;
         for triangle in current.indices[start..end].as_chunks::<3>().0 {
-            if triangle.iter().all(|&index| {
-                bytemuck::bytes_of(&previous.vertices[index as usize])
-                    == bytemuck::bytes_of(&current.vertices[index as usize])
-            }) {
+            if triangle
+                .iter()
+                .all(|&index| !changed.contains(&(index as usize)))
+                || triangle.iter().all(|&index| {
+                    bytemuck::bytes_of(&previous.vertices[index as usize])
+                        == bytemuck::bytes_of(&current.vertices[index as usize])
+                })
+            {
                 continue;
             }
             if triangle.iter().any(|&index| {
@@ -248,7 +255,8 @@ pub(super) fn animated_batches(input: &UiRenderInput) -> Vec<UiDamage> {
         .collect()
 }
 
-/// Rejects inputs whose shader coverage or ordered depth lifetimes cannot be bounded safely.
+/// Rejects inputs whose limits, scissors or ordered depth lifetimes cannot be bounded safely;
+/// [`changed_vertices`] checks the vertices.
 fn supported(input: &UiRenderInput, segment: &Range<usize>) -> bool {
     let [width, height] = input.viewport_size;
     if segment.start > segment.end
@@ -268,14 +276,6 @@ fn supported(input: &UiRenderInput, segment: &Range<usize>) -> bool {
         || input.safe_area[1]
             .checked_add(input.safe_area[3])
             .is_none_or(|sum| sum > height)
-        || input
-            .vertices
-            .iter()
-            .any(|vertex| !supported_vertex(vertex, input.viewport_size))
-        || input
-            .indices
-            .iter()
-            .any(|&index| index as usize >= input.vertices.len())
     {
         return false;
     }
@@ -327,6 +327,94 @@ fn supported(input: &UiRenderInput, segment: &Range<usize>) -> bool {
         end = next;
     }
     end == input.indices.len()
+}
+
+/// The span of vertices a supported `segment` draws, or none when an index has no vertex.
+fn drawn_vertices(input: &UiRenderInput, segment: &Range<usize>) -> Option<Range<usize>> {
+    let batches = &input.batches[segment.clone()];
+    let (Some(first), Some(last)) = (batches.first(), batches.last()) else {
+        return Some(0..0);
+    };
+    let indices = &input.indices
+        [first.first_index as usize..last.first_index as usize + last.index_count as usize];
+    let (low, high) = indices.iter().fold((u32::MAX, 0), |(low, high), &index| {
+        (low.min(index), high.max(index))
+    });
+    ((high as usize) < input.vertices.len()).then(|| low as usize..high as usize + 1)
+}
+
+/// The span of `drawn` vertices that differ, empty when none do, or none when either input has
+/// one whose shader coverage cannot be bounded. Shared and equal vertices are checked once.
+fn changed_vertices(
+    previous: &UiRenderInput,
+    current: &UiRenderInput,
+    drawn: Range<usize>,
+) -> Option<Range<usize>> {
+    const CHUNK: usize = 64;
+    let viewport = current.viewport_size;
+    let (old, new) = (
+        &previous.vertices[drawn.clone()],
+        &current.vertices[drawn.clone()],
+    );
+    let mut changed = 0..0;
+    for (chunk, (old, new)) in old.chunks(CHUNK).zip(new.chunks(CHUNK)).enumerate() {
+        if !all_supported(new, viewport) {
+            return None;
+        }
+        if bytemuck::cast_slice::<_, u8>(old) == bytemuck::cast_slice::<_, u8>(new) {
+            continue;
+        }
+        if !all_supported(old, viewport) {
+            return None;
+        }
+        let start = drawn.start + chunk * CHUNK;
+        if changed.is_empty() {
+            changed.start = start;
+        }
+        changed.end = start + new.len();
+    }
+    Some(changed)
+}
+
+/// Whether every vertex is supported, trying the branch-free test of ordinary ones first.
+fn all_supported(vertices: &[UiRenderVertex], viewport: [u32; 2]) -> bool {
+    vertices
+        .iter()
+        .fold(true, |plain, vertex| plain & plainly_supported(vertex))
+        || vertices
+            .iter()
+            .all(|vertex| supported_vertex(vertex, viewport))
+}
+
+/// A sufficient test for [`supported_vertex`] under any viewport: W is at least one and small,
+/// and each position is zero or far from both the subnormal and the binary16 limits, so no
+/// quotient or difference can overflow or become subnormal.
+fn plainly_supported(vertex: &UiRenderVertex) -> bool {
+    let [x, y] = vertex.position;
+    let [u, v] = vertex.uv;
+    let [r, g, b, a] = vertex.overlay_color;
+    let coordinate =
+        |value: f32| (value == 0.0) | ((value.abs() >= 1.0e-20) & (value.abs() < 65_520.0));
+    let finite = [
+        vertex.clip_z,
+        u,
+        v,
+        vertex.alpha_cutoff,
+        vertex.model_light,
+        r,
+        g,
+        b,
+        a,
+    ]
+    .iter()
+    .fold(true, |finite, value| finite & value.is_finite());
+    finite
+        & (vertex.clip_w >= 1.0)
+        & (vertex.clip_w <= 65_536.0)
+        & (vertex.alpha_cutoff <= 1.0)
+        & (vertex.model_light >= 0.0)
+        & coordinate(x)
+        & coordinate(y)
 }
 
 /// Positive homogeneous W bounds clipped triangles by their projected vertices.

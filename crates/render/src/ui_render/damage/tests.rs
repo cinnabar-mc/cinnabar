@@ -415,6 +415,80 @@ fn changed_vertices_in_another_segment_preserve_independent_static_pixels() {
     ));
 }
 
+/// The quick test may only admit what the exact one does, at every viewport and magnitude.
+#[test]
+fn plainly_supported_vertices_are_supported() {
+    let values = [
+        0.0,
+        -0.0,
+        f32::from_bits(1),
+        f32::MIN_POSITIVE,
+        1.0e-21,
+        1.0e-20,
+        0.3,
+        1.0,
+        1.5,
+        2.0,
+        960.0,
+        65_519.0,
+        65_520.0,
+        65_536.0,
+        65_537.0,
+        f32::MAX,
+        f32::INFINITY,
+        f32::NAN,
+    ];
+    let mut plain = 0;
+    for viewport in [[1, 1], [100, 80], [u32::MAX, u32::MAX]] {
+        for position in values {
+            for clip_w in values {
+                for sign in [1.0, -1.0] {
+                    let vertex = UiRenderVertex {
+                        position: [sign * position, 1.0],
+                        clip_w,
+                        style_flags: render_api::UI_STYLE_HALF_FLOAT_XY,
+                        ..quad().vertices[0]
+                    };
+                    if plainly_supported(&vertex) {
+                        plain += 1;
+                        assert!(
+                            supported_vertex(&vertex, viewport),
+                            "{vertex:?} {viewport:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+    assert!(plain > 0);
+    assert!(plainly_supported(&quad().vertices[0]));
+}
+
+/// Changes past the first compared run are found, and an unsupported vertex there still redraws
+/// the layer whether or not it changed.
+#[test]
+fn long_layers_find_late_changes_and_late_unsupported_vertices() {
+    let mut previous = quad();
+    let corners = previous.vertices.to_vec();
+    previous.vertices = corners.iter().cycle().take(4 * 50).copied().collect();
+    previous.indices = (0..50_u32)
+        .flat_map(|quad| [0, 1, 2, 0, 2, 3].map(|corner| quad * 4 + corner))
+        .collect();
+    Arc::make_mut(&mut previous.batches)[0].index_count = 300;
+    let mut next = previous.clone();
+    Arc::make_mut(&mut next.vertices)[197].color[0] = 7;
+    assert_eq!(
+        plan(&previous, &next),
+        UiDamage::Rect(UiScissor::new(9, 19, 22, 22))
+    );
+    assert_eq!(plan(&previous, &previous.clone()), UiDamage::Unchanged);
+    let mut broken = previous.clone();
+    Arc::make_mut(&mut broken.vertices)[198].clip_w = f32::NAN;
+    assert_eq!(plan(&broken, &broken), UiDamage::Full);
+    assert_eq!(plan(&broken, &previous), UiDamage::Full);
+    assert_eq!(plan(&previous, &broken), UiDamage::Full);
+}
+
 /// Places compact model vertices at binary16 ties on a wide framebuffer.
 fn compact_quad(clip_w: f32) -> UiRenderInput {
     let mut input = quad();
