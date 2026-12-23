@@ -293,6 +293,7 @@ struct WorldAtmosphere {
     sky_zenith_rain: vec4<f32>, sky_horizon_thunder: vec4<f32>,
     fog_color_start: vec4<f32>, fog_end_time: vec4<f32>,
     sunrise_band: vec4<f32>, sky_extra: vec4<f32>,
+    liquid_distance: vec4<f32>, fog_gamma: vec4<f32>,
 }
 @group(1) @binding(1) var<uniform> world_atmosphere: WorldAtmosphere;
 
@@ -307,7 +308,7 @@ fn world_distance_fog(colour: vec3<f32>, position: vec3<f32>, camera: vec3<f32>)
     return mix(colour, world_atmosphere.fog_color_start.rgb, world_fog_amount(position, camera));
 }
 
+// Fogs gamma RGB with the colour encoded once per atmosphere upload.
 fn actor_distance_fog(colour_gamma: vec3<f32>, position: vec3<f32>, camera: vec3<f32>) -> vec3<f32> {
-    let fog_gamma = tint_to_gamma(vec4(world_atmosphere.fog_color_start.rgb, 1.0)).rgb;
-    return mix(colour_gamma, fog_gamma, world_fog_amount(position, camera));
+    return mix(colour_gamma, world_atmosphere.fog_gamma.rgb, world_fog_amount(position, camera));
 }

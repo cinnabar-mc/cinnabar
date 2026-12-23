@@ -67,3 +67,66 @@ pub(crate) fn assert_binding_visibility(
         }
     }
 }
+
+/// The uniform struct bound at `group`/`binding`, with its members and byte span.
+fn uniform_struct(
+    module: &naga::Module,
+    group: u32,
+    binding: u32,
+) -> (
+    naga::Handle<naga::GlobalVariable>,
+    &[naga::StructMember],
+    u32,
+) {
+    let slot = naga::ResourceBinding { group, binding };
+    let (handle, variable) = module
+        .global_variables
+        .iter()
+        .find(|(_, variable)| variable.binding == Some(slot))
+        .expect("shader binds the uniform");
+    let naga::TypeInner::Struct { members, span } = &module.types[variable.ty].inner else {
+        panic!("group {group} binding {binding} is not a struct");
+    };
+    (handle, members, *span)
+}
+
+/// The byte size the shader declares for the uniform struct at `group`/`binding`.
+pub(crate) fn uniform_span(module: &naga::Module, group: u32, binding: u32) -> u64 {
+    u64::from(uniform_struct(module, group, binding).2)
+}
+
+/// Whether any function loads the whole `field` of the uniform struct at `group`/`binding`.
+/// A colour swizzle loads the whole member; reading only `.w` does not.
+pub(crate) fn loads_uniform_field(
+    module: &naga::Module,
+    group: u32,
+    binding: u32,
+    field: &str,
+) -> bool {
+    let (uniform, members, _) = uniform_struct(module, group, binding);
+    let field = members
+        .iter()
+        .position(|member| member.name.as_deref() == Some(field))
+        .expect("uniform field") as u32;
+    module
+        .functions
+        .iter()
+        .map(|(_, function)| function)
+        .chain(module.entry_points.iter().map(|entry| &entry.function))
+        .any(|function| {
+            function.expressions.iter().any(|(_, expression)| {
+                let naga::Expression::Load { pointer } = *expression else {
+                    return false;
+                };
+                let naga::Expression::AccessIndex { base, index } = function.expressions[pointer]
+                else {
+                    return false;
+                };
+                index == field
+                    && matches!(
+                        function.expressions[base],
+                        naga::Expression::GlobalVariable(global) if global == uniform
+                    )
+            })
+        })
+}

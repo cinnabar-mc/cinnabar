@@ -452,8 +452,9 @@ acceptance remain incomplete; see the [backend contract](crates/render/src/frame
 
 ### Lighting, atmosphere and publication
 
-- Ordinary cube, model and liquid terrain reads encoded fog prepared once per atmosphere
-  upload, retaining the existing linear output and lighting order. Matched-output GPU
+- Ordinary cube, model and liquid terrain, far terrain, terrain markers, actors, dropped
+  items and block entities read encoded fog prepared once per atmosphere upload,
+  retaining the existing output encoding and lighting order. Matched-output GPU
   timing and Metal acceptance remain incomplete; encoded attachment output and
   material specialization are still unqualified.
 

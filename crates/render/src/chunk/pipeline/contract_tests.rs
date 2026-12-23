@@ -231,6 +231,7 @@ fn world_bindings_are_visible_to_the_stages_that_use_them() {
 /// Fog is one colour per frame, so no terrain fragment may load the linear value to encode it.
 #[test]
 fn ordinary_terrain_reads_the_prepared_encoded_fog() {
+    use crate::shader_test_support::{loads_uniform_field, uniform_span};
     for (name, source) in [
         ("cube", include_str!("../../chunk.wesl")),
         ("model", include_str!("../../model.wesl")),
@@ -248,54 +249,19 @@ fn ordinary_terrain_reads_the_prepared_encoded_fog() {
         ] {
             let source = crate::shader_source::composed(source, definitions);
             let module = naga::front::wgsl::parse_str(&source).unwrap();
-            let slot = naga::ResourceBinding {
-                group: 0,
-                binding: 15,
-            };
-            let (atmosphere, variable) = module
-                .global_variables
-                .iter()
-                .find(|(_, variable)| variable.binding == Some(slot))
-                .expect("terrain binds the atmosphere uniform");
-            let naga::TypeInner::Struct { members, span } = &module.types[variable.ty].inner else {
-                panic!("{name}: the atmosphere uniform is a struct");
-            };
             assert_eq!(
-                u64::from(*span),
+                uniform_span(&module, 0, 15),
                 crate::atmosphere_render::AtmosphereUniform::min_size().get(),
                 "{name} {definitions:?} declares the whole uploaded uniform"
             );
-            // A colour swizzle loads the whole member; reading only `.w` does not.
-            let loads_colour = |field: &str| {
-                let field = members
-                    .iter()
-                    .position(|member| member.name.as_deref() == Some(field))
-                    .expect("atmosphere field") as u32;
-                module
-                    .functions
-                    .iter()
-                    .map(|(_, function)| function)
-                    .chain(module.entry_points.iter().map(|entry| &entry.function))
-                    .any(|function| {
-                        function.expressions.iter().any(|(_, expression)| {
-                            let naga::Expression::Load { pointer } = *expression else {
-                                return false;
-                            };
-                            let naga::Expression::AccessIndex { base, index } =
-                                function.expressions[pointer]
-                            else {
-                                return false;
-                            };
-                            index == field
-                                && matches!(
-                                    function.expressions[base],
-                                    naga::Expression::GlobalVariable(global) if global == atmosphere
-                                )
-                        })
-                    })
-            };
-            assert!(loads_colour("fog_gamma"), "{name} {definitions:?}");
-            assert!(!loads_colour("fog_color_start"), "{name} {definitions:?}");
+            assert!(
+                loads_uniform_field(&module, 0, 15, "fog_gamma"),
+                "{name} {definitions:?}"
+            );
+            assert!(
+                !loads_uniform_field(&module, 0, 15, "fog_color_start"),
+                "{name} {definitions:?}"
+            );
         }
     }
 }
