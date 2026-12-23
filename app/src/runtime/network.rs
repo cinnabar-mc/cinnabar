@@ -185,7 +185,8 @@ pub(crate) use actor_geometry_budget::{
 };
 #[cfg(test)]
 pub(crate) use actor_publication::custom_emotes::fixture as actor_publication_test_world;
-mod block_overlay;
+#[cfg(test)]
+mod block_overlay_tests;
 mod bootstrap_timing;
 mod compile_execution;
 pub(crate) mod entity_pack;

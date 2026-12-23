@@ -85,14 +85,13 @@ world = { path = "../crates/world" }
 web-time.workspace = true
 cosmetics = { path = "../crates/cosmetics" }
 protocol-ids = { path = "../crates/protocol-ids" }
-pack-json = { path = "../crates/pack-json" }
 client-shell = { path = "../crates/client-shell" }
 client-interaction = { path = "../crates/client-interaction" }
 client-runtime = { path = "../crates/client-runtime" }
 client-state = { path = "../crates/client-state" }
 client-audio = { path = "../crates/client-audio" }
 pack-runtime = { path = "../crates/pack-runtime" }
-block-transform = { path = "../crates/block-transform" }
+block-overlay = { path = "../crates/block-overlay" }
 diagnostics = { path = "../crates/diagnostics" }
 client-presentation = { path = "../crates/client-presentation" }
 gameplay = { path = "../crates/gameplay" }
@@ -186,6 +185,9 @@ windows-sys = { version = "0.61", features = [
 
 [dev-dependencies]
 base64 = "0.22"
+block-overlay = { path = "../crates/block-overlay", features = ["test-support"] }
+block-transform = { path = "../crates/block-transform" }
+pack-json = { path = "../crates/pack-json" }
 resource-pack = { path = "../crates/resource-pack", features = ["test-support"] }
 mimalloc.workspace = true
 render-model = { path = "../crates/render-model", features = ["test-support"] }
