@@ -32,6 +32,7 @@ world = { path = "../world" }
 
 [dev-dependencies]
 client-session = { path = "../client-session", features = ["test-support"] }
+gameplay = { path = "../gameplay", features = ["test-support"] }
 protocol = { path = "../protocol", features = ["test-support"] }
 test-time = { path = "../test-time" }
 
