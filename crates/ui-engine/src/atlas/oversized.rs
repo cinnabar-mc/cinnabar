@@ -7,9 +7,9 @@ use std::{
     sync::Arc,
 };
 
-/// Oversized textures offered to the art pages at once: enough for a screenful of large
-/// server-menu icons and their backdrops.
-pub(super) const MAX_OVERSIZED: usize = 32;
+/// Oversized textures offered to the art pages at once: one for each server UI page, since each
+/// can fill a page.
+pub(super) const MAX_OVERSIZED: usize = crate::pages::SERVER_UI_PAGES;
 
 /// Sorted keys and their shared encoded source bytes.
 type SourceEntries = Vec<(String, Arc<[u8]>)>;

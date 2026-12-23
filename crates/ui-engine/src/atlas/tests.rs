@@ -271,19 +271,31 @@ fn a_full_atlas_evicts_the_least_recently_drawn_page() {
 // 512-pixel files, so one screen needs far more than eight whole pages.
 #[test]
 fn a_menu_of_large_icons_draws_every_icon() {
-    let icon = png(512, 512);
-    let keys: Vec<_> = (0..oversized::MAX_OVERSIZED)
+    let keys: Vec<_> = (0..32)
         .map(|index| format!("textures/custom/ui/icon{index}"))
         .collect();
     let files: Vec<_> = keys
         .iter()
-        .map(|key| (format!("{key}.png"), icon.clone()))
+        .enumerate()
+        .map(|(index, key)| {
+            let mut bytes = Cursor::new(Vec::new());
+            image::RgbaImage::from_pixel(512, 512, image::Rgba([index as u8, 0, 0, 255]))
+                .write_to(&mut bytes, image::ImageFormat::Png)
+                .unwrap();
+            (format!("{key}.png"), bytes.into_inner())
+        })
         .collect();
     let mut atlas = ServerAtlas::new(&files, None, crate::pages::SERVER_UI_PAGES)
         .with_image_work(ImageWork::inline());
     atlas.require(keys.iter().map(String::as_str));
-    for key in &keys {
-        assert!(atlas.placement(key).is_some(), "missing {key}");
+    for (index, key) in keys.iter().enumerate() {
+        let placement = atlas
+            .placement(key)
+            .unwrap_or_else(|| panic!("missing {key}"));
+        let [x, y, _, _] = placement.rect.map(usize::from);
+        let image = &atlas.images()[usize::from(placement.page)];
+        let offset = (y * PAGE_SIDE as usize + x) * 4;
+        assert_eq!(image.pixels()[offset..offset + 4], [index as u8, 0, 0, 255]);
     }
 }
 
