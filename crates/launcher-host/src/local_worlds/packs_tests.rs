@@ -21,6 +21,14 @@ fn manifest(id: &str, version: [u32; 3], module: &str, name: &str) -> String {
     .to_string()
 }
 
+/// [`manifest`] that also depends on the pack `needs`.
+fn dependent(id: &str, module: &str, needs: &str) -> String {
+    let mut manifest: Value =
+        serde_json::from_str(&manifest(id, [1, 0, 0], module, "Dependent")).unwrap();
+    manifest["dependencies"] = json!([{ "uuid": needs, "version": [1, 0, 0] }]);
+    manifest.to_string()
+}
+
 struct Fixture {
     dir: tempfile::TempDir,
     store: Store,
@@ -466,4 +474,54 @@ fn a_bundle_over_the_pack_limit_is_refused_whole() {
         Err(WorldError::Rejected(_))
     ));
     assert!(fixture.ids(PackKind::Resource).is_empty());
+}
+
+/// An add-on as published: each pack two folders deep, the packs naming each other, and an optional
+/// interface pack that must win over the resources it changes.
+#[test]
+fn an_add_on_installs_its_linked_packs_from_nested_folders() {
+    const EXTRA: &str = "33333333-3333-4333-8333-333333333333";
+    let behaviour = dependent(A, "data", B);
+    let resources = dependent(B, "resources", A);
+    let interface = manifest(EXTRA, [1, 0, 0], "resources", "Interface");
+    let add_on: &[(&str, &[u8])] = &[
+        (
+            "Armament-BP/Armament-BP-v3/manifest.json",
+            behaviour.as_bytes(),
+        ),
+        (
+            "Armament-GUI/Armament-GUI-v1/manifest.json",
+            interface.as_bytes(),
+        ),
+        (
+            "Armament-RP/Armament-RP-v3/manifest.json",
+            resources.as_bytes(),
+        ),
+    ];
+
+    let from_behaviour = Fixture::new();
+    from_behaviour.add(PackKind::Behaviour, add_on).unwrap();
+    assert_eq!(from_behaviour.ids(PackKind::Behaviour), [A]);
+    assert_eq!(from_behaviour.ids(PackKind::Resource), [B]);
+
+    let from_resources = Fixture::new();
+    from_resources.add(PackKind::Resource, add_on).unwrap();
+    assert_eq!(from_resources.ids(PackKind::Resource), [EXTRA, B]);
+    assert_eq!(from_resources.ids(PackKind::Behaviour), [A]);
+}
+
+#[test]
+fn an_mcaddon_of_mcpacks_installs_each_linked_pack() {
+    let behaviour = build_zip(&[("manifest.json", dependent(A, "data", B).as_bytes())]);
+    let resources = manifest(B, [1, 0, 0], "resources", "Art");
+    let resources = build_zip(&[("Art/manifest.json", resources.as_bytes())]);
+    let fixture = Fixture::new();
+    fixture
+        .add(
+            PackKind::Behaviour,
+            &[("rules.mcpack", &behaviour), ("art.MCPACK", &resources)],
+        )
+        .unwrap();
+    assert_eq!(fixture.ids(PackKind::Behaviour), [A]);
+    assert_eq!(fixture.ids(PackKind::Resource), [B]);
 }

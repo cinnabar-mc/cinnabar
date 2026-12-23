@@ -63,6 +63,13 @@ struct Installed {
     summary: PackSummary,
 }
 
+impl Installed {
+    /// Whether this pack's manifest names `other` as a dependency.
+    fn needs(&self, other: &Self) -> bool {
+        self.summary.dependencies.contains(&other.summary.id)
+    }
+}
+
 /// The packs of the world whose server folder is `level`.
 pub(super) fn read(level: &Path) -> Result<WorldPacks, WorldError> {
     Ok(WorldPacks {
@@ -113,7 +120,7 @@ pub(super) fn preview(
     staging: &Staging,
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Result<WorldPack, WorldError> {
-    let found = unpack(kind, source, staging, cancelled)?;
+    let found = unpack(kind, source, staging, cancelled)?.matching;
     let mut summaries = found.iter().map(|pack| &pack.summary);
     let first = summaries
         .next()
@@ -127,9 +134,10 @@ pub(super) fn preview(
 }
 
 /// Adds the packs of `kind` found in the archive at `source` to the front of the world's list,
-/// replacing any pack with the same id and keeping the other fields of its old entry. A refused
-/// file changes nothing. If one pack of a bundle fails to install, the packs installed before it
-/// are still listed, so the list never names a version whose folder was replaced.
+/// replacing any pack with the same id and keeping the other fields of its old entry. Packs of the
+/// other kind in the archive that an added pack depends on join their own list. A refused file
+/// changes nothing. If one pack of a bundle fails to install, the packs installed before it are
+/// still listed, so the lists never name a version whose folder was replaced.
 pub(super) fn add(
     level: &Path,
     kind: PackKind,
@@ -137,11 +145,23 @@ pub(super) fn add(
     staging: &Staging,
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Result<(), WorldError> {
-    let mut entries = read_entries(level, kind)?;
-    let matching = unpack(kind, source, staging, cancelled)?;
+    let bundle = unpack(kind, source, staging, cancelled)?;
+    let entries = read_entries(level, kind)?;
+    let linked_entries = read_entries(level, kind.other())?;
+    add_listed(level, kind.other(), bundle.linked, linked_entries)?;
+    add_listed(level, kind, bundle.matching, entries)
+}
+
+/// Installs `packs` in turn, each ahead of the last in `entries`, and saves that list.
+fn add_listed(
+    level: &Path,
+    kind: PackKind,
+    packs: Vec<Installed>,
+    mut entries: Vec<Value>,
+) -> Result<(), WorldError> {
     let mut ids = Vec::new();
     let mut outcome = Ok(());
-    for pack in matching {
+    for pack in packs {
         if ids.contains(&pack.summary.id) {
             continue;
         }
@@ -286,31 +306,33 @@ fn copy_tree(source: &Path, destination: &Path) -> Result<(), WorldError> {
     Ok(())
 }
 
-/// Unpacks the archive at `source` into `staging` and returns the packs of `kind` in it, naming
-/// the other tab when it holds only the other kind.
+/// The packs an archive contributes when it is added as one kind.
+struct Bundle {
+    /// The packs of the kind being added.
+    matching: Vec<Installed>,
+    /// Packs of the other kind that the matching ones depend on, directly or through each other.
+    linked: Vec<Installed>,
+}
+
+/// Unpacks the archive at `source` into `staging` and returns what it contributes to `kind`,
+/// naming the other tab when it holds only the other kind.
 fn unpack(
     kind: PackKind,
     source: &Path,
     staging: &Staging,
     cancelled: &(dyn Fn() -> bool + Sync),
-) -> Result<Vec<Installed>, WorldError> {
-    let extension_ok = source
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| {
-            resource_pack::PACK_IMPORT_EXTENSIONS
-                .iter()
-                .any(|allowed| extension.eq_ignore_ascii_case(allowed))
-        });
-    if !extension_ok {
+) -> Result<Bundle, WorldError> {
+    if !is_pack_archive(source) {
         return Err(WorldError::Rejected(format!(
             "choose a {} archive (.mcpack, .mcaddon or .zip)",
             kind.noun()
         )));
     }
     let unpacked = staging.unpacked();
-    extract_archive(&unpacked, source, &PACK_LIMITS, cancelled)?;
-    let found = find_packs(&unpacked)?;
+    let written = extract_archive(&unpacked, source, &PACK_LIMITS, cancelled)?;
+    let mut candidates = pack_candidates(&unpacked)?;
+    unpack_nested(&unpacked, written, &mut candidates, cancelled)?;
+    let found = find_packs(candidates.dirs)?;
     let (matching, other): (Vec<_>, Vec<_>) = found.into_iter().partition(|pack| match kind {
         PackKind::Resource => pack.summary.resources,
         PackKind::Behaviour => pack.summary.behaviour,
@@ -330,7 +352,27 @@ fn unpack(
             )
         }));
     }
-    Ok(matching)
+    let (mut linked, mut rest) = (Vec::new(), other);
+    loop {
+        let (needed, left): (Vec<_>, Vec<_>) = rest
+            .into_iter()
+            .partition(|pack| matching.iter().chain(&linked).any(|by| by.needs(pack)));
+        rest = left;
+        if needed.is_empty() {
+            return Ok(Bundle { matching, linked });
+        }
+        linked.extend(needed);
+    }
+}
+
+fn is_pack_archive(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            resource_pack::PACK_IMPORT_EXTENSIONS
+                .iter()
+                .any(|allowed| extension.eq_ignore_ascii_case(allowed))
+        })
 }
 
 /// Removes pack `id` from the world's list of `kind`, deleting the copy the world holds. If a
@@ -480,26 +522,77 @@ fn read_summary(dir: &Path) -> Option<PackSummary> {
     summarize_manifest(&bytes).ok()
 }
 
-/// The packs unpacked from an archive: its root, or each folder below the root (an add-on bundle).
-fn find_packs(root: &Path) -> Result<Vec<Installed>, WorldError> {
-    let mut candidates = Vec::new();
-    if root.join(MANIFEST).is_file() {
-        candidates.push(root.to_path_buf());
-    } else {
-        candidates
-            .extend(pack_dirs(root).map_err(|error| failed(format!("read pack file: {error}")))?);
-        // One wrapper folder around a bundle or a single pack.
-        if let [wrapper] = candidates.as_slice()
-            && !wrapper.join(MANIFEST).is_file()
-        {
-            let wrapper = wrapper.clone();
-            candidates =
-                pack_dirs(&wrapper).map_err(|error| failed(format!("read pack file: {error}")))?;
+/// What an unpacked archive may hold packs in.
+#[derive(Default)]
+struct Candidates {
+    /// Folders with a manifest.
+    dirs: Vec<PathBuf>,
+    /// Archives beside them, as add-ons ship one `.mcpack` per pack.
+    archives: Vec<PathBuf>,
+}
+
+/// Looks for packs in `root` and the folders wrapped around them, in name order.
+fn pack_candidates(root: &Path) -> Result<Candidates, WorldError> {
+    const MAX_WRAPPERS: usize = 4;
+    let unreadable = |error| failed(format!("read pack file: {error}"));
+    let mut found = Candidates::default();
+    let mut level = vec![root.to_path_buf()];
+    for _ in 0..=MAX_WRAPPERS {
+        let mut next = Vec::new();
+        for dir in level {
+            if dir.join(MANIFEST).is_file() {
+                found.dirs.push(dir);
+                continue;
+            }
+            next.extend(pack_dirs(&dir).map_err(unreadable)?);
+            for entry in fs::read_dir(&dir).map_err(unreadable)? {
+                let entry = entry.map_err(unreadable)?;
+                if entry.file_type().map_err(unreadable)?.is_file()
+                    && is_pack_archive(&entry.path())
+                {
+                    found.archives.push(entry.path());
+                }
+            }
         }
+        next.sort();
+        level = next;
     }
-    let too_many = || WorldError::Rejected(format!("the file holds more than {MAX_PACKS} packs"));
+    found.archives.sort();
+    Ok(found)
+}
+
+/// Unpacks the archives inside an add-on beside `unpacked` and adds their pack folders. They share
+/// the outer archive's size limit, of which it already used `written`.
+fn unpack_nested(
+    unpacked: &Path,
+    mut written: u64,
+    candidates: &mut Candidates,
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Result<(), WorldError> {
+    if candidates.archives.len() > MAX_PACKS {
+        return Err(too_many_packs());
+    }
+    for (index, archive) in candidates.archives.iter().enumerate() {
+        let root = unpacked.with_file_name(format!("nested-{index}"));
+        let limits = UnpackLimits {
+            max_total_bytes: PACK_LIMITS.max_total_bytes.saturating_sub(written),
+            ..PACK_LIMITS
+        };
+        written += extract_archive(&root, archive, &limits, cancelled)?;
+        candidates.dirs.extend(pack_candidates(&root)?.dirs);
+    }
+    Ok(())
+}
+
+fn too_many_packs() -> WorldError {
+    WorldError::Rejected(format!("the file holds more than {MAX_PACKS} packs"))
+}
+
+/// Reads the packs in `candidates`. Packs that others in the file depend on come first, so an
+/// add-on's optional extras end up above the pack they change.
+fn find_packs(candidates: Vec<PathBuf>) -> Result<Vec<Installed>, WorldError> {
     if candidates.len() > MAX_PACKS * 4 {
-        return Err(too_many());
+        return Err(too_many_packs());
     }
     let mut found: Vec<Installed> = candidates
         .into_iter()
@@ -509,7 +602,7 @@ fn find_packs(root: &Path) -> Result<Vec<Installed>, WorldError> {
         })
         .collect();
     if found.len() > MAX_PACKS {
-        return Err(too_many());
+        return Err(too_many_packs());
     }
     if found.is_empty() {
         return Err(WorldError::Rejected(
@@ -519,7 +612,15 @@ fn find_packs(root: &Path) -> Result<Vec<Installed>, WorldError> {
     // Extraction cannot create the same folder twice, so one id repeats only across folders.
     let mut seen = HashSet::new();
     found.retain(|pack| seen.insert((pack.summary.id, pack.summary.version)));
-    Ok(found)
+    let (needed, extras): (Vec<_>, Vec<_>) = {
+        let needed: Vec<_> = found
+            .iter()
+            .map(|pack| found.iter().any(|by| by.needs(pack)))
+            .collect();
+        let mut needed = needed.into_iter();
+        found.into_iter().partition(|_| needed.next() == Some(true))
+    };
+    Ok(needed.into_iter().chain(extras).collect())
 }
 
 fn remove_dir(dir: &Path) -> Result<(), WorldError> {

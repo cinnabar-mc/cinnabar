@@ -73,6 +73,8 @@ pub struct PackSummary {
     pub resources: bool,
     /// Declares a `data` or `script` module, which a dedicated server loads as a behaviour pack.
     pub behaviour: bool,
+    /// The ids of the packs it depends on. Dependencies on script modules name no pack.
+    pub dependencies: Vec<Uuid>,
 }
 
 /// Reads a manifest's identity, display text and module kinds with the client's format rules.
@@ -97,6 +99,12 @@ pub fn summarize_manifest(bytes: &[u8]) -> Result<PackSummary, AdmissionError> {
         description: text("description"),
         resources: has_module(&["resources"]),
         behaviour: has_module(&["data", "script"]),
+        dependencies: root["dependencies"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|dependency| Uuid::parse_str(dependency["uuid"].as_str()?.trim()).ok())
+            .collect(),
     })
 }
 
@@ -186,8 +194,13 @@ mod tests {
     fn summaries_report_identity_text_and_module_kinds() {
         let text = r#"{"format_version": 2, "header": {"name": "Arena", "description": "A pack",
             "uuid": "00000000-0000-0000-0000-000000000001", "version": [1, 2, 3]},
-            "modules": [{"type": "data"}, {"type": "script"}]}"#;
+            "modules": [{"type": "data"}, {"type": "script"}],
+            "dependencies": [
+                {"uuid": "00000000-0000-0000-0000-000000000001", "version": [1, 0, 0]},
+                {"module_name": "@minecraft/server", "version": "1.7.0"}
+            ]}"#;
         let summary = summarize_manifest(text.as_bytes()).unwrap();
+        assert_eq!(summary.dependencies, [ID]);
         assert_eq!(summary.id, ID);
         assert_eq!(summary.version, [1, 2, 3]);
         assert_eq!(

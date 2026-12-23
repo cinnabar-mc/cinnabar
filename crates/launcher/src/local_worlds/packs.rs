@@ -14,6 +14,13 @@ pub enum PackKind {
 impl PackKind {
     pub const ALL: [Self; 2] = [Self::Resource, Self::Behaviour];
 
+    pub const fn other(self) -> Self {
+        match self {
+            Self::Resource => Self::Behaviour,
+            Self::Behaviour => Self::Resource,
+        }
+    }
+
     /// The singular name used in buttons and messages.
     pub const fn noun(self) -> &'static str {
         match self {

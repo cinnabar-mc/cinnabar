@@ -83,9 +83,11 @@ own server folder: pack folders under `resource_packs/` and `behavior_packs/`, n
 the ordered `world_resource_packs.json` and `world_behavior_packs.json`, highest priority first. BDS
 1.26.60.6 loads a behaviour pack and accepts a configured resource pack from this layout at startup.
 
-- Add accepts a `.mcpack`, `.mcaddon` or `.zip` file. An add-on bundle contributes only the packs
-  that belong to the tab, and the refusal names the other tab when none do. A pack goes to the front,
-  replacing any copy with the same id.
+- Add accepts a `.mcpack`, `.mcaddon` or `.zip` file. Its packs may sit up to four folders deep or in
+  `.mcpack` files of their own. An add-on bundle contributes the packs that belong to the tab, plus
+  the packs of the other kind they depend on; the refusal names the other tab when none belong. A
+  pack goes to the front, replacing any copy with the same id. Within one file, packs that others
+  depend on go below the rest.
 - Up, Down and Remove reorder or delete a pack and its copy. Entries a world lists without holding a
   copy, such as packs a server supplies itself, are shown as not stored in the world and can be removed.
 - A world exported from the Bedrock game lists its packs without holding them. Find in Minecraft on
@@ -99,7 +101,7 @@ the ordered `world_resource_packs.json` and `world_behavior_packs.json`, highest
 - Create World offers the same tabs for BDS worlds. Each chosen file is checked when picked and kept
   as a path until Create installs it with the new world; a file that has since gone makes Create fail
   and keeps no world. Android lists no create-time picks because its picked copy is removed first.
-- Packs are not scanned for dependencies. Legacy Dragonfly worlds are not managed.
+- A dependency the file does not hold is not reported. Legacy Dragonfly worlds are not managed.
 
 ## BDS acquisition
 
