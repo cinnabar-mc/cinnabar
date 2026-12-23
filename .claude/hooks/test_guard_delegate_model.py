@@ -98,6 +98,8 @@ class GuardDelegateModel(unittest.TestCase):
         for payload, env, status in [
             (blocked, {}, 2),
             (json.dumps({"tool_input": delegate("gemini-4-neon")}), {}, 2),
+            (json.dumps({"tool_input": {"target": '{"model": "gemini-4-neon"}'}}), {}, 2),
+            (json.dumps({"tool_input": {"target": '{"model": "gpt-6.2-sol"}'}}), {}, 0),
             (blocked, {guard.UNRESTRICTED: "1"}, 0),
             (json.dumps({"tool_input": agent("opus")}), {}, 0),
             (json.dumps({"tool_name": "Bash", "tool_input": {"command": "echo haiku"}}), {}, 0),

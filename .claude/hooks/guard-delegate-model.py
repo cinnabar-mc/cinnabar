@@ -13,6 +13,8 @@ ALLOW_ASTRA_REVIEW = "CINNABAR_ALLOW_ASTRA_REVIEW"
 def requested_model(tool_input):
     """Returns the model named by a delegate_task or Agent call, or "" when it is inherited."""
     target = tool_input.get("target")
+    if isinstance(target, str):
+        target = json.loads(target)  # T3 also accepts a JSON-encoded target.
     model = target.get("model") if isinstance(target, dict) else None
     model = model or tool_input.get("model")
     return model.strip() if isinstance(model, str) else ""
