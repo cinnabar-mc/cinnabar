@@ -419,9 +419,20 @@ fn retained_cached_subchunk_emits_admission_before_reconstruction() {
             positions: vec![[4, -3, 8], [5, -2, 9]],
         })
     );
+    let Some(BlobCacheReady::Packet(ready)) = resolver.pop_ready() else {
+        panic!("the all-air column does not wait for another column's body");
+    };
+    let packets::Packet::SubChunk(ready) = &*ready.data else {
+        panic!("expected SubChunk");
+    };
+    assert_eq!(ready.sub_chunk_data.len(), 1);
+    assert_eq!(
+        ready.sub_chunk_data[0].sub_chunk_request_result,
+        SubChunkRequestResult::SuccessAllAir
+    );
     assert!(
         resolver.pop_ready().is_none(),
-        "reconstructed SubChunks remain behind the unresolved miss"
+        "reconstructed SubChunks remain behind their own unresolved miss"
     );
 }
 

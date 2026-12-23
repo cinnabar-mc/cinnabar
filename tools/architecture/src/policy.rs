@@ -34,6 +34,49 @@ pub(super) struct Policy {
     pub(super) identifier_literals: IdentifierRules,
     #[serde(default)]
     pub(super) identifier_literal_exceptions: Vec<IdentifierException>,
+    /// The only crates that may reach Bevy or wgpu, directly or through other local crates.
+    #[serde(default)]
+    pub(super) engine_crates: Vec<String>,
+    #[serde(default)]
+    pub(super) completion_plan: Option<CompletionPlan>,
+    #[serde(default)]
+    pub(super) material_evidence: Option<MaterialEvidence>,
+    #[serde(default)]
+    pub(super) god_types: Option<GodTypeLimits>,
+    #[serde(default)]
+    pub(super) event_discards: EventDiscardRules,
+}
+
+/// Documents that must each track the required completion IDs.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CompletionPlan {
+    pub(super) roadmap: String,
+    pub(super) ledger: String,
+}
+
+/// The material evidence matrix and the tokens it must cover.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MaterialEvidence {
+    pub(super) matrix: String,
+    pub(super) inventory: String,
+}
+
+/// A self-mutating type reaching both limits is a God type; only new or growing ones fail.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct GodTypeLimits {
+    pub(super) fields: usize,
+    /// Production files with an `impl` block or a function taking `&mut T`.
+    pub(super) files: usize,
+}
+
+/// Enums whose variants a catch-all arm must not newly drop.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct EventDiscardRules {
+    pub(super) enums: Vec<String>,
 }
 
 /// Identifier sources, their owners, and the remaining per-file migration budgets.

@@ -50,7 +50,13 @@ the affected crates that declare the platform, with only the client's library te
 runs catch platform-only breakage reached through another crate's API. Packaging,
 physics-bootstrap, and PowerShell-harness jobs run when their inputs change.
 
-The full three-platform matrix runs on `main` every six hours and can be requested
+The architecture gate takes `--base <rev>` to compare structural debt with the merge base:
+existing God types and discarded wire events pass, but new or growing ones fail. Pull requests
+run it with their base; elsewhere, pass `--base origin/main`. Only crates in `engine_crates`
+in `tools/architecture/policy.toml` may reach Bevy or wgpu.
+
+Every push to `main` runs the full checks on Linux, so a failure names its merge. The full
+three-platform matrix runs on `main` every six hours and can be requested
 with `gh workflow run ci.yml --ref <branch>`. `ci-cache.yml` checks
 hourly for commits on `main` whose Linux caches aren't saved yet, saves them right after the
 build, then tests them on Linux. It requests the full matrix only when inputs to the Windows and

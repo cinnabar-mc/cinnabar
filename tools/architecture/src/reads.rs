@@ -25,8 +25,8 @@ use crate::{
 /// literal starting with `../` or `/../`, resolved from the crate root as
 /// `env!("CARGO_MANIFEST_DIR")` paths are. Paths in no crate count only if they exist. A bare
 /// repository-relative literal such as `"plan.md"` only keeps a declaration current: tests name
-/// such paths as data. The architecture crate also reads the workspace document configured
-/// by policy, even when no Rust literal names that document.
+/// such paths as data. The architecture crate also reads the documents and tables configured
+/// by policy, even when no Rust literal names them.
 pub(super) fn check_reads(
     root: &Path,
     policy: &Policy,
@@ -144,19 +144,28 @@ pub(super) fn check_reads(
                 .or_insert_with(|| "policy.workspace_document".to_owned());
         }
         if *name == env!("CARGO_PKG_NAME") {
-            for target in policy
+            let identifiers = policy
                 .identifier_literals
                 .vocabularies
                 .iter()
                 .map(|source| &source.path)
                 .chain(&policy.identifier_literals.block_registries)
-            {
+                .map(|path| (path, "policy.identifier_literals"));
+            let plan = policy
+                .completion_plan
+                .iter()
+                .flat_map(|plan| [&plan.roadmap, &plan.ledger])
+                .map(|path| (path, "policy.completion_plan"));
+            let evidence = policy
+                .material_evidence
+                .iter()
+                .flat_map(|evidence| [&evidence.matrix, &evidence.inventory])
+                .map(|path| (path, "policy.material_evidence"));
+            for (target, setting) in identifiers.chain(plan).chain(evidence) {
                 if let Some(target) = resolve("", target).filter(|target| {
                     owning_crate(&roots, target).is_none_or(|(owner, _)| owner != *crate_root)
                 }) {
-                    reads
-                        .entry(target)
-                        .or_insert_with(|| "policy.identifier_literals".to_owned());
+                    reads.entry(target).or_insert_with(|| setting.to_owned());
                 }
             }
         }

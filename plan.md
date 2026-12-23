@@ -534,8 +534,14 @@ acceptance remain incomplete; see the [backend contract](crates/render/src/frame
   Terrain requests use a packet origin that fits their absolute positions and leave distant
   columns queued for later packets.
   Failed sends restore demand, and view retirement still cancels stale columns.
-  Unresolved cached SubChunk replies have a session recovery timer that retries exact missing
-  heights and preserves valid late bodies.
+  Cached and inline SubChunk replies wait per column, so a missing body holds only its own
+  column. Newer terrain for a height replaces an older reply still waiting there and publishes
+  at once; the late body only warms the cache. Vanilla installs entries
+  independently but discards a second reply while the first waits, so replacing is a deliberate
+  choice for servers that answer misses with new replies. How it orders block updates and full
+  columns behind missing bodies is unverified, and no retail side-by-side run has covered this.
+  Every unresolved SubChunk reply has a recovery interval that starts on arrival, retries its
+  exact missing heights and preserves valid late bodies.
   Full cached columns retain their original biome and inline data while waiting for bodies;
   SubChunk recovery cannot replace that complete payload. Fresh recovery replies can request
   expired shared misses again. This interval is an internal liveness policy. Recovery of a
@@ -1106,29 +1112,13 @@ acceptance remains incomplete.
   patterns. Custom model-part trees, glint shading, third-person shield idle poses,
   blocked-hit feedback and broader visual acceptance remain incomplete.
   Dropped crossed plants, lanterns, chains, torches, bamboo, coral fans, rails, leaf litter,
-  resin clumps, hooks, ladders, lily pads, sea pickles, candles and metal bars use their carried
-  sprites; falling blocks retain their world models.
-  Implemented dropped sprite families, including amethyst buds and clusters, flower beds,
-  shaped plants and eggs, use their carried artwork. Spike icon faces and native transforms
-  remain incomplete.
-  Other drop classes and native poses remain incomplete. Falling blocks retain their world models.
-  Dropped crossed plants, lanterns, chains, ladders, lily pads, sea pickles and powered rails use their carried sprites; falling blocks retain their world models.
-  Dropped crossed plants, lanterns, chains, bamboo, coral fans, rails, leaf litter, resin clumps,
-  hooks, ladders, lily pads, sea pickles, levers, vines, glow lichen and sculk veins use their
-  carried sprites; falling blocks retain
-  their world models.
-  Dropped crossed plants, lanterns, chains, torches, bamboo, coral fans, rails, leaf litter,
-  resin clumps, hooks, ladders, lily pads and sea pickles use their carried sprites; falling
-  blocks retain their world models.
-  Dropped crossed plants, lanterns, chains, ladders, lily pads and sea pickles use their carried sprites; falling blocks retain their world models.
-  Implemented dropped sprite families use their carried artwork; falling blocks retain their world models.
-  Ordinary model-class drops prefer carried geometry from matching terrain, with session
-  artwork taking priority. Final transforms, tinting and animation remain incomplete.
-  Implemented dropped sprite families use their carried artwork; falling blocks retain
-  their world models. Ordinary model-class drops use carried geometry matched to their
-  terrain source. Dedicated dropped block items share prepared held geometry and texture
-  tiles. Admitted session artwork takes priority. Other drop classes, native poses,
-  lighting, tint, animation and per-stack model state remain incomplete.
+  resin clumps, hooks, ladders, lily pads, sea pickles, levers, vines, glow lichen, sculk veins,
+  candles, metal bars, amethyst buds and clusters, flower beds, shaped plants and eggs use their
+  carried sprites; falling blocks retain their world models. Ordinary model-class drops use
+  carried geometry matched to their terrain source. Dedicated dropped block items share prepared
+  held geometry and texture tiles. Admitted session artwork takes priority. Spike icon faces,
+  other drop classes, native poses and transforms, lighting, tint, animation and per-stack model
+  state remain incomplete.
   Placed lectern stands are terrain models; a held lectern draws the same stand and its hand
   pose comparisons remain incomplete.
   Held heads reuse the placed-head meshes and textures; their native hand pose, scale,
@@ -3001,8 +2991,7 @@ and real-domain/cross-platform interactive acceptance remain incomplete; see
 [marketplace installation](docs/marketplace.md). No vanilla parity gate is closed
 by this optional client feature.
 
-See [Android](docs/android.md), [iOS](docs/ios.md), [mods](docs/modding-spike.md),
-See [Android](docs/android.md), [mods](docs/modding/src/appendix/paired-mods.md),
+See [Android](docs/android.md), [iOS](docs/ios.md), [mods](docs/modding/src/appendix/paired-mods.md),
 [server experiences](docs/server-experiences.md) and
 [experience runtime](docs/experience-runtime.md) for existing implementation contracts.
 
