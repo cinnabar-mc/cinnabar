@@ -63,7 +63,7 @@ fn failed_publication_does_not_leave_a_temporary_region() {
     assert!(path.is_dir());
 }
 
-/// Completed reads retain their admission until the owner consumes the payloads.
+/// Completed reads retain their operation slots, and no more, until the owner consumes them.
 #[test]
 fn unconsumed_results_bound_focus_requests_and_release_admission() {
     let root = tempfile::tempdir().unwrap();
@@ -84,9 +84,9 @@ fn unconsumed_results_bound_focus_requests_and_release_admission() {
     let mut admitted = 0;
     for x in 0..1000 {
         admitted += usize::from(disk.load(namespace, RegionPos { x, z: 0 }));
+        disk.sync();
     }
-    assert!(admitted > 0 && admitted < 1000);
-    disk.sync();
+    assert_eq!(admitted, MAX_PENDING_OPERATIONS);
     assert!(!disk.load(namespace, RegionPos { x: 1001, z: 0 }));
     assert_eq!(disk.events().count(), admitted);
     assert!(disk.load(namespace, RegionPos { x: 1001, z: 0 }));

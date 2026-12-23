@@ -143,11 +143,14 @@ impl DiskCache {
                     observed_version: worker_version,
                     palette: worker_palette,
                 };
-                for command in commands {
-                    if let Some(event) = worker.run(command.value) {
+                for Envelope { value, mut permit } in commands {
+                    if let Some(event) = worker.run(value) {
+                        if let Some(permit) = &mut permit {
+                            permit.shrink_to(event.retained_bytes());
+                        }
                         let _ = events.send(Envelope {
                             value: event,
-                            permit: command.permit,
+                            permit,
                         });
                     }
                 }
