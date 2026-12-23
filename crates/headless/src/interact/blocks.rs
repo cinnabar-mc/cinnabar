@@ -21,7 +21,6 @@ use sim::PaletteWorld;
 
 /// The press being resolved and the completed tick it follows.
 struct Press {
-    aim: Aim,
     state: UnsentSampleView,
     clock: RepeatClock,
 }
@@ -106,7 +105,6 @@ impl Interactions {
             return Ok(());
         }
         let press = Press {
-            aim,
             state,
             clock: RepeatClock::for_state(scene.now, &state, mode),
         };
