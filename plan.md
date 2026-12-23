@@ -499,6 +499,9 @@ Touch and aim:
   event stream like desktop, and a control handed from one finger to another stays held instead of
   releasing as vanilla's does.
 - The touch control that toggles flight height, and touch descend, are missing.
+- Vanilla reports the normal play mode for about the first second of input after joining, then the
+  screen mode. Cinnabar reports the screen mode from its first input; what ends the first phase is
+  not identified.
 - Keep raw, analogue and processed input semantics distinct.
 
 Vehicles:
