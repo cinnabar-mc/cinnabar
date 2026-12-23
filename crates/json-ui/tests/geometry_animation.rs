@@ -284,7 +284,7 @@ fn destroyed_geometry_hides_static_descendants_across_frames() {
     let mut fill = draw(&screen.frame(0.0, &ViewState::default()), "fill").clone();
     fill.anim = None;
     for now in [0.0, 1.0, 2.0, 3.0] {
-        screen.frame(now, &ViewState::default());
+        screen.sample(now, None, &ViewState::default());
         let painted = fill.animate(&mut screen.animator, now, None, Some(&Metrics));
         assert_eq!(painted.hidden, now >= 1.0);
         screen.animator.end_frame();
