@@ -81,8 +81,11 @@ mod tests {
     use client_ui::ui_runtime::{UiRuntime, presentation::UiPresentationRuntime};
     use protocol::{
         ActorEvent, ActorKind, ActorMoveEvent, ActorPositionOrigin, ActorSpawnEvent,
+        WorldBootstrap, WorldEvent,
+    };
+    use render_api::primitive_shapes::{
         PrimitiveShapeChange, PrimitiveShapeData, PrimitiveShapeKind, PrimitiveShapeUpdate,
-        PrimitiveShapesEvent, WorldBootstrap, WorldEvent,
+        PrimitiveShapesEvent,
     };
     use std::sync::Arc;
     use {super::*, client_presentation::local_player::LocalViewPose};

@@ -82,7 +82,7 @@ fn pack_reload_and_dimension_change_replace_cache_namespaces() {
     stream
         .submit(
             1,
-            WorldEvent::ChangeDimension(client_world::ingestion::ChangeDimensionEvent {
+            WorldEvent::ChangeDimension(protocol::ChangeDimensionEvent {
                 dimension: 1,
                 position: [8.0, 64.0, 8.0],
                 ..Default::default()

@@ -117,8 +117,8 @@ fn synced_packet(
     layer: usize,
     ids: &[u32],
     repetitions: usize,
-) -> Vec<client_world::ingestion::SyncedBlockUpdateEvent> {
-    use client_world::ingestion::{ActorBlockSyncMessage, SyncedBlockUpdateEvent};
+) -> Vec<protocol::SyncedBlockUpdateEvent> {
+    use protocol::{ActorBlockSyncMessage, SyncedBlockUpdateEvent};
     (0..repetitions)
         .flat_map(|_| ids.iter().copied())
         .map(|network_id| SyncedBlockUpdateEvent {
@@ -141,7 +141,7 @@ fn synced_packet(
 fn drain_synced_burst(
     stream: &mut WorldStream,
     first_sequence: u64,
-    packets: [Vec<client_world::ingestion::SyncedBlockUpdateEvent>; 2],
+    packets: [Vec<protocol::SyncedBlockUpdateEvent>; 2],
     worker: bool,
 ) {
     stream.polling = true;

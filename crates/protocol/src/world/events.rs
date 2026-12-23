@@ -579,6 +579,6 @@ pub enum WorldEvent {
     Inventory(InventoryEvent),
     ItemActor(ItemActorEvent),
     Particle(crate::ParticleEvent),
-    PrimitiveShapes(crate::PrimitiveShapesEvent),
+    PrimitiveShapes(render_api::primitive_shapes::PrimitiveShapesEvent),
     ItemCooldown(crate::ItemCooldownEvent),
 }

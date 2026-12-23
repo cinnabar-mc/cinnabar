@@ -103,7 +103,7 @@ fn release_ticks(
         flush_and_acknowledge(&mut world);
         world
             .resource_mut::<MovementTicker>()
-            .send_held_release(|_| Err(gameplay::BatchSendError::Full));
+            .send_held_release(|_| Err(protocol::BatchSendError::Full));
         assert!(world.resource::<MovementTicker>().has_held_release());
     }
     move_and_use(&mut world, !release);

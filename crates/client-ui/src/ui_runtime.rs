@@ -57,7 +57,6 @@ pub use forms::{
 };
 
 pub use gameplay_authority::Translator;
-pub use interaction::FastTransferAction;
 #[cfg(any(test, feature = "test-support"))]
 pub use interaction::dispatch_inventory_click;
 pub use interaction::{ChatFlushError, flush_chat_sends, flush_inventory_send};

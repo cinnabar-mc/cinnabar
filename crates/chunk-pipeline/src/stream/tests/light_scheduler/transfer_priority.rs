@@ -5,7 +5,7 @@ fn destination() -> [f32; 3] {
     let side = SUB_CHUNK_SIDE as f32;
     [
         side / 2.0,
-        side * 4.0 + client_world::ingestion::PLAYER_NETWORK_OFFSET,
+        side * 4.0 + protocol::PLAYER_NETWORK_OFFSET,
         side / 2.0,
     ]
 }

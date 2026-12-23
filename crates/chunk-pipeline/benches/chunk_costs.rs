@@ -15,11 +15,11 @@ use assets::{
 };
 use bytes::Bytes;
 use chunk_pipeline::{WorldMeshChange, WorldStream, WorldStreamStats, benchmark_support};
-use client_world::ingestion::{
-    LevelChunkEvent, LevelChunkMode, WorldBootstrap, vanilla_dimension_range,
-};
 use criterion::{BatchSize, BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
-use protocol::{PublisherUpdateEvent, WorldEvent};
+use protocol::{
+    LevelChunkEvent, LevelChunkMode, PublisherUpdateEvent, WorldBootstrap, WorldEvent,
+    vanilla_dimension_range,
+};
 
 const CAMERA: [f32; 3] = [8.0, 8.0, 8.0];
 const SECTIONS_PER_COLUMN: usize = 4;

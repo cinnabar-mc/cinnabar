@@ -26,8 +26,6 @@ mod placement_vines;
 pub mod respawn;
 pub mod survival_mining;
 
-pub use protocol::BatchSendError;
-
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 

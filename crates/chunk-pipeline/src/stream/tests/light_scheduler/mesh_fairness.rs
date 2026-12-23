@@ -288,7 +288,7 @@ fn far_deferred_mesh_preserves_urgent_and_transfer_precedence() {
             let side = world::SUB_CHUNK_SIDE as f32;
             stream.set_dimension_transfer_priority(Some([
                 backlog.x as f32 * side + side / 2.0,
-                client_world::ingestion::PLAYER_NETWORK_OFFSET + side / 2.0,
+                protocol::PLAYER_NETWORK_OFFSET + side / 2.0,
                 side / 2.0,
             ]));
         } else {

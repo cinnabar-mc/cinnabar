@@ -59,7 +59,7 @@ pub(crate) fn echo(
         &mut swings,
         |packet| network.send_inventory_packets(vec![packet]),
     );
-    if result == Err(gameplay::BatchSendError::Closed)
+    if result == Err(protocol::BatchSendError::Closed)
         && !network.closed_command_has_pending_control()
     {
         record_fatal_error(

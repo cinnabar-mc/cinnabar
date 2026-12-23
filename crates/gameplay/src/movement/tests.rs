@@ -187,7 +187,7 @@ fn held_release_fences_newer_facing_until_the_release_is_admitted() {
     );
     ticker.send_held_release(|_| panic!("the facing tick is not written yet"));
     assert!(ticker.acknowledge_physics_send(sent[0]));
-    ticker.send_held_release(|_| Err(crate::BatchSendError::Full));
+    ticker.send_held_release(|_| Err(protocol::BatchSendError::Full));
     assert!(ticker.has_held_release());
     assert!(
         flush_identities(&mut ticker, 8).is_empty(),

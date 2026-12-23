@@ -236,11 +236,7 @@ fn loading_offsets_follow_the_live_dimension_and_negative_chunk_coordinates() {
 #[test]
 fn dimension_presentation_waits_for_footing_but_not_full_height_neighbor_meshes() {
     let dimension = protocol::NETHER_DIMENSION_ID;
-    let position = [
-        0.0,
-        64.0 + client_world::ingestion::PLAYER_NETWORK_OFFSET,
-        0.0,
-    ];
+    let position = [0.0, 64.0 + protocol::PLAYER_NETWORK_OFFSET, 0.0];
     let mut stream = destination_stream_at(dimension, position);
     air_box(&mut stream, [-1, 3, -1], [1, 5, 1]);
     for x in -1..=1 {
