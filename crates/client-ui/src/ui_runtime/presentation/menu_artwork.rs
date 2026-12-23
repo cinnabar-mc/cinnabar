@@ -115,6 +115,7 @@ struct Request {
 pub(super) struct Packed {
     id: u64,
     /// Every decodable source is in; a partial atlas precedes it.
+    #[cfg(any(test, feature = "test-support"))]
     complete: bool,
     pub(super) pages: Vec<render_model::UiTexturePage>,
     pub(super) refs: HashMap<String, IconRef>,
