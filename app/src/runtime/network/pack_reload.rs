@@ -22,6 +22,9 @@ use web_time::Instant;
 use pack_runtime::PackInputs;
 
 #[cfg(test)]
+mod leave_tests;
+
+#[cfg(test)]
 mod publication_tests;
 
 #[cfg(test)]
@@ -187,8 +190,14 @@ impl PackReload {
         self.revision += 1;
     }
 
-    /// Retires server layers; globals remain available in the menus.
-    pub(super) fn end_session(&mut self) {
+    /// Whether a joined session's server layers are in effect.
+    pub(crate) fn has_active_session(&self) -> bool {
+        self.generation != 0
+    }
+
+    /// Retires server layers and republishes the globals for the menus, even when a login
+    /// fails before its session begins.
+    pub(crate) fn end_session(&mut self) {
         self.server = resource_pack::validate_handoff(protocol::ResourcePackHandoff::default());
         self.loading_screen_requested = false;
         self.inputs = Arc::default();

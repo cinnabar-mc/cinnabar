@@ -23,13 +23,19 @@ use client_ui::ui_runtime::UiRuntime;
 /// Why a network session ended; each reason latches its own follow-up.
 pub(super) enum SessionEnd {
     /// `remote_close`: the receive side terminated, so the server closed it.
-    Failed {
-        failure: String,
-        remote_close: bool,
-    },
+    Failed { failure: String, remote_close: bool },
     /// The client ends the session to follow the server's transfer.
     Transferred(TransferNotice),
-    Stopped,
+}
+
+impl SessionEnd {
+    /// The worker ended without naming a cause.
+    pub(super) fn stopped() -> Self {
+        Self::Failed {
+            failure: "network session stopped unexpectedly".to_owned(),
+            remote_close: false,
+        }
+    }
 }
 
 /// Applies acknowledgements and telemetry, or returns a terminal event for retirement.
@@ -126,7 +132,7 @@ pub(super) fn apply(
             decode_error_count,
         ),
         NetworkControlEvent::Stopped { decode_error_count } => {
-            (SessionEnd::Stopped, decode_error_count)
+            (SessionEnd::stopped(), decode_error_count)
         }
     })
 }
@@ -199,11 +205,6 @@ impl Retirement<'_> {
                     "server transferred the session"
                 );
                 client_world.transfer_notice = Some(notice);
-            }
-            SessionEnd::Stopped => {
-                if fatal_error.is_none() {
-                    *fatal_error = Some("network session stopped unexpectedly".into());
-                }
             }
         }
     }
