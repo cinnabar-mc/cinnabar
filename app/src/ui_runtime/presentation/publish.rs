@@ -373,11 +373,11 @@ pub(crate) fn prepare_ui_runtime(
     // frame reads when it draws the model.
     let live = presentation.bypass_change_detection();
     live.begin_live_capture();
-    // A screen's live renderer draws the same animated actor as the HUD doll.
+    // A screen's live renderer draws the same animated actor as the HUD doll. A container screen
+    // or a pack's HUD may show its own from this very frame, so neither waits for a drawn one.
     if hud_doll
-        || (live.has_preview_player_layers() && !menu_visible)
         || runtime.emotes().is_open()
-        || (live.live_renderer_shown() && !menu_visible)
+        || (!menu_visible && (runtime.inventory_open() || live.hud_may_draw_player_model()))
     {
         live.set_cosmetic_motion(hand_rig.cosmetic_motion());
         live.set_hud_glide(

@@ -20,6 +20,7 @@ use {
 
 mod hud_runtime_ticks;
 mod hud_visibility;
+mod live_player_capture;
 mod nametag_motion;
 
 /// Gives the local player a known rig and skin without any server connection.

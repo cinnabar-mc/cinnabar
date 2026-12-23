@@ -10,6 +10,13 @@ pub(super) use cosmetic_particles::particle_fixture_assets;
 pub use trims::trim_gallery;
 use ui_engine::test_support::fixture_font;
 
+impl UiPresentationRuntime {
+    /// Whether the frame being prepared captured the live local actor for a player model.
+    pub fn live_model_captured(&self) -> bool {
+        self.gui_models.live_player.fresh
+    }
+}
+
 /// Checks installed geometry admission and diagnostic fallback without owning asset paths.
 pub fn assert_installed_geometry(
     world: &RuntimeAssets,

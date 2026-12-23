@@ -1,10 +1,11 @@
 //! Repeats a HUD capture whose inputs did not change.
 //!
-//! A capture reads the player and UI runtime, whose change ticks the caller vouches for, the
-//! world's local actor and item registry, item artwork sources, animated item frames, whether the
-//! closed inventory's preparation reads its cells, and, only
-//! with a window open or while mounted, block entities and the mount. While none changed, a new
-//! capture would store nothing new, so the last one's result stands.
+//! A capture reads the player and UI runtime, whose change ticks the caller vouches for, a few
+//! facts of the world's local actor, its item registry, item artwork sources, animated item
+//! frames, whether the closed inventory's preparation reads its cells, and, only with a window
+//! open or while mounted, block entities and the mount. While none changed, a new capture would
+//! store nothing new, so the last one's result stands. The local profile and an undrawn hand's
+//! pitch are observed on every frame instead, repeated or not.
 
 use super::{HudCapture, ItemIconFrames, UiPresentationRuntime, capture_hud_frame};
 use crate::ui_runtime::UiRuntime;
@@ -20,7 +21,9 @@ pub(in crate::ui_runtime::presentation) struct CaptureRecord {
 /// What a capture reads besides the player and UI runtime.
 struct Key {
     session: u64,
-    actor: Option<client_world::ActorPresentationRevision>,
+    sleeping: bool,
+    /// The local actor's pitch, only while the HUD draws the hand it tilts.
+    hand_pitch: Option<f32>,
     /// Held, so a replaced registry or catalog never reuses its address.
     registry: Option<Arc<()>>,
     textures: Arc<render_model::UiRenderTextureArray>,
@@ -31,6 +34,13 @@ struct Key {
     /// Whether the closed inventory's preparation still reads its cells, whose item names the
     /// capture then stores. Publication finishes that preparation without marking anything.
     inventory_inputs: bool,
+}
+
+/// The pitch a capture stores for the HUD's hand; level without a local actor.
+fn local_pitch(world: Option<client_world::ui_read::InventoryUi<'_>>) -> f32 {
+    world
+        .and_then(|world| world.local_player().actor())
+        .map_or(0.0, |actor| actor.pitch)
 }
 
 impl Key {
@@ -44,7 +54,11 @@ impl Key {
     ) -> Self {
         Self {
             session: runtime.session_id(),
-            actor: world.and_then(|world| world.local_player().presentation_revision()),
+            sleeping: world
+                .and_then(|world| world.local_player().actor())
+                .is_some_and(|actor| actor.is_sleeping()),
+            hand_pitch: (first_person && !presentation.hud_frame.hand_rig_active)
+                .then(|| local_pitch(world)),
             registry: world.map(|world| Arc::clone(world.item_presentation_generation())),
             textures: Arc::clone(&presentation.textures),
             icon_epoch: presentation
@@ -60,7 +74,8 @@ impl Key {
 
     fn matches(&self, other: &Self) -> bool {
         self.session == other.session
-            && self.actor == other.actor
+            && self.sleeping == other.sleeping
+            && self.hand_pitch == other.hand_pitch
             && match (&self.registry, &other.registry) {
                 (Some(left), Some(right)) => Arc::ptr_eq(left, right),
                 (None, None) => true,
@@ -121,6 +136,8 @@ pub fn capture_hud_frame_if_changed(
             world.map(|world| world.local_player()),
             runtime.session_id(),
         );
+        // Kept current while undrawn, so the frame that hands the hand to the HUD draws it.
+        presentation.hud_frame.viewmodel_pitch_degrees = local_pitch(world);
         #[cfg(debug_assertions)]
         {
             let fresh = capture_hud_frame(
