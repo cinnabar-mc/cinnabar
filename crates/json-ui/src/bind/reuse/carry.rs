@@ -7,7 +7,7 @@ use super::{Below, Binder, Changes, Node, Reads, Scope, Src};
 
 impl Reads {
     /// Whether any changed key is among these reads.
-    fn meets(&self, changes: &Changes) -> bool {
+    pub(super) fn meets(&self, changes: &Changes) -> bool {
         meets(&self.0, changes)
     }
 }
