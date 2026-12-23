@@ -26,9 +26,13 @@ map](docs/architecture/workspace.md) explains code ownership.
    project through the amethyst-cluster twin; their retail rendering and interaction acceptance
    remains incomplete. Brittle ice still needs a movement parity check.
 2. Qualify frame pacing, streaming, joining and retained memory on the reference hardware.
-   - VSync queue-depth control, frame-rate caps, capped input admission and Metal GPU admission are
+   - Fixed queue depths, frame-rate caps, capped input admission and Metal and DX12 GPU admission are
      implemented. Displayed cadence, input latency, surface-reconfiguration stalls, macOS automatic
-     VRR and fullscreen VSync-off cadence still need hardware qualification.
+     VRR and fullscreen VSync-off cadence still need hardware qualification. Vulkan has no GPU
+     admission.
+   - Windowed DX12 with VSync off still hitches while DXGI holds the swap chain's latency handle.
+     The cause is unconfirmed: PresentMon must show whether Windows or the GPU retired the two
+     preceding presents late.
    - Swap chain textures are acquired after the frame is prepared. The effect on frame time is
      unmeasured on Windows DX12, Vulkan and Metal hardware.
    - `devtool startup` measures launch milestones with warm and cold driver caches and carriers.

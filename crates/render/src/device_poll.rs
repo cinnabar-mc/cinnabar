@@ -95,7 +95,7 @@ type SubmittedHook = Box<dyn Fn() + Send + Sync>;
 
 impl FrameSubmitted {
     /// Runs `hook` after every later frame's submission, where the frame's poll runs.
-    #[cfg(any(target_os = "macos", test))]
+    #[cfg(any(target_os = "macos", target_os = "windows", test))]
     pub(crate) fn subscribe(&self, hook: impl Fn() + Send + Sync + 'static) {
         self.0
             .lock()

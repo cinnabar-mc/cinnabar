@@ -2,7 +2,7 @@
 
 use bevy::prelude::IntoScheduleConfigs;
 mod frame_time;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 mod gpu;
 mod wait;
 
@@ -237,7 +237,7 @@ struct PacingModel {
     main: History,
     render: History,
     /// Render time without drawable waits, read only by the GPU queue model.
-    #[cfg(any(target_os = "macos", test))]
+    #[cfg(any(target_os = "macos", target_os = "windows", test))]
     render_work: History,
 }
 
@@ -255,16 +255,16 @@ impl PacingModel {
 #[derive(Debug, Default)]
 struct PacerState {
     model: PacingModel,
-    #[cfg(any(target_os = "macos", test))]
+    #[cfg(any(target_os = "macos", target_os = "windows", test))]
     gpu: gpu::GpuPacing,
     rendering: u64,
     /// When the current update began, sampling input.
     update_started: Option<Instant>,
     /// When the render thread began its current frame.
     render_started: Option<Instant>,
-    #[cfg(any(target_os = "macos", test))]
+    #[cfg(any(target_os = "macos", target_os = "windows", test))]
     surface_started: Option<Instant>,
-    #[cfg(any(target_os = "macos", test))]
+    #[cfg(any(target_os = "macos", target_os = "windows", test))]
     surface_elapsed: Duration,
     /// Frames handed to the render thread and frames it has finished; it renders them in order.
     handed: u64,
@@ -315,7 +315,7 @@ impl InputPacer {
         let mut state = self.state();
         let at = self.nanos(state.update_started.unwrap_or_else(|| self.clock.now()));
         state.precise = pacing.precise;
-        #[cfg(any(target_os = "macos", test))]
+        #[cfg(any(target_os = "macos", target_os = "windows", test))]
         state.gpu.set_display_sync(pacing.display_sync);
         state.cadence = pacing.rate.map(|rate| {
             let mut cadence = match state.cadence {
@@ -331,20 +331,20 @@ impl InputPacer {
         let mut state = self.state();
         state.rendering += 1;
         state.render_started = Some(self.clock.now());
-        #[cfg(any(target_os = "macos", test))]
+        #[cfg(any(target_os = "macos", target_os = "windows", test))]
         {
             state.surface_elapsed = Duration::ZERO;
         }
     }
 
     /// Separates drawable backpressure from CPU work needed to feed the GPU.
-    #[cfg(any(target_os = "macos", test))]
+    #[cfg(any(target_os = "macos", target_os = "windows", test))]
     fn surface_started(&self) {
         self.state().surface_started = Some(self.clock.now());
     }
 
     /// Accounts for surface acquisition without retaining it as GPU feeding work.
-    #[cfg(any(target_os = "macos", test))]
+    #[cfg(any(target_os = "macos", target_os = "windows", test))]
     fn surface_finished(&self) {
         let now = self.clock.now();
         let mut state = self.state();
@@ -354,7 +354,7 @@ impl InputPacer {
     }
 
     /// Predicts queue completion for a submission, without waiting on the GPU.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows", test))]
     pub(crate) fn gpu_submitted(&self) -> u64 {
         let mut state = self.state();
         let frame = state.rendering;
@@ -367,9 +367,21 @@ impl InputPacer {
         self.state().gpu.complete(submission, end, elapsed);
     }
 
+    /// The render frame now recording, for feedback that identifies frames, not submissions.
+    #[cfg(any(target_os = "windows", test))]
+    pub(crate) fn rendering_frame(&self) -> u64 {
+        self.state().rendering
+    }
+
+    /// Corrects the queue prediction with the measured end of render frame `frame`.
+    #[cfg(any(target_os = "windows", test))]
+    pub(crate) fn gpu_frame_completed(&self, frame: u64, end: Instant, elapsed: Duration) {
+        self.state().gpu.complete_frame(frame, end, elapsed);
+    }
+
     /// Records the CPU work feeding the GPU, through the frame's submission and without drawable
     /// waits, for the GPU queue model.
-    #[cfg(any(target_os = "macos", test))]
+    #[cfg(any(target_os = "macos", target_os = "windows", test))]
     fn render_work_finished(&self) {
         let now = self.clock.now();
         let mut state = self.state();
@@ -421,12 +433,12 @@ impl InputPacer {
             let cadence = state
                 .cadence
                 .map(|cadence| self.instant(cadence.next_admission_nanos()));
-            #[cfg(any(target_os = "macos", test))]
+            #[cfg(any(target_os = "macos", target_os = "windows", test))]
             let gpu_ready = self
                 .enabled
                 .then(|| state.gpu.deadline(state.handed, handed, &state.model))
                 .flatten();
-            #[cfg(not(any(target_os = "macos", test)))]
+            #[cfg(not(any(target_os = "macos", target_os = "windows", test)))]
             let gpu_ready: Option<Instant> = None;
             (
                 update_started,
@@ -588,16 +600,16 @@ impl Plugin for InputPacingPlugin {
                 ),
             );
             // Only the GPU queue model separates drawable waits from render work.
-            #[cfg(any(target_os = "macos", test))]
+            #[cfg(any(target_os = "macos", target_os = "windows", test))]
             crate::swap_chain::time_acquisition(render_app, mark_surface_start, mark_surface_end);
-            #[cfg(any(target_os = "macos", test))]
+            #[cfg(any(target_os = "macos", target_os = "windows", test))]
             track_feeding_work(render_app.world_mut());
         }
     }
 }
 
 /// Ends each frame's feeding work once the frame is submitted, before its poll waits on the GPU.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 fn track_feeding_work(render_world: &mut World) {
     let pacer = render_world.resource::<InputPacer>().clone();
     render_world
@@ -635,12 +647,12 @@ fn mark_render_end(
     }
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 fn mark_surface_start(pacer: Res<InputPacer>) {
     pacer.surface_started();
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 fn mark_surface_end(pacer: Res<InputPacer>) {
     pacer.surface_finished();
 }
