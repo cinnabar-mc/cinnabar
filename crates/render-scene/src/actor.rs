@@ -590,10 +590,11 @@ impl ActorRenderScene {
         skins: &[SkinRgba8],
         assignments: &std::collections::HashMap<ActorRenderIdentity, ActorArtworkLocation>,
     ) -> &ActorRenderFrame {
-        let skins_are_valid = skins.len() <= MAX_RENDERED_PLAYERS
-            && skins
-                .iter()
-                .all(|skin| render_model::actor_skin_side(skin).is_some());
+        let skins_are_valid =
+            render_model::player_skins_fit(skins.len(), skins.iter().map(|skin| skin.len()).sum())
+                && skins
+                    .iter()
+                    .all(|skin| render_model::actor_skin_side(skin).is_some());
         let skin_layer_count = skins.len();
         if skins_are_valid {
             // Frame-local skin indices become stable slots, so a visible-set change uploads nothing.

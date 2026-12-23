@@ -4,7 +4,7 @@ use crate::presentation::actors::ActorPresentationBatch;
 use bevy::prelude::Resource;
 use cosmetics::Item;
 use render_model::{
-    ACTOR_LAYER_BODY, ActorEmitterTransform, ActorMaterial, ActorRigRoute, MAX_RENDERED_PLAYERS,
+    ACTOR_LAYER_BODY, ActorEmitterTransform, ActorMaterial, ActorRigRoute,
     hats::{self, HatPoseCache},
 };
 use std::{collections::HashMap, sync::Arc};
@@ -359,11 +359,9 @@ impl HatState {
                 let texture_layer = if let Some(layer) = self.textures.get(&item) {
                     *layer
                 } else {
-                    if batch.skin_layers.len() >= MAX_RENDERED_PLAYERS {
+                    let Some(layer) = batch.admit_skin(model.world_pixels().clone()) else {
                         continue;
-                    }
-                    let layer = batch.skin_layers.len() as u32;
-                    batch.skin_layers.push(model.world_pixels().clone());
+                    };
                     self.textures.insert(item, layer);
                     layer
                 };
