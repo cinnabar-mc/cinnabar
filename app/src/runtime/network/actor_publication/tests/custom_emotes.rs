@@ -519,6 +519,46 @@ fn production_actor_preparation_preserves_same_frame_swing_admission() {
     }
 }
 
+/// Readiness poses the hand at this frame's swing, but leaves the tick open to a later admission.
+#[test]
+fn hand_readiness_previews_the_swing_without_consuming_its_tick() {
+    use gameplay::movement::MovementEffectSource;
+    let mut world = fixture();
+    perspective(&mut world, PerspectiveMode::FirstPerson, 1);
+    world.init_resource::<client_interaction::movement::LocalMovementEffectTimeline>();
+    world.init_resource::<client_interaction::melee::SwingTracker>();
+    world.init_resource::<SwingAdmission>();
+    let step = |world: &mut World, tick| {
+        let mut movement = client_interaction::movement::MovementTicker::default();
+        *movement = gameplay::test_support::survival_mining::ticker_with_ticks(tick);
+        world.insert_resource(movement);
+        let mut effects =
+            world.resource_mut::<client_interaction::movement::LocalMovementEffectTimeline>();
+        effects.begin_frame();
+        effects.commit_successful_tick();
+    };
+    step(&mut world, 1);
+    world.run_system_cached(admit_frame_swing).unwrap();
+    assert!(world.resource::<SwingAdmission>().0);
+    prepare(&mut world, 50);
+    step(&mut world, 2);
+    world
+        .resource_mut::<Time<Real>>()
+        .advance_by(Duration::from_millis(50));
+    world
+        .run_system_cached(crate::runtime::network::advance_actor_frame)
+        .unwrap();
+    let stream = world.resource::<ClientWorld>().stream().unwrap();
+    let local = stream.authority().actor_rig(1).unwrap();
+    let expected = [0.0, 1.0 / actor_animation::ACTOR_SWING_TICKS as f32];
+    assert_eq!(local.hand.map(|hand| hand.attack_time), expected);
+    assert_eq!(local.java.swing, expected);
+    let physics = world.resource::<client_interaction::movement::LocalPhysicsController>();
+    assert_eq!(local.java.local_swing_alpha, Some(physics.tick_alpha()));
+    let swings = world.resource::<client_interaction::melee::SwingTracker>();
+    assert!(swings.tick_is_current_publication(1));
+}
+
 /// Observes the exact current-frame hand readiness consumed by the UI owner.
 fn observe_hand_readiness(
     actor: Res<client_presentation::actor_publication::ActorFrameState>,

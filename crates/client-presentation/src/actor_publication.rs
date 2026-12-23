@@ -76,12 +76,25 @@ pub struct ActorFrameInput {
     pub predicted_eye: Option<[f32; 3]>,
     pub predicted_feet: Option<[f32; 3]>,
     pub local_equipment: std::sync::Arc<crate::presentation::equipment::ActorEquipmentInput>,
-    pub swing_progress: Option<actor_animation::LocalSwingProgress>,
+    /// Applied after the actor tick, so readiness poses the hand final preparation draws.
+    pub swing_progress: Option<LocalSwingFrame>,
     pub renders_game: bool,
     pub hide_hand: bool,
     pub custom_emote: Option<(cosmetics::emotes::Item, f64)>,
     /// API-authenticated playback already resolved to this session's actor lifetimes.
     pub remote_emotes: Vec<RemoteEmote>,
+}
+
+/// The local swing on the physics clock, with the body motion of its completed ticks.
+#[derive(Clone, Debug)]
+pub struct LocalSwingFrame {
+    pub authority: (
+        simulation_clock::identity::SessionGeneration,
+        simulation_clock::identity::PositionAuthorityGeneration,
+    ),
+    pub progress: actor_animation::LocalSwingProgress,
+    /// Empty unless local physics moves the player.
+    pub motion: Vec<actor_animation::LocalSwingMotionSample>,
 }
 
 impl ActorFrameInput {
