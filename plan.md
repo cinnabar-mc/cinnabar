@@ -1849,6 +1849,8 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   Inventory preparation retains unchanged bindings and measurements across late display inputs.
   The first visible frame starts animations and defers scroll feedback to the following frame.
   Binding refreshes reuse paths and named sources while template identity and order stay fixed.
+  Visibility-scheduled bindings follow the control's visibility under its ancestors, so a reopened
+  panel takes current values. A retail comparison of reopened panels remains open.
   Unchanged bound output keeps its laid-out draw nodes. Draw updates retain replacement buffers,
   and immutable vertex arrays reuse storage only after every reader releases them.
   First-open and repeated-open hardware timing and combined-screen acceptance remain open.

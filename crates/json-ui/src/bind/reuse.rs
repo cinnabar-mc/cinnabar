@@ -13,7 +13,7 @@ use super::data::DataSource;
 use super::declarations::Declaration;
 use super::native::Native;
 use super::source::Src;
-use super::spec::{Kind, ViewScope};
+use super::spec::{Binding, Kind, ViewScope};
 use super::state::{KEY_ROOT, KeyMap, Retained, key_hash};
 use super::{Binder, Node, Scope, output};
 use crate::component::Components;
@@ -147,6 +147,8 @@ pub(super) struct Track {
     pub(super) views_below: bool,
     /// A visibility-scheduled binding awaits the next refresh in this subtree.
     pub(super) visibility_pending: bool,
+    /// Whether every ancestor was visible when the last bind settled.
+    shown_above: bool,
     /// Properties of the last bake.
     baked: Option<Properties>,
     /// The source before a bound grid patched it, which a reuse compares.
@@ -324,6 +326,7 @@ impl Scope {
             && self.retained_incarnation == other.retained_incarnation
             && self.layout_key == other.layout_key
             && self.incarnation == other.incarnation
+            && self.shown == other.shown
             && (Arc::ptr_eq(&self.expansions, &other.expansions)
                 || self.expansions == other.expansions)
     }
@@ -542,14 +545,21 @@ fn finish_preparation(node: &mut Node) {
 }
 
 /// Settle the bind's bookkeeping bottom-up: counts, reads, fixed points and
-/// what changed. Returns whether the subtree changed.
-pub(super) fn finish(node: &mut Node, binder: &Binder<'_>) -> bool {
+/// what changed. `shown_above` is whether every ancestor ended the bind visible.
+/// Returns whether the subtree changed.
+pub(super) fn finish(node: &mut Node, binder: &Binder<'_>, shown_above: bool) -> bool {
     let mut dirty = node.track.fresh || node.track.touched;
+    let moved = node.track.shown_above != shown_above;
+    if dirty || moved {
+        node.track.shown_above = shown_above;
+        node.memory.hidden = !(shown_above && node.native.visible(node.src.get()));
+    }
+    let visible = !node.memory.hidden;
     for child in &mut node.children {
-        dirty |= finish(child, binder);
+        dirty |= finish(child, binder, visible);
     }
     node.track.dirty = dirty;
-    if !dirty {
+    if !dirty && !moved {
         return false;
     }
     if node.track.fresh {
@@ -564,8 +574,10 @@ pub(super) fn finish(node: &mut Node, binder: &Binder<'_>) -> bool {
     // A grid whose cell count a view sets expands only after views settle, so
     // it rebuilds every bind rather than keep cells for a stale count.
     track.stable = track.settled && !super::grid::grid_awaits_views(node.src.get(), &node.bindings);
-    let visible = node.native.visible(node.src.get());
-    track.visibility_pending = node.memory.seen.values().any(|seen| *seen != visible);
+    // Bindings built under a hidden ancestor that a view then showed have yet to run.
+    let revealed = visible && !node.scope.shown;
+    track.visibility_pending = node.memory.seen.values().any(|seen| *seen != visible)
+        || (revealed && node.bindings.iter().any(Binding::uses_visibility));
     track.stable &= !track.visibility_pending;
     track.deferred_below = node.deferred.is_some();
     track.views_below = node
@@ -584,7 +596,7 @@ pub(super) fn finish(node: &mut Node, binder: &Binder<'_>) -> bool {
     below.sort_unstable();
     below.dedup();
     track.below = Below(below.into());
-    true
+    dirty
 }
 
 /// Whether an ordinary refresh can leave this control's retained state unchanged.
@@ -804,6 +816,7 @@ pub(super) fn dormant(node: Node, generation: u64, out: &mut KeyMap<Retained>) {
         memory.native = native.props;
         memory.generation = generation;
         memory.deferred = deferred.is_some();
+        memory.hidden = true;
         out.insert(key, memory);
     }
 }

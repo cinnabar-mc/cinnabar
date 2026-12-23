@@ -239,7 +239,7 @@ impl Binder<'_> {
             let mut expanded = false;
             for name in missed {
                 if tried.insert(name.clone()) {
-                    expanded |= self.expand_named(root, &name);
+                    expanded |= self.expand_named(root, &name, &|| true);
                 }
             }
             expanded |= self.expand_deferred(root, false);
@@ -253,16 +253,25 @@ impl Binder<'_> {
     }
 
     /// Build the hidden subtrees whose templates hold a control named `name`,
-    /// as the client resolves names through hidden controls.
-    fn expand_named(&mut self, node: &mut Node, name: &str) -> bool {
+    /// as the client resolves names through hidden controls. `shown` tells whether
+    /// `node`'s ancestors are visible, asked only where a subtree builds.
+    fn expand_named(&mut self, node: &mut Node, name: &str, shown: &dyn Fn() -> bool) -> bool {
         let mut expanded = false;
         if node.deferred.is_some() && holds(node.src.get(), name) {
             let scope = node.deferred.take().unwrap_or_default();
-            self.build_deferred(node, &scope);
+            let shown = shown() && node.native.visible(node.src.get());
+            self.build_deferred(node, scope, shown);
             expanded = true;
         }
-        for child in &mut node.children {
-            expanded |= self.expand_named(child, name);
+        let Node {
+            src,
+            native,
+            children,
+            ..
+        } = node;
+        let shown_below = || shown() && native.visible(src.get());
+        for child in children {
+            expanded |= self.expand_named(child, name, &shown_below);
         }
         node.track.dirty |= expanded;
         expanded

@@ -235,7 +235,7 @@ fn bind_with(
     };
     let mut node = binder.build(Src::root(Arc::clone(root)), &scope, 0);
     binder.settle_views(&mut node);
-    reuse::finish(&mut node, &binder);
+    reuse::finish(&mut node, &binder, true);
     binder.retain(node);
     binder.diagnostics
 }
@@ -266,6 +266,8 @@ struct Scope {
     expansions: Arc<Vec<ControlRef>>,
     /// The named-factory creation this subtree belongs to.
     incarnation: Option<u64>,
+    /// Whether every ancestor is visible.
+    shown: bool,
 }
 
 impl Default for Scope {
@@ -281,6 +283,7 @@ impl Default for Scope {
             layout_key: String::new(),
             expansions: Arc::default(),
             incarnation: None,
+            shown: true,
         }
     }
 }
@@ -521,6 +524,7 @@ impl<'a> Binder<'a> {
         let mut child_scope = scope;
         child_scope.parent_key = key;
         let visible = native.visible(control);
+        child_scope.shown &= visible;
         let awaits_views =
             grid_awaits_views(control, &bindings) || factory_awaits_views(control, &bindings);
         memory.keep_bag =
@@ -756,7 +760,7 @@ impl<'a> Binder<'a> {
             && (grid_awaits_views(node.src.get(), &node.bindings)
                 || factory_awaits_views(node.src.get(), &node.bindings));
         if !waits && let Some(scope) = node.deferred.take() {
-            self.build_deferred(node, &scope);
+            self.build_deferred(node, scope, true);
             expanded = true;
         }
         let fresh = fresh || expanded;
@@ -767,13 +771,15 @@ impl<'a> Binder<'a> {
         expanded
     }
 
-    /// Builds a deferred subtree under the values its views have since settled.
-    fn build_deferred(&mut self, node: &mut Node, scope: &Scope) {
+    /// Builds a deferred subtree under the values its views have since settled; `shown` is
+    /// whether `node` and its ancestors are visible by now.
+    fn build_deferred(&mut self, node: &mut Node, mut scope: Scope, shown: bool) {
+        scope.shown = shown;
         if !node.track.fresh && node.track.touched_children.is_none() {
             node.track.touched_children = Some(node.children.iter().map(|c| c.key).collect());
         }
         node.track.touched = true;
-        node.children = self.children_of(node, scope);
+        node.children = self.children_of(node, &scope);
         node.update_collection_size();
         if let Some(capacity) = grid_capacity(&native_grid(node.src.clone(), &node.native)) {
             node.own
