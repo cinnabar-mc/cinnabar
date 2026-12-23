@@ -836,9 +836,11 @@ fn remote_body_batches_keep_serial_order_layers_and_budget() {
             sampled.render_frame.as_ref().unwrap().remaining_ops(),
             frame.remaining_ops()
         );
-        caches
-            .scratch
-            .recycle(sampled.java_posed, sampled.remote_skin_layers);
+        caches.scratch.recycle(
+            sampled.java_posed,
+            sampled.remote_skin_layers,
+            sampled.remote_equipment,
+        );
     }
 }
 

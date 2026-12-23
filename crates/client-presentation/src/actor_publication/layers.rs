@@ -1,8 +1,12 @@
 //! Composes actor layers in draw order and applies final visibility and cosmetic routes.
 use super::*;
 use crate::presentation::{
-    actors::ActorPresentationBatch, cape::CapeState, entity_layers::LayerPoseCache,
-    equipment::ActorEquipmentInput, skin_layers::ActorLayerCache, skin_rig::SkinRigCache,
+    actors::ActorPresentationBatch,
+    cape::CapeState,
+    entity_layers::LayerPoseCache,
+    equipment::{ActorEquipmentInput, RemoteEquipment},
+    skin_layers::ActorLayerCache,
+    skin_rig::SkinRigCache,
 };
 
 /// Sampled actor poses used by equipment, capes and skin layers.
@@ -35,6 +39,7 @@ impl<'a> LayerPoses<'a> {
 pub(super) struct LayerCaches<'a> {
     pub layer_poses: &'a mut LayerPoseCache,
     pub equipment: Option<&'a mut EquipmentRuntime>,
+    pub remote_equipment: &'a mut RemoteEquipment,
     pub cape_state: &'a mut CapeState,
     pub skin_layers: &'a mut ActorLayerCache,
     pub skin_rigs: &'a mut SkinRigCache,
@@ -69,6 +74,7 @@ pub(super) fn attach(
     let LayerCaches {
         layer_poses,
         mut equipment,
+        remote_equipment,
         cape_state,
         skin_layers,
         skin_rigs,
@@ -78,7 +84,7 @@ pub(super) fn attach(
     {
         equipment_layers::attach(
             batch,
-            equipment,
+            (equipment, &mut *remote_equipment),
             stream,
             render_frame.as_deref_mut(),
             &poses,
@@ -204,15 +210,13 @@ pub(super) fn attach(
                 if layer != LAYER_MAIN_HAND && layer != LAYER_OFF_HAND && !is_armor_layer(layer) {
                     return None;
                 }
-                let remote;
-                let input = if draw.input.identity.runtime_id == local_runtime_id {
+                let equipment = equipment.as_deref_mut()?;
+                let location = location?;
+                let runtime_id = draw.input.identity.runtime_id;
+                let input = if runtime_id == local_runtime_id {
                     poses.local_equipment
                 } else {
-                    remote = crate::presentation::equipment::remote_input(
-                        stream,
-                        draw.input.identity.runtime_id,
-                    );
-                    &remote
+                    &*remote_equipment.resolve(stream, runtime_id)
                 };
                 let item = match layer {
                     LAYER_MAIN_HAND => input.main.as_ref(),
@@ -222,8 +226,6 @@ pub(super) fn attach(
                         .get(armor_slot_index(layer)?)
                         .and_then(Option::as_ref),
                 }?;
-                let equipment = equipment.as_deref_mut()?;
-                let location = location?;
                 if let Some(raster) =
                     equipment.trim_draw(item, artwork, location, draw, is_armor_layer(layer))
                 {

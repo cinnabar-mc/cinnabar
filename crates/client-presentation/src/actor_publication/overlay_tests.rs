@@ -85,6 +85,7 @@ fn publish_overlay(
     local: bool,
     profile: CombatVisuals,
     java_mode: bool,
+    remote_equipment: &mut equipment::RemoteEquipment,
 ) -> ActorPresentationBatch {
     let authority = stream.authority();
     let actor = authority.actor(2).unwrap();
@@ -101,7 +102,8 @@ fn publish_overlay(
             stream,
             &rig,
             actor,
-            local.then_some(&input),
+            input.main.as_ref().map(|item| item.identifier.as_ref()),
+            local,
             1.0,
             &mut java::PoseScratch::default(),
         )
@@ -136,6 +138,7 @@ fn publish_overlay(
         },
         layers::LayerCaches {
             equipment: Some(runtime),
+            remote_equipment,
             layer_poses: &mut state.layer_poses,
             cape_state: &mut state.cape_state,
             skin_layers: &mut state.skin_layers,
@@ -251,6 +254,7 @@ fn primary_player_lighting_reaches_held_and_worn_equipment_without_masking_their
                             local,
                             profile,
                             false,
+                            &mut Default::default(),
                         );
                         let expected = if unlit {
                             render_model::pack_actor_light_without_lightmap()
@@ -366,6 +370,7 @@ fn inherited_and_authored_overlays_preserve_unmasked_worn_categories_for_each_pr
                                     local,
                                     profile,
                                     java_mode,
+                                    &mut Default::default(),
                                 );
                                 let rig_id = if authored_armor {
                                     render_model::pack_equipment_rig_id
@@ -441,5 +446,176 @@ fn inherited_and_authored_overlays_preserve_unmasked_worn_categories_for_each_pr
                 }
             }
         }
+    }
+}
+
+/// The worn and held draws of one batch with the artwork each samples.
+fn equipment_draws(
+    batch: &ActorPresentationBatch,
+) -> Vec<(
+    ActorRigSubmission,
+    Option<render_model::ActorArtworkLocation>,
+)> {
+    batch
+        .submissions
+        .iter()
+        .filter(|draw| {
+            let layer = draw.input.identity.layer;
+            layer == equipment::LAYER_MAIN_HAND
+                || layer == equipment::LAYER_OFF_HAND
+                || equipment::is_armor_layer(layer)
+        })
+        .map(|draw| {
+            let artwork = batch.artwork.get(&draw.input.identity).copied();
+            (draw.clone(), artwork)
+        })
+        .collect()
+}
+
+/// Dresses the remote player in four armor pieces with a stick in each hand.
+fn fully_equipped() -> (
+    WorldStream,
+    Arc<RuntimeEntityAssets>,
+    EquipmentRuntime,
+    ActorArtworkPages,
+    ActorFrameState,
+) {
+    const STICK: &str = "minecraft:stick";
+    const HELMET: &str = "minecraft:iron_helmet";
+    const LEGGINGS: &str = "minecraft:iron_leggings";
+    const BOOTS: &str = "minecraft:iron_boots";
+    let mut files = lighting_files(false, false);
+    let (_, chest) = files
+        .iter()
+        .find(|(path, _)| path.as_ref() == "attachables/armour.json")
+        .unwrap();
+    let chest: serde_json::Value = serde_json::from_slice(chest).unwrap();
+    for (name, identifier) in [("helmet", HELMET), ("leggings", LEGGINGS), ("boots", BOOTS)] {
+        let mut piece = chest.clone();
+        piece["minecraft:attachable"]["description"]["identifier"] = identifier.into();
+        files.push((
+            format!("attachables/{name}.json").into(),
+            serde_json::to_vec(&piece).unwrap(),
+        ));
+    }
+    let (entities, catalog) = compile_fixture(files);
+    let (runtime, pages) = build_runtime(&entities, Some(catalog));
+    let mut state = ActorFrameState::default();
+    let mut stream = equipped_stream(Arc::clone(&entities), &mut state);
+    let entries: Vec<_> = protocol::vanilla_item_registry()
+        .iter()
+        .filter(|entry| {
+            [STICK, HELMET, CHEST, LEGGINGS, BOOTS].contains(&entry.identifier.as_ref())
+        })
+        .cloned()
+        .collect();
+    let stack = |identifier: &str| protocol::NetworkItemStack {
+        network_id: entries
+            .iter()
+            .find(|entry| entry.identifier.as_ref() == identifier)
+            .unwrap()
+            .network_id,
+        count: 1,
+        ..Default::default()
+    };
+    assert!(stream.seed_item_registry(protocol::ItemRegistryEvent {
+        entries: entries.clone().into()
+    }));
+    stream
+        .submit(
+            4,
+            WorldEvent::ArmorEquipment(Box::new(protocol::ArmorEquipmentEvent {
+                actor_runtime_id: 2,
+                helmet: stack(HELMET),
+                chestplate: stack(CHEST),
+                leggings: stack(LEGGINGS),
+                boots: stack(BOOTS),
+                body: Default::default(),
+            })),
+        )
+        .unwrap();
+    for (sequence, hand) in [
+        (5, protocol::ActorHandedness::Right),
+        (6, protocol::ActorHandedness::Left),
+    ] {
+        stream
+            .submit(
+                sequence,
+                WorldEvent::Equipment(protocol::EquipmentEvent {
+                    actor_runtime_id: 2,
+                    stack: stack(STICK),
+                    inventory_slot: 0,
+                    selected_slot: 0,
+                    window_id: 0,
+                    handedness: Some(hand),
+                }),
+            )
+            .unwrap();
+    }
+    stream.advance_actor_interpolation_ticks(1);
+    (stream, entities, runtime, pages, state)
+}
+
+/// All six pieces draw from one resolution, exactly as the local path draws the same stacks.
+#[test]
+fn a_fully_equipped_remote_player_resolves_its_equipment_once() {
+    let (stream, entities, mut runtime, pages, mut state) = fully_equipped();
+    for profile in [CombatVisuals::Legacy112, CombatVisuals::Modern] {
+        let mut publish = |local| {
+            let before = equipment::REMOTE_RESOLUTIONS.get();
+            let batch = publish_overlay(
+                &stream,
+                &entities,
+                &mut runtime,
+                &pages,
+                &mut state,
+                local,
+                profile,
+                false,
+                &mut Default::default(),
+            );
+            // The fixture itself resolves the stacks once for its local input.
+            (
+                equipment_draws(&batch),
+                equipment::REMOTE_RESOLUTIONS.get() - before - 1,
+            )
+        };
+        let (expected, _) = publish(true);
+        let layers: Vec<_> = expected
+            .iter()
+            .map(|(draw, _)| draw.input.identity.layer)
+            .collect();
+        assert_eq!(layers, [1, 2, 3, 4, 5, 6], "{profile:?}");
+        let (drawn, resolutions) = publish(false);
+        assert_eq!(drawn, expected, "{profile:?}");
+        assert_eq!(resolutions, 1, "{profile:?}");
+    }
+}
+
+/// Occlusion measures a grip before the pose is known, so layers must replace it.
+#[test]
+fn layers_reuse_resolved_equipment_but_not_its_measured_grip() {
+    let (stream, entities, mut runtime, pages, mut state) = fully_equipped();
+    for java_mode in [false, true] {
+        let mut remote = equipment::RemoteEquipment::default();
+        remote.resolve(&stream, 2).java = (!java_mode).then(Default::default);
+        let before = equipment::REMOTE_RESOLUTIONS.get();
+        publish_overlay(
+            &stream,
+            &entities,
+            &mut runtime,
+            &pages,
+            &mut state,
+            false,
+            CombatVisuals::Modern,
+            java_mode,
+            &mut remote,
+        );
+        assert_eq!(remote.resolve(&stream, 2).java.is_some(), java_mode);
+        assert_eq!(
+            equipment::REMOTE_RESOLUTIONS.get() - before,
+            1,
+            "only the fixture's own input resolves again"
+        );
     }
 }

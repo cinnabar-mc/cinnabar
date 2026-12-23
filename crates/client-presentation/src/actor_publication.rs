@@ -379,6 +379,7 @@ pub fn prepare_actor_render_frame(
         layers::LayerCaches {
             layer_poses: &mut state.layer_poses,
             equipment: params.equipment.as_deref_mut(),
+            remote_equipment: &mut bodies.remote_equipment,
             cape_state: &mut state.cape_state,
             skin_layers: &mut state.skin_layers,
             skin_rigs: &mut state.skin_rigs,
@@ -422,9 +423,11 @@ pub fn prepare_actor_render_frame(
             .hat_state
             .place_emitters(&batch, step.partial_tick, &mut placements.0);
     }
-    state
-        .body_scratch
-        .recycle(bodies.java_posed, bodies.remote_skin_layers);
+    state.body_scratch.recycle(
+        bodies.java_posed,
+        bodies.remote_skin_layers,
+        bodies.remote_equipment,
+    );
     if let Some(flames) = params.flames.as_deref_mut()
         && let Ok((camera, _)) = params.presentation.camera.single()
     {
