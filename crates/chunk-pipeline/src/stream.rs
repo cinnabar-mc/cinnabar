@@ -26,7 +26,7 @@ use client_world::ingestion::{
 };
 use crossbeam_channel::{Receiver, Sender, bounded};
 use render_api::sub_chunk_requests::{
-    MAX_SUB_CHUNK_COLUMN_HEIGHT, MAX_SUB_CHUNK_REQUESTS, SubChunkRequestMember,
+    MAX_SUB_CHUNK_COLUMN_HEIGHT, SUB_CHUNK_REQUEST_DISPATCH_LIMIT, SubChunkRequestMember,
     SubChunkRequestReceipt, sub_chunk_request_offset,
 };
 use thiserror::Error;

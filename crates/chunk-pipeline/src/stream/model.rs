@@ -188,12 +188,16 @@ pub(super) fn split_block_update(
     ))
 }
 
+// A height mask addresses every column one packet can reach.
+const _: () = assert!(MAX_SUB_CHUNK_COLUMN_HEIGHT == u128::BITS as usize);
+
 /// One column's admitted request intent, retaining absolute positions until encoding.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PendingSubChunkRequest {
     pub chunk: ChunkKey,
     pub base_sub_chunk_y: i32,
-    pub count: usize,
+    /// Bit `n` requests height `base_sub_chunk_y + n`; never zero while queued.
+    pub heights: u128,
     pub(super) demand: u64,
 }
 
@@ -212,18 +216,65 @@ impl PendingSubChunkRequest {
         Some(Self {
             chunk,
             base_sub_chunk_y,
-            count,
+            heights: u128::MAX >> (MAX_SUB_CHUNK_COLUMN_HEIGHT - count),
             demand,
         })
     }
 
-    /// Visits each absolute slot in the admitted range without allocating.
+    /// Counts the positions this intent adds to a packet.
+    pub fn position_count(&self) -> usize {
+        self.heights.count_ones() as usize
+    }
+
+    /// Returns the mask bit for a height within reach above the base.
+    fn bit(&self, y: i32) -> Option<u128> {
+        let offset = i64::from(y) - i64::from(self.base_sub_chunk_y);
+        1_u128.checked_shl(u32::try_from(offset).ok()?)
+    }
+
+    /// Whether this intent asks for the height.
+    pub(super) fn contains(&self, y: i32) -> bool {
+        self.bit(y).is_some_and(|bit| self.heights & bit != 0)
+    }
+
+    /// Adds one height, or returns false when it is too far from the others for one mask.
+    pub(super) fn insert(&mut self, y: i32) -> bool {
+        if y < self.base_sub_chunk_y {
+            let shift = self.base_sub_chunk_y.abs_diff(y);
+            if shift > self.heights.leading_zeros() {
+                return false;
+            }
+            self.heights <<= shift;
+            self.base_sub_chunk_y = y;
+        }
+        let Some(bit) = self.bit(y) else {
+            return false;
+        };
+        self.heights |= bit;
+        true
+    }
+
+    /// Removes one height and returns whether any remain.
+    pub(super) fn remove(&mut self, y: i32) -> bool {
+        if let Some(bit) = self.bit(y) {
+            self.heights &= !bit;
+        }
+        self.heights != 0
+    }
+
+    /// Visits each requested absolute slot in ascending order without allocating.
     pub(super) fn keys(self) -> impl Iterator<Item = SubChunkKey> {
-        (0..self.count).filter_map(move |offset| {
-            let y = self
-                .base_sub_chunk_y
-                .checked_add(i32::try_from(offset).ok()?)?;
-            Some(SubChunkKey::from_chunk(self.chunk, y))
+        let mut heights = self.heights;
+        std::iter::from_fn(move || {
+            if heights == 0 {
+                return None;
+            }
+            let offset = heights.trailing_zeros();
+            heights &= heights - 1;
+            Some(SubChunkKey::from_chunk(
+                self.chunk,
+                self.base_sub_chunk_y + offset as i32,
+            ))
         })
     }
 }
@@ -241,7 +292,7 @@ pub struct SubChunkRequestBatch {
 pub(super) enum RetrySchedule {
     Scheduled,
     CapacityFull,
-    EncodingFailure,
+    NotExpected,
 }
 
 /// A current packed mesh update, or removal, ready for `ChunkRenderQueue`.
@@ -740,5 +791,46 @@ mod mesh_change_queue_tests {
         assert!(queue.is_empty());
         assert!(!queue.push(remove(a, 6, false)), "retain released the key");
         assert_eq!(order(&mut queue), [(a, 6)]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Masks address both integer extremes and reject heights one packet cannot reach.
+    #[test]
+    fn height_mask_spans_exactly_one_addressable_column() {
+        let chunk = ChunkKey::new(0, 0, 0);
+        let reach = i32::try_from(MAX_SUB_CHUNK_COLUMN_HEIGHT).unwrap() - 1;
+        let heights =
+            |request: PendingSubChunkRequest| request.keys().map(|key| key.y).collect::<Vec<_>>();
+
+        let top = i32::MAX - reach;
+        let full = PendingSubChunkRequest::new(chunk, top, MAX_SUB_CHUNK_COLUMN_HEIGHT, 1).unwrap();
+        assert_eq!(heights(full), (top..=i32::MAX).collect::<Vec<_>>());
+        assert_eq!(full.position_count(), MAX_SUB_CHUNK_COLUMN_HEIGHT);
+        assert!(
+            PendingSubChunkRequest::new(chunk, top + 1, MAX_SUB_CHUNK_COLUMN_HEIGHT, 1).is_none()
+        );
+
+        let mut sparse = PendingSubChunkRequest::new(chunk, 0, 1, 1).unwrap();
+        assert!(!sparse.insert(reach + 1));
+        assert!(!sparse.insert(-reach - 1));
+        assert!(!sparse.insert(i32::MIN));
+        assert!(sparse.insert(-reach));
+        assert!(
+            !sparse.insert(1),
+            "the span is measured from the lowest height"
+        );
+        assert!(sparse.insert(-3));
+        assert_eq!(heights(sparse), [-reach, -3, 0]);
+        assert!(sparse.contains(-3) && !sparse.contains(-2));
+
+        assert!(sparse.remove(-reach));
+        assert!(sparse.remove(-3));
+        assert!(sparse.remove(i32::MIN), "an absent height changes nothing");
+        assert_eq!(heights(sparse), [0]);
+        assert!(!sparse.remove(0));
     }
 }

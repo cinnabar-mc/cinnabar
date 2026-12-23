@@ -575,7 +575,10 @@ acceptance remain incomplete; see the [backend contract](crates/render/src/frame
   Recovery can retire blockers at the raw byte frontier or a session boundary.
   Retained updates also preserve ordering with later cached terrain on the same column.
   Terrain requests use a packet origin that fits their absolute positions and leave distant
-  columns queued for later packets.
+  columns queued for later packets. A packet carries at most 1,024 positions, because common
+  server software disconnects above that, and later columns wait for the next one. Refused or
+  unanswered heights share one retry per column. No retail side-by-side run has covered request
+  splitting or retry timing, so both remain unverified.
   Failed sends restore demand, and view retirement still cancels stale columns.
   Cached and inline SubChunk replies wait per column, so a missing body holds only its own
   column. Newer terrain for a height replaces an older reply still waiting there and publishes

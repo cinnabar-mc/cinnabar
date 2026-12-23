@@ -41,7 +41,7 @@ fn an_abandoned_sub_chunk_is_requested_again_until_it_arrives() {
         .pop_next_request()
         .expect("the abandoned sub-chunk is requested again");
     assert_eq!(
-        (again.chunk, again.base_sub_chunk_y, again.count),
+        (again.chunk, again.base_sub_chunk_y, again.position_count()),
         (chunk, keys[0].y, 1)
     );
 
@@ -102,7 +102,10 @@ fn collision_waits_for_every_staggered_recovery_in_a_column() {
     let first_due = started + super::super::SUB_CHUNK_RECOVERY_DELAY;
     stream.request_due_sub_chunk_recoveries(first_due);
     let first = stream.pop_next_request().expect("the first slot is due");
-    assert_eq!((first.base_sub_chunk_y, first.count), (keys[0].y, 1));
+    assert_eq!(
+        (first.base_sub_chunk_y, first.position_count()),
+        (keys[0].y, 1)
+    );
     assert!(stream.requests.collision_failures.contains(&chunk));
     acknowledge_request_sent(&mut stream, &first, first_due);
     apply_sub_chunk_result(
@@ -120,7 +123,10 @@ fn collision_waits_for_every_staggered_recovery_in_a_column() {
     let second_due = later + super::super::SUB_CHUNK_RECOVERY_DELAY;
     stream.request_due_sub_chunk_recoveries(second_due);
     let second = stream.pop_next_request().expect("the second slot is due");
-    assert_eq!((second.base_sub_chunk_y, second.count), (keys[1].y, 1));
+    assert_eq!(
+        (second.base_sub_chunk_y, second.position_count()),
+        (keys[1].y, 1)
+    );
     acknowledge_request_sent(&mut stream, &second, second_due);
     apply_sub_chunk_result(
         &mut stream,
@@ -217,12 +223,7 @@ fn due_recoveries_resume_under_budget_with_a_full_outbound_queue() {
     for index in 0..super::super::OUTBOUND_REQUEST_CAPACITY {
         let chunk = ChunkKey::new(0, 100 + i32::try_from(index).unwrap(), 0);
         stream.requests.queue.push_ready(
-            super::super::PendingSubChunkRequest {
-                demand: 0,
-                chunk,
-                base_sub_chunk_y: keys[0].y,
-                count: 1,
-            },
+            super::super::PendingSubChunkRequest::new(chunk, keys[0].y, 1, 0).unwrap(),
             false,
         );
     }

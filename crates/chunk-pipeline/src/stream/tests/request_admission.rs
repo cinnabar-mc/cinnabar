@@ -24,7 +24,7 @@ fn limited_requests_track_omitted_upper_air_and_replace_the_column_atomically() 
     let requests = stream.take_requests();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].base_sub_chunk_y, -4);
-    assert_eq!(requests[0].count, 1);
+    assert_eq!(requests[0].position_count(), 1);
     assert!(
         !stream
             .known_air
@@ -427,7 +427,6 @@ fn valid_late_inactive_subchunk_reply_records_stale_without_world_side_effects()
     let requested_sub_chunks_before = stream.requests.requested.clone();
     let sub_chunk_deadlines_before = stream.requests.deadlines.clone();
     let deferred_retries_before = stream.requests.deferred_retries.clone();
-    let deferred_retry_set_before = stream.requests.deferred_retry_set.clone();
     let requests_before = stream.requests.queue.len();
     let stats_before = stream.stats();
 
@@ -440,10 +439,6 @@ fn valid_late_inactive_subchunk_reply_records_stale_without_world_side_effects()
     assert_eq!(stream.requests.requested, requested_sub_chunks_before);
     assert_eq!(stream.requests.deadlines, sub_chunk_deadlines_before);
     assert_eq!(stream.requests.deferred_retries, deferred_retries_before);
-    assert_eq!(
-        stream.requests.deferred_retry_set,
-        deferred_retry_set_before
-    );
     assert_eq!(stream.requests.queue.len(), requests_before);
     let mut expected_stats = stats_before;
     expected_stats.publication_outcomes.stale =

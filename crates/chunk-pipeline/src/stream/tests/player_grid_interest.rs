@@ -191,7 +191,7 @@ fn request_and_subchunk_completion_use_confirmed_player_grid_interest() {
         .expect("player-grid recovery queues its exact request");
     assert_eq!(recovery.chunk, key);
     assert_eq!(
-        (recovery.base_sub_chunk_y, recovery.count),
+        (recovery.base_sub_chunk_y, recovery.position_count()),
         (sub_chunk.y, 1)
     );
 }

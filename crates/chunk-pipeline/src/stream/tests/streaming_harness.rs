@@ -283,27 +283,24 @@ impl Harness {
                     Duration::ZERO
                 };
             acknowledge_request_sent(&mut self.stream, &request, sent_at);
-            let entries = (0..request.count)
-                .map(|offset| {
-                    let y = request.base_sub_chunk_y + offset as i32;
-                    let key = SubChunkKey::from_chunk(request.chunk, y);
-                    SubChunkEntryEvent {
-                        diagnostics: None,
-                        position: [key.x, y, key.z],
-                        result: if self.payloads.get(&key).is_some_and(Vec::is_empty) {
-                            SubChunkResult::Unavailable(SubChunkUnavailable::ChunkNotFound)
-                        } else if let Some(payload) = self.payloads.get(&key) {
-                            SubChunkResult::Success {
-                                payload: payload.clone(),
-                            }
-                        } else if (self.terrain)(key) {
-                            SubChunkResult::Success {
-                                payload: sub_chunk_payload(y),
-                            }
-                        } else {
-                            SubChunkResult::AllAir
-                        },
-                    }
+            let entries = request
+                .keys()
+                .map(|key| SubChunkEntryEvent {
+                    diagnostics: None,
+                    position: [key.x, key.y, key.z],
+                    result: if self.payloads.get(&key).is_some_and(Vec::is_empty) {
+                        SubChunkResult::Unavailable(SubChunkUnavailable::ChunkNotFound)
+                    } else if let Some(payload) = self.payloads.get(&key) {
+                        SubChunkResult::Success {
+                            payload: payload.clone(),
+                        }
+                    } else if (self.terrain)(key) {
+                        SubChunkResult::Success {
+                            payload: sub_chunk_payload(key.y),
+                        }
+                    } else {
+                        SubChunkResult::AllAir
+                    },
                 })
                 .collect();
             let reply = WorldEvent::SubChunks(SubChunkBatchEvent {

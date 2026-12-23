@@ -347,7 +347,7 @@ fn omitted_sub_chunk_y_retries_at_deadline_then_completes_after_bound() {
             .expect("an omitted Y should queue the exact bounded retry");
         assert_eq!(retry.chunk, key.chunk());
         assert_eq!(retry.base_sub_chunk_y, key.y);
-        assert_eq!(retry.count, 1);
+        assert_eq!(retry.position_count(), 1);
         acknowledge_request_sent(&mut stream, &retry, deadline);
     }
 
@@ -476,8 +476,10 @@ fn explicit_transient_reply_disarms_old_deadline_and_preserves_retry_bound() {
 #[test]
 fn explicit_transient_retry_preserves_older_deferred_fifo_when_outbound_reopens() {
     let started = Instant::now();
-    let (mut stream, keys, initial) = stream_with_unsent_sub_chunks(2);
-    acknowledge_request_sent(&mut stream, &initial, started);
+    let (mut stream, keys, initial) = stream_with_unsent_columns(2);
+    for request in &initial {
+        acknowledge_request_sent(&mut stream, request, started);
+    }
     for sequence in 0..super::OUTBOUND_REQUEST_CAPACITY {
         stream.requests.queue.reserve(sequence as u64 + 10);
     }
@@ -486,11 +488,20 @@ fn explicit_transient_retry_preserves_older_deferred_fifo_when_outbound_reopens(
         keys[0],
         super::PreparedSubChunkResult::Unavailable(SubChunkUnavailable::ChunkNotFound),
     );
-    assert_eq!(stream.requests.deferred_retries.front(), Some(&keys[0]));
+    assert_eq!(
+        stream
+            .requests
+            .deferred_retries
+            .front()
+            .map(|retry| retry.chunk),
+        Some(keys[0].chunk())
+    );
     for index in 1..super::DEFERRED_RETRY_CAPACITY {
-        let key = SubChunkKey::new(0, 100 + index as i32, -4, 100);
-        stream.requests.deferred_retries.push_back(key);
-        stream.requests.deferred_retry_set.insert(key);
+        let chunk = ChunkKey::new(0, 100 + index as i32, 100);
+        stream
+            .requests
+            .deferred_retries
+            .push_back(super::PendingSubChunkRequest::new(chunk, -4, 1, 0).unwrap());
     }
     stream.requests.queue.cancel_reservation(10);
     let normalization_before = stream.stats().normalization_errors;
@@ -501,14 +512,21 @@ fn explicit_transient_retry_preserves_older_deferred_fifo_when_outbound_reopens(
         super::PreparedSubChunkResult::Unavailable(SubChunkUnavailable::PlayerNotFound),
     );
 
-    let outbound_retry_y = stream
+    let outbound_retry = stream
         .requests
         .queue
         .ready_requests()
-        .map(|request| request.base_sub_chunk_y)
+        .map(|request| request.chunk)
         .next();
-    assert_eq!(outbound_retry_y, Some(keys[0].y));
-    assert_eq!(stream.requests.deferred_retries.back(), Some(&keys[1]));
+    assert_eq!(outbound_retry, Some(keys[0].chunk()));
+    assert_eq!(
+        stream
+            .requests
+            .deferred_retries
+            .back()
+            .map(|retry| retry.chunk),
+        Some(keys[1].chunk())
+    );
     assert_eq!(
         stream.requests.deferred_retries.len(),
         super::DEFERRED_RETRY_CAPACITY
@@ -522,8 +540,10 @@ fn explicit_transient_retry_preserves_older_deferred_fifo_when_outbound_reopens(
 #[test]
 fn late_success_cancels_queued_timeout_retry() {
     let started = Instant::now();
-    let (mut stream, keys, initial) = stream_with_unsent_sub_chunks(2);
-    acknowledge_request_sent(&mut stream, &initial, started);
+    let (mut stream, keys, initial) = stream_with_unsent_columns(2);
+    for request in &initial {
+        acknowledge_request_sent(&mut stream, request, started);
+    }
     for sequence in 0..super::OUTBOUND_REQUEST_CAPACITY - 1 {
         stream.requests.queue.reserve(sequence as u64 + 10);
     }
@@ -535,7 +555,10 @@ fn late_success_cancels_queued_timeout_retry() {
         apply_sub_chunk_result(&mut stream, *key, super::PreparedSubChunkResult::AllAir);
     }
 
-    assert!(stream.loaded_columns.contains(&keys[0].chunk()));
+    assert!(
+        keys.iter()
+            .all(|key| stream.loaded_columns.contains(&key.chunk()))
+    );
     assert!(keys.iter().all(|key| stream.known_air.contains(key)));
     assert_eq!(stream.pending_request_count(), 0);
     assert!(stream.requests.deferred_retries.is_empty());
@@ -551,23 +574,20 @@ fn eviction_purges_deadlines_retries_and_late_reply_state() {
     let started = Instant::now();
     let (mut stream, keys, initial) = stream_with_unsent_sub_chunks(3);
     acknowledge_request_sent(&mut stream, &initial, started);
-    for sequence in 0..super::OUTBOUND_REQUEST_CAPACITY - 2 {
-        stream.requests.queue.reserve(sequence as u64 + 10);
-    }
+    // A spent poll expires one height at a time, leaving one retry armed, one queued.
+    stream.poll_deadline = Some(started);
     stream.expire_sub_chunk_deadlines(started + super::SUB_CHUNK_RESPONSE_TIMEOUT);
-    assert_eq!(stream.pending_request_count(), 2);
-    assert_eq!(stream.requests.deferred_retries.len(), 1);
-    for sequence in 0..super::OUTBOUND_REQUEST_CAPACITY - 2 {
-        stream
-            .requests
-            .queue
-            .cancel_reservation(sequence as u64 + 10);
-    }
+    assert_eq!(stream.pending_request_count(), 1);
     let armed_retry = stream.pop_next_request().unwrap();
     acknowledge_request_sent(
         &mut stream,
         &armed_retry,
         started + super::SUB_CHUNK_RESPONSE_TIMEOUT,
+    );
+    stream.expire_sub_chunk_deadlines(started + super::SUB_CHUNK_RESPONSE_TIMEOUT);
+    let demand = stream.requests.demand(keys[2]).unwrap();
+    stream.requests.deferred_retries.push_back(
+        super::PendingSubChunkRequest::new(keys[2].chunk(), keys[2].y, 1, demand).unwrap(),
     );
     assert!(!stream.requests.deadlines.is_empty());
     assert_eq!(stream.pending_request_count(), 1);
@@ -580,7 +600,6 @@ fn eviction_purges_deadlines_retries_and_late_reply_state() {
     assert!(stream.requests.deadlines.is_empty());
     assert_eq!(stream.pending_request_count(), 0);
     assert!(stream.requests.deferred_retries.is_empty());
-    assert!(stream.requests.deferred_retry_set.is_empty());
     assert_eq!(stream.stats().awaiting_sub_chunk_responses, 0);
 
     let errors_before = stream.stats().normalization_errors;
@@ -594,8 +613,10 @@ fn eviction_purges_deadlines_retries_and_late_reply_state() {
 #[test]
 fn expired_deadlines_obey_capacity_without_loss_or_overflow() {
     let started = Instant::now();
-    let (mut stream, keys, initial) = stream_with_unsent_sub_chunks(3);
-    acknowledge_request_sent(&mut stream, &initial, started);
+    let (mut stream, keys, initial) = stream_with_unsent_columns(3);
+    for request in &initial {
+        acknowledge_request_sent(&mut stream, request, started);
+    }
     for sequence in 0..super::OUTBOUND_REQUEST_CAPACITY {
         stream.requests.queue.reserve(sequence as u64 + 10);
     }
@@ -604,11 +625,20 @@ fn expired_deadlines_obey_capacity_without_loss_or_overflow() {
         keys[0],
         super::PreparedSubChunkResult::Unavailable(SubChunkUnavailable::ChunkNotFound),
     );
-    assert_eq!(stream.requests.deferred_retries.front(), Some(&keys[0]));
+    assert_eq!(
+        stream
+            .requests
+            .deferred_retries
+            .front()
+            .map(|retry| retry.chunk),
+        Some(keys[0].chunk())
+    );
     for index in 1..super::DEFERRED_RETRY_CAPACITY {
-        let key = SubChunkKey::new(0, 100 + index as i32, -4, 100);
-        stream.requests.deferred_retries.push_back(key);
-        stream.requests.deferred_retry_set.insert(key);
+        let chunk = ChunkKey::new(0, 100 + index as i32, 100);
+        stream
+            .requests
+            .deferred_retries
+            .push_back(super::PendingSubChunkRequest::new(chunk, -4, 1, 0).unwrap());
     }
     let normalization_before = stream.stats().normalization_errors;
     let deadline = started + super::SUB_CHUNK_RESPONSE_TIMEOUT;
@@ -626,18 +656,25 @@ fn expired_deadlines_obey_capacity_without_loss_or_overflow() {
         stream.requests.queue.len(),
         super::OUTBOUND_REQUEST_CAPACITY
     );
-    let outbound_retry_y = stream
+    let outbound_retry = stream
         .requests
         .queue
         .ready_requests()
-        .map(|request| request.base_sub_chunk_y)
+        .map(|request| request.chunk)
         .next();
-    assert_eq!(outbound_retry_y, Some(keys[0].y));
+    assert_eq!(outbound_retry, Some(keys[0].chunk()));
     assert_eq!(
         stream.requests.deferred_retries.len(),
         super::DEFERRED_RETRY_CAPACITY
     );
-    assert_eq!(stream.requests.deferred_retries.back(), Some(&keys[1]));
+    assert_eq!(
+        stream
+            .requests
+            .deferred_retries
+            .back()
+            .map(|retry| retry.chunk),
+        Some(keys[1].chunk())
+    );
     assert_eq!(stream.requests.deadlines.len(), 1);
     assert!(stream.requests.deadlines.contains(&(deadline, keys[2])));
     assert_eq!(stream.outstanding_sub_chunk_count(), 3);
@@ -661,13 +698,10 @@ fn timeout_progress_stats_are_exact_and_deterministic() {
     assert_eq!(stats.sub_chunk_retries_scheduled, 2);
     assert_eq!(stats.sub_chunk_retry_exhaustions, 0);
 
-    let retries = [
-        stream.pop_next_request().unwrap(),
-        stream.pop_next_request().unwrap(),
-    ];
-    for retry in &retries {
-        acknowledge_request_sent(&mut stream, retry, first_deadline);
-    }
+    let retry = stream.pop_next_request().unwrap();
+    assert_eq!(retry.keys().collect::<Vec<_>>(), keys);
+    assert!(stream.pop_next_request().is_none());
+    acknowledge_request_sent(&mut stream, &retry, first_deadline);
     assert_eq!(stream.stats().awaiting_sub_chunk_responses, 2);
     apply_sub_chunk_result(&mut stream, keys[0], super::PreparedSubChunkResult::AllAir);
     assert_eq!(stream.stats().awaiting_sub_chunk_responses, 1);
