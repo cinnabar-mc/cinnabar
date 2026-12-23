@@ -46,7 +46,7 @@ use bevy::prelude::Vec3;
 use bevy::{
     ecs::system::SystemParam,
     log::info,
-    prelude::{Local, MessageWriter, Res, ResMut, Resource, Time},
+    prelude::{DetectChangesMut, Local, MessageWriter, Res, ResMut, Resource, Time},
     time::Real,
 };
 use chunk_pipeline::{CohortProgress, ViewCohortStatus, WorldStream, WorldStreamPoll};
@@ -543,7 +543,8 @@ pub(crate) fn reconcile_world_stream_before_physics(
             input_locks::apply_committed_input_locks(
                 clock.session_generation(),
                 locks,
-                &mut player_runtime.facts,
+                // Input locks drive movement, not the HUD; skip marking PlayerRuntime changed.
+                &mut player_runtime.bypass_change_detection().facts,
                 &mut local_physics,
                 &mut locomotion,
                 &mut look_smoother,
@@ -605,24 +606,24 @@ pub(crate) fn reconcile_world_stream_before_physics(
             ..
         } = control
         {
+            // Movement flags drive physics, not the HUD; skip marking PlayerRuntime changed.
+            let facts = &mut player_runtime.bypass_change_detection().facts;
             if replacement {
-                player_runtime
-                    .facts
-                    .clear_actor_movement_authority(clock.session_generation());
+                facts.clear_actor_movement_authority(clock.session_generation());
             }
-            let previous = player_runtime.facts.is_immobile();
-            player_runtime
-                .facts
-                .apply_local_movement_flags(clock.session_generation(), flags);
-            if previous != player_runtime.facts.is_immobile() {
+            let previous = facts.is_immobile();
+            facts.apply_local_movement_flags(clock.session_generation(), flags);
+            if previous != facts.is_immobile() {
                 info!(
-                    immobile = player_runtime.facts.is_immobile(),
+                    immobile = facts.is_immobile(),
                     tick, "server changed local player immobility"
                 );
             }
         }
         if let CommittedControlEvent::LocalMovementSpeed { modifiers, .. } = control {
+            // Movement modifiers drive physics, not the HUD; skip marking PlayerRuntime changed.
             player_runtime
+                .bypass_change_detection()
                 .facts
                 .apply_movement_modifiers(clock.session_generation(), modifiers);
         }
