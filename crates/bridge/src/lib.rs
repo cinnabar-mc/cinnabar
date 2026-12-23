@@ -107,15 +107,11 @@ pub fn core_endpoint_paths(socket_dir: &Path) -> [PathBuf; 2] {
     ]
 }
 
-/// Applies the bridge transport's platform-specific endpoint readiness rule.
+/// Whether the core serves its session endpoint in `directory`. Its control endpoint, when
+/// enabled, is up before that.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn bridge_endpoint_exists(directory: &Path) -> bool {
-    let endpoint = session_endpoint_path(directory);
-    if cfg!(windows) {
-        endpoint.is_file()
-    } else {
-        endpoint.exists()
-    }
+    endpoint::is_ready(&session_endpoint_path(directory))
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
