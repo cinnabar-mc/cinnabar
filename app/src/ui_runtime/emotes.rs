@@ -48,7 +48,7 @@ pub(crate) fn local_emote_identity(
     world: Option<&ClientWorld>,
 ) -> Option<EmoteIdentity> {
     let runtime_id = runtime.local_runtime_id(player)?;
-    let stream = world.and_then(|world| world.stream.as_ref());
+    let stream = world.and_then(|world| world.stream());
     let rig = stream.and_then(|stream| stream.authority().actor_rig(runtime_id));
     Some((
         runtime.session_id(),
@@ -104,10 +104,7 @@ pub(crate) fn drive_emote_input(mut input: EmoteInput) {
     };
     let mut owned = input.runtime.emotes().is_open();
     let runtime_id = input.runtime.local_runtime_id(&input.player);
-    let stream = input
-        .world
-        .as_deref()
-        .and_then(|world| world.stream.as_ref());
+    let stream = input.world.as_deref().and_then(|world| world.stream());
     let identity = local_emote_identity(&input.runtime, &input.player, input.world.as_deref());
     if identity != input.observed.identity {
         input.runtime.emotes_mut().close();

@@ -5,7 +5,7 @@ use mod_api::drawing::DrawingSession;
 
 /// A connection may remain live while a dimension transfer has no usable world.
 pub(super) fn world_active(world: Option<&crate::runtime::world::ClientWorld>) -> bool {
-    world.is_some_and(|world| world.stream.is_some() && !world.dimension_transfer.active())
+    world.is_some_and(|world| world.session.is_some() && !world.dimension_transfer_active())
 }
 
 /// Replaces availability from all current scene contributors under one native session fence.
@@ -35,7 +35,7 @@ pub(super) fn bind(hosts: &mut ModHosts, gameplay: &super::gameplay::GameplayCon
     let fence = gameplay
         .world
         .as_ref()
-        .and_then(|world| world.stream.as_ref())
+        .and_then(|world| world.stream())
         .map(|stream| {
             let authority = stream.authority();
             (authority.actor_session_id(), authority.current_dimension())

@@ -1,5 +1,5 @@
 use super::*;
-use crate::particles::drain_committed_particles;
+use crate::{particles::drain_committed_particles, runtime::world::ConnectionFacts};
 use bevy::{
     ecs::system::RunSystemOnce,
     prelude::{App, World},
@@ -7,7 +7,7 @@ use bevy::{
 use gameplay::movement::{MovementOutboxReconciliation, MovementSource};
 use protocol::BlobCacheStats;
 use resource_pack::PackAdmission;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 const SESSION: u64 = 7;
 
@@ -35,6 +35,25 @@ fn every_cause() -> [EndCause; 7] {
         failed(true),
         transferred(),
     ]
+}
+
+/// A server pack over the smallest compiled entity assets.
+fn entity_pack() -> Arc<assets::SessionEntityPack> {
+    static ENTITIES: LazyLock<Arc<assets::RuntimeEntityAssets>> = LazyLock::new(|| {
+        let (_pack, _, entities) = crate::tests::actor_rest_presentation::compiled_fixture(
+            "1.0",
+            1,
+            assets::ActorPoseMode::CompiledLiteral,
+        );
+        entities
+    });
+    Arc::new(assets::SessionEntityPack {
+        assets: Arc::clone(&ENTITIES),
+        textures: Arc::from([]),
+        bindings: Arc::from([]),
+        equipment: None,
+        material_report: None,
+    })
 }
 
 /// A played session holding a value in everything its end must clear.
@@ -76,28 +95,31 @@ fn live_session() -> App {
         .unwrap();
     let mut inbox = ParticleInbox::default();
     drain_committed_particles(&mut stream, &mut inbox);
-    let mut app = App::new();
-    app.insert_resource(ClientWorld {
-        stream: Some(stream),
-        pending_surface_spawn: Some([0, 0]),
-        level_identity: Some(42),
-        network_decode_errors: 5,
-        client_blob_cache_enabled: true,
-        client_blob_cache: BlobCacheStats {
+    let mut client_world = ClientWorld::with_stream(stream);
+    let session = client_world.session_mut();
+    session.pending_surface_spawn = Some([0, 0]);
+    session.level_identity = Some(42);
+    client_world.connection = ConnectionFacts {
+        decode_errors: 5,
+        blob_cache_enabled: true,
+        blob_cache: BlobCacheStats {
             hits: 9,
             ..BlobCacheStats::default()
         },
-        ..ClientWorld::default()
-    })
-    .insert_resource(packs)
-    .insert_resource(UiRuntimeResource(UiRuntime::new(SESSION)))
-    .insert_resource(player)
-    .insert_resource(movement)
-    .insert_resource(physics)
-    .insert_resource(inbox)
-    .init_resource::<FatalError>()
-    .init_resource::<LocalPlayerFrameCarrier>()
-    .init_resource::<InteractionOriginSnapshot>();
+        pack_entities: Some(entity_pack()),
+        ..ConnectionFacts::default()
+    };
+    let mut app = App::new();
+    app.insert_resource(client_world)
+        .insert_resource(packs)
+        .insert_resource(UiRuntimeResource(UiRuntime::new(SESSION)))
+        .insert_resource(player)
+        .insert_resource(movement)
+        .insert_resource(physics)
+        .insert_resource(inbox)
+        .init_resource::<FatalError>()
+        .init_resource::<LocalPlayerFrameCarrier>()
+        .init_resource::<InteractionOriginSnapshot>();
     app
 }
 
@@ -138,20 +160,26 @@ fn every_cause_clears_the_same_session_state() {
         let name = format!("{cause:?}");
         let mut app = live_session();
         let world = app.world_mut();
-        let mining = Arc::downgrade(&world.resource::<ClientWorld>().mining_filters);
-        let digger = Arc::downgrade(&world.resource::<ClientWorld>().digger_filters);
+        let client_world = world.resource::<ClientWorld>();
+        let session = client_world.session.as_ref().unwrap();
+        let mining = Arc::downgrade(&session.mining_filters);
+        let digger = Arc::downgrade(&session.digger_filters);
+        let pack = Arc::downgrade(client_world.connection.pack_entities.as_ref().unwrap());
         end(world, cause, SESSION + 1);
 
         let ended = world.resource::<ClientWorld>();
-        assert!(ended.stream.is_none(), "{name}");
-        assert_eq!(ended.level_identity, None, "{name}");
-        assert_eq!(ended.pending_surface_spawn, None, "{name}");
-        assert_eq!(ended.transfer_notice, None, "{name}");
-        assert_eq!(ended.network_decode_errors, 0, "{name}");
-        assert!(!ended.client_blob_cache_enabled, "{name}");
-        assert_eq!(ended.client_blob_cache, BlobCacheStats::default(), "{name}");
-        test_time::eventually("the ended session's tag programs released", || {
-            mining.upgrade().is_none() && digger.upgrade().is_none()
+        assert!(ended.session.is_none(), "{name}");
+        assert_eq!(ended.connection.transfer_notice, None, "{name}");
+        assert_eq!(ended.connection.decode_errors, 0, "{name}");
+        assert!(!ended.connection.blob_cache_enabled, "{name}");
+        assert_eq!(
+            ended.connection.blob_cache,
+            BlobCacheStats::default(),
+            "{name}"
+        );
+        assert!(ended.connection.pack_entities.is_none(), "{name}");
+        test_time::eventually("the ended session's tag programs and pack released", || {
+            mining.upgrade().is_none() && digger.upgrade().is_none() && pack.upgrade().is_none()
         });
         assert_eq!(world.resource::<FatalError>().0, None, "{name}");
         assert!(!admits_packs(world), "{name}");
@@ -173,6 +201,52 @@ fn every_cause_clears_the_same_session_state() {
         );
         assert_eq!(take_level_sounds(world), 0, "{name}");
     }
+}
+
+/// Ending hands back the whole world, forgets its connection and keeps what outlives both.
+#[test]
+fn ending_returns_the_whole_world_and_keeps_process_assets() {
+    let mut app = live_session();
+    let mut world = app.world_mut().resource_mut::<ClientWorld>();
+    let runtime_assets = Arc::clone(&world.runtime_assets);
+    let entity_assets = Arc::clone(&entity_pack().assets);
+    world.entity_assets = Some(Arc::clone(&entity_assets));
+    world.terrain_resource_identity = [7; 32];
+    world.connection.transfer_notice = Some(TransferNotice {
+        host: "next.example.net".to_owned(),
+        port: 19132,
+    });
+    let actors = world.stream().unwrap().authority().actor_session_id();
+
+    let ended = world.end_session().expect("the played world comes back");
+    assert_eq!(ended.stream.authority().actor_session_id(), actors);
+    assert_eq!(ended.level_identity, Some(42));
+    assert_eq!(ended.pending_surface_spawn, Some([0, 0]));
+
+    let ClientWorld {
+        runtime_assets: kept_runtime,
+        entity_assets: kept_entities,
+        terrain_resource_identity,
+        connection:
+            ConnectionFacts {
+                transfer_notice,
+                decode_errors,
+                blob_cache_enabled,
+                blob_cache,
+                pack_entities,
+            },
+        session,
+    } = &*world;
+    assert!(Arc::ptr_eq(kept_runtime, &runtime_assets));
+    assert!(Arc::ptr_eq(kept_entities.as_ref().unwrap(), &entity_assets));
+    assert_eq!(*terrain_resource_identity, [7; 32]);
+    assert_eq!(*transfer_notice, None);
+    assert_eq!(*decode_errors, 0);
+    assert!(!blob_cache_enabled);
+    assert_eq!(*blob_cache, BlobCacheStats::default());
+    assert!(pack_entities.is_none());
+    assert!(session.is_none());
+    assert!(world.end_session().is_none(), "a second end finds no world");
 }
 
 /// The browser returns to generation zero, which pack admission alone would treat as stale.
@@ -208,9 +282,13 @@ fn a_recorded_end_quiesces_the_player_and_keeps_the_world() {
             "{name}"
         );
         let ended = world.resource::<ClientWorld>();
-        assert_eq!(ended.transfer_notice.is_some(), transfer, "{name}");
-        assert_eq!(ended.network_decode_errors, 3, "{name}");
-        assert!(ended.stream.is_some(), "{name}");
+        assert_eq!(
+            ended.connection.transfer_notice.is_some(),
+            transfer,
+            "{name}"
+        );
+        assert_eq!(ended.connection.decode_errors, 3, "{name}");
+        assert!(ended.session.is_some(), "{name}");
         assert!(
             !world.resource::<MovementTicker>().physics_is_authorized(),
             "{name}"

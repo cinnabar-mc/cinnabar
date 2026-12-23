@@ -171,7 +171,7 @@ fn settings(world: &mut World) -> Settings {
     let actual_msaa = cameras.iter(world).next().map(Msaa::samples);
     let stream = world
         .get_resource::<crate::runtime::world::ClientWorld>()
-        .and_then(|client| client.stream.as_ref());
+        .and_then(|client| client.stream());
     let video = world
         .get_resource::<client_state::RuntimeSettings>()
         .map(|settings| &settings.user_settings_update().1.video);

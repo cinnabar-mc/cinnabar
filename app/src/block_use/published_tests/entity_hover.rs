@@ -90,7 +90,7 @@ fn entity_hover_actor_data_update_reports_the_same_actor_again() {
         let mut client = app
             .world_mut()
             .resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let stream = client.stream_mut().unwrap();
         let sequence = stream.committed_sequence() + 1;
         stream
             .submit(

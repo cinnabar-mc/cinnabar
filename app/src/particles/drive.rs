@@ -683,7 +683,7 @@ fn drive_particles(
     let _timer = profiler
         .as_deref()
         .map(|profiler| profiler.time(render_scene::RuntimeStage::Particles));
-    let Some(stream) = client_world.stream.as_mut() else {
+    let Some(stream) = client_world.stream_mut() else {
         if system.emitter_count() > 0 {
             system.clear();
         }

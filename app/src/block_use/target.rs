@@ -29,7 +29,7 @@ pub(super) fn observe_use_target(
     } else {
         creative_reach(input_mode)
     };
-    let stream = context.client_world.stream.as_ref()?;
+    let stream = context.client_world.stream()?;
     let ray = origin.outbound_ray()?;
     let pick = pick.filter(|pick| {
         pick.session_generation == ray.session_generation()

@@ -78,10 +78,7 @@ impl TerrainSampling {
         context: &GameplayContext<'_>,
         observation: Option<&mod_host::WorldObservation>,
     ) {
-        let stream = context
-            .world
-            .as_ref()
-            .and_then(|world| world.stream.as_ref());
+        let stream = context.world.as_ref().and_then(|world| world.stream());
         let (Some(observation), Some(stream), Some(registries)) =
             (observation, stream, context.collisions.as_ref())
         else {

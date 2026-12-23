@@ -84,7 +84,7 @@ fn fill(app: &App, slots: usize) {
 fn remove_actor(world: &mut World) {
     {
         let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let stream = client.stream_mut().unwrap();
         let sequence = stream.committed_sequence() + 1;
         stream
             .submit(
@@ -125,7 +125,7 @@ fn ordered_mouse_review_refused_air_press_expires_before_item_maintenance() {
         let mut client = app
             .world_mut()
             .resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let stream = client.stream_mut().unwrap();
         stream.predict_block([4, 2, 6], 0, stream.air_block_id());
     }
     fill(&app, 2);
@@ -393,7 +393,7 @@ fn ordered_mouse_review_overflow_drains_an_accepted_block_stop_before_neutral_re
         let mut client = app
             .world_mut()
             .resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let stream = client.stream_mut().unwrap();
         let records = assets::read_registry_for_protocol(
             assets::pinned_block_registry_bytes(),
             assets::active_content_registry_protocol(),
@@ -569,7 +569,7 @@ fn ordered_mouse_review_changed_world_cancels_a_frozen_block_pick() {
         let mut client = app
             .world_mut()
             .resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let stream = client.stream_mut().unwrap();
         stream.predict_block([4, 2, 6], 0, stream.air_block_id());
     }
     frame(&mut app);
@@ -605,8 +605,7 @@ fn ordered_mouse_review_changed_world_cancels_a_frozen_block_use() {
             .world_mut()
             .resource_mut::<crate::runtime::world::ClientWorld>();
         client
-            .stream
-            .as_mut()
+            .stream_mut()
             .unwrap()
             .predict_block([4, 2, 6], 0, stone);
     }
@@ -619,7 +618,7 @@ fn ordered_mouse_review_changed_world_cancels_a_frozen_block_use() {
         let mut client = app
             .world_mut()
             .resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let stream = client.stream_mut().unwrap();
         stream.predict_block([4, 2, 6], 0, stream.air_block_id());
     }
     frame(&mut app);

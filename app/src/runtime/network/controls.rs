@@ -23,7 +23,7 @@ pub(super) fn apply(
             unreachable!("bootstrap is applied before control routing")
         }
         NetworkControlEvent::SubChunkRequestSent { receipt, sent_at } => {
-            if let Some(stream) = client_world.stream.as_mut() {
+            if let Some(stream) = client_world.stream_mut() {
                 stream.acknowledge_sub_chunk_request_sent(&receipt, sent_at);
             }
             return None;
@@ -81,8 +81,8 @@ pub(super) fn apply(
             return None;
         }
         NetworkControlEvent::BlobCacheTelemetry { enabled, stats } => {
-            client_world.client_blob_cache_enabled = enabled;
-            client_world.client_blob_cache = stats;
+            client_world.connection.blob_cache_enabled = enabled;
+            client_world.connection.blob_cache = stats;
             return None;
         }
         NetworkControlEvent::Failed {

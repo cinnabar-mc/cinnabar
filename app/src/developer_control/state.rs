@@ -81,8 +81,7 @@ fn evaluate(world: &World, condition: &Condition) -> Result<Value, String> {
         Condition::ChunksLoaded { radius } => {
             let stream = world
                 .resource::<ClientWorld>()
-                .stream
-                .as_ref()
+                .stream()
                 .ok_or("no world yet")?;
             let radius = u16::try_from(*radius).unwrap_or(u16::MAX);
             let position = world.get_resource::<LocalViewPose>().map_or_else(
@@ -144,14 +143,14 @@ fn evaluate(world: &World, condition: &Condition) -> Result<Value, String> {
 }
 
 fn player_position(world: &World) -> Option<[f32; 3]> {
-    let stream = world.resource::<ClientWorld>().stream.as_ref()?;
+    let stream = world.resource::<ClientWorld>().stream()?;
     Some(stream.authority().resolved_server_position().position)
 }
 
 /// The local player's integer skin ID actor metadata, which `query.skin_id` reads, once the
 /// server has sent it.
 fn local_skin_id(world: &World) -> Option<i64> {
-    let stream = world.resource::<ClientWorld>().stream.as_ref()?;
+    let stream = world.resource::<ClientWorld>().stream()?;
     let key = protocol_ids::ActorDataKey::SkinID.wire_value();
     match stream.authority().local_actor()?.metadata.get(&key)? {
         protocol::ActorMetadataValue::Byte(value) => Some(i64::from(*value)),
@@ -181,7 +180,7 @@ fn screens(world: &World) -> Vec<String> {
 }
 
 fn actors(world: &World) -> Vec<Value> {
-    let Some(stream) = world.resource::<ClientWorld>().stream.as_ref() else {
+    let Some(stream) = world.resource::<ClientWorld>().stream() else {
         return Vec::new();
     };
     let eye = world
@@ -261,7 +260,7 @@ fn visible_parts<'a>(
 }
 
 fn player_motion(world: &World) -> Option<Value> {
-    let stream = world.get_resource::<ClientWorld>()?.stream.as_ref()?;
+    let stream = world.get_resource::<ClientWorld>()?.stream()?;
     let player = world.get_resource::<client_state::PlayerRuntime>()?;
     let physics = world.get_resource::<client_interaction::movement::LocalPhysicsController>()?;
     let authority = stream.authority();
@@ -310,9 +309,9 @@ fn player_motion(world: &World) -> Option<Value> {
         "jump_held": jump_held,
         "flying": player.facts.game_mode_capabilities().map(|abilities| abilities.flight.is_flying()),
         "dimension_transfer": world.get_resource::<ClientWorld>()
-            .map(|world| world.dimension_transfer.active()),
+            .map(|world| world.dimension_transfer_active()),
         "respawn_input_held": world.get_resource::<ClientWorld>()
-            .map(|world| world.respawn.input_held()),
+            .map(|world| world.respawn_holds_input()),
         "mount_unique_id": player.facts.mount_unique_id(),
         "java": {
             "walked": java.walked,
@@ -326,7 +325,7 @@ fn player_motion(world: &World) -> Option<Value> {
 
 pub(super) fn snapshot(world: &World) -> Value {
     let view = world.get_resource::<LocalViewPose>();
-    let stream = world.resource::<ClientWorld>().stream.as_ref();
+    let stream = world.resource::<ClientWorld>().stream();
     let health = world
         .get_resource::<UiRuntimeResource>()
         .and_then(|ui| ui.hud().health())

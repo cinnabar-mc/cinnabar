@@ -35,8 +35,7 @@ pub(super) fn hold_air_item(
         let mut client_world = world.resource_mut::<crate::runtime::world::ClientWorld>();
         assert!(
             client_world
-                .stream
-                .as_mut()
+                .stream_mut()
                 .unwrap()
                 .seed_item_registry(registry.clone())
         );
@@ -58,7 +57,7 @@ pub(super) fn hold_air_stack(
 ) -> (u64, i32) {
     let scope = {
         let client = world.resource::<crate::runtime::world::ClientWorld>();
-        let authority = client.stream.as_ref().unwrap().authority();
+        let authority = client.stream().unwrap().authority();
         (authority.actor_session_id(), authority.current_dimension())
     };
     world.resource_scope(|world, mut ui: Mut<UiRuntimeResource>| {

@@ -282,7 +282,7 @@ pub(crate) fn send_player_auth_inputs(
     let evidence_context = input
         .snapshot()
         .zip(local_frame.snapshot())
-        .zip(client_world.stream.as_ref())
+        .zip(client_world.stream())
         .map(|((input, frame), stream)| {
             let third_person = frame.perspective() != semantic_input::PerspectiveMode::FirstPerson;
             let camera_distance = frame.pose().translation.distance(frame.eye());
@@ -317,22 +317,22 @@ pub(crate) fn send_player_auth_inputs(
     }
     let session = movement.interaction_authority_identity().0;
     let use_selection = gameplay::mining::verified_selection(&player_runtime);
-    let use_animation = use_selection
-        .as_ref()
-        .zip(client_world.stream.as_ref())
-        .and_then(|(selected, stream)| {
-            gameplay::item_use::selection::progress_animation(
-                &player_runtime,
-                stream.authority(),
-                selected,
-            )
-        });
+    let use_animation =
+        use_selection
+            .as_ref()
+            .zip(client_world.stream())
+            .and_then(|(selected, stream)| {
+                gameplay::item_use::selection::progress_animation(
+                    &player_runtime,
+                    stream.authority(),
+                    selected,
+                )
+            });
     if let Some(runtime) = item_use.as_deref_mut() {
         runtime.synchronize(session.get());
     }
     let local_runtime_id = client_world
-        .stream
-        .as_ref()
+        .stream()
         .map(|stream| stream.local_player_runtime_id());
     let game_mode = player_runtime.facts.player_game_mode();
     let mut equipment = match player_runtime
@@ -471,7 +471,7 @@ pub(crate) fn update_visibility_diagnostics(
     if !diagnostics.enabled() {
         return;
     }
-    let witness_column = client_world.stream.as_ref().and_then(|stream| {
+    let witness_column = client_world.stream().and_then(|stream| {
         let eye = local_player.snapshot()?.eye();
         local_subject_column(stream.current_dimension(), eye)
     });
@@ -559,7 +559,7 @@ pub(crate) fn record_metrics(
     #[cfg(feature = "acceptance")]
     if publication_diagnostics_enabled(&acceptance)
         && let (Some(stream), Some(graphics)) = (
-            client_world.stream.as_ref(),
+            client_world.stream(),
             visibility_diagnostics.graphics_adapter(),
         )
         && let Some(player_column) =
@@ -677,8 +677,8 @@ pub(crate) fn record_metrics(
                 presentation,
                 player_column_presentation,
                 present_mode_proven: graphics.present_mode_proven,
-                client_blob_cache_enabled: client_world.client_blob_cache_enabled,
-                client_blob_cache: client_world.client_blob_cache,
+                client_blob_cache_enabled: client_world.connection.blob_cache_enabled,
+                client_blob_cache: client_world.connection.blob_cache,
             },
         ) {
             let mut stdout = diagnostics::console::stdout();
@@ -696,7 +696,7 @@ pub(crate) fn record_metrics(
             );
         }
     }
-    if client_world.stream.is_some() && visibility_snapshot.frame_generation != 0 {
+    if client_world.session.is_some() && visibility_snapshot.frame_generation != 0 {
         let cohort = render_metrics.frame_poll.cohort_progress;
         let count = |digest: Option<render_model::VisibilityKeyDigest>| {
             digest
@@ -723,7 +723,7 @@ pub(crate) fn record_metrics(
         let snapshot = visibility_snapshot;
         #[cfg(feature = "acceptance")]
         if biome_blend_diagnostics_enabled(&acceptance)
-            && let (Some(stream), Ok(camera)) = (client_world.stream.as_ref(), camera.single())
+            && let (Some(stream), Ok(camera)) = (client_world.stream(), camera.single())
             && camera.translation.is_finite()
         {
             let key = camera_sub_chunk_key(stream.current_dimension(), camera.translation);
@@ -789,7 +789,7 @@ pub(crate) fn record_metrics(
             );
         }
         if let (Some(stream), Some(graphics)) = (
-            client_world.stream.as_ref(),
+            client_world.stream(),
             visibility_diagnostics.graphics_adapter(),
         ) {
             let marker = world_publication_snapshot_marker(
@@ -825,7 +825,7 @@ pub(crate) fn record_metrics(
         |key| chunks.iter().any(|instance| instance.key() == key),
         |key| cache.visible.contains(&key),
     );
-    let stream_errors = client_world.stream.as_ref().map_or(0, |stream| {
+    let stream_errors = client_world.stream().map_or(0, |stream| {
         let stats = stream.stats();
         metrics.0.record_pipeline_snapshot(PipelineMetricsSnapshot {
             world_ready: {
@@ -885,11 +885,12 @@ pub(crate) fn record_metrics(
             .saturating_add(stats.normalization_errors)
     });
     let total_errors = client_world
-        .network_decode_errors
+        .connection
+        .decode_errors
         .saturating_add(stream_errors);
     if total_errors != sampling.reported_decode_errors {
         let (world_decode_errors, world_normalization_errors, normalization_reasons) =
-            client_world.stream.as_ref().map_or_else(
+            client_world.stream().map_or_else(
                 || (0, 0, Default::default()),
                 |stream| {
                     let stats = stream.stats();
@@ -903,7 +904,7 @@ pub(crate) fn record_metrics(
         let normalization_reason_total = normalization_reasons.total();
         eprintln!(
             "{ERROR_COUNTERS} network={} world_decode={} world_normalization={} reason_total={} reasons={normalization_reasons:?}",
-            client_world.network_decode_errors,
+            client_world.connection.decode_errors,
             world_decode_errors,
             world_normalization_errors,
             normalization_reason_total,

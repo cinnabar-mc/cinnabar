@@ -32,7 +32,7 @@ fn wheat_fixture(growth: u64, crops: &[[i32; 3]]) -> (World, client_session::Cap
         .sequential_id;
     {
         let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let stream = client.stream_mut().unwrap();
         let sequence = stream.committed_sequence() + 1;
         stream
             .submit(

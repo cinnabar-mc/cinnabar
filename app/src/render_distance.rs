@@ -25,8 +25,7 @@ pub(crate) fn apply_render_distance(
         .video
         .render_distance_chunks;
     let Some(requested) = world
-        .stream
-        .as_ref()
+        .stream()
         .filter(|_| ui.session_id() != 0)
         .map(chunk_pipeline::WorldStream::requested_radius)
     else {
@@ -35,7 +34,7 @@ pub(crate) fn apply_render_distance(
     };
     // Borrowed mutably only on a change, so the world is not marked changed every frame.
     if requested != Some(i32::from(radius))
-        && let Some(stream) = world.stream.as_mut()
+        && let Some(stream) = world.stream_mut()
     {
         stream.set_requested_radius(i32::from(radius));
     }

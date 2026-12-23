@@ -57,10 +57,7 @@ fn complete_sparse_startup(paused: bool, finish_glyphs: Option<fn(GlyphPublicati
     assert!(!stream.local_terrain_ready());
     assert!(stream.committed_view_cohort().is_none());
 
-    let mut client_world = ClientWorld {
-        stream: Some(stream),
-        ..ClientWorld::default()
-    };
+    let mut client_world = ClientWorld::with_stream(stream);
     let mut runtime = UiRuntime::new(7);
     let decode = finish_glyphs.map(|finish| {
         let (sheets, publication) = SessionGlyphSheets::pending();
@@ -104,16 +101,12 @@ fn complete_sparse_startup(paused: bool, finish_glyphs: Option<fn(GlyphPublicati
     let loading = ((!paused).then_some(LoadingStage::BuildingTerrain), false);
     assert_eq!(observe(&mut client_world, 1, true), loading);
 
-    client_world
-        .stream
-        .as_mut()
-        .unwrap()
-        .acknowledge_mesh_upload(
-            key,
-            identity.generation,
-            identity.dirty_since,
-            identity.dirty_since,
-        );
+    client_world.stream_mut().unwrap().acknowledge_mesh_upload(
+        key,
+        identity.generation,
+        identity.dirty_since,
+        identity.dirty_since,
+    );
     assert_eq!(observe(&mut client_world, 2, false), loading);
     assert_eq!(observe(&mut client_world, 3, true), loading);
     if let Some((finish, publication)) = decode {
@@ -209,16 +202,14 @@ fn release_local_terrain(
     });
     assert!(stream.dimension_transfer_ready(position));
     assert!(!stream.dimension_loading_columns_ready());
-    let mut client_world = ClientWorld {
-        stream: Some(stream),
-        ..ClientWorld::default()
-    };
+    let mut client_world = ClientWorld::with_stream(stream);
     let runtime = UiRuntime::new(7);
     let mut presentation =
         UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
     let (network, _receiver) =
         NetworkHandle::<PackApplication>::with_command_capacity(command_capacity);
-    client_world.dimension_transfer.begin(
+    let transfer = &mut client_world.session_mut().dimension_transfer;
+    transfer.begin(
         runtime.session_id(),
         sequence + 1,
         protocol::ChangeDimensionEvent {
@@ -231,15 +222,13 @@ fn release_local_terrain(
         true,
         Duration::ZERO,
     );
-    client_world.dimension_transfer.acknowledge(sequence + 1);
-    client_world
-        .dimension_transfer
+    transfer.acknowledge(sequence + 1);
+    transfer
         .queue_switch(Duration::ZERO, true, |packet| {
             network.send_dimension_packet(packet)
         })
         .unwrap();
-    client_world
-        .dimension_transfer
+    transfer
         .queue_switch(Duration::ZERO, true, |packet| {
             network.send_dimension_packet(packet)
         })
@@ -270,14 +259,13 @@ fn release_local_terrain(
             },
         );
         assert_eq!(
-            client_world.dimension_transfer.active(),
+            client_world.dimension_transfer_active(),
             frame_generation < if wait_for_actor_pipelines { 12 } else { 11 }
         );
         assert_eq!(
             presentation.loading_stage(),
             client_world
-                .dimension_transfer
-                .active()
+                .dimension_transfer_active()
                 .then_some(LoadingStage::ChangingDimension)
         );
     }

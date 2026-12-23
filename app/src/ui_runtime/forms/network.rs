@@ -74,7 +74,7 @@ pub(crate) fn flush_server_form_network(
         |actor| {
             world
                 .as_ref()
-                .and_then(|world| world.stream.as_ref())
+                .and_then(|world| world.stream())
                 .is_some_and(|stream| {
                     stream.authority().actor_lifetime(actor.runtime_id) == Some(actor)
                 })

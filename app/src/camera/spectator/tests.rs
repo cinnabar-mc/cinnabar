@@ -30,7 +30,7 @@ fn fixture(mode: protocol::PlayerGameMode) -> (World, Entity, SemanticInputRunti
 
 fn commit(world: &mut World, event: ActorEvent) {
     let mut client = world.resource_mut::<ClientWorld>();
-    let stream = client.stream.as_mut().unwrap();
+    let stream = client.stream_mut().unwrap();
     let sequence = stream.committed_sequence() + 1;
     stream.submit(sequence, WorldEvent::Actor(event)).unwrap();
     test_time::eventually("spectator test actor event", || {
@@ -192,8 +192,7 @@ fn a_sleeping_player_is_watched_along_their_bed() {
     let heading = 90.0;
     world
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .set_actor_bed_rotations(&[(TARGET, heading)]);
     frame(&mut world, &mut router, false, false);

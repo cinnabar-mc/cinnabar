@@ -125,8 +125,7 @@ fn progress_animation_keeps_explicit_none_and_custom_uncertainty() {
         assert!(
             app.world_mut()
                 .resource_mut::<crate::runtime::world::ClientWorld>()
-                .stream
-                .as_mut()
+                .stream_mut()
                 .unwrap()
                 .seed_item_registry(registry)
         );
@@ -136,7 +135,7 @@ fn progress_animation_keeps_explicit_none_and_custom_uncertainty() {
         assert_eq!(
             gameplay::item_use::selection::progress_animation(
                 player,
-                client.stream.as_ref().unwrap().authority(),
+                client.stream().unwrap().authority(),
                 &selected,
             ),
             expected

@@ -50,7 +50,7 @@ pub(crate) fn screen_readers_due(
         || runtime.mob_effect_screen().is_open()
         || world
             .as_deref()
-            .and_then(|world| world.stream.as_ref())
+            .and_then(|world| world.stream())
             .is_some_and(|stream| stream.authority().has_pending_sign_edit())
         || top_scene(&runtime, &player, menu.as_deref()) != Scene::Gameplay;
     let due = busy || *busy_before;

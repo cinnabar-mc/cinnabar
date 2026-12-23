@@ -32,7 +32,7 @@ impl DropSwing<'_> {
         ) else {
             return;
         };
-        let (Some(state), Some(stream)) = (movement.build_action_state(), &client_world.stream)
+        let (Some(state), Some(stream)) = (movement.build_action_state(), client_world.stream())
         else {
             return;
         };

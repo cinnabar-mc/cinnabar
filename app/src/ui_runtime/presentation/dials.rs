@@ -125,7 +125,7 @@ pub(crate) fn advance_dials(
         mut presentation,
         equipment,
     } = resources;
-    let local = client_world.stream.as_ref().and_then(|stream| {
+    let local = client_world.stream().and_then(|stream| {
         let authority = stream.authority();
         let actor = authority.actor(stream.local_player_runtime_id())?;
         let last_death = actor

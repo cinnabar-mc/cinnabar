@@ -169,13 +169,21 @@ mod tests {
         use bevy::prelude::*;
 
         let (release, wait) = crossbeam_channel::bounded(1);
-        let client_world = ClientWorld {
-            pending_digger_registry: Some(PendingRegistry::prepare(event(), move |_| {
+        let mut client_world =
+            ClientWorld::with_stream(chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
+                dimension: 0,
+                local_player_runtime_id: 1,
+                local_player_unique_id: 1,
+                player_position: [0.0; 3],
+                world_spawn_position: [0; 3],
+                air_network_id: 0,
+                block_network_ids_are_hashes: false,
+            }));
+        client_world.session_mut().pending_digger_registry =
+            Some(PendingRegistry::prepare(event(), move |_| {
                 let _ = wait.recv();
                 Arc::default()
-            })),
-            ..Default::default()
-        };
+            }));
         let mut app = App::new();
         app.insert_resource(client_world)
             .init_resource::<client_runtime::pack_admission::ResourcePackAdmissionState>()
@@ -195,12 +203,7 @@ mod tests {
             });
         app.update();
         release.send(()).unwrap();
-        assert!(
-            app.world()
-                .resource::<ClientWorld>()
-                .pending_digger_registry
-                .is_none()
-        );
+        assert!(app.world().resource::<ClientWorld>().session.is_none());
         assert_eq!(
             app.world()
                 .resource::<client_shell::ui_resources::UiRuntimeResource>()

@@ -7,7 +7,7 @@ const TARGET: [i32; 3] = [4, 2, 6];
 /// Reads the fixture block through the production collision view.
 fn target_block(world: &World) -> u32 {
     let client = world.resource::<crate::runtime::world::ClientWorld>();
-    let stream = client.stream.as_ref().unwrap();
+    let stream = client.stream().unwrap();
     sim::PaletteWorld::new(
         stream.collision_store(),
         world
@@ -165,7 +165,7 @@ fn ordered_mining_authoritative_replacement_cancels_a_refused_press() {
         let mut client = app
             .world_mut()
             .resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let stream = client.stream_mut().unwrap();
         let sequence = stream.committed_sequence() + 1;
         stream
             .submit(

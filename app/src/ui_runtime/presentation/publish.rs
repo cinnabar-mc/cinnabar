@@ -169,7 +169,7 @@ pub(crate) fn prepare_ui_runtime(
     // Every write below reports whether it changed anything, so an idle frame leaves the UI
     // runtime and presentation unchanged and publication may repeat the last frame.
     let mod_presentation = std::sync::Arc::clone(presentation.mod_ui().mod_presentation());
-    let annotations = roster::annotations(&mod_presentation, client_world.stream.as_ref());
+    let annotations = roster::annotations(&mod_presentation, client_world.stream());
     let now_millis = u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX);
     client_shell::ui_resources::update(&mut runtime, |runtime| {
         runtime.set_resource_pack_loading(
@@ -207,7 +207,10 @@ pub(crate) fn prepare_ui_runtime(
         }
     };
     client_shell::ui_resources::update(&mut runtime, |runtime| runtime.expire_hud(now_millis));
-    let restart = client_world.dimension_transfer.take_presentation_reset();
+    let restart = client_world
+        .session
+        .as_mut()
+        .is_some_and(|session| session.dimension_transfer.take_presentation_reset());
     // Startup readiness is not drawn: only the loading stage it settles reaches a frame.
     let loading_stage = presentation.loading_stage();
     // Loading writes only the startup-probe flag, and the input is extracted whenever it counts
@@ -251,7 +254,7 @@ pub(crate) fn prepare_ui_runtime(
     client_shell::ui_resources::update(&mut runtime, |runtime| {
         runtime.expire_gameplay_effects(now_millis)
     });
-    let stream = client_world.stream.as_ref();
+    let stream = client_world.stream();
     client_shell::ui_resources::update(&mut presentation, |presentation| {
         presentation.set_preview_cosmetics(&menu_skin.cosmetics)
     });
@@ -286,15 +289,17 @@ pub(crate) fn prepare_ui_runtime(
         presentation.set_preview_equipment_assets(
             client_world.entity_assets.clone(),
             client_world
+                .connection
                 .pack_entities
                 .as_ref()
                 .map(|pack| Arc::clone(&pack.assets)),
         ) | presentation.set_preview_pack_equipment(
             client_world
+                .connection
                 .pack_entities
                 .as_ref()
                 .and_then(|pack| pack.equipment.clone()),
-        ) | presentation.set_preview_player_layers(client_world.pack_entities.clone())
+        ) | presentation.set_preview_player_layers(client_world.connection.pack_entities.clone())
             | presentation.set_player_preview_custom_item_models(show_custom_item_models)
     });
     // The model wears the local player's armor and held item. Its dressing is drawn only with
@@ -319,8 +324,7 @@ pub(crate) fn prepare_ui_runtime(
                 },
                 |stack| {
                     client_world
-                        .stream
-                        .as_ref()?
+                        .stream()?
                         .authority()
                         .canonical_item_stack(stack)
                 },
@@ -337,8 +341,7 @@ pub(crate) fn prepare_ui_runtime(
         dressed_presentation.record([presentation.last_changed()], system_ticks.this_run());
     }
     let doll_state = client_world
-        .stream
-        .as_ref()
+        .stream()
         .and_then(|stream| observe_paper_doll(stream, &runtime, &player_runtime, &physics));
     client_shell::ui_resources::update(&mut presentation, |presentation| {
         presentation.observe_paper_doll(now_millis, doll_state)
@@ -382,8 +385,7 @@ pub(crate) fn prepare_ui_runtime(
         live.set_cosmetic_motion(hand_rig.cosmetic_motion());
         live.set_hud_glide(
             client_world
-                .stream
-                .as_ref()
+                .stream()
                 .and_then(|stream| stream.authority().local_player_ui().actor())
                 .and_then(|actor| {
                     client_presentation::presentation::actors::glide_rotation(
@@ -394,8 +396,7 @@ pub(crate) fn prepare_ui_runtime(
         );
         live.capture_hud_player_with_emote(
             client_world
-                .stream
-                .as_ref()
+                .stream()
                 .map(|stream| stream.authority().local_player_ui()),
             doll_state.is_some_and(|state| state.swimming),
             emote_preview,
@@ -449,27 +450,14 @@ pub(crate) fn prepare_ui_runtime(
             runtime.bypass_change_detection()
         },
         client_world
-            .stream
-            .as_ref()
+            .stream()
             .map(|stream| stream.authority().inventory_ui()),
-        |position| {
-            station_triggered(
-                client_world.stream.as_ref()?,
-                collisions.as_deref()?,
-                position,
-            )
-        },
-        |position| {
-            beacon_level(
-                client_world.stream.as_ref()?,
-                collisions.as_deref()?,
-                position,
-            )
-        },
+        |position| station_triggered(client_world.stream()?, collisions.as_deref()?, position),
+        |position| beacon_level(client_world.stream()?, collisions.as_deref()?, position),
         now_millis,
     );
     let icon_frames = ItemIconFrames(std::array::from_fn(|slot| {
-        client_world.stream.as_ref().and_then(|stream| {
+        client_world.stream().and_then(|stream| {
             item_use.inventory_animation_frame(
                 &player_runtime,
                 stream,
@@ -492,8 +480,7 @@ pub(crate) fn prepare_ui_runtime(
         runtime.bypass_change_detection(),
         presentation.bypass_change_detection(),
         client_world
-            .stream
-            .as_ref()
+            .stream()
             .map(|stream| stream.authority().inventory_ui()),
         hud_first_person,
         now_millis,
@@ -514,7 +501,7 @@ pub(crate) fn prepare_ui_runtime(
     let hotbar_cooldowns = cooldowns::hotbar_cooldowns(
         &player_runtime,
         &runtime,
-        client_world.stream.as_ref(),
+        client_world.stream(),
         &item_use,
         &melee,
         movement.completed_tick(),
@@ -533,22 +520,19 @@ pub(crate) fn prepare_ui_runtime(
         });
     let ambient_brightness =
         client_world
-            .stream
-            .as_ref()
+            .stream()
             .zip(camera)
             .and_then(|(stream, (transform, _))| {
                 stream.ambient_brightness_at(transform.translation.to_array())
             });
-    let in_world = client_world.stream.is_some();
+    let in_world = client_world.session.is_some();
     let dimension = client_world
-        .stream
-        .as_ref()
+        .stream()
         .map_or(0, |stream| stream.current_dimension());
     client_shell::ui_resources::update(&mut runtime, |runtime| {
         runtime.observe_locator_actors(dimension, |id| {
             client_world
-                .stream
-                .as_ref()?
+                .stream()?
                 .authority()
                 .actor_by_unique_id(id)?
                 .interpolated_position(actor_partial.0.clamp(0.0, 1.0))
@@ -614,7 +598,7 @@ pub(crate) fn prepare_ui_runtime(
     // Mod nametag rules decide each tag after native eligibility; with none, every tag is
     // native, and none draws while the HUD is hidden.
     let hud_hidden = !overlays.nametags;
-    let own_visibility = client_world.stream.as_ref().and_then(|stream| {
+    let own_visibility = client_world.stream().and_then(|stream| {
         let authority = stream.authority();
         let actor = authority.actor(authority.local_player_runtime_id())?;
         Some(mod_presentation.nametag_visibility(
@@ -623,7 +607,7 @@ pub(crate) fn prepare_ui_runtime(
         ))
     });
     // An annotation on the local player shows its own tag, as other annotated players' tags do.
-    let annotated_self = client_world.stream.as_ref().is_some_and(|stream| {
+    let annotated_self = client_world.stream().is_some_and(|stream| {
         mod_presentation
             .nametag(stream.authority().local_player_runtime_id(), true)
             .is_some()
@@ -635,8 +619,7 @@ pub(crate) fn prepare_ui_runtime(
     // Name tags draw outside the UI frame, so their bounds and anchors change no frame input.
     let nametag_presentation = presentation.bypass_change_detection();
     let nametags = client_world
-        .stream
-        .as_ref()
+        .stream()
         .filter(|_| {
             !hud_hidden || (!menu_visible && mod_presentation.shows_nametags_with_hidden_hud())
         })
@@ -729,7 +712,7 @@ pub(crate) fn prepare_ui_runtime(
         (projection.get_clip_from_view() * GlobalTransform::from(*transform).to_matrix().inverse())
             .to_cols_array()
     });
-    let actor_stream = client_world.stream.as_ref();
+    let actor_stream = client_world.stream();
     client_shell::ui_resources::update(&mut presentation, |presentation| {
         presentation
             .mod_ui_mut()
@@ -746,8 +729,7 @@ pub(crate) fn prepare_ui_runtime(
     let nametag_presentation = presentation.bypass_change_detection();
     nametag_presentation.set_nametag_local_actor(
         client_world
-            .stream
-            .as_ref()
+            .stream()
             .map(|stream| stream.authority().local_player_runtime_id()),
     );
     nametag_cache.recycle_anchors(nametag_presentation.set_nametag_anchors(nametags));
@@ -772,8 +754,7 @@ pub(crate) fn prepare_ui_runtime(
             | presentation.refresh_scoreboard_owner_names(
                 runtime.scoreboards(),
                 client_world
-                    .stream
-                    .as_ref()
+                    .stream()
                     .map(|stream| stream.authority().nametag_ui()),
             )
     });

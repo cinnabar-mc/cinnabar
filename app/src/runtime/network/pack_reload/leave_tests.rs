@@ -68,7 +68,7 @@ fn leaving_discards_the_servers_reload_in_flight() {
         app.update();
         app.world().resource::<PackReload>().progress().is_none()
     });
-    assert!(app.world().resource::<ClientWorld>().stream.is_none());
+    assert!(app.world().resource::<ClientWorld>().session.is_none());
     assert_eq!(
         app.world()
             .resource::<UiRuntimeResource>()

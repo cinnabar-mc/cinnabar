@@ -35,7 +35,7 @@ pub(crate) fn close_scenes_on_player_hurt(
     } = storage;
     let session = runtime.session_id();
     let generation = player_runtime.inventory.ledger().storage_generation();
-    let stream = world.as_deref().and_then(|world| world.stream.as_ref());
+    let stream = world.as_deref().and_then(|world| world.stream());
     let window_actor = stream.and_then(|stream| {
         stream
             .authority()

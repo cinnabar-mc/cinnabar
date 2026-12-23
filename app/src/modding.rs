@@ -555,7 +555,7 @@ fn begin_mod_frame(
         gameplay
             .world
             .as_ref()
-            .and_then(|world| world.stream.as_ref())
+            .and_then(|world| world.stream())
             .map_or(&disconnected, |stream| stream.authority().server_policy()),
     );
     if let Some(mut extension) = extension {

@@ -71,7 +71,7 @@ pub(crate) fn drive_inventory_audio(
     client_audio::audio::inventory::drive_inventory_audio(
         &mut player_runtime,
         client_audio::observations::WorldObservation {
-            stream: world.stream.as_ref(),
+            stream: world.stream(),
         },
         view.eye_translation(),
         engine,
@@ -96,7 +96,7 @@ pub(crate) fn ingest_audio_events(
         messages,
         cues,
         client_audio::observations::WorldObservation {
-            stream: world.stream.as_ref(),
+            stream: world.stream(),
         },
         collisions
             .as_deref()
@@ -122,7 +122,7 @@ pub(crate) fn drive_local_motion(
         .map(|profiler| profiler.time(RuntimeStage::Audio));
     client_audio::audio::systems::drive_local_motion(
         client_audio::observations::WorldObservation {
-            stream: world.stream.as_ref(),
+            stream: world.stream(),
         },
         collisions
             .as_deref()
@@ -153,7 +153,7 @@ pub(crate) fn drive_ambience(
     client_audio::audio::systems::ambience::drive_ambience(
         time,
         client_audio::observations::WorldObservation {
-            stream: world.stream.as_ref(),
+            stream: world.stream(),
         },
         collisions
             .as_deref()
@@ -185,7 +185,7 @@ pub(crate) fn drive_weather_and_particles(
     client_audio::audio::systems::drive_weather_and_particles(
         time,
         client_audio::observations::WorldObservation {
-            stream: world.stream.as_ref(),
+            stream: world.stream(),
         },
         collisions
             .as_deref()

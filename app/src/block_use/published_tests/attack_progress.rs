@@ -289,7 +289,7 @@ fn attack_progress_earlier_predicted_break_reaches_its_tick_while_a_new_press_wa
         .publish_player_game_mode(PlayerGameMode::Creative);
     {
         let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let stream = client.stream_mut().unwrap();
         let block = stream
             .collision_store()
             .sub_chunk_ref(world::SubChunkKey::new(0, 0, 0, 0))
@@ -482,8 +482,7 @@ fn assisted_attack_with_published_aim(piercing: bool) {
         item_use_tests::hold_air_item(&mut world, "fixture:piercing", 1, [].into());
         world
             .resource_mut::<crate::runtime::world::ClientWorld>()
-            .stream
-            .as_mut()
+            .stream_mut()
             .unwrap()
             .set_item_attack_timings(std::sync::Arc::new(
                 [(
@@ -558,7 +557,7 @@ fn assisted_attack_with_published_aim(piercing: bool) {
     let mut frame = AimAssistFrame::default();
     {
         let client = world.resource::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_ref().unwrap();
+        let stream = client.stream().unwrap();
         let registries = world.resource::<PhysicsCollisionRegistries>();
         let blocks = sim::PaletteWorld::new(
             stream.collision_store(),
@@ -604,8 +603,7 @@ fn assisted_attack_with_published_aim(piercing: bool) {
         .unwrap();
     let lifetime = world
         .resource::<crate::runtime::world::ClientWorld>()
-        .stream
-        .as_ref()
+        .stream()
         .unwrap()
         .authority()
         .actor_lifetime(100)
@@ -687,8 +685,7 @@ fn attack_progress_held_sweep_preserves_the_post_break_delay() {
             .publish_player_game_mode(PlayerGameMode::Creative);
         let block = world
             .resource::<crate::runtime::world::ClientWorld>()
-            .stream
-            .as_ref()
+            .stream()
             .unwrap()
             .collision_store()
             .sub_chunk_ref(world::SubChunkKey::new(0, 0, 0, 0))
@@ -734,8 +731,7 @@ fn attack_progress_held_sweep_preserves_the_post_break_delay() {
                 .world_mut()
                 .resource_mut::<crate::runtime::world::ClientWorld>();
             world
-                .stream
-                .as_mut()
+                .stream_mut()
                 .unwrap()
                 .predict_block([4, 2, 6], 0, block);
         }

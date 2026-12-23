@@ -116,7 +116,7 @@ fn fixture_with_skin(with_skin: bool) -> World {
         stream.advance_actor_interpolation_ticks(1);
     }
     let mut client = ClientWorld::new_with_entity_assets(assets, entities.clone());
-    client.stream = Some(stream);
+    client.set_stream(stream);
     let mut physics = client_interaction::movement::LocalPhysicsController::default();
     physics.reanchor_network_position(anchor, 0, true);
     let mut avatar = client_presentation::local_player::LocalAvatarPresentation::default();
@@ -234,7 +234,7 @@ fn assert_unaffected(world: &World, plain: &World, id: u64) {
 }
 
 fn native_pose(world: &World) -> (u64, Vec<actor_animation::BoneTransform>) {
-    let stream = world.resource::<ClientWorld>().stream.as_ref().unwrap();
+    let stream = world.resource::<ClientWorld>().stream().unwrap();
     let rig = stream.authority().actor_rig(1).unwrap();
     (rig.completed_tick, rig.current.to_vec())
 }
@@ -367,8 +367,7 @@ fn emotes_keep_vanilla_bones_with_java_enabled() {
                 let stream = world
                     .resource_mut::<ClientWorld>()
                     .into_inner()
-                    .stream
-                    .as_mut()
+                    .stream_mut()
                     .unwrap();
                 stream
                     .submit(
@@ -479,8 +478,7 @@ fn production_actor_preparation_preserves_same_frame_swing_admission() {
         };
         let before = world
             .resource::<ClientWorld>()
-            .stream
-            .as_ref()
+            .stream()
             .unwrap()
             .authority()
             .actor_rig(2)
@@ -502,7 +500,7 @@ fn production_actor_preparation_preserves_same_frame_swing_admission() {
             admitted,
             "the current committed tick must admit before publication at frame {index}"
         );
-        let stream = world.resource::<ClientWorld>().stream.as_ref().unwrap();
+        let stream = world.resource::<ClientWorld>().stream().unwrap();
         let local = stream.authority().actor_rig(1).unwrap();
         assert_eq!(
             local.java.swing, expected,

@@ -92,7 +92,8 @@ fn target(
     if context.focus.menu_visible || context.focus.ui_focused || context.fatal_error.0.is_some() {
         return None;
     }
-    let stream = context.world.stream.as_ref()?;
+    let session = context.world.session.as_ref()?;
+    let stream = &session.stream;
     let ray = context.origin.outbound_ray()?;
     if !ray_is_current(ray, SessionGeneration::new(context.ui.session_id()), stream)
         || player_runtime.facts.player_game_mode() == Some(protocol::PlayerGameMode::Spectator)
@@ -111,7 +112,7 @@ fn target(
     };
     let overlay_ids = stream.authority().decode_ids(stream.current_dimension());
     let picks = CachedPickWorld::new(
-        &context.world.block_rays,
+        &session.block_rays,
         stream,
         context.collisions.registry(stream.network_id_mode()),
         context.collisions.last_changed(),

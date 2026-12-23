@@ -267,7 +267,7 @@ pub(crate) fn drive_gameplay_touch_targets(
                 touch::INVENTORY => {
                     let authority = world
                         .as_deref()
-                        .and_then(|world| world.stream.as_ref())
+                        .and_then(|world| world.stream())
                         .map(|stream| stream.authority());
                     let _ = ui
                         .toggle_inventory(&mut player, authority.map(|world| world.inventory_ui()));

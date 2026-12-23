@@ -14,24 +14,27 @@ pub(crate) fn advance_dimension_transfer(
         bevy::prelude::ResMut<client_shell::menu::MenuRuntime>,
     >,
 ) {
-    let session = client_world
-        .stream
-        .as_ref()
-        .map(|_| clock.session_generation());
-    client_world.dimension_transfer.synchronize_session(session);
-    client_world.respawn.synchronize_session(session);
-    let transferring = client_world.dimension_transfer.active();
-    if let Some(stream) = client_world.stream.as_mut() {
-        let priority = transferring.then(|| stream.resolved_server_position().position);
-        stream.set_dimension_transfer_priority(priority);
-    }
+    let Some(super::WorldSession {
+        stream,
+        dimension_transfer,
+        respawn,
+        ..
+    }) = client_world.session.as_mut()
+    else {
+        return;
+    };
+    let session = Some(clock.session_generation());
+    dimension_transfer.synchronize_session(session);
+    respawn.synchronize_session(session);
+    let transferring = dimension_transfer.active();
+    let priority = transferring.then(|| stream.resolved_server_position().position);
+    stream.set_dimension_transfer_priority(priority);
     #[cfg(not(target_arch = "wasm32"))]
     if transferring && let Some(menu) = menu.as_deref_mut() {
         menu.set_visible(false);
     }
     if bevy::log::tracing::enabled!(bevy::log::Level::DEBUG)
-        && client_world.dimension_transfer.log_wait_due(time.elapsed())
-        && let Some(stream) = &client_world.stream
+        && dimension_transfer.log_wait_due(time.elapsed())
     {
         bevy::log::debug!(
             position = ?stream.resolved_server_position().position,
@@ -44,25 +47,19 @@ pub(crate) fn advance_dimension_transfer(
             "dimension loading wait"
         );
     }
-    let destination_ready = transferring
-        && client_world.stream.as_ref().is_some_and(|stream| {
-            stream.dimension_transfer_ready(stream.resolved_server_position().position)
-        });
+    let destination_ready =
+        transferring && stream.dimension_transfer_ready(stream.resolved_server_position().position);
     if let Err(error) =
-        client_world
-            .dimension_transfer
-            .queue_switch(time.elapsed(), destination_ready, |packet| {
-                network.send_dimension_packet(packet)
-            })
+        dimension_transfer.queue_switch(time.elapsed(), destination_ready, |packet| {
+            network.send_dimension_packet(packet)
+        })
     {
         if error.is_closed() {
             super::record_fatal_error(&mut fatal_error.0, format!("dimension transfer: {error}"));
         }
         return;
     }
-    if let Err(error) = client_world
-        .respawn
-        .queue_completion(|packet| network.send_dimension_packet(packet))
+    if let Err(error) = respawn.queue_completion(|packet| network.send_dimension_packet(packet))
         && error.is_closed()
     {
         super::record_fatal_error(&mut fatal_error.0, format!("respawn completion: {error}"));

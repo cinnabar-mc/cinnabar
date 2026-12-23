@@ -34,7 +34,7 @@ fn observation<'a>(
     renders_game: bool,
 ) -> ViewmodelWorld<'a> {
     ViewmodelWorld {
-        stream: world.stream.as_ref(),
+        stream: world.stream(),
         entity_assets: world.entity_assets.as_ref(),
         runtime_assets: &world.runtime_assets,
         block_registry_hash: assets::pinned_world_provenance().block_registry_sha256,

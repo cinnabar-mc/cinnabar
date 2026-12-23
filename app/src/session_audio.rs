@@ -17,8 +17,7 @@ pub(crate) fn drain_sequenced_audio_into_session(
     #[cfg(feature = "acceptance")]
     if let Some(wire) = wire.as_mut() {
         let stream_id = client_world
-            .stream
-            .as_ref()
+            .stream()
             .map(|stream| stream.authority().actor_session_id());
         wire.bind(stream_id);
         if let Some(stream_id) = stream_id {
@@ -35,7 +34,7 @@ pub(crate) fn drain_sequenced_audio_into_session(
         messages,
         client_audio::observations::SessionObservation(clock.session_generation()),
         client_audio::observations::WorldObservation {
-            stream: client_world.stream.as_ref(),
+            stream: client_world.stream(),
         },
         catalog,
         session,

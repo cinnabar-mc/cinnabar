@@ -55,7 +55,7 @@ fn hold_join_loading(
     session: Res<SessionController>,
     mut join: Local<JoinLoading>,
 ) {
-    join.observe(world.stream.is_none() && session.status().connecting);
+    join.observe(world.session.is_none() && session.status().connecting);
 }
 
 #[cfg(test)]

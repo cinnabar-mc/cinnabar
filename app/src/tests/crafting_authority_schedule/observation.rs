@@ -70,8 +70,7 @@ fn actual_control_and_committed_drain_execute_transfer_fence_with_valid_old_fron
     let old_frontier = app
         .world()
         .resource::<ClientWorld>()
-        .stream
-        .as_ref()
+        .stream()
         .unwrap()
         .inventory_committed_through();
     assert!(old_frontier.is_some());
@@ -111,9 +110,9 @@ fn actual_control_and_committed_drain_execute_transfer_fence_with_valid_old_fron
     );
     schedule.run(app.world_mut());
     let world = app.world().resource::<ClientWorld>();
-    assert!(world.transfer_notice.is_some());
+    assert!(world.connection.transfer_notice.is_some());
     assert_eq!(
-        world.stream.as_ref().unwrap().inventory_committed_through(),
+        world.stream().unwrap().inventory_committed_through(),
         old_frontier
     );
     assert_eq!(

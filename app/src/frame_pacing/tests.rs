@@ -20,8 +20,8 @@ type Session = (Option<u32>, bool);
 
 /// Supplies an empty diagnostic world without carriers, networking or server fixtures.
 pub(crate) fn playing_world() -> crate::runtime::world::ClientWorld {
-    crate::runtime::world::ClientWorld {
-        stream: Some(chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
+    crate::runtime::world::ClientWorld::with_stream(chunk_pipeline::WorldStream::new(
+        protocol::WorldBootstrap {
             dimension: 0,
             local_player_runtime_id: 1,
             local_player_unique_id: 1,
@@ -29,9 +29,8 @@ pub(crate) fn playing_world() -> crate::runtime::world::ClientWorld {
             world_spawn_position: [0; 3],
             air_network_id: 0,
             block_network_ids_are_hashes: false,
-        })),
-        ..Default::default()
-    }
+        },
+    ))
 }
 
 fn pacing_app(session: Session, limit: FrameRateLimit) -> (App, Entity) {

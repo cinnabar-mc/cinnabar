@@ -266,7 +266,7 @@ impl SessionResources<'_> {
         let generation = controller.next_generation();
         if let (Some(far), Some(stream)) = (
             self.far_terrain.as_mut(),
-            self.state.client_world.stream.as_mut(),
+            self.state.client_world.stream_mut(),
         ) {
             let _section = leave.section("far_terrain");
             let _span = bevy::log::info_span!("session.retire_far_terrain").entered();
@@ -377,7 +377,7 @@ fn drive_intents(
         leave.menu_ready();
         return;
     }
-    if menu.is_connecting() && session.state.client_world.stream.is_some() {
+    if menu.is_connecting() && session.state.client_world.session.is_some() {
         session.controller.slot.enter_world();
         menu.show_world();
     }
@@ -427,7 +427,7 @@ pub(crate) fn follow_server_transfer(
     client_blob_cache: Res<BlobCache>,
     mut session: SessionResources,
 ) {
-    let Some(notice) = session.state.client_world.transfer_notice.take() else {
+    let Some(notice) = session.state.client_world.connection.transfer_notice.take() else {
         return;
     };
     follow_transfer(&mut menu, &client_blob_cache, &mut session, notice);

@@ -135,8 +135,7 @@ fn a_same_frame_slot_change_ends_the_attack_veto() {
             world.resource::<client_state::PlayerRuntime>(),
             world
                 .resource::<crate::runtime::world::ClientWorld>()
-                .stream
-                .as_ref()
+                .stream()
                 .map(|stream| stream.authority()),
         );
     assert!(!vetoed, "the slot change kept the old item's attack veto");

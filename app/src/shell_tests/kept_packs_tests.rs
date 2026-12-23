@@ -122,13 +122,11 @@ fn session_app<M>(
 fn a_failed_transfer_keeps_the_server_packs_for_a_rejoin() {
     let root = tempfile::tempdir().unwrap();
     let kept = kept_stacks();
-    let client_world = ClientWorld {
-        transfer_notice: Some(TransferNotice {
-            host: "transfer.example.net".to_owned(),
-            port: 19132,
-        }),
-        ..ClientWorld::default()
-    };
+    let mut client_world = ClientWorld::default();
+    client_world.connection.transfer_notice = Some(TransferNotice {
+        host: "transfer.example.net".to_owned(),
+        port: 19132,
+    });
     run_session(
         root.path(),
         kept,

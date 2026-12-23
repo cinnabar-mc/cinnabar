@@ -26,7 +26,7 @@ pub(super) fn bridge_fixture(
     let (mut world, captured) = floor_fixture(eye, rotation);
     {
         let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let stream = client.stream_mut().unwrap();
         let air = stream.air_block_id();
         stream
             .submit(
@@ -211,11 +211,11 @@ fn a_locked_line_uses_its_bounded_segment() {
     let (mut world, _) = floor_fixture(eye, rotation);
     let air = {
         let client = world.resource::<crate::runtime::world::ClientWorld>();
-        client.stream.as_ref().unwrap().air_block_id()
+        client.stream().unwrap().air_block_id()
     };
     {
         let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let stream = client.stream_mut().unwrap();
         let updates = (3..=5)
             .flat_map(|x| (6..=9).map(move |z| [x, 0, z]))
             .filter(|position| *position != [4, 0, 6])
@@ -276,7 +276,7 @@ pub(super) fn update_state(
     .unwrap()
     .sequential_id;
     let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-    let stream = client.stream.as_mut().unwrap();
+    let stream = client.stream_mut().unwrap();
     let sequence = stream.committed_sequence() + 1;
     stream
         .submit(
@@ -441,7 +441,7 @@ fn a_saved_miss_keeps_its_segment_when_the_current_reach_grows() {
     update(&mut world, [4, 2, 4], "minecraft:stone");
     {
         let client = world.resource::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_ref().unwrap();
+        let stream = client.stream().unwrap();
         let collisions = world.resource::<PhysicsCollisionRegistries>();
         let palette = PaletteWorld::new(
             stream.collision_store(),
@@ -486,7 +486,7 @@ fn buffered_picks_and_refresh_keep_server_overlay_geometry() {
     );
     {
         let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let stream = client.stream_mut().unwrap();
         let sequence = stream.committed_sequence();
         stream
             .submit(

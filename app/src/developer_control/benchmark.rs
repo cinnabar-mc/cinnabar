@@ -55,7 +55,7 @@ pub(super) fn snapshot(world: &mut World) -> Result<Value, String> {
         });
     let distance = world
         .get_resource::<crate::runtime::world::ClientWorld>()
-        .and_then(|client| client.stream.as_ref())
+        .and_then(|client| client.stream())
         .map(|stream| stream.render_distance_blocks());
     Ok(json!({
         "app": {"name": "cinnabar", "version": env!("CARGO_PKG_VERSION"), "commit": diagnostics::session::COMMIT},

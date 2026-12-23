@@ -16,7 +16,7 @@ pub(super) struct Frame<'w, 's> {
 impl Frame<'_, '_> {
     /// Returns only actor incarnations admitted in the current native dimension type.
     pub fn current(&self, key: mod_render::retained::EntityKey) -> bool {
-        self.world.stream.as_ref().is_some_and(|stream| {
+        self.world.stream().is_some_and(|stream| {
             let authority = stream.authority();
             key.session == authority.actor_session_id()
                 && key.dimension == authority.current_dimension()
@@ -30,9 +30,8 @@ impl Frame<'_, '_> {
     pub fn context(&self, epoch: u64) -> Option<mod_host::presentation::Context> {
         let authority = self
             .world
-            .stream
-            .as_ref()
-            .filter(|_| !self.world.dimension_transfer.active())?
+            .stream()
+            .filter(|_| !self.world.dimension_transfer_active())?
             .authority();
         let candidates = self
             .cameras
@@ -106,9 +105,8 @@ pub(super) fn present(
         return;
     };
     let Some(_) = world
-        .stream
-        .as_ref()
-        .filter(|_| !world.dimension_transfer.active())
+        .stream()
+        .filter(|_| !world.dimension_transfer_active())
     else {
         if scene
             .bypass_change_detection()

@@ -72,6 +72,7 @@ fn lobby_join_setup_bench() {
         measure_setup(&mut world, trial, "initial");
         world
             .resource_mut::<crate::runtime::world::ClientWorld>()
+            .session_mut()
             .session_items = Some(Arc::new(
             client_presentation::session_assets::SessionItems {
                 components: Arc::default(),
@@ -94,6 +95,7 @@ fn prepare_artwork(world: &mut World, trial: usize) {
         .clone();
     let pack = world
         .resource::<crate::runtime::world::ClientWorld>()
+        .connection
         .pack_entities
         .clone()
         .expect("benchmark session pack");
@@ -122,6 +124,7 @@ fn prepare_artwork(world: &mut World, trial: usize) {
     .unwrap();
     world
         .resource_mut::<crate::runtime::world::ClientWorld>()
+        .session_mut()
         .prepared_actor_artwork = Some(prepared);
 }
 

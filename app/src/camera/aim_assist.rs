@@ -56,7 +56,7 @@ pub(crate) fn publish_assisted_interaction(
     mut activation: Local<AimActivation>,
     mut movement: ResMut<client_interaction::movement::MovementTicker>,
 ) {
-    let identity = context.world.stream.as_ref().map(|stream| {
+    let identity = context.world.stream().map(|stream| {
         (
             context.clock.session_generation(),
             stream.current_dimension(),
@@ -74,7 +74,7 @@ pub(crate) fn publish_assisted_interaction(
             "skipped unknown aim-assist presets"
         );
     }
-    let Some(stream) = context.world.stream.as_ref() else {
+    let Some(stream) = context.world.stream() else {
         return;
     };
     activation.publish(

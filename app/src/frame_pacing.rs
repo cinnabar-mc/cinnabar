@@ -42,7 +42,7 @@ impl FramePacingEnvironment<'_> {
             || (self
                 .world
                 .as_ref()
-                .is_some_and(|world| world.stream.is_some())
+                .is_some_and(|world| world.session.is_some())
                 && self
                     .ui
                     .as_ref()

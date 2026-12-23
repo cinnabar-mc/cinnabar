@@ -76,8 +76,7 @@ fn a_rotation_only_move_keeps_the_published_interaction_ray() {
         let actor_session_id = app
             .world()
             .resource::<ClientWorld>()
-            .stream
-            .as_ref()
+            .stream()
             .unwrap()
             .authority()
             .actor_session_id();
@@ -122,7 +121,7 @@ fn a_rotation_only_move_keeps_the_published_interaction_ray() {
             assert!(crate::interaction_authority::ray_is_current(
                 current.outbound_ray().unwrap(),
                 SessionGeneration::new(1),
-                client_world.stream.as_ref().unwrap(),
+                client_world.stream().unwrap(),
             ));
         } else {
             assert!(current.outbound_ray().is_none(), "{mode:?}");

@@ -66,6 +66,10 @@ on both hosts, names an `EndCause` and runs the teardown in `app/src/game_sessio
 network reports quiesces the player first and keeps the world until the host releases it later in
 the frame.
 
+`ClientWorld::end_session` drops the `ConnectionFacts` and hands back the `WorldSession`, which owns
+every value derived from one server world, for release off the frame. It destructures `ClientWorld`
+exhaustively, so a new field does not compile until its lifetime is chosen.
+
 ## Enforcement
 
 The architecture policy rejects direct, aliased, target-specific and transitive

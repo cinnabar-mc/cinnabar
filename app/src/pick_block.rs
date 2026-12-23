@@ -89,7 +89,7 @@ fn observe(
     ) else {
         return None;
     };
-    if let (Some(stream), Some(ray)) = (context.client_world.stream.as_ref(), origin.outbound_ray())
+    if let (Some(stream), Some(ray)) = (context.client_world.stream(), origin.outbound_ray())
         && let Some(unique_id) = gameplay::melee::actor_pick_unique_id(
             stream.authority(),
             ray.origin().to_array(),

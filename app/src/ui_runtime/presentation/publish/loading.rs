@@ -42,38 +42,34 @@ pub(super) fn prepare_loading(
         );
     }
     // A menu over a joined world covers loading without holding it up: the server waits for its end.
-    let covered = observation.menu_visible && !client_world.dimension_transfer.active();
-    if covered && client_world.stream.is_none() {
+    let covered = observation.menu_visible && !client_world.dimension_transfer_active();
+    if covered && client_world.session.is_none() {
         presentation.set_loading_stage(None);
         diagnostics.set_startup_probe_enabled(false);
         return;
     }
-    let (connected, stream_work_drained) =
-        client_world
-            .stream
-            .as_ref()
-            .map_or((false, false), |stream| {
-                let stats = stream.stats();
-                let drained = stats.queued_decode_jobs == 0
-                    && stats.in_flight_decode_jobs == 0
-                    && stats.pending_light_jobs == 0
-                    && stats.in_flight_light_jobs == 0
-                    && stats.pending_mesh_jobs == 0
-                    && stats.in_flight_mesh_jobs == 0
-                    && stats.pending_retry_requests == 0
-                    && stats.awaiting_sub_chunk_responses == 0
-                    && stats.admitted_world_events == 0
-                    && stats.admitted_heavy_events == 0
-                    && stream.pending_request_work_count() == 0
-                    && stream.outstanding_sub_chunk_count() == 0
-                    && stream.pending_mesh_change_count() == 0
-                    && stream.unacknowledged_mesh_count() == 0;
-                (true, drained)
-            });
+    let (connected, stream_work_drained) = client_world.stream().map_or((false, false), |stream| {
+        let stats = stream.stats();
+        let drained = stats.queued_decode_jobs == 0
+            && stats.in_flight_decode_jobs == 0
+            && stats.pending_light_jobs == 0
+            && stats.in_flight_light_jobs == 0
+            && stats.pending_mesh_jobs == 0
+            && stats.in_flight_mesh_jobs == 0
+            && stats.pending_retry_requests == 0
+            && stats.awaiting_sub_chunk_responses == 0
+            && stats.admitted_world_events == 0
+            && stats.admitted_heavy_events == 0
+            && stream.pending_request_work_count() == 0
+            && stream.outstanding_sub_chunk_count() == 0
+            && stream.pending_mesh_change_count() == 0
+            && stream.unacknowledged_mesh_count() == 0;
+        (true, drained)
+    });
     let loading = presentation.startup_mut().probe_enabled(connected);
-    let transferring = client_world.dimension_transfer.active();
+    let transferring = client_world.dimension_transfer_active();
     let local_terrain_ready = loading
-        && client_world.stream.as_ref().is_some_and(|stream| {
+        && client_world.stream().is_some_and(|stream| {
             if transferring {
                 stream.dimension_transfer_presentable(stream.resolved_server_position().position)
             } else {
@@ -102,8 +98,7 @@ pub(super) fn prepare_loading(
                     || {
                         loading
                             && client_world
-                                .stream
-                                .as_ref()
+                                .stream()
                                 .is_some_and(chunk_pipeline::WorldStream::startup_view_complete)
                     },
                     |status| status.target_is_complete(),
@@ -121,8 +116,11 @@ pub(super) fn prepare_loading(
                 }
             } || !observation.pipelines_ready
                 || !runtime.entry_glyphs_ready()
-                || client_world.dimension_transfer.waiting_for_switch()
-                || (client_world.dimension_transfer.active() && !local_terrain_ready),
+                || client_world
+                    .session
+                    .as_ref()
+                    .is_some_and(|session| session.dimension_transfer.waiting_for_switch())
+                || (client_world.dimension_transfer_active() && !local_terrain_ready),
         },
         u64::try_from(observation.now.as_millis()).unwrap_or(u64::MAX),
     );
@@ -130,24 +128,19 @@ pub(super) fn prepare_loading(
         eprintln!("{milestone}");
     }
     // Spawn-first ordering outlives release only until the local columns have terrain.
-    if released && let Some(stream) = client_world.stream.as_mut() {
+    if released && let Some(stream) = client_world.stream_mut() {
         stream.finish_startup_priority();
     }
     if released && !presentation.startup_mut().completion_queued() {
-        let transfer_finished = if client_world.dimension_transfer.active() {
-            match client_world
+        let transfer_finished = client_world.session.as_mut().is_none_or(|session| {
+            session
                 .dimension_transfer
                 .finish_presentation(|packet| network.send_dimension_packet(packet))
-            {
-                Ok(queued) => queued,
-                Err(error) => {
+                .unwrap_or_else(|error| {
                     record_transfer_send_error(fatal_error, error);
                     false
-                }
-            }
-        } else {
-            true
-        };
+                })
+        });
         // An early transfer still owes the session its one-shot initialization.
         // Keep completion pending if either readiness command needs queue capacity.
         if transfer_finished && network.finish_loading() {
@@ -156,7 +149,7 @@ pub(super) fn prepare_loading(
     }
     if released
         && presentation.startup_mut().completion_queued()
-        && !client_world.dimension_transfer.active()
+        && !client_world.dimension_transfer_active()
     {
         bridge::join_profile::JoinProfile::current().ready_for_presentation();
     }
@@ -165,9 +158,9 @@ pub(super) fn prepare_loading(
         None
     } else if !connected {
         Some(LoadingStage::Connecting)
-    } else if released && !client_world.dimension_transfer.active() {
+    } else if released && !client_world.dimension_transfer_active() {
         None
-    } else if client_world.dimension_transfer.active() {
+    } else if client_world.dimension_transfer_active() {
         Some(LoadingStage::ChangingDimension)
     } else {
         Some(LoadingStage::BuildingTerrain)

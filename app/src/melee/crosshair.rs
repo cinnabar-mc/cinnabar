@@ -85,7 +85,7 @@ impl Frame {
             pick_frame: capture_identity(context),
             ..Default::default()
         });
-        if let Some(stream) = context.client_world.stream.as_ref() {
+        if let Some(stream) = context.client_world.stream() {
             self.publish_actors(stream, trace);
         } else {
             self.actors.clear();
@@ -328,7 +328,7 @@ fn resolve_frame(
     ),
 ) -> Option<(ResolvedTarget, Option<sim::WorldCollisionIdentity>)> {
     let ray = frame.origin.outbound_ray()?;
-    let stream = context.client_world.stream.as_ref()?;
+    let stream = context.client_world.stream()?;
     if !ray_is_current(ray, SessionGeneration::new(context.ui.session_id()), stream) {
         return None;
     }

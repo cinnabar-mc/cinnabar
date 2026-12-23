@@ -43,7 +43,7 @@ pub(crate) fn world_identity_current(
     collisions: &PhysicsCollisionRegistries,
     identity: &sim::WorldCollisionIdentity,
 ) -> bool {
-    client_world.stream.as_ref().is_some_and(|stream| {
+    client_world.stream().is_some_and(|stream| {
         collisions.registry(stream.network_id_mode()).identity() == identity.registry
             && identity.chunks.iter().all(|revision| {
                 stream.collision_store().collision_revision(revision.chunk) == Some(*revision)
@@ -222,7 +222,8 @@ fn observe_block_ray_with(
         position_authority_generation,
     ) = input;
     let ray = origin.outbound_ray().ok_or(BlockRayUnavailable)?;
-    let stream = client_world.stream.as_ref().ok_or(BlockRayUnavailable)?;
+    let session = client_world.session.as_ref().ok_or(BlockRayUnavailable)?;
+    let stream = &session.stream;
     if !ray_is_current(ray, SessionGeneration::new(ui.session_id()), stream) {
         return Err(BlockRayUnavailable);
     }
@@ -240,7 +241,7 @@ fn observe_block_ray_with(
     // An uncached caller gets a private cache, so its own query is computed afresh.
     let private = registry_changed.is_none().then(BlockRayCache::default);
     let picks = CachedPickWorld::new(
-        private.as_ref().unwrap_or(&client_world.block_rays),
+        private.as_ref().unwrap_or(&session.block_rays),
         stream,
         collisions.registry(stream.network_id_mode()),
         registry_changed.unwrap_or_default(),

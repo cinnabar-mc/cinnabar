@@ -49,8 +49,7 @@ pub(crate) fn press(
         &player,
         context
             .client_world
-            .stream
-            .as_ref()
+            .stream()
             .map(|stream| stream.authority()),
     ) {
         gameplay::movement::note_click_drop("attack", gameplay::melee::USING_ITEM);
@@ -82,7 +81,7 @@ pub(crate) fn press(
             now,
         )
     });
-    let Some((sample, stream)) = sample.zip(context.client_world.stream.as_ref()) else {
+    let Some((sample, stream)) = sample.zip(context.client_world.stream()) else {
         runtime.cancel_press();
         return;
     };
@@ -188,7 +187,7 @@ pub(crate) fn press(
                     .begin_mining_request(slot, damage)
             },
             predict_break: |position| {
-                if let Some(stream) = world.stream.as_mut() {
+                if let Some(stream) = world.stream_mut() {
                     stream.predict_block(position, 0, stream.air_block_id());
                 }
             },

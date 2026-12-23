@@ -163,7 +163,7 @@ fn world() -> World {
         Arc::new(assets::RuntimeAssets::diagnostic()),
         Arc::clone(&entities),
     );
-    client.stream = Some(stream);
+    client.set_stream(stream);
     let mut world = super::actor_frame_allocations::actor_frame_world(
         client,
         scene,

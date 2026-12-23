@@ -24,7 +24,7 @@ pub(crate) fn follow_vehicle_look(
     let alpha = actor_frame
         .motion_step()
         .map_or(partial_tick.0, |step| step.partial_tick);
-    let lock = client_world.stream.as_ref().and_then(|stream| {
+    let lock = client_world.stream().and_then(|stream| {
         let authority = stream.authority();
         let lock = authority.local_seat_view_lock(alpha)?;
         Some(predicted_heading(

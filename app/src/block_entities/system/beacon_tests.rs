@@ -155,10 +155,7 @@ pub(super) fn fixture(beacon_count: usize, eye: Vec3, fill_portals: bool) -> Wor
     )
     .unwrap();
     let mut world = World::new();
-    world.insert_resource(ClientWorld {
-        stream: Some(stream),
-        ..Default::default()
-    });
+    world.insert_resource(ClientWorld::with_stream(stream));
     world.insert_resource(collisions);
     world.insert_resource(LocalViewPose::new(eye, Quat::IDENTITY));
     world.insert_resource(UiRuntimeResource(client_ui::ui_runtime::UiRuntime::new(1)));
@@ -186,7 +183,7 @@ fn beacon_cache_waits_for_distance_admission_even_after_column_edits() {
         if revision != 0 {
             let mut client_world = world.resource_mut::<ClientWorld>();
             commit(
-                client_world.stream.as_mut().unwrap(),
+                client_world.stream_mut().unwrap(),
                 WorldEvent::BlockEntityUpdate(protocol::BlockEntityUpdateEvent {
                     dimension: 0,
                     position: [0, BEACON_Y, 0],
@@ -245,7 +242,7 @@ fn beacon_cache_waits_for_distance_admission_even_after_column_edits() {
     ] {
         {
             let mut client_world = world.resource_mut::<ClientWorld>();
-            commit(client_world.stream.as_mut().unwrap(), event);
+            commit(client_world.stream_mut().unwrap(), event);
         }
         world.run_system_once(update_block_entity_scene).unwrap();
         let current =
@@ -340,7 +337,7 @@ fn assert_beam_follows_first_layer(beacon_x: i32) {
     let place = |world: &mut World, events: Vec<WorldEvent>| {
         let mut client_world = world.resource_mut::<ClientWorld>();
         for event in events {
-            commit(client_world.stream.as_mut().unwrap(), event);
+            commit(client_world.stream_mut().unwrap(), event);
         }
     };
     let layer = |network_id: u32, depth: i32, cells: &[[i32; 2]]| {

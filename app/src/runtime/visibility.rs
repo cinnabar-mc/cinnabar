@@ -198,7 +198,7 @@ pub(crate) fn refresh_cave_visibility(
     }
     #[cfg(feature = "developer-control")]
     let started = web_time::Instant::now();
-    let work = match (client_world.stream.as_ref(), camera.single()) {
+    let work = match (client_world.stream(), camera.single()) {
         (Some(stream), Ok((camera, shader_pack))) => {
             cache.scratch.set_outward_only(shader_pack);
             refresh_visible(

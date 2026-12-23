@@ -72,8 +72,7 @@ fn denial(revision: u64, mods: &[&str]) -> WorldEvent {
 fn send(app: &mut App, sequence: u64, mods: &[&str]) {
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(sequence, denial(sequence, mods))
         .unwrap();
@@ -98,17 +97,14 @@ fn the_frame_applies_the_connections_policy_before_any_callback() {
         registration::HostMetadata::environment(1),
     );
     let mut app = App::new();
-    app.insert_resource(ClientWorld {
-        stream: Some(stream),
-        ..Default::default()
-    })
-    .insert_resource(runtime)
-    .insert_resource(ModInteraction {
-        block_breaks: vec![[1, 2, 3]],
-        ..Default::default()
-    })
-    .init_resource::<packet_render::Drawing>()
-    .add_systems(Update, begin_mod_frame);
+    app.insert_resource(ClientWorld::with_stream(stream))
+        .insert_resource(runtime)
+        .insert_resource(ModInteraction {
+            block_breaks: vec![[1, 2, 3]],
+            ..Default::default()
+        })
+        .init_resource::<packet_render::Drawing>()
+        .add_systems(Update, begin_mod_frame);
     app.update();
     assert_eq!(active(&app), [true, true]);
     assert_eq!(
@@ -133,7 +129,7 @@ fn the_frame_applies_the_connections_policy_before_any_callback() {
     send(&mut app, 3, &["example.a", "example.b"]);
     app.update();
     assert_eq!(active(&app), [false, false]);
-    app.world_mut().resource_mut::<ClientWorld>().stream = None;
+    app.world_mut().resource_mut::<ClientWorld>().session = None;
     app.update();
     let hosts = &app.world().resource::<ModRuntime>().hosts;
     for index in 0..2 {
@@ -153,7 +149,7 @@ fn commit_ingress(mut ingress: ResMut<Ingress>, mut world: ResMut<ClientWorld>) 
     let events = std::mem::take(&mut ingress.events);
     for event in events {
         ingress.committed += 1;
-        let stream = world.stream.as_mut().unwrap();
+        let stream = world.stream_mut().unwrap();
         stream.submit(ingress.committed, event).unwrap();
     }
 }
@@ -181,7 +177,7 @@ fn ingress_app() -> (App, u64) {
             ),
         );
     let world = app.world().resource::<ClientWorld>();
-    let connection = world.stream.as_ref().unwrap().authority();
+    let connection = world.stream().unwrap().authority();
     let connection = connection.actor_session_id();
     (app, connection)
 }
