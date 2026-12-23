@@ -194,6 +194,10 @@ runtime. `CINNABAR_LOG_JSON=1` also writes each event as one JSON object per lin
 `net=debug,session=debug,core=debug,packs=debug` at launch and when toggled, unless
 `CINNABAR_LOG` or `RUST_LOG` is set. F3 shows the active filter.
 
+F3+P, or Settings → General → Advanced → Copy performance report, copies a redacted plain-text
+summary of the build, hardware, display, settings and the last 60 seconds of focused frames, with
+a bottleneck verdict. Ask players for it when they report low or uneven frame rates.
+
 Every client also starts a `--crash-monitor` process that exits with it and logs to
 `logs/crash-monitor.log`. A crash, abort or kill opens the crash window once the client is gone;
 a panic the client survives only writes its folder. A main loop that finishes no frame for 10 s
@@ -225,8 +229,7 @@ the same version, state product, camera, geometry, material, and behavior questi
 Performance claims require measured release evidence against the budgets above; a debug screenshot, small test scene, or green unit suite is not
 performance acceptance.
 
-Diagnostic variables use the `CINNABAR_` prefix; the client still reads the old `RUST_MCBE_`
-spelling for one release and logs a deprecation warning.
+Diagnostic variables use the `CINNABAR_` prefix.
 
 For main-thread attribution, set `CINNABAR_STAGE_PROFILE=1` only on an
 instrumented release acceptance run. The client emits one

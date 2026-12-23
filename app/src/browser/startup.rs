@@ -121,6 +121,7 @@ pub(super) fn install(
         actor_artwork: Some(artwork.clone()),
         ui_catalog: Some(Arc::clone(&catalog.0)),
         globals: None,
+        entity_context: Default::default(),
         physical_memory_bytes: 0,
     };
     let host = Host::new(preparation, skin.to_client_skin(), identity);

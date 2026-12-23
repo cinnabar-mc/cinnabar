@@ -1,6 +1,8 @@
 use super::*;
 use semantic_input::{InputContext, PhysicalControl};
 
+mod far_terrain;
+
 use super::BindingId;
 use super::SettingId;
 #[test]
@@ -938,23 +940,6 @@ fn custom_item_models_default_on_and_persist_both_states() {
         settings.user_settings().video.show_custom_item_models,
         ui::DEFAULT_SHOW_CUSTOM_ITEM_MODELS
     );
-}
-
-/// Far terrain stays off whatever an older build saved for it.
-#[test]
-fn saved_far_terrain_settings_do_not_enable_it() {
-    use render_api::far_terrain::FarTerrainMode;
-    for saved in [0, 1, 2] {
-        let bytes = format!(r#"{{"values":{{"far_terrain":{saved},"full_detail_distance":16}}}}"#);
-        let settings = super::SettingsOptions::decode(bytes.as_bytes()).unwrap();
-        let video = settings.user_settings().video;
-        assert_eq!(video.far_terrain, FarTerrainMode::Off);
-        assert!(
-            !video
-                .far_terrain
-                .enabled(64, render_api::far_terrain::DeviceTier::High)
-        );
-    }
 }
 
 #[test]

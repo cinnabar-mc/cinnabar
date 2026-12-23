@@ -190,7 +190,7 @@ fn dead_child_is_replaced_without_a_sign_in_change_and_waits_for_new_readiness()
     );
     assert!(slot.failed.is_none());
     assert!(!world.contains_resource::<LauncherAccount>());
-    assert!(!bridge::bridge_endpoint_exists(&socket_dir));
+    assert!(!bridge::session_endpoint_path(&socket_dir).exists());
     #[cfg(unix)]
     assert!(!bridge::control_endpoint_path(&socket_dir).exists());
 }

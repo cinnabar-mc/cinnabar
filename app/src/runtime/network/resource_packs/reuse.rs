@@ -3,7 +3,6 @@
 
 use std::{
     collections::VecDeque,
-    path::PathBuf,
     sync::{Arc, Mutex, MutexGuard},
 };
 
@@ -12,6 +11,7 @@ use resource_pack::{PackAdmission, ValidatedPackStack};
 
 use super::{PackApplication, compile_application};
 use pack_runtime::PackInputs;
+use pack_runtime::entity_pack::CompileContext;
 use pack_runtime::reload_diff::Changes;
 
 /// A lobby and the game it transfers to.
@@ -21,7 +21,7 @@ const KEPT_STACKS: usize = 2;
 const REJOIN_KEPT_ARCHIVE_BYTES: usize = 128 * 1024 * 1024;
 
 /// Process tables a compile reads besides the stack and StartGame facts.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(in crate::runtime::network) struct CompileEnvironment {
     /// Language and glyph subscribers read the selected UI language's files.
     language: String,
@@ -32,14 +32,13 @@ pub(in crate::runtime::network) struct CompileEnvironment {
     /// Material keys, terrain aliases, item routes and actor artwork: each is installed once at
     /// startup and never changes afterwards.
     carrier_tables: [bool; 5],
-    /// Entity compiles resolve against these vanilla definitions and rasters.
-    vanilla_refs: Option<Arc<assets::VanillaEntityRefs>>,
-    vanilla_pack_dir: Option<PathBuf>,
+    /// Startup carriers entity compiles resolve against.
+    entity_context: CompileContext,
 }
 
 impl CompileEnvironment {
-    /// The tables a compile starting now reads.
-    pub(in crate::runtime::network) fn current() -> Self {
+    /// The tables a compile starting now over `entity_context` reads.
+    pub(in crate::runtime::network) fn current(entity_context: &CompileContext) -> Self {
         use crate::runtime::network::{entity_texture_reload, item_icons};
         Self {
             language: pack_runtime::pack_language::active_language_code(),
@@ -52,25 +51,8 @@ impl CompileEnvironment {
                 item_icons::vanilla_item_paths_installed(),
                 entity_texture_reload::base_actor_artwork_installed(),
             ],
-            vanilla_refs: pack_runtime::entity_pack::vanilla_refs(),
-            vanilla_pack_dir: pack_runtime::entity_pack::vanilla_pack_dir(),
+            entity_context: entity_context.clone(),
         }
-    }
-}
-
-impl PartialEq for CompileEnvironment {
-    /// Refs compare by allocation: a kept environment holds its refs, so the address is unique.
-    fn eq(&self, other: &Self) -> bool {
-        self.language == other.language
-            && self.max_layers == other.max_layers
-            && self.fancy_graphics == other.fancy_graphics
-            && self.carrier_tables == other.carrier_tables
-            && match (&self.vanilla_refs, &other.vanilla_refs) {
-                (Some(ours), Some(theirs)) => Arc::ptr_eq(ours, theirs),
-                (None, None) => true,
-                _ => false,
-            }
-            && self.vanilla_pack_dir == other.vanilla_pack_dir
     }
 }
 
@@ -295,7 +277,7 @@ impl From<Arc<ValidatedPackStack>> for CompiledStacks {
     fn from(stack: Arc<ValidatedPackStack>) -> Self {
         let kept = Self::new();
         kept.remember(
-            CompileEnvironment::current(),
+            CompileEnvironment::current(&CompileContext::default()),
             &PackApplication {
                 admission: PackAdmission::Validated(stack),
                 ..Default::default()
@@ -327,11 +309,25 @@ pub(in crate::runtime::network) fn compile_reusing(
                 block_item_pairs_changed = previous.inputs.block_items != inputs.block_items,
                 "reusing a recent compile of the same server packs"
             );
-            compile_application(compiled, inputs, Some(&previous), changes, cancelled)
+            compile_application(
+                compiled,
+                inputs,
+                &environment.entity_context,
+                Some(&previous),
+                changes,
+                cancelled,
+            )
         }
         matched => {
             let stack = matched.map_or(stack, |(archives, _)| archives);
-            compile_application(stack, inputs, None, Changes::all(), cancelled)
+            compile_application(
+                stack,
+                inputs,
+                &environment.entity_context,
+                None,
+                Changes::all(),
+                cancelled,
+            )
         }
     }
 }

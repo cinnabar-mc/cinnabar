@@ -123,7 +123,7 @@ pub(super) fn instance(
         display,
     };
     #[cfg(target_os = "macos")]
-    if env_compat::var("CINNABAR_ASYNC_PRESENT").as_deref() != Ok("0") {
+    if std::env::var("CINNABAR_ASYNC_PRESENT").as_deref() != Ok("0") {
         descriptor
             .flags
             .insert(wgpu::InstanceFlags::METAL_ASYNC_WINDOWED_PRESENTATION);

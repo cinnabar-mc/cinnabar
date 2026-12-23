@@ -95,6 +95,7 @@ fn global_packs_only_recompile_subscribers_with_changed_reads() {
         reload.kept,
         composed.clone(),
         joined.inputs.clone(),
+        &reload.entity_context,
         reload.previous.as_ref().map(|old| (old, changes)),
     );
     let fresh = resource_packs::prepare_validated_application(composed, joined.inputs.clone());
@@ -322,6 +323,47 @@ fn prepare_reload(
         .unwrap()
 }
 
+/// Reloads resolve entities against the carriers installed on this owner.
+#[test]
+fn a_reload_compiles_entities_against_its_installed_context() {
+    let path = "textures/items/fixture_armor";
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(1, 1, image::Rgba([40, 50, 60, 255]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let mut reload = PackReload::default();
+    reload.set_entity_context(CompileContext {
+        base_equipment: Some(Arc::new(
+            assets::RuntimeEquipmentCatalog::from_parts(
+                [1; 32],
+                Vec::new(),
+                vec![assets::EquipmentTexture {
+                    identifier: path.into(),
+                    width: 1,
+                    height: 1,
+                    rgba8: Arc::from([10, 20, 30, 255]),
+                }],
+            )
+            .unwrap(),
+        )),
+        ..Default::default()
+    });
+    let file = format!("{path}.png");
+    reload.request_globals(super::super::pack_reload_tests::stack(&[(
+        file.as_str(),
+        png.get_ref().as_slice(),
+    )]));
+    let base = Arc::new(assets::RuntimeAssets::diagnostic());
+    let application = prepare_reload(&mut reload, &base, None).application;
+    let entities = application.entities.expect("the raster forms a layer");
+    let texture = entities
+        .equipment
+        .as_ref()
+        .and_then(|catalog| catalog.texture(path))
+        .expect("the installed equipment names the overridden path");
+    assert_eq!(&texture.rgba8[..4], &[40, 50, 60, 255]);
+}
+
 /// Frame publication keeps dependency evidence shared instead of cloning every recorded read.
 #[test]
 fn pack_application_clones_do_no_dependency_sized_work() {
@@ -353,7 +395,7 @@ fn pack_application_clones_do_no_dependency_sized_work() {
 /// server sent in between.
 #[test]
 fn joining_compiles_the_players_packs_below_the_servers() {
-    use crate::runtime::network::resource_packs::{JoinBases, prepare_join};
+    use crate::runtime::network::resource_packs::join::{JoinBases, prepare_join};
     use server_experience::policy::MARKER_PATH;
 
     let catalog = Arc::new(
@@ -391,6 +433,7 @@ fn joining_compiles_the_players_packs_below_the_servers() {
         let joined = prepare_join(
             &pack_runtime::prepare_session_packs(handoff, &game_data, u64::MAX),
             &game_data,
+            &CompileContext::default(),
             &|| false,
             JoinBases {
                 ui_catalog: Some(&catalog),
@@ -432,7 +475,7 @@ fn joining_compiles_the_players_packs_below_the_servers() {
 /// The player's working packs never stand in for a required server pack that failed.
 #[test]
 fn the_players_packs_do_not_satisfy_a_required_server_pack() {
-    use crate::runtime::network::resource_packs::{JoinBases, prepare_join};
+    use crate::runtime::network::resource_packs::join::{JoinBases, prepare_join};
 
     let globals =
         super::super::pack_reload_tests::stack(&[("texts/en_US.lang", b"player=kept".as_slice())]);
@@ -447,6 +490,7 @@ fn the_players_packs_do_not_satisfy_a_required_server_pack() {
     let joined = prepare_join(
         &pack_runtime::prepare_session_packs(handoff, &game_data, u64::MAX),
         &game_data,
+        &CompileContext::default(),
         &|| false,
         JoinBases {
             globals: Some(&globals),

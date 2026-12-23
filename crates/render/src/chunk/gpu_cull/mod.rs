@@ -134,7 +134,7 @@ pub(in crate::chunk) struct GpuCullFrame {
 }
 
 pub(in crate::chunk) fn install(app: &mut App) {
-    let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
+    let Some(render_app) = app.get_sub_app(RenderApp) else {
         return;
     };
     let (Some(device), Some(adapter)) = (
@@ -147,7 +147,7 @@ pub(in crate::chunk) fn install(app: &mut App) {
     let unstable = gpu_cull_unstable(info.vendor);
     let forced_cpu = cpu_culling_required(
         info.vendor,
-        env_compat::var_os(render_api::CPU_CULLING_ENV).is_some_and(|value| value != "0"),
+        std::env::var_os(render_api::CPU_CULLING_ENV).is_some_and(|value| value != "0"),
         &device.limits(),
     );
     let draw_mode = select_chunk_draw_mode(
@@ -163,7 +163,7 @@ pub(in crate::chunk) fn install(app: &mut App) {
         forced_cpu,
         &device.limits(),
     );
-    let raster = env_compat::var_os(raster::RASTER_ENV).is_some_and(|value| value == "1")
+    let raster = std::env::var_os(raster::RASTER_ENV).is_some_and(|value| value == "1")
         && raster::supported(
             info.backend,
             device.features(),
@@ -185,6 +185,19 @@ pub(in crate::chunk) fn install(app: &mut App) {
         gpu_cull_unstable = unstable,
         "terrain draw path"
     );
+    app.insert_resource(render_scene::TerrainDrawPath {
+        draw_mode: diagnostic_draw_mode(draw_mode),
+        culling: if support.0 {
+            render_scene::TerrainCulling::Gpu
+        } else if direct.0 {
+            render_scene::TerrainCulling::GpuReadback
+        } else {
+            render_scene::TerrainCulling::Cpu
+        },
+    });
+    let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
+        return;
+    };
     render_app
         .insert_resource(support)
         .insert_resource(direct)

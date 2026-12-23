@@ -359,8 +359,6 @@ mod tests {
         let layout = launcher::test_support::scratch("direct-local-world-routing");
         let socket_dir = layout.account_socket_dir(std::process::id(), 0);
         let directory = SessionDirectoryGuard::bind(socket_dir.clone()).unwrap();
-        // Readiness only: no game connection or server process is needed to select the route.
-        std::fs::write(bridge::session_endpoint_path(&socket_dir), []).unwrap();
         let slot = LauncherCoreSlot {
             core: Some(LauncherCore {
                 _guard: CoreProcessGuard::default(),
@@ -373,6 +371,14 @@ mod tests {
             failed: None,
             ..Default::default()
         };
+        // Readiness only: no game connection or server process is needed to select the route.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _endpoint = runtime
+            .block_on(bridge::SessionListener::bind(&socket_dir))
+            .unwrap();
         let mut menu = MenuRuntime::new_with_layout(
             false,
             Some(2),

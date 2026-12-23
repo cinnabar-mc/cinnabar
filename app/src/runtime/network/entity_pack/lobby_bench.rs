@@ -300,21 +300,14 @@ fn build_world(
     .unwrap();
     scene.configure_artwork(artwork.clone());
     let hand = HandRigBuilder::from_runtime_assets(&entity_runtime).unwrap();
-    if let Some(refs) = std::fs::read(compiled.join("vanilla-v1.vanillarefs.json"))
+    let vanilla_refs = std::fs::read(compiled.join("vanilla-v1.vanillarefs.json"))
         .ok()
         .and_then(|bytes| assets::VanillaEntityRefs::from_json(&bytes))
-    {
-        pack_runtime::entity_pack::set_vanilla_refs(refs);
-    }
+        .or_else(|| loaded.vanilla_entity_refs.take());
     let pack = pack_path.map(|path| {
         let view = super::super::local_pack::local_pack_view_at(path).unwrap();
-        let pack = pack_runtime::entity_pack::compile(
-            &view,
-            pack_runtime::entity_pack::vanilla_refs().as_deref(),
-            pack_runtime::entity_pack::vanilla_pack_dir().as_deref(),
-            None,
-        )
-        .expect("the pack defines entities");
+        let pack = pack_runtime::entity_pack::compile(&view, vanilla_refs.as_ref(), None, None)
+            .expect("the pack defines entities");
         (pack, super::pack_property_defaults(&view))
     });
 

@@ -1,6 +1,7 @@
 //! Prepares world resources after the first menu frame and installs them atomically.
 
 use super::*;
+use crate::runtime::network::PackReload;
 use bevy::{
     ecs::world::CommandQueue,
     prelude::{App, IntoScheduleConfigs, Last, Resource, World},
@@ -154,7 +155,7 @@ fn prepare(input: WorldInput, ui: WorldUi) -> Result<CommandQueue> {
         }
     };
     let mut core = core.context("load startup world assets")?;
-    core.publish();
+    let entity_context = core.publish(ui.vanilla_pack.clone());
     let CoreCarriers {
         assets,
         actor,
@@ -246,6 +247,7 @@ fn prepare(input: WorldInput, ui: WorldUi) -> Result<CommandQueue> {
         world.insert_resource(render_scene::ActorArtworkResource(artwork));
         world.insert_resource(flames);
         crate::runtime::network::install_actor_scene(world, actors);
+        install_entity_context(world, entity_context);
         world.insert_resource(equipment_runtime);
         world.insert_resource(hands);
         world.insert_resource(collision);
@@ -275,6 +277,13 @@ fn prepare(input: WorldInput, ui: WorldUi) -> Result<CommandQueue> {
         world.insert_resource(WorldReady);
     });
     Ok(queue)
+}
+
+/// Hands `context` to pack compiles; direct joins run this before the frame systems add their owner.
+fn install_entity_context(world: &mut World, context: CompileContext) {
+    world
+        .get_resource_or_init::<PackReload>()
+        .set_entity_context(context);
 }
 
 #[cfg(test)]
@@ -315,6 +324,28 @@ mod tests {
         assert!(
             admission.is_admitted(),
             "completed menu admits background GPU preparation too"
+        );
+    }
+
+    /// A direct join applies its bundle before frame configuration initializes `PackReload`.
+    #[test]
+    fn a_direct_join_keeps_its_entity_context_through_frame_configuration() {
+        let context = CompileContext {
+            vanilla_pack_dir: Some(PathBuf::from("vanilla")),
+            ..Default::default()
+        };
+        let installed = context.clone();
+        let mut queue = CommandQueue::default();
+        queue.push(move |world: &mut World| install_entity_context(world, installed));
+        let mut app = App::new();
+        assert!(!app.world().contains_resource::<PackReload>());
+
+        WorldPreparation::Ready(queue).install(&mut app);
+        crate::game_frame::configure_pack_publication(&mut app);
+
+        assert_eq!(
+            app.world().resource::<PackReload>().entity_context(),
+            &context
         );
     }
 }

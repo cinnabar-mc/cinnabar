@@ -5,10 +5,11 @@ use resource_pack::{PackAdmission, ValidatedPackStack};
 
 use super::{CompileEnvironment, CompiledStacks, compile_reusing};
 use crate::runtime::network::resource_packs::{
-    JoinBases, PackApplication, prepare_join_with,
+    PackApplication,
+    join::{JoinBases, prepare_join_with},
     tests::{every_input, every_subscriber_archive, overlay_cache, summary},
 };
-use pack_runtime::PackInputs;
+use pack_runtime::{PackInputs, entity_pack::CompileContext};
 
 /// A copy of `archive`, as a later join receives its own bytes for the same pack.
 fn copy(archive: &ResourcePackArchive) -> ResourcePackArchive {
@@ -58,6 +59,7 @@ fn join_over(
         kept,
         &preparation(archive, &game_data),
         &game_data,
+        &CompileContext::default(),
         &|| false,
         bases,
     )
@@ -222,7 +224,7 @@ fn a_join_with_different_packs_compiles_them_and_keeps_both() {
 fn different_start_game_items_recompile_only_icons() {
     let _cache = overlay_cache();
     let kept = CompiledStacks::new();
-    let environment = CompileEnvironment::current();
+    let environment = CompileEnvironment::current(&CompileContext::default());
     let archive = every_subscriber_archive(43, b"a=b");
     let first = compile_reusing(
         &kept,
@@ -276,7 +278,7 @@ fn different_start_game_items_recompile_only_icons() {
 fn different_custom_blocks_recompile_only_blocks_and_icons() {
     let _cache = overlay_cache();
     let kept = CompiledStacks::new();
-    let environment = CompileEnvironment::current();
+    let environment = CompileEnvironment::current(&CompileContext::default());
     let archive = every_subscriber_archive(50, b"a=b");
     let first = compile_reusing(
         &kept,
@@ -346,7 +348,7 @@ fn only_an_uncancelled_join_under_unchanged_tables_is_kept() {
         admission: PackAdmission::Validated(admitted(&archive)),
         ..Default::default()
     };
-    let now = CompileEnvironment::current();
+    let now = CompileEnvironment::current(&CompileContext::default());
     kept.keep_join(now.clone(), &now, &application, None, &|| true);
     assert_eq!(kept.len(), 0, "cancelled");
     let before_the_change = CompileEnvironment {
@@ -385,7 +387,7 @@ fn a_join_cancelled_after_its_first_check_does_not_retain_packs() {
         ..Default::default()
     };
     let kept = CompiledStacks::new();
-    let environment = CompileEnvironment::current();
+    let environment = CompileEnvironment::current(&CompileContext::default());
     let cancelled = std::sync::atomic::AtomicBool::new(false);
     let sample = || {
         let was_cancelled = cancelled.swap(true, std::sync::atomic::Ordering::SeqCst);
@@ -409,7 +411,7 @@ fn a_join_cancelled_after_its_first_check_does_not_retain_packs() {
 fn another_environment_compiles_again() {
     let _cache = overlay_cache();
     let kept = CompiledStacks::new();
-    let environment = CompileEnvironment::current();
+    let environment = CompileEnvironment::current(&CompileContext::default());
     let archive = every_subscriber_archive(44, b"a=b");
     let first = compile_reusing(
         &kept,
@@ -440,12 +442,66 @@ fn another_environment_compiles_again() {
             fancy_graphics: !environment.fancy_graphics,
             ..environment.clone()
         },
+        CompileEnvironment {
+            entity_context: CompileContext {
+                vanilla_pack_dir: Some("elsewhere".into()),
+                ..Default::default()
+            },
+            ..environment.clone()
+        },
     ] {
         assert_ne!(other, environment);
         let again =
             compile_reusing(&kept, admitted(&archive), every_input(), &other, &|| false).unwrap();
         assert!(!same(&first.server_lang, &again.server_lang));
         assert!(!same(&first.glyph_sheets, &again.glyph_sheets));
+    }
+}
+
+// Joins over one kept stack each resolve against their own startup carriers.
+#[test]
+fn joins_with_different_entity_contexts_are_isolated() {
+    let _cache = overlay_cache();
+    let kept = CompiledStacks::new();
+    let archive = every_subscriber_archive(147, b"a=b");
+    let path = "textures/items/gem";
+    let equipped = CompileContext {
+        base_equipment: Some(Arc::new(
+            assets::RuntimeEquipmentCatalog::from_parts(
+                [1; 32],
+                Vec::new(),
+                vec![assets::EquipmentTexture {
+                    identifier: path.into(),
+                    width: 1,
+                    height: 1,
+                    rgba8: Arc::from([10, 20, 30, 255]),
+                }],
+            )
+            .unwrap(),
+        )),
+        ..Default::default()
+    };
+    let bare = CompileContext::default();
+    let game_data = game_data();
+    for (context, overridden) in [(&bare, false), (&equipped, true), (&bare, false)] {
+        let packs = prepare_join_with(
+            &kept,
+            &preparation(&archive, &game_data),
+            &game_data,
+            context,
+            &|| false,
+            JoinBases::default(),
+        )
+        .unwrap()
+        .unwrap();
+        let entities = packs.entities.as_ref().expect("the fixture has an entity");
+        assert_eq!(
+            entities
+                .equipment
+                .as_ref()
+                .is_some_and(|catalog| catalog.texture(path).is_some()),
+            overridden
+        );
     }
 }
 
@@ -458,7 +514,7 @@ fn graphics_mode_changes_rebuild_reload_materials() {
         &kept,
         admitted(&archive),
         every_input(),
-        &CompileEnvironment::current(),
+        &CompileEnvironment::current(&CompileContext::default()),
         &|| false,
     )
     .unwrap();
@@ -506,7 +562,7 @@ fn the_post_join_reload_reuses_the_join() {
         &kept,
         composed,
         Arc::clone(&joined.inputs),
-        &CompileEnvironment::current(),
+        &CompileEnvironment::current(&CompileContext::default()),
         &|| false,
     )
     .unwrap();
@@ -521,7 +577,7 @@ fn reconnect_reuses_icons_when_registry_order_changes() {
     let archive = every_subscriber_archive(145, b"a=b");
     let mut inputs = (*every_input()).clone();
     inputs.icons.push(("x:other".into(), "gem".into()));
-    let environment = CompileEnvironment::current();
+    let environment = CompileEnvironment::current(&CompileContext::default());
     let first = compile_reusing(
         &kept,
         admitted(&archive),
@@ -632,9 +688,10 @@ fn a_join_compiles_on_the_idle_world_cores() {
     };
     let game_data = game_data();
     let preparation = preparation(&every_subscriber_archive(48, b"a=b"), &game_data);
-    crate::runtime::network::resource_packs::prepare_join(
+    crate::runtime::network::resource_packs::join::prepare_join(
         &preparation,
         &game_data,
+        &CompileContext::default(),
         &probe,
         JoinBases::default(),
     )
@@ -667,7 +724,7 @@ fn kept_stacks_compare_archives_without_holding_their_lock() {
         assert!(kept.0.try_lock().is_ok(), "compared under the lock");
         true
     };
-    let environment = CompileEnvironment::current();
+    let environment = CompileEnvironment::current(&CompileContext::default());
     assert!(kept.matching_by(&stack, &environment, unlocked).is_some());
     let application = PackApplication {
         admission: PackAdmission::Validated(admitted(&archive)),
@@ -714,6 +771,7 @@ fn leaving_releases_the_prepared_ui_catalog() {
             kept,
             &preparation(&archive, &game_data),
             &game_data,
+            &CompileContext::default(),
             &|| false,
             JoinBases {
                 ui_catalog: Some(&base),
@@ -743,7 +801,7 @@ fn leaving_keeps_only_the_newest_stack_within_the_rejoin_budget() {
     assert_eq!(kept.len(), 2);
     kept.keep_for_rejoin();
     assert_eq!(kept.len(), 1);
-    let environment = CompileEnvironment::current();
+    let environment = CompileEnvironment::current(&CompileContext::default());
     assert!(kept.matching(stack(&game), &environment).is_some());
     let retained = kept
         .lock()
@@ -870,7 +928,7 @@ fn leaving_releases_all_decoded_outputs_but_keeps_the_archives() {
     ];
     let archives = Arc::downgrade(stack(&application));
     kept.remember(
-        CompileEnvironment::current(),
+        CompileEnvironment::current(&CompileContext::default()),
         &application,
         application.server_ui.clone(),
         &|| false,

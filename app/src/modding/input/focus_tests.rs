@@ -340,7 +340,10 @@ fn native_text_clipboard_shortcuts_do_not_insert_command_letters() {
         let writer = clipboard.clone();
         app.insert_resource(client_shell::menu::MenuClipboard::with_access(
             move |_| Some(reader.lock().unwrap().clone()),
-            move |text| *writer.lock().unwrap() = text,
+            move |text| {
+                *writer.lock().unwrap() = text;
+                true
+            },
         ));
         open_rendered_field(&mut app);
         for (key_code, text) in [

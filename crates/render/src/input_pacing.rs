@@ -548,7 +548,7 @@ impl InputPacingPlugin {
         if let Some(pacer) = &self.pacer {
             return pacer.clone();
         }
-        let enabled = env_compat::var_os(PACING_ENV).is_none_or(|value| value != "0");
+        let enabled = std::env::var_os(PACING_ENV).is_none_or(|value| value != "0");
         InputPacer::new(Arc::new(SystemClock::new()), enabled)
     }
 }

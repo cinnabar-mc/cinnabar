@@ -9,7 +9,6 @@ publish = false
 test-support = []
 
 [dependencies]
-env-compat = { path = "../env-compat" }
 client-audio = { path = "../client-audio" }
 anyhow.workspace = true
 bevy.workspace = true

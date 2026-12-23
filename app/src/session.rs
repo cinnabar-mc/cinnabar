@@ -568,11 +568,7 @@ fn poll_join(
                 client_random_id,
                 session.actor_artwork.as_deref().map(|artwork| &artwork.0),
                 session.ui_catalog.as_deref(),
-                session
-                    .state
-                    .pack_reload
-                    .as_deref()
-                    .map(|reload| reload.globals().clone()),
+                session.state.pack_reload.as_deref(),
                 session.packet_mods.as_ref().and_then(|mods| {
                     mods.session_relay(controller.blob_cache.enables_upstream_client_cache())
                 }),
@@ -638,7 +634,7 @@ fn start_network(
     client_random_id: protocol::ClientRandomId,
     actor_artwork: Option<&render_model::ActorArtworkPages>,
     ui_catalog: Option<&crate::runtime::network::PackUiCatalog>,
-    globals: Option<std::sync::Arc<resource_pack::ValidatedPackStack>>,
+    pack_reload: Option<&crate::runtime::network::PackReload>,
     packet_relay: Option<std::sync::Arc<dyn protocol::PacketRelay>>,
     registry_base: crate::runtime::network::session_registries::RegistryBase,
 ) -> Result<(), String> {
@@ -657,7 +653,10 @@ fn start_network(
             login_settings,
             actor_artwork: actor_artwork.cloned(),
             ui_catalog: ui_catalog.map(|base| base.0.clone()),
-            globals,
+            globals: pack_reload.map(|reload| reload.globals().clone()),
+            entity_context: pack_reload
+                .map(|reload| reload.entity_context().clone())
+                .unwrap_or_default(),
             log_dir: menu.layout().log_dir(),
             record_session: menu.settings_snapshot().0.record_network_session(),
         },

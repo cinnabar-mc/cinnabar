@@ -90,7 +90,7 @@ fn native_editor_shortcut(
             ui.mod_panel_key("Paste", Some(&text));
         }
     } else if !selection.is_empty() {
-        clipboard.write_text(selection.to_owned());
+        let _ = clipboard.write_text(selection.to_owned());
         if key == "KeyX" {
             ui.mod_panel_key("Delete", None);
         }
