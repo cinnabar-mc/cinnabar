@@ -35,16 +35,25 @@ impl RemoteSource for NoImages {
 
 /// A caller renderer that draws nothing but reports the textures it may draw.
 #[derive(Default)]
-struct Reporter(Vec<&'static str>);
+struct Reporter {
+    textures: Vec<&'static str>,
+    /// Holds each paint until the images it requested finish loading.
+    awaits_images: bool,
+}
 
 impl CustomRenderer for Reporter {
     /// Leaves every node to the engine's own renderers.
-    fn paint(&mut self, _: &CustomDraw<'_>, _: &mut Canvas<'_>) -> Result<bool, PaintError> {
+    fn paint(&mut self, _: &CustomDraw<'_>, canvas: &mut Canvas<'_>) -> Result<bool, PaintError> {
+        if self.awaits_images {
+            test_time::eventually("requested images", || {
+                !canvas.textures.atlas.image_work_in_flight()
+            });
+        }
         Ok(false)
     }
 
     fn textures<'s>(&'s self, _: &dyn Fn(&str) -> bool, texture: &mut dyn FnMut(&'s str)) {
-        for path in &self.0 {
+        for path in &self.textures {
             texture(path);
         }
     }
@@ -254,7 +263,7 @@ fn replayed_frames_require_resolved_keys_and_resolve_again_after_changes() {
         |fixture: &Fixture, key: &str| fixture.engine.textures.lock().placement(key).is_some();
     let mut fixture = Fixture::new();
     fixture.engine.textures.set_atlas(atlas(), 8);
-    fixture.reporter.0 = vec!["textures/ui/a"];
+    fixture.reporter.textures = vec!["textures/ui/a"];
     // A paint forgets the previous keys, so the first replay resolves them again.
     for now in [0.0, 0.5, 1.5, 1.75] {
         fixture.frame(now, true, true);
@@ -296,7 +305,7 @@ fn replayed_frames_require_resolved_keys_and_resolve_again_after_changes() {
         assert!(resident(fixture, key));
         now += 4.0;
     };
-    fixture.reporter.0 = vec!["textures/ui/b"];
+    fixture.reporter.textures = vec!["textures/ui/b"];
     changed(&mut fixture, "a renderer path", "textures/ui/b");
     fixture.engine.textures.set_atlas(atlas(), 8);
     changed(&mut fixture, "a new atlas", "textures/ui/b");
@@ -332,7 +341,7 @@ fn replayed_frames_finish_loading_a_texture_through_reused_keys() {
         ServerAtlas::new(&[("textures/ui/a.png".into(), png)], None, 2),
         8,
     );
-    fixture.reporter.0 = vec!["textures/ui/a"];
+    fixture.reporter.textures = vec!["textures/ui/a"];
     let resident = |fixture: &Fixture| {
         fixture
             .engine
@@ -377,4 +386,44 @@ fn settled_retained_paint_tracks_opacity_changes() {
     assert_eq!(faded, fixture.frame(2.0, true, false));
     fixture.opacity_scale = None;
     assert_eq!(opaque, fixture.frame(2.0, true, true));
+}
+
+/// An image that finishes loading during a paint is not in that paint, so the next frame paints
+/// again rather than reusing it.
+#[test]
+fn an_image_that_loads_during_a_paint_is_painted_by_the_next_frame() {
+    let mut fixture = Fixture::with_work(ImageWork {
+        clock: None,
+        workers: true,
+    });
+    let mut png = Vec::new();
+    image::RgbaImage::from_pixel(crate::pages::WHOLE_ART_PAGE + 1, 1, image::Rgba([255; 4]))
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    for now in [0.0, 1.5, 2.0] {
+        fixture.frame(now, true, true);
+    }
+    fixture.engine.textures.set_atlas(
+        ServerAtlas::new(&[("textures/ui/a.png".into(), png)], None, 2).with_native_sheets(true),
+        8,
+    );
+    fixture.reporter.textures = vec!["textures/ui/a"];
+    fixture.reporter.awaits_images = true;
+    let paints = fixture.retained.paints;
+    fixture.frame(3.0, true, true);
+    assert_eq!(fixture.retained.paints, paints + 1);
+    fixture.frame(4.0, true, true);
+    let atlas = fixture.engine.textures.lock();
+    assert!(atlas.native_sheet_ready("textures/ui/a"));
+    drop(atlas);
+    assert_eq!(
+        fixture.retained.paints,
+        paints + 2,
+        "the loaded image is painted"
+    );
+    fixture.frame(5.0, true, true);
+    fixture.frame(6.0, true, true);
+    let settled = fixture.retained.paints;
+    fixture.frame(7.0, true, true);
+    assert_eq!(fixture.retained.paints, settled, "then the paint is reused");
 }

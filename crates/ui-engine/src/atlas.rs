@@ -745,6 +745,12 @@ impl ServerAtlas {
             self.revision.bump();
         }
         self.poll_native_images();
+        self.place_current(keys);
+    }
+
+    /// [`Self::require_current`] without collecting finished image work, for a paint whose nodes
+    /// are already drawn: a completion collected then would pass for one the paint had drawn.
+    pub(crate) fn place_current<'a>(&mut self, keys: impl IntoIterator<Item = &'a str>) {
         // Mark what is already resident first, so a miss never evicts a page
         // this frame still draws.
         let mut missing = Vec::new();

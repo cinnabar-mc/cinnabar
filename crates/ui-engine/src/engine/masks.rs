@@ -89,7 +89,7 @@ impl PreparedRasters {
                 .collect();
             atlas.set_client_rasters(namespace, &images);
         }
-        atlas.require_current(self.images.keys().map(String::as_str));
+        atlas.place_current(self.images.keys().map(String::as_str));
     }
 
     /// The source outlines the paint read, by canonical key and draw size.
