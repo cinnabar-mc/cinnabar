@@ -162,7 +162,10 @@ mod tests {
 
     #[test]
     fn session_retirement_discards_pending_registry_preparation() {
-        use crate::{game_session::SessionWorld, runtime::world::ClientWorld};
+        use crate::{
+            game_session::{EndCause, SessionWorld},
+            runtime::world::ClientWorld,
+        };
         use bevy::prelude::*;
 
         let (release, wait) = crossbeam_channel::bounded(1);
@@ -187,7 +190,9 @@ mod tests {
             .init_resource::<client_interaction::movement::LocalPhysicsController>()
             .init_resource::<client_presentation::local_player::LocalPlayerFrameCarrier>()
             .init_resource::<client_presentation::local_player::InteractionOriginSnapshot>()
-            .add_systems(Update, |mut session: SessionWorld| session.retire(8));
+            .add_systems(Update, |mut session: SessionWorld| {
+                session.end(&EndCause::Replaced, 8)
+            });
         app.update();
         release.send(()).unwrap();
         assert!(

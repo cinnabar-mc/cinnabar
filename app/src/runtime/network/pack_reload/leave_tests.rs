@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    game_session::SessionWorld,
+    game_session::{EndCause, SessionWorld},
     runtime::{network::CompiledStacks, shutdown::FatalError},
     session::{SessionController, drive_session},
 };
@@ -82,7 +82,7 @@ fn leaving_discards_the_servers_reload_in_flight() {
 fn ending_without_a_session_leaves_the_menu_packs_applied() {
     let mut app = app();
     app.world_mut()
-        .run_system_cached(|mut session: SessionWorld| session.retire(1))
+        .run_system_cached(|mut session: SessionWorld| session.end(&EndCause::Replaced, 1))
         .unwrap();
     assert!(app.world().resource::<PackReload>().progress().is_none());
 }

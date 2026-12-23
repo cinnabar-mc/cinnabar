@@ -61,6 +61,11 @@ then builds item components and actor artwork before publishing StartGame. A
 failed core retains its directory guard until the app has stopped the process.
 A retired generation cannot poll or start a replacement transport.
 
+The desktop host holds one session at a time in `SessionSlot`: idle, joining or live. Every end,
+on both hosts, names an `EndCause` and runs the teardown in `app/src/game_session.rs`. An end the
+network reports quiesces the player first and keeps the world until the host releases it later in
+the frame.
+
 ## Enforcement
 
 The architecture policy rejects direct, aliased, target-specific and transitive

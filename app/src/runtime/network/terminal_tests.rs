@@ -1,7 +1,7 @@
 //! How a session's end reaches the menu: the first cause wins and a dead worker is an end.
 use super::*;
 use crate::{
-    game_session::SessionWorld,
+    game_session::{EndCause, SessionWorld},
     runtime::{shutdown::FatalError, world::ClientWorld},
     session::{SessionController, recover_session_failure},
 };
@@ -109,8 +109,7 @@ fn rejected_world_data_keeps_the_first_failure() {
 fn a_dead_worker_ends_the_join_instead_of_connecting_forever() {
     let (mut app, controls) = joined_app();
     app.world_mut().resource_mut::<ClientWorld>().stream = None;
-    let mut controller = SessionController::default();
-    controller.set_connecting(true);
+    let controller = SessionController::default().with_login_in_progress();
     let mut menu = MenuRuntime::new(true, 2, "Player".to_owned());
     client_shell::menu::test_support::suppress_catalog(&mut menu);
     menu.show_connecting();
@@ -170,7 +169,7 @@ fn a_login_failing_before_bootstrap_restores_the_menu_packs() {
     assert_eq!(stick(&app), "Own stick");
 
     app.world_mut()
-        .run_system_cached(|mut session: SessionWorld| session.retire(2))
+        .run_system_cached(|mut session: SessionWorld| session.end(&EndCause::Replaced, 2))
         .unwrap();
     assert_ne!(stick(&app), "Own stick", "joining clears the session UI");
 

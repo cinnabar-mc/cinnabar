@@ -1,5 +1,5 @@
 use super::*;
-use std::os::unix::fs::PermissionsExt;
+use std::{os::unix::fs::PermissionsExt, path::PathBuf};
 
 #[test]
 fn session_core_spawn_uses_the_cache_mode_selected_from_active_packet_grants() {
@@ -38,7 +38,7 @@ fn session_core_spawn_uses_the_cache_mode_selected_from_active_packet_grants() {
             }],
         );
         let mut controller = SessionController::default().with_blob_cache(cache);
-        let directory = controller
+        let started = controller
             .start_core(&menu, "fixture.invalid", None, 1)
             .unwrap();
         test_time::eventually("the session core records its login flags", || {
@@ -51,6 +51,6 @@ fn session_core_spawn_uses_the_cache_mode_selected_from_active_packet_grants() {
             !packets
         );
         assert_eq!(controller.blob_cache.cache().is_some(), !packets);
-        drop(directory);
+        drop(started);
     }
 }

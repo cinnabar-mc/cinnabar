@@ -637,7 +637,6 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
         SessionController::new(core_process)
             .with_blob_cache(startup_cache)
             .with_client_random_id(client_random_id)
-            .with_address(args.address.as_deref())
             .with_startup_endpoint(
                 connection_requested.then_some(socket_dir),
                 args.address.as_deref(),
