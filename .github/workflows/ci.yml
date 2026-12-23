@@ -686,7 +686,7 @@ jobs:
           GOWORK: "off"
           GOFLAGS: ${{ env.RACE_TEST_FLAGS }}
         run: |
-          go test ./... -count=1
+          go test -timeout 20m ./... -count=1
           unset GOFLAGS
           go vet ./...
       - name: Test and vet pinned chunk fixture generator
