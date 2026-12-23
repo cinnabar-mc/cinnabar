@@ -8,7 +8,7 @@ use bevy::{
     ecs::schedule::{
         IntoScheduleConfigs, NodeId, ScheduleGraph, Schedules, SystemSet, graph::Direction,
     },
-    prelude::{App, PostUpdate, PreUpdate, Res, ResMut, Resource, System, Time, Update},
+    prelude::{App, PostUpdate, PreUpdate, Res, ResMut, Resource, Time, Update},
     window::WindowOccluded,
 };
 use client_state::ClientFrameSet;
