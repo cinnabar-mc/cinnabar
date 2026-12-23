@@ -6,7 +6,7 @@ use client_runtime::network::NetworkHandle;
 #[cfg(feature = "acceptance")]
 use {
     crate::runtime::movement_evidence::MovementEvidenceEmitter,
-    acceptance::movement_evidence::MovementEvidenceEventKind,
+    acceptance::movement_evidence::MovementEvidenceEventKind, bevy::prelude::Vec3,
 };
 #[cfg(feature = "acceptance")]
 use {acceptance::model_witness::ModelWitnessFileSource, diagnostics::write_stdout_marker};
@@ -44,7 +44,7 @@ use assets::{RuntimeAssets, RuntimeEntityAssets};
 use bevy::{
     ecs::system::SystemParam,
     log::info,
-    prelude::{Local, MessageWriter, Res, ResMut, Resource, Time, Vec3},
+    prelude::{Local, MessageWriter, Res, ResMut, Resource, Time},
     time::Real,
 };
 use chunk_pipeline::{CohortProgress, ViewCohortStatus, WorldStream, WorldStreamPoll};
