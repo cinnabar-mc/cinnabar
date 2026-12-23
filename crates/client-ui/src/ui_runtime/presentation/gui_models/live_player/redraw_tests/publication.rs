@@ -8,6 +8,8 @@ use crate::ui_runtime::presentation::{
     render_prepared_ui,
 };
 
+mod ffa;
+
 /// A sprinting player whose HUD publishes as the app's does.
 struct Session {
     presentation: UiPresentationRuntime,
@@ -73,8 +75,9 @@ impl Session {
             .capture_hud_player(Some(self.stream.authority().local_player_ui()), false);
     }
 
-    fn render(&mut self, inputs_unchanged: bool) -> Option<UiRenderInput> {
-        let prepared = PendingUiPublication {
+    /// What the app's preparation captures for the frame at `now`.
+    fn prepared(&self) -> PendingUiPublication {
+        PendingUiPublication {
             inventory: self.runtime.capture_presentation_inventory(&self.player),
             preview: PreviewCapture {
                 skin: self.skin.clone(),
@@ -87,7 +90,11 @@ impl Session {
             now_millis: self.now,
             physical_size: [1280, 720],
             dpi_scale: ui::DpiScale::new(1.0).unwrap(),
-        };
+        }
+    }
+
+    fn render(&mut self, inputs_unchanged: bool) -> Option<UiRenderInput> {
+        let prepared = self.prepared();
         render_prepared_ui(
             &self.player,
             &mut self.runtime,

@@ -1,6 +1,9 @@
 //! Terrain hides equipped players only when it covers everything they could draw.
 use super::*;
 
+#[path = "ffa_crowd_tests.rs"]
+mod ffa_crowd;
+
 /// Far enough behind the wall for its slab to separate the player from the camera.
 const FEET: [f32; 3] = [0.0, 0.0, -10.0];
 const SWORD: &str = "minecraft:iron_sword";
