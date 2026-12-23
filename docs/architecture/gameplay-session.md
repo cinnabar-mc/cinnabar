@@ -109,7 +109,7 @@ Checks completed:
 - `cargo clippy --offline --locked --all-targets` for the same eight packages passed with `-- -D warnings`.
 - `cargo fmt --all -- --check`, `git diff --check`, and `architecture check --root . --policy tools/architecture/policy.toml` passed.
 
-The `verify-affected --base origin/dev --dry-run` plan selects the full workspace
+The `verify-affected --base origin/main --dry-run` plan selects the full workspace
 because members and the lockfile changed. Local execution used the requested
 workspace compilation and affected tests; the full test matrix remains for CI.
 Three loopback fixture tests initially hit sandbox permission errors and passed

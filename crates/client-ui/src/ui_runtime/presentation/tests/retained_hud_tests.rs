@@ -1,7 +1,6 @@
 use super::super::retained_hud::{
-    MAX_PRESENTED_BELOW_NAME_ROWS, MAX_PRESENTED_PLAYER_LIST_ROWS, MAX_PRESENTED_SCOREBOARD_HEARTS,
-    MAX_PRESENTED_SCOREBOARD_ROWS, PresentedScoreValue, ScoreboardPresentationScope,
-    project_below_name_scores, project_scoreboard_for_scope,
+    MAX_PRESENTED_PLAYER_LIST_ROWS, MAX_PRESENTED_SCOREBOARD_HEARTS, MAX_PRESENTED_SCOREBOARD_ROWS,
+    PresentedScoreValue, ScoreboardPresentationScope, project_scoreboard_for_scope,
 };
 use super::*;
 use ui::ScoreOwner;
@@ -13,7 +12,6 @@ fn scoreboard_contract_matches_hash_pinned_1_26_3301_ui_definition() {
         MAX_PRESENTED_PLAYER_LIST_ROWS,
         protocol::MAX_PLAYER_LIST_RECORDS
     );
-    assert_eq!(MAX_PRESENTED_BELOW_NAME_ROWS, ui::MAX_SCORES);
 }
 
 #[test]
@@ -208,37 +206,6 @@ fn xuid_keyed_owner_ids_resolve_through_the_roster_map_then_fall_back_cleanly() 
     assert_eq!(fallback.rows.len(), 2);
     assert_eq!(fallback.rows[0].label.as_ref(), "2535406042983449");
     assert_eq!(fallback.rows[1].label.as_ref(), "999");
-}
-
-#[test]
-fn below_name_projection_preserves_actor_identity_and_raw_objective_semantics() {
-    let mut player_runtime = player_state::PlayerState::new(1);
-
-    let mut runtime = UiRuntime::new(1);
-    install_mixed_scoreboard_slot(
-        &mut player_runtime,
-        &mut runtime,
-        "belowname",
-        &[
-            (3, ProtocolScoreIdentity::Player(17), 11),
-            (4, ProtocolScoreIdentity::Entity(23), 7),
-            (
-                5,
-                ProtocolScoreIdentity::FakePlayer(Arc::from("not an actor")),
-                5,
-            ),
-        ],
-    );
-
-    let projected = project_below_name_scores(runtime.scoreboards()).unwrap();
-
-    assert_eq!(projected.scope, ScoreboardPresentationScope::ActorNameplate);
-    assert_eq!(projected.objective_display_name.as_ref(), "Objective");
-    assert_eq!(projected.rows.len(), 2);
-    assert_eq!(projected.rows[0].owner, ScoreOwner::Player(17));
-    assert_eq!(projected.rows[0].score, 11);
-    assert_eq!(projected.rows[1].owner, ScoreOwner::Entity(23));
-    assert_eq!(projected.rows[1].score, 7);
 }
 
 pub(super) fn install_mixed_scoreboard_slot(

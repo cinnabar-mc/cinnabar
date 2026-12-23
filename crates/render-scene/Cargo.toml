@@ -30,17 +30,12 @@ render-api = { path = "../render-api" }
 render-model = { path = "../render-model" }
 serde = "1"
 serde_json = "1"
-sha2.workspace = true
 world = { path = "../world" }
 tracy-client = { version = "=0.19.0", default-features = false, features = ["enable", "only-localhost", "ondemand"], optional = true }
-
-[target.'cfg(target_arch = "aarch64")'.dependencies]
-sha2 = { workspace = true, features = ["asm"] }
 
 [dev-dependencies]
 test-alloc = { path = "../test-alloc", features = ["global-stats"] }
 tempfile = "3"
-test-time = { path = "../test-time" }
 
 [lints]
 workspace = true
