@@ -35,7 +35,14 @@ pub(crate) fn flush_hotbar_selection(
         let phase = input.phases[action as usize];
         phase.pressed || phase.held || phase.released
     });
-    if input.ordered.is_some() || !hand_action {
+    // Borrowing the player mutably with nothing to announce would mark it changed for the UI frame.
+    if input.ordered.is_some()
+        || !hand_action
+        || player_runtime
+            .inventory
+            .pending_hotbar_selection()
+            .is_none()
+    {
         return;
     }
     ordered::flush_existing_with(

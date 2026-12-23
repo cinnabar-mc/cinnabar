@@ -27,6 +27,12 @@ impl PlayerState {
 
     /// Refreshes command permissions from current facts before exposing the mutable ledger.
     pub fn inventory_commands(&mut self) -> &mut inventory::PlayerInventoryLedger {
+        self.refresh_inventory_permissions();
+        self.inventory.ledger_mut()
+    }
+
+    /// Gives the ledger the permissions current facts allow; whether they changed.
+    pub fn refresh_inventory_permissions(&mut self) -> bool {
         let permissions = inventory::inventory_ledger::InventoryPermissions {
             creative: self
                 .facts
@@ -34,9 +40,11 @@ impl PlayerState {
                 .is_some_and(|caps| caps.creative_inventory),
             instabuild: self.facts.instabuild(),
         };
-        let ledger = self.inventory.ledger_mut();
-        ledger.set_permissions(permissions);
-        ledger
+        if self.inventory.ledger().permissions() == permissions {
+            return false;
+        }
+        self.inventory.ledger_mut().set_permissions(permissions);
+        true
     }
 
     /// The selected hotbar slot under the current game mode.
@@ -134,6 +142,23 @@ mod tests {
             before.inventory.ledger(),
             live.inventory.ledger()
         ));
+    }
+
+    /// A held use refreshes these every frame, so only a real change may report one.
+    #[test]
+    fn refreshing_inventory_permissions_reports_only_changes() {
+        let mut live = PlayerState::new(1);
+        assert!(!live.refresh_inventory_permissions());
+        let current = live.inventory.ledger().permissions();
+        live.inventory.ledger_mut().set_permissions(
+            inventory::inventory_ledger::InventoryPermissions {
+                creative: !current.creative,
+                ..current
+            },
+        );
+        assert!(live.refresh_inventory_permissions());
+        assert_eq!(live.inventory.ledger().permissions(), current);
+        assert!(!live.refresh_inventory_permissions());
     }
 
     // Painting sees the captured ledger beside live session state; authority keeps its ledger.

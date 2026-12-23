@@ -321,6 +321,11 @@ impl PlayerInventoryLedger {
         self.permissions = permissions;
     }
 
+    /// The permissions commands are checked against.
+    pub const fn permissions(&self) -> InventoryPermissions {
+        self.permissions
+    }
+
     /// Returns only personal cells authoritatively written by the latest inventory event.
     pub(crate) fn personal_updates(&self) -> PersonalUpdates<'_> {
         std::array::from_fn(|index| {

@@ -260,7 +260,9 @@ pub(crate) fn prepare_ui_runtime(
     });
     let menu_preview_skin = menu_skin.standard_skin();
     let preview_ready = presentation.menu_preview_skin_shown(&menu_preview_skin)
-        || presentation.set_menu_preview_skin(&menu_preview_skin);
+        || client_shell::ui_resources::update(&mut presentation, |presentation| {
+            presentation.set_menu_preview_skin(&menu_preview_skin)
+        });
     let own_pixels = render_model::ActorSkinPixels {
         width: menu_skin.width,
         height: menu_skin.height,
