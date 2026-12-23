@@ -13,8 +13,6 @@ impl MenuRuntime {
 
     /// Restores the chat popup's registered options without changing other sections.
     pub(in crate::menu) fn reset_chat_settings(&mut self) {
-        for option in SettingsGroup::Chat.options() {
-            self.set_option(option.id.index() as u16, option.default);
-        }
+        self.clear_settings_group(SettingsGroup::Chat);
     }
 }
