@@ -2996,6 +2996,8 @@ demand and finishes pending uploads before prewarming more pages. Complete pages
 atomically; compatible old pages stay visible during replacement. Artwork arrays
 allocate exactly their source layer count. Skin slots
 keep geometric capacity. Each artwork slot retains its own unchanged texture and bindings.
+A new skin model or item mesh uploads only its own vertices and spans, keeps resident bone
+slots, and rebinds only a buffer that outgrew its headroom.
 Worker rig-plan preparation and measured cold arrival latency remain open acceptance work.
 Hardware join and frame acceptance still needs the full capture matrix below.
 Camera fire binding and diagnostic block names share the borrowed pinned identity

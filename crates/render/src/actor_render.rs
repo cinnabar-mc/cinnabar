@@ -9,6 +9,7 @@ use render_scene::actor::{
 
 use std::mem::size_of;
 mod artwork;
+pub(crate) mod bindings;
 mod bones;
 mod dissolve;
 pub(crate) mod masks;
@@ -21,6 +22,7 @@ pub(crate) mod shaderpack_source;
 mod skins;
 use crate::gpu_allocation;
 use artwork::{GpuArtwork, draw_spans};
+use bindings::prepare_actor_bind_group;
 use phase::{DrawActorCommands, DrawTransparentActorCommands, queue_actors};
 use pipeline::*;
 use skins::GpuSkinArrays;
@@ -69,7 +71,7 @@ use bevy::{
 use render_model::ActorRigVertex;
 use {
     crate::actor::gpu::{ActorDrawBatch, ActorDrawTracker},
-    render_model::{ActorGpuInstance, ActorRigGeometrySpan},
+    render_model::ActorGpuInstance,
     render_scene::{ActorPresentationGate, ActorRenderFrame, ActorRuntimeWitness},
 };
 
@@ -212,18 +214,20 @@ pub(crate) struct ActorGpu {
     bones: bones::BoneResidency,
     receipt_scratch: std::sync::Mutex<render_model::FrameScratch<crate::actor::gpu::ActorDrawSpan>>,
     geometry_vertices: crate::actor::gpu::SegmentedVertexBuffer,
-    geometry_span_buffer: Option<Buffer>,
+    geometry_spans: crate::actor::gpu::SpanBuffer,
     instance_count: u32,
     maximum_vertex_count: u32,
     skins: GpuSkinArrays,
     sampler: Sampler,
     glint_sampler: Sampler,
+    /// The frame's buffers; [`GpuArtwork`] holds the artwork groups drawn with it.
     bind_group: Option<BindGroup>,
+    /// The view, vertex and span buffers `bind_group` binds.
+    bound_buffers: Option<[BufferId; 3]>,
     frame_generation: u64,
     geometry_revision: u64,
     geometry_ready: bool,
     skin_revision: u64,
-    view_buffer_id: Option<BufferId>,
     manifest: std::sync::Arc<[render_model::ActorDrawManifestEntry]>,
 }
 
@@ -317,7 +321,7 @@ fn create_actor_gpu(render_device: &RenderDevice, render_queue: &RenderQueue) ->
         bones: bones::BoneResidency::default(),
         receipt_scratch: default(),
         geometry_vertices: default(),
-        geometry_span_buffer: None,
+        geometry_spans: default(),
         instance_count: 0,
         maximum_vertex_count: 0,
         skins: GpuSkinArrays::new(render_device)?,
@@ -333,11 +337,11 @@ fn create_actor_gpu(render_device: &RenderDevice, render_queue: &RenderQueue) ->
         })?,
         sampler,
         bind_group: None,
+        bound_buffers: None,
         frame_generation: u64::MAX,
         geometry_revision: u64::MAX,
         geometry_ready: false,
         skin_revision: u64::MAX,
-        view_buffer_id: None,
         manifest: std::sync::Arc::from([]),
     })
 }
@@ -385,8 +389,6 @@ fn prepare_actor_resources(
         tracker.clear();
         gpu.artwork_identity = frame.artwork.identity();
         gpu.frame_generation = u64::MAX;
-        gpu.bones.clear();
-        gpu.bind_group = None;
     }
     let skins_resident = player_skins_resident(&frame);
     let mut structurally_valid = !rig.instances.is_empty()
@@ -401,32 +403,20 @@ fn prepare_actor_resources(
         gate.clear();
         tracker.clear();
         gpu.frame_generation = u64::MAX;
-        gpu.bones.clear();
-        // A new skin model or item mesh uploads only its own vertices.
+        // A new skin model or item mesh uploads only its own vertices and spans; resident bones
+        // do not depend on geometry, and bindings follow only replaced buffers.
         gpu.geometry_ready = gpu.geometry_vertices.sync(
             &uploads.device,
             &uploads.queue,
             "shared actor rig vertices",
             &rig.geometry_vertices,
+        ) && gpu.geometry_spans.sync(
+            &uploads.device,
+            &uploads.queue,
+            "shared actor rig geometry spans",
+            &rig.geometry_spans,
         );
-        if !rig.geometry_spans.is_empty() && gpu.geometry_ready {
-            if let Some(buffer) = gpu_allocation::buffer_with_data(
-                &uploads.device,
-                &uploads.queue,
-                "shared actor rig geometry spans",
-                bytemuck::cast_slice::<ActorRigGeometrySpan, u8>(&rig.geometry_spans),
-                BufferUsages::STORAGE,
-            ) {
-                gpu.geometry_span_buffer = Some(buffer);
-            } else {
-                gpu.geometry_ready = false;
-            }
-        } else {
-            gpu.geometry_ready = false;
-        }
         gpu.geometry_revision = rig.geometry_revision;
-        gpu.bind_group = None;
-        gpu.artwork.invalidate_bindings();
     }
     structurally_valid &= gpu.geometry_ready;
     if gpu.frame_generation != rig.frame_generation {
@@ -593,7 +583,7 @@ fn prepare_actor_resources(
         if !skins_resident {
             gpu.instance_count = 0;
             gpu.skin_revision = frame.skin_revision;
-            gpu.bind_group = None;
+            gpu.artwork.player_bind_group = None;
             witness.observe_prepare(ActorPrepareWitness {
                 input_instances: rig.instances.len(),
                 input_manifest: rig.manifest.len(),
@@ -609,13 +599,13 @@ fn prepare_actor_resources(
             .skins
             .sync(&frame.skins, &uploads.device, &uploads.queue);
         if !gpu.skins.is_synced(&frame.skins) {
-            gpu.bind_group = None;
+            gpu.artwork.player_bind_group = None;
             gpu.instance_count = 0;
             gpu.frame_generation = u64::MAX;
             return;
         }
         if views_changed {
-            gpu.bind_group = None;
+            gpu.artwork.player_bind_group = None;
         }
         gpu.skin_revision = frame.skin_revision;
     }
@@ -628,222 +618,6 @@ fn prepare_actor_resources(
         prepared_instances: gpu.instance_count,
         maximum_vertices: gpu.maximum_vertex_count,
     });
-}
-
-pub(crate) fn prepare_actor_bind_group(
-    render_device: Res<RenderDevice>,
-    pipeline_cache: Res<PipelineCache>,
-    pipeline: Res<ActorPipeline>,
-    view_uniforms: Res<ViewUniforms>,
-    mut gpu: ResMut<ActorGpu>,
-) {
-    // Bindings matter only to draws: without instances they wait instead of being rebuilt every
-    // frame, as a rig with no player skins resident (or no actors at all) would otherwise do.
-    if gpu.instance_count == 0 {
-        return;
-    }
-    let Some(view_binding) = view_uniforms.uniforms.binding() else {
-        gpu.bind_group = None;
-        return;
-    };
-    let Some(geometry_vertex_buffer) = gpu.geometry_vertices.buffer() else {
-        gpu.bind_group = None;
-        return;
-    };
-    let Some(geometry_span_buffer) = gpu.geometry_span_buffer.as_ref() else {
-        gpu.bind_group = None;
-        return;
-    };
-    let (Some((_, glint_view)), Some((_, item_glint_view))) = (
-        gpu.artwork.glint.texture.as_ref(),
-        gpu.artwork.item_glint.texture.as_ref(),
-    ) else {
-        gpu.bind_group = None;
-        return;
-    };
-    let view_buffer = view_uniforms
-        .uniforms
-        .buffer()
-        .expect("a dynamic view binding always owns a GPU buffer");
-    let view_changed = gpu.view_buffer_id != Some(view_buffer.id());
-    if gpu.bind_group.is_some()
-        && !view_changed
-        && gpu
-            .artwork
-            .pages
-            .iter()
-            .flatten()
-            .all(|page| page.bind_group.is_some())
-    {
-        return;
-    }
-    let Some((generic_groups, player_group)) =
-        gpu_allocation::checked(&render_device, "actor bindings", 0, || {
-            let generic_groups: Vec<_> = gpu
-                .artwork
-                .pages
-                .iter()
-                .flatten()
-                .filter(|page| view_changed || page.bind_group.is_none())
-                .map(|page| {
-                    render_device.create_bind_group(
-                        "neutral actor page bind group",
-                        &pipeline_cache.get_bind_group_layout(&pipeline.bind_group_layout),
-                        &pipeline.entries(&[
-                            BindGroupEntry {
-                                binding: 0,
-                                resource: view_binding.clone(),
-                            },
-                            BindGroupEntry {
-                                binding: 1,
-                                resource: gpu.instance_buffer.as_entire_binding(),
-                            },
-                            BindGroupEntry {
-                                binding: 2,
-                                resource: geometry_vertex_buffer.as_entire_binding(),
-                            },
-                            BindGroupEntry {
-                                binding: 3,
-                                resource: geometry_span_buffer.as_entire_binding(),
-                            },
-                            BindGroupEntry {
-                                binding: 4,
-                                resource: gpu.previous_bone_buffer.as_entire_binding(),
-                            },
-                            BindGroupEntry {
-                                binding: 5,
-                                resource: gpu.current_bone_buffer.as_entire_binding(),
-                            },
-                            BindGroupEntry {
-                                binding: 6,
-                                resource: BindingResource::TextureView(&page.view),
-                            },
-                            BindGroupEntry {
-                                binding: 7,
-                                resource: BindingResource::Sampler(&gpu.sampler),
-                            },
-                            BindGroupEntry {
-                                binding: 8,
-                                resource: if page.multitexture {
-                                    gpu.multitexture_material.as_entire_binding()
-                                } else {
-                                    gpu.neutral_material.as_entire_binding()
-                                },
-                            },
-                            BindGroupEntry {
-                                binding: 9,
-                                resource: BindingResource::TextureView(&gpu.skins.placeholder),
-                            },
-                            BindGroupEntry {
-                                binding: 10,
-                                resource: BindingResource::TextureView(&gpu.skins.placeholder),
-                            },
-                            BindGroupEntry {
-                                binding: 12,
-                                resource: BindingResource::TextureView(glint_view),
-                            },
-                            BindGroupEntry {
-                                binding: 13,
-                                resource: BindingResource::Sampler(&gpu.glint_sampler),
-                            },
-                            BindGroupEntry {
-                                binding: 14,
-                                resource: BindingResource::TextureView(item_glint_view),
-                            },
-                            BindGroupEntry {
-                                binding: 11,
-                                resource: BindingResource::TextureView(&gpu.skins.placeholder),
-                            },
-                        ]),
-                    )
-                })
-                .collect();
-            let player_group = render_device.create_bind_group(
-                "instanced standard actor bind group",
-                &pipeline_cache.get_bind_group_layout(&pipeline.bind_group_layout),
-                &pipeline.entries(&[
-                    BindGroupEntry {
-                        binding: 0,
-                        resource: view_binding,
-                    },
-                    BindGroupEntry {
-                        binding: 1,
-                        resource: gpu.instance_buffer.as_entire_binding(),
-                    },
-                    BindGroupEntry {
-                        binding: 2,
-                        resource: geometry_vertex_buffer.as_entire_binding(),
-                    },
-                    BindGroupEntry {
-                        binding: 3,
-                        resource: geometry_span_buffer.as_entire_binding(),
-                    },
-                    BindGroupEntry {
-                        binding: 4,
-                        resource: gpu.previous_bone_buffer.as_entire_binding(),
-                    },
-                    BindGroupEntry {
-                        binding: 5,
-                        resource: gpu.current_bone_buffer.as_entire_binding(),
-                    },
-                    BindGroupEntry {
-                        binding: 6,
-                        resource: BindingResource::TextureView(gpu.skins.view(0)),
-                    },
-                    BindGroupEntry {
-                        binding: 7,
-                        resource: BindingResource::Sampler(&gpu.sampler),
-                    },
-                    BindGroupEntry {
-                        binding: 8,
-                        resource: gpu.player_material.as_entire_binding(),
-                    },
-                    BindGroupEntry {
-                        binding: 9,
-                        resource: BindingResource::TextureView(gpu.skins.view(1)),
-                    },
-                    BindGroupEntry {
-                        binding: 10,
-                        resource: BindingResource::TextureView(gpu.skins.view(2)),
-                    },
-                    BindGroupEntry {
-                        binding: 12,
-                        resource: BindingResource::TextureView(glint_view),
-                    },
-                    BindGroupEntry {
-                        binding: 13,
-                        resource: BindingResource::Sampler(&gpu.glint_sampler),
-                    },
-                    BindGroupEntry {
-                        binding: 14,
-                        resource: BindingResource::TextureView(item_glint_view),
-                    },
-                    BindGroupEntry {
-                        binding: 11,
-                        resource: BindingResource::TextureView(gpu.skins.view(3)),
-                    },
-                ]),
-            );
-            (generic_groups, player_group)
-        })
-    else {
-        gpu.bind_group = None;
-        gpu.artwork.invalidate_bindings();
-        gpu.instance_count = 0;
-        return;
-    };
-    gpu.bind_group = Some(player_group);
-    for (page, group) in gpu
-        .artwork
-        .pages
-        .iter_mut()
-        .flatten()
-        .filter(|page| view_changed || page.bind_group.is_none())
-        .zip(generic_groups)
-    {
-        page.bind_group = Some(group);
-    }
-    gpu.view_buffer_id = Some(view_buffer.id());
 }
 
 fn submit_actor_presented_frame(
