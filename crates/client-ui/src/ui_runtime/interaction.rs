@@ -95,18 +95,21 @@ impl InventoryKeys {
     /// Bounds one frame's buffered presses.
     const MAX_PRESSES: usize = 16;
 
-    /// Tracks each physical modifier independently across suppressed gameplay frames.
-    pub fn track_modifier(&mut self, key: KeyboardKey, pressed: bool) {
+    /// Tracks each physical modifier independently across suppressed gameplay frames; whether
+    /// `key` changed one.
+    pub fn track_modifier(&mut self, key: KeyboardKey, pressed: bool) -> bool {
         let index = match key {
             KeyboardKey::ShiftLeft => 0,
             KeyboardKey::ShiftRight => 1,
             KeyboardKey::ControlLeft => 2,
             KeyboardKey::ControlRight => 3,
-            _ => return,
+            _ => return false,
         };
+        let before = (self.modifier_sides, self.shift, self.control);
         self.modifier_sides[index] = pressed;
         self.shift = self.modifier_sides[0] || self.modifier_sides[1];
         self.control = self.modifier_sides[2] || self.modifier_sides[3];
+        before != (self.modifier_sides, self.shift, self.control)
     }
 
     /// Whether a press waits for [`Self::take_frame`].

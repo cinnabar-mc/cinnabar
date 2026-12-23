@@ -11,11 +11,11 @@ use ui_engine::{
     engine::screen::{CustomRenderer, PaintFrame},
     text_metrics::TextMetrics,
 };
-use ui_screens::hud::HudInput;
+use ui_screens::{hud::HudInput, hud_renderers::vignette::VignetteLight};
 
 use super::super::{UiPresentationError, UiPresentationRuntime, hud_layout};
 use super::preview_renderer::PreviewRenderer;
-use crate::ui_runtime::UiRuntime;
+use crate::ui_runtime::{UiRuntime, presentation::frame_clock::FrameClock};
 
 mod elements;
 mod geometry;
@@ -193,7 +193,6 @@ impl UiPresentationRuntime {
         // The HUD screen owns the vignette, so only its paint steps the light.
         let light_target = paint.vignette.filter(|_| !crosshair);
         paint.vignette = light_target.map(|target| self.hud.hud_vignette.advance(target));
-        let light_settled = paint.vignette == light_target;
         if hidden.contains(VanillaElement::StatusEffects) {
             paint.effects.clear();
             paint.java_effects.clear();
@@ -247,7 +246,7 @@ impl UiPresentationRuntime {
             &mut paint_frame,
         )?;
         let holds_until = self.screens.hud.holds_until(renderer, crosshair);
-        time.holds_until(holds_until.filter(|_| light_settled));
+        time.holds_until(holds_until);
         self.hud.hud_painted[usize::from(crosshair)] = true;
         if hide_crosshair {
             nodes.truncate(rollback.0);
@@ -288,6 +287,27 @@ impl UiPresentationRuntime {
 }
 
 impl UiPresentationRuntime {
+    /// The vignette's light after one more HUD paint at `now_millis`, or none while it draws none.
+    fn next_vignette(&self, now_millis: u64) -> Option<(VignetteLight, f32)> {
+        let clock = FrameClock::new(now_millis);
+        let options = self.screens.chat.settings.options();
+        let target = hud_layout::vignette_target(&self.hud.hud_frame, &clock, options)?;
+        let mut light = self.hud.hud_vignette;
+        let next = light.advance(target);
+        Some((light, next))
+    }
+
+    /// Whether the last build's HUD paints, painted again at `now_millis`, would step their
+    /// hunger rows and vignette without drawing them differently.
+    pub(in super::super) fn native_hud_holds(&self, now_millis: u64) -> bool {
+        let [hud, crosshair] = self.hud.hud_painted;
+        let hud_holds = || {
+            let light = self.next_vignette(now_millis).map(|(_, light)| light);
+            self.screens.hud.native_paint_holds(false, light)
+        };
+        (!hud || hud_holds()) && (!crosshair || self.screens.hud.native_paint_holds(true, None))
+    }
+
     /// Repeats, for a frame at `now_millis` that is not built, what reusing the last build's
     /// held HUD paints does besides drawing; `false` when a paint would draw differently.
     pub(in super::super) fn repeat_hud_paints(&mut self, now_millis: u64) -> bool {
@@ -313,6 +333,11 @@ impl UiPresentationRuntime {
             if painted[usize::from(crosshair)] {
                 self.screens.hud.repeat_settled_hunger(crosshair);
             }
+        }
+        if painted[0]
+            && let Some((light, _)) = self.next_vignette(now_millis)
+        {
+            self.hud.hud_vignette = light;
         }
         true
     }

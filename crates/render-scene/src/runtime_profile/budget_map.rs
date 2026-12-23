@@ -133,6 +133,7 @@ impl RuntimeStage {
             Self::ActorSessionSetup | Self::ActorAnimation | Self::ActorRigBuild => {
                 (Main, NestedUnder(Self::ActorPublication))
             }
+            Self::UiFrameBuild | Self::UiNametags => (Main, NestedUnder(Self::UiPublication)),
             Self::ActorGeometrySetup | Self::ActorArtworkSetup | Self::ActorEquipmentSetup => {
                 (Main, NestedUnder(Self::ActorSessionSetup))
             }

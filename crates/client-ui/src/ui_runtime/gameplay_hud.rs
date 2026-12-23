@@ -140,7 +140,27 @@ pub struct GameplayHudState {
     diagnostics: GameplayHudDiagnostics,
 }
 
+/// The values local attributes and metadata write, with the diagnostics that count odd ones.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct LocalValues {
+    air: [Option<i16>; 2],
+    freezing_strength: f32,
+    saturation: Option<f32>,
+    interact_text: bool,
+    diagnostics: GameplayHudDiagnostics,
+}
+
 impl GameplayHudState {
+    pub(super) const fn local_values(&self) -> LocalValues {
+        LocalValues {
+            air: [self.air_supply_ticks, self.max_air_supply_ticks],
+            freezing_strength: self.freezing_strength,
+            saturation: self.saturation,
+            interact_text: self.interact_text,
+            diagnostics: self.diagnostics,
+        }
+    }
+
     pub fn clear(&mut self) {
         *self = Self::default();
     }

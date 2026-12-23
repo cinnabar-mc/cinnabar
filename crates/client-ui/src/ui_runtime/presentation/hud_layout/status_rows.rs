@@ -82,7 +82,7 @@ pub(in super::super) fn capture(
     options: &launcher::menu::settings_options::SettingsOptions,
 ) -> HudPaint {
     use launcher::menu::settings_options::{
-        INVERT_CROSSHAIR_OPTION, SettingId, THIRD_PERSON_CROSSHAIR_OPTION,
+        INVERT_CROSSHAIR_OPTION, THIRD_PERSON_CROSSHAIR_OPTION,
     };
     // Moving hearts read every tick themselves; the rest changes only with the effects.
     let now_tick = runtime.effects_tick_at(clock);
@@ -115,13 +115,7 @@ pub(in super::super) fn capture(
             ui::UiBlendMode::Alpha
         },
         // Unsmoothed here; the HUD paint smooths it.
-        vignette: frame
-            .ambient_brightness
-            .filter(|_| options.value(SettingId::GraphicsMode) != 0)
-            .map(|brightness| {
-                let asleep = frame.sleep.ticks_asleep(clock, vignette::FULL_SLEEP_TICKS);
-                vignette::target_light(brightness, asleep)
-            }),
+        vignette: vignette_target(frame, clock, options),
         ..HudPaint::default()
     };
     if !player_runtime.facts.survival_stats_visible() {
@@ -156,6 +150,22 @@ pub(in super::super) fn capture(
     paint
 }
 
+/// The light the vignette settles at, or none while the graphics mode or an unlit world hides it.
+pub(in super::super) fn vignette_target(
+    frame: &HudFrame,
+    clock: &FrameClock,
+    options: &launcher::menu::settings_options::SettingsOptions,
+) -> Option<f32> {
+    use launcher::menu::settings_options::SettingId;
+    frame
+        .ambient_brightness
+        .filter(|_| options.value(SettingId::GraphicsMode) != 0)
+        .map(|brightness| {
+            let asleep = frame.sleep.ticks_asleep(clock, vignette::FULL_SLEEP_TICKS);
+            vignette::target_light(brightness, asleep)
+        })
+}
+
 /// Fill steps of the mount jump bar, one per GUI pixel of its 182-pixel artwork; the charge
 /// fills `floor(charge * 183)` of them.
 const JUMP_BAR_STEPS: f32 = 182.0;
@@ -175,10 +185,7 @@ fn hearts(
     now_tick: Option<u64>,
 ) -> HeartPaint {
     let variant = runtime.gameplay_hud().heart_variant(now_tick);
-    let damage = runtime
-        .session
-        .local_actor_damage
-        .filter(|damage| damage.flash_active());
+    let damage = runtime.flashing_damage();
     let hardcore = runtime.gameplay_hud().hardcore();
     let sprite = |role: HudTextureRole| {
         let mut cell = Cell::icon([0.0; 2], path(role));

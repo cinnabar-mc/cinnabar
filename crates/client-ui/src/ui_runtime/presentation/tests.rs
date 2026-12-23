@@ -109,13 +109,16 @@ fn unchanged_frames_skip_tree_layout_and_draw_list() {
         .build(&player_runtime, &runtime, 120, [1280, 720], dpi)
         .unwrap();
     assert_ne!(closed.vertices, first.vertices);
-    assert_eq!(presentation.publication.tree_builds, builds + 1);
+    assert_eq!(
+        presentation.publication.tree_builds, builds,
+        "another shape reuses the retained list"
+    );
     runtime.toggle_inventory(&mut player_runtime, None);
     let resized = presentation
         .build(&player_runtime, &runtime, 121, [1920, 1080], dpi)
         .unwrap();
     assert_eq!(resized.viewport_size, [1920, 1080]);
-    assert_eq!(presentation.publication.tree_builds, builds + 2);
+    assert_eq!(presentation.publication.tree_builds, builds + 1);
 }
 
 #[test]

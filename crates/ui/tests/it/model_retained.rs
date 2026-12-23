@@ -557,24 +557,8 @@ fn obfuscated_text_is_emitted_again_for_each_seed_like_a_full_build() {
 }
 
 #[test]
-fn a_new_node_or_viewport_needs_a_full_build() {
+fn a_new_viewport_scale_needs_a_full_build() {
     let nodes = hud(&font());
-    let mut draw = retained(&nodes);
-    let mut grown = nodes.clone();
-    grown.push(UiNode::new(id(10), None, rect(0.0, 0.0, 1.0, 1.0)));
-    assert!(redraw(&mut draw, &grown).is_none());
-    let mut draw = retained(&nodes);
-    let reparented: Vec<_> = nodes
-        .iter()
-        .map(|node| {
-            if node.id() == id(8) {
-                node.clone().with_identity(id(8), Some(id(1)))
-            } else {
-                node.clone()
-            }
-        })
-        .collect();
-    assert!(redraw(&mut draw, &reparented).is_none());
     let mut draw = retained(&nodes);
     assert!(
         draw.draw
@@ -590,14 +574,83 @@ fn a_new_node_or_viewport_needs_a_full_build() {
     );
 }
 
-/// Changing inherited clipping invalidates the whole retained subtree.
+/// `nodes` numbered from one in list order, as a frame's painters number them.
+fn numbered(nodes: &[UiNode]) -> Vec<UiNode> {
+    let number = |old: UiNodeId| {
+        let index = nodes.iter().position(|node| node.id() == old).unwrap();
+        id(u32::try_from(index + 1).unwrap())
+    };
+    nodes
+        .iter()
+        .map(|node| {
+            node.clone()
+                .renumbered(number(node.id()), node.parent().map(number))
+        })
+        .collect()
+}
+
+/// Hearts emptying or flashing add and remove nodes, which renumbers every later one: the list
+/// must match a full build and emit only the nodes whose output changed.
 #[test]
-fn changing_a_parent_clip_rebuilds_before_drawing_its_children() {
-    let mut nodes = hud(&font());
-    let mut draw = retained(&nodes);
-    nodes[5] = nodes[5].clone().with_clip_children(false);
-    assert!(redraw(&mut draw, &nodes).is_none());
-    assert_equal(&retained(&nodes), &nodes);
+fn added_and_removed_nodes_match_a_full_build_and_keep_the_rest() {
+    let base = hud(&font());
+    let mut draw = retained(&base);
+    for removed in [1, 2, 3, 6, 7, 8] {
+        let mut fewer = base.clone();
+        fewer.remove(removed);
+        let fewer = numbered(&fewer);
+        let update = redraw(&mut draw, &fewer).expect("a removed node keeps the list");
+        assert!(update.rebuilt);
+        // The model's batches carry its node's id, so renumbering emits it again.
+        let renumbered = usize::from(removed < 4);
+        assert_eq!(update.emitted, renumbered, "without node {removed}");
+        assert_equal(&draw, &fewer);
+        let update = redraw(&mut draw, &base).expect("an added node keeps the list");
+        assert_eq!(update.emitted, 1 + renumbered, "with node {removed} back");
+        assert_equal(&draw, &base);
+    }
+    // The reshaped list keeps taking ordinary updates.
+    let mut recolored = base.clone();
+    recolored[1] = recolored[1].clone().with_visual(sprite(0, [7; 4]));
+    let update = redraw(&mut draw, &recolored).unwrap();
+    assert_eq!((update.emitted, update.rebuilt), (1, false));
+    assert_equal(&draw, &recolored);
+}
+
+/// A node moving between parents, or a parent ending its clip, changes what its subtree draws
+/// under.
+#[test]
+fn reparented_nodes_and_changed_clips_match_a_full_build() {
+    let base = hud(&font());
+    let mut draw = retained(&base);
+    let mut reparented = base.clone();
+    reparented[7] = reparented[7].clone().with_identity(id(8), Some(id(1)));
+    redraw(&mut draw, &reparented).expect("a reparented node keeps the list");
+    assert_equal(&draw, &reparented);
+    let mut unclipped = base.clone();
+    unclipped[5] = unclipped[5].clone().with_clip_children(false);
+    redraw(&mut draw, &unclipped).expect("a changed clip keeps the list");
+    assert_equal(&draw, &unclipped);
+    redraw(&mut draw, &[]).expect("an empty list keeps drawing");
+    assert_equal(&draw, &[]);
+    redraw(&mut draw, &base).expect("the screen returns");
+    assert_equal(&draw, &base);
+}
+
+/// Ids order siblings, so a list out of id order draws in another order than it lists, and one
+/// with a missing parent is no tree: both fall back to a full build.
+#[test]
+fn lists_out_of_draw_order_need_a_full_build() {
+    let base = hud(&font());
+    let mut swapped = base.clone();
+    swapped.swap(1, 2);
+    let mut orphaned = base.clone();
+    orphaned[7] = orphaned[7].clone().with_identity(id(8), Some(id(40)));
+    let mut repeated = base.clone();
+    repeated.push(base[8].clone());
+    for nodes in [swapped, orphaned, repeated] {
+        assert!(redraw(&mut retained(&base), &nodes).is_none());
+    }
 }
 
 /// Reuses one triangle's source vertices while retaining the requested number of indices.
@@ -702,7 +755,7 @@ fn changing_gpu_model_tint_emits_no_vertices() {
         .unwrap(),
     );
     let bounds = rect(0., 0., 64., 64.);
-    let mut last = [
+    let mut last = vec![
         UiNode::new(id(1), None, bounds).with_visual(UiVisual::TintedMesh {
             mesh: Arc::clone(&skinned),
             color: [255; 4],

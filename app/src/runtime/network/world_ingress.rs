@@ -7,7 +7,7 @@ use crate::runtime::{
     world::{ClientWorld, WorldSession},
 };
 use bevy::log::info;
-use bevy::prelude::ResMut;
+use bevy::prelude::{DetectChangesMut, ResMut};
 use chunk_pipeline::WorldStream;
 use client_runtime::{
     ingress::{WORLD_INGRESS_DRAIN_BUDGET, WorldIngressDrain},
@@ -283,7 +283,17 @@ fn route_player_ingress(
     sequenced: client_session::SequencedWorldEvent,
 ) -> Result<Option<client_session::SequencedWorldEvent>, String> {
     if matches!(&sequenced.event, WorldEvent::Equipment(_)) {
-        match route_equipment_ingress(player_runtime, ui_runtime, sequenced) {
+        let routed = route_equipment_ingress(
+            player_runtime.bypass_change_detection(),
+            ui_runtime.bypass_change_detection(),
+            sequenced,
+        );
+        // Another actor's equipment only advances the router's sequence, which nothing draws.
+        if !matches!(routed, Ok(EquipmentIngress::ActorPresentation(_))) {
+            player_runtime.set_changed();
+            ui_runtime.set_changed();
+        }
+        match routed {
             Ok(EquipmentIngress::ActorPresentation(sequenced)) => Ok(Some(*sequenced)),
             Ok(EquipmentIngress::CommitOnly { fifo_sequence }) => {
                 if let Err(error) = stream.commit(fifo_sequence) {
@@ -414,5 +424,78 @@ mod crafting_rule_tests {
                 .unwrap()
                 .requires_manual_unlock()
         );
+    }
+}
+
+#[cfg(test)]
+mod equipment_marks_tests {
+    use super::*;
+    use bevy::{
+        ecs::system::RunSystemOnce,
+        prelude::{DetectChanges, World},
+    };
+
+    /// Fighters around the player swap items all the time; only the player's own equipment may
+    /// mark what the UI frame is built from.
+    #[test]
+    fn only_local_equipment_marks_the_ui_and_player() {
+        let mut player = PlayerRuntime(player_state::PlayerState::new(1));
+        let mut ui = client_ui::ui_runtime::UiRuntime::new(1);
+        ui.publish_local_runtime_id(&mut player, 1, 42).unwrap();
+        let mut world = World::new();
+        world.insert_resource(player);
+        world.insert_resource(UiRuntimeResource(ui));
+        for (sequence, actor_runtime_id, marks) in [(1, 99, false), (2, 42, true), (3, 99, false)] {
+            let ticks = |world: &World| {
+                [
+                    world.resource_ref::<UiRuntimeResource>().last_changed(),
+                    world.resource_ref::<PlayerRuntime>().last_changed(),
+                ]
+            };
+            world.increment_change_tick();
+            let before = ticks(&world);
+            let routed = world
+                .run_system_once(
+                    move |mut player: ResMut<PlayerRuntime>, mut ui: ResMut<UiRuntimeResource>| {
+                        let mut stream = WorldStream::new(protocol::WorldBootstrap {
+                            dimension: 0,
+                            local_player_runtime_id: 42,
+                            local_player_unique_id: 1,
+                            player_position: [0.0; 3],
+                            world_spawn_position: [0; 3],
+                            air_network_id: 0,
+                            block_network_ids_are_hashes: false,
+                        });
+                        for earlier in 1..sequence {
+                            stream.commit(earlier).unwrap();
+                        }
+                        let event = client_session::SequencedWorldEvent {
+                            session_generation: simulation_clock::identity::SessionGeneration::new(
+                                1,
+                            ),
+                            sequence: protocol::identity::FifoSequence::new(sequence),
+                            event: WorldEvent::Equipment(protocol::EquipmentEvent {
+                                actor_runtime_id,
+                                stack: protocol::NetworkItemStack::empty(),
+                                inventory_slot: 0,
+                                selected_slot: 0,
+                                window_id: 0,
+                                handedness: None,
+                            }),
+                        };
+                        route_player_ingress(&mut player, &mut ui, &mut stream, event)
+                            .unwrap()
+                            .is_some()
+                    },
+                )
+                .unwrap();
+            assert_eq!(routed, !marks, "only remote equipment goes on to the world");
+            let after = ticks(&world);
+            assert_eq!(
+                [0, 1].map(|resource| before[resource] != after[resource]),
+                [marks; 2],
+                "actor {actor_runtime_id}"
+            );
+        }
     }
 }

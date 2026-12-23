@@ -92,16 +92,7 @@ pub(crate) fn drain_committed_ui_before_authority(
     if !committed_ui.is_empty() {
         // Rawtext score owners and selectors resolve against the stream's
         // authoritative actor names and player list as of this drain.
-        let known_player_names = stream.authority().player_list_usernames();
-        ui_runtime.refresh_raw_text_identities(
-            |unique_id| stream.authority().actor_display_name(unique_id),
-            known_player_names,
-        );
-        ui_runtime
-            .session
-            .player_roster
-            .set_entries(stream.authority().player_list_roster());
-        refresh_roster_skins(stream, &mut ui_runtime);
+        client_shell::ui_resources::update(&mut ui_runtime, |ui| refresh_identities(stream, ui));
     }
     for committed in committed_ui {
         let result = match committed {
@@ -255,7 +246,8 @@ pub(crate) fn drain_committed_ui_before_authority(
                 dimension,
                 event,
             } => consume_committed_block_crack(
-                &mut ui_runtime,
+                // Cracks draw in the world, and this only advances their sequence.
+                ui_runtime.bypass_change_detection(),
                 clock.session_generation(),
                 sequence,
                 dimension,
@@ -272,8 +264,10 @@ pub(crate) fn drain_committed_ui_before_authority(
                     server_tick,
                     &attributes,
                 );
-                ui_runtime.apply_local_attributes(
-                    &mut player_runtime,
+                let before = ui_runtime.local_display();
+                // Hunger, the only player fact among them, shows in the UI runtime too.
+                let applied = ui_runtime.bypass_change_detection().apply_local_attributes(
+                    player_runtime.bypass_change_detection(),
                     SequencedLocalAttributes {
                         session_id: clock.session_generation(),
                         fifo_sequence: sequence,
@@ -281,15 +275,27 @@ pub(crate) fn drain_committed_ui_before_authority(
                         server_tick,
                         attributes,
                     },
-                )
+                );
+                if ui_runtime.local_display() != before {
+                    ui_runtime.set_changed();
+                    player_runtime.set_changed();
+                }
+                applied
             }
             CommittedUiEvent::LocalMetadata {
                 sequence, metadata, ..
-            } => ui_runtime.apply_local_metadata(
-                clock.session_generation(),
-                sequence,
-                metadata.as_ref(),
-            ),
+            } => {
+                let before = ui_runtime.local_display();
+                let applied = ui_runtime.bypass_change_detection().apply_local_metadata(
+                    clock.session_generation(),
+                    sequence,
+                    metadata.as_ref(),
+                );
+                if ui_runtime.local_display() != before {
+                    ui_runtime.set_changed();
+                }
+                applied
+            }
             CommittedUiEvent::LocalEffect { sequence, event } => ui_runtime.apply_local_effect(
                 clock.session_generation(),
                 sequence,
@@ -348,41 +354,45 @@ pub(crate) fn drain_committed_ui_before_authority(
 }
 
 /// Refreshes Tab/rawtext identity state when a committed player-list marker
-/// reports that the authoritative roster changed without a UI packet.
+/// reports that the authoritative roster changed without a UI packet. Whether anything the UI
+/// keeps changed.
 pub(super) fn refresh_player_list_cache_for_controls(
     stream: &WorldStream,
     ui_runtime: &mut UiRuntime,
     controls: &[CommittedControlEvent],
-) {
-    if !player_list_changed(controls) {
-        return;
-    }
+) -> bool {
+    player_list_changed(controls) && refresh_identities(stream, ui_runtime)
+}
+
+/// Copies the authoritative score owners, player list and roster skins; whether any changed.
+fn refresh_identities(stream: &WorldStream, ui_runtime: &mut UiRuntime) -> bool {
+    let authority = stream.authority();
     ui_runtime.refresh_raw_text_identities(
-        |unique_id| stream.authority().actor_display_name(unique_id),
-        stream.authority().player_list_usernames(),
-    );
-    ui_runtime
+        |unique_id| authority.actor_display_name(unique_id),
+        authority.player_list_usernames(),
+    ) | ui_runtime
         .session
         .player_roster
-        .set_entries(stream.authority().player_list_roster());
-    refresh_roster_skins(stream, ui_runtime);
+        .set_entries(authority.player_list_roster())
+        | refresh_roster_skins(stream, ui_runtime)
 }
 
 /// Whether `controls` report that the authoritative roster changed.
-pub(super) fn player_list_changed(controls: &[CommittedControlEvent]) -> bool {
+fn player_list_changed(controls: &[CommittedControlEvent]) -> bool {
     controls
         .iter()
         .any(|control| matches!(control, CommittedControlEvent::PlayerListChanged { .. }))
 }
 
-/// Copies admitted skin handles from the roster, without requiring a spawned actor.
-fn refresh_roster_skins(stream: &WorldStream, ui_runtime: &mut UiRuntime) {
+/// Copies admitted skin handles from the roster, without requiring a spawned actor; whether any
+/// changed.
+fn refresh_roster_skins(stream: &WorldStream, ui_runtime: &mut UiRuntime) -> bool {
     ui_runtime.session.player_roster.set_skins(|uuid| {
         match stream.authority().player_list_skin(uuid) {
             Some(protocol::PlayerSkin::Standard(skin)) => Some(skin.clone()),
             _ => None,
         }
-    });
+    })
 }
 
 #[cfg(test)]

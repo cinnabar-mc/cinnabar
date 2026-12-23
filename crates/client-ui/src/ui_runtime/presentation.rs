@@ -221,7 +221,7 @@ struct HudPresentation {
     hud_renderers: [forms::hud::HudRendererInputs; 2],
     /// Owner-scoped extension globals layered over the gameplay HUD's retained data.
     mod_hud_bindings: mod_hud_bindings::Bindings,
-    /// The HUD vignette's light, smoothed once per engine HUD paint.
+    /// The HUD vignette's light, smoothed once per engine HUD paint, repeated ones included.
     hud_vignette: ui_screens::hud_renderers::vignette::VignetteLight,
     /// Text metrics of the last painted HUD, for `hud.measure-text`.
     label_metrics: Option<Arc<mod_ui::LabelMetrics>>,

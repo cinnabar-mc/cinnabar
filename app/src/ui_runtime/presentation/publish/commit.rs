@@ -35,21 +35,23 @@ pub(crate) fn publish_ui_runtime(
     let Some(prepared) = prepared.0.take() else {
         return;
     };
-    let _timer = profiler
-        .as_deref()
-        .map(|profiler| profiler.time(render_scene::RuntimeStage::UiPublication));
+    let time = |stage| profiler.as_deref().map(|profiler| profiler.time(stage));
+    let _timer = time(render_scene::RuntimeStage::UiPublication);
     // Publication presents the captured inventory by swapping it into the runtime and back, so
     // it leaves the runtime as it found it: the runtime's change tick stays a revision of what
     // other systems wrote. Building writes only the presentation's frame caches, which no other
     // system reads, so its change tick likewise stays a revision of the inputs others wrote.
     let presentation = presentation.bypass_change_detection();
-    let built = match client_ui::ui_runtime::presentation::render_prepared_ui(
+    let build_timer = time(render_scene::RuntimeStage::UiFrameBuild);
+    let built = client_ui::ui_runtime::presentation::render_prepared_ui(
         &player_runtime,
         runtime.bypass_change_detection(),
         presentation,
         prepared,
         inputs_changed.0,
-    ) {
+    );
+    drop(build_timer);
+    let built = match built {
         Ok(built) => built,
         Err(error) => {
             hand.clear();
@@ -64,6 +66,7 @@ pub(crate) fn publish_ui_runtime(
         profiler.record_ui_publication(publication);
     }
     if let Some(mut scene) = nametag_scene {
+        let _timer = time(render_scene::RuntimeStage::UiNametags);
         // Writing only a changed scene keeps the resource unchanged, so render extraction
         // neither clones nor re-uploads identical labels.
         let next = presentation.nametag_scene();

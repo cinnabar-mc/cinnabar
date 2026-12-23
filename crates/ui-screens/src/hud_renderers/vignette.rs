@@ -57,7 +57,8 @@ pub fn target_light(brightness: f32, ticks_asleep: u64) -> f32 {
     (brightness + SLEEP_LIGHT * asleep).min(1.0)
 }
 
-/// The smoothed light, which starts dark.
+/// The smoothed light, which starts dark. It steps on every HUD paint and on every frame that
+/// repeats one.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct VignetteLight(f32);
 
@@ -78,7 +79,7 @@ fn edge_alpha(light: f32) -> f32 {
 }
 
 /// The corners' vertex alpha, or `None` when `light` hides the vignette.
-pub(super) fn drawn_alpha(light: f32) -> Option<u8> {
+pub(crate) fn drawn_alpha(light: f32) -> Option<u8> {
     let alpha = edge_alpha(light);
     (f64::from(alpha) > HIDDEN_EDGE_ALPHA).then_some((alpha * 255.0) as u8)
 }

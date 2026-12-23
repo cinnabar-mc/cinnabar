@@ -79,7 +79,7 @@ fn show_survival_hud(world: &mut World) {
     presentation.enable_json_ui_inline(hud_carrier()).unwrap();
     world.insert_resource(UiPresentationResource(presentation));
     enter_fight(world);
-    // Empty saturation shakes the hunger row, which builds on every frame.
+    // Empty saturation shakes the hunger row, which builds on the frames it moves on.
     let attributes = [
         "minecraft:health",
         "minecraft:player.hunger",

@@ -162,8 +162,8 @@ fn set_health(
         .unwrap();
 }
 
-/// Hits that blink the hearts change the HUD's shape and build in full; every frame publishes
-/// what a full build would.
+/// Hits that blink the hearts change the HUD's shape, which must not build the whole tree again;
+/// every frame publishes what a full build would.
 #[test]
 fn health_changes_publish_what_a_full_build_does() {
     let (Some(redrawn), Some(full)) = (
@@ -186,7 +186,8 @@ fn health_changes_publish_what_a_full_build_does() {
         let sequence = 2 + index as u64;
         set_health(&mut player, &mut runtime, health, sequence);
         for frame in 0..3 {
-            twin.step(&player, &runtime, 100 * sequence + frame * 16);
+            let (_, rebuilt) = twin.step(&player, &runtime, 100 * sequence + frame * 16);
+            assert!(!rebuilt, "health {health} built the whole tree");
         }
     }
 }

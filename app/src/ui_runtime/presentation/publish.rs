@@ -508,11 +508,17 @@ pub(crate) fn prepare_ui_runtime(
         &melee,
         movement.completed_tick(),
     );
-    // Floored feet position and day count for the HUD's position and days-played text.
-    let player_block = local_frame.snapshot().map(|frame| {
-        let feet = frame.feet();
-        [feet.x, feet.y, feet.z].map(|axis| axis.floor() as i32)
-    });
+    // Floored feet position and day count for the HUD's position and days-played text. The
+    // position changes with every block walked, so it is sampled only while its line may show.
+    let shows_position =
+        runtime.gameplay_hud().show_coordinates() || presentation.hud_frame().holding_filled_map;
+    let player_block = local_frame
+        .snapshot()
+        .filter(|_| shows_position)
+        .map(|frame| {
+            let feet = frame.feet();
+            [feet.x, feet.y, feet.z].map(|axis| axis.floor() as i32)
+        });
     let camera = cameras
         .single()
         .ok()
@@ -557,14 +563,15 @@ pub(crate) fn prepare_ui_runtime(
     );
     client_shell::ui_resources::update(&mut presentation, |presentation| {
         let frame = presentation.hud_frame_mut();
+        let hotbar_cooldowns = hotbar_cooldowns.map(ui_screens::hud_renderers::drawn_cooldown);
         let mut changed = store(&mut frame.hotbar_cooldowns, hotbar_cooldowns);
         changed |= store(&mut frame.player_block, player_block);
         changed |= store(&mut frame.thunderstorm, weather.lightning_level() > 0.0);
         changed |= store(&mut frame.locator_view, locator_view);
-        // Light still being solved keeps the last brightness instead of flashing.
-        let ambient_brightness =
+        // Light still being solved keeps the last brightness instead of flashing. Publication
+        // itself checks whether the vignette still draws alike under it.
+        frame.ambient_brightness =
             ambient_brightness.or(frame.ambient_brightness.filter(|_| in_world));
-        changed |= store(&mut frame.ambient_brightness, ambient_brightness);
         changed |= store(
             &mut frame.death_screen,
             menu_visible && menu_scene == Some(launcher::menu::MenuScreen::Death),

@@ -7,6 +7,7 @@ use crate::{
     hotbar::{flush_hotbar_selection, ordered::flush_existing},
     semantic_controls::SemanticInputRuntime,
     ui_runtime::{
+        drive_chat_keyboard_input,
         emotes::{cancel_emote_from_gameplay, drive_emote_input},
         mob_effects::drive_mob_effect_screen_input,
         presentation::{prepare_ui_runtime, publish_ui_runtime},
@@ -166,6 +167,66 @@ fn held_movement_and_attack_repeat_the_hud() {
         assert!(marked.is_empty(), "held frame {held}: {marked:?} marked");
         assert!(!built, "held frame {held} built the HUD");
     }
+}
+
+/// The system repeats a held key about thirty times a second, and a fighter clicks many times a
+/// second: neither may mark a UI input that nothing drew from changed.
+#[test]
+fn key_repeats_and_clicks_leave_the_ui_unchanged() {
+    use bevy::input::{ButtonState, keyboard::Key, mouse::MouseButtonInput};
+    use bevy::window::WindowEvent;
+    let mut world = fight_world();
+    world.init_resource::<Messages<WindowEvent>>();
+    let window = world
+        .query_filtered::<Entity, With<PrimaryWindow>>()
+        .single(&world)
+        .unwrap();
+    let key = |key_code, repeat| KeyboardInput {
+        key_code,
+        logical_key: Key::Character("w".into()),
+        state: ButtonState::Pressed,
+        text: Some("w".into()),
+        repeat,
+        window,
+    };
+    let route = |world: &mut World| {
+        world.increment_change_tick();
+        let before = ui_input_ticks(world);
+        world.run_system_cached(drive_chat_keyboard_input).unwrap();
+        let after = ui_input_ticks(world);
+        [0, 1, 2].map(|input| before[input] != after[input])
+    };
+    route(&mut world);
+    // Without window events a click acts from the button state, and with them in arrival order.
+    for ordered in [false, true] {
+        for repeat in [false, true, true] {
+            world.write_message(key(KeyCode::KeyW, repeat));
+            let mut mouse = world.resource_mut::<ButtonInput<MouseButton>>();
+            mouse.reset_all();
+            mouse.press(MouseButton::Left);
+            if ordered {
+                world.write_message(WindowEvent::MouseButtonInput(MouseButtonInput {
+                    button: MouseButton::Left,
+                    state: ButtonState::Pressed,
+                    window,
+                }));
+            }
+            assert_eq!(
+                route(&mut world),
+                [false; 3],
+                "ordered {ordered}, repeat {repeat}"
+            );
+            let mouse = world.resource::<ButtonInput<MouseButton>>();
+            assert!(
+                mouse.just_pressed(MouseButton::Left),
+                "gameplay keeps the click"
+            );
+        }
+    }
+    world.write_message(key(KeyCode::ShiftLeft, false));
+    assert_eq!(route(&mut world), [true, false, false], "a held modifier");
+    world.write_message(key(KeyCode::ShiftLeft, true));
+    assert_eq!(route(&mut world), [false; 3], "its repeats");
 }
 
 /// A menu over the world blocks the wheel and the effects screen every frame; closed ones have

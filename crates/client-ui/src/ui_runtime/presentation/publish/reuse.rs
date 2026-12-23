@@ -180,8 +180,14 @@ impl UiPresentationRuntime {
                     _ => build(UiRebuildCause::PlayerPreview),
                 }
             });
-        if !matches!(reuse, Reuse::Build(_)) && self.collect_async_work() {
+        if matches!(reuse, Reuse::Build(_)) {
+            return reuse;
+        }
+        if self.collect_async_work() {
             return build(UiRebuildCause::AsyncWork);
+        }
+        if !self.native_hud_holds(now_millis) {
+            return build(UiRebuildCause::Animation);
         }
         reuse
     }
