@@ -6,6 +6,8 @@ use hashbrown::HashMap;
 #[cfg(test)]
 mod bench_tests;
 mod frame;
+#[cfg(test)]
+mod sheet_tests;
 pub use frame::{FontAtlasFrame, FontAtlasVertex};
 
 /// A font page uses at most one MiB of R8 GPU storage.
@@ -17,55 +19,158 @@ pub const FONT_ATLAS_GUTTER: u16 = 1;
 
 pub type FontRect = [u16; 4];
 
-#[derive(Clone, Copy, Debug, Default)]
+/// One row of glyphs, evicted as a whole.
+#[derive(Clone, Copy, Debug)]
 struct Shelf {
+    /// Where the next glyph goes.
     x: u32,
     y: u32,
     height: u32,
+    glyphs: usize,
+    /// The last frame that drew one of its glyphs.
+    last_used: u64,
+    /// Emptied by the plan being built.
+    evicted: bool,
 }
 
-impl Shelf {
-    /// Reserves a rectangle and its sampling gutter without exceeding the page.
-    fn reserve(&mut self, rect: FontRect, side: u32) -> Option<[u16; 2]> {
+#[derive(Clone, Copy, Debug)]
+struct Slot {
+    origin: [u16; 2],
+    shelf: usize,
+}
+
+/// Shelves with one frame's missing glyphs placed, kept apart until the whole frame is decided.
+#[derive(Debug, Default)]
+struct Plan {
+    shelves: Vec<Shelf>,
+    glyphs: usize,
+    placed: Vec<(FontRect, Slot)>,
+}
+
+impl Plan {
+    fn restart(&mut self, shelves: &[Shelf], glyphs: usize) {
+        self.shelves.clear();
+        self.shelves.extend_from_slice(shelves);
+        self.glyphs = glyphs;
+        self.placed.clear();
+    }
+
+    /// Reserves a rectangle and its sampling gutter; `append` uses only the last shelf.
+    fn place(&mut self, rect: FontRect, side: u32, frame: u64, append: bool) -> bool {
         let pad = u32::from(FONT_ATLAS_GUTTER);
-        let width = u32::from(rect[2].checked_sub(rect[0])?) + 2 * pad;
-        let height = u32::from(rect[3].checked_sub(rect[1])?) + 2 * pad;
-        if rect[0] == rect[2] || rect[1] == rect[3] || width > side || height > side {
-            return None;
+        let [Some(width), Some(height)] = [0, 1].map(|axis| {
+            rect[axis + 2]
+                .checked_sub(rect[axis])
+                .filter(|&size| size > 0)
+        }) else {
+            return false;
+        };
+        let [width, height] = [width, height].map(|size| u32::from(size) + 2 * pad);
+        if width > side || height > side {
+            return false;
         }
-        if self.x + width > side {
-            self.x = 0;
-            self.y += self.height;
-            self.height = 0;
+        let Some(index) = self.shelf_for([width, height], side, frame, append) else {
+            return false;
+        };
+        let shelf = &mut self.shelves[index];
+        let origin = [(shelf.x + pad) as u16, (shelf.y + pad) as u16];
+        shelf.x += width;
+        shelf.height = shelf.height.max(height);
+        shelf.glyphs += 1;
+        shelf.last_used = frame;
+        self.glyphs += 1;
+        let slot = Slot {
+            origin,
+            shelf: index,
+        };
+        self.placed.push((rect, slot));
+        true
+    }
+
+    /// The closest-fitting shelf with room, a new shelf, or the least recently drawn one emptied.
+    fn shelf_for(
+        &mut self,
+        [width, height]: [u32; 2],
+        side: u32,
+        frame: u64,
+        append: bool,
+    ) -> Option<usize> {
+        let last = self.shelves.len().saturating_sub(1);
+        // Nothing lies below the last shelf, so it can still grow.
+        let holds = |index: usize, shelf: &Shelf| {
+            height <= shelf.height || (index == last && shelf.y + height <= side)
+        };
+        if self.glyphs < MAX_FONT_ATLAS_GLYPHS {
+            let room = self
+                .shelves
+                .iter()
+                .enumerate()
+                .skip(if append { last } else { 0 })
+                .filter(|&(index, shelf)| shelf.x + width <= side && holds(index, shelf))
+                .min_by_key(|(_, shelf)| shelf.height.max(height));
+            if let Some((index, _)) = room {
+                return Some(index);
+            }
+            let y = self
+                .shelves
+                .last()
+                .map_or(0, |shelf| shelf.y + shelf.height);
+            if y + height <= side {
+                self.shelves.push(Shelf {
+                    x: 0,
+                    y,
+                    height,
+                    glyphs: 0,
+                    last_used: frame,
+                    evicted: false,
+                });
+                return Some(self.shelves.len() - 1);
+            }
         }
-        if self.y + height > side {
-            return None;
-        }
-        let position = [(self.x + pad) as u16, (self.y + pad) as u16];
-        self.x += width;
-        self.height = self.height.max(height);
-        Some(position)
+        let (index, _) = self
+            .shelves
+            .iter()
+            .enumerate()
+            .filter(|&(index, shelf)| shelf.last_used != frame && holds(index, shelf))
+            .min_by_key(|(_, shelf)| shelf.last_used)?;
+        let shelf = &mut self.shelves[index];
+        self.glyphs -= shelf.glyphs;
+        shelf.x = 0;
+        shelf.glyphs = 0;
+        shelf.evicted = true;
+        Some(index)
     }
 }
 
-/// Retains glyphs until the page fills, then repacks only the current frame's glyphs.
+/// Retains glyphs until the page fills, then evicts the shelves drawn least recently.
 #[derive(Debug)]
 pub struct FontAtlas {
     side: u32,
-    shelf: Shelf,
-    /// Looked up for every glyph triangle each prepared frame; never iterated, so the
-    /// hasher choice cannot affect placement order.
-    resident: HashMap<FontRect, [u16; 2], FixedState>,
+    /// Counts prepared frames, ordering shelf use.
+    frame: u64,
+    shelves: Vec<Shelf>,
+    /// Looked up for every glyph triangle each prepared frame; its iteration order never
+    /// affects placement.
+    resident: HashMap<FontRect, Slot, FixedState>,
     uploads: Vec<FontRect>,
+    plan: Plan,
+    /// The current frame alone in an empty page, tried when fragmentation defeats `plan`.
+    repack: Plan,
+    /// `plan` replaces every resident glyph.
+    repacked: bool,
 }
 
 impl Default for FontAtlas {
     fn default() -> Self {
         Self {
             side: FONT_ATLAS_SIDE,
-            shelf: Shelf::default(),
+            frame: 0,
+            shelves: Vec::new(),
             resident: HashMap::default(),
             uploads: Vec::new(),
+            plan: Plan::default(),
+            repack: Plan::default(),
+            repacked: false,
         }
     }
 }
@@ -81,55 +186,101 @@ impl FontAtlas {
     }
 
     /// Resolves every sorted, unique request before any texture write or draw can occur.
+    /// Placements stay unchanged when it returns false.
     pub fn prepare(&mut self, requested: &[FontRect]) -> bool {
+        let fits = self.resolve(requested) == 0;
+        if fits {
+            self.commit();
+        }
+        fits
+    }
+
+    /// Places the unique requests that fit, in order, and returns how many did not. Resident
+    /// glyphs win, so repeating an overfull frame leaves out the same ones.
+    pub fn prepare_available(&mut self, requested: &[FontRect]) -> usize {
+        let missed = self.resolve(requested);
+        self.commit();
+        missed
+    }
+
+    /// Plans the frame's missing glyphs, returning how many have no room.
+    fn resolve(&mut self, requested: &[FontRect]) -> usize {
         self.uploads.clear();
-        if requested.len() > MAX_FONT_ATLAS_GLYPHS {
-            return false;
-        }
-        let mut count = self.resident.len();
-        let mut next = self.shelf;
-        let fits = requested.iter().all(|rect| {
-            self.resident.contains_key(rect) || {
-                count += 1;
-                count <= MAX_FONT_ATLAS_GLYPHS && next.reserve(*rect, self.side).is_some()
+        self.plan.placed.clear();
+        self.repacked = false;
+        self.frame += 1;
+        let mut missing = false;
+        for rect in requested {
+            match self.resident.get(rect) {
+                Some(slot) => self.shelves[slot.shelf].last_used = self.frame,
+                None => missing = true,
             }
-        });
-        if !fits {
-            let mut empty = Shelf::default();
-            if !requested
-                .iter()
-                .all(|rect| empty.reserve(*rect, self.side).is_some())
-            {
-                return false;
-            }
-            self.resident.clear();
-            self.shelf = Shelf::default();
         }
+        if !missing {
+            return 0;
+        }
+        self.plan.restart(&self.shelves, self.resident.len());
+        let mut missed = 0;
         for &rect in requested {
-            if !self.resident.contains_key(&rect) {
-                let Some(position) = self.shelf.reserve(rect, self.side) else {
-                    return false;
-                };
-                self.resident.insert(rect, position);
-                self.uploads.push(rect);
+            if !self.resident.contains_key(&rect)
+                && !self.plan.place(rect, self.side, self.frame, false)
+            {
+                missed += 1;
             }
         }
-        true
+        if missed == 0 {
+            return 0;
+        }
+        self.repack.restart(&[], 0);
+        self.repacked = requested
+            .iter()
+            .all(|&rect| self.repack.place(rect, self.side, self.frame, true));
+        if self.repacked {
+            std::mem::swap(&mut self.plan, &mut self.repack);
+            return 0;
+        }
+        missed
+    }
+
+    /// Adopts the planned shelves and queues their new glyphs for upload.
+    fn commit(&mut self) {
+        if self.plan.placed.is_empty() {
+            return;
+        }
+        if self.repacked {
+            self.resident.clear();
+        } else if self.plan.shelves.iter().any(|shelf| shelf.evicted) {
+            // A shelf opened by this plan has no resident glyphs yet.
+            self.resident
+                .retain(|_, slot| !self.plan.shelves[slot.shelf].evicted);
+            for shelf in &mut self.plan.shelves {
+                shelf.evicted = false;
+            }
+        }
+        std::mem::swap(&mut self.shelves, &mut self.plan.shelves);
+        // One shelf's new glyphs are contiguous, so this order lets them upload as one strip.
+        self.plan
+            .placed
+            .sort_unstable_by_key(|(_, slot)| (slot.origin[1], slot.origin[0]));
+        for (rect, slot) in self.plan.placed.drain(..) {
+            self.resident.insert(rect, slot);
+            self.uploads.push(rect);
+        }
     }
 
     /// Returns the resident origin corresponding to the requested rectangle's top-left texel.
     pub fn origin(&self, rect: FontRect) -> Option<[u16; 2]> {
-        self.resident.get(&rect).copied()
+        self.resident.get(&rect).map(|slot| slot.origin)
     }
 
-    /// Rectangles whose texels must be issued before this frame is drawn.
+    /// Rectangles whose texels must be issued before this frame is drawn, shelf by shelf.
     pub fn uploads(&self) -> &[FontRect] {
         &self.uploads
     }
 
     /// Forgets residency after a source-page or GPU-allocation replacement.
     pub fn clear(&mut self) {
-        self.shelf = Shelf::default();
+        self.shelves.clear();
         self.resident.clear();
         self.uploads.clear();
     }
@@ -184,5 +335,108 @@ mod tests {
         assert!(atlas.uploads().is_empty());
         assert!(!atlas.prepare(&[[0, 0, 33, 1]]));
         assert!(!atlas.prepare(&[[3, 0, 2, 1]]));
+    }
+
+    /// Four rectangles fill a 64-texel page as two shelves of two.
+    fn quarter(index: u16) -> FontRect {
+        [index * 30, 0, index * 30 + 25, 25]
+    }
+
+    fn page(side: u32) -> FontAtlas {
+        FontAtlas {
+            side,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_least_recently_drawn_shelf_leaves_first() {
+        let mut atlas = page(64);
+        assert!(atlas.prepare(&[quarter(0), quarter(1)]));
+        assert!(atlas.prepare(&[quarter(2), quarter(3)]));
+        // Drawing one glyph keeps its whole shelf.
+        assert!(atlas.prepare(&[quarter(0)]));
+        assert!(atlas.prepare(&[quarter(4)]));
+        assert_eq!(atlas.uploads(), [quarter(4)]);
+        assert!(
+            [0, 1, 4]
+                .map(quarter)
+                .iter()
+                .all(|&rect| atlas.origin(rect).is_some())
+        );
+        assert!(
+            [2, 3]
+                .map(quarter)
+                .iter()
+                .all(|&rect| atlas.origin(rect).is_none())
+        );
+    }
+
+    #[test]
+    fn a_glyph_drawn_this_frame_is_never_evicted_for_another() {
+        let mut atlas = page(64);
+        assert!(atlas.prepare(&[quarter(0), quarter(1)]));
+        assert!(atlas.prepare(&[quarter(2), quarter(3)]));
+        let kept = [quarter(0), quarter(1)];
+        let origins = kept.map(|rect| atlas.origin(rect));
+        // The oldest shelf is drawn again, so the newer idle one makes room.
+        assert!(atlas.prepare(&[quarter(0), quarter(1), quarter(4)]));
+        assert_eq!(atlas.uploads(), [quarter(4)]);
+        assert_eq!(kept.map(|rect| atlas.origin(rect)), origins);
+    }
+
+    #[test]
+    fn fragmented_shelves_repack_only_the_current_frame() {
+        let mut atlas = page(64);
+        for row in 0..6 {
+            let small: Vec<_> = (0..6)
+                .map(|column| [column * 10, row * 10, column * 10 + 8, row * 10 + 8])
+                .collect();
+            assert!(atlas.prepare(&small));
+        }
+        let tall = [0, 100, 50, 150];
+        assert!(atlas.prepare(&[[0, 0, 8, 8], tall]));
+        assert_eq!(atlas.uploads().len(), 2);
+        assert_eq!(atlas.resident.len(), 2);
+    }
+
+    #[test]
+    fn the_glyph_count_bound_evicts_idle_shelves() {
+        let texel = |index: u16| {
+            [
+                index % 64 * 2,
+                index / 64 * 2,
+                index % 64 * 2 + 1,
+                index / 64 * 2 + 1,
+            ]
+        };
+        let mut atlas = FontAtlas::default();
+        let full: Vec<_> = (0..MAX_FONT_ATLAS_GLYPHS as u16).map(texel).collect();
+        assert!(atlas.prepare(&full));
+        assert!(atlas.prepare(&[texel(MAX_FONT_ATLAS_GLYPHS as u16)]));
+        assert!(atlas.resident.len() <= MAX_FONT_ATLAS_GLYPHS);
+        assert!(atlas.resident.len() > 1, "only one shelf had to leave");
+    }
+
+    #[test]
+    fn an_overfull_page_keeps_a_stable_subset_without_uploading_it_again() {
+        let mut atlas = page(64);
+        let first = quarter(5);
+        assert!(atlas.prepare(&[first]));
+        let requested = [0, 1, 2, 3, 4, 5].map(quarter);
+        assert_eq!(atlas.prepare_available(&requested), 2);
+        assert_eq!(atlas.uploads().len(), 3);
+        assert!(atlas.origin(first).is_some(), "resident glyphs win");
+        let drawn = requested.map(|rect| atlas.origin(rect));
+        for _ in 0..3 {
+            assert_eq!(atlas.prepare_available(&requested), 2);
+            assert!(atlas.uploads().is_empty());
+            assert_eq!(requested.map(|rect| atlas.origin(rect)), drawn);
+        }
+        assert!(
+            !atlas.prepare(&requested),
+            "strict pages still refuse the frame"
+        );
+        assert_eq!(requested.map(|rect| atlas.origin(rect)), drawn);
     }
 }

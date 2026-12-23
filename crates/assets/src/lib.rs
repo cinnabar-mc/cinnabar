@@ -191,8 +191,9 @@ pub use font::{
     encode_font_catalog, encode_font_face_bundle, rasterize_outline_font,
 };
 pub use fsb::{DecodedSound, FsbError, MAX_FSB_INPUT_BYTES, MAX_FSB_PCM_BYTES, decode_fsb5};
-pub use glyph_sheet::{CellGlyph, GlyphAtlas, GlyphSheet, SHEET_GRID, SheetGlyph};
-pub use glyph_sheet::{extract_cells, is_private_use_glyph, pack_cells, texel_size_64};
+pub use glyph_sheet::texel_size_64;
+pub use glyph_sheet::{CellGlyph, FaceAtlas, FacePage, GlyphAtlas, GlyphSheet, SHEET_GRID};
+pub use glyph_sheet::{SheetGlyph, extract_cells, is_private_use_glyph, pack_cells, pack_faces};
 pub use hud::{
     HUD_ICONS_SHEET_SIZE, HudCatalogError, HudTexture, HudTextureRole, MAX_HUD_TEXTURE_BYTES,
     RuntimeHudCatalog, encode_hud_catalog, hud_source_manifest_sha256,

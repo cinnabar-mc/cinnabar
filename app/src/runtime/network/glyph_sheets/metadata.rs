@@ -1,14 +1,14 @@
 //! Pack font declarations and ordered, locale-filtered aliases.
 use super::*;
 use serde_json::Value;
-use std::collections::BTreeMap;
 
 /// Applies the winning version-one metadata without allowing unbounded font inventories.
 pub(super) fn apply(
-    view: &LayeredPackView,
+    sheets: &mut SheetCells<'_>,
     default: &[CellGlyph],
     fonts: &mut BTreeMap<String, Vec<CellGlyph>>,
 ) {
+    let view = sheets.view;
     let Some(root) = view
         .read("font/font_metadata.json")
         .and_then(|bytes| pack_runtime::pack_textures::parse_pack_json(&bytes))
@@ -25,7 +25,7 @@ pub(super) fn apply(
         };
         let cells = match entry["font_format"].as_str() {
             Some("bitmap") => bitmap(
-                view,
+                sheets,
                 entry["ascii_font_file"].as_str(),
                 entry["unicode_file_prefix"].as_str(),
             ),

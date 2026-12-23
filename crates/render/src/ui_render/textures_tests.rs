@@ -2,6 +2,8 @@
 
 use super::*;
 
+#[path = "textures_tests/glyph_sheets.rs"]
+mod glyph_sheets;
 #[path = "textures_tests/server_images.rs"]
 mod server_images;
 

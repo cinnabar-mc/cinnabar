@@ -82,6 +82,19 @@ impl super::textures::UiGpuTextures {
                 bytes: failed_bytes,
             });
         }
+        warn_dropped_glyphs(self.fonts.dropped_glyphs());
         result
+    }
+}
+
+/// Warns on the first frame that leaves out server glyphs and then each power-of-two repeat.
+fn warn_dropped_glyphs(dropped: usize) {
+    static FRAMES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    if dropped == 0 {
+        return;
+    }
+    let frames = FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    if frames.is_power_of_two() {
+        bevy::log::warn!(frames, dropped, "UI frame drew more server glyphs than fit");
     }
 }

@@ -2,7 +2,7 @@ use std::io::Write;
 
 use resource_pack::LayeredPackView;
 
-use super::compile_session_glyphs;
+use super::{SessionGlyphSheets, compile_faces, compile_session_glyphs};
 
 fn sheet_png(cell: u32, opaque_cell: u32) -> Vec<u8> {
     let side = cell * 16;
@@ -58,13 +58,13 @@ fn view(archives: Vec<protocol::ResourcePackArchive>) -> LayeredPackView {
 
 #[test]
 fn a_stack_without_glyph_sheets_yields_none() {
-    assert!(compile_session_glyphs(&view(vec![archive(1, &[])])).is_none());
+    assert!(compile_faces(&view(vec![archive(1, &[])])).is_none());
 }
 
 #[test]
 fn empty_stack_records_missing_sheets_for_later_activation() {
     let view = LayeredPackView::tracked(view(vec![]).shared_stack());
-    assert!(compile_session_glyphs(&view).is_none());
+    assert!(compile_faces(&view).is_none());
     let inputs = view.dependencies().unwrap().snapshot();
     for path in [
         "font/default8.png",
@@ -85,14 +85,14 @@ fn the_builtin_emoticon_page_sits_below_pack_pages() {
     let a = assets::emoticons::EmoticonList::builtin()
         .get("xbox_face_button_down")
         .unwrap();
-    let cell = |sheets: &super::SessionGlyphSheets, codepoint: char| {
+    let cell = |sheets: &super::Faces, codepoint: char| {
         sheets
-            .cells()
+            .cells
             .iter()
             .find(|cell| cell.codepoint == codepoint)
             .map(|cell| cell.size)
     };
-    let other_page = compile_session_glyphs(&view(vec![archive(
+    let other_page = compile_faces(&view(vec![archive(
         1,
         &[("font/glyph_E1.png", sheet_png(8, 2))],
     )]))
@@ -102,7 +102,7 @@ fn the_builtin_emoticon_page_sits_below_pack_pages() {
     let drawn = builtin.iter().find(|cell| cell.codepoint == a).unwrap();
     assert_eq!(cell(&other_page, a), Some(drawn.size));
 
-    let own_page = compile_session_glyphs(&view(vec![archive(
+    let own_page = compile_faces(&view(vec![archive(
         1,
         &[("font/glyph_E0.png", sheet_png(8, 3))],
     )]))
@@ -114,7 +114,7 @@ fn the_builtin_emoticon_page_sits_below_pack_pages() {
 // The first server pack replaces a sheet wholesale; missing sheets use lower packs.
 #[test]
 fn the_first_server_pack_wins_per_sheet() {
-    let sheets = compile_session_glyphs(&view(vec![
+    let sheets = compile_faces(&view(vec![
         archive(2, &[("font/glyph_E0.png", sheet_png(16, 3))]),
         archive(
             1,
@@ -127,7 +127,7 @@ fn the_first_server_pack_wins_per_sheet() {
     .expect("sheets");
     let cell = |c: char| {
         sheets
-            .cells()
+            .cells
             .iter()
             .find(|cell| cell.codepoint == c)
             .unwrap()
@@ -139,7 +139,10 @@ fn the_first_server_pack_wins_per_sheet() {
             "",
             &["\u{e001}", "\u{e003}", "\u{e102}"],
         );
-        runtime.set_session_glyphs(Some(std::sync::Arc::clone(&sheets)));
+        let super::Faces { cells, named } = sheets.clone();
+        runtime.set_session_glyphs(Some(std::sync::Arc::new(SessionGlyphSheets::with_named(
+            cells, named,
+        ))));
         let mut presentation = client_ui::test_support::mini_engine_presentation();
         let input = presentation
             .build(
@@ -152,7 +155,7 @@ fn the_first_server_pack_wins_per_sheet() {
             .unwrap();
         client_ui::test_support::write_snapshot(&input, "server-pack-glyph-priority");
     }
-    assert_eq!(sheets.cells().len(), 512);
+    assert_eq!(sheets.cells.len(), 512);
     // E0 comes from the top pack (16 px cells, cell 3 opaque); E1 falls through to the lower one.
     assert_eq!(cell('\u{e003}').size, [16, 16]);
     assert_eq!(cell('\u{e002}').size, [0, 0]);
@@ -169,18 +172,18 @@ fn a_real_server_pack_decodes_and_packs() {
         );
         return;
     };
-    let Some(sheets) = compile_session_glyphs(&view) else {
+    let Some(sheets) = compile_faces(&view) else {
         eprintln!("no glyph sheets");
         eprintln!(
             "skipping a_real_server_pack_decodes_and_packs: fixture unavailable; requires CINNABAR_SERVER_PACK naming an offline pack with glyph sheets"
         );
         return;
     };
-    let atlas = assets::pack_cells(sheets.cells(), 0, 256, 8);
+    let atlas = assets::pack_cells(&sheets.cells, 0, 256, 8);
     assert!(!atlas.glyphs.is_empty());
     eprintln!(
         "{} cells, {} glyphs, {} pages",
-        sheets.cells().len(),
+        sheets.cells.len(),
         atlas.glyphs.len(),
         atlas.pages.len()
     );
@@ -196,10 +199,10 @@ fn default8_maps_ascii_keeps_unicode_and_restores_the_lower_sheet() {
             ("font/glyph_00.png", sheet_png(8, u32::from('é'))),
         ],
     );
-    let applied = compile_session_glyphs(&view(vec![upper, lower()])).unwrap();
+    let applied = compile_faces(&view(vec![upper, lower()])).unwrap();
     let glyph = |codepoint| {
         applied
-            .cells()
+            .cells
             .iter()
             .find(|cell| cell.codepoint == codepoint)
             .unwrap()
@@ -213,7 +216,7 @@ fn default8_maps_ascii_keeps_unicode_and_restores_the_lower_sheet() {
     );
     assert_eq!(
         applied
-            .cells()
+            .cells
             .iter()
             .filter(|cell| cell.codepoint == 'B')
             .count(),
@@ -223,15 +226,15 @@ fn default8_maps_ascii_keeps_unicode_and_restores_the_lower_sheet() {
         glyph(' ').advance_64,
         (assets::texel_size_64(0, 1) / 2) as i16
     );
-    let restored = compile_session_glyphs(&view(vec![lower()])).unwrap();
+    let restored = compile_faces(&view(vec![lower()])).unwrap();
     // The default8 cells, plus the built-in emoticon page that no pack replaced.
     assert_eq!(
-        restored.cells().len(),
+        restored.cells.len(),
         256 + assets::emoticons::builtin_emoticon_cells().len()
     );
     assert_eq!(
         restored
-            .cells()
+            .cells
             .iter()
             .find(|cell| cell.codepoint == 'A')
             .unwrap()
@@ -250,13 +253,13 @@ fn default8_keeps_leading_padding_in_advance_and_falls_through_bad_images() {
     });
     let mut bytes = std::io::Cursor::new(Vec::new());
     image.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
-    let applied = compile_session_glyphs(&view(vec![
+    let applied = compile_faces(&view(vec![
         archive(2, &[("font/default8.png", b"malformed png".to_vec())]),
         archive(1, &[("font/default8.png", bytes.into_inner())]),
     ]))
     .unwrap();
     let glyph = applied
-        .cells()
+        .cells
         .iter()
         .find(|cell| cell.codepoint == 'A')
         .unwrap();
@@ -278,7 +281,7 @@ fn default8_keeps_leading_padding_in_advance_and_falls_through_bad_images() {
 #[test]
 fn uneven_sheets_keep_their_glyphs() {
     for (size, cell_h) in [([260, 260], 16), ([260, 132], 8)] {
-        let sheets = compile_session_glyphs(&view(vec![archive(
+        let sheets = compile_faces(&view(vec![archive(
             1,
             &[
                 ("font/default8.png", uneven_sheet_png(size, u32::from('A'))),
@@ -293,7 +296,7 @@ fn uneven_sheets_keep_their_glyphs() {
         for (drawn, blank) in [('A', 'B'), ('\u{e141}', '\u{e142}')] {
             let cell = |codepoint: char| {
                 sheets
-                    .cells()
+                    .cells
                     .iter()
                     .find(|cell| cell.codepoint == codepoint)
                     .unwrap()
@@ -313,13 +316,13 @@ fn sheets_smaller_than_the_grid_fall_through() {
         image::RgbaImage::from_pixel(width, height, image::Rgba([255; 4]))
             .write_to(&mut small, image::ImageFormat::Png)
             .unwrap();
-        let sheets = compile_session_glyphs(&view(vec![
+        let sheets = compile_faces(&view(vec![
             archive(2, &[("font/glyph_E1.png", small.into_inner())]),
             archive(1, &[("font/glyph_E1.png", sheet_png(8, 2))]),
         ]))
         .expect("sheets");
         let cell = sheets
-            .cells()
+            .cells
             .iter()
             .find(|cell| cell.codepoint == '\u{e102}')
             .unwrap();
@@ -330,7 +333,7 @@ fn sheets_smaller_than_the_grid_fall_through() {
 #[test]
 fn extended_mapping_named_bitmap_and_locale_overrides_are_kept_separate() {
     let metadata = br#"{"version":1,"fonts":[{"font_format":"bitmap","font_name":"custom","ascii_font_file":"font/custom"}],"font_aliases":[{"alias":"rune","fonts":[{"font_reference":"custom","font_ranges":[{"first":65,"last":65}],"font_language_code":"en_US"}]}]}"#;
-    let sheets = compile_session_glyphs(&view(vec![archive(
+    let sheets = compile_faces(&view(vec![archive(
         1,
         &[
             ("font/default8.png", sheet_png(8, 130)),
@@ -343,7 +346,7 @@ fn extended_mapping_named_bitmap_and_locale_overrides_are_kept_separate() {
     .unwrap();
     assert_eq!(
         sheets
-            .cells()
+            .cells
             .iter()
             .find(|cell| cell.codepoint == 'é')
             .unwrap()
@@ -352,28 +355,28 @@ fn extended_mapping_named_bitmap_and_locale_overrides_are_kept_separate() {
     );
     assert_eq!(
         sheets
-            .cells()
+            .cells
             .iter()
             .find(|cell| cell.codepoint == '\u{e001}')
             .unwrap()
             .size,
         [16, 16]
     );
-    assert_eq!(sheets.named()["rune"].len(), 1);
-    assert_eq!(sheets.named()["rune"][0].codepoint, 'A');
-    assert_eq!(sheets.named()["rune"][0].size, [8, 8]);
+    assert_eq!(sheets.named["rune"].len(), 1);
+    assert_eq!(sheets.named["rune"][0].codepoint, 'A');
+    assert_eq!(sheets.named["rune"][0].size, [8, 8]);
 }
 
 // Packs built from Unicode pages often draw an `SP` label in the space cell; vanilla never shows it.
 #[test]
 fn a_unicode_sheet_space_cell_draws_nothing() {
-    let sheets = compile_session_glyphs(&view(vec![archive(
+    let sheets = compile_faces(&view(vec![archive(
         1,
         &[("font/glyph_00.png", sheet_png(16, u32::from(' ')))],
     )]))
     .unwrap();
     let space = sheets
-        .cells()
+        .cells
         .iter()
         .find(|cell| cell.codepoint == ' ')
         .unwrap();
@@ -390,14 +393,14 @@ fn a_metadata_default_face_keeps_the_emoticons_it_lacks() {
     let a = list.get("xbox_face_button_down").unwrap();
     let y = list.get("xbox_face_button_up").unwrap();
     let metadata = br#"{"version":1,"fonts":[{"font_format":"bitmap","font_name":"default","ascii_font_file":"font/custom"}]}"#;
-    let cell = |sheets: &super::SessionGlyphSheets, codepoint: char| {
+    let cell = |sheets: &super::Faces, codepoint: char| {
         sheets
-            .cells()
+            .cells
             .iter()
             .find(|cell| cell.codepoint == codepoint)
             .cloned()
     };
-    let without_page = compile_session_glyphs(&view(vec![archive(
+    let without_page = compile_faces(&view(vec![archive(
         1,
         &[
             ("font/custom.png", sheet_png(8, 65)),
@@ -414,7 +417,7 @@ fn a_metadata_default_face_keeps_the_emoticons_it_lacks() {
         );
     }
 
-    let own_page = compile_session_glyphs(&view(vec![archive(
+    let own_page = compile_faces(&view(vec![archive(
         1,
         &[
             ("font/custom.png", sheet_png(8, 65)),
@@ -425,4 +428,52 @@ fn a_metadata_default_face_keeps_the_emoticons_it_lacks() {
     .expect("sheets");
     assert_eq!(cell(&own_page, y).unwrap().size, [8, 8]);
     assert_eq!(cell(&own_page, a).unwrap().size, [0, 0]);
+}
+
+/// Every face naming a sheet shares the pixels of one decode, through aliases too.
+#[test]
+fn each_sheet_decodes_once_for_every_face_that_names_it() {
+    let metadata = br#"{"version":1,"fonts":[{"font_format":"bitmap","font_name":"first","ascii_font_file":"font/default8","unicode_file_prefix":"font/glyph_"},{"font_format":"bitmap","font_name":"second","unicode_file_prefix":"font/glyph_"}],"font_aliases":[{"alias":"third","fonts":[{"font_reference":"first"}]}]}"#;
+    let faces = compile_faces(&view(vec![archive(
+        1,
+        &[
+            ("font/default8.png", sheet_png(8, u32::from('A'))),
+            ("font/glyph_E1.png", sheet_png(16, 2)),
+            ("font/font_metadata.json", metadata.to_vec()),
+        ],
+    )]))
+    .unwrap();
+    let pixels = |cells: &[assets::CellGlyph], codepoint: char| {
+        let cell = cells.iter().find(|cell| cell.codepoint == codepoint);
+        std::sync::Arc::clone(&cell.unwrap().rgba8)
+    };
+    let icon = pixels(&faces.cells, '\u{e102}');
+    assert_eq!(icon.len(), 16 * 16 * 4);
+    for name in ["unicode", "first", "second", "third"] {
+        let shared = pixels(&faces.named[name], '\u{e102}');
+        assert!(std::sync::Arc::ptr_eq(&icon, &shared), "{name}");
+    }
+    let letter = pixels(&faces.cells, 'A');
+    assert_eq!(letter.len(), 8 * 8 * 4);
+    for name in ["first", "third"] {
+        let shared = pixels(&faces.named[name], 'A');
+        assert!(std::sync::Arc::ptr_eq(&letter, &shared), "{name}");
+    }
+}
+
+/// The packed fonts keep the glyphs of the faces they were compiled from.
+#[test]
+fn compiled_faces_are_packed_for_the_session() {
+    let sheets = compile_session_glyphs(&view(vec![archive(
+        1,
+        &[("font/glyph_E1.png", sheet_png(64, 2))],
+    )]))
+    .expect("sheets");
+    let glyph = sheets
+        .glyphs()
+        .iter()
+        .find(|glyph| glyph.metrics.codepoint == '\u{e102}')
+        .unwrap();
+    let [left, top, right, bottom] = glyph.metrics.uv;
+    assert_eq!([right - left, bottom - top], [64, 64]);
 }

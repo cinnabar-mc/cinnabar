@@ -10,6 +10,7 @@ use crate::ui::{
     UiRenderRejectReason,
 };
 
+mod glyph_sheets;
 mod mipmaps;
 mod server_images;
 use mipmaps::{UiMip, storage_bytes};
@@ -33,16 +34,19 @@ pub const UI_MODEL_ATLAS_PAGE_OFFSET: usize = UI_PLAYER_SKIN_PAGE_OFFSET + 1;
 pub const MAX_UI_MODEL_ATLAS_PAGES: usize = 16;
 pub const UI_SESSION_ICON_PAGE_OFFSET: usize =
     UI_MODEL_ATLAS_PAGE_OFFSET + MAX_UI_MODEL_ATLAS_PAGES;
-/// Bounded session-font allocation, shared by the default and named bitmap fonts.
+/// Bounded session-font pages, shared by the default and named bitmap fonts.
 pub const UI_SESSION_GLYPH_PAGE_OFFSET: usize = UI_SESSION_ICON_PAGE_OFFSET + 1;
-pub const UI_SESSION_GLYPH_PAGES: usize = 8;
+pub const UI_SESSION_GLYPH_PAGES: usize = 2;
+const UI_SESSION_GLYPH_SLOTS: std::ops::Range<usize> =
+    UI_SESSION_GLYPH_PAGE_OFFSET..UI_SESSION_GLYPH_PAGE_OFFSET + UI_SESSION_GLYPH_PAGES;
 /// Dynamic pages reserved for server resource-pack UI textures.
 pub const UI_SERVER_UI_PAGES: usize = 8;
 /// Dynamic pages reserved for a client part's modal textures.
 pub const UI_MODAL_UI_PAGES: usize = 4;
 /// Dynamic pages reserved for a player mod's screen textures.
 pub const UI_MOD_UI_PAGES: usize = 4;
-pub const UI_SESSION_GLYPH_PAGE_SIDE: u32 = 512;
+/// The largest GPU atlas one session-font page fills on demand; its source page can be larger.
+pub const UI_SESSION_GLYPH_PAGE_SIDE: u32 = crate::FONT_ATLAS_SIDE;
 pub const UI_MODEL_ATLAS_SIDE: u32 = 512;
 /// Model-atlas residency includes every prepared terrain level.
 const fn model_atlas_texels() -> usize {
@@ -132,6 +136,8 @@ enum Pixels {
         catalog: Arc<RuntimeFontCatalog>,
         page: usize,
     },
+    /// Packed server glyphs, uploaded on demand like a font page.
+    Sheet(Arc<[u8]>),
 }
 
 /// How a page's texels are stored, and so the format of the bucket it uploads to.
@@ -243,6 +249,7 @@ impl UiTexturePage {
             || bounds[1] >= bounds[3]
             || bounds[2] > self.dimensions[0]
             || bounds[3] > self.dimensions[1]
+            || self.font_atlas_side().is_some()
         {
             return Err(UiRenderRejectReason::InvalidTextureExtent);
         }
@@ -261,9 +268,10 @@ impl UiTexturePage {
         self.repeat_content
     }
 
-    /// Font pages reserve a bounded demand atlas; source texels remain in catalog coordinates.
+    /// Font and glyph-sheet pages reserve a bounded demand atlas; source texels remain in
+    /// catalog coordinates.
     pub fn font_atlas_side(&self) -> Option<u32> {
-        matches!(self.pixels, Pixels::Font { .. }).then(|| {
+        matches!(self.pixels, Pixels::Font { .. } | Pixels::Sheet(_)).then(|| {
             self.dimensions[0]
                 .max(self.dimensions[1])
                 .next_power_of_two()
@@ -279,7 +287,7 @@ impl UiTexturePage {
 
     pub fn pixels(&self) -> &[u8] {
         match &self.pixels {
-            Pixels::Owned(pixels) => pixels,
+            Pixels::Owned(pixels) | Pixels::Sheet(pixels) => pixels,
             Pixels::Font { catalog, page } => catalog.pages()[*page].pixels.bytes(),
         }
     }
@@ -577,10 +585,17 @@ impl UiTextureCatalog {
         let small = dynamic.len().min(UI_NATIVE_SHEET_PAGE_OFFSET) - art;
         if small > MAX_UI_DYNAMIC_PAGES
             || art > MAX_UI_ART_PAGES
-            || dynamic.iter().enumerate().any(|(offset, page)| {
-                (matches!(&page.pixels, Pixels::Font { .. }) && offset != UI_LOCAL_FONT_PAGE_OFFSET)
-                    || !valid_dynamic_dimensions(offset, page.dimensions, page.format)
-            })
+            || pages[..dynamic_start]
+                .iter()
+                .any(UiTexturePage::is_glyph_sheet)
+            || dynamic
+                .iter()
+                .enumerate()
+                .any(|(offset, page)| match page.pixels {
+                    Pixels::Sheet(_) => !UI_SESSION_GLYPH_SLOTS.contains(&offset),
+                    Pixels::Font { .. } if offset != UI_LOCAL_FONT_PAGE_OFFSET => true,
+                    _ => !valid_dynamic_dimensions(offset, page.dimensions, page.format),
+                })
         {
             return Err(UiRenderRejectReason::InvalidTextureExtent);
         }
@@ -730,8 +745,7 @@ fn is_resizable_slot(offset: usize) -> bool {
         || UI_SESSION_MODEL_PAGES.contains(&offset)
         || offset == UI_PARTICLE_PAGE_OFFSET
         || (UI_PLAYER_SKIN_PAGE_OFFSET..=UI_SESSION_ICON_PAGE_OFFSET).contains(&offset)
-        || (UI_SESSION_GLYPH_PAGE_OFFSET..UI_SESSION_GLYPH_PAGE_OFFSET + UI_SESSION_GLYPH_PAGES)
-            .contains(&offset)
+        || UI_SESSION_GLYPH_SLOTS.contains(&offset)
 }
 
 /// Accepts only the dimensions supported by each reserved dynamic page's producer.
@@ -764,10 +778,10 @@ fn valid_dynamic_dimensions(
     if UI_SESSION_MODEL_PAGES.contains(&offset) {
         return [width, height] == [UI_MODEL_ATLAS_SIDE; 2];
     }
-    if (UI_SESSION_GLYPH_PAGE_OFFSET..UI_SESSION_GLYPH_PAGE_OFFSET + UI_SESSION_GLYPH_PAGES)
-        .contains(&offset)
-    {
-        return [width, height] == [UI_SESSION_GLYPH_PAGE_SIDE; 2];
+    if UI_SESSION_GLYPH_SLOTS.contains(&offset) {
+        return width == height
+            && width.is_power_of_two()
+            && (UI_DYNAMIC_PAGE_SIDE..=UI_SESSION_GLYPH_PAGE_SIDE).contains(&width);
     }
     if offset == UI_PLAYER_SKIN_PAGE_OFFSET {
         let classic = render_api::CLASSIC_SKIN_SIDE as u32;

@@ -160,7 +160,7 @@ fn review_open_form_remeasures_after_a_late_font_swap() {
             authored: false,
             codepoint: 'A',
             size: [16, 16],
-            rgba8: vec![255; 16 * 16 * 4].into_boxed_slice(),
+            rgba8: vec![255; 16 * 16 * 4].into(),
             bearing: [0, 0],
             advance_64: 16 * 64,
             draw_size_64: [16 * 64, 16 * 64],
