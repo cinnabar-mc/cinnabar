@@ -216,6 +216,7 @@ fn selected_model_texture_pages_grow_and_release_within_catalog_budgets() {
     {
         *page = art.clone();
     }
+    pages[1 + crate::UI_SERVER_IMAGE_PAGE_OFFSET..].fill(UiTexturePage::empty_server_image());
     pages[1 + crate::UI_LOCAL_FONT_PAGE_OFFSET] = UiTexturePage::owned(
         [crate::UI_LOCAL_FONT_PAGE_SIDE; 2],
         vec![0; (crate::UI_LOCAL_FONT_PAGE_SIDE * crate::UI_LOCAL_FONT_PAGE_SIDE * 4) as usize]

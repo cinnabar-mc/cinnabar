@@ -442,7 +442,7 @@ fn image_residency_keeps_prepared_inventory_measurements() {
     let (mut presentation, runtime, player) = inventory_fixture(definition);
     draw(&mut presentation, &runtime, &player, 0);
 
-    let width = ui_engine::pages::WHOLE_ART_PAGE + 1;
+    let width = render_model::UI_SERVER_IMAGE_SIDE + 1;
     let mut bytes = std::io::Cursor::new(Vec::new());
     image::RgbaImage::from_pixel(width, 2, image::Rgba([20, 40, 60, 255]))
         .write_to(&mut bytes, image::ImageFormat::Png)

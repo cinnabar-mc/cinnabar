@@ -2,7 +2,7 @@ use std::sync::{Arc, OnceLock};
 
 use json_ui::{Catalog, Context, DataSource, FormModel, ViewState};
 use serde_json::{Value, json};
-use ui::{DpiScale, IconRef, SafeArea, TextLayoutCache, UiNode, UiVisual};
+use ui::{DpiScale, SafeArea, TextLayoutCache, UiNode, UiVisual};
 
 use super::{
     FormEngine, ScreenArt,
@@ -309,17 +309,12 @@ fn server_form_mixed_sprite_programs_wait_for_artwork() {
                 "{kind} must not advance before artwork is ready"
             );
         }
-        engine
-            .textures
-            .set_full_res(std::collections::HashMap::from([(
-                "textures/fixture_strip".into(),
-                IconRef {
-                    color_mask: None,
-                    page: 7,
-                    uv: [0, 0, 32, 8],
-                    glint: false,
-                },
-            )]));
+        let mut strip = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(32, 8, image::Rgba([255; 4]))
+            .write_to(&mut strip, image::ImageFormat::Png)
+            .unwrap();
+        let files = [("textures/fixture_strip.png".into(), strip.into_inner())];
+        engine.set_server_atlas(crate::atlas::ServerAtlas::new(&files, None, 1), 7);
         let (_, nodes) = paint(&mut engine, 3.0, |engine, frame| {
             engine.render(&model(), &ViewState::default(), frame)
         });

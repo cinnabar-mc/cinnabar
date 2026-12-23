@@ -1,17 +1,49 @@
 //! Background image work a later frame collects, which a retained frame must not outlive.
 
-use super::ServerAtlas;
+use super::{ServerAtlas, fitted::Decoded};
 use crate::sources::is_remote;
 
 impl ServerAtlas {
-    /// Starts a frame's texture requests: misses left for a later frame accumulate until the
-    /// next frame starts, whichever request left them. Downloads a paint found loading stop
+    /// Starts a frame's texture requests. Nothing the frame draws from here on is evicted until
+    /// the next frame starts, whichever screen draws it, and misses left for a later frame
+    /// accumulate until then, whichever request left them. Downloads a paint found loading stop
     /// waiting: this frame's paints request them again if they still draw them, so a download
     /// no screen draws any more is neither polled nor kept alive by repeated frames.
     pub fn begin_frame(&mut self) {
+        self.frame_start = Some(self.clock + 1);
         self.decodes.deferred = false;
         self.untracked_remote.set(false);
         self.loading_remote.get_mut().clear();
+    }
+
+    /// Carries on the frame `replaced` was in, so a pack installed while a frame builds protects
+    /// what the rest of it draws.
+    pub(crate) fn continue_frame(&mut self, replaced: &Self) {
+        if replaced.frame_start.is_some() {
+            self.frame_start = Some(self.clock + 1);
+        }
+    }
+
+    /// The first request whose draws eviction must spare: the frame's, or this one's alone where
+    /// the host does not mark frames.
+    pub(super) fn protected(&self) -> u64 {
+        self.frame_start.unwrap_or(self.clock)
+    }
+
+    /// Files finished worker decodes; whether any finished. Each changes what a paint resolves,
+    /// even before its texture is placed.
+    pub(super) fn collect_decodes(&mut self) -> bool {
+        let mut collected = false;
+        while let Some((key, decoded)) = self.decodes.jobs.collect() {
+            match decoded {
+                Some(Decoded::Texels(texels)) => self.decodes.store(key, Some(texels)),
+                Some(Decoded::Page(page)) => self.finish_slot(key, Some(page)),
+                None => self.finish_slot(key, None),
+            }
+            self.revision.bump();
+            collected = true;
+        }
+        collected
     }
 
     /// Whether decode work a later require would collect, or a decode left for a later frame,
@@ -30,14 +62,19 @@ impl ServerAtlas {
             })
     }
 
-    /// Whether `key`'s image is still being read, downloaded or decoded for a page. One that is
-    /// absent, undecodable, or decoded without room on a page is not.
+    /// Whether `key`'s image is still being read, downloaded or decoded for a page or slot. One
+    /// that is absent, undecodable, or decoded without room anywhere is not.
     pub(crate) fn image_loading(&self, key: &str) -> bool {
         if self.resident.contains_key(key)
             || self.client_rasters.contains_key(key)
-            || self.decodes.pixels.contains_key(key)
-            || self.decodes.failed.iter().any(|failed| failed == key)
+            || self.decodes.failed(key)
         {
+            return false;
+        }
+        if self.slots.claimed(key) {
+            return true;
+        }
+        if self.decodes.pixels.contains_key(key) {
             return false;
         }
         let declared = self.image(key);
