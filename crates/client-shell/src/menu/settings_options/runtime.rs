@@ -11,6 +11,7 @@ use launcher::menu::settings_options::{
         SETTINGS_FILE,
         writer::{RETRY_DELAY, Writer},
     },
+    video_presets::DetectedHardware,
 };
 use {crate::menu::MenuRuntime, client_state::RuntimeSettings};
 
@@ -28,6 +29,11 @@ impl MenuRuntime {
             Arc::make_mut(&mut self.settings_options).set_anti_aliasing_support(support);
             self.settings_apply = true;
         }
+    }
+
+    /// Sizes the video presets for the selected device; no current setting changes.
+    pub fn sync_detected_hardware(&mut self, hardware: DetectedHardware) {
+        Arc::make_mut(&mut self.settings_options).set_detected_hardware(hardware);
     }
 
     /// Persists slot equipment without republishing unrelated video/input preferences.

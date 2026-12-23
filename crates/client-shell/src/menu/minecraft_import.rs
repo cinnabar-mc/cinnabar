@@ -104,6 +104,9 @@ impl MenuRuntime {
             state.settings.retain_favorites_from(&self.settings_options);
             state
                 .settings
+                .set_detected_hardware(self.settings_options.detected_hardware().clone());
+            state
+                .settings
                 .set_anti_aliasing_support(self.settings_options.anti_aliasing_support());
             state
                 .settings

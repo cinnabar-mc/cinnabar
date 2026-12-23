@@ -110,6 +110,8 @@ pub struct SettingsOptions {
     emote_slots: Option<[Option<String>; EMOTE_SLOT_COUNT]>,
     server_list: super::server_list::ServerListPreferences,
     touch_layout: touch_layout::TouchLayout,
+    #[serde(skip)]
+    detected_hardware: video_presets::DetectedHardware,
 }
 
 impl Default for SettingsOptions {
@@ -128,6 +130,7 @@ impl Default for SettingsOptions {
             emote_slots: None,
             server_list: super::server_list::ServerListPreferences::default(),
             touch_layout: Default::default(),
+            detected_hardware: Default::default(),
         }
     }
 }
