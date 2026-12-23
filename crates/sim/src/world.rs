@@ -10,6 +10,7 @@ mod actor_collider;
 mod bamboo;
 mod block_facts;
 mod camera_collision;
+mod collider_cache;
 mod collision;
 mod contracts;
 mod current;
@@ -23,6 +24,7 @@ mod terrain;
 pub use actor_collider::{ActorCollider, ActorMover};
 pub use block_facts::{BlockPhysicsFacts, BlockPhysicsFlags, BlockPhysicsSample, SurfaceResponse};
 pub use camera_collision::CameraShapeCache;
+pub use collider_cache::ColliderCache;
 pub use contracts::CollisionWorld;
 pub use flow::FlowBlockFacts;
 pub use pistons::PistonPush;
@@ -595,6 +597,17 @@ pub struct MoverColliders {
 }
 
 impl CollisionInstance {
+    /// A solid that no palette cell produced: an actor or a boundary.
+    fn unattributed(shape: Aabb) -> Self {
+        Self {
+            shape,
+            block: None,
+            runtime_id: None,
+            cell_has_scaffolding: None,
+            powder_snow: false,
+        }
+    }
+
     /// Projects the instance onto the public provenance surface.
     fn provenanced(&self) -> ProvenancedCollider {
         ProvenancedCollider {
@@ -811,6 +824,14 @@ impl CollisionWorld for PaletteWorld<'_> {
                 }
             })?;
         Ok(CollisionQuery { value, identity })
+    }
+
+    fn visit_colliders(
+        &self,
+        query: Aabb,
+        visitor: &mut dyn FnMut(Aabb) -> std::ops::ControlFlow<()>,
+    ) -> Result<(), WorldQueryError> {
+        self.visit_colliders_until(query, visitor)
     }
 
     fn collision_boxes_with_provenance(

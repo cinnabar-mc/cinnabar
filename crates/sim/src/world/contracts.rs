@@ -1,5 +1,7 @@
 //! Collision query contract shared by live palettes and synthetic worlds.
 
+use std::ops::ControlFlow;
+
 use super::{
     Aabb, ActorMover, BlockPhysicsFacts, BlockPhysicsFlags, BlockPhysicsSample, CollisionQuery,
     CollisionRegistryIdentity, CollisionSnapshot, DEFAULT_SURFACE_FRICTION, LenientCollisionBoxes,
@@ -73,6 +75,22 @@ pub trait CollisionWorld {
     }
 
     fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError>;
+
+    /// Visits the colliders of [`Self::collision_boxes`] in order until `visitor` breaks, without
+    /// an identity. Terrain past a break goes unchecked, so a query can succeed where
+    /// [`Self::collision_boxes`] fails. Discard visited values if the query fails.
+    fn visit_colliders(
+        &self,
+        query: Aabb,
+        visitor: &mut dyn FnMut(Aabb) -> ControlFlow<()>,
+    ) -> Result<(), WorldQueryError> {
+        let _ = self
+            .collision_boxes(query)?
+            .value
+            .into_iter()
+            .try_for_each(visitor);
+        Ok(())
+    }
 
     /// Camera-only lenient companion to [`Self::collision_boxes`]: a cell with an
     /// unregistered runtime id or an unloaded chunk is skipped and tallied, not
