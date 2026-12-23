@@ -77,6 +77,7 @@ pub struct ActorFrameInput {
     pub predicted_feet: Option<[f32; 3]>,
     pub local_equipment: std::sync::Arc<crate::presentation::equipment::ActorEquipmentInput>,
     /// Applied after the actor tick, so readiness poses the hand final preparation draws.
+    /// Supplied only while that hand shows; see [`ActorFramePublication::shows_local_hand`].
     pub swing_progress: Option<LocalSwingFrame>,
     pub renders_game: bool,
     pub hide_hand: bool,
@@ -184,6 +185,19 @@ pub struct ActorFramePublication<'w, 's> {
     flames: Option<ResMut<'w, WorldActorFlames>>,
     cosmetic_emitters: Option<ResMut<'w, CosmeticEmitterPlacements>>,
     ground_effects: Option<ResMut<'w, GroundEffectWearers>>,
+}
+
+impl ActorFramePublication<'_, '_> {
+    /// Whether the camera shows the local player's own first-person hand. A spectating camera is
+    /// only final after the actor tick, so its hand waits for final preparation.
+    pub fn shows_local_hand(&self) -> bool {
+        let view = &self.presentation;
+        crate::camera::hand_first_person(Some(&*view.settings), view.server_camera.as_deref())
+            && view
+                .spectator
+                .as_deref()
+                .is_none_or(|spectator| spectator.target.is_none())
+    }
 }
 
 /// Builds final actor and hand poses after admission, without advancing remote actor ticks.

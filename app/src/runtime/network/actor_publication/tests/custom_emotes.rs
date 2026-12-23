@@ -541,6 +541,9 @@ fn hand_readiness_previews_the_swing_without_consuming_its_tick() {
     world.run_system_cached(admit_frame_swing).unwrap();
     assert!(world.resource::<SwingAdmission>().0);
     prepare(&mut world, 50);
+    let published_tick = world
+        .resource::<client_interaction::movement::MovementTicker>()
+        .completed_tick();
     step(&mut world, 2);
     world
         .resource_mut::<Time<Real>>()
@@ -556,7 +559,7 @@ fn hand_readiness_previews_the_swing_without_consuming_its_tick() {
     let physics = world.resource::<client_interaction::movement::LocalPhysicsController>();
     assert_eq!(local.java.local_swing_alpha, Some(physics.tick_alpha()));
     let swings = world.resource::<client_interaction::melee::SwingTracker>();
-    assert!(swings.tick_is_current_publication(1));
+    assert!(swings.tick_is_current_publication(published_tick));
 }
 
 /// Observes the exact current-frame hand readiness consumed by the UI owner.

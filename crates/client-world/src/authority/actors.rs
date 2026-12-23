@@ -171,6 +171,10 @@ impl WorldAuthority {
         self.publish_actor_particles();
         self.publish_actor_audio();
     }
+    /// Re-evaluates visuals without a tick if the local view changed since the last advance.
+    pub fn refresh_local_view(&mut self) {
+        self.actors.refresh_local_view();
+    }
 
     fn publish_actor_particles(&mut self) {
         for event in self.actors.take_particle_effects() {

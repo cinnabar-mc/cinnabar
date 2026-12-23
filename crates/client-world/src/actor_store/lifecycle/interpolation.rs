@@ -45,6 +45,13 @@ impl ActorStore {
         self.advance_interpolation(ticks, true);
     }
 
+    /// Evaluates visuals again only when the local view changed since the last advance.
+    pub(crate) fn refresh_local_view(&mut self) {
+        if self.local_feed.local_view_dirty {
+            self.advance_interpolation_frame(0);
+        }
+    }
+
     /// Stages remote motion for vehicle and collision queries without advancing live actors.
     pub(crate) fn predict_remote_motion(&mut self, ticks: u32) {
         self.picks_ahead = ticks > 0;

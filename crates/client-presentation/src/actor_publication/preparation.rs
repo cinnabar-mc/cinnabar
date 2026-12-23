@@ -302,7 +302,6 @@ pub fn advance_actor_frame(
     }
     layer_poses.begin_frame();
     let first_person = crate::camera::hand_first_person(Some(&*settings), server_camera.as_deref());
-    let hand_visible = first_person && input.renders_game && !input.hide_hand;
     let java_mode = settings.feel().java_animations;
     // Java selects poses and items; the combat profile always owns bob, hurt and glint.
     let combat_visuals = settings.feel().combat_visuals;
@@ -355,9 +354,6 @@ pub fn advance_actor_frame(
         if let Some(feed) = &local_feed {
             stream.sync_local_player_pose(feed);
         }
-        let spectating = spectator
-            .as_deref()
-            .is_some_and(|spectator| spectator.target.is_some());
         let watched = spectator
             .and_then(|spectator| {
                 let target = spectator.target?;
@@ -391,15 +387,11 @@ pub fn advance_actor_frame(
         }
         stream.advance_actor_interpolation_frame(step.ticks);
         // The tick reads the swing drawn last frame, so this frame's lands after it. Final
-        // preparation then repeats these samples and reuses the pose readiness took. A
-        // spectating camera is only final there, so its hand waits.
-        if hand_visible
-            && !spectating
-            && let Some(swing) = input.swing_progress.take()
-        {
+        // preparation then repeats these samples and reuses the pose readiness took.
+        if let Some(swing) = input.swing_progress.take() {
             stream.sync_local_swing_motion(swing.authority, swing.motion);
             stream.sync_local_swing(swing.progress);
-            stream.advance_actor_interpolation_frame(0);
+            stream.refresh_local_view();
         }
     } else {
         drop(inputs);
@@ -447,6 +439,7 @@ pub fn advance_actor_frame(
         .as_deref()
         .map(|profiler| profiler.time(RuntimeStage::ActorHandReadiness));
     let mut geometries = Vec::new();
+    let hand_visible = first_person && input.renders_game && !input.hide_hand;
     let canonical_local = hand_visible
         .then(|| {
             client_world.stream.as_ref().and_then(|stream| {
