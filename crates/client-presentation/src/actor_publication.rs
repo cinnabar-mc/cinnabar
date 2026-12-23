@@ -250,6 +250,8 @@ pub fn prepare_actor_render_frame(
         .map(|profiler| profiler.time(RuntimeStage::ActorPreparation));
     let cull_view = params.presentation.cull_view();
     let mut new_geometries = Vec::new();
+    // A pack's shadow map draws these bodies too, so a hidden player could still cast into view.
+    let pack_shadows = params.presentation.shader_pack_rendering();
     // The hand and body share controller sampling before local placement.
     let coverage = params
         .coverage
@@ -274,9 +276,10 @@ pub fn prepare_actor_render_frame(
             native_pose: &mut state.java_hand.native_pose,
             skin_rigs: &mut state.skin_rigs,
             equipment: params.equipment.as_deref_mut(),
+            cape_reach: state.cape_state.reach(client_world.entity_assets),
             scratch: &mut state.body_scratch,
         },
-        hides_box,
+        |stream, view, low, high| !pack_shadows && hides_box(stream, view, low, high),
         &mut new_geometries,
     );
     state.paintings.refresh(

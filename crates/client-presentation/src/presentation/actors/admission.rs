@@ -56,6 +56,17 @@ pub(crate) fn sample_candidate_scale<'a>(
     actor_is_render_candidate(actor, partial_tick, view).then(|| sample(rig))
 }
 
+/// The base model's box joined with every persona layer's; `None` when a layer authors no box.
+pub(super) fn layered_culling_bounds(
+    rig: &actor_animation::ActorRigSnapshot<'_>,
+) -> Option<assets::SkinGeometryBounds> {
+    rig.skin_layers
+        .iter()
+        .try_fold(rig.culling_bounds(), |bounds, layer| {
+            Some(bounds.union(layer.geometry.visible_bounds?))
+        })
+}
+
 /// Reads cached geometry choices without evaluating controllers or spending their frame budget.
 pub(crate) fn rig_may_replace_geometry(
     rig: &actor_animation::ActorRigSnapshot<'_>,

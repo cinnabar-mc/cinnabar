@@ -38,6 +38,7 @@ mod native;
 mod pack;
 mod placement_cache;
 mod push;
+mod reach;
 mod readiness;
 mod routing;
 mod session;
@@ -132,6 +133,9 @@ pub struct EquipmentRuntime {
     armor_geometry: BTreeMap<Box<str>, Option<Arc<ArmorGeometry>>>,
     external_armor: external_armor::ExternalArmor,
     armor_maps: BTreeMap<(u32, Box<str>), ArmorBoneMap>,
+    /// Drawn bones of each worn item's possible models, measured once per installed pack.
+    worn_reaches: BTreeMap<Box<str>, reach::BoneReaches>,
+    skull_reach: f32, // Farthest any worn head draws from the head bone.
     meshes: BTreeMap<MeshKey, Option<EntityRigId>>,
     pending: Vec<ActorRigGeometry>,
     /// Worn head geometry and texture location per skull kind.
@@ -258,6 +262,7 @@ impl EquipmentRuntime {
                 }
             }
         }
+        let skull_reach = pending.iter().map(reach::mesh_reach).fold(0.0, f32::max);
         let held_block_entities =
             held_block_entities::build(skull_atlas.as_ref(), &assets, skull_location, &mut artwork);
         pending.extend(held_block_entities.geometries.iter().cloned());
@@ -339,6 +344,8 @@ impl EquipmentRuntime {
             skin_bones: BTreeMap::new(),
             armor_geometry: BTreeMap::new(),
             armor_maps: BTreeMap::new(),
+            worn_reaches: BTreeMap::new(),
+            skull_reach,
             meshes: BTreeMap::new(),
             use_overlays,
             base_item_use: Arc::clone(&item_use),

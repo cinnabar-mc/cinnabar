@@ -10,6 +10,8 @@ use crate::ActorRigVertex;
 
 /// Ordinary held-sprite depth after normalizing the longer side to one model unit.
 const HELD_SPRITE_DEPTH: f32 = 1.0 / 16.0;
+/// Corners of the box holding every [`held_sprite_vertices`] mesh, whatever its pixels.
+pub const HELD_SPRITE_BOUNDS: [[f32; 3]; 2] = [[-1.0, 0.0, -HELD_SPRITE_DEPTH], [0.0, 1.0, 0.0]];
 
 /// Counts slab faces and exposed texel edges without allocating geometry.
 pub(crate) fn sprite_vertex_count(

@@ -96,14 +96,14 @@ pub fn update_actor_rig_scene(
 
 /// Checks camera overlap, distance and frustum bounds before building a rig's presentation.
 /// Layers that can pass behind terrain survive occlusion, using cached draw layers when available.
-/// Controllers and persona meshes that can extend the base defer its bounds proof.
+/// Replacement models and persona layers without an authored box defer the bounds proof.
 pub fn rig_may_be_visible(
     rig: &ActorRigSnapshot<'_>,
     actor: &ActorSnapshot,
     partial_tick: f32,
     view: Option<ActorCullView>,
     frame: Option<&mut actor_animation::ActorRenderFrame<'_>>,
-    occluded: impl Fn([f32; 3], [f32; 3]) -> bool,
+    mut occluded: impl FnMut([f32; 3], [f32; 3]) -> bool,
 ) -> bool {
     if !actor_is_render_candidate(actor, partial_tick, view) {
         return false;
@@ -114,18 +114,19 @@ pub fn rig_may_be_visible(
     ) else {
         return true;
     };
-    // The base box cannot prove exclusion for replacement or persona geometry.
     // Feet-based candidate and distance admission still apply above.
-    if !rig.skin_layers.is_empty() || rig_may_replace_geometry(rig, frame.as_deref()) {
+    let Some(authored) = admission::layered_culling_bounds(rig)
+        .filter(|_| !rig_may_replace_geometry(rig, frame.as_deref()))
+    else {
         return true;
-    }
+    };
     // Per-axis scale and the death tilt never lengthen the up axis past the largest axis scale.
     let largest_axis = rig
         .axis_scale
         .iter()
         .fold(1.0_f32, |largest, axis| largest.max(axis.abs()));
     let scale = rig.scale * actor.render_scale() * largest_axis;
-    let culling_bounds = actor_animation::actor_culling_bounds(rig.culling_bounds(), actor, scale);
+    let culling_bounds = actor_animation::actor_culling_bounds(authored, actor, scale);
     // Culling places the model frame's box at the model origin, as the drawn submission does.
     let (origin, bounds) = sampled_rig_placement(
         rig,

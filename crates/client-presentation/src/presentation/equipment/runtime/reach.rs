@@ -1,0 +1,291 @@
+//! Pose-independent reach of drawn equipment, so terrain can hide an equipped player safely.
+
+use super::*;
+use assets::EquipmentBinding;
+use render_model::{
+    HELD_SPRITE_BOUNDS,
+    equipment::{ItemDisplay, held_block_display_for_hand},
+};
+use std::collections::BTreeSet;
+
+/// Farthest the built-in bow, crossbow, shield and trident models draw from the hand, in blocks.
+const BUILT_IN_HELD_REACH: f32 = 3.5;
+/// Farthest the built-in elytra wings open from the body bone, in blocks.
+const BUILT_IN_WING_REACH: f32 = 2.5;
+/// The cube a block without its own model is held as.
+const BLOCK_BOUNDS: [[f32; 3]; 2] = [[-0.5; 3], [0.5; 3]];
+
+/// Each drawn bone of an item's worn models with how far its vertices sit from its pivot.
+pub(super) type BoneReaches = Arc<[(Box<str>, f32)]>;
+
+/// How far any vertex sits from the bone that carries it.
+pub(super) fn mesh_reach(geometry: &ActorRigGeometry) -> f32 {
+    geometry.bone_reaches().into_iter().fold(0.0, f32::max)
+}
+
+/// Every model a definition's controllers can select.
+fn model_names<'a>(
+    assets: &'a RuntimeEntityAssets,
+    binding: &'a EquipmentBinding,
+) -> impl Iterator<Item = &'a str> {
+    let candidates = assets
+        .attachable_rig_binding(binding.attachable_identifier())
+        .map(|rig| {
+            let rig = &assets.rig_bindings()[rig];
+            &assets.rig_geometries()[rig.first_geometry as usize..]
+                [..usize::from(rig.geometry_count)]
+        })
+        .unwrap_or_default();
+    std::iter::once(binding.geometry.identifier.as_ref())
+        .chain(binding.resources.geometry.values().map(AsRef::as_ref))
+        .chain(candidates.iter().map(|candidate| {
+            assets.geometries()[candidate.geometry as usize]
+                .identifier
+                .as_ref()
+        }))
+}
+
+impl EquipmentRuntime {
+    /// How far `input` can draw from the wearer's bones in any pose, in unscaled blocks. Infinite
+    /// when a model has no known extent, as for a server pack's animated models.
+    pub(crate) fn reach(
+        &mut self,
+        input: &ActorEquipmentInput,
+        rig: &actor_animation::ActorRigSnapshot<'_>,
+    ) -> f32 {
+        // An authored held scale is sampled again after admission.
+        if input.body.is_some() || (input.main.is_some() && rig.held_item_scale.is_some()) {
+            return f32::INFINITY;
+        }
+        let mut reach = 0.0_f32;
+        for (item, off_hand) in [(&input.main, false), (&input.off, true)] {
+            if let Some(item) = item {
+                reach = reach.max(self.held_reach(item, off_hand, input.java.is_some()));
+            }
+        }
+        let slots = [
+            ArmorSlot::Helmet,
+            ArmorSlot::Chestplate,
+            ArmorSlot::Leggings,
+            ArmorSlot::Boots,
+        ];
+        for (slot, item) in slots.into_iter().zip(&input.armor) {
+            if let Some(item) = item {
+                reach = reach.max(self.worn_reach(item, slot, rig.bone_names));
+            }
+        }
+        reach
+    }
+
+    /// Covers every route a held stack can take, since the route is chosen after admission.
+    fn held_reach(&self, item: &WornItem, off_hand: bool, java_hand: bool) -> f32 {
+        let identifier = item.identifier.as_ref();
+        if self.pack.as_ref().is_some_and(|pack| {
+            pack.native_items.contains_key(identifier)
+                || pack
+                    .catalog
+                    .as_ref()
+                    .is_some_and(|catalog| !catalog.bindings_for(identifier).is_empty())
+        }) {
+            return f32::INFINITY;
+        }
+        let sprite = self.held_sprite_display(item, off_hand, 1.0, |runtime| {
+            runtime.held_icon_dimensions(item)
+        });
+        let block = self.block_bounds(item);
+        let block_reach = |display: ItemDisplay| block.map_or(0.0, |bounds| display.reach(bounds));
+        let mut reach = sprite
+            .reach(HELD_SPRITE_BOUNDS)
+            .max(block_reach(held_block_display_for_hand(off_hand)));
+        if java_hand && !off_hand {
+            for blocking in [false, true] {
+                let display =
+                    |block| java::third_person_display(item, block, JavaGrip { blocking });
+                reach = reach
+                    .max(display(false).reach(HELD_SPRITE_BOUNDS))
+                    .max(block_reach(display(true)));
+            }
+        }
+        let authored = self.catalog.as_ref().is_some_and(|catalog| {
+            catalog.bindings_for(identifier).iter().any(|binding| {
+                self.effective_category(identifier, binding.category)
+                    .draws_in_hand()
+            })
+        });
+        if authored {
+            reach.max(BUILT_IN_HELD_REACH)
+        } else {
+            reach
+        }
+    }
+
+    /// Covers every definition of a worn item, since its owner condition is tested after admission.
+    fn worn_reach(&mut self, item: &WornItem, slot: ArmorSlot, bones: &[Box<str>]) -> f32 {
+        let identifier = item.identifier.as_ref();
+        let mut reach = 0.0_f32;
+        if slot == ArmorSlot::Helmet {
+            if skull_kind(identifier).is_some() {
+                return self.skull_reach;
+            }
+            if matches!(
+                item.kind,
+                HeldKind::Block(_) | HeldKind::RetainedBlock { .. }
+            ) {
+                let bounds = self.block_bounds(item).unwrap_or(BLOCK_BOUNDS);
+                reach = head_block_display()
+                    .reach(bounds)
+                    .max(head_block_display().reach(HELD_SPRITE_BOUNDS));
+            }
+        }
+        let pack = self.pack.as_ref().and_then(|pack| pack.catalog.as_ref());
+        let mut armor = false;
+        for (catalog, built_in) in pack
+            .map(|catalog| (catalog, false))
+            .into_iter()
+            .chain(self.catalog.as_ref().map(|catalog| (catalog, true)))
+        {
+            for binding in catalog.bindings_for(identifier) {
+                match self.effective_category(identifier, binding.category) {
+                    EquipmentCategory::Armor { .. } | EquipmentCategory::ArmorAndHeld { .. } => {
+                        armor = true;
+                    }
+                    EquipmentCategory::Elytra if built_in => reach = reach.max(BUILT_IN_WING_REACH),
+                    _ => return f32::INFINITY,
+                }
+            }
+        }
+        if armor {
+            reach.max(self.armor_reach(identifier, bones))
+        } else {
+            reach
+        }
+    }
+
+    /// Armor follows the wearer's bones by name; one the wearer lacks is posed by the attachable's
+    /// own controller, so its place is unknown here.
+    fn armor_reach(&mut self, identifier: &str, bones: &[Box<str>]) -> f32 {
+        let measured = match self.worn_reaches.get(identifier) {
+            Some(measured) => Arc::clone(measured),
+            None => {
+                let measured = self.measure_armor(identifier);
+                self.worn_reaches
+                    .insert(identifier.into(), Arc::clone(&measured));
+                measured
+            }
+        };
+        measured
+            .iter()
+            .map(|(name, reach)| {
+                if bones.iter().any(|bone| bone.eq_ignore_ascii_case(name)) {
+                    *reach
+                } else {
+                    f32::INFINITY
+                }
+            })
+            .fold(0.0, f32::max)
+    }
+
+    /// Measures every model the item's armor definitions can draw, resolving names as drawing does.
+    fn measure_armor(&self, identifier: &str) -> BoneReaches {
+        let mut models = BTreeSet::new();
+        if let Some(pack) = &self.pack
+            && let Some(catalog) = &pack.catalog
+        {
+            for binding in catalog.bindings_for(identifier) {
+                models.extend(model_names(&pack.assets, binding).map(|name| (true, name)));
+            }
+        }
+        if let Some(catalog) = &self.catalog {
+            for binding in catalog.bindings_for(identifier) {
+                models.extend(model_names(&self.assets, binding).map(|name| (false, name)));
+            }
+            // A definition naming an external model family draws that family's own variants.
+            let families: BTreeSet<&str> = models
+                .iter()
+                .flat_map(|(_, name)| self.external_armor.items(name))
+                .map(AsRef::as_ref)
+                .collect();
+            for item in families {
+                for binding in catalog.bindings_for(item) {
+                    models.extend(model_names(&self.assets, binding).map(|name| (false, name)));
+                }
+            }
+        }
+        let mut reaches = BTreeMap::<Box<str>, f32>::new();
+        for (from_pack, name) in models {
+            let canonical = canonical_armor_geometry_identifier(name);
+            let pack = self.pack.as_ref().filter(|_| from_pack);
+            let found = pack
+                .map(|pack| &pack.assets)
+                .into_iter()
+                .chain([&self.assets])
+                .find_map(|assets| {
+                    let index = find_geometry_index(assets, name)
+                        .or_else(|| find_geometry_index(assets, canonical))?;
+                    Some((assets, index))
+                });
+            // A model absent from both catalogs, or without vertices, never draws.
+            let Some((names, mesh)) = found.and_then(|(assets, index)| {
+                let mesh = render_model::equipment_geometry(
+                    assets,
+                    index as usize,
+                    equipment_rig_id(index),
+                )?;
+                Some((geometry_bone_names(assets, index as usize)?, mesh))
+            }) else {
+                continue;
+            };
+            for (name, reach) in names.into_iter().zip(mesh.bone_reaches()) {
+                if reach > 0.0 {
+                    let known = reaches.entry(name).or_default();
+                    *known = known.max(reach);
+                }
+            }
+        }
+        reaches.into_iter().collect()
+    }
+
+    /// The box holding every block model `item` can be held as; `None` for a plain item.
+    fn block_bounds(&self, item: &WornItem) -> Option<[[f32; 3]; 2]> {
+        let model = |vertices: Option<&[render_model::ActorRigVertex]>| {
+            vertices
+                .into_iter()
+                .flatten()
+                .map(|vertex| [vertex.position; 2])
+                .fold(BLOCK_BOUNDS, join)
+        };
+        let session = self
+            .session_held_block(&item.identifier)
+            .map(|(index, ..)| model(self.session_block_model(index)));
+        let entity = HeldBlockEntity::from_item(&item.identifier)
+            .and_then(|kind| self.held_block_entities.models.get(&kind))
+            .and_then(|(rig, ..)| {
+                let mut models = self.held_block_entities.geometries.iter();
+                models.find(|geometry| geometry.id == *rig)
+            })
+            .map(|geometry| {
+                geometry
+                    .vertices
+                    .iter()
+                    .map(|vertex| {
+                        let pivot = geometry.bone_pivots[vertex.bone_index as usize];
+                        let offset: [f32; 3] =
+                            std::array::from_fn(|axis| vertex.position[axis] - pivot[axis]);
+                        [offset; 2]
+                    })
+                    .fold(BLOCK_BOUNDS, join)
+            });
+        let placed = self
+            .held_block_visual(item.kind)
+            .map(|visual| model(self.block_model(visual)));
+        [session, entity, placed].into_iter().flatten().reduce(join)
+    }
+}
+
+/// The smallest box holding both boxes.
+fn join(a: [[f32; 3]; 2], b: [[f32; 3]; 2]) -> [[f32; 3]; 2] {
+    [
+        std::array::from_fn(|axis| a[0][axis].min(b[0][axis])),
+        std::array::from_fn(|axis| a[1][axis].max(b[1][axis])),
+    ]
+}

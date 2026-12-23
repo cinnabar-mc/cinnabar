@@ -36,6 +36,11 @@ impl CapeState {
         }
         Some((self.rig.as_ref()?, &mut self.preparation))
     }
+
+    /// How far any cape can swing from its wearer's shoulder, in blocks; zero while none can draw.
+    pub(crate) fn reach(&mut self, assets: Option<&RuntimeEntityAssets>) -> f32 {
+        self.rig(assets).map_or(0.0, |(rig, _)| rig.reach())
+    }
 }
 
 /// Converts one immutable body rest bone from model pixels to block coordinates.

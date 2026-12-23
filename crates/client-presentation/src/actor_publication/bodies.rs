@@ -32,6 +32,7 @@ pub(super) struct BodyCaches<'a> {
     pub native_pose: &'a mut hand::NativePoseCache,
     pub skin_rigs: &'a mut SkinRigCache,
     pub equipment: Option<&'a mut EquipmentRuntime>,
+    pub cape_reach: f32, // How far a drawn cape can swing from its wearer.
     pub scratch: &'a mut BodyScratch,
 }
 
@@ -109,6 +110,7 @@ pub(super) fn sample<'a>(
         native_pose,
         skin_rigs,
         mut equipment,
+        cape_reach,
         scratch,
     } = caches;
     let mut java_posed = std::mem::take(&mut scratch.java_posed);
@@ -233,12 +235,19 @@ pub(super) fn sample<'a>(
                             render_frame.as_mut(),
                             |low, high| {
                                 cull_view.is_some_and(|view| {
+                                    let attachments = occlusion::Attachments {
+                                        input,
+                                        equipment: equipment.as_deref_mut(),
+                                        cape_reach,
+                                        java_mode,
+                                    };
                                     let (low, high) = occlusion::body_and_shadow_bounds(
                                         stream,
                                         &rig,
                                         partial_tick,
                                         low,
                                         high,
+                                        attachments.reach(stream, &rig, actor),
                                     );
                                     let hidden = hides_box(stream, view, low, high);
                                     occluded.set(hidden);
