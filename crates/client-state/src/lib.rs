@@ -5,9 +5,23 @@
 
 use bevy::prelude::{Deref, DerefMut, Resource, SystemSet};
 
-/// The ordered frame boundaries shared by the client plugins.
-#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ClientFrameSet {
+/// Declares the frame sets and their list together, so the list cannot miss one.
+macro_rules! client_frame_sets {
+    ($($set:ident),+ $(,)?) => {
+        /// The ordered frame boundaries shared by the client plugins.
+        #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub enum ClientFrameSet {
+            $($set),+
+        }
+
+        impl ClientFrameSet {
+            /// Every boundary in frame order.
+            pub const ALL: [Self; [$(ClientFrameSet::$set),+].len()] = [$(Self::$set),+];
+        }
+    };
+}
+
+client_frame_sets! {
     RawInput,
     SemanticSample,
     UiAuthority,

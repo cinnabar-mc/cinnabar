@@ -743,35 +743,15 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
         )?;
         app.insert_resource(identity);
     }
-    {
-        const MAIN_FRAME: usize = render_scene::RuntimeStage::MainFrame as usize;
-        app.insert_resource(crate::runtime::frame_profile::profiler(
+    crate::runtime::frame_profile::install(
+        &mut app,
+        crate::runtime::frame_profile::profiler(
             stage_profile_enabled,
             std::env::var_os(diagnostics::markers::STAGE_PROFILE_FRAMES)
                 .map(std::path::PathBuf::from),
-        ))
-        .init_resource::<render_scene::RuntimeStageSpans>()
-        .add_plugins(render::GpuTimingPlugin)
-        .add_systems(
-            render::FrameStart,
-            (
-                crate::runtime::frame_profile::track_frame_interval,
-                crate::runtime::frame_profile::trace_frame_focus,
-                render_scene::begin_stage_span::<MAIN_FRAME>,
-            )
-                .chain(),
-        )
-        .add_systems(
-            Last,
-            (
-                render_scene::end_stage_span::<MAIN_FRAME>,
-                crate::runtime::frame_profile::flush_trace_on_exit,
-            )
-                .chain()
-                .after(arm_shutdown_watchdog),
-        );
-        render::install_main_phase_spans(&mut app);
-    }
+        ),
+    );
+    app.add_plugins(render::GpuTimingPlugin);
     app.add_plugins((
         ActorRenderPlugin,
         AtmospherePlugin,

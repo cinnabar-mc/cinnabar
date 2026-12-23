@@ -1,6 +1,7 @@
 //! Always-on attribution using bounded counters, with no formatting on fast frames.
 
 use crate::RuntimeStage;
+use crate::runtime_profile::budget_map::NAMED_IN_UPDATE;
 use crate::runtime_profile::history::{FrameHistory, FrameMeans, RecentPerformance};
 use std::fmt::Write;
 use std::{
@@ -309,6 +310,21 @@ impl SlowFrameRecorder {
     /// Returns cumulative totals, allowing render and worker spans to overlap safely.
     fn snapshot(&self) -> [u64; STAGES] {
         std::array::from_fn(|index| self.totals[index].load(Ordering::Relaxed))
+    }
+
+    /// Nanoseconds the named stages inside `MainUpdate` have taken since launch.
+    pub(crate) fn named_update_nanos(&self) -> u64 {
+        self.totals
+            .iter()
+            .zip(NAMED_IN_UPDATE)
+            .filter(|(_, named)| *named)
+            .map(|(total, _)| total.load(Ordering::Relaxed))
+            .sum()
+    }
+
+    /// Marks the open frame as one that advanced the fixed-rate simulation.
+    pub(crate) fn mark_simulation_tick(&self) {
+        self.history().mark_simulation_tick();
     }
 
     /// Attributes the preceding start-to-start interval before resetting its baseline.

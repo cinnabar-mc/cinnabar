@@ -6,8 +6,11 @@
 use crash_report::redact::{Learned, PLACEHOLDER};
 use std::time::Duration;
 
+mod frame_map;
 #[cfg(test)]
 mod tests;
+
+pub use frame_map::{FrameMap, FrameTimes, LaneStages, LimitingLane, StageRow};
 
 const NOT_REPORTED: &str = "not reported";
 /// A median frame this close to the cap counts as holding it.
@@ -119,6 +122,7 @@ pub struct Recent {
     pub hard_hitches: u64,
     /// `None` without a hard hitch.
     pub hard_hitch_means: Option<HardHitchMeans>,
+    pub frame_map: FrameMap,
 }
 
 /// Mean times per hard hitch.
@@ -191,11 +195,7 @@ impl PerformanceReport {
             return Some(Bottleneck::SoftwareRendering);
         }
         let frame = recent.frame.median.as_secs_f64();
-        if self
-            .display
-            .frame_cap
-            .is_some_and(|cap| frame <= cap.as_secs_f64() * CAP_TOLERANCE)
-        {
+        if self.holds_cap(recent) {
             return Some(Bottleneck::FrameCapped);
         }
         let refresh = self.display.refresh_hz.unwrap_or(DEFAULT_REFRESH_HZ);
@@ -215,6 +215,13 @@ impl PerformanceReport {
         } else {
             Bottleneck::CpuBound
         })
+    }
+
+    /// Whether the median frame is as short as VSync or the frame limit allows.
+    fn holds_cap(&self, recent: &Recent) -> bool {
+        self.display
+            .frame_cap
+            .is_some_and(|cap| recent.frame.median <= cap.mul_f64(CAP_TOLERANCE))
     }
 
     /// The redacted report. `home` is the player's home directory. A line too deeply escaped to
@@ -259,6 +266,11 @@ impl PerformanceReport {
                 .map_or("Not enough data", Bottleneck::label)
                 .into(),
         );
+        if let (Some(recent), Some(lane)) = (&self.recent, self.limiting_lane()) {
+            lines.push("".into());
+            lines.push("[Critical-path frame map]".into());
+            recent.frame_map.append(lane, recent, &mut lines);
+        }
         lines
     }
 }

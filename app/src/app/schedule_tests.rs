@@ -4,6 +4,19 @@ use simulation_clock::identity::SessionGeneration;
 
 use super::*;
 
+mod timing;
+
+/// The client's own frame registrations, as `run` makes them.
+fn production_frame_app() -> App {
+    let mut app = App::new();
+    configure_client_frame_schedule(&mut app);
+    app.add_plugins(FlyCameraPlugin::default());
+    configure_client_production_frame_systems(&mut app);
+    configure_client_runtime_frame_systems(&mut app);
+    session::configure_finish_system(&mut app);
+    app
+}
+
 #[test]
 fn network_config_call_sites_share_the_process_blob_cache() {
     let owner = ClientBlobCacheOwner::default();
@@ -52,12 +65,8 @@ fn network_config_call_sites_share_the_process_blob_cache() {
 
 #[test]
 fn production_update_schedule_initializes_without_dependency_cycles() {
-    let mut app = App::new();
-    configure_client_frame_schedule(&mut app);
-    app.add_plugins(FlyCameraPlugin::default());
-    configure_client_production_frame_systems(&mut app);
-    configure_client_runtime_frame_systems(&mut app);
-    session::configure_finish_system(&mut app);
+    let mut app = production_frame_app();
+    crate::runtime::frame_profile::install(&mut app, Default::default());
 
     let mut schedules = app
         .world_mut()
@@ -89,12 +98,7 @@ const FRAME_DISPATCH_BUDGET: [(&str, usize, usize); 2] =
 
 #[test]
 fn client_frame_dispatch_stays_within_its_budget() {
-    let mut app = App::new();
-    configure_client_frame_schedule(&mut app);
-    app.add_plugins(FlyCameraPlugin::default());
-    configure_client_production_frame_systems(&mut app);
-    configure_client_runtime_frame_systems(&mut app);
-    session::configure_finish_system(&mut app);
+    let mut app = production_frame_app();
     let mut schedules = app
         .world_mut()
         .remove_resource::<Schedules>()
