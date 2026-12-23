@@ -336,20 +336,6 @@ impl ActorRenderScene {
         self.rig_builder.geometry(id)
     }
 
-    pub fn replace_runtime_entity_assets(
-        &mut self,
-        assets: &assets::RuntimeEntityAssets,
-    ) -> Result<(), ActorRigGeometryError> {
-        let replacement = ActorRigFrameBuilder::from_runtime_assets(assets)?;
-        self.rig_builder = replacement;
-        self.frame = ActorRenderFrame {
-            mask_only_runtime_ids: Arc::from([]),
-            artwork: Arc::clone(&self.frame.artwork),
-            ..ActorRenderFrame::default()
-        };
-        Ok(())
-    }
-
     /// Registers pack equipment geometries under pack equipment rig ids, replacing the
     /// previous session's; an empty list removes them.
     pub fn replace_pack_equipment(
