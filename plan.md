@@ -85,6 +85,8 @@ incomplete.
   conformance findings, classify every decode error, and qualify frame and mutation
   latency against the current [live-testing requirements](docs/agents/live-testing.md).
   Use the current headless client workflow for scripted tests; keep captures local.
+  The renderer-free client's attack, mining, use, container and form handling is unverified
+  against BDS, Geyser and Lunar servers and has not been compared with retail Bedrock.
   Opt-in packet captures retain attack and mouseover pick geometry, input-frame identities,
   applied packet correspondence and remote actor time. Live comparison evidence remains open.
   Dimension definitions use an exclusive maximum Y and retain complete sub-chunks;

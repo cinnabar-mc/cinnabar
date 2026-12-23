@@ -186,7 +186,10 @@ fn a_respawn_resets_movement_and_keeps_terrain() -> Result<()> {
             .is_sub_chunk_loaded(SubChunkKey::new(0, 0, 0, 0))
     );
 
-    terrain.step(&physics, &net)?;
+    // The first step after the respawn anchor discards its elapsed time and sends no input.
+    for _ in 0..2 {
+        terrain.step(&physics, &net)?;
+    }
     let packets = sent.drain();
     let ready = protocol::respawn_ready_packet(LOCAL_ACTOR);
     let completion = packets.iter().position(|sent| *sent == ready);

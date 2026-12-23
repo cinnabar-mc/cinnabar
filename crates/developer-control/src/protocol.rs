@@ -186,7 +186,7 @@ pub enum Condition {
         #[serde(default)]
         after: u64,
     },
-    /// The latest server form's title or JSON contains `matches`.
+    /// The open server form's title or JSON contains `matches`.
     Form {
         #[serde(default)]
         matches: String,

@@ -46,6 +46,8 @@ impl Rig {
                 rig.place_stone([x, -1, z])?;
             }
         }
+        // The first step after an anchor discards its elapsed time and sends no input.
+        rig.terrain.step(&rig.physics, &rig.net)?;
         rig.step(3)?;
         Ok(rig)
     }
