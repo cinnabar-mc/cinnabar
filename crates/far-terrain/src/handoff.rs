@@ -9,6 +9,12 @@ pub const HANDOFF_DURATION: Duration = Duration::from_millis(300);
 pub const HANDOFF_STEPS: u32 = 16;
 /// Depth ranks follow the coverage bits in the renderer's presentation byte.
 pub const HANDOFF_DEPTH_SHIFT: u32 = HANDOFF_STEPS.ilog2() + 1;
+/// Presentation bit of columns near terrain draws too: its water stays whole until it leaves, so
+/// far water waits rather than blend over it.
+pub const HANDOFF_OVER_NEAR: u32 = 2 << HANDOFF_DEPTH_SHIFT;
+/// Presentation bit of a tile drawn whole under its successor: the coverage bits then hold the
+/// samples the successor already draws, which its own translucent surfaces leave out.
+pub const HANDOFF_YIELDS: u32 = 1 << 7;
 /// Blocks each depth rank moves a surface toward the camera, at every distance.
 pub const HANDOFF_RANK_BLOCKS: f32 = 1.0 / 32.0;
 /// The packed code reserves its low byte for ordered coverage progress.

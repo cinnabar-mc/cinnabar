@@ -1,10 +1,11 @@
 //! Reduces a column's runs to the wider cells of a coarse tile.
 
-use std::borrow::Cow;
+use std::{borrow::Cow, cmp::Reverse};
 
 use crate::{
     COLUMN_SIDE, SpanLight, SurfaceColumn, SurfaceRun,
     config::{LEVEL_COUNT, LEVEL_RUNS, SOLID_SHARE},
+    surface::{CellRuns, Layer},
 };
 
 const _: () = assert!(
@@ -13,91 +14,153 @@ const _: () = assert!(
 );
 
 impl SurfaceColumn {
-    /// The column at a tile level, whose cells are `2^level` blocks wide. Blocks are solid
+    /// The column at a tile level, whose cells are `2^level` blocks wide. Blocks are filled
     /// where enough of a cell is, so bridges and islands stay clear of the ground and thin
     /// pillars drop out; gaps lower than a cell is wide close, leaving mostly a heightmap at
-    /// the coarsest levels.
+    /// the coarsest levels. At each height the layer filling more of the cell wins, so a mostly
+    /// wet shore keeps its water over the bed.
     pub(crate) fn reduced(&self, level: u8) -> Cow<'_, Self> {
         if level == 0 {
             return Cow::Borrowed(self);
         }
         let width = 1_usize << level;
         let side = COLUMN_SIDE >> level;
+        let limit = LEVEL_RUNS[usize::from(level)];
         let mut members = Vec::with_capacity(width * width);
         let mut scratch = Scratch::default();
-        Cow::Owned(Self::with_cells(side, |x, z, runs| {
+        Cow::Owned(Self::with_cells(side, |x, z, solid, translucent| {
             members.clear();
             for z in z * width..(z + 1) * width {
-                members.extend((x * width..(x + 1) * width).map(|x| self.cell(x, z)));
+                members.extend((x * width..(x + 1) * width).map(|x| self.runs(x, z)));
             }
-            scratch.find_solid(&members, level);
-            runs.extend(
-                scratch
-                    .solid
-                    .iter()
-                    .map(|&[top, bottom]| combined(&members, top, bottom)),
-            );
+            scratch.find_bodies(&members, level);
+            let first = [solid.len(), translucent.len()];
+            for body in &scratch.bodies {
+                let run = combined(&members, body);
+                match body.layer {
+                    Layer::Solid => solid.push(run),
+                    Layer::Translucent => translucent.push(run),
+                }
+            }
+            for (runs, first) in [solid, translucent].into_iter().zip(first) {
+                // As in storage, the highest runs and the deepest matter most.
+                if runs.len() - first > limit {
+                    runs.drain(first + limit - 1..runs.len() - 1);
+                }
+            }
         }))
     }
+}
+
+/// A range of heights one layer fills in a coarse cell.
+#[derive(Clone, Copy)]
+struct Body {
+    layer: Layer,
+    top: i16,
+    bottom: i16,
+    /// Most members filled at any one height of it.
+    cover: i32,
 }
 
 /// Buffers reused by every cell of a column.
 #[derive(Default)]
 struct Scratch {
-    /// Heights where runs start and end going down, as `(height, change in cover)`.
-    edges: Vec<(i16, i32)>,
-    /// Solid `[top, bottom]` ranges from the highest down.
-    solid: Vec<[i16; 2]>,
+    /// Heights where runs of a layer start and end going down, as `(height, layer, change in
+    /// cover)`.
+    edges: Vec<(i16, usize, i32)>,
+    /// From the highest down, without overlap.
+    bodies: Vec<Body>,
 }
 
 impl Scratch {
-    fn find_solid(&mut self, members: &[&[SurfaceRun]], level: u8) {
-        let Self { edges, solid } = self;
+    fn find_bodies(&mut self, members: &[CellRuns<'_>], level: u8) {
+        let Self { edges, bodies } = self;
         edges.clear();
-        solid.clear();
-        for run in members.iter().copied().flatten() {
-            edges.push((run.height, 1));
-            edges.push((run.bottom, -1));
-        }
-        edges.sort_unstable_by_key(|&edge| std::cmp::Reverse(edge));
-        let needed = members.len().div_ceil(SOLID_SHARE) as i32;
-        let gap = 1 << level;
-        let mut cover = 0;
-        let mut top = None;
-        for edge in edges.chunk_by(|a, b| a.0 == b.0) {
-            let y = edge[0].0;
-            cover += edge.iter().map(|(_, change)| change).sum::<i32>();
-            match top {
-                None if cover >= needed => top = Some(y),
-                Some(start) if cover < needed => {
-                    match solid.last_mut() {
-                        Some(above) if i32::from(above[1]) - i32::from(start) < gap => above[1] = y,
-                        _ => solid.push([start, y]),
-                    }
-                    top = None;
-                }
-                _ => {}
+        bodies.clear();
+        for layer in [Layer::Solid, Layer::Translucent] {
+            for run in members.iter().flat_map(|member| member.of(layer)) {
+                edges.push((run.height, layer as usize, 1));
+                edges.push((run.bottom, layer as usize, -1));
             }
         }
-        // As in storage, the highest runs and the deepest matter most.
-        let limit = LEVEL_RUNS[usize::from(level)];
-        if solid.len() > limit {
-            solid.drain(limit - 1..solid.len() - 1);
+        edges.sort_unstable_by_key(|&(y, ..)| Reverse(y));
+        let needed = members.len().div_ceil(SOLID_SHARE) as i32;
+        let gap = 1 << level;
+        let mut cover = [0; 2];
+        let mut open: Option<Body> = None;
+        for edge in edges.chunk_by(|a, b| a.0 == b.0) {
+            let y = edge[0].0;
+            for &(_, layer, change) in edge {
+                cover[layer] += change;
+            }
+            let [solid, translucent] = cover;
+            let filled = if solid.max(translucent) < needed {
+                None
+            } else if translucent > solid {
+                Some((Layer::Translucent, translucent))
+            } else {
+                Some((Layer::Solid, solid))
+            };
+            if let (Some(body), Some((layer, cover))) = (&mut open, filled)
+                && body.layer == layer
+            {
+                body.cover = body.cover.max(cover);
+                continue;
+            }
+            if let Some(body) = open.take() {
+                push(bodies, Body { bottom: y, ..body }, gap);
+            }
+            open = filled.map(|(layer, cover)| Body {
+                layer,
+                top: y,
+                bottom: y,
+                cover,
+            });
+        }
+        // Shores and rocks filling less than half the cell would otherwise lift the sea to their
+        // own height.
+        for below in (1..bodies.len()).rev() {
+            let [shore, water] = [bodies[below - 1], bodies[below]];
+            if (shore.layer, water.layer) == (Layer::Solid, Layer::Translucent)
+                && shore.bottom == water.top
+                && shore.cover * 2 < members.len() as i32
+            {
+                bodies.remove(below - 1);
+            }
         }
     }
 }
 
-/// One run standing for whatever each member shows between `top` and `bottom`: its mean colour
-/// and sky light, block light leaning toward the brightest so lamps stay visible, and the
-/// water's own surface where most of it is water.
-fn combined(members: &[&[SurfaceRun]], top: i16, bottom: i16) -> SurfaceRun {
+/// Adds the next lower body, closing a gap of under `gap` blocks to the one above unless the
+/// other layer is in it.
+fn push(bodies: &mut Vec<Body>, body: Body, gap: i32) {
+    match bodies.last_mut() {
+        Some(above)
+            if above.layer == body.layer && i32::from(above.bottom) - i32::from(body.top) < gap =>
+        {
+            above.bottom = body.bottom;
+            above.cover = above.cover.max(body.cover);
+        }
+        _ => bodies.push(body),
+    }
+}
+
+/// One run standing for whatever each member shows of a body: its mean colour, opacity and sky
+/// light, block light leaning toward the brightest so lamps stay visible, and for water its
+/// mean level.
+fn combined(members: &[CellRuns<'_>], body: &Body) -> SurfaceRun {
+    let &Body {
+        layer, top, bottom, ..
+    } = body;
     let mut count = 0_u32;
     let mut rgb = [0_u32; 3];
     let (mut sky, mut block, mut brightest) = (0_u32, 0_u32, 0_u32);
-    let (mut water, mut depth, mut water_height) = (0_u32, 0_u32, 0_i64);
+    let (mut opacity, mut heights) = (0_u32, 0_i64);
     let mut rooted = false;
-    for run in members.iter().filter_map(|runs| {
-        runs.iter()
+    for run in members.iter().filter_map(|member| {
+        member
+            .of(layer)
+            .iter()
             .find(|run| run.bottom < top && run.height > bottom)
     }) {
         count += 1;
@@ -107,28 +170,25 @@ fn combined(members: &[&[SurfaceRun]], top: i16, bottom: i16) -> SurfaceRun {
         sky += u32::from(run.light.sky());
         block += u32::from(run.light.block());
         brightest = brightest.max(u32::from(run.light.block()));
-        if run.water_depth > 0 {
-            water += 1;
-            depth += u32::from(run.water_depth);
-            water_height += i64::from(run.height);
-        }
+        opacity += u32::from(run.opacity);
+        heights += i64::from(run.height);
         rooted |= run.rooted && run.bottom >= bottom;
     }
-    let wet = water * 2 > count;
-    let mean = |sum: u32| (sum + count / 2) / count.max(1);
+    let count = count.max(1);
+    let mean = |sum: u32| (sum + count / 2) / count;
     SurfaceRun {
-        height: if wet {
-            // Shores would otherwise lift the sea to the land's height.
-            let level = (water_height as f32 / water as f32).round() as i16;
-            level.clamp(bottom + 1, top)
-        } else {
-            top
+        height: match layer {
+            Layer::Solid => top,
+            Layer::Translucent => {
+                let level = (heights as f32 / count as f32).round() as i16;
+                level.clamp(bottom + 1, top)
+            }
         },
         bottom,
         rooted,
-        rgb: rgb.map(|sum| (sum / count.max(1)) as u8),
+        rgb: rgb.map(|sum| (sum / count) as u8),
         light: SpanLight::new(mean(sky) as u8, (mean(block) + brightest).div_ceil(2) as u8),
-        water_depth: if wet { (depth / water).max(1) as u8 } else { 0 },
+        opacity: mean(opacity) as u8,
     }
 }
 

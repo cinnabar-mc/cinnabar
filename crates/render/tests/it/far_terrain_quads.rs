@@ -2,7 +2,7 @@
 use crate::{gpu_snapshot::Gpu, shader_source};
 use far_terrain::{
     FACE_DOWN, FACE_NEGATIVE_X, FACE_NEGATIVE_Z, FACE_POSITIVE_X, FACE_POSITIVE_Z, FACE_UP,
-    FarQuad, SpanLight,
+    FarQuad, SpanLight, split_translucent_code,
 };
 
 const OUTPUT_BINDING: u32 = 28;
@@ -13,7 +13,8 @@ const WITNESS: &str = r#"
     let quad = far_quad(quads[id.x]);
     let first = id.x * 6u;
     let normal = far_normal(quad.face);
-    results[first] = vec4(quad.light, quad.colour, 0u, 0u);
+    let opacity = translucent_opacity(quad.colour) * f32(1u << FAR_TERRAIN_QUAD_OPACITY_BITS);
+    results[first] = vec4(quad.light, quad.colour, translucent_cell(quad.colour), u32(opacity));
     results[first + 1u] = bitcast<vec4<u32>>(vec4<i32>(vec4(normal, 0.0)));
     for (var corner = 0u; corner < 4u; corner++) {
         let at = far_corner(quad, corner);
@@ -24,7 +25,9 @@ const WITNESS: &str = r#"
 
 fn source() -> String {
     let production = shader_source::standalone(include_str!("../../src/far_terrain.wesl"), &[]);
-    format!("{production}\n{WITNESS}")
+    let bits = format!("{}u", far_terrain::QUAD_OPACITY_BITS);
+    let witness = WITNESS.replace("FAR_TERRAIN_QUAD_OPACITY_BITS", &bits);
+    format!("{production}\n{witness}")
 }
 
 /// The whole shader, bindings included, passes validation beside the witness.
@@ -39,7 +42,7 @@ fn far_terrain_shader_validates() {
     .unwrap();
 }
 
-/// Every face keeps its light, colour and extent, and winds toward its normal so culling
+/// Every face keeps its light, colour, extent and translucent opacity, and winds toward its normal so culling
 /// keeps the outside.
 #[test]
 fn packed_quads_unpack_to_outward_faces() {
@@ -47,15 +50,15 @@ fn packed_quads_unpack_to_outward_faces() {
         return;
     };
     let quads: Vec<FarQuad> = [
-        (FACE_UP, 7, 3, 70),
-        (FACE_POSITIVE_X, 0, 7, -40),
-        (FACE_NEGATIVE_X, 0, 7, -40),
-        (FACE_POSITIVE_Z, 7, 0, -40),
-        (FACE_NEGATIVE_Z, 7, 0, -40),
-        (FACE_DOWN, 7, 3, 70),
+        (FACE_UP, 7, 3, 70, 2047),
+        (FACE_POSITIVE_X, 0, 7, -40, 0),
+        (FACE_NEGATIVE_X, 0, 7, -40, 127),
+        (FACE_POSITIVE_Z, 7, 0, -40, 128),
+        (FACE_NEGATIVE_Z, 7, 0, -40, 1300),
+        (FACE_DOWN, 7, 3, 70, 1),
     ]
     .into_iter()
-    .map(|(face, width, length, bottom)| FarQuad {
+    .map(|(face, width, length, bottom, colour)| FarQuad {
         face,
         x: 5,
         z: 57,
@@ -64,7 +67,7 @@ fn packed_quads_unpack_to_outward_faces() {
         top: 70,
         bottom,
         light: SpanLight::new(3, 14),
-        colour: 2047,
+        colour,
     })
     .collect();
     let words: Vec<u32> = quads.iter().flat_map(|quad| quad.pack()).collect();
@@ -81,7 +84,10 @@ fn packed_quads_unpack_to_outward_faces() {
         quads.len() as u32,
     );
     for (quad, record) in quads.iter().zip(values.as_chunks::<RECORDS>().0) {
-        assert_eq!(record[0][..2], [3 << 4 | 14, 2047]);
+        assert_eq!(record[0][..2], [3 << 4 | 14, u32::from(quad.colour)]);
+        let (cell, opacity) = split_translucent_code(quad.colour);
+        let steps = (1 << far_terrain::QUAD_OPACITY_BITS) as f32;
+        assert_eq!(record[0][2..], [cell as u32, (opacity * steps) as u32]);
         let point = |index: usize| [0, 1, 2].map(|axis| record[index][axis] as i32);
         let normal = point(1);
         let corners = [2, 3, 4, 5].map(point);

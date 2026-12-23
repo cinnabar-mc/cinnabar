@@ -33,7 +33,7 @@ const fn tile(level: u8) -> TileKey {
 }
 
 /// The tile at the origin, given every column inside it and around it that is known.
-fn grid(level: u8, column: impl Fn(ColumnPos) -> Option<SurfaceColumn>) -> TileGrid {
+pub fn grid(level: u8, column: impl Fn(ColumnPos) -> Option<SurfaceColumn>) -> TileGrid {
     let side = tile(level).width_blocks() / COLUMN_SIDE as i32;
     let columns: Vec<_> = (-1..=side)
         .flat_map(|z| (-1..=side).map(move |x| ColumnPos::new(x, z)))
@@ -51,16 +51,16 @@ fn lone_grid(level: u8, column: &SurfaceColumn) -> TileGrid {
     })
 }
 
-fn quads(mesh: &TileMesh) -> Vec<FarQuad> {
+pub fn quads(mesh: &TileMesh) -> Vec<FarQuad> {
     mesh.quads.iter().copied().map(FarQuad::unpack).collect()
 }
 
-fn is_side(quad: &FarQuad) -> bool {
+pub fn is_side(quad: &FarQuad) -> bool {
     !matches!(quad.face, FACE_UP | FACE_DOWN)
 }
 
 /// Cells covered by the level faces of one kind at one height.
-fn area(quads: &[FarQuad], face: u32, height: i16) -> u32 {
+pub fn area(quads: &[FarQuad], face: u32, height: i16) -> u32 {
     quads
         .iter()
         .filter(|quad| quad.face == face && quad.top == height)
@@ -530,27 +530,6 @@ fn tiles_of_any_two_levels_meet_without_cracks() {
         }
     }
     assert!(seams > 0);
-}
-
-/// A mostly-water coarse cell stays at sea level even with an island in it.
-#[test]
-fn coarse_water_keeps_the_sea_level() {
-    let sea = SurfaceColumn::from_fn(|x, z| {
-        [if (x, z) == (0, 0) {
-            run(90, 0, SKY)
-        } else {
-            SurfaceRun {
-                water_depth: 6,
-                ..run(63, 0, SKY)
-            }
-        }]
-    });
-    let grid = grid(4, |pos| (pos == ColumnPos::new(0, 0)).then(|| sea.clone()));
-    let [water] = grid.cell(0, 0) else {
-        panic!("one run");
-    };
-    assert_eq!((water.height, water.water_depth), (63, 6));
-    assert!(grid.cell(1, 0).is_empty());
 }
 
 /// The material a palette does not know still meshes, as plain grey ground.

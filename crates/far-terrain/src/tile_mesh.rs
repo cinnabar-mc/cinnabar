@@ -10,6 +10,7 @@ use crate::{
     FACE_POSITIVE_Z, FACE_UP, FarQuad, PackedQuad, SpanLight, SurfaceColumn, SurfaceRun,
     TileCoverage, TileKey,
     config::{COVERED_SKY_LOSS, LEVEL_COUNT, TILE_CELLS},
+    surface::{CellRuns, Layer},
     tile_colours::TileColours,
 };
 
@@ -61,16 +62,33 @@ impl TileGrid {
         self.key
     }
 
-    /// The runs of a cell from the highest down; none where nothing is known.
+    /// The solid runs of a cell from the highest down; none where nothing is known.
     #[must_use]
     pub fn cell(&self, x: usize, z: usize) -> &[SurfaceRun] {
+        self.runs(x, z).solid
+    }
+
+    /// The runs of water, ice and glass in a cell, from the highest down.
+    #[must_use]
+    pub fn translucent(&self, x: usize, z: usize) -> &[SurfaceRun] {
+        self.runs(x, z).translucent
+    }
+
+    pub(crate) fn runs(&self, x: usize, z: usize) -> CellRuns<'_> {
         self.known_cell(x, z).unwrap_or_default()
     }
 
-    fn known_cell(&self, x: usize, z: usize) -> Option<&[SurfaceRun]> {
+    fn known_cell(&self, x: usize, z: usize) -> Option<CellRuns<'_>> {
         let cells = COLUMN_SIDE >> self.key.level;
         let column = z / cells * (TILE_CELLS / cells) + x / cells;
-        Some(self.columns[column].as_ref()?.cell(x % cells, z % cells))
+        Some(self.columns[column].as_ref()?.runs(x % cells, z % cells))
+    }
+
+    fn has_translucent(&self) -> bool {
+        self.columns
+            .iter()
+            .flatten()
+            .any(SurfaceColumn::has_translucent)
     }
 
     /// The runs beside a cell in the direction `step`, or `None` if they are unknown. Every
@@ -80,8 +98,8 @@ impl TileGrid {
         &self,
         [x, z]: [usize; 2],
         step: [i32; 2],
-        mut visit: impl FnMut(&[SurfaceRun]),
-    ) -> Option<&[SurfaceRun]> {
+        mut visit: impl FnMut(CellRuns<'_>),
+    ) -> Option<CellRuns<'_>> {
         let next = [x as i32 + step[0], z as i32 + step[1]];
         if next.iter().all(|at| (0..TILE_CELLS as i32).contains(at)) {
             let runs = self.known_cell(next[0] as usize, next[1] as usize)?;
@@ -104,11 +122,11 @@ impl TileGrid {
             let [[x0, x1], [z0, z1]] = touching.map(|ends| ends.map(|block| block >> level));
             for z in z0..=z1 {
                 for x in x0..=x1 {
-                    visit(column.cell(x, z));
+                    visit(column.runs(x, z));
                 }
             }
         }
-        Some(levels[usize::from(level)].cell(first[0] >> level, first[1] >> level))
+        Some(levels[usize::from(level)].runs(first[0] >> level, first[1] >> level))
     }
 }
 
@@ -120,8 +138,11 @@ pub struct TileMesh {
     pub revision: u64,
     /// Decoded summary evidence; an invisible mesh alone does not establish empty terrain.
     pub coverage: TileCoverage,
-    /// Packed [`FarQuad`]s.
+    /// Packed [`FarQuad`]s, the solid ones first.
     pub quads: Box<[PackedQuad]>,
+    /// How many of `quads`, the last ones, are translucent. They run from the lowest up, the
+    /// order that blends for a camera above them.
+    pub translucent: u32,
     /// `TILE_CELLS²` texels of sRGB, each a cell's surface unless a quad below needed it. Alpha
     /// is left for the renderer.
     pub colours: Box<[u8]>,
@@ -159,6 +180,7 @@ impl TileMesh {
             revision: NEXT_REVISION.fetch_add(1, Ordering::Relaxed),
             coverage: TileCoverage::Partial(Box::new([])),
             quads: Box::new([]),
+            translucent: 0,
             colours: Box::new([]),
             min_y: 0,
             max_y: 0,
@@ -169,7 +191,8 @@ impl TileMesh {
 static NEXT_REVISION: AtomicU64 = AtomicU64::new(1);
 
 /// Meshes every face of a grid that borders air known to be there, merging equal neighbours.
-/// Faces toward unknown columns are left out. At level 0 no quad crosses a column, so near
+/// Faces toward unknown columns are left out, as are translucent ones against solid ground or
+/// each other. At level 0 no quad crosses a column, so near
 /// columns can hide their quads.
 #[must_use]
 pub fn mesh_tile(grid: &TileGrid) -> TileMesh {
@@ -177,6 +200,7 @@ pub fn mesh_tile(grid: &TileGrid) -> TileMesh {
     let mut mesher = Mesher {
         grid,
         colours: &colours,
+        layer: Layer::Solid,
         block: if grid.key.level == 0 {
             COLUMN_SIDE
         } else {
@@ -185,16 +209,19 @@ pub fn mesh_tile(grid: &TileGrid) -> TileMesh {
         quads: Vec::new(),
         heights: None,
     };
-    mesher.level_faces(FACE_UP);
-    mesher.level_faces(FACE_DOWN);
-    for (face, step) in SIDES {
-        mesher.side_faces(face, step);
+    mesher.faces();
+    let solid = mesher.quads.len();
+    if grid.has_translucent() {
+        mesher.layer = Layer::Translucent;
+        mesher.faces();
+        mesher.quads[solid..].sort_by_key(|&quad| FarQuad::unpack(quad).top);
     }
     let [min_y, max_y] = mesher.heights.unwrap_or_default();
     TileMesh {
         key: grid.key,
         revision: NEXT_REVISION.fetch_add(1, Ordering::Relaxed),
         coverage: grid.coverage.clone(),
+        translucent: (mesher.quads.len() - solid) as u32,
         quads: mesher.quads.into_boxed_slice(),
         colours: colours
             .texels
@@ -226,6 +253,8 @@ struct Look {
 struct Mesher<'a> {
     grid: &'a TileGrid,
     colours: &'a TileColours,
+    /// The layer being meshed.
+    layer: Layer,
     /// Quads stay inside squares of this many cells.
     block: usize,
     quads: Vec<PackedQuad>,
@@ -234,6 +263,22 @@ struct Mesher<'a> {
 }
 
 impl Mesher<'_> {
+    /// Emits every face of the current layer.
+    fn faces(&mut self) {
+        self.level_faces(FACE_UP);
+        self.level_faces(FACE_DOWN);
+        for (face, step) in SIDES {
+            self.side_faces(face, step);
+        }
+    }
+
+    fn colour(&self, cell: usize, slot: usize, run: &SurfaceRun) -> u16 {
+        match self.layer {
+            Layer::Solid => self.colours.code(cell, slot, run.rgb),
+            Layer::Translucent => self.colours.translucent_code(run),
+        }
+    }
+
     fn push(&mut self, face: u32, [x, z]: [usize; 2], [width, length]: [usize; 2], look: Look) {
         let [low, high] = self.heights.unwrap_or([look.bottom, look.top]);
         self.heights = Some([low.min(look.bottom), high.max(look.top)]);
@@ -253,25 +298,31 @@ impl Mesher<'_> {
         );
     }
 
-    /// The top or underside of a run of a cell. The underside of rooted ground is not known.
-    fn level_face(&self, face: u32, cell: usize, slot: usize, runs: &[SurfaceRun]) -> Option<Look> {
-        let run = runs[slot];
-        let (height, light) = match face {
-            FACE_UP => (run.height, run.light),
-            _ if run.rooted => return None,
-            _ => {
-                let below = runs.get(slot + 1);
-                (
-                    run.bottom,
-                    below.map_or_else(|| covered(run.light), |below| below.light),
-                )
-            }
+    /// The top or underside of a run of a cell. The underside of a rooted body is not known, and
+    /// water resting on its bed shares that face with it.
+    fn level_face(&self, face: u32, cell: usize, slot: usize, runs: CellRuns<'_>) -> Option<Look> {
+        let run = &runs.of(self.layer)[slot];
+        let up = face == FACE_UP;
+        if !up && run.rooted {
+            return None;
+        }
+        let height = if up { run.height } else { run.bottom };
+        let against =
+            |ground: &SurfaceRun| height == if up { ground.bottom } else { ground.height };
+        if self.layer == Layer::Translucent && runs.solid.iter().any(against) {
+            return None;
+        }
+        let light = if up {
+            run.light
+        } else {
+            let below = runs.all().find(|below| below.height < height);
+            below.map_or_else(|| covered(run.light), |below| below.light)
         };
         Some(Look {
             top: height,
             bottom: height,
             light,
-            colour: self.colours.code(cell, slot, run.rgb),
+            colour: self.colour(cell, slot, run),
         })
     }
 
@@ -280,9 +331,10 @@ impl Mesher<'_> {
         let mut looks = Vec::new();
         let ends: Vec<usize> = (0..TILE_CELLS * TILE_CELLS)
             .map(|cell| {
-                let runs = self.grid.cell(cell % TILE_CELLS, cell / TILE_CELLS);
+                let runs = self.grid.runs(cell % TILE_CELLS, cell / TILE_CELLS);
                 looks.extend(
-                    (0..runs.len()).filter_map(|slot| self.level_face(face, cell, slot, runs)),
+                    (0..runs.of(self.layer).len())
+                        .filter_map(|slot| self.level_face(face, cell, slot, runs)),
                 );
                 looks.len()
             })
@@ -327,7 +379,7 @@ impl Mesher<'_> {
         }
     }
 
-    /// Emits one side of every run where the cell beside it is air, merging along the plane.
+    /// Emits one side of every run where the cell beside it is open, merging along the plane.
     fn side_faces(&mut self, face: u32, step: [i32; 2]) {
         let along_z = step[0] != 0;
         let mut cover = Cover::default();
@@ -361,12 +413,19 @@ impl Mesher<'_> {
 
     /// The exposed parts of a cell's runs toward `step`.
     fn sides(&self, at: [usize; 2], step: [i32; 2], cover: &mut Cover, found: &mut Vec<Look>) {
-        let own = self.grid.cell(at[0], at[1]);
+        let own = self.grid.runs(at[0], at[1]).of(self.layer);
         let Some(deepest) = own.last() else {
             return;
         };
         cover.reset(deepest.rooted.then_some(deepest.bottom));
-        let Some(beside) = self.grid.beside(at, step, |runs| cover.add(runs)) else {
+        // Water hides neither the bank nor the bed beside it, but both hide water.
+        let beside = match self.layer {
+            Layer::Solid => self
+                .grid
+                .beside(at, step, |runs| cover.add(runs.solid.iter())),
+            Layer::Translucent => self.grid.beside(at, step, |runs| cover.add(runs.all())),
+        };
+        let Some(beside) = beside else {
             return;
         };
         let cell = at[1] * TILE_CELLS + at[0];
@@ -380,8 +439,8 @@ impl Mesher<'_> {
                 found.push(Look {
                     top,
                     bottom,
-                    light: side_light(run, beside, [top, bottom]),
-                    colour: self.colours.code(cell, slot, run.rgb),
+                    light: side_light(run, beside.all(), [top, bottom]),
+                    colour: self.colour(cell, slot, run),
                 });
             });
         }
@@ -396,18 +455,26 @@ fn covered(light: SpanLight) -> SpanLight {
 /// Light on a side of `run` between two heights, from the open cells above the surface beside
 /// it and, with no roof over them, above the run itself. Block light is taken at the middle of
 /// the side, one level lost each block, so a torch does not light a whole cliff.
-fn side_light(run: &SurfaceRun, beside: &[SurfaceRun], [top, bottom]: [i16; 2]) -> SpanLight {
-    // Where this level's neighbour is solid, only a tile of another level leaves the side open.
+fn side_light<'a>(
+    run: &SurfaceRun,
+    beside: impl Iterator<Item = &'a SurfaceRun> + Clone,
+    [top, bottom]: [i16; 2],
+) -> SpanLight {
+    // Where this level's neighbour is filled, only a tile of another level leaves the side open.
     let filled = beside
-        .iter()
-        .any(|solid| solid.height >= top && (solid.rooted || solid.bottom < top));
-    let (sky, block) = match beside.iter().position(|surface| surface.height < top) {
+        .clone()
+        .any(|body| body.height >= top && (body.rooted || body.bottom < top));
+    let (sky, block) = match beside
+        .clone()
+        .enumerate()
+        .find(|(_, body)| body.height < top)
+    {
         _ if filled && top == run.height => (run.light.sky(), run.light.block()),
-        Some(0) => (
-            beside[0].light.sky().max(run.light.sky()),
-            beside[0].light.block().max(run.light.block()),
+        Some((0, surface)) => (
+            surface.light.sky().max(run.light.sky()),
+            surface.light.block().max(run.light.block()),
         ),
-        Some(surface) => (beside[surface].light.sky(), beside[surface].light.block()),
+        Some((_, surface)) => (surface.light.sky(), surface.light.block()),
         None => {
             let light = beside.last().map_or(run.light, |roof| covered(roof.light));
             (light.sky(), light.block())
@@ -417,11 +484,11 @@ fn side_light(run: &SurfaceRun, beside: &[SurfaceRun], [top, bottom]: [i16; 2]) 
     SpanLight::new(sky, block.saturating_sub(middle.min(15) as u8))
 }
 
-/// What is solid beside a cell, whichever of its possible neighbours is drawn. Faces fill
+/// What is filled beside a cell, whichever of its possible neighbours is drawn. Faces fill
 /// everything else, so tiles of any two levels meet without a gap.
 #[derive(Default)]
 struct Cover {
-    /// Bottom of the cell's own rooted ground.
+    /// Bottom of the cell's own rooted body.
     root: Option<i16>,
     /// The surface below `root` that its side reaches down to: the lowest any neighbour has.
     ground: Option<i16>,
@@ -442,9 +509,9 @@ impl Cover {
     }
 
     /// Keeps only what `runs` covers too.
-    fn add(&mut self, runs: &[SurfaceRun]) {
+    fn add<'a>(&mut self, runs: impl Iterator<Item = &'a SurfaceRun> + Clone) {
         if let Some(root) = self.root
-            && let Some(surface) = runs.iter().map(|run| run.height).find(|&y| y < root)
+            && let Some(surface) = runs.clone().map(|run| run.height).find(|&y| y < root)
         {
             self.ground = Some(self.ground.map_or(surface, |ground| ground.min(surface)));
         }

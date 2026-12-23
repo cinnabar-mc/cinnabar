@@ -106,11 +106,11 @@ pub const DETAIL_STEPS: [DetailStep; 11] = [
 /// changing drawer already has its far tile.
 pub const EDGE_MARGIN_BLOCKS: f32 = 4.0 * 16.0;
 
-/// Most runs a cell keeps at each level: every stored one up close, then few enough that
+/// Most runs of each layer a cell keeps at each level: every stored one up close, then few enough that
 /// layered terrain costs about what its surface does.
 pub const LEVEL_RUNS: [usize; LEVEL_COUNT as usize] = [crate::MAX_COLUMN_SPANS, 4, 3, 2, 2];
 
-/// A coarse cell is solid at a height where at least one in this many of its blocks is.
+/// A coarse cell is filled at a height where at least one in this many of its blocks is.
 pub const SOLID_SHARE: usize = 4;
 
 /// A tile whose columns changed is rebuilt at most this often.
@@ -142,7 +142,7 @@ pub const BURIED_DEPTH_BLOCKS: i32 = 32;
 /// for what reaches under bridges and canopies from their sides.
 pub const COVERED_SKY_LOSS: u8 = 5;
 
-/// Water deeper than this many blocks is drawn as open water without a floor.
+/// Floors under more water than this many blocks do not count when two worlds are compared.
 pub const MAX_WATER_SCAN_DEPTH: u8 = 32;
 
 /// Opacity of one block of water over its floor; each further block absorbs a share more.

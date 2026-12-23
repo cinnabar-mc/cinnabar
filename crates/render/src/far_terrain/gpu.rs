@@ -12,17 +12,19 @@ use std::{
 use bevy::{
     camera::primitives::{Aabb, Frustum},
     math::{Affine3A, Vec3},
-    prelude::{Camera3d, Commands, Component, Entity, Query, Res, ResMut, Resource, Time, With},
+    prelude::{
+        Camera3d, Commands, Component, Entity, Has, Query, Res, ResMut, Resource, Time, With,
+    },
     render::{
         render_resource::{
             BindGroup, BindGroupEntry, BindGroupLayoutDescriptor, BindGroupLayoutEntry,
-            BindingResource, BindingType, Buffer, BufferBindingType, BufferDescriptor, BufferId,
-            BufferUsages, CachedRenderPipelineId, ColorTargetState, ColorWrites, CompareFunction,
-            DepthStencilState, Extent3d, Face, FragmentState, MultisampleState, Origin3d,
-            PipelineCache, PrimitiveState, RenderPipelineDescriptor, ShaderStages, ShaderType,
-            TexelCopyBufferLayout, TexelCopyTextureInfo, Texture, TextureAspect, TextureDescriptor,
-            TextureDimension, TextureFormat, TextureSampleType, TextureUsages, TextureView,
-            TextureViewDescriptor, TextureViewDimension, TextureViewId, VertexState,
+            BindingResource, BindingType, BlendState, Buffer, BufferBindingType, BufferDescriptor,
+            BufferId, BufferUsages, CachedRenderPipelineId, ColorTargetState, ColorWrites,
+            CompareFunction, DepthStencilState, Extent3d, Face, FragmentState, MultisampleState,
+            Origin3d, PipelineCache, PrimitiveState, RenderPipelineDescriptor, ShaderStages,
+            ShaderType, TexelCopyBufferLayout, TexelCopyTextureInfo, Texture, TextureAspect,
+            TextureDescriptor, TextureDimension, TextureFormat, TextureSampleType, TextureUsages,
+            TextureView, TextureViewDescriptor, TextureViewDimension, TextureViewId, VertexState,
         },
         renderer::{RenderDevice, RenderQueue},
         view::{ExtractedView, Msaa, ViewUniform, ViewUniforms},
@@ -49,8 +51,8 @@ mod upload;
 mod views;
 
 #[cfg(test)]
-use views::{BindGroupKey, FarBatch};
-pub(super) use views::{FarTerrainView, prepare_far_terrain_views};
+use views::BindGroupKey;
+pub(super) use views::{FarBatch, FarTerrainView, prepare_far_terrain_views};
 
 const MASK_HEADER_WORDS: usize = 4;
 const UPLOAD_TILES_PER_FRAME: usize = 8;
@@ -72,8 +74,32 @@ struct Resident {
 pub(super) struct FarDraw {
     key: TileKey,
     pub(super) slot: u32,
+    /// Its solid quads.
     pub(super) quads: Range<u32>,
+    pub(super) translucent: Range<u32>,
     pub(super) bounds: Aabb,
+}
+
+/// How a far-terrain pipeline draws its quads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FarPass {
+    /// Solid tiles at their own depth, which settled tiles keep testing early.
+    Steady,
+    /// Solid tiles whose fragment depth ranks coplanar handoff surfaces.
+    Fading,
+    /// Water, ice and glass from both sides, tested against solid depth and writing none.
+    Translucent {
+        /// Blends encoded colour through the attachment's UNORM view.
+        gamma: bool,
+    },
+}
+
+impl FarPass {
+    /// Whether translucent surfaces of a scene in `format` blend encoded colour, as near ones do.
+    fn blends_gamma(format: TextureFormat, msaa: Msaa, enhanced: bool) -> bool {
+        let hdr = format == render_scene::SCENE_HDR_FORMAT;
+        crate::chunk::transparent::gamma_pass::admitted(hdr, msaa, enhanced)
+    }
 }
 
 #[derive(Default)]
@@ -135,7 +161,7 @@ pub(crate) struct FarTerrainGpu {
     pub(super) draws: Vec<FarDraw>,
     scratch: FarTerrainScratch,
     layout: BindGroupLayoutDescriptor,
-    pipelines: Vec<((TextureFormat, u32, bool), CachedRenderPipelineId)>,
+    pipelines: Vec<((TextureFormat, u32, FarPass), CachedRenderPipelineId)>,
 }
 
 impl FarTerrainGpu {
@@ -217,16 +243,15 @@ impl FarTerrainGpu {
         }
     }
 
-    /// Reuses pipelines until the attachment format or sample count changes. Only the `fading`
-    /// variant writes fragment depth.
+    /// Reuses pipelines until the attachment format or sample count changes.
     fn pipeline(
         &mut self,
         cache: &PipelineCache,
         format: TextureFormat,
         samples: u32,
-        fading: bool,
+        pass: FarPass,
     ) -> CachedRenderPipelineId {
-        let key = (format, samples, fading);
+        let key = (format, samples, pass);
         if let Some((_, id)) = self.pipelines.iter().find(|(known, _)| *known == key) {
             return *id;
         }
@@ -234,7 +259,7 @@ impl FarTerrainGpu {
             self.layout.clone(),
             format,
             samples,
-            fading,
+            pass,
         ));
         self.pipelines.push((key, id));
         id
@@ -682,8 +707,13 @@ impl crate::pipeline_warmup::PrewarmPipelines for FarTerrainGpu {
         } else {
             render_scene::SCENE_COLOR_FORMAT
         };
-        for fading in [false, true] {
-            ids.push(self.pipeline(cache, format, view.msaa.samples(), fading));
+        let gamma = FarPass::blends_gamma(format, view.msaa, view.enhanced);
+        for pass in [
+            FarPass::Steady,
+            FarPass::Fading,
+            FarPass::Translucent { gamma },
+        ] {
+            ids.push(self.pipeline(cache, format, view.msaa.samples(), pass));
         }
         Ok(())
     }
@@ -760,16 +790,35 @@ fn tile_bounds(mesh: &TileMesh) -> Aabb {
     )
 }
 
-/// Opaque, depth-tested and depth-written blocky geometry over the scene's colour samples.
-/// `fading` ranks coplanar handoff surfaces with fragment depth; settled tiles keep early depth.
+/// Depth-tested blocky geometry over the scene's colour samples, of which only the solid kinds
+/// write depth. `format` is the scene's own.
 fn pipeline_descriptor(
     layout: BindGroupLayoutDescriptor,
     format: TextureFormat,
     samples: u32,
-    fading: bool,
+    pass: FarPass,
 ) -> RenderPipelineDescriptor {
+    let (label, entry_point, format) = match pass {
+        FarPass::Steady => ("far terrain pipeline", "far_fragment", format),
+        FarPass::Fading => (
+            "far terrain handoff pipeline",
+            "far_fragment_handoff",
+            format,
+        ),
+        FarPass::Translucent { gamma: true } => (
+            "far terrain translucent pipeline",
+            "far_fragment_translucent_gamma",
+            format.remove_srgb_suffix(),
+        ),
+        FarPass::Translucent { gamma: false } => (
+            "far terrain translucent pipeline",
+            "far_fragment_translucent",
+            format,
+        ),
+    };
+    let solid = !matches!(pass, FarPass::Translucent { .. });
     RenderPipelineDescriptor {
-        label: Some("far terrain pipeline".into()),
+        label: Some(label.into()),
         layout: vec![layout, crate::lighting::layout()],
         vertex: VertexState {
             shader: SHADER,
@@ -778,28 +827,21 @@ fn pipeline_descriptor(
         },
         fragment: Some(FragmentState {
             shader: SHADER,
-            entry_point: Some(
-                if fading {
-                    "far_fragment_handoff"
-                } else {
-                    "far_fragment"
-                }
-                .into(),
-            ),
+            entry_point: Some(entry_point.into()),
             targets: vec![Some(ColorTargetState {
                 format,
-                blend: None,
+                blend: (!solid).then_some(BlendState::ALPHA_BLENDING),
                 write_mask: ColorWrites::ALL,
             })],
             ..Default::default()
         }),
         primitive: PrimitiveState {
-            cull_mode: Some(Face::Back),
+            cull_mode: solid.then_some(Face::Back),
             ..Default::default()
         },
         depth_stencil: Some(DepthStencilState {
             format: bevy::core_pipeline::core_3d::CORE_3D_DEPTH_FORMAT,
-            depth_write_enabled: Some(true),
+            depth_write_enabled: Some(solid),
             depth_compare: Some(CompareFunction::GreaterEqual),
             stencil: Default::default(),
             bias: Default::default(),

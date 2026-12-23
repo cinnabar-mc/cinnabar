@@ -59,6 +59,7 @@ fn tiles(count: usize) -> Vec<Arc<TileMesh>> {
                 },
                 revision: index as u64 + 1,
                 quads: vec![[index as u32, 64]; 1].into_boxed_slice(),
+                translucent: 0,
                 colours: vec![index as u8; TILE_CELLS * TILE_CELLS * 4].into_boxed_slice(),
                 min_y: 0,
                 max_y: 64,
@@ -390,6 +391,7 @@ fn growth_preserves_gpu_bytes_and_orders_replacement_writes_after_copies() {
         key: first.key,
         revision: first.revision + 100,
         quads: vec![[99, 88]; 3].into_boxed_slice(),
+        translucent: 0,
         colours: vec![77; first.colours.len()].into_boxed_slice(),
         min_y: 0,
         max_y: 88,
@@ -483,6 +485,8 @@ fn releasing_a_drawn_view_drops_its_bind_group() {
     let mut view = FarTerrainView {
         steady: FarBatch::new(CachedRenderPipelineId::INVALID),
         handoff: FarBatch::new(CachedRenderPipelineId::INVALID),
+        translucent: FarBatch::new(CachedRenderPipelineId::INVALID),
+        gamma: true,
         bind_group: Some((
             key,
             device.create_bind_group("far terrain test", &layout, &[]),
@@ -528,6 +532,7 @@ fn tile_with_quads(x: i32, quads: usize) -> Arc<TileMesh> {
         key: TileKey { level: 0, x, z: 0 },
         revision: 1,
         quads: vec![[0, 64]; quads].into_boxed_slice(),
+        translucent: 0,
         colours: vec![0; TILE_CELLS * TILE_CELLS * 4].into_boxed_slice(),
         min_y: 0,
         max_y: 64,
@@ -621,6 +626,57 @@ fn a_mask_without_memory_is_not_acknowledged() {
     assert!(gpu.applied_mask.is_none());
     assert!(gpu.publish_mask(&device, &queue, Arc::clone(&mask)));
     assert!(gpu.applied_mask.is_some());
+}
+
+/// Translucent quads share their tile's allocation, so the tier's ceiling covers both layers,
+/// and each layer draws only its own.
+#[test]
+fn both_layers_of_a_tile_share_its_allocation() {
+    let (device, queue) = device();
+    let mut gpu = FarTerrainGpu::new(&device);
+    let mut wet = tile_with_quads(0, 5);
+    Arc::get_mut(&mut wet).unwrap().translucent = 2;
+    let scene = [wet, tile_with_quads(1, 3)];
+    populate(&mut gpu, &device, &queue, &scene);
+    assert_eq!(gpu.ranges.end(), 8);
+    for (draw, mesh) in gpu.draws.iter().zip(&scene) {
+        let resident = &gpu.resident[&mesh.key];
+        assert_eq!(resident.quads.len(), mesh.quads.len());
+        assert_eq!(draw.quads.start, resident.quads.start);
+        assert_eq!(draw.quads.end, draw.translucent.start);
+        assert_eq!(draw.translucent.end, resident.quads.end);
+        assert_eq!(draw.translucent.len(), mesh.translucent as usize);
+    }
+}
+
+/// Only tiles with water, ice or glass reach the translucent pass, farthest first, so a dry view
+/// has no such pass.
+#[test]
+fn translucent_tiles_draw_farthest_first() {
+    let (device, queue) = device();
+    let mut gpu = FarTerrainGpu::new(&device);
+    let scene: Vec<_> = (0..4)
+        .map(|x| {
+            let mut mesh = tile_with_quads(x, 2);
+            Arc::get_mut(&mut mesh).unwrap().translucent = u32::from(x != 1);
+            mesh
+        })
+        .collect();
+    populate(&mut gpu, &device, &queue, &scene);
+    for (camera, expected) in [(-500.0, [3, 2, 0]), (500.0, [0, 2, 3])] {
+        let mut translucent = Vec::new();
+        FarTerrainGpu::batch_translucent(
+            gpu.draws.iter(),
+            Vec3::new(camera, 80.0, 32.0),
+            &mut translucent,
+        );
+        let order: Vec<_> = translucent.iter().map(|draw| draw.key.x).collect();
+        assert_eq!(order, expected);
+    }
+    let dry = gpu.draws.iter().filter(|draw| draw.key.x == 1);
+    let mut translucent = Vec::new();
+    FarTerrainGpu::batch_translucent(dry, Vec3::ZERO, &mut translucent);
+    assert!(translucent.is_empty());
 }
 
 /// A fine retained fallback, listed after the selected tiles, still outranks coarse ones.

@@ -1,5 +1,5 @@
 //! Draws far-terrain tiles beyond near terrain, after opaque terrain so it only fills what
-//! near terrain left uncovered.
+//! near terrain left uncovered. Its water, ice and glass blend over that in a second pass.
 
 use bevy::{
     asset::{load_internal_asset, uuid_handle},

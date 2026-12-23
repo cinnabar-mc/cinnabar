@@ -1,20 +1,23 @@
 //! Retains covering GPU allocations through ordered presentation changes.
 use super::*;
 use far_terrain::{
-    HANDOFF_DEPTH_SHIFT, HANDOFF_DIRECTION_SHIFT, HANDOFF_FAR, HANDOFF_NEAR, HANDOFF_RANK_BLOCKS,
-    HANDOFF_STEPS, Handoff,
+    HANDOFF_DEPTH_SHIFT, HANDOFF_DIRECTION_SHIFT, HANDOFF_FAR, HANDOFF_NEAR, HANDOFF_OVER_NEAR,
+    HANDOFF_RANK_BLOCKS, HANDOFF_STEPS, HANDOFF_YIELDS, Handoff,
 };
 
 /// Depth rank of an incoming tile over its solid predecessor.
 const TILE_RANK: u32 = 1;
 /// Depth rank of a far tile over the near terrain it replaces or yields to.
-const NEAR_RANK: u32 = 2;
+const NEAR_RANK: u32 = HANDOFF_OVER_NEAR >> HANDOFF_DEPTH_SHIFT;
 /// Both changes can reach one column at once.
 pub(super) const MAX_RANK: u32 = TILE_RANK + NEAR_RANK;
 
 // `far_terrain.wesl` ranks samples in a four-by-four ordered pattern.
 const _: () = assert!(HANDOFF_STEPS == 16);
-const _: () = assert!(MAX_RANK << HANDOFF_DEPTH_SHIFT | HANDOFF_STEPS <= u8::MAX as u32);
+const _: () = assert!(MAX_RANK << HANDOFF_DEPTH_SHIFT | HANDOFF_STEPS < HANDOFF_YIELDS);
+const _: () = assert!(HANDOFF_YIELDS << 1 == 1 << u8::BITS);
+// The shader tells near columns by one bit of their rank.
+const _: () = assert!(TILE_RANK < NEAR_RANK && NEAR_RANK.is_power_of_two());
 // Farther ahead than this, a fading tile could show through a nearby occluder.
 const _: () = assert!(MAX_RANK as f32 * HANDOFF_RANK_BLOCKS <= 0.1);
 
@@ -113,10 +116,13 @@ impl FarTerrainGpu {
                 continue;
             };
             if !resident.mesh.quads.is_empty() {
+                let Range { start, end } = resident.quads;
+                let solid = end - resident.mesh.translucent;
                 self.draws.push(FarDraw {
                     key,
                     slot: resident.slot,
-                    quads: resident.quads.clone(),
+                    quads: start..solid,
+                    translucent: solid..end,
                     bounds: tile_bounds(&resident.mesh),
                 });
             }
@@ -218,17 +224,22 @@ impl FarTerrainGpu {
                 .map(|column| {
                     let mut opacity = HANDOFF_STEPS;
                     let mut rank = 0;
+                    let mut yields = 0;
+                    let near = self.column_handoffs.get(&column);
                     if let Some(&(old, step)) = fades.get(&column) {
                         if old == key {
                             if self.empty_far.contains(&column) && !ready.contains(&column) {
                                 opacity = HANDOFF_STEPS - step;
+                            } else if near.is_none() && resident.mesh.translucent > 0 {
+                                opacity = step;
+                                yields = HANDOFF_YIELDS;
                             }
                         } else if self.tile_goal.contains(&key) {
                             opacity = step;
                             rank = TILE_RANK;
                         }
                     }
-                    if let Some(&code) = self.column_handoffs.get(&column) {
+                    if let Some(&code) = near {
                         let step = code & ((1 << HANDOFF_DIRECTION_SHIFT) - 1);
                         match code >> HANDOFF_DIRECTION_SHIFT {
                             HANDOFF_NEAR => opacity = opacity.min(step),
@@ -237,7 +248,7 @@ impl FarTerrainGpu {
                         }
                         rank += NEAR_RANK;
                     }
-                    (opacity | rank << HANDOFF_DEPTH_SHIFT) as u8
+                    (opacity | rank << HANDOFF_DEPTH_SHIFT | yields) as u8
                 })
                 .collect();
             if resident.presentation == codes {
@@ -254,9 +265,24 @@ impl FarTerrainGpu {
             {
                 return;
             }
-            resident.ranked = codes.iter().any(|&code| code >> HANDOFF_DEPTH_SHIFT != 0);
+            resident.ranked = codes.iter().any(|&code| depth_rank(code) != 0);
             resident.presentation = codes;
         }
+    }
+
+    /// Adds the `drawn` tiles' translucent quads, farthest first so nearer ones blend over them.
+    /// The two drawers of a fading tile never draw the same sample, so their order is free.
+    pub(super) fn batch_translucent<'a>(
+        drawn: impl Iterator<Item = &'a FarDraw>,
+        camera: Vec3,
+        translucent: &mut Vec<FarDraw>,
+    ) {
+        translucent.extend(drawn.filter(|draw| !draw.translucent.is_empty()).cloned());
+        let distances = |draw: &FarDraw| draw.key.distances([camera.x, camera.z]);
+        translucent.sort_unstable_by(|a, b| {
+            let ((near, far), (other_near, other_far)) = (distances(a), distances(b));
+            other_near.total_cmp(&near).then(other_far.total_cmp(&far))
+        });
     }
 
     /// Adds the draws `in_view` to the pipeline each needs: only tiles with a depth rank leave
@@ -279,6 +305,11 @@ impl FarTerrainGpu {
             }
         }
     }
+}
+
+/// The depth rank within a presentation byte.
+fn depth_rank(code: u8) -> u32 {
+    (u32::from(code) & (HANDOFF_YIELDS - 1)) >> HANDOFF_DEPTH_SHIFT
 }
 
 /// Presentation of every column of a tile outside any transition.

@@ -510,6 +510,48 @@ fn refining_waits_for_room_for_the_finer_steps_tiles() {
     }
 }
 
+/// Water counts toward the quad budget beside the bed under it, so lakes coarsen the selection
+/// as any other geometry does.
+#[test]
+fn translucent_quads_count_toward_the_budget() {
+    let key = TileKey {
+        level: 0,
+        x: 0,
+        z: 0,
+    };
+    let bed = crate::ColumnSpan {
+        min_y: 40,
+        max_y: 56,
+        ..Default::default()
+    };
+    let water = crate::ColumnSpan {
+        min_y: 57,
+        max_y: 62,
+        kind: crate::SpanKind::Water,
+        ..Default::default()
+    };
+    let palette = SurfacePalette::default();
+    let lake = SurfaceResolver::new(&palette).column(&ColumnSummary::from_fn(|_, _| [water, bed]));
+    let columns: Vec<_> = key.columns().map(|pos| (pos, lake.clone())).collect();
+    let mesh = Arc::new(mesh_tile(&TileGrid::build(key, &columns)));
+    let (total, translucent) = (mesh.quads.len(), mesh.translucent as usize);
+    assert!(translucent > 0 && translucent < total);
+    for (quads, pressure) in [(total, 0), (total - translucent, 1)] {
+        let mut tiles = FarTiles::default();
+        tiles.selected.insert(
+            key,
+            Tile {
+                mesh: Some(Arc::clone(&mesh)),
+                ..Default::default()
+            },
+        );
+        tiles.limits.quads = quads;
+        assert_eq!(tiles.quads(), total);
+        tiles.relieve_quads();
+        assert_eq!(tiles.pressure, pressure, "{quads} of {total} quads fit");
+    }
+}
+
 /// A replaced tile counts as drawn past the render distance until its successor is built, so
 /// fog does not come in and out again between them.
 #[test]

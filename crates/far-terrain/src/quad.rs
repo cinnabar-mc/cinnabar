@@ -19,8 +19,14 @@ pub const QUAD_HEIGHT_BITS: u32 = 12;
 const COLOUR_BITS: u32 = u32::BITS - 3 * QUAD_CELL_BITS - QUAD_FACE_BITS;
 /// Cells a colour code can name; code 0 means each cell's own colour.
 pub(crate) const CODED_CELLS: usize = (1 << COLOUR_BITS) - 1;
+/// Bits of a translucent quad's colour code that hold its opacity, above those naming its cell.
+pub const QUAD_OPACITY_BITS: u32 = 4;
+pub const QUAD_TRANSLUCENT_CELL_BITS: u32 = COLOUR_BITS - QUAD_OPACITY_BITS;
+/// Cells a translucent quad can take its colour from: the tile's first ones.
+pub(crate) const TRANSLUCENT_CELLS: usize = 1 << QUAD_TRANSLUCENT_CELL_BITS;
 
 const _: () = assert!(TILE_CELLS.is_power_of_two() && CODED_CELLS <= TILE_CELLS * TILE_CELLS);
+const _: () = assert!(TRANSLUCENT_CELLS <= CODED_CELLS);
 const _: () = assert!(2 * QUAD_HEIGHT_BITS + u8::BITS == u32::BITS);
 
 /// `[x | z | run | face | colour, top | bottom or length | light]`, lowest bits first.
@@ -41,7 +47,8 @@ pub struct FarQuad {
     /// Equal to `top` for a level face.
     pub bottom: i16,
     pub light: SpanLight,
-    /// Zero for each cell's own colour, else one past the cell whose colour is taken.
+    /// Zero for each cell's own colour, else one past the cell whose colour is taken. Quads of a
+    /// tile's translucent layer name theirs as [`split_translucent_code`] reads it.
     pub colour: u16,
 }
 
@@ -104,6 +111,26 @@ impl FarQuad {
     }
 }
 
+/// The colour code of a translucent quad: the cell whose colour it takes and its opacity of
+/// 255, rounded to an even step above zero.
+pub(crate) fn translucent_code(cell: usize, opacity: u8) -> u16 {
+    debug_assert!(cell < TRANSLUCENT_CELLS);
+    let steps = 1 << QUAD_OPACITY_BITS;
+    let step = ((u32::from(opacity) * steps + 127) / 255).max(1) - 1;
+    (cell as u32 | step << QUAD_TRANSLUCENT_CELL_BITS) as u16
+}
+
+/// Reads a translucent quad's colour code as its cell and its opacity in 0..=1.
+#[must_use]
+pub fn split_translucent_code(code: u16) -> (usize, f32) {
+    let code = u32::from(code);
+    let step = code >> QUAD_TRANSLUCENT_CELL_BITS;
+    (
+        (code & mask(QUAD_TRANSLUCENT_CELL_BITS)) as usize,
+        (step + 1) as f32 / (1 << QUAD_OPACITY_BITS) as f32,
+    )
+}
+
 const fn mask(bits: u32) -> u32 {
     (1 << bits) - 1
 }
@@ -148,6 +175,26 @@ mod tests {
                 };
                 assert_eq!(FarQuad::unpack(quad.pack()), quad);
             }
+        }
+    }
+
+    /// Every cell and opacity step fits the colour code, and full opacity stays full.
+    #[test]
+    fn translucent_codes_round_trip() {
+        for cell in [0, 1, TRANSLUCENT_CELLS - 1] {
+            for opacity in 0..=u8::MAX {
+                let code = translucent_code(cell, opacity);
+                assert!(u32::from(code) < 1 << COLOUR_BITS);
+                let (named, read) = split_translucent_code(code);
+                assert_eq!(named, cell);
+                let step = 1.0 / (1 << QUAD_OPACITY_BITS) as f32;
+                assert!((read - f32::from(opacity) / 255.0).abs() <= step);
+                assert!(read > 0.0);
+            }
+            assert_eq!(
+                split_translucent_code(translucent_code(cell, u8::MAX)).1,
+                1.0
+            );
         }
     }
 }

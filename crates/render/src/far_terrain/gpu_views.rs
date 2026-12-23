@@ -21,6 +21,10 @@ pub(crate) struct FarTerrainView {
     pub(in crate::far_terrain) steady: FarBatch,
     /// Tiles whose depth rank needs fragment depth.
     pub(in crate::far_terrain) handoff: FarBatch,
+    /// Water, ice and glass of the tiles above, farthest first.
+    pub(in crate::far_terrain) translucent: FarBatch,
+    /// Whether `translucent` blends encoded colour.
+    pub(in crate::far_terrain) gamma: bool,
     pub(in crate::far_terrain) bind_group: Option<(BindGroupKey, BindGroup)>,
 }
 
@@ -34,6 +38,7 @@ impl FarTerrainView {
     fn clear_draws(&mut self) {
         self.steady.draws.clear();
         self.handoff.draws.clear();
+        self.translucent.draws.clear();
     }
 
     pub(in crate::far_terrain) fn is_empty(&self) -> bool {
@@ -58,6 +63,7 @@ type FarViews<'w, 's> = Query<
         &'static ExtractedView,
         &'static Msaa,
         &'static crate::scene_target::SceneTarget,
+        Has<render_scene::EnhancedRendering>,
         Option<&'static mut FarTerrainView>,
     ),
     With<Camera3d>,
@@ -97,15 +103,22 @@ pub(crate) fn prepare_far_terrain_views(
         colours: gpu.colours_view.id(),
         mask: gpu.mask.id(),
     };
-    for (entity, view, msaa, scene, state) in &mut views {
-        let steady = gpu.pipeline(&cache, scene.format(), msaa.samples(), false);
-        let handoff = gpu.pipeline(&cache, scene.format(), msaa.samples(), true);
+    for (entity, view, msaa, scene, enhanced, state) in &mut views {
+        let gamma = FarPass::blends_gamma(scene.format(), *msaa, enhanced);
+        let [steady, handoff, translucent] = [
+            FarPass::Steady,
+            FarPass::Fading,
+            FarPass::Translucent { gamma },
+        ]
+        .map(|pass| gpu.pipeline(&cache, scene.format(), msaa.samples(), pass));
         let mut state = match state {
             Some(state) => state,
             None => {
                 commands.entity(entity).insert(FarTerrainView {
                     steady: FarBatch::new(steady),
                     handoff: FarBatch::new(handoff),
+                    translucent: FarBatch::new(translucent),
+                    gamma,
                     bind_group: None,
                 });
                 continue;
@@ -114,6 +127,8 @@ pub(crate) fn prepare_far_terrain_views(
         let state = &mut *state;
         state.steady.pipeline = steady;
         state.handoff.pipeline = handoff;
+        state.translucent.pipeline = translucent;
+        state.gamma = gamma;
         let clip_from_world = view
             .clip_from_world
             .unwrap_or_else(|| view.clip_from_view * view.world_from_view.to_matrix().inverse());
@@ -130,6 +145,11 @@ pub(crate) fn prepare_far_terrain_views(
             |draw| frustum.intersects_obb(&draw.bounds, &Affine3A::IDENTITY, true, false),
             &mut state.steady.draws,
             compiled.then_some(&mut state.handoff.draws),
+        );
+        FarTerrainGpu::batch_translucent(
+            state.steady.draws.iter().chain(&state.handoff.draws),
+            view.world_from_view.translation(),
+            &mut state.translucent.draws,
         );
         if state.is_empty()
             || state
