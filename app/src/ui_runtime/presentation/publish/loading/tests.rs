@@ -67,7 +67,7 @@ fn sparse_startup_waits_for_mesh_acknowledgement_and_a_fresh_gpu_frame() {
         );
         (
             presentation.loading_stage(),
-            presentation.startup_mut().completion_queued,
+            presentation.startup_mut().completion_queued(),
         )
     };
     let loading = (Some(LoadingStage::BuildingTerrain), false);
@@ -243,7 +243,7 @@ fn release_local_terrain(
         );
     }
     assert_eq!(
-        presentation.startup_mut().completion_queued,
+        presentation.startup_mut().completion_queued(),
         completion_queued
     );
     assert!(fatal_error.is_none());

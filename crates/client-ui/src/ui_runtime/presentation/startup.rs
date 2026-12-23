@@ -19,14 +19,33 @@ pub struct StartupReadinessInput {
     pub world_entry_held: bool,
 }
 
+/// How far one world entry has progressed; only a reset or a new session goes back.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum EntryPhase {
+    /// The loading screen is up. The baseline is the latest frame when terrain became ready.
+    Building {
+        readiness_frame_baseline: Option<u64>,
+    },
+    /// Terrain is presented, but the session has not accepted the loading-finished command.
+    Releasing { readiness_frame_baseline: u64 },
+    /// The session accepted the loading-finished command.
+    Done,
+}
+
+impl Default for EntryPhase {
+    fn default() -> Self {
+        Self::Building {
+            readiness_frame_baseline: None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct StartupPresentationState {
     session_generation: Option<u64>,
     loading_started_millis: Option<u64>,
     frame_generation_baseline: u64,
-    readiness_frame_baseline: Option<u64>,
-    released: bool,
-    pub completion_queued: bool,
+    phase: EntryPhase,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -97,11 +116,17 @@ impl StartupPresentationState {
         } else if session_changed {
             self.loading_started_millis = Some(now_millis);
         }
-        let was_released = self.released && !session_changed;
+        let was_released = self.released() && !session_changed;
         let released = self.observe(input);
-        if !released || was_released {
+        let (
+            false,
+            EntryPhase::Releasing {
+                readiness_frame_baseline,
+            },
+        ) = (was_released, self.phase)
+        else {
             return (released, None);
-        }
+        };
 
         let gpu_completed_opaque = input
             .snapshot
@@ -124,7 +149,7 @@ impl StartupPresentationState {
                 loading_wait_ms: now_millis.saturating_sub(loading_started_millis),
                 session_generation: input.session_generation,
                 diagnostics_frame_generation: input.diagnostics_frame_generation,
-                readiness_frame_baseline: self.readiness_frame_baseline.unwrap_or(0),
+                readiness_frame_baseline,
                 gpu_frame_generation: input.snapshot.frame_generation,
                 gpu_opaque_count: gpu_completed_opaque.count,
                 readiness,
@@ -137,8 +162,22 @@ impl StartupPresentationState {
     #[cfg(any(test, feature = "test-support"))]
     pub fn release(&mut self, session: u64) {
         self.session_generation = Some(session);
-        self.released = true;
-        self.completion_queued = true;
+        self.phase = EntryPhase::Done;
+    }
+
+    /// Records that the session accepted the loading-finished command. Ignored before release.
+    pub fn complete(&mut self) {
+        if self.released() {
+            self.phase = EntryPhase::Done;
+        }
+    }
+
+    pub const fn completion_queued(self) -> bool {
+        matches!(self.phase, EntryPhase::Done)
+    }
+
+    const fn released(self) -> bool {
+        !matches!(self.phase, EntryPhase::Building { .. })
     }
 
     pub fn observe(&mut self, input: StartupReadinessInput) -> bool {
@@ -155,13 +194,14 @@ impl StartupPresentationState {
             // Baseline both counters so no pre-session callback can release this
             // session, even when the latest callback has not published yet.
             self.frame_generation_baseline = latest_frame_generation;
-            self.readiness_frame_baseline = None;
-            self.released = false;
-            self.completion_queued = false;
+            self.phase = EntryPhase::default();
         }
-        if self.released {
+        let EntryPhase::Building {
+            readiness_frame_baseline,
+        } = &mut self.phase
+        else {
             return true;
-        }
+        };
 
         let dense_view_ready = input.visible_rendered >= MIN_VISIBLE_TERRAIN_BEFORE_PRESENTATION;
         let bounded_small_or_zero_opaque_view_ready =
@@ -170,18 +210,16 @@ impl StartupPresentationState {
             && !dense_view_ready
             && !bounded_small_or_zero_opaque_view_ready
         {
-            self.readiness_frame_baseline = None;
+            *readiness_frame_baseline = None;
             return false;
         }
 
-        let readiness_baseline = self
-            .readiness_frame_baseline
-            .get_or_insert(latest_frame_generation);
+        let readiness_baseline = *readiness_frame_baseline.get_or_insert(latest_frame_generation);
         let Some(gpu_completed_opaque) = input.snapshot.gpu_completed_opaque else {
             return false;
         };
         if input.snapshot.frame_generation <= self.frame_generation_baseline
-            || input.snapshot.frame_generation <= *readiness_baseline
+            || input.snapshot.frame_generation <= readiness_baseline
         {
             return false;
         }
@@ -191,21 +229,21 @@ impl StartupPresentationState {
                 || bounded_small_or_zero_opaque_view_ready
                 || input.local_terrain_ready)
         {
-            self.released = true;
+            self.phase = EntryPhase::Releasing {
+                readiness_frame_baseline: readiness_baseline,
+            };
         }
-        self.released
+        self.released()
     }
 
     pub const fn probe_enabled(self, connected: bool) -> bool {
-        connected && !self.released
+        connected && !self.released()
     }
 
     fn reset(&mut self, frame_generation: u64) {
         self.session_generation = None;
         self.frame_generation_baseline = frame_generation;
-        self.readiness_frame_baseline = None;
-        self.released = false;
-        self.completion_queued = false;
+        self.phase = EntryPhase::default();
     }
 }
 
@@ -214,7 +252,8 @@ mod tests {
     use render_model::{VisibilityDiagnosticSnapshot, VisibilityKeyDigest};
 
     use super::{
-        MIN_VISIBLE_TERRAIN_BEFORE_PRESENTATION, StartupPresentationState, StartupReadinessInput,
+        EntryPhase, MIN_VISIBLE_TERRAIN_BEFORE_PRESENTATION, StartupPresentationState,
+        StartupReadinessInput,
     };
 
     fn startup_input(
@@ -515,6 +554,50 @@ mod tests {
         );
     }
 
+    /// Completion counts only after release, and a new session starts again from the first phase.
+    #[test]
+    fn entry_phases_advance_from_building_through_releasing_to_done() {
+        let building = |readiness_frame_baseline| EntryPhase::Building {
+            readiness_frame_baseline,
+        };
+        let mut state = StartupPresentationState::default();
+        assert_eq!(state.phase, building(None));
+        let mut ready = startup_input(7, 10, 10, 3);
+        ready.local_terrain_ready = true;
+        assert!(!state.observe(ready));
+        assert_eq!(state.phase, building(Some(10)));
+        state.complete();
+        assert_eq!(state.phase, building(Some(10)));
+
+        ready.local_terrain_ready = false;
+        assert!(!state.observe(ready));
+        assert_eq!(state.phase, building(None));
+        ready.local_terrain_ready = true;
+        assert!(!state.observe(ready));
+
+        ready.diagnostics_frame_generation = 11;
+        ready.snapshot.frame_generation = 11;
+        assert!(state.observe(ready));
+        assert_eq!(
+            state.phase,
+            EntryPhase::Releasing {
+                readiness_frame_baseline: 10
+            }
+        );
+        assert!(!state.completion_queued());
+        assert!(!state.probe_enabled(true));
+
+        state.complete();
+        assert_eq!(state.phase, EntryPhase::Done);
+        assert!(state.observe(ready), "a completed entry stays released");
+        assert!(state.completion_queued());
+
+        ready.session_generation = 8;
+        assert!(!state.observe(ready));
+        assert_eq!(state.phase, building(Some(11)));
+        assert!(!state.completion_queued());
+    }
+
     #[test]
     fn dimension_restart_requires_destination_readiness_and_a_new_gpu_frame_in_same_session() {
         let mut state = StartupPresentationState::default();
@@ -524,11 +607,12 @@ mod tests {
         ready.diagnostics_frame_generation = 11;
         ready.snapshot.frame_generation = 11;
         assert!(state.observe(ready));
-        state.completion_queued = true;
+        state.complete();
+        assert!(state.completion_queued());
 
         state.restart(12);
         assert!(state.probe_enabled(true));
-        assert!(!state.completion_queued);
+        assert!(!state.completion_queued());
         ready.diagnostics_frame_generation = 12;
         assert!(
             !state.observe(ready),
