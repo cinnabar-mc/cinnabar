@@ -1615,8 +1615,8 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   the old glyphs until the new ones are ready, then swaps them in one step. In browsers one large
   sheet, or the final packing, is still a single uninterrupted step, and the font merge at install
   stays on the main thread. `join_part_timing` with real server packs, compiled test results, frame
-  captures, phone and browser memory, and a matched native width and placement comparison remain
-  unverified.
+  captures, phone and browser memory, a matched native width and placement comparison, and
+  loading-completion timing against retail Bedrock remain unverified.
   Unmapped cursor-following buttons pass held-stack presses through to inventory and
   container backgrounds, allowing outside clicks to drop items.
   Mouse presses on a catalog scroll view's touch-drag mapping reach its background's

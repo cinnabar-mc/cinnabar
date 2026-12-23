@@ -824,7 +824,10 @@ fn taking_the_kept_stacks_releases_them() {
     drop(application);
     assert!(archives.upgrade().is_some(), "kept for the next join");
     drop(kept.take());
-    assert!(archives.upgrade().is_none());
+    // The detached glyph decode holds the stack until its current sheet ends.
+    test_time::eventually("the kept archives are released", || {
+        archives.upgrade().is_none()
+    });
     assert_eq!(kept.len(), 0);
 }
 
