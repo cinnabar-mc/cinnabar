@@ -46,11 +46,11 @@ pub(super) fn attach(
                 .then(|| stream.authority().actor_ui_layers(runtime_id))
                 .flatten();
             // Roots follow the controller models this frame draws, not the completed tick's.
-            // Only owners that may draw other models copy the frame's layers.
+            // Only owners that may draw other models read the frame's layers.
             let frame_layers = render_frame
                 .as_mut()
                 .filter(|frame| !local_rig && frame.may_replace_body_geometry(runtime_id))
-                .and_then(|frame| frame.layers(runtime_id));
+                .and_then(|frame| frame.layers_with_skin(runtime_id));
             let animation = stream.authority().actor(runtime_id).zip(
                 stream.authority().actor_rig(runtime_id).map(|rig| {
                     let mut rig = if local_rig {
@@ -61,7 +61,7 @@ pub(super) fn attach(
                             .map_or(rig, |frame| frame.sample_equipment_properties(rig))
                     };
                     if let Some(layers) = frame_layers.as_deref() {
-                        rig.render = layers;
+                        rig.render = &layers.render;
                     }
                     if let Some(layers) = ui_layers.as_ref() {
                         rig.render = &layers.render;

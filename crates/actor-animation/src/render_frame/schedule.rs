@@ -74,7 +74,7 @@ impl<'a> ActorRenderFrame<'a> {
                 });
                 None
             };
-            self.sampled_layers.insert(id, layers);
+            self.sampled_layers.insert(id, layers.map(Arc::new));
         }
         let mut next = 0;
         while next < samples.len() {
@@ -115,7 +115,8 @@ impl<'a> ActorRenderFrame<'a> {
             }
         }
         for sample in samples {
-            self.sampled_layers.insert(sample.id, sample.layers);
+            self.sampled_layers
+                .insert(sample.id, sample.layers.map(Arc::new));
         }
     }
 

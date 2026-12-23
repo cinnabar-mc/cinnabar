@@ -141,6 +141,7 @@ struct WornGeometry {
     armor_maps: BTreeMap<(u32, EntityRigId), ArmorBoneMap>,
     /// Drawn bones of each worn item's possible models, measured once per installed pack.
     reaches: BTreeMap<Box<str>, reach::BoneReaches>,
+    frame_reaches: reach::FrameReaches,
     skull_reach: f32, // Farthest any worn head draws from the head bone.
 }
 
@@ -235,8 +236,9 @@ impl EquipmentRuntime {
         self.show_custom_item_models = enabled;
     }
 
-    /// Releases memoized poses of layers no recent frame drew.
+    /// Forgets the last frame's reaches and releases memoized poses no recent frame drew.
     pub fn begin_frame(&mut self) {
+        self.worn.frame_reaches.clear();
         self.poses.memo.begin_frame();
         self.poses.attachments.retain(self.poses.memo.frame);
     }
@@ -386,6 +388,7 @@ impl EquipmentRuntime {
                 external_armor: external_armor::ExternalArmor::new(catalog.as_deref()),
                 armor_maps: BTreeMap::new(),
                 reaches: BTreeMap::new(),
+                frame_reaches: Default::default(),
                 skull_reach,
             },
             assets,

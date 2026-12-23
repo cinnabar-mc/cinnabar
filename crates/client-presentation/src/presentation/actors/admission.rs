@@ -162,14 +162,17 @@ pub(crate) fn admit_frame_bounds(
     let Some((assets, _)) = rig.geometry_source() else {
         return true;
     };
-    let layers = match frame {
+    let sampled = match frame {
         Some(frame) => match frame.layers_with_skin(rig.actor.runtime_id) {
-            Some(layers) => layers.render,
+            Some(layers) => Some(layers),
             None => return true,
         },
-        None => std::borrow::Cow::Borrowed(rig.render),
+        None => None,
     };
-    for layer in layers.iter() {
+    let layers = sampled
+        .as_ref()
+        .map_or(rig.render, |sampled| &*sampled.render);
+    for layer in layers {
         let Some(geometry) = layer.geometry else {
             continue;
         };

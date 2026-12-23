@@ -111,19 +111,17 @@ impl EquipmentRuntime {
         .into_iter()
         .flatten()
         .filter_map(|(catalog, assets, from_pack)| {
-            let start = catalog
-                .bindings()
-                .partition_point(|binding| binding.identifier.as_ref() < item.identifier.as_ref());
-            let offset = catalog
-                .bindings_for(&item.identifier)
-                .iter()
-                .rposition(|binding| {
+            let index = catalog
+                .binding_range(&item.identifier)
+                .rev()
+                .find(|&index| {
+                    let binding = &catalog.bindings()[index];
                     binding.attachable.is_none()
                         && assets
                             .attachable_rig_binding(binding.attachable_identifier())
                             .is_none_or(|rig| assets.rig_bindings()[rig].item_condition.is_none())
                 })?;
-            Some((Arc::clone(catalog), from_pack, start + offset))
+            Some((Arc::clone(catalog), from_pack, index))
         });
         let (catalog, from_pack, index) = sources.next()?;
         let startup = if from_pack {
@@ -322,6 +320,7 @@ impl EquipmentRuntime {
         self.clear_shield_patterns();
         self.trims.clear();
         self.worn.reaches.clear();
+        self.worn.frame_reaches.clear();
         // Startup texture meshes also depend on the replaced artwork layer.
         self.rigs.java_rasters.clear();
         self.mesh_slots

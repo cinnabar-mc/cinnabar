@@ -125,6 +125,52 @@ fn server_pack_armor_is_measured_and_a_replaced_pack_is_measured_again() {
     );
 }
 
+/// A crowd in one kit measures each item once a frame, however its stacks and skeletons differ.
+#[test]
+fn wearers_of_one_kit_share_each_items_reach_for_a_frame() {
+    let (mut runtime, _) = startup_runtime(coat_pack("v.coat=0;"));
+    let owner = owner();
+    let head = [Box::<str>::from("head")];
+    let rig = owner_rig(&owner, &head, 1);
+    let kit = ActorEquipmentInput {
+        main: Some(item("minecraft:iron_sword")),
+        ..helmet()
+    };
+    let first = runtime.reach(&kit, &rig);
+    assert!(first > 0.0 && first.is_finite());
+    assert_eq!(runtime.worn.frame_reaches.measured, 2);
+
+    let mut battered = kit.clone();
+    for stack in [&mut battered.main, &mut battered.armor[0]] {
+        let stack = stack.as_mut().unwrap();
+        stack.identifier = Arc::from(&*stack.identifier);
+        stack.damage = Some(40);
+        stack.enchanted = true;
+    }
+    assert_eq!(runtime.reach(&battered, &rig), first);
+    let body = [Box::<str>::from("body")];
+    assert_eq!(
+        runtime.reach(&kit, &owner_rig(&owner, &body, 1)),
+        f32::INFINITY,
+        "shared armor still follows each wearer's own bones"
+    );
+    assert_eq!(runtime.worn.frame_reaches.measured, 2);
+
+    let swapped = ActorEquipmentInput {
+        armor: [Some(item("minecraft:golden_helmet")), None, None, None],
+        off: kit.main.clone(),
+        ..Default::default()
+    };
+    runtime.reach(&swapped, &rig);
+    assert_eq!(
+        runtime.worn.frame_reaches.measured, 4,
+        "another item or hand is measured on its own"
+    );
+    runtime.begin_frame();
+    assert_eq!(runtime.reach(&kit, &rig), first);
+    assert_eq!(runtime.worn.frame_reaches.measured, 6);
+}
+
 /// Checks the built-in models against the installed vanilla carriers, which no fixture replaces.
 #[test]
 fn installed_equipment_never_draws_past_its_reach() {

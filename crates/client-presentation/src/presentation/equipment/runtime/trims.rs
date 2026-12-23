@@ -210,10 +210,7 @@ impl EquipmentRuntime {
                 Some((Arc::clone(&selected.artwork), selected.texture)),
             )
         } else if let Some((catalog, _)) = self.binding_source(&item.identifier) {
-            let index = catalog
-                .bindings()
-                .partition_point(|binding| binding.identifier.as_ref() <= item.identifier.as_ref())
-                .checked_sub(1)?;
+            let index = catalog.binding_range(&item.identifier).next_back()?;
             (catalog, Some(index), None)
         } else if custom.is_some() {
             // A custom icon reads only its own trim artwork, so it needs no attachable.
