@@ -25,6 +25,7 @@ serde_json = "1"
 sim = { path = "../sim" }
 simulation-clock = { path = "../simulation-clock" }
 tempfile = "3"
+tokio.workspace = true
 world = { path = "../world" }
 
 [dev-dependencies]

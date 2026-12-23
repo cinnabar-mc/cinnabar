@@ -1,16 +1,22 @@
-use crate::motion::Motion;
+use crate::{lifecycle::Lifecycle, motion::Motion};
 use anyhow::{Result, bail, ensure};
 use client_session::{BatchSendError, NetworkHandle, PacketSendError};
 use client_world::WorldAuthority;
-use gameplay::movement::{PhysicsCollisionRegistries, session_blocks::SessionBlockRegistration};
+use gameplay::movement::{
+    PhysicsCollisionRegistries, PhysicsFrameHold, session_blocks::SessionBlockRegistration,
+};
+use simulation_clock::TICK_DURATION;
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     fmt::{self, Write},
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
-use protocol::{DimensionRange, LevelChunkEvent, LevelChunkMode, SubChunkResult, WorldEvent};
+use protocol::{
+    ChangeDimensionEvent, DimensionRange, HudEvent, LevelChunkEvent, LevelChunkMode,
+    SubChunkResult, UiEvent, WorldEvent,
+};
 use world::{BlockIds, ChunkKey, SubChunkKey};
 
 pub fn registries() -> Result<PhysicsCollisionRegistries> {
@@ -49,13 +55,20 @@ fn variant_name(event: &impl fmt::Debug) -> String {
 struct ColumnReplies {
     pending: BTreeSet<i32>,
     retired: bool,
-    deadline: Instant,
+    deadline: Duration,
 }
 
 const MAX_QUEUED_COLUMNS: usize = 4096;
+/// How long a column's first request may wait for its last reply.
+const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct Terrain {
     pub authority: WorldAuthority,
+    pub lifecycle: Lifecycle,
+    /// Session time, one tick per step; every timeout here counts it.
+    elapsed: Duration,
+    /// Columns received since the last dimension change.
+    columns: BTreeSet<ChunkKey>,
     requests: BTreeMap<ChunkKey, VecDeque<i32>>,
     order: VecDeque<ChunkKey>,
     replies: BTreeMap<ChunkKey, ColumnReplies>,
@@ -76,10 +89,6 @@ impl Terrain {
         blocks: SessionBlockRegistration,
         custom: &protocol::CustomBlocks,
     ) -> Result<Self> {
-        ensure!(
-            world.dimension == 0,
-            "only overworld fixtures are supported"
-        );
         let position = world.player_position;
         let mut authority = WorldAuthority::new(
             world,
@@ -94,6 +103,9 @@ impl Terrain {
         authority.set_custom_block_identities(custom);
         Ok(Self {
             authority,
+            lifecycle: Default::default(),
+            elapsed: Duration::ZERO,
+            columns: Default::default(),
             requests: Default::default(),
             order: Default::default(),
             replies: Default::default(),
@@ -106,7 +118,24 @@ impl Terrain {
 
     /// Counts an event the simulation drops, so `state` can report it.
     pub fn ignore(&mut self, event: &impl fmt::Debug) {
-        *self.ignored.entry(variant_name(event)).or_default() += 1;
+        self.count_ignored(variant_name(event));
+    }
+
+    fn count_ignored(&mut self, name: String) {
+        *self.ignored.entry(name).or_default() += 1;
+    }
+
+    /// Drops everything the old dimension loaded or still owes, then moves the player.
+    fn change_dimension(&mut self, change: ChangeDimensionEvent) {
+        self.authority
+            .detach_chunks(&std::mem::take(&mut self.columns));
+        self.requests.clear();
+        self.order.clear();
+        // Replies still on their way name no pending column, so they are skipped.
+        self.replies.clear();
+        self.authority
+            .commit_dimension_change(self.motion.sequence, change);
+        self.discard_presentation();
     }
 
     /// Answers the pending probe once every earlier input is queued. Until then it returns
@@ -130,13 +159,17 @@ impl Terrain {
         Ok(answered)
     }
 
+    /// Accepts a column of the current dimension, counting any other as ignored.
     pub fn column(&mut self, event: &LevelChunkEvent, payload: &[u8]) -> Result<()> {
         let key = ChunkKey::new(event.dimension, event.x, event.z);
-        ensure!(key.dimension == 0, "unexpected column outside overworld");
-        let range = self
-            .authority
-            .admit_dimension_range(key.dimension)
-            .expect("overworld range");
+        let range = (key.dimension == self.authority.current_dimension())
+            .then(|| self.authority.admit_dimension_range(key.dimension))
+            .flatten();
+        let Some(range) = range else {
+            self.count_ignored("LevelChunk".to_owned());
+            return Ok(());
+        };
+        self.columns.insert(key);
         let base = range.base_sub_chunk_y;
         let height = range.sub_chunk_count;
         if self.requests.remove(&key).is_some() {
@@ -191,7 +224,7 @@ impl Terrain {
         &mut self,
         mut send: impl FnMut(protocol::Packet) -> Result<(), PacketSendError>,
     ) -> Result<()> {
-        let now = Instant::now();
+        let now = self.elapsed;
         if let Some((key, _)) = self.replies.iter().find(|(_, col)| now >= col.deadline) {
             bail!("timed out waiting for terrain in {key:?}");
         }
@@ -222,7 +255,7 @@ impl Terrain {
                     let replies = self.replies.entry(key).or_insert_with(|| ColumnReplies {
                         pending: BTreeSet::new(),
                         retired: false,
-                        deadline: now + Duration::from_secs(5),
+                        deadline: now + REPLY_TIMEOUT,
                     });
                     replies.pending.extend(ys.drain(..count));
                     if ys.is_empty() {
@@ -337,6 +370,8 @@ impl Terrain {
             | WorldEvent::MovementEffect(_)
             | WorldEvent::ActorEffect(_)
             | WorldEvent::DimensionHeights(_)
+            | WorldEvent::DimensionChangeAck { .. }
+            | WorldEvent::Ui(UiEvent::Hud(HudEvent::Health { .. }))
             | WorldEvent::Actor(_)) => self.apply_ordered(event),
             // Links keep mounts and riders out of the actor colliders; riding is not simulated.
             event @ WorldEvent::ActorLink(_) => {
@@ -344,8 +379,10 @@ impl Terrain {
                 self.apply_ordered(event);
             }
             WorldEvent::NetworkStackLatency(time) => self.latency_probe = Some(time),
-            WorldEvent::ChangeDimension(_) | WorldEvent::Respawn(_) => {
-                bail!("world transition unsupported")
+            WorldEvent::ChangeDimension(change) => self.change_dimension(change),
+            WorldEvent::Respawn(respawn) => {
+                self.authority.commit_respawn(self.motion.sequence, respawn);
+                self.discard_presentation();
             }
             event @ (WorldEvent::Experience(_)
             | WorldEvent::ServerPolicy(_)
@@ -360,7 +397,6 @@ impl Terrain {
             | WorldEvent::OpenCommandBlock(_)
             | WorldEvent::ChunkRadiusUpdated(_)
             | WorldEvent::PublisherUpdate(_)
-            | WorldEvent::DimensionChangeAck { .. }
             | WorldEvent::SetTime(_)
             | WorldEvent::WorldSpawn(_)
             | WorldEvent::ServerFog(_)
@@ -380,9 +416,20 @@ impl Terrain {
             | WorldEvent::Particle(_)
             | WorldEvent::PrimitiveShapes(_)) => self.ignore(&event),
         }
+        let actor = self.authority.local_player_runtime_id();
         for control in self.authority.take_committed_controls() {
-            self.motion
-                .apply(control, &collision_world(&self.authority, physics));
+            if self
+                .lifecycle
+                .consume(&control, actor, self.elapsed, &mut self.motion)
+            {
+                continue;
+            }
+            self.motion.apply(
+                control,
+                &collision_world(&self.authority, physics),
+                self.authority.current_dimension(),
+                self.lifecycle.transferring(),
+            );
         }
         Ok(())
     }
@@ -408,8 +455,26 @@ impl Terrain {
         physics: &PhysicsCollisionRegistries,
         net: &NetworkHandle<usize>,
     ) -> Result<()> {
+        self.elapsed += TICK_DURATION;
+        let destination_ready = self.lifecycle.transferring()
+            && self
+                .authority
+                .dimension_transfer_area_ready(self.authority.resolved_server_position().position);
+        self.lifecycle.advance(
+            self.authority.local_player_runtime_id(),
+            self.elapsed,
+            destination_ready,
+            net,
+        )?;
+        let withhold_input = self.lifecycle.input_held();
+        let hold = (withhold_input || self.lifecycle.transferring()).then(|| PhysicsFrameHold {
+            registry: physics
+                .registry(self.authority.network_id_mode())
+                .identity(),
+            withhold_input,
+        });
         let world = collision_world(&self.authority, physics);
-        self.motion.step(&world, &self.authority, net)?;
+        self.motion.step(&world, &self.authority, net, hold)?;
         // Actor colliders follow the interpolated pose, one tick behind local movement.
         self.authority.advance_actor_interpolation_ticks(1);
         self.discard_presentation();
@@ -422,7 +487,7 @@ fn collision_world<'a>(
     authority: &'a WorldAuthority,
     physics: &'a PhysicsCollisionRegistries,
 ) -> sim::PaletteWorld<'a> {
-    let range = authority.dimension_range(0).expect("overworld range");
+    let dimension = authority.current_dimension();
     let point = |v: [f32; 3]| sim::Vec3::new(v[0].into(), v[1].into(), v[2].into());
     let colliders = authority
         .movement_actor_colliders()
@@ -434,13 +499,16 @@ fn collision_world<'a>(
             ejection_limit: collider.ejection_limit,
         })
         .collect::<Vec<_>>();
-    sim::PaletteWorld::for_movement(
+    let world = sim::PaletteWorld::for_movement(
         authority.terrain(),
         physics.registry(authority.network_id_mode()),
-        0,
+        dimension,
     )
-    .with_actor_colliders(colliders)
-    .with_dimension_floor(range.base_sub_chunk_y * 16)
+    .with_actor_colliders(colliders);
+    match authority.dimension_range(dimension) {
+        Some(range) => world.with_dimension_floor(range.base_sub_chunk_y.saturating_mul(16)),
+        None => world,
+    }
 }
 
 #[cfg(test)]
