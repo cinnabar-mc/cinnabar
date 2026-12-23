@@ -117,9 +117,9 @@ impl LocalPhysicsController {
             word,
             mask: ClimberFlags::mask(),
         };
-        self.live_climber = Some(ClimberFlags::from_word(word));
-        self.pending_climber = Default::default();
-        self.pending_climber.push(None, write);
+        self.posture.live_climber = Some(ClimberFlags::from_word(word));
+        self.posture.pending_climber = Default::default();
+        self.posture.pending_climber.push(None, write);
         if let Some(state) = self.state.as_mut() {
             write.apply(state);
         }
@@ -128,11 +128,12 @@ impl LocalPhysicsController {
     /// Adopts changed climber bits now and retains their input boundary for later replay.
     pub(super) fn adopt_climber_flags(&mut self, stamp: u64, word: u64) -> Option<u64> {
         let state = self.state.as_mut()?;
-        let live = self.live_climber.unwrap_or_default().word();
-        let oldest = self.history.oldest_tick().unwrap_or(state.tick);
+        let live = self.posture.live_climber.unwrap_or_default().word();
+        let oldest = self.retained.history.oldest_tick().unwrap_or(state.tick);
         let anchor = stamp.max(oldest);
         let historical = if stamp != 0 && anchor < state.tick {
-            self.controller_history
+            self.retained
+                .controller_history
                 .iter()
                 .find(|frame| frame.tick == anchor.saturating_add(1))
         } else {
@@ -144,10 +145,11 @@ impl LocalPhysicsController {
         });
         let mask = (baseline ^ word) & ClimberFlags::mask();
         let flags = ClimberFlags::from_word((live & !mask) | (word & mask));
-        self.live_climber = Some(flags);
+        self.posture.live_climber = Some(flags);
         flags.apply(state, mask);
         let write = ClimberWrite { word, mask };
-        self.pending_climber
+        self.posture
+            .pending_climber
             .push(historical.map(|frame| frame.tick), write);
         (historical.is_some() && mask != 0).then_some(anchor)
     }

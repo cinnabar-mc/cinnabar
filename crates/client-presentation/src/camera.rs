@@ -11,6 +11,7 @@ use bevy::{
     render::render_resource::TextureUsages,
     window::{PrimaryWindow, Window},
 };
+use session_scope::SessionScopeExt;
 use ui::UserSettings;
 
 use crate::local_player::{
@@ -191,7 +192,7 @@ impl Plugin for CameraPresentationPlugin {
             .init_resource::<java::JavaCameraState>()
             .init_resource::<legacy::LegacyCameraMotion>()
             .init_resource::<CameraHurtState>()
-            .init_resource::<ServerCameraView>()
+            .init_session_resource::<ServerCameraView>()
             .init_resource::<PortalProgress>()
             .init_resource::<HeadMedium>()
             .init_resource::<VisionEffects>()

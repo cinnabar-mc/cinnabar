@@ -281,16 +281,18 @@ impl ServerAtlas {
         within_budget: bool,
     ) -> bool {
         let protected = self.protected();
-        let claim = self.slots.claim(key, source.size, self.clock, protected);
+        let claim = self
+            .slots
+            .claim(key, source.size, self.residency.clock, protected);
         claim.is_some_and(|claim| self.decode_into(claim, key, source, within_budget))
     }
 
     /// Marks `key`'s resident `texture` drawn by the current request; whether it is a shrunk copy.
     pub(super) fn draw_resident(&mut self, key: &str, texture: ServerTexture) -> bool {
         let page = usize::from(texture.page);
-        match self.pages.get_mut(page) {
-            Some(page) => page.used = self.clock,
-            None => self.slots.draw(page, self.clock),
+        match self.residency.pages.get_mut(page) {
+            Some(page) => page.used = self.residency.clock,
+            None => self.slots.draw(page, self.residency.clock),
         }
         // Every shrunk copy fills its page or slot size, so most images need no source lookup.
         self.native_enabled
@@ -313,7 +315,7 @@ impl ServerAtlas {
         let (drawn, recent) = (largest_side(texture), self.recent());
         let claim = self
             .slots
-            .claim_larger(key, source.size, drawn, self.clock, recent);
+            .claim_larger(key, source.size, drawn, self.residency.clock, recent);
         if let Some(claim) = claim {
             self.decode_into(claim, key, &source, within_budget);
         }
@@ -354,10 +356,11 @@ impl ServerAtlas {
     /// the slot decodes; whether it did.
     fn vacated(&mut self, slot: usize, key: &str) -> bool {
         let drawn = self
+            .residency
             .resident
             .get(key)
             .is_some_and(|texture| usize::from(texture.page) == FIRST_PAGE + slot);
-        drawn && self.resident.remove(key).is_some()
+        drawn && self.residency.resident.remove(key).is_some()
     }
 
     /// Publishes a finished slot decode, or frees the slot of an image that has none.
@@ -368,7 +371,7 @@ impl ServerAtlas {
             return;
         };
         if let Some(texture) = self.slots.fill(&key, page) {
-            self.resident.insert(key, texture);
+            self.residency.resident.insert(key, texture);
             self.dirty = true;
             self.revision.bump();
         }

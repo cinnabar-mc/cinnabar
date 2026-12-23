@@ -135,8 +135,8 @@ impl EquipmentRuntime {
         self.meshes
             .retain(|key, _| !matches!(key, MeshKey::Session(_) | MeshKey::SessionBlock(_)));
         let mut layer = SessionLayer::default();
-        let mut item_use = (*self.base_item_use).clone();
-        let mut item_attack = (*self.base_item_attack).clone();
+        let mut item_use = (*self.item_facts.base_item_use).clone();
+        let mut item_attack = (*self.item_facts.base_item_attack).clone();
         for (identifier, components) in items.into_iter().flat_map(|items| items.components.iter())
         {
             if let Some(slot) = components
@@ -170,8 +170,8 @@ impl EquipmentRuntime {
             layer.placements = icons.atlas.placements;
             layer.locations = locations;
         }
-        self.item_use = Arc::new(item_use);
-        self.item_attack = Arc::new(item_attack);
+        self.item_facts.item_use = Arc::new(item_use);
+        self.item_facts.item_attack = Arc::new(item_attack);
         self.session = layer;
     }
 

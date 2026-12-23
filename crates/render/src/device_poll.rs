@@ -211,6 +211,7 @@ pub(crate) fn install(render_app: &mut SubApp) {
     {
         render_app.init_resource::<SubmitInFrameTail>();
     }
+    crate::swap_chain::install(render_app);
     render_app
         .init_resource::<DevicePolls>()
         .init_resource::<FramesInFlight>()

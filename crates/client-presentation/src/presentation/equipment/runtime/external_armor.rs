@@ -64,7 +64,7 @@ impl EquipmentRuntime {
         input: actor_animation::AttachableAnimationInput<'_>,
         operations_left: &mut usize,
     ) -> Option<usize> {
-        let items = Arc::clone(self.external_armor.items.get(identifier)?);
+        let items = Arc::clone(self.worn.external_armor.items.get(identifier)?);
         let catalog = self.catalog.as_ref()?;
         items.iter().find_map(|item| {
             self.attachables.select_equipment_binding(
@@ -124,7 +124,7 @@ impl EquipmentRuntime {
             .map_or(&binding.geometry.identifier, |render| &render.geometry);
         let geometry = self.armor_geometry_for(identifier, false).ok_or(())?;
         if identifier != &binding.geometry.identifier
-            && self.selected_geometries.insert(geometry.rig)
+            && self.rigs.selected.insert(geometry.rig)
             && let Some(index) = find_geometry_index(&self.assets, identifier)
             && let Some(mesh) =
                 render_model::equipment_geometry(&self.assets, index as usize, geometry.rig)

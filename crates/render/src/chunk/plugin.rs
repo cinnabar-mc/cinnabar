@@ -183,6 +183,7 @@ impl Plugin for ChunkRenderPlugin {
                     super::recovery::finish_publication
                         .after(crate::upload_staging::UploadGrowth)
                         .after(RenderSystems::PrepareBindGroups)
+                        .before(crate::swap_chain::AcquisitionTimers::LateStart)
                         .before(RenderSystems::Render),
                     super::coverage::begin_terrain_coverage
                         .in_set(ChunkPublicationStage::CoverageBegin),

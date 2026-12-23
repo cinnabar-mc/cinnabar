@@ -17,10 +17,13 @@ impl WorldAuthority {
         sequence: u64,
         position: [Option<f32>; 3],
     ) -> [f32; 3] {
-        let target = self.local_actor_position.get_or_insert(LocalActorPosition {
-            sequences: [0; 3],
-            position: self.resolved_server_position.position,
-        });
+        let target = self
+            .local
+            .local_actor_position
+            .get_or_insert(LocalActorPosition {
+                sequences: [0; 3],
+                position: self.resolved_server_position.position,
+            });
         for (axis, value) in position.into_iter().enumerate() {
             if let Some(value) = value
                 && sequence >= target.sequences[axis]
@@ -34,7 +37,7 @@ impl WorldAuthority {
 
     /// Retains every decoded target, but publishes only moves allowed to control this client.
     pub(super) fn commit_local_actor_move(&mut self, sequence: u64, movement: ActorMoveEvent) {
-        if movement.runtime_id != self.local_player_runtime_id
+        if movement.runtime_id != self.local.local_player_runtime_id
             || movement.dimension != self.current_dimension
             || movement.player_mode.is_some()
         {
@@ -42,7 +45,7 @@ impl WorldAuthority {
         }
         let offset = self
             .actors
-            .get(self.local_player_runtime_id)
+            .get(self.local.local_player_runtime_id)
             .map_or(PLAYER_NETWORK_OFFSET, |actor| {
                 actor.network_position_offset()
             });
@@ -58,6 +61,7 @@ impl WorldAuthority {
         }
         let position = self.retain_local_actor_position(sequence, updates);
         for (aim, update) in self
+            .local
             .local_actor_aim
             .iter_mut()
             .zip([movement.yaw, movement.pitch])
@@ -71,7 +75,7 @@ impl WorldAuthority {
             self.push_committed_control(CommittedControlEvent::LocalActorMove {
                 sequence,
                 movement,
-                aim: self.local_actor_aim,
+                aim: self.local.local_actor_aim,
                 resolved,
             });
         }

@@ -113,9 +113,10 @@ fn assert_replay(
         flags
     );
     for (frame, prior) in physics
+        .retained
         .controller_history
         .iter()
-        .zip(&expected.controller_history)
+        .zip(&expected.retained.controller_history)
     {
         assert_eq!(
             frame.input.liquid_contact_height,
@@ -124,6 +125,7 @@ fn assert_replay(
         assert_eq!(
             frame.input.liquid_contact_height,
             physics
+                .retained
                 .history
                 .input_at(frame.tick)
                 .unwrap()
@@ -174,7 +176,7 @@ fn riptide_liquid_probe_changes_at_start_and_expiry_without_a_stale_glide_gate()
         }
         assert_eq!(sample.processed.spin_started, index == 0);
         assert_eq!(physics.in_water(), spinning_before);
-        let frame = physics.controller_history.back().unwrap();
+        let frame = physics.retained.controller_history.back().unwrap();
         let height = if spinning_before {
             sim::PLAYER_WIDTH
         } else {
@@ -195,6 +197,7 @@ fn riptide_liquid_probe_changes_at_start_and_expiry_without_a_stale_glide_gate()
     assert_eq!(sample.processed.mode, sim::MovementMode::Gliding);
     assert_eq!(
         physics
+            .retained
             .controller_history
             .back()
             .unwrap()

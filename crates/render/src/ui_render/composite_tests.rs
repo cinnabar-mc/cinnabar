@@ -1,24 +1,64 @@
 use super::*;
 use render_model::{UiRenderBatch, UiScissor, UiTextureCatalog, UiTexturePage};
 
-#[test]
-fn reduced_layers_defer_full_output_to_the_upscaler_and_follow_resize() {
-    use bevy::{
-        camera::{CameraMainTextureUsages, RenderTarget},
-        ecs::system::RunSystemOnce,
-        math::UVec4,
-        prelude::{GlobalTransform, Mat4},
-        render::{
-            camera::CameraMainPassTextureFormats,
-            texture::{OutputColorAttachment, TextureCache},
-            view::{RetainedViewEntity, ViewTargetAttachments, prepare_view_targets},
-        },
-    };
+/// A world that prepares UI layers for views without recording any draw.
+fn layer_world() -> World {
+    use bevy::render::{camera::CameraMainPassTextureFormats, texture::TextureCache};
     let mut world = super::super::ordered_command_tests::binding_world();
     world.init_resource::<UiLayerStore>();
     world.init_resource::<TextureCache>();
     world.init_resource::<ClearColor>();
     world.init_resource::<CameraMainPassTextureFormats>();
+    world
+}
+
+/// The normalized target of a camera on `window`.
+fn window_target(window: Entity) -> bevy::camera::NormalizedRenderTarget {
+    bevy::camera::RenderTarget::Window(bevy::window::WindowRef::Entity(window))
+        .normalize(None)
+        .unwrap()
+}
+
+/// An extracted 800x600 camera drawing to `target`.
+fn camera_view(target: bevy::camera::NormalizedRenderTarget) -> impl bevy::prelude::Bundle {
+    use bevy::{
+        camera::CameraMainTextureUsages,
+        math::UVec4,
+        prelude::{GlobalTransform, Mat4},
+        render::view::RetainedViewEntity,
+    };
+    let size = UVec2::new(800, 600);
+    let mut camera = crate::render_test_support::camera(false);
+    camera.target = Some(target);
+    camera.physical_target_size = Some(size);
+    camera.physical_viewport_size = Some(size);
+    (
+        camera,
+        ExtractedView {
+            retained_view_entity: RetainedViewEntity::new(Entity::PLACEHOLDER.into(), None, 0),
+            clip_from_view: Mat4::IDENTITY,
+            world_from_view: GlobalTransform::default(),
+            clip_from_world: None,
+            target_format: render_scene::SCENE_COLOR_FORMAT,
+            viewport: UVec4::new(0, 0, size.x, size.y),
+            color_grading: default(),
+            invert_culling: false,
+        },
+        CameraMainTextureUsages::default(),
+        Msaa::Off,
+    )
+}
+
+#[test]
+fn reduced_layers_defer_full_output_to_the_upscaler_and_follow_resize() {
+    use bevy::{
+        ecs::system::RunSystemOnce,
+        render::{
+            texture::OutputColorAttachment,
+            view::{ViewTargetAttachments, prepare_view_targets},
+        },
+    };
+    let mut world = layer_world();
     let device = world.resource::<RenderDevice>().clone();
     let output = retained_layer(
         &device,
@@ -29,34 +69,14 @@ fn reduced_layers_defer_full_output_to_the_upscaler_and_follow_resize() {
         },
     )
     .unwrap();
-    let target = RenderTarget::Window(bevy::window::WindowRef::Entity(Entity::PLACEHOLDER))
-        .normalize(None)
-        .unwrap();
+    let target = window_target(Entity::PLACEHOLDER);
     let mut attachments = ViewTargetAttachments::default();
     attachments.insert(
         target.clone(),
         OutputColorAttachment::new(output.view.clone(), output.texture.format()),
     );
     world.insert_resource(attachments);
-    let mut camera = crate::render_test_support::camera(false);
-    camera.target = Some(target);
-    let entity = world
-        .spawn((
-            camera,
-            ExtractedView {
-                retained_view_entity: RetainedViewEntity::new(Entity::PLACEHOLDER.into(), None, 0),
-                clip_from_view: Mat4::IDENTITY,
-                world_from_view: GlobalTransform::default(),
-                clip_from_world: None,
-                target_format: render_scene::SCENE_COLOR_FORMAT,
-                viewport: UVec4::new(0, 0, 800, 600),
-                color_grading: default(),
-                invert_culling: false,
-            },
-            CameraMainTextureUsages::default(),
-            Msaa::Off,
-        ))
-        .id();
+    let entity = world.spawn(camera_view(target)).id();
     for size in [[800, 600], [400, 300], [536, 402], [800, 600]] {
         let mut camera = world.get_mut::<ExtractedCamera>(entity).unwrap();
         camera.physical_target_size = Some(UVec2::from_array(size));
@@ -70,6 +90,30 @@ fn reduced_layers_defer_full_output_to_the_upscaler_and_follow_resize() {
             size == [800, 600],
             "integer-load composite needs matching output pixels"
         );
+    }
+}
+
+/// Without a texture to compare while preparing, only a window's sole camera composites straight
+/// to its output; a second one would lose the first one's pixels.
+#[test]
+fn a_deferred_swap_chain_keeps_direct_output_for_its_only_camera() {
+    use crate::swap_chain::tests::surface;
+    use bevy::ecs::system::RunSystemOnce;
+    let mut world = layer_world();
+    let window = world.spawn_empty().id();
+    surface::open_window(&mut world, window, [800, 600], || {});
+    world.init_resource::<bevy::render::view::window::DeferSwapChainAcquisition>();
+    let entity = world.spawn(camera_view(window_target(window))).id();
+    for direct in [true, false] {
+        if !direct {
+            world.spawn(camera_view(window_target(window)));
+        }
+        surface::prepare_views(&mut world);
+        world.run_system_once(prepare_ui_layers).unwrap();
+        let target = world.get::<ViewTarget>(entity).unwrap();
+        assert!(target.out_texture().is_none(), "nothing is acquired yet");
+        let layer = world.get::<UiLayerTexture>(entity).unwrap();
+        assert_eq!(layer.direct_output, direct);
     }
 }
 

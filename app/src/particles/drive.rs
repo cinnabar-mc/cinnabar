@@ -21,6 +21,7 @@ use protocol::{ActorStatusKind, ParticleEvent, SpawnParticleEffectEvent};
 use render_scene::{
     ParticleGpuFrame, ParticleSimulation, RainSplashQueue, particle_view, update_particle_frame,
 };
+use session_scope::{SessionScopeExt, SessionScoped};
 
 use super::actors::{
     ActorParticleCommand, ActorParticleFrame, follow_actor_particles, queue_actor_particles,
@@ -85,6 +86,12 @@ pub(crate) struct ParticleInbox {
     status_audio: Vec<ActorStatusNotice>,
 }
 
+impl SessionScoped for ParticleInbox {
+    fn next_session(&mut self) -> Self {
+        Self::default()
+    }
+}
+
 impl ParticleInbox {
     /// Drops everything queued, including audio's copies.
     pub(crate) fn clear(&mut self) {
@@ -143,7 +150,7 @@ pub(crate) fn drain_committed_particles(stream: &mut WorldStream, inbox: &mut Pa
 }
 
 pub(crate) fn configure_particles(app: &mut App) {
-    app.init_resource::<ParticleInbox>()
+    app.init_session_resource::<ParticleInbox>()
         .add_message::<LocalBrushDust>()
         .add_systems(
             Update,
@@ -153,7 +160,8 @@ pub(crate) fn configure_particles(app: &mut App) {
                 .after(client_state::ClientFrameSet::ActorPreparation)
                 // Cosmetic emitters follow the attachments this frame's actor finalization placed.
                 .after(client_state::ClientFrameSet::ActorFinalization)
-                .after(crate::environment::update_seasonal_foliage),
+                // A late session end's restart can wait for the end of the frame.
+                .after_ignore_deferred(crate::environment::update_seasonal_foliage),
         );
 }
 

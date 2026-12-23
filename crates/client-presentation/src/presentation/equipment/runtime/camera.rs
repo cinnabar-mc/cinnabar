@@ -27,7 +27,7 @@ impl EquipmentRuntime {
                 || (arms.left && (is("leftArm") || is("leftSleeve")))
         };
         let poses = [&body.input.previous_bones, &body.input.current_bones];
-        let sampled = self.poses.sample_pair(
+        let sampled = self.poses.memo.sample_pair(
             body,
             FIRST_PERSON_MASK_LAYER,
             pose_len,
@@ -175,6 +175,7 @@ impl EquipmentRuntime {
         };
         let poses = self
             .poses
+            .memo
             .share(body, FIRST_PERSON_ITEM_LAYER, [&[bone], &[bone]]);
         Some(FirstPersonItem {
             presentation: push::held_glint(
@@ -210,6 +211,7 @@ impl EquipmentRuntime {
         }?;
         let poses = self
             .poses
+            .memo
             .share(body, FIRST_PERSON_OFFHAND_LAYER, [&[bone], &[bone]]);
         Some(FirstPersonItem {
             presentation: push::held_glint(
@@ -237,6 +239,7 @@ impl EquipmentRuntime {
         let bone = offhand_sprite_bone(item, equipped, dimensions)?;
         let poses = self
             .poses
+            .memo
             .share(body, FIRST_PERSON_OFFHAND_LAYER, [&[bone], &[bone]]);
         Some(FirstPersonItem {
             presentation: push::held_glint(

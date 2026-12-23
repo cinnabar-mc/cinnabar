@@ -5,7 +5,7 @@
 use crate::{game_session::EndCause, runtime::network::resource_packs::PackApplication};
 use bevy::{
     ecs::system::{NonSendMarker, SystemParam},
-    prelude::{AppExit, Commands, Entity, MessageWriter, Query, Res, ResMut, Resource, With},
+    prelude::{AppExit, Entity, MessageWriter, Query, Res, ResMut, Resource, With},
     window::PrimaryWindow,
     winit::WINIT_WINDOWS,
 };
@@ -199,9 +199,9 @@ impl SessionController {
 }
 
 #[derive(SystemParam)]
-pub(crate) struct SessionResources<'w> {
+pub(crate) struct SessionResources<'w, 's> {
     controller: ResMut<'w, SessionController>,
-    state: crate::game_session::SessionWorld<'w>,
+    state: crate::game_session::SessionWorld<'w, 's>,
     network: ResMut<'w, NetworkHandle<PackApplication>>,
     collisions: Option<Res<'w, client_interaction::movement::PhysicsCollisionRegistries>>,
     launcher: Option<Res<'w, LauncherCoreSlot>>,
@@ -221,7 +221,7 @@ pub(crate) struct SessionResources<'w> {
 #[derive(Resource)]
 pub(crate) struct StartupActorArtwork(pub(crate) render_model::ActorArtworkPages);
 
-impl SessionResources<'_> {
+impl SessionResources<'_, '_> {
     /// Restores the startup actor and block-entity artwork, so the ended session's pack art
     /// (often GiBs of rasters) is freed instead of staying resident in the menu.
     fn restore_startup_artwork(&mut self) {
@@ -306,7 +306,6 @@ pub(crate) fn hide_window_before_exit(
 
 /// Acts on the menu's session intents and advances the pending join.
 pub(crate) fn drive_session(
-    mut commands: Commands,
     mut exits: MessageWriter<AppExit>,
     mut menu: ResMut<MenuRuntime>,
     client_blob_cache: Res<BlobCache>,
@@ -317,13 +316,7 @@ pub(crate) fn drive_session(
     if let Some(trust) = session.controller.slot.trust() {
         menu.sync_session_trust(trust);
     }
-    drive_intents(
-        &mut commands,
-        &mut exits,
-        &mut menu,
-        &client_blob_cache,
-        &mut session,
-    );
+    drive_intents(&mut exits, &mut menu, &client_blob_cache, &mut session);
     session.controller.publish(&mut menu);
     match session.controller.slot.trust() {
         Some(trust) => menu.sync_session_trust(trust),
@@ -332,11 +325,10 @@ pub(crate) fn drive_session(
 }
 
 fn drive_intents(
-    commands: &mut Commands,
     exits: &mut MessageWriter<AppExit>,
     menu: &mut MenuRuntime,
     cache: &BlobCache,
-    session: &mut SessionResources<'_>,
+    session: &mut SessionResources<'_, '_>,
 ) {
     menu.send_respawn_request(|| {
         let Some(runtime_id) = session
@@ -386,7 +378,7 @@ fn drive_intents(
         session.controller.begin_fresh_transfer_chain();
         attempt_connect(menu, session, cache, intent);
     }
-    poll_join(commands, menu, session, cache);
+    poll_join(menu, session, cache);
 }
 
 /// Returns a failed launcher session to the menu instead of ending the process.
@@ -437,7 +429,7 @@ pub(crate) fn follow_server_transfer(
 fn follow_transfer(
     menu: &mut MenuRuntime,
     cache: &BlobCache,
-    session: &mut SessionResources<'_>,
+    session: &mut SessionResources<'_, '_>,
     notice: TransferNotice,
 ) {
     if !menu.is_launcher() {
@@ -489,7 +481,7 @@ fn follow_transfer(
 /// what happened instead of reconnecting again.
 fn end_transfer_without_follow(
     menu: &mut MenuRuntime,
-    session: &mut SessionResources<'_>,
+    session: &mut SessionResources<'_, '_>,
     notice: TransferNotice,
     reason: String,
 ) {

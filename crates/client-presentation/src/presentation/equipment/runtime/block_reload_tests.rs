@@ -661,7 +661,7 @@ fn cutout_model_keeps_authored_backface_culling_after_atlas_placement() {
     for vertex in &mut vertices {
         vertex.back_uv = render_model::ONE_SIDED_BACK_UV;
     }
-    let blocks = Arc::make_mut(&mut runtime.blocks.source);
+    let blocks = Arc::make_mut(&mut runtime.artwork.blocks.source);
     blocks.models.insert(visual, vertices);
     blocks
         .alpha

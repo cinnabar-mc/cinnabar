@@ -34,8 +34,8 @@ impl MovementTicker {
                 self.correction_authority_changed(true);
                 self.next_tick = plan.final_tick.saturating_add(1);
                 self.previous_position = plan.final_position;
-                self.outbox.clear();
-                self.sent_history.clear();
+                self.queues.outbox.clear();
+                self.queues.sent_history.clear();
                 self.anchor_tick_end(plan.final_position);
                 Ok(())
             }
@@ -140,24 +140,25 @@ impl MovementTicker {
         // Ticks at or before the corrected one leave the outbox and a cancelled send
         // of one is not retried, so their block actions could never reach the server.
         let drops_interactions = self
+            .queues
             .outbox
             .iter()
             .any(|pending| pending.snapshot.tick <= plan.corrected_tick)
-            || self.pending_sends.iter().any(|pending| {
+            || self.queues.pending_sends.iter().any(|pending| {
                 pending.sample.snapshot.tick <= plan.corrected_tick
                     && pending.sample.mining.is_some()
             });
         let mut revoked = Vec::new();
-        let mut replacement = VecDeque::with_capacity(self.outbox.len());
-        for mut pending in self.outbox.drain(..) {
+        let mut replacement = VecDeque::with_capacity(self.queues.outbox.len());
+        for mut pending in self.queues.outbox.drain(..) {
             if replay_sample(&mut pending)?.is_none() {
                 revoked.extend(pending.mining.take());
                 continue;
             }
             replacement.push_back(pending);
         }
-        self.outbox = replacement;
-        for pending in &mut self.pending_sends {
+        self.queues.outbox = replacement;
+        for pending in &mut self.queues.pending_sends {
             let _ = replay_sample(&mut pending.sample)?;
         }
 
@@ -165,7 +166,7 @@ impl MovementTicker {
             self.revoked_mining.record(mining, true);
         }
         self.correction_authority_changed(drops_interactions);
-        for pending in &mut self.pending_sends {
+        for pending in &mut self.queues.pending_sends {
             pending.retry_after_cancellation = pending.sample.snapshot.tick > plan.corrected_tick;
         }
         Ok(())

@@ -164,7 +164,8 @@ follow each marker. Select a long interval, then expand the main/render threads 
 nested schedules, systems and graph nodes (their identities are in zone text).
 Inspect `stream.*`, `light.*`, `mesh.*`,
 `*.upload*`, `*.device_poll`, readback and completion zones, plus Bevy's
-`prepare_windows`, `submit_graph_commands` and `present_frames`. Worker-wait and
+`acquire_deferred_swap_chains`, `submit_graph_commands` and `present_frames`. A frame with a
+window screenshot waits for its drawable in `prepare_windows` instead. Worker-wait and
 queue-lock zones identify explicit waits; a long upload/poll is elapsed API time,
 not proof of active CPU work. macOS Tracy has no scheduler trace; use separately
 correlated native scheduler evidence before assigning preemption or lock owners.
@@ -264,8 +265,8 @@ outside every named stage between the frame's sections. `render_handoff` is the 
 for the render world plus extraction. Except for `update_*`, these are overlapping wall-time spans,
 not additive CPU or GPU time. A worker span can begin in an earlier frame; its full duration appears in
 the window where it completes. `surface_preparation` includes drawable
-acquisition and schedule overhead; `render_submission` is Bevy's `render_system`, which
-runs the render graph. With a render thread, `render_tail` is the work deferred until the render
+acquisition, normally between preparing and rendering the frame, and schedule overhead;
+`render_submission` is Bevy's `render_system`, which runs the render graph. With a render thread, `render_tail` is the work deferred until the render
 world is handed back: finishing and submitting the graph's command buffers, `Present`, and the
 device poll with its wait for the GPU when too many frames are in flight. It overlaps the next
 extraction, but the next render frame waits for it. Frames that must submit immediately, such as

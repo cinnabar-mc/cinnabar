@@ -72,11 +72,11 @@ impl Plugin for ShaderPackInputsPlugin {
                 Update,
                 (
                     publish_frame_inputs
-                        .after(update_atmosphere_frame)
+                        .after_ignore_deferred(update_atmosphere_frame)
                         .after(LocalPlayerFrameSet::Interaction)
                         .run_if(shader_work_pending.and_then(shader_inputs_sampled)),
                     publish_dimension
-                        .after(update_atmosphere_frame)
+                        .after_ignore_deferred(update_atmosphere_frame)
                         .run_if(shader_work_pending.and_then(requested_pack_failed)),
                     publish_actor_ids.run_if(shader_work_pending.and_then(actor_ids_published)),
                     mesh_like_java_for_shader_packs
