@@ -78,7 +78,7 @@ fn complete_sparse_startup(paused: bool) {
         );
         (
             presentation.loading_stage(),
-            presentation.startup_mut().completion_queued,
+            presentation.startup_mut().completion_queued(),
         )
     };
     // The pause screen stays on top of the loading it covers.
@@ -255,7 +255,7 @@ fn release_local_terrain(
         );
     }
     assert_eq!(
-        presentation.startup_mut().completion_queued,
+        presentation.startup_mut().completion_queued(),
         completion_queued
     );
     assert!(fatal_error.is_none());

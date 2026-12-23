@@ -115,7 +115,7 @@ impl WorldStream {
         if self.authority.dimension_range(dimension).is_some() {
             return self.authority.dimension_transfer_area_ready(position);
         }
-        let Some(position) = self.transfer_probe_position(position) else {
+        let Some(position) = self.authority.dimension_transfer_probe_position(position) else {
             return false;
         };
         let side = SIDE as i32;
@@ -160,26 +160,5 @@ impl WorldStream {
             }
             self.known_air.contains(&key) || (self.light_is_current(key) && self.is_mesh_clean(key))
         })
-    }
-
-    pub(super) fn transfer_probe_position(&self, mut position: [f32; 3]) -> Option<[f32; 3]> {
-        if position.iter().any(|component| !component.is_finite()) {
-            return None;
-        }
-        let dimension = self.authority.current_dimension();
-        let range = self.authority.dimension_range(dimension);
-        let side = SIDE as i32;
-        if let Some(range) = range {
-            let minimum_y = range.base_sub_chunk_y * side;
-            let maximum_y = minimum_y + range.sub_chunk_count as i32 * side;
-            // Native checks the truncated signed 16-bit Y, but retains the
-            // fractional coordinate when that check admits it.
-            let checked_y = i32::from(position[1] as i32 as i16);
-            if checked_y < minimum_y || checked_y >= maximum_y {
-                position[1] = world::dimension_loading_fallback_y(dimension) as f32;
-            }
-        }
-        // Unadvertised dimensions retain their actual destination Y.
-        Some(position)
     }
 }
