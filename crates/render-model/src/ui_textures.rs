@@ -6,8 +6,8 @@ use assets::RuntimeFontCatalog;
 use sha2::{Digest, Sha256};
 
 use crate::ui::{
-    MAX_UI_FIXED_TEXTURE_BYTES, MAX_UI_TEXTURE_BYTES, MAX_UI_TEXTURE_LAYERS, MAX_UI_TEXTURE_SIDE,
-    UiRenderRejectReason,
+    MAX_UI_FIXED_TEXTURE_BYTES, MAX_UI_TEXTURE_BYTES, MAX_UI_TEXTURE_LAYERS, MAX_UI_TEXTURE_PAGES,
+    MAX_UI_TEXTURE_SIDE, UiRenderRejectReason,
 };
 
 mod glyph_sheets;
@@ -20,7 +20,7 @@ pub use server_images::{
 };
 
 /// Buckets bind independently; page count and byte limits bound their residency.
-pub const MAX_UI_TEXTURE_BUCKETS: usize = MAX_UI_TEXTURE_LAYERS as usize;
+pub const MAX_UI_TEXTURE_BUCKETS: usize = MAX_UI_TEXTURE_PAGES as usize;
 /// Replaceable pages after static UI: models, session glyphs, server UI, local font and particles.
 pub const MAX_UI_DYNAMIC_PAGES: usize = UI_PACK_EQUIPMENT_PAGE_OFFSET + MAX_UI_PACK_EQUIPMENT_PAGES;
 /// Side length shared by general dynamic UI pages outside original-resolution model slots.
@@ -97,8 +97,17 @@ pub const UI_SELECTED_MODEL_PAGE_OFFSET: usize =
     UI_SERVER_IMAGE_PAGE_OFFSET + UI_SERVER_IMAGE_PAGES;
 /// Growth limit of the original-image sheets, and separately of the selected model sources.
 pub const MAX_UI_NATIVE_SHEET_BYTES: usize = 96 * 1024 * 1024;
+/// Bytes a page of `byte_len` takes from its producer's [`MAX_UI_NATIVE_SHEET_BYTES`]. A blank
+/// slot's bytes are reserved already.
+pub const fn ui_native_sheet_growth(byte_len: usize) -> usize {
+    byte_len.saturating_sub(
+        UI_DYNAMIC_PAGE_SIDE as usize
+            * UI_DYNAMIC_PAGE_SIDE as usize
+            * UiTextureFormat::Rgba8.bytes_per_texel(),
+    )
+}
 // Static artwork and selected model sources need the catalog's other half.
-const _: () = assert!(UI_SELECTED_MODEL_PAGE_OFFSET <= MAX_UI_TEXTURE_LAYERS as usize / 2);
+const _: () = assert!(UI_SELECTED_MODEL_PAGE_OFFSET <= MAX_UI_TEXTURE_PAGES as usize / 2);
 const UI_SERVER_IMAGE_SLOTS: std::ops::Range<usize> =
     UI_SERVER_IMAGE_PAGE_OFFSET..UI_SELECTED_MODEL_PAGE_OFFSET;
 /// Virtual sheets are tiled into ordinary device-supported texture extents.
@@ -413,7 +422,7 @@ impl UiTexturePlan {
     fn with_levels(
         pages: &[([u32; 2], UiTextureFormat, u32)],
     ) -> Result<Self, UiRenderRejectReason> {
-        if pages.is_empty() || pages.len() > MAX_UI_TEXTURE_LAYERS as usize {
+        if pages.is_empty() || pages.len() > MAX_UI_TEXTURE_PAGES as usize {
             return Err(UiRenderRejectReason::InvalidTextureExtent);
         }
         let mut buckets = Vec::<UiTextureBucket>::new();
@@ -433,6 +442,7 @@ impl UiTexturePlan {
                 b.dimensions == dimensions
                     && b.format == format
                     && b.mip_level_count == mip_level_count
+                    && b.layers < MAX_UI_TEXTURE_LAYERS
             }) {
                 index
             } else {
@@ -569,7 +579,7 @@ impl UiTextureCatalog {
     ) -> Result<Self, UiRenderRejectReason> {
         if dynamic_start > pages.len()
             || pages.is_empty()
-            || pages.len() > MAX_UI_TEXTURE_LAYERS as usize
+            || pages.len() > MAX_UI_TEXTURE_PAGES as usize
         {
             return Err(UiRenderRejectReason::InvalidTextureExtent);
         }
@@ -599,7 +609,6 @@ impl UiTextureCatalog {
         {
             return Err(UiRenderRejectReason::InvalidTextureExtent);
         }
-        let blank_bytes = UI_DYNAMIC_PAGE_SIDE as usize * UI_DYNAMIC_PAGE_SIDE as usize * 4;
         // Server sheets and selected player art each keep their own allowance, so neither can
         // make the catalog reject the other. Server image slots are bounded by their extents.
         for group in [
@@ -610,7 +619,7 @@ impl UiTextureCatalog {
                 .iter()
                 .take(group.end)
                 .skip(group.start)
-                .map(|page| page.byte_len().saturating_sub(blank_bytes))
+                .map(|page| ui_native_sheet_growth(page.byte_len()))
                 .sum::<usize>();
             if growth > MAX_UI_NATIVE_SHEET_BYTES {
                 return Err(UiRenderRejectReason::TextureByteLimitExceeded {

@@ -169,6 +169,7 @@ pub(super) fn prepare_pack_application(
         icons: icon_keys.to_vec(),
         block_items: block_items.to_vec(),
         hashed: hashed_block_ids,
+        ..Default::default()
     });
     if stack.packs().is_empty() && stack.rejections().is_empty() {
         return PackApplication {
@@ -361,7 +362,7 @@ fn compile_application(
                             &compiled.overlay,
                             definitions,
                             false,
-                            &inputs.block_items,
+                            &inputs,
                             base_world_assets(),
                             grass,
                         )
@@ -373,7 +374,7 @@ fn compile_application(
                                     &compiled.overlay,
                                     custom_blocks,
                                     hashed_block_ids,
-                                    &inputs.block_items,
+                                    &inputs,
                                     base_world_assets(),
                                     grass,
                                 )

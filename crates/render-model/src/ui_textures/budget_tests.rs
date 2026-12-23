@@ -287,3 +287,17 @@ fn glyph_sheet_identity_covers_art_shape_and_kind() {
     assert_ne!(page.identity(), full.identity());
     assert!(page.with_repeat_content([0, 0, 1, 1]).is_err());
 }
+
+/// Installed fonts and JSON-UI pages keep their budget beside the reserved server image slots.
+#[test]
+fn server_page_reservation_leaves_other_static_artwork_its_budget() {
+    let font_page = rgba([1024; 2]);
+    let carrier_page = rgba([2048; 2]);
+    let mut pages = vec![font_page; 13];
+    pages.extend(std::iter::repeat_n(carrier_page, 3));
+    pages.push(rgba([UI_DYNAMIC_PAGE_SIDE; 2]));
+    let dynamic_start = pages.len();
+    let base = unused();
+    pages.extend_from_slice(&base.pages()[base.dynamic_start()..]);
+    UiTextureCatalog::new(pages, dynamic_start).expect("the static artwork keeps its budget");
+}

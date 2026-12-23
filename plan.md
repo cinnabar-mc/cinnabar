@@ -651,6 +651,8 @@ Equipment and attachables:
   without a named item (nether reactor core, double slabs, wall signs) draw their implicit block
   item from the first canonical state; vanilla uses the block's default state, not yet compared per
   block.
+  A custom block's declared `minecraft:icon` has no matched held-item capture, and drawing the
+  block when that icon's image is unavailable is unverified.
 
 Cosmetics:
 
@@ -813,12 +815,16 @@ Chat and HUD text:
     notification acceptance.
   - Input tokens and emoticons: only the 16 Xbox and 3 mouse emoticons are listed, drawn with
     original art beneath pack glyph pages. The code points follow community documentation and are
-    unverified against the game's list, as is whether vanilla's named fonts fall back to pack
-    glyphs. Not implemented: other vanilla emoticons, a pack's own `font/emoticons.json` (its
-    code-point key is unverified), left-stick direction tokens, the light-variant tokens, touch
-    icons (touch still names the keyboard bindings with text) and the vanilla key-name table.
+    unverified against the game's list. Not implemented: other vanilla emoticons, a pack's own
+    `font/emoticons.json` (its code-point key is unverified), left-stick direction tokens, the
+    light-variant tokens, touch icons (touch still names the keyboard bindings with text) and the
+    vanilla key-name table.
   - `font_type: "smooth"` labels use the Noto Sans carrier (`make font-smooth-assets`). Open: live
     acceptance; sizing has no matched native capture.
+  - Label backup faces: for characters a kept face lacks, native draws `?` or a box and replaces
+    controls; Cinnabar draws sheet or fallback glyphs and no controls. Shipped faces cover some
+    characters the native ones lack. Spaces and line feeds in pack faces, blank sheet cells and the
+    edit-box caret are unmatched; container, book and launcher carets count as label text.
   - Paper dolls: sizing the GUI model atlas from its content within the device's texture-layer and
     byte limits is incomplete; on overflow cubes keep thumbnails, held items their sprites, and the
     doll omits flames or an unplaced armor texture. Open: other entity material modes and
@@ -877,6 +883,8 @@ Chat and HUD text:
     numeric ID, or a retired name missing from the client's alias table, are left out as unknown;
     the selected-item label does not list contents yet; and a matched retail tooltip capture is
     missing. JSON text-object lore is shown raw, and lore keeps the existing 32-line cap.
+    Slot `#hover_text` [lacks](docs/reference/item-display-names.md#hover-text-read-by-server-packs)
+    enchantment, attribute and description lines, vanilla rarity and component name colours.
   - Actor-backed storage: the 1,024-cell bound is not a verified native limit. A server's handling
     of stack requests and responses for cells above 255, which carry only the low byte, is
     unobserved. An auto-place press sends a take, whose equivalence to native's request and
