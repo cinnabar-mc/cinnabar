@@ -5,6 +5,8 @@ use std::sync::Arc;
 use assets::{AudioAlternative, AudioDefinition, RuntimeAudioCatalog, encode_audio_catalog};
 use protocol::{AudioEvent, LevelAudioEvent, PlayAudioEvent, StopAudioEvent};
 
+use session_scope::SessionScoped;
+
 use super::{AudioOutcome, AudioSkipReason, MAX_SESSION_AUDIO_OUTCOMES, SessionAudio};
 use crate::audio_ingress::SequencedAudioEvent;
 
@@ -442,6 +444,31 @@ fn session_replacement_clears_retained_outcomes_and_counts_one_reset() {
     // Lifetime accounting survives the reset so drop evidence is never lost.
     assert_eq!(state.admitted_total(), 2);
     assert_eq!(state.dropped_oldest_total(), 0);
+}
+
+/// Skip and overflow evidence outlives the session; its outcomes and identity do not.
+#[test]
+fn the_next_session_keeps_only_the_counters_and_counts_one_reset() {
+    let mut state = SessionAudio::default();
+    let sounds = MAX_SESSION_AUDIO_OUTCOMES as u64 + 5;
+    state.admit(
+        3,
+        0,
+        (1..=sounds).map(|sequence| audio_event(1, sequence)),
+        None,
+    );
+
+    let mut next = state.next_session();
+    assert!(next.is_empty());
+    assert_eq!(next.resets(), 1);
+    assert_eq!(next.admitted_total(), sounds);
+    assert_eq!(next.dropped_oldest_total(), 5);
+    assert_eq!(next.catalog_unavailable_total(), sounds);
+
+    let mut again = next.next_session();
+    assert_eq!(again.resets(), 1, "an unbound session has nothing to reset");
+    again.admit(4, 1, [stop(1)], None);
+    assert_eq!((again.len(), again.resets()), (1, 1));
 }
 
 #[test]

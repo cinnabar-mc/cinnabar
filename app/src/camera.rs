@@ -3,6 +3,7 @@ use crate::local_player::resolve_camera_pose;
 use bevy::prelude::*;
 use client_state::ClientFrameSet;
 use client_state::RuntimeSettings;
+use session_scope::SessionScopeExt;
 use {
     crate::semantic_controls::{
         PendingDeviceFrame, SemanticInputRuntime, SemanticRouteState, SemanticTouchTargets,
@@ -62,7 +63,7 @@ impl Plugin for FlyCameraPlugin {
             auto_fly: self.auto_fly,
             capture_on_start: self.capture_on_start,
         })
-        .init_resource::<client_presentation::aim_assist::ServerAimAssist>()
+        .init_session_resource::<client_presentation::aim_assist::ServerAimAssist>()
         .init_resource::<client_presentation::aim_assist::AimAssistFrame>()
         .init_resource::<SemanticInputRuntime>()
         .init_resource::<SemanticInputSnapshot>()

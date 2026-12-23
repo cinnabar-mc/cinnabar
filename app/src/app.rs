@@ -157,10 +157,10 @@ pub(crate) fn configure_client_production_frame_systems(app: &mut App) {
                 .before(ClientFrameSet::Physics),
         )
         // The session-audio reader consumes exactly what the world-stream
-        // writer above produced. It also owns teardown of retained outcomes,
-        // so it must observe every system that can remove or replace the
-        // active stream in this frame. What follows a late teardown ignores
-        // its deferred restart, which the end of the frame applies.
+        // writer above produced. It drops messages left without a stream, so it
+        // must observe every system that can remove or replace the active
+        // stream in this frame. What follows a late teardown ignores its
+        // deferred restart, which the end of the frame applies.
         .add_systems(
             Update,
             crate::session_audio::drain_sequenced_audio_into_session

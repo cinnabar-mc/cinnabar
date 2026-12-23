@@ -17,6 +17,7 @@ use std::sync::Arc;
 
 use assets::RuntimeAudioCatalog;
 use bevy::prelude::{MessageReader, Res, ResMut, Resource};
+use session_scope::SessionScoped;
 
 use crate::audio_ingress::SequencedAudioEvent;
 
@@ -108,11 +109,10 @@ impl AudioOutcome {
 
 /// Bounded ordered admission state for session-owned audio outcomes.
 ///
-/// A session-generation change or a dimension change clears the retained
-/// outcomes whenever that identity mismatch is next observed, including idle
-/// drains with no incoming audio traffic. Losing the live world stream clears
-/// both the outcomes and their bound identity immediately; lifetime counters
-/// survive every reset so overflow evidence is never lost.
+/// A session end clears the retained outcomes and their bound identity. A
+/// dimension change clears the outcomes whenever that mismatch is next
+/// observed, including idle drains with no incoming audio traffic. Lifetime
+/// counters survive every reset so overflow evidence is never lost.
 ///
 /// Bounded accepted window (mirroring the reviewed server-camera semantics):
 /// identity is sampled once per drain from the caller's current world state
@@ -133,6 +133,25 @@ pub struct SessionAudio {
     catalog_unavailable_total: u64,
     level_transport_only_total: u64,
     identity: Option<(u64, i32)>,
+}
+
+impl SessionScoped for SessionAudio {
+    /// Counters outlive the session. Its reset counts here, so the next one binds without another.
+    fn next_session(&mut self) -> Self {
+        Self {
+            admitted_total: self.admitted_total,
+            dropped_oldest_total: self.dropped_oldest_total,
+            resets: self
+                .resets
+                .saturating_add(u64::from(self.identity.is_some())),
+            unknown_definition_total: self.unknown_definition_total,
+            non_finite_combination_total: self.non_finite_combination_total,
+            empty_alternatives_total: self.empty_alternatives_total,
+            catalog_unavailable_total: self.catalog_unavailable_total,
+            level_transport_only_total: self.level_transport_only_total,
+            ..Self::default()
+        }
+    }
 }
 
 impl SessionAudio {
@@ -273,7 +292,7 @@ impl SessionAudio {
         self.dropped_oldest_total
     }
 
-    /// Cumulative session/dimension identity changes observed at drain time.
+    /// Cumulative session ends and session/dimension identity changes.
     #[must_use]
     pub const fn resets(&self) -> u64 {
         self.resets
@@ -303,18 +322,6 @@ impl SessionAudio {
     #[must_use]
     pub const fn level_transport_only_total(&self) -> u64 {
         self.level_transport_only_total
-    }
-
-    /// Ends the bound session without touching lifetime counters.
-    ///
-    /// Clearing the identity lets a replacement stream bind as a fresh
-    /// session instead of counting the same disconnect twice. Repeated idle
-    /// frames remain idempotent.
-    fn end_session(&mut self) {
-        self.entries.clear();
-        if self.identity.take().is_some() {
-            self.resets = self.resets.saturating_add(1);
-        }
     }
 }
 
@@ -388,7 +395,6 @@ pub fn drain_sequenced_audio_into_session(
         // stream is absent so they cannot be attributed to a replacement
         // session on its first frame.
         messages.clear();
-        session.end_session();
         return;
     };
     session.admit_from_stream(
