@@ -20,6 +20,7 @@ use std::{
 use web_time::Instant;
 
 use pack_runtime::PackInputs;
+use pack_runtime::entity_pack::CompileContext;
 
 #[cfg(test)]
 mod publication_tests;
@@ -73,6 +74,8 @@ pub(crate) struct PackReload {
     previous_assets: Option<Arc<assets::RuntimeAssets>>,
     /// Recently joined stacks, which stand in for a missing previous application.
     kept: &'static resource_packs::reuse::CompiledStacks,
+    /// Startup carriers entity compiles resolve against, for joins as well as reloads.
+    entity_context: CompileContext,
 }
 
 impl Default for PackReload {
@@ -97,6 +100,7 @@ impl Default for PackReload {
             aim_assist_textures: Default::default(),
             previous_assets: None,
             kept: &resource_packs::reuse::LATEST,
+            entity_context: CompileContext::default(),
         }
     }
 }
@@ -142,6 +146,16 @@ impl PackReload {
     /// The player's active packs, for a join to compile below the server's.
     pub(crate) fn globals(&self) -> &Arc<ValidatedPackStack> {
         &self.globals
+    }
+
+    /// Installs the startup carriers later joins and reloads compile entities against.
+    pub(crate) fn set_entity_context(&mut self, context: CompileContext) {
+        self.entity_context = context;
+    }
+
+    /// The startup carriers a join compiles entities against.
+    pub(crate) fn entity_context(&self) -> &CompileContext {
+        &self.entity_context
     }
 
     /// The settings host shows this while a worker prepares a replacement.
@@ -222,6 +236,7 @@ impl PackReload {
         let previous = self.previous.clone();
         let previous_assets = self.previous_assets.clone();
         let kept = self.kept;
+        let entity_context = self.entity_context.clone();
         let revision = self.revision;
         let generation = self.generation;
         let (tx, rx) = mpsc::sync_channel(1);
@@ -272,6 +287,7 @@ impl PackReload {
                                 kept,
                                 stack.clone(),
                                 inputs,
+                                &entity_context,
                                 previous.as_ref().map(|old| (old, changes)),
                             )
                         },

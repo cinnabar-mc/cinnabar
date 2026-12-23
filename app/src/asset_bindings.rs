@@ -63,9 +63,6 @@ pub(crate) fn install_world_sidecars(assets: &mut LoadedAssets) {
             std::sync::Arc::clone(&assets.runtime),
         );
     }
-    if let Some(refs) = assets.vanilla_entity_refs.take() {
-        pack_runtime::entity_pack::set_vanilla_refs(refs);
-    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -53,6 +53,7 @@ fn shared_stack_fingerprint_timing() {
         black_box(pack_runtime::entity_pack::compile_session_entities(
             &fingerprint,
             &view,
+            &CompileContext::default(),
             &|| false,
         ));
         samples.push(started.elapsed().as_secs_f64() * 1000.0);
@@ -128,8 +129,10 @@ pub(super) fn join_icon_keys(view: &LayeredPackView) -> Vec<(Arc<str>, Arc<str>)
 }
 
 /// Installs the carrier tables a session compile reads, as startup does, from the compiled
-/// carriers in `CINNABAR_JOIN_CARRIERS` and the vanilla layer in `CINNABAR_JOIN_VANILLA_PACK`.
-pub(super) fn install_join_carriers() {
+/// carriers in `CINNABAR_JOIN_CARRIERS`. Returns those entity compiles resolve against, with the
+/// vanilla layer in `CINNABAR_JOIN_VANILLA_PACK`.
+pub(super) fn install_join_carriers() -> CompileContext {
+    let mut entity_context = CompileContext::default();
     if let Some(compiled) = std::env::var_os("CINNABAR_JOIN_CARRIERS") {
         let path = std::path::Path::new(&compiled).join(
             std::path::Path::new(assets::carriers::startup::DEFAULT_ASSET_PATH)
@@ -144,6 +147,7 @@ pub(super) fn install_join_carriers() {
         )
         .unwrap();
         crate::asset_bindings::install_world_sidecars(&mut loaded);
+        entity_context.vanilla_refs = loaded.vanilla_entity_refs.take().map(Arc::new);
         let artwork = crate::asset_bindings::actor_artwork(
             &assets::carriers::startup::require_actor_assets(
                 &loaded.selected_path,
@@ -160,12 +164,12 @@ pub(super) fn install_join_carriers() {
         super::super::install_vanilla_item_assets(loaded.entities.runtime(), icons.runtime());
         super::super::set_base_actor_artwork(artwork, Arc::clone(loaded.entities.runtime()));
     }
-    if let Some(dir) = std::env::var_os("CINNABAR_JOIN_VANILLA_PACK") {
-        pack_runtime::entity_pack::set_vanilla_pack_dir(dir.into());
-    }
+    entity_context.vanilla_pack_dir =
+        std::env::var_os("CINNABAR_JOIN_VANILLA_PACK").map(Into::into);
     if let Some(dir) = std::env::var_os("CINNABAR_JOIN_CACHE") {
         set_compile_cache_dir(dir.into());
     }
+    entity_context
 }
 
 /// The archives `CINNABAR_JOIN_PACKS` names, or `None` after naming the missing fixture.
@@ -187,13 +191,13 @@ fn join_preparation_timing() {
     let Some(paths) = join_fixture("join_preparation_timing") else {
         return;
     };
-    install_join_carriers();
+    let entity_context = install_join_carriers();
     let threads = std::env::var("CINNABAR_JOIN_THREADS")
         .ok()
         .and_then(|threads| threads.parse::<usize>().ok());
     let reuse_kept = std::env::var_os("CINNABAR_JOIN_NO_REUSE").is_none();
     let mut kept = reuse::CompiledStacks::new();
-    let environment = reuse::CompileEnvironment::current();
+    let environment = reuse::CompileEnvironment::current(&entity_context);
     for round in ["join", "transfer"] {
         if !reuse_kept {
             kept = reuse::CompiledStacks::new();
@@ -240,7 +244,7 @@ fn join_part_timing() {
     let Some(paths) = join_fixture("join_part_timing") else {
         return;
     };
-    install_join_carriers();
+    let entity_context = install_join_carriers();
     let started = Instant::now();
     let stack = join_stack(&paths);
     println!(
@@ -286,6 +290,7 @@ fn join_part_timing() {
         pack_runtime::entity_pack::compile_session_entities(
             &stack_fingerprint(&stack),
             view,
+            &entity_context,
             &|| false,
         );
     });

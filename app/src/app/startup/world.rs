@@ -154,7 +154,7 @@ fn prepare(input: WorldInput, ui: WorldUi) -> Result<CommandQueue> {
         }
     };
     let mut core = core.context("load startup world assets")?;
-    core.publish();
+    let entity_context = core.publish(ui.vanilla_pack.clone());
     let CoreCarriers {
         assets,
         actor,
@@ -246,6 +246,9 @@ fn prepare(input: WorldInput, ui: WorldUi) -> Result<CommandQueue> {
         world.insert_resource(render_scene::ActorArtworkResource(artwork));
         world.insert_resource(flames);
         crate::runtime::network::install_actor_scene(world, actors);
+        world
+            .resource_mut::<crate::runtime::network::PackReload>()
+            .set_entity_context(entity_context);
         world.insert_resource(equipment_runtime);
         world.insert_resource(hands);
         world.insert_resource(collision);

@@ -132,7 +132,7 @@ fn pack_compile_memory_report() {
     };
     install_device();
     let window = Window::open();
-    install_join_carriers();
+    let entity_context = install_join_carriers();
     eprintln!(
         "PACK_COMPILE_MEMORY carriers retained_mib={:.0}",
         window.retained()
@@ -160,7 +160,7 @@ fn pack_compile_memory_report() {
     let session = Window::open();
     for round in 1..=rounds {
         eprintln!("PACK_COMPILE_MEMORY round={round}");
-        report_stages(&stack, &inputs, &selected);
+        report_stages(&stack, &inputs, &entity_context, &selected);
         eprintln!(
             "PACK_COMPILE_MEMORY round={round} retained_since_first_mib={:.0}",
             session.retained()
@@ -176,6 +176,7 @@ fn pack_compile_memory_report() {
 fn report_stages(
     stack: &Arc<resource_pack::ValidatedPackStack>,
     inputs: &Arc<pack_runtime::PackInputs>,
+    entity_context: &CompileContext,
     selected: &dyn Fn(&str) -> bool,
 ) {
     if selected("entities_only") {
@@ -184,6 +185,7 @@ fn report_stages(
         let pack = pack_runtime::entity_pack::compile_session_entities(
             stack.fingerprint(),
             &view,
+            entity_context,
             &|| false,
         )
         .flatten();
@@ -232,6 +234,7 @@ fn report_stages(
             compile_application(
                 Arc::clone(stack),
                 Arc::clone(inputs),
+                entity_context,
                 None,
                 changes,
                 &|| false,
