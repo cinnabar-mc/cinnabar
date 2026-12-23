@@ -102,7 +102,7 @@ fn all_worn_slots_keep_dye_and_glint_with_legacy_precedence_over_java() {
                                 }
                             );
                             assert_eq!(layer.submission.material.glint.profile, profile);
-                            assert_eq!(layer.submission.material.color_mask, legacy && leather);
+                            assert_eq!(layer.submission.material.color_mask, leather);
                             assert_eq!(
                                 layer.submission.tint,
                                 if leather {
@@ -414,6 +414,65 @@ fn worn_dissolve_layers_reject_owner_hurt_after_authored_style_and_combat() {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Leather whose controller names no authored state still masks its dye, or its straps are cut out.
+#[test]
+fn stateless_leather_controllers_keep_the_dye_mask_in_both_profiles() {
+    let (mut runtime, _) = pack_runtime(worn_style_pack("armor_leather", [0.0; 4], false));
+    let mut body = player_body(&mut runtime);
+    body.overlay_rgba8 = render_model::pack_overlay_rgba8(BEDROCK_112.hurt_overlay);
+    let items = session_items(
+        vec![(
+            "test:crown",
+            protocol::ItemComponents {
+                wearable_slot: Some("slot.armor.head".into()),
+                ..Default::default()
+            },
+        )],
+        vec![],
+    );
+    runtime.set_session_items(Some(&items), None, Vec::new());
+    let owner = owner();
+    let names = [Box::<str>::from("head")];
+    let rig = owner_rig(&owner, &names, 7);
+    for enchanted in [false, true] {
+        let helmet = stack("test:crown", true, enchanted);
+        let tint = pack_tint(helmet.dye_rgb.unwrap());
+        let input = ActorEquipmentInput {
+            armor: [Some(helmet), None, None, None],
+            ..Default::default()
+        };
+        for profile in [CombatVisuals::Modern, CombatVisuals::Legacy112] {
+            let layers = runtime
+                .layers_for_profile(
+                    &body,
+                    &input,
+                    profile,
+                    Some(EquipmentAnimation {
+                        owner: &owner,
+                        rig: &rig,
+                        frame_alpha: 0.5,
+                        delta_seconds: 0.025,
+                    }),
+                )
+                .layers;
+            assert_eq!(layers.len(), 1);
+            let worn = &layers[0].submission;
+            assert_eq!(worn.material.state, None);
+            assert!(worn.material.color_mask, "{profile:?}, {enchanted}");
+            assert_eq!(worn.tint, tint);
+            assert_eq!(
+                worn.material.kind == assets::EntityRenderMaterial::Glint,
+                enchanted
+            );
+            assert_eq!(
+                worn.overlay_rgba8 != 0,
+                profile == CombatVisuals::Legacy112,
+                "modern worn leather takes no hurt overlay"
+            );
         }
     }
 }

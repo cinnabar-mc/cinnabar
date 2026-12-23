@@ -309,7 +309,8 @@ fn actor_colour(input: VertexOutput, front: bool) -> vec4<f32> {
     let material = input.material_parameters.z & ACTOR_MATERIAL_KIND_MASK;
     let legacy = (input.material_parameters.z & ACTOR_MATERIAL_LEGACY112_FLAG) != 0u;
     let color_mask_material = (input.material_parameters.z & (ACTOR_MATERIAL_COLOR_MASK_FLAG | ACTOR_COLOR_MASK_MATERIAL_FLAG)) != 0u;
-    let legacy_mask = legacy && (input.material_parameters.z & ACTOR_COLOR_MASK_MATERIAL_FLAG) != 0u;
+    // Worn leather: texture alpha weights the dye in every profile, so only zero is a hole.
+    let dye_mask = (input.material_parameters.z & ACTOR_COLOR_MASK_MATERIAL_FLAG) != 0u;
     let authored = (input.material_parameters.z & ACTOR_MATERIAL_AUTHORED_FLAG) != 0u;
     let authored_mask = authored && (input.material_parameters.z & ACTOR_MATERIAL_COLOR_MASK_FLAG) != 0u;
     let emissive = material == ACTOR_MATERIAL_DRAGON || (input.material_parameters.z & ACTOR_MATERIAL_EMISSIVE_FLAG) != 0u;
@@ -354,8 +355,8 @@ fn actor_colour(input: VertexOutput, front: bool) -> vec4<f32> {
     if (material == ACTOR_MATERIAL_DISSOLVE_COLOR && color.a < ACTOR_ALPHA_TEST_THRESHOLD) { discard; }
     if (material == ACTOR_MATERIAL_DRAGON && all(color == vec4(0.0))) { discard; }
     @if(!ALPHA_TO_COVERAGE)
-    if (material == ACTOR_MATERIAL_GLINT && !legacy_mask && color.a < ACTOR_ALPHA_TEST_THRESHOLD) { discard; }
-    if (legacy_mask && color.a == 0.0) { discard; }
+    if (material == ACTOR_MATERIAL_GLINT && !dye_mask && color.a < ACTOR_ALPHA_TEST_THRESHOLD) { discard; }
+    if (dye_mask && color.a == 0.0) { discard; }
     let multitexture_material = material_class.z != 0u && all(input.multitexture_layers != vec2(0xffffffffu)) && !masked_multitexture;
     if (authored && (input.material_parameters.z & ACTOR_MATERIAL_ALPHA_TEST_FLAG) != 0u) {
         if (emissive && (input.material_parameters.z & ACTOR_MATERIAL_ONLY_EMISSIVE_FLAG) != 0u && (color.a == 0.0 || color.a == 1.0)) { discard; }
@@ -363,7 +364,7 @@ fn actor_colour(input: VertexOutput, front: bool) -> vec4<f32> {
         // Under USE_COLOR_MASK texture alpha weights the dye, so the alpha test rejects only zero.
         if (!emissive && authored_mask && color.a == 0.0) { discard; }
         @if(!ALPHA_TO_COVERAGE)
-        if (!emissive && !legacy_mask && !authored_mask && color.a < ACTOR_ALPHA_TEST_THRESHOLD) { discard; }
+        if (!emissive && !dye_mask && !authored_mask && color.a < ACTOR_ALPHA_TEST_THRESHOLD) { discard; }
     }
     if (!authored && !color_mask_material && !multitexture_material && material == ACTOR_MATERIAL_DEFAULT && ((material_class.x == 0u && color.a < 0.1) || (material_class.x == 1u && color.a == 0.0))) {
         discard;

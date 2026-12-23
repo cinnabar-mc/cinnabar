@@ -596,8 +596,6 @@ impl EquipmentRuntime {
         self.poses.armor = remapped;
         let mut presentation = layer_presentation(body, layer, geometry.rig, poses, location, tint);
         let legacy = profile == render_api::CombatVisuals::Legacy112;
-        let color_mask = legacy && binding.color_mask == assets::EquipmentColorMask::Dye;
-        presentation.submission.material.color_mask = color_mask;
         if legacy {
             presentation.submission.material = presentation
                 .submission
@@ -615,6 +613,10 @@ impl EquipmentRuntime {
             super::style::LayerStyle::from_layer(&selected.layer)
                 .apply(&mut presentation.submission);
         }
+        // Modern authored states mask through their own bit; stock leather authors none.
+        let material = &mut presentation.submission.material;
+        material.color_mask = binding.color_mask == assets::EquipmentColorMask::Dye
+            && (legacy || material.state.is_none());
         if shows_trim {
             self.trims.remember_worn(
                 presentation.submission.input.identity,
