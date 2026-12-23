@@ -23,6 +23,7 @@ mod hud_runtime_ticks;
 mod hud_visibility;
 mod live_player_capture;
 mod nametag_motion;
+mod touch_contacts;
 
 /// Gives the local player a known rig and skin without any server connection.
 fn player_world(entities: Arc<assets::RuntimeEntityAssets>) -> ClientWorld {

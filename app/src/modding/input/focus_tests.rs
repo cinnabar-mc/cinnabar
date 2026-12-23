@@ -7,7 +7,8 @@ mod capture_tests;
 mod native_fields;
 mod touch_tests;
 
-fn fixture() -> String {
+/// Builds a controls component showing one slider in its panel, closed until the host opens it.
+pub(in crate::modding) fn fixture() -> String {
     fixture_with_capture(false)
 }
 

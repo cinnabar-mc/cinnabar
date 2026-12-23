@@ -153,8 +153,13 @@ impl UiPresentationRuntime {
         state.enabled && state.mode.interacts_by_touch()
     }
 
-    pub fn set_touch_contacts(&mut self, contacts: Vec<TouchContact>) {
+    /// Replaces the held contacts. Whether any was added, lifted or moved.
+    pub fn set_touch_contacts(&mut self, contacts: Vec<TouchContact>) -> bool {
+        if self.screens.touch.contacts == contacts {
+            return false;
+        }
         self.screens.touch.contacts = contacts;
+        true
     }
 
     /// The control under a normalized `position` in a `window` of logical pixels: a hotbar slot,
@@ -298,7 +303,8 @@ impl UiPresentationRuntime {
             content,
             translate: &translate,
             language,
-            now: self.time.clock.seconds(),
+            // The layout has no animations, so it paints alike until an input changes.
+            now: 0.0,
             nodes,
             next,
             renderers: &mut [],

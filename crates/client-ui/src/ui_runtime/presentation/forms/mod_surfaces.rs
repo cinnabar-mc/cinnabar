@@ -11,11 +11,9 @@ use ui_engine::{engine::screen::PaintFrame, pages, text_metrics::TextMetrics};
 use super::super::UiPresentationRuntime;
 use crate::ui_runtime::UiRuntime;
 
-/// A paint frame over the runtime's text caches with no renderers. It reads the frame's clock only
-/// when `$drawn` and paints at time zero otherwise: a surface with nothing set paints nothing at
-/// any time.
+/// A paint frame at `$now` over the runtime's text caches with no renderers.
 macro_rules! paint_frame {
-    ($runtime:ident, $ui:expr, $nodes:expr, $next:expr, $metrics:expr, $content:expr, $translate:expr, $drawn:expr) => {
+    ($runtime:ident, $ui:expr, $nodes:expr, $next:expr, $metrics:expr, $content:expr, $translate:expr, $now:expr) => {
         PaintFrame {
             layouts: &mut $runtime.text.layouts,
             font: &$runtime.text.font,
@@ -25,11 +23,7 @@ macro_rules! paint_frame {
             content: $content,
             translate: $translate,
             language: $ui.text_generation(),
-            now: if $drawn {
-                $runtime.time.clock.seconds()
-            } else {
-                0.0
-            },
+            now: $now,
             nodes: $nodes,
             next: $next,
             renderers: &mut [],
@@ -50,15 +44,29 @@ impl UiPresentationRuntime {
         &mut self.screens.mod_ui
     }
 
+    /// The frame's time for a surface that is `drawn`. One with nothing set paints nothing at any
+    /// time, so it gets zero and the clock stays unread.
+    #[track_caller]
+    fn seconds_if(&self, drawn: bool) -> f64 {
+        if drawn {
+            self.time.clock.seconds()
+        } else {
+            0.0
+        }
+    }
+
     /// Replaces the merged native presentation parameters, first revoking chat links bound to
-    /// chat actions the new parameters no longer publish.
+    /// chat actions the new parameters no longer publish. Whether they were replaced.
     pub fn set_mod_presentation(
         &mut self,
         presentation: std::sync::Arc<ui::mod_presentation::Presentation>,
-    ) {
-        if self.screens.mod_ui.set_mod_presentation(presentation) {
+    ) -> bool {
+        let mod_ui = &mut self.screens.mod_ui;
+        let replaced = !std::sync::Arc::ptr_eq(mod_ui.mod_presentation(), &presentation);
+        if mod_ui.set_mod_presentation(presentation) {
             self.screens.chat.forget_annotations();
         }
+        replaced
     }
 
     /// Follows the client part's modal in the dynamic pages reserved to its atlas.
@@ -82,10 +90,11 @@ impl UiPresentationRuntime {
         ui_screens::containers::player_cell(collection, index)
     }
 
-    /// Follows the player mod's screens in the dynamic pages reserved to their atlas.
-    pub fn set_mod_screens(&mut self, input: Option<ModScreensInput<'_>>) {
+    /// Follows the player mod's screens in the dynamic pages reserved to their atlas. Whether
+    /// they changed.
+    pub fn set_mod_screens(&mut self, input: Option<ModScreensInput<'_>>) -> bool {
         let page = (self.images.textures.dynamic_start() + pages::MOD_UI_PAGE) as u16;
-        self.screens.mod_ui.set_mod_screens(input, page);
+        self.screens.mod_ui.set_mod_screens(input, page)
     }
 
     /// All personal HUD content follows gameplay focus and the player's HUD preference, and
@@ -129,17 +138,8 @@ impl UiPresentationRuntime {
         let Some(renderer) = self.engine.as_deref() else {
             return;
         };
-        let drawn = self.screens.mod_ui.has_mod_hud();
-        let mut paint = paint_frame!(
-            self,
-            runtime,
-            nodes,
-            next,
-            metrics,
-            content,
-            &|_| None,
-            drawn
-        );
+        // The label's template has no animations, so it paints alike until its text changes.
+        let mut paint = paint_frame!(self, runtime, nodes, next, metrics, content, &|_| None, 0.0);
         self.screens.mod_ui.paint_mod_hud(renderer, &mut paint);
     }
 
@@ -171,12 +171,18 @@ impl UiPresentationRuntime {
             )
         };
         let drawn = self.screens.mod_ui.has_hud_surfaces();
+        let time = drawn.then(|| self.time.clock.engine());
+        let now = time.as_ref().map_or(0.0, |time| time.seconds());
         let mut paint = paint_frame!(
-            self, runtime, nodes, next, metrics, content, &translate, drawn
+            self, runtime, nodes, next, metrics, content, &translate, now
         );
         self.screens
             .mod_ui
             .paint_hud_surfaces(self.engine.as_deref(), &mut paint, &icon);
+        if let Some(time) = time {
+            let settled = !self.screens.mod_ui.hud_surfaces_transitioning();
+            time.holds_until(settled.then_some(f64::INFINITY));
+        }
     }
 
     /// Keeps the label metrics `hud.measure-text` reads on the HUD's font and display scale.
@@ -231,9 +237,9 @@ impl UiPresentationRuntime {
                 metadata,
             )
         };
-        let drawn = self.screens.mod_ui.mod_panel_painting();
+        let now = self.seconds_if(self.screens.mod_ui.mod_panel_painting());
         let mut paint = paint_frame!(
-            self, runtime, nodes, next, metrics, content, &translate, drawn
+            self, runtime, nodes, next, metrics, content, &translate, now
         );
         self.screens
             .mod_ui
@@ -263,9 +269,9 @@ impl UiPresentationRuntime {
         };
         let translate = |key: &str| runtime.translation(key);
         let hud_frame = &self.hud.hud_frame;
-        let drawn = self.screens.mod_ui.has_experience_modal();
+        let now = self.seconds_if(self.screens.mod_ui.has_experience_modal());
         let mut paint = paint_frame!(
-            self, runtime, nodes, next, metrics, content, &translate, drawn
+            self, runtime, nodes, next, metrics, content, &translate, now
         );
         self.screens.mod_ui.paint_experience_modal(
             self.engine.as_deref(),
@@ -285,17 +291,8 @@ impl UiPresentationRuntime {
         metrics: TextMetrics,
         content: [f32; 2],
     ) {
-        let drawn = self.screens.mod_ui.has_experience_chrome();
-        let mut paint = paint_frame!(
-            self,
-            runtime,
-            nodes,
-            next,
-            metrics,
-            content,
-            &|_| None,
-            drawn
-        );
+        let now = self.seconds_if(self.screens.mod_ui.has_experience_chrome());
+        let mut paint = paint_frame!(self, runtime, nodes, next, metrics, content, &|_| None, now);
         self.screens
             .mod_ui
             .paint_experience_chrome(self.engine.as_deref(), &mut paint);
@@ -325,9 +322,9 @@ impl UiPresentationRuntime {
         });
         let translate = |key: &str| runtime.translation(key);
         let container = self.projections.container.as_ref().map(|(frame, _)| frame);
-        let drawn = self.screens.mod_ui.has_mod_screens();
+        let now = self.seconds_if(self.screens.mod_ui.has_mod_screens());
         let mut paint = paint_frame!(
-            self, runtime, nodes, next, metrics, content, &translate, drawn
+            self, runtime, nodes, next, metrics, content, &translate, now
         );
         self.screens.mod_ui.paint_mod_screens(
             self.engine.as_deref(),

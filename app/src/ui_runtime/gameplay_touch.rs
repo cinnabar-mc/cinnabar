@@ -222,8 +222,9 @@ pub(crate) fn drive_gameplay_touch_targets(
     let (Some(window), Some(mut player)) = (gameplay, player) else {
         state.clear();
         world_touches.forget();
-        presentation.set_touch_contacts(Vec::new());
-        presentation.close_touch_utilities();
+        client_shell::ui_resources::update(&mut presentation, |presentation| {
+            presentation.set_touch_contacts(Vec::new()) | presentation.close_touch_utilities()
+        });
         return;
     };
     // Panels and modals over the world own touches, so mod buttons beneath them never fire.
@@ -284,7 +285,9 @@ pub(crate) fn drive_gameplay_touch_targets(
                     ui.toggle_touch_player_list();
                     presentation.close_touch_utilities();
                 }
-                touch::DISMISS_UTILITIES => presentation.close_touch_utilities(),
+                touch::DISMISS_UTILITIES => {
+                    presentation.close_touch_utilities();
+                }
                 touch::EMOTE => {
                     ui.emotes_mut().open();
                     presentation.close_touch_utilities();
@@ -342,7 +345,10 @@ pub(crate) fn drive_gameplay_touch_targets(
     } else {
         world_touches.forget();
     }
-    presentation.set_touch_contacts(held.clone());
+    // Fingers that rest keep the presentation unchanged, so publication may repeat the last frame.
+    client_shell::ui_resources::update(&mut presentation, |presentation| {
+        presentation.set_touch_contacts(held.clone())
+    });
     for sample in held
         .iter()
         .filter(|sample| !sample.hit_id.is_some_and(completes_on_release))
