@@ -491,7 +491,7 @@ impl Recent {
                 .into(),
             );
             lines.extend(stage_line(
-                "Slowest stages in main (mean per hard hitch)",
+                "Slowest stages before main ended (mean per hard hitch)",
                 &means.slowest_stages,
             ));
         }

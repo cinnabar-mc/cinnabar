@@ -119,7 +119,7 @@ fn every_section_reaches_the_text() {
         "GPU passes (last timed frame): opaque 1.25 ms\n",
         "Slow frames: 31 | hitches 7 | hard hitches 2\n\
          Hard hitch time (mean per hard hitch): main 48.00 ms | between updates 6.50 ms\n\
-         Slowest stages in main (mean per hard hitch): ui_publication 31.00 ms, world_stream 9.25 ms\n",
+         Slowest stages before main ended (mean per hard hitch): ui_publication 31.00 ms, world_stream 9.25 ms\n",
         "[Bottleneck]\nCPU-bound\n",
     ] {
         assert!(text.contains(expected), "missing {expected:?} in:\n{text}");

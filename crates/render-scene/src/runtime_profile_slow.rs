@@ -869,7 +869,7 @@ mod tests {
     /// Work after the main frame belongs to the time between updates, not to a main stage.
     #[test]
     fn hard_hitch_stages_stop_at_the_end_of_the_main_frame() {
-        let mut drive = Drive::new();
+        let drive = Drive::new();
         drive
             .recorder
             .record(RuntimeStage::MainFrame, Duration::from_millis(5));
