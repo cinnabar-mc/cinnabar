@@ -30,7 +30,7 @@ jobs:
     outputs:
       published: ${{ steps.published.outputs.published }}
     env:
-      # As in Package, so the build keeps the account ownership check.
+      # As in Package, so the build's account ownership check matches the nightly's.
       CINNABAR_MSA_CLIENT_ID: ${{ vars.CINNABAR_MSA_CLIENT_ID }}
       CARGO_BUILD_BUILD_DIR: "{workspace-root}/target"
       CARGO_INCREMENTAL: "0"
@@ -73,7 +73,6 @@ jobs:
   publish:
     name: Publish
     needs: build
-    if: needs.build.outputs.published != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -82,13 +81,18 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/download-artifact@v7
+        if: needs.build.outputs.published != 'true'
         with:
           name: dev-build
-      - name: Publish the build and drop old ones
+      - name: Publish the build
+        if: needs.build.outputs.published != 'true'
         run: |
           gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --prerelease --latest=false --target "$GITHUB_SHA" \
             --title 'Development builds' \
             --notes 'Linux clients with the developer-control endpoint, for automated testing. Not for playing: download the latest release instead. Each file is named by its commit; only the 20 newest stay.'
           gh release upload "$TAG" "$ASSET" --clobber
-          gh release view "$TAG" --json assets --jq '.assets | sort_by(.createdAt) | reverse | .[20:][].name' |
-            while IFS= read -r old; do gh release delete-asset "$TAG" "$old" --yes; done
+      # Runs even when the build was already there, so a rerun finishes a cleanup that failed.
+      - name: Drop old builds
+        run: |
+          gh release view "$TAG" --json assets --jq '.assets | sort_by(.createdAt) | reverse | .[20:][].name' > "$RUNNER_TEMP/old-builds"
+          while IFS= read -r old; do gh release delete-asset "$TAG" "$old" --yes; done < "$RUNNER_TEMP/old-builds"
