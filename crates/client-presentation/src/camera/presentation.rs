@@ -383,7 +383,6 @@ pub fn apply_camera_presentation(
     mut server: ResMut<ServerCameraView>,
     mut cameras: Query<(&mut Transform, Option<&mut bevy::prelude::Projection>), With<FlyCamera>>,
 ) {
-    server.observe_session(session_generation);
     let Ok((mut transform, projection)) = cameras.single_mut() else {
         return;
     };
@@ -478,6 +477,7 @@ pub fn apply_camera_presentation(
 mod tests {
     use bevy::prelude::{App, Entity, Projection, Update};
     use protocol::{CameraEvent, CameraInstructionEvent, CameraSetInstruction};
+    use session_scope::SessionScopeExt;
 
     use super::*;
     use crate::{camera::hurt::LocalHurtEvent, server_camera::ServerCameraInstructions};
@@ -548,7 +548,7 @@ mod tests {
             .init_resource::<LocalViewPose>()
             .init_resource::<FirstPersonHandMotion>()
             .init_resource::<VisionEffects>()
-            .init_resource::<ServerCameraView>()
+            .init_session_resource::<ServerCameraView>()
             .init_resource::<crate::environment::WorldClock>()
             .add_systems(Update, present_camera);
         app.world_mut()
@@ -603,7 +603,7 @@ mod tests {
                 ),
             }],
         );
-        app.insert_resource(instructions);
+        app.insert_session_resource(instructions);
         app.update();
         app
     }
@@ -618,6 +618,7 @@ mod tests {
                 .is_some()
         );
 
+        drop(session_scope::end_session(app.world_mut()));
         bind_camera_session(&mut app, 2);
         app.update();
         assert!(
@@ -762,8 +763,8 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn server_set_instruction_overrides_the_camera_pose() {
+    /// Presents one session's free camera after its server set the pose.
+    fn camera_app_with_server_pose() -> App {
         let mut app = camera_app();
         let mut instructions = ServerCameraInstructions::default();
         instructions.admit(
@@ -799,8 +800,38 @@ mod tests {
                 },
             ],
         );
-        app.insert_resource(instructions);
+        app.insert_session_resource(instructions);
         app.update();
+        app
+    }
+
+    /// StartGame moves the clock, so until then the ended session's generation still matches.
+    #[test]
+    fn an_ended_sessions_camera_is_neither_kept_nor_replayed() {
+        let mut app = camera_app_with_server_pose();
+        assert!(
+            app.world()
+                .resource::<ServerCameraView>()
+                .controls_view_pose()
+        );
+        drop(session_scope::end_session(app.world_mut()));
+
+        // The rig places the camera afresh each frame, before the server's pose applies.
+        let rig = Transform::from_xyz(1.0, 2.0, 3.0);
+        let mut cameras = app
+            .world_mut()
+            .query_filtered::<&mut Transform, With<FlyCamera>>();
+        *cameras.single_mut(app.world_mut()).expect("one camera") = rig;
+        app.update();
+        assert_eq!(camera_transform(&mut app), rig);
+        let view = app.world().resource::<ServerCameraView>();
+        assert!(!view.controls_view_pose());
+        assert_eq!(view.last_sequence(), 0);
+    }
+
+    #[test]
+    fn server_set_instruction_overrides_the_camera_pose() {
+        let mut app = camera_app_with_server_pose();
         assert_eq!(
             camera_transform(&mut app).translation,
             Vec3::new(10.0, 20.0, 30.0)

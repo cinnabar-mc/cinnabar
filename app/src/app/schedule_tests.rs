@@ -8,13 +8,97 @@ mod timing;
 
 /// The client's own frame registrations, as `run` makes them.
 fn production_frame_app() -> App {
+    let mut app = frame_app_without_late_ends();
+    session::configure_finish_system(&mut app);
+    app
+}
+
+/// The frame before the systems that end a session after its network drain are added.
+fn frame_app_without_late_ends() -> App {
     let mut app = App::new();
     configure_client_frame_schedule(&mut app);
     app.add_plugins(FlyCameraPlugin::default());
     configure_client_production_frame_systems(&mut app);
     configure_client_runtime_frame_systems(&mut app);
-    session::configure_finish_system(&mut app);
     app
+}
+
+/// The session resources `system` could write.
+fn session_writes<M>(
+    world: &mut bevy::prelude::World,
+    system: impl bevy::prelude::IntoSystem<(), (), M>,
+) -> Vec<bevy::ecs::component::ComponentId> {
+    use bevy::{
+        ecs::system::SystemAccess,
+        prelude::{IntoSystem, System},
+    };
+    let mut system = IntoSystem::into_system(system);
+    let SystemAccess::Shared(access) = system.initialize(world) else {
+        panic!("a system that ends a session borrows it");
+    };
+    let mut writes = session_scope::registered_component_ids(world);
+    writes.retain(|id| access.combined_access().has_write(*id));
+    writes
+}
+
+/// The restart is deferred, so it would erase what an ending system wrote for the next session.
+/// The browser's ending systems share `SessionWorld` and add only its transport and app exit.
+#[test]
+fn no_system_that_ends_a_session_writes_a_session_resource() {
+    use crate::{
+        block_entities::BlockEntityRuntime, game_session::SessionWorld, particles::ParticleInbox,
+    };
+    use bevy::prelude::ResMut;
+    use client_presentation::{camera::ServerCameraView, server_camera::ServerCameraInstructions};
+
+    fn writes_the_camera(_: SessionWorld, _: ResMut<ServerCameraView>) {}
+
+    let mut app = production_frame_app();
+    crate::particles::configure_particles(&mut app);
+    app.insert_session_resource(BlockEntityRuntime::new());
+    let world = app.world_mut();
+    let registered = session_scope::registered_component_ids(world);
+    for id in [
+        world.component_id::<BlockEntityRuntime>(),
+        world.component_id::<ParticleInbox>(),
+        world.component_id::<ServerCameraInstructions>(),
+        world.component_id::<ServerCameraView>(),
+    ] {
+        assert!(registered.contains(&id.expect("the frame installs it")));
+    }
+
+    assert!(session_writes(world, drive_session).is_empty());
+    assert!(session_writes(world, follow_server_transfer).is_empty());
+    assert!(session_writes(world, recover_session_failure).is_empty());
+    let camera = world.component_id::<ServerCameraView>().unwrap();
+    assert_eq!(session_writes(world, writes_the_camera), [camera]);
+}
+
+/// A late end can wait for the frame's last flush; a sync point for it would cost every frame.
+#[test]
+fn late_session_ends_add_no_sync_point() {
+    use bevy::{ecs::schedule::ApplyDeferred, prelude::System};
+    let sync_points = |late_ends: bool| {
+        let mut app = frame_app_without_late_ends();
+        crate::particles::configure_particles(&mut app);
+        app.add_plugins(crate::shader_pack_inputs::ShaderPackInputsPlugin);
+        if late_ends {
+            session::configure_finish_system(&mut app);
+        }
+        app.world_mut().schedule_scope(Update, |world, schedule| {
+            schedule.initialize(world).unwrap();
+            schedule
+                .systems()
+                .unwrap()
+                .filter(|(_, system)| {
+                    system.system_type() == std::any::TypeId::of::<ApplyDeferred>()
+                })
+                .count()
+        })
+    };
+    let without = sync_points(false);
+    assert!(without > 0, "earlier systems defer");
+    assert_eq!(sync_points(true), without);
 }
 
 #[test]
