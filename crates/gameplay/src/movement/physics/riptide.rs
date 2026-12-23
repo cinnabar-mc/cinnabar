@@ -15,6 +15,15 @@ impl LocalPhysicsController {
                 .is_some_and(|launch| launch > tick)
     }
 
+    /// Whether the next tick may spin, and so needs the mobs around the player.
+    pub fn may_spin(&self) -> bool {
+        self.riptide_pending.is_some()
+            || self
+                .state
+                .as_ref()
+                .is_some_and(|state| state.spin_attack_ticks.is_some())
+    }
+
     /// Ends the spin of a predicted launch whose unsent release a snap
     /// cancelled; neither the launch nor its start action reached the server.
     pub(in crate::movement) fn end_cancelled_launch_spin(&mut self) {

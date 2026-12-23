@@ -11,6 +11,7 @@ use launcher::menu::settings_options::{
         SETTINGS_FILE,
         writer::{RETRY_DELAY, Writer},
     },
+    video_presets::DetectedHardware,
 };
 use {crate::menu::MenuRuntime, client_state::RuntimeSettings};
 
@@ -22,12 +23,30 @@ impl MenuRuntime {
         }
     }
 
+    /// Refreshes the unsaved world resolution and returns the percentage now in effect, which a
+    /// saved choice or session override still decides.
+    pub(crate) fn sync_render_resolution_default(&mut self, percent: u8) -> u8 {
+        let options = Arc::make_mut(&mut self.settings_options);
+        options.set_render_resolution_default(Some(percent));
+        options.value(SettingId::RenderResolution) as u8
+    }
+
+    /// The unsaved world resolution last taken from the device and window.
+    pub(crate) fn render_resolution_default(&self) -> Option<u8> {
+        self.settings_options.render_resolution_default()
+    }
+
     /// Shares the renderer's sample-count intersection with the Video slider and settings handoff.
     pub fn sync_anti_aliasing_support(&mut self, support: ui::AntiAliasingSupport) {
         if self.settings_options.anti_aliasing_support() != support {
             Arc::make_mut(&mut self.settings_options).set_anti_aliasing_support(support);
             self.settings_apply = true;
         }
+    }
+
+    /// Sizes the video presets for the selected device; no current setting changes.
+    pub fn sync_detected_hardware(&mut self, hardware: DetectedHardware) {
+        Arc::make_mut(&mut self.settings_options).set_detected_hardware(hardware);
     }
 
     /// Persists slot equipment without republishing unrelated video/input preferences.

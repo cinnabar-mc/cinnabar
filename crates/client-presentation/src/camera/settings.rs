@@ -33,6 +33,7 @@ pub struct CameraSettingsAuthority {
     death_rotation: Option<Quat>,
     feel: CameraFeelSettings,
     game_sensitivity: super::look::GameSensitivity,
+    gamepad_game_sensitivity: super::look::GameSensitivity,
     rig: Option<CameraRig>,
     /// A developer-scripted camera is rendering the scene from outside the body.
     scripted_view: bool,
@@ -103,7 +104,6 @@ pub struct CameraFeelSettings {
     pub show_custom_item_models: bool,
     /// Whether other players' catalog cosmetics and their effects are drawn.
     pub show_other_player_cosmetics: bool,
-    pub gamepad_look_sensitivity: f32,
     pub touch_look_sensitivity: f32,
 }
 
@@ -127,7 +127,6 @@ impl CameraFeelSettings {
             java_animations: settings.video.java_animations,
             show_custom_item_models: settings.video.show_custom_item_models,
             show_other_player_cosmetics: settings.video.show_other_player_cosmetics,
-            gamepad_look_sensitivity: settings.controls.gamepad_look_sensitivity,
             touch_look_sensitivity: settings.controls.touch_look_sensitivity,
         }
     }
@@ -152,6 +151,7 @@ impl Default for CameraSettingsAuthority {
             death_rotation: None,
             feel: CameraFeelSettings::from_settings(&settings),
             game_sensitivity: Default::default(),
+            gamepad_game_sensitivity: Default::default(),
             rig: None,
             scripted_view: false,
             view_scale: [1.0, 1.0],
@@ -221,6 +221,8 @@ impl CameraSettingsAuthority {
         self.feel = CameraFeelSettings::from_settings(settings);
         self.game_sensitivity
             .set_sensitivity(settings.controls.mouse_sensitivity);
+        self.gamepad_game_sensitivity
+            .set_sensitivity(settings.controls.gamepad_look_sensitivity);
         Ok(())
     }
 
@@ -409,9 +411,15 @@ impl CameraSettingsAuthority {
     }
 
     #[must_use]
-    /// Vanilla's game sensitivity as left by every accepted sensitivity change.
+    /// Vanilla's mouse game sensitivity as left by every accepted sensitivity change.
     pub const fn game_sensitivity(&self) -> f32 {
         self.game_sensitivity.value()
+    }
+
+    #[must_use]
+    /// Vanilla's controller game sensitivity, which it keeps apart from the mouse's.
+    pub const fn gamepad_game_sensitivity(&self) -> f32 {
+        self.gamepad_game_sensitivity.value()
     }
 
     /// Sets a frame-local presented heading offset without mutating player look.

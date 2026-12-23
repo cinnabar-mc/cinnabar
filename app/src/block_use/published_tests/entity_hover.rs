@@ -226,12 +226,14 @@ fn entity_hover_follows_attack_swing_before_movement() {
                 .is_some_and(|tx| tx.actor_use().is_some())
         })
         .unwrap();
-    let swing = packets
+    let swings: Vec<_> = packets
         .iter()
-        .position(|packet| {
+        .enumerate()
+        .filter(|(_, packet)| {
             packet.kind() == protocol::swing_arm_packet(42, protocol::SwingSource::Attack).kind()
         })
-        .unwrap();
+        .map(|(index, _)| index)
+        .collect();
     let hover = packets
         .iter()
         .position(|packet| entity_hover(packet).is_some())
@@ -240,7 +242,8 @@ fn entity_hover_follows_attack_swing_before_movement() {
         .iter()
         .position(|packet| protocol::player_auth_input_trace_sample(packet).is_some())
         .unwrap();
-    assert!(attack < swing && swing < hover && hover < movement);
+    assert_eq!(swings, [attack - 1, attack + 1]);
+    assert!(attack + 1 < hover && hover < movement);
     assert_eq!(entity_hover(&packets[hover]), Some((99, Some(point))));
     assert_eq!(
         protocol::test_support::transactions::observe_transaction(&packets[attack])

@@ -128,7 +128,7 @@ impl ItemStateStore {
         // Category generations prevent a previous registry timer from blocking new definitions.
         static NEXT_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let generation = NEXT_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let mut categories = BTreeMap::<Box<str>, u16>::new();
+        let mut categories = BTreeMap::<Arc<str>, UseCooldownCategory>::new();
         let mut profiles = BTreeMap::new();
         for entry in self.registry.values() {
             let mut profile = self.assets.as_ref().map_or_else(
@@ -180,8 +180,13 @@ impl ItemStateStore {
                 } => {
                     let next =
                         u16::try_from(categories.len()).expect("registry bounds category count");
-                    let index = *categories.entry(cooldown.category.clone()).or_insert(next);
-                    Some(UseCooldownCategory { generation, index })
+                    let category = categories
+                        .entry(protocol::cooldown_category(&cooldown.category))
+                        .or_insert(UseCooldownCategory {
+                            generation,
+                            index: next,
+                        });
+                    Some(*category)
                 }
                 _ => None,
             };
@@ -202,6 +207,12 @@ impl ItemStateStore {
             })
             .collect();
         self.use_profiles = profiles;
+        self.use_categories = categories;
+    }
+
+    /// Resolves a category named by [`protocol::cooldown_category`] that a registered item uses.
+    pub(crate) fn use_cooldown_category(&self, name: &str) -> Option<UseCooldownCategory> {
+        self.use_categories.get(name).copied()
     }
 
     /// Reads the selected hand's numerical admission; an explicit local zero means empty.

@@ -206,3 +206,56 @@ fn held_dials_draw_the_packs_strip_frame_in_both_views() {
     assert_ne!(shown[0], shown[1], "the needle moves between frames");
     assert_eq!(shown[0], shown[2]);
 }
+
+/// A new session sprite reuses its predecessor's mesh id, so a full catalog must drop the old
+/// mesh rather than draw it with the new artwork.
+#[test]
+fn a_refused_session_sprite_never_draws_its_predecessors_mesh() {
+    let (mut runtime, body, mut item) = block_fixture();
+    item.identifier = Arc::from("fixture:gem");
+    item.kind = HeldKind::Other;
+    let mut hand = render_model::ActorRigFrameBuilder::new([]).unwrap();
+    let mut scene = render_scene::ActorRenderScene::default();
+    // Installs a square sprite, registers its held mesh, and returns the mesh and its draw.
+    let mut hold = |side: u32, hand: &mut render_model::ActorRigFrameBuilder| {
+        install_session_icons(
+            &mut runtime,
+            SessionIcons {
+                icons: vec![SessionIcon {
+                    identifier: Arc::clone(&item.identifier),
+                    metadata: 0,
+                    width: side,
+                    height: side,
+                    rgba8: vec![255; (side * side * 4) as usize].into(),
+                }],
+                ..Default::default()
+            },
+        );
+        let draw = runtime
+            .first_person_item(&body, &item, ItemAnimationState::default())
+            .unwrap()
+            .presentation
+            .submission;
+        let meshes = runtime.take_pending_geometries();
+        assert_eq!(meshes.len(), 1);
+        let mesh = meshes[0].clone();
+        crate::actor_publication::geometry::register_geometries(hand, &mut scene, meshes, None);
+        assert_eq!(scene.geometry(mesh.id), Some(&mesh));
+        (mesh, draw)
+    };
+
+    let (old, draw) = hold(1, &mut hand);
+    assert!(hand.can_draw_submission(&draw));
+    hand.set_vertex_budget(hand.geometry_vertices().len());
+
+    let (new, draw) = hold(2, &mut hand);
+    assert_eq!(new.id, old.id);
+    assert!(new.vertices.len() > old.vertices.len());
+    assert!(!hand.contains_geometry(old.id));
+    assert!(!hand.can_draw_submission(&draw));
+    assert!(hand.build(0.0, None, [draw]).instances.is_empty());
+
+    let (fitting, draw) = hold(1, &mut hand);
+    assert_eq!(hand.geometry(old.id), Some(&fitting));
+    assert_eq!(hand.build(0.0, None, [draw]).instances.len(), 1);
+}

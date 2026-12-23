@@ -329,18 +329,23 @@ fn saved_schema_snapshot_keeps_active_setting_and_binding_keys() {
     let stored: serde_json::Value = serde_json::from_slice(fixture).unwrap();
     let options = SettingsOptions::decode(fixture).unwrap();
     let encoded = serde_json::to_value(&options).unwrap();
+    let mut expected: Vec<_> = stored["values"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .filter(|name| !RETIRED.contains(name))
+        .collect();
+    // Loading an older file also saves the resolution its player already had.
+    expected.push(SettingId::RenderResolution.name());
+    expected.sort_unstable();
     assert_eq!(
         encoded["values"]
             .as_object()
             .unwrap()
             .keys()
             .collect::<Vec<_>>(),
-        stored["values"]
-            .as_object()
-            .unwrap()
-            .keys()
-            .filter(|name| !RETIRED.contains(&name.as_str()))
-            .collect::<Vec<_>>()
+        expected
     );
     assert_eq!(encoded["keys"], stored["keys"]);
     for retired in RETIRED {

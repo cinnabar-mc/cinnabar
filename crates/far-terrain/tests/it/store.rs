@@ -17,16 +17,16 @@ fn resent_column_replaces_only_when_content_differs() {
     assert_eq!(store.len(), 1);
 }
 
-/// Light solved after a column was first summarised is kept without rebuilding its tiles.
+/// Light solved after a column was first summarised is drawn, so its tiles are rebuilt.
 #[test]
-fn relit_columns_are_stored_but_not_reported_as_changed() {
+fn relit_columns_are_reported_as_changed() {
     let mut store = SummaryStore::new(usize::MAX);
     let pos = ColumnPos::new(3, -4);
     store.admit(pos, &hilly());
     store.take_changed();
     let relit = edited(&hilly(), |span| span.light = SpanLight::new(4, 14));
-    assert_eq!(store.admit(pos, &relit), Admission::Unchanged);
-    assert!(store.take_changed().is_empty());
+    assert_eq!(store.admit(pos, &relit), Admission::Replaced);
+    assert_eq!(store.take_changed(), vec![pos]);
     assert_eq!(store.summary(pos), Some(Ok(relit)));
 }
 

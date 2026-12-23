@@ -95,7 +95,7 @@ pub(crate) fn advance_local_physics(
     let raw_movement = input.raw_movement();
     let analogue_movement = input.analogue_movement();
     let (bevy_yaw, bevy_pitch, _) = view.rotation().to_euler(EulerRot::YXZ);
-    let yaw = gameplay::movement::wire_yaw(180.0 - bevy_yaw.to_degrees());
+    let yaw = sim::wrap_degrees(180.0 - bevy_yaw.to_degrees());
     let facts = gameplay::movement::local_facts::read(
         player.as_deref().map(|player| &**player),
         &client_interaction::movement::world_view::GameplayWorldView(stream),
@@ -145,6 +145,8 @@ pub(crate) fn advance_local_physics(
         jump: input.phase(Action::Jump),
         sprint: input.phase(Action::Sprint),
         sneak: input.phase(Action::Sneak),
+        fly_up_slow: input.phase(Action::FlyUpSlow),
+        fly_down_slow: input.phase(Action::FlyDownSlow),
         toggle_sprint: gameplay.toggle_sprint,
         always_sprint: gameplay.always_sprint && input_mode != PlayerInputMode::GamePad,
         toggle_sneak: gameplay.toggle_sneak,
@@ -179,6 +181,8 @@ pub(crate) fn advance_local_physics(
         frame.jump = Default::default();
         frame.sprint = Default::default();
         frame.sneak = Default::default();
+        frame.fly_up_slow = Default::default();
+        frame.fly_down_slow = Default::default();
         frame.always_sprint = false;
         frame.toggle_sprint = false;
         frame.toggle_sneak = false;
@@ -231,6 +235,8 @@ pub(crate) fn advance_local_physics(
             return;
         };
         world
+    } else if physics.may_spin() {
+        world.with_mobs(super::mob_boxes(stream))
     } else {
         world
     };
@@ -351,7 +357,7 @@ mod tests {
         let position = [0.5, 2.620_01, 0.5];
         let mut physics = super::LocalPhysicsController::default();
         physics.reanchor_network_position(position, 100, true);
-        assert!(physics.start_server_movement_lerp(position, true, &Air));
+        assert!(physics.start_server_movement_lerp(position, true, Default::default(), &Air));
         physics.set_server_movement_lerp_rotation([90.0, 30.0]);
         let frame = physics.advance(
             simulation_clock::TICK_DURATION,

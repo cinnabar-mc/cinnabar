@@ -20,6 +20,16 @@ mod session_palette;
 mod sleeping;
 mod tags;
 
+/// Custom blocks use a solid material whatever their collision box.
+const CUSTOM_BLOCK_FLOW: sim::FlowBlockFacts = sim::FlowBlockFacts {
+    blocks_motion: true,
+    is_solid: true,
+    blocked_faces: 0,
+    allowed_faces: 0x3f,
+    stairs: false,
+    liquid_depth: None,
+};
+
 /// Interaction facts shared by both runtime identity spaces.
 #[derive(Debug, Clone)]
 struct InteractionBlock {
@@ -281,6 +291,12 @@ impl PhysicsCollisionRegistries {
                 (&mut hashed, record.network_hash),
             ] {
                 registry.set_compiled_selection(id, shapes);
+                if record
+                    .traits
+                    .contains(assets::registry::BlockTraits::ONE_WAY_COLLIDABLE)
+                {
+                    registry.set_one_way(id);
+                }
                 if let Some(flow) = shapes.flow {
                     registry.set_flow_facts(
                         id,
@@ -289,6 +305,7 @@ impl PhysicsCollisionRegistries {
                             is_solid: flow.is_solid,
                             blocked_faces: flow.blocked_faces,
                             allowed_faces: flow.allowed_faces,
+                            stairs: flow.stairs,
                             liquid_depth: flow.liquid_depth,
                         },
                     );
@@ -439,6 +456,7 @@ impl PhysicsCollisionRegistries {
                 self.sequential
                     .register_with_friction(next, boxes, custom_block_friction(&effective))
                     .ok()?;
+                self.sequential.set_flow_facts(next, CUSTOM_BLOCK_FLOW);
                 apply_selection(
                     &mut self.sequential,
                     next,
@@ -476,6 +494,7 @@ impl PhysicsCollisionRegistries {
                     .register_with_friction(state.hash, boxes, custom_block_friction(&effective))
                     .is_ok()
                 {
+                    self.hashed.set_flow_facts(state.hash, CUSTOM_BLOCK_FLOW);
                     Arc::make_mut(&mut self.hashed_interaction_blocks).insert(
                         state.hash,
                         InteractionBlock {

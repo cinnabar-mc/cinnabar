@@ -23,6 +23,7 @@ pub struct MenuInputContext<'w, 's> {
     pub(super) touch_cursor: Local<'s, MessageCursor<TouchInput>>,
     pub(super) focus: Option<ResMut<'w, client_state::CursorFocus>>,
     pub(super) driven: Option<Res<'w, client_state::DrivenInput>>,
+    pub(super) owner: Option<Res<'w, crate::ui_resources::FrameInputOwner>>,
 }
 
 /// Tracks modifiers and native input without consuming menu navigation's messages.

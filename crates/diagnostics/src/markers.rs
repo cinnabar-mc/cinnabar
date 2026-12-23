@@ -8,7 +8,6 @@ pub const ACCEPTANCE_CORE_SHA256: &str = "CINNABAR_ACCEPTANCE_CORE_SHA256";
 pub const ACCEPTANCE_ENDPOINT: &str = "CINNABAR_ACCEPTANCE_ENDPOINT";
 pub const ACCEPTANCE_RUN_ID: &str = "CINNABAR_ACCEPTANCE_RUN_ID";
 pub const ACCEPTANCE_RUNTIME_METADATA: &str = "CINNABAR_ACCEPTANCE_RUNTIME_METADATA";
-pub const ANCHOR_PROBE: &str = "CINNABAR_ANCHOR_PROBE";
 pub const AUDIO_WIRE_EVIDENCE: &str = "CINNABAR_AUDIO_WIRE_EVIDENCE";
 pub const BUILD_COMMIT: &str = "CINNABAR_BUILD_COMMIT";
 pub const CAMERA_COMMITTED: &str = "CINNABAR_CAMERA_COMMITTED";
@@ -70,7 +69,6 @@ pub enum MarkerContract {
 #[cfg(test)]
 pub const EXPECTATIONS: &[(&str, MarkerContract)] = &[
     (ACCEPTANCE_RUNTIME_METADATA, MarkerContract::ParsedEvidence),
-    (ANCHOR_PROBE, MarkerContract::EnvironmentVariable),
     (
         assets::carriers::startup::markers::ASSETS,
         MarkerContract::EnvironmentVariable,

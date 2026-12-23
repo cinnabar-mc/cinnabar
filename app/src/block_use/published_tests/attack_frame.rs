@@ -164,7 +164,6 @@ fn attack_frame_distinct_squared_distances_keep_the_nearer_actor_when_roots_tie(
             gameplay::melee::pick_actor_by(
                 std::iter::once(authority.actor(id).unwrap()),
                 |actor| authority.pick_hit_boxes(actor),
-                None,
                 ray.origin().to_array(),
                 ray.direction().to_array(),
                 gameplay::mining::survival_reach(protocol::PlayerInputMode::Mouse),
@@ -176,7 +175,6 @@ fn attack_frame_distinct_squared_distances_keep_the_nearer_actor_when_roots_tie(
         let expected = gameplay::melee::pick_actor_by(
             authority.remote_actors(),
             |actor| authority.pick_hit_boxes(actor),
-            None,
             ray.origin().to_array(),
             ray.direction().to_array(),
             5.0,

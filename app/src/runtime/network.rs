@@ -177,7 +177,9 @@ pub(crate) use actor_test_support::{actor_render_source, update_actor_render_sce
 
 mod actor_geometry_budget;
 mod actor_publication;
-pub(crate) use actor_geometry_budget::{initialize_actor_geometry_budget, install_actor_scene};
+pub(crate) use actor_geometry_budget::{
+    initialize_actor_geometry_budget, install_actor_scene, install_hand_rig,
+};
 #[cfg(test)]
 pub(crate) use actor_publication::custom_emotes::fixture as actor_publication_test_world;
 mod block_overlay;

@@ -98,7 +98,6 @@ pub(super) fn picked_point(world: &World) -> [f32; 3] {
     gameplay::melee::pick_actor_by(
         authority.remote_actors(),
         |actor| authority.pick_hit_boxes(actor),
-        None,
         ray.origin().to_array(),
         ray.direction().to_array(),
         3.0,

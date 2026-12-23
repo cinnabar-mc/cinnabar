@@ -2,7 +2,7 @@
 
 use bevy::{prelude::Resource, render::render_resource::WgpuLimits};
 use far_terrain::{
-    COLUMN_SIDE, ColumnPos, NearMask, TileKey, TileMesh,
+    COLUMN_SIDE, ColumnPos, NearMask, PackedQuad, TileKey, TileMesh,
     config::{LEVEL_COUNT, TILE_CELLS},
 };
 use render_api::HardwareTier;
@@ -12,7 +12,7 @@ use std::{
 };
 
 /// GPU bytes of one packed quad.
-pub const QUAD_BYTES: u64 = 8;
+pub const QUAD_BYTES: u64 = size_of::<PackedQuad>() as u64;
 /// GPU bytes of one tile's record.
 pub const TILE_RECORD_BYTES: u64 = 16;
 /// GPU bytes of one tile's RGBA8 colour layer.

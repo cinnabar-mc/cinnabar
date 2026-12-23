@@ -41,6 +41,17 @@ pub enum LocalPlayerFrameError {
     PoseGenerationExhausted,
 }
 
+/// The ray picks follow: the look vector of the angles the client reports, not the exact
+/// camera orientation.
+fn aim_direction(rotation: Quat) -> Vec3 {
+    let (yaw, pitch, _) = rotation.to_euler(EulerRot::YXZ);
+    let direction = sim::view_direction(
+        -pitch.to_degrees(),
+        sim::wrap_degrees(180.0 - yaw.to_degrees()),
+    );
+    Vec3::new(direction.x as f32, direction.y as f32, direction.z as f32)
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct LocalPlayerFrameSample {
     pub session_generation: SessionGeneration,
@@ -177,7 +188,7 @@ impl LocalPlayerFrameCarrier {
             eye: sample.eye,
             feet: sample.feet,
             rotation,
-            direction: (rotation * Vec3::NEG_Z).normalize_or_zero(),
+            direction: aim_direction(rotation),
         };
         self.pose_generation = pose_generation;
         self.snapshot = Some(snapshot);
@@ -438,6 +449,7 @@ pub struct FrozenInteractionOrigin {
     world_collision_identity: WorldCollisionIdentity,
     origin: Vec3,
     direction: Vec3,
+    freeform: bool,
 }
 
 impl FrozenInteractionOrigin {
@@ -485,6 +497,12 @@ impl FrozenInteractionOrigin {
     pub const fn direction(&self) -> Vec3 {
         self.direction
     }
+
+    /// Whether a finger aims this ray instead of the crosshair.
+    #[must_use]
+    pub const fn freeform(&self) -> bool {
+        self.freeform
+    }
 }
 
 /// Frame-frozen interaction/outbound ray. Absence is authoritative after a
@@ -504,6 +522,14 @@ impl InteractionOriginSnapshot {
         }
     }
 
+    /// Aims the frozen interaction along a finger instead of the crosshair.
+    pub fn aim_freeform(&mut self, direction: Vec3) {
+        self.assist_direction(direction);
+        if let Some(ray) = self.0.as_mut() {
+            ray.freeform = true;
+        }
+    }
+
     pub fn publish_from_local_player_frame(&mut self, carrier: &LocalPlayerFrameCarrier) {
         self.0 = carrier.snapshot().map(|frame| FrozenInteractionOrigin {
             session_generation: frame.session_generation(),
@@ -515,6 +541,7 @@ impl InteractionOriginSnapshot {
             world_collision_identity: frame.world_collision_identity().clone(),
             origin: frame.eye(),
             direction: frame.direction(),
+            freeform: false,
         });
     }
 
@@ -917,5 +944,55 @@ mod sleeping_tests {
             forward.abs_diff_eq(Vec3::X, 1e-5),
             "west-facing bed looks east: {forward}"
         );
+    }
+}
+
+#[cfg(test)]
+mod aim_tests {
+    use super::*;
+
+    fn aim(rotation: Quat) -> Vec3 {
+        let mut carrier = LocalPlayerFrameCarrier::default();
+        carrier
+            .publish(LocalPlayerFrameSample {
+                session_generation: SessionGeneration::new(1),
+                actor_session_id: 1,
+                fifo_sequence: FifoSequence::new(1),
+                physics_tick: PhysicsTick::new(1),
+                perspective: PerspectiveMode::FirstPerson,
+                world_collision_identity: sim::CollisionQuery::synthetic(()).identity,
+                pose: Transform::default(),
+                eye: Vec3::ZERO,
+                feet: Vec3::ZERO,
+                rotation,
+            })
+            .unwrap();
+        carrier.snapshot().unwrap().direction()
+    }
+
+    #[test]
+    fn picks_follow_the_quantized_look_vector_of_the_reported_angles() {
+        // Sent rotation and the look angles vanilla resolves from it, both (pitch, yaw).
+        let (sent, resolved) = ([20.438_202_f32, 0.798_873_9_f32], [20.435_22, 0.796_501_16]);
+        let direction = aim(Quat::from_euler(
+            EulerRot::YXZ,
+            (180.0 - sent[1]).to_radians(),
+            -sent[0].to_radians(),
+            0.0,
+        ));
+        let pitch = -direction
+            .y
+            .atan2(direction.x.hypot(direction.z))
+            .to_degrees();
+        let yaw = (-direction.x).atan2(direction.z).to_degrees();
+        assert!((pitch - resolved[0]).abs() < 1e-4, "{pitch}");
+        assert!((yaw - resolved[1]).abs() < 1e-4, "{yaw}");
+    }
+
+    /// An unnormalized pose aims where its published rotation points.
+    #[test]
+    fn picks_ignore_the_length_of_the_rotation() {
+        let rotation = Quat::from_euler(EulerRot::YXZ, 0.5, -0.4, 0.0);
+        assert!(aim(rotation * 1.5).abs_diff_eq(aim(rotation), 1e-5));
     }
 }

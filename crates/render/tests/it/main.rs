@@ -62,6 +62,7 @@ mod dragon_death_rays;
 mod end_rod_snapshot;
 mod end_sky;
 mod entity_shadow;
+mod far_terrain_quads;
 mod gpu_culling;
 mod hand_lighting;
 mod hollow_container_snapshot;

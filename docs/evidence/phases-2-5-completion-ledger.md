@@ -195,7 +195,10 @@ performance qualification remain incomplete. Coarsening keeps overlapping fallba
 until their replacement covers all known columns; near masks also track the outer view
 distance. Regressions cover partial solid/empty coarsening and horizon changes. Tile-level
 and near/far handovers fade over 300 ms with both drawers retained and depth-ranked; tests
-cover per-sample coverage, lifetimes and admission. Far Terrain and
+cover per-sample coverage, lifetimes and admission. Far tiles mesh every stored span under
+its stored light, with edges toward unexplored columns left open; the mesh, seam and shader
+decoding tests are written but unrun, and rendered captures and hardware budgets are still
+required. Far Terrain and
 Full-Detail Distance are restored in Video settings with Off as the default and retired saved
 keys ignored. Owner-approved rendered comparisons of the transitions and matched on/off
 hardware profiles at 32+ chunks are still required. No phase or

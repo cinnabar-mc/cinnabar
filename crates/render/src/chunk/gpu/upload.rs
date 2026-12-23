@@ -15,6 +15,7 @@ mod liquid_tests;
 mod model_draw_bases;
 pub(in crate::chunk) mod model_validation;
 mod publication_removals;
+use super::arena::UploadView;
 use arena_writes::ArenaWrites;
 #[cfg(test)]
 pub(in crate::chunk) use lighting::packed_lighting_records;
@@ -121,15 +122,17 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
         .map(|candidate| candidate.entity)
         .collect::<Vec<_>>();
     fairness.last_tint_identity = Some(active_tint_identity);
-    let camera_position = views
+    let view = views
         .iter()
         .next()
-        .map(|view| view.world_from_view.translation())
-        .unwrap_or(Vec3::ZERO);
+        .map_or(UploadView::from(Vec3::ZERO), |view| {
+            let camera = &view.world_from_view;
+            UploadView::new(camera.translation(), camera.forward().as_vec3())
+        });
     let selected = plan_gpu_chunk_updates(
         candidates,
         &arena.allocations,
-        camera_position,
+        view,
         active_tint_identity,
         &fairness,
     );

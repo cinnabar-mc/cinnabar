@@ -381,10 +381,7 @@ impl ChunkStore {
             .expect("stored block-entity byte total matches its sparse map");
         let replacement_bytes = retained_bytes.saturating_add(nbt.bytes().len());
         ensure_chunk_block_entity_bytes(replacement_bytes)?;
-        let motion = nbt.report_piston(
-            replacing.and_then(|nbt| nbt.piston_motion()),
-            self.simulation_tick,
-        );
+        let motion = nbt.report_piston(replacing.map(AsRef::as_ref), self.simulation_tick);
         let actor_revision = self.reserve_actor_change(
             key.chunk(),
             replacing.map_or(&crate::ShapeActor::None, |nbt| nbt.shape_actor())

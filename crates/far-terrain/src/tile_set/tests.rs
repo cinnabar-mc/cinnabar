@@ -1,5 +1,5 @@
 use super::*;
-use crate::{MaterialId, SurfaceCell, Versioned};
+use crate::{MaterialId, Versioned};
 
 /// Ground that is nothing but its height.
 fn flat() -> ColumnSummary {
@@ -8,13 +8,7 @@ fn flat() -> ColumnSummary {
 
 /// The same ground as the mesher reads it.
 fn flat_surface() -> SurfaceColumn {
-    let mut surface = SurfaceColumn::default();
-    surface.cells_mut().fill(SurfaceCell {
-        height: 64,
-        rgb: [80; 3],
-        water_depth: 0,
-    });
-    surface
+    SurfaceColumn::flat(64, [80; 3])
 }
 
 /// A level-four tile and all of its halo, with shared flat encodings.
@@ -87,7 +81,7 @@ fn gathering_also_limits_retained_bytes() {
     assert_eq!(gather.next, 3);
 }
 
-/// Resuming a snapshot preserves exactly the grid, skirt and colour inputs of a full gather.
+/// Resuming a snapshot preserves exactly the grid, edge and colour inputs of a full gather.
 #[test]
 fn resumed_gathers_preserve_the_mesh() {
     let (key, store) = full_tile();

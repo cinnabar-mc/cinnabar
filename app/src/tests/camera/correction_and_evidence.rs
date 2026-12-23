@@ -19,10 +19,11 @@ fn frozen_local_player_frame_samples_pose_and_interaction_identity_atomically() 
     assert_eq!(frozen.pose(), &expected.pose);
     assert_eq!(frozen.eye(), expected.eye);
     assert_eq!(frozen.rotation(), expected.rotation);
+    // One step of the look vector's sine table turns the view by under 1e-4 radians.
     assert!(
         frozen
             .direction()
-            .abs_diff_eq(expected.rotation * Vec3::NEG_Z, 1.0e-6)
+            .abs_diff_eq(expected.rotation * Vec3::NEG_Z, 2.0e-4)
     );
 }
 

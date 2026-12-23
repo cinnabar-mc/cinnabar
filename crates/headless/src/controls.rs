@@ -103,7 +103,7 @@ impl Controls {
                 self.look = None;
             }
         }
-        rotation[1] = gameplay::movement::wire_yaw(rotation[1]);
+        rotation[1] = sim::wrap_degrees(rotation[1]);
         self.sequence += 1;
         let keyboard = KeyboardMouseFrame {
             keys: self.keys.keys().copied().collect(),
