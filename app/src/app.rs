@@ -202,13 +202,6 @@ pub(crate) fn configure_client_production_frame_systems(app: &mut App) {
         )
         .add_systems(
             Update,
-            crate::melee::held_break::predict_held_break
-                .run_if(bevy::prelude::resource_exists::<client_interaction::movement::PhysicsCollisionRegistries>)
-                .after(produce_block_use)
-                .before(ClientFrameSet::Physics),
-        )
-        .add_systems(
-            Update,
             advance_dials
                 .after(ClientFrameSet::Camera)
                 .before(ClientFrameSet::ActorPreparation),

@@ -151,3 +151,32 @@ fn shared_world_wiring_publishes_terrain_marker_layers() {
             .contains_resource::<render_scene::TerrainMarkerLayers>()
     );
 }
+
+/// Every host shares the world wiring, so native and browser clients both predict finished breaks,
+/// after this frame's build actions.
+#[test]
+fn shared_world_wiring_predicts_held_breaks() {
+    use bevy::prelude::{IntoScheduleConfigs, IntoSystem, System};
+    let mut app = App::new();
+    configure_client_frame_schedule(&mut app);
+    crate::game_frame::configure_world(&mut app);
+    app.add_systems(
+        Update,
+        crate::block_use::produce_block_use.before(client_state::ClientFrameSet::Physics),
+    );
+    let mut schedules = app.world_mut().remove_resource::<Schedules>().unwrap();
+    let schedule = schedules.get_mut(Update).unwrap();
+    schedule.initialize(app.world_mut()).unwrap();
+    let order: Vec<_> = schedule
+        .systems()
+        .unwrap()
+        .map(|(_, system)| system.system_type())
+        .collect();
+    let position = |system: std::any::TypeId| order.iter().position(|other| *other == system);
+    let breaks = IntoSystem::into_system(crate::melee::held_break::predict_held_break);
+    let uses = IntoSystem::into_system(crate::block_use::produce_block_use);
+    let physics = IntoSystem::into_system(crate::movement::advance_local_physics);
+    let breaks = position(breaks.system_type()).expect("the shared wiring predicts breaks");
+    assert!(position(uses.system_type()).unwrap() < breaks);
+    assert!(breaks < position(physics.system_type()).unwrap());
+}
