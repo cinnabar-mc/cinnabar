@@ -97,7 +97,7 @@ pub fn oak_keys() -> assets::material_keys::MaterialKeys {
 }
 
 /// Base keys for both an absent raster and one shipped by the server fixture.
-fn keys() -> assets::material_keys::MaterialKeys {
+pub(crate) fn keys() -> assets::material_keys::MaterialKeys {
     assets::material_keys::MaterialKeys::from_entries([(1, "oak_planks"), (2, "lucky")])
         .with_aliases([
             ("oak_planks", "textures/blocks/oak_planks"),

@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_support::carriers::{base, base_materials, chair, oak_keys};
+use crate::test_support::carriers::{base, base_materials, chair, keys, oak_keys};
 
 /// Compiles custom blocks with matching base materials and texture keys.
 fn compile(
