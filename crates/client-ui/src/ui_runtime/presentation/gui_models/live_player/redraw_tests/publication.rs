@@ -39,7 +39,6 @@ impl Session {
             assets::RuntimeIconCatalog::decode(&icons).unwrap(),
         ));
         presentation.icon_refs = Some(Box::new([]));
-        // Survival rows would build on every game tick.
         let mut player = player_state::PlayerState::new(1);
         player
             .facts

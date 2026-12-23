@@ -71,8 +71,6 @@ fn crosshair() -> Value {
 /// What publishing one frame did.
 struct Frame {
     built: bool,
-    /// Whether a game tick passed since the last frame.
-    ticked: bool,
     published: Option<UiRenderInput>,
     allocations: usize,
 }
@@ -81,8 +79,6 @@ struct Frame {
 struct Fight {
     session: Session,
     doll: bool,
-    /// Whether survival rows show, which read the game tick.
-    survival: bool,
     /// Rendered frames so far, which turn the camera.
     frames: u64,
     tick: u64,
@@ -152,7 +148,6 @@ impl Fight {
         let mut fight = Self {
             session,
             doll,
-            survival: false,
             frames: 0,
             tick,
             changed: true,
@@ -235,7 +230,6 @@ impl Fight {
         });
         Frame {
             built: session.presentation.frames_built() != before,
-            ticked: ticks != 0,
             published,
             allocations,
         }
@@ -288,8 +282,8 @@ impl Fight {
         now
     }
 
-    /// Renders at [`RENDER_HZ`] until `until` and checks that no frame builds, except on a game
-    /// tick while survival rows show, or allocates once warm. Returns the frames rendered.
+    /// Renders at [`RENDER_HZ`] until `until` and checks that no frame builds, or allocates
+    /// once warm. Returns the frames rendered.
     fn hold(&mut self, until: u64) -> usize {
         let from = self.session.now;
         let (mut held, mut moved) = (0, 0);
@@ -297,13 +291,11 @@ impl Fight {
             let frame = self.frame(now);
             let (at, doll) = (now - from, self.doll);
             assert!(
-                !frame.built || (self.survival && frame.ticked),
+                !frame.built,
                 "doll {doll}: the frame {at} ms into the hold built the HUD"
             );
-            if !frame.built {
-                moved += usize::from(frame.published.is_some());
-            }
-            if held >= WARM_FRAMES && !self.survival {
+            moved += usize::from(frame.published.is_some());
+            if held >= WARM_FRAMES {
                 assert_eq!(
                     frame.allocations, 0,
                     "doll {doll}: the frame {at} ms into the hold allocated"
@@ -350,12 +342,11 @@ fn a_fight_builds_its_hud_only_for_hits_and_wait_ends() {
     }
 }
 
-/// Health and hunger read the game tick, so only the frame that crosses one may build.
+/// Full, still survival rows must not end the held HUD on game ticks.
 #[test]
-fn survival_rows_build_a_fight_hud_on_game_ticks_alone() {
+fn steady_survival_rows_never_build_a_fight_hud_on_game_ticks() {
     for doll in [false, true] {
         let mut fight = Fight::new(doll);
-        fight.survival = true;
         let session = &mut fight.session;
         session
             .player

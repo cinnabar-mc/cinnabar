@@ -116,17 +116,23 @@ impl FrameClock {
     /// step boundary.
     #[track_caller]
     pub fn steps_since(&self, origin: u64, step: u64) -> u64 {
+        self.steps_until(origin, step, |steps| Some(steps.saturating_add(1)))
+    }
+
+    /// [`Self::steps_since`] for a caller whose use of the count stays the same until the later
+    /// count `next_change` returns for the current one, or forever when it returns none.
+    #[track_caller]
+    pub fn steps_until(
+        &self,
+        origin: u64,
+        step: u64,
+        next_change: impl FnOnce(u64) -> Option<u64>,
+    ) -> u64 {
         let step = step.max(1);
-        if self.now < origin {
-            self.holds_until(origin);
-            return 0;
+        let steps = self.now.saturating_sub(origin) / step;
+        if let Some(next) = next_change(steps) {
+            self.holds_until(origin.saturating_add(next.saturating_mul(step)));
         }
-        let steps = (self.now - origin) / step;
-        self.holds_until(
-            origin
-                .saturating_add(steps.saturating_mul(step))
-                .saturating_add(step),
-        );
         steps
     }
 
@@ -250,6 +256,18 @@ mod tests {
         assert!(clock.holds_at(109) && !clock.holds_at(110));
         let clock = FrameClock::new(100);
         assert!(!clock.before(100) && clock.holds_at(u64::MAX - 1));
+    }
+
+    #[test]
+    fn step_counts_hold_until_the_count_their_reader_names() {
+        let clock = FrameClock::new(100);
+        assert_eq!(clock.steps_until(10, 50, |_| None), 1);
+        assert!(clock.holds_at(u64::MAX - 1));
+        assert_eq!(clock.steps_until(10, 50, |steps| Some(steps + 3)), 1);
+        assert!(clock.holds_at(209) && !clock.holds_at(210));
+        let clock = FrameClock::new(5);
+        assert_eq!(clock.steps_since(10, 50), 0, "zero before the origin");
+        assert!(clock.holds_at(59) && !clock.holds_at(60));
     }
 
     #[test]

@@ -25,6 +25,9 @@ const EFFECT_ID_POISON: i32 = 19;
 const EFFECT_ID_WITHER: i32 = 20;
 const EFFECT_ID_FATAL_POISON: i32 = 25;
 
+/// Effects blink through their final 10 s (200 ticks).
+pub(super) const EFFECT_BLINK_TICKS: u64 = 200;
+
 /// Whether the shared registry admits a persistent HUD icon for this effect.
 pub const fn is_renderable_effect_id(effect_id: i32) -> bool {
     match assets::effect_descriptor(effect_id) {
@@ -63,6 +66,14 @@ impl HudEffect {
             (Some(expires), Some(now)) => Some(expires.saturating_sub(now)),
             _ => None,
         }
+    }
+
+    /// The first tick after `now` at which the effect may draw differently: each one from its
+    /// expiry blink's start to its expiry. None once expired, or when it never expires.
+    pub(super) fn next_change(&self, now: u64) -> Option<u64> {
+        let expires = self.expires_at_tick.filter(|expires| now < *expires)?;
+        let blinks = expires.saturating_sub(EFFECT_BLINK_TICKS - 1);
+        Some(blinks.max(now + 1))
     }
 }
 

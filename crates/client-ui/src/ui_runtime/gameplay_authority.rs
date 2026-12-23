@@ -73,6 +73,22 @@ impl UiRuntime {
         Some(tick.saturating_add(clock.steps_since(observed, MILLIS_PER_SERVER_TICK)))
     }
 
+    /// [`Self::estimated_server_tick_at`] for drawing only the retained effects and what they
+    /// recolor: it holds until one of them next blinks or expires.
+    pub fn effects_tick_at(
+        &self,
+        clock: &super::presentation::frame_clock::FrameClock,
+    ) -> Option<u64> {
+        let (tick, observed) = self.session.presentation_tick_anchor?;
+        let steps = clock.steps_until(observed, MILLIS_PER_SERVER_TICK, |steps| {
+            let now = tick.saturating_add(steps);
+            let effects = self.gameplay_hud().effects().iter();
+            let next = effects.filter_map(|effect| effect.next_change(now)).min()?;
+            Some(next.saturating_sub(tick))
+        });
+        Some(tick.saturating_add(steps))
+    }
+
     /// Retains specified wire ticks and advances the presentation clock when they lead it.
     /// Zero timestamps leave the last nonzero ordering fence intact.
     pub(super) fn observe_presentation_tick(&mut self, tick: u64, now_millis: u64) -> u64 {
