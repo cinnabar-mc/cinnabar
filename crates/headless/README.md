@@ -29,6 +29,7 @@ These are developer-control commands, named as for the graphical client. Any oth
 | `chat` | Sends a chat line, or a command with a leading `/` |
 | `inventory_open`, `inventory_close` | Opens the personal inventory; closes it or the open container |
 | `inventory_click` | Clicks a cell; `shift` quick-moves, or crafts everything from `crafting_output` |
+| `form_respond` | Answers or closes the open server form |
 | `inventory`, `state` | Report snapshots |
 | `wait_for` | Answers once a condition holds, checked after every tick |
 | `connect`, `disconnect`, `quit` | Manage the session and process |
@@ -52,15 +53,38 @@ Presses aim along the view of the tick before, so turn first and press at least 
 interacts with an actor or block, places a block, or uses the held item in the air. Hold it to eat
 or draw, and release it to let go.
 
-Buckets, bottles, seeds, brushes, doors and beds used on a block are not sent, because their result
-is not predicted here. Each attempt is counted in `state.unsupported_uses`. Also not covered:
+Uses on a block resolve through the plan the graphical client uses, so buckets, bottles, seeds,
+brushes, doors, beds, cakes and switches send the same packets and show the same prediction. A
+swapped bucket shows in `held_item` once the server confirms it. Not covered:
 
-- Repeating a placement while use is held.
+- Repeating a use on a block while the button is held.
 - Piercing weapons' own attack, and attack timers from item components.
 - Riptide in rain. Water works.
 - Knowing which mobs offer an interaction, so a press on any mob never also uses the held item.
 - Riding. Mounts stay out of movement.
-- Answering forms, and stations beyond moving items in and out of their cells.
+- NPC dialogues and server settings forms. `state.ignored_events` counts them as `Form`.
+- Stations beyond moving items in and out of their cells.
+
+### Forms
+
+`state.form` is the open form, or null. Attack, use and drop do nothing while it is open, and the
+inventory commands fail. A form that arrives while another form or an inventory screen is open is
+answered as busy and never shown. A dimension change or server transfer drops the open form
+unanswered.
+
+`form_respond` takes the `form_id` that `state.form.id` reports and one `answer`:
+
+| `answer` | Form |
+| --- | --- |
+| `{"button":{"index":1}}` | Menu; counts buttons only, from zero |
+| `{"confirm":{"accept":true}}` | Two-button dialog; `false` is the second button |
+| `{"submit":{"values":[null,true,4]}}` | Custom form; one value per element, labels included |
+| `"close"` | Any |
+
+A null value keeps what the server sent. Toggles take a boolean, inputs text, sliders a number they
+can stop at, dropdowns and step sliders an option index, and multiselects a list of indexes. An
+answer for a form that is no longer open, or one its controls could not give, fails and sends
+nothing.
 
 ### Waiting
 
@@ -82,9 +106,9 @@ The graphical client accepts only `in_world`, `chunks_loaded`, `screen`, `entity
 | `{"health":{"min":1,"max":20}}` | Health is known and within either bound |
 | `{"item":{"matches":"stone","count":3}}` | The player's own slots hold that many |
 | `{"chat":{"matches":"hi","after":4}}` | A retained message numbered above `after` matches |
-| `{"form":{"matches":"Kits"}}` | The latest form's title or JSON matches |
+| `{"form":{"matches":"Kits"}}` | The open form's title or JSON matches |
 | `{"entity":{"matches":"cow","radius":8}}` | Such an actor is near |
-| `{"screen":{"name":"Inventory"}}` | That screen is on top |
+| `{"screen":{"name":"Inventory"}}` | That screen is on top: `Gameplay`, `Inventory` or `ServerForm` |
 | `inventory_ready`, `inventory_settled` | Clicks are accepted; no request is unanswered |
 
 Read `state.chat_received` before an action and pass it as `after` to match only its reply.
@@ -98,22 +122,23 @@ Fields share the graphical client's names where both report them.
   `fall_distance`, `sneaking`, `sprinting`, `flying`, `item_use` and `mining`. `server_position` is
   the last authoritative one; `feet` and `eye` are predicted.
 - **World:** `dimension`, `dimension_transfer`, `respawn_input_held`, `chunks.loaded_columns`,
-  `actor_count`, the 32 nearest `actors`, and `target`.
+  `actor_count`, the 32 nearest `actors`, and `target`, which is null while the player is frozen.
 - **Items:** `held_item`, and `inventory` with `open`, `screen`, `window`, `ready`,
   `selected_hotbar_slot` (zero-based), `cursor`, `inventory`, `armor`, `offhand`, `crafting`,
   `container` and `pending_requests`.
 - **Text:** `chat` holds 16 messages or command message IDs of up to 1,024 characters, and
   `chat_received` counts them all. `hud` holds the last `title`, `subtitle`, `action_bar`, `popup`
-  and `tip`, which stay until replaced or cleared. `form` is the last form received.
+  and `tip`, which stay until replaced or cleared.
 - **Coverage:** `ignored_events` counts, by event name, everything received that the client does
-  not simulate, such as `ActorLink` or `ServerPolicy`. `unsupported_uses` counts uses it did not
-  send. `protocol` counts inputs sent, pending and dropped. Check these before trusting a scenario
-  that depends on one of them.
+  not simulate, such as `ActorLink` or `ServerPolicy`. `protocol` counts inputs sent, pending and
+  dropped. Check these before trusting a scenario that depends on one of them.
 
 ### Verification status
 
-Unit tests cover the packets each action queues. Attack, mining, use and container handling have not
-been run against a live Dragonfly, BDS, Geyser or Lunar server, or compared with retail Bedrock.
+Unit tests cover the packets each action queues. The [scripted session](#scripted-session) covers
+Dragonfly, but no run of it has been recorded yet. Attack, mining, use, container and form handling
+are unverified against BDS, Geyser and Lunar servers, and have not been compared with retail
+Bedrock.
 
 ## Behavior
 
@@ -161,3 +186,16 @@ The cold measurement includes both processes starting. Each warm session reconne
 waits for the first physics tick, holds forward for at least six ticks, and
 disconnects with input still held. The test checks the idle snapshot and input
 state on rejoin. The default is one reconnect.
+
+## Scripted session
+
+`a_script_plays_through_one_session` walks, places and breaks a block, quick-moves a stack, answers
+each kind of form, changes dimension, dies and respawns, then follows a server transfer. It starts
+two offline [local servers](../../tools/localserver) itself on free loopback ports. Build one beside
+the client; without it or `bedrock-core` the test skips and names what is missing.
+
+```sh
+(cd tools/localserver && GOWORK=off go build -o "$CARGO_TARGET_DIR/play/bedrock-local-server" .)
+cargo test --locked --profile play -p cinnabar-headless --test loopback \
+  a_script_plays_through_one_session -- --nocapture
+```

@@ -74,6 +74,13 @@ impl CapturedPackets {
 
 #[cfg(any(test, feature = "test-support"))]
 impl<P> NetworkHandle<P> {
+    /// Binds a stub to the session whose fenced packets it accepts.
+    #[must_use]
+    pub fn for_session(mut self, session: u64) -> Self {
+        self.session_generation = session;
+        self
+    }
+
     /// Captures packets from the normal bounded command FIFO.
     pub fn stub_capturing_packets() -> (Self, CapturedPackets) {
         Self::stub_capturing_packets_with_capacity(COMMAND_CAPACITY)

@@ -194,6 +194,9 @@ fn dispatch_pending(world: &mut World, pending: Vec<Pending>) {
             Command::InventoryClose => inventory::close(world),
             Command::InventoryClick(click) => inventory::click(world, click),
             Command::Inventory => Ok(inventory::snapshot(world)),
+            Command::FormRespond { .. } => {
+                Err("only the renderer-free client takes form answers; click the form".into())
+            }
             Command::BenchmarkState => benchmark::snapshot(world),
             Command::WaitFor {
                 condition,

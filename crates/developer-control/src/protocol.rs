@@ -186,7 +186,7 @@ pub enum Condition {
         #[serde(default)]
         after: u64,
     },
-    /// The latest server form's title or JSON contains `matches`.
+    /// The open server form's title or JSON contains `matches`.
     Form {
         #[serde(default)]
         matches: String,
@@ -263,6 +263,21 @@ pub struct InventoryClick {
     /// Shift-click: moves the stack to the other side of the screen.
     #[serde(default)]
     pub shift: bool,
+}
+
+/// How a [`Command::FormRespond`] answers a server form.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum FormAnswer {
+    /// Clicks a menu button by its zero-based index, counting buttons only.
+    Button { index: u32 },
+    /// Clicks a two-button dialog's first button, or its second when `accept` is false.
+    Confirm { accept: bool },
+    /// Submits a custom form with one entry per element, labels included; null keeps the
+    /// element's own value.
+    Submit { values: Vec<Value> },
+    /// Closes the form unanswered.
+    Close,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -367,6 +382,13 @@ pub enum Command {
     InventoryClick(InventoryClick),
     /// Reports the client's own view of the cursor, inventory and crafting grid.
     Inventory,
+    /// Answers or closes the open server form. `form_id` must be the one `state.form` reports, so
+    /// an answer meant for an earlier form is refused. Only the renderer-free client takes this;
+    /// the graphical client answers through its own pointer and keyboard input.
+    FormRespond {
+        form_id: u32,
+        answer: FormAnswer,
+    },
     /// Read-only timing and effective-setting observations for a diagnostic benchmark.
     BenchmarkState,
     WaitFor {

@@ -92,7 +92,7 @@ fn world(t: &Terrain, physics: &PhysicsCollisionRegistries) -> Value {
     json!({
         "session_active": true,
         "in_world": true,
-        "screens": [if t.items.is_open() { "Inventory" } else { "Gameplay" }],
+        "screens": [t.screen()],
         "driven": t.motion.controls.driven(),
         "feet": t.motion.physics.render_feet_position(),
         "eye": t.motion.physics.render_eye_position(),
@@ -120,7 +120,6 @@ fn world(t: &Terrain, physics: &PhysicsCollisionRegistries) -> Value {
             "inputs_pending": ticker.pending_count(),
             "ticks_dropped": ticker.dropped_tick_count(),
         },
-        "unsupported_uses": t.interactions.unsupported,
         "ignored_events": t.ignored,
     })
 }
@@ -144,6 +143,7 @@ impl Session {
             }),
         };
         self.messages.report(&mut state);
+        state["form"] = json!(self.terrain.as_ref().map(|t| t.forms.report()));
         state
     }
 }

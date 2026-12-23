@@ -1,18 +1,11 @@
-//! Recent server text: chat, titles and the latest form.
+//! Recent server text: chat and titles.
 
-use protocol::{FormRequestEvent, TextEvent, TextKind, TitleAction, TitleEvent, UiEvent};
+use protocol::{TextEvent, TextKind, TitleAction, TitleEvent, UiEvent};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 
 const MAX_MESSAGES: usize = 16;
 const MAX_CHARS: usize = 1024;
-
-struct Form {
-    id: u32,
-    kind: String,
-    title: Option<String>,
-    json: String,
-}
 
 #[derive(Default)]
 pub struct Messages {
@@ -24,15 +17,15 @@ pub struct Messages {
     action_bar: Option<String>,
     popup: Option<String>,
     tip: Option<String>,
-    form: Option<Form>,
 }
 
-fn bounded(text: &str) -> String {
+/// Clips `text` to what `state` reports.
+pub(crate) fn bounded(text: &str) -> String {
     text.chars().take(MAX_CHARS).collect()
 }
 
 impl Messages {
-    /// Retains a text, title or form event, returning whether it was one.
+    /// Retains a text or title event, returning whether it was one.
     pub fn receive(&mut self, event: &UiEvent) -> bool {
         match event {
             UiEvent::Text(text) => self.text(text),
@@ -43,7 +36,6 @@ impl Messages {
                 }
             }
             UiEvent::Title(title) => self.title(title),
-            UiEvent::Form(form) => self.form(form),
             _ => return false,
         }
         true
@@ -83,15 +75,6 @@ impl Messages {
         *slot = Some(bounded(&title.text));
     }
 
-    fn form(&mut self, form: &FormRequestEvent) {
-        self.form = Some(Form {
-            id: form.form_id,
-            kind: format!("{:?}", form.kind),
-            title: form.title.as_deref().map(bounded),
-            json: form.json.to_string(),
-        });
-    }
-
     /// The first retained message numbered above `after` that contains `matches`.
     pub fn find_chat(&self, matches: &str, after: u64) -> Option<&str> {
         let first = self.received - self.chat.len() as u64 + 1;
@@ -99,17 +82,6 @@ impl Messages {
             .zip(&self.chat)
             .find(|(number, text)| *number > after && text.contains(matches))
             .map(|(_, text)| text.as_str())
-    }
-
-    /// The latest form when its title or JSON contains `matches`.
-    pub fn find_form(&self, matches: &str) -> Option<Value> {
-        self.form
-            .as_ref()
-            .filter(|form| {
-                form.json.contains(matches)
-                    || form.title.as_deref().is_some_and(|t| t.contains(matches))
-            })
-            .map(Form::report)
     }
 
     /// Adds the retained text to a state snapshot.
@@ -123,18 +95,6 @@ impl Messages {
             "popup": self.popup,
             "tip": self.tip,
         });
-        state["form"] = json!(self.form.as_ref().map(Form::report));
-    }
-}
-
-impl Form {
-    fn report(&self) -> Value {
-        json!({
-            "id": self.id,
-            "kind": self.kind,
-            "title": self.title,
-            "content": bounded(&self.json),
-        })
     }
 }
 
@@ -208,23 +168,5 @@ pub(crate) mod tests {
         messages.report(&mut state);
         assert_eq!(state["hud"]["title"], Value::Null);
         assert_eq!(state["hud"]["action_bar"], Value::Null);
-    }
-
-    #[test]
-    fn the_latest_form_is_found_by_title_or_content() {
-        let mut messages = Messages::default();
-        assert_eq!(messages.find_form(""), None);
-        assert!(messages.receive(&UiEvent::Form(FormRequestEvent {
-            form_id: 7,
-            kind: protocol::FormKind::Menu,
-            title: Some("Kits".into()),
-            json: r#"{"type":"form","content":"Pick one"}"#.into(),
-            model: protocol::ServerFormModel::Unsupported(protocol::UnsupportedForm::Limit),
-        })));
-        for matches in ["", "Kits", "Pick one"] {
-            let form = messages.find_form(matches).expect(matches);
-            assert_eq!(form["id"], 7);
-        }
-        assert_eq!(messages.find_form("Shop"), None);
     }
 }

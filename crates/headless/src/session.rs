@@ -124,6 +124,14 @@ impl Session {
         let t = self.terrain.as_mut().context("world is loading")?;
         let now = t.now_millis();
         let net = &self.network;
+        ensure!(
+            !t.forms.is_open()
+                || !matches!(
+                    command,
+                    Request::InventoryOpen | Request::InventoryClose | Request::InventoryClick(_)
+                ),
+            "answer or close the open form first"
+        );
         let mut reply = json!({});
         match command {
             Request::Input(mut input) => {
@@ -166,6 +174,12 @@ impl Session {
                 reply = json!({"request_id":id,"inventory":t.items.snapshot()});
             }
             Request::Inventory => return Ok(t.items.snapshot()),
+            Request::FormRespond { form_id, answer } => {
+                let session = t.items.player.inventory.session_id();
+                t.forms.respond(form_id, &answer, |packet| {
+                    net.send_form_packet(session, packet)
+                })?;
+            }
             _ => bail!("unsupported command for renderer-free client"),
         }
         self.network.flush_frame();
@@ -482,7 +496,7 @@ mod state_tests {
         assert_eq!(state["inventory"]["screen"], Value::Null);
         assert_eq!(state["chat"], json!([]));
         assert_eq!(state["protocol"]["ticks_dropped"], 0);
-        assert_eq!(state["unsupported_uses"], json!({}));
+        assert_eq!(state["form"], Value::Null);
         Ok(())
     }
 }

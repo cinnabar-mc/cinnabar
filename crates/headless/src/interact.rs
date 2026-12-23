@@ -30,7 +30,7 @@ use gameplay::{
 };
 use protocol::{ItemUseTrigger, PlayerInputMode};
 use semantic_input::{Action, ActionSnapshot};
-use std::{collections::BTreeMap, time::Duration};
+use std::time::Duration;
 use world::SubChunkKey;
 
 /// Headless input always reports a keyboard and mouse.
@@ -44,11 +44,17 @@ pub struct Scene<'a> {
     pub motion: &'a mut Motion,
     pub net: &'a NetworkHandle<usize>,
     pub actions: &'a ActionSnapshot,
+    pub form_open: bool,
     /// Session time, which counts ticks.
     pub now: Duration,
 }
 
 impl Scene<'_> {
+    /// Whether a form or inventory screen takes the player's buttons.
+    fn screen_open(&self) -> bool {
+        self.form_open || self.items.is_open()
+    }
+
     fn now_millis(&self) -> u64 {
         u64::try_from(self.now.as_millis()).unwrap_or(u64::MAX)
     }
@@ -83,8 +89,6 @@ pub struct Interactions {
     pub destroy: PackDestroy,
     /// The view a press this tick resolves against.
     aim: Option<Aim>,
-    /// Uses whose local outcome this client does not model, counted by item and never sent.
-    pub unsupported: BTreeMap<String, u64>,
 }
 
 impl Interactions {
@@ -97,12 +101,12 @@ impl Interactions {
             item_use: Default::default(),
             destroy,
             aim: None,
-            unsupported: Default::default(),
         }
     }
 
-    /// The block being mined, for `state`.
+    /// The block being mined, for `state`; a frozen player mines nothing.
     pub fn mining_target(&self) -> Option<[i32; 3]> {
+        self.aim.as_ref()?;
         self.mining
             .destroying_target()
             .map(|(position, _)| position)
@@ -153,7 +157,7 @@ impl Interactions {
     }
 
     fn throw(&mut self, scene: &mut Scene<'_>, amount: Throw) -> Result<()> {
-        if !scene.items.throw(amount) {
+        if scene.form_open || !scene.items.throw(amount) {
             return Ok(());
         }
         scene.items.flush(scene.net, scene.now_millis())?;
@@ -214,7 +218,7 @@ impl Interactions {
     fn mines(&self, scene: &Scene<'_>) -> bool {
         mining_active(
             scene.items.player.facts.game_mode_capabilities(),
-            !scene.items.is_open(),
+            !scene.screen_open(),
             true,
         ) && scene.actions.phases[Action::Attack as usize].held
             && !self.vetoed(scene)
@@ -267,7 +271,7 @@ impl Interactions {
         let held = self.mines(scene);
         let can_mine = mining_active(
             scene.items.player.facts.game_mode_capabilities(),
-            !scene.items.is_open(),
+            !scene.screen_open(),
             true,
         );
         let wants_target =
@@ -339,7 +343,7 @@ impl Interactions {
         let facts = &scene.items.player.facts;
         let now_millis = scene.now_millis();
         if press_admission(
-            !scene.items.is_open(),
+            !scene.screen_open(),
             facts.player_game_mode(),
             self.vetoed(scene),
         )
@@ -399,19 +403,11 @@ impl Interactions {
         Some((crosshair, press))
     }
 
-    /// Retains this tick's view for the next tick's presses.
+    /// Retains this tick's view for the next tick's presses; a frozen tick must not call it.
     pub fn finish(&mut self, motion: &Motion) {
         self.swings
             .published_progress(motion.ticker.completed_tick());
         self.aim = Aim::of(motion);
-    }
-
-    /// Counts a use this client cannot predict, so a scenario can see it did nothing.
-    fn refuse(&mut self, use_kind: &str, identifier: &str) {
-        *self
-            .unsupported
-            .entry(format!("{use_kind}:{identifier}"))
-            .or_default() += 1;
     }
 }
 
