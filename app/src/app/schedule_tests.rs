@@ -77,7 +77,7 @@ fn no_system_that_ends_a_session_writes_a_session_resource() {
 /// A late end can wait for the frame's last flush; a sync point for it would cost every frame.
 #[test]
 fn late_session_ends_add_no_sync_point() {
-    use bevy::{ecs::schedule::ApplyDeferred, prelude::System};
+    use bevy::ecs::schedule::ApplyDeferred;
     let sync_points = |late_ends: bool| {
         let mut app = frame_app_without_late_ends();
         crate::particles::configure_particles(&mut app);
