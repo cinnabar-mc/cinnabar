@@ -120,10 +120,12 @@ impl SettingsOptions {
                 continue;
             }
             if let Some(value) = saved.values.get(option.name) {
-                if matches!(option.id, SettingId::MaxFramerate | SettingId::GraphicsApi)
-                    && !(option.min..=option.max).contains(value)
+                if matches!(
+                    option.id,
+                    SettingId::MaxFramerate | SettingId::GraphicsApi | SettingId::FarTerrain
+                ) && !(option.min..=option.max).contains(value)
                 {
-                    // Clamping would pick one FPS or a graphics API the user never chose.
+                    // Clamping would pick one FPS, a graphics API or a far mode the user never chose.
                     continue;
                 }
                 if option.id == SettingId::RenderDistance && *value == 4 {

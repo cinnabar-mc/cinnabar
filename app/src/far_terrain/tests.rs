@@ -57,6 +57,34 @@ pub(super) fn far_terrain_app(render_distance: u8) -> App {
     app
 }
 
+/// Default settings start no summaries, IO thread, cache files or tiles; opting in does.
+#[test]
+fn default_off_runs_no_far_terrain_work_until_opted_in() {
+    let parent = tempfile::tempdir().unwrap();
+    let root = parent.path().join("far-terrain");
+    let mut app = far_terrain_app(64);
+    app.insert_resource(FarTerrain::new(Some(root.clone())));
+    let set_mode = |app: &mut App, mode| {
+        let mut settings = app.world_mut().resource_mut::<RuntimeSettings>();
+        let mut user = settings.user_settings_update().1.clone();
+        user.video.far_terrain = mode;
+        settings.replace_user_settings(user);
+        app.update();
+    };
+    let running = |app: &App| {
+        let world = app.world().resource::<ClientWorld>();
+        world.stream.as_ref().unwrap().far_terrain_enabled()
+    };
+    set_mode(&mut app, ui::VideoSettings::default().far_terrain);
+    assert!(!running(&app));
+    assert!(!root.exists(), "Off must not open the disk cache");
+    let scene = app.world().resource::<FarTerrainScene>();
+    assert!(scene.tiles.is_empty() && scene.target.is_none());
+    set_mode(&mut app, render_api::far_terrain::FarTerrainMode::On);
+    assert!(running(&app));
+    assert!(root.exists());
+}
+
 /// A new world rebuilds coverage even when its position, radius and revision coincide.
 #[test]
 fn world_switch_drops_the_previous_visibility_mask() {
