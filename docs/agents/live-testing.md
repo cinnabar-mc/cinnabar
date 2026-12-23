@@ -197,8 +197,12 @@ runtime. `CINNABAR_LOG_JSON=1` also writes each event as one JSON object per lin
 
 F3+P, or Settings → General → Advanced → Copy performance report, copies a redacted plain-text
 summary of the build, hardware, display, settings and the last 60 seconds of focused frames, with
-a bottleneck verdict. After hard hitches it also splits their mean time between the main update and
-the rest of the frame, and names the slowest stages timed before the main update ended. Its
+a bottleneck verdict. `HUD publication` counts UI frames, whichever screen showed, by whether they
+were built, repeated or repeated with only the paper doll's pose moved, with the most frequent
+rebuild causes; a build counts under every input that had changed. After hard hitches the report
+also splits their mean time between the main update and the rest of the frame, gives the render
+thread's `surface wait` for a drawable, which overlaps both, and names the slowest stages timed
+before the main update ended. Its
 critical-path frame map names the lane that sets the pace, splits main updates by whether they ran a
 simulation tick, and breaks down each lane by stage; `unattributed` is time no top-level stage
 covers. Ask players for it when they report low or uneven frame rates.
@@ -260,10 +264,18 @@ outside every named stage between the frame's sections. `render_handoff` is the 
 for the render world plus extraction. Except for `update_*`, these are overlapping wall-time spans,
 not additive CPU or GPU time. A worker span can begin in an earlier frame; its full duration appears in
 the window where it completes. `surface_preparation` includes drawable
-acquisition and schedule overhead; `render_submission` includes CPU render
-graph execution, queue submission and presentation. A large interval with
+acquisition and schedule overhead; `render_submission` is Bevy's `render_system`, which
+runs the render graph. With a render thread, `render_tail` is the work deferred until the render
+world is handed back: finishing and submitting the graph's command buffers, `Present`, and the
+device poll with its wait for the GPU when too many frames are in flight. It overlaps the next
+extraction, but the next render frame waits for it. Frames that must submit immediately, such as
+ones with a screenshot or GPU readback, submit in `render_submission` instead. Without a render
+thread, as in browsers, `render_submission` also covers submission and presentation, the poll is
+unattributed `render_frame` time and `render_tail` is absent. A large interval with
 small main work warrants checking the render stages and OS scheduling before
-changing gameplay. `render_frame` is render-world time excluding drawable acquisition.
+changing gameplay. `render_frame` is render-world time excluding drawable acquisition and
+`render_tail`; the frame map's render lane adds the tail, while its render median and the render CPU
+budget do not.
 `input_age` runs from the update's start, where input is sampled, to the end of its render
 extraction. `input_pacing_wait` is the deliberate main-thread delay before the next input sample, until the
 later of its frame-rate cadence slot and the predicted render-thread completion;

@@ -66,8 +66,12 @@ pub enum RuntimeStage {
     ShaderpackUniforms,
     /// Recording a view's shader-pack frame: shadow, geometry and full-screen passes.
     ShaderpackRecord,
-    /// Render-world wall time for one frame, excluding the drawable-acquisition wait.
+    /// Render-world wall time for one frame, excluding the drawable-acquisition wait and
+    /// `RenderTail`.
     RenderFrame,
+    /// Render-thread work after `RenderFrame` hands the render world back: deferred submission,
+    /// `Present` and the device poll, with any GPU wait in them. Absent without a render thread.
+    RenderTail,
     /// Main-thread wait for the render thread to hand its world back, then extraction into it.
     RenderHandoff,
     /// Update start, when input is sampled, to the end of that frame's render extraction.
@@ -199,6 +203,7 @@ impl RuntimeStage {
         Self::ShaderpackUniforms,
         Self::ShaderpackRecord,
         Self::RenderFrame,
+        Self::RenderTail,
         Self::RenderHandoff,
         Self::InputAge,
         Self::InputPacingWait,
@@ -393,6 +398,7 @@ impl RuntimeStage {
             Self::ShaderpackUniforms => "shaderpack_uniforms",
             Self::ShaderpackRecord => "shaderpack_record",
             Self::RenderFrame => "render_frame",
+            Self::RenderTail => "render_tail",
             Self::RenderHandoff => "render_handoff",
             Self::InputAge => "input_age",
             Self::InputPacingWait => "input_pacing_wait",

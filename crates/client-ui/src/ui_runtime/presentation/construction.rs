@@ -69,6 +69,7 @@ impl UiPresentationRuntime {
             built_frame: None,
             frame_reuse_mismatches: 0,
             frames_built: 0,
+            last_publication: None,
             #[cfg(test)]
             hud_captures: 0,
             #[cfg(debug_assertions)]
