@@ -26,6 +26,15 @@ pub(super) struct Budget {
     pub(super) counters: BTreeMap<String, u64>,
 }
 
+impl Budget {
+    /// Percent change in instructions this test's noise can explain.
+    pub(super) fn tolerance(&self) -> f64 {
+        self.tolerance_percent
+            .unwrap_or_default()
+            .max(NOISE_PERCENT)
+    }
+}
+
 /// Everything one run measured, written as `counts.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Counts {
@@ -159,8 +168,9 @@ pub(super) fn refresh(committed: &Budgets, measured: &Counts, update: Update) ->
             let Some(measurement) = measured.tests.get(id) else {
                 continue;
             };
+            let tolerance = budget.tolerance();
             budget.instructions = budget.instructions.map(|recorded| {
-                if percent_change(recorded, measurement.instructions) < -NOISE_PERCENT {
+                if percent_change(recorded, measurement.instructions) < -tolerance {
                     measurement.instructions
                 } else {
                     recorded

@@ -18,7 +18,9 @@ and applies these limits:
 
 - Instructions may not grow more than 1% over the merge base.
 - Instructions may not grow more than 3% over the recorded budget, which bounds drift across merges.
-- Work counters may not grow at all.
+  A pull request at or below its merge base passes even when that base is already over; full runs,
+  which have no merge base, still fail.
+- Work counters may not grow at all, over the merge base or over the recorded limit.
 - Improvements pass and show as `IMPROVED`.
 - A test without a budget, a budget without a test, and a crate that uses `test-instructions`
   without a budget file all fail.
@@ -63,9 +65,9 @@ profile, which then checks only work counters. `--fail-on never` only reports.
 
 ### Change a budget
 
-`--record` fills pending budgets and `--ratchet` lowers budgets that the counts beat. Both accept
-only CI's counts and never raise a limit. `perf-ratchet.yml` runs both weekly against `main` and
-opens a pull request.
+`--record` fills pending budgets and `--ratchet` lowers budgets that the counts beat by more than
+the test's tolerance. Both accept only CI's counts and never raise a limit. `perf-ratchet.yml` runs
+both weekly against `main` and opens a pull request.
 
 To accept an intended increase, add this line to the pull request description and rerun the job:
 
@@ -73,8 +75,9 @@ To accept an intended increase, add this line to the pull request description an
 perf-accepted: <reason>
 ```
 
-It waives the merge-base limit only. If the count also passes the 3% ceiling or a work counter
-grows, raise that number by hand in the crate's budget file, so a reviewer sees it.
+It waives the merge-base limits of instructions and work counters only. If a count also passes the
+3% ceiling, or a work counter its recorded limit, raise that number by hand in the crate's budget
+file, so a reviewer sees it.
 
 ### Rollout
 

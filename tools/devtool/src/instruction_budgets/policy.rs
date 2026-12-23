@@ -6,13 +6,14 @@ use super::{
     percent_change,
 };
 use std::{
+    cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
 };
 
 /// Growth over a recorded count that is still allowed, so drift across merges stays bounded.
 const CEILING_HEADROOM_PERCENT: f64 = 3.0;
-/// Starts the pull request line that accepts an increase over the merge base.
+/// Starts the pull request line that accepts increases over the merge base.
 const ACCEPTANCE: &str = "perf-accepted:";
 /// The metric name of a test's instruction count; other rows name their work counter.
 const INSTRUCTIONS: &str = "instructions";
@@ -75,7 +76,7 @@ impl Row {
             Status::NotCompared => "not compared".into(),
             Status::OverBase => "**over merge base**".into(),
             Status::OverCeiling => "**over ceiling**".into(),
-            Status::OverCounter => "**over budget (zero tolerance)**".into(),
+            Status::OverCounter => "**over limit (zero tolerance)**".into(),
             Status::Unbudgeted => "**no budget**".into(),
             Status::Stale => "**budget without a measurement**".into(),
         }
@@ -144,22 +145,20 @@ pub(super) fn compare(
                 Status::NotCompared
             },
         });
-        rows.extend(counter_rows(id, budget, base, measurement));
+        rows.extend(counter_rows(id, budget, base, measurement, accepted));
     }
     rows
 }
 
-/// Judges an instruction count against the committed ceiling, then against the merge base.
+/// Judges an instruction count against the committed ceiling, then against the merge base. A change
+/// that adds nothing to a merge base already past the ceiling is not blamed for it.
 fn judge_instructions(budget: &Budget, base: Option<u64>, measured: u64, accepted: bool) -> Status {
-    let tolerance = budget
-        .tolerance_percent
-        .unwrap_or_default()
-        .max(NOISE_PERCENT);
+    let tolerance = budget.tolerance();
     let headroom = tolerance.max(CEILING_HEADROOM_PERCENT);
-    if budget
+    let over_ceiling = budget
         .instructions
-        .is_some_and(|recorded| percent_change(recorded, measured) > headroom)
-    {
+        .is_some_and(|recorded| percent_change(recorded, measured) > headroom);
+    if over_ceiling && base.is_none_or(|base| measured > base) {
         return Status::OverCeiling;
     }
     if base.is_some_and(|base| percent_change(base, measured) > tolerance) {
@@ -169,22 +168,38 @@ fn judge_instructions(budget: &Budget, base: Option<u64>, measured: u64, accepte
             Status::OverBase
         };
     }
-    let Some(recorded) = budget.instructions else {
-        return Status::Pending;
-    };
-    if percent_change(base.unwrap_or(recorded), measured) < -NOISE_PERCENT {
+    if base
+        .or(budget.instructions)
+        .is_some_and(|reference| percent_change(reference, measured) < -NOISE_PERCENT)
+    {
         Status::Improved
+    } else if budget.instructions.is_none() {
+        Status::Pending
     } else {
         Status::Within
     }
 }
 
-/// Compares a test's work counters, which are exact: any increase fails.
+/// Judges an exact work counter: `accepted` waives growth over the merge base, never over `limit`.
+fn judge_counter(limit: u64, base: Option<u64>, measured: u64, accepted: bool) -> Status {
+    if measured > limit {
+        return Status::OverCounter;
+    }
+    match measured.cmp(&base.unwrap_or(limit)) {
+        Ordering::Greater if accepted => Status::Accepted,
+        Ordering::Greater => Status::OverCounter,
+        Ordering::Equal => Status::Within,
+        Ordering::Less => Status::Improved,
+    }
+}
+
+/// Compares each work counter the budget or the measurement names.
 fn counter_rows(
     id: &str,
     budget: &Budget,
     base: Option<&Measurement>,
     measurement: &Measurement,
+    accepted: bool,
 ) -> Vec<Row> {
     let names: BTreeSet<&String> = budget
         .counters
@@ -196,18 +211,17 @@ fn counter_rows(
         .map(|name| {
             let limit = budget.counters.get(name).copied();
             let value = measurement.counters.get(name).copied();
+            let base = base.and_then(|base| base.counters.get(name)).copied();
             Row {
                 id: id.to_owned(),
                 metric: name.clone(),
-                base: base.and_then(|base| base.counters.get(name)).copied(),
+                base,
                 budget: limit,
                 measured: value,
                 status: match (limit, value) {
                     (None, _) => Status::Unbudgeted,
                     (_, None) => Status::Stale,
-                    (Some(limit), Some(value)) if value > limit => Status::OverCounter,
-                    (Some(limit), Some(value)) if value < limit => Status::Improved,
-                    _ => Status::Within,
+                    (Some(limit), Some(value)) => judge_counter(limit, base, value, accepted),
                 },
             }
         })
@@ -220,7 +234,7 @@ pub(super) fn report(rows: &[Row], notes: &[String]) -> String {
     let mut text = format!(
         "## Performance budgets\n\nInstructions may grow {NOISE_PERCENT}% over the merge base and \
          {CEILING_HEADROOM_PERCENT}% over the budget, or a test's own larger tolerance. Work \
-         counters may not grow. Improvements pass.\n\n\
+         counters may not grow over either. Improvements pass.\n\n\
          | Test | Metric | Merge base | Budget | Measured | Change | Status |\n\
          | --- | --- | ---: | ---: | ---: | ---: | --- |\n"
     );
@@ -241,7 +255,11 @@ pub(super) fn report(rows: &[Row], notes: &[String]) -> String {
     }
     let pending = rows
         .iter()
-        .any(|row| matches!(row.status, Status::Pending | Status::Unbudgeted))
+        .any(|row| match row.status {
+            Status::Pending | Status::Unbudgeted => true,
+            Status::Improved => row.budget.is_none(),
+            _ => false,
+        })
         .then_some(RECORD_HINT);
     let failed = rows
         .iter()

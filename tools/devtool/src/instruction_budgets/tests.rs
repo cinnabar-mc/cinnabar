@@ -118,6 +118,22 @@ fn drift_past_the_ceiling_fails_even_when_the_change_is_small_or_accepted() {
     assert_eq!(without_base.status, Status::OverCeiling);
 }
 
+/// A merge base already past the ceiling must not block changes that leave it alone or improve it.
+#[test]
+fn drift_past_the_ceiling_on_the_merge_base_does_not_fail_unchanged_or_improved_counts() {
+    let judged = |base, measured| judge(budget(Some(100_000)), base, measured, false);
+    let improved = judged(Some(106_000), 103_500);
+    assert_eq!(improved.status, Status::Improved);
+    assert!(!improved.status.fails());
+    assert_eq!(improved.label(), "IMPROVED (-2.4%)");
+    let unchanged = judged(Some(106_000), 106_000);
+    assert_eq!(unchanged.status, Status::Within);
+    assert!(!unchanged.status.fails());
+
+    assert_eq!(judged(Some(106_000), 106_001).status, Status::OverCeiling);
+    assert_eq!(judged(None, 106_000).status, Status::OverCeiling);
+}
+
 #[test]
 fn a_test_can_widen_its_tolerance_but_never_narrow_it() {
     let with_tolerance = |tolerance_percent| Budget {
@@ -155,6 +171,13 @@ fn pending_budgets_pass_until_recorded_but_still_compare_with_the_merge_base() {
     assert_eq!(
         judge(budget(None), Some(100_000), 110_000, false).status,
         Status::OverBase
+    );
+
+    let improved = judge(budget(None), Some(100_000), 90_000, false);
+    assert_eq!(improved.label(), "IMPROVED (-10.0%)");
+    assert!(
+        report(&[improved], &[]).contains("--record"),
+        "the budget is still pending"
     );
 }
 
@@ -212,6 +235,43 @@ fn work_counters_allow_no_increase() {
         ]
     );
     assert!(Status::OverCounter.fails());
+}
+
+/// Growth under the committed limit is still growth over the merge base.
+#[test]
+fn work_counters_may_not_grow_over_the_merge_base_without_a_reason() {
+    let judge_poses = |base, measured, accepted| {
+        let limits = Budget {
+            counters: counters(&[("poses", 10)]),
+            ..budget(Some(100))
+        };
+        let with_poses = |poses| {
+            let mut counted = counts(&[(MESH, 100)]);
+            counted.tests.get_mut(MESH).unwrap().counters = counters(&[("poses", poses)]);
+            counted
+        };
+        let mut rows = compare(
+            &budgets(&[(MESH, limits)]),
+            &with_poses(measured),
+            Some(&with_poses(base)),
+            accepted,
+        );
+        assert_eq!(rows.len(), 2);
+        rows.remove(1)
+    };
+    let grown = judge_poses(5, 8, false);
+    assert_eq!(grown.status, Status::OverCounter);
+    assert!(grown.status.fails());
+    let accepted = judge_poses(5, 8, true);
+    assert_eq!(accepted.status, Status::Accepted);
+    assert!(!accepted.status.fails());
+    for row in [grown, accepted] {
+        assert!(!report(&[row], &[]).contains("IMPROVED"));
+    }
+
+    assert_eq!(judge_poses(5, 11, true).status, Status::OverCounter);
+    assert_eq!(judge_poses(5, 5, false).status, Status::Within);
+    assert_eq!(judge_poses(5, 4, false).label(), "IMPROVED (-20.0%)");
 }
 
 /// Counts from another profile say nothing about the recorded ones, but work stays exact.
@@ -292,6 +352,21 @@ fn the_ratchet_only_lowers_budgets() {
         budgets(&[(MESH, with_poses(None, 9))]),
         "recording is a separate step"
     );
+}
+
+/// Otherwise a noisy test's luckiest run becomes a budget its ordinary runs miss.
+#[test]
+fn the_ratchet_ignores_drops_within_a_tests_own_tolerance() {
+    let noisy = |instructions| {
+        let budget = Budget {
+            tolerance_percent: Some(5.0),
+            ..budget(Some(instructions))
+        };
+        budgets(&[(MESH, budget)])
+    };
+    let ratchet = |measured| refresh(&noisy(100_000), &counts(&[(MESH, measured)]), RATCHET);
+    assert_eq!(ratchet(96_000), noisy(100_000));
+    assert_eq!(ratchet(94_000), noisy(94_000));
 }
 
 #[test]

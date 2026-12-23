@@ -34,10 +34,20 @@ jobs:
         id: counts
         run: |
           repository_id=$(gh api "repos/$REPO" --jq .id)
-          read -r run sha < <(gh api "repos/$REPO/actions/artifacts?name=perf-budgets&per_page=100" --jq "
-            [.artifacts[] | select(.expired | not) | .workflow_run
-              | select(.head_branch == \"$BRANCH\" and .head_repository_id == $repository_id)]
-            | first // empty | \"\(.id) \(.head_sha)\"") || true
+          # A pull request's head can share the branch's name, so its runs are told apart by event.
+          trusted=$(cd .github/actions/build-cache && python3 -B -c 'import cache; print(*cache.TRUSTED_EVENTS)')
+          run=""
+          while read -r candidate candidate_sha; do
+            event=$(gh api "repos/$REPO/actions/runs/$candidate" --jq .event)
+            if [[ " $trusted " == *" $event "* ]]; then
+              run=$candidate
+              sha=$candidate_sha
+              break
+            fi
+          done < <(gh api "repos/$REPO/actions/artifacts?name=perf-budgets&per_page=100" --jq "
+            .artifacts[] | select(.expired | not) | .workflow_run
+              | select(.head_branch == \"$BRANCH\" and .head_repository_id == $repository_id)
+              | \"\(.id) \(.head_sha)\"")
           if [ -z "$run" ]; then
             echo "::notice::No counts from $BRANCH yet"
             exit 0
