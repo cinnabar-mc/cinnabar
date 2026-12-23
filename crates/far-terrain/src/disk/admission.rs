@@ -7,8 +7,11 @@ use std::sync::{
 
 use super::Command;
 
-/// Disk work retained outside the resident summary store.
-pub(super) const MAX_PENDING_BYTES: usize = 32 << 20;
+/// A region read's file, decoded columns and allocation slack, at the largest region.
+const LOAD_BYTES: usize = crate::region::MAX_REGION_BYTES * 3;
+/// Disk work retained outside the resident summary store: four of the largest reads, as a
+/// region's size is unknown until it is read.
+pub(super) const MAX_PENDING_BYTES: usize = 4 * (size_of::<Command>() + LOAD_BYTES);
 pub(crate) const MAX_PENDING_OPERATIONS: usize = 64;
 
 #[derive(Default)]
@@ -72,12 +75,15 @@ impl Command {
                 .sum::<usize>()
         };
         let probes = |probes: &[(crate::ColumnPos, crate::ColumnSummary)]| {
-            probes.len() * (crate::COLUMN_CELLS * std::mem::size_of::<crate::SurfaceCell>() + 64)
+            probes
+                .iter()
+                .map(|(_, column)| column.heap_bytes() + 64)
+                .sum::<usize>()
         };
         std::mem::size_of::<Self>()
             + match self {
                 Self::Write { columns: data, .. } => columns(data),
-                Self::Load { .. } => crate::region::MAX_REGION_BYTES * 3,
+                Self::Load { .. } => LOAD_BYTES,
                 Self::Resolve { probes: data, .. } => probes(data),
                 Self::ResolveWrite {
                     columns: data,

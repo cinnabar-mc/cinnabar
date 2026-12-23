@@ -12,6 +12,7 @@ fn worker(root: &Path, cap: u64) -> Worker {
         claimed: HashSet::new(),
         visits: HashMap::new(),
         observed_version: Arc::new(AtomicU64::new(0)),
+        palette: Arc::default(),
     }
 }
 
@@ -78,7 +79,6 @@ fn unconsumed_results_bound_focus_requests_and_release_admission() {
         server: ServerKey::from_destination("remote:cache.example:1"),
         dimension: 0,
         level: 1,
-        resources: [0; 32],
     }
     .namespace(0);
     let mut admitted = 0;

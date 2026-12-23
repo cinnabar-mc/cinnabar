@@ -99,14 +99,20 @@ func pingRakNet(ctx context.Context, address string) ([]byte, time.Duration, err
 
 // pingTransport connects afresh for every ping, so each one times a connection, and gives up on a
 // stalled one early enough for the probe to go on from HTTPS to HTTP.
-var pingTransport = func() *http.Transport {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.DialContext = (&net.Dialer{Timeout: pingConnectTimeout}).DialContext
-	transport.TLSHandshakeTimeout = pingConnectTimeout
-	transport.ResponseHeaderTimeout = pingConnectTimeout
-	transport.DisableKeepAlives = true
-	return transport
-}()
+var pingTransport = newPingTransport()
+
+// newPingTransport builds an independent transport instead of asserting on http.DefaultTransport,
+// which build tags such as joinprofile wrap in a custom http.RoundTripper during package init.
+func newPingTransport() *http.Transport {
+	return &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		DialContext:           (&net.Dialer{Timeout: pingConnectTimeout}).DialContext,
+		ForceAttemptHTTP2:     true,
+		TLSHandshakeTimeout:   pingConnectTimeout,
+		ResponseHeaderTimeout: pingConnectTimeout,
+		DisableKeepAlives:     true,
+	}
+}
 
 func pingNetherNet(ctx context.Context, address string) ([]byte, time.Duration, error) {
 	var connects connectTimer

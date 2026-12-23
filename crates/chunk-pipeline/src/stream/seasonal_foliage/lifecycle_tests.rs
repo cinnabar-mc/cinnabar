@@ -162,3 +162,52 @@ fn nonfinite_seasonal_definition_keeps_valid_rows_and_records_normalization() {
     );
     assert!(stream.seasonal_foliage.snow[1] > 0.0);
 }
+
+/// A storm's palette refreshes leave built far tiles alone, while a pack reload rebuilds them.
+#[test]
+fn far_tiles_rebuild_for_a_pack_reload_but_not_for_seasonal_snow() {
+    use far_terrain::{
+        ColumnPos, ColumnSummary, FarTiles, MaterialId, NearMask, SummaryStore, TileView,
+    };
+    let far_palette = |stream: &mut WorldStream| {
+        let mut palette = None;
+        test_time::eventually("the pack's far colours", || {
+            palette = stream.far_surface_palette();
+            palette.is_some()
+        });
+        palette.unwrap()
+    };
+    let mut stream = stream(0.0);
+    stream.set_far_terrain_enabled(true);
+    let column = ColumnPos::new(6, 0);
+    let mut store = SummaryStore::new(usize::MAX);
+    let ground = ColumnSummary::flat(64, MaterialId::from_network_hash(1));
+    for x in -16..16 {
+        for z in -16..16 {
+            store.admit(ColumnPos::new(x, z), &ground);
+        }
+    }
+    let mut tiles = FarTiles::default();
+    tiles.set_palette(&far_palette(&mut stream));
+    let mask = NearMask::around([0, 0], 12, 2, []);
+    tiles.set_view(TileView::around([0, 0], &mask, 2, 12));
+    let now = Instant::now();
+    test_time::eventually("the far tile builds", || {
+        tiles.update(&mut store, now);
+        tiles.ready(column)
+    });
+
+    let before = stream.resolved_biome_tints_snapshot();
+    for _ in 0..=PALETTE_REFRESH_TICKS {
+        stream.advance_seasonal_foliage([1.0, 1.0], true);
+    }
+    assert_ne!(*before, *stream.resolved_biome_tints_snapshot());
+    let revision = tiles.revision();
+    tiles.set_palette(&far_palette(&mut stream));
+    assert_eq!(tiles.revision(), revision);
+    assert!(tiles.ready(column), "snow must not dirty far tiles");
+
+    stream.reload_resource_assets(Arc::new(RuntimeAssets::diagnostic()));
+    tiles.set_palette(&far_palette(&mut stream));
+    assert!(!tiles.ready(column), "a pack reload must dirty far tiles");
+}

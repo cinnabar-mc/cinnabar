@@ -586,6 +586,12 @@ acceptance remain incomplete; see the [backend contract](crates/render/src/frame
   follows the loaded radius and device tier rather than the requested render distance. Each
   tier has a hard GPU storage ceiling; selections over it coarsen, starting with columns still
   handing over, then draw the horizon in.
+  Cached columns hold up to eight solid or water spans per cell, each with a stable block
+  identity, biome and light, so pack switches recolour them in place. Only the top is drawn:
+  meshing lower spans, drawing stored light and omitting unknown edges remain open. Caves
+  buried over 32 blocks under a column's lowest surface are not stored, snow building up on
+  seasonal leaves in a storm does not reach far tiles until the next reload, and light is an
+  estimate until a lit column is summarised again on leaving full detail or the loaded area.
   Tier ceilings are chosen from tile counts, not hardware captures. Owner-approved
   transition captures and on/off hardware profiling at 32+ chunks remain incomplete.
 - [ ] Close mesh-neighbour readiness acceptance with slow-delivery and seam coverage.
@@ -1503,6 +1509,8 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   Resource-pack UI documents keep the lowest file's namespace, ignore `null` members, run
   `modifications` deepest control first after the file merges, and rank UV-mapped textures by
   pack layer. A retail comparison of the same multi-pack stack remains unverified.
+  Child control keys expand every `$var` from the enclosing scope before the name and `@base`
+  split; a retail comparison of such keys remains unverified.
   Rounded JSON-UI chrome supports bounded analytic box shadows with cached geometry;
   full menu visual and hardware frame-work acceptance remains open.
   Aseprite flip-books rescale `uv_size` by the sheet's real size over its `meta.size`;
@@ -1870,6 +1878,8 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   Inventory preparation retains unchanged bindings and measurements across late display inputs.
   The first visible frame starts animations and defers scroll feedback to the following frame.
   Binding refreshes reuse paths and named sources while template identity and order stay fixed.
+  Visibility-scheduled bindings follow the control's visibility under its ancestors, so a reopened
+  panel takes current values. A retail comparison of reopened panels remains open.
   Unchanged bound output keeps its laid-out draw nodes. Draw updates retain replacement buffers,
   and immutable vertex arrays reuse storage only after every reader releases them.
   First-open and repeated-open hardware timing and combined-screen acceptance remain open.

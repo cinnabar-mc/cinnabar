@@ -3,13 +3,17 @@
 use std::collections::HashMap;
 
 use assets::{
-    BIOME_TINT_FLAG_SEASONAL_FOLIAGE, LinearBiomeTints, MATERIAL_FLAG_BIRCH_FOLIAGE,
+    BIOME_TINT_FLAG_SEASONAL_FOLIAGE, BLOCK_VISUAL_VARIANT_MATERIAL_MASK,
+    BLOCK_VISUAL_VARIANT_NONSEASONAL_LEAF, BLOCK_VISUAL_VARIANT_SEASONAL_LEAF,
+    BLOCK_VISUAL_VARIANT_TOP_SNOW, BlockFace, LinearBiomeTints, MATERIAL_FLAG_BIRCH_FOLIAGE,
     MATERIAL_FLAG_DRY_FOLIAGE, MATERIAL_FLAG_EVERGREEN_FOLIAGE, MATERIAL_FLAG_EXPOSED_FOLIAGE,
     MATERIAL_FLAG_FOLIAGE_CLASS_MASK, MATERIAL_FLAG_FOLIAGE_TINT, MATERIAL_FLAG_GRASS_TINT,
     MATERIAL_FLAG_SEASONAL_FOLIAGE, MATERIAL_FLAG_TINT_MASK, MATERIAL_FLAG_WATER_TINT,
-    RuntimeAssets,
+    NetworkIdMode, ResolvedBlock, RuntimeAssets, SEASONAL_LEAF_EXPOSED_OFFSET, VisualKind,
     seasonal_foliage::{SEASONAL_FOLIAGE_COUNT, seasonal_foliage_palette_index},
 };
+
+use crate::MaterialId;
 
 /// Per-material average sRGB colour and tint flags, and which models read as a surface from
 /// above, for one runtime asset set.
@@ -18,6 +22,10 @@ pub struct SurfaceColours {
     materials: Box<[MaterialColour]>,
     /// Indexed by model template.
     model_tops: Box<[ModelTop]>,
+    /// The pack material on top of each block state the assets name.
+    tops: HashMap<MaterialId, u32>,
+    /// Identities of sequential block IDs.
+    identities: HashMap<u32, MaterialId>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -55,9 +63,70 @@ impl SurfaceColours {
         let model_tops = (0..templates.len() as u32)
             .map(|first| model_top(assets, first))
             .collect();
-        Self {
+        let mut colours = Self {
             materials,
             model_tops,
+            tops: HashMap::new(),
+            identities: HashMap::new(),
+        };
+        for (hash, sequential) in assets.network_hashes() {
+            let material = MaterialId::from_network_hash(hash);
+            if let Some(block) = assets.resolve_known(NetworkIdMode::Sequential, sequential) {
+                let top = colours.top_material(block);
+                colours.tops.insert(material, top);
+                colours.identities.entry(sequential).or_insert(material);
+            }
+        }
+        colours
+    }
+
+    /// The canonical identity of a session's block ID.
+    #[must_use]
+    pub fn material_id(&self, mode: NetworkIdMode, runtime_id: u32) -> MaterialId {
+        match mode {
+            NetworkIdMode::Hashed => MaterialId::from_network_hash(runtime_id),
+            NetworkIdMode::Sequential => self
+                .identities
+                .get(&runtime_id)
+                .copied()
+                .unwrap_or(MaterialId::UNKNOWN),
+        }
+    }
+
+    /// Average sRGB of a stored block's top tinted by `tints`, if these assets name it.
+    #[must_use]
+    pub fn surface(
+        &self,
+        material: MaterialId,
+        tints: Option<&LinearBiomeTints>,
+    ) -> Option<[f32; 3]> {
+        Some(self.tinted(*self.tops.get(&material)?, tints))
+    }
+
+    /// The pack material seen on top of `block`.
+    #[must_use]
+    pub fn top_material(&self, block: ResolvedBlock) -> u32 {
+        let variant = block.variant();
+        if variant & (BLOCK_VISUAL_VARIANT_SEASONAL_LEAF | BLOCK_VISUAL_VARIANT_NONSEASONAL_LEAF)
+            != 0
+        {
+            // A surface leaf has open sky above it, so seasonal ones take their exposed
+            // material, as the terrain mesher picks for sky-exposed leaves.
+            let exposed = if variant & BLOCK_VISUAL_VARIANT_SEASONAL_LEAF != 0 {
+                SEASONAL_LEAF_EXPOSED_OFFSET
+            } else {
+                0
+            };
+            return (variant & BLOCK_VISUAL_VARIANT_MATERIAL_MASK) + BlockFace::Up as u32 + exposed;
+        }
+        let top = block.face(BlockFace::Up).material_id();
+        if block.kind() == VisualKind::Model && variant & BLOCK_VISUAL_VARIANT_TOP_SNOW == 0 {
+            block
+                .model_template()
+                .and_then(|template| self.model_top_material(template))
+                .unwrap_or(top)
+        } else {
+            top
         }
     }
 

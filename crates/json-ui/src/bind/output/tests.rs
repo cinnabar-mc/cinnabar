@@ -30,6 +30,7 @@ fn node() -> Node {
         bindings: Arc::default(),
         children: Vec::new(),
         deferred: None,
+        built_hidden: None,
         retained: false,
         scope: Default::default(),
         track: Default::default(),

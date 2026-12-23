@@ -162,8 +162,8 @@ fn near_and_far_handover_retain_allocations_and_publish_masks_together() {
         x: 0,
         z: 0,
     };
-    let mut summary = far_terrain::ColumnSummary::default();
-    summary.cells_mut().fill(far_terrain::SurfaceCell {
+    let mut surface = far_terrain::SurfaceColumn::default();
+    surface.cells_mut().fill(far_terrain::SurfaceCell {
         height: 16,
         rgb: [80; 3],
         water_depth: 0,
@@ -172,7 +172,7 @@ fn near_and_far_handover_retain_allocations_and_publish_masks_together() {
         tile,
         &tile
             .columns()
-            .map(|column| (column, summary.clone()))
+            .map(|column| (column, surface.clone()))
             .collect::<Vec<_>>(),
     )));
     let target = |near| {
