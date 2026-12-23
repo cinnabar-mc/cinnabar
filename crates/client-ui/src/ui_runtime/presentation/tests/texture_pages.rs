@@ -1,5 +1,7 @@
 use super::*;
 
+mod label_faces;
+
 fn independent_font(sides: &[u32]) -> Arc<RuntimeFontCatalog> {
     let pages = sides
         .iter()

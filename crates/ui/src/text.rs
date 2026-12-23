@@ -10,6 +10,7 @@ pub use cache::TextLayoutCache;
 mod colors;
 #[cfg(test)]
 mod colors_tests;
+mod coverage;
 mod invisible;
 mod layout;
 mod line_metrics;
@@ -21,6 +22,7 @@ mod single_line;
 mod units;
 
 pub use colors::{ColorDescriptor, FORMATTING_COLORS};
+pub use coverage::face_draws_text;
 pub use palette::FormattingPalette;
 
 use layout::build_layout;
