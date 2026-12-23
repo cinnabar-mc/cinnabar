@@ -47,16 +47,16 @@ matrix = "docs/evidence/material-behavior.tsv"
 inventory = "docs/evidence/material-source-inventory.tsv"
 
 # Byte caps only go down: shorten the document instead of raising one, and lower the cap when a
-# document shrinks. Each leaves under 2% for small edits.
+# document shrinks. Leave a little room for ordinary edits.
 [[doc_budgets]]
 path = "AGENTS.md"
-max_bytes = 18432
+max_bytes = 17408
 # Synced from agent-workflows without review, so its growth must not fail this gate.
 synced_block = "agents-block"
 
 [[doc_budgets]]
 path = "plan.md"
-max_bytes = 118784
+max_bytes = 111616
 
 [[doc_budgets]]
 path = "docs/evidence/phases-2-5-completion-ledger.md"
