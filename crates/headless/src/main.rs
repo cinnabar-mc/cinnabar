@@ -8,6 +8,7 @@ mod forms;
 mod interact;
 mod items;
 mod lifecycle;
+mod local_address;
 mod messages;
 mod motion;
 mod session;

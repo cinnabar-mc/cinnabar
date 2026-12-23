@@ -69,6 +69,9 @@ fn player_motion(t: &Terrain) -> Value {
             "movement_modifier": t.interactions.item_use.movement_modifier(),
         },
         "mining": t.interactions.mining_target(),
+        "selected_item": t.items.selected(),
+        "dimension_transfer": t.lifecycle.transferring(),
+        "respawn_input_held": t.lifecycle.input_held(),
     })
 }
 
@@ -106,8 +109,6 @@ fn world(t: &Terrain, physics: &PhysicsCollisionRegistries) -> Value {
         "game_mode": facts.player_game_mode().map(|mode| format!("{mode:?}")),
         "immobile": facts.is_immobile(),
         "dimension": t.authority.current_dimension(),
-        "dimension_transfer": t.lifecycle.transferring(),
-        "respawn_input_held": t.lifecycle.input_held(),
         "chunks": {"loaded_columns": t.loaded_columns()},
         "actor_count": actor_count,
         "actors": actors.into_iter().map(|(_, actor)| actor).collect::<Vec<_>>(),

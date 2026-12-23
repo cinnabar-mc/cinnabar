@@ -485,6 +485,11 @@ mod state_tests {
         assert_eq!(state["in_world"], true);
         assert_eq!(state["player_motion"]["on_ground"], true);
         assert_eq!(state["player_motion"]["mode"], "Walking");
+        let selected = &state["player_motion"]["selected_item"];
+        assert_eq!(selected["network_id"], 1);
+        assert_eq!(selected["identifier"], state["held_item"]["identifier"]);
+        assert_eq!(state["player_motion"]["dimension_transfer"], false);
+        assert_eq!(state["player_motion"]["respawn_input_held"], false);
         assert_eq!(
             state["player_motion"]["velocity"].as_array().map(Vec::len),
             Some(3)
