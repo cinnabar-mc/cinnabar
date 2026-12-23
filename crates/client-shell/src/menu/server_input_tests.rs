@@ -76,12 +76,13 @@ fn keyboard_binding_pointer_escape_and_reload_publish_unassigned() {
     let menu = h.app.world().resource::<MenuRuntime>();
     assert_eq!(menu.screen(), MenuScreen::Settings);
     assert!(!menu.is_remapping_key());
-    assert_eq!(menu.settings_options.key_control(row), None);
+    assert_eq!(menu.preferences.settings_options.key_control(row), None);
     snapshot::write(
         &h.app.world().resource::<Frame>().0,
         "keyboard-binding-after",
     );
-    menu.settings_options
+    menu.preferences
+        .settings_options
         .save(
             &menu
                 .layout
@@ -97,7 +98,10 @@ fn keyboard_binding_pointer_escape_and_reload_publish_unassigned() {
         layout,
         crate::player_skin::LocalPlayerSkin::generated_default("Test"),
     );
-    assert_eq!(restarted.settings_options.key_control(row), None);
+    assert_eq!(
+        restarted.preferences.settings_options.key_control(row),
+        None
+    );
     restarted.activate(MenuAction::Navigate(MenuScreen::Settings));
     restarted.activate(MenuAction::SettingsSection(section));
     h.app.insert_resource(restarted);
@@ -116,6 +120,7 @@ fn keyboard_binding_pointer_escape_and_reload_publish_unassigned() {
         h.app
             .world()
             .resource::<MenuRuntime>()
+            .preferences
             .settings_options
             .key_control(row),
         launcher::menu::settings_options::SettingsOptions::default().key_control(row)
@@ -226,7 +231,7 @@ impl Harness {
             crate::player_skin::LocalPlayerSkin::generated_default("Test"),
         );
         // Input assertions inspect settled text and caret geometry.
-        Arc::make_mut(&mut menu.settings_options).set(
+        Arc::make_mut(&mut menu.preferences.settings_options).set(
             launcher::menu::settings_options::SettingId::ScreenAnimations.index(),
             0,
         );
@@ -444,7 +449,7 @@ fn real_carrier_server_fields_keep_short_text_visible_after_scrolled_edits() {
     };
     {
         let mut menu = h.app.world_mut().resource_mut::<MenuRuntime>();
-        Arc::make_mut(&mut menu.settings_options).set(
+        Arc::make_mut(&mut menu.preferences.settings_options).set(
             launcher::menu::settings_options::SettingId::ScreenAnimations.index(),
             1,
         );
@@ -560,7 +565,7 @@ fn real_carrier_server_fields_hide_selection_when_dialog_closes() {
     };
     {
         let mut menu = h.app.world_mut().resource_mut::<MenuRuntime>();
-        Arc::make_mut(&mut menu.settings_options).set(
+        Arc::make_mut(&mut menu.preferences.settings_options).set(
             launcher::menu::settings_options::SettingId::ScreenAnimations.index(),
             1,
         );

@@ -145,22 +145,24 @@ impl MenuRuntime {
             video_settings_writer: None,
             last_saved_video_settings: saved_video_settings,
             failed_video_settings_save: None,
-            render_mode: initial.render_mode,
-            render_mode_request: None,
-            shader_packs: initial.shader_packs,
-            shader_packs_revision: initial.shader_packs_revision,
-            shader_pack: None,
-            shader_pack_request: None,
-            shader_pack_status: Default::default(),
-            shader_pack_reload: false,
-            shader_pack_removing: None,
-            shader_pack_remove_request: None,
-            shader_pack_import: Default::default(),
+            renderer: renderer::RendererMenu {
+                render_mode: initial.render_mode,
+                render_mode_request: None,
+                shader_packs: initial.shader_packs,
+                shader_packs_revision: initial.shader_packs_revision,
+                shader_pack: None,
+                shader_pack_request: None,
+                shader_pack_status: Default::default(),
+                shader_pack_reload: false,
+                shader_pack_removing: None,
+                shader_pack_remove_request: None,
+                shader_pack_import: Default::default(),
+                shader_options: Default::default(),
+            },
             vsync_override: None,
             display_name: initial.display_name,
             servers: loaded.servers.into(),
             saves: ServerWriter::new(config_path.clone(), loaded.allow_writes),
-            config_path,
             intents: SessionIntents::default(),
             session: SessionStatus::default(),
             featured: initial.featured,
@@ -175,25 +177,31 @@ impl MenuRuntime {
             auth_restart_requested: false,
             account_core: None,
             layout,
-            default_player_skin: player_skin
-                .default_fallback
-                .then(|| player_skin.standard_skin()),
-            player_skin,
-            dressing_room: initial.dressing_room,
-            dressing_room_worker: None,
-            skin_update_pending: false,
-            skin_outbound: None,
-            skin_packet_pending: None,
+            skins: dressing_room::SkinMenu {
+                default_player_skin: player_skin
+                    .default_fallback
+                    .then(|| player_skin.standard_skin()),
+                player_skin,
+                dressing_room: initial.dressing_room,
+                dressing_room_worker: None,
+                skin_update_pending: false,
+                skin_outbound: None,
+                skin_packet_pending: None,
+            },
             editing: initial.editing,
             disconnect_message: initial.disconnect_message,
-            death_shown: false,
-            death_lifecycle: None,
-            death_loading: false,
-            death_presentation: launcher::menu::death::DeathPresentation::default(),
-            death_retry_remaining: None,
-            local_worlds: initial.local_worlds,
-            local_world_requested: None,
-            local_ui: Default::default(),
+            death: death::DeathMenu {
+                death_shown: false,
+                death_lifecycle: None,
+                death_loading: false,
+                death_presentation: launcher::menu::death::DeathPresentation::default(),
+                death_retry_remaining: None,
+            },
+            worlds: LocalWorldsMenu {
+                local_worlds: initial.local_worlds,
+                local_world_requested: None,
+                local_ui: Default::default(),
+            },
             control_auth: None,
             sign_in_browser: Default::default(),
             sign_in_requested: false,
@@ -205,29 +213,33 @@ impl MenuRuntime {
             sign_out_requested: false,
             external: None,
             accounts: Default::default(),
-            global_resource_actions: Vec::new(),
-            global_resources: initial.global_resources,
-            mod_actions: Vec::new(),
-            mods: initial.mods,
-            shader_options: Default::default(),
-            minecraft_import: std::sync::Arc::new(minecraft_import),
-            minecraft_import_requests: Vec::new(),
-            performance_report_requested: false,
-            replays: Default::default(),
-            settings: initial.settings,
-            settings_input: focus::SettingsInput::default(),
-            settings_options: std::sync::Arc::new(settings_options),
-            storage: initial.storage,
-            storage_reader: None,
-            settings_dirty: false,
-            settings_writer: None,
-            settings_retry_at: None,
-            settings_apply: true,
-            session_overrides: Vec::new(),
-            transient_toggles: false,
-            language_choices,
-            language_pending,
-            language_asset_path,
+            content: ContentMenu {
+                global_resource_actions: Vec::new(),
+                global_resources: initial.global_resources,
+                mod_actions: Vec::new(),
+                mods: initial.mods,
+                minecraft_import: std::sync::Arc::new(minecraft_import),
+                minecraft_import_requests: Vec::new(),
+                replays: Default::default(),
+            },
+            preferences: MenuPreferences {
+                config_path,
+                performance_report_requested: false,
+                settings: initial.settings,
+                settings_input: focus::SettingsInput::default(),
+                settings_options: std::sync::Arc::new(settings_options),
+                storage: initial.storage,
+                storage_reader: None,
+                settings_dirty: false,
+                settings_writer: None,
+                settings_retry_at: None,
+                settings_apply: true,
+                session_overrides: Vec::new(),
+                transient_toggles: false,
+                language_choices,
+                language_pending,
+                language_asset_path,
+            },
             input_mode: input::mode::MenuInputMode::default(),
             local_world_joined: false,
             local_world_active: false,
@@ -320,14 +332,20 @@ mod tests {
     #[test]
     fn test_menus_never_share_saved_settings() {
         let mut first = MenuRuntime::new(true, 2, "Steve".to_owned());
-        let default = first.settings_options.value(SettingId::FieldOfView);
+        let default = first
+            .preferences
+            .settings_options
+            .value(SettingId::FieldOfView);
         first.set_named_option(SettingId::FieldOfView, default + 1);
         first.sync_user_settings(None);
-        assert!(!first.settings_dirty, "{:?}", first.message);
+        assert!(!first.preferences.settings_dirty, "{:?}", first.message);
 
         let second = MenuRuntime::new(true, 2, "Steve".to_owned());
         assert_eq!(
-            second.settings_options.value(SettingId::FieldOfView),
+            second
+                .preferences
+                .settings_options
+                .value(SettingId::FieldOfView),
             default
         );
     }

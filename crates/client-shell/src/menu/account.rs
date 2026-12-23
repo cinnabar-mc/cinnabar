@@ -399,7 +399,7 @@ impl MenuRuntime {
         self.hovered = None;
         self.pressed = None;
         self.pointer_down = false;
-        self.settings.key_remap = None;
+        self.preferences.settings.key_remap = None;
         self.clear_settings_slider_selection();
     }
 
@@ -408,7 +408,7 @@ impl MenuRuntime {
         !self.is_connecting()
             && matches!(self.dialog, None | Some(MenuDialog::Accounts))
             && (self.dialog.is_some()
-                || (self.disconnect_message.is_none() && !self.local_ui.progress_open()))
+                || (self.disconnect_message.is_none() && !self.worlds.local_ui.progress_open()))
     }
 
     /// Focus follows the sign-in prompt before any controls underneath it.

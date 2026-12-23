@@ -28,15 +28,15 @@ fn favorite_star_reveal_preserves_the_first_touch_on_a_toggle() {
     build(&mut app);
     touch(&mut app, window, at, TouchPhase::Ended);
     let menu = app.world().resource::<MenuRuntime>();
-    assert_eq!(menu.settings_options.value(option), 1 - value);
-    assert!(!menu.settings_options.favorite(option));
+    assert_eq!(menu.preferences.settings_options.value(option), 1 - value);
+    assert!(!menu.preferences.settings_options.favorite(option));
     build(&mut app);
     touch(&mut app, window, at, TouchPhase::Started);
     build(&mut app);
     touch(&mut app, window, at, TouchPhase::Ended);
     let menu = app.world().resource::<MenuRuntime>();
-    assert!(menu.settings_options.favorite(option));
-    assert_eq!(menu.settings_options.value(option), 1 - value);
+    assert!(menu.preferences.settings_options.favorite(option));
+    assert_eq!(menu.preferences.settings_options.value(option), 1 - value);
 }
 
 #[test]

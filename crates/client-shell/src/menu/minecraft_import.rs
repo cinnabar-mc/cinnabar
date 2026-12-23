@@ -9,7 +9,7 @@ use std::sync::Arc;
 impl MenuRuntime {
     /// Queues an explicit operation and blocks repeat presses while its worker runs.
     pub(super) fn activate_minecraft_import(&mut self, action: Action) {
-        if self.minecraft_import.phase == Phase::Busy {
+        if self.content.minecraft_import.phase == Phase::Busy {
             return;
         }
         if matches!(
@@ -27,15 +27,15 @@ impl MenuRuntime {
             action,
             Action::Apply | Action::ConfirmApply | Action::Revert | Action::ConfirmRevert
         ) && (self.over_world()
-            || self.global_resources.busy
+            || self.content.global_resources.busy
             || (matches!(action, Action::Apply | Action::ConfirmApply)
-                && self.global_resources.has_pending_changes()))
+                && self.content.global_resources.has_pending_changes()))
         {
             let message =
                 "Return to the launcher and finish resource pack changes before importing."
                     .to_owned();
             self.message = Some(message.clone());
-            Arc::make_mut(&mut self.minecraft_import).body = message;
+            Arc::make_mut(&mut self.content.minecraft_import).body = message;
             return;
         }
         let state = UserState {
@@ -45,12 +45,13 @@ impl MenuRuntime {
                 fullscreen: self.fullscreen,
                 gui_scale_offset: self.gui_scale_offset,
             },
-            active: self.global_resources.selection.clone(),
+            active: self.content.global_resources.selection.clone(),
         };
-        self.minecraft_import_requests
+        self.content
+            .minecraft_import_requests
             .push(Request { action, state });
         self.dialog = Some(MenuDialog::MinecraftImport);
-        let snapshot = Arc::make_mut(&mut self.minecraft_import);
+        let snapshot = Arc::make_mut(&mut self.content.minecraft_import);
         snapshot.phase = Phase::Busy;
         snapshot.body = match action {
             Action::NotNow => "Saving your choice…",
@@ -68,12 +69,12 @@ impl MenuRuntime {
 
     /// Drains explicit user commands for the existing serial resource pack worker.
     pub fn take_minecraft_import_requests(&mut self) -> Vec<Request> {
-        std::mem::take(&mut self.minecraft_import_requests)
+        std::mem::take(&mut self.content.minecraft_import_requests)
     }
 
     /// Dismisses failed close requests locally and reports other requests to a stopped worker.
     pub fn fail_minecraft_import(&mut self, action: Action, message: &str) {
-        let snapshot = Arc::make_mut(&mut self.minecraft_import);
+        let snapshot = Arc::make_mut(&mut self.content.minecraft_import);
         if action == Action::Close {
             snapshot.phase = Phase::Idle;
             snapshot.body.clear();
@@ -89,8 +90,8 @@ impl MenuRuntime {
 
     /// Keeps runtime pack progress and failures visible in the import result dialog.
     pub fn publish_minecraft_import_pack_status(&mut self, message: &str) {
-        if self.minecraft_import.pack_status != message {
-            Arc::make_mut(&mut self.minecraft_import).pack_status = message.to_owned();
+        if self.content.minecraft_import.pack_status != message {
+            Arc::make_mut(&mut self.content.minecraft_import).pack_status = message.to_owned();
         }
     }
 
@@ -101,22 +102,30 @@ impl MenuRuntime {
         state: Option<UserState>,
     ) {
         if let Some(mut state) = state {
-            state.settings.retain_favorites_from(&self.settings_options);
             state
                 .settings
-                .set_detected_hardware(self.settings_options.detected_hardware().clone());
-            state
-                .settings
-                .set_anti_aliasing_support(self.settings_options.anti_aliasing_support());
-            state
-                .settings
-                .set_render_distance_defaults(self.settings_options.render_distance_defaults());
-            state
-                .settings
-                .set_render_resolution_default(self.settings_options.render_resolution_default());
-            for preference in &mut self.session_overrides {
+                .retain_favorites_from(&self.preferences.settings_options);
+            state.settings.set_detected_hardware(
+                self.preferences
+                    .settings_options
+                    .detected_hardware()
+                    .clone(),
+            );
+            state.settings.set_anti_aliasing_support(
+                self.preferences.settings_options.anti_aliasing_support(),
+            );
+            state.settings.set_render_distance_defaults(
+                self.preferences.settings_options.render_distance_defaults(),
+            );
+            state.settings.set_render_resolution_default(
+                self.preferences
+                    .settings_options
+                    .render_resolution_default(),
+            );
+            for preference in &mut self.preferences.session_overrides {
                 let index = preference.index();
                 let temporary = self
+                    .preferences
                     .settings_options
                     .option_preference(index)
                     .expect("registered session option");
@@ -126,21 +135,22 @@ impl MenuRuntime {
                     .expect("registered session option");
                 state.settings.restore_option_preference(temporary);
             }
-            self.language_pending = state.settings.language() != self.settings_options.language();
-            self.settings_options = Arc::new(state.settings);
+            self.preferences.language_pending =
+                state.settings.language() != self.preferences.settings_options.language();
+            self.preferences.settings_options = Arc::new(state.settings);
             self.servers.replace(state.servers);
             self.fullscreen = state.video.fullscreen;
             self.fullscreen_change = Some(self.fullscreen);
             self.gui_scale_offset = state.video.gui_scale_offset;
-            self.settings_dirty = true;
-            self.settings_apply = true;
-            self.settings_retry_at = None;
+            self.preferences.settings_dirty = true;
+            self.preferences.settings_apply = true;
+            self.preferences.settings_retry_at = None;
             self.save_servers();
             self.macro_commands =
-                super::input::command_macros::macro_editors(&self.settings_options);
+                super::input::command_macros::macro_editors(&self.preferences.settings_options);
         }
         self.dialog = (snapshot.phase != Phase::Idle).then_some(MenuDialog::MinecraftImport);
-        self.minecraft_import = Arc::new(snapshot);
+        self.content.minecraft_import = Arc::new(snapshot);
         self.focused = 0;
     }
 
@@ -149,7 +159,7 @@ impl MenuRuntime {
         if self.dialog != Some(MenuDialog::MinecraftImport) || action != MenuAction::DismissDialog {
             return false;
         }
-        self.activate_minecraft_import(if self.minecraft_import.phase == Phase::Offered {
+        self.activate_minecraft_import(if self.content.minecraft_import.phase == Phase::Offered {
             Action::NotNow
         } else {
             Action::Close

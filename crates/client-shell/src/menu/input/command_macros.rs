@@ -9,9 +9,9 @@ impl MenuRuntime {
     /// Saves a valid command edit while leaving invalid drafts available to correct.
     pub(super) fn sync_macro_command(&mut self, slot: usize) {
         let text = self.macro_commands[slot].as_str().to_owned();
-        if Arc::make_mut(&mut self.settings_options).set_macro_command(slot, &text) {
-            self.settings_dirty = true;
-            self.settings_apply = true;
+        if Arc::make_mut(&mut self.preferences.settings_options).set_macro_command(slot, &text) {
+            self.preferences.settings_dirty = true;
+            self.preferences.settings_apply = true;
         }
     }
 }

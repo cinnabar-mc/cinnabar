@@ -79,7 +79,8 @@ impl MenuRuntime {
     /// Focus `field` with its caret after the text, as a newly selected box.
     pub(super) fn focus_field(&mut self, field: MenuField) {
         if let MenuField::WorldOption(id) = field {
-            self.local_ui
+            self.worlds
+                .local_ui
                 .begin_option_edit(id, self.screen == launcher::menu::MenuScreen::Settings);
         }
         self.field_activation = self.field_activation.wrapping_add(1);
@@ -100,9 +101,9 @@ impl MenuRuntime {
             MenuField::Name => &self.name,
             MenuField::Address => &self.address,
             MenuField::Port => &self.port,
-            MenuField::WorldName => &self.local_ui.name,
-            MenuField::WorldSeed => &self.local_ui.seed,
-            MenuField::WorldOption(id) => &self.local_ui.options[&id],
+            MenuField::WorldName => &self.worlds.local_ui.name,
+            MenuField::WorldSeed => &self.worlds.local_ui.seed,
+            MenuField::WorldOption(id) => &self.worlds.local_ui.options[&id],
             MenuField::SkinName => &self.skin_name,
             MenuField::MacroCommand(slot) => &self.macro_commands[slot],
         }
@@ -117,9 +118,10 @@ impl MenuRuntime {
             MenuField::Name => &mut self.name,
             MenuField::Address => &mut self.address,
             MenuField::Port => &mut self.port,
-            MenuField::WorldName => &mut self.local_ui.name,
-            MenuField::WorldSeed => &mut self.local_ui.seed,
+            MenuField::WorldName => &mut self.worlds.local_ui.name,
+            MenuField::WorldSeed => &mut self.worlds.local_ui.seed,
             MenuField::WorldOption(id) => self
+                .worlds
                 .local_ui
                 .options
                 .get_mut(&id)
@@ -154,7 +156,7 @@ impl MenuRuntime {
         let Some(field) = self.field else {
             return;
         };
-        if field == MenuField::SkinName && self.dressing_room.busy {
+        if field == MenuField::SkinName && self.skins.dressing_room.busy {
             return;
         }
         edit(self.editor_mut(field));
@@ -330,7 +332,7 @@ pub fn drive_menu_input(
     if let Some(time) = time {
         menu.advance_death_controls(time.delta_secs_f64());
     }
-    menu.settings.slider_hovered = None;
+    menu.preferences.settings.slider_hovered = None;
     if consent.is_some_and(|consent| consent.0) || pack_cover {
         gui_scale_drag.release_captures(&mut menu, &mut presentation);
         keyboard_messages.clear();
@@ -404,7 +406,11 @@ pub fn drive_menu_input(
         gui_scale_drag.release_captures(&mut menu, &mut presentation);
         gui_scale_drag.left_held = false;
         if !menu.is_visible()
-            && menu.settings_options.value(SettingId::PauseMenuOnFocusLost) != 0
+            && menu
+                .preferences
+                .settings_options
+                .value(SettingId::PauseMenuOnFocusLost)
+                != 0
             && !crate::screen_policy::absorbs_input(
                 &player_runtime,
                 runtime.as_deref().map(|runtime| &runtime.0),
@@ -462,8 +468,8 @@ pub fn drive_menu_input(
         // Vanilla desktop input uses fixed F1/F8 shortcuts.
         for (key, option) in HOTKEY_OPTIONS {
             if keys.just_pressed(key) {
-                let value = 1 - menu.settings_options.value(option);
-                if menu.transient_toggles {
+                let value = 1 - menu.preferences.settings_options.value(option);
+                if menu.preferences.transient_toggles {
                     menu.set_session_option(option, Some(value));
                 } else {
                     menu.set_named_option(option, value);
@@ -502,7 +508,7 @@ pub fn drive_menu_input(
         return;
     }
 
-    if menu.settings.key_remap.is_some() {
+    if menu.preferences.settings.key_remap.is_some() {
         remapping::capture(
             &mut menu,
             &mut keyboard_messages,
@@ -537,7 +543,7 @@ pub fn drive_menu_input(
     }
 
     let gameplay_pending = menu.gameplay_return_pending();
-    let respawn_pending = menu.death_loading;
+    let respawn_pending = menu.death.death_loading;
     modifiers.capture_pressed(&keys);
     crate::physical_input::release_cursor(&mut cursor);
     // The join request popup takes the keyboard from any box focused beneath it.
@@ -547,16 +553,16 @@ pub fn drive_menu_input(
     let native_settings = presentation.uses_oreui_settings();
     let cursor_position = window.cursor_position();
     let pointer = cursor_position.and_then(|p| UiPoint::new(p.x, p.y).ok());
-    menu.settings.pointer = pointer
+    menu.preferences.settings.pointer = pointer
         .filter(|_| native_settings)
         .map(|point| presentation.settings_pointer(point));
     let pointer_moved = cursor_position != gui_scale_drag.previous_pointer;
     gui_scale_drag.previous_pointer = cursor_position;
     menu.hovered = pointer.and_then(|position| presentation.hit_test_menu(position));
-    menu.settings.slider_hovered = native_settings
+    menu.preferences.settings.slider_hovered = native_settings
         .then(|| pointer.and_then(|point| presentation.settings_slider_thumb_hit_test(point)))
         .flatten();
-    let slider_hovered = menu.settings.slider_hovered;
+    let slider_hovered = menu.preferences.settings.slider_hovered;
     let pointer_can_focus = |action| {
         !native_settings
             || match action {
@@ -719,8 +725,8 @@ pub fn drive_menu_input(
         && let Some(action) = menu.hovered
     {
         if native_settings {
-            gui_scale_drag.pending_press = (menu.settings_input.slider_drag.is_none()
-                && menu.settings_input.shader_slider_drag.is_none())
+            gui_scale_drag.pending_press = (menu.preferences.settings_input.slider_drag.is_none()
+                && menu.preferences.settings_input.shader_slider_drag.is_none())
             .then_some(action);
             menu.pressed = Some(action);
             if pointer_can_focus(action) {
@@ -789,7 +795,7 @@ pub fn drive_menu_input(
         }
         if gamepad.just_pressed(
             crate::menu::settings_options::control_bindings::gamepad_button(
-                &menu.settings_options,
+                &menu.preferences.settings_options,
                 GamepadButton::South,
             ),
         ) {
@@ -797,7 +803,7 @@ pub fn drive_menu_input(
         }
         if gamepad.just_pressed(
             crate::menu::settings_options::control_bindings::gamepad_button(
-                &menu.settings_options,
+                &menu.preferences.settings_options,
                 GamepadButton::East,
             ),
         ) {
@@ -908,7 +914,7 @@ pub fn drive_menu_input(
     }
     if (!menu.is_visible()
         || (!gameplay_pending && menu.gameplay_return_pending())
-        || (!respawn_pending && menu.death_loading)
+        || (!respawn_pending && menu.death.death_loading)
         || menu.pressed == Some(launcher::menu::MenuAction::ServerTrust(true)))
         && !menu.intents.disconnect
         && let Some(focus) = focus.as_deref_mut()
@@ -919,7 +925,7 @@ pub fn drive_menu_input(
     // the camera's recapture-on-click path from turning a menu click into a
     // gameplay attack or mouse grab.
     let mouse_input = menu.input_mode.mouse();
-    if let Some(pointer) = menu.settings.slider_pointer.as_mut() {
+    if let Some(pointer) = menu.preferences.settings.slider_pointer.as_mut() {
         pointer.mouse_input = mouse_input;
     }
     keys.reset_all();

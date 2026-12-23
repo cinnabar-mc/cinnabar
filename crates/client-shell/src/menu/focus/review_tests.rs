@@ -42,7 +42,7 @@ fn native_inline_options_navigate_without_commit_and_keep_each_choice_focus() {
         .iter()
         .position(|option| option.id == SettingId::ThirdPerson)
         .unwrap() as u16;
-    let original = menu.settings_options.get(usize::from(index));
+    let original = menu.preferences.settings_options.get(usize::from(index));
     let rows = [
         (MenuAction::AddBack, [0.0, 0.0, 90.0, 10.0]),
         (
@@ -65,9 +65,12 @@ fn native_inline_options_navigate_without_commit_and_keep_each_choice_focus() {
         menu.focus_actions()[menu.focused],
         MenuAction::SettingsOption(index, 1)
     );
-    assert_eq!(menu.settings_options.get(usize::from(index)), original);
+    assert_eq!(
+        menu.preferences.settings_options.get(usize::from(index)),
+        original
+    );
     menu.activate_focused();
-    assert_eq!(menu.settings_options.get(usize::from(index)), 1);
+    assert_eq!(menu.preferences.settings_options.get(usize::from(index)), 1);
     native_rows(&mut menu, &rows);
     assert_eq!(
         menu.focus_actions()[menu.focused],
@@ -107,7 +110,10 @@ fn world_toggle_keeps_focus_across_two_activations() {
         assert_eq!(menu.focus_actions()[menu.focused], action(value));
         menu.activate_focused();
         assert_eq!(
-            menu.settings.control_activation.map(|(action, _)| action),
+            menu.preferences
+                .settings
+                .control_activation
+                .map(|(action, _)| action),
             Some(action(value))
         );
         native_rows(&mut menu, &rows(1 - value));
@@ -138,7 +144,7 @@ fn native_slider_selection_exits_on_back_focus_loss_and_empty_layout() {
         .iter()
         .position(|option| option.id == SettingId::Gamma)
         .unwrap() as u16;
-    let value = menu.settings_options.get(usize::from(index));
+    let value = menu.preferences.settings_options.get(usize::from(index));
     let rows = [
         (
             MenuAction::SettingsOption(index, value),
@@ -148,22 +154,28 @@ fn native_slider_selection_exits_on_back_focus_loss_and_empty_layout() {
     ];
     native_rows(&mut menu, &rows);
     menu.activate_focused();
-    assert_eq!(menu.settings.slider_selected, Some(index));
-    assert_eq!(menu.settings.control_activation, None);
+    assert_eq!(menu.preferences.settings.slider_selected, Some(index));
+    assert_eq!(menu.preferences.settings.control_activation, None);
     assert!(menu.clear_settings_slider_selection());
-    assert_eq!(menu.settings_options.get(usize::from(index)), value);
+    assert_eq!(
+        menu.preferences.settings_options.get(usize::from(index)),
+        value
+    );
     menu.activate_focused();
     menu.move_directional_focus(SettingsFocusAxis::Vertical, 1);
-    assert_eq!(menu.settings.slider_selected, None);
+    assert_eq!(menu.preferences.settings.slider_selected, None);
     assert_eq!(menu.focus_actions()[menu.focused], MenuAction::AddBack);
     menu.focus_pointer(MenuAction::SettingsOption(index, value));
     menu.activate_focused();
     menu.refresh_settings_focus_geometry(&[], &[]);
-    assert_eq!(menu.settings.slider_selected, None);
+    assert_eq!(menu.preferences.settings.slider_selected, None);
     assert!(menu.focus_actions().is_empty());
     menu.move_horizontal_focus(1);
     menu.activate_focused();
-    assert_eq!(menu.settings_options.get(usize::from(index)), value);
+    assert_eq!(
+        menu.preferences.settings_options.get(usize::from(index)),
+        value
+    );
 }
 #[test]
 fn toggle_activation_reads_the_current_value_between_paints_and_arrows_do_not_commit() {
@@ -173,13 +185,13 @@ fn toggle_activation_reads_the_current_value_between_paints_and_arrows_do_not_co
         .iter()
         .position(|option| option.id == SettingId::AlwaysSprint)
         .unwrap();
-    let initial = menu.settings_options.get(index);
+    let initial = menu.preferences.settings_options.get(index);
     menu.refresh_settings_focus([MenuAction::SettingsOption(index as u16, 1 - initial)]);
     menu.activate_focused();
-    assert_eq!(menu.settings_options.get(index), 1 - initial);
+    assert_eq!(menu.preferences.settings_options.get(index), 1 - initial);
     menu.activate_focused();
     assert_eq!(
-        menu.settings_options.get(index),
+        menu.preferences.settings_options.get(index),
         initial,
         "each keydown reads the live value before another frame is drawn"
     );
@@ -190,7 +202,7 @@ fn toggle_activation_reads_the_current_value_between_paints_and_arrows_do_not_co
     ]);
     menu.move_horizontal_focus(1);
     assert_eq!(
-        menu.settings_options.get(index),
+        menu.preferences.settings_options.get(index),
         0,
         "switch arrows navigate without committing a value"
     );
@@ -255,9 +267,12 @@ fn review_settings_focus_reaches_visible_ordinary_controls() {
         .iter()
         .position(|option| option.id == SettingId::Gamma)
         .unwrap();
-    let value = menu.settings_options.value(SettingId::Gamma);
-    menu.settings_input.actions = vec![MenuAction::SettingsOption(gamma as u16, value)];
-    assert_eq!(menu.focus_actions(), menu.settings_input.actions);
+    let value = menu.preferences.settings_options.value(SettingId::Gamma);
+    menu.preferences.settings_input.actions = vec![MenuAction::SettingsOption(gamma as u16, value)];
+    assert_eq!(
+        menu.focus_actions(),
+        menu.preferences.settings_input.actions
+    );
     menu.refresh_settings_focus([
         MenuAction::SettingsOption(gamma as u16, 0),
         MenuAction::SettingsOption(gamma as u16, 100),
@@ -269,18 +284,24 @@ fn review_settings_focus_reaches_visible_ordinary_controls() {
     );
     menu.move_horizontal_focus(1);
     assert_eq!(
-        menu.settings_options.value(SettingId::Gamma),
+        menu.preferences.settings_options.value(SettingId::Gamma),
         value,
         "an unselected slider does not adjust"
     );
     menu.activate_focused();
-    assert_eq!(menu.settings.slider_selected, Some(gamma as u16));
     assert_eq!(
-        menu.settings.control_activation, None,
+        menu.preferences.settings.slider_selected,
+        Some(gamma as u16)
+    );
+    assert_eq!(
+        menu.preferences.settings.control_activation, None,
         "selecting adjustment mode does not commit a value"
     );
     menu.move_horizontal_focus(1);
-    assert_eq!(menu.settings_options.value(SettingId::Gamma), value + 1);
+    assert_eq!(
+        menu.preferences.settings_options.value(SettingId::Gamma),
+        value + 1
+    );
 }
 
 #[test]
@@ -291,7 +312,7 @@ fn settings_picker_retains_choices_and_commits_only_when_activated() {
         .iter()
         .position(|option| option.id == SettingId::ThirdPerson)
         .unwrap() as u16;
-    let original = menu.settings_options.get(usize::from(index));
+    let original = menu.preferences.settings_options.get(usize::from(index));
     menu.activate(MenuAction::SettingsDropdown(index));
     let choices = std::iter::once(MenuAction::SettingsDropdown(index))
         .chain((0..3).map(|value| MenuAction::SettingsOption(index, value)))
@@ -300,13 +321,16 @@ fn settings_picker_retains_choices_and_commits_only_when_activated() {
     assert_eq!(menu.focus_actions(), choices);
     assert_eq!(menu.focused, original as usize + 1);
     menu.move_focus(1);
-    assert_eq!(menu.settings_options.get(usize::from(index)), original);
+    assert_eq!(
+        menu.preferences.settings_options.get(usize::from(index)),
+        original
+    );
     menu.activate_focused();
     assert_eq!(
-        menu.settings_options.get(usize::from(index)),
+        menu.preferences.settings_options.get(usize::from(index)),
         (original + 1) % 3
     );
-    assert_eq!(menu.settings.dropdown, None);
+    assert_eq!(menu.preferences.settings.dropdown, None);
     menu.refresh_settings_focus([MenuAction::AddBack, MenuAction::SettingsDropdown(index)]);
     assert_eq!(
         menu.focus_actions()[menu.focused],
@@ -322,12 +346,15 @@ fn settings_picker_back_keeps_the_settings_page_and_value() {
         .iter()
         .position(|option| option.id == SettingId::ThirdPerson)
         .unwrap() as u16;
-    let value = menu.settings_options.get(usize::from(index));
+    let value = menu.preferences.settings_options.get(usize::from(index));
     menu.activate(MenuAction::SettingsDropdown(index));
     menu.go_back();
     assert_eq!(menu.screen, MenuScreen::Settings);
-    assert_eq!(menu.settings.dropdown, None);
-    assert_eq!(menu.settings_options.get(usize::from(index)), value);
+    assert_eq!(menu.preferences.settings.dropdown, None);
+    assert_eq!(
+        menu.preferences.settings_options.get(usize::from(index)),
+        value
+    );
 }
 
 #[test]
@@ -338,14 +365,17 @@ fn settings_pack_overlay_with_no_controls_keeps_background_input_closed() {
         .iter()
         .position(|option| option.id == SettingId::Gamma)
         .unwrap() as u16;
-    let value = menu.settings_options.get(usize::from(index));
-    menu.settings_input.actions = vec![MenuAction::SettingsOption(index, value)];
-    std::sync::Arc::make_mut(&mut menu.global_resources).settings = Some(0);
+    let value = menu.preferences.settings_options.get(usize::from(index));
+    menu.preferences.settings_input.actions = vec![MenuAction::SettingsOption(index, value)];
+    std::sync::Arc::make_mut(&mut menu.content.global_resources).settings = Some(0);
     menu.refresh_settings_focus([]);
     menu.move_horizontal_focus(1);
     menu.activate_focused();
     assert!(menu.focus_actions().is_empty());
-    assert_eq!(menu.settings_options.get(usize::from(index)), value);
+    assert_eq!(
+        menu.preferences.settings_options.get(usize::from(index)),
+        value
+    );
 }
 
 /// Keyboard and controller navigation retain each radio row's selected value.
@@ -371,7 +401,7 @@ fn settings_dropdown_focus_reaches_and_activates_each_radio_choice() {
         );
         menu.focused = 0;
         menu.activate_focused();
-        assert_eq!(menu.settings.dropdown, Some(index));
+        assert_eq!(menu.preferences.settings.dropdown, Some(index));
         menu.refresh_settings_focus(actions);
         menu.focus_pointer(actions[1]);
         assert_eq!(menu.focus_actions()[menu.focused], actions[1]);
@@ -380,14 +410,14 @@ fn settings_dropdown_focus_reaches_and_activates_each_radio_choice() {
         menu.refresh_settings_focus(actions);
         assert_eq!(menu.focus_actions()[menu.focused], actions[2]);
         menu.activate_focused();
-        assert_eq!(menu.settings_options.value(name), 1);
-        assert_eq!(menu.settings.dropdown, None);
+        assert_eq!(menu.preferences.settings_options.value(name), 1);
+        assert_eq!(menu.preferences.settings.dropdown, None);
         menu.focused = 0;
         menu.activate_focused();
         menu.refresh_settings_focus(actions);
         menu.focus_pointer(actions[1]);
         menu.activate_focused();
-        assert_eq!(menu.settings_options.value(name), 0);
-        assert_eq!(menu.settings.dropdown, None);
+        assert_eq!(menu.preferences.settings_options.value(name), 0);
+        assert_eq!(menu.preferences.settings.dropdown, None);
     }
 }

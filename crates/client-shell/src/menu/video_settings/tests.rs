@@ -124,7 +124,7 @@ fn extra_large_ui_actions_persist_without_changing_ordinary_gui_preferences() {
         menu.sync_user_settings(None);
         menu.flush_user_settings().unwrap();
         assert!(
-            !menu.settings_dirty,
+            !menu.preferences.settings_dirty,
             "the real action must save successfully"
         );
         assert_eq!(menu.view().settings_options.extra_large_ui(), enabled);

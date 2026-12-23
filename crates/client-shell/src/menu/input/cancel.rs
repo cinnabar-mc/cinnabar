@@ -33,9 +33,9 @@ impl GuiScaleDrag {
         self.scroll_touch = None;
         self.menu_touch = None;
         self.editor_touch = None;
-        menu.settings.slider_pointer = None;
-        menu.settings_input.slider_drag = None;
-        menu.settings_input.shader_slider_drag = None;
+        menu.preferences.settings.slider_pointer = None;
+        menu.preferences.settings_input.slider_drag = None;
+        menu.preferences.settings_input.shader_slider_drag = None;
     }
 
     /// Releases gestures and the held button when Back replaces the screen beneath the pointer.
@@ -61,14 +61,14 @@ impl MenuRuntime {
         }
         if self.screen == launcher::menu::MenuScreen::Settings
             && (!self.settings_query.as_str().is_empty()
-                || self.settings.filter != Default::default())
-            && self.settings.slider_selected.is_none()
-            && self.settings.key_remap.is_none()
-            && self.settings.dropdown.is_none()
+                || self.preferences.settings.filter != Default::default())
+            && self.preferences.settings.slider_selected.is_none()
+            && self.preferences.settings.key_remap.is_none()
+            && self.preferences.settings.dropdown.is_none()
         {
             if self.settings_query.as_str().is_empty() {
                 self.activate(launcher::menu::MenuAction::SettingsFilter(
-                    self.settings.filter,
+                    self.preferences.settings.filter,
                 ));
             } else {
                 self.activate(launcher::menu::MenuAction::ClearSettingsSearch);
@@ -76,7 +76,7 @@ impl MenuRuntime {
             return;
         }
         if self.screen == launcher::menu::MenuScreen::Settings
-            && self.settings.section == launcher::menu::settings_storage::SECTION_INDEX
+            && self.preferences.settings.section == launcher::menu::settings_storage::SECTION_INDEX
             && !self.storage_query.as_str().is_empty()
         {
             self.activate(launcher::menu::MenuAction::SettingsStorage(
@@ -115,7 +115,7 @@ mod tests {
         use launcher::menu::{MenuAction, MenuField, MenuScreen, settings_storage::StorageAction};
         let mut menu = MenuRuntime::new(true, 2, "Player".into());
         menu.activate(MenuAction::Navigate(MenuScreen::Settings));
-        menu.settings.section = launcher::menu::settings_storage::SECTION_INDEX;
+        menu.preferences.settings.section = launcher::menu::settings_storage::SECTION_INDEX;
         menu.activate(MenuAction::SettingsStorage(StorageAction::Search));
         menu.edit_text("islands");
         assert_eq!(menu.view().storage_query, "islands");
@@ -283,7 +283,7 @@ mod tests {
             let mut menu = MenuRuntime::new(true, 2, "Player".into());
             menu.pointer_down = true;
             menu.pressed = Some(MenuAction::AddBack);
-            menu.settings_input.slider_drag = Some(0);
+            menu.preferences.settings_input.slider_drag = Some(0);
             let finger = Some(7);
             let mut drag = GuiScaleDrag {
                 left_held: true,
@@ -312,7 +312,7 @@ mod tests {
             assert_eq!(drag.pending_press, None);
             assert!(drag.touch_press.is_none());
             assert!(!drag.captured);
-            assert_eq!(menu.settings_input.slider_drag, None);
+            assert_eq!(menu.preferences.settings_input.slider_drag, None);
             assert_eq!(drag.left_held, !back);
             assert_eq!(menu.pointer_down, !back);
             assert_eq!(menu.pressed.is_some(), !back);

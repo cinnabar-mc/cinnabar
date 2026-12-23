@@ -25,11 +25,12 @@ pub fn request_disconnect(menu: &mut MenuRuntime) {
 
 /// Holds or releases a settings slider's thumb without laying out the settings screen.
 pub fn hold_settings_slider(menu: &mut MenuRuntime, held: bool) {
-    menu.settings.slider_pointer = held.then_some(launcher::menu::view::SettingsSliderPointer {
-        option: launcher::menu::settings_options::SettingId::MaxFramerate.index() as u16,
-        fraction: 0.5,
-        mouse_input: false,
-    });
+    menu.preferences.settings.slider_pointer =
+        held.then_some(launcher::menu::view::SettingsSliderPointer {
+            option: launcher::menu::settings_options::SettingId::MaxFramerate.index() as u16,
+            fraction: 0.5,
+            mouse_input: false,
+        });
 }
 
 /// Reports the menu's local-world lifecycle flags to session fixtures.
@@ -43,7 +44,7 @@ pub fn remap_control(
     row: usize,
     control: semantic_input::PhysicalControl,
 ) -> bool {
-    std::sync::Arc::make_mut(&mut menu.settings_options).remap(row, control)
+    std::sync::Arc::make_mut(&mut menu.preferences.settings_options).remap(row, control)
 }
 
 /// Arms a stored command without altering ordinary controls in an input fixture.
@@ -53,6 +54,6 @@ pub fn arm_command_macro(
     control: semantic_input::PhysicalControl,
     command: &str,
 ) -> bool {
-    let settings = std::sync::Arc::make_mut(&mut menu.settings_options);
+    let settings = std::sync::Arc::make_mut(&mut menu.preferences.settings_options);
     settings.remap_macro(slot, control) && settings.set_macro_command(slot, command)
 }

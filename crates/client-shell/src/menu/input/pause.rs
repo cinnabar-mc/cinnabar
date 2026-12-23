@@ -24,7 +24,7 @@ impl MenuRuntime {
         let start = world_owns_input
             && !self.is_connecting()
             && start_pressed(gamepads)
-            && !bound_to_action(&self.settings_options);
+            && !bound_to_action(&self.preferences.settings_options);
         if start {
             self.input_mode = MenuInputMode::Gamepad;
         }
@@ -294,7 +294,14 @@ mod tests {
         ));
         let mut router = SemanticInputRouter::default();
         router
-            .replace_bindings(fixture.menu().settings_options.controls().unwrap())
+            .replace_bindings(
+                fixture
+                    .menu()
+                    .preferences
+                    .settings_options
+                    .controls()
+                    .unwrap(),
+            )
             .unwrap();
         router
             .route(DeviceFrame {
@@ -321,13 +328,13 @@ mod tests {
         let mut fixture = Fixture::new();
         fixture.menu().open_pause();
         fixture.menu().activate(MenuAction::PauseSettings);
-        fixture.menu().settings.key_remap = Some(row as u16);
+        fixture.menu().preferences.settings.key_remap = Some(row as u16);
         fixture.tap(GamepadButton::Start);
         let menu = fixture.menu();
         assert_eq!(menu.scene(), Some(MenuScreen::Settings));
-        assert_eq!(menu.settings.key_remap, None);
+        assert_eq!(menu.preferences.settings.key_remap, None);
         assert_eq!(
-            menu.settings_options.key_control(row),
+            menu.preferences.settings_options.key_control(row),
             start_code().map(PhysicalControl::GamepadButton)
         );
     }

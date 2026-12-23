@@ -138,26 +138,11 @@ pub struct MenuRuntime {
     video_settings_writer: Option<launcher_host::video_settings::writer::Writer>,
     last_saved_video_settings: launcher_host::video_settings::SavedVideoSettings,
     failed_video_settings_save: Option<launcher_host::video_settings::SavedVideoSettings>,
-    render_mode: RenderMode,
-    render_mode_request: Option<RenderMode>,
-    /// Discovered shader-pack names synced by the app; renderer choices index it.
-    shader_packs: std::sync::Arc<[String]>,
-    /// Revision that rejects picker actions captured before the list changed.
-    shader_packs_revision: u64,
-    /// The applied pack name, retaining a pending menu choice until taken.
-    shader_pack: Option<String>,
-    shader_pack_request: Option<String>,
-    shader_pack_status: shader_pack_status::ShaderPackStatusUi,
-    /// Set by [`MenuRuntime::request_shader_pack_reload`] until the app takes it.
-    shader_pack_reload: bool,
-    shader_pack_removing: Option<std::sync::Arc<str>>,
-    shader_pack_remove_request: Option<String>,
-    shader_pack_import: renderer::PackImport,
+    renderer: renderer::RendererMenu,
     vsync_override: Option<bool>,
     display_name: String,
     launcher: bool,
     servers: MenuList<SavedServer>,
-    config_path: PathBuf,
     saves: ServerWriter,
     intents: SessionIntents,
     /// The session controller's last published state.
@@ -175,26 +160,11 @@ pub struct MenuRuntime {
     /// The account core a held join may still use; `None` when it cannot start for the join.
     account_core: Option<launcher_core::AccountCore>,
     layout: InstallLayout,
-    /// The client's own skin, cloned into every reconnection's `NetworkConfig`.
-    player_skin: crate::player_skin::LocalPlayerSkin,
-    dressing_room: std::sync::Arc<launcher::dressing_room::DressingRoomView>,
-    dressing_room_worker: Option<dressing_room::Worker>,
-    /// Fallback pixels for catalog entries created before world assets were ready.
-    default_player_skin: Option<render_api::StandardSkin>,
-    skin_update_pending: bool,
-    skin_outbound: Option<(u64, protocol::Packet)>,
-    skin_packet_pending: Option<protocol::Packet>,
+    skins: dressing_room::SkinMenu,
     editing: Option<usize>,
     disconnect_message: Option<String>,
-    /// Death screen shown for the current death; cleared once alive again.
-    death_shown: bool,
-    death_lifecycle: Option<(u64, u64)>,
-    death_loading: bool,
-    death_presentation: launcher::menu::death::DeathPresentation,
-    death_retry_remaining: Option<std::time::Duration>,
-    local_worlds: MenuList<LocalWorldCard>,
-    local_world_requested: Option<usize>,
-    local_ui: worlds_tab::LocalWorldsUi,
+    death: death::DeathMenu,
+    worlds: LocalWorldsMenu,
     /// Sign-in state reported by the core's account control, when bound.
     control_auth: Option<AuthState>,
     /// Tracks the current browser handoff and suppresses repeated automatic opens.
@@ -212,16 +182,28 @@ pub struct MenuRuntime {
     sign_out_requested: bool,
     external: Option<external::ExternalServices>,
     accounts: accounts::Manager,
-    pub global_resource_actions: Vec<launcher::global_resources::Action>,
-    pub global_resources: std::sync::Arc<launcher::global_resources::Snapshot>,
-    /// Mods-tab work for the mod runtime; disclosure toggles apply in place.
-    pub mod_actions: Vec<launcher::mods::Action>,
-    pub mods: std::sync::Arc<launcher::mods::Snapshot>,
-    shader_options: shader_options::ShaderOptions,
-    minecraft_import: std::sync::Arc<launcher::minecraft_import::Snapshot>,
-    minecraft_import_requests: Vec<launcher_host::minecraft_import::Request>,
+    pub content: ContentMenu,
+    preferences: MenuPreferences,
+    input_mode: input::mode::MenuInputMode,
+    /// The current or pending session is a local world, and whether it was live last frame.
+    local_world_joined: bool,
+    local_world_active: bool,
+    feeds: MenuFeeds,
+    /// The pause screen's invite screen and the invites it queued.
+    invite: invite::InviteUi,
+    realm_membership: realm_membership::RealmUi,
+    realm_leave: realm_leave::RealmLeaveUi,
+    /// Discord join requests waiting for the host's answer.
+    join_requests: join_requests::JoinRequestUi,
+    /// When the paced service pass next runs during play behind a hidden menu.
+    next_services_pass: Option<std::time::Instant>,
+}
+
+/// Saved settings with their editing, storage and persistence state.
+#[derive(Debug)]
+struct MenuPreferences {
+    config_path: PathBuf,
     performance_report_requested: bool,
-    replays: replays::Replays,
     settings: launcher::menu::view::SettingsInteraction,
     settings_input: focus::SettingsInput,
     settings_options: std::sync::Arc<launcher::menu::settings_options::SettingsOptions>,
@@ -239,19 +221,27 @@ pub struct MenuRuntime {
     language_choices: std::sync::Arc<[(String, String)]>,
     language_pending: bool,
     language_asset_path: PathBuf,
-    input_mode: input::mode::MenuInputMode,
-    /// The current or pending session is a local world, and whether it was live last frame.
-    local_world_joined: bool,
-    local_world_active: bool,
-    feeds: MenuFeeds,
-    /// The pause screen's invite screen and the invites it queued.
-    invite: invite::InviteUi,
-    realm_membership: realm_membership::RealmUi,
-    realm_leave: realm_leave::RealmLeaveUi,
-    /// Discord join requests waiting for the host's answer.
-    join_requests: join_requests::JoinRequestUi,
-    /// When the paced service pass next runs during play behind a hidden menu.
-    next_services_pass: Option<std::time::Instant>,
+}
+
+/// The Worlds tab's cards, queued open and local-world screens.
+#[derive(Debug)]
+struct LocalWorldsMenu {
+    local_worlds: MenuList<LocalWorldCard>,
+    local_world_requested: Option<usize>,
+    local_ui: worlds_tab::LocalWorldsUi,
+}
+
+/// Resource packs, mods, imports and replays, with the work they queue for the app.
+#[derive(Debug)]
+pub struct ContentMenu {
+    pub global_resource_actions: Vec<launcher::global_resources::Action>,
+    pub global_resources: std::sync::Arc<launcher::global_resources::Snapshot>,
+    /// Mods-tab work for the mod runtime; disclosure toggles apply in place.
+    pub mod_actions: Vec<launcher::mods::Action>,
+    pub mods: std::sync::Arc<launcher::mods::Snapshot>,
+    minecraft_import: std::sync::Arc<launcher::minecraft_import::Snapshot>,
+    minecraft_import_requests: Vec<launcher_host::minecraft_import::Request>,
+    replays: replays::Replays,
 }
 
 /// Session requests raised by menu actions, for the session controller to take.
@@ -270,8 +260,8 @@ struct SessionIntents {
 impl MenuRuntime {
     /// Mirrors the applied mode; a pending menu toggle wins until taken.
     pub fn sync_render_mode(&mut self, applied: RenderMode) {
-        if self.render_mode_request.is_none() {
-            self.render_mode = applied;
+        if self.renderer.render_mode_request.is_none() {
+            self.renderer.render_mode = applied;
         }
     }
 
@@ -284,7 +274,7 @@ impl MenuRuntime {
 
     /// Consume the pending Video-section change.
     pub fn take_render_mode_request(&mut self) -> Option<RenderMode> {
-        self.render_mode_request.take()
+        self.renderer.render_mode_request.take()
     }
 
     /// Return the extension settings file alongside the other user settings.
@@ -313,16 +303,18 @@ impl MenuRuntime {
 
     /// Returns the selected settings section without building a presentation snapshot.
     pub fn settings_section(&self) -> Option<launcher::menu::settings_sections::SettingSection> {
-        launcher::menu::settings_sections::SettingSection::from_index(self.settings.section)
+        launcher::menu::settings_sections::SettingSection::from_index(
+            self.preferences.settings.section,
+        )
     }
 
     /// Whether a pointer holds a settings slider's thumb, so its value is still changing.
     pub fn settings_slider_held(&self) -> bool {
-        self.settings.slider_pointer.is_some()
+        self.preferences.settings.slider_pointer.is_some()
     }
 
     pub fn player_skin(&self) -> &crate::player_skin::LocalPlayerSkin {
-        &self.player_skin
+        &self.skins.player_skin
     }
 
     pub fn is_launcher(&self) -> bool {
@@ -353,21 +345,21 @@ impl MenuRuntime {
         self.visible = visible;
         if !visible {
             self.field = None;
-            self.settings.slider_selected = None;
-            self.settings.slider_pointer = None;
-            self.settings.slider_hovered = None;
+            self.preferences.settings.slider_selected = None;
+            self.preferences.settings.slider_pointer = None;
+            self.preferences.settings.slider_hovered = None;
             self.dialog = None;
         }
     }
 
     /// The local worlds the worlds tab lists (the local-worlds module feeds it).
     pub fn set_local_worlds(&mut self, worlds: Vec<LocalWorldCard>) {
-        self.local_worlds.replace(worlds);
+        self.worlds.local_worlds.replace(worlds);
     }
 
     /// A local world the player chose to open, for the local-worlds module.
     pub fn take_local_world_request(&mut self) -> Option<usize> {
-        self.local_world_requested.take()
+        self.worlds.local_world_requested.take()
     }
 
     /// The queued join, once the saved account's check has settled (bounded) and any
@@ -473,7 +465,9 @@ impl MenuRuntime {
 
     fn activate_control_input(&mut self, action: MenuAction, navigation: bool) {
         if self.screen == MenuScreen::Settings {
-            self.settings.record_activation(action, navigation);
+            self.preferences
+                .settings
+                .record_activation(action, navigation);
         }
         self.activate(action);
     }
@@ -581,10 +575,10 @@ impl MenuRuntime {
                 }
             }
             MenuAction::DeathExitWorld => {
-                if self.death_controls_ready() && self.death_presentation.hardcore {
-                    self.death_loading = true;
-                    self.death_presentation.exiting_world = true;
-                    self.death_presentation.respawn_seconds = Some(0.0);
+                if self.death_controls_ready() && self.death.death_presentation.hardcore {
+                    self.death.death_loading = true;
+                    self.death.death_presentation.exiting_world = true;
+                    self.death.death_presentation.respawn_seconds = Some(0.0);
                     self.request_disconnect();
                     self.dialog = None;
                 }
@@ -668,9 +662,9 @@ impl MenuRuntime {
             }
             MenuAction::ToggleCatalogPin(index) => {
                 if let Some(server) = self.featured.get(index) {
-                    std::sync::Arc::make_mut(&mut self.settings_options)
+                    std::sync::Arc::make_mut(&mut self.preferences.settings_options)
                         .toggle_catalog_pin(&server.address);
-                    self.settings_dirty = true;
+                    self.preferences.settings_dirty = true;
                 }
             }
             MenuAction::ToggleFavorite(index) => {
@@ -753,12 +747,12 @@ impl MenuRuntime {
             MenuAction::SettingsShaders => self.activate_shaders_tab(),
             MenuAction::ToggleRenderMode => {
                 if render_model::ENHANCED_RENDERING_ENABLED {
-                    self.render_mode = self.render_mode.toggled();
-                    self.render_mode_request = Some(self.render_mode);
+                    self.renderer.render_mode = self.renderer.render_mode.toggled();
+                    self.renderer.render_mode_request = Some(self.renderer.render_mode);
                 }
             }
             // The game menu opened from the death screen returns to it.
-            MenuAction::PauseResume if self.death_shown => {
+            MenuAction::PauseResume if self.death.death_shown => {
                 self.navigation_focus = navigation::NavigationFocus::default();
                 self.history.reset(MenuScreen::Death);
                 self.show_top();
@@ -823,24 +817,29 @@ impl MenuRuntime {
             MenuAction::SelectSaved(index) => self.feeds.select_saved(index),
             MenuAction::ServerDetail(_) => {}
             MenuAction::ServerList(action) => {
-                self.settings_dirty |=
-                    std::sync::Arc::make_mut(&mut self.settings_options).apply_server_list(action);
+                self.preferences.settings_dirty |=
+                    std::sync::Arc::make_mut(&mut self.preferences.settings_options)
+                        .apply_server_list(action);
             }
             MenuAction::SelectRealm(index) => self.feeds.selected_realm = Some(index),
             MenuAction::ToggleReadMore(section) => self.feeds.toggle_read_more(section),
             MenuAction::OpenLiveEvent => self.open_live_event(),
-            MenuAction::GlobalResources(action) => self.global_resource_actions.push(action),
+            MenuAction::GlobalResources(action) => {
+                self.content.global_resource_actions.push(action)
+            }
             MenuAction::Mods(launcher::mods::Action::ViewUpdates) => {
                 if !self.over_world() {
                     self.apply_global_resources_on_leave();
-                    self.settings.section = launcher::menu::settings_sections::SettingSection::Mods
-                        .definition()
-                        .index;
+                    self.preferences.settings.section =
+                        launcher::menu::settings_sections::SettingSection::Mods
+                            .definition()
+                            .index;
                     self.enter(MenuScreen::Settings);
                 }
             }
             MenuAction::Mods(launcher::mods::Action::OpenUpdate(id)) => {
                 if let Some(update) = self
+                    .content
                     .mods
                     .library
                     .updates
@@ -851,14 +850,14 @@ impl MenuRuntime {
                 }
             }
             MenuAction::Mods(action) => {
-                if let Some(work) = std::sync::Arc::make_mut(&mut self.mods).apply(action) {
-                    self.mod_actions.push(work);
+                if let Some(work) = std::sync::Arc::make_mut(&mut self.content.mods).apply(action) {
+                    self.content.mod_actions.push(work);
                 }
             }
             MenuAction::DressingRoom(action) => self.activate_dressing_room(action),
             MenuAction::PlayLocalWorld(index) => {
-                if index < self.local_worlds.len() {
-                    self.local_world_requested = Some(index);
+                if index < self.worlds.local_worlds.len() {
+                    self.worlds.local_world_requested = Some(index);
                 }
             }
             MenuAction::LocalWorld(action) => self.queue_local_action(action),

@@ -16,7 +16,7 @@ pub(super) struct Replays {
 impl MenuRuntime {
     pub(super) fn activate_replays(&mut self, action: Action) {
         match action {
-            Action::Delete(index) if index < self.replays.library.clips.len() => {
+            Action::Delete(index) if index < self.content.replays.library.clips.len() => {
                 self.dialog = Some(MenuDialog::RemoveReplay(index));
                 self.focused = 0;
             }
@@ -24,46 +24,48 @@ impl MenuRuntime {
                 if self.dialog == Some(MenuDialog::RemoveReplay(index)) =>
             {
                 self.dialog = None;
-                self.replays.requests.push(action);
+                self.content.replays.requests.push(action);
             }
             Action::SaveRecent => {
-                self.replays.requests.push(action);
+                self.content.replays.requests.push(action);
                 self.set_visible(false);
             }
-            Action::Open(_) => self.replays.requests.push(action),
+            Action::Open(_) => self.content.replays.requests.push(action),
             Action::Delete(_) | Action::ConfirmDelete(_) | Action::Editor(_) => {}
         }
     }
 
     pub(super) fn replay_focus_actions(&self) -> Vec<MenuAction> {
         std::iter::once(MenuAction::Navigate(MenuScreen::Home))
-            .chain((0..self.replays.library.clips.len()).flat_map(|index| {
-                [Action::Open(index), Action::Delete(index)].map(MenuAction::Replays)
-            }))
+            .chain(
+                (0..self.content.replays.library.clips.len()).flat_map(|index| {
+                    [Action::Open(index), Action::Delete(index)].map(MenuAction::Replays)
+                }),
+            )
             .collect()
     }
 
     pub fn has_replay_requests(&self) -> bool {
-        !self.replays.requests.is_empty()
+        !self.content.replays.requests.is_empty()
     }
 
     /// Drains file work for the app's replay service.
     pub fn take_replay_requests(&mut self) -> Vec<Action> {
-        std::mem::take(&mut self.replays.requests)
+        std::mem::take(&mut self.content.replays.requests)
     }
 
     /// Shows a scan's result; an open delete question closes, since its index may have moved.
     pub fn publish_replays(&mut self, library: Library) {
-        if *self.replays.library != library {
+        if *self.content.replays.library != library {
             if matches!(self.dialog, Some(MenuDialog::RemoveReplay(_))) {
                 self.dialog = None;
             }
-            self.replays.library = Arc::new(library);
+            self.content.replays.library = Arc::new(library);
         }
     }
 
     pub fn replay_library(&self) -> &Library {
-        &self.replays.library
+        &self.content.replays.library
     }
 }
 

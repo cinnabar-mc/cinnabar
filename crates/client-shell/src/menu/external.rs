@@ -98,7 +98,8 @@ impl MenuRuntime {
         saved: &launcher::menu::settings_options::SettingsOptions,
     ) {
         if self.external.is_some() {
-            std::sync::Arc::make_mut(&mut self.settings_options).retain_favorites_from(saved);
+            std::sync::Arc::make_mut(&mut self.preferences.settings_options)
+                .retain_favorites_from(saved);
         }
     }
 

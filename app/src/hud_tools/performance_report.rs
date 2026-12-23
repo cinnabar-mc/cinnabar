@@ -188,7 +188,7 @@ fn settings(world: &mut World) -> Settings {
             .map(|video| video.render_scale_percent),
         active_mods: world
             .get_resource::<MenuRuntime>()
-            .map_or(0, |menu| menu.mods.library.active.len()),
+            .map_or(0, |menu| menu.content.mods.library.active.len()),
         renderer: video.map_or_else(String::new, |video| {
             renderer(video, world.get_resource::<ShaderPackStatus>())
         }),
