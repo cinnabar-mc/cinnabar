@@ -19,7 +19,7 @@ pub(crate) fn send_movement_prediction_sync(
     let using_item = physics.live_using_item();
     gameplay::movement::send_movement_prediction_sync(
         &mut physics,
-        &client_interaction::movement::world_view::GameplayWorldView(stream),
+        stream.authority(),
         player_runtime.facts.movement_modifiers().air_drag,
         movement_speed.reported_current(),
         Some(using_item),

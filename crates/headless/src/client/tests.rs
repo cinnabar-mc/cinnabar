@@ -1,6 +1,8 @@
 use super::*;
 use crate::core_process::tests::{LEAVING, requests, stand_in};
+use crate::waits::Waits;
 use client_session::{NetworkControlEvent, NetworkHandle};
+use developer_control::{protocol::Condition, server::Reply};
 
 /// A session in a loaded world that the server has just sent to `host`.
 fn transferring_to(host: &str) -> Result<Session> {
@@ -88,5 +90,33 @@ fn refused_transfers_end_the_session_without_a_join() -> Result<()> {
         assert!(client.session().is_none());
         assert_eq!(client.core.id(), None);
     }
+    Ok(())
+}
+
+/// A wait gives up on client ticks, never on elapsed time, and ends with its session.
+#[test]
+fn waits_are_bounded_by_ticks_and_end_with_the_session() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut client = Client::new(root.path().to_owned(), stand_in)?;
+    client.session = Some(transferring_to("localhost")?);
+    let mut waits = Waits::default();
+    let wait = |client: &Client, waits: &mut Waits, max_ticks| {
+        let (reply, outcome) = Reply::channel();
+        let condition = Condition::Dimension { id: 9 };
+        waits.push(client, condition, None, Some(max_ticks), reply);
+        outcome
+    };
+    let short = wait(&client, &mut waits, 3);
+    let long = wait(&client, &mut waits, 100);
+    client.ticks += 2;
+    waits.poll(&client);
+    assert!(short.try_recv().is_err(), "still waiting");
+    client.ticks += 1;
+    waits.poll(&client);
+    let error = short.try_recv()?.unwrap_err();
+    assert!(error.contains("after 3 ticks"), "{error}");
+    client.fail("server closed".into());
+    waits.poll(&client);
+    assert_eq!(long.try_recv()?.unwrap_err(), "server closed");
     Ok(())
 }

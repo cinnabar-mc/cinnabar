@@ -11,6 +11,8 @@ use protocol::{
 use sim::{BlockDestroyInfo, DestroyConditions, PaletteWorld};
 use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
 
+pub mod target;
+
 /// Local effects emitted after a destroy was attached to its movement tick.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum BlockBreakCue {

@@ -132,6 +132,14 @@ fn evaluate(world: &World, condition: &Condition) -> Result<Value, String> {
         Condition::InventoryReady | Condition::InventorySettled => {
             super::inventory::evaluate(world, condition)
         }
+        Condition::Ticks { .. }
+        | Condition::Grounded { .. }
+        | Condition::Moved { .. }
+        | Condition::Dimension { .. }
+        | Condition::Health { .. }
+        | Condition::Item { .. }
+        | Condition::Chat { .. }
+        | Condition::Form { .. } => Err("evaluated only by the renderer-free client".to_owned()),
     }
 }
 

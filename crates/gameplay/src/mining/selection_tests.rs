@@ -1,6 +1,7 @@
+//! Reach constants and the hand selections interactions freeze.
 use protocol::PlayerInputMode;
 
-use gameplay::mining::{
+use super::{
     CREATIVE_GAMEPAD_REACH_BLOCKS, CREATIVE_MOUSE_REACH_BLOCKS, CREATIVE_TOUCH_REACH_BLOCKS,
     SURVIVAL_TOUCH_REACH_BLOCKS, creative_reach, survival_reach,
 };
@@ -27,12 +28,12 @@ fn creative_reach_is_frozen_per_input_mode() {
 
 #[test]
 fn unknown_selected_slot_mines_as_a_bare_hand() {
-    let mut player_runtime = client_state::PlayerRuntime(player_state::PlayerState::new(7));
+    let mut player = player_state::PlayerState::new(7);
 
     // Before the inventory arrives the slot is Unknown; mining must still work
     // by hand rather than refusing (the "can't break blocks" regression).
-    player_runtime.inventory.set_local_selected_slot(0);
-    let selection = super::hand_interaction_selection(&player_runtime)
+    player.inventory.set_local_selected_slot(0);
+    let selection = super::hand_interaction_selection(&player)
         .expect("unknown selection resolves to an empty hand");
     assert_eq!(selection.item.network_id(), 0);
 }
@@ -45,9 +46,9 @@ fn sent_world_drop_remainders_remain_available_to_gameplay_selections() {
     };
     use sha2::{Digest, Sha256};
 
-    let mut player_runtime = client_state::PlayerRuntime(player_state::PlayerState::new(7));
-    player_runtime.inventory.set_local_selected_slot(2);
-    let ledger = player_runtime.inventory.ledger_mut();
+    let mut player = player_state::PlayerState::new(7);
+    player.inventory.set_local_selected_slot(2);
+    let ledger = player.inventory.ledger_mut();
     ledger.apply(&InventoryEvent::Authority(InventoryAuthority::Server));
     ledger.apply(&InventoryEvent::Slot(InventorySlotEvent {
         identity: SlotIdentity {
@@ -71,8 +72,8 @@ fn sent_world_drop_remainders_remain_available_to_gameplay_selections() {
     assert!(ledger.mark_transport_enqueued(0));
 
     for selection in [
-        super::verified_selection(&player_runtime),
-        super::hand_interaction_selection(&player_runtime),
+        super::verified_selection(&player),
+        super::hand_interaction_selection(&player),
     ] {
         let selection = selection.expect("a settled legacy remainder is usable");
         assert_eq!(selection.slot, 2);
@@ -80,13 +81,4 @@ fn sent_world_drop_remainders_remain_available_to_gameplay_selections() {
         assert_eq!(selection.item.count(), 2);
         assert_eq!(selection.item.stack_network_id(), legacy_id);
     }
-}
-
-#[test]
-fn hand_and_verified_use_keep_their_eligibility_distinct() {
-    let mut player = client_state::PlayerRuntime(player_state::PlayerState::new(7));
-    player.inventory.set_local_selected_slot(0);
-    let ui = client_ui::ui_runtime::UiRuntime::new(7);
-    assert!(super::hand_interaction_selection(&player).is_some());
-    assert!(crate::block_use::verified_use_selection(&player, &ui).is_none());
 }

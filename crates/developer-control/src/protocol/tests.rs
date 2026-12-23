@@ -79,7 +79,22 @@ fn commands_parse_from_their_wire_form() {
             .unwrap(),
         Command::WaitFor {
             condition: Condition::ChunksLoaded { radius: 4 },
-            timeout_ms: None
+            timeout_ms: None,
+            max_ticks: None
+        }
+    );
+    assert_eq!(
+        parse(json!({
+            "cmd": "wait_for", "condition": { "item": { "matches": "stone" } }, "max_ticks": 40
+        }))
+        .unwrap(),
+        Command::WaitFor {
+            condition: Condition::Item {
+                matches: "stone".into(),
+                count: 1
+            },
+            timeout_ms: None,
+            max_ticks: Some(40)
         }
     );
     assert_eq!(parse(json!({ "cmd": "quit" })).unwrap(), Command::Quit);

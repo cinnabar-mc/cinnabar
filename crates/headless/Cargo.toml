@@ -18,7 +18,9 @@ developer-control = { path = "../developer-control" }
 gameplay = { path = "../gameplay" }
 inventory = { path = "../inventory" }
 pack-runtime = { path = "../pack-runtime" }
+player-state = { path = "../player-state" }
 protocol = { path = "../protocol" }
+protocol-ids = { path = "../protocol-ids" }
 resource-pack = { path = "../resource-pack" }
 semantic-input = { path = "../input" }
 serde_json = "1"
@@ -30,6 +32,7 @@ world = { path = "../world" }
 
 [dev-dependencies]
 client-session = { path = "../client-session", features = ["test-support"] }
+protocol = { path = "../protocol", features = ["test-support"] }
 test-time = { path = "../test-time" }
 
 [lints]

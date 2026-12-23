@@ -31,7 +31,7 @@ fn publish(
                 .selected_stack()
                 .and_then(|stack| {
                     gameplay::block_use::held_block_store_id(
-                        &client_interaction::movement::world_view::GameplayWorldView(stream),
+                        stream.authority(),
                         stack.block_runtime_id,
                     )
                 })

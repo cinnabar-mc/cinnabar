@@ -10,6 +10,11 @@ mod transitions;
 
 /// A session at the origin of an empty overworld with no terrain.
 pub(crate) fn fixture() -> Result<Terrain> {
+    fixture_with(Items::new(player_state::PlayerState::new(1)))
+}
+
+/// [`fixture`] for a player who already has `items`.
+pub(crate) fn fixture_with(items: Items) -> Result<Terrain> {
     let network = NetworkHandle::disconnected();
     let start = StartGamePhysics {
         session_generation: 1,
@@ -20,8 +25,8 @@ pub(crate) fn fixture() -> Result<Terrain> {
         collision_registry_complete: true,
     };
     let motion = Motion::new(&network, start, [0.; 2], 0)?;
-    Terrain::new(
-        protocol::WorldBootstrap {
+    Terrain::new(WorldStart {
+        world: protocol::WorldBootstrap {
             local_player_unique_id: 1,
             local_player_runtime_id: 1,
             dimension: 0,
@@ -31,15 +36,17 @@ pub(crate) fn fixture() -> Result<Terrain> {
             block_network_ids_are_hashes: false,
         },
         motion,
-        protocol::MODERN_OVERWORLD_RANGE,
-        0,
-        SessionBlockRegistration {
+        items,
+        item_registry: None,
+        overworld: protocol::MODERN_OVERWORLD_RANGE,
+        packs: 0,
+        blocks: SessionBlockRegistration {
             custom_ids: None,
             remap: Default::default(),
             supported: true,
         },
-        &Default::default(),
-    )
+        custom_blocks: &Default::default(),
+    })
 }
 
 fn column() -> LevelChunkEvent {
@@ -53,7 +60,7 @@ fn column() -> LevelChunkEvent {
 }
 
 /// Loads one column of the current dimension that the server reported as entirely air.
-fn load_air_column(terrain: &mut Terrain, x: i32, z: i32) -> Result<()> {
+pub(crate) fn load_air_column(terrain: &mut Terrain, x: i32, z: i32) -> Result<()> {
     terrain.column(
         &LevelChunkEvent {
             dimension: terrain.authority.current_dimension(),

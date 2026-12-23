@@ -1,4 +1,10 @@
-use crate::{core_process::Core, items::Items, motion::Motion, terrain::Terrain};
+use crate::{
+    core_process::Core,
+    items::Items,
+    messages::Messages,
+    motion::Motion,
+    terrain::{Terrain, WorldStart},
+};
 use anyhow::{Context, Result, bail, ensure};
 use client_session::{
     NetworkConfig, NetworkControlEvent as Control, NetworkHandle, PreparedSession,
@@ -7,19 +13,21 @@ use client_session::{
 use developer_control::protocol::Command as Request;
 use gameplay::movement::PhysicsCollisionRegistries;
 use gameplay::movement::bootstrap::StartGamePhysics;
-use protocol::{ClientRandomId, ClientSkin, HudEvent, LoginSettings, UiEvent, WorldEvent};
+use player_state::PlayerState;
+use protocol::{ClientRandomId, ClientSkin, LoginSettings, WorldEvent};
 use serde_json::{Value, json};
 use simulation_clock::{TICK_DURATION, identity::SessionGeneration};
 use std::time::Instant;
 
 pub struct Session {
     network: NetworkHandle<usize>,
-    terrain: Option<Terrain>,
+    pub(crate) terrain: Option<Terrain>,
     next: Instant,
-    items: Option<Items>,
+    /// Ticks run by this session, including while its world loads.
+    ticks: u64,
     identity: protocol::session_wire::SessionIdentity,
     chat_sequence: u64,
-    chat: std::collections::VecDeque<String>,
+    pub(crate) messages: Messages,
 }
 
 impl Drop for Session {
@@ -87,10 +95,10 @@ impl Session {
         Self {
             network,
             terrain: None,
-            items: None,
+            ticks: 0,
             identity: Default::default(),
             chat_sequence: 0,
-            chat: Default::default(),
+            messages: Default::default(),
             next: Instant::now(),
         }
     }
@@ -103,16 +111,25 @@ impl Session {
         session
     }
 
-    pub fn command(&mut self, command: Request) -> Result<Value> {
+    /// How many ticks this session has run.
+    pub fn ticks(&self) -> u64 {
+        self.ticks
+    }
+
+    pub fn command(
+        &mut self,
+        command: Request,
+        physics: &PhysicsCollisionRegistries,
+    ) -> Result<Value> {
         let t = self.terrain.as_mut().context("world is loading")?;
-        let items = self.items.as_mut().context("inventory is loading")?;
+        let now = t.now_millis();
         let net = &self.network;
         let mut reply = json!({});
         match command {
             Request::Input(mut input) => {
                 if let Some(slot) = input.hotbar.take() {
                     ensure!(input == Default::default(), "select the hotbar separately");
-                    items.select(slot, net)?;
+                    t.items.select(slot, net)?;
                 } else {
                     t.motion.controls.apply(&input, t.motion.rotation)?;
                 }
@@ -125,72 +142,42 @@ impl Session {
                 )
                 .map_err(|e| anyhow::anyhow!("{e:?}"))?;
                 self.chat_sequence += 1;
-                net.send_chat_packet(items.session.session_id(), self.chat_sequence, None, packet)
-                    .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+                net.send_chat_packet(
+                    t.items.player.inventory.session_id(),
+                    self.chat_sequence,
+                    None,
+                    packet,
+                )
+                .map_err(|e| anyhow::anyhow!("{e:?}"))?;
             }
             Request::InventoryOpen => {
-                items.open()?;
-                items.flush(net)?;
-                reply = self.state();
+                t.items.open()?;
+                t.items.flush(net, now)?;
+                reply = self.state(physics);
             }
             Request::InventoryClose => {
-                let ledger = items.session.ledger_mut();
-                if ledger.window_kind().is_some() {
-                    ledger.request_storage_close();
-                } else {
-                    ledger.request_personal_close();
-                }
-                items.flush(net)?;
-                reply = json!({"closed":!items.is_open(),"inventory":items.snapshot()});
+                t.items.close();
+                t.items.flush(net, now)?;
+                reply = json!({"closed":!t.items.is_open(),"inventory":t.items.snapshot()});
             }
             Request::InventoryClick(click) => {
-                let id = items.click(click)?;
-                items.flush(net)?;
-                reply = json!({"request_id":id,"inventory":items.snapshot()});
+                let id = t.items.click(click)?;
+                t.items.flush(net, now)?;
+                reply = json!({"request_id":id,"inventory":t.items.snapshot()});
             }
-            Request::Inventory => return Ok(items.snapshot()),
+            Request::Inventory => return Ok(t.items.snapshot()),
             _ => bail!("unsupported command for renderer-free client"),
         }
         self.network.flush_frame();
         Ok(reply)
     }
+
     pub fn inventory_ready(&self) -> bool {
-        self.items
-            .as_ref()
-            .is_some_and(|items| items.session.ledger().screen_accepts_gestures())
+        self.terrain.as_ref().is_some_and(|t| {
+            t.items.is_open() && t.items.player.inventory.ledger().screen_accepts_gestures()
+        })
     }
-    pub fn state(&self) -> Value {
-        let ignored = self.terrain.as_ref().map(|t| &t.ignored);
-        match &self.terrain {
-            Some(t) if t.motion.ticker.sent_physics_packet_count() > 0 => {
-                json!({
-                    "session_active": true,
-                    "in_world": true,
-                    "screens": if self.items.as_ref().is_some_and(Items::is_open) {vec!["Inventory"]} else {vec!["Gameplay"]},
-                    "driven": t.motion.controls.driven(),
-                    "feet": t.motion.physics.render_feet_position(),
-                    "eye": t.motion.physics.render_eye_position(),
-                    "rotation": {"yaw":t.motion.rotation[1],"pitch":t.motion.rotation[0]},
-                    "inventory":self.items.as_ref().map(Items::snapshot),
-                    "server_position": t.authority.resolved_server_position().position,
-                    "chat":self.chat,
-                    "tick": t.motion.ticker.sent_physics_packet_count(),
-                    "grounded": t.motion.physics.state().is_some_and(|s|s.on_ground),
-                    "packs": t.packs,
-                    "dimension": t.authority.current_dimension(),
-                    "dimension_transfer": t.lifecycle.transferring(),
-                    "respawn_input_held": t.lifecycle.input_held(),
-                    "ignored_events": ignored
-                })
-            }
-            _ => json!({
-                "session_active": true,
-                "in_world": false,
-                "screens": ["Loading"],
-                "ignored_events": ignored
-            }),
-        }
-    }
+
     /// Runs due work, returning the target once the server transfers the player elsewhere.
     pub fn pump(
         &mut self,
@@ -222,6 +209,9 @@ impl Session {
                     inventory,
                     item_registry,
                     player_game_mode,
+                    world_default_game_mode,
+                    player_game_mode_uses_world_default,
+                    server_authoritative_block_breaking,
                     player_rotation,
                     overworld_range,
                     packs,
@@ -232,18 +222,32 @@ impl Session {
                     ..
                 } => {
                     self.identity = identity;
-                    let mut session = inventory::InventorySession::new(session_generation.get());
-                    session
+                    let mut player = PlayerState::new(session_generation.get());
+                    player
+                        .inventory
                         .publish_local_runtime_id(
                             session_generation.get(),
                             world.local_player_runtime_id,
                         )
                         .map_err(|e| anyhow::anyhow!("{e:?}"))?;
                     ensure!(
-                        session.publish_bootstrap_inventory(item_registry, inventory),
+                        player
+                            .inventory
+                            .publish_bootstrap_inventory(item_registry.clone(), inventory),
                         "invalid inventory authority"
                     );
-                    self.items = Some(Items::new(session, player_game_mode));
+                    player.facts.publish_bootstrap_game_modes(
+                        player_game_mode,
+                        world_default_game_mode
+                            .hud_mode()
+                            .unwrap_or(protocol::PlayerGameMode::Unknown),
+                        player_game_mode_uses_world_default,
+                    );
+                    player.facts.install_block_breaking_mode(
+                        session_generation.get(),
+                        server_authoritative_block_breaking,
+                        true,
+                    );
                     let registration = physics
                         .begin_session_blocks(&custom_blocks, world.block_network_ids_are_hashes);
                     ensure!(registration.supported, "unsupported collision palette");
@@ -260,14 +264,23 @@ impl Session {
                         player_rotation,
                         world.dimension,
                     )?;
-                    self.terrain = Some(Terrain::new(
+                    let mut terrain = Terrain::new(WorldStart {
                         world,
                         motion,
-                        overworld_range,
+                        items: Items::new(player),
+                        item_registry,
+                        overworld: overworld_range,
                         packs,
-                        registration,
-                        &custom_blocks,
-                    )?);
+                        blocks: registration,
+                        custom_blocks: &custom_blocks,
+                    })?;
+                    terrain
+                        .authority
+                        .set_world_default_game_mode(world_default_game_mode);
+                    terrain
+                        .authority
+                        .set_local_game_mode_follows_default(player_game_mode_uses_world_default);
+                    self.terrain = Some(terrain);
                     // Some servers send terrain only to a player who has finished loading.
                     ensure!(net.finish_loading(), "loading queue full");
                     net.flush_frame();
@@ -304,12 +317,22 @@ impl Session {
     }
 
     fn play(&mut self, physics: &PhysicsCollisionRegistries) -> Result<()> {
+        self.receive(physics)?;
+        let now = Instant::now();
+        if now >= self.next {
+            self.next = (self.next + TICK_DURATION).max(now);
+            self.tick(physics)?;
+        }
+        self.network.flush_frame();
+        Ok(())
+    }
+
+    /// Applies what the server has sent, up to a bounded amount of it.
+    fn receive(&mut self, physics: &PhysicsCollisionRegistries) -> Result<()> {
         let net = &mut self.network;
         let Some(t) = &mut self.terrain else {
             return Ok(());
         };
-        let items = self.items.as_mut().context("missing inventory")?;
-        let session = &mut items.session;
         let mut budget = 256;
         while t.answer_latency_probe(net)? && t.lifecycle.complete_respawn(net)? && budget > 0 {
             budget -= 1;
@@ -324,69 +347,64 @@ impl Session {
                 }
                 WorldIngress::Event(item) => {
                     net.record_readiness_event_consumed(&item.event);
-                    match item.event {
-                        WorldEvent::Inventory(event) => {
-                            session
-                                .enqueue_inventory_event(
-                                    session.session_id(),
-                                    t.motion.sequence,
-                                    event,
-                                )
-                                .map_err(|e| anyhow::anyhow!("{e:?}"))?;
-                            session.drain_pending_inventory();
-                        }
-                        WorldEvent::ItemActor(protocol::ItemActorEvent::Registry(registry)) => {
-                            session
-                                .enqueue_item_registry_event(
-                                    session.session_id(),
-                                    t.motion.sequence,
-                                    registry,
-                                )
-                                .map_err(|e| anyhow::anyhow!("{e:?}"))?;
-                            session.drain_pending_inventory();
-                        }
-                        WorldEvent::Equipment(event)
-                            if Some(event.actor_runtime_id) == session.local_runtime_id() =>
-                        {
-                            session.retain_local_selected_equipment(t.motion.sequence, event);
-                        }
-                        WorldEvent::Ui(event) => {
-                            let mut append = |text: &str| {
-                                if self.chat.len() == 16 {
-                                    self.chat.pop_front();
-                                }
-                                self.chat.push_back(text.chars().take(1024).collect());
-                            };
-                            match event {
-                                UiEvent::Text(text) => append(&text.message),
-                                UiEvent::RawText(raw) => append(&raw.text.message),
-                                UiEvent::CommandOutput(output) => {
-                                    for msg in output.messages.iter() {
-                                        append(&msg.message_id);
-                                    }
-                                }
-                                event @ UiEvent::Hud(HudEvent::Health { .. }) => {
-                                    t.apply(WorldEvent::Ui(event), physics)?;
-                                }
-                                event => t.ignore(&event),
-                            }
-                        }
-                        event => t.apply(event, physics)?,
-                    }
+                    apply(t, &mut self.messages, item.event, physics)?;
                 }
                 WorldIngress::FastTransferBarrier { .. } => bail!("transfer unsupported"),
             }
         }
-        let now = Instant::now();
-        if now >= self.next {
-            items.flush(net)?;
-            self.next = (self.next + TICK_DURATION).max(now);
-            t.step(physics, net)?;
-            net.advance_simulation(TICK_DURATION);
-        }
-        net.flush_frame();
         Ok(())
     }
+
+    /// Runs one client tick; without a world only time passes.
+    pub(crate) fn tick(&mut self, physics: &PhysicsCollisionRegistries) -> Result<()> {
+        self.ticks += 1;
+        if let Some(t) = &mut self.terrain {
+            let now = t.now_millis();
+            t.items.flush(&self.network, now)?;
+            t.step(physics, &self.network)?;
+            self.network.advance_simulation(TICK_DURATION);
+        }
+        Ok(())
+    }
+}
+
+/// Names an inventory ingress error.
+fn refused(error: inventory::InventoryIngressError) -> anyhow::Error {
+    anyhow::anyhow!("{error:?}")
+}
+
+/// Routes one server event to the inventory, retained text or the world.
+pub(crate) fn apply(
+    t: &mut Terrain,
+    messages: &mut Messages,
+    event: WorldEvent,
+    physics: &PhysicsCollisionRegistries,
+) -> Result<()> {
+    let sequence = t.motion.sequence;
+    let inventory = &mut t.items.player.inventory;
+    match event {
+        WorldEvent::Inventory(event) => {
+            inventory
+                .enqueue_inventory_event(inventory.session_id(), sequence, event)
+                .map_err(refused)?;
+            inventory.drain_pending_inventory();
+        }
+        WorldEvent::ItemActor(protocol::ItemActorEvent::Registry(registry)) => {
+            inventory
+                .enqueue_item_registry_event(inventory.session_id(), sequence, registry.clone())
+                .map_err(refused)?;
+            inventory.drain_pending_inventory();
+            t.replace_items(registry);
+        }
+        WorldEvent::Equipment(event)
+            if Some(event.actor_runtime_id) == inventory.local_runtime_id() =>
+        {
+            inventory.retain_local_selected_equipment(sequence, event);
+        }
+        WorldEvent::Ui(event) if messages.receive(&event) => {}
+        event => t.apply(event, physics)?,
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -411,9 +429,37 @@ mod state_tests {
         }
         let session = Session::fixture(NetworkHandle::disconnected(), terrain);
         assert_eq!(
-            session.state()["ignored_events"],
+            session.state(&physics)["ignored_events"],
             json!({"PublisherUpdate": 1, "ServerPolicy": 2})
         );
+        Ok(())
+    }
+
+    /// A script reads these names, which match the graphical client's snapshot.
+    #[test]
+    fn state_reports_the_player_world_and_inventory() -> Result<()> {
+        let rig = crate::interact::tests::Rig::new(crate::items::tests::holding(3))?;
+        let mut session = Session::fixture(rig.net, rig.terrain);
+        session.terrain.as_mut().unwrap().items.health = Some([12., 20.]);
+        let state = session.state(&rig.physics);
+        assert_eq!(state["in_world"], true);
+        assert_eq!(state["player_motion"]["on_ground"], true);
+        assert_eq!(state["player_motion"]["mode"], "Walking");
+        assert_eq!(
+            state["player_motion"]["velocity"].as_array().map(Vec::len),
+            Some(3)
+        );
+        assert_eq!(state["health"], json!({"current": 12.0, "maximum": 20.0}));
+        assert_eq!(state["hunger"], Value::Null);
+        assert_eq!(state["game_mode"], "Survival");
+        assert_eq!(state["dimension"], 0);
+        assert_eq!(state["chunks"]["loaded_columns"], 9);
+        assert_eq!(state["actor_count"], 0);
+        assert_eq!(state["held_item"]["count"], 3);
+        assert_eq!(state["inventory"]["screen"], Value::Null);
+        assert_eq!(state["chat"], json!([]));
+        assert_eq!(state["protocol"]["ticks_dropped"], 0);
+        assert_eq!(state["unsupported_uses"], json!({}));
         Ok(())
     }
 }

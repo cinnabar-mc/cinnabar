@@ -1,8 +1,9 @@
 //! Resolves explicit mod block positions without changing ordinary crosshair mining.
 
 use super::MeleeContext;
-use client_interaction::{mining::hand_interaction_selection, movement::MovementTicker};
+use client_interaction::movement::MovementTicker;
 use client_state::PlayerRuntime;
+use gameplay::mining::hand_interaction_selection;
 use protocol::BlockUseRequest;
 use sim::PaletteWorld;
 

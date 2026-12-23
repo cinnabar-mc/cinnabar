@@ -128,8 +128,22 @@ fn prepare(
         Default::default(),
     )
     .observe(|world| {
-        let surroundings =
-            use_surroundings(context, world, &observed, state.position, state.sneaking);
+        let surroundings = UseSurroundings::observe(
+            stream.authority(),
+            &context.collisions,
+            world,
+            &observed,
+            UsePose {
+                position: state.position,
+                sneaking: state.sneaking,
+                sneak_profile: context
+                    .physics
+                    .as_deref()
+                    .map_or(sim::SneakProfile::Current, |physics| {
+                        physics.sneak_profile()
+                    }),
+            },
+        );
         let markers_at = |cell| {
             gameplay::edit_markers::resolve(&context.collisions, mode, &scan_world, cell, minimum_y)
         };

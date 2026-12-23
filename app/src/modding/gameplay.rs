@@ -447,10 +447,10 @@ impl GameplayContext<'_> {
             return None;
         }
         let collisions = self.collisions.as_ref()?;
-        let selection = client_interaction::mining::hand_interaction_selection(player)?;
+        let selection = gameplay::mining::hand_interaction_selection(player)?;
         let mode = player.facts.player_game_mode();
-        let pick = crate::interaction_authority::pick_context(
-            stream,
+        let pick = gameplay::interaction_authority::pick_context(
+            stream.authority(),
             collisions,
             mode,
             Some(selection.item.block_runtime_id()),

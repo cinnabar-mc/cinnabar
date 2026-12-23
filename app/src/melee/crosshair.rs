@@ -16,8 +16,9 @@ use crate::{
     interaction_authority::{BlockRayUnavailable, observe_nearest_block_ray, ray_is_current},
     interaction_override::{block_pick_reach, effective_reach},
 };
-use client_interaction::mining::hand_interaction_selection;
-use gameplay::mining::{creative_reach, protocol_input_mode, survival_reach};
+use gameplay::mining::{
+    creative_reach, hand_interaction_selection, protocol_input_mode, survival_reach,
+};
 
 /// Attaches a frozen pick only to actor attacks built from that pick.
 pub(crate) fn capture_packets(

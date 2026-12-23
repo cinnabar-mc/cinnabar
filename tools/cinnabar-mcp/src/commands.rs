@@ -166,6 +166,7 @@ pub fn command(
                 Command::WaitFor {
                     condition,
                     timeout_ms: Some(timeout_ms),
+                    max_ticks: None,
                 },
                 Duration::from_millis(timeout_ms) + WAIT_SLACK,
             )

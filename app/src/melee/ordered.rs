@@ -45,7 +45,14 @@ pub(crate) fn press(
     mut block_use: Option<ResMut<client_interaction::block_use::BlockUseRuntime>>,
 ) {
     // An earlier use edge in this batch may have started eating or drawing.
-    if item_use.vetoes_build_action(&player, &context.ui, context.client_world.stream.as_ref()) {
+    if item_use.vetoes_build_action(
+        &player,
+        context
+            .client_world
+            .stream
+            .as_ref()
+            .map(|stream| stream.authority()),
+    ) {
         gameplay::movement::note_click_drop("attack", gameplay::melee::USING_ITEM);
         return;
     }
@@ -135,11 +142,13 @@ pub(crate) fn press(
         })
         .flatten();
     let destroy = match observation {
-        Some(crate::survival_mining::DestroyObservation::Refused(refused)) => {
+        Some(gameplay::survival_mining::target::DestroyObservation::Refused(refused)) => {
             press.refused_destroy = Some(refused);
             None
         }
-        Some(crate::survival_mining::DestroyObservation::Target(target)) if mining_active => {
+        Some(gameplay::survival_mining::target::DestroyObservation::Target(target))
+            if mining_active =>
+        {
             Some(target)
         }
         _ => None,

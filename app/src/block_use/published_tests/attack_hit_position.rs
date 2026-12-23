@@ -215,7 +215,7 @@ pub(super) fn defer_hand_admission(world: &mut World) {
             }));
         let mode = player.facts.player_game_mode();
         player.inventory.queue_local_hotbar_selection(1, mode);
-        assert!(client_interaction::mining::hand_interaction_selection(&player).is_none());
+        assert!(gameplay::mining::hand_interaction_selection(&player).is_none());
     }
     world
         .run_system_cached(crate::melee::prepare_melee)
@@ -230,7 +230,7 @@ pub(super) fn resume_hand_admission(world: &mut World) {
             .unwrap()
     );
     let player = world.resource::<client_state::PlayerRuntime>();
-    assert!(client_interaction::mining::hand_interaction_selection(player).is_some());
+    assert!(gameplay::mining::hand_interaction_selection(player).is_some());
 }
 
 #[test]

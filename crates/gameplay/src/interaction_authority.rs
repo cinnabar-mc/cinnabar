@@ -2,6 +2,8 @@
 use crate::mining::{
     FrozenMiningFrame, FrozenMiningRay, FrozenMiningSelection, FrozenMiningTarget,
 };
+use crate::movement::PhysicsCollisionRegistries;
+use client_world::WorldAuthority;
 use protocol::PlayerInputMode;
 
 /// Wall-clock millis a deferred press may wait for fresh evidence or a tick, whatever the frame
@@ -17,6 +19,36 @@ pub struct FrozenBlockObservation {
     pub input_mode: PlayerInputMode,
     pub selection: FrozenMiningSelection,
     pub target: FrozenMiningTarget,
+}
+
+/// Block-picking eligibility for a player holding `selected_block`, without liquids.
+pub fn pick_context(
+    world: &WorldAuthority,
+    collisions: &PhysicsCollisionRegistries,
+    game_mode: Option<protocol::PlayerGameMode>,
+    selected_block: Option<i32>,
+) -> assets::block_shapes::PickContext {
+    assets::block_shapes::PickContext {
+        creative: game_mode == Some(protocol::PlayerGameMode::Creative),
+        liquids: false,
+        holding_light: selected_block
+            .and_then(|id| crate::block_use::held_block_store_id(world, id))
+            .is_some_and(|id| collisions.is_light_block(world.network_id_mode(), id)),
+    }
+}
+
+impl From<sim::BlockHit> for FrozenMiningTarget {
+    fn from(hit: sim::BlockHit) -> Self {
+        let narrow = |point: sim::Vec3| [point.x as f32, point.y as f32, point.z as f32];
+        Self {
+            position: hit.block_pos,
+            face: hit.face,
+            relative_hit: narrow(hit.hit_local),
+            hit_world: narrow(hit.hit_world),
+            runtime_id: hit.runtime_id,
+            identity: hit.identity,
+        }
+    }
 }
 
 impl FrozenBlockObservation {

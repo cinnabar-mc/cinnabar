@@ -1,5 +1,5 @@
 //! Retained block-use picks and placement observations.
-use crate::{mining::verified_selection, movement::PhysicsCollisionRegistries};
+use crate::movement::PhysicsCollisionRegistries;
 use assets::facts::VesselKind;
 use bevy::prelude::Resource;
 use client_presentation::local_player::{InteractionOriginSnapshot, LocalViewPose};
@@ -7,7 +7,7 @@ use client_ui::ui_runtime::UiRuntime;
 use gameplay::{
     block_use::{UseSurroundings, VesselUse, VesselWorld},
     interaction_authority::FrozenBlockObservation,
-    mining::FrozenMiningSelection,
+    mining::{FrozenMiningSelection, verified_selection},
 };
 use sim::PaletteWorld;
 use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
@@ -334,8 +334,5 @@ fn build_height(stream: &chunk_pipeline::WorldStream) -> Option<std::ops::Range<
 }
 /// Resolves an item block through the production gameplay boundary.
 pub fn held_block_store_id(stream: &chunk_pipeline::WorldStream, item_block: i32) -> Option<u32> {
-    gameplay::block_use::held_block_store_id(
-        &crate::movement::world_view::GameplayWorldView(stream),
-        item_block,
-    )
+    gameplay::block_use::held_block_store_id(stream.authority(), item_block)
 }
