@@ -106,6 +106,7 @@ fn camera_source(
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::draw::ViewDraws;
     use super::*;
 
     #[test]
