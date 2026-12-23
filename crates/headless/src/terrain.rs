@@ -376,6 +376,7 @@ impl Terrain {
             | WorldEvent::ArmorEquipment(_)
             | WorldEvent::Inventory(_)
             | WorldEvent::ItemActor(_)
+            | WorldEvent::ItemCooldown(_)
             | WorldEvent::Particle(_)
             | WorldEvent::PrimitiveShapes(_)) => self.ignore(&event),
         }
@@ -426,7 +427,12 @@ fn collision_world<'a>(
     let colliders = authority
         .movement_actor_colliders()
         .iter()
-        .map(|&(min, max)| sim::Aabb::new(point(min), point(max)))
+        .map(|collider| sim::ActorCollider {
+            bounds: sim::Aabb::new(point(collider.bounds.0), point(collider.bounds.1)),
+            collidable: collider.collidable,
+            stackable: collider.stackable,
+            ejection_limit: collider.ejection_limit,
+        })
         .collect::<Vec<_>>();
     sim::PaletteWorld::for_movement(
         authority.terrain(),
