@@ -93,7 +93,7 @@ fn preset_choices_precede_video_controls_and_fit_narrow_and_wide_panels() {
     }
 }
 
-/// The tier always shows; an unnamed adapter must not leave a dangling separator.
+/// The tier always shows; without an adapter name it must not claim detected hardware.
 #[test]
 fn detected_hardware_is_named_below_the_preset_help() {
     for (tier, adapter, expected) in [
@@ -102,8 +102,8 @@ fn detected_hardware_is_named_below_the_preset_help() {
             Some("Apple M4 Max"),
             "Detected hardware: High tier — Apple M4 Max",
         ),
-        (HardwareTier::Mid, None, "Detected hardware: Mid tier"),
-        (HardwareTier::Low, None, "Detected hardware: Low tier"),
+        (HardwareTier::Mid, None, "Hardware tier: Mid"),
+        (HardwareTier::Low, None, "Hardware tier: Low"),
     ] {
         let mut view = MenuView::new(true, "Player".into());
         Arc::make_mut(&mut view.settings_options).set_detected_hardware(DetectedHardware {
@@ -130,10 +130,11 @@ fn detected_hardware_is_named_below_the_preset_help() {
                 texts
                     .iter()
                     .find(|(text, _)| text.starts_with(start))
-                    .unwrap()
+                    .unwrap_or_else(|| panic!("missing {start} in {texts:?}"))
             };
-            let (caption, bounds) = find("Detectedhardware:");
-            assert_eq!(*caption, expected.replace(' ', ""));
+            let expected = expected.replace(' ', "");
+            let (caption, bounds) = find(&expected);
+            assert_eq!(*caption, expected);
             let help = find("Chooseagraphicspreset.").1;
             assert!(bounds.min().y() >= help.max().y());
             assert!(bounds.max().y() <= row_bottom);

@@ -165,13 +165,13 @@ const PRESET_OPTIONS: &[PresetOption] = &[
     },
 ];
 
-/// Quality's distance before the device limit. Low stays short even when memory recommends more.
+/// Quality's distance before the device limit; never below the recommendation.
 fn quality_distance(tier: HardwareTier, recommended: u8) -> u8 {
-    match tier {
+    recommended.max(match tier {
         HardwareTier::Low => 16,
-        HardwareTier::Mid => recommended.max(24),
-        HardwareTier::High => recommended.max(32),
-    }
+        HardwareTier::Mid => 24,
+        HardwareTier::High => 32,
+    })
 }
 
 /// Ultra's distance before the device limit; never below the recommendation.

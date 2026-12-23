@@ -107,7 +107,7 @@ fn columns(content: &mut Content<'_, '_>, width: f32) -> Result<usize, PaintErro
         .unwrap_or(1))
 }
 
-/// Names the tier that sizes Quality and Ultra, and the adapter when known.
+/// Names the tier that sizes Quality and Ultra. Only a named adapter counts as detected.
 fn hardware_caption(hardware: &DetectedHardware) -> String {
     let tier = match hardware.tier {
         HardwareTier::Low => "Low",
@@ -116,7 +116,7 @@ fn hardware_caption(hardware: &DetectedHardware) -> String {
     };
     match &hardware.adapter {
         Some(adapter) => format!("Detected hardware: {tier} tier — {adapter}"),
-        None => format!("Detected hardware: {tier} tier"),
+        None => format!("Hardware tier: {tier}"),
     }
 }
 

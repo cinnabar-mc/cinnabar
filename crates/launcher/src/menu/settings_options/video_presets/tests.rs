@@ -42,7 +42,7 @@ const DEVICES: [(&str, HardwareTier, u8, u8, [i32; VideoPreset::ALL.len()]); 9] 
     ("2 GB shared", Low, 9, 14, [6, 9, 9, 14, 14]),
     ("Android", Low, 8, 64, [6, 8, 8, 16, 24]),
     ("UHD 620 8 GB", Low, 10, 51, [6, 10, 10, 16, 24]),
-    ("MX150 2 GB", Low, 25, 51, [6, 12, 25, 16, 25]),
+    ("MX150 2 GB", Low, 25, 51, [6, 12, 25, 25, 25]),
     ("Apple M1 8 GB", Mid, 10, 51, [6, 10, 10, 24, 48]),
     ("GTX 1650 4 GB", Mid, 28, 51, [6, 12, 28, 28, 48]),
     ("M4 Max 64 GB", High, 10, 96, [6, 10, 10, 32, 64]),
@@ -141,6 +141,19 @@ fn presets_size_distance_and_msaa_from_the_hardware_tier() {
                 "{device}: {preset:?}"
             );
         }
+    }
+}
+
+/// Quality once rendered less than Balanced on Low-tier cards with their own memory.
+#[test]
+fn render_distance_never_decreases_from_lighter_to_heavier_presets() {
+    for (device, tier, recommended, native_maximum, _) in DEVICES {
+        let mut settings = settings_on(tier, recommended, native_maximum);
+        let distances = VideoPreset::ALL.map(|preset| {
+            settings.apply_video_preset(preset);
+            settings.value(SettingId::RenderDistance)
+        });
+        assert!(distances.is_sorted(), "{device}: {distances:?}");
     }
 }
 
