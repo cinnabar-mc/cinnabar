@@ -291,6 +291,12 @@ impl PhysicsCollisionRegistries {
                 (&mut hashed, record.network_hash),
             ] {
                 registry.set_compiled_selection(id, shapes);
+                if record
+                    .traits
+                    .contains(assets::registry::BlockTraits::ONE_WAY_COLLIDABLE)
+                {
+                    registry.set_one_way(id);
+                }
                 if let Some(flow) = shapes.flow {
                     registry.set_flow_facts(
                         id,

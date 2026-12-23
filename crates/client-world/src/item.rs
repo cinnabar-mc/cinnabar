@@ -614,6 +614,13 @@ impl ItemStateStore {
             .map(|record| Arc::clone(&record.identifier))
     }
 
+    /// The network id the session gave an item identifier.
+    pub(crate) fn network_id_for_identifier(&self, identifier: &str) -> Option<i32> {
+        self.registry
+            .iter()
+            .find_map(|(id, record)| (record.identifier.as_ref() == identifier).then_some(*id))
+    }
+
     fn resolve_identity(&self, identity: ItemStackIdentity) -> CanonicalItemStack {
         if identity.is_empty() {
             return CanonicalItemStack {

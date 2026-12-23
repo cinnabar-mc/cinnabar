@@ -38,6 +38,16 @@ impl CollisionRegistry {
         block.flow = Some(facts);
         true
     }
+
+    /// Whether a block's material is solid; `None` for a block without flow facts.
+    pub fn material_is_solid(&self, runtime_id: u32) -> Option<bool> {
+        Some(self.blocks.get(runtime_id)?.flow?.is_solid)
+    }
+
+    /// The `liquid_depth` of a liquid block, zero for a source.
+    pub fn liquid_depth(&self, runtime_id: u32) -> Option<u8> {
+        self.blocks.get(runtime_id)?.flow?.liquid_depth
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -165,6 +165,115 @@ fn empty_bucket_clicks_the_liquid_source_instead_of_the_block_behind_it() {
     }
 }
 
+/// Negotiates both buckets and holds `held` before water of `depth`.
+fn bucket_fixture(held: &str, depth: u8) -> (World, client_session::CapturedPackets) {
+    let (mut world, captured) =
+        liquid_fixture(EMPTY_BUCKET_IDENTIFIER, 0, "minecraft:water", depth, false);
+    let registry = protocol::ItemRegistryEvent {
+        entries: BUCKETS
+            .into_iter()
+            .map(|(identifier, network_id)| protocol::ItemRegistryEntry {
+                identifier: identifier.into(),
+                network_id,
+                component_based: false,
+                version: protocol::ItemRegistryVersion::None,
+                components: None,
+                component_digest: [0; 32],
+                negotiated_max_stack_size: Some(16),
+                canonical_empty_component_data: true,
+                item_tags: [].into(),
+            })
+            .collect(),
+    };
+    assert!(
+        world
+            .resource_mut::<crate::runtime::world::ClientWorld>()
+            .stream
+            .as_mut()
+            .unwrap()
+            .seed_item_registry(registry.clone())
+    );
+    world
+        .resource_mut::<client_state::PlayerRuntime>()
+        .inventory
+        .ledger_mut()
+        .apply_registry(&registry);
+    let (_, network_id) = BUCKETS.into_iter().find(|(name, _)| *name == held).unwrap();
+    item_use_tests::hold_air_stack(&mut world, network_id, 1, [].into());
+    (world, captured)
+}
+
+const BUCKETS: [(&str, i32); 2] = [
+    (EMPTY_BUCKET_IDENTIFIER, 300),
+    ("minecraft:water_bucket", 301),
+];
+
+/// The held item after every locally committed use.
+fn predicted_item(world: &World) -> i32 {
+    let player = world.resource::<client_state::PlayerRuntime>();
+    let ui = world.resource::<UiRuntimeResource>();
+    let selection = verified_use_selection(player, ui).unwrap();
+    let revision = ui
+        .inventory_ledger(player)
+        .authoritative_slot_revision(selection.slot)
+        .unwrap_or(0);
+    world
+        .resource::<BlockUseRuntime>()
+        .inventory
+        .predicted_selection(&selection, revision)
+        .unwrap_or(selection)
+        .item
+        .network_id()
+}
+
+/// The main layer of the cell every bucket fixture fills with water.
+fn water_cell(world: &World) -> u32 {
+    let client = world.resource::<crate::runtime::world::ClientWorld>();
+    let stream = client.stream.as_ref().unwrap();
+    sim::PaletteWorld::new(
+        stream.collision_store(),
+        world
+            .resource::<PhysicsCollisionRegistries>()
+            .registry(stream.network_id_mode()),
+        stream.current_dimension(),
+        Default::default(),
+    )
+    .primary_runtime_id([4, 2, 6])
+    .unwrap()
+}
+
+/// A swimmer who scoops the water they are in falls from that tick, not a round trip later.
+#[test]
+fn a_bucket_moves_water_before_the_server_answers() {
+    let source = water_cell(&bucket_fixture(EMPTY_BUCKET_IDENTIFIER, 0).0);
+    let air = assets::read_registry_for_protocol(
+        assets::pinned_block_registry_bytes(),
+        assets::active_content_registry_protocol(),
+    )
+    .unwrap()
+    .iter()
+    .find(|record| record.name.as_ref() == "minecraft:air")
+    .unwrap()
+    .sequential_id;
+    for (held, depth, moved, left_over) in [
+        (EMPTY_BUCKET_IDENTIFIER, 0, air, 301),
+        ("minecraft:water_bucket", 1, source, 300),
+    ] {
+        let (mut world, mut captured) = bucket_fixture(held, depth);
+        assert_ne!(water_cell(&world), moved, "{held}");
+        world.run_system_cached(produce_block_use).unwrap();
+        let uses = captured
+            .drain()
+            .iter()
+            .filter_map(item_use)
+            .collect::<Vec<_>>();
+        assert_eq!(uses.len(), 1, "{held}");
+        assert!(uses[0].predicted_success, "{held}");
+        assert_eq!(water_cell(&world), moved, "{held}");
+        assert_eq!(predicted_item(&world), left_over, "{held}");
+    }
+}
+
 #[test]
 fn frogspawn_uses_the_liquid_aware_pick_for_water_sources() {
     let (mut world, mut captured) =

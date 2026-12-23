@@ -15,6 +15,9 @@ mod custom;
 #[path = "placement/toggles.rs"]
 mod toggles;
 
+#[path = "placement/vessels.rs"]
+mod vessels;
+
 /// Shares the pinned palette and synthetic collision fixture across placement tests.
 fn fixtures() -> &'static (Box<[RegistryRecord]>, PhysicsCollisionRegistries) {
     static FIXTURES: OnceLock<(Box<[RegistryRecord]>, PhysicsCollisionRegistries)> =
@@ -187,8 +190,16 @@ fn cobweb_prediction_keeps_independent_support_in_both_identity_modes() {
 }
 
 #[test]
-fn frogspawn_prediction_checks_water_depth_for_top_and_shoreline_clicks() {
-    for mode in [NetworkIdMode::Sequential, NetworkIdMode::Hashed] {
+fn water_surface_prediction_checks_water_depth_for_top_and_shoreline_clicks() {
+    for (mode, item) in [NetworkIdMode::Sequential, NetworkIdMode::Hashed]
+        .into_iter()
+        .flat_map(|mode| {
+            [
+                (mode, "minecraft:frog_spawn"),
+                (mode, "minecraft:waterlily"),
+            ]
+        })
+    {
         for name in ["minecraft:water", "minecraft:flowing_water"] {
             for depth in [0, 1] {
                 let mut store = store(mode);
@@ -203,14 +214,13 @@ fn frogspawn_prediction_checks_water_depth_for_top_and_shoreline_clicks() {
                     .unwrap();
                 let mut around = surroundings();
                 around.clicked = fixtures().1.block_facts(mode, water);
-                around.held = block_fact("minecraft:frog_spawn");
-                let expected = (depth == 0)
-                    .then_some(([8, 9, 8], id(record("minecraft:frog_spawn", &[]), mode)));
+                around.held = block_fact(item);
+                let expected = (depth == 0).then_some(([8, 9, 8], id(record(item, &[]), mode)));
                 assert_eq!(
-                    predict("minecraft:frog_spawn", &store, mode, &context(&around))
+                    predict(item, &store, mode, &context(&around))
                         .map(|placement| (placement.position, placement.block)),
                     expected,
-                    "top: {name} depth={depth} mode={mode:?}"
+                    "top: {item} {name} depth={depth} mode={mode:?}"
                 );
 
                 store
@@ -225,10 +235,10 @@ fn frogspawn_prediction_checks_water_depth_for_top_and_shoreline_clicks() {
                 side.clicked = [7, 9, 8];
                 side.input.face = 5;
                 assert_eq!(
-                    predict("minecraft:frog_spawn", &store, mode, &side)
+                    predict(item, &store, mode, &side)
                         .map(|placement| (placement.position, placement.block)),
                     expected,
-                    "shoreline: {name} depth={depth} mode={mode:?}"
+                    "shoreline: {item} {name} depth={depth} mode={mode:?}"
                 );
             }
         }

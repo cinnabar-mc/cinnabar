@@ -21,11 +21,13 @@ pub(super) struct ResolvedMotion {
 }
 
 /// Resolves terrain clipping, or translates directly when collision is bypassed.
+///
+/// `can_step` lets the mover climb ledges without first landing on something this tick.
 pub(super) fn resolve_motion(
     world: &impl CollisionWorld,
     start: Aabb,
     velocity: Vec3,
-    was_on_ground: bool,
+    can_step: bool,
     no_clip: bool,
     ejection_limit: f32,
 ) -> Result<ResolvedMotion, WorldQueryError> {
@@ -63,9 +65,9 @@ pub(super) fn resolve_motion(
     }
     let normal_horizontal_collision = normal.x != velocity.x || normal.z != velocity.z;
     let normal_y_collision = normal.y != velocity.y;
-    let on_ground = was_on_ground || (normal_y_collision && velocity.y < 0.0);
+    let can_step = can_step || (normal_y_collision && velocity.y < 0.0);
 
-    let (resolved_box, resolved, stepped, support) = if on_ground && normal_horizontal_collision {
+    let (resolved_box, resolved, stepped, support) = if can_step && normal_horizontal_collision {
         if !overlapped {
             colliders = bounded_collision_boxes(world, collision_volume(start, velocity))?;
             identity = identity.merge(&colliders.identity)?;

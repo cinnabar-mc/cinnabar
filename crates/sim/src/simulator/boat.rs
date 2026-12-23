@@ -22,6 +22,18 @@ pub struct BoatBody {
     pub height_offset: f32,
 }
 
+impl BoatBody {
+    /// Network position of a boat whose box is `bounds`.
+    fn position_of(&self, bounds: Aabb) -> [f32; 3] {
+        let centre = |min: f64, max: f64| (min as f32 + max as f32) * 0.5;
+        [
+            centre(bounds.min.x, bounds.max.x),
+            bounds.min.y as f32 + self.height_offset,
+            centre(bounds.min.z, bounds.max.z),
+        ]
+    }
+}
+
 /// Paddle force for full input.
 const PADDLE_FORCE: f32 = 3.0;
 /// A new paddle stroke begins this many ticks after the previous one.
@@ -36,6 +48,8 @@ const PADDLE_SPEED: f32 = 0.013_75;
 const PADDLE_TORQUE: f32 = 3.0;
 /// Torque to degrees of angular velocity.
 const TORQUE_DEGREES: f32 = 10.0;
+/// One rounded factor: multiplying by pi and then dividing rounds twice.
+const RADIANS_PER_DEGREE: f32 = std::f32::consts::PI / 180.0;
 /// Squared horizontal speed below which turning is boosted.
 const SLOW_SPEED_SQUARED: f32 = 0.01;
 /// Torque boost while nearly stopped.
@@ -99,6 +113,9 @@ pub struct BoatState {
     /// Phase of the surface wave.
     pub wave_timer: f64,
     pub(super) depenetration: Depenetration,
+    /// The box the last tick moved. Its rounding carries into the next tick, so it is kept
+    /// rather than rebuilt while it still stands at `position`.
+    moved_box: Option<Aabb>,
 }
 
 impl BoatState {
@@ -116,12 +133,18 @@ impl BoatState {
             out_of_control_ticks: 0,
             wave_timer: 0.0,
             depenetration: Depenetration::NONE,
+            moved_box: None,
         }
     }
 
     /// Collision box at the current position.
     #[must_use]
     pub fn collision_box(&self) -> Aabb {
+        if let Some(moved) = self.moved_box
+            && self.body.position_of(moved) == self.position
+        {
+            return moved;
+        }
         let half = self.body.width * 0.5;
         let [x, _, z] = self.position;
         let bottom = self.feet_y();
@@ -238,11 +261,8 @@ pub fn tick_boat(
     let collided = std::array::from_fn::<bool, 3, _>(|axis| {
         (request[axis] - moved[axis]).abs() > f32::EPSILON
     });
-    state.position = [
-        motion.position.x as f32,
-        motion.aabb.min.y as f32 + state.body.height_offset,
-        motion.position.z as f32,
-    ];
+    state.moved_box = Some(motion.aabb);
+    state.position = state.body.position_of(motion.aabb);
     state.on_ground = if collided[1] {
         request[1] < 0.0
     } else {
@@ -379,7 +399,7 @@ fn steer(state: &mut BoatState, momentum: f32, airborne: bool) {
     }
     state.angular_velocity = (torque * TORQUE_DEGREES + state.angular_velocity) * momentum;
     state.yaw += state.angular_velocity;
-    let (sin, cos) = ((90.0 - state.yaw) * std::f32::consts::PI / 180.0).sin_cos();
+    let (sin, cos) = ((90.0 - state.yaw) * RADIANS_PER_DEGREE).sin_cos();
     state.velocity[0] = (forward * sin + state.velocity[0]) * momentum;
     state.velocity[2] = (forward * cos + state.velocity[2]) * momentum;
 }

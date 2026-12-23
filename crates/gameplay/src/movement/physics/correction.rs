@@ -96,6 +96,7 @@ impl LocalPhysicsController {
             if let (Some(state), Some(previous)) = (self.state.as_mut(), previous_state.as_ref()) {
                 state.keep_climber_contact(previous);
                 state.keep_depenetration(previous);
+                state.keep_stuck_contact(previous);
                 state.keep_fall_distance(previous);
                 state.keep_body_height(previous);
             }
@@ -405,6 +406,7 @@ impl LocalPhysicsController {
             if replay.replayed_ticks == 0 {
                 state.keep_climber_contact(previous);
                 state.keep_depenetration(previous);
+                state.keep_stuck_contact(previous);
             }
         }
 

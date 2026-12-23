@@ -119,6 +119,10 @@ impl CollisionWorld for CollisionSnapshot {
         self.world().actor_ejection_limit(mover, body)
     }
 
+    fn is_one_way(&self, runtime_id: u64) -> bool {
+        self.data.registry.is_one_way(runtime_id)
+    }
+
     fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
         self.world().collision_boxes(query)
     }

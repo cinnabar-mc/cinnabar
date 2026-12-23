@@ -155,6 +155,11 @@ impl MovementInput {
         self.mode == MovementMode::Flying
     }
 
+    /// Flight climbs ledges from midair, every other mode has to start on the ground.
+    pub(super) fn can_step(&self, grounded: bool) -> bool {
+        grounded || self.flight_controls()
+    }
+
     /// Returns the item- and pose-adjusted controls used by the simulator for this input.
     #[must_use]
     pub fn processed_controls(self) -> super::ProcessedControls {

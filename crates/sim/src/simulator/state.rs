@@ -58,6 +58,10 @@ pub struct PlayerState {
     pub(super) on_climbable: bool,
     #[serde(default, skip_serializing_if = "Depenetration::is_default")]
     pub(super) depenetration: Depenetration,
+    /// Slowing blocks touched after the previous tick's move, which this tick's move consumes.
+    /// Absence measures them at the start of the tick.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) stuck: Option<super::environment::StuckContact>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -104,6 +108,7 @@ impl PlayerState {
             climber: None,
             on_climbable: false,
             depenetration: Depenetration::NONE,
+            stuck: None,
         }
     }
 
@@ -155,6 +160,11 @@ impl PlayerState {
     /// vanilla's corrections and teleports leave the climber's flags untouched.
     pub fn keep_climber_contact(&mut self, previous: &PlayerState) {
         self.climber = previous.climber;
+    }
+
+    /// Keeps `previous`'s slowing contact, which a placement leaves for the next move.
+    pub fn keep_stuck_contact(&mut self, previous: &PlayerState) {
+        self.stuck = previous.stuck;
     }
 
     pub fn keep_depenetration(&mut self, previous: &PlayerState) {

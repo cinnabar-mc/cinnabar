@@ -38,7 +38,8 @@ mod admission;
 mod attack_sound;
 mod queue;
 pub use admission::{
-    AttackAdmission, AttackEffects, AttackFrame, admit_attack_frame, admit_attack_press,
+    AttackAdmission, AttackEffects, AttackFrame, HeldBreakFrame, admit_attack_frame,
+    admit_attack_press, predict_held_break,
 };
 pub use attack_sound::{AttackSound, AttackerState, PLAYER_ATTACK_DAMAGE, attack_sound, is_mob};
 

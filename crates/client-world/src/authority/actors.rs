@@ -121,6 +121,11 @@ impl WorldAuthority {
         self.actors.item_identifier(network_id)
     }
 
+    /// The network id this session's registry gives `identifier`.
+    pub fn item_network_id(&self, identifier: &str) -> Option<i32> {
+        self.actors.item_network_id(identifier)
+    }
+
     /// Reads protection resolved for this numeric item registry entry.
     pub fn item_armour(&self, network_id: i32) -> assets::item::armour::ItemArmour {
         self.actors.item_armour(network_id)

@@ -2,8 +2,8 @@
 //! sealed inside blocks must come to rest.
 
 use sim::{
-    Aabb, CollisionQuery, CollisionWorld, MovementInput, PlayerState, Simulator, Vec3,
-    WorldQueryError,
+    Aabb, CollisionQuery, CollisionWorld, MovementInput, PlayerState, ProvenancedCollider,
+    Simulator, Vec3, WorldQueryError,
 };
 
 struct BoxWorld {
@@ -206,4 +206,63 @@ fn no_clip_is_never_pushed() {
     };
     let states = ticks(&world, Vec3::new(0.4, 0.0, 0.5), input, 4);
     assert!(states.iter().all(|state| state.velocity.x == 0.0));
+}
+
+/// A closed trapdoor in the cell at the origin, which `one_way` may exempt from pushing.
+struct TrapdoorWorld {
+    one_way: bool,
+}
+
+const TRAPDOOR: u64 = 9;
+
+impl CollisionWorld for TrapdoorWorld {
+    fn is_one_way(&self, runtime_id: u64) -> bool {
+        self.one_way && runtime_id == TRAPDOOR
+    }
+
+    fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
+        let colliders = self.collision_boxes_with_provenance(query)?;
+        Ok(CollisionQuery::synthetic(
+            colliders.value.iter().map(|entry| entry.aabb).collect(),
+        ))
+    }
+
+    fn collision_boxes_with_provenance(
+        &self,
+        query: Aabb,
+    ) -> Result<CollisionQuery<Vec<ProvenancedCollider>>, WorldQueryError> {
+        let floor = Aabb::new(Vec3::new(-8.0, -1.0, -8.0), Vec3::new(8.0, 0.0, 8.0));
+        let trapdoor = Aabb::new(Vec3::new(0.0, 0.8125, 0.0), Vec3::new(1.0, 1.0, 1.0));
+        let colliders = [(floor, [0, -1, 0], 1), (trapdoor, [0, 0, 0], TRAPDOOR)];
+        Ok(CollisionQuery::synthetic(
+            colliders
+                .into_iter()
+                .filter(|(aabb, ..)| aabb.intersects(query))
+                .map(|(aabb, block, runtime_id)| ProvenancedCollider {
+                    aabb,
+                    block: Some(block),
+                    runtime_id: Some(runtime_id),
+                    cell_has_scaffolding: Some(false),
+                })
+                .collect(),
+        ))
+    }
+}
+
+#[test]
+fn a_trapdoor_closing_on_the_player_does_not_push_it() {
+    for (one_way, pushed_away) in [(true, false), (false, true)] {
+        let world = TrapdoorWorld { one_way };
+        let mut state = grounded(Vec3::new(5.0, 0.0, 5.0));
+        Simulator::default()
+            .tick(&mut state, pushed(), &world)
+            .unwrap();
+        state.set_position(Vec3::new(0.7, 0.0, 0.5));
+        for _ in 0..4 {
+            Simulator::default()
+                .tick(&mut state, pushed(), &world)
+                .unwrap();
+        }
+        assert_eq!(state.position.x != f64::from(0.7_f32), pushed_away);
+    }
 }

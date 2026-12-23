@@ -220,16 +220,15 @@ impl CommittedGameplayState<'_> {
             ..
         } = control
         {
-            // Prediction restarts from the corrected boat and the rider snaps to its seat at
+            // The boat replays from the corrected tick and the rider snaps to its seat at
             // the local tick, discarding stale inputs as a teleport does. A snap resets the
             // local frame and camera history like any other correction.
             if !self.movement.physics_is_authorized() {
                 return ControlDisposition::Handled;
             }
             let previous = self.physics.network_position();
-            let Some(seat) = self
-                .physics
-                .correct_vehicle(&movement::vehicle::VehicleCorrection {
+            let Some(seat) = self.physics.correct_vehicle(
+                &movement::vehicle::VehicleCorrection {
                     runtime_id: vehicle_runtime_id,
                     revision: vehicle_revision,
                     tick: correction.tick,
@@ -238,8 +237,9 @@ impl CommittedGameplayState<'_> {
                     rotation: [correction.pitch, correction.yaw],
                     angular_velocity: correction.vehicle_angular_velocity,
                     on_ground: correction.on_ground,
-                })
-            else {
+                },
+                world,
+            ) else {
                 return ControlDisposition::Handled;
             };
             let position = [seat[0], seat[1] + protocol::PLAYER_NETWORK_OFFSET, seat[2]];

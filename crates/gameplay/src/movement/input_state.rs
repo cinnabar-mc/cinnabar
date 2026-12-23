@@ -33,6 +33,11 @@ pub struct TickInput {
 }
 
 impl TickInput {
+    /// The held forward key, already masked by movement locks.
+    pub(super) fn forward_down(&self) -> bool {
+        self.movement_buttons.forward
+    }
+
     /// The held jump control, which a jump lock masks.
     pub(super) fn jump_down(&self) -> bool {
         self.jump.held && !self.locks.blocks(protocol::ClientInputLock::Jump)

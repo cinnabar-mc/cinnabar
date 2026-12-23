@@ -8,7 +8,7 @@ use crate::{
 };
 
 use super::{
-    AxisCollisions, ControlledTickResult, MovementInput, MovementMode, NORMAL_GRAVITY, PlayerState,
+    ControlledTickResult, MovementInput, MovementMode, NORMAL_GRAVITY, PlayerState,
     SimulationError, TickResult, apply_relative_movement,
     collision::{guard_sneak_edge, resolve_motion},
     controls, effects,
@@ -111,13 +111,13 @@ pub(super) fn tick_mode(
         next.movement = Vec3::ZERO;
         next.requested_movement = Vec3::ZERO;
         next.jump_delay = 0;
-        next.collisions = AxisCollisions::default();
         let result = TickResult {
             tick: next.tick,
             position: next.position,
             velocity: Vec3::ZERO,
             movement: Vec3::ZERO,
-            collisions: AxisCollisions::default(),
+            // A seated rider never moves on its own, so its last contacts stay reported.
+            collisions: next.collisions,
             on_ground: next.on_ground,
             environment: sampled.movement,
             world_identity: sampled.identity,
@@ -210,7 +210,7 @@ pub(super) fn tick_mode(
     let collision_box = next.collision_box(height);
     let view = ScaffoldingView::new(world, collision_box, sampled.descend_through)
         .with_powder_snow(next.fall_distance, input.can_stand_on_snow);
-    let stuck = super::inside::stuck_multiplier(&sampled, &input);
+    let stuck = super::inside::stuck_multiplier(next.stuck.unwrap_or(sampled.stuck), &input);
     let mut retained_velocity =
         super::move_limits::limit_request(&mut next.velocity, stuck, input.no_clip);
     if input.sneak_control() && !input.no_clip && grounded_at_start {
@@ -227,7 +227,7 @@ pub(super) fn tick_mode(
         &view,
         collision_box,
         next.velocity,
-        grounded_at_start,
+        input.can_step(grounded_at_start),
         input.no_clip,
         next.depenetration.player_limit(),
     )?;

@@ -14,6 +14,7 @@ use client_runtime::network::NetworkHandle;
 use semantic_input::Action;
 
 pub(crate) mod crosshair;
+pub(crate) mod held_break;
 pub(crate) mod hover;
 pub(crate) mod ordered;
 mod requested_breaks;
@@ -342,78 +343,21 @@ fn maintain_attacks(
             },
         ))
     })();
-    let caps = player.facts.game_mode_capabilities();
     let focused =
         !context.focus.menu_visible && context.windows.single().is_ok_and(|window| window.focused);
-    let input = context.input.snapshot();
-    let active = gameplay::survival_mining::mining_active(caps, focused, input.is_some());
-    // An item in use ignores a held Attack as it ignores a press, so no held mining starts or
-    // continues; queued work already accepted still drains and an existing destroy aborts.
-    let attack_held = active
-        && !item_use.vetoes_build_action(
-            &player,
-            &context.ui,
-            context.client_world.stream.as_ref(),
-        )
-        && (context
-            .mod_interaction
-            .as_ref()
-            .is_some_and(|request| request.block_mining)
-            || crate::ordered_interactions::build_held(
-                context.ordered.as_deref(),
-                &context.input,
-                Action::Attack,
-            ));
-    let requested = context
-        .mod_interaction
-        .as_ref()
-        .and_then(|request| request.block_mining_target)
-        .filter(|_| {
-            crate::ordered_interactions::build_held(
-                context.ordered.as_deref(),
-                &context.input,
-                Action::Attack,
-            )
-        });
-    let directed = requested.is_some()
-        && target
-            .attack
-            .is_some_and(|pick| !matches!(pick.crosshair, gameplay::melee::Crosshair::Actor(_)))
-        && !selected_attack_timing(&player, &context.client_world)
-            .is_some_and(|item| item.piercing_weapon);
+    let held = held_break::HeldMining::read(&player, &context, &target, &item_use, focused);
+    let active = held.active;
+    let attack_held = held.attack;
     let wants_target = active
-        && (directed || !runtime.actor_in_front())
+        && (held.directed || !runtime.actor_in_front())
         && (attack_held || runtime.press_pending());
     // A block press is refused at its start even where the game mode cannot mine.
     let block_press = focused
         && attack
             .as_ref()
             .is_some_and(|(crosshair, _)| *crosshair == gameplay::melee::Crosshair::Block);
-    let mut mining_origin = (*context.origin).clone();
-    if let Some(point) = requested
-        && let Some(ray) = mining_origin.outbound_ray()
-    {
-        let direction = bevy::prelude::Vec3::from_array(point) - ray.origin();
-        mining_origin.assist_direction(direction);
-    }
     let observation = if wants_target || block_press {
-        input.and_then(|input| {
-            crate::survival_mining::observe_destroy_target(
-                &player,
-                &context,
-                crate::survival_mining::DestroyPick {
-                    origin: &mining_origin,
-                    ticked: context
-                        .physics
-                        .as_deref()
-                        .and_then(|physics| physics.network_position()),
-                },
-                caps,
-                input.input_mode,
-                (input.authority_generation, input.frame_sequence),
-                movement.position_authority_identity().1,
-            )
-        })
+        held.observe(&player, &context, &movement)
     } else {
         None
     };
@@ -425,9 +369,7 @@ fn maintain_attacks(
             None
         }
         Some(crate::survival_mining::DestroyObservation::Target(target)) if wants_target => {
-            requested
-                .is_none_or(|point| target.position == point.map(|v| v.floor() as i32))
-                .then_some(target)
+            held.accepts(&target).then_some(target)
         }
         _ => None,
     };
@@ -436,19 +378,12 @@ fn maintain_attacks(
         .stream
         .as_ref()
         .map_or(0, |stream| stream.local_player_runtime_id());
-    let authority = player
-        .facts
-        .server_authoritative_block_breaking()
-        .map(gameplay::survival_mining::BlockBreakingAuthority::from_negotiation)
-        .unwrap_or(gameplay::survival_mining::BlockBreakingAuthority::Server);
+    let authority = held_break::authority(&player);
     let completed_tick = movement.completed_tick();
+    let allow_mining_start = held_break::allows_start(&context, &item_use, &movement);
     let effects = &context.effects;
     let network = &context.network;
     let world = &mut context.client_world;
-    let allow_mining_start = context.ordered.as_deref().is_none_or(|ordered| {
-        !ordered.maintenance_pending(&context.input)
-            && !crate::ordered_interactions::release_pending(&item_use, &movement)
-    });
     let capture = target
         .attack
         .and_then(|pick| pick.capture)

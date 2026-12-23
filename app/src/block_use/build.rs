@@ -71,6 +71,11 @@ fn prepare(
     let tick = state.tick.saturating_add(1);
     let game_mode = player_runtime.facts.player_game_mode();
     let caps = player_runtime.facts.game_mode_capabilities()?;
+    let can_eat = game_mode == Some(PlayerGameMode::Creative)
+        || player_runtime
+            .facts
+            .hunger()
+            .is_some_and(|hunger| hunger.current() < hunger.maximum());
     let stream = context.client_world.stream.as_ref()?;
     let server_selection = observed.selection.clone();
     let inventory_revision = context
@@ -142,7 +147,8 @@ fn prepare(
             observed.target.face,
             &surroundings,
             &caps,
-        );
+        )
+        .or_cake(&surroundings, observed.selection.item.count() > 0);
         if !ready && local_use != LocalUse::Interact {
             local_use = LocalUse::Nothing;
         }
@@ -225,13 +231,22 @@ fn prepare(
         if planted.is_some() {
             local_use = LocalUse::Place;
         }
+        let poured = (ready && caps.can_build && local_use == LocalUse::Nothing)
+            .then(|| predicted_vessel(&context.collisions, stream, world, &observed))
+            .flatten();
+        if poured.is_some() {
+            local_use = LocalUse::Place;
+        }
         if ready {
             // An unreadable cell counts as air, so the brush predicts nothing there.
             let clicked_air = world.is_air(observed.target.position).unwrap_or(true);
             local_use =
                 local_use.or_brush(brush, clicked_air, &observed.selection.item, &item_caps);
         }
-        let destination = planted.map(|(cell, _)| cell).unwrap_or_else(|| {
+        let own_cell = planted
+            .map(|(cell, _)| cell)
+            .or_else(|| poured.as_ref().map(|poured| poured.cell));
+        let destination = own_cell.unwrap_or_else(|| {
             placement.as_ref().map_or_else(
                 || {
                     surroundings
@@ -253,7 +268,8 @@ fn prepare(
                     )
                     .collect::<Vec<_>>()
             })
-            .or_else(|| planted.map(|(cell, crop)| vec![(cell, 0, crop)]));
+            .or_else(|| planted.map(|(cell, crop)| vec![(cell, 0, crop)]))
+            .or_else(|| poured.as_ref().map(|poured| poured.cells.clone()));
         let predicted = predicted.or_else(|| {
             (local_use == LocalUse::Interact)
                 .then(|| {
@@ -263,7 +279,18 @@ fn prepare(
                         world,
                         observed.target.position,
                         observed.target.runtime_id,
+                        attempt.view,
                     )
+                    .or_else(|| {
+                        predicted_cake(
+                            &context.collisions,
+                            stream,
+                            observed.target.runtime_id,
+                            placed_block,
+                            can_eat,
+                        )
+                        .map(|cake| (observed.target.position, cake))
+                    })
                 })
                 .flatten()
                 .map(|(position, block)| vec![(position, 0, block)])
@@ -285,10 +312,11 @@ fn prepare(
             predicted,
             repeats_while_held,
             paired,
+            poured.map(|poured| poured.result),
         ))
     })
     .ok()?;
-    let (local_use, takes_press, destination, predicted, repeats_while_held, paired) =
+    let (local_use, takes_press, destination, predicted, repeats_while_held, paired, left_over) =
         prepared.value?;
     let identity = observed.ray.world_identity.merge(&prepared.identity).ok()?;
     let local_runtime_id = stream.local_player_runtime_id();
@@ -300,11 +328,22 @@ fn prepare(
     let block_network_id = stream.block_network_id(observed.target.runtime_id)?;
     let legacy_request_id = protocol::next_legacy_request_id()?;
     let change = (local_use == LocalUse::Place && game_mode != Some(PlayerGameMode::Creative))
-        .then(|| {
-            runtime
-                .inventory
-                .prepare_change(&observed.selection, legacy_request_id)
-        });
+        .then(|| match left_over {
+            None => Some(
+                runtime
+                    .inventory
+                    .prepare_change(&observed.selection, legacy_request_id),
+            ),
+            Some(vessel) => {
+                let result = stream.authority().item_network_id(vessel.item()?)?;
+                Some(
+                    runtime
+                        .inventory
+                        .prepare_swap(&observed.selection, result, legacy_request_id),
+                )
+            }
+        })
+        .flatten();
     attempt.observed = observed;
     Some(sim::CollisionQuery {
         identity,

@@ -261,6 +261,20 @@ fn riding_freezes_player_motion_but_still_reports_a_tick() {
     assert_eq!(state.tick, 1);
 }
 
+#[test]
+fn riding_keeps_reporting_the_contacts_of_the_last_move() {
+    let world = empty(BlockPhysicsFlags::default());
+    let mut state = PlayerState::new(Vec3::new(0.5, 10.0, 0.5));
+    state.collisions.y = true;
+    let input = MovementInput {
+        mode: MovementMode::Riding,
+        ..MovementInput::default()
+    };
+    for _ in 0..2 {
+        assert!(tick(&mut state, input, &world).collisions.y);
+    }
+}
+
 /// Water only above a low pose's box: fluid contact follows the pose box, not a standing one.
 struct WaterAboveFloor;
 

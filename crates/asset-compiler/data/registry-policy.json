@@ -5740,11 +5740,12 @@
   ],
   "placement_rules": [
     {
-      "id": "placement-frog-spawn",
-      "fact": "placement:FrogSpawn",
+      "id": "placement-water-surface",
+      "fact": "placement:WaterSurface",
       "status": "verified",
       "members": [
-        "minecraft:frog_spawn"
+        "minecraft:frog_spawn",
+        "minecraft:waterlily"
       ]
     },
     {

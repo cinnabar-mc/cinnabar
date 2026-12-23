@@ -16,6 +16,7 @@ mod current;
 mod door;
 mod flow;
 mod moving_block;
+mod one_way;
 mod pistons;
 mod selection;
 mod terrain;
@@ -189,6 +190,7 @@ struct BlockPhysics {
         [f32; 3],
     )>,
     door: Option<DoorState>,
+    one_way: bool,
     flow: Option<FlowBlockFacts>,
     /// Shared among every state registered with bit-identical shapes.
     shapes: Arc<[Aabb]>,
@@ -352,6 +354,7 @@ impl CollisionRegistry {
                 actor_visual: None,
                 random_offset: None,
                 door: None,
+                one_way: false,
                 flow: None,
                 shapes,
                 pick_shapes: None,
@@ -733,6 +736,10 @@ impl CollisionWorld for PaletteWorld<'_> {
     fn actor_ejection_limit(&self, mover: ActorMover, body: Aabb) -> [f32; 3] {
         let colliders = self.actor_colliders.as_deref().unwrap_or_default();
         actor_collider::ejection_limit(colliders, mover, body)
+    }
+
+    fn is_one_way(&self, runtime_id: u64) -> bool {
+        self.registry.is_one_way(runtime_id)
     }
 
     fn mobs_within(&self, region: Aabb) -> u32 {

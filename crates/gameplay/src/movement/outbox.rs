@@ -389,11 +389,7 @@ impl MovementTicker {
             && !self.has_unresolved_position_authority_change()
     }
 
-    /// Unsent ticks newer than `after`, oldest first, with the distance each moved and
-    /// its ground contact before moving.
-    ///
-    /// The distance is the tick's resolved displacement, not the reported velocity: a
-    /// grounded player keeps a downward velocity while standing still.
+    /// Unsent ticks newer than `after`, oldest first, with the motion each destroys under.
     pub fn unstepped_interaction_ticks(
         &self,
         after: Option<u64>,
@@ -402,19 +398,33 @@ impl MovementTicker {
             .iter()
             .filter(|sample| after.is_none_or(|after| sample.snapshot.tick > after))
             .map(|sample| {
-                let moved = sample
-                    .displacement
-                    .iter()
-                    .map(|axis| axis * axis)
-                    .sum::<f32>();
-                let motion = crate::survival_mining::TickMotion {
-                    // Destroying runs before movement, so a landing tick still mines airborne.
-                    on_ground: sample.evidence.grounded_before_tick,
-                    moved: if moved.is_finite() { moved.sqrt() } else { 0.0 },
-                };
-                (sample.snapshot.tick, motion)
+                let tick = sample.snapshot.tick;
+                let on_ground = sample.evidence.grounded_before_tick;
+                (tick, self.motion_before_tick(tick, on_ground))
             })
             .collect()
+    }
+
+    /// The motion a destroy in `tick` observes. Destroying runs before movement, so a landing
+    /// tick still mines airborne and the distance is what the previous tick covered.
+    ///
+    /// The distance is a resolved displacement, not the reported velocity: a grounded player
+    /// keeps a downward velocity while standing still.
+    pub(crate) fn motion_before_tick(
+        &self,
+        tick: u64,
+        on_ground: bool,
+    ) -> crate::survival_mining::TickMotion {
+        let moved = tick
+            .checked_sub(1)
+            .and_then(|previous| self.tick_ends.get(previous))
+            .map_or(0.0, |end| {
+                end.displacement.iter().map(|axis| axis * axis).sum::<f32>()
+            });
+        crate::survival_mining::TickMotion {
+            on_ground,
+            moved: if moved.is_finite() { moved.sqrt() } else { 0.0 },
+        }
     }
 
     /// The newest unsent tick, which standalone interaction packets precede.
@@ -455,6 +465,14 @@ impl MovementTicker {
             displacement: [0.0; 3],
             sneaking,
         });
+    }
+
+    /// The tick a break made now rides, whose movement is the first to miss the block.
+    pub(crate) fn next_break_tick(&self) -> Option<u64> {
+        if self.held_release.is_some() || !self.accepts_block_interactions() {
+            return None;
+        }
+        self.completed_tick().checked_add(1)
     }
 
     /// A frame-time interaction once every completed tick has entered the outbound FIFO.

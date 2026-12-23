@@ -5,8 +5,12 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{MovementInput, PlayerState, SimulationError, scaffolding::ScaffoldingView};
-use crate::{Aabb, CollisionWorld, Vec3, WorldCollisionIdentity};
+use super::{
+    MovementInput, PlayerState, SimulationError,
+    environment::{contains, inside_cells},
+    scaffolding::ScaffoldingView,
+};
+use crate::{Aabb, CollisionWorld, ProvenancedCollider, Vec3, WorldCollisionIdentity};
 
 /// In blocks. A deeper overlap does not collide at all, letting the player walk out of it.
 pub(super) const EJECTION_LIMIT: f32 = 1.0;
@@ -59,6 +63,8 @@ impl Depenetration {
     }
 }
 
+/// Settles the ejection limit for the next tick and nudges an embedded player towards open
+/// space. One-way blocks the body stands in neither push it nor obstruct the nudge.
 pub(super) fn finish_tick(
     world: &impl CollisionWorld,
     next: &mut PlayerState,
@@ -67,10 +73,9 @@ pub(super) fn finish_tick(
     descend_through: bool,
     identity: &mut WorldCollisionIdentity,
 ) -> Result<(), SimulationError> {
-    next.depenetration = next
-        .depenetration
-        .after_move(overlapped, input.push_towards_closest_space);
-    if !overlapped || !input.push_towards_closest_space {
+    let pushes_to_space = input.push_towards_closest_space;
+    if !overlapped {
+        next.depenetration = next.depenetration.after_move(false, pushes_to_space);
         return Ok(());
     }
     let player = next.collision_box(next.hitbox_height(*input));
@@ -79,12 +84,34 @@ pub(super) fn finish_tick(
     crate::world::validate_collision_query(query)?;
     let nearby = ScaffoldingView::new(world, player, descend_through)
         .with_powder_snow(next.fall_distance, input.can_stand_on_snow)
-        .collision_boxes(query)?;
+        .collision_boxes_with_provenance(query)?;
     *identity = identity.merge(&nearby.identity)?;
-    let [x, z] = nudge(player, &nearby.value);
+    let cells = inside_cells(player)?;
+    let (entered, _): (Vec<ProvenancedCollider>, _) = nearby.value.iter().partition(|collider| {
+        collider.aabb.intersects(player)
+            && collider.block.is_some_and(|block| contains(cells, block))
+            && collider.runtime_id.is_some_and(|id| world.is_one_way(id))
+    });
+    next.depenetration = next
+        .depenetration
+        .after_move(true, pushes_to_space || !entered.is_empty());
+    if !pushes_to_space {
+        return Ok(());
+    }
+    let pushing = nearby
+        .value
+        .iter()
+        .map(|collider| collider.aabb)
+        .filter(|shape| !entered.iter().any(|ignored| encloses(ignored.aabb, *shape)))
+        .collect::<Vec<_>>();
+    let [x, z] = nudge(player, &pushing);
     next.velocity.x = f64::from(nudged_speed(next.velocity.x as f32, x));
     next.velocity.z = f64::from(nudged_speed(next.velocity.z as f32, z));
     Ok(())
+}
+
+fn encloses(outer: Aabb, inner: Aabb) -> bool {
+    (0..3).all(|axis| outer.min[axis] <= inner.min[axis] && inner.max[axis] <= outer.max[axis])
 }
 
 /// An axis whose exit is occupied turns around, and one blocked on both sides is dropped, so the

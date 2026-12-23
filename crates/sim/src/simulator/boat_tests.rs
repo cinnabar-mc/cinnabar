@@ -381,3 +381,17 @@ fn a_boat_stuck_between_walls_is_ejected_for_two_ticks_unless_a_solid_actor_is_n
         assert_eq!(moves[2..], [keeps_moving; 4], "limit {limit}");
     }
 }
+
+/// Rounding the box again from its centre each tick drifts from the server by one float step.
+#[test]
+fn a_boat_keeps_the_rounding_of_the_box_it_moves() {
+    let world = Pool::land(0.6);
+    let mut state = BoatState::at_rest(OAK, [0.1, 63.375, 2.3], 0.0);
+    let mut left = state.collision_box().min.x as f32;
+    for _ in 0..40 {
+        state = run(&world, state, [0.0, 1.0], 1);
+        left += state.velocity[0];
+        assert_eq!(state.collision_box().min.x as f32, left);
+    }
+    assert!(state.position[0] > 1.0);
+}

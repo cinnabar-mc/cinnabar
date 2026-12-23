@@ -8,7 +8,7 @@ use crate::{
 
 use super::{
     MovementInput, MovementMode,
-    environment::{self, SampledEnvironment},
+    environment::{self, SampledEnvironment, StuckContact},
 };
 
 const COBWEB: [f32; 3] = [0.25, 0.05, 0.25];
@@ -25,23 +25,20 @@ const BUBBLE_UP: [(f32, f32); 2] = [(0.1, 1.8), (0.06, 0.7)];
 const BUBBLE_DOWN: [(f32, f32); 2] = [(-0.03, -0.9), (-0.03, -0.3)];
 
 /// This tick's move multiplier from the blocks the body is stuck in.
-pub(super) fn stuck_multiplier(
-    sampled: &SampledEnvironment,
-    input: &MovementInput,
-) -> Option<[f32; 3]> {
+pub(super) fn stuck_multiplier(contact: StuckContact, input: &MovementInput) -> Option<[f32; 3]> {
     // Creative flight and NoClip pass through block movement slowdowns; spectator
     // travel never reaches this path.
     if input.no_clip || (input.travel() == MovementMode::Flying && input.creative_flight) {
         return None;
     }
-    if !sampled.movement.in_cobweb {
-        return sampled.stuck;
+    if !contact.cobweb {
+        return contact.other;
     }
     // Weaving eases a web alone, never one shared with powder snow or a berry bush.
-    if input.effects.weaving && sampled.stuck.is_none() {
+    if input.effects.weaving && contact.other.is_none() {
         return Some(WEAVING_COBWEB);
     }
-    Some(environment::merge_stuck(sampled.stuck, COBWEB))
+    Some(environment::merge_stuck(contact.other, COBWEB))
 }
 
 /// Scales the move request; the caller zeroes velocity once the move resolves.
@@ -118,6 +115,7 @@ pub(super) fn after_move(
     let velocity = &mut next.velocity;
     let (low, high) = environment::inside_cells(player)?;
     let was_in_water = sampled.movement.in_water;
+    let mut stuck = StuckContact::default();
     let mut honey_cells = 0;
     let mut sliding_on_honey = false;
     let mut vertical = velocity.y as f32;
@@ -125,6 +123,7 @@ pub(super) fn after_move(
         for y in low[1]..=high[1] {
             for z in low[2]..=high[2] {
                 let cell = primary(world, sampled, identity, [x, y, z])?;
+                stuck.merge(sampled.stuck_contact(world, [x, y, z])?);
                 let impulses = match cell.surface_response {
                     SurfaceResponse::Honey => {
                         honey_cells += 1;
@@ -153,6 +152,7 @@ pub(super) fn after_move(
             }
         }
     }
+    next.stuck = Some(stuck);
     velocity.y = f64::from(vertical);
     if !was_in_water {
         for _ in 0..honey_cells {

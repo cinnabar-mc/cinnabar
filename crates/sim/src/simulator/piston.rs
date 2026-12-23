@@ -63,7 +63,7 @@ fn shift(
         &view,
         mover,
         delta,
-        next.on_ground,
+        input.can_step(next.on_ground),
         input.no_clip,
         next.depenetration.player_limit(),
     )?;

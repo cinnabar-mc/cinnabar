@@ -33,6 +33,11 @@ pub trait CollisionWorld {
         Ok(None)
     }
 
+    /// Whether the block pushes no body out of its own cell. Unknown ids are not one-way.
+    fn is_one_way(&self, _runtime_id: u64) -> bool {
+        false
+    }
+
     /// Retains the world read by this tick when the adapter supports historical replay.
     fn snapshot(&self) -> Option<CollisionSnapshot> {
         None

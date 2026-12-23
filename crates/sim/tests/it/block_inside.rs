@@ -600,3 +600,29 @@ fn unloaded_cells_below_the_body_hold_no_geyser() {
     };
     assert_eq!(geyser_lift(&world, 6.5, 0.0, MovementInput::default()), 0.0);
 }
+
+/// The slowdown belongs to the block touched after the previous move, so replacing a web between
+/// two ticks still slows one move and a web placed there slows only the one after next.
+#[test]
+fn a_web_replaced_between_ticks_slows_one_more_move() {
+    let web = slowing(BlockPhysicsFlags::COBWEB, 0.25, 0.05);
+    let with_web = Cells::floor(1.0).with([0, 1, 0], web);
+    let without = Cells::floor(1.0);
+    let feet = Vec3::new(0.5, 1.0, 0.5);
+    let step = |state: &mut PlayerState, world: &Cells| tick(world, state, forward()).movement.z;
+
+    let mut free = grounded(feet);
+    step(&mut free, &without);
+    let full = step(&mut free, &without);
+
+    let mut leaving = grounded(feet);
+    step(&mut leaving, &with_web);
+    let slowed = step(&mut leaving, &without);
+    let released = step(&mut leaving, &without);
+    assert!(slowed < released * 0.3, "{slowed} then {released}");
+
+    let mut entering = grounded(feet);
+    step(&mut entering, &without);
+    assert_eq!(step(&mut entering, &with_web), full);
+    assert!(step(&mut entering, &with_web) < full * 0.5);
+}

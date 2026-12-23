@@ -195,12 +195,13 @@ impl Harness {
             DestroyInput::Released
         };
         // This corpus admits block starts on completed inputs; the first corpus covers
-        // instant previews between ticks and their later carriers.
+        // instant previews and their later carriers.
+        let instant = self.maintenance.as_ref().map(|model| model.instant);
         let full = full
-            || (self.maintenance.is_some()
+            || (instant.is_some()
                 && first.is_some_and(|press| press.block)
                 && matches!(input, DestroyInput::Held(Some(_)))
-                && self.movement.between_ticks_sample().is_some());
+                && (instant == Some(true) || self.movement.between_ticks_sample().is_some()));
         let attack_tick = attack.as_ref().map(|(_, press)| press.tick);
         let mut packets = Vec::new();
         let mut predicted = Vec::new();

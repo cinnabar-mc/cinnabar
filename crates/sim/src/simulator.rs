@@ -439,7 +439,7 @@ impl Simulator {
             next.velocity.y =
                 f64::from(next.velocity.y as f32 * (sampled.movement.vertical_speed_factor) as f32);
         }
-        let stuck = inside::stuck_multiplier(&sampled, &input);
+        let stuck = inside::stuck_multiplier(next.stuck.unwrap_or(sampled.stuck), &input);
         let mut retained_velocity =
             move_limits::limit_request(&mut next.velocity, stuck, input.no_clip);
         let mut identity = sampled.identity.clone();
@@ -467,7 +467,7 @@ impl Simulator {
             &view,
             collision_box,
             next.velocity,
-            grounded_at_start,
+            input.can_step(grounded_at_start),
             input.no_clip,
             next.depenetration.player_limit(),
         )?;

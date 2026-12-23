@@ -2,7 +2,7 @@ use std::{cell::Cell, collections::BTreeMap};
 
 use sim::{
     Aabb, BlockPhysicsFacts, BlockPhysicsFlags, BlockPhysicsSample, CollisionQuery,
-    CollisionRegistryIdentity, CollisionWorld, MovementInput, PlayerState, Simulator,
+    CollisionRegistryIdentity, CollisionWorld, MovementInput, MovementMode, PlayerState, Simulator,
     SurfaceResponse, Vec3, WorldCollisionIdentity, WorldQueryError,
 };
 
@@ -560,6 +560,27 @@ fn sneaking() -> MovementInput {
     MovementInput {
         sneaking: true,
         ..MovementInput::default()
+    }
+}
+
+#[test]
+fn only_flight_steps_onto_a_slab_from_midair() {
+    let mut world = TerrainWorld::default();
+    world.boxes.push(Aabb::new(
+        Vec3::new(-1.0, 1.0, 0.7),
+        Vec3::new(1.0, 1.5, 3.0),
+    ));
+    for (mode, rise) in [(MovementMode::Flying, 0.5), (MovementMode::Walking, 0.0)] {
+        let mut state = PlayerState::new(Vec3::new(0.0, 1.0, 0.3));
+        state.velocity.z = 0.5;
+        let input = MovementInput {
+            mode,
+            ..MovementInput::default()
+        };
+        let tick = Simulator::default()
+            .tick(&mut state, input, &world)
+            .unwrap();
+        assert_eq!(tick.movement.y, rise, "{mode:?}: {tick:?}");
     }
 }
 
