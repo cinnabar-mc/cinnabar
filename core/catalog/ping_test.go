@@ -135,3 +135,20 @@ func TestDefaultPortsBracketIPv6(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+type wrappedRoundTripper struct{ base http.RoundTripper }
+
+func (w wrappedRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
+	return w.base.RoundTrip(r)
+}
+
+func TestPingTransportWorksWhenDefaultTransportIsWrapped(t *testing.T) {
+	previous := http.DefaultTransport
+	http.DefaultTransport = wrappedRoundTripper{base: previous}
+	defer func() { http.DefaultTransport = previous }()
+
+	transport := newPingTransport()
+	if !transport.DisableKeepAlives || transport.TLSHandshakeTimeout != pingConnectTimeout || transport.ResponseHeaderTimeout != pingConnectTimeout {
+		t.Fatalf("unexpected transport settings: %+v", transport)
+	}
+}
