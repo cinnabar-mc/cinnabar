@@ -400,22 +400,24 @@ fn non_finite_state_and_input_are_rejected_transactionally_before_world_access()
 }
 
 #[test]
-fn oversized_sweep_is_rejected_transactionally_before_world_access() {
-    for velocity in [
-        Vec3::new(1_000_000.0, 0.0, 0.0),
-        Vec3::new(-1_000_000.0, 0.0, 0.0),
-        Vec3::new(0.0, 1_000_000.0, 0.0),
-        Vec3::new(0.0, -1_000_000.0, 0.0),
-        Vec3::new(0.0, 0.0, 1_000_000.0),
-        Vec3::new(0.0, 0.0, -1_000_000.0),
+fn out_of_range_position_is_rejected_transactionally_before_world_access() {
+    let edge = f64::from(i32::MAX);
+    for position in [
+        Vec3::new(edge, 0.0, 0.0),
+        Vec3::new(-edge, 0.0, 0.0),
+        Vec3::new(0.0, edge, 0.0),
+        Vec3::new(0.0, -edge, 0.0),
+        Vec3::new(0.0, 0.0, edge),
+        Vec3::new(0.0, 0.0, -edge),
     ] {
-        let mut state = PlayerState::new(Vec3::new(0.0, 1.0, 0.0));
-        state.velocity = velocity;
+        let mut state = PlayerState::new(position);
         let before = state.clone();
 
         assert_eq!(
             Simulator::default().tick(&mut state, MovementInput::default(), &PanicWorld),
-            Err(SimulationError::World(WorldQueryError::QueryExtentExceeded))
+            Err(SimulationError::World(
+                WorldQueryError::CoordinateOutOfRange
+            ))
         );
         assert_eq!(state, before);
     }

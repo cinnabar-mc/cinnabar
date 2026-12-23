@@ -183,7 +183,7 @@ pub(super) fn publish_terrain_coverage(
     // gives every new allocation its component, so without a far target, once a walk has
     // admitted whatever an earlier target hid, nothing needs admitting: the walk is skipped.
     if target.is_some() || coverage.hiding {
-        for (&entity, allocation) in &arena.allocations {
+        for (&entity, allocation) in arena.allocations.iter() {
             if arena.pending_removals.contains(&entity) {
                 continue;
             }

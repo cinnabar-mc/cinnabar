@@ -152,6 +152,7 @@ impl WorldStream {
             service_poll_time: Duration::ZERO,
             retention_due: false,
             retention_cursor: None,
+            unmarked_neighbours: BTreeSet::new(),
             maintenance_items: 0,
             service_item_max: Duration::ZERO,
             #[cfg(test)]

@@ -485,6 +485,22 @@ impl VerifiedNetworkItemStack {
         Self { inner }
     }
 
+    /// One plain item of `network_id`, as a use that swaps the held item leaves it.
+    #[must_use]
+    pub fn single(network_id: i32, legacy_request_id: i32) -> Self {
+        let extra_data: Arc<[u8]> = Arc::from([0; recipes::EMPTY_ITEM_DATA_LEN]);
+        Self {
+            inner: NetworkItemStack {
+                network_id,
+                count: 1,
+                stack_network_id: legacy_request_id,
+                nbt_digest: retained_digest::retained_digest(&extra_data),
+                extra_data,
+                ..NetworkItemStack::empty()
+            },
+        }
+    }
+
     /// The wire descriptor; the user-data buffer is copied through opaquely.
     pub(crate) fn into_vendor_item(self) -> Result<ItemStackDescriptor, InventoryPacketError> {
         if self.inner.is_empty() {

@@ -560,7 +560,8 @@ interface input {
         /// move-right, look-up, look-down, look-left, look-right, jump, sneak, sprint, attack,
         /// use, cycle-perspective, menu, back, hotbar-1 through hotbar-9, hotbar-previous,
         /// hotbar-next, ui-up, ui-down, ui-left, ui-right, ui-accept, ui-cancel, ui-tab-next,
-        /// ui-tab-previous, player-list, freelook, interact-with-toast, pick-item.
+        /// ui-tab-previous, player-list, freelook, interact-with-toast, pick-item, fly-up-slow,
+        /// fly-down-slow.
         action: string,
         context: binding-context,
         key: string,

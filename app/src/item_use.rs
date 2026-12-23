@@ -40,6 +40,7 @@ use gameplay::item_use::AirUse;
 mod frame;
 pub(crate) mod ordered;
 mod riptide;
+pub(crate) mod server_cooldowns;
 
 /// This frame's item-use edge was a mod's admitted use pulse rather than a physical press.
 #[derive(Resource, Debug, Default)]

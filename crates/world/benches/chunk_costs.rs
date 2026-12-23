@@ -15,11 +15,11 @@ use std::hint::black_box;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group};
 use world::{
-    BLOCKS_PER_SUB_CHUNK, BlockPos, BlockUpdate, ChunkKey, ChunkStore, DecodedLevelChunk,
-    DimensionLightProfile, DimensionSlots, EmptyLight, LightBlockAccess, LightBlockSample,
-    LightBounds, LightChannel, LightProperties, LightSolverScratch, PreparedSubChunkMutation,
-    RawBiomeIds, RawBlockIds, SolverLimits, SubChunk, SubChunkKey, solve_light,
-    solve_light_with_scratch,
+    BLOCKS_PER_SUB_CHUNK, BlockPos, BlockUpdate, ChunkKey, ChunkStore, DecodedBiomeColumn,
+    DecodedLevelChunk, DimensionLightProfile, DimensionSlots, EmptyLight, LightBlockAccess,
+    LightBlockSample, LightBounds, LightChannel, LightProperties, LightSolverScratch,
+    PreparedSubChunkMutation, RawBiomeIds, RawBlockIds, SolverLimits, SubChunk, SubChunkKey,
+    solve_light, solve_light_with_scratch,
 };
 
 const IDS: RawBlockIds = RawBlockIds { air: 0 };
@@ -196,6 +196,49 @@ fn decode_benches(c: &mut Criterion) {
                 });
             },
         );
+    }
+    group.finish();
+}
+
+/// A two-bit biome section mixing three biomes in four-block cells, as a biome border does.
+fn biome_border_wire() -> Vec<u8> {
+    let mut bytes = vec![(2 << 1) | 1];
+    for word in 0..BLOCKS_PER_SUB_CHUNK as u32 / 16 {
+        let (x, z) = (word >> 4, word & 15);
+        let biome = (x / 4 + z / 4) % 3;
+        bytes.extend_from_slice(&(biome * 0x5555_5555).to_le_bytes());
+    }
+    push_var_i32(&mut bytes, 3);
+    for biome in [7, 4, 18] {
+        push_var_i32(&mut bytes, biome);
+    }
+    bytes
+}
+
+fn biome_benches(c: &mut Criterion) {
+    const SLOTS: usize = 24;
+    let uniform = [1, 14];
+    let border = biome_border_wire();
+    let mut group = c.benchmark_group("world/biome_column_decode");
+    for (name, section, sent) in [
+        ("uniform_every_slot", uniform.as_slice(), SLOTS),
+        ("border_every_slot", border.as_slice(), SLOTS),
+        ("uniform_open_top", uniform.as_slice(), SLOTS - 8),
+        ("border_open_top", border.as_slice(), SLOTS - 8),
+    ] {
+        let mut payload = section.repeat(sent);
+        payload.resize(payload.len() + SLOTS - sent, 0xff);
+        group.throughput(Throughput::Bytes(payload.len() as u64));
+        group.bench_with_input(BenchmarkId::new(name, SLOTS), &payload, |b, bytes| {
+            b.iter(|| {
+                drop(black_box(DecodedBiomeColumn::decode(
+                    -4,
+                    SLOTS,
+                    black_box(bytes.as_slice()),
+                    &BIOMES,
+                )));
+            });
+        });
     }
     group.finish();
 }
@@ -383,6 +426,7 @@ fn light_benches(c: &mut Criterion) {
 criterion_group!(
     benches,
     decode_benches,
+    biome_benches,
     block_update_benches,
     light_benches,
     lighting_columns::benches

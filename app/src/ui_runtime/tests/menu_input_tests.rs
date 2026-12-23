@@ -750,3 +750,30 @@ fn disabled_focus_pause_still_leaves_overlay_input_released() {
     app.update();
     assert!(!app.world().resource::<MenuRuntime>().is_visible());
 }
+
+/// A mod panel holds input outside the scene stack, so controller Start must not pause over it.
+#[test]
+fn controller_start_does_not_pause_over_an_open_mod_panel() {
+    use bevy::input::gamepad::{Gamepad, GamepadButton};
+
+    let panel = mod_ui::test_support::sample_panel();
+    let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
+    presentation
+        .mod_ui_mut()
+        .set_mod_panel(mod_ui::PanelUiOwner::Environment(0), Some(&panel))
+        .unwrap();
+    let (mut app, _) = menu_input_app_with(MenuClipboard::default(), presentation);
+    app.insert_resource(UiRuntimeResource(UiRuntime::new(1)));
+    app.world_mut().resource_mut::<MenuRuntime>().show_world();
+    let mut pad = Gamepad::default();
+    pad.digital_mut().press(GamepadButton::Start);
+    app.world_mut().spawn(pad);
+    for (panel_open, scene) in [(true, None), (false, Some(MenuScreen::Pause))] {
+        app.world_mut()
+            .resource_mut::<UiPresentationResource>()
+            .mod_ui_mut()
+            .set_mod_panel_open(panel_open);
+        app.update();
+        assert_eq!(app.world().resource::<MenuRuntime>().scene(), scene);
+    }
+}

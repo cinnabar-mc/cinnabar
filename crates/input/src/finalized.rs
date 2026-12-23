@@ -142,6 +142,7 @@ impl MovementOverlay {
                 backward: axes[1] < 0.0,
                 left: axes[0] < 0.0,
                 right: axes[0] > 0.0,
+                ..Default::default()
             };
         }
         self.hold(input, intent.map_or([false; 3], |(_, held)| held));

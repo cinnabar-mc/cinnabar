@@ -17,12 +17,21 @@ impl WorldAuthority {
             || crate::ExplicitDimensions::for_spawn(revision),
             |actor| actor.explicit_dimensions,
         );
-        let speed = movement_attributes(sequence, self.current_dimension, 0, true, |name| {
-            actor.and_then(|actor| actor.attributes.get(name))
-        })
+        let speed = movement_attributes(
+            sequence,
+            self.current_dimension,
+            0,
+            true,
+            movement_attribute::REGISTERED_MOVEMENT_SPEED,
+            |name| actor.and_then(|actor| actor.attributes.get(name)),
+        )
         .expect("replacement always publishes attribute authority");
         if let CommittedControlEvent::LocalMovementSpeed { movement, .. } = speed {
             self.local_movement_speed = movement.map(|attribute| attribute.current);
+            self.local_movement_default = movement
+                .map_or(movement_attribute::REGISTERED_MOVEMENT_SPEED, |attribute| {
+                    attribute.default()
+                });
         }
         self.push_committed_control(CommittedControlEvent::LocalMovementFlags {
             sequence,
@@ -44,13 +53,20 @@ impl WorldAuthority {
         let Some(actor) = self.actors.actor_authority(self.local_player_runtime_id) else {
             return;
         };
-        let control = movement_attributes(sequence, self.current_dimension, tick, false, |name| {
-            attributes
-                .iter()
-                .any(|attribute| attribute.name.as_ref() == name)
-                .then(|| actor.attributes.get(name))
-                .flatten()
-        });
+        let control = movement_attributes(
+            sequence,
+            self.current_dimension,
+            tick,
+            false,
+            self.local_movement_default,
+            |name| {
+                attributes
+                    .iter()
+                    .any(|attribute| attribute.name.as_ref() == name)
+                    .then(|| actor.attributes.get(name))
+                    .flatten()
+            },
+        );
         if let Some(control) = control {
             if let CommittedControlEvent::LocalMovementSpeed {
                 movement: Some(attribute),
@@ -58,6 +74,7 @@ impl WorldAuthority {
             } = control
             {
                 self.local_movement_speed = Some(attribute.current);
+                self.local_movement_default = attribute.default();
             }
             self.push_committed_control(control);
         }
@@ -70,21 +87,21 @@ fn movement_attributes<'a>(
     dimension: i32,
     tick: u64,
     replacement: bool,
+    previous_default: f32,
     attribute: impl Fn(&str) -> Option<&'a ActorAttribute>,
 ) -> Option<CommittedControlEvent> {
     let received = attribute(Attribute::Movement.wire_name());
-    let movement = received.and_then(MovementSpeedAttribute::from_attribute);
+    let movement = received
+        .and_then(|attribute| MovementSpeedAttribute::received(attribute, previous_default));
     let underwater =
         attribute(Attribute::UnderwaterMovement.wire_name()).map(|value| f64::from(value.current));
     let lava = attribute(Attribute::LavaMovement.wire_name()).map(|value| f64::from(value.current));
-    let air_drag_modifier = attribute(Attribute::AirDragModifier.wire_name())
-        .map(|value| value.current)
-        .filter(|value| value.is_finite());
+    let modifiers = MovementModifiers::received(&attribute);
     (replacement
         || received.is_some()
         || underwater.is_some()
         || lava.is_some()
-        || air_drag_modifier.is_some())
+        || !modifiers.is_empty())
     .then_some(CommittedControlEvent::LocalMovementSpeed {
         sequence,
         dimension,
@@ -92,7 +109,7 @@ fn movement_attributes<'a>(
         movement_received: replacement || received.is_some(),
         underwater,
         lava,
-        air_drag_modifier,
+        modifiers,
         tick,
     })
 }

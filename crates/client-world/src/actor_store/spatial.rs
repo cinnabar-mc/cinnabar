@@ -29,6 +29,11 @@ impl ActorSnapshot {
         }
     }
 
+    /// Whether boats collide with this actor.
+    pub(super) fn is_stackable(&self) -> bool {
+        self.flag(ActorFlag::Stackable.wire_value())
+    }
+
     /// Feet-anchored `(min, max)` box with server scale applied once.
     /// Omitted dimensions retain the actor definition's defaults independently.
     #[must_use]
@@ -57,6 +62,9 @@ impl ActorSnapshot {
                 std::array::from_fn(|axis| position[axis] - half[axis]),
                 std::array::from_fn(|axis| position[axis] + half[axis]),
             ));
+        }
+        if let Some(bounds) = self.shulker_box_at(position) {
+            return Some(bounds);
         }
         let defaults = self.entity_fact.collision.unwrap_or([
             DEFAULT_ACTOR_COLLISION_WIDTH,
@@ -194,7 +202,7 @@ impl ActorStore {
         &self,
         mover: u64,
         rider: i64,
-    ) -> std::sync::Arc<[ActorCollisionBounds]> {
+    ) -> std::sync::Arc<[ActorCollider]> {
         let skipped = self
             .ridden_unique_id(rider)
             .or_else(|| self.passed_through_vehicle(rider))

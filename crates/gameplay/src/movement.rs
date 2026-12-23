@@ -6,8 +6,6 @@ use std::{collections::VecDeque, time::Duration};
 use protocol::PlayerInputMode;
 use protocol::{PlayerAuthInputSnapshot, PlayerInputFlags};
 
-mod anchor_probe;
-mod anchor_probe_evidence;
 mod authority;
 mod boosts;
 pub mod bootstrap;
@@ -15,6 +13,7 @@ mod collision_registries;
 pub mod control_modes;
 mod control_trace;
 pub mod coordination;
+mod correction_plan;
 mod correction_shape;
 mod diagnostics;
 pub mod diagnostics_config;
@@ -50,8 +49,8 @@ pub use correction_shape::{
     PhysicsAnchor, reconcile_candidate_physics_correction, reconcile_physics_anchor,
 };
 pub use correction_shape::{
-    reconcile_committed_correction, reconcile_move_player_teleport,
-    reconcile_prediction_correction, reconcile_timeline_rewind,
+    reconcile_committed_correction, reconcile_move_player_reset, reconcile_move_player_teleport,
+    reconcile_prediction_correction, reconcile_timeline_rewind, settle_current_correction,
 };
 pub use diagnostics::{
     CorrectionContext, CorrectionContextLine, CorrectionContextLog, CorrectionKind,
@@ -167,7 +166,7 @@ pub struct MovementTicker {
     terminal_drain: bool,
     pending_control_fence: bool,
     teleport_ack_enabled: bool,
-    pending_teleport_ack: Option<teleport_ack::TeleportAckPending>,
+    pending_teleport_acks: VecDeque<teleport_ack::TeleportAckPending>,
     teleport_acks_expired: u64,
     replayed_corrections_observed: u64,
     unmarked_move_players_observed: u64,
@@ -224,7 +223,7 @@ impl MovementTicker {
             terminal_drain: false,
             pending_control_fence: false,
             teleport_ack_enabled: teleport_ack::enabled_from_env(),
-            pending_teleport_ack: None,
+            pending_teleport_acks: VecDeque::new(),
             teleport_acks_expired: 0,
             replayed_corrections_observed: 0,
             unmarked_move_players_observed: 0,
@@ -272,7 +271,7 @@ impl MovementTicker {
         self.next_admission_id = 0;
         self.terminal_drain = false;
         self.pending_control_fence = false;
-        self.pending_teleport_ack = None;
+        self.clear_pending_teleport_ack();
         self.stop_emote();
         self.anchor_tick_end(initial_position);
     }
@@ -290,7 +289,7 @@ impl MovementTicker {
         self.previous_input = HeldInput::default();
         self.terminal_drain = false;
         self.pending_control_fence = false;
-        self.pending_teleport_ack = None;
+        self.clear_pending_teleport_ack();
         self.stop_emote();
         self.tick_ends.clear();
     }
@@ -453,7 +452,7 @@ impl MovementTicker {
         self.sent_history.clear();
         self.outbox_reconciliation = MovementOutboxReconciliation::NotAuthoritative;
         self.previous_input = HeldInput::default();
-        self.pending_teleport_ack = None;
+        self.clear_pending_teleport_ack();
     }
 
     fn snapshot(&mut self, sample: &PhysicsMovementSample) -> PlayerAuthInputSnapshot {
@@ -473,6 +472,7 @@ impl MovementTicker {
             .next_tick_rotation
             .take()
             .unwrap_or((sample.pitch, sample.yaw));
+        let interaction_model = self.interaction_model(sample.input_mode);
         let snapshot = PlayerAuthInputSnapshot {
             tick: self.next_tick,
             position: sample.position,
@@ -487,10 +487,11 @@ impl MovementTicker {
             camera_orientation: sample.camera_orientation,
             interact_rotation: interaction_rotation::from_facing(sample.pitch, sample.yaw),
             flags: input_flags(sample, self.previous_input)
+                | Self::block_breaking_delay_flag(interaction_model)
                 | self.take_next_tick_flags()
                 | self.advance_emote_input(),
             input_mode: sample.input_mode,
-            interaction_model: self.interaction_model(sample.input_mode),
+            interaction_model,
             vehicle: sample.processed.vehicle.map(|vehicle| vehicle.input()),
         };
         self.next_tick = self.next_tick.saturating_add(1);
@@ -815,159 +816,19 @@ impl MovementTicker {
     pub fn record_physics_fault(&mut self, fault: PhysicsAuthorityFault) {
         self.fail_physics_authority(&fault);
     }
-
-    fn apply_correction_plan(
-        &mut self,
-        plan: &physics::PhysicsCorrectionPlan,
-    ) -> Result<(), PhysicsAuthorityFault> {
-        if !self.physics_is_authorized() {
-            return Err(PhysicsAuthorityFault::Unauthorized);
-        }
-        match plan.outcome {
-            PhysicsCorrectionOutcome::Snapped { .. } => {
-                self.correction_authority_changed(true);
-                self.next_tick = plan.final_tick.saturating_add(1);
-                self.previous_position = plan.final_position;
-                self.outbox.clear();
-                self.sent_history.clear();
-                self.anchor_tick_end(plan.final_position);
-                Ok(())
-            }
-            PhysicsCorrectionOutcome::Replayed { .. } => {
-                let expected_next = plan.final_tick.saturating_add(1);
-                if self.next_tick != expected_next {
-                    return Err(PhysicsAuthorityFault::PendingTickMismatch {
-                        expected: expected_next,
-                        actual: self.next_tick,
-                    });
-                }
-                for pair in plan.replayed_samples.windows(2) {
-                    let expected = pair[0].tick.saturating_add(1);
-                    if pair[1].tick != expected {
-                        return Err(PhysicsAuthorityFault::PendingTickMismatch {
-                            expected,
-                            actual: pair[1].tick,
-                        });
-                    }
-                }
-
-                let mut previous_input = plan.anchor_input;
-                let rebuilt: Vec<_> = plan
-                    .replayed_samples
-                    .iter()
-                    .map(|sample| {
-                        let flags = input_flags(sample, previous_input);
-                        previous_input = HeldInput::from(sample);
-                        (sample, flags)
-                    })
-                    .collect();
-                let replay_sample = |pending: &mut QueuedPhysicsSample| {
-                    if pending.session_generation != self.session_generation {
-                        return Err(PhysicsAuthorityFault::PendingSessionMismatch {
-                            expected: self.session_generation,
-                            actual: pending.session_generation,
-                        });
-                    }
-                    let tick = pending.snapshot.tick;
-                    if tick <= plan.corrected_tick {
-                        return Ok(None);
-                    }
-                    let Some((replayed, flags)) =
-                        rebuilt.iter().find(|(sample, _)| sample.tick == tick)
-                    else {
-                        return Err(PhysicsAuthorityFault::PendingTickMismatch {
-                            expected: tick,
-                            actual: plan.final_tick,
-                        });
-                    };
-                    if pending.world_identity != replayed.world_identity {
-                        return Err(PhysicsAuthorityFault::PendingWorldIdentityMismatch { tick });
-                    }
-                    pending.snapshot.position = replayed.position;
-                    if let Some(mining) = pending.mining.as_mut() {
-                        mining.replay_at(replayed.position);
-                    }
-                    pending.snapshot.delta = replayed.velocity;
-                    pending.displacement = replayed.movement;
-                    pending.snapshot.move_vector = encoding::wire_move_vector(replayed.move_vector);
-                    // Tick-bound actions survive; all movement flags come from replay.
-                    pending.snapshot.flags = [
-                        PlayerInputFlags::HANDLED_TELEPORT,
-                        PlayerInputFlags::MISSED_SWING,
-                        PlayerInputFlags::START_USING_ITEM,
-                        PlayerInputFlags::EMOTING,
-                    ]
-                    .into_iter()
-                    .fold(*flags, |flags, bit| {
-                        flags.with_mask(bit, pending.snapshot.flags.bits() & bit.bits() != 0)
-                    });
-                    pending.evidence.network_position = replayed.position;
-                    Ok(Some(()))
-                };
-
-                // Ticks at or before the corrected one leave the outbox and a cancelled send
-                // of one is not retried, so their block actions could never reach the server.
-                let drops_interactions = self
-                    .outbox
-                    .iter()
-                    .any(|pending| pending.snapshot.tick <= plan.corrected_tick)
-                    || self.pending_sends.iter().any(|pending| {
-                        pending.sample.snapshot.tick <= plan.corrected_tick
-                            && pending.sample.mining.is_some()
-                    });
-                let mut revoked = Vec::new();
-                let mut replacement = VecDeque::with_capacity(self.outbox.len());
-                for mut pending in self.outbox.drain(..) {
-                    if replay_sample(&mut pending)?.is_none() {
-                        revoked.extend(pending.mining.take());
-                        continue;
-                    }
-                    replacement.push_back(pending);
-                }
-                self.outbox = replacement;
-                for pending in &mut self.pending_sends {
-                    let _ = replay_sample(&mut pending.sample)?;
-                }
-
-                for mining in revoked {
-                    self.revoked_mining.record(mining, true);
-                }
-                self.correction_authority_changed(drops_interactions);
-                for pending in &mut self.pending_sends {
-                    pending.retry_after_cancellation =
-                        pending.sample.snapshot.tick > plan.corrected_tick;
-                }
-                self.previous_position = plan.final_position;
-                self.previous_input = previous_input;
-                // The corrected anchor and every replayed tick, queued or transport-owned.
-                let anchor = plan
-                    .corrected_sample
-                    .as_ref()
-                    .map(|sample| (sample, input_flags(sample, plan.anchor_input)));
-                for (sample, flags) in anchor
-                    .into_iter()
-                    .chain(rebuilt.iter().map(|(sample, flags)| (*sample, *flags)))
-                {
-                    self.tick_ends
-                        .record(UnsentSampleView::from_replayed(sample, flags));
-                }
-                Ok(())
-            }
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests;
 
 #[cfg(test)]
-mod anchor_probe_context_tests;
-#[cfg(test)]
-mod anchor_probe_tests;
+mod contextual_placement_tests;
 #[cfg(test)]
 mod correction_tests;
 #[cfg(test)]
 mod effects_tests;
+#[cfg(test)]
+mod embedded_placement_tests;
 #[cfg(test)]
 mod integration_tests;
 #[cfg(test)]
@@ -990,7 +851,7 @@ pub use teleport_ack::TELEPORT_ACK_ADMITTED_TICK_BUDGET;
 mod frame;
 pub use frame::{
     LocomotionState, PhysicsFrameHold, PhysicsFrameInput, SeatedInteractions, frame_simulates_tick,
-    wire_head_yaw, wire_yaw,
+    wire_head_yaw,
 };
 
 #[cfg(test)]

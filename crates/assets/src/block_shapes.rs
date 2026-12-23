@@ -115,6 +115,8 @@ pub struct CompiledFlow {
     pub is_solid: bool,
     pub blocked_faces: u8,
     pub allowed_faces: u8,
+    /// The state is a stair, whose neighbor can close a further side.
+    pub stairs: bool,
     pub liquid_depth: Option<u8>,
 }
 

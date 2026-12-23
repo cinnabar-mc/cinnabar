@@ -295,6 +295,7 @@ fn observe_block_ray_with(
         ray: FrozenMiningRay {
             origin: ray.origin().to_array(),
             direction: ray.direction().to_array(),
+            freeform: ray.freeform(),
             movement_world_identity: ray.world_collision_identity().clone(),
             world_identity: hit.identity.clone(),
         },

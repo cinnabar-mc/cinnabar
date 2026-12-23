@@ -407,7 +407,7 @@ impl WorldStream {
         }
     }
     /// Captures one pending member through the normal input validation for isolated solver tests.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "benchmark-support"))]
     pub(in crate::stream) fn take_pending_light_job(
         &mut self,
         key: SubChunkKey,

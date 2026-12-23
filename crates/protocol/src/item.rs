@@ -23,6 +23,7 @@ mod banner;
 mod block_items;
 pub(crate) use block_items::with_block_items;
 mod components;
+mod contents;
 mod digger;
 mod display;
 mod equipment;
@@ -44,9 +45,13 @@ mod registry_properties;
 mod user_data;
 
 pub use armor_trim::{CustomArmorTrim, TRIMMABLE_ARMORS_TAG};
-pub use attack::{ItemAttackCooldown, ItemAttackTiming, KineticWeaponTiming};
+pub use attack::{
+    ItemAttackCooldown, ItemAttackTiming, ItemCooldownEvent, KineticWeaponTiming, cooldown_category,
+};
 pub use banner::{item_banner_patterns, item_banner_type};
 pub use components::{FoodProperties, ItemComponents, ItemUseCooldown};
+use contents::item_contents;
+pub use contents::{ContainedItem, ContainedItems};
 pub use digger::{DiggerBlock, DiggerSpeed, DiggerStates, ItemDigger};
 pub use display::{
     ItemBook, ItemDisplay, MAX_BOOK_PAGES, item_book, item_bundle_id, item_display,

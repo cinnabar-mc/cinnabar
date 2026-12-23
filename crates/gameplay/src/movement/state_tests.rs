@@ -221,6 +221,7 @@ fn released_jump_clears_wire_jumping_while_the_simulated_arc_continues() {
         forced_sneak: false,
         ride: None,
         flight_request: None,
+        refused_sprint: false,
         vehicle: None,
     };
     let mut released = settled_sample(42, [0.0, 64.9, 0.0]);

@@ -4379,6 +4379,7 @@ dependencies = [
  "assets",
  "block-transform",
  "client-world",
+ "criterion",
  "env-compat",
  "hashbrown 0.16.1",
  "inventory 0.3.6",
@@ -8028,6 +8029,7 @@ version = "0.3.6"
 dependencies = [
  "aes",
  "crc32fast",
+ "criterion",
  "image",
  "java-resource-pack",
  "miniz_oxide",

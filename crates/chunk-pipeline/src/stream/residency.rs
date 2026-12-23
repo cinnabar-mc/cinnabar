@@ -69,6 +69,7 @@ impl WorldStream {
             self.evict_block_crack_column(column);
             self.loaded_columns.remove(&column);
             self.requests.collision_failures.remove(&column);
+            self.unmarked_neighbours.remove(&column);
         }
         self.block_entity_visuals.remove_chunks(&columns);
         self.requests.purge_columns(&columns);
@@ -167,7 +168,7 @@ impl WorldStream {
             self.mark_light_dirty_exact_with_priority(key, false);
         }
         for key in mesh_dirty {
-            self.mark_dirty_exact(key, now);
+            self.invalidate_mesh_with_priority(key, now, false);
         }
         if !retired.is_empty() || retired_indexes.is_some() {
             #[cfg(feature = "tracy")]
@@ -190,6 +191,13 @@ impl WorldStream {
             && self.terrain_removal_kind(key) == render_api::TerrainRemovalKind::Empty
     }
 
+    /// Whether current air has published its removal, or its dirty revision still will. A
+    /// neighbour's retirement cannot change that removal, so marking it again only repeats it.
+    fn owns_air_publication(&self, key: SubChunkKey) -> bool {
+        (self.revisions.dirty(key).is_some() || self.applied_mesh_generations.contains_key(&key))
+            && self.terrain_removal_kind(key) == render_api::TerrainRemovalKind::Empty
+    }
+
     /// Checks section and publication ownership before eviction prunes it. Dirty revisions
     /// cover pending jobs and staged, queued or extracted output until acknowledgement;
     /// an in-flight predecessor can survive a newer acknowledgement.
@@ -203,7 +211,8 @@ impl WorldStream {
 
     /// Resident keys outside the removed columns that sample a removed key: face neighbours
     /// for light, and the full 3×3×3 neighbourhood for meshing. Every removed key belongs to
-    /// a retired column, so only the eight surrounding columns can hold survivors.
+    /// a retired column, so only the eight surrounding columns can hold survivors. Air stays
+    /// empty whatever surrounds it, and `unmarked_neighbours` wait for their pass.
     fn surviving_neighbours_of(
         &self,
         removed: &[SubChunkKey],
@@ -223,8 +232,12 @@ impl WorldStream {
                     if dx == 0 && dz == 0 {
                         continue;
                     }
+                    let neighbour = ChunkKey::new(column.dimension, x, z);
+                    if self.unmarked_neighbours.contains(&neighbour) {
+                        continue;
+                    }
                     let face = dx == 0 || dz == 0;
-                    for &key in self.resident.column(ChunkKey::new(column.dimension, x, z)) {
+                    for &key in self.resident.column(neighbour) {
                         if face
                             && removed_heights.contains(&key.y)
                             && self.removal_can_change_light(
@@ -236,7 +249,9 @@ impl WorldStream {
                         }
                         let below = key.y.saturating_sub(1);
                         let above = key.y.saturating_add(1);
-                        if removed_heights.range(below..=above).next().is_some() {
+                        if removed_heights.range(below..=above).next().is_some()
+                            && !self.owns_air_publication(key)
+                        {
                             mesh.insert(key);
                         }
                     }
@@ -244,6 +259,17 @@ impl WorldStream {
             }
         }
         (light, mesh)
+    }
+
+    /// Relights and remeshes one column that retention left unmarked but ended up keeping.
+    fn mark_kept_neighbour(&mut self, column: ChunkKey, now: Instant) {
+        let keys = self.resident.column(column).copied().collect::<Vec<_>>();
+        for key in keys {
+            self.mark_light_dirty_exact_with_priority(key, false);
+            if !self.owns_air_publication(key) {
+                self.invalidate_mesh_with_priority(key, now, false);
+            }
+        }
     }
 
     /// Collects only the sections belonging to the columns being retired, each once.
@@ -308,8 +334,8 @@ impl WorldStream {
     }
 
     /// Retires columns outside the player grid and the server's published scope,
-    /// skipping each retained row interior. Polls resume between columns; no later
-    /// ordered commit passes unfinished retention.
+    /// skipping each retained row interior, then marks each kept column still left unmarked.
+    /// Polls resume between columns; no later ordered commit passes unfinished retention.
     pub(super) fn reevaluate_chunk_retention(&mut self) -> bool {
         let grid_radius = self.retained_radius();
         if grid_radius.is_none() && !self.retention_due {
@@ -349,6 +375,12 @@ impl WorldStream {
             let _item =
                 tracing::info_span!("stream.service_item_max", kind = "retention").entered();
             let Some(column) = self.next_retention_column() else {
+                if let Some(kept) = self.unmarked_neighbours.pop_first() {
+                    self.mark_kept_neighbour(kept, started);
+                    self.finish_maintenance_item(started);
+                    items += 1;
+                    continue;
+                }
                 self.retention_due = false;
                 self.retention_cursor = None;
                 break;
@@ -390,6 +422,19 @@ impl WorldStream {
                 };
                 self.retention_cursor = Some(ChunkKey::new(column.dimension, column.x, last));
             } else {
+                let unvisited = [(0, 1), (1, -1), (1, 0), (1, 1)]
+                    .into_iter()
+                    .filter_map(|(dx, dz)| {
+                        Some(ChunkKey::new(
+                            column.dimension,
+                            column.x.checked_add(dx)?,
+                            column.z.checked_add(dz)?,
+                        ))
+                    })
+                    .filter(|&neighbour| {
+                        !retained(neighbour) && self.resident.column(neighbour).next().is_some()
+                    })
+                    .collect::<Vec<_>>();
                 self.retention_cursor = Some(column);
                 self.light_diagnostics.columns.remove(&column);
                 self.publisher.required_columns.remove(&column);
@@ -401,15 +446,14 @@ impl WorldStream {
                     || self.resident.column(column).next().is_some()
                     || self.known_air.column(column).next().is_some()
                 {
+                    self.unmarked_neighbours.extend(unvisited);
                     #[cfg(feature = "tracy")]
                     let _zone = tracing::info_span!("stream.retention_item", ?column).entered();
                     self.evict_column(column);
                 }
             }
-            self.record_service_item(started);
-            self.maintenance_guarantee = false;
+            self.finish_maintenance_item(started);
             items += 1;
-            self.maintenance_items += 1;
         }
         changed
     }

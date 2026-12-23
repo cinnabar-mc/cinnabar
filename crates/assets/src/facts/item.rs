@@ -48,6 +48,8 @@ pub const FILLED_MAP_IDENTIFIER: &str = "minecraft:filled_map";
 pub const EMPTY_BUCKET_IDENTIFIER: &str = "minecraft:bucket";
 /// Canonical block-item identity whose placement targets water sources.
 pub const FROG_SPAWN_IDENTIFIER: &str = "minecraft:frog_spawn";
+/// Canonical lily pad identity, which also places on water sources.
+pub const LILY_PAD_IDENTIFIER: &str = "minecraft:waterlily";
 /// Canonical empty glass bottle identity, which fills from a targeted water source.
 pub const GLASS_BOTTLE_IDENTIFIER: &str = "minecraft:glass_bottle";
 

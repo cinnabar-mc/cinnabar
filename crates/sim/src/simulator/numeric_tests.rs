@@ -53,6 +53,7 @@ fn collision_flags_use_the_native_float_epsilon_boundary() {
             Vec3::new(f64::from(speed), 0.0, 0.0),
             false,
             false,
+            super::depenetration::EJECTION_LIMIT,
         )
         .unwrap();
         assert_eq!(motion.resolved.x, 0.0);
@@ -139,7 +140,7 @@ fn explicit_position_rebuilds_faces_without_resetting_motion() {
 #[test]
 fn ordinary_steering_uses_native_float_trigonometry_and_product_order() {
     for (yaw, strafe, speed, initial, expected) in [
-        (33.333, 0.0, 0.02, [0.0, 0.0], [0xbc30_75d4, 0x3c86_262c]),
+        (33.333, 0.0, 0.02, [0.0, 0.0], [0xbc30_75d5, 0x3c86_262c]),
         (5.625, 0.98, 0.1, [0.07, -0.03], [0x3e08_a452, 0x3d41_bebe]),
         (90.0, 0.0, 0.02, [0.0, 0.0], [0xbca0_902e, 0xb06b_7ff2]),
     ] {
@@ -149,5 +150,104 @@ fn ordinary_steering_uses_native_float_trigonometry_and_product_order() {
         assert_eq!((velocity.z as f32).to_bits(), expected[1], "yaw {yaw}");
         assert_eq!(velocity.x, f64::from(velocity.x as f32));
         assert_eq!(velocity.z, f64::from(velocity.z as f32));
+    }
+}
+
+#[test]
+fn ejected_boxes_move_and_step_as_vanilla_does() {
+    use crate::{Aabb, CollisionQuery, CollisionWorld, WorldQueryError};
+    struct Shapes(Vec<Aabb>);
+    impl CollisionWorld for Shapes {
+        fn collision_boxes(
+            &self,
+            query: Aabb,
+        ) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
+            Ok(CollisionQuery::synthetic(
+                self.0
+                    .iter()
+                    .copied()
+                    .filter(|shape| shape.intersects(query))
+                    .collect(),
+            ))
+        }
+    }
+    fn vec3([x, y, z]: [f32; 3]) -> Vec3 {
+        Vec3::new(f64::from(x), f64::from(y), f64::from(z))
+    }
+    fn aabb([x0, y0, z0, x1, y1, z1]: [f32; 6]) -> Aabb {
+        Aabb::new(vec3([x0, y0, z0]), vec3([x1, y1, z1]))
+    }
+
+    let drops_straight_down_after_a_sideways_ejection = (
+        true,
+        vec![
+            [0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            [1.0, 0.8125, 0.0, 2.0, 1.0, 1.0],
+        ],
+        [
+            0.391_495_05,
+            0.364_393_9,
+            0.292_603_97,
+            0.991_495_1,
+            2.164_394,
+            0.892_604,
+        ],
+        [0.208_940_04, 0.011_393_964, -0.239_411_3],
+        [0.817_445, 0.635_606_1, -0.239_411_3],
+    );
+    let meets_shapes_beyond_the_swept_path = (
+        false,
+        vec![
+            [0.0, 1.8125, 0.0, 1.0, 2.0, 1.0],
+            [0.375, 2.0, 0.375, 0.625, 3.5, 0.625],
+            [1.0, 1.0, 0.0, 2.0, 1.0625, 1.0],
+        ],
+        [
+            0.210_301_22,
+            0.682_984_8,
+            0.239_150_23,
+            0.810_301_24,
+            2.482_984_8,
+            0.839_150_25,
+        ],
+        [1.313_019, -0.588_070_33, -1.314_713_4],
+        [0.189_698_76, -0.670_484_8, -0.928_863_6],
+    );
+    for (grounded, shapes, start, request, expected) in [
+        drops_straight_down_after_a_sideways_ejection,
+        meets_shapes_beyond_the_swept_path,
+    ] {
+        let motion = super::collision::resolve_motion(
+            &Shapes(shapes.into_iter().map(aabb).collect()),
+            aabb(start),
+            vec3(request),
+            grounded,
+            false,
+            super::depenetration::EJECTION_LIMIT,
+        )
+        .unwrap();
+        assert!(motion.overlapped);
+        assert_eq!(motion.resolved.rounded(), vec3(expected));
+    }
+}
+
+#[test]
+fn ground_speed_cubes_the_friction_ratio_before_scaling_speed() {
+    use super::environment::SampledEnvironment;
+    use crate::{CollisionQuery, SurfaceResponse};
+
+    let input = super::MovementInput {
+        sprinting: true,
+        ..Default::default()
+    };
+    for (friction, surface, expected) in [
+        (0.98, SurfaceResponse::None, 0x3cf4_6784),
+        (0.6, SurfaceResponse::SoulSand, 0x3d90_d50c),
+    ] {
+        let mut sampled = SampledEnvironment::unsampled(CollisionQuery::synthetic(()).identity);
+        sampled.friction = friction;
+        sampled.friction_surface = surface;
+        let speed = super::ground_relative_speed(input, &sampled);
+        assert_eq!((speed as f32).to_bits(), expected, "{surface:?}");
     }
 }

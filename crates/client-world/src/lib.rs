@@ -20,15 +20,15 @@ pub use action::{
     RemoteActionFallback, RemoteActionSnapshot, RemoteActionStats,
 };
 pub use actor_store::{
-    ACTOR_INTERPOLATION_TICKS, ActorCollisionBounds, ActorDamageState, ActorFluidProbe,
-    ActorHitBoxes, ActorPickup, ActorPose, ActorPresentationRevision, ActorShadowCaster,
-    ActorSnapshot, ActorStatus, ActorStatusNotice, BlockEntityCandidate, BlockEntityKind,
-    BlockEntityView, CrystalBeamView, DEATH_DURATION_TICKS, DEFAULT_PLAYER_HEALTH, DimensionWrite,
-    DragonDeathView, DroppedItemView, ExplicitDimensions, FIRE_FADE_TICKS, FishingHookPose,
-    HURT_DURATION_TICKS, HURT_OVERLAY_ALPHA, LightningBoltView, LocalItemUse, LocalPlayerFeed,
-    LocalVehicleFeed, LoyaltyRopeView, MAX_DROPPED_ITEM_COPIES, MAX_STATUS_NOTICES,
-    MIN_COLLISION_DIMENSION, MovementFlagUpdate, PICKUP_DURATION_TICKS, PlayerProfile, PoseYOrigin,
-    PropertyDefault, ROCKET_LAUNCH_EVENT, RideSeat, RopeKind, RopeView,
+    ACTOR_INTERPOLATION_TICKS, ActorCollider, ActorCollisionBounds, ActorDamageState,
+    ActorFluidProbe, ActorHitBoxes, ActorPickup, ActorPose, ActorPresentationRevision,
+    ActorShadowCaster, ActorSnapshot, ActorStatus, ActorStatusNotice, BlockEntityCandidate,
+    BlockEntityKind, BlockEntityView, CrystalBeamView, DEATH_DURATION_TICKS, DEFAULT_PLAYER_HEALTH,
+    DimensionWrite, DragonDeathView, DroppedItemView, ExplicitDimensions, FIRE_FADE_TICKS,
+    FishingHookPose, HURT_DURATION_TICKS, HURT_OVERLAY_ALPHA, LightningBoltView, LocalItemUse,
+    LocalPlayerFeed, LocalVehicleFeed, LoyaltyRopeView, MAX_DROPPED_ITEM_COPIES,
+    MAX_STATUS_NOTICES, MIN_COLLISION_DIMENSION, MovementFlagUpdate, PICKUP_DURATION_TICKS,
+    PlayerProfile, PoseYOrigin, PropertyDefault, ROCKET_LAUNCH_EVENT, RideSeat, RopeKind, RopeView,
     SLEEPING_PLAYER_NETWORK_OFFSET, SeatViewLock, VehicleRevision, dropped_item_copy_count,
     seat_world_offset, tnt_presentation,
 };
@@ -54,8 +54,9 @@ pub use authority::{
 pub use authority::{
     BlockEventCue, COMMITTED_AUDIO_CAPACITY, COMMITTED_CAMERA_CAPACITY, COMMITTED_CONTROL_CAPACITY,
     COMMITTED_PARTICLE_CAPACITY, COMMITTED_UI_CAPACITY, CommittedAudioEvent, CommittedCameraEvent,
-    CommittedControlEvent, CommittedParticleEvent, CommittedUiEvent, MapImage,
-    MovementSpeedAttribute, PublisherViewGeometry, SignEditRequest, ViewCohort, WorldAuthority,
+    CommittedControlEvent, CommittedParticleEvent, CommittedUiEvent, MapImage, MovementModifiers,
+    MovementSpeedAttribute, PublisherViewGeometry, SignEditRequest, SpeedEffect, ViewCohort,
+    WorldAuthority, approach,
 };
 pub use protocol::ItemAttackTiming;
 

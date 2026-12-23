@@ -478,7 +478,6 @@ impl GameplayContext<'_> {
         let actor = gameplay::melee::pick_actor_by(
             authority.pick_candidates(),
             |actor| authority.pick_hit_boxes(actor),
-            authority.local_mount_unique_id(),
             origin.origin().to_array(),
             origin.direction().to_array(),
             reach,
@@ -488,7 +487,10 @@ impl GameplayContext<'_> {
                 actor,
                 origin.origin().to_array(),
                 Some(&hit),
-                reach
+                gameplay::melee::TargetRange::for_player(
+                    player.facts.game_mode_capabilities(),
+                    input_mode
+                )
             ),
             gameplay::melee::Crosshair::Block
         ) {
