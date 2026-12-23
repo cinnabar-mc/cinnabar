@@ -197,7 +197,7 @@ impl UiPresentationRuntime {
                     .iter()
                     .position(|old| old == &page)
                     .unwrap_or(pages.len());
-                if first + index >= render_model::MAX_UI_TEXTURE_LAYERS as usize {
+                if first + index >= render_model::MAX_UI_TEXTURE_PAGES as usize {
                     continue;
                 }
                 if index == pages.len() {

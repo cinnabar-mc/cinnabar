@@ -221,7 +221,7 @@ impl UiPresentationRuntime {
             layers.selected = wanted;
             layers.pages.clear();
             layers.icons.clear();
-            let available = (render_model::MAX_UI_TEXTURE_LAYERS as usize).saturating_sub(
+            let available = (render_model::MAX_UI_TEXTURE_PAGES as usize).saturating_sub(
                 self.textures.dynamic_start() + render_model::UI_SELECTED_MODEL_PAGE_OFFSET,
             );
             let selected = layers

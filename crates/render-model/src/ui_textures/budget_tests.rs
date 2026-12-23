@@ -131,3 +131,18 @@ fn original_ui_sheets_preserve_static_artwork_and_bound_aggregate_growth() {
         })
     ));
 }
+
+/// Installed fonts and JSON-UI pages that fit beside eight server pages still fit beside the
+/// larger reservation.
+#[test]
+fn server_page_reservation_leaves_other_static_artwork_its_budget() {
+    let font_page = rgba([1024; 2]);
+    let carrier_page = rgba([2048; 2]);
+    let mut pages = vec![font_page; 13];
+    pages.extend(std::iter::repeat_n(carrier_page, 3));
+    pages.push(rgba([UI_DYNAMIC_PAGE_SIDE; 2]));
+    let dynamic_start = pages.len();
+    let base = near_fixed_limit();
+    pages.extend_from_slice(&base.pages()[base.dynamic_start()..]);
+    UiTextureCatalog::new(pages, dynamic_start).expect("the static artwork keeps its budget");
+}

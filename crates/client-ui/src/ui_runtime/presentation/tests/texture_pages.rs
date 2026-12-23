@@ -7,7 +7,7 @@ fn independent_font(sides: &[u32]) -> Arc<RuntimeFontCatalog> {
         .map(|(index, &side)| {
             let pixels = vec![255; side as usize * side as usize * 4].into_boxed_slice();
             FontTexturePage {
-                source_path: format!("font/independent-{index:02}.png").into(),
+                source_path: format!("font/independent-{index:03}.png").into(),
                 source_bytes: pixels.len() as u32,
                 source_sha256: Sha256::digest(&pixels).into(),
                 pixels_sha256: Sha256::digest(&pixels).into(),
@@ -869,6 +869,17 @@ fn coverage_font_pages_fit_the_bucket_budget_with_every_reserved_slot() {
     assert_eq!(
         bucket.dimensions,
         [render_model::UI_LOCAL_FONT_PAGE_SIDE; 2]
+    );
+}
+
+/// Font pages that share the dynamic pages' extent spill into a second texture array.
+#[test]
+fn a_font_catalog_of_many_pages_starts_the_ui_beside_the_server_pages() {
+    let presentation = UiPresentationRuntime::new(independent_font(&[256; 160])).unwrap();
+    let plan = presentation.textures.plan();
+    assert!(
+        plan.validate_device(4096, render_model::MAX_UI_TEXTURE_LAYERS)
+            .is_ok()
     );
 }
 

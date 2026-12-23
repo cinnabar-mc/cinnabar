@@ -39,8 +39,13 @@ fn planner_checks_entire_catalog_and_all_limits() {
     );
     assert!(UiTexturePlan::new(&[[u32::MAX, u32::MAX]]).is_err());
     assert!(UiTexturePlan::new(&[[0, 256]]).is_err());
-    assert!(UiTexturePlan::new(&vec![[1, 1]; 257]).is_err());
-    let distinct_dimensions = (1..=render_model::MAX_UI_TEXTURE_LAYERS)
+    let page_limit = render_model::MAX_UI_TEXTURE_PAGES as usize;
+    let same_size = UiTexturePlan::new(&vec![[1, 1]; page_limit]).unwrap();
+    assert_eq!(same_size.buckets().len(), 2);
+    let array_limit = render_model::MAX_UI_TEXTURE_LAYERS;
+    assert!(same_size.validate_device(1, array_limit).is_ok());
+    assert!(UiTexturePlan::new(&vec![[1, 1]; page_limit + 1]).is_err());
+    let distinct_dimensions = (1..=render_model::MAX_UI_TEXTURE_PAGES)
         .map(|n| [n, 1])
         .collect::<Vec<_>>();
     assert!(UiTexturePlan::new(&distinct_dimensions).is_ok());
@@ -94,7 +99,7 @@ fn ordered_logical_mapping_does_not_group_draw_order() {
 }
 
 #[test]
-fn art_native_and_selected_pages_share_the_catalog_layer_limit() {
+fn art_native_and_selected_pages_share_the_catalog_page_limit() {
     let small = UiTexturePage::owned([256, 256], vec![0; 256 * 256 * 4].into()).unwrap();
     let side = render_model::UI_ART_PAGE_SIDE;
     let art =
@@ -116,14 +121,14 @@ fn art_native_and_selected_pages_share_the_catalog_layer_limit() {
         catalog.pages().len(),
         render_model::UI_NATIVE_SHEET_PAGE_OFFSET + render_model::MAX_UI_NATIVE_SHEET_PAGES
     );
-    // Pages after the native sheets are selected model sources, up to the layer limit.
+    // Pages after the native sheets are selected model sources, up to the page limit.
     pages.push(small.clone());
     let selected = UiTextureCatalog::new(pages.clone(), 0).unwrap();
     assert_eq!(
         selected.pages().len(),
         render_model::UI_SELECTED_MODEL_PAGE_OFFSET + 1
     );
-    pages.resize(render_model::MAX_UI_TEXTURE_LAYERS as usize, small.clone());
+    pages.resize(render_model::MAX_UI_TEXTURE_PAGES as usize, small.clone());
     assert!(UiTextureCatalog::new(pages.clone(), 0).is_ok());
     pages.push(small.clone());
     assert_eq!(
