@@ -1574,6 +1574,11 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   pending native-reference and rendered-frame acceptance; they do not close this gate.
   Server language values decode newline and backslash escapes before text arguments
   are inserted, preserving multiline HUD text. Broader HUD acceptance remains open.
+  The HUD vignette draws with Fancy graphics from smoothed ambient light, sleep and a
+  control's `opacity_override`. Its ambient light reads the sky light at the camera, where
+  vanilla averages the drawn chunks that sky light reaches; it fills its control, where
+  vanilla fills the screen; and what advances vanilla's sleep value is unverified. These
+  and the retail visual comparison remain incomplete.
   Finite notification toasts emit their [interface sound](docs/reference/toast-audio.md)
   once when their queued presentation begins. Native sound timing and matched live
   achievement notification acceptance remain incomplete.

@@ -1,6 +1,6 @@
 //! The HUD's native renderers: the `custom` controls `hud_screen.json` places
 //! (hearts, armor, hunger, bubbles, mount hearts and jump bar, hotbar slot art,
-//! status effects, the crosshair) draw at their control's position, as the
+//! status effects, the crosshair, the vignette) draw at their control's position, as the
 //! client's renderers do, so a pack that moves the control moves the art. What
 //! each draws is captured once per frame into [`HudPaint`]; hunger motion is
 //! updated per control when painted. Native cells obey
@@ -22,6 +22,7 @@ pub use locator::{LocatorMarker, LocatorPaint, LocatorView};
 mod mob_effects;
 mod status;
 mod status_motion;
+pub mod vignette;
 pub use hunger_animation::HungerAnimation;
 pub use mob_effects::{EffectIcon, MobEffects};
 pub use status::{HEART_COLUMNS, HEART_ROW_PITCH, HeartPaint, HungerPaint};
@@ -109,6 +110,8 @@ pub struct HudPaint {
     pub hotbar_cooldowns: [f32; 9],
     pub crosshair: Option<SheetSprite>,
     pub crosshair_blend: ui::UiBlendMode,
+    /// The smoothed light behind the vignette; `None` draws no vignette at all.
+    pub vignette: Option<f32>,
 }
 
 impl HudPaint {
@@ -151,6 +154,7 @@ impl HudPaint {
             hotbar_cooldowns,
             crosshair,
             crosshair_blend,
+            vignette,
         } = self;
         hearts.paints_as(&other.hearts)
             && *armor == other.armor
@@ -164,6 +168,7 @@ impl HudPaint {
             && *hotbar_cooldowns == other.hotbar_cooldowns
             && *crosshair == other.crosshair
             && *crosshair_blend == other.crosshair_blend
+            && vignette.map(vignette::drawn_alpha) == other.vignette.map(vignette::drawn_alpha)
     }
 }
 
@@ -362,9 +367,14 @@ fn paint(
             }
             return PaintKind::Bottom;
         }
+        "vignette_renderer" => {
+            if let Some(light) = hud.vignette {
+                vignette::paint(canvas, light, data, dest);
+            }
+            return PaintKind::Other;
+        }
         // Renderers with no Cinnabar state draw nothing, as with no data.
         "dash_renderer"
-        | "vignette_renderer"
         | "progress_indicator_renderer"
         | "camera_renderer"
         | "editor_gizmo_renderer"

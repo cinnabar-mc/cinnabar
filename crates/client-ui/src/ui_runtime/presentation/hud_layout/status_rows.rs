@@ -1,6 +1,6 @@
 //! What the HUD's native renderers draw each frame: health, armor, hunger,
-//! mount-health and air rows, status effects, the mount jump bar, and the
-//! crosshair, laid out relative to each JSON-UI renderer's control. Heart
+//! mount-health and air rows, status effects, the mount jump bar, the
+//! crosshair and the vignette, laid out relative to each JSON-UI renderer's control. Heart
 //! rows and absorption sprites follow the Bedrock HUD's display rules.
 
 use crate::ui_runtime::gameplay_hud::HeartVariant;
@@ -16,7 +16,7 @@ use super::{
 };
 use ui_screens::hud_renderers::{
     Cell, EffectIcon, HEART_COLUMNS, HEART_ROW_PITCH, HeartPaint, HudPaint, HungerPaint,
-    MobEffects, SheetSprite,
+    MobEffects, SheetSprite, vignette,
 };
 
 /// The `textures/ui` path a HUD role was compiled from.
@@ -82,7 +82,7 @@ pub(in super::super) fn capture(
     options: &launcher::menu::settings_options::SettingsOptions,
 ) -> HudPaint {
     use launcher::menu::settings_options::{
-        INVERT_CROSSHAIR_OPTION, THIRD_PERSON_CROSSHAIR_OPTION,
+        INVERT_CROSSHAIR_OPTION, SettingId, THIRD_PERSON_CROSSHAIR_OPTION,
     };
     // Only effects and the survival rows read the tick; without them it draws nothing.
     let now_tick = if player_runtime.facts.survival_stats_visible()
@@ -120,6 +120,14 @@ pub(in super::super) fn capture(
         } else {
             ui::UiBlendMode::Alpha
         },
+        // Unsmoothed here; the HUD paint smooths it.
+        vignette: frame
+            .ambient_brightness
+            .filter(|_| options.value(SettingId::GraphicsMode) != 0)
+            .map(|brightness| {
+                let asleep = frame.sleep.ticks_asleep(clock, vignette::FULL_SLEEP_TICKS);
+                vignette::target_light(brightness, asleep)
+            }),
         ..HudPaint::default()
     };
     if !player_runtime.facts.survival_stats_visible() {

@@ -188,6 +188,10 @@ impl UiPresentationRuntime {
             // Inverting the same pixels twice restores the world behind the cursor.
             paint.crosshair = None;
         }
+        // The HUD screen owns the vignette, so only its paint steps the light.
+        let light_target = paint.vignette.filter(|_| !crosshair);
+        paint.vignette = light_target.map(|target| self.hud_vignette.advance(target));
+        let light_settled = paint.vignette == light_target;
         if hidden.contains(VanillaElement::StatusEffects) {
             paint.effects.clear();
             paint.java_effects.clear();
@@ -240,7 +244,7 @@ impl UiPresentationRuntime {
             },
             &mut paint_frame,
         )?;
-        time.settled(self.screens.hud.settled(renderer, crosshair));
+        time.settled(light_settled && self.screens.hud.settled(renderer, crosshair));
         self.hud_painted[usize::from(crosshair)] = true;
         if hide_crosshair {
             nodes.truncate(rollback.0);

@@ -529,6 +529,12 @@ pub(crate) fn prepare_ui_runtime(
                 vertical_fov: projection.fov,
             })
         });
+    let ambient_brightness = client_world
+        .stream
+        .as_ref()
+        .zip(locator_view)
+        .and_then(|(stream, view)| stream.ambient_brightness_at(view.position));
+    let in_world = client_world.stream.is_some();
     let dimension = client_world
         .stream
         .as_ref()
@@ -554,6 +560,10 @@ pub(crate) fn prepare_ui_runtime(
         changed |= store(&mut frame.player_block, player_block);
         changed |= store(&mut frame.thunderstorm, weather.lightning_level() > 0.0);
         changed |= store(&mut frame.locator_view, locator_view);
+        // Light still being solved keeps the last brightness instead of flashing.
+        let ambient_brightness =
+            ambient_brightness.or(frame.ambient_brightness.filter(|_| in_world));
+        changed |= store(&mut frame.ambient_brightness, ambient_brightness);
         changed |= store(
             &mut frame.death_screen,
             menu_visible && menu_scene == Some(launcher::menu::MenuScreen::Death),
