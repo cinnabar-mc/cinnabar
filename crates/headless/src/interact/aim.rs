@@ -48,10 +48,12 @@ impl Aim {
         }
     }
 
-    /// Casts `query` on the selectable blocks; unreadable terrain counts as clear.
+    /// Casts `query` on the selectable blocks, and on `liquids` when asked; unreadable terrain
+    /// counts as clear.
     fn cast(
         &self,
         scene: &AimScene<'_>,
+        liquids: bool,
         query: impl FnOnce(
             &PaletteWorld<'_>,
             [Vec3; 2],
@@ -60,12 +62,13 @@ impl Aim {
         let world = scene.world;
         let player = &scene.items.player;
         let dimension = world.current_dimension();
-        let context = pick_context(
+        let mut context = pick_context(
             world,
             scene.collisions,
             player.facts.player_game_mode(),
             player.selected_stack().map(|stack| stack.block_runtime_id),
         );
+        context.liquids = liquids;
         let overlays = world.decode_ids(dimension);
         let palette = PaletteWorld::new(
             world.terrain(),
@@ -80,8 +83,8 @@ impl Aim {
             .flatten()
     }
 
-    fn block(&self, scene: &AimScene<'_>, reach: f64) -> Option<BlockHit> {
-        self.cast(scene, |palette, [origin, direction]| {
+    fn block(&self, scene: &AimScene<'_>, reach: f64, liquids: bool) -> Option<BlockHit> {
+        self.cast(scene, liquids, |palette, [origin, direction]| {
             palette.block_interaction_ray_current(origin, direction, reach)
         })
     }
@@ -102,7 +105,7 @@ impl Aim {
             self.direction,
             reach,
         );
-        let block = self.block(scene, reach);
+        let block = self.block(scene, reach, false);
         let crosshair = classify_block_hit(actor, self.origin, block.as_ref(), range);
         match trim_actor_pick(crosshair, self.position, reach) {
             Crosshair::Actor(hit) => Target::Actor(hit),
@@ -122,12 +125,22 @@ impl Aim {
     }
 
     /// The support under the player that a downward use reaches past a ledge.
-    pub fn ledge(&self, scene: &AimScene<'_>) -> Option<BlockHit> {
+    pub fn ledge(&self, scene: &AimScene<'_>, liquids: bool) -> Option<BlockHit> {
         let reach = Self::reach(scene);
-        self.cast(scene, |palette, [origin, direction]| {
+        self.cast(scene, liquids, |palette, [origin, direction]| {
             palette.block_use_miss_support_current(origin, direction)
         })
         .filter(|hit| block_pick_in_range(hit.block_pos, self.position, reach))
+    }
+
+    /// The liquid or block an item that uses liquids reaches; actors out of attack range do not
+    /// hide it.
+    pub fn liquid(&self, scene: &AimScene<'_>) -> Option<BlockHit> {
+        let reach = Self::reach(scene);
+        match self.block(scene, reach, true) {
+            Some(hit) => block_pick_in_range(hit.block_pos, self.position, reach).then_some(hit),
+            None => self.ledge(scene, true),
+        }
     }
 
     /// Freezes the reached block for mining, whether or not an actor is in front of it.
@@ -138,7 +151,7 @@ impl Aim {
     ) -> Option<FrozenBlockObservation> {
         let view = AimScene::of(scene);
         let reach = Self::reach(&view);
-        let hit = self.block(&view, reach)?;
+        let hit = self.block(&view, reach, false)?;
         let observed = self.freeze(scene, selection, hit);
         observed
             .in_pick_range(self.position, reach)

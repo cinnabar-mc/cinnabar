@@ -17,6 +17,8 @@ use protocol::{
 };
 use simulation_clock::PhysicsTick;
 
+mod uses;
+
 const COW: u64 = 7;
 const LOCAL_PLAYER: u64 = 1;
 
@@ -31,10 +33,11 @@ pub(crate) struct Rig {
 impl Rig {
     pub fn new(items: Items) -> Result<Self> {
         let (net, sent) = NetworkHandle::stub_capturing_packets();
+        let session = items.player.inventory.session_id();
         let mut rig = Self {
             terrain: fixture_with(items)?,
             physics: registries()?,
-            net,
+            net: net.for_session(session),
             sent,
         };
         for x in -1..=1 {
@@ -54,11 +57,20 @@ impl Rig {
     }
 
     fn place_stone(&mut self, position: [i32; 3]) -> Result<()> {
+        self.place("minecraft:stone", position)
+    }
+
+    /// Has the server set a cell of the current dimension to `name`'s default state.
+    fn place(&mut self, name: &str, position: [i32; 3]) -> Result<()> {
+        let world = &self.terrain.authority;
+        let block = self
+            .physics
+            .block_default_runtime_id(world.network_id_mode(), name);
         let update = BlockUpdateEvent {
-            dimension: 0,
+            dimension: world.current_dimension(),
             position,
             layer: 0,
-            network_id: self.stone()?,
+            network_id: block.ok_or_else(|| anyhow::anyhow!("no {name} in the registry"))?,
         };
         self.receive(WorldEvent::BlockUpdates(vec![update]))
     }
@@ -91,14 +103,15 @@ impl Rig {
     }
 
     fn press(&mut self, control: &str) -> Result<()> {
+        self.input(InputCommand {
+            press: vec![control.into()],
+            ..Default::default()
+        })
+    }
+
+    fn input(&mut self, input: InputCommand) -> Result<()> {
         let motion = &mut self.terrain.motion;
-        motion.controls.apply(
-            &InputCommand {
-                press: vec![control.into()],
-                ..Default::default()
-            },
-            motion.rotation,
-        )
+        motion.controls.apply(&input, motion.rotation)
     }
 
     /// Turns the view and lets one tick publish it.
@@ -279,31 +292,36 @@ fn a_use_press_places_the_held_block() -> Result<()> {
     Ok(())
 }
 
-/// A use whose outcome is not modeled is reported and never sent as a wrong prediction.
+/// A freeze must keep the view it cleared cleared, or the first tick after it acts on a target
+/// from before.
 #[test]
-fn an_unmodeled_use_is_counted_and_not_sent() -> Result<()> {
+fn a_frozen_player_aims_at_nothing() -> Result<()> {
     let mut rig = Rig::new(holding(1))?;
-    rig.terrain.replace_items(protocol::ItemRegistryEvent {
-        entries: [protocol::ItemRegistryEntry {
-            identifier: "minecraft:water_bucket".into(),
-            network_id: 1,
-            component_based: false,
-            version: protocol::ItemRegistryVersion::Legacy,
-            components: None,
-            component_digest: [0; 32],
-            negotiated_max_stack_size: None,
-            canonical_empty_component_data: true,
-            item_tags: [].into(),
-        }]
-        .into(),
-    });
-    rig.place_stone([0, 1, 2])?;
-    rig.face(0., 0.)?;
-    rig.press("key.use")?;
-    let packets = rig.step(2)?;
-    assert!(packets.iter().all(|p| observe_transaction(p).is_none()));
-    let unsupported = &rig.terrain.interactions.unsupported;
-    assert_eq!(unsupported.get("use:minecraft:water_bucket"), Some(&1));
+    rig.receive(WorldEvent::ChangeDimension(
+        protocol::ChangeDimensionEvent {
+            dimension: 1,
+            position: [0.5, 1.62, 0.5],
+            ..Default::default()
+        },
+    ))?;
+    for x in -1..=1 {
+        for z in -1..=1 {
+            load_air_column(&mut rig.terrain, x, z)?;
+        }
+    }
+    for y in 0..4 {
+        rig.place_stone([0, y, 2])?;
+    }
+    rig.terrain.motion.rotation = [0.; 2];
+    for _ in 0..2 {
+        rig.terrain.step(&rig.physics, &rig.net)?;
+        assert!(rig.terrain.lifecycle.transferring());
+        assert!(rig.target().is_none());
+        assert!(rig.terrain.interactions.mining_target().is_none());
+    }
+    // The stone is in view, so only the freeze hides it.
+    rig.terrain.interactions.finish(&rig.terrain.motion);
+    assert!(rig.target().is_some());
     Ok(())
 }
 

@@ -1,0 +1,251 @@
+//! Item and block uses whose result this client predicts through the shared plan.
+
+use super::*;
+use protocol::{
+    ItemComponents, ItemRegistryEntry, ItemRegistryEvent, ItemRegistryVersion, ItemSeed,
+    test_support::transactions::ItemUseObservation,
+};
+use std::sync::Arc;
+
+/// The item id each test holds, and the one its use can leave behind.
+const HELD: i32 = 1;
+const LEFT: i32 = 2;
+
+fn entry(
+    network_id: i32,
+    identifier: &str,
+    components: Option<ItemComponents>,
+) -> ItemRegistryEntry {
+    ItemRegistryEntry {
+        identifier: identifier.into(),
+        network_id,
+        component_based: components.is_some(),
+        version: if components.is_some() {
+            ItemRegistryVersion::DataDriven
+        } else {
+            ItemRegistryVersion::Legacy
+        },
+        canonical_empty_component_data: components.is_none(),
+        components: components.map(Arc::new),
+        component_digest: [0; 32],
+        negotiated_max_stack_size: None,
+        item_tags: [].into(),
+    }
+}
+
+/// A rig holding `count` of item [`HELD`], with `entries` as the session's item registry.
+fn rig(count: u16, entries: Vec<ItemRegistryEntry>) -> Result<Rig> {
+    let mut rig = Rig::new(holding(count))?;
+    let registry = ItemRegistryEvent {
+        entries: entries.into(),
+    };
+    let ledger = rig.terrain.items.player.inventory.ledger_mut();
+    ledger.apply_registry(&registry);
+    rig.terrain.replace_items(registry);
+    Ok(rig)
+}
+
+impl Rig {
+    /// The identifier of the block drawn at `position`.
+    fn block(&self, position: [i32; 3]) -> Option<&str> {
+        self.physics.block_identifier(
+            self.terrain.authority.network_id_mode(),
+            self.block_id(position)?,
+        )
+    }
+
+    fn block_id(&self, position: [i32; 3]) -> Option<u32> {
+        let world = &self.terrain.authority;
+        sim::PaletteWorld::new(
+            world.terrain(),
+            self.physics.registry(world.network_id_mode()),
+            world.current_dimension(),
+            Default::default(),
+        )
+        .primary_runtime_id(position)
+        .ok()
+    }
+
+    /// Presses Use looking `pitch` degrees down and returns the one click it sends, with the id
+    /// of the item it leaves in the hand.
+    fn click(&mut self, pitch: f32) -> Result<(ItemUseObservation, Option<i32>)> {
+        self.face(pitch, 0.)?;
+        self.press("key.use")?;
+        let sent = self.step(1)?;
+        let mut clicks: Vec<_> = sent
+            .iter()
+            .filter_map(observe_transaction)
+            .filter(|transaction| transaction.item_use().is_some())
+            .collect();
+        assert_eq!(clicks.len(), 1, "{sent:?}");
+        let click = clicks.remove(0);
+        let left = click
+            .actions
+            .first()
+            .map(|action| action.to_item.network_id);
+        Ok((click.item_use().expect("filtered").clone(), left))
+    }
+
+    fn count(&self) -> serde_json::Value {
+        self.terrain
+            .items
+            .held()
+            .map_or(0.into(), |held| held["count"].clone())
+    }
+}
+
+/// Pouring fills the cell at once and swaps the bucket, or the server sees a client that is a
+/// tick behind its own water.
+#[test]
+fn a_water_bucket_pours_and_leaves_an_empty_one() -> Result<()> {
+    let mut rig = rig(
+        1,
+        vec![
+            entry(HELD, "minecraft:water_bucket", None),
+            entry(LEFT, "minecraft:bucket", None),
+        ],
+    )?;
+    rig.place_stone([0, 1, 2])?;
+    let (click, left) = rig.click(0.)?;
+    assert_eq!((click.position, click.face), ([0, 1, 2], 2));
+    assert!(click.predicted_success);
+    assert_eq!(left, Some(LEFT));
+    assert_eq!(rig.block([0, 1, 1]), Some("minecraft:water"));
+    Ok(())
+}
+
+/// An empty bucket targets the liquid its view otherwise passes through.
+#[test]
+fn an_empty_bucket_scoops_the_water_in_view() -> Result<()> {
+    let mut rig = rig(
+        1,
+        vec![
+            entry(HELD, "minecraft:bucket", None),
+            entry(LEFT, "minecraft:water_bucket", None),
+        ],
+    )?;
+    rig.place("minecraft:water", [0, 1, 2])?;
+    rig.place_stone([0, 1, 3])?;
+    let (click, left) = rig.click(0.)?;
+    assert_eq!(click.position, [0, 1, 2]);
+    assert!(click.predicted_success);
+    assert_eq!(left, Some(LEFT));
+    assert_eq!(rig.block([0, 1, 2]), Some("minecraft:air"));
+    Ok(())
+}
+
+/// A liquid-using item still opens or eats what is in front of the liquid.
+#[test]
+fn a_bucket_yields_to_the_clicked_blocks_own_use() -> Result<()> {
+    let mut rig = rig(1, vec![entry(HELD, "minecraft:bucket", None)])?;
+    rig.place("minecraft:chest", [0, 1, 2])?;
+    rig.place("minecraft:water", [0, 1, 3])?;
+    let (click, left) = rig.click(0.)?;
+    assert_eq!(click.position, [0, 1, 2]);
+    assert!(click.predicted_success);
+    assert_eq!(left, None);
+    assert_eq!(rig.block([0, 1, 3]), Some("minecraft:water"));
+    Ok(())
+}
+
+#[test]
+fn seeds_plant_their_crop_on_farmland() -> Result<()> {
+    let seed = ItemSeed {
+        crop_result: "minecraft:wheat".into(),
+        plant_at: ["minecraft:farmland".into()].into(),
+        plant_at_any_solid_surface: false,
+        plant_at_face: 1,
+    };
+    let components = ItemComponents {
+        seed: Some(Arc::new(seed)),
+        ..Default::default()
+    };
+    let mut rig = rig(
+        3,
+        vec![entry(HELD, "minecraft:wheat_seeds", Some(components))],
+    )?;
+    rig.place("minecraft:farmland", [0, 0, 2])?;
+    let (click, _) = rig.click(19.)?;
+    assert_eq!((click.position, click.face), ([0, 0, 2], 1));
+    assert!(click.predicted_success);
+    assert_eq!(rig.block([0, 1, 2]), Some("minecraft:wheat"));
+    assert_eq!(rig.count(), 2);
+    Ok(())
+}
+
+/// Door and bed items carry no block of their own but still spend one where they fit.
+#[test]
+fn doors_and_beds_place_where_both_cells_fit() -> Result<()> {
+    for item in ["minecraft:wooden_door", "minecraft:bed"] {
+        for fits in [true, false] {
+            let mut rig = rig(3, vec![entry(HELD, item, None)])?;
+            for z in 2..4 {
+                rig.place_stone([0, 0, z])?;
+            }
+            if !fits {
+                rig.place_stone([0, 2, 2])?;
+                rig.place_stone([0, 1, 3])?;
+            }
+            let (click, _) = rig.click(17.)?;
+            assert_eq!((click.position, click.face), ([0, 0, 2], 1), "{item}");
+            assert_eq!(click.predicted_success, fits, "{item}");
+            assert_eq!(rig.count(), if fits { 2 } else { 3 }, "{item}");
+        }
+    }
+    Ok(())
+}
+
+/// Eating changes the cake at once only when the player can eat, though the cake always takes
+/// the press.
+#[test]
+fn a_cake_loses_a_slice_only_when_the_player_can_eat() -> Result<()> {
+    for (mode, eaten) in [
+        (PlayerGameMode::Survival, false),
+        (PlayerGameMode::Creative, true),
+    ] {
+        let mut rig = rig(1, vec![entry(HELD, "minecraft:stick", None)])?;
+        rig.set_mode(mode);
+        rig.place("minecraft:cake", [0, 1, 2])?;
+        let whole = rig.block_id([0, 1, 2]);
+        let (click, _) = rig.click(12.)?;
+        assert_eq!(click.position, [0, 1, 2]);
+        assert!(click.predicted_success);
+        assert_eq!(rig.block([0, 1, 2]), Some("minecraft:cake"));
+        assert_eq!(rig.block_id([0, 1, 2]) != whole, eaten, "{mode:?}");
+    }
+    Ok(())
+}
+
+/// A brush succeeds without a swing, keeps brushing while held and releases with the button.
+#[test]
+fn a_brush_is_used_until_its_button_comes_up() -> Result<()> {
+    let mut rig = rig(1, vec![entry(HELD, assets::facts::BRUSH_IDENTIFIER, None)])?;
+    rig.place_stone([0, 1, 2])?;
+    rig.face(0., 0.)?;
+    rig.input(InputCommand {
+        hold: vec!["key.use".into()],
+        ..Default::default()
+    })?;
+    let sent = rig.step(3)?;
+    let uses: Vec<_> = sent
+        .iter()
+        .filter_map(observe_transaction)
+        .filter_map(|transaction| transaction.item_use().cloned())
+        .collect();
+    assert_eq!(uses.len(), 1, "{uses:?}");
+    assert!(uses[0].predicted_success);
+    assert!(sent.iter().all(|packet| swing(packet).is_none()));
+    assert!(rig.terrain.interactions.item_use.is_using());
+    rig.input(InputCommand {
+        release: vec!["key.use".into()],
+        ..Default::default()
+    })?;
+    let sent = rig.step(1)?;
+    let releases = sent
+        .iter()
+        .filter_map(observe_transaction)
+        .filter(|transaction| transaction.release().is_some());
+    assert_eq!(releases.count(), 1, "{sent:?}");
+    assert!(!rig.terrain.interactions.item_use.is_using());
+    Ok(())
+}

@@ -252,7 +252,7 @@ pub use ui::{
     TextKind, TextMenuForm, TitleAction, TitleEvent, UiEvent, UiPacketError, UnsupportedForm,
     chat_input_packet, chat_text_packet, command_request_packet, custom_form_submit_response, ddui,
     modal_form_busy_response, modal_form_cancel_response, modal_form_submit_response,
-    npc_request_packet, quote_chat_player_name, server_settings_request_packet,
+    npc_request_packet, quote_chat_player_name, server_settings_request_packet, slider_grid_value,
 };
 pub use world::{
     ActorBlockSyncMessage, ActorMotionEvent, ActorPropertySyncEvent, BiomeDefinitionEvent,

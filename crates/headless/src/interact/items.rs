@@ -19,7 +19,7 @@ use semantic_input::Action;
 impl Interactions {
     /// Whether use input reaches the held item, and whether its button is down.
     fn use_button(scene: &Scene<'_>) -> (bool, bool) {
-        let admitted = !scene.items.is_open()
+        let admitted = !scene.screen_open()
             && scene
                 .items
                 .player
@@ -81,7 +81,7 @@ impl Interactions {
             .send_held_release(|packets| net.send_inventory_packets(packets));
         self.synchronize_swings(scene);
         let (admitted, held) = Self::use_button(scene);
-        self.item_use.observe_gameplay_focus(!scene.items.is_open());
+        self.item_use.observe_gameplay_focus(!scene.screen_open());
         if admitted {
             self.item_use.observe_unordered_use_input(
                 scene.actions.authority_generation,

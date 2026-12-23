@@ -6,15 +6,13 @@ use assets::entity::offered_use::OfferedUse;
 use client_session::BatchSendError;
 use gameplay::{
     block_use::{
-        LocalUse, PlacementContext, PlacementTarget, RepeatClock, UsePose, UseSurroundings,
-        block_takes_use_press, held_block_store_id, paired_item_block, predicted_placement,
-        predicted_toggle, use_packets,
+        LocalUse, PlacementTarget, RepeatClock, UseFacts, UsePlan, UsePose, UseScene,
+        held_block_store_id, use_packets, uses_liquid_pick,
     },
     interaction_authority::FrozenBlockObservation,
     melee::ActorHit,
     mining::{FrozenMiningSelection, hand_interaction_selection, verified_selection},
     movement::UnsentSampleView,
-    placement_state::PlacementInput,
 };
 use semantic_input::Action;
 use sim::PaletteWorld;
@@ -31,14 +29,6 @@ impl Press {
     fn tick(&self) -> u64 {
         self.state.tick.saturating_add(1)
     }
-}
-
-/// What a use on a block does, resolved before anything is sent.
-struct Plan {
-    outcome: LocalUse,
-    takes_press: bool,
-    destination: [i32; 3],
-    cells: Vec<([i32; 3], u32)>,
 }
 
 /// The held item, once its slot is known and nothing about it waits for transport.
@@ -59,7 +49,7 @@ impl Interactions {
         }
         let facts = &scene.items.player.facts;
         let mode = facts.player_game_mode();
-        let usable = !scene.items.is_open()
+        let usable = !scene.screen_open()
             && facts
                 .game_mode_capabilities()
                 .is_some_and(|caps| caps.can_use_blocks());
@@ -117,7 +107,14 @@ impl Interactions {
         let hit = match aim.resolve(&view) {
             Target::Actor(hit) => return self.use_actor(scene, &press, selection, hit),
             Target::Block(hit) => Some(*hit),
-            Target::Miss => aim.ledge(&view),
+            Target::Miss => aim.ledge(&view, false),
+        };
+        let hit = if picks_liquid(scene, &selection) {
+            // Vanilla reaches the liquid only when the ordinary hit's own use fails.
+            hit.filter(|hit| takes_use(scene, &press, &selection, hit.runtime_id))
+                .or_else(|| aim.liquid(&view))
+        } else {
+            hit
         };
         match hit {
             Some(hit) => {
@@ -204,22 +201,15 @@ impl Interactions {
         let Some(plan) = self.plan(scene, press, &observed) else {
             return Ok(());
         };
-        if plan.outcome == LocalUse::Nothing
-            && let Some(identifier) = unmodeled_use(scene, &observed)
-        {
-            self.refuse("use", &identifier);
-            self.record(press, LocalUse::Nothing, true);
-            return Ok(());
-        }
-        let creative = !press.clock.survival;
-        let change = if plan.outcome == LocalUse::Place && !creative {
+        let change = if plan.outcome == LocalUse::Place && press.clock.survival {
             let Some(request) = protocol::next_legacy_request_id() else {
                 return Ok(());
             };
-            Some(
-                self.blocks
-                    .inventory
-                    .prepare_change(&observed.selection, request),
+            plan.slot_change(
+                &self.blocks.inventory,
+                scene.world,
+                &observed.selection,
+                request,
             )
         } else {
             None
@@ -282,16 +272,25 @@ impl Interactions {
             false,
             plan.destination,
             plan.outcome,
-            plan.outcome == LocalUse::Place,
+            plan.has_build_intention(scene.collisions, scene.world.network_id_mode()),
             press.state.sneaking,
             observed.target.hit_world,
         );
-        let emptied = change.as_ref().is_some_and(|change| change.to.is_empty());
         let profile = scene
             .world
             .item_use_profile(observed.selection.item.network_id());
-        if plan.outcome == LocalUse::Place
-            && !emptied
+        // The use starts before its tick simulates, so that tick moves at the use's speed.
+        if plan.outcome == LocalUse::UseItem
+            && self.item_use.start_use_on(
+                observed.selection.clone(),
+                profile.ticks.unwrap_or_default(),
+                profile.movement,
+                tick,
+            )
+        {
+            scene.motion.ticker.mark_started_using_item(tick);
+        }
+        if plan.starts_cooldown(change.as_ref())
             && let Some(cooldown) = profile.cooldown
         {
             self.item_use.start_cooldown(cooldown, tick);
@@ -305,140 +304,84 @@ impl Interactions {
                 .settle_use_slot_change(server.slot, revision, &change);
             self.blocks.inventory.commit(server, revision, change);
         }
-        for (position, block) in plan.cells {
-            scene.predict_block(position, 0, block)?;
+        for (position, layer, block) in plan.cells.into_iter().flatten() {
+            scene.predict_block(position, layer, block)?;
         }
         Ok(())
     }
 
-    /// Resolves whether the click interacts, places or does nothing, and the cells it changes.
+    /// Resolves the click through the plan the graphical client uses.
     fn plan(
         &self,
         scene: &Scene<'_>,
         press: &Press,
         observed: &FrozenBlockObservation,
-    ) -> Option<Plan> {
-        let (world, collisions) = (&*scene.world, scene.collisions);
-        let (target, item) = (&observed.target, &observed.selection.item);
-        let mode = world.network_id_mode();
-        let dimension = world.current_dimension();
-        let range = world.dimension_range(dimension)?;
-        let bottom = range.base_sub_chunk_y * 16;
-        let palette = PaletteWorld::new(
-            world.terrain(),
-            collisions.registry(mode),
-            dimension,
-            Default::default(),
-        );
-        let surroundings = UseSurroundings::observe(
-            world,
-            collisions,
-            &palette,
-            observed,
+    ) -> Option<UsePlan> {
+        let world = &*scene.world;
+        let player = &scene.items.player;
+        let item = &observed.selection.item;
+        let ready = world
+            .item_use_profile(item.network_id())
+            .cooldown
+            .is_none_or(|cooldown| self.item_use.cooldown_ready(cooldown, press.tick()));
+        let seed = player
+            .inventory
+            .ledger()
+            .negotiated_item_entry(item.network_id())
+            .and_then(|entry| entry.components.as_ref()?.seed.as_deref());
+        let facts = UseFacts::for_press(
+            player,
+            item,
             UsePose {
                 position: press.state.position,
                 sneaking: press.state.sneaking,
                 sneak_profile: scene.motion.physics.sneak_profile(),
             },
+            scene.motion.rotation,
+            ready,
+            seed,
+        )?;
+        let palette = PaletteWorld::new(
+            world.terrain(),
+            scene.collisions.registry(world.network_id_mode()),
+            world.current_dimension(),
+            Default::default(),
         );
-        let abilities = scene.items.player.facts.game_mode_capabilities()?;
-        let held =
-            world.held_edit_item(item, protocol::ItemBlockList::CanPlaceOn, target.runtime_id);
-        // Marker authority follows the cell an edit fills, not the clicked block.
-        let caps_at = |cell| {
-            let markers = gameplay::edit_markers::resolve(collisions, mode, &palette, cell, bottom);
-            abilities.for_edit(held, markers)
-        };
-        let (cell, _) = surroundings.destination(target.position, target.face);
-        let mut outcome = LocalUse::resolve(
-            item,
-            target.position,
-            target.face,
-            &surroundings,
-            &caps_at(cell),
-        )
-        .or_cake(&surroundings, item.count() > 0);
-        let ready = world
-            .item_use_profile(item.network_id())
-            .cooldown
-            .is_none_or(|cooldown| self.item_use.cooldown_ready(cooldown, press.tick()));
-        if !ready && outcome != LocalUse::Interact {
-            outcome = LocalUse::Nothing;
+        UseScene {
+            world,
+            collisions: scene.collisions,
+            palette: &palette,
         }
-        let [pitch, yaw] = scene.motion.rotation;
-        let placement =
-            (ready && abilities.can_build && outcome != LocalUse::Interact && item.count() > 0)
-                .then(|| held_block_store_id(world, item.block_runtime_id()))
-                .flatten()
-                .and_then(|block| {
-                    predicted_placement(
-                        collisions,
-                        mode,
-                        block,
-                        &palette,
-                        &PlacementContext {
-                            clicked: target.position,
-                            input: PlacementInput {
-                                face: target.face,
-                                click_position: target.relative_hit,
-                                yaw,
-                                pitch,
-                            },
-                            surroundings: &surroundings,
-                            build_height: bottom..bottom + range.sub_chunk_count as i32 * 16,
-                        },
-                    )
-                });
-        let mut cells = Vec::new();
-        let mut destination = cell;
-        if let Some(placement) = placement {
-            if caps_at(placement.position).can_build {
-                outcome = LocalUse::Place;
-                destination = placement.position;
-                cells.push((placement.position, placement.block));
-                cells.extend(placement.additional);
-            } else {
-                outcome = LocalUse::Nothing;
-            }
-        }
-        if outcome == LocalUse::Interact {
-            cells.extend(predicted_toggle(
-                collisions,
-                mode,
-                &palette,
-                target.position,
-                target.runtime_id,
-                yaw,
-            ));
-        }
-        Some(Plan {
-            outcome,
-            takes_press: block_takes_use_press(surroundings.clicked, press.state.sneaking),
-            destination,
-            cells,
-        })
+        .plan(observed, &facts)
     }
 }
 
-/// The held item when its use on a block needs a prediction only the graphical client makes:
-/// buckets and bottles, seeds, brushes, doors and beds.
-fn unmodeled_use(scene: &Scene<'_>, observed: &FrozenBlockObservation) -> Option<String> {
-    let item = &observed.selection.item;
-    let identifier = scene.world.item_identifier(item.network_id())?;
-    let plants = scene
-        .items
-        .player
-        .inventory
-        .ledger()
-        .negotiated_item_entry(item.network_id())
-        .and_then(|entry| entry.components.as_ref())
-        .is_some_and(|components| components.seed.is_some());
-    let places_pair = item.block_runtime_id() == 0
-        && paired_item_block(scene.collisions, scene.world.network_id_mode(), &identifier)
-            .is_some();
-    let unmodeled = plants
-        || places_pair
-        || identifier.as_ref() == assets::facts::BRUSH_IDENTIFIER
-        || assets::facts::VesselKind::from_identifier(&identifier, item.metadata()).is_some();
-    unmodeled.then(|| identifier.to_string())
+/// Whether the held item, such as a bucket or lily pad, can target a liquid.
+fn picks_liquid(scene: &Scene<'_>, selection: &FrozenMiningSelection) -> bool {
+    let identifier = scene.world.item_identifier(selection.item.network_id());
+    uses_liquid_pick(&selection.item, identifier.as_deref())
+}
+
+/// Whether `clicked`'s own use succeeds before the held item's.
+fn takes_use(
+    scene: &Scene<'_>,
+    press: &Press,
+    selection: &FrozenMiningSelection,
+    clicked: u32,
+) -> bool {
+    let (world, collisions) = (&*scene.world, scene.collisions);
+    let mode = world.network_id_mode();
+    let held = held_block_store_id(world, selection.item.block_runtime_id())
+        .map(|block| collisions.block_facts(mode, block));
+    let facts = &scene.items.player.facts;
+    facts.game_mode_capabilities().is_some_and(|caps| {
+        LocalUse::block_takes_use(
+            &selection.item,
+            collisions.block_facts(mode, clicked),
+            collisions.block_canonical_state(mode, clicked),
+            held.unwrap_or_default(),
+            press.state.sneaking,
+            &caps,
+        )
+    })
 }

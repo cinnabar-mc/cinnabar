@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use json_ui::ViewState;
-use protocol::{CustomFormElement, CustomFormValue, ServerFormModel};
+use protocol::{CustomFormValue, ServerFormModel, slider_grid_value};
 
 /// One custom-form element's value; decorations hold `None` so indexes align.
 #[derive(Debug, Clone, PartialEq)]
@@ -18,6 +18,20 @@ pub enum FormValue {
     Dropdown(i32),
     Text(String),
     MultiSelect(Vec<i32>),
+}
+
+impl From<CustomFormValue> for FormValue {
+    fn from(value: CustomFormValue) -> Self {
+        match value {
+            CustomFormValue::Null => Self::None,
+            CustomFormValue::Toggle(on) => Self::Toggle(on),
+            CustomFormValue::Slider(value) => Self::Slider(value),
+            CustomFormValue::Step(index) => Self::Step(index),
+            CustomFormValue::Dropdown(index) => Self::Dropdown(index),
+            CustomFormValue::Input(text) => Self::Text(text),
+            CustomFormValue::MultiSelect(indexes) => Self::MultiSelect(indexes.to_vec()),
+        }
+    }
 }
 
 /// A pointer drag the engine path is tracking.
@@ -79,7 +93,11 @@ impl FormEngineState {
 
     pub fn for_model(model: &ServerFormModel) -> Self {
         let values = match model {
-            ServerFormModel::Custom(form) => form.elements.iter().map(initial_value).collect(),
+            ServerFormModel::Custom(form) => form
+                .elements
+                .iter()
+                .map(|element| element.initial_value().into())
+                .collect(),
             _ => Vec::new(),
         };
         Self {
@@ -104,20 +122,6 @@ impl FormEngineState {
                 FormValue::Text(text) => CustomFormValue::Input(text.clone()),
             })
             .collect()
-    }
-}
-
-fn initial_value(element: &CustomFormElement) -> FormValue {
-    match element {
-        CustomFormElement::Label { .. }
-        | CustomFormElement::Header { .. }
-        | CustomFormElement::Divider => FormValue::None,
-        CustomFormElement::Toggle { default, .. } => FormValue::Toggle(*default),
-        CustomFormElement::Slider { default, .. } => FormValue::Slider(default.get()),
-        CustomFormElement::StepSlider { default, .. } => FormValue::Step(*default),
-        CustomFormElement::Dropdown { default, .. } => FormValue::Dropdown(*default),
-        CustomFormElement::MultiSelect { default, .. } => FormValue::MultiSelect(default.to_vec()),
-        CustomFormElement::Input { default, .. } => FormValue::Text(default.to_string()),
     }
 }
 
@@ -166,16 +170,6 @@ pub(super) fn slider_value_after_step(
         0.0
     };
     f64::from(slider_grid_value(min, max, step, fraction, nudge))
-}
-
-/// Applies a step offset to the rounded float grid and clamps to the authored range.
-fn slider_grid_value(min: f32, max: f32, step: f32, fraction: f32, nudge: f32) -> f32 {
-    let span = (max - min).max(0.0);
-    let fraction = fraction.clamp(0.0, 1.0);
-    if step <= 0.0 || span == 0.0 {
-        return (min + span * fraction).clamp(min, max);
-    }
-    (step * ((span * fraction / step).round() + nudge) + min).clamp(min, max)
 }
 
 #[cfg(test)]

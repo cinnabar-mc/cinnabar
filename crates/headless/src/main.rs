@@ -2,6 +2,7 @@ mod client;
 mod controls;
 mod core_process;
 mod facts;
+mod forms;
 mod interact;
 mod items;
 mod lifecycle;

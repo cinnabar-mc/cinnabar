@@ -790,11 +790,14 @@ pub use pick::{BlockPick, PickResult};
 
 mod clicked;
 mod vessel;
-pub use clicked::{candle_cake, eaten_cake};
-pub use vessel::{VesselUse, VesselWorld};
+pub(crate) use clicked::{candle_cake, eaten_cake};
+pub(crate) use vessel::{VesselUse, VesselWorld};
 
 mod seed;
-pub use seed::seed_planting_cell;
+use seed::seed_planting_cell;
 
 mod paired_item;
-pub use paired_item::{paired_item_block, paired_item_fits};
+use paired_item::{paired_item_block, paired_item_fits};
+
+mod plan;
+pub use plan::{UseFacts, UsePlan, UseScene};

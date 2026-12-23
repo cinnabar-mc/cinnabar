@@ -1,4 +1,5 @@
 use crate::{
+    forms::Forms,
     interact::{AimScene, Interactions, Scene, destroy::PackDestroy},
     items::Items,
     lifecycle::Lifecycle,
@@ -83,6 +84,7 @@ pub struct Terrain {
     pub ignored: BTreeMap<String, u64>,
     pub motion: Motion,
     pub items: Items,
+    pub forms: Forms,
     pub interactions: Interactions,
     pub packs: usize,
 }
@@ -145,6 +147,7 @@ impl Terrain {
             ignored: Default::default(),
             motion,
             items,
+            forms: Default::default(),
             interactions: Interactions::new(destroy),
             packs,
         })
@@ -165,6 +168,17 @@ impl Terrain {
     pub fn feet(&self) -> Option<[f64; 3]> {
         let position = self.motion.physics.state()?.position;
         Some([position.x, position.y, position.z])
+    }
+
+    /// The screen on top, named as the graphical client names its own.
+    pub fn screen(&self) -> &'static str {
+        if self.forms.is_open() {
+            "ServerForm"
+        } else if self.items.is_open() {
+            "Inventory"
+        } else {
+            "Gameplay"
+        }
     }
 
     /// The facts a pick reads outside a tick.
@@ -232,6 +246,7 @@ impl Terrain {
         self.authority
             .commit_dimension_change(self.motion.sequence, change);
         self.interactions.item_use.cancel_for_respawn();
+        self.forms.clear();
         self.settle_committed();
     }
 
@@ -521,6 +536,9 @@ impl Terrain {
             | WorldEvent::ItemActor(_)
             | WorldEvent::Particle(_)
             | WorldEvent::PrimitiveShapes(_)) => self.ignore(&event),
+            WorldEvent::Ui(UiEvent::Form(form)) if Forms::shows(form.kind) => {
+                self.forms.receive(form, self.items.is_open());
+            }
             WorldEvent::Ui(event) => self.ignore(&event),
         }
         let actor = self.authority.local_player_runtime_id();
@@ -571,6 +589,9 @@ impl Terrain {
         net: &NetworkHandle<usize>,
     ) -> Result<()> {
         self.elapsed += TICK_DURATION;
+        let session = self.items.player.inventory.session_id();
+        self.forms
+            .flush(|packet| net.send_form_packet(session, packet))?;
         let destination_ready = self.lifecycle.transferring()
             && self
                 .authority
@@ -629,6 +650,7 @@ impl Terrain {
             motion: &mut self.motion,
             net,
             actions: &actions,
+            form_open: self.forms.is_open(),
             now: self.elapsed,
         };
         if !frozen {
@@ -653,8 +675,8 @@ impl Terrain {
         )?;
         if !frozen {
             interactions.use_item(&mut scene);
+            interactions.finish(scene.motion);
         }
-        interactions.finish(scene.motion);
         scene
             .motion
             .sync_prediction(scene.world, &scene.items.player, net);

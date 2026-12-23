@@ -6,9 +6,7 @@
 //! use lives in `item_use`.
 
 use client_interaction::block_use::{
-    BlockUseRuntime, FramePick, held_block_store_id, paired_item_block, paired_item_fits,
-    predicted_cake, predicted_placement, predicted_seed_planting, predicted_toggle,
-    predicted_vessel, verified_use_selection,
+    BlockUseRuntime, FramePick, held_block_store_id, player_rotation, verified_use_selection,
 };
 
 use crate::runtime::network::resource_packs::PackApplication;
@@ -38,7 +36,9 @@ mod actor_use;
 mod build;
 pub(crate) mod ordered;
 
-use gameplay::block_use::{LocalUse, RepeatClock, UsePose, UseSurroundings, use_packets};
+use gameplay::block_use::{
+    LocalUse, RepeatClock, UseFacts, UsePlan, UsePose, UseScene, use_packets,
+};
 
 #[derive(SystemParam)]
 pub(crate) struct BlockUseContext<'w, 's> {

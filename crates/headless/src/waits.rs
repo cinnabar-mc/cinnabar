@@ -126,8 +126,9 @@ fn evaluate(
         }
         Condition::Form { matches } => {
             return session
-                .messages
-                .find_form(matches)
+                .terrain
+                .as_ref()
+                .and_then(|t| t.forms.find(matches))
                 .ok_or_else(|| "no such form".to_owned());
         }
         _ => {}
@@ -142,11 +143,7 @@ fn evaluate(
             met(loaded == total, json!({"loaded": loaded, "total": total}))
         }
         Condition::Screen { name } => {
-            let top = if t.items.is_open() {
-                "Inventory"
-            } else {
-                "Gameplay"
-            };
+            let top = t.screen();
             met(top.contains(name.as_str()), json!({"top": top}))
         }
         Condition::Entity { matches, radius } => state::actors(t)
