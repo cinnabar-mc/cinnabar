@@ -248,3 +248,40 @@ fn overlay_namespaces_follow_the_lowest_file() {
     assert_eq!(index.defs("custom.label").len(), 2);
     assert!(!index.has_site("other.label"));
 }
+
+// A lowest file without a namespace keeps later layers in the catalog's root namespace.
+#[test]
+fn overlay_namespaces_do_not_name_an_unnamed_lowest_file() {
+    let path = "ui/unnamed.json";
+    let mut session = Session::default();
+    let base = session.workspace.add_layer("base");
+    session.workspace.add_files(
+        base,
+        vec![
+            (json_ui::GLOBAL_VARIABLES_PATH.into(), b"{}".to_vec()),
+            (
+                json_ui::UI_DEFS_PATH.into(),
+                br#"{"ui_defs":["ui/unnamed.json"]}"#.to_vec(),
+            ),
+            (path.into(), br#"{"main":{"type":"panel"}}"#.to_vec()),
+        ],
+        vec![],
+    );
+    let overlay = session.workspace.add_layer("overlay");
+    session.workspace.add_files(
+        overlay,
+        vec![(
+            path.into(),
+            br#"{"namespace":"other","main":{"alpha":0.5}}"#.to_vec(),
+        )],
+        vec![],
+    );
+    let root = json_ui::ROOT_NAMESPACE;
+    let catalog = session.catalog();
+    assert_eq!(catalog.lookup(root, "main").unwrap().props["alpha"], 0.5);
+    let index = session.index();
+    assert_eq!(index.file_namespace(base, path), Some(root));
+    assert_eq!(index.file_namespace(overlay, path), Some(root));
+    assert_eq!(index.defs(&format!("{root}.main")).len(), 2);
+    assert!(!index.has_site("other.main"));
+}

@@ -151,7 +151,7 @@ pub(crate) fn unqualified(name: &str) -> &str {
 }
 
 /// A document without a string `namespace` registers under this one.
-pub(crate) const ROOT_NAMESPACE: &str = "_root";
+pub const ROOT_NAMESPACE: &str = "_root";
 
 #[derive(Clone, Debug, Default)]
 struct FileRead {
