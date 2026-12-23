@@ -135,6 +135,8 @@ pub(super) struct Retained {
     pub(super) once: BTreeSet<usize>,
     /// Visibility each `visibility_changed` binding last applied at.
     pub(super) seen: BTreeMap<usize, bool>,
+    /// Whether the control or an ancestor was hidden when the last refresh ended.
+    pub(super) hidden: bool,
     /// Last source value each registered view observed.
     pub(super) views: BTreeMap<usize, Option<Scalar>>,
     /// The source control each view last ran against, by key; `None` when it did not resolve.
