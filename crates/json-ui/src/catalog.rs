@@ -151,12 +151,14 @@ pub(crate) fn unqualified(name: &str) -> &str {
 }
 
 /// A document without a string `namespace` registers under this one.
-pub(crate) const ROOT_NAMESPACE: &str = "_root";
+pub const ROOT_NAMESPACE: &str = "_root";
 
 #[derive(Clone, Debug, Default)]
 struct FileRead {
     namespace: Option<String>,
     failed: bool,
+    /// How many later layers have supplied this path.
+    layer: usize,
 }
 
 /// The whole pack: variable globals plus every control keyed by namespace/name.
@@ -169,7 +171,8 @@ pub struct Catalog {
     /// Definitions are shared with every catalog cloned from this one; writes copy one
     /// definition on demand, so layered catalogs keep a single copy of unchanged controls.
     defs: BTreeMap<String, BTreeMap<String, Arc<RawControl>>>,
-    /// First-file parse state and namespace inherited by later layers at that path.
+    /// First-file parse state and namespace inherited by later layers at that path, and
+    /// how many of them it has.
     files: BTreeMap<String, FileRead>,
     diagnostics: Vec<String>,
     /// Keeps Cinnabar transforms, normalized placement, filters and scrollbar extensions for
@@ -389,6 +392,12 @@ impl Catalog {
         self.files.entry(normalized).or_default().namespace = Some(namespace.to_owned());
     }
 
+    /// The pack layer last read at a path, counted from the first file there.
+    pub(crate) fn file_layer(&self, entry: &str) -> usize {
+        let normalized = normalize_ui_def_path(entry).to_ascii_lowercase();
+        self.files.get(&normalized).map_or(0, |file| file.layer)
+    }
+
     pub(crate) fn file_failed(&self, entry: &str) -> bool {
         let normalized = normalize_ui_def_path(entry).to_ascii_lowercase();
         self.files.get(&normalized).is_some_and(|file| file.failed)
@@ -414,8 +423,14 @@ impl Catalog {
                 FileRead {
                     namespace: None,
                     failed: error.is_some(),
+                    layer: 0,
                 },
             );
+        } else if let Some(file) = self
+            .files
+            .get_mut(&normalize_ui_def_path(entry).to_ascii_lowercase())
+        {
+            file.layer += 1;
         }
         if let Some(error) = error {
             self.note(format!("{entry}: parse error ({error})"));

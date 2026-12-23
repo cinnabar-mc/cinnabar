@@ -10,6 +10,7 @@ use crate::anim;
 use crate::catalog::{Catalog, RawControl, child_controls};
 use crate::env::{Env, evaluate, substitute};
 use crate::merge::{Layering, flatten_def, flatten_properties, inherit};
+use crate::pack::texture;
 use crate::tree::{ControlRef, Factory, ResolvedControl};
 
 pub(crate) const MAX_DEPTH: usize = 256;
@@ -584,13 +585,17 @@ fn build_properties(
 ) -> std::collections::BTreeMap<String, Value> {
     let mut properties = std::collections::BTreeMap::new();
     for (key, value) in &control.props {
-        if key.starts_with('$') || is_reserved(key) {
+        if key.starts_with('$') || is_reserved(key) || texture::is_layer_key(key) {
             continue;
         }
         if control_ids_consumed && key == "control_ids" {
             continue;
         }
         properties.insert(key.clone(), substitute(value, env, missing));
+    }
+    if let Some(value) = texture::selected(&control.props) {
+        let value = substitute(value, env, missing);
+        properties.insert(texture::PROPERTY.to_owned(), value);
     }
     if control.definition_scope.is_some()
         && let Some(template) = properties.get("grid_item_template").and_then(Value::as_str)

@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 
-use crate::outline::{self, Spanned};
+use crate::outline::{self, Node, Spanned};
 use crate::workspace::Workspace;
 
 /// One file's contribution to a site.
@@ -60,14 +60,19 @@ impl Index {
                         continue;
                     }
                 };
-                let namespace = match root.get("namespace").and_then(Spanned::as_str) {
-                    Some(namespace) => namespace.to_owned(),
-                    None => match namespaces.get(path) {
-                        Some(namespace) => namespace.clone(),
-                        None => continue,
-                    },
-                };
-                namespaces.insert(path.to_owned(), namespace.clone());
+                if !matches!(root.node, Node::Object(_)) {
+                    continue;
+                }
+                // The lowest file at a path names the namespace, as in the merged catalog.
+                let namespace = namespaces
+                    .entry(path.to_owned())
+                    .or_insert_with(|| {
+                        root.get("namespace")
+                            .and_then(Spanned::as_str)
+                            .unwrap_or(json_ui::ROOT_NAMESPACE)
+                            .to_owned()
+                    })
+                    .clone();
                 index
                     .files
                     .insert((layer_index, path.to_owned()), namespace.clone());

@@ -65,7 +65,7 @@ pub use bind::{
     rebind, scoped_key,
 };
 pub use bound_tree::{BoundTree, LaidTree};
-pub use catalog::{Catalog, ControlScope, LoadError, RawControl};
+pub use catalog::{Catalog, ControlScope, LoadError, ROOT_NAMESPACE, RawControl};
 pub use component::{
     ButtonEvent, ButtonInput, CARET_BLINK_SECONDS, CARET_GLYPH, Components, Dispatch, Dispatcher,
     EditMeta, PointerInput, ScreenEvent, SelectionWheelMeta, SliderMeta, SoundMeta, TextEdit,
