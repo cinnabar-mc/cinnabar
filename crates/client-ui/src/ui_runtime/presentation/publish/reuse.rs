@@ -4,7 +4,7 @@
 //! The caller vouches for the revisioned inputs: the UI authority, player state and every
 //! presentation input written outside publication. This module checks the rest: the captured
 //! publication values, the clock the frame was built at (see [`FrameClock`]) and asynchronous work
-//! a build would collect.
+//! a build would collect. A frame that drew the player model repeats with only its pose moved.
 
 use super::super::{UiPresentationRuntime, frame_clock::FrameClock, player_preview};
 use super::commit::PendingUiPublication;
@@ -66,14 +66,53 @@ impl CapturedInputs {
             dpi_scale: prepared.dpi_scale,
         }
     }
+
+    /// Whether at most the preview's pose differs.
+    fn matches_besides_pose(&self, other: &Self) -> bool {
+        let ((ready, _, shown, hands), (other_ready, _, other_shown, other_hands)) =
+            (self.preview, other.preview);
+        (ready, shown, hands) == (other_ready, other_shown, other_hands)
+            && self.skin == other.skin
+            && self.item_icons == other.item_icons
+            && self.physical_size == other.physical_size
+            && self.dpi_scale == other.dpi_scale
+    }
+
+    /// Whether a drawn player model sways with the time.
+    fn preview_sways(&self) -> bool {
+        let (ready, _, shown, _) = self.preview;
+        ready && shown
+    }
+
+    /// Whether the first-person hand rasters show.
+    fn hands_shown(&self) -> bool {
+        self.preview.3
+    }
+}
+
+/// How publication uses the last built frame.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Reuse {
+    /// Something it was built from changed.
+    Build,
+    /// It repeats exactly.
+    Repeat,
+    /// At most the pose of the player model it drew changed.
+    Repose,
 }
 
 /// The last successfully built frame's captured inputs and the clock it read.
 pub(in crate::ui_runtime::presentation) struct BuiltFrame {
     inputs: CapturedInputs,
     clock: FrameClock,
-    /// The player model revision it drew, when it drew the model.
-    player_model: Option<u64>,
+    /// The player model it drew, when it drew one.
+    player_model: Option<DrawnModel>,
+}
+
+/// The player model a built frame drew.
+struct DrawnModel {
+    revision: u64,
+    gear: player_preview::PreviewEquipment,
 }
 
 impl UiPresentationRuntime {
@@ -93,18 +132,34 @@ impl UiPresentationRuntime {
         self.frame_reuse_mismatches
     }
 
-    /// Whether the last built frame would be built again exactly from `inputs` at
-    /// `now_millis`, given unchanged revisioned inputs. Collects completed asynchronous work
-    /// first, as a build would.
-    pub(super) fn repeats_frame(&mut self, inputs: &CapturedInputs, now_millis: u64) -> bool {
-        let holds = self.built_frame.as_ref().is_some_and(|built| {
-            built.inputs == *inputs
-                && built.clock.holds_at(now_millis)
-                && built
-                    .player_model
-                    .is_none_or(|revision| revision == self.player_model_revision)
+    /// How the last built frame serves `inputs` at `now_millis`, given unchanged revisioned
+    /// inputs. Collects completed asynchronous work first, as a build would.
+    pub(super) fn reuse_for(&mut self, inputs: &CapturedInputs, now_millis: u64) -> Reuse {
+        let reuse = self.built_frame.as_ref().map_or(Reuse::Build, |built| {
+            if !built.clock.holds_at(now_millis) || !built.inputs.matches_besides_pose(inputs) {
+                return Reuse::Build;
+            }
+            let same_pose = built.inputs == *inputs;
+            match &built.player_model {
+                // Only the hand rasters and a preview raster show the pose without the model.
+                None if same_pose || (self.gui_models.enabled && !inputs.hands_shown()) => {
+                    Reuse::Repeat
+                }
+                Some(model)
+                    if same_pose
+                        && !inputs.preview_sways()
+                        && model.revision == self.player_model_revision =>
+                {
+                    Reuse::Repeat
+                }
+                Some(model) if model.gear == self.player_preview_gear => Reuse::Repose,
+                _ => Reuse::Build,
+            }
         });
-        holds && !self.collect_async_work()
+        if reuse != Reuse::Build && self.collect_async_work() {
+            return Reuse::Build;
+        }
+        reuse
     }
 
     /// Collects finished background work a build reads; whether any arrived, waits or still
@@ -128,10 +183,21 @@ impl UiPresentationRuntime {
         self.built_frame = Some(BuiltFrame {
             inputs,
             clock: self.clock.clone(),
-            player_model: self
-                .player_model_drawn()
-                .then_some(self.player_model_revision),
+            player_model: self.player_model_drawn().then(|| DrawnModel {
+                revision: self.player_model_revision,
+                gear: self.player_preview_gear.clone(),
+            }),
         });
+    }
+
+    /// Records that the built frame now shows the player model as `inputs` pose it.
+    pub(super) fn remember_reposed(&mut self, inputs: CapturedInputs) {
+        if let Some(built) = &mut self.built_frame {
+            built.inputs = inputs;
+            if let Some(model) = &mut built.player_model {
+                model.revision = self.player_model_revision;
+            }
+        }
     }
 
     /// Forgets the built frame, so the next publication builds, as after a rejected one.

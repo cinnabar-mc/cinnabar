@@ -13,6 +13,27 @@ impl UiPresentationRuntime {
         self.live_player_mesh(PreviewView::Hud, true, held, admit)
     }
 
+    /// Moves the HUD doll's bone palette to the current pose without a frame build, and returns
+    /// its mesh: the built one unless its geometry or materials changed. `None` when the last
+    /// build drew the player model any other way.
+    pub(in crate::ui_runtime::presentation) fn repose_hud_doll(&self) -> Option<Arc<UiMesh>> {
+        let view = self.hud_preview_view;
+        let on_screen = self
+            .gui_models
+            .screen_model_drawn
+            .load(std::sync::atomic::Ordering::Relaxed);
+        if on_screen || !self.doll_draws_captured_actor(view, true) {
+            return None;
+        }
+        // The controls around the doll did not change, so the build's admission still stands.
+        self.live_player_mesh(
+            view,
+            true,
+            self.preview_held_models([true; 2]),
+            |cache, mask, _, _| mask == cache.admitted,
+        )
+    }
+
     /// Draws the captured actor with the selected view and its own controller context.
     pub(in super::super) fn live_player_mesh(
         &self,

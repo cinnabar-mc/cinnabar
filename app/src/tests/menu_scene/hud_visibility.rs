@@ -253,7 +253,7 @@ fn idle_frames_repeat_and_a_hud_setting_change_rebuilds() {
         .resource_mut::<UiPresentationResource>()
         .startup_mut()
         .release(1);
-    // A shown paper doll sways with the time and builds every frame.
+    // A shown paper doll sways with the time, so its frames never repeat.
     world
         .resource_mut::<MenuRuntime>()
         .set_session_option(SettingId::HidePaperdoll, Some(1));

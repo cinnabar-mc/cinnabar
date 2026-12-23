@@ -5,6 +5,8 @@ use crate::ui_runtime::UiRuntime;
 use render_model::{UiRenderInput, UiRenderScene, UiRenderStats, hats};
 use std::sync::Arc;
 
+mod publication;
+
 /// A small original HUD exercises the production JSON-UI and model paths without game assets.
 fn presentation() -> UiPresentationRuntime {
     let mut files = [

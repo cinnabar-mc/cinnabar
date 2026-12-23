@@ -1,5 +1,9 @@
 //! Pure UI rasterization, layout and publication after input enqueue.
-use {super::*, ui::IconRef};
+use {
+    super::reuse::{CapturedInputs, FrameReuse, Reuse},
+    super::*,
+    ui::IconRef,
+};
 
 pub struct PreviewCapture {
     pub skin: Option<Arc<[u8]>>,
@@ -21,7 +25,8 @@ pub struct PendingUiPublication {
 }
 
 /// Renders the captured UI without observing this frame's post-capture inventory changes, or
-/// returns `None` when the last frame repeats unchanged. `inputs_unchanged` is the caller's word
+/// returns `None` when the last frame repeats unchanged. A frame where only the HUD's paper doll
+/// moved publishes the last one with new model poses. `inputs_unchanged` is the caller's word
 /// that neither `runtime`, `player_runtime` nor any presentation input written outside
 /// publication changed since the last call.
 pub fn render_prepared_ui(
@@ -35,19 +40,39 @@ pub fn render_prepared_ui(
     presentation
         .nametag_atlas
         .set_animation_seed(prepared.now_millis);
-    let inputs = super::reuse::CapturedInputs::of(&prepared);
-    let repeats = presentation.frame_reuse != super::reuse::FrameReuse::Off
-        && inputs_unchanged
-        && presentation.repeats_frame(&inputs, prepared.now_millis);
+    let inputs = CapturedInputs::of(&prepared);
+    let reuse = if presentation.frame_reuse != FrameReuse::Off && inputs_unchanged {
+        presentation.reuse_for(&inputs, prepared.now_millis)
+    } else {
+        Reuse::Build
+    };
+    let reposed = if reuse == Reuse::Repose {
+        sync_preview(presentation, &prepared.preview, prepared.now_millis);
+        presentation.repose_last_frame()
+    } else {
+        None
+    };
+    let reuses = reuse == Reuse::Repeat || reposed.is_some();
     #[cfg(debug_assertions)]
-    let check = repeats && presentation.checks_repeat();
+    let check = reuses && presentation.checks_repeat();
     #[cfg(not(debug_assertions))]
     let check = false;
-    if repeats && !check && presentation.repeat_built_frame(prepared.now_millis) {
-        return Ok(None);
+    if reuses && !check && presentation.repeat_built_frame(prepared.now_millis) {
+        let Some(reposed) = reposed else {
+            return Ok(None);
+        };
+        presentation.remember_reposed(inputs);
+        return Ok(presentation.publish_reposed(reposed));
     }
     #[cfg(debug_assertions)]
-    let repeated = check.then(|| presentation.last_input.clone()).flatten();
+    let repeated = check
+        .then(|| {
+            if let Some(reposed) = reposed {
+                presentation.publish_reposed(reposed);
+            }
+            presentation.last_input.clone()
+        })
+        .flatten();
     match build_prepared_ui(player_runtime, runtime, presentation, prepared) {
         Ok(input) => {
             #[cfg(debug_assertions)]
@@ -65,6 +90,23 @@ pub fn render_prepared_ui(
     }
 }
 
+/// Poses the player model as captured, once its skin is ready.
+fn sync_preview(
+    presentation: &mut UiPresentationRuntime,
+    preview: &PreviewCapture,
+    now_millis: u64,
+) {
+    if preview.ready {
+        presentation.sync_player_preview(
+            preview.skin.as_deref(),
+            preview.pose,
+            preview.shown,
+            preview.hands,
+            now_millis as f64 / 1000.0,
+        );
+    }
+}
+
 /// Builds the captured UI at the captured clock.
 fn build_prepared_ui(
     player_runtime: &player_state::PlayerState,
@@ -73,17 +115,9 @@ fn build_prepared_ui(
     prepared: PendingUiPublication,
 ) -> Result<UiRenderInput, UiPresentationError> {
     let preview = prepared.preview;
-    if preview.ready {
-        presentation.sync_player_preview(
-            preview.skin.as_deref(),
-            preview.pose,
-            preview.shown,
-            preview.hands,
-            prepared.now_millis as f64 / 1000.0,
-        );
-    }
-    // A shown preview sways with the time.
-    let preview_sways = preview.ready && preview.shown;
+    sync_preview(presentation, &preview, prepared.now_millis);
+    // A shown raster sways with the time; model geometry is reposed without a build instead.
+    let raster_sways = preview.ready && preview.shown && !presentation.gui_models.enabled;
     let icon = presentation.player_preview_icon();
     let (left, right) = presentation.player_hand_icons();
     presentation.hud_frame.player_preview = icon;
@@ -110,7 +144,7 @@ fn build_prepared_ui(
             },
         )
         .inspect(|_| {
-            if preview_sways {
+            if raster_sways {
                 presentation.clock.changes_every_frame();
             }
         })

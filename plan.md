@@ -1756,7 +1756,8 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   Sans for characters it lacks; a missing carrier keeps the default. Smooth sizing has no
   matched native capture yet, so live acceptance remains open.
   The HUD paper doll retains its source geometry and samples its own GPU bone palette while
-  a screen shows another player renderer. Animation keeps the HUD topology and texture pages;
+  a screen shows another player renderer. Animation keeps the HUD topology and texture pages, and
+  a frame where only the doll moved publishes new bone poses without building the HUD;
   broader HUD and hardware frame-work acceptance remain open.
   HUD paper-doll controls retain independently evaluated player-controller layers, authored
   bone translations and camera-driven repeated UVs. Model coverage may extend outside a
