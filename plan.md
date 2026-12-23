@@ -1648,6 +1648,8 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   pack layer. A retail comparison of the same multi-pack stack remains unverified.
   Child control keys expand every `$var` from the enclosing scope before the name and `@base`
   split; a retail comparison of such keys remains unverified.
+  Factories, templated grids and slider step marks create every item up to the shared
+  bind node budget; retail behavior at extreme counts remains unverified.
   Rounded JSON-UI chrome supports bounded analytic box shadows with cached geometry;
   full menu visual and hardware frame-work acceptance remains open.
   Aseprite flip-books rescale `uv_size` by the sheet's real size over its `meta.size`;

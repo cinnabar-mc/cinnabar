@@ -730,20 +730,13 @@ pub fn bind_form_over(
     components: &crate::Components,
     templates: &mut FormTemplates,
 ) -> Option<ResolvedControl> {
-    let capacity = crate::bind::feed::MAX_FACTORY_ITEMS;
-    let within_capacity = match model {
-        FormModel::Action(form) => form.elements.len() <= capacity,
-        FormModel::Custom(form) => {
-            form.elements.len() <= capacity
-                && form.elements.iter().all(|element| match element {
-                    CustomElement::Dropdown { options, .. }
-                    | CustomElement::MultiSelect { options, .. } => options.len() <= capacity,
-                    _ => true,
-                })
-        }
-        FormModel::Modal(_) => true,
+    // Each element takes at least one node. Dropdown options take none until shown.
+    let elements = match model {
+        FormModel::Action(form) => form.elements.len(),
+        FormModel::Custom(form) => form.elements.len(),
+        FormModel::Modal(_) => 0,
     };
-    if !within_capacity {
+    if elements > crate::resolve::MAX_NODES {
         return None;
     }
     let template = templates.get(model, catalog, context);

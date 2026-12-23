@@ -358,7 +358,7 @@ impl BindState {
         margin_cells: Option<usize>,
     ) {
         let policy = GridPolicy {
-            initial: initial.clamp(1, super::feed::MAX_FACTORY_ITEMS),
+            initial: initial.max(1),
             clipped,
             margin_cells,
         };
