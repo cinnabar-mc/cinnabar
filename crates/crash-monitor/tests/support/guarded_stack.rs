@@ -79,10 +79,11 @@ pub(super) fn crash(below_guard: bool) -> ! {
     );
     // SAFETY: The final page is writable and remains allocated until the process ends.
     unsafe { readable.cast::<u8>().write_bytes(0x5a, page) };
-    // SAFETY: Both choices are within our mapping; the push below them hits the guard.
     let stack = if below_guard {
+        // SAFETY: This is within our mapping; the push below it hits the guard.
         unsafe { base.byte_add(page) }
     } else {
+        // SAFETY: This is within our mapping; the push below it hits the guard.
         unsafe { readable.byte_sub(std::mem::size_of::<usize>()) }
     };
     fault(stack)
