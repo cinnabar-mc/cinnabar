@@ -750,7 +750,7 @@ fn colour_texture(device: &RenderDevice, layers: u32) -> (Texture, TextureView) 
     (texture, view)
 }
 
-/// Bounds the uploaded revision, including its vertical skirts.
+/// Bounds the uploaded revision.
 fn tile_bounds(mesh: &TileMesh) -> Aabb {
     let [x, z] = mesh.key.origin().map(|block| block as f32);
     let width = mesh.key.width_blocks() as f32;

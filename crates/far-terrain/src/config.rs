@@ -106,8 +106,12 @@ pub const DETAIL_STEPS: [DetailStep; 11] = [
 /// changing drawer already has its far tile.
 pub const EDGE_MARGIN_BLOCKS: f32 = 4.0 * 16.0;
 
-/// Blocks tile-edge skirts reach below a tile's lowest surface, hiding cracks between levels.
-pub const SKIRT_DEPTH_BLOCKS: i16 = 16;
+/// Most runs a cell keeps at each level: every stored one up close, then few enough that
+/// layered terrain costs about what its surface does.
+pub const LEVEL_RUNS: [usize; LEVEL_COUNT as usize] = [crate::MAX_COLUMN_SPANS, 4, 3, 2, 2];
+
+/// A coarse cell is solid at a height where at least one in this many of its blocks is.
+pub const SOLID_SHARE: usize = 4;
 
 /// A tile whose columns changed is rebuilt at most this often.
 pub const TILE_REBUILD_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);

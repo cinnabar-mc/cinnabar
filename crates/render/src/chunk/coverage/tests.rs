@@ -162,12 +162,7 @@ fn near_and_far_handover_retain_allocations_and_publish_masks_together() {
         x: 0,
         z: 0,
     };
-    let mut surface = far_terrain::SurfaceColumn::default();
-    surface.cells_mut().fill(far_terrain::SurfaceCell {
-        height: 16,
-        rgb: [80; 3],
-        water_depth: 0,
-    });
+    let surface = far_terrain::SurfaceColumn::flat(16, [80; 3]);
     let mesh = Arc::new(far_terrain::mesh_tile(&far_terrain::TileGrid::build(
         tile,
         &tile

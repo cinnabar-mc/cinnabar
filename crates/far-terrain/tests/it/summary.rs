@@ -96,7 +96,7 @@ fn full_cells_round_trip_at_the_height_limits() {
 }
 
 #[test]
-fn hash_tracks_what_is_drawn_and_not_light() {
+fn hash_tracks_blocks_and_not_light() {
     let summary = hilly();
     assert_eq!(summary.content_hash(), hilly().content_hash());
     for change in [

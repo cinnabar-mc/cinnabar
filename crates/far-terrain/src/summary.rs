@@ -87,6 +87,15 @@ impl SpanLight {
     pub const fn block(self) -> u8 {
         self.0 & 15
     }
+
+    /// Block light in the low four bits and sky light above them, as terrain shaders read it.
+    pub(crate) const fn packed(self) -> u8 {
+        self.0
+    }
+
+    pub(crate) const fn from_packed(light: u8) -> Self {
+        Self(light)
+    }
 }
 
 /// A vertical run of blocks of one kind, described by its top block.
@@ -141,10 +150,10 @@ impl Default for ColumnSummary {
     }
 }
 
-/// A summary's compressed bytes plus the hash of the content that is drawn.
+/// A summary's compressed bytes plus a hash of its blocks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EncodedSummary {
-    /// Leaves light out, which nothing drawn reads yet, so relighting rebuilds no tile.
+    /// Leaves light out: two summaries draw the same only if their bytes are equal too.
     pub hash: u64,
     pub bytes: Arc<[u8]>,
 }

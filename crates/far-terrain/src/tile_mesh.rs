@@ -1,116 +1,57 @@
-//! Downsamples column surfaces into a tile's cells and meshes them as blocky terrain.
+//! Downsamples columns into a tile's cells and meshes every run of blocks in them.
 
-use std::sync::atomic::{AtomicU64, Ordering};
-
-use crate::{
-    COLUMN_SIDE, ColumnPos, SurfaceCell, SurfaceColumn, TileCoverage, TileKey,
-    config::{SKIRT_DEPTH_BLOCKS, TILE_CELLS},
+use std::{
+    collections::BTreeMap,
+    sync::atomic::{AtomicU64, Ordering},
 };
 
-/// Quad faces as packed into bits 28..31 of a quad's first word.
-pub const FACE_UP: u32 = 0;
-pub const FACE_POSITIVE_X: u32 = 1;
-pub const FACE_NEGATIVE_X: u32 = 2;
-pub const FACE_POSITIVE_Z: u32 = 3;
-pub const FACE_NEGATIVE_Z: u32 = 4;
+use crate::{
+    COLUMN_SIDE, ColumnPos, FACE_DOWN, FACE_NEGATIVE_X, FACE_NEGATIVE_Z, FACE_POSITIVE_X,
+    FACE_POSITIVE_Z, FACE_UP, FarQuad, PackedQuad, SpanLight, SurfaceColumn, SurfaceRun,
+    TileCoverage, TileKey,
+    config::{COVERED_SKY_LOSS, LEVEL_COUNT, TILE_CELLS},
+    tile_colours::TileColours,
+};
 
-const CELLS: usize = TILE_CELLS * TILE_CELLS;
-const EMPTY: i16 = SurfaceCell::EMPTY_HEIGHT;
-
-/// One tile's cells: the summarised surface downsampled to the tile's cell width.
+/// One tile's cells, and what any tile beside it may draw along its edges.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TileGrid {
     key: TileKey,
-    cells: Box<[SurfaceCell]>,
-    /// Lowest surface among every column given, those just outside the tile included, so
-    /// edge skirts reach down to whatever a neighbouring tile shows.
-    lowest: i16,
+    /// Columns inside the tile at its level, row by row; `None` where nothing is known.
+    columns: Box<[Option<SurfaceColumn>]>,
+    /// Known columns just outside, by offset in columns from the tile's origin, at every level.
+    ring: BTreeMap<[i32; 2], Vec<SurfaceColumn>>,
     coverage: TileCoverage,
 }
 
 impl TileGrid {
-    /// Aggregates every summarised block of `columns` inside the tile. A cell's height leans
-    /// toward its highest block, so ridges survive coarse levels; a cell is water, at the
-    /// water's mean surface, when most of its blocks are; colour is the mean. Columns outside
-    /// the tile only lower its skirts.
+    /// Reduces `columns` to the tile's level. Those just outside the tile only decide which
+    /// edge faces show.
     #[must_use]
     pub fn build(key: TileKey, columns: &[(ColumnPos, SurfaceColumn)]) -> Self {
-        #[derive(Clone, Copy, Default)]
-        struct Sum {
-            count: u32,
-            height: i64,
-            max: i16,
-            rgb: [u32; 3],
-            water: u32,
-            depth: u32,
-            /// Sum of water surface heights, so a mostly-water cell sits at sea level.
-            water_height: i64,
-        }
-        let shift = key.level;
-        let [origin_x, origin_z] = key.origin();
-        let mut sums = vec![Sum::default(); CELLS];
-        let mut lowest = i16::MAX;
+        let [origin_x, origin_z] = key.origin().map(|block| block / COLUMN_SIDE as i32);
+        let side = key.width_blocks() / COLUMN_SIDE as i32;
+        let mut inside = vec![None; (side * side) as usize];
+        let mut ring = BTreeMap::new();
         for (pos, column) in columns {
-            let column_x = pos.x * COLUMN_SIDE as i32 - origin_x;
-            let column_z = pos.z * COLUMN_SIDE as i32 - origin_z;
-            for (index, cell) in column.cells().iter().enumerate() {
-                if cell.is_empty() {
-                    continue;
+            let offset = [pos.x - origin_x, pos.z - origin_z];
+            match offset.map(|at| (0..side).contains(&at)) {
+                [true, true] => {
+                    inside[(offset[1] * side + offset[0]) as usize] =
+                        Some(column.reduced(key.level).into_owned());
                 }
-                lowest = lowest.min(cell.height);
-                let x = column_x + (index % COLUMN_SIDE) as i32;
-                let z = column_z + (index / COLUMN_SIDE) as i32;
-                let (x, z) = (x >> shift, z >> shift);
-                if !(0..TILE_CELLS as i32).contains(&x) || !(0..TILE_CELLS as i32).contains(&z) {
-                    continue;
-                }
-                let sum = &mut sums[z as usize * TILE_CELLS + x as usize];
-                sum.max = if sum.count == 0 {
-                    cell.height
-                } else {
-                    sum.max.max(cell.height)
-                };
-                sum.count += 1;
-                sum.height += i64::from(cell.height);
-                for channel in 0..3 {
-                    sum.rgb[channel] += u32::from(cell.rgb[channel]);
-                }
-                if cell.water_depth > 0 {
-                    sum.water += 1;
-                    sum.depth += u32::from(cell.water_depth);
-                    sum.water_height += i64::from(cell.height);
+                // Corners touch no edge.
+                [false, false] => {}
+                _ => {
+                    let levels = (0..LEVEL_COUNT).map(|level| column.reduced(level).into_owned());
+                    ring.insert(offset, levels.collect());
                 }
             }
         }
-        let cells = sums
-            .into_iter()
-            .map(|sum| {
-                if sum.count == 0 {
-                    return SurfaceCell::EMPTY;
-                }
-                let water = sum.water * 2 > sum.count;
-                let height = if water {
-                    // Shores would otherwise lift the sea toward the land's highest block.
-                    (sum.water_height as f32 / sum.water as f32).round() as i16
-                } else {
-                    let mean = sum.height as f32 / sum.count as f32;
-                    ((mean + f32::from(sum.max)) / 2.0).round() as i16
-                };
-                SurfaceCell {
-                    height,
-                    rgb: sum.rgb.map(|channel| (channel / sum.count) as u8),
-                    water_depth: if water {
-                        (sum.depth / sum.water).max(1) as u8
-                    } else {
-                        0
-                    },
-                }
-            })
-            .collect();
         Self {
             key,
-            cells,
-            lowest,
+            columns: inside.into_boxed_slice(),
+            ring,
             coverage: TileCoverage::from_columns(key, columns.iter().map(|(pos, _)| *pos)),
         }
     }
@@ -120,13 +61,54 @@ impl TileGrid {
         self.key
     }
 
+    /// The runs of a cell from the highest down; none where nothing is known.
     #[must_use]
-    pub fn cell(&self, x: usize, z: usize) -> SurfaceCell {
-        self.cells[z * TILE_CELLS + x]
+    pub fn cell(&self, x: usize, z: usize) -> &[SurfaceRun] {
+        self.known_cell(x, z).unwrap_or_default()
     }
 
-    fn height(&self, x: usize, z: usize) -> i16 {
-        self.cells[z * TILE_CELLS + x].height
+    fn known_cell(&self, x: usize, z: usize) -> Option<&[SurfaceRun]> {
+        let cells = COLUMN_SIDE >> self.key.level;
+        let column = z / cells * (TILE_CELLS / cells) + x / cells;
+        Some(self.columns[column].as_ref()?.cell(x % cells, z % cells))
+    }
+
+    /// The runs beside a cell in the direction `step`, or `None` if they are unknown. Every
+    /// cell that may be drawn there is visited: past the tile's edge that is one or more at
+    /// each level, as the tile there may have any.
+    fn beside(
+        &self,
+        [x, z]: [usize; 2],
+        step: [i32; 2],
+        mut visit: impl FnMut(&[SurfaceRun]),
+    ) -> Option<&[SurfaceRun]> {
+        let next = [x as i32 + step[0], z as i32 + step[1]];
+        if next.iter().all(|at| (0..TILE_CELLS as i32).contains(at)) {
+            let runs = self.known_cell(next[0] as usize, next[1] as usize)?;
+            visit(runs);
+            return Some(runs);
+        }
+        let level = self.key.level;
+        let blocks = next.map(|at| at << level);
+        let levels = self
+            .ring
+            .get(&blocks.map(|block| block.div_euclid(COLUMN_SIDE as i32)))?;
+        // The blocks of the outer column that touch this cell, along each axis.
+        let first = blocks.map(|block| block.rem_euclid(COLUMN_SIDE as i32) as usize);
+        let touching: [[usize; 2]; 2] = std::array::from_fn(|axis| match step[axis] {
+            0 => [first[axis], first[axis] + (1 << level) - 1],
+            1 => [0; 2],
+            _ => [COLUMN_SIDE - 1; 2],
+        });
+        for (level, column) in levels.iter().enumerate() {
+            let [[x0, x1], [z0, z1]] = touching.map(|ends| ends.map(|block| block >> level));
+            for z in z0..=z1 {
+                for x in x0..=x1 {
+                    visit(column.cell(x, z));
+                }
+            }
+        }
+        Some(levels[usize::from(level)].cell(first[0] >> level, first[1] >> level))
     }
 }
 
@@ -138,10 +120,10 @@ pub struct TileMesh {
     pub revision: u64,
     /// Decoded summary evidence; an invisible mesh alone does not establish empty terrain.
     pub coverage: TileCoverage,
-    /// `[x | z << 7 | w << 14 | l << 21 | face << 28, top | bottom << 16]`; positions and spans
-    /// are in cells, heights in blocks. Walls on an X plane span `l` cells, on a Z plane `w`.
-    pub quads: Box<[[u32; 2]]>,
-    /// `TILE_CELLS²` RGBA texels: sRGB colour and water depth in alpha.
+    /// Packed [`FarQuad`]s.
+    pub quads: Box<[PackedQuad]>,
+    /// `TILE_CELLS²` texels of sRGB, each a cell's surface unless a quad below needed it. Alpha
+    /// is left for the renderer.
     pub colours: Box<[u8]>,
     pub min_y: i16,
     pub max_y: i16,
@@ -186,177 +168,319 @@ impl TileMesh {
 
 static NEXT_REVISION: AtomicU64 = AtomicU64::new(1);
 
-/// Meshes a grid as greedy top faces and the walls between differing cells, with skirts on
-/// the tile edge. At level 0 no quad crosses a column, so near columns can hide their quads.
+/// Meshes every face of a grid that borders air known to be there, merging equal neighbours.
+/// Faces toward unknown columns are left out. At level 0 no quad crosses a column, so near
+/// columns can hide their quads.
 #[must_use]
 pub fn mesh_tile(grid: &TileGrid) -> TileMesh {
-    let block = if grid.key.level == 0 {
-        COLUMN_SIDE
-    } else {
-        TILE_CELLS
+    let colours = TileColours::new(grid);
+    let mut mesher = Mesher {
+        grid,
+        colours: &colours,
+        block: if grid.key.level == 0 {
+            COLUMN_SIDE
+        } else {
+            TILE_CELLS
+        },
+        quads: Vec::new(),
+        heights: None,
     };
-    let heights = grid
-        .cells
-        .iter()
-        .map(|cell| cell.height)
-        .filter(|&h| h != EMPTY);
-    let (min, max) = heights.fold((i16::MAX, i16::MIN), |(lo, hi), h| (lo.min(h), hi.max(h)));
-    let mut quads = Vec::new();
-    let floor = min.min(grid.lowest).saturating_sub(SKIRT_DEPTH_BLOCKS);
-    if min <= max {
-        greedy_tops(grid, block, &mut quads);
-        walls(grid, block, floor, &mut quads);
+    mesher.level_faces(FACE_UP);
+    mesher.level_faces(FACE_DOWN);
+    for (face, step) in SIDES {
+        mesher.side_faces(face, step);
     }
-    let colours = grid
-        .cells
-        .iter()
-        .flat_map(|cell| {
-            let [r, g, b] = cell.rgb;
-            [r, g, b, cell.water_depth.saturating_mul(8)]
-        })
-        .collect();
+    let [min_y, max_y] = mesher.heights.unwrap_or_default();
     TileMesh {
         key: grid.key,
         revision: NEXT_REVISION.fetch_add(1, Ordering::Relaxed),
         coverage: grid.coverage.clone(),
-        quads: quads.into_boxed_slice(),
-        colours,
-        min_y: if min <= max { floor } else { 0 },
-        max_y: if min <= max { max } else { 0 },
+        quads: mesher.quads.into_boxed_slice(),
+        colours: colours
+            .texels
+            .iter()
+            .flat_map(|&[r, g, b]| [r, g, b, 0])
+            .collect(),
+        min_y,
+        max_y,
     }
 }
 
-fn pack(x: usize, z: usize, w: usize, l: usize, face: u32, top: i16, bottom: i16) -> [u32; 2] {
-    [
-        x as u32 | (z as u32) << 7 | (w as u32) << 14 | (l as u32) << 21 | face << 28,
-        u32::from(top as u16) | u32::from(bottom as u16) << 16,
-    ]
-}
+/// Side faces and the step to the cell each looks at.
+const SIDES: [(u32, [i32; 2]); 4] = [
+    (FACE_POSITIVE_X, [1, 0]),
+    (FACE_NEGATIVE_X, [-1, 0]),
+    (FACE_POSITIVE_Z, [0, 1]),
+    (FACE_NEGATIVE_Z, [0, -1]),
+];
 
-/// Merges equal-height cells into rectangles that stay inside `block`-aligned squares.
-fn greedy_tops(grid: &TileGrid, block: usize, quads: &mut Vec<[u32; 2]>) {
-    let mut done = vec![false; CELLS];
-    for z in 0..TILE_CELLS {
-        for x in 0..TILE_CELLS {
-            let height = grid.height(x, z);
-            if done[z * TILE_CELLS + x] || height == EMPTY {
-                continue;
-            }
-            let x_end = (x / block + 1) * block;
-            let z_end = (z / block + 1) * block;
-            let fits =
-                |cx: usize, cz: usize| !done[cz * TILE_CELLS + cx] && grid.height(cx, cz) == height;
-            let mut width = 1;
-            while x + width < x_end && fits(x + width, z) {
-                width += 1;
-            }
-            let mut length = 1;
-            while z + length < z_end && (x..x + width).all(|cx| fits(cx, z + length)) {
-                length += 1;
-            }
-            for cz in z..z + length {
-                done[cz * TILE_CELLS + x..cz * TILE_CELLS + x + width].fill(true);
-            }
-            quads.push(pack(x, z, width, length, FACE_UP, height, height));
-        }
-    }
-}
-
-/// A vertical face on the plane between two cells, owned by the higher one.
+/// The part of a face that equal neighbours share.
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct Wall {
-    face: u32,
+struct Look {
     top: i16,
     bottom: i16,
+    light: SpanLight,
+    colour: u16,
 }
 
-/// The wall between `inner` (on the low side of the plane) and `outer`, if any.
-fn wall_between(low: i16, high: i16, floor: i16, faces: (u32, u32)) -> Option<Wall> {
-    let base = |h: i16| if h == EMPTY { floor } else { h };
-    match (low != EMPTY, high != EMPTY) {
-        (true, _) if base(high) < low => Some(Wall {
-            face: faces.0,
-            top: low,
-            bottom: base(high),
-        }),
-        (_, true) if base(low) < high => Some(Wall {
-            face: faces.1,
-            top: high,
-            bottom: base(low),
-        }),
-        _ => None,
+struct Mesher<'a> {
+    grid: &'a TileGrid,
+    colours: &'a TileColours,
+    /// Quads stay inside squares of this many cells.
+    block: usize,
+    quads: Vec<PackedQuad>,
+    /// Lowest and highest corner so far.
+    heights: Option<[i16; 2]>,
+}
+
+impl Mesher<'_> {
+    fn push(&mut self, face: u32, [x, z]: [usize; 2], [width, length]: [usize; 2], look: Look) {
+        let [low, high] = self.heights.unwrap_or([look.bottom, look.top]);
+        self.heights = Some([low.min(look.bottom), high.max(look.top)]);
+        self.quads.push(
+            FarQuad {
+                face,
+                x: x as u32,
+                z: z as u32,
+                width: width as u32,
+                length: length as u32,
+                top: look.top,
+                bottom: look.bottom,
+                light: look.light,
+                colour: look.colour,
+            }
+            .pack(),
+        );
+    }
+
+    /// The top or underside of a run of a cell. The underside of rooted ground is not known.
+    fn level_face(&self, face: u32, cell: usize, slot: usize, runs: &[SurfaceRun]) -> Option<Look> {
+        let run = runs[slot];
+        let (height, light) = match face {
+            FACE_UP => (run.height, run.light),
+            _ if run.rooted => return None,
+            _ => {
+                let below = runs.get(slot + 1);
+                (
+                    run.bottom,
+                    below.map_or_else(|| covered(run.light), |below| below.light),
+                )
+            }
+        };
+        Some(Look {
+            top: height,
+            bottom: height,
+            light,
+            colour: self.colours.code(cell, slot, run.rgb),
+        })
+    }
+
+    /// Merges the level faces of every run into rectangles.
+    fn level_faces(&mut self, face: u32) {
+        let mut looks = Vec::new();
+        let ends: Vec<usize> = (0..TILE_CELLS * TILE_CELLS)
+            .map(|cell| {
+                let runs = self.grid.cell(cell % TILE_CELLS, cell / TILE_CELLS);
+                looks.extend(
+                    (0..runs.len()).filter_map(|slot| self.level_face(face, cell, slot, runs)),
+                );
+                looks.len()
+            })
+            .collect();
+        let faces = |x: usize, z: usize| {
+            let cell = z * TILE_CELLS + x;
+            cell.checked_sub(1).map_or(0, |previous| ends[previous])..ends[cell]
+        };
+        let mut done = vec![false; looks.len()];
+        for z in 0..TILE_CELLS {
+            for x in 0..TILE_CELLS {
+                for index in faces(x, z) {
+                    if done[index] {
+                        continue;
+                    }
+                    let look = looks[index];
+                    let matching = |done: &[bool], x: usize, z: usize| {
+                        faces(x, z).find(|&index| !done[index] && looks[index] == look)
+                    };
+                    let x_end = (x / self.block + 1) * self.block;
+                    let z_end = (z / self.block + 1) * self.block;
+                    let mut width = 1;
+                    while x + width < x_end && matching(&done, x + width, z).is_some() {
+                        width += 1;
+                    }
+                    let mut length = 1;
+                    while z + length < z_end
+                        && (x..x + width).all(|x| matching(&done, x, z + length).is_some())
+                    {
+                        length += 1;
+                    }
+                    for z in z..z + length {
+                        for x in x..x + width {
+                            if let Some(merged) = matching(&done, x, z) {
+                                done[merged] = true;
+                            }
+                        }
+                    }
+                    self.push(face, [x, z], [width, length], look);
+                }
+            }
+        }
+    }
+
+    /// Emits one side of every run where the cell beside it is air, merging along the plane.
+    fn side_faces(&mut self, face: u32, step: [i32; 2]) {
+        let along_z = step[0] != 0;
+        let mut cover = Cover::default();
+        let mut open: Vec<(usize, Look)> = Vec::new();
+        let mut next = Vec::new();
+        let mut found = Vec::new();
+        for line in 0..TILE_CELLS {
+            let place = |at: usize| if along_z { [line, at] } else { [at, line] };
+            for at in 0..=TILE_CELLS {
+                found.clear();
+                if at < TILE_CELLS {
+                    self.sides(place(at), step, &mut cover, &mut found);
+                }
+                for &look in &found {
+                    let started = open
+                        .iter()
+                        .position(|(_, known)| *known == look)
+                        .filter(|_| at % self.block != 0);
+                    let start = started.map_or(at, |index| open.swap_remove(index).0);
+                    next.push((start, look));
+                }
+                for (start, look) in open.drain(..) {
+                    let run = at - start;
+                    let size = if along_z { [0, run] } else { [run, 0] };
+                    self.push(face, place(start), size, look);
+                }
+                std::mem::swap(&mut open, &mut next);
+            }
+        }
+    }
+
+    /// The exposed parts of a cell's runs toward `step`.
+    fn sides(&self, at: [usize; 2], step: [i32; 2], cover: &mut Cover, found: &mut Vec<Look>) {
+        let own = self.grid.cell(at[0], at[1]);
+        let Some(deepest) = own.last() else {
+            return;
+        };
+        cover.reset(deepest.rooted.then_some(deepest.bottom));
+        let Some(beside) = self.grid.beside(at, step, |runs| cover.add(runs)) else {
+            return;
+        };
+        let cell = at[1] * TILE_CELLS + at[0];
+        for (slot, run) in own.iter().enumerate() {
+            let bottom = if run.rooted {
+                cover.ground.unwrap_or(run.bottom)
+            } else {
+                run.bottom
+            };
+            cover.exposed([run.height, bottom], |[top, bottom]| {
+                found.push(Look {
+                    top,
+                    bottom,
+                    light: side_light(run, beside, [top, bottom]),
+                    colour: self.colours.code(cell, slot, run.rgb),
+                });
+            });
+        }
     }
 }
 
-/// Emits walls on every interior plane plus skirts on the tile's four edges, merging runs
-/// along each plane without crossing a `block` boundary.
-fn walls(grid: &TileGrid, block: usize, floor: i16, quads: &mut Vec<[u32; 2]>) {
-    let height = |x: isize, z: isize| {
-        if (0..TILE_CELLS as isize).contains(&x) && (0..TILE_CELLS as isize).contains(&z) {
-            grid.height(x as usize, z as usize)
-        } else {
-            EMPTY
+/// Light where nothing stored says: under a run, with only what comes in from the sides.
+fn covered(light: SpanLight) -> SpanLight {
+    SpanLight::new(light.sky().saturating_sub(COVERED_SKY_LOSS), 0)
+}
+
+/// Light on a side of `run` between two heights, from the open cells above the surface beside
+/// it and, with no roof over them, above the run itself. Block light is taken at the middle of
+/// the side, one level lost each block, so a torch does not light a whole cliff.
+fn side_light(run: &SurfaceRun, beside: &[SurfaceRun], [top, bottom]: [i16; 2]) -> SpanLight {
+    // Where this level's neighbour is solid, only a tile of another level leaves the side open.
+    let filled = beside
+        .iter()
+        .any(|solid| solid.height >= top && (solid.rooted || solid.bottom < top));
+    let (sky, block) = match beside.iter().position(|surface| surface.height < top) {
+        _ if filled && top == run.height => (run.light.sky(), run.light.block()),
+        Some(0) => (
+            beside[0].light.sky().max(run.light.sky()),
+            beside[0].light.block().max(run.light.block()),
+        ),
+        Some(surface) => (beside[surface].light.sky(), beside[surface].light.block()),
+        None => {
+            let light = beside.last().map_or(run.light, |roof| covered(roof.light));
+            (light.sky(), light.block())
         }
     };
-    for plane in 0..=TILE_CELLS {
-        let p = plane as isize;
-        let mut along_x = Vec::with_capacity(TILE_CELLS);
-        let mut along_z = Vec::with_capacity(TILE_CELLS);
-        for i in 0..TILE_CELLS as isize {
-            along_z.push(wall_between(
-                height(p - 1, i),
-                height(p, i),
-                floor,
-                (FACE_POSITIVE_X, FACE_NEGATIVE_X),
-            ));
-            along_x.push(wall_between(
-                height(i, p - 1),
-                height(i, p),
-                floor,
-                (FACE_POSITIVE_Z, FACE_NEGATIVE_Z),
-            ));
-        }
-        for (start, length, wall) in runs(&along_z, block) {
-            quads.push(pack(
-                plane,
-                start,
-                0,
-                length,
-                wall.face,
-                wall.top,
-                wall.bottom,
-            ));
-        }
-        for (start, length, wall) in runs(&along_x, block) {
-            quads.push(pack(
-                start,
-                plane,
-                length,
-                0,
-                wall.face,
-                wall.top,
-                wall.bottom,
-            ));
-        }
-    }
+    let middle = (i32::from(top) - i32::from(bottom)) / 2;
+    SpanLight::new(sky, block.saturating_sub(middle.min(15) as u8))
 }
 
-/// Maximal runs of equal walls that stay inside one `block`.
-fn runs(walls: &[Option<Wall>], block: usize) -> Vec<(usize, usize, Wall)> {
-    let mut out = Vec::new();
-    let mut index = 0;
-    while index < walls.len() {
-        let Some(wall) = walls[index] else {
-            index += 1;
-            continue;
-        };
-        let end = ((index / block + 1) * block).min(walls.len());
-        let mut length = 1;
-        while index + length < end && walls[index + length] == Some(wall) {
-            length += 1;
-        }
-        out.push((index, length, wall));
-        index += length;
+/// What is solid beside a cell, whichever of its possible neighbours is drawn. Faces fill
+/// everything else, so tiles of any two levels meet without a gap.
+#[derive(Default)]
+struct Cover {
+    /// Bottom of the cell's own rooted ground.
+    root: Option<i16>,
+    /// The surface below `root` that its side reaches down to: the lowest any neighbour has.
+    ground: Option<i16>,
+    /// True until the first neighbour is added.
+    fresh: bool,
+    /// Solid `[top, bottom]` ranges from the highest down.
+    solid: Vec<[i16; 2]>,
+    /// The ranges being built from `solid`, kept to reuse their allocation.
+    next: Vec<[i16; 2]>,
+}
+
+impl Cover {
+    fn reset(&mut self, root: Option<i16>) {
+        self.root = root;
+        self.ground = None;
+        self.fresh = true;
+        self.solid.clear();
     }
-    out
+
+    /// Keeps only what `runs` covers too.
+    fn add(&mut self, runs: &[SurfaceRun]) {
+        if let Some(root) = self.root
+            && let Some(surface) = runs.iter().map(|run| run.height).find(|&y| y < root)
+        {
+            self.ground = Some(self.ground.map_or(surface, |ground| ground.min(surface)));
+        }
+        self.next.clear();
+        for run in runs {
+            let bottom = if run.rooted { i16::MIN } else { run.bottom };
+            if self.fresh {
+                self.next.push([run.height, bottom]);
+                continue;
+            }
+            self.next.extend(self.solid.iter().filter_map(|range| {
+                let shared = [range[0].min(run.height), range[1].max(bottom)];
+                (shared[0] > shared[1]).then_some(shared)
+            }));
+        }
+        self.fresh = false;
+        std::mem::swap(&mut self.solid, &mut self.next);
+    }
+
+    /// Visits the parts of `[top, bottom]` that are not covered, from the highest down.
+    fn exposed(&self, [top, bottom]: [i16; 2], mut visit: impl FnMut([i16; 2])) {
+        let mut upper = top;
+        for &[solid_top, solid_bottom] in &self.solid {
+            if solid_bottom >= upper {
+                continue;
+            }
+            if solid_top <= bottom {
+                break;
+            }
+            if solid_top < upper {
+                visit([upper, solid_top]);
+            }
+            upper = solid_bottom;
+        }
+        if upper > bottom {
+            visit([upper, bottom]);
+        }
+    }
 }

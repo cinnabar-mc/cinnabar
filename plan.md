@@ -606,8 +606,13 @@ acceptance remain incomplete; see the [backend contract](crates/render/src/frame
   tier has a hard GPU storage ceiling; selections over it coarsen, starting with columns still
   handing over, then draw the horizon in.
   Cached columns hold up to eight solid or water spans per cell, each with a stable block
-  identity, biome and light, so pack switches recolour them in place. Only the top is drawn:
-  meshing lower spans, drawing stored light and omitting unknown edges remain open. Caves
+  identity, biome and light, so pack switches recolour them in place. Tiles draw every stored
+  span with its top, underside and exposed sides under its stored sky and block light, so
+  bridges, canopies and islands stay clear of the ground. Coarse cells keep two to four spans
+  and close gaps lower than they are wide. Sides toward unexplored columns are left out, and
+  edge faces cover whatever any level beside them may draw. Water still draws opaque.
+  Cross-level seams, light and colour are tested without a renderer; live captures and
+  hardware quad counts, frame cost and tier budgets with layered terrain remain open. Caves
   buried over 32 blocks under a column's lowest surface are not stored, snow building up on
   seasonal leaves in a storm does not reach far tiles until the next reload, and light is an
   estimate until a lit column is summarised again on leaving full detail or the loaded area.
