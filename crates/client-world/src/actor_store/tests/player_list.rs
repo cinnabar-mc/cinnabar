@@ -91,9 +91,9 @@ fn incremental_player_lists_cannot_exceed_the_store_skin_byte_budget() {
         store.apply(1, 2, add([2; 16], 2, skin(2))),
         ActorApplyResult::Updated
     );
-    assert_eq!(store.retained_player_skin_bytes, skin_bytes);
+    assert_eq!(store.roster.retained_player_skin_bytes, skin_bytes);
     assert_eq!(
-        store.players[&[2; 16]].skin,
+        store.roster.players[&[2; 16]].skin,
         PlayerSkin::Unavailable(PlayerSkinUnavailable::RetainedBudgetExceeded)
     );
 
@@ -105,9 +105,9 @@ fn incremental_player_lists_cannot_exceed_the_store_skin_byte_budget() {
         rgba8: vec![9; 128 * 128 * 4].into(),
     });
     store.apply(1, 3, add([1; 16], 10, oversized_replacement));
-    assert_eq!(store.retained_player_skin_bytes, skin_bytes);
-    assert_eq!(store.players[&[1; 16]].unique_id, 10);
-    assert_eq!(store.players[&[1; 16]].skin, skin(1));
+    assert_eq!(store.roster.retained_player_skin_bytes, skin_bytes);
+    assert_eq!(store.roster.players[&[1; 16]].unique_id, 10);
+    assert_eq!(store.roster.players[&[1; 16]].skin, skin(1));
 
     store.apply(
         1,
@@ -116,11 +116,11 @@ fn incremental_player_lists_cannot_exceed_the_store_skin_byte_budget() {
             entries: Arc::from([PlayerListEntry::Remove { uuid: [1; 16] }]),
         }),
     );
-    assert_eq!(store.retained_player_skin_bytes, 0);
+    assert_eq!(store.roster.retained_player_skin_bytes, 0);
     store.apply(1, 5, add([2; 16], 2, skin(3)));
-    assert_eq!(store.retained_player_skin_bytes, skin_bytes);
+    assert_eq!(store.roster.retained_player_skin_bytes, skin_bytes);
     assert!(matches!(
-        store.players[&[2; 16]].skin,
+        store.roster.players[&[2; 16]].skin,
         PlayerSkin::Standard(_)
     ));
 }
