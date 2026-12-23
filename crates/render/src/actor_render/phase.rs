@@ -408,17 +408,11 @@ impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
             };
             pass.set_render_pipeline(variant);
             if bound_page != Some(span.page) {
-                let bind_group = if span.page == 0 {
-                    gpu.bind_group.as_ref()
-                } else {
-                    gpu.artwork
-                        .page(usize::from(span.page) - 1)
-                        .and_then(|page| page.bind_group.as_ref())
-                };
-                let Some(bind_group) = bind_group else {
+                let Some((frame, artwork)) = gpu.bind_groups(span.page) else {
                     continue;
                 };
-                pass.set_bind_group(0, bind_group, &[view.1.offset]);
+                pass.set_bind_group(0, frame, &[view.1.offset]);
+                pass.set_bind_group(2, artwork, &[]);
                 bound_page = Some(span.page);
             }
             pass.draw(0..span.vertex_count, span.first..span.first + span.count);

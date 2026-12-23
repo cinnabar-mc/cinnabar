@@ -10,8 +10,8 @@ use render_model::ActorArtworkPageId;
 
 #[path = "gpu/geometry.rs"]
 mod geometry;
-pub(crate) use geometry::SegmentedVertexBuffer;
 pub use geometry::storage_binding_bytes;
+pub(crate) use geometry::{SegmentedVertexBuffer, SpanBuffer};
 
 /// Whether sRGB actor, item, particle and block-entity artwork also allows the `Rgba8Unorm`
 /// view shader packs read Java's raw gamma bytes through. Set only while a camera draws a
