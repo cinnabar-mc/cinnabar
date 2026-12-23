@@ -10,11 +10,18 @@ use far_terrain::{
 
 const SERVER: &str = "remote:play.example.net:19132";
 
+const GRASS: [u8; 3] = [90, 140, 60];
+const SANDSTONE: [u8; 3] = [216, 203, 155];
+
 fn flat(height: i16) -> ColumnSummary {
+    coloured(height, GRASS)
+}
+
+fn coloured(height: i16, rgb: [u8; 3]) -> ColumnSummary {
     let mut summary = ColumnSummary::default();
     summary.cells_mut().fill(SurfaceCell {
         height,
-        rgb: [90, 140, 60],
+        rgb,
         water_depth: 0,
     });
     summary
@@ -43,9 +50,14 @@ fn with_config(root: &std::path::Path, config: FarTerrainConfig) -> FarTerrainCa
 
 /// Admits the probe columns plus one more, then waits for the namespace to resolve.
 fn join(cache: &mut FarTerrainCache, height: i16, now: Instant) {
+    join_surface(cache, &flat(height), now);
+}
+
+/// Like [`join`], with every admitted column showing `surface`.
+fn join_surface(cache: &mut FarTerrainCache, surface: &ColumnSummary, now: Instant) {
     cache.enter_world(SERVER, 42, 0);
     for x in 0..=WORLD_PROBE_COLUMNS as i32 {
-        cache.admit(0, ColumnPos::new(x, 0), flat(height).encode(), now);
+        cache.admit(0, ColumnPos::new(x, 0), surface.encode(), now);
     }
     cache.sync();
     cache.poll(now);
@@ -208,6 +220,52 @@ fn a_different_map_under_the_same_identity_starts_a_fresh_namespace() {
         Some(first),
         "the first map's cache is found again"
     );
+}
+
+/// Flat lobbies at one height are told apart by what their surface is made of.
+#[test]
+fn equal_height_maps_with_different_surface_colours_take_separate_epochs() {
+    let root = tempfile::tempdir().unwrap();
+    let now = Instant::now();
+    let ghost = ColumnPos::new(100, 100);
+    let mut cache = cache(root.path());
+    join_surface(&mut cache, &coloured(64, GRASS), now);
+    let grass = cache.namespace().unwrap();
+    cache.admit(0, ghost, flat(80).encode(), now);
+    leave(&mut cache);
+
+    join_surface(&mut cache, &coloured(64, SANDSTONE), now);
+    let sandstone = cache.namespace().unwrap();
+    assert_eq!(sandstone.epoch, grass.epoch + 1);
+    assert_eq!(reload(&mut cache, ghost, now), None);
+    leave(&mut cache);
+
+    join_surface(&mut cache, &coloured(64, GRASS), now);
+    assert_eq!(cache.namespace(), Some(grass));
+    leave(&mut cache);
+    join_surface(&mut cache, &coloured(64, SANDSTONE), now);
+    assert_eq!(cache.namespace(), Some(sandstone));
+}
+
+/// A few rebuilt blocks and one step of colour rounding still read as the same world.
+#[test]
+fn small_block_edits_keep_the_cached_epoch() {
+    let root = tempfile::tempdir().unwrap();
+    let now = Instant::now();
+    let mut cache = cache(root.path());
+    join_surface(&mut cache, &coloured(64, GRASS), now);
+    let namespace = cache.namespace();
+    leave(&mut cache);
+
+    let mut edited = coloured(64, GRASS.map(|channel| channel + 1));
+    for cell in &mut edited.cells_mut()[..12] {
+        cell.rgb = SANDSTONE;
+    }
+    for cell in &mut edited.cells_mut()[12..24] {
+        cell.height += 5;
+    }
+    join_surface(&mut cache, &edited, now);
+    assert_eq!(cache.namespace(), namespace);
 }
 
 /// A reused server identity cannot establish a map match from columns it never cached.
