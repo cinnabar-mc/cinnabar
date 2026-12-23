@@ -34,8 +34,7 @@ impl Binder<'_> {
         let collection = collection_name(control);
         let key = collection.map(|name| self.collection_key(name, scope));
         let count = grid_capacity(src)
-            .unwrap_or_else(|| key.as_ref().map_or(0, |key| self.data.collection_len(key)))
-            .min(super::feed::MAX_FACTORY_ITEMS);
+            .unwrap_or_else(|| key.as_ref().map_or(0, |key| self.data.collection_len(key)));
         let Some(inner) = self.expansion_scope(scope, template) else {
             return Vec::new();
         };

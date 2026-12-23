@@ -400,7 +400,12 @@ impl<'a> Binder<'a> {
 
     /// Stops every creation path at the shared resolved-tree node budget.
     fn can_create(&mut self) -> bool {
-        if self.remaining_nodes() != 0 {
+        self.can_create_after(0)
+    }
+
+    /// [`Self::can_create`] with `pending` chosen controls still to build.
+    fn can_create_after(&mut self, pending: usize) -> bool {
+        if self.remaining_nodes() > pending {
             return true;
         }
         self.state.node_budget_exceeded = true;
@@ -669,7 +674,7 @@ impl<'a> Binder<'a> {
             Some(self.expand_feed(control, items, scope))
         } else {
             // A step slider creates its step marks through its own factory.
-            crate::component::slider_step_marks(control, &node.own)
+            crate::component::slider_step_marks(control, &node.own, self.remaining_nodes())
                 .map(|items| self.expand_feed(control, &items, scope))
         };
         if let Some(factory) = &control.factory {

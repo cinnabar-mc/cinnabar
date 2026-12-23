@@ -1,4 +1,6 @@
-use json_ui::{ActionElement, ActionForm, Catalog, Context, FormButton, FormModel, bind_form};
+use json_ui::{
+    ActionElement, ActionForm, BindState, Catalog, Context, FormButton, FormModel, bind_form,
+};
 use serde_json::json;
 
 fn model(count: usize) -> FormModel {
@@ -34,7 +36,14 @@ fn catalog(descendants: usize) -> Catalog {
 
 #[test]
 fn over_capacity_forms_are_rejected_instead_of_publishing_a_shorter_menu() {
-    assert!(bind_form(&model(5_000), &catalog(0), &Context::desktop()).is_none());
+    assert!(
+        bind_form(
+            &model(BindState::new().node_limit() + 1),
+            &catalog(0),
+            &Context::desktop()
+        )
+        .is_none()
+    );
 }
 
 #[test]
@@ -43,8 +52,8 @@ fn form_capacity_counts_every_descendant_in_each_button_hierarchy() {
 }
 
 #[test]
-fn complete_menus_above_256_keep_the_final_collection_cursor() {
-    for count in [257usize, 300] {
+fn complete_menus_above_4096_keep_the_final_collection_cursor() {
+    for count in [257usize, 300, 4_200] {
         let bound = bind_form(&model(count), &catalog(2), &Context::desktop()).unwrap();
         assert_eq!(bound.children.len(), count);
         let last = &bound.children[count - 1];

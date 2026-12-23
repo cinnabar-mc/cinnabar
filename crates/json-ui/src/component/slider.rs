@@ -155,11 +155,12 @@ impl SliderManager {
 }
 
 /// The step marks a step slider's component creates through its factory:
-/// one per inner step, spaced across the
-/// slider, the ones past the current step drawn as progress.
+/// one per inner step, spaced across the slider, the ones past the current step drawn
+/// as progress. A slider needing more than `budget` marks creates none, so it still shows.
 pub(crate) fn step_marks(
     control: &ResolvedControl,
     own: &BTreeMap<String, Scalar>,
+    budget: usize,
 ) -> Option<Vec<FactoryItem>> {
     if control.control_type.as_deref() != Some("slider") || control.factory.is_none() {
         return None;
@@ -176,7 +177,7 @@ pub(crate) fn step_marks(
                 .and_then(Value::as_f64)
         })
         .unwrap_or(1.0) as i64;
-    if steps <= 2 || steps - 2 > crate::bind::feed::MAX_FACTORY_ITEMS as i64 {
+    if steps <= 2 || (steps - 2) as u64 > budget as u64 {
         return None;
     }
     let current = number("#slider_value").unwrap_or(0.0) as i64;
@@ -243,20 +244,27 @@ mod tests {
         assert!((value - 0.75).abs() < 1e-6);
         assert!((meta.stepped(0.5, 1).0 - 0.49).abs() < 1e-9);
     }
+
+    // Every inner step is marked past 4,096; a count over the budget allocates nothing.
     #[test]
-    fn review_step_mark_factory_checks_the_budget_before_building_items() {
-        let control = ResolvedControl {
+    fn step_marks_are_bounded_only_by_the_node_budget() {
+        let control = |steps: i64| ResolvedControl {
             name: "slider".into(),
             control_type: Some("slider".into()),
             base: None,
             unresolved_base: None,
-            properties: [("slider_steps".into(), serde_json::json!(5000))]
+            properties: [("slider_steps".into(), serde_json::json!(steps))]
                 .into_iter()
                 .collect::<BTreeMap<_, _>>()
                 .into(),
             children: Vec::new(),
             factory: Some(crate::tree::Factory::default()),
         };
-        assert!(step_marks(&control, &BTreeMap::new()).is_none());
+        let marks = |steps, budget| {
+            step_marks(&control(steps), &BTreeMap::new(), budget).map(|marks| marks.len())
+        };
+        assert_eq!(marks(4_202, 4_200), Some(4_200));
+        assert_eq!(marks(4_202, 4_199), None);
+        assert_eq!(marks(i64::MAX, crate::resolve::MAX_NODES), None);
     }
 }
