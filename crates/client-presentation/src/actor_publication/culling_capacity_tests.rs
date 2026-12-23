@@ -292,10 +292,19 @@ fn input() -> ActorFrameInput {
     }
 }
 
+#[path = "equipped_occlusion_tests.rs"]
+mod equipped_occlusion;
+
 #[derive(Default)]
 struct Caches {
     coverage: Vec<u64>,
     occluded: bool,
+    /// Opaque cells the production occlusion proof tests bounds against.
+    wall: Option<fn([i32; 3]) -> bool>,
+    equipment: Option<EquipmentRuntime>,
+    cape_reach: f32,
+    remote_hats: Vec<RemoteHat>,
+    remote_emotes: Vec<RemoteEmote>,
     poses: PoseConversions,
     java_poses: java::PoseScratch,
     native_pose: hand::NativePoseCache,
@@ -331,9 +340,14 @@ impl Caches {
         self.poses.begin_frame();
         self.skin_rigs.begin_frame();
         let mut geometries = Vec::new();
+        let input = ActorFrameInput {
+            remote_hats: self.remote_hats.clone(),
+            remote_emotes: self.remote_emotes.clone(),
+            ..input()
+        };
         let sampled = bodies::sample(
             Some(stream),
-            &input(),
+            &input,
             (
                 bodies::PoseView {
                     partial_tick: alpha,
@@ -353,10 +367,21 @@ impl Caches {
                 java_poses: &mut self.java_poses,
                 native_pose: &mut self.native_pose,
                 skin_rigs: &mut self.skin_rigs,
-                equipment: None,
+                equipment: self.equipment.as_mut(),
+                cape_reach: self.cape_reach,
                 scratch: &mut self.scratch,
             },
-            |_, _, _, _| self.occluded,
+            |_, view, low, high| {
+                self.occluded
+                    || self.wall.is_some_and(|wall| {
+                        meshing::occlusion::OcclusionBudget::default().hides_box(
+                            view.camera_position.to_array(),
+                            low,
+                            high,
+                            |cell, _| wall(cell),
+                        )
+                    })
+            },
             &mut geometries,
         );
         (sampled, geometries)

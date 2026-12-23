@@ -321,6 +321,7 @@ impl EquipmentRuntime {
     pub fn set_pack_layer(&mut self, layer: Option<PackEquipmentLayer>) {
         self.clear_shield_patterns();
         self.trims.clear();
+        self.worn_reaches.clear();
         // Startup texture meshes also depend on the replaced artwork layer.
         self.java_rasters.clear();
         self.free_meshes

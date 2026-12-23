@@ -30,6 +30,23 @@ pub(super) fn rest_bone(pivot: [f32; 3]) -> RenderBoneTransform {
     }
 }
 
+/// Java's third-person placement of `item` on the arm bone, before the owner's held item scale.
+pub(super) fn third_person_display(item: &WornItem, block: bool, grip: JavaGrip) -> ItemDisplay {
+    let kind = if block {
+        JavaHeldItem::Block
+    } else if &*item.identifier == BOW {
+        JavaHeldItem::Bow
+    } else if item.grip.upright() == Some(true) {
+        JavaHeldItem::Tool {
+            rotate_around: item.grip.mirrored_art(),
+            blocking: grip.blocking && is_java_sword(&item.identifier),
+        }
+    } else {
+        JavaHeldItem::Flat
+    };
+    ItemDisplay::from_matrix(java::third_person_item(kind, mesh_kind(block)))
+}
+
 impl EquipmentRuntime {
     /// The main-hand item in Java's third-person grip on the right arm; `false` when the body
     /// lacks the arm or the item has no drawable mesh.
@@ -61,21 +78,8 @@ impl EquipmentRuntime {
         }) else {
             return false;
         };
-        let grip_kind = if block {
-            JavaHeldItem::Block
-        } else if &*item.identifier == BOW {
-            JavaHeldItem::Bow
-        } else if item.grip.upright() == Some(true) {
-            JavaHeldItem::Tool {
-                rotate_around: item.grip.mirrored_art(),
-                blocking: grip.blocking && is_java_sword(&item.identifier),
-            }
-        } else {
-            JavaHeldItem::Flat
-        };
         // The arm frame, not the hand bone, which vanilla animations still turn.
-        let mut display =
-            ItemDisplay::from_matrix(java::third_person_item(grip_kind, mesh_kind(block)));
+        let mut display = third_person_display(item, block, grip);
         display.scale *= scale;
         let (Some(previous), Some(current)) = (
             attach_to_bone(*previous, display),

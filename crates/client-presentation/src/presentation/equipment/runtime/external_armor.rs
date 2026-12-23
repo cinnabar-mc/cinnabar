@@ -37,6 +37,11 @@ impl ExternalArmor {
         }
     }
 
+    /// The startup items whose variants can supply this external model.
+    pub(super) fn items(&self, identifier: &str) -> &[Box<str>] {
+        self.items.get(identifier).map_or(&[], AsRef::as_ref)
+    }
+
     /// Whether startup armor definitions recognize this external model family.
     pub(super) fn contains(&self, identifier: &str) -> bool {
         self.items.contains_key(identifier)

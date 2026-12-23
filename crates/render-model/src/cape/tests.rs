@@ -459,3 +459,33 @@ fn prepared_cape_indices_decline_a_different_cape_with_the_same_bone_count() {
     let other = super::CapeRig::new(cape.geometry.clone(), &different);
     assert!(bound.cape_for(&other).is_none());
 }
+
+/// Terrain hides a player by this reach, so no swing or body pose may draw past it.
+#[test]
+fn cape_reach_holds_every_swing_from_the_shoulder() {
+    use glam::{Quat, Vec3};
+    let cape = fixture_cape();
+    let names: Vec<Box<str>> = ["body", "cape"].map(Into::into).into();
+    let rest = fixture_poses(0.0, 0.0);
+    let mut farthest = 0.0_f32;
+    for tilt in [-1.5, 0.0, 0.45, 1.5] {
+        for flap in [-1.5, 0.0, 0.7, 1.5] {
+            let body = fixture_poses(tilt, flap);
+            let poses = retarget(&cape, &names, &rest, &body);
+            let shoulder = Vec3::from_slice(&body[0].translation_scale[..3]);
+            for vertex in cape.geometry.vertices.iter() {
+                let bone = vertex.bone_index as usize;
+                let pivot = Vec3::from_array(cape.geometry.bone_pivots[bone]);
+                let point = Vec3::from_slice(&poses[bone].translation_scale[..3])
+                    + Quat::from_array(poses[bone].rotation)
+                        * (Vec3::from_array(vertex.position) - pivot);
+                farthest = farthest.max(point.distance(shoulder));
+            }
+        }
+    }
+    assert!(farthest <= cape.reach() + 1e-4);
+    assert!(
+        cape.reach() < farthest + 0.5,
+        "the bound stays close to the cape"
+    );
+}

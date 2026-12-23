@@ -474,6 +474,9 @@ fn worn_elytra_receives_the_attachable_render_delta() {
     }
 }
 
+#[path = "worn_texture_tests/reach_tests.rs"]
+mod reach_tests;
+
 #[path = "worn_texture_tests/review_tests.rs"]
 mod review_tests;
 
