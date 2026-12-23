@@ -488,13 +488,13 @@ impl MeasureCache {
             // everywhere; the animator's timelines then put every animation back where it was.
             self.drop_logged();
             dirty.extend(self.geometry.release());
-            self.placements.programs.clear();
         } else {
             self.geometry.forget(&dirty);
-            self.placements
-                .programs
-                .retain(|trail, _| trail.last().is_none_or(|control| !dirty.contains(control)));
         }
+        // The next layout may splice any other control, which would not note its animation again.
+        self.placements
+            .programs
+            .retain(|trail, _| trail.last().is_none_or(|control| !dirty.contains(control)));
         self.unmeasure(&dirty);
         self.targets.retain(|key, _| !dirty.contains(&key.0));
         self.styles.retain(|key, _| !dirty.contains(key));

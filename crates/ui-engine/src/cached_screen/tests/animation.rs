@@ -17,7 +17,24 @@ struct Fixture {
 impl Fixture {
     /// The box, 10 px square as authored, animates as `grow` says. With `fitting`, a scroll view
     /// whose content fits hides its bar beside it, so no layout can reuse the last one's.
-    fn new(mut grow: Value, fitting: bool) -> Self {
+    fn new(grow: Value, fitting: bool) -> Self {
+        let view = || {
+            json!({"view":{"type":"scroll_view","size":[40,40],
+            "scroll_view_port":"port","scroll_content":"content","scrollbar_track":"track",
+            "scrollbar_box":"thumb","scroll_box_and_track_panel":"bars","controls":[
+                {"port":{"type":"panel","size":[30,40],"controls":[
+                    {"content":{"type":"label","text":"fits","size":[10,8]}}]}},
+                {"bars":{"type":"panel","size":[4,40],"controls":[
+                    {"track":{"type":"scroll_track","size":[4,40],"controls":[
+                        {"thumb":{"type":"scrollbar_box","size":[4,10],"draggable":"vertical"}}
+                    ]}}]}}
+            ]}})
+        };
+        Self::beside(grow, fitting.then(view))
+    }
+
+    /// The box animating as `grow` says, with `beside` as another child of the root.
+    fn beside(mut grow: Value, beside: Option<Value>) -> Self {
         grow["anim_type"] = json!("size");
         let bound = |name: &str, target: &str| json!([{"binding_name":name,"binding_name_override":target}]);
         let boxed = json!({"type":"panel","size":[10,10],"anims":["@fixture.grow"],"controls":[
@@ -29,22 +46,13 @@ impl Fixture {
                 "controls":[{"boxed":boxed}]}},
             {"after":{"type":"label","text":"after","size":[10,8]}}
         ]}})];
-        if fitting {
-            controls.push(json!({"view":{"type":"scroll_view","size":[40,40],
-            "scroll_view_port":"port","scroll_content":"content","scrollbar_track":"track",
-            "scrollbar_box":"thumb","scroll_box_and_track_panel":"bars","controls":[
-                {"port":{"type":"panel","size":[30,40],"controls":[
-                    {"content":{"type":"label","text":"fits","size":[10,8]}}]}},
-                {"bars":{"type":"panel","size":[4,40],"controls":[
-                    {"track":{"type":"scroll_track","size":[4,40],"controls":[
-                        {"thumb":{"type":"scrollbar_box","size":[4,10],"draggable":"vertical"}}
-                    ]}}]}}
-            ]}}));
-        }
+        controls.extend(beside);
         let mut catalog = Catalog::default();
         catalog.overlay_text(
             "ui/fixture.json",
             &json!({"namespace":"fixture","grow":grow,
+                "delay":{"anim_type":"wait","duration":1,"next":"@fixture.widen"},
+                "widen":{"anim_type":"size","from":[10,10],"to":[10,30],"duration":1},
                 "root":{"type":"panel","size":[100,100],"controls":controls}})
             .to_string(),
         );
@@ -155,4 +163,30 @@ fn a_hidden_size_animation_starts_over_when_its_parent_shows_again() {
     fixture.shown = true;
     assert_eq!(fixture.frame(2.0).1, 10.0);
     assert_eq!(fixture.frame(2.5).1, 20.0);
+}
+
+/// A data update returning one running animation to its authored size must keep another's, whose
+/// untouched control the next layout splices rather than places.
+#[test]
+fn a_data_update_to_one_animation_keeps_another_waiting_to_start() {
+    let grow = json!({"from":[10,10],"to":[10,30],"duration":2});
+    let delayed = json!({"delayed":{"type":"stack_panel","size":[40,"100%c"],
+    "anchor_from":"top_right","anchor_to":"top_right","controls":[
+        {"spacer":{"type":"panel","size":[10,10],"anims":["@fixture.delay"]}},
+        {"later":{"type":"label","text":"later","size":[10,8]}}
+    ]}});
+    let mut fixture = Fixture::beside(grow, Some(delayed));
+    for (now, text, after, later) in [
+        (0.0, "first", 10.0, 10.0),
+        (0.25, "first", 12.5, 10.0),
+        (0.5, "second", 15.0, 10.0),
+        (1.0, "second", 20.0, 10.0),
+        (1.5, "second", 25.0, 20.0),
+        (2.0, "second", 30.0, 30.0),
+    ] {
+        fixture.text = text;
+        let (nodes, y) = fixture.frame(now);
+        let sibling = nodes.iter().find(|node| node.name == "later").unwrap();
+        assert_eq!((y, sibling.dest.y), (after, later), "at {now}");
+    }
 }
