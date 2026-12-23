@@ -1503,6 +1503,8 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   Resource-pack UI documents keep the lowest file's namespace, ignore `null` members, run
   `modifications` deepest control first after the file merges, and rank UV-mapped textures by
   pack layer. A retail comparison of the same multi-pack stack remains unverified.
+  Child control keys expand every `$var` from the enclosing scope before the name and `@base`
+  split; a retail comparison of such keys remains unverified.
   Rounded JSON-UI chrome supports bounded analytic box shadows with cached geometry;
   full menu visual and hardware frame-work acceptance remains open.
   Aseprite flip-books rescale `uv_size` by the sheet's real size over its `meta.size`;
