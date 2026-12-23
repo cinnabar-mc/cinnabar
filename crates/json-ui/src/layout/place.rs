@@ -312,6 +312,7 @@ pub(super) fn control_anims(
         node.duration *= wait_scale;
     }
     let anchor = anchor_to(control);
+    let waits = graph.nodes.iter().any(|node| node.wait_until_rendered);
     Some(Arc::new(ControlAnims {
         key: key.to_owned(),
         graph,
@@ -334,6 +335,10 @@ pub(super) fn control_anims(
             .filter(|name| !name.is_empty())
             .map(str::to_owned),
         has_sprite: control.control_type.as_deref() == Some("image"),
+        render_texture: waits
+            .then(|| crate::emit::sprite_texture(control))
+            .flatten()
+            .map(str::to_owned),
         layout_authoritative,
     }))
 }

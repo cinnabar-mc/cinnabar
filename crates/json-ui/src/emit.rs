@@ -338,19 +338,13 @@ fn draws_for(node: &LaidOut, env: &LayoutEnv) -> Vec<(Rect, Draw)> {
             .is_none_or(|anim| anim.clip_direction.is_none())
     });
     match control.control_type.as_deref() {
-        Some("image") => match control.properties.get("texture").and_then(Value::as_str) {
+        Some("image") => match (sprite_texture(control), control.properties.get("texture")) {
+            (Some(path), _) => sprite_draws(control, rect, path, clip_ratio, env),
             // An empty texture (an unset binding) draws nothing, as in vanilla.
-            Some("") => Vec::new(),
-            Some(path) => sprite_draws(control, rect, path, clip_ratio, env),
-            None => solid_or_empty(control, rect),
+            (None, Some(Value::String(_))) => Vec::new(),
+            (None, _) => solid_or_empty(control, rect),
         },
-        // An `image_cycler` shows its first `images` entry until it cycles.
-        Some("image_cycler") => control
-            .properties
-            .get("images")
-            .and_then(Value::as_array)
-            .and_then(|images| images.first()?.get("texture_path")?.as_str())
-            .filter(|path| !path.is_empty())
+        Some("image_cycler") => sprite_texture(control)
             .map(|path| sprite_draws(control, rect, path, clip_ratio, env))
             .unwrap_or_default(),
         _ if crate::label::is_label(control) => vec![(rect, text_draw(control, node.enabled))],
@@ -359,6 +353,23 @@ fn draws_for(node: &LaidOut, env: &LayoutEnv) -> Vec<(Rect, Draw)> {
             .unwrap_or_default(),
         _ => Vec::new(),
     }
+}
+
+/// The texture path `control` draws as a sprite, if any.
+pub(crate) fn sprite_texture(control: &ResolvedControl) -> Option<&str> {
+    let properties = &control.properties;
+    let path = match control.control_type.as_deref()? {
+        "image" => properties.get("texture")?.as_str(),
+        // An `image_cycler` shows its first `images` entry until it cycles.
+        "image_cycler" => properties
+            .get("images")?
+            .as_array()?
+            .first()?
+            .get("texture_path")?
+            .as_str(),
+        _ => None,
+    };
+    path.filter(|path| !path.is_empty())
 }
 
 fn sprite_draws(

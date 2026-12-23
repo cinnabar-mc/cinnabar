@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use super::def::{AnimKind, AnimNode};
 use super::paint::ControlAnims;
+use crate::sidecar::TextureSource;
 
 /// Floor under a duration when normalizing elapsed time.
 const MIN_DURATION: f32 = 0.01;
@@ -175,16 +176,35 @@ impl Animator {
         }
     }
 
-    /// The values `anims` writes at `now`, ticking its component once per clock value.
+    /// The values `anims` writes at `now`, ticking its component once per clock value. Its
+    /// texture counts as loaded.
     pub fn sample(
         &mut self,
         anims: &Arc<ControlAnims>,
         now: f64,
         clocks: Option<&BTreeMap<String, f64>>,
     ) -> Written {
+        self.sample_loaded(anims, now, clocks, None)
+    }
+
+    /// [`Self::sample`], holding render-waiting nodes while `textures` still loads their image.
+    pub(super) fn sample_loaded(
+        &mut self,
+        anims: &Arc<ControlAnims>,
+        now: f64,
+        clocks: Option<&BTreeMap<String, f64>>,
+        textures: Option<&dyn TextureSource>,
+    ) -> Written {
         if !anims.graph.valid() {
             return Written::default();
         }
+        let loaded = || {
+            anims
+                .render_texture
+                .as_deref()
+                .zip(textures)
+                .is_none_or(|(path, source)| !source.loading(path))
+        };
         let born = anims
             .clock
             .as_ref()
@@ -199,7 +219,12 @@ impl Animator {
             if !Arc::ptr_eq(&component.anims, anims) {
                 component.anims = Arc::clone(anims);
             }
-            let written = component.sample(now, &mut self.events, &mut self.destroyed);
+            component.sample(now, &mut self.events, &mut self.destroyed);
+            if !component.rendered && loaded() {
+                component.render();
+                component.tick(0.0, &mut self.events, &mut self.destroyed);
+            }
+            let written = component.written;
             let playing = component.playing();
             note_sample(
                 &mut self.recording,
@@ -213,14 +238,16 @@ impl Animator {
         for event in &self.fired {
             component.fire(event);
         }
-        // Waiting nodes start at their first paint; other nodes may fast-forward.
+        // Waiting nodes start at their first loaded paint; other nodes may fast-forward.
         if !anims.disable_fast_forward
             && let Some(born) = born
             && now > born
         {
             component.tick((now - born) as f32, &mut self.events, &mut self.destroyed);
         }
-        component.render();
+        if loaded() {
+            component.render();
+        }
         component.tick(0.0, &mut self.events, &mut self.destroyed);
         let written = component.sample(now, &mut self.events, &mut self.destroyed);
         let playing = component.playing();
@@ -308,8 +335,8 @@ impl Animator {
     }
 
     /// Whether a paint recorded as `record` would draw exactly as it did: every component it
-    /// drew still exists and is settled, every component it only ticked still exists, and every
-    /// root it found destroyed still is.
+    /// drew still exists and is settled, every component it only ticked still exists and waits for
+    /// no texture, and every root it found destroyed still is.
     pub fn can_replay(&self, record: &AnimationRecord) -> bool {
         !record.playing
             && record.sampled.iter().all(|key| {
@@ -320,7 +347,7 @@ impl Animator {
             && record
                 .ticked
                 .iter()
-                .all(|key| self.components.contains_key(key))
+                .all(|key| self.components.get(key).is_some_and(|c| !c.held()))
             && record
                 .met
                 .iter()
@@ -432,16 +459,26 @@ impl Component {
         self.written
     }
 
-    /// Whether an active instance still advances with time.
-    fn playing(&self) -> bool {
+    /// Whether an active instance is in `state`.
+    fn any_active(&self, state: State) -> bool {
         !self.destroyed
             && self
                 .active
                 .iter()
-                .any(|&index| self.instances[index].state == State::Playing)
+                .any(|&index| self.instances[index].state == state)
     }
 
-    /// Resources are ready at the first paint.
+    /// Whether an active instance waits for its texture, which only a paint can observe.
+    fn held(&self) -> bool {
+        self.any_active(State::WaitRender)
+    }
+
+    /// Whether an active instance advances with time, or will once its texture loads.
+    fn playing(&self) -> bool {
+        self.any_active(State::Playing) || self.held()
+    }
+
+    /// The control painted with its texture loaded, so waiting instances start.
     fn render(&mut self) {
         self.rendered = true;
         for instance in &mut self.instances {
@@ -710,6 +747,7 @@ mod tests {
             disable_fast_forward: false,
             reset_name: None,
             has_sprite: false,
+            render_texture: None,
             layout_authoritative: true,
         });
         assert_eq!(anim.entrance_property(), Some("offset"));
