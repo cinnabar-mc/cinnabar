@@ -180,10 +180,10 @@ pub(super) fn observe(
     runtime: &mut UiPresentationRuntime,
     sheets: Option<&Arc<SessionGlyphSheets>>,
 ) -> bool {
-    let session = runtime.texture_session;
+    let session = runtime.images.texture_session;
     let sheets = match sheets {
         Some(pending) if !pending.is_ready() => {
-            let installed = &runtime.session_glyphs;
+            let installed = &runtime.images.session_glyphs;
             if installed.source.is_some() && installed.session == session {
                 return false;
             }
@@ -191,8 +191,8 @@ pub(super) fn observe(
         }
         sheets => sheets,
     };
-    runtime.session_glyphs.session = session;
-    let unchanged = match (&runtime.session_glyphs.source, sheets) {
+    runtime.images.session_glyphs.session = session;
+    let unchanged = match (&runtime.images.session_glyphs.source, sheets) {
         (Some(current), Some(next)) => Arc::ptr_eq(current, next),
         (None, None) => true,
         _ => false,
@@ -204,21 +204,22 @@ pub(super) fn observe(
         .and_then(|sheets| sheets.prepared.get())
         .map(|prepared| prepared.pages.clone())
         .unwrap_or_default();
-    runtime.session_glyphs = SessionGlyphPages {
+    runtime.images.session_glyphs = SessionGlyphPages {
         source: sheets.cloned(),
         session,
         pages,
     };
-    runtime.font = font(runtime);
-    runtime.nametag_atlas.reset();
+    runtime.text.font = font(runtime);
+    runtime.nametags.nametag_atlas.reset();
     dynamic_textures::rebuild(runtime);
     true
 }
 
 /// Reconstructs current server fonts and the private alias without moving atlas ownership.
 pub(super) fn font(runtime: &UiPresentationRuntime) -> Arc<assets::RuntimeFontCatalog> {
-    let first_page = runtime.textures.dynamic_start() + FIRST_GLYPH_PAGE;
+    let first_page = runtime.images.textures.dynamic_start() + FIRST_GLYPH_PAGE;
     let source = runtime
+        .images
         .session_glyphs
         .source
         .as_ref()
@@ -234,22 +235,25 @@ pub(super) fn font(runtime: &UiPresentationRuntime) -> Arc<assets::RuntimeFontCa
             .collect::<Vec<_>>()
     };
     let font = source.map_or_else(
-        || runtime.base_font.clone(),
+        || runtime.text.base_font.clone(),
         |source| {
             let mut glyphs = shifted(&source.glyphs);
-            let default = runtime.base_font.with_glyphs(&glyphs, |_| true);
+            let default = runtime.text.base_font.with_glyphs(&glyphs, |_| true);
             let mut named: BTreeMap<_, _> = source
                 .named
                 .iter()
                 .map(|(name, glyphs)| {
                     (
                         name.clone(),
-                        runtime.base_font.with_glyphs(&shifted(glyphs), |_| true),
+                        runtime
+                            .text
+                            .base_font
+                            .with_glyphs(&shifted(glyphs), |_| true),
                     )
                 })
                 .collect();
             // Immutable carrier aliases keep their own pages across server glyph updates.
-            named.extend(runtime.base_font.named_fonts().clone());
+            named.extend(runtime.text.base_font.named_fonts().clone());
             // Bitmap holes fall through. An outline font may intentionally provide only spacing.
             glyphs.retain_mut(|glyph| {
                 let ch = glyph.metrics.codepoint;
@@ -264,6 +268,7 @@ pub(super) fn font(runtime: &UiPresentationRuntime) -> Arc<assets::RuntimeFontCa
             });
             let sheets = Arc::new(
                 runtime
+                    .text
                     .base_font
                     .subset(|_| false)
                     .with_glyphs(&glyphs, |_| true),
@@ -276,7 +281,7 @@ pub(super) fn font(runtime: &UiPresentationRuntime) -> Arc<assets::RuntimeFontCa
             Arc::new(default.with_named_fonts(named))
         },
     );
-    if let Some(private) = &runtime.mod_panel_font {
+    if let Some(private) = &runtime.text.mod_panel_font {
         let mut named = font.named_fonts().clone();
         named.insert(ui::mod_panel::FONT_NAME.into(), private.alias.clone());
         Arc::new((*font).clone().with_named_fonts(named))

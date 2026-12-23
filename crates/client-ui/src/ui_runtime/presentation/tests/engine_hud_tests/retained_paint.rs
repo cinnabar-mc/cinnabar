@@ -55,7 +55,7 @@ impl Fixture {
             1.0,
         );
         let after = self.presentation.hud_paints();
-        self.full.last_frame = None;
+        self.full.publication.last_frame = None;
         self.full.forget_hud_paints();
         let expected = build_at(
             &self.player,

@@ -120,7 +120,7 @@ fn cutout_world_model_slots_preserve_original_texels_and_rotated_uvs() {
     })
     .unwrap();
     assert_eq!(side, (assets::TILE_SIZE * 2) as usize);
-    let mut presentation = presentation(&entities, base.icon_catalog.as_deref().unwrap());
+    let mut presentation = presentation(&entities, base.images.icon_catalog.as_deref().unwrap());
     presentation.set_gui_models(&world, &entities).unwrap();
     let icon = presentation.item_icon(ITEM, 0).unwrap();
     let actual = &presentation.gui_models.sources.models[&icon_key(icon)];
@@ -129,7 +129,7 @@ fn cutout_world_model_slots_preserve_original_texels_and_rotated_uvs() {
         [source.uv[2] - source.uv[0], source.uv[3] - source.uv[1]],
         [side as u16; 2]
     );
-    let page = &presentation.textures.pages()[usize::from(source.page)];
+    let page = &presentation.images.textures.pages()[usize::from(source.page)];
     for y in 0..side {
         let target = ((usize::from(source.uv[1]) + y) * page.dimensions()[0] as usize
             + usize::from(source.uv[0]))
@@ -139,7 +139,7 @@ fn cutout_world_model_slots_preserve_original_texels_and_rotated_uvs() {
             &tile[y * side * 4..(y + 1) * side * 4]
         );
     }
-    let first = (presentation.textures.dynamic_start() + MODEL_PAGE) as u16;
+    let first = (presentation.images.textures.dynamic_start() + MODEL_PAGE) as u16;
     let mut expected_atlas = atlas::Atlas::new(first, MODEL_PAGES);
     let expected =
         block_models::mesh(&world, VISUAL, &mut expected_atlas, Default::default()).unwrap();
@@ -168,7 +168,8 @@ fn world_models_keep_unshaded_thumbnails_when_face_dimming_is_disabled() {
         assets::MATERIAL_FLAG_DISABLE_AO | assets::MATERIAL_FLAG_DISABLE_FACE_DIMMING,
     ] {
         let world = world(&entities, assets::MATERIAL_FLAG_ALPHA_CUTOUT | flags);
-        let mut presentation = presentation(&entities, base.icon_catalog.as_deref().unwrap());
+        let mut presentation =
+            presentation(&entities, base.images.icon_catalog.as_deref().unwrap());
         presentation.set_gui_models(&world, &entities).unwrap();
         let icon = presentation
             .item_icon(ITEM, 0)
@@ -189,7 +190,7 @@ fn world_models_keep_unshaded_thumbnails_when_face_dimming_is_disabled() {
 fn gui_thumbnails_keep_their_artwork_when_only_world_tiles_fit() {
     let (base, entities) = cubes::catalog_for_visual(ITEM, 255, 255, VISUAL);
     let world = world(&entities, assets::MATERIAL_FLAG_ALPHA_CUTOUT);
-    let original = base.icon_catalog.as_deref().unwrap();
+    let original = base.images.icon_catalog.as_deref().unwrap();
     let models: Vec<_> = original
         .entries()
         .iter()

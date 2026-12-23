@@ -217,7 +217,7 @@ impl UiPresentationRuntime {
             layers.pages.clear();
             layers.icons.clear();
             let available = (render_model::MAX_UI_TEXTURE_LAYERS as usize).saturating_sub(
-                self.textures.dynamic_start() + render_model::UI_SELECTED_MODEL_PAGE_OFFSET,
+                self.images.textures.dynamic_start() + render_model::UI_SELECTED_MODEL_PAGE_OFFSET,
             );
             let selected = layers
                 .selected
@@ -234,7 +234,7 @@ impl UiPresentationRuntime {
                     layers.icons.insert(
                         texture.source,
                         IconRef {
-                            page: (self.textures.dynamic_start()
+                            page: (self.images.textures.dynamic_start()
                                 + render_model::UI_SELECTED_MODEL_PAGE_OFFSET
                                 + layers.pages.len()) as u16,
                             uv: [0, 0, texture.width, texture.height],
@@ -286,9 +286,11 @@ impl UiPresentationRuntime {
         if changed {
             self.rebuild_dynamic_textures();
             let layers = &mut self.gui_models.player_layers;
-            let first = self.textures.dynamic_start() + render_model::UI_SELECTED_MODEL_PAGE_OFFSET;
+            let first =
+                self.images.textures.dynamic_start() + render_model::UI_SELECTED_MODEL_PAGE_OFFSET;
             let admitted = layers.pages.iter().enumerate().all(|(index, page)| {
-                self.textures
+                self.images
+                    .textures
                     .pages()
                     .get(first + index)
                     .is_some_and(|placed| placed == page)

@@ -244,6 +244,7 @@ fn measured_home_heading_never_moves_successful_featured_hits_below_the_viewport
             )
             .unwrap();
         let hits = presentation
+            .menu
             .menu_hit_targets
             .iter()
             .filter(|(action, _)| matches!(action, MenuAction::PlayFeatured(_)))

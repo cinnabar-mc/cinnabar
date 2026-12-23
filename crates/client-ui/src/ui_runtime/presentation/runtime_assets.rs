@@ -41,9 +41,9 @@ impl UiPresentationRuntime {
             )
         } else {
             (
-                self.player_preview_view,
-                self.player_preview_bob,
-                self.player_preview_gear.clone(),
+                self.preview.player_preview_view,
+                self.preview.player_preview_bob,
+                self.preview.player_preview_gear.clone(),
             )
         };
         let raster = if self.gui_models.enabled {
@@ -51,14 +51,14 @@ impl UiPresentationRuntime {
         } else {
             raster
         };
-        self.player_preview_pose = Some(pose);
-        if self.player_preview_source_hash == Some(source_hash)
-            && self.player_preview_raster_pose == Some(raster)
-            && self.player_preview_drawn.as_ref() == Some(&drawn)
+        self.preview.player_preview_pose = Some(pose);
+        if self.preview.player_preview_source_hash == Some(source_hash)
+            && self.preview.player_preview_raster_pose == Some(raster)
+            && self.preview.player_preview_drawn.as_ref() == Some(&drawn)
         {
             return;
         }
-        self.player_preview_pixels = Some(player_preview::PlayerPreviewRasters {
+        self.preview.player_preview_pixels = Some(player_preview::PlayerPreviewRasters {
             preview: if self.gui_models.enabled {
                 // The retained reference supplies the JSON-UI model's virtual coordinate basis.
                 // No thumbnail is drawn: apply_gui_models replaces it with destination geometry.
@@ -67,7 +67,7 @@ impl UiPresentationRuntime {
                     (player_preview::PREVIEW_WIDTH * player_preview::PREVIEW_HEIGHT * 4) as usize
                 ]
             } else {
-                match self.menu_preview_model.vertices.as_deref() {
+                match self.preview.menu_preview_model.vertices.as_deref() {
                     Some(body) => player_preview::render_body_with_cape(
                         body,
                         skin,
@@ -75,7 +75,7 @@ impl UiPresentationRuntime {
                         drawn.0,
                         drawn.1,
                         &drawn.2,
-                        self.menu_preview_model.cape.as_ref(),
+                        self.preview.menu_preview_model.cape.as_ref(),
                     ),
                     None => player_preview::render(skin, raster, drawn.0, drawn.1, &drawn.2),
                 }
@@ -83,19 +83,19 @@ impl UiPresentationRuntime {
             left_hand: player_preview::render_hand(skin, raster, true),
             right_hand: player_preview::render_hand(skin, raster, false),
         });
-        self.player_preview_drawn = Some(drawn);
-        self.player_preview_source_hash = Some(source_hash);
-        self.player_preview_raster_pose = Some(raster);
-        self.preview_dirty = true;
+        self.preview.player_preview_drawn = Some(drawn);
+        self.preview.player_preview_source_hash = Some(source_hash);
+        self.preview.player_preview_raster_pose = Some(raster);
+        self.preview.preview_dirty = true;
         self.rebuild_dynamic_textures();
     }
 
     pub const fn player_preview_icon(&self) -> Option<IconRef> {
-        self.player_preview_icon
+        self.preview.player_preview_icon
     }
 
     pub const fn player_hand_icons(&self) -> (Option<IconRef>, Option<IconRef>) {
-        (self.left_hand_icon, self.right_hand_icon)
+        (self.hands.left_hand_icon, self.hands.right_hand_icon)
     }
 
     /// Rebuilds pages after their retained artwork or raster sources change.
@@ -109,7 +109,7 @@ impl UiPresentationRuntime {
         let set = menu_artwork::ArtworkSet {
             paths,
             cosmetics: menu_artwork::cosmetic_requests::requested(
-                &self.menu_preview_model.cosmetics,
+                &self.preview.menu_preview_model.cosmetics,
                 &[],
                 false,
             ),
@@ -121,14 +121,15 @@ impl UiPresentationRuntime {
     /// Requests a changed artwork set and installs completed pages.
     pub(super) fn sync_artwork_set(&mut self, mut set: menu_artwork::ArtworkSet) {
         set.logo = self
+            .menu
             .mod_menu_branding
             .as_ref()
             .and_then(|branding| branding.logo.clone());
-        if !set.same(&self.menu_artwork_set) {
-            self.menu_artwork_set = set.clone();
-            self.menu_artwork_loader.request(set);
+        if !set.same(&self.menu.menu_artwork_set) {
+            self.menu.menu_artwork_set = set.clone();
+            self.menu.menu_artwork_loader.request(set);
         }
-        if self.menu_artwork_loader.poll() {
+        if self.menu.menu_artwork_loader.poll() {
             self.rebuild_dynamic_textures();
         }
     }
@@ -136,11 +137,11 @@ impl UiPresentationRuntime {
     /// Installs the latest requested art set's complete atlas.
     #[cfg(any(test, feature = "test-support"))]
     pub fn finish_menu_artwork(&mut self) {
-        self.menu_artwork_loader.wait();
+        self.menu.menu_artwork_loader.wait();
         self.rebuild_dynamic_textures();
     }
 
     pub fn menu_artwork_icon(&self, path: &str) -> Option<IconRef> {
-        self.menu_artwork.refs.get(path).copied()
+        self.menu.menu_artwork.refs.get(path).copied()
     }
 }

@@ -36,7 +36,7 @@ fn checked_logo_and_heading_override_main_menu_and_reset_to_original_art() {
         [12, 4]
     );
     assert_eq!(presentation.mod_menu_title(), Some("LOCAL"));
-    let page = &presentation.textures.pages()[usize::from(overridden.page)];
+    let page = &presentation.images.textures.pages()[usize::from(overridden.page)];
     let first = ((usize::from(overridden.uv[1]) * page.dimensions()[0] as usize)
         + usize::from(overridden.uv[0]))
         * 4;
@@ -82,10 +82,10 @@ fn replacement_sources_supersede_pending_logo_and_preserve_native_aspect() {
     assert!(size[0] <= ui_engine::pages::WHOLE_ART_PAGE as u16);
     let ratio = f32::from(size[0]) / f32::from(size[1]);
     assert!((ratio - 2043.0 / 770.0).abs() < 0.005);
-    let old = presentation.textures.clone();
+    let old = presentation.images.textures.clone();
     presentation.set_mod_menu_branding(Some(prepare(&second, "SECOND")));
     assert!(
-        Arc::ptr_eq(&old, &presentation.textures),
+        Arc::ptr_eq(&old, &presentation.images.textures),
         "same source preserves resident pages"
     );
 }

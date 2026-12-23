@@ -24,7 +24,7 @@ pub fn cosmetic_particle_preview(
     let item = render_model::hats::fixture::sparkling_crown();
     let model = render_model::hats::rig(item);
     runtime.set_preview_cosmetics(&[item]);
-    runtime.player_preview_view = view;
+    runtime.preview.player_preview_view = view;
     let texture = &model.texture;
     let icon = IconRef {
         color_mask: None,
@@ -32,7 +32,11 @@ pub fn cosmetic_particle_preview(
         uv: [0, 0, texture.width as u16, texture.height as u16],
         glint: false,
     };
-    runtime.menu_artwork.refs.insert(item.texture_key(), icon);
+    runtime
+        .menu
+        .menu_artwork
+        .refs
+        .insert(item.texture_key(), icon);
     if view == player_preview::PreviewView::Hud {
         runtime.gui_models.live_player.hat_vertices.insert(
             item,
@@ -59,7 +63,7 @@ pub fn cosmetic_particle_preview(
         runtime.sync_cosmetic_previews(true);
         runtime.sync_player_particles(emitting);
     }
-    let view = runtime.player_preview_view;
+    let view = runtime.preview.player_preview_view;
     let mesh = runtime
         .project_gui_player_mesh(
             &runtime.gui_player_sources(view).unwrap(),
@@ -67,7 +71,7 @@ pub fn cosmetic_particle_preview(
             view,
         )
         .unwrap();
-    let first = runtime.textures.dynamic_start();
+    let first = runtime.images.textures.dynamic_start();
     let mut pages = vec![
         ((first + SKIN_PAGE) as u16, runtime.gui_models.skin.unwrap()),
         (

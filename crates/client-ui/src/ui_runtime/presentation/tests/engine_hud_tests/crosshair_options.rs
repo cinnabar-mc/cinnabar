@@ -44,6 +44,7 @@ fn crosshair_preferences_update_live_and_preserve_visibility_gates() {
                         presentation.set_chat_settings_snapshot((Arc::new(options.clone()), None));
                         build(&player, &mut presentation, &runtime, 0);
                         let crosshair = presentation
+                            .publication
                             .last_frame
                             .as_ref()
                             .unwrap()
@@ -132,17 +133,17 @@ fn pack_image_crosshair_obeys_camera_mode_and_hud_visibility() {
                     set(&mut options, "hide_hud", hidden);
                     presentation.set_chat_settings_snapshot((Arc::new(options.clone()), None));
                     let input = build(&player, &mut presentation, &runtime, 0);
-                    let shown =
-                        presentation
-                            .last_frame
-                            .as_ref()
-                            .unwrap()
-                            .nodes
-                            .iter()
-                            .any(|node| {
-                                matches!(node.visual(), ui::UiVisual::Sprite { uv, .. }
+                    let shown = presentation
+                        .publication
+                        .last_frame
+                        .as_ref()
+                        .unwrap()
+                        .nodes
+                        .iter()
+                        .any(|node| {
+                            matches!(node.visual(), ui::UiVisual::Sprite { uv, .. }
                             if uv[2] - uv[0] == 8 && uv[3] - uv[1] == 8)
-                            });
+                        });
                     assert_eq!(
                         shown,
                         (first_person || third_person)
@@ -190,6 +191,7 @@ fn legacy_hud_cursor_does_not_invert_the_crosshair_twice() {
         build(&player, &mut presentation, &runtime, 0);
         assert_eq!(
             presentation
+                .publication
                 .last_frame
                 .as_ref()
                 .unwrap()

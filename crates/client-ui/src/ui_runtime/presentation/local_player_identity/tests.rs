@@ -253,6 +253,7 @@ fn assert_painted_name(presentation: &UiPresentationRuntime, expected: &str) {
     let expected: [u8; 32] = Sha256::digest(expected.as_bytes()).into();
     let forged: [u8; 32] = Sha256::digest(b"UntrustedIdentity").into();
     let names: Vec<_> = presentation
+        .publication
         .last_frame
         .as_ref()
         .unwrap()

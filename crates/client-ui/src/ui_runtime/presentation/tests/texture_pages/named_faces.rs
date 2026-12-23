@@ -37,7 +37,7 @@ fn named_label_faces_draw_builtin_emoticons_like_the_default_font() {
             font_type: font_type.map(Into::into),
             ..Default::default()
         };
-        let font = Arc::clone(&presentation.font);
+        let font = Arc::clone(&presentation.text.font);
         let request = ui_engine::engine::text_paint::painted_label_request(
             metrics,
             &text,
@@ -48,7 +48,7 @@ fn named_label_faces_draw_builtin_emoticons_like_the_default_font() {
             json_ui::TextAlign::Left,
             metrics.scale.get() * ui::FONT_DESIGN_PIXEL_TEXELS as f32,
         );
-        let layout = presentation.layouts.layout(request).unwrap();
+        let layout = presentation.text.layouts.layout(request).unwrap();
         let glyph = &layout.glyphs()[0];
         assert_eq!(glyph.resolved_codepoint, emoticon, "{font_type:?}");
         assert_eq!(glyph.rendering, assets::FontRendering::Coverage);
@@ -150,25 +150,28 @@ fn startup_faces_draw_pack_sheet_glyphs_before_their_shipped_fallback() {
     ]));
     session_glyphs::observe(&mut presentation, Some(&sheets));
     let first_glyph_page =
-        presentation.textures.dynamic_start() + ui_engine::pages::FIRST_GLYPH_PAGE;
+        presentation.images.textures.dynamic_start() + ui_engine::pages::FIRST_GLYPH_PAGE;
     let (_, drawn) = presentation
+        .text
         .font
         .font_named("smooth")
         .glyph_source(icon)
         .unwrap();
     assert_eq!(usize::from(drawn.page), first_glyph_page);
     let (_, fallback_glyph) = presentation
+        .text
         .font
         .font_named("smooth")
         .glyph_source('中')
         .unwrap();
     let (_, mapped) = presentation
+        .text
         .font
         .font_named("smooth")
         .glyph_source('≥')
         .unwrap();
     assert_eq!(mapped.advance_64, symbol.metrics.advance_64);
-    let smooth = presentation.font.font_named("smooth");
+    let smooth = presentation.text.font.font_named("smooth");
     assert_eq!(
         smooth.glyph_source('\u{3000}').unwrap().1.advance_64,
         assets::texel_size_64(0, 1) as i16
@@ -178,7 +181,7 @@ fn startup_faces_draw_pack_sheet_glyphs_before_their_shipped_fallback() {
     assert_eq!(fallback_glyph.page, ideograph.metrics.page);
     assert_eq!(fallback_glyph.advance_64, ideograph.metrics.advance_64);
     assert_eq!(
-        presentation.font.glyph(icon).map(|glyph| glyph.page),
+        presentation.text.font.glyph(icon).map(|glyph| glyph.page),
         Some(drawn.page)
     );
 }
@@ -208,8 +211,9 @@ fn pack_font_named_noto_sans_is_not_shadowed_by_the_shipped_smooth_face() {
     ));
     session_glyphs::observe(&mut presentation, Some(&sheets));
     let first_glyph_page =
-        presentation.textures.dynamic_start() + ui_engine::pages::FIRST_GLYPH_PAGE;
+        presentation.images.textures.dynamic_start() + ui_engine::pages::FIRST_GLYPH_PAGE;
     let drawn = presentation
+        .text
         .font
         .font_named("Noto Sans")
         .glyph('A')

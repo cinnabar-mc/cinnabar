@@ -15,7 +15,7 @@ fn section_index(name: &str) -> u8 {
 
 fn presentation() -> (UiPresentationRuntime, u16) {
     let mut runtime = UiPresentationRuntime::new(fixture_font()).unwrap();
-    let page = runtime.textures.dynamic_start() as u16 + 1;
+    let page = runtime.images.textures.dynamic_start() as u16 + 1;
     runtime
         .enable_oreui_originals(oreui::test_support::settings_icon_images())
         .unwrap();

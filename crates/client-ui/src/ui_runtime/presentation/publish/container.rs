@@ -218,7 +218,7 @@ pub(super) fn ghost_icons(
     inventory_open: bool,
 ) -> WindowIcons {
     let mut window_icons = WindowIcons {
-        book_entries: std::mem::take(&mut presentation.hud_frame.window_icons.book_entries),
+        book_entries: std::mem::take(&mut presentation.hud.hud_frame.window_icons.book_entries),
         ..WindowIcons::default()
     };
     if inventory_open {

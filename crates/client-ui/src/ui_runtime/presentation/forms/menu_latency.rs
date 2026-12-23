@@ -89,6 +89,7 @@ impl Bench {
     fn hits(&self) -> Vec<MenuAction> {
         let mut actions: Vec<_> = self
             .presentation
+            .menu
             .menu_hit_targets
             .iter()
             .map(|(action, _)| *action)

@@ -32,13 +32,13 @@ impl Session {
         presentation.set_frame_reuse(FrameReuse::Skip);
         presentation.set_preview_cosmetics(&[]);
         // The fixture has neither a crosshair nor an inventory screen.
-        presentation.hud_frame.first_person = false;
-        presentation.hud_frame.engine_containers = false;
+        presentation.hud.hud_frame.first_person = false;
+        presentation.hud.hud_frame.engine_containers = false;
         let icons = assets::encode_icon_catalog([1; 32], &[], &[]).unwrap();
-        presentation.icon_catalog = Some(Arc::new(
+        presentation.images.icon_catalog = Some(Arc::new(
             assets::RuntimeIconCatalog::decode(&icons).unwrap(),
         ));
-        presentation.icon_refs = Some(Box::new([]));
+        presentation.images.icon_refs = Some(Box::new([]));
         let mut player = player_state::PlayerState::new(1);
         player
             .facts
@@ -127,7 +127,7 @@ impl Session {
 
     /// Checks `published` is what building the HUD from nothing draws now.
     fn assert_matches_full_build(&mut self, published: &UiRenderInput, what: &str) {
-        self.presentation.last_frame = None;
+        self.presentation.publication.last_frame = None;
         let full = self.render(false).expect("a changed frame builds");
         assert_eq!(published.models, full.models, "{what}: poses differ");
         assert!(*published == full, "{what}: the frame differs");
@@ -192,7 +192,7 @@ fn moving_a_drawn_doll_publishes_poses_without_building_the_hud() {
     let mut session = Session::new();
     let mut scene = UiRenderScene::default();
     let stats = UiRenderStats::default();
-    let mut previous = session.presentation.last_input.clone().unwrap();
+    let mut previous = session.presentation.publication.last_input.clone().unwrap();
     scene.publish(previous.clone(), &stats).unwrap();
     for round in 0..3 {
         for step in 0..3 {
@@ -242,7 +242,7 @@ fn doll_visibility_and_dressing_changes_build_the_hud() {
     let mut session = Session::new();
     for visible in [false, true] {
         session.shown = visible;
-        session.presentation.hud_frame.paper_doll_visible = visible;
+        session.presentation.hud.hud_frame.paper_doll_visible = visible;
         session.assert_builds(if visible { "appearing" } else { "disappearing" });
         assert_eq!(session.presentation.player_model_drawn(), visible);
     }
@@ -271,9 +271,9 @@ fn doll_visibility_and_dressing_changes_build_the_hud() {
             glint: false,
         },
     );
-    session.presentation.player_preview_gear.armor[0] = Some(armor.clone());
+    session.presentation.preview.player_preview_gear.armor[0] = Some(armor.clone());
     session.assert_builds("armor");
-    session.presentation.player_preview_gear.armor[0] = Some(PreviewTexture {
+    session.presentation.preview.player_preview_gear.armor[0] = Some(PreviewTexture {
         tint: Some([200, 40, 70]),
         ..armor
     });
@@ -290,7 +290,7 @@ fn doll_visibility_and_dressing_changes_build_the_hud() {
             0,
             super::super::super::held::HeldModel::ready(held_sprite()),
         );
-    session.presentation.player_preview_gear.hands[0] = Some(PreviewHandItem {
+    session.presentation.preview.player_preview_gear.hands[0] = Some(PreviewHandItem {
         shield_pattern: None,
         grip: None,
         glint: None,
@@ -300,7 +300,7 @@ fn doll_visibility_and_dressing_changes_build_the_hud() {
         charged_projectile: Default::default(),
     });
     session.assert_builds("a held item");
-    session.presentation.player_preview_gear.hands[0] = None;
+    session.presentation.preview.player_preview_gear.hands[0] = None;
     session.assert_builds("an emptied hand");
 
     let slim = tests::player_catalog_geometry(br#"{"format_version":"1.12.0","minecraft:geometry":[{

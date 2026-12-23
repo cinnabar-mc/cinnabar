@@ -155,6 +155,7 @@ fn open_graphics_mode_rows_select_their_own_choice() {
     for choice in 0..2 {
         let action = launcher::menu::MenuAction::SettingsOption(index, choice);
         let row = presentation
+            .menu
             .menu_hit_targets
             .iter()
             .find_map(|(target, bounds)| (*target == action).then_some(*bounds))
@@ -384,6 +385,7 @@ fn motion_selectors_and_choices_admit_pointer_and_navigation_focus() {
                 view.focused_action = Some(dropdown);
                 draw(&mut presentation, &view, size);
                 let bounds = presentation
+                    .menu
                     .menu_hit_targets
                     .iter()
                     .find_map(|(action, bounds)| (*action == dropdown).then_some(*bounds))
@@ -408,6 +410,7 @@ fn motion_selectors_and_choices_admit_pointer_and_navigation_focus() {
                 view.focused_action = Some(action);
                 draw(&mut presentation, &view, size);
                 let bounds = presentation
+                    .menu
                     .menu_hit_targets
                     .iter()
                     .find_map(|(candidate, bounds)| (*candidate == action).then_some(*bounds))

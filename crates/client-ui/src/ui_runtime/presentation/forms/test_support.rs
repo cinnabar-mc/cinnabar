@@ -26,6 +26,7 @@ pub fn draw_menu_actions(
             .unwrap();
     }
     presentation
+        .menu
         .menu_hit_targets
         .iter()
         .map(|(action, _)| *action)
@@ -147,7 +148,7 @@ pub fn snapshot_menu_with_catalog(
 
 /// Reads the current menu hit rectangles for app input assertions.
 pub fn menu_hit_targets(presentation: &UiPresentationRuntime) -> &[(MenuAction, ui::UiRect)] {
-    &presentation.menu_hit_targets
+    &presentation.menu.menu_hit_targets
 }
 
 /// Reads an authored screen policy through the renderer's active catalog.

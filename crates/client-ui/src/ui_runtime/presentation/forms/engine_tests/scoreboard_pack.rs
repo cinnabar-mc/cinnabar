@@ -289,6 +289,7 @@ fn indexed_scoreboard_pack_survives_apply_switch_remove_at_two_gui_scales() {
             }
             let form_text = pack_harness::drawn_texts(
                 &presentation
+                    .publication
                     .last_frame
                     .as_ref()
                     .expect("published frame")
