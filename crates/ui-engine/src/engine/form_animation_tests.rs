@@ -49,6 +49,11 @@ fn catalog(root: Value, mut animations: Value) -> Catalog {
 
 /// Creates a real engine with synthetic catalog/font carriers and offline artwork.
 fn engine(catalog: Catalog) -> FormEngine {
+    engine_with(catalog, Arc::new(Offline))
+}
+
+/// [`engine`] downloading URL artwork through `remote`.
+fn engine_with(catalog: Catalog, remote: Arc<dyn RemoteSource>) -> FormEngine {
     static REGISTRY: OnceLock<ScreenRegistry> = OnceLock::new();
     let bytes = assets::encode_ui_catalog([1; 32], &[], &[], &[], &[]).unwrap();
     FormEngine::new(
@@ -56,7 +61,7 @@ fn engine(catalog: Catalog) -> FormEngine {
         catalog,
         0,
         REGISTRY.get_or_init(|| ScreenRegistry::new(Context::desktop())),
-        Arc::new(Offline),
+        remote,
         ImageWork::inline(),
     )
 }
@@ -573,6 +578,58 @@ fn legacy_first_paint_wait_does_not_advance_without_metadata() {
             engine.animator().take_events().len(),
             usize::from(now == 4.0)
         );
+    }
+}
+
+/// A download whose state the test sets.
+struct Download(std::sync::Mutex<RemoteImage>);
+impl RemoteSource for Download {
+    fn state(&self, _: &str) -> RemoteImage {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+// The control is laid out and painted while its artwork downloads, so only readiness holds it.
+#[test]
+fn render_wait_holds_until_the_download_settles() {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(20, 10, image::Rgba([255; 4]))
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    let ready = RemoteImage::Ready(bytes.into_inner().into());
+    for (settled, draws) in [(ready, true), (RemoteImage::Failed, false)] {
+        let download = Arc::new(Download(std::sync::Mutex::new(RemoteImage::Loading)));
+        let mut engine = engine_with(
+            catalog(
+                json!({"type":"panel","size":[200,100],"offset":"@fixture.still","controls":[
+                    {"art":{"type":"image","size":[20,10],
+                        "texture":"https://example.invalid/art.png","offset":"@fixture.move"}}
+                ]}),
+                json!({
+                    "still":{"anim_type":"offset","from":[0,0],"to":[0,0],"duration":1},
+                    "move":{"anim_type":"offset","from":[0,0],"to":[20,0],"duration":1,
+                        "wait_until_rendered_to_play":true,"end_event":"fixture.ready"}
+                }),
+            ),
+            download.clone(),
+        );
+        engine.set_server_atlas(crate::atlas::ServerAtlas::new(&[], None, 1), 7);
+        for (now, ended) in [(0.0, 0), (2.0, 0), (3.0, 0), (4.0, 1)] {
+            if now == 3.0 {
+                *download.0.lock().unwrap() = settled.clone();
+            }
+            let (_, nodes) = paint(&mut engine, now, |engine, frame| {
+                engine.render(&model(), &ViewState::default(), frame)
+            });
+            let painted = nodes.iter().any(|node| {
+                matches!(
+                    node.visual(),
+                    UiVisual::Sprite { .. } | UiVisual::StyledSprite { .. }
+                )
+            });
+            assert_eq!(painted, draws && now >= 3.0, "at {now}");
+            assert_eq!(engine.animator().take_events().len(), ended, "at {now}");
+        }
     }
 }
 

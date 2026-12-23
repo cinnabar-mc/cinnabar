@@ -1507,6 +1507,8 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   full menu visual and hardware frame-work acceptance remains open.
   Aseprite flip-books rescale `uv_size` by the sheet's real size over its `meta.size`;
   the retail comparison with a resized sheet remains open.
+  Render-gated animations on textured controls hold at their start until the image loads or
+  fails; the retail comparison with slow-loading artwork remains unverified.
   Profile banners and the Create World preview use prepared perspective views of the
   fetched panorama, with featured screenshots and saved-world thumbnails taking priority.
   Optional panorama views use the capacity left after other UI textures; budget fallback

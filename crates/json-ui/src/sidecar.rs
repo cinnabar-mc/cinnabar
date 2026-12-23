@@ -37,6 +37,27 @@ impl TextureMeta {
     }
 }
 
+/// Resolves a `texture` path to its sidecar metadata (base size, nine-slice). The
+/// atlas is bound later; only the metadata is needed to size and slice a sprite.
+pub trait TextureSource {
+    fn texture(&self, path: &str) -> Option<TextureMeta>;
+
+    /// Changes when metadata or its source namespace changes; immutable providers may keep zero.
+    fn metadata_revision(&self) -> u64 {
+        0
+    }
+
+    /// An aseprite sheet's sidecar, for `aseprite_flip_book`.
+    fn aseprite_sheet(&self, _path: &str) -> Option<std::sync::Arc<AsepriteSheet>> {
+        None
+    }
+
+    /// Whether the image at `path` is still on its way; a missing or failed one is not.
+    fn loading(&self, _path: &str) -> bool {
+        false
+    }
+}
+
 /// Parse a sidecar JSON value; `pixels` is left at the sidecar's `base_size`
 /// for the caller to replace with the image's real size. An unusable `base_size`
 /// reads zero, which nine-slicing treats as the source region's size.

@@ -6,6 +6,8 @@ use json_ui::{
     LayoutEnv, TextMeasure, TextureMeta, TextureSource, emit, layout, resolve,
 };
 
+mod render_wait;
+
 struct ZeroText;
 impl TextMeasure for ZeroText {
     fn extent(&self, _text: &str) -> [f64; 2] {
