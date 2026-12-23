@@ -30,8 +30,6 @@ pub(crate) const BORN_KEY: &str = "anim_born";
 /// Property naming the caller clock that holds an instance's creation time, so
 /// a re-sent title restarts its fade without re-binding the screen.
 pub(crate) const CLOCK_KEY: &str = "anim_clock";
-/// Geometry already sampled into the layout inputs, so paint must not move it again.
-pub(crate) const GEOMETRY_KEY: &str = "anim_geometry_sampled";
 /// Properties whose value may be an animation reference or inline animation.
 pub(crate) const ANIMATED_PROPERTIES: [&str; 6] =
     ["alpha", "uv", "color", "clip_ratio", "size", "offset"];

@@ -6,9 +6,10 @@ use std::{
     sync::Arc,
 };
 
-use serde_json::{Value, json};
-
-use super::{Animator, ControlAnims, GEOMETRY_KEY, GRAPH_KEY};
+use super::runtime::LayoutSample;
+use super::{AnimNode, Animator, ControlAnims, GRAPH_KEY};
+use crate::expr::{Length, length_from_value};
+use crate::layout::Lengths;
 use crate::{FormRender, LaidOut, LayoutEnv, MeasureCache, ResolvedControl, ViewState};
 
 #[cfg(test)]
@@ -19,7 +20,11 @@ struct Program {
     animation: Arc<ControlAnims>,
     gates: Vec<crate::emit::StateGate>,
     property: &'static str,
-    baseline: Option<Value>,
+    /// Each graph node's ends per axis, parsed once.
+    ends: Vec<[(Length, Length); 2]>,
+    /// The sample `lengths` came from; none while the authored rule holds.
+    sample: Option<LayoutSample>,
+    lengths: Lengths,
 }
 
 /// A bound screen's geometry animation programs and its latest measured frame.
@@ -31,6 +36,7 @@ pub struct GeometryLayout {
     view: ViewState,
     measures: MeasureCache,
     rendered: Option<Arc<FormRender>>,
+    non_finite: u64,
 }
 
 impl GeometryLayout {
@@ -59,13 +65,12 @@ impl GeometryLayout {
         if programs.is_empty() {
             return None;
         }
-        let mut bound = bound.clone();
-        for program in &programs {
-            at(&mut bound, &program.path)
-                .properties
-                .insert(GEOMETRY_KEY.into(), Value::Bool(true));
-        }
+        let bound = bound.clone();
         let mut measures = MeasureCache::default();
+        measures.drive(
+            &bound,
+            programs.iter().map(|program| program.path.as_slice()),
+        );
         let rendered = crate::render_bound_cached(bound, root, env, view, &mut measures);
         Some(Self {
             programs,
@@ -74,11 +79,23 @@ impl GeometryLayout {
             view: view.clone(),
             measures,
             rendered: Some(Arc::new(rendered)),
+            non_finite: 0,
         })
     }
 
-    /// Samples caller-supplied time before measuring changed geometry. Unchanged writes
-    /// reuse the complete frame, including its clips, scroll extents and hit regions.
+    /// Controls the last layout placed rather than reused; see [`MeasureCache::placed`].
+    pub fn placed(&self) -> usize {
+        self.measures.placed()
+    }
+
+    /// Samples ignored so far because a length was not a finite number.
+    pub fn non_finite_samples(&self) -> u64 {
+        self.non_finite
+    }
+
+    /// Samples caller-supplied time before measuring changed geometry. Unchanged lengths
+    /// reuse the complete frame, including its clips, scroll extents and hit regions, and
+    /// changed ones place only what they resize or move.
     /// Interaction-hidden programs stop; clipped entering controls still advance.
     pub fn sample(
         &mut self,
@@ -89,85 +106,124 @@ impl GeometryLayout {
         view: &ViewState,
     ) -> Arc<FormRender> {
         // Form ownership keeps removals alive independently of sampling or emitted primitives.
-        for key in &self.owned_controls {
-            animator.hides(key, clocks);
-        }
-        let mut writes = Vec::with_capacity(self.programs.len());
-        for program in &self.programs {
+        animator.keep_removed(&self.owned_controls, clocks);
+        let mut changed = Vec::new();
+        for (index, program) in self.programs.iter_mut().enumerate() {
             let hidden = animator.is_destroyed(&program.animation.key);
-            let value = if !hidden && program.gates.iter().all(|gate| gate.shown(view)) {
-                animator
-                    .sample_entrance(&program.animation, now, clocks)
-                    .map(|sample| {
-                        layout_value(&program.animation.graph.nodes[sample.node], sample.progress)
-                    })
-                    .or_else(|| program.baseline.clone())
+            let sample = if !hidden && program.gates.iter().all(|gate| gate.shown(view)) {
+                animator.sample_entrance(&program.animation, now, clocks)
             } else {
-                program.baseline.clone()
+                None
             };
-            writes.push(value);
+            if sample == program.sample {
+                continue;
+            }
+            let lengths = sample.map_or_else(Lengths::default, |sample| program.at(sample));
+            if !is_finite(&lengths) {
+                self.non_finite += 1;
+                continue;
+            }
+            program.sample = sample;
+            if lengths != program.lengths {
+                program.lengths = lengths;
+                changed.push(index);
+            }
         }
         let saved = self.rendered.take().expect("geometry frame retained");
-        let changed = self.programs.iter().zip(&writes).any(|(program, value)| {
-            at_ref(&saved.bound, &program.path)
-                .properties
-                .get(program.property)
-                != value.as_ref()
-        });
-        let rendered = if changed || self.view != *view {
-            let mut saved = Arc::unwrap_or_clone(saved);
-            for (program, value) in self.programs.iter().zip(writes) {
-                let properties = &mut at(&mut saved.bound, &program.path).properties;
-                match value {
-                    Some(value) => {
-                        properties.insert(program.property.into(), value);
-                    }
-                    None => {
-                        properties.remove(program.property);
-                    }
-                }
-            }
-            self.view = view.clone();
-            // Measurements belong to this frame's dimensions, never historical extents.
-            self.measures = MeasureCache::default();
+        let rendered = if changed.is_empty() && self.view == *view {
+            saved
+        } else {
+            self.view.clone_from(view);
+            let bound = self.take_tree(saved, &changed);
             Arc::new(crate::render_bound_cached(
-                saved.bound,
+                bound,
                 self.root,
                 env,
                 view,
                 &mut self.measures,
             ))
-        } else {
-            saved
         };
         self.rendered = Some(Arc::clone(&rendered));
         rendered
     }
+
+    /// Takes the frame's tree back for a layout with the `changed` programs' lengths. While a
+    /// caller still holds the frame the tree is copied to new addresses, so it measures again.
+    fn take_tree(&mut self, frame: Arc<FormRender>, changed: &[usize]) -> ResolvedControl {
+        match Arc::try_unwrap(frame) {
+            Ok(frame) if changed.is_empty() => {
+                self.measures.show_scroll_bars();
+                frame.bound
+            }
+            Ok(frame) => {
+                let changed = changed.iter().map(|&index| &self.programs[index]);
+                self.measures
+                    .animate(&frame.bound, changed.map(Program::write));
+                frame.bound
+            }
+            Err(shared) => {
+                let bound = shared.bound.clone();
+                self.measures = MeasureCache::default();
+                let paths = self.programs.iter().map(|program| program.path.as_slice());
+                self.measures.drive(&bound, paths);
+                self.measures
+                    .animate(&bound, self.programs.iter().map(Program::write));
+                bound
+            }
+        }
+    }
 }
 
-/// Interpolates authored coefficients so percentages keep following current layout dimensions.
-fn layout_value(node: &super::AnimNode, progress: f32) -> Value {
-    Value::Array(
-        (0..2)
-            .map(|axis| {
-                node.from_expr
-                    .get(axis)
-                    .zip(node.to_expr.get(axis))
-                    .and_then(|(from, to)| {
-                        crate::length_from_value(from).blend(
-                            &crate::length_from_value(to),
-                            |from, to| {
-                                f64::from(node.easing.apply(from as f32, to as f32, progress))
-                            },
-                        )
-                    })
-                    .map_or_else(
-                        || json!(node.easing.apply(node.from[axis], node.to[axis], progress)),
-                        |length| length.to_value(),
-                    )
-            })
-            .collect(),
-    )
+impl Program {
+    /// The control's path and what layout must read for it.
+    fn write(&self) -> (&[usize], Lengths) {
+        (&self.path, self.lengths.clone())
+    }
+
+    /// The lengths `sample` writes. Coefficients interpolate, so percentages keep following
+    /// current layout dimensions.
+    fn at(&self, sample: LayoutSample) -> Lengths {
+        let easing = self.animation.graph.nodes[sample.node].easing;
+        let ease =
+            |from: f64, to: f64| f64::from(easing.apply(from as f32, to as f32, sample.progress));
+        let pair = self.ends[sample.node]
+            .each_ref()
+            .map(|(from, to)| from.blend(to, ease).expect("both ends are sums of terms"));
+        if self.property == "size" {
+            Lengths {
+                size: Some(pair),
+                offset: None,
+            }
+        } else {
+            Lengths {
+                size: None,
+                offset: Some(pair),
+            }
+        }
+    }
+}
+
+fn is_finite(lengths: &Lengths) -> bool {
+    let Lengths { size, offset } = lengths;
+    [size, offset]
+        .into_iter()
+        .flatten()
+        .flatten()
+        .all(Length::is_finite)
+}
+
+/// A node's ends on each axis; one that is not a pair of expressions takes its solved pixels.
+fn ends(node: &AnimNode) -> [(Length, Length); 2] {
+    std::array::from_fn(|axis| {
+        let expression = |pair: &serde_json::Value| pair.get(axis).map(length_from_value);
+        match (expression(&node.from_expr), expression(&node.to_expr)) {
+            (Some(from @ Length::Terms(_)), Some(to @ Length::Terms(_))) => (from, to),
+            _ => (
+                Length::pixels(node.from[axis].into()),
+                Length::pixels(node.to[axis].into()),
+            ),
+        }
+    })
 }
 
 /// Whether this subtree can contain an automatic entrance before placement checks its context.
@@ -216,20 +272,10 @@ fn collect(
                 animation: Arc::clone(own),
                 gates: gates.to_vec(),
                 property,
-                baseline: laid.control.properties.get(property).cloned(),
+                ends: own.graph.nodes.iter().map(ends).collect(),
+                sample: None,
+                lengths: Lengths::default(),
             });
         }
     });
-}
-
-/// Borrows one control by its stable child-index path.
-fn at_ref<'a>(root: &'a ResolvedControl, path: &[usize]) -> &'a ResolvedControl {
-    path.iter()
-        .fold(root, |control, &index| &control.children[index])
-}
-
-/// Edits one control by its stable child-index path.
-fn at<'a>(root: &'a mut ResolvedControl, path: &[usize]) -> &'a mut ResolvedControl {
-    path.iter()
-        .fold(root, |control, &index| &mut control.children[index])
 }
