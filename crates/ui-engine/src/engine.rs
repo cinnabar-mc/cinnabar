@@ -16,7 +16,7 @@ use std::{
 use assets::{RuntimeFontCatalog, RuntimeUiAssets};
 use json_ui::{
     Catalog, Context, DataSource, Draw, DrawNode, FormModel, FormRender, LayoutEnv, RectOut,
-    ResolvedControl, ViewState,
+    ViewState,
 };
 use ui::{TextLayoutCache, TextShadow, UiNode, UiNodeId, UiPoint, UiRect, UiVisual};
 
@@ -113,8 +113,9 @@ pub struct FormCache {
     components: json_ui::Components,
     catalog: Arc<Catalog>,
     /// A rejected bind retains its input key without publishing a partial tree.
-    bound: Option<ResolvedControl>,
-    laid: Option<server_form::LaidForm>,
+    tree: Option<server_form::FormTree>,
+    /// What `tree` was laid out under; none when it needs a layout.
+    laid: Option<server_form::LaidInputs>,
 }
 
 /// Borrowed texture sources a paint reads.

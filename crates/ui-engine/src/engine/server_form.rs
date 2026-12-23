@@ -3,8 +3,8 @@
 use std::sync::{Arc, Mutex};
 
 use json_ui::{
-    FormModel, FormRender, GeometryLayout, LayoutEnv, ResolvedControl, ViewState, bind_form_over,
-    render_bound_gated,
+    BoundTree, FormModel, FormRender, GeometryLayout, LaidTree, LayoutEnv, ViewState,
+    bind_form_over,
 };
 
 use super::{
@@ -15,33 +15,50 @@ use super::{
 use crate::frame::EngineFrame;
 use ui::FONT_DESIGN_PIXEL_TEXELS;
 
-pub(super) struct LaidForm {
+/// The inputs of a form's last layout.
+pub(super) struct LaidInputs {
     view: ViewState,
+    measured: MeasuredWith,
+}
+
+/// What a form's measurements depend on besides its tree.
+#[derive(PartialEq)]
+struct MeasuredWith {
     layout: json_ui::LayoutCacheKey,
     text: [usize; 3],
     font: assets::FontCatalogIdentity,
     texture_metadata: u64,
-    render: FormLayout,
 }
 
-/// Unsupported components retain their original paint-time lifecycle.
-enum FormLayout {
-    Static(Arc<FormRender>),
-    Geometry(Box<GeometryLayout>),
+/// A form's bound tree in its current stage.
+pub(super) enum FormTree {
+    Bound(Box<BoundTree>),
+    /// Unsupported components retain their original paint-time lifecycle.
+    Static(Box<LaidTree>),
+    Geometry(Box<GeometryForm>),
 }
 
-impl FormLayout {
+/// A form whose automatic entrances change its layout.
+pub(super) struct GeometryForm {
+    /// The tree as bound; `layout` animates its own copy.
+    bound: BoundTree,
+    layout: GeometryLayout,
+}
+
+impl FormTree {
     /// Selects automatic entrances while other programs keep their paint lifecycle.
-    fn new(bound: ResolvedControl, root: [f64; 2], env: &LayoutEnv, view: &ViewState) -> Self {
-        match GeometryLayout::new(&bound, root, env, view) {
-            Some(layout) => Self::Geometry(Box::new(layout)),
-            None => Self::Static(Arc::new(render_bound_gated(
-                bound,
-                root,
-                env,
-                view,
-                &mut Default::default(),
-            ))),
+    fn lay_out(bound: BoundTree, root: [f64; 2], env: &LayoutEnv, view: &ViewState) -> Self {
+        match GeometryLayout::new(bound.control(), root, env, view) {
+            Some(layout) => Self::Geometry(Box::new(GeometryForm { bound, layout })),
+            None => Self::Static(Box::new(bound.lay_out_gated(root, env, view))),
+        }
+    }
+
+    fn into_bound(self) -> BoundTree {
+        match self {
+            Self::Bound(bound) => *bound,
+            Self::Static(laid) => laid.into_bound(),
+            Self::Geometry(form) => form.bound,
         }
     }
 
@@ -52,16 +69,17 @@ impl FormLayout {
         now: f64,
         env: &LayoutEnv,
         view: &ViewState,
-    ) -> Arc<FormRender> {
+    ) -> Option<Arc<FormRender>> {
         match self {
-            Self::Static(render) => Arc::clone(render),
-            Self::Geometry(layout) => layout.sample(
+            Self::Bound(_) => None,
+            Self::Static(laid) => Some(Arc::clone(laid.render())),
+            Self::Geometry(form) => Some(form.layout.sample(
                 &mut animator.lock().unwrap_or_else(|poison| poison.into_inner()),
                 now,
                 None,
                 env,
                 view,
-            ),
+            )),
         }
     }
 }
@@ -80,10 +98,12 @@ impl FormEngine {
         let mut drawn: Vec<String> = self
             .cache
             .iter()
-            .flat_map(|cache| cache.laid.iter())
-            .flat_map(|laid| match &laid.render {
-                FormLayout::Static(render) => render.nodes.iter(),
-                FormLayout::Geometry(layout) => layout.current().nodes.iter(),
+            .filter(|cache| cache.laid.is_some())
+            .flat_map(|cache| cache.tree.iter())
+            .flat_map(|tree| match tree {
+                FormTree::Bound(_) => std::slice::Iter::default(),
+                FormTree::Static(laid) => laid.render().nodes.iter(),
+                FormTree::Geometry(form) => form.layout.current().nodes.iter(),
             })
             .filter_map(|node| match &node.draw {
                 json_ui::Draw::Sprite { texture, .. } => Some(view.canonical(texture).into_owned()),
@@ -119,13 +139,14 @@ impl FormEngine {
                 components: components.clone(),
                 model: model.clone(),
                 catalog: Arc::clone(&self.catalog),
-                bound: bind_form_over(
+                tree: bind_form_over(
                     model,
                     &self.catalog,
                     self.registry.context(),
                     components,
                     &mut self.form_templates,
-                ),
+                )
+                .map(|bound| FormTree::Bound(Box::new(BoundTree::new(bound)))),
                 laid: None,
             });
         }
@@ -147,31 +168,28 @@ impl FormEngine {
         };
         let drawn = render_with(art, frame, screen_art, move |env, root| {
             let cache = cache.as_mut()?;
-            let layout = json_ui::LayoutCacheKey::new(root, px, env);
-            let fresh = cache.laid.as_ref().is_some_and(|laid| {
-                laid.view.same_layout(view)
-                    && laid.layout == layout
-                    && laid.text == text
-                    && laid.font == font
-                    && laid.texture_metadata == texture_metadata
-            });
-            if !fresh {
-                let bound = cache.bound.clone()?;
+            let measured = MeasuredWith {
+                layout: json_ui::LayoutCacheKey::new(root, px, env),
+                text,
+                font,
+                texture_metadata,
+            };
+            let last = cache
+                .laid
+                .take_if(|laid| laid.measured != measured || !laid.view.same_layout(view));
+            if cache.laid.is_none() {
+                let mut bound = cache.tree.take()?.into_bound();
+                if last.is_none_or(|last| last.measured != measured) {
+                    bound = bound.remeasured();
+                }
                 *passes += 1;
-                let render = FormLayout::new(bound, root, env, view);
-                cache.laid = Some(LaidForm {
+                cache.tree = Some(FormTree::lay_out(bound, root, env, view));
+                cache.laid = Some(LaidInputs {
                     view: view.clone(),
-                    layout,
-                    text,
-                    font,
-                    texture_metadata,
-                    render,
+                    measured,
                 });
             }
-            cache
-                .laid
-                .as_mut()
-                .map(|laid| laid.render.frame(art.animator, now, env, view))
+            cache.tree.as_mut()?.frame(art.animator, now, env, view)
         })?;
         Ok(drawn.map(|mut drawn| {
             drawn.cancel_target = drawn.cancel_target.or_else(|| {
