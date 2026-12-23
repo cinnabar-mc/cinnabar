@@ -595,17 +595,17 @@ impl EquipmentRuntime {
         let poses = self.poses.memo.share(body, layer, [previous, current]);
         self.poses.armor = remapped;
         let mut presentation = layer_presentation(body, layer, geometry.rig, poses, location, tint);
-        let color_mask = profile == render_api::CombatVisuals::Legacy112
-            && binding.color_mask == assets::EquipmentColorMask::Dye;
+        let legacy = profile == render_api::CombatVisuals::Legacy112;
+        let color_mask = legacy && binding.color_mask == assets::EquipmentColorMask::Dye;
         presentation.submission.material.color_mask = color_mask;
-        if profile == render_api::CombatVisuals::Legacy112 {
+        if legacy {
             presentation.submission.material = presentation
                 .submission
                 .material
                 .legacy_worn(item.has_glint());
         }
-        if profile == render_api::CombatVisuals::Legacy112
-            && from_pack
+        // 1.12 gives stock armor one material; modern stock armor draws its controller's own.
+        if (from_pack || !legacy)
             && let Some(selected) = selected
         {
             presentation.submission.material.glint = render_model::ActorGlint {

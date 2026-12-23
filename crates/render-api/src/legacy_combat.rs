@@ -100,11 +100,11 @@ pub enum CombatVisuals {
     Legacy112,
 }
 
-/// One code-level choice for all consumers; Java poses and items take precedence.
+/// The profile used until the player's Animations setting selects another.
 pub const DEFAULT_COMBAT_VISUALS: CombatVisuals = CombatVisuals::Legacy112;
 
 impl Default for CombatVisuals {
-    /// Follows the shared code-level profile without a saved user preference.
+    /// The profile of a new install.
     fn default() -> Self {
         DEFAULT_COMBAT_VISUALS
     }

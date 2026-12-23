@@ -778,6 +778,8 @@ Remaining qualification includes attachables and custom item models, action/use 
 interpolation and shake, sleep/mount poses, name tags (including over oversized server cosmetics),
 capes, shadows, particles and equipment materials. Preserve existing accepted Java
 animation/cape/name-tag and combat-visual deviations described in [AGENTS.md](AGENTS.md).
+The Latest Bedrock animation option still needs a same-scenario retail comparison of its swings,
+hurt overlay, worn materials, glint, bob and tilt.
 
 See [actor animation clocks](docs/reference/actor-animation-clocks.md), [projectile
 rendering](docs/projectile-rendering.md), [spawn-egg

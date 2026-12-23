@@ -228,11 +228,11 @@ pub fn advance_presentation_state(
                 Quat::from_mat4(&java_hurt_roll(hurt.progress())),
                 settings.hurt_shake_intensity(),
             ));
-        if render_api::DEFAULT_COMBAT_VISUALS == render_api::CombatVisuals::Modern {
+        if settings.feel().combat_visuals == render_api::CombatVisuals::Modern {
             return;
         }
     }
-    if render_api::DEFAULT_COMBAT_VISUALS == render_api::CombatVisuals::Legacy112 {
+    if settings.feel().combat_visuals == render_api::CombatVisuals::Legacy112 {
         // Java keeps poses; legacy combat owns bob and hurt.
         hand.bob = ViewEffect::NONE;
         hand.hurt = Mat4::IDENTITY;

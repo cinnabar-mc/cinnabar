@@ -183,6 +183,7 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "options.on" | "On" | "gui.yes" | "True" | "true" => "Oui",
         "options.off" | "Off" | "gui.no" | "False" | "false" => "Non",
         "Automatic" => "Automatique",
+        "Latest Bedrock" => "Dernière version de Bedrock",
         "Low" => "Faible",
         "Medium" => "Moyen",
         "High" => "Élevé",

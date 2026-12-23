@@ -361,6 +361,7 @@ fn tick_presentation(
 }
 
 /// Places a tick's presentation at the frame's interpolated feet, facing, scale and overlay.
+/// Body publication replaces the default overlay with the selected combat profile's.
 fn place(
     tick: TickPresentation,
     rig: &ActorRigSnapshot<'_>,

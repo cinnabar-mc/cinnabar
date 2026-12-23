@@ -1,12 +1,14 @@
 # Java 1.7 animations
 
-Video › Animations selects Java 1.7 or Bedrock player poses and held-item animations.
-New installs and old files without a saved animation preference use Bedrock. Saved
-toggle values migrate: on selects Java 1.7; off selects Bedrock.
+Video › Animations selects Java 1.7, Bedrock 1.12 or Latest Bedrock. New installs and
+old files without a saved animation preference use Bedrock 1.12. Saved toggle values
+migrate: on selects Java 1.7; off selects Bedrock 1.12.
 
-The shared combat profile takes precedence for view bobbing, hurt/death camera
-motion and glint. Bedrock 1.12 combat visuals are the deliberate default, with no
-user setting. Java keeps its poses, item animation and arm sway. The first-person
+The combat profile takes precedence for view bobbing, hurt/death camera motion and
+glint. Java 1.7 and Bedrock 1.12 both use the 1.12 profile, the deliberate default.
+Latest Bedrock uses the modern one: pack-driven attack swings, a lighter hurt overlay
+that leaves armor untinted, armor drawn with its controller's own material, and modern
+glint, bob and tilt. Java keeps its poses, item animation and arm sway. The first-person
 camera keeps the Bedrock eye in both modes, including while crouching, because it
 must stay on the eye ray that picks blocks and actors.
 

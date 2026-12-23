@@ -26,8 +26,9 @@ fn native_video_settings_exposes_animation_choices_and_hud_toggles() {
             .unwrap()
     };
     let animation = index(ANIMATIONS_OPTION.name);
-    for value in [0, 1] {
-        Arc::make_mut(&mut view.settings_options).set(animation, value);
+    assert_eq!(ANIMATIONS_OPTION.max, 2);
+    for (choice, value) in [(0, 0), (1, 1), (2, 1)] {
+        Arc::make_mut(&mut view.settings_options).set(animation, choice);
         for option in [
             THIRD_PERSON_CROSSHAIR_OPTION,
             INVERT_CROSSHAIR_OPTION,
