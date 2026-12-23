@@ -172,7 +172,7 @@ fn raster_pass_from(
     let texture = texture.create_view(&Default::default());
     let sampler = gpu.device.create_sampler(&Default::default());
     let lightmap = gpu.lightmap(bytemuck::cast_slice(&inputs.build()));
-    let mut atmosphere = [0.0; 32];
+    let mut atmosphere = [0.0; 40];
     atmosphere[20] = 1000.0;
     atmosphere[19] = 999.0;
     let atmosphere = gpu.buffer(&atmosphere, wgpu::BufferUsages::UNIFORM);
