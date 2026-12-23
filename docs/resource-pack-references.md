@@ -67,8 +67,8 @@ stale worker completions after edits, disconnects, or transfers.
 ## Font reload evidence
 
 The default bitmap sheet is `font/default8`, with an explicit texture reload path.
-Divide sheet dimensions by 16 and iterate 256 cells using row `index >> 4` and
-column `index & 15`. Scan alpha for glyph widths and treat space specially.
+Divide sheet dimensions by 16, dropping any remainder, and iterate 256 cells using
+row `index >> 4` and column `index & 15`. Scan alpha for glyph widths and treat space specially.
 ASCII cells can be supported directly; the extended range also requires font
 remapping rules.
 

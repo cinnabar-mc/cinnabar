@@ -15,6 +15,19 @@ fn sheet_png(cell: u32, opaque_cell: u32) -> Vec<u8> {
     bytes.into_inner()
 }
 
+/// Position-coloured pixels, opaque only in `opaque_cell` and outside the whole-pixel grid.
+fn uneven_sheet_png([width, height]: [u32; 2], opaque_cell: u32) -> Vec<u8> {
+    let (cell_w, cell_h) = (width / 16, height / 16);
+    let image = image::RgbaImage::from_fn(width, height, |x, y| {
+        let (column, row) = (x / cell_w, y / cell_h);
+        let opaque = column >= 16 || row >= 16 || row * 16 + column == opaque_cell;
+        image::Rgba([x as u8, y as u8, 7, if opaque { 255 } else { 0 }])
+    });
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+    bytes.into_inner()
+}
+
 fn archive(id: u8, files: &[(&str, Vec<u8>)]) -> protocol::ResourcePackArchive {
     let id = format!("00000000-0000-0000-0000-{id:012}");
     let manifest = format!(
@@ -259,6 +272,59 @@ fn default8_keeps_leading_padding_in_advance_and_falls_through_bad_images() {
             .iter()
             .all(|pixel| *pixel == [240, 120, 60, 255])
     );
+}
+
+/// Sheets whose sides are not multiples of 16 draw, both as Unicode pages and as `default8`.
+#[test]
+fn uneven_sheets_keep_their_glyphs() {
+    for (size, cell_h) in [([260, 260], 16), ([260, 132], 8)] {
+        let sheets = compile_session_glyphs(&view(vec![archive(
+            1,
+            &[
+                ("font/default8.png", uneven_sheet_png(size, u32::from('A'))),
+                ("font/glyph_E1.png", uneven_sheet_png(size, 0x41)),
+            ],
+        )]))
+        .expect("sheets");
+        // Cell 0x41 is column 1 of row 4.
+        let expected: Vec<u8> = (4 * cell_h..5 * cell_h)
+            .flat_map(|y| (16..32).flat_map(move |x| [x as u8, y as u8, 7, 255]))
+            .collect();
+        for (drawn, blank) in [('A', 'B'), ('\u{e141}', '\u{e142}')] {
+            let cell = |codepoint: char| {
+                sheets
+                    .cells()
+                    .iter()
+                    .find(|cell| cell.codepoint == codepoint)
+                    .unwrap()
+            };
+            assert_eq!(cell(drawn).size, [16, cell_h]);
+            assert_eq!(*cell(drawn).rgba8, *expected);
+            assert_eq!(cell(blank).size, [0, 0]);
+        }
+    }
+}
+
+/// A sheet with less than a pixel per cell falls through to the next valid layer.
+#[test]
+fn sheets_smaller_than_the_grid_fall_through() {
+    for (width, height) in [(15, 16), (16, 15)] {
+        let mut small = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(width, height, image::Rgba([255; 4]))
+            .write_to(&mut small, image::ImageFormat::Png)
+            .unwrap();
+        let sheets = compile_session_glyphs(&view(vec![
+            archive(2, &[("font/glyph_E1.png", small.into_inner())]),
+            archive(1, &[("font/glyph_E1.png", sheet_png(8, 2))]),
+        ]))
+        .expect("sheets");
+        let cell = sheets
+            .cells()
+            .iter()
+            .find(|cell| cell.codepoint == '\u{e102}')
+            .unwrap();
+        assert_eq!(cell.size, [8, 8]);
+    }
 }
 
 #[test]

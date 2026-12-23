@@ -1484,6 +1484,9 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   Oversized bitmap glyphs preserve label line boxes and text baselines while their ink
   overflows vertically. A matched single-line in-game comparison confirms unchanged icon
   size, aligned text baselines and a common background height; broader text acceptance remains open.
+  Glyph sheets need only 16 pixels per side and are cut into whole-pixel cells. Vanilla measures
+  uneven sheets that way but draws exact sixteenths of the sheet, so drawn cells can shift by
+  less than the leftover pixels; matching that sampling and a native comparison remain incomplete.
   Unmapped cursor-following buttons pass held-stack presses through to inventory and
   container backgrounds, allowing outside clicks to drop items.
   Mouse presses on a catalog scroll view's touch-drag mapping reach its background's

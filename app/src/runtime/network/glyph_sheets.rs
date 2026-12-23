@@ -127,18 +127,13 @@ fn read_named_sheet(view: &LayeredPackView, high_byte: u8, name: &str) -> Option
     })
 }
 
-/// Decodes only a valid, bounded 16-by-16 bitmap sheet.
+/// Decodes only a valid, bounded sheet with at least one pixel per cell of its 16-by-16 grid.
 fn decode_sheet(high_byte: u8, bytes: &[u8]) -> Option<GlyphSheet> {
     let (width, height) = ImageReader::with_format(Cursor::new(bytes), ImageFormat::Png)
         .into_dimensions()
         .ok()?;
-    if width == 0
-        || height == 0
-        || width > MAX_SHEET_SIDE
-        || height > MAX_SHEET_SIDE
-        || !width.is_multiple_of(SHEET_GRID)
-        || !height.is_multiple_of(SHEET_GRID)
-    {
+    let sides = SHEET_GRID..=MAX_SHEET_SIDE;
+    if !sides.contains(&width) || !sides.contains(&height) {
         return None;
     }
     let mut reader = ImageReader::with_format(Cursor::new(bytes), ImageFormat::Png);
