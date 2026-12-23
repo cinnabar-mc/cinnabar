@@ -140,6 +140,7 @@ pub(super) fn icon_key(
             inputs.hashed,
             icons,
             &inputs.block_items,
+            &inputs.declared_icon_blocks,
             installed,
             // The dial strips the compile reads from the pack.
             assets::icon::dial::DIAL_STRIPS,

@@ -29,6 +29,8 @@ struct PreparedGlyphs {
     named: BTreeMap<String, Vec<SheetGlyph>>,
     /// Characters the default font declares without a raster.
     authored_blanks: BTreeSet<char>,
+    /// The same for each named font, under the names in `named`.
+    named_authored_blanks: BTreeMap<String, BTreeSet<char>>,
 }
 
 impl Default for SessionGlyphSheets {
@@ -146,6 +148,10 @@ impl PreparedGlyphs {
                 "server glyphs left out of the full glyph pages"
             );
         }
+        let named_authored_blanks = named
+            .iter()
+            .map(|(name, cells)| (name.clone(), authored_blanks(cells)))
+            .collect();
         let mut faces = atlas.faces.into_iter();
         Self {
             glyphs: faces.next().unwrap_or_default(),
@@ -155,13 +161,19 @@ impl PreparedGlyphs {
                 .into_iter()
                 .filter_map(|page| UiTexturePage::glyph_sheet(page.dimensions, page.rgba8).ok())
                 .collect(),
-            authored_blanks: cells
-                .iter()
-                .filter(|cell| cell.authored && cell.draw_size_64.contains(&0))
-                .map(|cell| cell.codepoint)
-                .collect(),
+            authored_blanks: authored_blanks(&cells),
+            named_authored_blanks,
         }
     }
+}
+
+/// The characters `cells` declare without a raster.
+fn authored_blanks(cells: &[CellGlyph]) -> BTreeSet<char> {
+    cells
+        .iter()
+        .filter(|cell| cell.authored && cell.draw_size_64.contains(&0))
+        .map(|cell| cell.codepoint)
+        .collect()
 }
 
 /// The packed pages of the ready sheets last installed from the UI runtime.
@@ -239,39 +251,37 @@ pub(super) fn font(runtime: &UiPresentationRuntime) -> Arc<assets::RuntimeFontCa
         |source| {
             let mut glyphs = shifted(&source.glyphs);
             let default = runtime.text.base_font.with_glyphs(&glyphs, |_| true);
+            let holes = drop_holes(&source.authored_blanks, &mut glyphs);
+            let default = default.with_uncounted(holes);
+            // A pack face owns only its glyphs, so a label it cannot draw is told apart from one
+            // the base font completes. Holes fall through to the base font.
+            let blank = runtime
+                .text
+                .base_font
+                .subset(|character| character == char::REPLACEMENT_CHARACTER);
             let mut named: BTreeMap<_, _> = source
                 .named
                 .iter()
                 .map(|(name, glyphs)| {
-                    (
-                        name.clone(),
-                        runtime
-                            .text
-                            .base_font
-                            .with_glyphs(&shifted(glyphs), |_| true),
-                    )
+                    let mut glyphs = shifted(glyphs);
+                    drop_holes(&source.named_authored_blanks[name], &mut glyphs);
+                    let face = blank
+                        .with_glyphs(&glyphs, |_| true)
+                        .with_first_fallback(&|_| Some(Arc::clone(&runtime.text.base_font)));
+                    (name.clone(), face)
                 })
                 .collect();
             // Immutable carrier aliases keep their own pages across server glyph updates.
             named.extend(runtime.text.base_font.named_fonts().clone());
-            // Bitmap holes fall through. An outline font may intentionally provide only spacing.
-            glyphs.retain_mut(|glyph| {
-                let ch = glyph.metrics.codepoint;
-                if !glyph.draw_size_64.contains(&0) || source.authored_blanks.contains(&ch) {
-                    return true;
-                }
-                if ch == '\u{3000}' {
-                    glyph.metrics.advance_64 = assets::texel_size_64(0, 1) as i16;
-                    return true;
-                }
-                ch.is_whitespace() && glyph.metrics.advance_64 > 0
-            });
+            // Named faces borrow these glyphs, so a label that needs one moves to its backup face.
+            let borrowed = glyphs.iter().map(|glyph| glyph.metrics.codepoint).collect();
             let sheets = Arc::new(
                 runtime
                     .text
                     .base_font
                     .subset(|_| false)
-                    .with_glyphs(&glyphs, |_| true),
+                    .with_glyphs(&glyphs, |_| true)
+                    .with_uncounted(borrowed),
             );
             if !sheets.glyphs().is_empty() {
                 for face in named.values_mut() {
@@ -288,6 +298,29 @@ pub(super) fn font(runtime: &UiPresentationRuntime) -> Arc<assets::RuntimeFontCa
     } else {
         font
     }
+}
+
+/// Removes from `glyphs` the blank bitmap cells that draw nothing, returning their characters.
+/// Spaces stay, as do the `authored` blanks of an outline font, which may intentionally provide only
+/// spacing.
+fn drop_holes(authored: &BTreeSet<char>, glyphs: &mut Vec<SheetGlyph>) -> BTreeSet<char> {
+    let mut holes = BTreeSet::new();
+    glyphs.retain_mut(|glyph| {
+        let ch = glyph.metrics.codepoint;
+        if !glyph.draw_size_64.contains(&0) || authored.contains(&ch) {
+            return true;
+        }
+        if ch == '\u{3000}' {
+            glyph.metrics.advance_64 = assets::texel_size_64(0, 1) as i16;
+            return true;
+        }
+        let spacing = ch.is_whitespace() && glyph.metrics.advance_64 > 0;
+        if !spacing {
+            holes.insert(ch);
+        }
+        spacing
+    });
+    holes
 }
 
 /// The session's sheet glyphs as the first fallback of named `face`, so server text icons and

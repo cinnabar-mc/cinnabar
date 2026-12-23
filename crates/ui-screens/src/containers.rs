@@ -608,20 +608,31 @@ impl ScreenCache {
     }
 }
 
-/// A stack's hover text: its custom name or its item's entry in `names`, then each lore line
-/// after `\n§5§o`, as `ItemStackBase::getFormattedHovertext` appends them. Server packs read
-/// lore out of this text.
+/// A stack's hover text as retail 1.26.70 binds it: `§o` for a custom name, a colour code, the
+/// name and `§r`, then each lore line after `\n§5§o`, then `§r§r`. Server packs read lore out of
+/// this text and slice it by byte offset, so the codes count.
 pub(crate) fn hover_text(
     names: &std::collections::HashMap<(i32, u32), Arc<str>>,
     stack: &NetworkItemStack,
 ) -> String {
-    let mut text = protocol::item_custom_name(&stack.extra_data)
-        .or_else(|| names.get(&(stack.network_id, stack.metadata)).cloned())
-        .map_or_else(String::new, |name| name.to_string());
-    for line in protocol::item_display(&stack.extra_data).lore {
+    let custom = protocol::item_custom_name(&stack.extra_data);
+    let italic = if custom.is_some() { "§o" } else { "" };
+    let name = custom.or_else(|| names.get(&(stack.network_id, stack.metadata)).cloned());
+    let display = protocol::item_display(&stack.extra_data);
+    if name.is_none() && display.lore.is_empty() {
+        return String::new();
+    }
+    let color = if protocol::item_has_enchantment_list(&stack.extra_data) {
+        "§b"
+    } else {
+        "§f"
+    };
+    let mut text = format!("{italic}{color}{}§r", name.as_deref().unwrap_or_default());
+    for line in display.lore {
         text.push_str("\n§5§o");
         text.push_str(&line);
     }
+    text.push_str("§r§r");
     text
 }
 

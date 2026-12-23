@@ -119,12 +119,12 @@ pub(super) fn parse_bedrock_text_with_sources(
     Ok((TextSpans(spans), sources))
 }
 
-struct NormalizedChars<'a> {
+pub(super) struct NormalizedChars<'a> {
     characters: std::iter::Peekable<std::str::CharIndices<'a>>,
 }
 
 impl<'a> NormalizedChars<'a> {
-    fn new(text: &'a str) -> Self {
+    pub(super) fn new(text: &'a str) -> Self {
         Self {
             characters: text.char_indices().peekable(),
         }

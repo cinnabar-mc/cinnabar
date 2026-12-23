@@ -17,6 +17,29 @@ impl UiPresentationRuntime {
     }
 }
 
+/// Loads server sheets that fill their whole allowance, then rebuilds.
+#[cfg(test)]
+pub(super) fn fill_native_sheets(ui: &mut UiPresentationRuntime) {
+    let side = render_model::MAX_UI_TEXTURE_SIDE;
+    let sheets = [[side, side], [side, side / 2]].map(|[width, height]| {
+        let pixels = vec![90; (width * height * 4) as usize];
+        render_model::UiTexturePage::owned([width, height], pixels.into()).unwrap()
+    });
+    assert_eq!(
+        sheets.iter().map(|page| page.byte_len()).sum::<usize>(),
+        render_model::MAX_UI_NATIVE_SHEET_BYTES
+    );
+    ui.engine.as_mut().unwrap().server_sheet_pages = sheets.into();
+    ui.rebuild_dynamic_textures();
+}
+
+/// Whether the published catalog holds the loaded server sheets.
+#[cfg(test)]
+pub(super) fn native_sheets_published(ui: &UiPresentationRuntime) -> bool {
+    let first = ui.images.textures.dynamic_start() + render_model::UI_NATIVE_SHEET_PAGE_OFFSET;
+    ui.images.textures.pages()[first..].starts_with(ui.server_ui_sheet_pages())
+}
+
 /// Checks installed geometry admission and diagnostic fallback without owning asset paths.
 pub fn assert_installed_geometry(
     world: &RuntimeAssets,

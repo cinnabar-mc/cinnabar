@@ -52,7 +52,7 @@ Keep reviews and landings parallel without a shared landing lock or reservation.
 
 Do not add Codex or Claude as commit co-authors, including `Co-authored-by` trailers in commits or squash-merge messages.
 
-PR titles become the changelog: use an imperative summary without a `type:` prefix or issue numbers. Apply exactly one label: `new`, `fix`, `performance`, or `internal`. Check the label assigned by `pr-label.yml`. Merge by squash with the final title and body followed by the contributor trailers. Keep branch commits descriptive. Report pushed, committed, tested but uncommitted, and in-progress work accurately.
+PR titles become the changelog: use an imperative summary without a `type:` prefix or issue numbers. Apply exactly one label: `new`, `fix`, `performance`, or `internal`. Merge by squash with the final title and body followed by the contributor trailers. Keep branch commits descriptive. Report pushed, committed, tested but uncommitted, and in-progress work accurately.
 
 For every PR you merge, include one `Co-authored-by: Name <email>` trailer per human contributor in the squash commit. This includes maintainers who commit changes to someone else's PR under their own identities, including agent-assisted commits.
 
