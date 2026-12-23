@@ -55,6 +55,7 @@ pub(crate) struct ViewDraws {
 }
 
 /// One listed translucent section's sorted faces.
+#[derive(Clone)]
 struct SectionOrder {
     class: FaceOrderClass,
     /// Camera it was sorted from. Near classes round it, so they are reused only at this one.

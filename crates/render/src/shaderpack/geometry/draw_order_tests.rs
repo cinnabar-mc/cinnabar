@@ -75,14 +75,24 @@ fn advance(
     draws.replace(next, inputs.key(), device, queue, false)
 }
 
-/// Stamps of the sections a rebuild for `inputs` would sort instead of copying.
+/// Stamps of the sections a rebuild for `inputs` sorts instead of copying: every held index is
+/// replaced by one no sort produces, so copied orders show.
 fn resorted(draws: &ViewDraws, inputs: &DrawInputs<'_>) -> Vec<u64> {
-    draws
-        .section_orders(&inputs.sections, inputs.face_eye.unwrap())
+    const COPIED: u32 = u32::MAX;
+    let marked = ViewDraws {
+        translucent_indices: vec![COPIED; draws.translucent_indices.len()],
+        orders: draws.orders.clone(),
+        ..Default::default()
+    };
+    let rebuilt = marked.rebuild(inputs);
+    inputs
+        .sections
         .iter()
-        .zip(&inputs.sections)
-        .filter(|((_, indices), _)| matches!(indices, Cow::Owned(_)))
-        .map(|(_, section)| section.stamp)
+        .map(|section| section.stamp)
+        .filter(|stamp| {
+            let indices = rebuilt.orders[stamp].indices.clone();
+            !rebuilt.translucent_indices[indices].contains(&COPIED)
+        })
         .collect()
 }
 
@@ -180,6 +190,7 @@ fn near_orders_are_reused_only_at_the_exact_camera() {
     assert_eq!(class(before), class(after));
     advance(&mut draws, &inputs(&sections, before), &gpu);
     let moved = inputs(&sections, after);
+    assert!(!draws.is_current(moved.key()));
     assert_eq!(resorted(&draws, &moved), [0, 1]);
     advance(&mut draws, &moved, &gpu);
     assert_full_sort(&draws, &moved);
