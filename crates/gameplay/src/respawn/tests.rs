@@ -40,7 +40,7 @@ fn respawn_ready_retries_without_duplicate_packets_or_the_server_sentinel_actor(
         None
     ));
     assert!(lifecycle.input_held());
-    assert!(matches!(lifecycle.queue_completion::<Packet>(Err), Err(_)));
+    assert!(lifecycle.queue_completion::<Packet>(Err).is_err());
     assert!(lifecycle.input_held());
     let mut packets = Vec::new();
     lifecycle

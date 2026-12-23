@@ -235,10 +235,11 @@ fn server_acknowledgement_is_epoch_bounded_and_does_not_repeat_control_packets()
 #[test]
 fn outbound_backpressure_before_start_keeps_both_steps_pending() {
     let mut transfer = transfer(Some(99));
-    assert!(matches!(
-        transfer.queue_switch::<Packet>(Duration::ZERO, true, Err),
-        Err(_)
-    ));
+    assert!(
+        transfer
+            .queue_switch::<Packet>(Duration::ZERO, true, Err)
+            .is_err()
+    );
     assert!(transfer.waiting_for_switch());
     assert!(
         !transfer
@@ -269,7 +270,7 @@ fn outbound_backpressure_retries_each_unsent_step_without_duplicating_accepted_p
         "Start cannot queue Switch in the same update"
     );
     let result = transfer.queue_switch::<Packet>(Duration::ZERO, true, Err);
-    assert!(matches!(result, Err(_)));
+    assert!(result.is_err());
     assert!(transfer.waiting_for_switch());
     packets.extend(collect(&mut transfer));
     assert_eq!(
@@ -279,10 +280,7 @@ fn outbound_backpressure_retries_each_unsent_step_without_duplicating_accepted_p
             protocol::dimension_change_done_packet(42),
         ]
     );
-    assert!(matches!(
-        transfer.finish_presentation::<Packet>(Err),
-        Err(_)
-    ));
+    assert!(transfer.finish_presentation::<Packet>(Err).is_err());
     assert!(
         transfer.active(),
         "queue saturation cannot clear loading-screen identity"

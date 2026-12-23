@@ -40,7 +40,8 @@ acknowledges it and the columns around the destination arrive; `state` reports
 at once, since there is no death screen; `respawn_input_held` stays true until the
 server's spawn is accepted. A server transfer starts a new session on the same
 core, with `in_world` false until it loads. A target off this machine, or more
-redirects than the graphical client follows, ends the session with an error.
+redirects than the graphical client follows, ends the session with an error. These
+checks cover transfers received after login; the Go core follows earlier ones itself.
 
 A nonzero pack count reports admission only. There is no audio, window, camera,
 screenshot or recording output. Unsupported commands fail. A terrain column has
