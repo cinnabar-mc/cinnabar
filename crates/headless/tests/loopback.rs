@@ -17,16 +17,34 @@ impl Drop for Process {
     }
 }
 
+/// Reports a skipped test, or fails it when the run requires fixtures.
+#[expect(
+    clippy::print_stderr,
+    reason = "a skipped test names its missing fixture"
+)]
+fn missing_fixture(required: bool, name: &str) {
+    assert!(!required, "missing required fixture: {name}");
+    eprintln!("skipping loopback test without {name}");
+}
+
+#[test]
+#[should_panic(expected = "missing required fixture: server")]
+fn a_required_fixture_cannot_be_skipped() {
+    missing_fixture(false, "server");
+    missing_fixture(true, "server");
+}
+
 #[test]
 fn reconnect_after_held_input() {
+    let required = env::var("CINNABAR_REQUIRE_FIXTURES").is_ok_and(|value| value == "1");
     let Ok(address) = env::var("CINNABAR_HEADLESS_FIXTURE") else {
-        eprintln!("skipping loopback test without CINNABAR_HEADLESS_FIXTURE");
+        missing_fixture(required, "CINNABAR_HEADLESS_FIXTURE");
         return;
     };
     let binary = std::path::Path::new(env!("CARGO_BIN_EXE_cinnabar-headless"));
     let core = binary.with_file_name(format!("bedrock-core{}", env::consts::EXE_SUFFIX));
     if !core.try_exists().unwrap() {
-        eprintln!("skipping loopback test without sibling bedrock-core");
+        missing_fixture(required, "sibling bedrock-core");
         return;
     }
     let runs = env::var("CINNABAR_HEADLESS_RECONNECTS").map_or(1, |n| n.parse::<u32>().unwrap());
@@ -62,6 +80,7 @@ fn reconnect_after_held_input() {
         let state = call(Command::State);
         assert_eq!(state["driven"], false);
         assert!(state["server_position"].is_array());
+        assert!(state["ignored_events"].is_object());
         let tick = state["tick"].as_u64().unwrap();
         call(Command::Input(InputCommand {
             hold: vec!["key.forward".into()],
