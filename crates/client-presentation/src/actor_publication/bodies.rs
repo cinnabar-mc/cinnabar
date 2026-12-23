@@ -27,7 +27,7 @@ pub(super) struct PoseView {
 pub(super) struct BodyCaches<'a> {
     pub coverage: &'a [u64],
     pub camera_subject: Option<actor_animation::ActorLifetimeId>,
-    pub entity_distance: render_api::EntityDistance,
+    pub entity_distance: render_api::EntityDistance, // Full whenever `coverage` is requested.
     pub poses: &'a mut PoseConversions,
     pub java_poses: &'a mut java::PoseScratch,
     pub native_pose: &'a mut hand::NativePoseCache,
@@ -181,14 +181,12 @@ pub(super) fn sample<'a>(
                         continue;
                     }
                     let coverage = coverage.contains(&rig.actor.runtime_id);
-                    if !coverage
-                        && !crate::presentation::actors::actor_within_entity_distance(
-                            actor,
-                            partial_tick,
-                            cull_view,
-                            entity_distance,
-                        )
-                    {
+                    if !crate::presentation::actors::actor_within_entity_distance(
+                        actor,
+                        partial_tick,
+                        cull_view,
+                        entity_distance,
+                    ) {
                         continue;
                     }
                     let batch_body = !coverage

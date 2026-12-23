@@ -39,6 +39,7 @@ pub struct CameraSettingsAuthority {
     scripted_view: bool,
     view_scale: [f32; 2],
     view_tilt: Option<ViewTilt>,
+    outlines_actors: bool, // A mod may currently outline drawn actors.
 }
 
 /// A packet mod's detached camera pose, presented instead of the body's camera.
@@ -104,7 +105,8 @@ pub struct CameraFeelSettings {
     pub show_custom_item_models: bool,
     /// Whether other players' catalog cosmetics and their effects are drawn.
     pub show_other_player_cosmetics: bool,
-    /// Draw distance of everything but players.
+    /// The player's chosen distance for everything but players. Actors use
+    /// [`CameraSettingsAuthority::actor_distance`] instead.
     pub entity_distance: render_api::EntityDistance,
     pub touch_look_sensitivity: f32,
 }
@@ -159,6 +161,7 @@ impl Default for CameraSettingsAuthority {
             scripted_view: false,
             view_scale: [1.0, 1.0],
             view_tilt: None,
+            outlines_actors: false,
         }
     }
 }
@@ -413,6 +416,29 @@ impl CameraSettingsAuthority {
         &self.feel
     }
 
+    /// Records whether any mod may outline actors, which keeps [`Self::actor_distance`] full.
+    pub const fn set_outlines_actors(&mut self, active: bool) {
+        self.outlines_actors = active;
+    }
+
+    /// Whether any mod may currently outline actors.
+    #[must_use]
+    pub const fn outlines_actors(&self) -> bool {
+        self.outlines_actors
+    }
+
+    /// How far non-player actors, paintings and effects drawn from them animate and draw.
+    /// Mods can only outline actors that are drawn, so this is full while any mod may do so.
+    /// Dropped items cannot be outlined and keep the player's choice in [`Self::feel`].
+    #[must_use]
+    pub const fn actor_distance(&self) -> render_api::EntityDistance {
+        if self.outlines_actors {
+            render_api::EntityDistance::FULL
+        } else {
+            self.feel.entity_distance
+        }
+    }
+
     #[must_use]
     /// Vanilla's mouse game sensitivity as left by every accepted sensitivity change.
     pub const fn game_sensitivity(&self) -> f32 {
@@ -518,6 +544,24 @@ mod tests {
             camera.feel().entity_distance,
             settings.video.entity_distance
         );
+        assert_eq!(camera.actor_distance(), settings.video.entity_distance);
+    }
+
+    /// Outlines lift the actor limit only while a mod may draw them, keeping the player's choice.
+    #[test]
+    fn mod_outlines_keep_actors_at_the_full_distance() {
+        let mut settings = UserSettings::default();
+        settings.video.entity_distance = render_api::EntityDistance::from_percent(50);
+        let mut camera = CameraSettingsAuthority::default();
+        camera.set_outlines_actors(true);
+        camera.replace(1, &settings).unwrap();
+        assert!(camera.actor_distance().is_full());
+        assert_eq!(
+            camera.feel().entity_distance,
+            settings.video.entity_distance
+        );
+        camera.set_outlines_actors(false);
+        assert_eq!(camera.actor_distance(), settings.video.entity_distance);
     }
 
     #[test]

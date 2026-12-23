@@ -98,6 +98,14 @@ impl ModRuntime {
         (!self.suspended && self.hosts.has_teleport_handlers()).then_some(&mut self.hosts)
     }
 
+    /// Whether a running mod's grants let it outline any drawn actor.
+    fn outlines_actors(&self) -> bool {
+        (0..self.hosts.host_count()).any(|index| {
+            let host = self.hosts.host(index);
+            host.is_active() && host.grants().entity_highlight
+        })
+    }
+
     /// Starts a runtime with one host and its stable presentation metadata.
     fn new(host: ModHost, metadata: registration::HostMetadata) -> Self {
         Self {
@@ -193,6 +201,26 @@ impl ModRuntime {
                     .then(|| metadata.branding.clone())
                     .flatten()
             })
+    }
+}
+
+/// The personal mods that may outline actors, whether or not any are loaded.
+#[derive(SystemParam)]
+pub(crate) struct ActorOutlines<'w> {
+    components: Option<Res<'w, ModRuntime>>,
+    packets: Option<Res<'w, packet_render::Drawing>>,
+}
+
+impl ActorOutlines<'_> {
+    /// Whether a component mod may outline actors or a packet scene selects some to outline.
+    pub(crate) fn active(&self) -> bool {
+        self.components
+            .as_deref()
+            .is_some_and(ModRuntime::outlines_actors)
+            || self
+                .packets
+                .as_deref()
+                .is_some_and(packet_render::Drawing::outlines_actors)
     }
 }
 
@@ -532,8 +560,7 @@ fn begin_mod_frame(
     );
     if let Some(mut extension) = extension {
         anchors::reconcile(&mut extension.hosts, &gameplay);
-        let needs_targets = (0..extension.hosts.host_count())
-            .any(|index| extension.hosts.host(index).grants().entity_highlight);
+        let needs_targets = extension.outlines_actors();
         let targets = actors
             .as_deref()
             .filter(|_| needs_targets)
@@ -619,6 +646,83 @@ mod tests {
         assert!(keybind_allowed(true, false));
         assert!(!keybind_allowed(false, false));
         assert!(!keybind_allowed(true, true));
+    }
+
+    fn outlines_active(outlines: ActorOutlines) -> bool {
+        outlines.active()
+    }
+
+    /// A component holding `entity_highlight` picks its actors later, so its grant alone counts.
+    #[test]
+    fn a_running_component_that_may_outline_actors_is_reported() {
+        let mut component = wat::parse_str(
+            r#"(component
+              (core module $m (func (export "init")) (func (export "frame")))
+              (core instance $i (instantiate $m))
+              (func (export "init") (canon lift (core func $i "init")))
+              (func (export "frame") (canon lift (core func $i "frame"))))"#,
+        )
+        .unwrap();
+        let name = mod_host::REQUESTED_GRANTS_SECTION;
+        let request = br#"{"entity_highlight":true}"#;
+        component.extend([0, (1 + name.len() + request.len()) as u8, name.len() as u8]);
+        component.extend_from_slice(name.as_bytes());
+        component.extend_from_slice(request);
+        for granted in [false, true] {
+            let host = ModHost::prepare_snapshot_in_session(
+                Path::new("guest.wasm"),
+                &component,
+                ModGrants {
+                    entity_highlight: granted,
+                    ..Default::default()
+                },
+                None,
+                Some(mod_api::drawing::DrawingSession {
+                    connection: 1,
+                    permissions: mod_api::drawing::DrawingPermissions::ALL,
+                    ..Default::default()
+                }),
+            )
+            .unwrap();
+            let mut world = World::new();
+            assert!(!world.run_system_cached(outlines_active).unwrap());
+            world.insert_resource(ModRuntime::new(
+                host,
+                registration::HostMetadata::environment(0),
+            ));
+            assert_eq!(world.run_system_cached(outlines_active).unwrap(), granted);
+            world
+                .resource_mut::<ModRuntime>()
+                .hosts
+                .host_mut(0)
+                .set_server_disabled(true);
+            assert!(!world.run_system_cached(outlines_active).unwrap());
+        }
+    }
+
+    /// A packet scene counts while it selects actors its session may outline.
+    #[test]
+    fn a_packet_scene_that_outlines_actors_is_reported() {
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../crates/mod-api/native-render-v1.json"))
+                .unwrap();
+        let scene: mod_api::native_render::Scene =
+            serde_json::from_value(fixture["scene"].clone()).unwrap();
+        let mut session = mod_api::drawing::DrawingSession {
+            connection: 1,
+            permissions: mod_api::drawing::DrawingPermissions::ALL,
+            ..Default::default()
+        };
+        let mut world = World::new();
+        world.init_resource::<packet_render::Drawing>();
+        assert!(!world.run_system_cached(outlines_active).unwrap());
+        for permitted in [true, false] {
+            session.permissions.entity_highlight = permitted;
+            world
+                .resource_mut::<packet_render::Drawing>()
+                .update(Some(std::sync::Arc::new(scene.clone())), session);
+            assert_eq!(world.run_system_cached(outlines_active).unwrap(), permitted);
+        }
     }
 
     #[test]

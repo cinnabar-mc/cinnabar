@@ -173,7 +173,8 @@ Video > Performance has an Entity Distance slider from 50% to 100%, default 100%
 scales the 72-block draw limit for mobs and other non-player entities, stops their
 animation past it, and applies the same limit to dropped items, which otherwise have none.
 Players, picks, hitboxes and ticks never read it, and presets leave it alone. Block
-entities, falling blocks, primed TNT, leads and nametags keep their own distances.
+entities, falling blocks, primed TNT, leads, fishing lines and nametags keep their own distances.
+While a mod may outline actors, only dropped items follow the slider.
 Frame-time captures in a mob farm remain outstanding.
 
 An optional `render/frame-generation` build feature provides SDR world-image

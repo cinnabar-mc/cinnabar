@@ -324,7 +324,7 @@ pub(crate) fn update_block_entity_scene(
 ) {
     let camera = camera.single().ok();
     let entity_distance = settings
-        .map(|settings| settings.feel().entity_distance)
+        .map(|settings| settings.actor_distance())
         .unwrap_or_default();
     if !scene.has_assets() {
         dragon_death::update_without_atlas(

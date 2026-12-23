@@ -146,6 +146,10 @@ impl Drawing {
             .as_ref()
             .is_some_and(|scene| !scene.entities.is_empty())
     }
+    /// Whether the scene selects actors it is allowed to outline, including translated coverage.
+    pub(super) fn outlines_actors(&self) -> bool {
+        self.needs_targets() && self.session.permissions.entity_highlight
+    }
     /// Reconciles actor identity and vertex admission through the shared mask owner.
     pub(super) fn targets(&mut self, targets: Vec<(mod_api::drawing::MaskEntity, u64)>) {
         self.highlights.targets(targets);

@@ -37,6 +37,22 @@ fn server_only_block_availability_expires_without_a_personal_publisher() {
     );
 }
 
+/// The production frame must clear the actor limit's exemption once no mod can outline.
+#[test]
+fn actor_outlines_end_when_no_mod_may_draw_them() {
+    use client_presentation::camera::CameraSettingsAuthority;
+    let mut app = join_app(State::Disabled);
+    let mut camera = CameraSettingsAuthority::default();
+    camera.set_outlines_actors(true);
+    app.insert_resource(camera);
+    app.update();
+    assert!(
+        !app.world()
+            .resource::<CameraSettingsAuthority>()
+            .outlines_actors()
+    );
+}
+
 /// Finds a real production system node in Bevy's unbuilt schedule graph.
 fn system_node<M>(graph: &ScheduleGraph, system: impl IntoSystemSet<M>) -> NodeId {
     let parent = NodeId::Set(

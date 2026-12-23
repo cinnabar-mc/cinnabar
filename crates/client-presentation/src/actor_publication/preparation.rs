@@ -375,7 +375,7 @@ pub fn advance_actor_frame(
         }
         stream.set_actor_animation_view(sampled.and_then(|(transform, projection)| {
             let view = animation_view_memo.view(&transform, projection)?;
-            Some(views::limit_entities(view, settings.feel().entity_distance))
+            Some(views::limit_entities(view, settings.actor_distance()))
         }));
         let _animation = profiler
             .as_deref()

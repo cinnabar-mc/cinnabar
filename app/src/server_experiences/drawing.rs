@@ -69,6 +69,24 @@ impl Frame<'_, '_> {
     }
 }
 
+/// Tells actor presentation whether any personal mod or client part may outline actors, before
+/// the frame animates and draws them.
+pub(super) fn publish_actor_outlines(
+    service: Res<ExperienceService>,
+    personal: crate::modding::ActorOutlines,
+    camera: Option<ResMut<client_presentation::camera::CameraSettingsAuthority>>,
+) {
+    let Some(mut camera) = camera else { return };
+    let active = personal.active()
+        || service
+            .live
+            .as_ref()
+            .is_some_and(|live| live.outlines_actors());
+    if camera.outlines_actors() != active {
+        camera.set_outlines_actors(active);
+    }
+}
+
 /// Publishes session drawing after personal drawing through the same render budgets.
 #[allow(clippy::too_many_arguments, reason = "Bevy system parameters")]
 pub(super) fn present(

@@ -249,7 +249,7 @@ pub fn prepare_actor_render_frame(
         .as_deref()
         .map(|profiler| profiler.time(RuntimeStage::ActorPreparation));
     let cull_view = params.presentation.cull_view();
-    let entity_distance = params.presentation.settings.feel().entity_distance;
+    let actor_distance = params.presentation.settings.actor_distance();
     let mut new_geometries = Vec::new();
     // A pack's shadow map draws these bodies too, so a hidden player could still cast into view.
     let pack_shadows = params.presentation.shader_pack_rendering();
@@ -272,7 +272,7 @@ pub fn prepare_actor_render_frame(
         bodies::BodyCaches {
             coverage,
             camera_subject,
-            entity_distance,
+            entity_distance: actor_distance,
             poses: &mut state.poses,
             java_poses: &mut state.java_poses,
             native_pose: &mut state.java_hand.native_pose,
@@ -348,7 +348,7 @@ pub fn prepare_actor_render_frame(
             stream.authority(),
             step.partial_tick,
             cull_view,
-            entity_distance,
+            actor_distance,
             &mut batch,
         );
     }
@@ -528,7 +528,7 @@ pub fn prepare_actor_render_frame(
         ),
         crate::dropped_items::DroppedItemFrame {
             partial_tick: step.partial_tick,
-            entity_distance,
+            entity_distance: params.presentation.settings.feel().entity_distance,
             fishing_line_anchors: &fishing_line_anchors,
             carried_blocks: &carried_blocks,
             prepared_blocks: params
