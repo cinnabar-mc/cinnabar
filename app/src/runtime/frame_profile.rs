@@ -59,6 +59,52 @@ pub(crate) fn install(app: &mut App, profiler: RuntimeStageProfiler) {
     install_update_sections(app);
 }
 
+/// Every boundary in frame order; adding a variant to [`ClientFrameSet`] must also update
+/// `frame_set_index` (no wildcard) and this list.
+pub(crate) const CLIENT_FRAME_SETS: [ClientFrameSet; 14] = [
+    ClientFrameSet::RawInput,
+    ClientFrameSet::SemanticSample,
+    ClientFrameSet::UiAuthority,
+    ClientFrameSet::SemanticFinalize,
+    ClientFrameSet::Physics,
+    ClientFrameSet::Camera,
+    ClientFrameSet::Interaction,
+    ClientFrameSet::NetworkSend,
+    ClientFrameSet::WorldPublication,
+    ClientFrameSet::ActorPreparation,
+    ClientFrameSet::UiPreparation,
+    ClientFrameSet::ActorFinalization,
+    ClientFrameSet::ActorPublication,
+    ClientFrameSet::UiPublication,
+];
+
+const fn frame_set_index(set: ClientFrameSet) -> usize {
+    match set {
+        ClientFrameSet::RawInput => 0,
+        ClientFrameSet::SemanticSample => 1,
+        ClientFrameSet::UiAuthority => 2,
+        ClientFrameSet::SemanticFinalize => 3,
+        ClientFrameSet::Physics => 4,
+        ClientFrameSet::Camera => 5,
+        ClientFrameSet::Interaction => 6,
+        ClientFrameSet::NetworkSend => 7,
+        ClientFrameSet::WorldPublication => 8,
+        ClientFrameSet::ActorPreparation => 9,
+        ClientFrameSet::UiPreparation => 10,
+        ClientFrameSet::ActorFinalization => 11,
+        ClientFrameSet::ActorPublication => 12,
+        ClientFrameSet::UiPublication => 13,
+    }
+}
+
+const _: () = {
+    let mut i = 0;
+    while i < CLIENT_FRAME_SETS.len() {
+        assert!(frame_set_index(CLIENT_FRAME_SETS[i]) == i);
+        i += 1;
+    }
+};
+
 /// The stage that covers a frame set's work outside named stages. It has no wildcard, so a new
 /// set must be placed to compile.
 pub(crate) const fn update_section(set: ClientFrameSet) -> RuntimeStage {
@@ -92,14 +138,14 @@ fn install_update_sections(app: &mut App) {
     let mut order = app.world_mut().resource_mut::<MainScheduleOrder>();
     order.insert_before(Update, UpdateBoundary::Before);
     order.insert_after(Update, UpdateBoundary::After);
-    let [first, .., last] = ClientFrameSet::ALL;
+    let [first, .., last] = CLIENT_FRAME_SETS;
     app.add_systems(UpdateBoundary::Before, enter(Some(update_section(first))))
         .add_systems(UpdateBoundary::After, enter(None))
         .add_systems(
             Update,
             enter(Some(RuntimeStage::UpdateMaintenance)).after(last),
         );
-    for sets in ClientFrameSet::ALL.windows(2) {
+    for sets in CLIENT_FRAME_SETS.windows(2) {
         let next = update_section(sets[1]);
         if next != update_section(sets[0]) {
             app.add_systems(Update, enter(Some(next)).after(sets[0]).before(sets[1]));
