@@ -66,6 +66,11 @@ impl<'a> ActorRenderFrame<'a> {
         }
     }
 
+    /// Makes room for `actors` samples, so sampling them does not regrow the frame's map.
+    pub fn reserve_layers(&mut self, actors: usize) {
+        self.sampled_layers.reserve(actors);
+    }
+
     fn samples_rig_scale(&self, runtime_id: u64) -> bool {
         self.actors
             .animated_actor(runtime_id)
