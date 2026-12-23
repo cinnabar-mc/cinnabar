@@ -116,6 +116,7 @@ mod tests {
             .unwrap()
             .interpolated_position(partial)
             .unwrap()
+            .into_inner()
     }
 
     fn stream() -> WorldStream {

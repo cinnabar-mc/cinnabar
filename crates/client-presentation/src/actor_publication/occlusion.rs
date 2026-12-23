@@ -125,7 +125,9 @@ pub(super) fn body_and_shadow_bounds(
         return ([f32::NAN; 3], [f32::NAN; 3]);
     }
     let Some((actor, feet)) = stream.authority().actor(runtime_id).and_then(|actor| {
-        let feet = actor.interpolated_position(partial_tick.clamp(0.0, 1.0))?;
+        let feet = actor
+            .interpolated_position(partial_tick.clamp(0.0, 1.0))?
+            .into_inner();
         Some((actor, feet))
     }) else {
         return ([f32::NAN; 3], [f32::NAN; 3]);

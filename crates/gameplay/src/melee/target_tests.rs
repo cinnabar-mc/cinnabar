@@ -75,7 +75,7 @@ fn block_occlusion_rounds_the_world_intercept_before_measuring() {
 fn segment_endpoint_rounding_controls_the_world_space_hit() {
     let actor = super::super::tests::actor(1, "minecraft:pig", [0.0; 3], None);
     let origin = [16_384.0, 1.0, 0.0];
-    let hit = pick_actor_by(
+    let hit = pick_placed_actor(
         [&actor].into_iter(),
         |_| [([16_385.0, 0.0, 0.0], [16_386.0, 2.0, 3.0])],
         origin,
@@ -180,9 +180,10 @@ fn captured_box_uses_the_same_order_and_inflation_as_the_actor_pick() {
     ];
     let origin = [0.0, 1.0, 0.0];
     let direction = [0.0, 0.0, -2.0];
-    let picked = pick_actor_by(std::iter::once(&actor), |_| boxes, origin, direction, 5.0).unwrap();
+    let picked =
+        pick_placed_actor(std::iter::once(&actor), |_| boxes, origin, direction, 5.0).unwrap();
     let (point, bounds) =
-        pick_box(boxes, actor.entity_fact.pick_radius, origin, direction, 5.0).unwrap();
+        pick_placed_box(boxes, actor.entity_fact.pick_radius, origin, direction, 5.0).unwrap();
     assert_eq!(point, picked.point);
     assert_eq!(
         bounds,

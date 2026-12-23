@@ -1,6 +1,6 @@
 //! Actor picking and attack-target classification.
 use client_world::{
-    ActorSnapshot,
+    ActorSnapshot, Observed, Presented,
     game_mode_capabilities::{CREATIVE_ATTACK_REACH, GameModeCapabilities, SURVIVAL_ATTACK_REACH},
 };
 
@@ -91,7 +91,13 @@ pub fn pick_actor<'a>(
     direction: [f32; 3],
     reach: f64,
 ) -> Option<ActorHit> {
-    pick_actor_by(actors, ActorSnapshot::hit_boxes, origin, direction, reach)
+    pick_actor_by(
+        actors,
+        ActorSnapshot::pick_hit_boxes,
+        origin,
+        direction,
+        reach,
+    )
 }
 
 /// Returns the nearest actor's persistent pick ID when it wins the current actor/block ray.
@@ -115,9 +121,70 @@ pub fn actor_pick_unique_id(
     Some(world.actor(hit.runtime_id)?.unique_id)
 }
 
-/// [`pick_actor`] against the `(min, max)` boxes `hit_boxes` places each actor at; the
+/// [`pick_actor`] against the `(min, max)` boxes `hit_boxes` observed for each actor; the
 /// first intersecting box in server order within reach supplies each actor's hit.
+///
+/// ```
+/// use client_world::ActorSnapshot;
+/// fn pick(actor: &ActorSnapshot) {
+///     let boxes = |actor: &'_ ActorSnapshot| actor.pick_hit_boxes().collect::<Vec<_>>();
+///     gameplay::melee::pick_actor_by([actor].into_iter(), boxes, [0.0; 3], [1.0; 3], 3.0);
+/// }
+/// ```
+///
+/// Smoothed boxes do not compile:
+///
+/// ```compile_fail
+/// use client_world::ActorSnapshot;
+/// fn pick(actor: &ActorSnapshot) {
+///     let feet = actor.interpolated_position(0.5).unwrap();
+///     let boxes = |actor: &'_ ActorSnapshot| actor.hit_boxes_at(feet).collect::<Vec<_>>();
+///     gameplay::melee::pick_actor_by([actor].into_iter(), boxes, [0.0; 3], [1.0; 3], 3.0);
+/// }
+/// ```
 pub fn pick_actor_by<'a, Boxes>(
+    actors: impl Iterator<Item = &'a ActorSnapshot>,
+    hit_boxes: impl Fn(&'a ActorSnapshot) -> Boxes,
+    origin: [f32; 3],
+    direction: [f32; 3],
+    reach: f64,
+) -> Option<ActorHit>
+where
+    Boxes: IntoIterator<Item = Observed<([f32; 3], [f32; 3])>>,
+{
+    pick_placed_actor(
+        actors,
+        |actor| hit_boxes(actor).into_iter().map(Observed::into_inner),
+        origin,
+        direction,
+        reach,
+    )
+}
+
+/// [`pick_actor_by`] against smoothed boxes, for client-only views such as the spectator camera.
+/// The hit stays marked because no packet may carry it.
+pub fn pick_presented_actor<'a, Boxes>(
+    actors: impl Iterator<Item = &'a ActorSnapshot>,
+    hit_boxes: impl Fn(&'a ActorSnapshot) -> Boxes,
+    origin: [f32; 3],
+    direction: [f32; 3],
+    reach: f64,
+) -> Option<Presented<ActorHit>>
+where
+    Boxes: IntoIterator<Item = Presented<([f32; 3], [f32; 3])>>,
+{
+    pick_placed_actor(
+        actors,
+        |actor| hit_boxes(actor).into_iter().map(Presented::into_inner),
+        origin,
+        direction,
+        reach,
+    )
+    .map(Presented::new)
+}
+
+/// Shared pick arithmetic; callers outside this module go through a timing-marked wrapper.
+pub(super) fn pick_placed_actor<'a, Boxes>(
     actors: impl Iterator<Item = &'a ActorSnapshot>,
     hit_boxes: impl Fn(&'a ActorSnapshot) -> Boxes,
     origin: [f32; 3],
@@ -282,6 +349,18 @@ pub type PickBoxHit = ([f32; 3], ([f32; 3], [f32; 3]));
 
 /// Returns the first intersected inflated box and its point using the ordinary pick arithmetic.
 pub fn pick_box(
+    boxes: impl IntoIterator<Item = Observed<([f32; 3], [f32; 3])>>,
+    radius: f32,
+    origin: [f32; 3],
+    direction: [f32; 3],
+    reach: f64,
+) -> Option<PickBoxHit> {
+    let boxes = boxes.into_iter().map(Observed::into_inner);
+    pick_placed_box(boxes, radius, origin, direction, reach)
+}
+
+/// [`pick_box`] without the timing marker.
+fn pick_placed_box(
     boxes: impl IntoIterator<Item = ([f32; 3], [f32; 3])>,
     radius: f32,
     origin: [f32; 3],

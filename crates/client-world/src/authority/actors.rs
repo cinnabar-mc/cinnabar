@@ -720,8 +720,11 @@ impl WorldAuthority {
                 && (ridden.is_none() || ridden != mount))
     }
     /// Interaction boxes at the completed simulation pose, before any pending actor ticks.
-    pub fn pick_hit_boxes<'a>(&self, actor: &'a ActorSnapshot) -> crate::ActorHitBoxes<'a> {
-        actor.hit_boxes()
+    pub fn pick_hit_boxes<'a>(
+        &self,
+        actor: &'a ActorSnapshot,
+    ) -> crate::Observed<crate::ActorHitBoxes<'a>> {
+        actor.pick_hit_boxes()
     }
     /// Counts retained actors in this session.
     pub fn actor_count(&self) -> usize {

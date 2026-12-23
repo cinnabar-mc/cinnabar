@@ -7,6 +7,7 @@ use client_presentation::{
     aim_assist::{AimAssistTarget, TargetKind},
     local_player::InteractionOriginSnapshot,
 };
+use client_world::Observed;
 use gameplay::melee::{ActorHit, Crosshair, TargetRange, classify, pick_actor_by, pick_distance};
 use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
 use std::{ops::Range, sync::Arc};
@@ -62,7 +63,7 @@ struct Frame {
     position_authority: PositionAuthorityGeneration,
     actors: Vec<FrameActor>,
     index: HashMap<u64, usize, RandomState>,
-    boxes: Vec<([f32; 3], [f32; 3])>,
+    boxes: Vec<Observed<([f32; 3], [f32; 3])>>,
     assisted: Option<AimAssistTarget>,
     capture: Option<protocol::capture::PickState>,
 }
@@ -140,7 +141,7 @@ impl Frame {
     }
 
     /// Borrows the actor's ordered published boxes through the index derived from this frame.
-    fn hit_boxes(&self, runtime_id: u64) -> impl Iterator<Item = ([f32; 3], [f32; 3])> {
+    fn hit_boxes(&self, runtime_id: u64) -> impl Iterator<Item = Observed<([f32; 3], [f32; 3])>> {
         let actor = &self.actors[self.index[&runtime_id]];
         self.boxes[actor.boxes.clone()].iter().copied()
     }
@@ -368,13 +369,17 @@ fn resolve_frame(
                     world.camera_aim_assist_eligible(actor) == Some(true)
                         && frame.actors.iter().any(|actor| actor.identity == identity)
                         && target.within_pick_range(ray.origin(), actor_reach as f32)
-                        && frame.hit_boxes(actor.runtime_id).any(|(minimum, maximum)| {
-                            (0..3).all(|axis| {
-                                target.point[axis] >= minimum[axis] - actor.entity_fact.pick_radius
-                                    && target.point[axis]
-                                        <= maximum[axis] + actor.entity_fact.pick_radius
+                        && frame
+                            .hit_boxes(actor.runtime_id)
+                            .map(Observed::into_inner)
+                            .any(|(minimum, maximum)| {
+                                (0..3).all(|axis| {
+                                    target.point[axis]
+                                        >= minimum[axis] - actor.entity_fact.pick_radius
+                                        && target.point[axis]
+                                            <= maximum[axis] + actor.entity_fact.pick_radius
+                                })
                             })
-                        })
                 })
                 .map(|_| {
                     assisted_actor = true;

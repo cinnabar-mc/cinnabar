@@ -28,7 +28,9 @@ pub(super) fn observed(
                 authority.pick_hit_boxes(actor),
                 actor_animation::AnimatedActor::bounding_box(actor)
                     .map(|(low, high)| (bits(low), bits(high))),
-                actor.interpolated_position(alpha).map(bits),
+                actor
+                    .interpolated_position(alpha)
+                    .map(|feet| bits(feet.into_inner())),
             )
         })
         .collect()
