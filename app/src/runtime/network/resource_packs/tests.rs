@@ -840,6 +840,7 @@ fn cancellation_mid_compile_skips_the_remaining_parts() {
             super::compile_application(
                 every_subscriber(23),
                 every_input(),
+                &Default::default(),
                 None,
                 Changes::all(),
                 &cancel_after_first,
@@ -850,6 +851,7 @@ fn cancellation_mid_compile_skips_the_remaining_parts() {
         super::compile_application(
             every_subscriber(24),
             every_input(),
+            &Default::default(),
             None,
             Changes::all(),
             &|| true

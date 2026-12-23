@@ -328,7 +328,6 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     let global_pack_root = layout.global_resource_packs_dir();
     let minecraft_import_config_root = layout.user_config_root.clone();
     pack_runtime::compile_cache::set_compile_cache_dir(layout.compiled_pack_cache_dir());
-    pack_runtime::entity_pack::set_vanilla_pack_dir(layout.vanilla_pack_dir());
     let far_terrain_dir = layout.far_terrain_cache_dir();
     // Reclaim leftovers of crashed earlier sessions before this process
     // binds anything new; failures are logged and never fatal.
