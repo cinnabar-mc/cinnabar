@@ -584,7 +584,8 @@ acceptance remain incomplete; see the [backend contract](crates/render/src/frame
   keep both drawers through a 300 ms ordered, depth-ranked fade; settled tiles stay on the
   early-depth pipeline and a selection change ends only the fades it overlaps. The horizon
   follows the loaded radius and device tier rather than the requested render distance. Each
-  tier has a hard GPU storage ceiling; selections over it coarsen, then draw the horizon in.
+  tier has a hard GPU storage ceiling; selections over it coarsen, starting with columns still
+  handing over, then draw the horizon in.
   Tier ceilings are chosen from tile counts, not hardware captures. Owner-approved
   transition captures and on/off hardware profiling at 32+ chunks remain incomplete.
 - [ ] Close mesh-neighbour readiness acceptance with slow-delivery and seam coverage.

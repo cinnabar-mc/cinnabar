@@ -61,17 +61,42 @@ pub const LEVEL_COUNT: u8 = 5;
 /// many of its own widths.
 pub const LEVEL_SPLIT_DISTANCE: f32 = 1.0;
 
-/// How a selection over its budget steps down: the split distance, then the share of the
-/// horizon past the loaded radius given up. Tiles coarsen before the horizon comes in.
-pub const DETAIL_STEPS: [(f32, f32); 8] = [
-    (LEVEL_SPLIT_DISTANCE, 0.0),
-    (0.5, 0.0),
-    (0.25, 0.0),
-    (0.0, 0.0),
-    (0.0, 0.25),
-    (0.0, 0.5),
-    (0.0, 0.75),
-    (0.0, 1.0),
+/// One way of trading far-terrain detail for a smaller selection.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DetailStep {
+    /// Tiles split while closer than this many of their own widths to the finest area.
+    pub split_widths: f32,
+    /// Finest area as a share of [`crate::TileView::settled_blocks`]; `None` takes in every
+    /// column near terrain still draws, however far out.
+    pub finest_share: Option<f32>,
+    /// Share of the horizon past the loaded radius given up.
+    pub given_up: f32,
+}
+
+/// Keeps [`DETAIL_STEPS`] readable as a table, in field order.
+const fn step(split_widths: f32, finest_share: Option<f32>, given_up: f32) -> DetailStep {
+    DetailStep {
+        split_widths,
+        finest_share,
+        given_up,
+    }
+}
+
+/// How a selection over its budget steps down. Columns waiting to hand over to far terrain
+/// coarsen first, to the level they settle at anyway; then the ring past the near radius; then
+/// the ring's inner edge. The horizon comes in last.
+pub const DETAIL_STEPS: [DetailStep; 11] = [
+    step(LEVEL_SPLIT_DISTANCE, None, 0.0),
+    step(LEVEL_SPLIT_DISTANCE, Some(1.0), 0.0),
+    step(0.5, Some(1.0), 0.0),
+    step(0.25, Some(1.0), 0.0),
+    step(0.0, Some(1.0), 0.0),
+    step(0.25, Some(0.75), 0.0),
+    step(0.25, Some(0.5), 0.0),
+    step(0.0, Some(0.5), 0.25),
+    step(0.0, Some(0.5), 0.5),
+    step(0.0, Some(0.5), 0.75),
+    step(0.0, Some(0.5), 1.0),
 ];
 
 /// Finest tiles are kept built this far either side of the near-terrain edge, so a column

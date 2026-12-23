@@ -2,7 +2,7 @@
 
 use crate::{
     ColumnPos,
-    config::{DETAIL_STEPS, EDGE_MARGIN_BLOCKS, LEVEL_COUNT, LEVEL_SPLIT_DISTANCE, TILE_CELLS},
+    config::{DETAIL_STEPS, EDGE_MARGIN_BLOCKS, LEVEL_COUNT, TILE_CELLS},
 };
 
 const COLUMN_BLOCKS: i32 = 16;
@@ -86,8 +86,11 @@ impl TileKey {
 pub struct TileView {
     /// Horizontal camera position.
     pub centre: [f32; 2],
-    /// Distance at which near terrain may end; only the finest level reaches inside it.
+    /// Distance at which near terrain may end; at full detail only the finest level reaches
+    /// inside it.
     pub near_blocks: f32,
+    /// Where `near_blocks` ends up once columns past the near radius have handed over.
+    pub settled_blocks: f32,
     /// Tiles wholly inside this distance are left out; near terrain draws everything there.
     pub skip_blocks: f32,
     /// Reach of far terrain beyond the near edge.
@@ -108,10 +111,13 @@ impl TileView {
         horizon_chunks: i32,
     ) -> Self {
         let near_blocks = near.outer_blocks() + EDGE_MARGIN_BLOCKS;
-        let skip = near.inner_blocks().min((near_radius.max(0) * 16) as f32);
+        let radius_blocks = (near_radius.max(0) * 16) as f32;
+        let settled_blocks = radius_blocks + HALF_COLUMN_DIAGONAL_BLOCKS + EDGE_MARGIN_BLOCKS;
+        let skip = near.inner_blocks().min(radius_blocks);
         Self {
             centre: [centre[0] as f32 * 16.0 + 8.0, centre[1] as f32 * 16.0 + 8.0],
             near_blocks,
+            settled_blocks: settled_blocks.min(near_blocks),
             skip_blocks: (skip - EDGE_MARGIN_BLOCKS).max(0.0),
             far_blocks: ((horizon_chunks * 16) as f32 - near_blocks).max(0.0),
         }
@@ -123,18 +129,14 @@ impl TileView {
         self.near_blocks + self.far_blocks
     }
 
-    /// The view at one of [`DETAIL_STEPS`] and its split distance. The reach never comes
-    /// inside `keep_blocks`, where far terrain may be the only drawer.
-    pub(crate) fn at_step(self, step: usize, keep_blocks: f32) -> (Self, f32) {
-        let (split_widths, given_up) = DETAIL_STEPS[step];
+    /// The view with its horizon at one of [`DETAIL_STEPS`]. The reach never comes inside
+    /// `keep_blocks`, where far terrain may be the only drawer.
+    pub(crate) fn at_step(self, step: usize, keep_blocks: f32) -> Self {
         let spare = (self.reach_blocks() - keep_blocks).clamp(0.0, self.far_blocks);
-        (
-            Self {
-                far_blocks: self.far_blocks - spare * given_up,
-                ..self
-            },
-            split_widths,
-        )
+        Self {
+            far_blocks: self.far_blocks - spare * DETAIL_STEPS[step].given_up,
+            ..self
+        }
     }
 }
 
@@ -171,15 +173,21 @@ impl Default for TileLimits {
 }
 
 /// Tiles covering the ring between the near edge and the far reach, finer toward the camera:
-/// a tile splits while it is within [`LEVEL_SPLIT_DISTANCE`] widths of the near edge, so only
-/// the finest level ever borders near terrain.
+/// a tile splits while it is within [`crate::config::LEVEL_SPLIT_DISTANCE`] widths of the near
+/// edge, so only the finest level ever borders near terrain.
 #[must_use]
 pub fn select_tiles(view: TileView) -> Vec<TileKey> {
-    select_tiles_within(view, LEVEL_SPLIT_DISTANCE)
+    select_tiles_at(view, 0, 0.0)
 }
 
-/// [`select_tiles`] splitting tiles within `split_widths` of their own widths instead.
-pub(crate) fn select_tiles_within(view: TileView, split_widths: f32) -> Vec<TileKey> {
+/// [`select_tiles`] at one of [`DETAIL_STEPS`]. Coarser tiles may then lie over near columns;
+/// the renderer hides them there per fragment.
+pub(crate) fn select_tiles_at(view: TileView, step: usize, keep_blocks: f32) -> Vec<TileKey> {
+    let view = view.at_step(step, keep_blocks);
+    let detail = DETAIL_STEPS[step];
+    let finest_blocks = detail
+        .finest_share
+        .map_or(view.near_blocks, |share| view.settled_blocks * share);
     let top = LEVEL_COUNT - 1;
     let reach = view.reach_blocks();
     let low = TileKey::containing(
@@ -201,7 +209,7 @@ pub(crate) fn select_tiles_within(view: TileView, split_widths: f32) -> Vec<Tile
         if nearest > reach || farthest < view.skip_blocks {
             continue;
         }
-        let split = view.near_blocks + split_widths * tile.width_blocks() as f32;
+        let split = finest_blocks + detail.split_widths * tile.width_blocks() as f32;
         if tile.level > 0 && nearest < split {
             pending.extend(tile.children());
         } else {

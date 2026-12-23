@@ -13,7 +13,7 @@ use crate::{
     },
     mesh_tile,
     summary::COLUMN_SIDE,
-    tiles::select_tiles_within,
+    tiles::select_tiles_at,
 };
 
 #[derive(Default)]
@@ -117,14 +117,21 @@ impl FarTiles {
             return;
         }
         self.view = Some(view);
-        // A finer step can at most about double the quads, so half the budget leaves room.
-        if self.pressure > 0
-            && self.selected.values().all(|tile| tile.mesh.is_some())
-            && self.quads() <= self.limits.quads / 2
-        {
+        if self.pressure > 0 && self.has_room_to_refine(view) {
             self.pressure -= 1;
         }
         self.reselect();
+    }
+
+    /// Whether the next finer step should fit the quad budget: the built geometry takes at most
+    /// half of it, and still fits scaled by how many more tiles that step selects.
+    fn has_room_to_refine(&self, view: TileView) -> bool {
+        let quads = self.quads();
+        if quads > self.limits.quads / 2 || self.selected.values().any(|tile| tile.mesh.is_none()) {
+            return false;
+        }
+        let finer = select_tiles_at(view, self.pressure - 1, self.limits.keep_blocks).len();
+        quads.saturating_mul(finer) <= self.limits.quads.saturating_mul(self.selected.len())
     }
 
     /// Fits the selection to what the renderer can store, coarsening it before its horizon
@@ -144,21 +151,20 @@ impl FarTiles {
     pub fn reach_blocks(&self) -> f32 {
         self.view.map_or(0.0, |view| {
             view.at_step(self.step, self.limits.keep_blocks)
-                .0
                 .reach_blocks()
         })
     }
 
-    /// Whether a tile with geometry lies wholly past `blocks` from the camera.
+    /// Whether a tile with geometry lies wholly past `blocks` from the camera, counting
+    /// replaced tiles still drawn until their successors are built.
     #[must_use]
     pub fn draws_past(&self, blocks: f32) -> bool {
         self.view.is_some_and(|view| {
-            self.selected.iter().any(|(key, tile)| {
-                tile.mesh
-                    .as_ref()
-                    .is_some_and(|mesh| !mesh.quads.is_empty())
-                    && key.distances(view.centre).0 >= blocks
-            })
+            self.selected
+                .values()
+                .filter_map(|tile| tile.mesh.as_ref())
+                .chain(&self.retired)
+                .any(|mesh| !mesh.quads.is_empty() && mesh.key.distances(view.centre).0 >= blocks)
         })
     }
 
@@ -176,8 +182,7 @@ impl FarTiles {
     fn fit(&self, view: TileView) -> (usize, Vec<TileKey>) {
         let mut step = self.pressure;
         loop {
-            let (stepped, split_widths) = view.at_step(step, self.limits.keep_blocks);
-            let tiles = select_tiles_within(stepped, split_widths);
+            let tiles = select_tiles_at(view, step, self.limits.keep_blocks);
             // Refining needs slack, so a count on the edge does not alternate between steps.
             let room = if step < self.step {
                 self.limits.tiles - self.limits.tiles / 8

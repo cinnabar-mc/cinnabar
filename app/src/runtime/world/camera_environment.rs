@@ -24,7 +24,7 @@ pub(crate) struct CameraSamples {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn update_camera_medium(
     client_world: Res<ClientWorld>,
-    far_terrain: Option<Res<crate::far_terrain::FarTerrain>>,
+    #[cfg(not(target_arch = "wasm32"))] far_terrain: Option<Res<crate::far_terrain::FarTerrain>>,
     camera: Query<&Transform, With<FlyCamera>>,
     mut medium: ResMut<environment::CameraMediumState>,
     mut context: ResMut<EnvironmentContext>,
@@ -79,6 +79,9 @@ pub(crate) fn update_camera_medium(
         camera_biome_identifier: fog_bindings.identifier(raw_id),
         camera_biome_temperature: camera_biome.map(|biome| biome.temperature),
         render_distance_blocks: Some(stream.render_distance_blocks()),
+        #[cfg(not(target_arch = "wasm32"))]
         far_horizon_blocks: far_terrain.and_then(|far| far.horizon_blocks()),
+        #[cfg(target_arch = "wasm32")]
+        far_horizon_blocks: None,
     };
 }

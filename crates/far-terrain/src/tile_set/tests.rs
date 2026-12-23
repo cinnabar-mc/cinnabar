@@ -395,7 +395,7 @@ fn tile_limits_coarsen_before_the_horizon_comes_in() {
     let keep_blocks = (loaded * 16) as f32;
     let mut coarsest = 0;
     let mut came_in = false;
-    for limit in [usize::MAX, 384, 300, 240, 200] {
+    for limit in [usize::MAX, 384, 300, 240, 200, 40] {
         let mut tiles = FarTiles::default();
         tiles.set_limits(TileLimits {
             tiles: limit,
@@ -409,7 +409,7 @@ fn tile_limits_coarsen_before_the_horizon_comes_in() {
         let reach = tiles.reach_blocks();
         assert!((keep_blocks..=view.reach_blocks()).contains(&reach));
         came_in |= reach < view.reach_blocks();
-        assert!(!came_in || limit == 200, "{limit} lost its horizon");
+        assert!(!came_in || limit == 40, "{limit} lost its horizon");
         for x in (-horizon * 16..horizon * 16).step_by(72) {
             for z in (-horizon * 16..horizon * 16).step_by(72) {
                 let distance = (x as f32 - view.centre[0]).hypot(z as f32 - view.centre[1]);
@@ -428,6 +428,130 @@ fn tile_limits_coarsen_before_the_horizon_comes_in() {
         }
     }
     assert!(came_in);
+}
+
+/// A camera at the origin whose near terrain owns `near_radius` and still draws every column out
+/// to `drawn`, with those columns.
+fn handover_view(near_radius: i32, drawn: i32, horizon: i32) -> (TileView, Vec<ColumnPos>) {
+    let columns: Vec<_> = (-drawn..=drawn)
+        .flat_map(|x| (-drawn..=drawn).map(move |z| ColumnPos::new(x, z)))
+        .filter(|column| column.x * column.x + column.z * column.z <= drawn * drawn)
+        .collect();
+    let near = crate::NearMask::around([0, 0], horizon, near_radius, columns.iter().copied());
+    (
+        TileView::around([0, 0], &near, near_radius, horizon),
+        columns,
+    )
+}
+
+/// Near columns far past the near radius neither overflow the renderer's tiles, which would
+/// leave some without a far tile to hand over to, nor pull the horizon in.
+#[test]
+fn distant_near_columns_keep_the_horizon_within_tile_storage() {
+    let farthest = crate::config::MAX_HORIZON_CHUNKS as i32;
+    for (slots, near_radius, drawn, horizon) in [
+        (2048, 16, 80, farthest),
+        (2048, 48, 80, farthest),
+        (2048, 80, 80, farthest),
+        (2048, 16, 96, farthest),
+        (2048, 48, 96, farthest),
+        (2048, 96, 96, farthest),
+        (512, 16, 48, 80),
+        (512, 24, 48, 80),
+        (512, 48, 48, 80),
+        (512, 16, 64, 96),
+        (512, 24, 64, 96),
+        (512, 64, 64, 96),
+    ] {
+        let case = format!("{slots} slots, near {near_radius}, drawn {drawn}");
+        let (view, columns) = handover_view(near_radius, drawn, horizon);
+        let limits = TileLimits::within_storage(slots, u32::MAX, (drawn * 16) as f32);
+        let mut tiles = FarTiles::default();
+        tiles.set_limits(limits);
+        tiles.set_view(view);
+        assert!(tiles.selected.len() <= limits.tiles, "{case}");
+        assert_eq!(tiles.reach_blocks(), view.reach_blocks(), "{case}");
+        assert_eq!(tiles.reach_blocks(), (horizon * 16) as f32, "{case}");
+        for column in columns {
+            if column.x * column.x + column.z * column.z <= near_radius * near_radius {
+                continue;
+            }
+            let covering = (0..LEVEL_COUNT)
+                .filter(|&level| {
+                    let key = TileKey::containing(level, column.x * 16, column.z * 16);
+                    tiles.selected.contains_key(&key)
+                })
+                .count();
+            assert_eq!(covering, 1, "{column:?} with {case}");
+        }
+    }
+}
+
+/// Detail returns only when the finer step's extra tiles should fit the quad budget too, so a
+/// large step does not overflow it again at once.
+#[test]
+fn refining_waits_for_room_for_the_finer_steps_tiles() {
+    let (view, _) = handover_view(16, 48, 80);
+    let key = TileKey {
+        level: 0,
+        x: 0,
+        z: 0,
+    };
+    let mut solid = ColumnSummary::default();
+    solid.cells_mut().fill(SurfaceCell {
+        height: 64,
+        rgb: [80; 3],
+        water_depth: 0,
+    });
+    let columns: Vec<_> = key.columns().map(|pos| (pos, solid.clone())).collect();
+    let mesh = Arc::new(mesh_tile(&TileGrid::build(key, &columns)));
+    for (budget, pressure) in [(2, 1), (8, 0)] {
+        let mut tiles = FarTiles::default();
+        tiles.set_view(view);
+        tiles.pressure = 1;
+        tiles.reselect();
+        for tile in tiles.selected.values_mut() {
+            tile.mesh = Some(Arc::clone(&mesh));
+        }
+        tiles.limits.quads = tiles.quads() * budget;
+        tiles.set_view(TileView {
+            centre: [24.0, 8.0],
+            ..view
+        });
+        assert_eq!(tiles.pressure, pressure, "{budget} times the quads");
+    }
+}
+
+/// A replaced tile counts as drawn past the render distance until its successor is built, so
+/// fog does not come in and out again between them.
+#[test]
+fn retired_tiles_still_draw_past_the_render_distance() {
+    let key = TileKey {
+        level: 1,
+        x: 2,
+        z: 0,
+    };
+    let mut solid = ColumnSummary::default();
+    solid.cells_mut().fill(SurfaceCell {
+        height: 64,
+        rgb: [80; 3],
+        water_depth: 0,
+    });
+    let columns: Vec<_> = key.columns().map(|pos| (pos, solid.clone())).collect();
+    let mut tiles = FarTiles {
+        view: Some(handover_view(4, 4, 32).0),
+        ..Default::default()
+    };
+    let successor = TileKey {
+        level: 2,
+        x: 1,
+        z: 0,
+    };
+    tiles.selected.insert(successor, Tile::default());
+    assert!(!tiles.draws_past(200.0), "nothing is built");
+    tiles.retire(Arc::new(mesh_tile(&TileGrid::build(key, &columns))));
+    assert!(tiles.draws_past(200.0));
+    assert!(!tiles.draws_past(300.0), "the tile starts nearer than this");
 }
 
 /// Geometry past the quad budget is replaced by coarser tiles without uncovering a column, and
@@ -449,6 +573,7 @@ fn quad_limits_coarsen_without_holes() {
     let view = TileView {
         centre: [8.0, 8.0],
         near_blocks: 64.0,
+        settled_blocks: 64.0,
         skip_blocks: 0.0,
         far_blocks: 448.0,
     };

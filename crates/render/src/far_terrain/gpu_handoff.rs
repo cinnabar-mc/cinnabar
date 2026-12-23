@@ -36,15 +36,19 @@ impl FarTerrainGpu {
     /// Completes the proven replacements whose coverage evidence the wanted selection changes:
     /// those over a tile it adds or drops. Fades elsewhere keep their progress.
     pub(super) fn finish_retargeted_handoffs(&mut self) {
+        if self.tile_handoffs.is_empty() {
+            return;
+        }
+        let changed: Vec<_> = self
+            .tile_goal
+            .symmetric_difference(&self.scratch.wanted)
+            .copied()
+            .collect();
         let finished: Vec<_> = self
             .tile_handoffs
             .keys()
             .copied()
-            .filter(|old| {
-                self.tile_goal
-                    .symmetric_difference(&self.scratch.wanted)
-                    .any(|changed| changed.overlaps(*old))
-            })
+            .filter(|old| changed.iter().any(|key| key.overlaps(*old)))
             .collect();
         for key in finished {
             self.presentation_steps.remove(&key);

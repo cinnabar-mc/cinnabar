@@ -19,6 +19,7 @@ fn view() -> TileView {
     TileView {
         centre: [8.0, 8.0],
         near_blocks: 15.0 * 16.0,
+        settled_blocks: 15.0 * 16.0,
         skip_blocks: 15.0 * 16.0,
         far_blocks: 64.0 * 16.0,
     }
@@ -294,6 +295,7 @@ fn near_growth() -> (SummaryStore, TileView, TileView) {
     let coarse = TileView {
         centre: [8.0, 8.0],
         near_blocks: 0.0,
+        settled_blocks: 0.0,
         skip_blocks: 0.0,
         far_blocks: 304.0,
     };
@@ -356,6 +358,7 @@ fn retired_tiles_never_overlap() {
     let wide = TileView {
         centre: [8.0, 8.0],
         near_blocks: 32.0,
+        settled_blocks: 32.0,
         skip_blocks: 32.0,
         far_blocks: 1200.0,
     };
@@ -373,6 +376,7 @@ fn retired_tiles_never_overlap() {
     });
     tiles.set_view(TileView {
         near_blocks: 0.0,
+        settled_blocks: 0.0,
         skip_blocks: 0.0,
         ..wide
     });
@@ -501,6 +505,7 @@ fn changes_in_the_skirt_ring_rebuild_the_neighbour() {
     tiles.set_view(TileView {
         centre: [8.0, 8.0],
         near_blocks: 160.0,
+        settled_blocks: 160.0,
         skip_blocks: 0.0,
         far_blocks: 64.0,
     });
