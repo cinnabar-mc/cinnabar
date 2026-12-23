@@ -1,9 +1,8 @@
 # Cinnabar roadmap
 
 Implementation status and acceptance requirements live here. Change history is in [generated release
-notes and merged PRs](CHANGELOG.md). The [completion
-ledger](docs/evidence/phases-2-5-completion-ledger.md) records acceptance evidence; the [workspace
-map](docs/architecture/workspace.md) explains code ownership.
+notes and merged PRs](CHANGELOG.md). The [completion ledger](docs/evidence/gates.toml) records
+acceptance evidence; the [workspace map](docs/architecture/workspace.md) explains code ownership.
 
 ## Maintaining this plan
 
@@ -14,7 +13,8 @@ map](docs/architecture/workspace.md) explains code ownership.
   acceptance or evidence that is still incomplete. A merged PR, passing unit test or refactor does
   not by itself close a parity or performance gate.
 - Keep each phase requirement ID consistent with the completion ledger. The architecture check
-  requires each ID exactly once in its owning phase below.
+  requires each ID exactly once in its owning phase below and once in the ledger, whose header
+  explains its fields.
 - `tools/architecture/policy.toml` caps this file's size: shorten or replace text to make room, and
   add no PR diary or second changelog. [AGENTS.md](AGENTS.md) covers PR titles, labels and where
   internal research goes.
