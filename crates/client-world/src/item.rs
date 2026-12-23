@@ -77,6 +77,8 @@ pub struct CanonicalItemRegistryRecord {
     /// Intrinsic shine resolved for the current numeric registry generation.
     pub glint: assets::item::glint::ItemGlint,
     pub identifier: Arc<str>,
+    /// Where this identifier's compiled visuals sit in the store's assets.
+    pub(crate) visuals: visual::VisualVariants,
     pub network_id: i32,
     pub component_based: bool,
     pub version: ItemRegistryVersion,
@@ -558,7 +560,11 @@ impl ItemStateStore {
     }
 
     pub(crate) fn canonicalize(&self, stack: &NetworkItemStack) -> Option<CanonicalItemStack> {
-        let digest: [u8; 32] = Sha256::digest(stack.extra_data.as_ref()).into();
+        let digest: [u8; 32] = if stack.extra_data.is_empty() {
+            NetworkItemStack::empty().nbt_digest
+        } else {
+            Sha256::digest(stack.extra_data.as_ref()).into()
+        };
         if digest != stack.nbt_digest {
             return None;
         }
@@ -642,32 +648,21 @@ impl ItemStateStore {
                 enchanted: false,
             };
         }
-        let identifier = self
-            .registry
-            .get(&identity.network_id)
-            .map(|record| Arc::clone(&record.identifier));
+        let record = self.registry.get(&identity.network_id);
         let visual = visual::classify_retained_block(
-            identifier
-                .as_deref()
-                .map_or(ItemVisualRoute::Missing, |identifier| {
-                    self.resolve_visual(identifier, identity.metadata, identity.block_runtime_id)
-                }),
+            record.map_or(ItemVisualRoute::Missing, |record| {
+                self.record_visual(record, identity.metadata, identity.block_runtime_id)
+            }),
             identity.block_runtime_id,
         );
         CanonicalItemStack {
             trim: None,
             use_animation: self.item_use_profile(identity.network_id).animation,
             charged_projectile_role: assets::item_use::ItemProjectileRole::None,
-            grip: self
-                .registry
-                .get(&identity.network_id)
-                .map_or(Default::default(), |record| record.grip),
-            glint: self
-                .registry
-                .get(&identity.network_id)
-                .map_or(Default::default(), |record| record.glint),
+            grip: record.map_or(Default::default(), |record| record.grip),
+            glint: record.map_or(Default::default(), |record| record.glint),
             identity,
-            identifier,
+            identifier: record.map(|record| Arc::clone(&record.identifier)),
             visual,
             map_id: None,
             shield_pattern: None,
@@ -729,6 +724,7 @@ fn registry_record(
         grip: grip::resolve(entry, assets),
         glint: glint::resolve(entry, assets),
         identifier: Arc::clone(&entry.identifier),
+        visuals: visual::VisualVariants::locate(&entry.identifier, assets),
         network_id: entry.network_id,
         component_based: entry.component_based,
         version: entry.version,

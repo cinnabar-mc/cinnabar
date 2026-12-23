@@ -193,7 +193,10 @@ fn prepare_join(menu: &mut MenuRuntime, session: &mut SessionResources<'_, '_>, 
             .map(|watcher| watcher.active_grants())
             .unwrap_or_default(),
     );
-    session.controller.blob_cache = connection_cache;
+    session.controller.blob_cache = crate::modding::packets::complete_chunk_cache(
+        &connection_cache,
+        menu.settings_snapshot().0.record_network_session(),
+    );
     provision_join(menu, session);
 }
 
