@@ -283,8 +283,9 @@ fn join_part_timing() {
     time("language", &|view| {
         merged_server_lang(view);
     });
-    time("glyphs", &|view| {
-        compile_session_glyphs(view);
+    // Detached from the join; world entry waits for it.
+    time("glyph_decode", &|view| {
+        super::super::glyph_sheets::decode_now(view);
     });
     time("entities", &|view| {
         pack_runtime::entity_pack::compile_session_entities(
@@ -305,5 +306,9 @@ fn join_part_timing() {
     });
     time("property_defaults", &|view| {
         super::super::entity_pack::pack_property_defaults(view);
+    });
+    // Last, so the decode thread it starts cannot overlap or warm reads for another part.
+    time("glyphs", &|view| {
+        compile_session_glyphs(view);
     });
 }

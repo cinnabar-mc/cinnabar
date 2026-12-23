@@ -2,7 +2,74 @@ use std::io::Write;
 
 use resource_pack::LayeredPackView;
 
-use super::{SessionGlyphSheets, compile_faces, compile_session_glyphs};
+use super::{
+    BitmapFace, FaceCompile, Faces, GlyphJob, SessionGlyphSheets, SheetCells,
+    compile_session_glyphs,
+};
+use std::sync::Arc;
+
+/// Holds detached decodes of chosen stacks before their first sheet.
+pub(in crate::runtime::network) mod gate {
+    use resource_pack::StackFingerprint;
+    use std::sync::{Condvar, Mutex, PoisonError};
+
+    static HELD: Mutex<Vec<StackFingerprint>> = Mutex::new(Vec::new());
+    static RELEASED: Condvar = Condvar::new();
+
+    /// Releases the held stack's decode when dropped, so a failed test leaves no thread waiting.
+    pub(in crate::runtime::network) struct Hold(StackFingerprint);
+
+    /// Keeps `stack`'s next decode from reading until the returned hold drops.
+    pub(in crate::runtime::network) fn hold(stack: &StackFingerprint) -> Hold {
+        HELD.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(stack.clone());
+        Hold(stack.clone())
+    }
+
+    impl Drop for Hold {
+        fn drop(&mut self) {
+            HELD.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retain(|held| *held != self.0);
+            RELEASED.notify_all();
+        }
+    }
+
+    /// Blocks a decode thread while its stack is held.
+    pub(in crate::runtime::network) fn wait(stack: &StackFingerprint) {
+        let held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
+        drop(
+            RELEASED
+                .wait_while(held, |held| held.contains(stack))
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+    }
+}
+
+/// An unstarted decode of `view`'s fonts and the pending set it publishes.
+fn job(view: &LayeredPackView) -> Option<(Arc<SessionGlyphSheets>, GlyphJob)> {
+    let faces = FaceCompile::plan(view)?;
+    let (sheets, publication) = SessionGlyphSheets::pending();
+    let publication = Some(publication);
+    Some((sheets, GlyphJob { faces, publication }))
+}
+
+/// Decodes and packs `view`'s fonts on the calling thread.
+pub(in crate::runtime::network) fn decode_now(
+    view: &LayeredPackView,
+) -> Option<Arc<SessionGlyphSheets>> {
+    let (sheets, mut job) = job(view)?;
+    while !job.step() {}
+    Some(sheets)
+}
+
+/// The faces `view`'s decode would pack.
+fn compile_faces(view: &LayeredPackView) -> Option<Faces> {
+    let mut faces = FaceCompile::plan(view)?;
+    while !faces.step() {}
+    faces.finish()
+}
 
 fn sheet_png(cell: u32, opaque_cell: u32) -> Vec<u8> {
     let side = cell * 16;
@@ -61,21 +128,92 @@ fn a_stack_without_glyph_sheets_yields_none() {
     assert!(compile_faces(&view(vec![archive(1, &[])])).is_none());
 }
 
+/// Whether a reload from `before` to `after` compiles the glyphs again.
+fn glyphs_change(before: &[(&str, Vec<u8>)], after: &[(&str, Vec<u8>)]) -> bool {
+    use pack_runtime::reload_diff::{Changes, Dependencies, Subscriber, compile};
+    let [before, after] = [before, after].map(|files| view(vec![archive(1, files)]).shared_stack());
+    let mut dependencies = Dependencies::new();
+    drop(compile(
+        Subscriber::Glyphs,
+        &before,
+        &mut dependencies,
+        compile_session_glyphs,
+    ));
+    let admission = resource_pack::PackAdmission::Validated(before);
+    Changes::between(&after, Some((&admission, &dependencies))).glyphs
+}
+
+/// The decode reads after its compile returned, so a reload must still see every file it used.
 #[test]
-fn empty_stack_records_missing_sheets_for_later_activation() {
-    let view = LayeredPackView::tracked(view(vec![]).shared_stack());
-    assert!(compile_faces(&view).is_none());
-    let inputs = view.dependencies().unwrap().snapshot();
-    for path in [
-        "font/default8.png",
-        "font/ascii_sga.png",
-        "font/glyph_E0.png",
-    ] {
-        assert!(inputs.contains(&resource_pack::PackDependency::File {
-            path: path.into(),
-            limit: super::MAX_SHEET_SOURCE_BYTES,
+fn a_reload_notices_every_font_file_the_detached_decode_reads() {
+    let metadata = br#"{"version":1,"fonts":[{"font_format":"bitmap","font_name":"icons","ascii_font_file":"icons/letters","unicode_file_prefix":"icons/page_"},{"font_format":"ttf","font_name":"outline","font_file":"type/face"}]}"#;
+    let paths = [
+        "font/glyph_E1.png",
+        "texts/en_US/font/glyph_E2.png",
+        "icons/letters.png",
+        "texts/en_US/icons/letters.png",
+        "icons/page_E3.png",
+        "Icons/Page_e4.png",
+        "type/face.ttf",
+    ];
+    let files = |edited: Option<&str>, unrelated: &str| {
+        let mut files = vec![
+            ("font/font_metadata.json", metadata.to_vec()),
+            ("textures/stone.png", unrelated.as_bytes().to_vec()),
+        ];
+        files.extend(paths.map(|path| {
+            let bytes: &[u8] = if edited == Some(path) { b"new" } else { b"old" };
+            (path, bytes.to_vec())
         }));
+        files
+    };
+    let before = files(None, "old");
+    for path in paths {
+        assert!(glyphs_change(&before, &files(Some(path), "old")), "{path}");
     }
+    assert!(!glyphs_change(&before, &files(None, "new")));
+}
+
+/// Pack reads ignore case, so a font folder in another case is found and tracked too.
+#[test]
+fn a_font_folder_in_another_case_still_supplies_glyphs() {
+    let files = [("Font/glyph_E1.png", sheet_png(8, 2))];
+    assert!(glyphs_change(&[], &files));
+    let faces = compile_faces(&view(vec![archive(1, &files)])).expect("sheets");
+    let cell = faces.cells.iter().find(|cell| cell.codepoint == '\u{e102}');
+    assert_eq!(cell.unwrap().size, [8, 8]);
+}
+
+/// A decode nothing waits for stops at the next sheet instead of finishing the stack.
+#[test]
+fn a_decode_stops_between_sheets_once_its_set_is_dropped() {
+    let view = view(vec![archive(
+        1,
+        &[
+            ("font/default8.png", sheet_png(8, u32::from('A'))),
+            ("font/glyph_E1.png", sheet_png(8, 2)),
+        ],
+    )]);
+    let (sheets, mut job) = job(&view).unwrap();
+    assert!(!job.step(), "one sheet does not finish the stack");
+    assert!(!sheets.is_ready());
+    drop(sheets);
+    assert!(job.step());
+    assert!(!job.faces.faces.is_empty(), "the other faces were skipped");
+}
+
+/// A decode that dies part way leaves the built-in emoticons, so world entry never waits on it.
+#[test]
+fn a_decode_dropped_part_way_still_becomes_ready() {
+    let view = view(vec![archive(1, &[("font/glyph_E1.png", sheet_png(8, 2))])]);
+    let (sheets, mut job) = job(&view).unwrap();
+    assert!(!job.step());
+    drop(job);
+    assert!(sheets.is_ready());
+    assert_eq!(
+        sheets.glyphs().len(),
+        SessionGlyphSheets::builtin().glyphs().len()
+    );
 }
 
 /// Packs that leave out the emoticon page keep the built-in emoticons beneath their own pages;
@@ -85,7 +223,7 @@ fn the_builtin_emoticon_page_sits_below_pack_pages() {
     let a = assets::emoticons::EmoticonList::builtin()
         .get("xbox_face_button_down")
         .unwrap();
-    let cell = |sheets: &super::Faces, codepoint: char| {
+    let cell = |sheets: &Faces, codepoint: char| {
         sheets
             .cells
             .iter()
@@ -139,7 +277,7 @@ fn the_first_server_pack_wins_per_sheet() {
             "",
             &["\u{e001}", "\u{e003}", "\u{e102}"],
         );
-        let super::Faces { cells, named } = sheets.clone();
+        let Faces { cells, named } = sheets.clone();
         runtime.set_session_glyphs(Some(std::sync::Arc::new(SessionGlyphSheets::with_named(
             cells, named,
         ))));
@@ -393,7 +531,7 @@ fn a_metadata_default_face_keeps_the_emoticons_it_lacks() {
     let a = list.get("xbox_face_button_down").unwrap();
     let y = list.get("xbox_face_button_up").unwrap();
     let metadata = br#"{"version":1,"fonts":[{"font_format":"bitmap","font_name":"default","ascii_font_file":"font/custom"}]}"#;
-    let cell = |sheets: &super::Faces, codepoint: char| {
+    let cell = |sheets: &Faces, codepoint: char| {
         sheets
             .cells
             .iter()
@@ -469,6 +607,7 @@ fn compiled_faces_are_packed_for_the_session() {
         &[("font/glyph_E1.png", sheet_png(64, 2))],
     )]))
     .expect("sheets");
+    test_time::eventually("the detached glyph decode", || sheets.is_ready());
     let glyph = sheets
         .glyphs()
         .iter()
@@ -488,11 +627,13 @@ fn a_font_past_its_pixel_limit_is_counted() {
             ("font/custom_E2.png", sheet_png(8, 2)),
         ],
     )]);
-    let mut sheets = super::SheetCells::new(&view);
+    let mut sheets = SheetCells::new(view, "en_US".into());
     let mut compile = |limit| {
         sheets.face_limit = limit;
-        let cells = super::bitmap(&mut sheets, None, Some("font/custom_"));
-        let drawn: Vec<_> = cells
+        let mut face = BitmapFace::new(None, Some("font/custom_"));
+        while !face.step(&mut sheets) {}
+        let drawn: Vec<_> = face
+            .cells
             .iter()
             .filter(|cell| cell.size != [0, 0])
             .map(|cell| cell.codepoint)

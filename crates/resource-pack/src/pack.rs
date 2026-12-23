@@ -247,6 +247,20 @@ impl ValidatedPack {
             .filter(|path| path.starts_with(prefix))
             .collect()
     }
+
+    /// [`Self::files_under`] with the prefix matched as reads match paths, ignoring ASCII case.
+    #[must_use]
+    pub fn files_under_any_case<'a>(&'a self, prefix: &str) -> Box<[&'a str]> {
+        self.file_order
+            .iter()
+            .map(Box::as_ref)
+            .filter(|path: &&str| {
+                path.as_bytes()
+                    .get(..prefix.len())
+                    .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
+            })
+            .collect()
+    }
 }
 
 /// Reads an indexed member within the caller's allowance and checks its complete output.

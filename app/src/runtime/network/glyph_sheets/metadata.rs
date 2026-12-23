@@ -2,40 +2,48 @@
 use super::*;
 use serde_json::Value;
 
-/// Applies the winning version-one metadata without allowing unbounded font inventories.
-pub(super) fn apply(
-    sheets: &mut SheetCells<'_>,
+/// The stack's winning version-one font metadata.
+pub(super) fn read(view: &LayeredPackView) -> Option<Value> {
+    let root = view
+        .read("font/font_metadata.json")
+        .and_then(|bytes| pack_runtime::pack_textures::parse_pack_json(&bytes))?;
+    (root["version"].as_u64() == Some(1)).then_some(root)
+}
+
+/// The fonts the metadata declares, without allowing unbounded font inventories.
+pub(super) fn declared_faces(root: &Value) -> impl Iterator<Item = (FaceName, FaceSource)> {
+    root["fonts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(32)
+        .filter_map(|entry| {
+            let name = entry["font_name"]
+                .as_str()
+                .filter(|name| name.len() <= 256)?;
+            let source = match entry["font_format"].as_str()? {
+                "bitmap" => FaceSource::bitmap(
+                    entry["ascii_font_file"].as_str(),
+                    entry["unicode_file_prefix"].as_str(),
+                ),
+                "ttf" | "ttfmsdf" => FaceSource::Outline {
+                    path: entry["font_file"].as_str()?.to_owned(),
+                    size: entry["target_font_render_size"].as_f64().unwrap_or(64.0) as f32,
+                },
+                _ => return None,
+            };
+            Some((FaceName::Declared(name.to_owned()), source))
+        })
+}
+
+/// Adds the metadata's ordered aliases, keeping only fonts selected for `language`.
+pub(super) fn apply_aliases(
+    root: &Value,
+    language: &str,
     default: &[CellGlyph],
     fonts: &mut BTreeMap<String, Vec<CellGlyph>>,
+    budget: &mut usize,
 ) {
-    let view = sheets.view;
-    let Some(root) = view
-        .read("font/font_metadata.json")
-        .and_then(|bytes| pack_runtime::pack_textures::parse_pack_json(&bytes))
-    else {
-        return;
-    };
-    if root["version"].as_u64() != Some(1) {
-        return;
-    }
-    let mut budget = assets::MAX_FONT_SOURCE_BYTES as usize;
-    for entry in root["fonts"].as_array().into_iter().flatten().take(32) {
-        let Some(name) = entry["font_name"].as_str().filter(|name| name.len() <= 256) else {
-            continue;
-        };
-        let cells = match entry["font_format"].as_str() {
-            Some("bitmap") => bitmap(
-                sheets,
-                entry["ascii_font_file"].as_str(),
-                entry["unicode_file_prefix"].as_str(),
-            ),
-            Some("ttf") | Some("ttfmsdf") => outline(view, entry).unwrap_or_default(),
-            _ => continue,
-        };
-        if admit(&cells, &mut budget) {
-            fonts.insert(name.into(), cells);
-        }
-    }
     let sources = fonts.clone();
     for alias in root["font_aliases"]
         .as_array()
@@ -48,9 +56,10 @@ pub(super) fn apply(
         };
         let mut cells = BTreeMap::new();
         for selector in alias["fonts"].as_array().into_iter().flatten() {
-            if selector["font_language_code"].as_str().is_some_and(|code| {
-                !code.is_empty() && code != pack_runtime::pack_language::active_language_code()
-            }) {
+            if selector["font_language_code"]
+                .as_str()
+                .is_some_and(|code| !code.is_empty() && code != language)
+            {
                 continue;
             }
             let Some(reference) = selector["font_reference"].as_str() else {
@@ -77,14 +86,14 @@ pub(super) fn apply(
             }
         }
         let cells: Vec<_> = cells.into_values().collect();
-        if admit(&cells, &mut budget) {
+        if admit(&cells, budget) {
             fonts.insert(name.into(), cells);
         }
     }
 }
 
 /// Bounds the combined pixel storage of declarations and aliases.
-fn admit(cells: &[CellGlyph], remaining: &mut usize) -> bool {
+pub(super) fn admit(cells: &[CellGlyph], remaining: &mut usize) -> bool {
     let bytes = cells.iter().map(|cell| cell.rgba8.len()).sum::<usize>();
     if cells.is_empty() || bytes > *remaining {
         return false;
@@ -93,9 +102,8 @@ fn admit(cells: &[CellGlyph], remaining: &mut usize) -> bool {
     true
 }
 
-/// Rasterizes shipped outline fonts with bounded dimensions and the declared render size.
-fn outline(view: &LayeredPackView, entry: &Value) -> Option<Vec<CellGlyph>> {
-    let path = entry["font_file"].as_str()?;
+/// Rasterizes a shipped outline font with bounded dimensions at its declared render size.
+pub(super) fn outline(view: &LayeredPackView, path: &str, size: f32) -> Option<Vec<CellGlyph>> {
     let bytes = [
         path.to_owned(),
         format!("{path}.ttf"),
@@ -104,7 +112,6 @@ fn outline(view: &LayeredPackView, entry: &Value) -> Option<Vec<CellGlyph>> {
     .into_iter()
     .find_map(|path| view.read_capped(&path, assets::MAX_FONT_SOURCE_BYTES))?;
     let font = fontdue::Font::from_bytes(bytes.as_ref(), fontdue::FontSettings::default()).ok()?;
-    let size = entry["target_font_render_size"].as_f64().unwrap_or(64.0) as f32;
     if !size.is_finite() || !(8.0..=128.0).contains(&size) {
         return None;
     }

@@ -1,6 +1,7 @@
 use super::*;
 use crate::runtime::network::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
+use client_ui::ui_runtime::presentation::{GlyphPublication, SessionGlyphSheets};
 use protocol::{
     LevelChunkEvent, LevelChunkMode, SubChunkBatchEvent, SubChunkEntryEvent, SubChunkResult,
     WorldBootstrap, WorldEvent,
@@ -9,17 +10,30 @@ use render_model::VisibilityKeyDigest;
 
 #[test]
 fn sparse_startup_waits_for_mesh_acknowledgement_and_a_fresh_gpu_frame() {
-    complete_sparse_startup(false);
+    complete_sparse_startup(false, None);
 }
 
 /// The server waits for loading to finish, so a pause may cover it but never hold it up.
 #[test]
 fn pausing_while_building_terrain_still_finishes_loading() {
-    complete_sparse_startup(true);
+    complete_sparse_startup(true, None);
 }
 
-/// Takes an all-air spawn from its first loading frame to the queued completion.
-fn complete_sparse_startup(paused: bool) {
+/// Text must not change width after the world appears, so entry waits for a join's glyphs.
+#[test]
+fn loading_waits_for_the_joins_glyphs_and_finishes_once_they_are_ready() {
+    complete_sparse_startup(false, Some(GlyphPublication::publish_builtin));
+}
+
+/// A dead glyph decode must not leave the player on the loading screen.
+#[test]
+fn a_dead_glyph_decode_still_finishes_loading() {
+    complete_sparse_startup(false, Some(drop));
+}
+
+/// Takes an all-air spawn from its first loading frame to the queued completion. With
+/// `finish_glyphs`, the join's glyphs still decode when everything else is ready.
+fn complete_sparse_startup(paused: bool, finish_glyphs: Option<fn(GlyphPublication)>) {
     let mut stream = chunk_pipeline::WorldStream::new(WorldBootstrap {
         dimension: 0,
         local_player_runtime_id: 42,
@@ -47,7 +61,12 @@ fn complete_sparse_startup(paused: bool) {
         stream: Some(stream),
         ..ClientWorld::default()
     };
-    let runtime = UiRuntime::new(7);
+    let mut runtime = UiRuntime::new(7);
+    let decode = finish_glyphs.map(|finish| {
+        let (sheets, publication) = SessionGlyphSheets::pending();
+        runtime.set_join_glyphs(Some(sheets));
+        (finish, publication)
+    });
     let mut presentation =
         UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
     let (network, _receiver) = NetworkHandle::<PackApplication>::with_command_capacity(1);
@@ -97,6 +116,10 @@ fn complete_sparse_startup(paused: bool) {
         );
     assert_eq!(observe(&mut client_world, 2, false), loading);
     assert_eq!(observe(&mut client_world, 3, true), loading);
+    if let Some((finish, publication)) = decode {
+        assert_eq!(observe(&mut client_world, 4, true), loading);
+        finish(publication);
+    }
     assert_eq!(observe(&mut client_world, 4, true), (None, true));
     assert_eq!(observe(&mut client_world, 5, true), (None, true));
     assert!(fatal_error.is_none());

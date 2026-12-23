@@ -242,6 +242,13 @@ fn report_stages(
             .unwrap()
         };
         let mut packs = chunk_pipeline::on_idle_world_cores(compile);
+        if let Some(glyphs) = &packs.glyph_sheets {
+            test_time::eventually_within(
+                std::time::Duration::from_secs(600),
+                "detached glyph decode",
+                || glyphs.is_ready(),
+            );
+        }
         let compiled = window.peak();
         let base = super::super::startup_actor_artwork();
         let stack_artwork = packs.entity_artwork.clone();

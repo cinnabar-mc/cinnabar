@@ -1618,9 +1618,13 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   frame needing more glyphs than those atlases hold leaves some out; cells past the two source
   pages, or over 1022 pixels, are also left out. Each bitmap font keeps at most 64 MiB of cropped
   RGBA pixels (16 Mi texels, or 256 full 256-pixel cells) and loses every later cell. These cases
-  are logged and remain incomplete parity, as does the 16 MiB file cap. Decoding every sheet holds
-  the join. Compiled test results, frame captures, phone and browser memory, and a matched native
-  width and placement comparison remain unverified.
+  are logged and remain incomplete parity, as does the 16 MiB file cap. Sheets decode beside
+  the join, and loading completes only once the join's glyph widths are final. A live reload keeps
+  the old glyphs until the new ones are ready, then swaps them in one step. In browsers one large
+  sheet, or the final packing, is still a single uninterrupted step, and the font merge at install
+  stays on the main thread. `join_part_timing` with real server packs, compiled test results, frame
+  captures, phone and browser memory, a matched native width and placement comparison, and
+  loading-completion timing against retail Bedrock remain unverified.
   Unmapped cursor-following buttons pass held-stack presses through to inventory and
   container backgrounds, allowing outside clicks to drop items.
   Mouse presses on a catalog scroll view's touch-drag mapping reach its background's

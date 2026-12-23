@@ -541,11 +541,28 @@ impl UiRuntime {
         self.session.session_icons = icons;
     }
 
+    /// Replaces the glyph sheets during a session. World entry waits for them only when they
+    /// replace a join's set that never became ready.
     pub fn set_session_glyphs(
         &mut self,
         glyphs: Option<Arc<super::presentation::SessionGlyphSheets>>,
     ) {
+        self.session.entry_awaits_glyphs = !self.entry_glyphs_ready();
         self.session.session_glyphs = glyphs;
+    }
+
+    /// Installs the glyph sheets a join compiled, whose widths world entry waits for.
+    pub fn set_join_glyphs(
+        &mut self,
+        glyphs: Option<Arc<super::presentation::SessionGlyphSheets>>,
+    ) {
+        self.session.entry_awaits_glyphs = true;
+        self.session.session_glyphs = glyphs;
+    }
+
+    /// Whether the world can be entered without text changing width once its glyphs decode.
+    pub fn entry_glyphs_ready(&self) -> bool {
+        !self.session.entry_awaits_glyphs || self.session_glyphs().is_ready()
     }
 
     /// The glyph sheets text draws with: the session's, or the built-in emoticon glyphs when

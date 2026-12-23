@@ -15,7 +15,8 @@ pub struct StartupReadinessInput {
     pub cohort_target_complete: bool,
     pub stream_work_drained: bool,
     pub render_work_drained: bool,
-    /// A consent decision the player must make before entering the world.
+    /// Something entry must wait for beyond terrain: a consent decision, pipelines, glyph widths
+    /// or a dimension handshake.
     pub world_entry_held: bool,
 }
 
