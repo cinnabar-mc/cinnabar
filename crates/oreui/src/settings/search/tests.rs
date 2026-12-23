@@ -194,6 +194,19 @@ fn aliases_link_to_the_detailed_tab_once() {
 }
 
 #[test]
+fn dynamic_resolution_is_found_by_name_alias_and_french_text() {
+    let row = (SettingPanel::VideoPerformance, SettingId::DynamicResolution);
+    let mut view = settings_view("accessibility_forced_index");
+    for query in ["dynamic resolution", "drs", "adaptive", "restores it"] {
+        assert!(located(&mut view, query).contains(&row), "{query}");
+    }
+    assert!(std::sync::Arc::make_mut(&mut view.settings_options).set_language("fr_FR"));
+    for query in ["résolution dynamique", "carte graphique"] {
+        assert!(located(&mut view, query).contains(&row), "{query}");
+    }
+}
+
+#[test]
 fn filters_intersect_the_query_and_offer_reset_only_for_edits() {
     let mut view = settings_view("video_forced_index");
     let options = std::sync::Arc::make_mut(&mut view.settings_options);

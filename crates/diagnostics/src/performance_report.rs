@@ -86,6 +86,8 @@ pub struct Settings {
     pub requested_msaa: Option<u32>,
     pub actual_msaa: Option<u32>,
     pub render_scale_percent: Option<u8>,
+    /// The saved percentage, while dynamic resolution chooses `render_scale_percent`.
+    pub dynamic_render_scale_maximum: Option<u8>,
     pub active_mods: usize,
     pub renderer: String,
     pub terrain: Option<String>,
@@ -406,8 +408,12 @@ impl Settings {
         );
         lines.push(
             format!(
-                "Render scale: {}",
-                or_not_reported(self.render_scale_percent.map(|scale| format!("{scale}%")))
+                "Render scale: {}{}",
+                or_not_reported(self.render_scale_percent.map(|scale| format!("{scale}%"))),
+                self.dynamic_render_scale_maximum
+                    .map_or_else(String::new, |maximum| format!(
+                        " | dynamic, up to {maximum}%"
+                    ))
             )
             .into(),
         );

@@ -6,6 +6,7 @@ pub mod actor;
 pub mod cape;
 mod chunk_metrics;
 pub mod dropped_item;
+mod dynamic_resolution;
 mod entity_shadow;
 pub mod equipment;
 mod font_atlas;
@@ -66,6 +67,7 @@ pub use chunk_metrics::{
     ModelWorkloadCount, ModelWorkloadMetricsSnapshot, TransparentSortMetricsSnapshot,
 };
 pub use dropped_item::{DroppedItemBlock, DroppedItemCube, DroppedItemSprite, OPAQUE_WHITE};
+pub use dynamic_resolution::{DynamicResolution, FrameEvidence, ResolutionLimits};
 pub use entity_shadow::{
     EntityShadow, EntityShadowFrame, EntityShadowParams, MAX_ENTITY_SHADOWS,
     SHADOW_VOLUME_BOTTOM_RADIUS, SHADOW_VOLUME_BOTTOM_Y, SHADOW_VOLUME_SIDES,

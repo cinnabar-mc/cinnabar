@@ -1,6 +1,7 @@
 //! Samples the client for the performance report and copies it to the clipboard.
 
 use super::debug_overlay::top_gpu_passes;
+use crate::camera::dynamic_resolution;
 use bevy::{prelude::*, time::Real, window::PrimaryWindow};
 use client_shell::{
     menu::{MenuClipboard, MenuRuntime},
@@ -179,7 +180,11 @@ fn settings(world: &mut World) -> Settings {
         granted_render_distance: stream.and_then(|stream| stream.stats().received_radius_chunks),
         requested_msaa: video.map(|video| video.anti_aliasing_samples),
         actual_msaa,
-        render_scale_percent: video.map(|video| video.render_scale_percent),
+        render_scale_percent: dynamic_resolution::effective_percent(world),
+        dynamic_render_scale_maximum: world
+            .get_resource::<dynamic_resolution::LiveRenderScale>()
+            .and_then(|live| live.0.and(video))
+            .map(|video| video.render_scale_percent),
         active_mods: world
             .get_resource::<MenuRuntime>()
             .map_or(0, |menu| menu.mods.library.active.len()),
@@ -308,6 +313,23 @@ mod tests {
             messages[0].message.as_ref(),
             "[Debug] Performance report copied to the clipboard"
         );
+    }
+
+    /// A report must name the size actually drawn, not only the saved maximum.
+    #[test]
+    fn the_report_separates_the_dynamic_size_from_its_maximum() {
+        let mut world = World::new();
+        let mut user = ui::UserSettings::default();
+        user.video.render_scale_percent = 90;
+        let mut saved = client_state::RuntimeSettings::default();
+        saved.replace_user_settings(user);
+        world.insert_resource(saved);
+        for (live, expected) in [(None, (90, None)), (Some(65), (65, Some(90)))] {
+            world.insert_resource(dynamic_resolution::LiveRenderScale(live));
+            let settings = settings(&mut world);
+            assert_eq!(settings.render_scale_percent, Some(expected.0));
+            assert_eq!(settings.dynamic_render_scale_maximum, expected.1);
+        }
     }
 
     /// Chat is hidden behind the settings screen, so its button confirms with a notice.

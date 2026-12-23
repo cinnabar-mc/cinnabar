@@ -47,6 +47,17 @@ pub struct RecentPerformance {
     pub slow_frames: SlowFrameCounts,
 }
 
+/// Mean times of recent focused frames.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrameMeans {
+    pub frames: usize,
+    pub interval: Duration,
+    pub main: Option<Duration>,
+    pub render: Option<Duration>,
+    /// `None` when no GPU frame was timed.
+    pub gpu: Option<Duration>,
+}
+
 /// Measurements stamped with the frame boundary they followed.
 #[derive(Debug)]
 struct Series(VecDeque<(Instant, u32)>);
@@ -75,6 +86,19 @@ impl Series {
         {
             self.0.pop_front();
         }
+    }
+
+    /// The count and mean of samples stamped at or after `since`.
+    fn mean_since(&self, since: Instant) -> Option<(usize, Duration)> {
+        let (count, total) = self
+            .0
+            .iter()
+            .rev()
+            .take_while(|(at, _)| *at >= since)
+            .fold((0_usize, 0_u64), |(count, total), (_, micros)| {
+                (count + 1, total + u64::from(*micros))
+            });
+        (count > 0).then(|| (count, Duration::from_micros(total / count as u64)))
     }
 
     fn sorted(&self) -> Vec<u32> {
@@ -235,6 +259,19 @@ impl FrameHistory {
         }
     }
 
+    /// Averages the focused frames recorded since `since`, without allocating.
+    pub(crate) fn frame_means(&self, since: Instant) -> Option<FrameMeans> {
+        let (frames, interval) = self.frames.mean_since(since)?;
+        let mean = |series: &Series| series.mean_since(since).map(|(_, mean)| mean);
+        Some(FrameMeans {
+            frames,
+            interval,
+            main: mean(&self.main),
+            render: mean(&self.render),
+            gpu: mean(&self.gpu),
+        })
+    }
+
     /// Summarises the closed focused frames in the retained window.
     pub(crate) fn summary(&self) -> Option<RecentPerformance> {
         let now = self.current.as_ref()?.at;
@@ -377,6 +414,12 @@ impl RuntimeStageProfiler {
     #[must_use]
     pub fn recent_performance(&self) -> Option<RecentPerformance> {
         self.state.slow.as_ref()?.recent_performance()
+    }
+
+    /// Mean times of the focused frames since `since`, or `None` without any.
+    #[must_use]
+    pub fn frame_means(&self, since: Instant) -> Option<FrameMeans> {
+        self.state.slow.as_ref()?.frame_means(since)
     }
 }
 
@@ -525,6 +568,48 @@ mod tests {
             }
         });
         assert_eq!(allocations, 0);
+    }
+
+    /// Means must describe only the requested focused frames, without allocating on the frame path.
+    #[test]
+    fn frame_means_cover_only_focused_frames_since_the_start_time() {
+        let start = Instant::now();
+        let mut history = started(start);
+        history.record(RuntimeStage::GpuFrame, Duration::from_millis(90));
+        let since =
+            run(&mut history, start, 5, Duration::from_millis(50)) + Duration::from_nanos(1);
+        assert_eq!(history.frame_means(since), None);
+        let mut now = since;
+        for millis in [10, 20, 30] {
+            now += Duration::from_millis(millis);
+            history.begin_frame(now, true, &NO_STAGES, SlowFrameCounts::default());
+            history.record(RuntimeStage::MainFrame, Duration::from_millis(millis / 2));
+            history.record(RuntimeStage::RenderFrame, Duration::from_millis(4));
+        }
+        for foreground in [false, false, true] {
+            now += Duration::from_millis(400);
+            history.begin_frame(now, foreground, &NO_STAGES, SlowFrameCounts::default());
+            if !foreground {
+                history.record(RuntimeStage::MainFrame, Duration::from_millis(300));
+            }
+        }
+        let (means, allocations) = test_alloc::count(|| history.frame_means(since));
+        assert_eq!(allocations, 0);
+        assert_eq!(
+            means,
+            Some(FrameMeans {
+                frames: 3,
+                interval: Duration::from_millis(20),
+                main: Some(Duration::from_millis(10)),
+                render: Some(Duration::from_millis(4)),
+                gpu: None,
+            })
+        );
+        history.record(RuntimeStage::GpuFrame, Duration::from_millis(6));
+        assert_eq!(
+            history.frame_means(since).unwrap().gpu,
+            Some(Duration::from_millis(6))
+        );
     }
 
     #[test]

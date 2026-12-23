@@ -156,6 +156,14 @@ of world pixels on Low, 1440p on Mid and native on High, between 50% and 100% (7
 Existing installs keep their earlier 100% (75% on Android) until Render Resolution is changed or reset.
 The tier budgets, the 50% floor and upscaling cost still need frame-time and image checks on Low
 and Mid hardware, including fullscreen transitions and moves between displays.
+Dynamic Resolution is an opt-in toggle, off by default, that lowers the world resolution below Render
+Resolution, to 50% at the lowest, while the GPU alone misses the frame rate, and restores it when
+there is room. It never writes Render Resolution. It is a client-owned option with no Bedrock parity
+claim, runs only in the native Vanilla renderer, and stays at the maximum without GPU timing. Hardware
+captures are still missing: the hitch of each step, HUD sharpness on the first step from 100%, and
+5-minute GPU-bound and CPU-bound stability on DX12, Vulkan, Metal and one Android device at 1x and 2x
+MSAA. iOS GPU timing is unverified. Shader packs and Enhanced keep Render Resolution because a size change
+rebuilds their view resources.
 Launcher, partial and shared-output views stay native.
 Lost surfaces are recreated on the existing device after retained outputs are released.
 Repeated acquisition validation failures escalate from configuration to recreation.
@@ -165,7 +173,7 @@ displayed-frame pacing and complete resize/platform acceptance remain incomplete
 
 Video presets run from Minimum to Ultra. Balanced follows the device defaults, and
 `HardwareTier` sizes render distance and MSAA for Quality and Ultra. Presets leave the
-frame-rate cap, VSync, variable refresh rate and Render Resolution alone. Video > Overview
+frame-rate cap, VSync, variable refresh rate, Render Resolution and Dynamic Resolution alone. Video > Overview
 names the detected tier and adapter. The tier sizes still need frame-time and memory
 captures on Low, Mid and High hardware.
 

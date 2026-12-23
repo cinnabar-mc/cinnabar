@@ -228,6 +228,117 @@ fn native_ui_pair_keeps_output_pixels_and_reuses_across_world_scale_changes() {
     assert!(world.get::<NativeUiTarget>(entity).is_none());
 }
 
+/// Leaving full size must reuse warm textures and pipelines, so the HUD never blurs.
+#[test]
+fn a_reserve_warms_the_native_pair_that_the_first_reduced_frame_uses() {
+    let mut app = fixture(noop_renderer());
+    let world = app.sub_app_mut(RenderApp).world_mut();
+    let output = [81, 61];
+    let entity = view_target(world, output, output);
+    world.entity_mut(entity).remove::<RenderScaleOutput>();
+    prepare(world);
+    assert!(
+        world.get::<NativeUiTarget>(entity).is_none(),
+        "nothing is allocated without a reserve"
+    );
+    let reserve = RenderScaleReserve(UVec2::from_array(output));
+    world.entity_mut(entity).insert(reserve);
+    prepare(world);
+    ready_pipelines(world);
+    let warm = world
+        .get::<NativeUiTarget>(entity)
+        .unwrap()
+        .textures
+        .each_ref()
+        .map(Texture::id);
+    let resize = |world: &mut World, size: [u32; 2]| {
+        let mut camera = world.get_mut::<ExtractedCamera>(entity).unwrap();
+        camera.physical_target_size = Some(UVec2::from_array(size));
+        camera.physical_viewport_size = camera.physical_target_size;
+        let mut view = world.entity_mut(entity);
+        if size == output {
+            view.remove::<RenderScaleOutput>().insert(reserve);
+        } else {
+            view.remove::<RenderScaleReserve>()
+                .insert(RenderScaleOutput(UVec2::from_array(output)));
+        }
+        prepare(world);
+    };
+    for size in [output, [69, 52], [61, 46], output] {
+        resize(world, size);
+        let target = world.get::<ViewTarget>(entity).unwrap();
+        let native = world.get::<NativeUiTarget>(entity).unwrap();
+        assert_eq!(native.textures.each_ref().map(Texture::id), warm);
+        let reduced = size != output;
+        assert_eq!(native.is_available(), reduced, "{size:?}");
+        let ui = UiTarget::new(target, Some(native));
+        assert_eq!(ui.is_native(), reduced, "{size:?}");
+        assert_eq!(
+            [ui.main_texture().width(), ui.main_texture().height()],
+            output,
+            "the HUD keeps output pixels at {size:?}"
+        );
+    }
+}
+
+/// Resolving for a target that is only warm would cost a pass on every full-size frame.
+#[test]
+fn a_reserved_target_leaves_the_lazy_scene_resolve_pending() {
+    use crate::scene_target::{MultisampleFallback, SceneTarget, prepare_scene_targets};
+    use bevy::render::{
+        renderer::{CurrentView, RenderAdapter},
+        sync_world::MainEntity,
+    };
+    let Some(mut app) = raster_fixture() else {
+        return;
+    };
+    let world = app.sub_app_mut(RenderApp).world_mut();
+    if !world
+        .resource::<RenderAdapter>()
+        .get_texture_format_features(render_scene::SCENE_COLOR_FORMAT)
+        .flags
+        .sample_count_supported(2)
+    {
+        eprintln!("missing fixture: 2x MSAA scene format support");
+        return;
+    }
+    let entity = view_target(world, [16, 16], [16, 16]);
+    world.init_resource::<MultisampleFallback>();
+    world.insert_resource(CurrentView(entity));
+    world
+        .entity_mut(entity)
+        .remove::<RenderScaleOutput>()
+        .insert((
+            RenderScaleReserve(UVec2::splat(16)),
+            Camera3d::default(),
+            Msaa::Sample2,
+            MainEntity::from(entity),
+        ));
+    prepare(world);
+    ready_pipelines(world);
+    let device = world.resource::<RenderDevice>().clone();
+    for reserved in [true, false] {
+        if !reserved {
+            world
+                .entity_mut(entity)
+                .insert(RenderScaleOutput(UVec2::splat(16)));
+        }
+        prepare(world);
+        world.run_system_once(prepare_scene_targets).unwrap();
+        crate::render_test_support::record(world, &device, |world, context| {
+            let target = world.get::<ViewTarget>(entity).unwrap();
+            let scene = world.get::<SceneTarget>(entity).unwrap();
+            scene.finish_lazily(context, world, target, true);
+            assert!(scene.pending_samples().is_some());
+        });
+        world
+            .run_system_once::<_, (), _>(super::super::overlay::ui_overlay)
+            .unwrap();
+        let scene = world.get::<SceneTarget>(entity).unwrap();
+        assert_eq!(scene.pending_samples().is_some(), reserved);
+    }
+}
+
 #[test]
 fn native_ui_target_rejects_stale_output_and_releases_removed_views() {
     let mut app = fixture(noop_renderer());

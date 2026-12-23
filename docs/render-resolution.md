@@ -19,7 +19,29 @@ Reset returns the setting to the automatic value.
 
 Upscaling uses FSR1 EASU. **FSR Sharpness** enables its RCAS sharpening pass;
 Off skips RCAS. Bilinear filtering covers pending or failed FSR pipelines.
-Upscaling pipelines compile only when scaling is enabled; none run at 100%.
+Upscaling pipelines compile only when scaling or Dynamic Resolution is enabled; none run at 100%.
+
+## Dynamic Resolution
+
+**Settings > Video > Performance > Dynamic Resolution** is off by default. When on, it lowers
+the world resolution while the graphics hardware misses the frame rate, then restores it.
+**Render Resolution** is the maximum and is never changed; the lowest value is 50%. At a
+Render Resolution of 55% or less there is no lower step, so nothing changes.
+
+- **Target:** the display's refresh rate, or the FPS limit when that is lower.
+- **Lowering:** the frame rate is missed, GPU time alone is over the target and CPU time is
+  not. It moves through 85, 75, 65, 57 and 50%. A step that does not help is undone.
+- **Raising:** one step after 5 seconds without a miss when the measured GPU time leaves room,
+  or as a trial after 30 seconds. Failed trials wait longer each time, up to 4 minutes.
+- **Holding:** menus, loading screens and background windows keep the current size.
+- **Not used:** with shader packs or Enhanced, without GPU timing, in the browser client, in
+  hidden or fixed-clock developer runs, and when `CINNABAR_RENDER_SCALE` is set.
+
+At 100% it keeps two output-sized UI textures ready (about 17 MB at 1080p, 66 MB at 4K) so
+the HUD stays sharp on the first step. The performance report (F3+P) shows the current size
+and the maximum.
+
+## What is scaled
 
 Menus, HUD text, crosshairs and inventory previews render at the output's native
 resolution. The hand and world-space nametags render with the world, including their
