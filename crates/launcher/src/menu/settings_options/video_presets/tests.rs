@@ -126,6 +126,48 @@ fn presets_respect_device_distance_and_antialiasing_limits() {
     }
 }
 
+/// Integrated GPUs, such as a UHD 620 with 8 GB of RAM, must not get discrete-card settings.
+#[test]
+fn quality_limits_distance_and_msaa_on_shared_memory_devices() {
+    for (ram_gib, distance) in [(2, 14), (8, 16), (32, 16)] {
+        for (counts, samples) in [
+            (ui::ANTI_ALIASING_SAMPLE_COUNTS.to_vec(), 4),
+            (vec![1, 2, 8], 2),
+            (vec![1, 8], 1),
+        ] {
+            let mut settings = SettingsOptions::default();
+            settings.set_render_distance_device(device(ram_gib, 0));
+            settings.set_anti_aliasing_support(ui::AntiAliasingSupport::from_counts(counts));
+            settings.apply_video_preset(VideoPreset::Quality);
+            assert_eq!(settings.value(SettingId::RenderDistance), distance);
+            assert_eq!(settings.value(SettingId::Msaa), samples);
+            assert_eq!(settings.video_preset(), Some(VideoPreset::Quality));
+        }
+    }
+}
+
+/// Explicit recommendations keep the discrete cases independent of the Android cap.
+#[test]
+fn quality_keeps_full_distance_and_msaa_on_discrete_devices() {
+    for (recommended, native_maximum, distance) in [
+        (16, 51, 32),
+        (25, 51, 32),
+        (35, 77, 35),
+        (48, 96, 48),
+        (80, 96, 64),
+    ] {
+        let mut settings = SettingsOptions::default();
+        settings.set_render_distance_defaults(ui::RenderDistanceDefaults {
+            recommended,
+            native_maximum,
+        });
+        settings.apply_video_preset(VideoPreset::Quality);
+        assert_eq!(settings.value(SettingId::RenderDistance), distance);
+        assert_eq!(settings.value(SettingId::Msaa), 8);
+        assert_eq!(settings.video_preset(), Some(VideoPreset::Quality));
+    }
+}
+
 #[test]
 fn editing_each_controlled_setting_derives_custom_and_restoring_it_recovers_the_preset() {
     for preset in VideoPreset::ALL {
@@ -172,6 +214,24 @@ fn switching_presets_preserves_vsync() {
                 "{preset:?}"
             );
             assert_eq!(loaded.video_preset(), Some(preset));
+        }
+    }
+}
+
+/// Presets once cleared or replaced the player's saved cap.
+#[test]
+fn switching_presets_preserves_the_saved_frame_rate_cap() {
+    let mut settings = SettingsOptions::default();
+    settings.set(SettingId::MaxFramerate.index(), 60);
+    for preset in VideoPreset::ALL
+        .into_iter()
+        .chain(VideoPreset::ALL.into_iter().rev())
+    {
+        settings.apply_video_preset(preset);
+        let loaded = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
+        for options in [&settings, &loaded] {
+            assert_eq!(options.value(SettingId::MaxFramerate), 60, "{preset:?}");
+            assert_eq!(options.video_preset(), Some(preset));
         }
     }
 }
@@ -234,7 +294,8 @@ fn persistence_round_trips_presets_and_custom_without_a_preset_field() {
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert!(document.get("preset").is_none());
         assert!(document["values"].get("video_preset").is_none());
-        settings.set(index("max_framerate"), super::super::MIN_FIXED_FRAME_RATE);
+        let smooth_lighting = index("smooth_lighting");
+        settings.set(smooth_lighting, 1 - settings.get(smooth_lighting));
         settings.save(&path).unwrap();
         assert_eq!(SettingsOptions::load(&path).video_preset(), None);
         assert!(settings.reset_group(SettingsGroup::Video));

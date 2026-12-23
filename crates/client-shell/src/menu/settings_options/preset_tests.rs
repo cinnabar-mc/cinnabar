@@ -38,6 +38,11 @@ fn preset_action_replaces_controlled_session_overrides_and_saves_the_applied_val
         Some(VideoPreset::Quality)
     );
     menu.set_named_option(SettingId::MaxFramerate, 60);
+    assert_eq!(
+        menu.settings_options.video_preset(),
+        Some(VideoPreset::Quality)
+    );
+    menu.set_named_option(SettingId::SmoothLighting, 0);
     assert_eq!(menu.settings_options.video_preset(), None);
     menu.activate(MenuAction::SettingsVideoPreset(VideoPreset::Balanced));
     assert_eq!(
@@ -47,10 +52,9 @@ fn preset_action_replaces_controlled_session_overrides_and_saves_the_applied_val
     assert_eq!(menu.settings_options.value(SettingId::HideHud), 1);
     menu.sync_user_settings(None);
     menu.flush_user_settings().unwrap();
-    assert_eq!(
-        SettingsOptions::load(&path).video_preset(),
-        Some(VideoPreset::Balanced)
-    );
+    let loaded = SettingsOptions::load(&path);
+    assert_eq!(loaded.video_preset(), Some(VideoPreset::Balanced));
+    assert_eq!(loaded.value(SettingId::MaxFramerate), 60);
     std::fs::remove_file(path).unwrap();
 }
 
