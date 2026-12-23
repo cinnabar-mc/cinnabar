@@ -7,6 +7,9 @@ use crate::ui_runtime::presentation::{
     player_preview::{PlayerPreviewPose, PreviewHandItem, PreviewTexture},
     render_prepared_ui,
 };
+use render_model::{UiPublication, UiRebuildCause};
+
+mod ffa;
 
 /// A sprinting player whose HUD publishes as the app's does.
 struct Session {
@@ -36,7 +39,6 @@ impl Session {
             assets::RuntimeIconCatalog::decode(&icons).unwrap(),
         ));
         presentation.icon_refs = Some(Box::new([]));
-        // Survival rows would build on every game tick.
         let mut player = player_state::PlayerState::new(1);
         player
             .facts
@@ -73,8 +75,9 @@ impl Session {
             .capture_hud_player(Some(self.stream.authority().local_player_ui()), false);
     }
 
-    fn render(&mut self, inputs_unchanged: bool) -> Option<UiRenderInput> {
-        let prepared = PendingUiPublication {
+    /// What the app's preparation captures for the frame at `now`.
+    fn prepared(&self) -> PendingUiPublication {
+        PendingUiPublication {
             inventory: self.runtime.capture_presentation_inventory(&self.player),
             preview: PreviewCapture {
                 skin: self.skin.clone(),
@@ -87,13 +90,22 @@ impl Session {
             now_millis: self.now,
             physical_size: [1280, 720],
             dpi_scale: ui::DpiScale::new(1.0).unwrap(),
-        };
+        }
+    }
+
+    /// Publishes a frame, telling publication whether its revisioned inputs held.
+    fn render(&mut self, inputs_unchanged: bool) -> Option<UiRenderInput> {
+        let prepared = self.prepared();
         render_prepared_ui(
             &self.player,
             &mut self.runtime,
             &mut self.presentation,
             prepared,
-            inputs_unchanged,
+            if inputs_unchanged {
+                Default::default()
+            } else {
+                UiRebuildCause::Presentation.into()
+            },
         )
         .unwrap()
     }
@@ -188,6 +200,10 @@ fn moving_a_drawn_doll_publishes_poses_without_building_the_hud() {
             let (built, input) = session.publish();
             let input = input.expect("a moved doll publishes");
             assert!(!built, "round {round} step {step} built the HUD");
+            assert_eq!(
+                session.presentation.last_publication(),
+                Some(UiPublication::PoseOnly)
+            );
             assert_ne!(input.models, previous.models);
             assert!(input.shares_draw_buffers(&previous));
             assert!(input.revision > previous.revision);
@@ -198,6 +214,10 @@ fn moving_a_drawn_doll_publishes_poses_without_building_the_hud() {
         // A doll that held its pose publishes nothing.
         let (built, input) = session.publish();
         assert!(!built && input.is_none());
+        assert_eq!(
+            session.presentation.last_publication(),
+            Some(UiPublication::Repeated)
+        );
         session.assert_matches_full_build(&previous, "moved doll");
     }
 }
@@ -228,6 +248,12 @@ fn doll_visibility_and_dressing_changes_build_the_hud() {
     }
 
     session.skin = Some(vec![90; 64 * 64 * 4].into());
+    session.publish();
+    assert_eq!(
+        session.presentation.last_publication(),
+        Some(UiPublication::Built(UiRebuildCause::PlayerPreview.into()))
+    );
+    session.skin = Some(vec![91; 64 * 64 * 4].into());
     session.assert_builds("a skin");
 
     let armor = PreviewTexture {

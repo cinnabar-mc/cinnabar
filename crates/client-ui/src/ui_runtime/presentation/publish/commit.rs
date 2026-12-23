@@ -2,6 +2,7 @@
 use {
     super::reuse::{CapturedInputs, FrameReuse, Reuse},
     super::*,
+    render_model::{UiPublication, UiRebuildCause, UiRebuildCauses},
     ui::IconRef,
 };
 
@@ -26,25 +27,28 @@ pub struct PendingUiPublication {
 
 /// Renders the captured UI without observing this frame's post-capture inventory changes, or
 /// returns `None` when the last frame repeats unchanged. A frame where only the HUD's paper doll
-/// moved publishes the last one with new model poses. `inputs_unchanged` is the caller's word
-/// that neither `runtime`, `player_runtime` nor any presentation input written outside
-/// publication changed since the last call.
+/// moved publishes the last one with new model poses. `changed` is the caller's word on which of
+/// `runtime`, `player_runtime` and the presentation inputs written outside publication changed
+/// since the last call; empty when none did.
 pub fn render_prepared_ui(
     player_runtime: &player_state::PlayerState,
     runtime: &mut UiRuntime,
     presentation: &mut UiPresentationRuntime,
     prepared: PendingUiPublication,
-    inputs_unchanged: bool,
+    changed: UiRebuildCauses,
 ) -> Result<Option<UiRenderInput>, UiPresentationError> {
     // Name tags draw outside the frame and animate whether or not it is built.
     presentation
         .nametag_atlas
         .set_animation_seed(prepared.now_millis);
+    presentation.last_publication = None;
     let inputs = CapturedInputs::of(&prepared);
-    let reuse = if presentation.frame_reuse != FrameReuse::Off && inputs_unchanged {
-        presentation.reuse_for(&inputs, prepared.now_millis)
+    let reuse = if !changed.is_empty() {
+        Reuse::Build(changed)
+    } else if presentation.frame_reuse == FrameReuse::Off {
+        Reuse::Build(UiRebuildCause::ReuseCheck.into())
     } else {
-        Reuse::Build
+        presentation.reuse_for(&inputs, prepared.now_millis)
     };
     let reposed = if reuse == Reuse::Repose {
         sync_preview(presentation, &prepared.preview, prepared.now_millis);
@@ -58,12 +62,23 @@ pub fn render_prepared_ui(
     #[cfg(not(debug_assertions))]
     let check = false;
     if reuses && !check && presentation.repeat_built_frame(prepared.now_millis) {
-        let Some(reposed) = reposed else {
-            return Ok(None);
-        };
-        presentation.remember_reposed(inputs);
-        return Ok(presentation.publish_reposed(reposed));
+        let published = reposed.and_then(|reposed| {
+            presentation.remember_reposed(inputs);
+            presentation.publish_reposed(reposed)
+        });
+        presentation.last_publication = Some(match published {
+            Some(_) => UiPublication::PoseOnly,
+            None => UiPublication::Repeated,
+        });
+        return Ok(published);
     }
+    let causes = match reuse {
+        Reuse::Build(causes) => causes,
+        _ if check => UiRebuildCause::ReuseCheck.into(),
+        Reuse::Repose if reposed.is_none() => UiRebuildCause::PlayerPreview.into(),
+        // A HUD paint's animation would draw differently after all.
+        Reuse::Repeat | Reuse::Repose => UiRebuildCause::Animation.into(),
+    };
     #[cfg(debug_assertions)]
     let repeated = check
         .then(|| {
@@ -81,6 +96,7 @@ pub fn render_prepared_ui(
             }
             presentation.remember_built(inputs);
             presentation.frames_built += 1;
+            presentation.last_publication = Some(UiPublication::Built(causes));
             Ok(Some(input))
         }
         Err(error) => {

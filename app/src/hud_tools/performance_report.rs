@@ -308,8 +308,10 @@ fn recent(profiler: &RuntimeStageProfiler) -> Option<Recent> {
         hard_hitch_means: recent.hard_hitch_means.map(|means| HardHitchMeans {
             main: means.main,
             between_updates: means.between_updates,
+            surface_wait: means.surface_wait,
             slowest_stages: means.slowest_stages.into_iter().map(named).collect(),
         }),
+        ui_publications: recent.ui_publications,
         frame_map,
     })
 }
@@ -462,14 +464,23 @@ mod tests {
     #[test]
     fn profiled_stages_reach_the_frame_map() {
         let profiler = RuntimeStageProfiler::for_gameplay(false, None);
+        // Makes any measurable frame a hard hitch.
+        profiler.set_frame_interval(Duration::from_nanos(1));
         profiler.begin_frame(true, false);
         profiler.mark_simulation_tick();
+        profiler.record_ui_publication(render_model::UiPublication::Built(
+            render_model::UiRebuildCause::PlayerState.into(),
+        ));
         for (stage, millis) in [
             (RuntimeStage::ActorAnimation, 2),
             (RuntimeStage::ActorPublication, 3),
             (RuntimeStage::UpdateGameplay, 1),
             (RuntimeStage::MainUpdate, 4),
             (RuntimeStage::MainFrame, 6),
+            (RuntimeStage::SurfacePreparation, 7),
+            (RuntimeStage::RenderSubmission, 3),
+            (RuntimeStage::RenderFrame, 5),
+            (RuntimeStage::RenderTail, 2),
         ] {
             profiler.record(
                 stage,
@@ -489,6 +500,12 @@ mod tests {
              \x20   - actor_animation 2.00 ms\n\
              \x20 - update_gameplay 1.00 ms\n\
              - unattributed 2.00 ms\n",
+            "Render stages (mean per frame)\n\
+             - render_submission 3.00 ms\n\
+             - render_tail 2.00 ms\n\
+             - unattributed 2.00 ms\n",
+            "HUD publication: 1 built / 0 repeated / 0 pose-only (top rebuild causes: player_state 1)\n",
+            " | surface wait 7.00 ms\n",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in:\n{text}");
         }

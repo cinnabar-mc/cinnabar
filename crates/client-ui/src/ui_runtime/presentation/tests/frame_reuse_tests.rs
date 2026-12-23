@@ -15,6 +15,7 @@ use crate::ui_runtime::presentation::{
 };
 
 mod layout_animation;
+mod outcomes;
 mod status_rows;
 mod waits;
 
@@ -333,7 +334,11 @@ impl Harness {
                 &mut self.runtime,
                 presentation,
                 prepared,
-                !changed,
+                if changed {
+                    render_model::UiRebuildCause::UiRuntime.into()
+                } else {
+                    Default::default()
+                },
             )
             .unwrap()
         };
