@@ -115,13 +115,62 @@ fn an_unfinished_compile_stays_in_flight() {
     assert!(matches!(reload.phase, ReloadPhase::Compiling { .. }));
 
     tx.send(Ok(*prepared(ticket))).unwrap();
-    let (answered, result) = reload.take_result().expect("the worker finished");
-    assert_eq!(answered, ticket);
-    reload.await_gpu(result.expect("the compile succeeded"));
+    let Some(Finished::Ready(compiled)) = reload.take_result() else {
+        panic!("the compile answers the current request");
+    };
+    assert_eq!(compiled.ticket, ticket);
+    reload.await_gpu(compiled);
     assert!(matches!(reload.phase, ReloadPhase::AwaitingGpu { .. }));
-    assert!(reload.take_result().is_some());
+    assert!(matches!(reload.take_result(), Some(Finished::Ready(_))));
     assert!(matches!(reload.phase, ReloadPhase::Idle));
     assert!(reload.take_result().is_none());
+}
+
+/// The menu must never receive the ended server's packs, or its late failure.
+#[test]
+fn ending_a_session_makes_its_finished_work_stale() {
+    let (compiled, compiled_rx) = mpsc::sync_channel(1);
+    let (failed, failed_rx) = mpsc::sync_channel(1);
+    let joined = Ticket {
+        revision: 1,
+        generation: 3,
+    };
+    compiled.send(Ok(*prepared(joined))).unwrap();
+    failed.send(Err("broken".into())).unwrap();
+    for phase in [
+        compiling(joined, compiled_rx),
+        compiling(joined, failed_rx),
+        ReloadPhase::AwaitingGpu {
+            prepared: prepared(joined),
+            prior_failure: None,
+        },
+    ] {
+        let mut reload = PackReload::default();
+        reload.begin_session(3, &PackApplication::default());
+        assert_eq!(reload.ticket(), joined);
+        reload.phase = phase;
+        reload.end_session();
+        assert!(matches!(reload.take_result(), Some(Finished::Stale)));
+        assert!(matches!(reload.phase, ReloadPhase::Idle));
+        assert!(reload.error().is_none());
+        assert!(reload.progress().is_some(), "the menu's packs still follow");
+    }
+}
+
+/// Item facts kept past the session would compile into the menu's packs.
+#[test]
+fn a_scope_holds_server_facts_only_while_its_session_lasts() {
+    let packs = PackApplication {
+        item_components: Some(Arc::default()),
+        ..PackApplication::default()
+    };
+    let mut reload = PackReload::default();
+    reload.begin_session(3, &packs);
+    assert!(Arc::ptr_eq(&reload.scope.inputs(), &packs.inputs));
+    assert!(same_optional(&reload.scope.items(), &packs.item_components));
+    reload.end_session();
+    assert!(!Arc::ptr_eq(&reload.scope.inputs(), &packs.inputs));
+    assert!(reload.scope.items().is_none());
 }
 
 /// The menu commits a pack selection once no error shows, so a join's reload must not hide the
@@ -148,7 +197,7 @@ fn a_failure_stays_reported_until_a_publication_or_a_new_stack() {
         assert_eq!(reload.error(), Some("broken"));
         assert!(reload.progress().is_some());
         if publishes {
-            assert!(reload.take_result().is_some());
+            assert!(matches!(reload.take_result(), Some(Finished::Ready(_))));
             reload.complete(Duration::ZERO);
             assert!(matches!(reload.phase, ReloadPhase::Idle));
             assert!(reload.progress().is_none());

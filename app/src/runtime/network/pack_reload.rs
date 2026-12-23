@@ -12,6 +12,7 @@ use super::resource_packs::{self, PackApplication};
 use crate::runtime::world::ClientWorld;
 use bevy::prelude::{Res, ResMut, Resource};
 use client_shell::ui_resources::{UiPresentationResource, UiRuntimeResource};
+use client_ui::ui_runtime::item_facts::SessionItemComponents;
 use resource_pack::{PackAdmission, ValidatedPackStack};
 use std::{
     sync::{Arc, Mutex, mpsc},
@@ -137,12 +138,22 @@ impl ReloadPhase {
     }
 }
 
-/// Whose packs a reload composes above the player's.
+/// A finished attempt. Only `Ready` holds packs, so none reach a scope that did not ask for them.
+enum Finished {
+    /// Answers an older request or an ended session.
+    Stale,
+    Failed(String),
+    Ready(Box<Prepared>),
+}
+
+/// Whose packs a reload composes above the player's, with the server facts it compiles against.
 enum ReloadScope {
     Menu,
     Session {
         generation: u64,
         server: Arc<ValidatedPackStack>,
+        inputs: Arc<PackInputs>,
+        items: Option<Arc<SessionItemComponents>>,
     },
 }
 
@@ -162,6 +173,22 @@ impl ReloadScope {
             Self::Session { server, .. } => server.clone(),
         }
     }
+
+    /// The server's compile inputs, which are empty in the menus.
+    fn inputs(&self) -> Arc<PackInputs> {
+        match self {
+            Self::Menu => Arc::default(),
+            Self::Session { inputs, .. } => inputs.clone(),
+        }
+    }
+
+    /// The server's item components, if a session declared any.
+    fn items(&self) -> Option<Arc<SessionItemComponents>> {
+        match self {
+            Self::Menu => None,
+            Self::Session { items, .. } => items.clone(),
+        }
+    }
 }
 
 fn empty_stack() -> Arc<ValidatedPackStack> {
@@ -175,8 +202,6 @@ pub(crate) struct PackReload {
     globals: Arc<ValidatedPackStack>,
     scope: ReloadScope,
     phase: ReloadPhase,
-    inputs: Arc<PackInputs>,
-    items: Option<Arc<client_ui::ui_runtime::item_facts::SessionItemComponents>>,
     /// The newest request.
     revision: u64,
     /// The newest request that published or failed.
@@ -203,8 +228,6 @@ impl Default for PackReload {
             globals: empty_stack(),
             scope: ReloadScope::Menu,
             phase: ReloadPhase::Idle,
-            inputs: Arc::default(),
-            items: None,
             revision: 0,
             applied: 0,
             covered_revision: None,
@@ -324,9 +347,9 @@ impl PackReload {
                 PackAdmission::Validated(stack) => stack.clone(),
                 PackAdmission::None => empty_stack(),
             },
+            inputs: packs.inputs.clone(),
+            items: packs.item_components.clone(),
         };
-        self.inputs = packs.inputs.clone();
-        self.items = packs.item_components.clone();
         self.revision += 1;
     }
 
@@ -339,8 +362,6 @@ impl PackReload {
     /// fails before its session begins.
     pub(crate) fn end_session(&mut self) {
         self.scope = ReloadScope::Menu;
-        self.inputs = Arc::default();
-        self.items = None;
         self.aim_assist_textures = Default::default();
         self.replace_previous(None);
         self.revision += 1;
@@ -363,8 +384,8 @@ impl PackReload {
 
     /// Takes a finished compile or a replacement waiting on the GPU, leaving nothing in flight.
     /// A compile still running stays in place.
-    fn take_result(&mut self) -> Option<(Ticket, Result<Box<Prepared>, String>)> {
-        match std::mem::take(&mut self.phase) {
+    fn take_result(&mut self) -> Option<Finished> {
+        let (ticket, result) = match std::mem::take(&mut self.phase) {
             ReloadPhase::Compiling {
                 pending,
                 prior_failure,
@@ -377,20 +398,25 @@ impl PackReload {
                     return None;
                 };
                 self.phase = ReloadPhase::at_rest(prior_failure);
-                Some((pending.ticket, result.map(Box::new)))
+                (pending.ticket, result.map(Box::new))
             }
             ReloadPhase::AwaitingGpu {
                 prepared,
                 prior_failure,
             } => {
                 self.phase = ReloadPhase::at_rest(prior_failure);
-                Some((prepared.ticket, Ok(prepared)))
+                (prepared.ticket, Ok(prepared))
             }
             at_rest => {
                 self.phase = at_rest;
-                None
+                return None;
             }
-        }
+        };
+        Some(match result {
+            _ if ticket != self.ticket() => Finished::Stale,
+            Ok(prepared) => Finished::Ready(prepared),
+            Err(error) => Finished::Failed(error),
+        })
     }
 
     /// Holds a compiled replacement until its geometry and GPU resources are staged.
@@ -433,8 +459,8 @@ impl PackReload {
     ) {
         let globals = self.globals.clone();
         let server = self.scope.server();
-        let inputs = self.inputs.clone();
-        let items = self.items.clone();
+        let inputs = self.scope.inputs();
+        let items = self.scope.items();
         let previous = self.previous.clone();
         let previous_assets = self.previous_assets.clone();
         let kept = self.kept;
@@ -651,14 +677,12 @@ pub(crate) fn reload_resource_packs(
     let result = reload.take_result();
     match result {
         None => {}
-        Some((ticket, _)) if ticket != reload.ticket() => {
-            cancel_staged(gpu_reload, textures.as_deref());
-        }
-        Some((_, Err(error))) => reload.fail(error, gpu_reload, textures.as_deref()),
-        Some((ticket, Ok(prepared))) => {
+        Some(Finished::Stale) => cancel_staged(gpu_reload, textures.as_deref()),
+        Some(Finished::Failed(error)) => reload.fail(error, gpu_reload, textures.as_deref()),
+        Some(Finished::Ready(prepared)) => {
             let candidate = render_scene::ChunkTextureAssets::with_revision(
                 prepared.assets.clone(),
-                ticket.revision,
+                prepared.ticket.revision,
             );
             if let (Some(gpu), Some(current)) = (gpu_reload, textures.as_deref())
                 && !Arc::ptr_eq(current.assets(), &prepared.assets)

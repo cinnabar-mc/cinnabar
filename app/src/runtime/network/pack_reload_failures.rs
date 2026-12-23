@@ -54,6 +54,8 @@ fn stale_session_worker_disconnect_does_not_fail_the_current_session() {
         reload.scope = ReloadScope::Session {
             generation: 2,
             server: empty_stack(),
+            inputs: Arc::default(),
+            items: None,
         };
         reload.revision = 1;
         reload.phase = compiling(
@@ -106,6 +108,8 @@ fn environment_images_publish_only_for_the_accepted_revision_and_generation() {
             reload.scope = ReloadScope::Session {
                 generation: 2,
                 server: empty_stack(),
+                inputs: Arc::default(),
+                items: None,
             };
             reload.applied = 1;
             reload.phase = compiling(

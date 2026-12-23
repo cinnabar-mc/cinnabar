@@ -1,6 +1,7 @@
 use acceptance::audio_wire::WireEvidence;
 use client_audio::audio_ingress::SequencedAudioEvent;
 use client_audio::session_audio::{AudioOutcome, SessionAudio};
+use session_scope::SessionScopeExt;
 use std::sync::Arc;
 
 fn event(session: u64, sequence: u64) -> SequencedAudioEvent {
@@ -52,7 +53,7 @@ fn app(stream: chunk_pipeline::WorldStream, enabled: bool) -> bevy::prelude::App
         .init_resource::<client_presentation::environment::WorldClock>()
         .insert_resource(crate::runtime::world::ClientWorld::with_stream(stream))
         .insert_resource(client_audio::session_audio::SessionAudioCatalog(None))
-        .insert_resource(SessionAudio::default())
+        .init_session_resource::<SessionAudio>()
         .insert_resource(WireEvidence::new(enabled))
         .add_systems(
             bevy::prelude::Update,
@@ -132,6 +133,7 @@ fn production_forwarding_rejects_old_buffered_stream_after_fifo_restart() {
     app.world_mut()
         .resource_mut::<crate::runtime::world::ClientWorld>()
         .session = None;
+    drop(session_scope::end_session(app.world_mut()));
     write(&mut app, [event(new_id, 5)]);
     app.update();
     assert!(

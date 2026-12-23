@@ -11,6 +11,7 @@ use bevy::prelude::{
     Update,
 };
 use protocol::{AudioEvent, PlayAudioEvent, StopAudioEvent};
+use session_scope::SessionScopeExt;
 
 use super::*;
 use client_audio::audio_ingress::SequencedAudioEvent;
@@ -281,7 +282,7 @@ fn production_audio_reader_clears_disconnect_state_and_drops_stale_messages() {
     let mut app = App::new();
     app.add_message::<SequencedAudioEvent>()
         .init_resource::<client_presentation::environment::WorldClock>()
-        .init_resource::<SessionAudio>()
+        .init_session_resource::<SessionAudio>()
         .insert_resource(SessionAudioCatalog(Some(Arc::new(fixture_catalog()))))
         .insert_resource(world)
         .insert_resource(PendingAudio(vec![sequenced_play(
@@ -298,6 +299,7 @@ fn production_audio_reader_clears_disconnect_state_and_drops_stale_messages() {
     assert_eq!(app.world().resource::<SessionAudio>().len(), 1);
 
     app.world_mut().resource_mut::<ClientWorld>().session = None;
+    drop(session_scope::end_session(app.world_mut()));
     app.world_mut()
         .resource_mut::<PendingAudio>()
         .0
@@ -344,7 +346,7 @@ fn add_audio_teardown_resources(app: &mut App, client_world: ClientWorld, menu: 
     app.add_message::<SequencedAudioEvent>()
         .init_resource::<client_presentation::environment::WorldClock>()
         .insert_resource(SessionAudioCatalog(None))
-        .insert_resource(retained_session_audio())
+        .insert_session_resource::<SessionAudio>(retained_session_audio())
         .insert_resource(client_world)
         .init_resource::<crate::runtime::shutdown::FatalError>()
         .insert_resource(menu)

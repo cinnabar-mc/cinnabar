@@ -49,20 +49,30 @@ fn no_system_that_ends_a_session_writes_a_session_resource() {
         block_entities::BlockEntityRuntime, game_session::SessionWorld, particles::ParticleInbox,
     };
     use bevy::prelude::ResMut;
-    use client_presentation::{camera::ServerCameraView, server_camera::ServerCameraInstructions};
+    use client_audio::session_audio::SessionAudio;
+    use client_presentation::{
+        aim_assist::ServerAimAssist, camera::ServerCameraView,
+        server_camera::ServerCameraInstructions,
+    };
 
     fn writes_the_camera(_: SessionWorld, _: ResMut<ServerCameraView>) {}
 
     let mut app = production_frame_app();
     crate::particles::configure_particles(&mut app);
     app.insert_session_resource(BlockEntityRuntime::new());
+    let others = session_scope::registered_component_ids(app.world()).len();
+    app.insert_resource(MenuRuntime::new(false, 2, "Player".to_owned()));
+    crate::server_experiences::configure(&mut app);
     let world = app.world_mut();
     let registered = session_scope::registered_component_ids(world);
+    assert_eq!(registered.len(), others + 1, "experiences install theirs");
     for id in [
         world.component_id::<BlockEntityRuntime>(),
         world.component_id::<ParticleInbox>(),
+        world.component_id::<ServerAimAssist>(),
         world.component_id::<ServerCameraInstructions>(),
         world.component_id::<ServerCameraView>(),
+        world.component_id::<SessionAudio>(),
     ] {
         assert!(registered.contains(&id.expect("the frame installs it")));
     }

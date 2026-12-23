@@ -2548,6 +2548,7 @@ dependencies = [
  "rodio",
  "serde_json",
  "server-experience",
+ "session-scope",
  "sha2",
  "sim",
  "simulation-clock",
