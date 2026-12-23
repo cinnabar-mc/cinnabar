@@ -29,7 +29,7 @@ pub fn rules() -> &'static [Rule] {
     })
 }
 
-/// Why Auto skips `backend` on this adapter, from the first shipped rule that matches.
+/// Why Auto avoids `backend` on this adapter, from the first shipped rule that matches.
 pub fn rejection(platform: Platform, backend: Backend, adapter: &Adapter) -> Option<&'static str> {
     rules()
         .iter()

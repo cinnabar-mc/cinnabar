@@ -10,8 +10,8 @@ use super::device::{
     request_device, requested_adapter_name,
 };
 use super::selection::{
-    Candidate, VideoFallback, driver_skip, matches_request, probe_backend, rank, summary, try_apis,
-    try_candidates, with_recovery, with_video_fallback,
+    Candidate, FlaggedDrivers, VideoFallback, matches_request, probe_backend, rank, summary,
+    try_apis, try_candidates, with_recovery, with_video_fallback,
 };
 use crate::runtime::shutdown::FatalError;
 use anyhow::{Context, Result};
@@ -61,14 +61,14 @@ pub(crate) struct RendererSelection {
     /// Every adapter of every probed API, including incompatible ones.
     pub adapters: Vec<wgpu::AdapterInfo>,
     pub chosen: wgpu::AdapterInfo,
-    /// The requested API, the API in use, why, and the drivers Auto skipped.
+    /// The requested API, the API in use, why, and how driver rules affected Auto.
     pub reason: String,
 }
 
-/// Adds an entry once, since a retry probes the same API again.
-fn list_once<T: PartialEq>(listed: &mut Vec<T>, entry: T) {
-    if !listed.contains(&entry) {
-        listed.push(entry);
+/// Adds an adapter once, since a retry probes the same API again.
+fn list_adapter(listed: &mut Vec<wgpu::AdapterInfo>, info: wgpu::AdapterInfo) {
+    if !listed.contains(&info) {
+        listed.push(info);
     }
 }
 
@@ -119,7 +119,7 @@ pub(super) fn render_plugin(
     let crashed = guard.recovery.crashed_choice();
     let automatic = candidates(defaults, &supported, None, None, &[]);
     let listed = std::cell::RefCell::new(Vec::<wgpu::AdapterInfo>::new());
-    let skipped = std::cell::RefCell::new(Vec::<String>::new());
+    let drivers = std::cell::RefCell::new(FlaggedDrivers::default());
     let ((creation, chosen, info), fallback) = with_video_fallback(
         environment.is_some(),
         video,
@@ -176,7 +176,7 @@ pub(super) fn render_plugin(
                         }
                         let mut found = Vec::new();
                         for adapter in native {
-                            list_once(&mut listed.borrow_mut(), adapter.get_info());
+                            list_adapter(&mut listed.borrow_mut(), adapter.get_info());
                             if let Err(error) = meets_requirements(&adapter) {
                                 failures.push(format!(
                                     "{} ({backend:?}): {error:#}",
@@ -188,24 +188,18 @@ pub(super) fn render_plugin(
                                 ));
                                 continue;
                             }
-                            let candidate = Candidate {
+                            let mut candidate = Candidate {
                                 backend,
                                 identity: identity(&adapter),
                                 device_type: adapter.get_info().device_type,
+                                driver_rule: None,
                                 native: (instance.clone(), adapter),
                             };
                             if !matches_request(&candidate, requested_name.as_deref(), software) {
                                 continue;
                             }
-                            if let Some(skip) = driver_skip(&candidate, platform, explicit) {
-                                log(format_args!(
-                                    "Renderer skipping driver {}: {skip}",
-                                    candidate.identity.driver_version
-                                ));
-                                list_once(&mut skipped.borrow_mut(), skip.clone());
-                                failures.push(skip);
-                                continue;
-                            }
+                            drivers.borrow_mut().flag(&mut candidate, platform, explicit);
+                            failures.extend(candidate.driver_rule.clone());
                             found.push(candidate);
                         }
                         Ok(found)
@@ -220,6 +214,7 @@ pub(super) fn render_plugin(
                 }
                 rank(&mut adapters, platform, settings.power_preference);
                 try_candidates(adapters, guard, explicit, |candidate| {
+                    drivers.borrow_mut().trying(&candidate);
                     let backend = candidate.backend;
                     let compiler = dx12_shader_compiler.borrow().clone();
                     let (instance, adapter) = fxc_on_warp(app, &settings, &compiler, candidate)?;
@@ -258,7 +253,7 @@ pub(super) fn render_plugin(
         video,
         chosen,
         fallback.as_ref(),
-        &skipped.into_inner(),
+        &drivers.into_inner(),
     );
     log(format_args!("{reason}"));
     app.insert_resource(RendererSelection {

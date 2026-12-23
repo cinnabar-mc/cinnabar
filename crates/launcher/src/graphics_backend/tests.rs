@@ -212,6 +212,15 @@ fn unreadable_driver_versions_are_never_rejected() {
     }
 }
 
+/// A driver that reports no version packs it as zero, which every shipped rule must ignore.
+#[test]
+fn zero_packed_vulkan_versions_are_never_rejected() {
+    for vendor in [INTEL_PCI_VENDOR, NVIDIA_PCI_VENDOR] {
+        let version = windows_vulkan_driver_version(vendor, 0);
+        assert!(!rejected(Backend::Vulkan, vendor, &version), "{version}");
+    }
+}
+
 #[test]
 fn windows_vulkan_versions_decode_by_vendor() {
     for (vendor, packed, expected) in [
