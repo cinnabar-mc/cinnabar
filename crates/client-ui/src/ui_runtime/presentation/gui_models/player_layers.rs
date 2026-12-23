@@ -142,11 +142,6 @@ impl UiPresentationRuntime {
         true
     }
 
-    /// Whether this session can supply authored player-controller layers to HUD controls.
-    pub fn has_preview_player_layers(&self) -> bool {
-        self.gui_models.player_layers.source.is_some()
-    }
-
     /// Captures both completed controller contexts without advancing either animation.
     pub(super) fn capture_player_layers(
         &mut self,

@@ -137,6 +137,8 @@ pub(super) struct ScreenStates {
     logged: Option<ServerFormIdentity>,
     /// The engine HUD's cached screens.
     hud: ui_screens::hud::HudScreens,
+    /// Whether the HUD of this catalog can show a player model of its own.
+    hud_player_model: Option<(Arc<json_ui::Catalog>, bool)>,
     player_list: Option<ui_screens::player_list::PlayerList>,
     /// Every mod- and experience-owned surface.
     pub(super) mod_ui: mod_ui::ModUi,
