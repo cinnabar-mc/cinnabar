@@ -310,3 +310,28 @@ fn jumping_after_an_edit_in_the_same_frame_uses_the_live_toggle() {
         Some(MenuAction::SettingsOption(row, 0))
     );
 }
+
+#[test]
+fn video_search_links_open_the_owning_tab_and_expand_advanced() {
+    use launcher::menu::settings_options::layout::{SettingPanel, VideoTab};
+    for &panel in SettingPanel::ALL {
+        let Some(tab) = panel.video_tab() else {
+            continue;
+        };
+        for option in panel.options() {
+            let mut menu = MenuRuntime::new(true, 2, "Player".into());
+            menu.activate(MenuAction::Navigate(MenuScreen::Settings));
+            menu.activate(MenuAction::SettingsTab(VideoTab::Overview));
+            menu.activate(MenuAction::SettingsLocate(panel, option.id));
+            let settings = menu.view().settings;
+            assert_eq!(settings.section, SettingSection::Video.definition().index);
+            assert_eq!(settings.video_tab, tab, "{:?}", option.id);
+            assert_eq!(
+                settings.advanced_graphics,
+                panel == SettingPanel::VideoAdvanced,
+                "{:?}",
+                option.id
+            );
+        }
+    }
+}

@@ -1912,7 +1912,8 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   acceptance remain incomplete.
   Video groups controls in six tabs and keeps scroll positions during the session.
   Appearance groups menu and cosmetic options. Settings search ranks translated labels,
-  aliases and help text, with editable results, category jumps and input bindings.
+  aliases, panel headings, offered choices and help text, with editable results, category
+  jumps and input bindings.
   Registered options support saved favorites, a modified filter and individual resets.
   Desktop live input acceptance remains open.
   Social → Chat exposes the existing chat preferences, shared opacity, duration and

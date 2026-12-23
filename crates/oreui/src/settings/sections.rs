@@ -55,18 +55,53 @@ fn options(content: &mut Content<'_, '_>, panel: SettingPanel) -> Result<(), Pai
     Ok(())
 }
 
+/// Returns the heading that identifies a panel in its category and in search.
+/// Panels found by their category title alone return an empty string.
+pub(super) const fn panel_heading(panel: SettingPanel) -> &'static str {
+    match panel {
+        SettingPanel::AccessibilityGameplay => "menu.accessibility.tab.gameplay.title",
+        SettingPanel::AccessibilityUi => "menu.accessibility.tab.ui.title",
+        SettingPanel::VideoOverview => "Quick settings",
+        SettingPanel::VideoClouds => "Sky & terrain",
+        SettingPanel::VideoCrosshair => "Crosshair & names",
+        SettingPanel::VideoAccessibility => "Motion",
+        SettingPanel::VideoGraphics => "Quality",
+        SettingPanel::VideoDisplay => "Window & refresh rate",
+        SettingPanel::VideoPerformance => "Frame rate & rendering",
+        SettingPanel::VideoCamera => "Perspective",
+        SettingPanel::VideoHud => "Interface",
+        SettingPanel::VideoAdvanced | SettingPanel::GeneralAdvanced => "options.cinnabar.advanced",
+        SettingPanel::Appearance
+        | SettingPanel::Audio
+        | SettingPanel::Keyboard
+        | SettingPanel::Controller
+        | SettingPanel::Touch
+        | SettingPanel::General
+        | SettingPanel::GeneralPause
+        | SettingPanel::GeneralNetwork
+        | SettingPanel::Replays
+        | SettingPanel::GlobalResources
+        | SettingPanel::Updates
+        | SettingPanel::ModUpdates
+        | SettingPanel::CreatorCoordinates
+        | SettingPanel::Chat
+        | SettingPanel::Discord
+        | SettingPanel::DiscordDetails => "",
+    }
+}
+
 fn accessibility(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
     content.heading(
         "menu.accessibility.tab.title",
         "menu.accessibility.tab.description",
     )?;
     content.heading(
-        "menu.accessibility.tab.gameplay.title",
+        panel_heading(SettingPanel::AccessibilityGameplay),
         "menu.accessibility.tab.gameplay.description",
     )?;
     options(content, SettingPanel::AccessibilityGameplay)?;
     content.heading(
-        "menu.accessibility.tab.ui.title",
+        panel_heading(SettingPanel::AccessibilityUi),
         "menu.accessibility.tab.ui.description",
     )?;
     options(content, SettingPanel::AccessibilityUi)?;
@@ -96,9 +131,10 @@ fn video(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
         {
             continue;
         }
+        let heading = panel_heading(panel);
         if panel == SettingPanel::VideoAdvanced {
             let expanded = content.view.settings.advanced_graphics;
-            let title = content.word("options.cinnabar.advanced");
+            let title = content.word(heading);
             super::services::action_row_text(
                 content,
                 &title,
@@ -110,18 +146,6 @@ fn video(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
                 continue;
             }
         } else {
-            let heading = match panel {
-                SettingPanel::VideoOverview => "Quick settings",
-                SettingPanel::VideoClouds => "Sky & terrain",
-                SettingPanel::VideoCrosshair => "Crosshair & names",
-                SettingPanel::VideoAccessibility => "Motion",
-                SettingPanel::VideoGraphics => "Quality",
-                SettingPanel::VideoDisplay => "Window & refresh rate",
-                SettingPanel::VideoPerformance => "Frame rate & rendering",
-                SettingPanel::VideoCamera => "Perspective",
-                SettingPanel::VideoHud => "Interface",
-                _ => unreachable!(),
-            };
             content.heading(heading, "")?;
         }
         options(content, panel)?;
@@ -528,7 +552,7 @@ fn general(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
             Some(MenuAction::SettingsSupport(action)),
         )?;
     }
-    content.heading("options.cinnabar.advanced", "")?;
+    content.heading(panel_heading(SettingPanel::GeneralAdvanced), "")?;
     options(content, SettingPanel::GeneralAdvanced)?;
     super::services::action_row(
         content,
