@@ -854,7 +854,9 @@ Frame sampling retains matching expression, layer and composition results and ev
 remote body batches on the caller and available shared workers with ordered budget
 reservations. Equipment placement reuses unchanged owner and attachment inputs. Rig plans
 retain clip masks and name indices sized to each skeleton. Rig plans and prepared skins
-share cape and cosmetic attachment bindings. Hardware crowd captures and full temporal/visual
+share cape and cosmetic attachment bindings. Bodies are admitted nearest first: up to 256
+distinct skin, cape and cosmetic textures within 128 MiB, with later bodies skipped before
+sampling, and an instance overflow drops whole actors from the far end. Hardware crowd captures and full temporal/visual
 qualification remain open.
 Remote players remain eligible while their collision box contains the camera. Render and
 animation bounds containing the eye survive frustum rejection after distance admission;
