@@ -33,8 +33,13 @@ pub(crate) fn install_surface_trace(app: &mut bevy::app::SubApp) {
         .add_systems(
             Render,
             (
-                open_frame_tail.before(RenderSystems::ExtractCommands),
-                close_frame_tail.in_set(RenderSystems::Cleanup),
+                open_frame_tail
+                    .before(RenderSystems::ExtractCommands)
+                    .before(RenderSystems::Render),
+                close_frame_tail
+                    .in_set(RenderSystems::Cleanup)
+                    .after(RenderSystems::Render)
+                    .after(open_frame_tail),
             ),
         )
         .add_systems(

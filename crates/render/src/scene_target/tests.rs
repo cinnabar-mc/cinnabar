@@ -422,11 +422,13 @@ pub(super) fn view_fixture() -> (World, Entity, Schedule, RenderAdapter) {
         ..wgpu::InstanceDescriptor::new_without_display_handle()
     });
     let adapter = bevy::tasks::block_on(instance.request_adapter(&Default::default())).unwrap();
-    let (device, _) = bevy::tasks::block_on(adapter.request_device(&Default::default())).unwrap();
+    let (device, queue) =
+        bevy::tasks::block_on(adapter.request_device(&Default::default())).unwrap();
     let device = RenderDevice::from(device);
     let mut owned = World::new();
     let world = &mut owned;
     world.insert_resource(device.clone());
+    world.insert_resource(bevy::render::renderer::RenderQueue::new(queue));
     let output = device.create_texture(&TextureDescriptor {
         label: Some("scene sample ownership output"),
         size: size(),
