@@ -397,7 +397,12 @@ fn covered(light: SpanLight) -> SpanLight {
 /// it and, with no roof over them, above the run itself. Block light is taken at the middle of
 /// the side, one level lost each block, so a torch does not light a whole cliff.
 fn side_light(run: &SurfaceRun, beside: &[SurfaceRun], [top, bottom]: [i16; 2]) -> SpanLight {
+    // Where this level's neighbour is solid, only a tile of another level leaves the side open.
+    let filled = beside
+        .iter()
+        .any(|solid| solid.height >= top && (solid.rooted || solid.bottom < top));
     let (sky, block) = match beside.iter().position(|surface| surface.height < top) {
+        _ if filled && top == run.height => (run.light.sky(), run.light.block()),
         Some(0) => (
             beside[0].light.sky().max(run.light.sky()),
             beside[0].light.block().max(run.light.block()),

@@ -4,7 +4,7 @@ use far_terrain::{
     COLUMN_SIDE, ColumnPos, ColumnSpan, ColumnSummary, FACE_DOWN, FACE_NEGATIVE_X, FACE_NEGATIVE_Z,
     FACE_POSITIVE_X, FACE_POSITIVE_Z, FACE_UP, FarQuad, MaterialId, SpanLight, SurfaceColumn,
     SurfacePalette, SurfaceResolver, SurfaceRun, TileGrid, TileKey, TileMesh,
-    config::{LEVEL_COUNT, LEVEL_RUNS, TILE_CELLS},
+    config::{COVERED_SKY_LOSS, LEVEL_COUNT, LEVEL_RUNS, TILE_CELLS},
     mesh_tile,
 };
 
@@ -241,6 +241,57 @@ fn stored_light_reaches_the_quads() {
             "ten blocks below the lamp"
         );
     }
+}
+
+/// A step only a finer tile leaves open is lit from above its own run, not as if roofed, while
+/// sides under a roof stay dim.
+#[test]
+fn seam_steps_take_open_light_and_roofed_sides_stay_dim() {
+    // West of a level 1 tile, `edge` is what level 0 has beside it. Level 1 merges `edge` with
+    // `behind`, so it is as high as the higher of them.
+    let sides = |home: &[SurfaceRun], edge: &[SurfaceRun], behind: &[SurfaceRun]| -> Vec<_> {
+        let inside = SurfaceColumn::from_fn(|_, _| home);
+        let west = SurfaceColumn::from_fn(|x, _| if x == COLUMN_SIDE - 1 { edge } else { behind });
+        let mesh = mesh_tile(&grid(1, |pos| match (pos.x, pos.z) {
+            (0, 0) => Some(inside.clone()),
+            (-1, 0) => Some(west.clone()),
+            _ => None,
+        }));
+        let sides = quads(&mesh).into_iter().filter(is_side);
+        sides
+            .map(|quad| (quad.top, quad.bottom, quad.light))
+            .collect()
+    };
+    let dim = SpanLight::new(SKY.sky() - COVERED_SKY_LOSS, 0);
+    let [low, level, high] = [60, 64, 70].map(|height| run(height, 0, SKY));
+
+    for behind in [level, high] {
+        assert_eq!(sides(&[level], &[low], &[behind]), [(64, 60, SKY)]);
+    }
+    let shaded = run(60, 0, SHADE);
+    let canopy = [run(72, 68, SKY), shaded];
+    assert_eq!(
+        sides(&canopy, &[shaded], &canopy),
+        [(72, 68, SKY)],
+        "the ground under the canopy beside it does not shade its edge"
+    );
+
+    let roof = [run(90, 80, SKY)];
+    assert_eq!(
+        sides(&[level], &roof, &roof),
+        [(64, 0, dim)],
+        "under a roof over the void"
+    );
+    assert_eq!(
+        sides(&[level], &[run(64, 61, SKY), run(56, 0, SHADE)], &[level]),
+        [(61, 56, dim)],
+        "a cave only the finer tile has"
+    );
+    assert_eq!(
+        sides(&[roof[0], run(64, 0, SHADE)], &[low], &[level]),
+        [(90, 80, SKY), (64, 60, SpanLight::new(4, 0))],
+        "a step under the tile's own roof keeps its stored light"
+    );
 }
 
 /// Edges of explored land have no curtain, inside a tile or along it, while cliffs over known
