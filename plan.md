@@ -26,38 +26,11 @@ map](docs/architecture/workspace.md) explains code ownership.
    project through the amethyst-cluster twin; their retail rendering and interaction acceptance
    remains incomplete. Brittle ice still needs a movement parity check.
 2. Qualify frame pacing, streaming, joining and retained memory on the reference hardware.
-   Windows VSync queue depth uses coarse work estimates to try one queued frame and
-   observed acquisition cadence to restore two. Failed probes back off exponentially;
-   missing GPU samples leave the cadence policy running.
-   Swap chain textures are acquired after the frame is prepared, so that work overlaps the
-   wait. The effect on frame time is unmeasured on Windows DX12, Vulkan and Metal hardware.
-   Desktop VSync defaults to Off, preferring Immediate, then Mailbox, then FIFO, the same
-   order as the `--no-vsync` session lock; Off (no tearing) prefers Mailbox, then Immediate,
-   then FIFO. Mailbox can be bounded at refresh × frame latency on some Windows setups.
-   Android defaults to On and queues two frames, so a frame slightly over one refresh period
-   does not halve the rate.
-   Menus use a display-refresh ceiling. In-game frame-rate limits default to Unlimited; fixed player caps remain authoritative, and VSync or Variable Refresh Rate may lower the rate.
-   Capped input admission wakes at its own deadline before considering a later render
-   prediction, so completed rendering cannot hide the requested cadence.
-   Metal GPU admission uses a frame's recorded submission time once available, while
-   retaining predictions for earlier queued work and frames not yet submitted.
-   macOS adaptive refresh capabilities leave automatic VRR unconfirmed, and native
-   Metal presentation logs expose the layer state and software cap. Fullscreen
-   VSync-off cadence still needs hardware qualification.
-   Displayed cadence, input latency and surface-reconfiguration
-   stalls still need hardware qualification; this closes no acceptance gate.
-   Startup reports the first presented menu frame, its CPU stages, critical-path milestones
-   that partition the launch, per-pipeline readiness and texture uploads by call site;
-   `devtool startup` covers warm and cold driver caches and carriers. Menu launches
-   defer world carriers, collision binding and static GUI item geometry until the
-   first completed menu frame; joins wait for the prepared bundle. World pipeline
-   warmup also waits for that boundary, and terrain compute owners prepare on workers.
-   DX12 keeps compiled shader bytecode across launches; its effect on Windows hardware is
-   unmeasured. Other persistent built-in shader caches, background compilation of remaining
-   world pipelines and release hardware qualification remain incomplete.
    - VSync queue-depth control, frame-rate caps, capped input admission and Metal GPU admission are
      implemented. Displayed cadence, input latency, surface-reconfiguration stalls, macOS automatic
      VRR and fullscreen VSync-off cadence still need hardware qualification.
+   - Swap chain textures are acquired after the frame is prepared. The effect on frame time is
+     unmeasured on Windows DX12, Vulkan and Metal hardware.
    - `devtool startup` measures launch milestones with warm and cold driver caches and carriers.
      DX12 keeps compiled shader bytecode across launches; its effect on Windows hardware is
      unmeasured. Other persistent built-in shader caches, background compilation of remaining world
