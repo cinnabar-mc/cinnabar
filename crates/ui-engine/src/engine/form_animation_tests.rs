@@ -18,6 +18,7 @@ use crate::{
 
 mod pack_replacement;
 mod placement;
+mod static_scroll;
 
 struct Offline;
 impl RemoteSource for Offline {

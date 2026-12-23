@@ -15,6 +15,7 @@
 
 mod anim;
 mod bind;
+mod bound_tree;
 mod catalog;
 mod component;
 mod context;
@@ -63,6 +64,7 @@ pub use bind::{
     EmptyLibrary, FactoryItem, bind, bind_incremental, bind_reporting, bind_shared, bind_stateful,
     rebind, scoped_key,
 };
+pub use bound_tree::{BoundTree, LaidTree};
 pub use catalog::{Catalog, ControlScope, LoadError, RawControl};
 pub use component::{
     ButtonEvent, ButtonInput, CARET_BLINK_SECONDS, CARET_GLYPH, Components, Dispatch, Dispatcher,
