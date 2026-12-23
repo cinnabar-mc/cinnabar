@@ -64,7 +64,7 @@ impl Scene<'_> {
                     x: (x & 15) as u8,
                     y: (y & 15) as u8,
                     z: (z & 15) as u8,
-                    layer: layer.try_into()?,
+                    layer,
                     runtime_id,
                 },
                 self.world.air_block_id(),
@@ -273,9 +273,14 @@ impl Interactions {
         let wants_target =
             can_mine && !self.melee.actor_in_front() && (held || self.melee.press_pending());
         let block_press = matches!(attack, Some((Crosshair::Block, _)));
-        let observed = (wants_target || block_press)
-            .then(|| Aim::of(scene.motion))
-            .flatten()
+        // A press mines along the view that classified it; held mining follows the current one.
+        let aim = if attack.is_some() {
+            self.aim
+        } else {
+            Aim::of(scene.motion)
+        };
+        let observed = aim
+            .filter(|_| wants_target || block_press)
             .and_then(|aim| self.observe_destroy(scene, &aim));
         let mut target: Option<DestroyTarget> = None;
         match observed {
@@ -431,4 +436,4 @@ impl<'a> AimScene<'a> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

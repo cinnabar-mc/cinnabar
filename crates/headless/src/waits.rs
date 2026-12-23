@@ -10,9 +10,10 @@ const DEFAULT_TICKS: u64 = 120 * simulation_clock::TICKS_PER_SECOND as u64;
 /// Largest `chunks_loaded` radius, in columns.
 const MAX_CHUNK_RADIUS: u32 = 64;
 
-/// What a condition compares against: the tick and place its wait began.
+/// What a condition compares against: the tick, session and place its wait began.
 struct Start {
     tick: u64,
+    generation: u64,
     feet: Option<[f64; 3]>,
 }
 
@@ -60,6 +61,7 @@ impl Waits {
             condition,
             start: Start {
                 tick: client.ticks(),
+                generation: client.generation(),
                 feet: client.session().and_then(feet),
             },
             limit: limit(timeout_ms, max_ticks),
@@ -76,6 +78,14 @@ impl Waits {
                 continue;
             };
             let elapsed = client.ticks() - wait.start.tick;
+            // Another server numbers chat from one and places the player anew.
+            if wait.start.generation != client.generation() {
+                wait.start.generation = client.generation();
+                wait.start.feet = None;
+                if let Condition::Chat { after, .. } = &mut wait.condition {
+                    *after = 0;
+                }
+            }
             // A wait begun while loading measures from the first place the player stands.
             wait.start.feet = wait.start.feet.or_else(|| feet(session));
             match evaluate(session, &wait.condition, &wait.start, elapsed) {

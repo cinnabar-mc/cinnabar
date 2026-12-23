@@ -6,7 +6,7 @@ use crate::terrain::{
     tests::{fixture_with, load_air_column},
 };
 use client_session::CapturedPackets;
-use developer_control::protocol::InputCommand;
+use developer_control::protocol::{InputCommand, Look};
 use protocol::{
     ActorEvent, ActorKind, ActorSpawnEvent, ActorUseAction, BlockUpdateEvent, Packet,
     PhysicsSendIdentity, PlayerGameMode, WorldEvent,
@@ -195,6 +195,39 @@ fn a_creative_attack_breaks_the_block_in_view() -> Result<()> {
         .collect();
     assert_eq!(broken, [[0, 1, 2]]);
     assert!(rig.target().is_none());
+    Ok(())
+}
+
+/// A turn in the press's own tick must not move the break off the block the press hit.
+#[test]
+fn an_attack_press_breaks_the_block_seen_before_a_same_tick_turn() -> Result<()> {
+    let mut rig = Rig::new(holding(1))?;
+    rig.set_mode(PlayerGameMode::Creative);
+    let (south, east) = ([0, 1, 2], [2, 1, 0]);
+    rig.place_stone(south)?;
+    rig.place_stone(east)?;
+    rig.face(0., 0.)?;
+    let motion = &mut rig.terrain.motion;
+    motion.controls.apply(
+        &InputCommand {
+            press: vec!["key.attack".into()],
+            look: Some(Look {
+                yaw: -90.,
+                pitch: 0.,
+                relative: false,
+                frames: 0,
+            }),
+            ..Default::default()
+        },
+        motion.rotation,
+    )?;
+    let broken: Vec<_> = rig
+        .step(2)?
+        .iter()
+        .flat_map(predicted_block_breaks)
+        .collect();
+    assert_eq!(broken, [south]);
+    assert_eq!(rig.target().unwrap()["position"], serde_json::json!(east));
     Ok(())
 }
 

@@ -411,6 +411,7 @@ pub(crate) fn apply(
 mod state_tests {
     use super::*;
     use crate::terrain::{registries, tests::fixture};
+    use protocol::UiEvent;
 
     /// Server state this client does not model must show up in `state`.
     #[test]
@@ -431,6 +432,28 @@ mod state_tests {
         assert_eq!(
             session.state(&physics)["ignored_events"],
             json!({"PublisherUpdate": 1, "ServerPolicy": 2})
+        );
+        Ok(())
+    }
+
+    /// Unhandled UI events must stay distinguishable instead of all counting as `Ui`.
+    #[test]
+    fn ignored_ui_events_keep_their_own_names() -> Result<()> {
+        let mut terrain = fixture()?;
+        let physics = registries()?;
+        let mut messages = Messages::default();
+        for event in [
+            UiEvent::ShowCredits(protocol::ShowCreditsEvent { runtime_id: 1 }),
+            UiEvent::Objective(protocol::ObjectiveEvent::Remove {
+                objective_name: "kills".into(),
+            }),
+            UiEvent::ShowCredits(protocol::ShowCreditsEvent { runtime_id: 1 }),
+        ] {
+            apply(&mut terrain, &mut messages, WorldEvent::Ui(event), &physics)?;
+        }
+        assert_eq!(
+            json!(terrain.ignored),
+            json!({"Objective": 1, "ShowCredits": 2})
         );
         Ok(())
     }

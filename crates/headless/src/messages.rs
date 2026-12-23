@@ -139,11 +139,11 @@ impl Form {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use protocol::TextCategory;
 
-    fn text(kind: TextKind, message: &str) -> UiEvent {
+    pub(crate) fn text(kind: TextKind, message: &str) -> UiEvent {
         UiEvent::Text(TextEvent {
             category: TextCategory::MessageOnly,
             kind,

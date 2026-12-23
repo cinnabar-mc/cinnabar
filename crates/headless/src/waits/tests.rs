@@ -18,6 +18,7 @@ fn holds(session: &Session, condition: &Condition, start: &Start) -> bool {
 fn here(session: &Session) -> Start {
     Start {
         tick: 0,
+        generation: 0,
         feet: feet(session),
     }
 }

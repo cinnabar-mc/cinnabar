@@ -514,7 +514,6 @@ impl Terrain {
             | WorldEvent::Audio(_)
             | WorldEvent::Camera(_)
             | WorldEvent::ActorPropertySync(_)
-            | WorldEvent::Ui(_)
             | WorldEvent::BlockCrack(_)
             | WorldEvent::Equipment(_)
             | WorldEvent::ArmorEquipment(_)
@@ -522,6 +521,7 @@ impl Terrain {
             | WorldEvent::ItemActor(_)
             | WorldEvent::Particle(_)
             | WorldEvent::PrimitiveShapes(_)) => self.ignore(&event),
+            WorldEvent::Ui(event) => self.ignore(&event),
         }
         let actor = self.authority.local_player_runtime_id();
         for control in self.authority.take_committed_controls() {
