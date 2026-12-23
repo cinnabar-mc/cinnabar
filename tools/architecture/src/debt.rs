@@ -15,6 +15,7 @@ use crate::{
 };
 
 mod base;
+mod lifetimes;
 mod scan;
 #[cfg(test)]
 mod tests;
@@ -24,9 +25,9 @@ use scan::{FileScan, Site};
 /// Repository-relative Rust sources of one tree.
 type Sources = BTreeMap<String, String>;
 
-/// Rejects new or growing God types, discarded-event arms, unexplained `#[ignore]`s and mutable
-/// statics since `base`'s merge base with `HEAD`. Without a base it only checks that the policy
-/// names real enums and crates.
+/// Rejects new or growing God types, discarded-event arms, unexplained `#[ignore]`s, mutable
+/// statics and resources of unstated lifetime since `base`'s merge base with `HEAD`. Without a
+/// base it checks that the policy names real items and that session resources are used safely.
 pub(super) fn check_debt(
     root: &Path,
     policy: &Policy,
@@ -38,6 +39,7 @@ pub(super) fn check_debt(
         && policy.event_discards.enums.is_empty()
         && policy.ignored_tests.reasons.is_empty()
         && policy.global_state.is_none()
+        && policy.resource_lifetimes.is_none()
     {
         return Ok(());
     }
@@ -67,15 +69,21 @@ pub(super) fn check_debt(
             ));
         }
     }
-    if let Some(base) = base {
-        let before = base::sources(root, policy, base)?;
-        let before = scan_tree(policy, &before, Some((&sources, &scans)));
+    let before = match base {
+        Some(base) => {
+            let before = base::sources(root, policy, base)?;
+            Some(scan_tree(policy, &before, Some((&sources, &scans))))
+        }
+        None => None,
+    };
+    if let Some(before) = &before {
         Debt::measure(policy, &scans).report_growth(
-            &Debt::measure(policy, &before),
+            &Debt::measure(policy, before),
             policy,
             diagnostics,
         );
     }
+    lifetimes::check(policy, &scans, before.as_ref(), diagnostics);
     Ok(())
 }
 
@@ -89,6 +97,12 @@ fn scan_tree(policy: &Policy, sources: &Sources, known: Option<(&Sources, &Scans
         .iter()
         .flat_map(|rule| rule.test_support_features.iter().cloned())
         .collect();
+    let roots = crate_roots(policy);
+    let declares_lifetimes = |path: &str| {
+        policy.resource_lifetimes.as_ref().is_some_and(|rules| {
+            owning_crate(&roots, path).is_some_and(|(_, name)| lifetimes::covers(rules, name))
+        })
+    };
     sources
         .iter()
         .filter_map(|(path, source)| {
@@ -96,10 +110,29 @@ fn scan_tree(policy: &Policy, sources: &Sources, known: Option<(&Sources, &Scans
                 .filter(|(sources, _)| sources.get(path) == Some(source))
                 .and_then(|(_, scans)| scans.get(path).cloned());
             let scan = reused.or_else(|| {
-                FileScan::parse(path, source, &features, &policy.event_discards.enums).map(Rc::new)
+                let events = &policy.event_discards.enums;
+                FileScan::parse(path, source, &features, events, declares_lifetimes(path))
+                    .map(Rc::new)
             })?;
             Some((path.clone(), scan))
         })
+        .collect()
+}
+
+/// The scans of files outside inherited test scope.
+fn production_files(scans: &Scans) -> Vec<(&String, &Rc<FileScan>)> {
+    let modules: BTreeMap<PathBuf, &Rc<FileScan>> = scans
+        .iter()
+        .map(|(path, scan)| (PathBuf::from(path), scan))
+        .collect();
+    let test_files = inherited_test_files(
+        modules
+            .iter()
+            .map(|(path, scan)| (path, scan.test, scan.modules.as_slice())),
+    );
+    scans
+        .iter()
+        .filter(|(path, scan)| !scan.test && !test_files.contains(Path::new(path)))
         .collect()
 }
 
@@ -135,20 +168,7 @@ struct Debt {
 
 impl Debt {
     fn measure(policy: &Policy, scans: &Scans) -> Self {
-        let modules: BTreeMap<PathBuf, &Rc<FileScan>> = scans
-            .iter()
-            .map(|(path, scan)| (PathBuf::from(path), scan))
-            .collect();
-        let test_files = inherited_test_files(
-            modules
-                .iter()
-                .map(|(path, scan)| (path, scan.test, scan.modules.as_slice())),
-        );
-        let production: Vec<_> = scans
-            .iter()
-            .filter(|(path, scan)| !scan.test && !test_files.contains(Path::new(path)))
-            .collect();
-
+        let production = production_files(scans);
         let reasons = &policy.ignored_tests.reasons;
         let mut ignores = collect_sites(scans.iter(), |scan| &scan.ignores);
         ignores.retain(|(_, reason), _| !reasons.is_empty() && !explains(reason, reasons));

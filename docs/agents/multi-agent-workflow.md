@@ -52,7 +52,8 @@ physics-bootstrap, and PowerShell-harness jobs run when their inputs change. The
 [performance budgets](../benchmarks.md#performance-budgets) job runs when a budgeted crate is affected.
 
 The architecture gate takes `--base <rev>` to compare structural debt with the merge base:
-existing God types and discarded wire events pass, but new or growing ones fail. Pull requests
+existing God types and discarded wire events pass, but new or growing ones fail, as do new or
+growing ECS resources without a [stated lifetime](../architecture/gameplay-session.md). Pull requests
 run it with their base; elsewhere, pass `--base origin/main`. Only crates in `engine_crates`
 in `tools/architecture/policy.toml` may reach Bevy or wgpu.
 

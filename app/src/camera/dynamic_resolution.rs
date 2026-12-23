@@ -16,11 +16,19 @@ use client_state::{PlayerRuntime, RuntimeSettings, ScreenFocus};
 use render::FramePacing;
 use render_model::{DynamicResolution, FrameEvidence, FrameRateContext, ResolutionLimits};
 use render_scene::{EnhancedRendering, RuntimeStageProfiler, shaderpack::ShaderPackRendering};
+use session_scope::{SessionScopeExt, SessionScoped};
 use std::time::{Duration, Instant};
 
 /// The world percentage to extract instead of the saved one, or `None` to use the saved one.
 #[derive(Resource, Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct LiveRenderScale(pub(crate) Option<u8>);
+
+/// The driver chose it from this world's frames.
+impl SessionScoped for LiveRenderScale {
+    fn next_session(&mut self) -> Self {
+        Self::default()
+    }
+}
 
 /// Controller state for one world session.
 #[derive(Resource, Debug, Default)]
@@ -32,10 +40,16 @@ struct ResolutionDriver {
     next_evaluation: Duration,
 }
 
+impl SessionScoped for ResolutionDriver {
+    fn next_session(&mut self) -> Self {
+        Self::default()
+    }
+}
+
 /// Runs after pacing publishes the frame rate; the next extraction reads the result.
 pub(crate) fn install(app: &mut App) {
-    app.init_resource::<LiveRenderScale>()
-        .init_resource::<ResolutionDriver>()
+    app.init_session_resource::<LiveRenderScale>()
+        .init_session_resource::<ResolutionDriver>()
         .add_systems(Last, drive_dynamic_resolution.after(update_frame_pacing));
 }
 

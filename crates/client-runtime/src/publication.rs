@@ -100,6 +100,9 @@ pub struct PublicationController {
     diagnostics: PublicationDiagnostics,
 }
 
+/// It paces uploads for this machine's GPU, and each frame rewrites what it knows of the world.
+impl session_scope::ProcessScoped for PublicationController {}
+
 impl Default for PublicationController {
     fn default() -> Self {
         Self::new(PublicationServiceConfig::DEFAULT)

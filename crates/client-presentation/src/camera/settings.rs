@@ -166,6 +166,18 @@ impl Default for CameraSettingsAuthority {
     }
 }
 
+impl session_scope::SessionScoped for CameraSettingsAuthority {
+    /// Preferences and local overrides stay; what the server or its client parts decided ends.
+    fn next_session(&mut self) -> Self {
+        Self {
+            freelook_denied: false,
+            death_rotation: None,
+            outlines_actors: false,
+            ..*self
+        }
+    }
+}
+
 impl CameraSettingsAuthority {
     /// Presents a mod's detached view and routes look input to it while it captures look;
     /// release returns look to the body. The look pass has already resolved whether a held
@@ -562,6 +574,29 @@ mod tests {
         );
         camera.set_outlines_actors(false);
         assert_eq!(camera.actor_distance(), settings.video.entity_distance);
+    }
+
+    /// The server's restrictions end with its session; the player's settings do not.
+    #[test]
+    fn the_next_session_keeps_preferences_but_not_server_facts() {
+        use session_scope::SessionScoped;
+        let mut settings = UserSettings::default();
+        settings.video.entity_distance = render_api::EntityDistance::from_percent(50);
+        let mut camera = CameraSettingsAuthority::default();
+        camera.replace(3, &settings).unwrap();
+        camera.cycle_perspective();
+        let perspective = camera.player_perspective();
+        camera.set_freelook_denied(true);
+        camera.set_death_view(Some(Quat::IDENTITY));
+        camera.set_outlines_actors(true);
+
+        let next = camera.next_session();
+        assert!(!next.freelook_denied());
+        assert!(!next.death_view());
+        assert!(!next.outlines_actors());
+        assert_eq!(next.generation(), 3);
+        assert_eq!(next.player_perspective(), perspective);
+        assert_eq!(next.feel(), camera.feel());
     }
 
     #[test]

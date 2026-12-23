@@ -21,6 +21,7 @@ use render_scene::{
     ActorRenderScene, AtmosphereFrame, AtmosphereTextureAssets, ChunkTextureAssets,
     WeatherTextureAssets,
 };
+use session_scope::SessionScopeExt;
 
 use super::session::{Host, HostCommands};
 use crate::browser_input::BrowserOptions;
@@ -155,7 +156,7 @@ pub(super) fn install(
         .init_resource::<environment::CameraMediumState>()
         .init_resource::<client_presentation::environment::weather::LightningFlashState>()
         .init_resource::<client_presentation::environment::fog::FogBindings>()
-        .init_resource::<client_presentation::environment::EnvironmentContext>()
+        .init_session_resource::<client_presentation::environment::EnvironmentContext>()
         .init_resource::<client_presentation::environment::EnvironmentProfileRoute>()
         .insert_resource(movement)
         .init_resource::<client_audio::session_audio::SessionAudioCatalog>()

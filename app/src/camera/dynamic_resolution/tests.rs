@@ -213,3 +213,16 @@ fn the_evidence_window_is_measured_back_from_the_last_update() {
     );
     assert_eq!(window_start(last, ms(5_000), ms(5_100)), Some(last));
 }
+
+/// Each world finds its own level, so the ended one's must not start the next.
+#[test]
+fn a_session_end_forgets_the_level() {
+    let mut world = fixture();
+    lower(&mut world);
+    world
+        .init_session_resource::<LiveRenderScale>()
+        .init_session_resource::<ResolutionDriver>();
+    drop(session_scope::end_session(&mut world));
+    assert_eq!(world.resource::<LiveRenderScale>().0, None);
+    assert!(world.resource::<ResolutionDriver>().limits.is_none());
+}

@@ -65,6 +65,8 @@ pub(crate) struct RendererSelection {
     pub reason: String,
 }
 
+impl session_scope::ProcessScoped for RendererSelection {}
+
 /// Adds an adapter once, since a retry probes the same API again.
 fn list_adapter(listed: &mut Vec<wgpu::AdapterInfo>, info: wgpu::AdapterInfo) {
     if !listed.contains(&info) {

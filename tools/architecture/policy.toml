@@ -72,6 +72,12 @@ edge_crates = [
     "crash-monitor",
 ]
 
+# A resource that is new or gains a field since the merge base must be `SessionScoped`,
+# `ProcessScoped` or cleared by the parameter that ends a session.
+[resource_lifetimes]
+crates = ["app", "client-*"]
+ending_param = "SessionWorld"
+
 # Data named `*-v<protocol>.*` or `*-<game version>.*` must match the pinned target.
 [versioned_data]
 target = "assets/bedrock-target.json"
@@ -383,7 +389,7 @@ allowed_dependencies = []
 [[crates]]
 name = "client-runtime"
 path = "crates/client-runtime"
-allowed_dependencies = ["bridge", "chunk-pipeline", "client-session", "client-state", "client-ui", "client-world", "diagnostics", "launcher-host", "meshing", "pack-runtime", "protocol", "protocol-ids", "render", "render-api", "render-scene", "simulation-clock", "test-time"]
+allowed_dependencies = ["bridge", "chunk-pipeline", "client-session", "client-state", "client-ui", "client-world", "diagnostics", "launcher-host", "meshing", "pack-runtime", "protocol", "protocol-ids", "render", "render-api", "render-scene", "session-scope", "simulation-clock", "test-time"]
 forbidden_transitive_dependencies = ["app", "cinnabar", "client-presentation", "client-audio", "client-interaction", "client-shell", "client-extensions", "acceptance", "asset-compiler"]
 test_support_features = ["test-support"]
 

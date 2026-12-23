@@ -39,7 +39,7 @@ use std::sync::Arc;
 
 use bevy::{
     ecs::system::SystemParam,
-    prelude::{Projection, Res, ResMut, Resource, Time},
+    prelude::{Local, Projection, Res, ResMut, Resource, Time},
     time::Real,
 };
 use chunk_pipeline::WorldStream;
@@ -153,6 +153,8 @@ pub struct ActorFramePublication<'w, 's> {
     time: Res<'w, Time<Real>>,
     actor_style: Option<Res<'w, ActorPresentationStyle>>,
     state: ResMut<'w, ActorFrameState>,
+    /// Paces remote pose samples; counts rendered frames, not time.
+    animation_lod: Local<'s, actor_animation::AnimationLod>,
     coverage: Option<Res<'w, render_scene::mod_scene::ActorCoverageRequests>>,
     scene: ResMut<'w, ActorRenderScene>,
     prepared: ResMut<'w, PreparedActorPublication>,
@@ -264,7 +266,7 @@ pub fn prepare_actor_render_frame(
             })
         })
         .map_or(&[][..], |requests| requests.runtime_ids.as_slice());
-    state.animation_lod.frame = state.animation_lod.frame.wrapping_add(1);
+    params.animation_lod.frame = params.animation_lod.frame.wrapping_add(1);
     let mut bodies = bodies::sample(
         stream,
         &input,
@@ -274,7 +276,7 @@ pub fn prepare_actor_render_frame(
             coverage,
             camera_subject,
             entity_distance: actor_distance,
-            animation_lod: Some(state.animation_lod),
+            animation_lod: Some(*params.animation_lod),
             poses: &mut state.poses,
             java_poses: &mut state.java_poses,
             native_pose: &mut state.java_hand.native_pose,
@@ -481,7 +483,7 @@ pub fn prepare_actor_render_frame(
     };
     if let Some(frame) = &bodies.render_frame {
         let work = frame.animation_work();
-        state.animation_lod.crowd = work.crowd();
+        params.animation_lod.crowd = work.crowd();
         bevy::log::trace!(?work, "actor animation work");
     }
     drop(preparation);
