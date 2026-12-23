@@ -169,7 +169,6 @@ pub(super) fn install(
         .init_resource::<LocalMovementSpeedAuthority>()
         .insert_resource(collisions)
         .insert_resource(equipment)
-        .insert_resource(rig)
         .init_resource::<AtmosphereFrame>()
         .insert_resource(weather.clone())
         .insert_resource(network::reload_environment::EnvironmentBase::new(
@@ -193,6 +192,7 @@ pub(super) fn install(
         .insert_resource(crate::particles::ParticleIcons(icons))
         .init_resource::<client_presentation::presentation::viewmodel::HandAdapter>();
     network::install_actor_scene(app.world_mut(), scene);
+    network::install_hand_rig(app.world_mut(), rig);
     if let Some(geometry) = hand_geometry {
         app.insert_resource(render_scene::ViewmodelGeometryResource(geometry));
     }

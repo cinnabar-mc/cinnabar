@@ -299,15 +299,10 @@ impl ActorRenderScene {
         })
     }
 
-    /// Lets the geometry catalog grow to the budget of vanilla memory tier `memory_tier`,
-    /// within one storage binding of `binding_bytes` and never below the baseline.
+    /// Applies [`ActorRigFrameBuilder::set_geometry_budget`] to the scene's catalog.
     pub fn set_geometry_budget(&mut self, memory_tier: u32, binding_bytes: u64) {
-        let bytes = usize::try_from(binding_bytes)
-            .unwrap_or(usize::MAX)
-            .min(render_model::actor_catalog_budget_bytes(memory_tier))
-            .max(render_model::MAX_ACTOR_CATALOG_VERTEX_BYTES);
         self.rig_builder
-            .set_vertex_budget(bytes / std::mem::size_of::<render_model::ActorRigVertex>());
+            .set_geometry_budget(memory_tier, binding_bytes);
     }
 
     /// Registers or replaces one geometry, such as a generated item mesh.
@@ -324,6 +319,11 @@ impl ActorRenderScene {
         geometries: Vec<ActorRigGeometry>,
     ) -> Result<(), ActorRigGeometryError> {
         self.rig_builder.insert_geometries(geometries)
+    }
+
+    /// Applies [`ActorRigFrameBuilder::replace_geometries`] to the scene's catalog.
+    pub fn replace_geometries(&mut self, geometries: Vec<ActorRigGeometry>) {
+        self.rig_builder.replace_geometries(geometries);
     }
 
     #[must_use]
