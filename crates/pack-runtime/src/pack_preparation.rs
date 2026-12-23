@@ -163,9 +163,9 @@ pub fn required_packs_applied(
     }
 }
 
-/// Pairs each registry item that draws as a custom block with that block: the block's own
-/// item (a `BlockItem`, which vanilla always renders as its block), or a `block_placer` item
-/// declaring no icon of its own.
+/// Pairs each registry item that draws as a custom block with that block: the block's own item
+/// or a `block_placer` item, unless its components declare a `minecraft:icon`, which vanilla
+/// draws as a flat sprite instead.
 pub fn custom_block_items(
     items: &protocol::StartupItems,
     blocks: &protocol::CustomBlocks,
@@ -178,9 +178,16 @@ pub fn custom_block_items(
     if names.is_empty() {
         return Box::new([]);
     }
+    let own_icon = items
+        .components
+        .iter()
+        .filter(|(_, facts)| facts.icon.is_some())
+        .map(|(identifier, _)| identifier)
+        .collect::<HashSet<_>>();
     let mut pairs = items
         .identifiers
         .iter()
+        .filter(|identifier| !own_icon.contains(identifier))
         .filter_map(|identifier| names.get(identifier).cloned())
         .map(|block| (Arc::clone(&block), block))
         .collect::<Vec<_>>();
@@ -242,6 +249,54 @@ mod icon_input_tests {
         assert!(first.same_icons(&next));
         next.block_items.reverse();
         assert!(!first.same_icons(&next));
+    }
+
+    // Plutonium's trophy and rails share their block's name but declare a flat `minecraft:icon`;
+    // its other blocks declare none and keep drawing as the block.
+    #[test]
+    fn an_icon_component_replaces_the_block_rendering_of_its_own_item() {
+        let block = |name: &str| protocol::CustomBlock {
+            mining: Default::default(),
+            state_physics_complete: false,
+            state_physics: Default::default(),
+            state_mining: Default::default(),
+            player_interact: false,
+            sound: None,
+            name: name.into(),
+            tags: Default::default(),
+            tags_complete: true,
+            state_count: 1,
+            collides: true,
+            collision_boxes: None,
+            selection: Default::default(),
+            friction: None,
+            visual: Default::default(),
+        };
+        let blocks = protocol::CustomBlocks {
+            blocks: vec![block("test:trophy"), block("test:furnace")].into(),
+            vanilla_blocks: Default::default(),
+            skipped: 0,
+        };
+        let mut items = protocol::GameData::default().items;
+        items.identifiers = ["test:trophy", "test:furnace"].map(Arc::<str>::from).into();
+        let placer = |name: &str, icon: Option<&str>| {
+            let facts = protocol::ItemComponents {
+                icon: icon.map(Arc::from),
+                block_placer: Some(name.into()),
+                ..Default::default()
+            };
+            (Arc::<str>::from(name), facts)
+        };
+        items.components = [
+            placer("test:trophy", Some("trophy")),
+            placer("test:furnace", None),
+        ]
+        .into();
+        let pairs = custom_block_items(&items, &blocks);
+        assert_eq!(
+            pairs.as_ref(),
+            [(Arc::from("test:furnace"), Arc::from("test:furnace"))]
+        );
     }
 }
 
