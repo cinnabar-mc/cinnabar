@@ -228,6 +228,31 @@ fn native_ui_pair_keeps_output_pixels_and_reuses_across_world_scale_changes() {
     assert!(world.get::<NativeUiTarget>(entity).is_none());
 }
 
+/// A swap chain acquired after preparation must not cost the native pair, or the HUD blurs.
+#[test]
+fn a_deferred_swap_chain_keeps_the_native_pair() {
+    use crate::swap_chain::tests::surface;
+    let mut app = fixture(noop_renderer());
+    let world = app.sub_app_mut(RenderApp).world_mut();
+    let output = [81, 61];
+    let entity = view_target(world, output, [8, 6]);
+    surface::open_window(world, entity, output, || {});
+    world.init_resource::<bevy::render::view::window::DeferSwapChainAcquisition>();
+    let mut pair = None;
+    for _ in 0..2 {
+        surface::prepare_views(world);
+        world.run_system_once(prepare_native_ui_targets).unwrap();
+        let target = world.get::<ViewTarget>(entity).unwrap();
+        assert!(target.out_texture().is_none(), "nothing is acquired yet");
+        let native = world
+            .get::<NativeUiTarget>(entity)
+            .expect("the output's size and format are already known");
+        assert_eq!(native.extent(), output);
+        let ids = native.textures.each_ref().map(Texture::id);
+        assert_eq!(*pair.get_or_insert(ids), ids, "the pair is reused");
+    }
+}
+
 /// Leaving full size must reuse warm textures and pipelines, so the HUD never blurs.
 #[test]
 fn a_reserve_warms_the_native_pair_that_the_first_reduced_frame_uses() {

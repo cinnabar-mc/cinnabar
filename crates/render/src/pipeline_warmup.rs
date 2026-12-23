@@ -213,6 +213,7 @@ fn install(app: &mut App) -> Option<&mut SubApp> {
                 )
                     .chain()
                     .after(RenderSystems::Prepare)
+                    .before(crate::swap_chain::AcquisitionTimers::LateStart)
                     .before(RenderSystems::Render),
             )
             .add_systems(ExtractSchedule, extract_sample_request)

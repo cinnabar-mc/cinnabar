@@ -742,4 +742,14 @@ fn same_hand_token_reallocates_only_private_depth_when_internal_resolution_chang
             "valid scale transitions keep GPU admission"
         );
     }
+    // The output's size is checked even while its texture is not acquired yet.
+    use crate::swap_chain::tests::surface;
+    surface::open_window(&mut world, token.owner, [320, 240], || {});
+    world.init_resource::<bevy::render::view::window::DeferSwapChainAcquisition>();
+    surface::prepare_views(&mut world);
+    world.run_system_once(prepare).unwrap();
+    assert!(
+        gate.rejected(token),
+        "a hand published for another output size is refused"
+    );
 }

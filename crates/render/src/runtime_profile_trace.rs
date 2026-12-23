@@ -6,26 +6,21 @@ use render_scene::{RuntimeStage, RuntimeStageProfiler};
 use std::sync::{Arc, Mutex, PoisonError};
 use web_time::Instant;
 
-/// Brackets surface preparation to distinguish drawable waits from game work.
+/// Brackets surface acquisition to distinguish drawable waits from game work.
 pub(crate) fn install_surface_trace(app: &mut bevy::app::SubApp) {
     use bevy::prelude::*;
-    use bevy::render::{
-        Render, RenderSystems, renderer::render_system, view::window::prepare_windows,
-    };
+    use bevy::render::{Render, RenderSystems, renderer::render_system};
     const SUBMISSION: usize = RuntimeStage::RenderSubmission as usize;
     const SURFACE: usize = RuntimeStage::SurfacePreparation as usize;
     const FRAME: usize = RuntimeStage::RenderFrame as usize;
+    crate::swap_chain::time_acquisition(
+        app,
+        render_scene::begin_stage_span::<SURFACE>,
+        render_scene::end_stage_span::<SURFACE>,
+    );
     app.add_systems(bevy::render::ExtractSchedule, extract_frame_identity)
         .init_resource::<render_scene::RuntimeStageSpans>()
         .init_resource::<FrameTailStart>()
-        .add_systems(
-            Render,
-            (
-                render_scene::begin_stage_span::<SURFACE>.before(prepare_windows),
-                render_scene::end_stage_span::<SURFACE>.after(prepare_windows),
-            )
-                .in_set(RenderSystems::PrepareViews),
-        )
         // Spans all render-world work; the acquisition wait is subtracted at the end.
         .add_systems(
             Render,
@@ -135,6 +130,51 @@ mod tests {
         assert_eq!(app.world().resource::<Open>().0, [true, true, false]);
         let snapshot = profiler.take_snapshot_if_due(Duration::ZERO).unwrap();
         assert_eq!(snapshot.samples[FRAME].count, 1);
+    }
+
+    /// A frame records one acquisition sample, closed before rendering whether it waits early or late.
+    #[test]
+    fn the_surface_span_covers_only_the_system_that_acquires() {
+        use crate::swap_chain::{AcquisitionTimers, tests::surface};
+        use bevy::prelude::*;
+        use bevy::render::{
+            Render, RenderSystems,
+            view::window::{acquire_deferred_swap_chains, prepare_windows},
+        };
+        const SURFACE: usize = RuntimeStage::SurfacePreparation as usize;
+        #[derive(Resource, Default)]
+        struct Open(Vec<bool>);
+        /// Records whether the surface span is open here.
+        fn probe(spans: Res<RuntimeStageSpans>, mut open: ResMut<Open>) {
+            open.0.push(spans.is_open(RuntimeStage::SurfacePreparation));
+        }
+        for late in [true, false] {
+            let profiler = RuntimeStageProfiler::new(true);
+            let mut app = surface::render_app(|| {});
+            if !late {
+                surface::capture_window(app.world_mut());
+            }
+            app.insert_resource(profiler.clone())
+                .init_resource::<Open>();
+            super::install_surface_trace(&mut app);
+            app.add_systems(
+                Render,
+                (
+                    probe
+                        .after(AcquisitionTimers::EarlyStart)
+                        .before(prepare_windows),
+                    probe
+                        .after(AcquisitionTimers::LateStart)
+                        .before(acquire_deferred_swap_chains),
+                    probe.in_set(RenderSystems::Render),
+                )
+                    .chain(),
+            );
+            app.world_mut().run_schedule(Render);
+            assert_eq!(app.world().resource::<Open>().0, [!late, late, false]);
+            let snapshot = profiler.take_snapshot_if_due(Duration::ZERO).unwrap();
+            assert_eq!(snapshot.samples[SURFACE].count, 1);
+        }
     }
 
     /// The tail runs after the render frame closed, so its work needs a span of its own.

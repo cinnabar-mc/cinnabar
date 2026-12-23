@@ -29,6 +29,8 @@ map](docs/architecture/workspace.md) explains code ownership.
    - VSync queue-depth control, frame-rate caps, capped input admission and Metal GPU admission are
      implemented. Displayed cadence, input latency, surface-reconfiguration stalls, macOS automatic
      VRR and fullscreen VSync-off cadence still need hardware qualification.
+   - Swap chain textures are acquired after the frame is prepared. The effect on frame time is
+     unmeasured on Windows DX12, Vulkan and Metal hardware.
    - `devtool startup` measures launch milestones with warm and cold driver caches and carriers.
      DX12 keeps compiled shader bytecode across launches; its effect on Windows hardware is
      unmeasured. Other persistent built-in shader caches, background compilation of remaining world

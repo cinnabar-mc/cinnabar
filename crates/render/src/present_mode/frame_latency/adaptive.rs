@@ -17,7 +17,10 @@ use bevy::{
 };
 use render_model::{DisplayTiming, FrameLatencyPolicy, FrameWorkSample, VrrStatus};
 
-use crate::present_mode::PresentModePolicy;
+use crate::{
+    present_mode::PresentModePolicy,
+    swap_chain::{AcquisitionTimers, LateAcquisition},
+};
 
 /// A context change discards evidence from the old display, window, size or delivery mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,6 +134,32 @@ impl AdaptiveFrameLatency {
         policy.publish_frame_latency(selected);
     }
 
+    /// Starts timing the wait for the primary window's texture, unless it still holds one.
+    fn start_acquisition(&mut self, now: Instant, window: Option<&ExtractedWindow>) {
+        self.surface_started = Some(now);
+        self.surface_had_texture = window.is_some_and(|window| window.swap_chain_texture.is_some());
+    }
+
+    /// Excludes the wait from render work and observes the acquisition if it succeeded.
+    fn finish_acquisition(
+        &mut self,
+        now: Instant,
+        window: Option<&ExtractedWindow>,
+        policy: &PresentModePolicy,
+    ) {
+        if let Some(started) = self.surface_started.take() {
+            self.surface_elapsed += now.saturating_duration_since(started);
+        }
+        if let Some(window) = window
+            && !self.surface_had_texture
+            && window.swap_chain_texture.is_some()
+        {
+            self.record_acquisition(now, window.desired_maximum_frame_latency, policy);
+        } else {
+            self.last_acquired = None;
+        }
+    }
+
     /// Observes successful acquisitions at the depth the surface has actually adopted.
     fn record_acquisition(
         &mut self,
@@ -172,6 +201,7 @@ impl AdaptiveFrameLatency {
 
 /// Installs Windows measurements independently of input-admission prediction.
 pub(crate) fn install(app: &mut SubApp) {
+    crate::swap_chain::install(app);
     app.init_resource::<AdaptiveFrameLatency>()
         .add_systems(ExtractSchedule, extract_context)
         .add_systems(RenderStartup, install_acquisition_timing)
@@ -184,11 +214,20 @@ pub(crate) fn install(app: &mut SubApp) {
                     .before(create_surfaces),
                 end_frame.after(RenderSystems::PostCleanup),
             ),
-        );
+        )
+        .add_systems(Render, measure_late_acquisition(Instant::now));
 }
 
 /// Replaces window preparation once all plugins have registered their render systems.
 fn install_acquisition_timing(world: &mut World) {
+    measure_window_preparation(world, Instant::now);
+}
+
+/// Wraps the scheduled `prepare_windows` in timers reading `now`.
+fn measure_window_preparation(
+    world: &mut World,
+    now: impl Fn() -> Instant + Clone + Send + Sync + 'static,
+) {
     world.schedule_scope(Render, |world, schedule| {
         let removed = match schedule.remove_systems_in_set(
             prepare_windows,
@@ -201,14 +240,14 @@ fn install_acquisition_timing(world: &mut World) {
         };
         if removed != 0 {
             schedule.add_systems(
-                measure_acquisition(prepare_windows, Instant::now)
-                    .in_set(RenderSystems::PrepareViews),
+                measure_acquisition(prepare_windows, now).in_set(RenderSystems::PrepareViews),
             );
         }
     });
 }
 
 /// Times window acquisition using the caller's clock while retaining the wrapped system's sets.
+/// Records nothing on frames that acquire later, in [`measure_late_acquisition`].
 fn measure_acquisition<S, M, C>(system: S, now: C) -> ScheduleConfigs<ScheduleSystem>
 where
     S: IntoSystem<(), (), M>,
@@ -217,28 +256,42 @@ where
     let start_clock = now.clone();
     let begin = move |mut adaptive: ResMut<AdaptiveFrameLatency>,
                       windows: Query<&ExtractedWindow, With<PrimaryWindow>>| {
-        adaptive.surface_started = Some(start_clock());
-        adaptive.surface_had_texture = windows
-            .single()
-            .is_ok_and(|window| window.swap_chain_texture.is_some());
+        adaptive.start_acquisition(start_clock(), windows.single().ok());
+    };
+    let end = move |mut adaptive: ResMut<AdaptiveFrameLatency>,
+                    windows: Query<&ExtractedWindow, With<PrimaryWindow>>,
+                    policy: Res<PresentModePolicy>,
+                    late: LateAcquisition| {
+        if late.expected() {
+            adaptive.surface_started = None;
+        } else {
+            adaptive.finish_acquisition(now(), windows.single().ok(), &policy);
+        }
+    };
+    begin.pipe(system).pipe(end).into_configs()
+}
+
+/// Times acquisition after `Prepare`. Separate systems, because replacing Bevy's would lose its
+/// ordering before the private system that hands the texture to the views.
+fn measure_late_acquisition<C>(now: C) -> ScheduleConfigs<ScheduleSystem>
+where
+    C: Fn() -> Instant + Clone + Send + Sync + 'static,
+{
+    let start_clock = now.clone();
+    let begin = move |mut adaptive: ResMut<AdaptiveFrameLatency>,
+                      windows: Query<&ExtractedWindow, With<PrimaryWindow>>| {
+        adaptive.start_acquisition(start_clock(), windows.single().ok());
     };
     let end = move |mut adaptive: ResMut<AdaptiveFrameLatency>,
                     windows: Query<&ExtractedWindow, With<PrimaryWindow>>,
                     policy: Res<PresentModePolicy>| {
-        let now = now();
-        if let Some(started) = adaptive.surface_started.take() {
-            adaptive.surface_elapsed += now.saturating_duration_since(started);
-        }
-        if let Ok(window) = windows.single()
-            && !adaptive.surface_had_texture
-            && window.swap_chain_texture.is_some()
-        {
-            adaptive.record_acquisition(now, window.desired_maximum_frame_latency, &policy);
-        } else {
-            adaptive.last_acquired = None;
-        }
+        adaptive.finish_acquisition(now(), windows.single().ok(), &policy);
     };
-    begin.pipe(system).pipe(end).into_configs()
+    (
+        begin.in_set(AcquisitionTimers::LateStart),
+        end.in_set(AcquisitionTimers::LateEnd),
+    )
+        .into_configs()
 }
 
 /// Invalidates measurements when the primary window's delivery context changes.
