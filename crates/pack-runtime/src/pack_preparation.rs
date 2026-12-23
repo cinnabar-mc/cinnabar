@@ -9,6 +9,9 @@ pub struct PackInputs {
     pub blocks: protocol::CustomBlocks,
     pub icons: Vec<(Arc<str>, Arc<str>)>,
     pub block_items: Vec<(Arc<str>, Arc<str>)>,
+    /// Custom blocks whose own item declares an icon; they draw as the block only when that icon
+    /// has no readable image.
+    pub declared_icon_blocks: Vec<Arc<str>>,
     pub hashed: bool,
 }
 
@@ -26,6 +29,7 @@ impl PackInputs {
     pub fn same_icons(&self, other: &Self) -> bool {
         self.same_blocks(other)
             && self.block_items == other.block_items
+            && self.declared_icon_blocks == other.declared_icon_blocks
             && (self.icons == other.icons || {
                 let ours: std::collections::BTreeMap<_, _> =
                     self.icons.iter().map(|(id, key)| (id, key)).collect();
@@ -91,6 +95,7 @@ pub fn prepare_session_packs(
     crate::block_physics::resolve(&mut blocks);
     crate::block_mining::resolve(&mut blocks);
     let block_items = custom_block_items(&game_data.items, &blocks);
+    let declared_icon_blocks = declared_icon_blocks(&game_data.items, &blocks);
     let hashed = game_data.world.block_network_ids_are_hashes;
     tracing::info!(
         block_network_ids_are_hashes = hashed,
@@ -115,6 +120,7 @@ pub fn prepare_session_packs(
             blocks,
             icons: game_data.items.icon_keys.to_vec(),
             block_items: block_items.to_vec(),
+            declared_icon_blocks,
             hashed,
         }),
         admission,
@@ -204,6 +210,24 @@ pub fn custom_block_items(
         }
     }
     pairs.into_boxed_slice()
+}
+
+/// Names each custom block whose own item declares a `minecraft:icon`.
+fn declared_icon_blocks(
+    items: &protocol::StartupItems,
+    blocks: &protocol::CustomBlocks,
+) -> Vec<Arc<str>> {
+    let names = blocks
+        .blocks
+        .iter()
+        .map(|block| &block.name)
+        .collect::<HashSet<_>>();
+    items
+        .components
+        .iter()
+        .filter(|(identifier, facts)| facts.icon.is_some() && names.contains(identifier))
+        .map(|(identifier, _)| Arc::clone(identifier))
+        .collect()
 }
 
 use resource_pack::StackFingerprint;
@@ -296,6 +320,10 @@ mod icon_input_tests {
         assert_eq!(
             pairs.as_ref(),
             [(Arc::from("test:furnace"), Arc::from("test:furnace"))]
+        );
+        assert_eq!(
+            declared_icon_blocks(&items, &blocks),
+            [Arc::from("test:trophy")]
         );
     }
 }

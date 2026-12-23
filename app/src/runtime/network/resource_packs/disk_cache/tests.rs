@@ -46,12 +46,13 @@ fn every_stack_reference_device_and_session_input_changes_the_key() {
             }
             assert_ne!(original, key(subscriber, &stack, &inputs, 256, &changed));
         }
-        for index in 0..4 {
+        for index in 0..5 {
             let mut changed = inputs.clone();
             match index {
                 0 => changed.hashed = true,
                 1 => changed.blocks.skipped += 1,
                 2 => changed.icons.push(("fixture:item".into(), "key".into())),
+                3 => changed.declared_icon_blocks.push("fixture:block".into()),
                 _ => changed
                     .block_items
                     .push(("fixture:item".into(), "fixture:block".into())),
