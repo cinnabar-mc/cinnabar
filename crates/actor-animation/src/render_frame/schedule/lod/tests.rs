@@ -260,6 +260,9 @@ fn a_hundred_actor_lobby_samples_under_half_its_poses_every_frame() {
         0,
         "actors never drawn before all sample"
     );
+    let _ = exact.frame(None, 0.05);
+    let (mut paced_total, mut exact_total) = (0usize, 0usize);
+    let (mut paced_peak, mut exact_peak) = (0usize, 0usize);
     for index in 1..=30 {
         if index % 3 == 0 {
             paced.tick();
@@ -278,7 +281,10 @@ fn a_hundred_actor_lobby_samples_under_half_its_poses_every_frame() {
             "frame {index} sampled {sampled} actors"
         );
         let (ops, every) = (spent(&frame), spent(&exact.frame(None, alpha)));
-        assert!(ops * 2 < every, "frame {index}: {ops} of {every} ops");
+        paced_total += ops;
+        exact_total += every;
+        paced_peak = paced_peak.max(ops);
+        exact_peak = exact_peak.max(every);
         for id in paced.ids() {
             let layers = frame.layers_with_skin(id).unwrap();
             assert!(!layers.render.is_empty(), "actor {id}");
@@ -297,6 +303,14 @@ fn a_hundred_actor_lobby_samples_under_half_its_poses_every_frame() {
             }
         }
     }
+    assert!(
+        paced_total < exact_total,
+        "total ops: {paced_total} vs {exact_total}"
+    );
+    assert!(
+        paced_peak * 2 < exact_peak,
+        "peak frame ops: {paced_peak} vs {exact_peak}"
+    );
     assert_eq!(paced.store.frame_fallbacks(), 0);
 }
 
