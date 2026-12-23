@@ -182,6 +182,7 @@ fn remote_body_and_persona_publish_sampled_clamps_and_preserve_java_overrides() 
                     super::super::bodies::BodyCaches {
                         coverage: &[],
                         camera_subject: None,
+                        entity_distance: Default::default(),
                         poses: &mut poses,
                         java_poses: &mut java_poses,
                         native_pose: &mut native_pose,
@@ -553,6 +554,7 @@ fn sample_shared_bodies<'a>(
         super::super::bodies::BodyCaches {
             coverage: &[],
             camera_subject: None,
+            entity_distance: Default::default(),
             poses: &mut Default::default(),
             java_poses: &mut Default::default(),
             native_pose: &mut Default::default(),

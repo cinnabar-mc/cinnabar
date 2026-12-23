@@ -24,11 +24,11 @@ mod admission;
 mod boat;
 mod model_frame;
 mod thrown_trident;
-pub use admission::within_actor_candidate_cube;
 pub(crate) use admission::{
-    actor_is_render_candidate, admission_order, admit_frame_bounds, rig_may_replace_geometry,
-    sample_candidate_scale,
+    actor_is_render_candidate, actor_within_entity_distance, admission_order, admit_frame_bounds,
+    rig_may_replace_geometry, sample_candidate_scale,
 };
+pub use admission::{within_actor_candidate_cube, within_entity_distance};
 use boat::boat_hurt_tilted;
 pub use model_frame::ModelFrame;
 pub(crate) use model_frame::RigPlacement;

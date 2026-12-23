@@ -76,6 +76,13 @@ pub(crate) fn configure(app: &mut App) {
             .before(ClientFrameSet::UiPublication)
             .before(crate::environment::update_atmosphere_frame),
     );
+    app.add_systems(
+        Update,
+        super::drawing::publish_actor_outlines
+            .after(client_state::ModCameraInputSet)
+            .after(ClientFrameSet::SemanticFinalize)
+            .before(ClientFrameSet::ActorPreparation),
+    );
     let menu = app.world().resource::<MenuRuntime>();
     let settings_path = menu.experience_settings_path();
     let cache_root = menu.experience_cache_dir();

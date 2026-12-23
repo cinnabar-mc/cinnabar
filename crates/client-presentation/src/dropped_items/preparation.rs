@@ -11,6 +11,19 @@ use render_model::{
     dropped_item::DroppedItemFrustum, native_dropped_item_transform,
 };
 
+/// Sampled frame inputs shared by dropped-item and rope publication.
+#[derive(Default)]
+pub(crate) struct DroppedItemFrame<'a> {
+    pub(crate) partial_tick: f32,
+    pub(crate) entity_distance: render_api::EntityDistance,
+    pub(crate) fishing_line_anchors:
+        &'a [crate::actor_publication::fishing_line::FishingLineAnchor],
+    /// Blocks actors carry this frame, drawn with the world's block models.
+    pub(crate) carried_blocks: &'a [crate::actor_publication::carried_blocks::CarriedBlock],
+    pub(crate) prepared_blocks:
+        Option<&'a std::sync::Arc<crate::presentation::equipment::PreparedBlockItems>>,
+}
+
 /// A shared draw list may reject against one view only when it has exactly one 3D camera.
 pub(super) fn publication_frustum(
     view: Option<ActorCullView>,
@@ -30,6 +43,21 @@ pub(super) fn retain_lifetimes(cache: &mut ModelCache, dropped: &[DroppedItemVie
     cache
         .spawn_poses
         .retain(|lifetime, _| live.contains(lifetime));
+}
+
+/// Drops items past the Entity Distance setting from this frame. Run after
+/// [`retain_lifetimes`], so a hidden item keeps its captured spawn pose.
+pub(super) fn retain_near(
+    dropped: &mut Vec<DroppedItemView>,
+    view: Option<ActorCullView>,
+    distance: render_api::EntityDistance,
+) {
+    if let Some(view) = view.filter(|_| !distance.is_full()) {
+        let camera = view.camera_position.to_array();
+        dropped.retain(|item| {
+            crate::presentation::actors::within_entity_distance(item.position, camera, distance)
+        });
+    }
 }
 
 /// Placed items whose holder the block-entity scene culled. That scene updates after item

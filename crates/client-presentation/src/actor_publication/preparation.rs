@@ -373,11 +373,10 @@ pub fn advance_actor_frame(
         if let Some((transform, _)) = sampled {
             stream.set_actor_camera_position(transform.translation.to_array());
         }
-        stream.set_actor_animation_view(
-            sampled.and_then(|(transform, projection)| {
-                animation_view_memo.view(&transform, projection)
-            }),
-        );
+        stream.set_actor_animation_view(sampled.and_then(|(transform, projection)| {
+            let view = animation_view_memo.view(&transform, projection)?;
+            Some(views::limit_entities(view, settings.actor_distance()))
+        }));
         let _animation = profiler
             .as_deref()
             .map(|profiler| profiler.time(render_scene::RuntimeStage::ActorAnimation));

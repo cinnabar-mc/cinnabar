@@ -61,6 +61,8 @@ impl Content<'_, '_> {
             )
         } else if id == SettingId::ChunkOcclusionCulling {
             "Skip terrain hidden behind other blocks. Visible terrain stays available.".to_owned()
+        } else if id == SettingId::EntityDistance {
+            "How far away mobs, dropped items and other entities are drawn. Players are never hidden.".to_owned()
         } else if id == SettingId::DynamicLights {
             launcher::menu::settings_options::DYNAMIC_LIGHTS_DESCRIPTION.to_owned()
         } else if id == SettingId::FarTerrain {

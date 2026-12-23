@@ -295,9 +295,13 @@ fn input() -> ActorFrameInput {
 #[path = "equipped_occlusion_tests.rs"]
 mod equipped_occlusion;
 
+#[path = "entity_distance_tests.rs"]
+mod entity_distance;
+
 #[derive(Default)]
 struct Caches {
     coverage: Vec<u64>,
+    entity_distance: render_api::EntityDistance,
     occluded: bool,
     /// Opaque cells the production occlusion proof tests bounds against.
     wall: Option<fn([i32; 3]) -> bool>,
@@ -363,6 +367,7 @@ impl Caches {
             bodies::BodyCaches {
                 coverage: &self.coverage,
                 camera_subject: None,
+                entity_distance: self.entity_distance,
                 poses: &mut self.poses,
                 java_poses: &mut self.java_poses,
                 native_pose: &mut self.native_pose,
