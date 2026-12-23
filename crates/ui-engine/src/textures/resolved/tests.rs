@@ -36,7 +36,7 @@ fn carrier(x: u16) -> Arc<RuntimeUiAssets> {
         width: 4,
         height: 4,
     };
-    let bytes = assets::encode_ui_catalog([x as u8; 32], &[page], &[slot], &[], &[]).unwrap();
+    let bytes = assets::encode_ui_catalog([x as u8 + 1; 32], &[page], &[slot], &[], &[]).unwrap();
     Arc::new(RuntimeUiAssets::decode(&bytes).unwrap())
 }
 
