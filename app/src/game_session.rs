@@ -1,8 +1,11 @@
 //! The one teardown every session end runs, shared by the desktop and browser hosts.
-use crate::runtime::{
-    network::PackReload,
-    shutdown::{FatalError, record_fatal_error},
-    world::{ClientWorld, TransferNotice},
+use crate::{
+    particles::ParticleInbox,
+    runtime::{
+        network::PackReload,
+        shutdown::{FatalError, record_fatal_error},
+        world::{ClientWorld, TransferNotice},
+    },
 };
 use bevy::{
     ecs::system::SystemParam,
@@ -77,6 +80,7 @@ impl EndingSession<'_> {
                 info!(
                     host = notice.host.as_str(),
                     port = notice.port,
+                    decode_error_count,
                     "server transferred the session"
                 );
                 self.client_world.transfer_notice = Some(notice);
@@ -145,6 +149,9 @@ impl EndingSession<'_> {
         self.client_world.pending_surface_spawn = None;
         self.client_world.level_identity = None;
         self.client_world.transfer_notice = None;
+        self.client_world.network_decode_errors = 0;
+        self.client_world.client_blob_cache_enabled = false;
+        self.client_world.client_blob_cache = Default::default();
         *self.fatal_error = None;
     }
 }
@@ -163,6 +170,7 @@ pub(crate) struct SessionWorld<'w> {
     pub(crate) local_frame: ResMut<'w, LocalPlayerFrameCarrier>,
     pub(crate) interaction: ResMut<'w, InteractionOriginSnapshot>,
     pub(crate) avatar: Option<ResMut<'w, LocalAvatarPresentation>>,
+    pub(crate) particle_inbox: Option<ResMut<'w, ParticleInbox>>,
 }
 
 impl SessionWorld<'_> {
@@ -190,5 +198,8 @@ impl SessionWorld<'_> {
         let mut session = self.ending();
         session.quiesce(cause);
         session.release(generation);
+        if let Some(inbox) = self.particle_inbox.as_deref_mut() {
+            inbox.clear();
+        }
     }
 }
