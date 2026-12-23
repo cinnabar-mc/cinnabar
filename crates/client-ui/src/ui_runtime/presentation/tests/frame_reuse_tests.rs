@@ -166,6 +166,7 @@ struct Harness {
     now: u64,
     size: [u32; 2],
     perspective: semantic_input::PerspectiveMode,
+    preview: PreviewCapture,
     /// How the repeating presentation repeats frames.
     reuse: FrameReuse,
     /// Whether the script changed the repeating presentation's inputs since the last frame, as
@@ -201,6 +202,13 @@ impl Harness {
             now: 1_000,
             size: [1280, 720],
             perspective: semantic_input::PerspectiveMode::FirstPerson,
+            preview: PreviewCapture {
+                skin: None,
+                ready: false,
+                pose: Default::default(),
+                shown: false,
+                hands: false,
+            },
             reuse,
             changed: true,
             published: None,
@@ -308,11 +316,8 @@ impl Harness {
             let prepared = PendingUiPublication {
                 inventory: self.runtime.capture_presentation_inventory(&self.player),
                 preview: PreviewCapture {
-                    skin: None,
-                    ready: false,
-                    pose: Default::default(),
-                    shown: false,
-                    hands: false,
+                    skin: self.preview.skin.clone(),
+                    ..self.preview
                 },
                 item_icons: icons,
                 now_millis: self.now,
@@ -499,6 +504,34 @@ fn hud_changes_and_fades_draw_as_fresh_builds_while_unchanged_frames_repeat() {
 fn repeated_frames_match_fresh_builds_without_local_carriers() {
     let mut harness = Harness::new(fixture_presentation, FrameReuse::Skip).unwrap();
     script(&mut harness, false);
+}
+
+/// Turning repeats frames while nothing shows the player, and the frame that shows the hands or
+/// the preview takes the current pose.
+#[test]
+fn turning_repeats_a_hidden_preview_and_reveals_the_current_pose() {
+    use player_preview::PlayerPreviewPose;
+    let mut harness = Harness::new(fixture_presentation, FrameReuse::Skip).unwrap();
+    harness.preview.ready = true;
+    harness.run(1_000, 16);
+    harness.assert_repeats("idle");
+    let turned = PlayerPreviewPose::new(15.0, 25.0, 30.0, false);
+    harness.preview.pose = turned;
+    harness.assert_repeats("turn while hidden");
+    harness.preview.hands = true;
+    assert!(harness.frame(), "showing the hands builds");
+    let drawn = harness.repeating.player_preview_raster_pose.unwrap();
+    assert_eq!(drawn.pitch_degrees, turned.pitch_degrees);
+    harness.preview.pose.pitch_degrees = -10.0;
+    assert!(harness.frame(), "turning shown hands builds");
+    harness.preview.hands = false;
+    assert!(harness.frame(), "hiding the hands builds");
+    let turned = PlayerPreviewPose::new(45.0, 65.0, -5.0, true);
+    harness.preview.pose = turned;
+    harness.assert_repeats("turn after hiding the hands");
+    harness.preview.shown = true;
+    assert!(harness.frame(), "showing the preview builds");
+    assert_eq!(harness.repeating.player_preview_pose, Some(turned));
 }
 
 /// A HUD image whose download finishes while frames repeat draws on the next frame.
