@@ -27,6 +27,7 @@ pub struct LocalDisplay {
     health_available: bool,
     respawn_ready: bool,
     hurt_pending: bool,
+    /// Set only while a frame draws from the tick.
     tick_anchor: Option<(u64, u64)>,
 }
 
@@ -338,8 +339,17 @@ impl UiRuntime {
             health_available: session.local_player_health_available,
             respawn_ready: session.local_player_respawn_ready,
             hurt_pending: session.hurt_pending,
-            tick_anchor: session.presentation_tick_anchor,
+            tick_anchor: session
+                .presentation_tick_anchor
+                .filter(|_| self.draws_by_tick()),
         }
+    }
+
+    /// Whether a frame draws anything from the presentation tick: an effect's blink and expiry,
+    /// or hearts moving at low health. Servers lead the tick by a little on many packets.
+    fn draws_by_tick(&self) -> bool {
+        !self.session.gameplay_hud.effects().is_empty()
+            || super::presentation::hud_layout::low_hearts_move(self)
     }
 
     pub fn apply_local_attributes(

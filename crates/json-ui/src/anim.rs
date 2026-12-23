@@ -12,6 +12,7 @@ use crate::tree::ControlRef;
 
 mod def;
 mod ease;
+mod fade;
 mod geometry;
 mod layout;
 mod paint;

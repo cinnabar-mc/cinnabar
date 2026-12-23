@@ -47,9 +47,9 @@ impl UiModelBone {
             std::mem::offset_of!(UiModelBone, styles) + std::mem::size_of::<[u32; 4]>()
                 == std::mem::size_of::<UiModelBone>()
         );
-        bytemuck::cast_slice::<_, f32>(std::slice::from_ref(self))[..FLOAT_WORDS]
-            .iter()
-            .all(|value| value.is_finite())
+        crate::ui::all_finite(
+            &bytemuck::cast_slice::<_, f32>(std::slice::from_ref(self))[..FLOAT_WORDS],
+        )
     }
 
     /// Resolves a retained vertex for offline rasterizers and shader conformance checks.

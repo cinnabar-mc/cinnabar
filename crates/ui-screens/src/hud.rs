@@ -382,7 +382,11 @@ impl HudScreens {
                 &mut paint_frame,
                 |env, root| {
                     screen.render(reference, catalog, context, data, (root, px, language), env)?;
-                    screen.animate(env, &mut engine.animator(), now, Some(clocks))
+                    let mut animator = engine.animator();
+                    let render = screen.animate(env, &mut animator, now, Some(clocks));
+                    // `art` scales no opacity, so a fade's painted alpha is all it changes.
+                    animator.hold_fades();
+                    render
                 },
             )
         };
@@ -405,8 +409,10 @@ impl HudScreens {
 
     /// The clock value, in seconds, until which the HUD screen's, or the crosshair overlay's, last
     /// paint would be reused while everything it was painted from holds; infinite once settled.
-    /// None when it was not kept or an animation it drew still changes it. The renderers that
-    /// step once a paint are apart from the clock: see [`Self::native_paint_holds`].
+    /// None when it was not kept or an animation it drew still changes it. A fade that may still
+    /// paint alike bounds nothing: [`Self::repeat_settled_animations`] finds the frame it changes
+    /// on. The renderers that step once a paint are apart from the clock too: see
+    /// [`Self::native_paint_holds`].
     pub fn holds_until(&self, engine: &FormEngine, crosshair: bool) -> Option<f64> {
         let retained = self.retained(crosshair);
         retained.drawn.as_ref()?;

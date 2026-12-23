@@ -134,10 +134,10 @@ fn each_visible_hud_change_paints_once() {
 }
 
 #[test]
-fn a_chat_line_paints_as_it_arrives_and_every_frame_it_fades() {
+fn a_chat_line_paints_as_it_arrives_and_on_every_frame_its_fade_moves() {
     let Some(mut fixture) = Fixture::settled() else {
         eprintln!(
-            "skipping a_chat_line_paints_as_it_arrives_and_every_frame_it_fades: fixture unavailable; requires installed local carriers (make assets)"
+            "skipping a_chat_line_paints_as_it_arrives_and_on_every_frame_its_fade_moves: fixture unavailable; requires installed local carriers (make assets)"
         );
         return;
     };
@@ -153,8 +153,8 @@ fn a_chat_line_paints_as_it_arrives_and_every_frame_it_fades() {
     test_time::eventually("the chat line's artwork to settle", || {
         fixture.step().1 == [0, 0]
     });
-    // Lines stay for ten seconds, then fade over one.
-    for (offset, paints_each) in [(0, 0), (9_000, 0), (10_100, 1)] {
+    // Lines stay for ten seconds, then fade over one, moving on every frame once well under way.
+    for (offset, paints_each) in [(0, 0), (9_000, 0), (10_700, 1)] {
         fixture.now = fixture.now.max(arrived + offset);
         for _ in 0..10 {
             let (_, paints) = fixture.next();

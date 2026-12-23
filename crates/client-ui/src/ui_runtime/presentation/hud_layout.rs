@@ -28,6 +28,7 @@ mod reader;
 mod recipe_book;
 mod sleep;
 mod status_rows;
+pub(in crate::ui_runtime) use status_rows::low_hearts_move;
 pub(super) use status_rows::{capture as capture_hud_paint, vignette_target};
 mod windows;
 
