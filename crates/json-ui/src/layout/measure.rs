@@ -170,8 +170,24 @@ thread_local! {
     static STYLES: RefCell<Memo<usize, super::style::Style>> = RefCell::new(Memo::default());
     /// Widget state masks by control address and ancestor lock state.
     static TARGETS: RefCell<TargetMemo> = RefCell::new(TargetMemo::default());
-    /// Scroll bar panels hidden while their content fits, by address.
-    static SUPPRESSED: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
+    /// Scroll bar panels hidden while their content fits, and animated layout geometry overrides.
+    static SUPPRESSED: RefCell<LayoutOverrides> = RefCell::new(LayoutOverrides::default());
+}
+
+#[derive(Default)]
+struct LayoutOverrides {
+    suppressed: HashSet<usize>,
+    geometry: Geometry,
+}
+
+/// Reads the live animated geometry for the layout in progress.
+pub(super) fn with_geometry<R>(read: impl FnOnce(&Geometry) -> R) -> R {
+    SUPPRESSED.with(|live| read(&live.borrow().geometry))
+}
+
+/// Updates the live animated geometry for the layout in progress.
+pub(super) fn with_geometry_mut<R>(write: impl FnOnce(&mut Geometry) -> R) -> R {
+    SUPPRESSED.with(|live| write(&mut live.borrow_mut().geometry))
 }
 
 /// Discard measurements before borrowing a new tree or measurement environment.
@@ -184,15 +200,18 @@ pub(super) fn reset() {
     PLACED.with(|memo| memo.borrow_mut().clear());
     TARGETS.with(|memo| memo.borrow_mut().clear());
     STYLES.with(|memo| memo.borrow_mut().clear());
-    SUPPRESSED.with(|set| set.borrow_mut().clear());
+    SUPPRESSED.with(|live| {
+        let mut live = live.borrow_mut();
+        live.suppressed.clear();
+        live.geometry = Geometry::default();
+    });
     super::scroll::reset();
-    geometry::reset();
 }
 
 /// Whether a scroll view hides `control`, its bar panel.
 pub(super) fn suppressed(control: &ResolvedControl) -> bool {
-    SUPPRESSED.with(|set| {
-        let set = set.borrow();
+    SUPPRESSED.with(|live| {
+        let set = &live.borrow().suppressed;
         !set.is_empty() && set.contains(&std::ptr::from_ref(control).addr())
     })
 }
@@ -200,8 +219,8 @@ pub(super) fn suppressed(control: &ResolvedControl) -> bool {
 /// Hide or show a scroll view's bar panel; when that changes, the measurements
 /// that saw the old visibility are dropped. Returns whether it changed.
 pub(super) fn suppress(panel: usize, hidden: bool) -> bool {
-    let changed = SUPPRESSED.with(|set| {
-        let mut set = set.borrow_mut();
+    let changed = SUPPRESSED.with(|live| {
+        let set = &mut live.borrow_mut().suppressed;
         if hidden {
             set.insert(panel)
         } else {
@@ -513,9 +532,12 @@ impl MeasureCache {
         PLACED.with(|memo| std::mem::swap(&mut *memo.borrow_mut(), &mut self.placed));
         TARGETS.with(|memo| std::mem::swap(&mut *memo.borrow_mut(), &mut self.targets));
         STYLES.with(|memo| std::mem::swap(&mut *memo.borrow_mut(), &mut self.styles));
-        SUPPRESSED.with(|set| std::mem::swap(&mut *set.borrow_mut(), &mut self.suppressed));
+        SUPPRESSED.with(|live| {
+            let mut live = live.borrow_mut();
+            std::mem::swap(&mut live.suppressed, &mut self.suppressed);
+            std::mem::swap(&mut live.geometry, &mut self.geometry);
+        });
         super::scroll::swap(&mut self.roles);
-        geometry::swap(&mut self.geometry);
     }
 
     /// Make these the live memos for a layout of `root`.
@@ -538,8 +560,8 @@ impl MeasureCache {
             STYLES.with(|memo| {
                 memo.borrow_mut().remove(&stale);
             });
-            SUPPRESSED.with(|set| {
-                set.borrow_mut().remove(&stale);
+            SUPPRESSED.with(|live| {
+                live.borrow_mut().suppressed.remove(&stale);
             });
             super::scroll::forget(stale);
         }

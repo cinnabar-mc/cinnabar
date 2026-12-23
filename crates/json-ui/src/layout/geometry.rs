@@ -4,17 +4,13 @@
 //! A control's length only reaches measurements of that control and its ancestors: every
 //! other memo is keyed by the extent it was measured under.
 
-use std::{cell::RefCell, collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc};
 
-use super::measure::{Addresses, Key, Memo, PlaceKey};
+use super::measure::{self, Addresses, Key, Memo, PlaceKey};
 use super::reuse::ROOT;
 use super::{Axis, LayoutEnv, ResolvedControl, axis_index};
 use crate::anim::{Animator, ControlAnims, NodeAnim, Track};
 use crate::expr::Length;
-
-thread_local! {
-    static LIVE: RefCell<Geometry> = RefCell::new(Geometry::default());
-}
 
 /// One control's sampled lengths; an absent one leaves its authored rule in force.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -219,33 +215,24 @@ pub(super) fn trail<'a>(
     }))
 }
 
-pub(super) fn swap(geometry: &mut Geometry) {
-    LIVE.with(|live| std::mem::swap(&mut *live.borrow_mut(), geometry));
-}
-
-pub(super) fn reset() {
-    LIVE.with(|live| *live.borrow_mut() = Geometry::default());
-}
-
 /// [`Geometry::move_root`] for the layout in progress.
 pub(super) fn move_root(from: usize, to: usize) {
-    LIVE.with(|live| live.borrow_mut().move_root(from, to));
+    measure::with_geometry_mut(|live| live.move_root(from, to));
 }
 
 /// [`Geometry::keep_natural`] for the layout in progress.
 pub(super) fn keep_natural() {
-    LIVE.with(|live| live.borrow_mut().keep_natural());
+    measure::with_geometry_mut(Geometry::keep_natural);
 }
 
 /// Notes a measurement the layout in progress just stored.
 pub(super) fn note(entry: Entry) {
-    LIVE.with(|live| live.borrow_mut().note(entry));
+    measure::with_geometry_mut(|live| live.note(entry));
 }
 
 /// `read` over the control's animated lengths, `None` when animation does not place it.
 fn lengths<R>(control: &ResolvedControl, read: impl FnOnce(&Lengths) -> R) -> Option<R> {
-    LIVE.with(|live| {
-        let live = live.borrow();
+    measure::with_geometry(|live| {
         if live.writes.is_empty() {
             return None;
         }
