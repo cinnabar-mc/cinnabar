@@ -527,6 +527,10 @@ fn chasms_walls_and_blocked_recesses_are_not_hopped() {
             &[(-9.0, 0.0, 1.0), (0.0, 0.5, 0.5), (1.5, 9.0, 1.0)],
         ),
         (
+            "bottomless crack before a slab",
+            &[(-9.0, 0.0, 1.0), (1.0, 9.0, 1.5)],
+        ),
+        (
             "wall on level ground",
             &[(-9.0, 0.0, 1.0), (0.0, 0.5, 3.0), (0.5, 9.0, 1.0)],
         ),

@@ -62,9 +62,8 @@ pub(super) fn stride(
     level
 }
 
-/// Commits a supported step up or down that makes progress and fits throughout the flight.
-/// Over a `recess`, landing level on its far side is preferred to dropping in, but only with
-/// ground below the whole flight.
+/// Commits a step up or down that makes progress, fits throughout the flight and never leaves
+/// the ground below. Over a `recess`, landing level on its far side is preferred to dropping in.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn hop(
     feet: Vec3,
@@ -112,7 +111,7 @@ pub(super) fn hop(
                 let movement = point - previous;
                 let valid = clear(point, yaw)
                     && clip(previous, yaw, movement).distance(movement) <= 0.001
-                    && (!level || terrain(point, 0.05, 3.0).is_some());
+                    && terrain(point, 0.05, 3.3).is_some();
                 previous = point;
                 valid
             });
