@@ -233,10 +233,10 @@ fn check(root: &Path, committed: &Budgets, options: &CheckOptions) -> Result<(),
         text.push_str(&report);
         fs::write(&summary, text).map_err(|source| io_error("write step summary", source))?;
     }
-    if options.fail_on == FailOn::Increase && rows.iter().any(|row| row.status.fails()) {
-        return Err(error("budgets exceeded or incomplete; see the table above"));
+    match options.fail_on {
+        FailOn::Increase => policy::enforce(&rows),
+        FailOn::Never => Ok(()),
     }
-    Ok(())
 }
 
 /// Returns `base` when it was measured like `measured`, or notes why it is ignored.

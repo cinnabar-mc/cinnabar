@@ -85,6 +85,13 @@ pub(super) fn fixture_world() -> World {
         (Vec3::new(0., 66., -2.), Vec3::new(0., 66., 0.)),
     );
     world.insert_resource(equipment);
+    insert_ui(&mut world);
+    world
+}
+
+/// Adds what UI preparation reads to an actor world: a UI session with no HUD layout, a window
+/// and a drawing camera.
+pub(super) fn insert_ui(world: &mut World) {
     world.insert_resource(UiRuntimeResource(UiRuntime::new(1)));
     world.insert_resource(UiPresentationResource(mini_engine_presentation()));
     world.insert_resource(MenuRuntime::new(false, 2, "Tester".into()));
@@ -105,12 +112,11 @@ pub(super) fn fixture_world() -> World {
     world.spawn((Window::default(), PrimaryWindow));
     let camera = world
         .query_filtered::<Entity, With<FlyCamera>>()
-        .single(&world)
+        .single(world)
         .unwrap();
     world
         .entity_mut(camera)
         .insert((Camera::default(), Camera3d::default()));
-    world
 }
 
 /// Checks the published hand and label state after one visibility update.
