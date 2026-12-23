@@ -16,7 +16,8 @@ Use the developer-control client with the published endpoint. Each process owns
 its user directory and joins one offline loopback fixture at a time. The first
 join starts one `bedrock-core`, which every later join and transfer reuses; it is
 replaced only if it stops answering. It inherits `GOMAXPROCS` and `GOMEMLIMIT`.
-Connect with a loopback IP or `localhost`; the port defaults to 19132. The core
+Connect with a loopback IP or `localhost`, which means 127.0.0.1; the port
+defaults to 19132. The core
 finds out whether the server speaks NetherNet, as BDS and Geyser do, or RakNet.
 Wait for `state` to report `in_world`, a positive `tick` and a server position
 before sending input.

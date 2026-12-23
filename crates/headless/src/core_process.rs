@@ -160,9 +160,13 @@ impl Core {
             .with_context(|| format!("server at {} is not trusted", prompt.url));
         let answer = bridge::answer_server_trust(dir, prompt.id, trusted.is_ok());
         // An undelivered answer leaves the question pending for the next poll.
-        let _ = self
+        let answered = self
             .control
             .block_on(async { tokio::time::timeout(TRUST_POLL, answer).await });
+        // A question already withdrawn belonged to a session that has left.
+        if matches!(answered, Ok(Ok(false))) {
+            return Ok(());
+        }
         trusted.map(drop)
     }
 
