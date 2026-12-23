@@ -99,6 +99,9 @@ pub struct SettingsOptions {
     anti_aliasing_support: ui::AntiAliasingSupport,
     #[serde(skip)]
     render_distance_defaults: ui::RenderDistanceDefaults,
+    /// The device and window's world resolution; `None` means the platform default.
+    #[serde(skip)]
+    render_resolution_default: Option<u8>,
     keys: BTreeMap<String, u16>,
     /// Layout labels observed this session, independent of persisted bindings.
     #[serde(skip)]
@@ -121,6 +124,7 @@ impl Default for SettingsOptions {
             graphics_api_revision: 0,
             anti_aliasing_support: ui::AntiAliasingSupport::default(),
             render_distance_defaults: ui::RenderDistanceDefaults::default(),
+            render_resolution_default: None,
             keys: BTreeMap::new(),
             key_labels: BTreeMap::new(),
             language: None,

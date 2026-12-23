@@ -272,6 +272,21 @@ fn restored_untouched_render_distance_uses_the_current_device_recommendation() {
 }
 
 #[test]
+fn restored_untouched_resolution_keeps_the_live_default() {
+    let mut menu = MenuRuntime::new(true, 2, "Import fixture".into());
+    menu.sync_render_resolution_default(65);
+    menu.publish_minecraft_import(
+        launcher::minecraft_import::Snapshot {
+            phase: Phase::Result,
+            ..Default::default()
+        },
+        Some(saved_state(&SettingsOptions::default())),
+    );
+    assert_eq!(menu.render_resolution_default(), Some(65));
+    assert_eq!(menu.settings_options.value(SettingId::RenderResolution), 65);
+}
+
+#[test]
 fn published_explicit_render_distance_keeps_its_choice_and_device_defaults() {
     let device = ui::RenderDistanceDevice {
         physical_memory_bytes: 16 << 30,
