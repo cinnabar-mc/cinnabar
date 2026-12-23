@@ -476,6 +476,11 @@ fn a_destroyed_size_ends_once_and_hides_where_it_stopped() {
         (1.5, 40.0),
         (9.0, 40.0),
     ] {
+        // An edit or resize rebuilds the layout but keeps the animator.
+        if now > 1.0 {
+            screen.layout =
+                GeometryLayout::new(&screen.bound, [200.0, 100.0], &env(), &ViewState::default());
+        }
         let frame = screen.frame(now, &ViewState::default());
         assert_eq!(hit(&frame, "gone").rect.h, height, "at {now}");
         assert_eq!(hit(&frame, "after").rect.y, height, "at {now}");

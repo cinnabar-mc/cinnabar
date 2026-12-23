@@ -96,7 +96,7 @@ impl GeometryLayout {
     /// reuse the complete frame, including its clips, scroll extents and hit regions, and
     /// changed ones place only what they resize or move.
     /// Interaction-hidden programs stop; clipped controls still advance, and destroyed ones
-    /// keep their last lengths.
+    /// keep their last lengths, even in a layout created after they were removed.
     pub fn sample(
         &mut self,
         animator: &mut Animator,
@@ -109,10 +109,11 @@ impl GeometryLayout {
         animator.keep_removed(&self.owned_controls, clocks);
         let mut changed = Vec::new();
         for (index, program) in self.programs.iter_mut().enumerate() {
-            if animator.is_destroyed(&program.animation.key) {
-                continue;
-            }
-            let samples = if program.gates.iter().all(|gate| gate.shown(view)) {
+            let samples = if animator.is_destroyed(&program.animation.key) {
+                animator
+                    .hold_layout(&program.animation)
+                    .unwrap_or(program.samples)
+            } else if program.gates.iter().all(|gate| gate.shown(view)) {
                 animator.sample_layout(&program.animation, now, clocks, env.textures)
             } else {
                 LayoutSamples::default()

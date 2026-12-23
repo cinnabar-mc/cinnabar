@@ -199,6 +199,17 @@ impl Animator {
             })
     }
 
+    /// What the last layout took from a removed control's component, kept alive without ticking
+    /// so a rebuilt layout can still read it. None once no component runs `anims`' program.
+    pub(super) fn hold_layout(&mut self, anims: &ControlAnims) -> Option<LayoutSamples> {
+        let component = self.components.get_mut(&anims.key)?;
+        if !component.anims.same_program(anims) {
+            return None;
+        }
+        component.touched = true;
+        Some(component.placed)
+    }
+
     /// Whether the control `anims` animates started after its layout sampled it and belongs at
     /// another rect than that layout gave it.
     pub(super) fn outran_layout(&self, anims: &ControlAnims) -> bool {
