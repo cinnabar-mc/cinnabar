@@ -113,7 +113,7 @@ fn a_full_cell_keeps_its_top_and_its_deepest_span() {
     expected.push(1);
     assert_eq!(tops, expected);
     assert_eq!(summary, summarise_column(&context(), &source));
-    assert_eq!(surface(&context(), &source).cell(5, 5).height, 32);
+    assert_eq!(surface(&context(), &source).cell(5, 5)[0].height, 32);
 }
 
 /// Caves near the surface are kept; ground buried deeper is solid and need not be read.
@@ -246,7 +246,7 @@ fn summaries_do_not_depend_on_the_pack_or_the_block_id_mode() {
     let colour = |context: &far_terrain::SurfaceContext| {
         far_terrain::SurfaceResolver::new(&palette(context))
             .column(&stored)
-            .cell(9, 9)
+            .cell(9, 9)[0]
             .rgb
     };
     assert_eq!(colour(&vanilla), SAND_RGB);

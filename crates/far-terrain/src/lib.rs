@@ -11,11 +11,14 @@ mod extract;
 mod handoff;
 mod identity;
 mod publication;
+mod quad;
+mod reduce;
 mod region;
 mod store;
 mod summary;
 mod surface;
 mod surface_slice;
+mod tile_colours;
 mod tile_coverage;
 mod tile_mesh;
 mod tile_set;
@@ -26,6 +29,10 @@ pub use cache::{FarTerrainCache, RetiringSession};
 pub use disk::{DiskBounds, DiskCache, DiskEvent, ResolutionIntent};
 pub use identity::{NamespaceKey, ServerKey, WorldKey};
 pub use publication::{TerrainPublication, TerrainTarget};
+pub use quad::{
+    FACE_DOWN, FACE_NEGATIVE_X, FACE_NEGATIVE_Z, FACE_POSITIVE_X, FACE_POSITIVE_Z, FACE_UP,
+    FarQuad, PackedQuad, QUAD_CELL_BITS, QUAD_FACE_BITS, QUAD_HEIGHT_BITS,
+};
 pub use region::{
     REGION_SIDE, RegionDecodeError, RegionPos, decode_region, encode_region, region_index,
 };
@@ -42,14 +49,9 @@ pub use summary::{
     COLUMN_CELLS, COLUMN_SIDE, ColumnSpan, ColumnSummary, EncodedSummary, MAX_COLUMN_SPANS,
     MaterialId, SpanKind, SpanLight, SummaryDecodeError,
 };
-pub use surface::{
-    SurfaceCell, SurfaceColumn, SurfacePalette, SurfaceResolver, surface_similarity,
-};
+pub use surface::{SurfaceColumn, SurfacePalette, SurfaceResolver, SurfaceRun, surface_similarity};
 pub use surface_slice::SurfaceSlice;
 pub use tile_coverage::TileCoverage;
-pub use tile_mesh::{
-    FACE_NEGATIVE_X, FACE_NEGATIVE_Z, FACE_POSITIVE_X, FACE_POSITIVE_Z, FACE_UP, TileGrid,
-    TileMesh, mesh_tile,
-};
+pub use tile_mesh::{TileGrid, TileMesh, mesh_tile};
 pub use tile_set::FarTiles;
 pub use tiles::{NearMask, TileKey, TileLimits, TileView, select_tiles};

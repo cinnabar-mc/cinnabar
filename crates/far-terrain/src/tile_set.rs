@@ -33,7 +33,7 @@ struct Built {
     mesh: TileMesh,
 }
 
-/// A tile snapshot gathered across updates, including the columns around its skirts.
+/// A tile snapshot gathered across updates, including the columns just outside its edges.
 struct Gathering {
     key: TileKey,
     token: u64,
@@ -242,7 +242,7 @@ impl FarTiles {
     }
 
     /// Marks the selected tiles holding `columns`, or holding them in the ring of neighbours
-    /// their skirts reach down to, for a rebuild.
+    /// their edge faces depend on, for a rebuild.
     pub fn mark_changed(&mut self, columns: &[ColumnPos]) {
         let mut changed = false;
         for column in columns {

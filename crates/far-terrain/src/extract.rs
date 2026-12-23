@@ -162,6 +162,20 @@ impl SurfaceContext {
     }
 }
 
+/// Tells which spans of a column [`SurfaceScan`] stopped following before their true bottom:
+/// those that end with a section as deep as [`SurfaceScan::finish_buried`] waits for.
+pub(crate) fn stopped_short(column: &ColumnSummary) -> impl Fn(&ColumnSpan) -> bool + use<> {
+    let lowest = column
+        .cells()
+        .map(|spans| spans.first().map(|top| i32::from(top.max_y) + 1))
+        .min()
+        .flatten();
+    move |span| {
+        lowest.is_some_and(|lowest| i32::from(span.min_y) <= lowest - BURIED_DEPTH_BLOCKS)
+            && span.min_y.rem_euclid(COLUMN_SIDE as i16) == 0
+    }
+}
+
 /// Summarises the spans of every cell from the highest visible block down.
 #[must_use]
 pub fn summarise_column(context: &SurfaceContext, column: &ColumnSnapshot) -> ColumnSummary {

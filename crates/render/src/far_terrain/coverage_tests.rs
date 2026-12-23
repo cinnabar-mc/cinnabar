@@ -10,7 +10,7 @@ pub(super) fn meshes(keys: impl IntoIterator<Item = TileKey>) -> Vec<Arc<TileMes
                 coverage: far_terrain::TileCoverage::Complete,
                 key,
                 revision: index as u64 + 1,
-                quads: vec![[1 << 14 | 1 << 21, 64]].into_boxed_slice(),
+                quads: vec![[0, 64]].into_boxed_slice(),
                 colours: vec![100; TILE_CELLS * TILE_CELLS * 4].into_boxed_slice(),
                 min_y: 0,
                 max_y: 64,
@@ -597,7 +597,7 @@ fn a_new_world_does_not_inherit_fallbacks_or_upload_acknowledgements() {
 /// The renderer consumes decoded column evidence, including partial empty and solid tiles.
 #[test]
 fn partial_summary_builds_never_prove_unknown_columns_or_replace_their_fallback() {
-    use far_terrain::{SurfaceCell, SurfaceColumn, TileGrid, mesh_tile};
+    use far_terrain::{SurfaceColumn, TileGrid, mesh_tile};
     let (device, queue) = device(256);
     let key = TileKey {
         level: 0,
@@ -606,12 +606,7 @@ fn partial_summary_builds_never_prove_unknown_columns_or_replace_their_fallback(
     };
     let known = key.columns().next().unwrap();
     let unknown = ColumnPos::new(known.x + 1, known.z);
-    let mut solid = SurfaceColumn::default();
-    solid.cells_mut().fill(SurfaceCell {
-        height: 64,
-        rgb: [80; 3],
-        water_depth: 0,
-    });
+    let solid = SurfaceColumn::flat(64, [80; 3]);
     let partial = Arc::new(mesh_tile(&TileGrid::build(key, &[(known, solid.clone())])));
     let mut gpu = FarTerrainGpu::new(&device);
     assert!(gpu.apply_tiles(&device, &queue, std::slice::from_ref(&partial)));
