@@ -17,7 +17,12 @@ fn same_item_menu_cells_keep_distinct_custom_names_including_empty_names() {
         facts: &inventory::SessionItemFacts::default(),
         icons: &mut icons,
     };
-    for name in [Some("Market"), Some("Next page"), Some(""), None] {
+    for (name, hover) in [
+        (Some("Market"), "§o§fMarket§r§r§r"),
+        (Some("Next page"), "§o§fNext page§r§r§r"),
+        (Some(""), "§o§f§r§r§r"),
+        (None, "§fDiamond§r§r§r"),
+    ] {
         let extra_data = protocol::edit_item_extra(
             &[],
             &protocol::ItemNbtEdit {
@@ -35,7 +40,7 @@ fn same_item_menu_cells_keep_distinct_custom_names_including_empty_names() {
         let cell = cells.cell(Some(&stack), None, None);
         assert_eq!(
             cell.values["#hover_text"],
-            json_ui::Scalar::Text(name.unwrap_or("Diamond").to_owned()),
+            json_ui::Scalar::Text(hover.to_owned()),
         );
     }
 }
@@ -73,8 +78,33 @@ fn stack_lore_follows_its_name_in_the_hover_text() {
     };
     assert_eq!(
         cells.cell(Some(&stack), None, None).values["#hover_text"],
-        json_ui::Scalar::Text("Buy\n§5§otwo iron\n§5§oor gold".to_owned()),
+        json_ui::Scalar::Text("§o§fBuy§r\n§5§otwo iron\n§5§oor gold§r§r".to_owned()),
     );
+}
+
+// Plutonium's market pack pads `price` to 20 bytes and `count` to 6 in one custom name, then cuts
+// them out of the hover text by byte offset, counting the six bytes before the name.
+#[test]
+fn server_packs_slice_custom_names_after_their_six_byte_prefix() {
+    let label = format!("§r§f{:<20}{:^6}market_listing", "1500", "x16");
+    let extra_data = protocol::edit_item_extra(
+        &[],
+        &protocol::ItemNbtEdit {
+            custom_name: Some(Some(label)),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let stack = NetworkItemStack {
+        network_id: 1,
+        count: 1,
+        extra_data,
+        ..NetworkItemStack::empty()
+    };
+    let text = super::hover_text(&Default::default(), &stack);
+    assert_eq!(text.find("§r§f"), Some(6));
+    assert_eq!(text[12..32].trim(), "1500");
+    assert_eq!(text[32..38].trim(), "x16");
 }
 
 fn cell_control() -> Arc<ResolvedControl> {
