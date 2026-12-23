@@ -88,6 +88,8 @@ pub struct UsedDevice<'w, 's> {
     screen: Local<'s, bool>,
     /// A stick was deflected last frame; holding it is not a new use.
     deflected: Local<'s, bool>,
+    /// The device last used on iOS, unset before the first frame.
+    last: Local<'s, Option<InputMode>>,
 }
 
 impl UsedDevice<'_, '_> {
@@ -95,6 +97,9 @@ impl UsedDevice<'_, '_> {
     /// an idle frame. A screen releases the cursor, so the gameplay router no longer hears the
     /// keyboard and mouse and can report a gamepad that is merely connected. Its sample for the
     /// frame a screen closes predates the close, so that frame still counts as the screen's.
+    ///
+    /// iOS always uses the last device, starting with touch: its router samples a keyboard and
+    /// mouse on every gameplay frame, connected or not, and falls back to them between touches.
     pub fn mode(&mut self, routed: Option<InputMode>) -> Option<InputMode> {
         self.mode_on(std::env::consts::OS, routed)
     }
@@ -103,6 +108,11 @@ impl UsedDevice<'_, '_> {
     fn mode_on(&mut self, os: &str, routed: Option<InputMode>) -> Option<InputMode> {
         // Read every frame, so input from before a screen opened never counts under it.
         let used = self.used(os);
+        if os == "ios" {
+            let last = used.or(*self.last).unwrap_or(InputMode::Touch);
+            *self.last = Some(last);
+            return Some(last);
+        }
         let screen = self
             .focus
             .as_deref()

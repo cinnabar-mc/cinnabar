@@ -371,3 +371,72 @@ fn gameplay_follows_the_router() {
     });
     assert_eq!(after(&mut app, None), InputMode::GamePad);
 }
+
+/// An iOS player in gameplay, where the router reports a keyboard and mouse nobody connected.
+fn ios_gameplay_app() -> (App, Entity) {
+    let (mut app, pad) = screen_app();
+    app.insert_resource(ScreenFocus::default());
+    let mut mode = app.world_mut().resource_mut::<Mode>();
+    mode.os = "ios";
+    mode.routed = Some(InputMode::KeyboardMouse);
+    (app, pad)
+}
+
+fn open_screen(app: &mut App) {
+    app.insert_resource(ScreenFocus {
+        ui_focused: true,
+        ..Default::default()
+    });
+}
+
+/// A form opened after the finger lifts must not take the router's keyboard and mouse fallback.
+#[test]
+fn ios_gameplay_keeps_the_last_used_device() {
+    let (mut app, pad) = ios_gameplay_app();
+    assert_eq!(
+        after(&mut app, Some(key(KeyCode::KeyW))),
+        InputMode::KeyboardMouse,
+        "a hardware key"
+    );
+    for event in [
+        Some(touch(TouchPhase::Started)),
+        Some(touch(TouchPhase::Ended)),
+        None,
+        None,
+    ] {
+        assert_eq!(after(&mut app, event), InputMode::Touch);
+    }
+    open_screen(&mut app);
+    assert_eq!(after(&mut app, None), InputMode::Touch, "the form opens");
+    app.insert_resource(ScreenFocus::default());
+    for _ in 0..2 {
+        assert_eq!(after(&mut app, None), InputMode::Touch, "the form closed");
+    }
+
+    app.world_mut()
+        .get_mut::<Gamepad>(pad)
+        .unwrap()
+        .digital_mut()
+        .press(GamepadButton::South);
+    assert_eq!(after(&mut app, None), InputMode::GamePad);
+    app.world_mut()
+        .get_mut::<Gamepad>(pad)
+        .unwrap()
+        .digital_mut()
+        .reset_all();
+    assert_eq!(after(&mut app, None), InputMode::GamePad, "idle gameplay");
+    assert_eq!(
+        after(&mut app, Some(key(KeyCode::KeyW))),
+        InputMode::KeyboardMouse
+    );
+    open_screen(&mut app);
+    assert_eq!(after(&mut app, None), InputMode::KeyboardMouse);
+}
+
+/// The UI runtime starts on keyboard and mouse, so iOS must replace that before any input.
+#[test]
+fn an_unprompted_ios_form_before_any_input_is_touch() {
+    let (mut app, _) = ios_gameplay_app();
+    open_screen(&mut app);
+    assert_eq!(after(&mut app, None), InputMode::Touch);
+}
