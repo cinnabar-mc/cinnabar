@@ -112,10 +112,9 @@ impl PresentationRevision {
         }
     }
 
-    /// Whether both name one stored rig state. The default revision names none, so snapshots
-    /// built or altered outside a store never match.
-    fn same_state(self, other: Self) -> bool {
-        self.actor.is_some() && self == other
+    /// Whether this names a stored rig's state; the default revision names none.
+    fn is_stored(self) -> bool {
+        self.actor.is_some()
     }
 }
 
@@ -123,13 +122,16 @@ impl PresentationRevision {
 #[derive(Debug, Default)]
 pub struct OwnerBoneNames {
     names: Vec<Box<str>>,
-    revision: PresentationRevision,
+    /// The rig state and slice the names last matched. A snapshot given other names keeps its
+    /// revision, but not the slice.
+    source: (PresentationRevision, usize, usize),
 }
 
 impl OwnerBoneNames {
     /// Whether `names`, read from a snapshot at `revision`, are the retained ones.
     pub fn matches(&mut self, names: &[Box<str>], revision: PresentationRevision) -> bool {
-        if revision.same_state(self.revision) {
+        let source = (revision, names.as_ptr() as usize, names.len());
+        if revision.is_stored() && source == self.source {
             debug_assert!(
                 self.names == names,
                 "one rig state has one set of bone names"
@@ -139,7 +141,7 @@ impl OwnerBoneNames {
         if self.names != names {
             return false;
         }
-        self.revision = revision;
+        self.source = source;
         true
     }
 
@@ -147,7 +149,7 @@ impl OwnerBoneNames {
     pub fn retain(&mut self, names: &[Box<str>], revision: PresentationRevision) {
         if !self.matches(names, revision) {
             self.names = names.to_vec();
-            self.revision = revision;
+            self.source = (revision, names.as_ptr() as usize, names.len());
         }
     }
 }
@@ -272,6 +274,10 @@ mod tests {
         );
         assert!(!retained.matches(&other, revision(3)));
         assert!(retained.matches(&body, revision(2)));
+        assert!(
+            !retained.matches(&other, revision(2)),
+            "a snapshot given other names keeps its revision"
+        );
 
         let unknown = PresentationRevision::default();
         retained.retain(&body, unknown);
