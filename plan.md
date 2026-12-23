@@ -1753,7 +1753,10 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   network ID, normal transactions send the full cell, and each response entry means the next cell
   its request predicted with that byte; a server's handling of those responses is unobserved. Stack
   hover text appends plain lore lines, up to the existing 32-line cap; JSON text-object lore is
-  shown raw.
+  shown raw. Slot `#hover_text` matches native 1.26.70.3 for plain, custom
+  and enchanted names with lore; its enchantment, attribute and description lines, vanilla rarity
+  colours and component name colours are
+  [still missing](docs/reference/item-display-names.md#hover-text-read-by-server-packs).
   Pack radio tabs over storage cells select locally by forced or named-collection index; a member
   with neither stays a cell click, where native checks its own component. The selection replays
   only for groups drawn on the previous frame, so a group that reappears shows its default for one
