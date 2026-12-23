@@ -15,7 +15,7 @@ use bevy::{
     },
     math::Vec2,
     prelude::{Local, Query, Res, With},
-    window::WindowEvent,
+    window::{PrimaryWindow, Window, WindowEvent},
 };
 use client_state::{ConnectedPhysicalDevices, ScreenFocus};
 use semantic_input::InputMode;
@@ -83,6 +83,9 @@ pub struct UsedDevice<'w, 's> {
     events: Option<Res<'w, Messages<WindowEvent>>>,
     read: Local<'s, MessageCursor<WindowEvent>>,
     gamepads: Query<'w, 's, &'static Gamepad>,
+    window: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
+    /// A screen owned input last frame.
+    screen: Local<'s, bool>,
     /// A stick was deflected last frame; holding it is not a new use.
     deflected: Local<'s, bool>,
 }
@@ -90,27 +93,39 @@ pub struct UsedDevice<'w, 's> {
 impl UsedDevice<'_, '_> {
     /// The mode in use: gameplay's `routed` one, or under a screen the last device used, none on
     /// an idle frame. A screen releases the cursor, so the gameplay router no longer hears the
-    /// keyboard and mouse and can report a gamepad that is merely connected.
+    /// keyboard and mouse and can report a gamepad that is merely connected. Its sample for the
+    /// frame a screen closes predates the close, so that frame still counts as the screen's.
     pub fn mode(&mut self, routed: Option<InputMode>) -> Option<InputMode> {
+        self.mode_on(std::env::consts::OS, routed)
+    }
+
+    /// [`Self::mode`] for the named platform.
+    fn mode_on(&mut self, os: &str, routed: Option<InputMode>) -> Option<InputMode> {
         // Read every frame, so input from before a screen opened never counts under it.
-        let used = self.used();
+        let used = self.used(os);
         let screen = self
             .focus
             .as_deref()
             .is_some_and(|focus| focus.menu_visible || focus.ui_focused || focus.absorbs_input);
-        if screen { used } else { routed }
+        let was_screen = std::mem::replace(&mut *self.screen, screen);
+        if screen || was_screen { used } else { routed }
     }
 
     /// The device used this frame; a window event wins over a gamepad.
-    fn used(&mut self) -> Option<InputMode> {
+    fn used(&mut self, os: &str) -> Option<InputMode> {
         // Touch keyboards also send keys, so a platform that counts keyboards must have one.
         let keyboard = self
             .physical
             .as_deref()
             .is_none_or(|devices| devices.keyboards > 0);
+        // iOS counts no keyboards. Its touch keyboard types unidentified keys and a real Backspace,
+        // and a hardware Backspace is not forwarded while text input is active.
+        let typed_backspace =
+            os == "ios" && self.window.single().is_ok_and(|window| window.ime_enabled);
         let window = self.events.as_deref().and_then(|events| {
             self.read
                 .read(events)
+                .filter(|event| !(typed_backspace && is_backspace(event)))
                 .filter_map(|event| window_device(event, keyboard))
                 .last()
         });
@@ -125,6 +140,11 @@ impl UsedDevice<'_, '_> {
             .any(|pad| pad.get_just_pressed().next().is_some());
         window.or((steered || pressed).then_some(InputMode::GamePad))
     }
+}
+
+/// Whether a window event is the Backspace key.
+fn is_backspace(event: &WindowEvent) -> bool {
+    matches!(event, WindowEvent::KeyboardInput(key) if key.key_code == KeyCode::Backspace)
 }
 
 /// The device behind a window event that shows the player using it.

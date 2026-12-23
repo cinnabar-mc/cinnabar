@@ -129,13 +129,14 @@ fn missing_input_resources_count_as_input() {
 /// What the gameplay router reports, and the mode screens end up with.
 #[derive(Resource)]
 struct Mode {
+    os: &'static str,
     routed: Option<InputMode>,
     used: InputMode,
 }
 
 /// Keeps the mode over idle frames, as the UI runtime does.
 fn track(mut device: UsedDevice, mut mode: ResMut<Mode>) {
-    if let Some(used) = device.mode(mode.routed) {
+    if let Some(used) = device.mode_on(mode.os, mode.routed) {
         mode.used = used;
     }
 }
@@ -149,6 +150,7 @@ fn screen_app() -> (App, Entity) {
             ..Default::default()
         })
         .insert_resource(Mode {
+            os: "macos",
             routed: Some(InputMode::GamePad),
             used: InputMode::KeyboardMouse,
         })
@@ -275,11 +277,93 @@ fn a_touch_keyboard_is_not_a_keyboard() {
     );
 }
 
+/// iOS counts no keyboards, so its touch keyboard's Backspace must not end touch mode mid-edit.
+#[test]
+fn an_ios_touch_keyboard_backspace_is_not_a_keyboard() {
+    let (mut app, _) = screen_app();
+    app.world_mut().resource_mut::<Mode>().os = "ios";
+    let window = app
+        .world_mut()
+        .spawn((Window::default(), PrimaryWindow))
+        .id();
+    let editing = |app: &mut App, enabled: bool| {
+        app.world_mut()
+            .get_mut::<Window>(window)
+            .unwrap()
+            .ime_enabled = enabled;
+        after(app, Some(touch(TouchPhase::Started)));
+    };
+    editing(&mut app, true);
+    assert_eq!(
+        after(&mut app, Some(key(KeyCode::Backspace))),
+        InputMode::Touch
+    );
+    assert_eq!(
+        after(&mut app, Some(key(KeyCode::KeyE))),
+        InputMode::KeyboardMouse,
+        "only a hardware keyboard sends identified letters"
+    );
+    editing(&mut app, false);
+    assert_eq!(
+        after(&mut app, Some(key(KeyCode::Backspace))),
+        InputMode::KeyboardMouse,
+        "without text input Backspace comes from a hardware keyboard"
+    );
+}
+
+/// A desktop Backspace is a physical key, even while an input method is active.
+#[test]
+fn a_desktop_backspace_is_a_keyboard_under_an_input_method() {
+    for os in ["macos", "windows", "linux"] {
+        for ime_enabled in [false, true] {
+            let (mut app, pad) = screen_app();
+            app.world_mut().resource_mut::<Mode>().os = os;
+            app.world_mut().spawn((
+                Window {
+                    ime_enabled,
+                    ..Default::default()
+                },
+                PrimaryWindow,
+            ));
+            app.world_mut()
+                .get_mut::<Gamepad>(pad)
+                .unwrap()
+                .digital_mut()
+                .press(GamepadButton::South);
+            assert_eq!(after(&mut app, None), InputMode::GamePad);
+            app.world_mut()
+                .get_mut::<Gamepad>(pad)
+                .unwrap()
+                .digital_mut()
+                .reset_all();
+            assert_eq!(
+                after(&mut app, Some(key(KeyCode::Backspace))),
+                InputMode::KeyboardMouse,
+                "{os}, input method {ime_enabled}"
+            );
+        }
+    }
+}
+
+/// The router sampled the closing frame under the screen, so its idle gamepad is stale there.
+#[test]
+fn a_closing_screen_ignores_the_stale_router() {
+    let (mut app, _) = screen_app();
+    app.insert_resource(ScreenFocus::default());
+    assert_eq!(after(&mut app, None), InputMode::KeyboardMouse);
+    assert_eq!(
+        after(&mut app, None),
+        InputMode::GamePad,
+        "gameplay follows the router again from the next frame"
+    );
+}
+
 /// Gameplay keeps the router's mode, and input from before a screen opened stays behind.
 #[test]
 fn gameplay_follows_the_router() {
     let (mut app, _) = screen_app();
     app.insert_resource(ScreenFocus::default());
+    app.update();
     assert_eq!(after(&mut app, Some(click())), InputMode::GamePad);
     app.insert_resource(ScreenFocus {
         ui_focused: true,
