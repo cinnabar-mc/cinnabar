@@ -661,7 +661,10 @@ speed-modifier edges before travel; see [swimming triggers](docs/reference/swimm
 Speed authority follows actor lifetimes and survives prediction resets.
 The held sneak control guards edges, sinks in water and slows the coming tick, while the
 crouch pose follows the space around the player and ends in flight. A pose changes the
-colliding body after the move of its tick.
+colliding body after the move of its tick, as in the recorded session. Incomplete: against BDS
+retail enters a 1.5-block opening on the tick sneak is pressed, one tick before Cinnabar, and what
+selects between the two orders is not identified. The riptide release tick, open flowing water and
+the tick powder snow and soul speed change the speed attribute also still draw small corrections.
 Local physics replays one recorded 1.26.70 session with identical positions, deltas and move
 vectors: flat walking and sprinting, sneaking, low openings, ledges, still water, creative
 flight, teleports, knockback, position corrections, attacks and mining. Gliding, riptide,
@@ -710,8 +713,9 @@ Keep raw, analogue and processed input semantics distinct. A boat steered from i
 controlling seat is client-predicted with vanilla paddle, momentum, steering and buoyancy
 constants; rendered BDS acceptance covers straight and turning rows. A seat that locks
 rotation turns the rider's view with its vehicle and holds it within the seat's range.
-Incomplete: vanilla rewinds a vehicle correction and replays the recorded inputs, while
-Cinnabar restarts prediction from the corrected state and snaps the rider like a teleport.
+A vehicle correction rewinds the boat to its tick and replays the recorded inputs. On water the
+client and server draw their waves independently, so heights still differ there, as in vanilla.
+Incomplete: whether vanilla sends the paddling input flags from the keyboard is unverified.
 Server motion of a predicted boat replaces its predicted motion; vanilla's handling is
 unverified. Horse prediction and boat-to-boat collision remain open.
 Native boat hulls draw vanilla's depth-only box after all opaque geometry and before water, so
