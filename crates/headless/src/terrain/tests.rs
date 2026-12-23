@@ -350,6 +350,45 @@ fn unavailable_sections_stay_unknown_until_air_is_confirmed() -> Result<()> {
     Ok(())
 }
 
+/// Picks and movement at the dimension's floor read rows below it, which no reply names.
+#[test]
+fn a_column_is_known_below_the_dimension_once_every_section_arrives() -> Result<()> {
+    let mut terrain = fixture()?;
+    let physics = registries()?;
+    let below = SubChunkKey::new(
+        0,
+        0,
+        protocol::MODERN_OVERWORLD_RANGE.base_sub_chunk_y - 1,
+        0,
+    );
+    terrain.column(
+        &LevelChunkEvent {
+            mode: LevelChunkMode::LimitedRequests { highest: 2 },
+            ..column()
+        },
+        &[],
+    )?;
+    terrain.dispatch(|_| Ok(()))?;
+    for (offset, known) in [(1, false), (2, true)] {
+        terrain.apply(
+            WorldEvent::SubChunks(SubChunkBatchEvent {
+                dimension: 0,
+                entries: vec![SubChunkEntryEvent {
+                    position: [0, below.y + offset, 0],
+                    result: SubChunkResult::AllAir,
+                    diagnostics: None,
+                }],
+            }),
+            &physics,
+        )?;
+        assert_eq!(
+            terrain.authority.terrain().is_sub_chunk_loaded(below),
+            known
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn a_retired_reply_cannot_complete_the_replacement() -> Result<()> {
     let mut terrain = fixture()?;
