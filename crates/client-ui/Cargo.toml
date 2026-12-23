@@ -25,7 +25,6 @@ cosmetics = { path = "../cosmetics" }
 uuid.workspace = true
 protocol-ids = { path = "../protocol-ids" }
 pack-json = { path = "../pack-json" }
-env-compat = { path = "../env-compat" }
 simulation-clock = { path = "../simulation-clock" }
 bridge = { path = "../bridge" }
 anyhow.workspace = true

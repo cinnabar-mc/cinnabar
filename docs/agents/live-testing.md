@@ -229,8 +229,7 @@ the same version, state product, camera, geometry, material, and behavior questi
 Performance claims require measured release evidence against the budgets above; a debug screenshot, small test scene, or green unit suite is not
 performance acceptance.
 
-Diagnostic variables use the `CINNABAR_` prefix; the client still reads the old `RUST_MCBE_`
-spelling for one release and logs a deprecation warning.
+Diagnostic variables use the `CINNABAR_` prefix.
 
 For main-thread attribution, set `CINNABAR_STAGE_PROFILE=1` only on an
 instrumented release acceptance run. The client emits one

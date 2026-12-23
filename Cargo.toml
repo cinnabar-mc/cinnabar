@@ -86,7 +86,6 @@ members = [
     "crates/ui-screens",
     "crates/world",
     "crates/simulation-clock",
-    "crates/env-compat",
     "crates/update-manifest",
     "crates/update-installer",
     "tools/architecture",

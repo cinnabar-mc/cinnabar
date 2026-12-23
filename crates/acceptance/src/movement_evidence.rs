@@ -177,7 +177,7 @@ impl MovementEvidenceIdentitySource {
         preg_sha256: [u8; 32],
         breg_sha256: [u8; 32],
     ) -> Result<Self, MovementEvidenceIdentityError> {
-        let build_commit = env_compat::var(diagnostics::markers::BUILD_COMMIT).map_err(|_| {
+        let build_commit = std::env::var(diagnostics::markers::BUILD_COMMIT).map_err(|_| {
             MovementEvidenceIdentityError::MissingBuildCommit {
                 environment: diagnostics::markers::BUILD_COMMIT,
             }
@@ -191,7 +191,7 @@ impl MovementEvidenceIdentitySource {
             candidate_physics,
         )?;
         validate_movement_build_source(
-            env_compat::var(diagnostics::markers::SOURCE_DIRTY)
+            std::env::var(diagnostics::markers::SOURCE_DIRTY)
                 .ok()
                 .as_deref(),
         )?;
@@ -268,7 +268,7 @@ pub fn validate_movement_build_source(
 fn required_run_environment(
     environment: &'static str,
 ) -> Result<String, MovementEvidenceIdentityError> {
-    env_compat::var(environment)
+    std::env::var(environment)
         .ok()
         .filter(|value| !value.is_empty())
         .ok_or(MovementEvidenceIdentityError::InvalidRunIdentity { environment })

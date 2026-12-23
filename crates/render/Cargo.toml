@@ -30,7 +30,6 @@ enhanced-diagnostics = ["enhanced", "render-model/enhanced-diagnostics", "render
 
 [dependencies]
 web-time.workspace = true
-env-compat = { path = "../env-compat" }
 render-scene = { path = "../render-scene" }
 block-transform = { path = "../block-transform" }
 tracy-client = { version = "=0.19.0", default-features = false, features = ["enable", "only-localhost", "ondemand"], optional = true }

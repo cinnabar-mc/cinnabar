@@ -72,7 +72,7 @@ pub fn configure(address: Option<&str>) {
     if CONFIGURED.load(Ordering::Acquire) {
         return;
     }
-    let marker = env_compat::var("CINNABAR_CRAFT_OBSERVATION").ok();
+    let marker = std::env::var("CINNABAR_CRAFT_OBSERVATION").ok();
     configure_once(&CONFIGURED, &RETIRED, &OWNER, address, marker.as_deref());
 }
 fn configure_once(

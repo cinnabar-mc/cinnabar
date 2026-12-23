@@ -10,7 +10,6 @@ test-support = ["client-session/test-support"]
 
 [dependencies]
 web-time.workspace = true
-env-compat = { path = "../env-compat" }
 anyhow.workspace = true
 bevy.workspace = true
 bridge = { path = "../bridge" }

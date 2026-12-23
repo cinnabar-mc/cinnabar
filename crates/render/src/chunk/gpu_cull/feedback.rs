@@ -103,7 +103,7 @@ pub(super) struct GpuCullFeedback {
 impl GpuCullFeedback {
     /// Loads an opt-in measured calibration; absent or invalid files retain the default policy.
     pub(super) fn from_env() -> Self {
-        let calibration = env_compat::var_os(CALIBRATION_ENV)
+        let calibration = std::env::var_os(CALIBRATION_ENV)
             .and_then(|path| {
                 std::fs::read(path)
                     .ok()
