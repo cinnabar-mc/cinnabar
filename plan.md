@@ -327,13 +327,10 @@ sized by `HardwareTier` are implemented. Incomplete:
 
 ### Lighting, atmosphere and publication
 
-- Ordinary cube, model and liquid terrain, far terrain, terrain markers, actors, dropped
-  items and block entities read encoded fog prepared once per atmosphere upload,
-  retaining the existing output encoding and lighting order. Matched-output GPU
-  timing and Metal acceptance remain incomplete; encoded attachment output and
-- Ordinary cube, model and liquid terrain reads encoded fog prepared once per atmosphere upload.
-  Matched-output GPU timing and Metal acceptance remain incomplete; encoded attachment output and
-  material specialization are still unqualified.
+- Ordinary cube, model and liquid terrain, far terrain, terrain markers, actors, dropped items and
+  block entities read encoded fog prepared once per atmosphere upload. Matched-output GPU timing and
+  Metal acceptance remain incomplete; encoded attachment output and material specialization are
+  still unqualified.
 - Chunk occlusion culling is on by default, with a Video toggle for comparison, and hides only
   sections proved invisible. Indirect draws, Hi-Z cost calibration and opt-in Vulkan raster
   occlusion (`CINNABAR_TERRAIN_RASTER_OCCLUSION=1`) are implemented. DX12 hardware frame-time and
