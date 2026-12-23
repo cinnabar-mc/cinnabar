@@ -118,14 +118,16 @@ impl Core {
         Ok(core)
     }
 
-    /// Makes `address` the next session's server once the last session has left its own, so a
-    /// rejoin never meets the previous player.
+    /// Makes `address` the next session's server once the last session has left its own and
+    /// withdrawn its trust question, so a rejoin meets neither.
     fn select(&self, address: &str) -> Result<()> {
         let dir = self.socket_dir();
         let target = bridge::ConnectTarget::RakNet(address.to_owned());
         self.control.block_on(async {
             tokio::time::timeout(SELECT_TIMEOUT, async {
-                while bridge::read_status(dir).await?.network.is_some() {
+                while bridge::read_status(dir).await?.network.is_some()
+                    || bridge::poll_events(dir).await?.server_trust.is_some()
+                {
                     tokio::time::sleep(POLL).await;
                 }
                 bridge::connect_target(dir, &target).await

@@ -21,6 +21,8 @@ const STAND_IN: &str = "CINNABAR_HEADLESS_STAND_IN_CORE";
 const ASKS: &str = "CINNABAR_HEADLESS_STAND_IN_ASKS";
 /// What the stand-in records when asked for status before its last session has left.
 pub(crate) const LEAVING: &str = "leaving";
+/// What the stand-in records when a session that left takes its unanswered question with it.
+const WITHDRAWN: &str = "withdrawn";
 
 /// Starts [`stand_in_core`] as the process serving `socket_dir`.
 pub(crate) fn stand_in(socket_dir: &Path, _files: &UserFiles) -> Result<Command> {
@@ -64,24 +66,33 @@ fn stand_in_core() {
     let log = File::create(dir.join("requests")).unwrap();
     let control = bind(bridge::control_endpoint_path(&dir));
     thread::spawn(move || {
-        let mut occupied = false;
-        let mut asks = env::var(ASKS).ok();
+        let mut joins = Joins {
+            asks: env::var(ASKS).ok(),
+            ..Default::default()
+        };
         for stream in control.incoming() {
-            answer(stream.unwrap(), &log, &mut occupied, &mut asks).unwrap();
+            answer(stream.unwrap(), &log, &mut joins).unwrap();
         }
     });
     let _sessions = bind(bridge::session_endpoint_path(&dir));
     io::copy(&mut io::stdin(), &mut io::sink()).unwrap();
 }
 
+/// What the stand-in reports about the session it was last given.
+#[derive(Default)]
+struct Joins {
+    /// The URL every join asks about.
+    asks: Option<String>,
+    /// Whether that question is unanswered.
+    pending: bool,
+    /// Whether the next events reply is the last to carry it.
+    withdrawing: bool,
+    occupied: bool,
+}
+
 /// Answers one control request, reporting a session in progress once after every selection and
-/// the question in `asks` until it is answered.
-fn answer(
-    mut stream: UnixStream,
-    mut log: &File,
-    occupied: &mut bool,
-    asks: &mut Option<String>,
-) -> Result<()> {
+/// its question until it is answered or that session leaves.
+fn answer(mut stream: UnixStream, mut log: &File, joins: &mut Joins) -> Result<()> {
     let mut length = [0; 4];
     stream.read_exact(&mut length)?;
     let mut request = vec![0; u32::from_be_bytes(length) as usize];
@@ -90,15 +101,21 @@ fn answer(
     let mut result = json!({"schema_version": CONTROL_SCHEMA_VERSION});
     if request["method"] == METHOD_CONNECT {
         writeln!(log, "{}", request["params"]["value"].as_str().unwrap())?;
-        *occupied = true;
+        joins.occupied = true;
+        joins.pending = joins.asks.is_some();
+        joins.withdrawing = false;
     } else if request["method"] == METHOD_EVENTS {
         result["auth"] = json!({"state": "offline"});
-        if let Some(url) = asks {
-            result["server_trust"] = json!({"id": 1, "url": url});
+        if joins.pending {
+            result["server_trust"] = json!({"id": 1, "url": joins.asks});
+        }
+        if std::mem::take(&mut joins.withdrawing) {
+            joins.pending = false;
+            writeln!(log, "{WITHDRAWN}")?;
         }
     } else if request["method"] == METHOD_SERVER_TRUST_ANSWER {
         writeln!(log, "trusted {}", request["params"]["trusted"])?;
-        *asks = None;
+        joins.pending = false;
         result["answered"] = json!(true);
     } else {
         result["lifecycle"] = json!("running");
@@ -116,7 +133,8 @@ fn answer(
             "downstream_outcome": "handed_off_optional",
             "application": "unavailable",
         });
-        if std::mem::take(occupied) {
+        if std::mem::take(&mut joins.occupied) {
+            joins.withdrawing = joins.pending;
             writeln!(log, "{LEAVING}")?;
             result["network"] =
                 json!({"attempt_id": 1, "local_runtime_id": 1, "round_trip_ms": null});
@@ -165,6 +183,20 @@ fn consecutive_selections_share_one_core_and_wait_for_the_last_session() -> Resu
     let core = slot.select(root.path(), "127.0.0.1:2")?;
     assert_eq!(requests(core), ["127.0.0.1:1", LEAVING, "127.0.0.1:2"]);
     assert_eq!(slot.id(), first);
+    Ok(())
+}
+
+/// A question the last session left unanswered must not be taken for the next one's.
+#[test]
+fn a_selection_waits_for_the_last_sessions_trust_question() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut slot = CoreSlot::new(|dir, files| asking("http://192.0.2.1:19132", dir, files));
+    slot.select(root.path(), "127.0.0.1:1")?;
+    let core = slot.select(root.path(), "127.0.0.1:2")?;
+    assert_eq!(
+        requests(core),
+        ["127.0.0.1:1", LEAVING, WITHDRAWN, "127.0.0.1:2"]
+    );
     Ok(())
 }
 

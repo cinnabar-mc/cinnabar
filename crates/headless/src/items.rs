@@ -199,6 +199,15 @@ impl Items {
         self.report(self.player.selected_stack())
     }
 
+    /// The selected stack's identity, named as in the graphical client's `player_motion`. Its use
+    /// profile needs compiled item assets, which this client does not load.
+    pub fn selected(&self) -> Option<Value> {
+        self.player
+            .selected_stack()
+            .filter(|stack| stack.count > 0)
+            .map(|stack| json!({"network_id": stack.network_id, "identifier": self.identifier(stack)}))
+    }
+
     /// How many items in the player's own slots have an identifier containing `matches`.
     pub fn count(&self, matches: &str) -> u32 {
         let ledger = self.player.inventory.ledger();

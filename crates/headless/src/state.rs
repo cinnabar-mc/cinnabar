@@ -69,7 +69,7 @@ fn player_motion(t: &Terrain) -> Value {
             "movement_modifier": t.interactions.item_use.movement_modifier(),
         },
         "mining": t.interactions.mining_target(),
-        "selected_item": t.items.held(),
+        "selected_item": t.items.selected(),
         "dimension_transfer": t.lifecycle.transferring(),
         "respawn_input_held": t.lifecycle.input_held(),
     })

@@ -131,7 +131,8 @@ Fields share the graphical client's names where both report them.
   `game_mode`, `immobile`, and `player_motion` with `mode`, `velocity`, `on_ground`, `in_water`,
   `fall_distance`, `sneaking`, `sprinting`, `flying`, `item_use`, `mining`, `selected_item`,
   `dimension_transfer` and `respawn_input_held`. `server_position` is the last authoritative one;
-  `feet` and `eye` are predicted.
+  `feet` and `eye` are predicted. `selected_item` has `network_id` and `identifier`, without the
+  graphical client's `use_profile`.
 - **World:** `dimension`, `chunks.loaded_columns`, `actor_count`, the 32 nearest `actors`, and
   `target`, which is null while the player is frozen.
 - **Items:** `held_item`, and `inventory` with `open`, `screen`, `window`, `ready`,
