@@ -28,7 +28,7 @@ pub struct Rig {
 pub(super) mod clearance;
 pub use clearance::Clearance;
 mod navigation;
-use navigation::{ARRIVAL, GRAVITY, Hop, placement};
+use navigation::{ARRIVAL, GRAVITY, Hop, STEP, placement};
 
 /// Squared length a step must exceed to move the follower, which lets it settle at its goal.
 const MIN_STEP_SQUARED: f32 = 0.0000001;
@@ -212,7 +212,7 @@ impl Follower {
         let mut feet = self.feet?;
         let lost_support = self.hop.is_none()
             && self.vertical == 0.0
-            && !terrain(feet, 0.05, 0.1).is_some_and(|floor| (floor - feet.y).abs() < 0.01);
+            && !terrain(feet, 0.05, 0.1).is_some_and(|floor| (floor - feet.y).abs() < STEP);
         if !clear(feet, self.yaw) || self.recovery.is_some() || lost_support {
             self.hop = None;
             self.velocity = Vec3::ZERO;
@@ -286,8 +286,9 @@ impl Follower {
                 if distance > 0.8 {
                     self.trick = None;
                 }
-                let grounded =
-                    terrain(feet, 0.05, 0.1).is_some_and(|floor| (floor - feet.y).abs() < 0.06);
+                let support =
+                    terrain(feet, 0.05, 0.1).filter(|floor| (floor - feet.y).abs() < STEP);
+                let grounded = support.is_some();
                 if self.velocity.length() > 0.05 && self.trick.is_none() {
                     let direction = self.velocity.normalize();
                     for angle in [0.0_f32, 0.65, -0.65, 1.3, -1.3] {
@@ -297,15 +298,19 @@ impl Follower {
                             .rem_euclid(std::f32::consts::TAU)
                             - std::f32::consts::PI;
                         let heading = self.yaw + turn.clamp(-8.0 * dt, 8.0 * dt);
-                        if !clear(feet, heading) {
-                            continue;
-                        }
                         let requested =
                             direction * (self.velocity.length().min(7.5) * dt).min(distance);
-                        let movement = clip(feet, heading, requested);
-                        let candidate = feet + movement;
-                        let supported = terrain(candidate, 0.05, 3.0)
-                            .is_some_and(|floor| !grounded || floor >= feet.y - 0.05);
+                        // A pet held by a wall retries the lift no more often than a hop.
+                        let lift = support.filter(|_| self.hop_retry == 0.0);
+                        let Some((start, movement)) = navigation::stride(
+                            feet, heading, requested, lift, &mut clip, &mut clear,
+                        ) else {
+                            continue;
+                        };
+                        let candidate = start + movement;
+                        let floor = terrain(candidate, 0.05, 3.0);
+                        let supported =
+                            floor.is_some_and(|floor| !grounded || floor >= candidate.y - STEP);
                         if (!supported || movement.distance(requested) > 0.001)
                             && grounded
                             && self.hop_retry == 0.0
@@ -314,6 +319,7 @@ impl Follower {
                                 target,
                                 direction,
                                 heading,
+                                !supported && floor.is_some(),
                                 &mut terrain,
                                 &mut clip,
                                 &mut clear,
@@ -330,7 +336,7 @@ impl Follower {
                         if supported
                             && movement.length_squared() > MIN_STEP_SQUARED
                             && (target - candidate).length_squared()
-                                < (target - feet).length_squared()
+                                < (target - start).length_squared()
                             && clear(candidate, heading)
                         {
                             feet = candidate;
@@ -339,6 +345,19 @@ impl Follower {
                         }
                     }
                     if self.hop.is_none() && feet == old && self.hop_retry == 0.0 {
+                        // A channel too narrow to turn in is left without turning.
+                        if grounded && (self.velocity * dt).length_squared() > MIN_STEP_SQUARED {
+                            self.hop = navigation::hop(
+                                feet,
+                                target,
+                                direction,
+                                self.yaw,
+                                false,
+                                &mut terrain,
+                                &mut clip,
+                                &mut clear,
+                            );
+                        }
                         self.hop_retry = 0.25;
                     }
                 }
