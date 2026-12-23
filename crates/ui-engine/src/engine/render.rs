@@ -9,7 +9,9 @@ use super::{
     Art, Canvas, FormEngine, ScreenArt, dependencies, host_edit,
     retained_paint::{PaintInputs, Painted, RetainedPaint, reusable},
     screen::{CustomRenderer, PaintError, PaintFrame},
-    text_paint::{Measure, label_font, label_font_name, label_metrics, label_positioned},
+    text_paint::{
+        Measure, label_font, label_font_name, label_metrics, label_positioned, localized,
+    },
     tooltip,
 };
 use crate::{
@@ -241,6 +243,7 @@ fn paint(
             origin[0],
             frame.metrics,
             frame.font,
+            frame.translate,
         ),
         top,
     };
@@ -315,6 +318,7 @@ fn edit_texts(
     left: f32,
     metrics: TextMetrics,
     font: &assets::RuntimeFontCatalog,
+    translate: &dyn Fn(&str) -> Option<std::sync::Arc<str>>,
 ) -> Vec<EditText> {
     let px = metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
     hits.iter()
@@ -324,19 +328,25 @@ fn edit_texts(
                 Draw::Text {
                     text,
                     scale,
+                    localize,
                     options,
                     ..
                 } if node.key == *target => {
+                    let text = if *localize {
+                        localized(text, translate)
+                    } else {
+                        std::borrow::Cow::Borrowed(text.as_str())
+                    };
                     let label =
-                        label_metrics(metrics, font, label_font(font, text, options), *scale);
-                    let name = label_font_name(font, text, options);
+                        label_metrics(metrics, font, label_font(font, &text, options), *scale);
+                    let name = label_font_name(font, &text, options);
                     Some(EditText {
                         key: region.key.clone(),
                         left: left
                             + label_positioned(
                                 [node.dest.x, node.dest.y, node.dest.w, node.dest.h],
                                 font,
-                                text,
+                                &text,
                                 options,
                                 metrics.gui_scale,
                                 px,

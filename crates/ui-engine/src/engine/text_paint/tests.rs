@@ -409,7 +409,7 @@ fn paint_fixture_selection(
                 solid_page: 0,
                 safe_area: SafeArea::ZERO,
                 content: [1280.0, 720.0].map(|edge| edge / metrics.dpi_scale.get()),
-                translate: &|_| None,
+                translate: &|key| (key == "000").then(|| "0\n0".into()),
                 language: [0; 3],
                 now: 0.0,
                 nodes: &mut nodes,
@@ -1167,6 +1167,7 @@ fn a_label_its_face_cannot_draw_uses_the_backup_face() {
     for (text, primary, backup, expected) in [
         ("0", ten, None, ten),
         ("§l§c0§r", ten, None, ten),
+        ("0§", ten, None, "default"),
         ("0\n0", ten, None, "default"),
         ("0\r\n0", ten, None, "default"),
         ("0\n", ten, None, "default"),
@@ -1211,6 +1212,37 @@ fn a_label_its_face_cannot_draw_uses_the_backup_face() {
         (frame.hits[0].rect, glyphs)
     };
     assert_eq!(painted(ten), painted("default"));
+}
+
+/// An edit box reports the face its translated text is painted in.
+#[test]
+fn a_localized_edit_label_reports_the_painted_face() {
+    let ten = assets::carriers::FONT_TEN.font_face.unwrap();
+    let font = fixture_font()
+        .with_named_font(ten.name, &native_font(26))
+        .unwrap();
+    let alias = ten.json_ui_alias.unwrap();
+    let metrics = TextMetrics::for_viewport([1280, 720], DpiScale::new(1.0).unwrap(), Some(2));
+    let edit_font = |localize: bool| {
+        let json = serde_json::json!({
+            "namespace": "fixture",
+            "screen": {
+                "type": "edit_box", "size": [300, 100], "text_control": "value",
+                "controls": [{"value": {
+                    "type": "label", "text": "000", "localize": localize,
+                    "size": [300, 100], "font_type": alias
+                }}]
+            }
+        })
+        .to_string();
+        let (frame, _) = paint_fixture(&font, metrics, &json);
+        let [edit] = frame.edit_texts.as_slice() else {
+            panic!("one edit box");
+        };
+        edit.font.clone()
+    };
+    assert_eq!(edit_font(false).as_deref(), Some(alias));
+    assert_eq!(edit_font(true), None);
 }
 
 /// Keep-out bounds of an aligned label cover its glyphs, not the alignment space before them.
