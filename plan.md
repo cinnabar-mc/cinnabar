@@ -1277,7 +1277,10 @@ acceptance remains incomplete.
   without one. Copper golem statue previews use the standing pack geometry, oxidation
   artwork and eye layer; item pose metadata remains incomplete. Variant indices of
   1.26.50 legacy icon rows (poplar boats, cushions) follow the atlas order but are not
-  confirmed against that client. Registry blocks without a named item (nether reactor
+  confirmed against that client. A custom block's own item draws its declared `minecraft:icon`
+  as a flat sprite in container cells, matched against native 1.26.70.3 captures; the held item
+  has no matched capture. A declared icon whose image is unavailable draws the block instead;
+  native rendering of that case is unverified. Registry blocks without a named item (nether reactor
   core, double slabs, wall signs) draw their implicit block item from the first canonical
   state; vanilla uses the block's default state, which is not yet compared per block.
 

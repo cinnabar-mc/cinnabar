@@ -28,18 +28,61 @@ const MAX_SESSION_ICONS: usize = protocol::MAX_ITEM_REGISTRY_ENTRIES;
 
 /// Resolves each `(identifier, icon key)` through the item texture catalog merged across the
 /// whole stack, then `textures/items/<key>`; misses are recorded with their reason. Items in
-/// `block_icons` (successes and misses) keep their block rendering instead.
+/// `block_icons` (successes and misses) keep their block rendering instead, except its
+/// `declared` items whose icon resolves.
 pub(super) fn compile_session_icons(
     view: &LayeredPackView,
     icon_keys: &[(Arc<str>, Arc<str>)],
-    block_icons: BlockIcons,
+    mut block_icons: BlockIcons,
 ) -> Option<Arc<SessionIcons>> {
+    let paths = catalog::paths(view);
+    let registered = icon_keys
+        .iter()
+        .map(|(identifier, _)| Arc::clone(identifier))
+        .collect::<HashSet<_>>();
+    let icon_keys = catalog::icon_keys(view, icon_keys);
+    let short_name = |identifier: &str| {
+        identifier
+            .rsplit_once(':')
+            .map_or(identifier, |(_, name)| name)
+            .to_owned()
+    };
+    let resolve = |identifier: &str, key: &str, icon_count: usize, retained_bytes: usize| {
+        resolve_key(
+            view,
+            &paths,
+            key,
+            MAX_SESSION_ICONS.saturating_sub(icon_count),
+            MAX_SUBSCRIBER_BYTES.saturating_sub(retained_bytes),
+            !identifier.starts_with("minecraft:") || key != short_name(identifier),
+        )
+    };
+    let mut icons = Vec::new();
+    let mut retained_bytes = 0;
+    // Items whose icon key supplied variant zero; that icon covers every variant.
+    let mut keyed = HashSet::new();
+    for (identifier, key) in &icon_keys {
+        if block_icons.declared.contains(identifier)
+            && let Ok(textures) = resolve(identifier, key, icons.len(), retained_bytes)
+            && textures.iter().any(|(metadata, _)| *metadata == 0)
+        {
+            append_sprites(
+                &mut icons,
+                identifier,
+                textures,
+                &mut retained_bytes,
+                &mut keyed,
+            );
+        }
+    }
+    block_icons.remove(&keyed);
     let BlockIcons {
         icons: block_icons,
         block_sheets,
         block_material_flags,
         block_models,
         misses: block_misses,
+        declared: _,
     } = block_icons;
     let block_rendered = block_icons
         .iter()
@@ -55,28 +98,16 @@ pub(super) fn compile_session_icons(
                 .map(|(identifier, _)| Arc::clone(identifier)),
         )
         .collect::<HashSet<_>>();
-    let paths = catalog::paths(view);
-    let registered = icon_keys
-        .iter()
-        .map(|(identifier, _)| Arc::clone(identifier))
-        .collect::<HashSet<_>>();
-    let icon_keys = catalog::icon_keys(view, icon_keys);
     // Explicit icon components outrank short-name guesses when the icon cap bites.
-    let short_name = |identifier: &str| {
-        identifier
-            .rsplit_once(':')
-            .map_or(identifier, |(_, name)| name)
-            .to_owned()
-    };
     let (guessed, explicit): (Vec<_>, Vec<_>) = icon_keys
         .iter()
-        .filter(|(identifier, _)| !block_rendered.contains(identifier))
+        .filter(|(identifier, _)| {
+            !block_rendered.contains(identifier) && !keyed.contains(identifier)
+        })
         .partition(|(identifier, key)| {
             key.as_ref() == short_name(identifier)
                 && (identifier.starts_with("minecraft:") || !paths.contains_key(key.as_ref()))
         });
-    let mut icons = Vec::new();
-    let mut retained_bytes = 0;
     let mut bounded_sheets = Vec::new();
     append_block_icons(
         &mut bounded_sheets,
@@ -91,8 +122,6 @@ pub(super) fn compile_session_icons(
         }
     }
     let explicit_count = explicit.len();
-    // Items whose icon key supplied variant zero; that icon covers every variant.
-    let mut keyed = HashSet::new();
     let mut block_icons = block_icons.into_iter();
     for (index, (identifier, key)) in explicit.into_iter().chain(guessed).enumerate() {
         // Block items rank after explicit icons and before short-name guesses.
@@ -102,28 +131,14 @@ pub(super) fn compile_session_icons(
         if icons.len() >= MAX_SESSION_ICONS {
             break;
         }
-        match resolve_key(
-            view,
-            &paths,
-            key,
-            MAX_SESSION_ICONS.saturating_sub(icons.len()),
-            MAX_SUBSCRIBER_BYTES.saturating_sub(retained_bytes),
-            !identifier.starts_with("minecraft:") || key.as_ref() != short_name(identifier),
-        ) {
-            Ok(textures) => {
-                for (metadata, texture) in textures {
-                    if icons.len() >= MAX_SESSION_ICONS {
-                        break;
-                    }
-                    if metadata == 0 {
-                        keyed.insert(Arc::clone(identifier));
-                    }
-                    let mut sprite = icon(Arc::clone(identifier), texture);
-                    sprite.metadata = metadata;
-                    retained_bytes += sprite.rgba8.len();
-                    icons.push(sprite);
-                }
-            }
+        match resolve(identifier, key, icons.len(), retained_bytes) {
+            Ok(textures) => append_sprites(
+                &mut icons,
+                identifier,
+                textures,
+                &mut retained_bytes,
+                &mut keyed,
+            ),
             Err(reason) => {
                 // A short-name guess that misses is the normal vanilla-item case.
                 if key.as_ref() != short_name(identifier) && misses.len() < MAX_SESSION_ICONS {
@@ -195,6 +210,28 @@ fn tint_leather_icons(icons: &mut Vec<SessionIcon>, retained_bytes: &mut usize) 
     icons.extend(sources);
 }
 
+/// Adds one item's resolved variants, marking it in `keyed` once variant zero is present.
+fn append_sprites(
+    icons: &mut Vec<SessionIcon>,
+    identifier: &Arc<str>,
+    textures: Vec<(u32, pack_runtime::pack_textures::DecodedTexture)>,
+    retained_bytes: &mut usize,
+    keyed: &mut HashSet<Arc<str>>,
+) {
+    for (metadata, texture) in textures {
+        if icons.len() >= MAX_SESSION_ICONS {
+            break;
+        }
+        if metadata == 0 {
+            keyed.insert(Arc::clone(identifier));
+        }
+        let mut sprite = icon(Arc::clone(identifier), texture);
+        sprite.metadata = metadata;
+        *retained_bytes += sprite.rgba8.len();
+        icons.push(sprite);
+    }
+}
+
 /// Preserves block icon priority without exceeding the shared retained pixel budget.
 fn append_block_icons(
     icons: &mut Vec<SessionIcon>,
@@ -220,6 +257,21 @@ pub(super) struct BlockIcons {
     pub(super) block_models: BTreeMap<Arc<str>, Arc<[render_model::ActorRigVertex]>>,
     pub(super) block_material_flags: BTreeMap<Arc<str>, u32>,
     pub(super) misses: Vec<(Arc<str>, Box<str>)>,
+    /// Items that declare an icon of their own, drawn as the block only when it has no image.
+    pub(super) declared: HashSet<Arc<str>>,
+}
+
+impl BlockIcons {
+    /// Discards the block rendering of `items`.
+    fn remove(&mut self, items: &HashSet<Arc<str>>) {
+        self.icons.retain(|icon| !items.contains(&icon.identifier));
+        self.block_sheets
+            .retain(|sheet| !items.contains(&sheet.identifier));
+        self.block_models.retain(|item, _| !items.contains(item));
+        self.block_material_flags
+            .retain(|item, _| !items.contains(item));
+        self.misses.retain(|(item, _)| !items.contains(item));
+    }
 }
 
 #[cfg(test)]
@@ -236,15 +288,20 @@ pub(super) fn custom_block_icons(
     block_items: &[(Arc<str>, Arc<str>)],
     base: Option<&assets::RuntimeAssets>,
 ) -> BlockIcons {
-    custom_block_icons_with_tint(overlay, blocks, hashed, block_items, base, None)
+    let inputs = pack_runtime::PackInputs {
+        block_items: block_items.to_vec(),
+        ..Default::default()
+    };
+    custom_block_icons_with_tint(overlay, blocks, hashed, &inputs, base, None)
 }
 
-/// Resolves supported carried tint colours independently of placed biome shading.
+/// Draws the block items of `inputs`, resolving supported carried tint colours independently of
+/// placed biome shading.
 pub(super) fn custom_block_icons_with_tint(
     overlay: &assets::BlockOverlay,
     blocks: &protocol::CustomBlocks,
     hashed: bool,
-    block_items: &[(Arc<str>, Arc<str>)],
+    inputs: &pack_runtime::PackInputs,
     base: Option<&assets::RuntimeAssets>,
     grass: Option<[u8; 3]>,
 ) -> BlockIcons {
@@ -271,9 +328,17 @@ pub(super) fn custom_block_icons_with_tint(
         height: u32::from(sprite.height),
         rgba8: sprite.rgba8.to_vec().into_boxed_slice(),
     };
-    let mut result = BlockIcons::default();
+    let mut result = BlockIcons {
+        declared: inputs.declared_icon_blocks.iter().cloned().collect(),
+        ..Default::default()
+    };
     let mut model_bytes = 0usize;
-    for (identifier, block) in block_items.iter().take(MAX_SESSION_ICONS) {
+    let block_items = inputs.block_items.iter().map(|(item, block)| (item, block));
+    let declared = inputs
+        .declared_icon_blocks
+        .iter()
+        .map(|block| (block, block));
+    for (identifier, block) in block_items.chain(declared).take(MAX_SESSION_ICONS) {
         let visual = first_state.get(block).copied();
         if let Some(visual) = visual
             && let Some((sheet, model)) = overlay_item(overlay, visual, base, &|flags| {
