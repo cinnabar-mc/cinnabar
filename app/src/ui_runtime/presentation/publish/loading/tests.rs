@@ -211,11 +211,15 @@ fn release_local_terrain(
     client_world.dimension_transfer.acknowledge(sequence + 1);
     client_world
         .dimension_transfer
-        .queue_switch(Duration::ZERO, true, &network)
+        .queue_switch(Duration::ZERO, true, |packet| {
+            network.send_dimension_packet(packet)
+        })
         .unwrap();
     client_world
         .dimension_transfer
-        .queue_switch(Duration::ZERO, true, &network)
+        .queue_switch(Duration::ZERO, true, |packet| {
+            network.send_dimension_packet(packet)
+        })
         .unwrap();
     let mut diagnostics = VisibilityDiagnosticsInput::default();
     let mut fatal_error = None;

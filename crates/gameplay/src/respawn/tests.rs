@@ -40,14 +40,11 @@ fn respawn_ready_retries_without_duplicate_packets_or_the_server_sentinel_actor(
         None
     ));
     assert!(lifecycle.input_held());
-    assert!(matches!(
-        lifecycle.queue_completion(|packet| Err(PacketSendError::Full(packet))),
-        Err(PacketSendError::Full(_))
-    ));
+    assert!(matches!(lifecycle.queue_completion::<Packet>(Err), Err(_)));
     assert!(lifecycle.input_held());
     let mut packets = Vec::new();
     lifecycle
-        .queue_completion(|packet| {
+        .queue_completion::<Packet>(|packet| {
             packets.push(packet);
             Ok(())
         })
@@ -63,7 +60,7 @@ fn respawn_ready_retries_without_duplicate_packets_or_the_server_sentinel_actor(
         None
     ));
     lifecycle
-        .queue_completion(|_| panic!("duplicate ready completion"))
+        .queue_completion::<Packet>(|_| panic!("duplicate ready completion"))
         .unwrap();
     assert!(!lifecycle.input_held());
     assert!(!lifecycle.consume_nonspatial_phase(
@@ -75,7 +72,7 @@ fn respawn_ready_retries_without_duplicate_packets_or_the_server_sentinel_actor(
         None
     ));
     lifecycle
-        .queue_completion(|packet| {
+        .queue_completion::<Packet>(|packet| {
             assert_eq!(packet, protocol::respawn_ready_packet(42));
             Ok(())
         })
@@ -106,7 +103,7 @@ fn respawn_search_and_session_replacement_drop_obsolete_completion() {
         None,
     );
     lifecycle
-        .queue_completion(|_| panic!("completion from preceding respawn"))
+        .queue_completion::<Packet>(|_| panic!("completion from preceding respawn"))
         .unwrap();
     assert!(lifecycle.input_held());
     lifecycle.consume_nonspatial_phase(
@@ -120,7 +117,7 @@ fn respawn_search_and_session_replacement_drop_obsolete_completion() {
     lifecycle.synchronize_session(Some(8));
     assert!(!lifecycle.input_held());
     lifecycle
-        .queue_completion(|_| panic!("completion from replaced session"))
+        .queue_completion::<Packet>(|_| panic!("completion from replaced session"))
         .unwrap();
     assert!(!lifecycle.consume_nonspatial_phase(
         8,
@@ -131,7 +128,7 @@ fn respawn_search_and_session_replacement_drop_obsolete_completion() {
         None
     ));
     lifecycle
-        .queue_completion(|packet| {
+        .queue_completion::<Packet>(|packet| {
             assert_eq!(packet, protocol::respawn_ready_packet(56));
             Ok(())
         })
@@ -166,7 +163,7 @@ fn respawn_unknown_phases_are_nonspatial_and_preserve_the_current_search() {
     }
     assert!(lifecycle.input_held());
     lifecycle
-        .queue_completion(|_| panic!("unknown phase cannot complete respawn"))
+        .queue_completion::<Packet>(|_| panic!("unknown phase cannot complete respawn"))
         .unwrap();
 }
 
@@ -201,7 +198,7 @@ fn local_death_holds_input_behind_older_controls_and_rearms_after_ready() {
         &mut physics,
         None
     ));
-    lifecycle.queue_completion(|_| Ok(())).unwrap();
+    lifecycle.queue_completion::<Packet>(|_| Ok(())).unwrap();
     assert!(!lifecycle.input_held());
     assert!(lifecycle.consume_nonspatial_phase(7, &death, 42, &mut movement, &mut physics, None));
     assert!(

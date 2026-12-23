@@ -79,7 +79,7 @@ pub(crate) fn apply_committed_control(
         CommittedControlEvent::Respawn {
             respawn, resolved, ..
         } => {
-            log_respawn(respawn);
+            gameplay::respawn::log_respawn(respawn);
             if !respawn.ready_to_spawn() {
                 return;
             }
@@ -191,15 +191,6 @@ fn bedrock_view_degrees(rotation: bevy::prelude::Quat) -> [f32; 2] {
         (180.0 - yaw.to_degrees()).rem_euclid(360.0),
         -pitch.to_degrees(),
     ]
-}
-
-pub(super) fn log_respawn(respawn: protocol::RespawnEvent) {
-    info!(
-        state = respawn.state,
-        runtime_entity_id = respawn.runtime_entity_id,
-        position = ?respawn.position,
-        "applying committed Respawn"
-    );
 }
 
 #[cfg(test)]

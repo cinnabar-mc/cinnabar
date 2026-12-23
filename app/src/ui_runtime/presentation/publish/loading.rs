@@ -134,7 +134,10 @@ pub(super) fn prepare_loading(
     }
     if released && !presentation.startup_mut().completion_queued() {
         let transfer_finished = if client_world.dimension_transfer.active() {
-            match client_world.dimension_transfer.finish_presentation(network) {
+            match client_world
+                .dimension_transfer
+                .finish_presentation(|packet| network.send_dimension_packet(packet))
+            {
                 Ok(queued) => queued,
                 Err(error) => {
                     record_transfer_send_error(fatal_error, error);

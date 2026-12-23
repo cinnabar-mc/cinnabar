@@ -564,19 +564,12 @@ impl WorldStream {
                 self.reset_far_terrain_dimension();
                 self.block_entity_visuals.clear();
                 self.biome_records = None;
-                self.authority.reset_dimension(sequence, change.dimension);
-                let resolved = self.authority.resolve_position(sequence, change.position);
+                let resolved = self.authority.commit_dimension_change(sequence, change);
                 self.local_player_chunk = None;
                 self.publisher
                     .reset_for_dimension(resolved.position.map(floor_to_i32));
                 self.last_retention_center = None;
                 self.last_retention_radius = None;
-                self.authority
-                    .push_committed_control(CommittedControlEvent::ChangeDimension {
-                        sequence,
-                        change,
-                        resolved,
-                    });
             }
             WorldEvent::DimensionChangeAck { .. } => {
                 // Native selects the session's local player by subclient and
@@ -590,22 +583,12 @@ impl WorldStream {
             }
             WorldEvent::Respawn(respawn) => {
                 let sequence = sequence.expect("sequenced respawns commit through submit");
-                let resolved = if respawn.ready_to_spawn() {
-                    self.authority.commit_local_respawn_ready(sequence);
-                    let resolved = self.authority.resolve_position(sequence, respawn.position);
+                let resolved = self.authority.commit_respawn(sequence, respawn);
+                if respawn.ready_to_spawn() {
                     self.local_player_chunk = None;
                     self.provisionally_rebase_for_local_teleport(resolved.position);
                     self.reevaluate_chunk_retention();
-                    resolved
-                } else {
-                    self.authority.resolved_server_position()
-                };
-                self.authority
-                    .push_committed_control(CommittedControlEvent::Respawn {
-                        sequence,
-                        respawn,
-                        resolved,
-                    });
+                }
             }
             WorldEvent::MovePlayer(movement) => {
                 let sequence = sequence.expect("sequenced MovePlayer commits through submit");

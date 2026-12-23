@@ -17,7 +17,6 @@ mod dimension;
 mod input_locks;
 mod local_retention;
 pub(crate) mod publication;
-mod respawn;
 pub(crate) use committed_ui::drain_committed_ui_before_authority;
 use committed_ui::refresh_player_list_cache_for_controls;
 pub(crate) use dimension::advance_dimension_transfer;
@@ -121,8 +120,8 @@ pub(crate) struct ClientWorld {
     /// One registry held at its ingress position until its digger queries are ready.
     pub(crate) pending_digger_registry: Option<super::network::digger_registry::PendingRegistry>,
     pub(crate) pending_surface_spawn: Option<[i32; 2]>,
-    pub(crate) dimension_transfer: dimension::DimensionTransfer,
-    pub(crate) respawn: respawn::RespawnLifecycle,
+    pub(crate) dimension_transfer: client_world::DimensionTransfer,
+    pub(crate) respawn: gameplay::respawn::RespawnLifecycle,
     pub(crate) transfer_notice: Option<TransferNotice>,
     pub(crate) network_decode_errors: u64,
     pub(crate) client_blob_cache_enabled: bool,
@@ -153,8 +152,8 @@ impl ClientWorld {
             digger_filters: Arc::default(),
             pending_digger_registry: None,
             pending_surface_spawn: None,
-            dimension_transfer: dimension::DimensionTransfer::default(),
-            respawn: respawn::RespawnLifecycle::default(),
+            dimension_transfer: Default::default(),
+            respawn: Default::default(),
             transfer_notice: None,
             network_decode_errors: 0,
             client_blob_cache_enabled: false,
@@ -546,7 +545,7 @@ pub(crate) fn reconcile_world_stream_before_physics(
             stream.local_player_runtime_id(),
             &mut movement,
             &mut local_physics,
-            item_use.as_deref_mut(),
+            item_use.as_deref_mut().map(|item_use| &mut **item_use),
         ) {
             continue;
         }

@@ -2,6 +2,23 @@ use super::*;
 use world::{SUB_CHUNK_SIDE, SubChunkKey};
 
 impl WorldAuthority {
+    /// Moves the session into `change`'s dimension and queues the control that moves the player.
+    /// The caller drops the old dimension's terrain.
+    pub fn commit_dimension_change(
+        &mut self,
+        sequence: u64,
+        change: ChangeDimensionEvent,
+    ) -> ResolvedServerPosition {
+        self.reset_dimension(sequence, change.dimension);
+        let resolved = self.resolve_position(sequence, change.position);
+        self.push_committed_control(CommittedControlEvent::ChangeDimension {
+            sequence,
+            change,
+            resolved,
+        });
+        resolved
+    }
+
     /// Returns where to probe destination terrain, or `None` for a non-finite position.
     /// Y outside the dimension's height becomes its loading Y; unknown heights keep the actual Y.
     #[must_use]
