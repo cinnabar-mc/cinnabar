@@ -151,7 +151,12 @@ filtering covers pending or failed FSR pipelines, which compile on first use.
 Menus, HUD and inventory previews retain native output pixels; the hand, world-space
 nametags, shader-pack targets and Enhanced world effects use the reduced world size. Screenshots retain native output dimensions.
 If native UI composition is unavailable, screen UI draws into the reduced view.
-The default is 75% on Android and 100% elsewhere. Launcher, partial and shared-output views stay native.
+Until the player chooses a value, the default follows the live window and `HardwareTier`: about 1080p
+of world pixels on Low, 1440p on Mid and native on High, between 50% and 100% (75% on Android).
+Existing installs keep their earlier 100% (75% on Android) until Render Resolution is changed or reset.
+The tier budgets, the 50% floor and upscaling cost still need frame-time and image checks on Low
+and Mid hardware, including fullscreen transitions and moves between displays.
+Launcher, partial and shared-output views stay native.
 Lost surfaces are recreated on the existing device after retained outputs are released.
 Repeated acquisition validation failures escalate from configuration to recreation.
 Zero-size and oversized windows suspend window rendering and resume at a valid size.

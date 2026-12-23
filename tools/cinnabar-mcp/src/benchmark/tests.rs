@@ -154,6 +154,24 @@ fn effective_radius_compares_numeric_values_across_wire_representations() {
 }
 
 #[test]
+fn disposable_profiles_pin_native_resolution_without_replacing_a_choice() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("config/settings.json");
+    let pinned = || {
+        run::pin_native_resolution(root.path()).unwrap();
+        files::read::<Value>(&path).unwrap()
+    };
+    assert_eq!(pinned(), json!({"values": {"render_resolution": 100}}));
+    let mut template = json!({"schema": 3, "values": {"render_distance": 12}});
+    std::fs::write(&path, template.to_string()).unwrap();
+    template["values"]["render_resolution"] = json!(100);
+    assert_eq!(pinned(), template);
+    template["values"]["render_resolution"] = json!(50);
+    std::fs::write(&path, template.to_string()).unwrap();
+    assert_eq!(pinned(), template);
+}
+
+#[test]
 fn memory_includes_descendants_without_charging_unrelated_processes() {
     assert_eq!(
         observe::family_rss("10 1 100\n11 10 200\n12 11 300\n13 1 999\n", 10).unwrap(),

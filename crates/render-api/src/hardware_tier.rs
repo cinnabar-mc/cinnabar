@@ -78,6 +78,16 @@ impl HardwareTier {
             },
         }
     }
+
+    /// World pixels to draw by default, or `None` for every output pixel.
+    #[must_use]
+    pub const fn world_pixel_budget(self) -> Option<u32> {
+        match self {
+            Self::Low => Some(1920 * 1080),
+            Self::Mid => Some(2560 * 1440),
+            Self::High => None,
+        }
+    }
 }
 
 /// The advertised size of a graphics card. Drivers report slightly less than it, or up to

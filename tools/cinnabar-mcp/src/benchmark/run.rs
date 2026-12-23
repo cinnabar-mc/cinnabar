@@ -107,6 +107,7 @@ pub(super) fn run_once(
     let user = scratch.path().join("user");
     let scene_hash = files::copy_tree(&plan.frozen_world, &world)?;
     let cache_hash = files::copy_tree(&plan.user_template, &user)?;
+    pin_native_resolution(&user)?;
     let binary_hash = files::hash_file(&plan.binary)?;
     let server_hash = files::hash_file(&plan.server_binary)?;
     let hardware = observe::hardware()?;
@@ -249,6 +250,28 @@ pub(super) fn run_once(
         reduced,
         json!({"binary": binary_hash, "server": server_hash, "scene": scene_hash, "cache": cache_hash}),
     )
+}
+
+/// Saves native world resolution in a copied user root that has no choice, since the client would
+/// otherwise pick one for the hardware and [`validate_effective`] would reject it.
+pub(super) fn pin_native_resolution(user: &Path) -> Result<(), String> {
+    let path = user.join("config/settings.json");
+    let mut settings: Value = if path.exists() {
+        files::read(&path)?
+    } else {
+        json!({})
+    };
+    settings
+        .as_object_mut()
+        .ok_or("template settings must be a JSON object")?
+        .entry("values")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or("template setting values must be a JSON object")?
+        .entry("render_resolution")
+        .or_insert(json!(100));
+    std::fs::create_dir_all(user.join("config")).map_err(|e| e.to_string())?;
+    std::fs::write(&path, settings.to_string()).map_err(|e| e.to_string())
 }
 
 /// Polls read-only observations against a monotonic benchmark deadline.
