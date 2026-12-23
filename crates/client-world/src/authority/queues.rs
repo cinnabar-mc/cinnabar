@@ -56,6 +56,7 @@ impl WorldAuthority {
             .saturating_add(self.actors.synchronized_audio_count())
             .saturating_add(self.committed_camera.len())
             .saturating_add(self.committed_primitive_shapes.len())
+            .saturating_add(self.committed_item_cooldowns.len())
     }
 
     /// Returns undelivered controls to the front without changing their order.
@@ -105,6 +106,10 @@ impl WorldAuthority {
     /// Removes the next shape packet without allocating a per-frame collection.
     pub fn pop_primitive_shapes(&mut self) -> Option<PrimitiveShapesEvent> {
         self.committed_primitive_shapes.pop_front()
+    }
+    /// Removes the next server-started item cooldown.
+    pub fn pop_item_cooldown(&mut self) -> Option<protocol::ItemCooldownEvent> {
+        self.committed_item_cooldowns.pop_front()
     }
 
     /// Drains committed camera events in their original order.

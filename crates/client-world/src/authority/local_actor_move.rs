@@ -57,11 +57,21 @@ impl WorldAuthority {
             }
         }
         let position = self.retain_local_actor_position(sequence, updates);
+        for (aim, update) in self
+            .local_actor_aim
+            .iter_mut()
+            .zip([movement.yaw, movement.pitch])
+        {
+            if let Some(value) = update.filter(|value| value.is_finite()) {
+                *aim = value;
+            }
+        }
         if movement.controls_local_actor() {
             let resolved = self.resolve_position(sequence, position);
             self.push_committed_control(CommittedControlEvent::LocalActorMove {
                 sequence,
                 movement,
+                aim: self.local_actor_aim,
                 resolved,
             });
         }

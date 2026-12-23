@@ -140,6 +140,10 @@ impl WorldAuthority {
                 assert!(self.committed_primitive_shapes.len() < MAX_ADMITTED_WORLD_EVENTS);
                 self.committed_primitive_shapes.push_back(event);
             }
+            WorldEvent::ItemCooldown(event) => {
+                assert!(self.committed_item_cooldowns.len() < MAX_ADMITTED_WORLD_EVENTS);
+                self.committed_item_cooldowns.push_back(event);
+            }
             WorldEvent::Camera(protocol::CameraEvent::InputLocks(locks)) => {
                 let sequence = sequence.expect("input locks commit through submit");
                 self.push_committed_control(CommittedControlEvent::ClientInputLocks {

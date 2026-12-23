@@ -17,6 +17,9 @@ mod custom_shapes;
 #[path = "tests/admission.rs"]
 mod admission;
 
+#[path = "tests/one_way.rs"]
+mod one_way;
+
 #[path = "tests/palette_path.rs"]
 mod palette_path;
 

@@ -13,11 +13,15 @@ fn a_push_carries_the_trailing_face_to_the_cube_s_leading_face() {
     let east = PistonPush {
         cube: cube([4.5, 4.0, 4.0]),
         direction: [1, 0, 0],
+        carry: None,
+        bounces: false,
     };
     assert_eq!(east.delta(mover), Some(Vec3::new(0.5, 0.0, 0.0)));
     let down = PistonPush {
         cube: cube([5.0, 5.5, 4.0]),
         direction: [0, -1, 0],
+        carry: None,
+        bounces: false,
     };
     assert_eq!(down.delta(mover), Some(Vec3::new(0.0, -0.25, 0.0)));
 }
@@ -28,6 +32,8 @@ fn a_cube_that_only_touches_the_mover_pushes_nothing() {
     let push = PistonPush {
         cube: cube([4.0, 4.0, 4.0]),
         direction: [1, 0, 0],
+        carry: None,
+        bounces: false,
     };
     assert_eq!(push.delta(mover), None);
 }

@@ -114,6 +114,14 @@ fn server_combination_flight_uses_the_crawling_body() {
     };
     tick(&mut physics, &mut ticker, context);
     physics.apply_server_movement_flags(0, flags(|flags| flags.crawling = Some(true)));
+    // The body changes shape after its next move, here beneath a roof that keeps it crawling.
+    let roof = LowRoof(physics.state().unwrap().position.y + 1.0);
+    physics.advance_with_context(
+        simulation_clock::TICK_DURATION,
+        MovementInput::default(),
+        context,
+        &roof,
+    );
     let before = physics.state().unwrap().position;
     let eye_before =
         physics.render_eye_position().unwrap()[1] - physics.render_feet_position().unwrap()[1];
@@ -189,5 +197,25 @@ impl sim::CollisionWorld for LowRoof {
             sim::Vec3::new(-8.0, self.0, -8.0),
             sim::Vec3::new(8.0, self.0 + 1.0, 8.0),
         )]))
+    }
+}
+
+#[test]
+fn a_server_sneak_in_flight_stops_once() {
+    let (mut physics, mut ticker) = airborne();
+    let context = PhysicsSampleContext {
+        mode_intent: super::super::super::ModeIntent {
+            can_fly: true,
+            flight: client_world::game_mode_capabilities::FlightAuthority::Mutable(true),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    tick(&mut physics, &mut ticker, context);
+    physics.apply_server_movement_flags(0, flags(|flags| flags.sneaking = Some(true)));
+    for _ in 0..3 {
+        tick(&mut physics, &mut ticker, context);
+        assert_eq!(count(&ticker, PlayerInputFlags::STOP_SNEAKING), 1);
+        assert_eq!(count(&ticker, PlayerInputFlags::START_SNEAKING), 0);
     }
 }

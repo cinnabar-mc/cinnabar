@@ -6,7 +6,6 @@ use std::sync::OnceLock;
 pub struct MovementDiagnostics {
     pub movement_trace: &'static str,
     pub teleport_ack: &'static str,
-    pub anchor_probe: &'static str,
 }
 
 static DIAGNOSTICS: OnceLock<MovementDiagnostics> = OnceLock::new();

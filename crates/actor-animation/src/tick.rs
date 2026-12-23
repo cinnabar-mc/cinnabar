@@ -183,7 +183,7 @@ pub(super) fn advance_motion(
             .horse
             .advance(query::actor_flag(actor, ActorFlag::Standing.wire_value()));
     }
-    super::shulker::advance_peek(&mut motion.shulker_peek, actor);
+    super::shulker::advance_shulker_peek(&mut motion.shulker_peek, actor);
     // Arrow orientation is entirely in animation.arrow.move's body bone, and a shulker's
     // attach face orients its model, so both keep a zero body yaw while
     // query.target_y_rotation still reads the actor's rotation.

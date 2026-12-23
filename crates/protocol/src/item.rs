@@ -45,7 +45,9 @@ mod registry_properties;
 mod user_data;
 
 pub use armor_trim::{CustomArmorTrim, TRIMMABLE_ARMORS_TAG};
-pub use attack::{ItemAttackCooldown, ItemAttackTiming, KineticWeaponTiming};
+pub use attack::{
+    ItemAttackCooldown, ItemAttackTiming, ItemCooldownEvent, KineticWeaponTiming, cooldown_category,
+};
 pub use banner::{item_banner_patterns, item_banner_type};
 pub use components::{FoodProperties, ItemComponents, ItemUseCooldown};
 use contents::item_contents;

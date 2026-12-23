@@ -7,8 +7,16 @@ use crate::{
 use bevy::prelude::*;
 use client_state::ClientFrameSet;
 
-/// Admits attacks before their frame's movement, then drains inputs before item uses.
+/// Admits attacks and finished breaks before their frame's movement, then drains inputs before
+/// item uses.
 pub(crate) fn configure(app: &mut App) {
+    app.add_systems(
+        Update,
+        crate::melee::held_break::predict_held_break
+            .run_if(resource_exists::<client_interaction::movement::PhysicsCollisionRegistries>)
+            .after(crate::block_use::produce_block_use)
+            .before(ClientFrameSet::Physics),
+    );
     app.add_systems(
         Update,
         crate::melee::complete_melee_actor_frame

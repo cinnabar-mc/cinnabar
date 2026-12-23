@@ -1,4 +1,4 @@
-//! Bedrock's movement interpolation of a Normal-mode `MovePlayer` for the local player.
+//! Bedrock's movement interpolation of server moves for the local player.
 
 use super::*;
 
@@ -43,41 +43,100 @@ impl NetworkHeight {
     }
 }
 
-/// One in-flight ease toward a Normal-mode `MovePlayer` target, in network-position space.
+/// A position to ease to, in network-position space, and the steps left to reach it.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct MovementLerp {
+struct PositionEase {
     target: [f32; 3],
     remaining: u32,
+}
+
+/// An aim to ease to, which counts its own steps.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct RotationEase {
+    target: [f32; 2],
+    remaining: u32,
+}
+
+/// A target waiting for an ease that must complete first.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct QueuedEase {
+    position: PositionEase,
     rotation: Option<[f32; 2]>,
 }
 
+/// One in-flight ease toward a server move.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct MovementLerp {
+    position: PositionEase,
+    /// Holds later unforced targets in `queued` until this position is reached.
+    must_complete: bool,
+    queued: Option<QueuedEase>,
+    rotation: Option<RotationEase>,
+}
+
 impl MovementLerp {
-    /// Advances the physical aim with the position's remaining-step counter.
+    /// Whether a frame retains this ease for replay. Bedrock retains one only while a full
+    /// default duration remains; replayed frames without one continue the live ease.
+    pub(super) fn is_retained(&self) -> bool {
+        self.position.remaining >= client_world::ACTOR_INTERPOLATION_TICKS
+    }
+
+    /// Advances the physical aim one step.
     pub(super) fn step_rotation(self, current: [f32; 2]) -> Option<[f32; 2]> {
-        let target = self.rotation?;
+        let RotationEase { target, remaining } = self.rotation?;
         Some(std::array::from_fn(|axis| {
-            let next = if self.remaining > 1 {
+            let next = if remaining > 1 {
                 current[axis]
-                    + crate::movement::wire_yaw(target[axis] - current[axis])
-                        * (1.0 / self.remaining as f32)
+                    + sim::wrap_degrees(target[axis] - current[axis]) * (1.0 / remaining as f32)
             } else {
                 target[axis]
             };
-            crate::movement::wire_yaw(next)
+            sim::wrap_degrees(next)
         }))
     }
 
     /// Runs one interpolation step at the start of a tick, before travel, and returns the
     /// ease still in flight afterwards.
     ///
-    /// As in Bedrock, every step clears velocity and closes `1/remaining` of the gap in the
-    /// packet's float precision; the last step lands exactly on the target.
+    /// As in Bedrock, every position step clears velocity and closes `1/remaining` of the gap
+    /// in the packet's float precision; the last step lands exactly on the target.
     pub(super) fn step(
         self,
         state: &mut PlayerState,
         height: &mut Option<NetworkHeight>,
     ) -> Option<Self> {
-        state.velocity = Vec3::ZERO;
+        let mut next = self;
+        if self.position.remaining > 0 {
+            state.velocity = Vec3::ZERO;
+            self.position.step(state, height);
+            next.position.remaining -= 1;
+        }
+        next.rotation = self.rotation.and_then(|rotation| {
+            let remaining = rotation.remaining.saturating_sub(1);
+            (remaining > 0).then_some(RotationEase {
+                remaining,
+                ..rotation
+            })
+        });
+        if next.position.remaining > 0 {
+            // Waiting shortens a queued ease, though never below one step.
+            if let Some(QueuedEase { position, .. }) = &mut next.queued {
+                position.remaining = position.remaining.max(2) - 1;
+            }
+        } else if let Some(QueuedEase { position, rotation }) = next.queued.take() {
+            next.position = position;
+            next.must_complete = false;
+            next.rotation = rotation.map(|target| RotationEase {
+                target,
+                remaining: position.remaining,
+            });
+        }
+        (next.position.remaining > 0 || next.rotation.is_some()).then_some(next)
+    }
+}
+
+impl PositionEase {
+    fn step(self, state: &mut PlayerState, height: &mut Option<NetworkHeight>) {
         let position = if self.remaining > 1 {
             let fraction = 1.0 / self.remaining as f32;
             let axis = |current: f32, target: f32| current + (target - current) * fraction;
@@ -99,8 +158,6 @@ impl MovementLerp {
             f64::from(position[2]),
         ));
         *height = Some(next_height);
-        let remaining = self.remaining.saturating_sub(1);
-        (remaining > 0).then_some(Self { remaining, ..self })
     }
 }
 
@@ -119,7 +176,13 @@ impl LocalPhysicsController {
         if rotation.into_iter().all(f32::is_finite)
             && let Some(lerp) = self.movement_lerp.as_mut()
         {
-            lerp.rotation = Some(rotation);
+            if let Some(queued) = &mut lerp.queued {
+                queued.rotation = Some(rotation);
+            }
+            lerp.rotation = Some(RotationEase {
+                target: rotation,
+                remaining: client_world::ACTOR_INTERPOLATION_TICKS,
+            });
         }
     }
 
@@ -128,16 +191,19 @@ impl LocalPhysicsController {
         self.eased_rotation.take()
     }
 
-    /// Starts easing toward a Normal-mode `MovePlayer` target over Bedrock's interpolation
-    /// steps instead of rewinding or snapping, adopting the packet's ground flag at once.
+    /// Starts easing toward a server move instead of rewinding or snapping, adopting the
+    /// packet's ground flag at once.
     ///
-    /// A newer target replaces one in flight. Returns `false` and changes nothing without
-    /// local state, for a non-finite target, or when the target's terrain is not resident,
-    /// which Bedrock places directly instead of easing.
+    /// `interpolation` may lengthen Bedrock's default duration but never shorten it. A newer
+    /// target replaces one in flight, or waits for it when only the older one must complete.
+    /// Returns `false` and changes nothing without local state, for a non-finite target, or
+    /// when the target's terrain is not resident, which Bedrock places directly instead of
+    /// easing.
     pub fn start_server_movement_lerp(
         &mut self,
         network_position: [f32; 3],
         on_ground: bool,
+        interpolation: protocol::ActorInterpolation,
         world: &impl CollisionWorld,
     ) -> bool {
         if !network_position.into_iter().all(f32::is_finite) {
@@ -155,11 +221,32 @@ impl LocalPhysicsController {
             return false;
         }
         self.apply_server_ground(on_ground);
-        self.movement_lerp = Some(MovementLerp {
+        let position = PositionEase {
             target: network_position,
-            remaining: client_world::ACTOR_INTERPOLATION_TICKS,
-            rotation: None,
-        });
+            remaining: u32::try_from(interpolation.ticks)
+                .unwrap_or(u32::MAX)
+                .max(client_world::ACTOR_INTERPOLATION_TICKS),
+        };
+        match &mut self.movement_lerp {
+            Some(active)
+                if active.must_complete
+                    && active.position.remaining > 0
+                    && !interpolation.force_completion =>
+            {
+                active.queued = Some(QueuedEase {
+                    position,
+                    rotation: None,
+                });
+            }
+            lerp => {
+                *lerp = Some(MovementLerp {
+                    position,
+                    must_complete: interpolation.force_completion,
+                    queued: None,
+                    rotation: None,
+                });
+            }
+        }
         true
     }
 }

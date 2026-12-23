@@ -68,6 +68,7 @@ impl LocalPhysicsController {
         }
         movement_speed.adopt_server_sprinting(Some(self.modes.sprinting()));
         let sneak_request = input.sneaking;
+        input.sneak_control = Some(sneak_request);
         input.descent_request = Some(input_requests::descent_request(
             context.input_mode,
             sneak_request,
@@ -87,7 +88,18 @@ impl LocalPhysicsController {
         let item_use_modifier = input.item_use_movement_modifier;
         let mut rotation = [input.yaw_degrees as f32, context.pitch];
         let mut rotation_changed = false;
+        let retained_ticks = self
+            .history_capacity
+            .max(1 + usize::from(self.current_correction.is_some()));
+        self.history.set_capacity(retained_ticks);
         for tick_index in 0..allowed {
+            // A vent boosts the bodies in its plume before they move.
+            if state.in_geyser_plume(&input, world) {
+                self.boosts.predict_geyser(state.tick + 1);
+                if let Some(oldest) = self.history.oldest_tick() {
+                    self.boosts.forget_before(oldest + 1);
+                }
+            }
             let fall_distance_override = self
                 .history
                 .state_at(state.tick)
@@ -154,14 +166,23 @@ impl LocalPhysicsController {
             input.liquid_flow_enabled = Some(self.modes.mode() != sim::MovementMode::Flying);
             let mut forced_sneak = false;
             let mut start_sprinting = false;
+            let mut refused_sprint = false;
             let mut flight_request = None;
             let mut before_flight_action = None;
             let mut mode_error = None;
             let previous_modes = self.modes;
-            let [move_sideways, move_forward] = self
-                .modes
-                .intent_vector(input, self.last_environment.in_water);
-            let mut observed = ModeObservation {
+            input.pose_speed_factor = Some(
+                self.modes
+                    .pose_speed_factor(sneak_request, self.last_environment.in_water),
+            );
+            let [move_sideways, move_forward] = input
+                .processed_controls()
+                .move_vector
+                .map(|axis| axis as f32);
+            input.struck_mobs = state
+                .spin_reach(&input)
+                .map_or(0, |reach| world.mobs_within(reach));
+            let observed = ModeObservation {
                 feet: state.position,
                 on_ground: state.on_ground,
                 in_water: self.last_environment.in_water,
@@ -178,25 +199,18 @@ impl LocalPhysicsController {
                 liquid_attach_height: self.eye_offset.height(1.0),
                 liquid_contact_height: input.liquid_contact_height,
                 jump_edge: self.jump_edge_pending,
-                jump_down: context.input.jump.held || self.jump_pulse_pending,
-                spinning: state.spin_attack_ticks.is_some(),
+                jump_down: context.input.jump_down() || self.jump_pulse_pending,
+                spinning: state.spins_through(&input),
             };
-            self.anchor_state.prepare_tick(
-                world,
-                self.modes,
-                context.mode_intent,
-                &mut observed,
-                state,
-                input,
-            );
-            state.position = observed.feet;
             match self.modes.select(context.mode_intent, observed, world) {
                 Ok(choice) => {
                     input.mode = choice.mode;
+                    input.travel_mode = choice.travel_mode;
                     input.sprinting = choice.sprinting;
                     start_sprinting = choice.start_sprinting;
+                    refused_sprint = choice.refused_sprint;
                     input.glide_ascent = choice.glide_ascent;
-                    input.sneaking = sneak_request || choice.forced_sneak;
+                    input.sneaking = choice.sneaking;
                     forced_sneak = choice.forced_sneak;
                     flight_request = choice.flight_request;
                     if flight_request.is_some() {
@@ -208,12 +222,14 @@ impl LocalPhysicsController {
                     // Missing terrain cannot turn an authoritative freeze into a blocked tick.
                     self.modes = previous_modes;
                     input.mode = self.modes.mode();
+                    input.travel_mode = None;
                     input.glide_ascent = false;
                     input.sneaking = sneak_request;
                 }
                 Err(error) => mode_error = Some(error),
             }
             input.horizontal_pose = self.modes.pose_flags().horizontal();
+            input.swim_flag = self.modes.pose_flags().swimming;
             input.swim_pose_active = Some(self.modes.pose_flags().swim_pose());
             if input.mode == sim::MovementMode::Riding {
                 input.sneaking = false;
@@ -226,6 +242,7 @@ impl LocalPhysicsController {
                     &mut self.vehicle,
                     state,
                     &input,
+                    context.input.forward_down(),
                     &mut context.mode_intent,
                     world,
                     &mut mode_error,
@@ -234,18 +251,6 @@ impl LocalPhysicsController {
                 self.vehicle.reset();
                 None
             };
-            // Interpolation already cleared this tick's velocity. Retain stamped impulses
-            // for replay, where they enter before that same interpolation step.
-            if movement_lerp.is_none() {
-                let next_tick = state.tick.saturating_add(1);
-                for overlay in self
-                    .server_motions
-                    .iter()
-                    .filter(|overlay| overlay.tick == next_tick)
-                {
-                    state.velocity = overlay.velocity;
-                }
-            }
             let before = riding::before_seat(state.position, seated, self.vehicle.continued());
             // The liquid probe uses the prior tick's pose-adjusted eye anchor.
             // Retain the height with this input so correction replay samples
@@ -260,30 +265,9 @@ impl LocalPhysicsController {
                 Some(error) => Err(sim::PredictionError::Simulation(SimulationError::World(
                     error,
                 ))),
-                None => {
-                    let predicted =
-                        self.history
-                            .predict_with_controls(state, input, &self.simulator, world);
-                    if matches!(
-                        predicted,
-                        Err(sim::PredictionError::Simulation(SimulationError::World(
-                            sim::WorldQueryError::QueryExtentExceeded
-                        )))
-                    ) && let Some(launch) = input.riptide.take()
-                    {
-                        // Failed ticks commit nothing. Retire the release and retry ordinary
-                        // movement when its impulse plus existing motion cannot fit the query.
-                        self.riptide_pending = None;
-                        super::super::diagnostics::note_skipped_authority(
-                            "riptide",
-                            f64::from(launch.level()),
-                        );
-                        self.history
-                            .predict_with_controls(state, input, &self.simulator, world)
-                    } else {
-                        predicted
-                    }
-                }
+                None => self
+                    .history
+                    .predict_with_controls(state, input, &self.simulator, world),
             };
             match predicted {
                 Ok(output) => {
@@ -301,12 +285,11 @@ impl LocalPhysicsController {
                     let launched = input.riptide.is_some()
                         && input.mode != sim::MovementMode::Riding
                         && !input.spectator;
-                    let spun = flags.pose_entry.spinning() || launched;
-                    server_flags::note_spin_end(&mut self.server_flags, spun, launched, state);
+                    server_flags::note_spin_end(&mut self.server_flags, launched, state);
                     let previous = self.live_climber;
                     let climber = ClimberFlags::after_tick(&input, &result.environment, previous);
                     self.live_climber = climber;
-                    while self.controller_history.len() >= self.history_capacity {
+                    while self.controller_history.len() >= retained_ticks {
                         self.controller_history.pop_front();
                     }
                     flags.climber_write = self.pending_climber.consume_live();
@@ -314,11 +297,11 @@ impl LocalPhysicsController {
                         tick: state.tick,
                         speed: movement_speed,
                         start_sprinting,
+                        refused_sprint,
                         speed_updates: std::mem::take(&mut speed_updates),
                         sync_state: Default::default(),
                         sync_server: std::mem::take(&mut self.sync_pending),
                         position_before_tick: before,
-                        anchor_state: self.anchor_state,
                         entry_velocity,
                         fall_distance_override,
                         eye_offset: self.eye_offset,
@@ -326,6 +309,7 @@ impl LocalPhysicsController {
                         jump_edge: self.jump_edge_pending,
                         jump_down: observed.jump_down,
                         requested_sneak: sneak_request,
+                        sneak_down: context.input.sneak_down,
                         requested_sprint: sprint_request,
                         sprint_down: context.input.sprint_down,
                         server_sprinting: tick_input.server_sprinting,
@@ -342,7 +326,8 @@ impl LocalPhysicsController {
                         ride_delta: seated.map(|seated| seated.delta),
                         actor_position: self.actor_position_pending.take(),
                         server_ground: self.server_ground_pending.take(),
-                        movement_lerp,
+                        movement_lerp: movement_lerp
+                            .filter(movement_lerp::MovementLerp::is_retained),
                         network_height: self.network_height,
                         input,
                         modes: self.modes,
@@ -375,9 +360,10 @@ impl LocalPhysicsController {
                         && input.mode != sim::MovementMode::Riding
                         && !input.spectator;
                     processed.ride = context.mode_intent.ride;
-                    processed.vehicle = self.vehicle.commit(state.tick);
+                    processed.vehicle = self.vehicle.commit(state.tick, self.history_capacity);
                     processed.forced_sneak = forced_sneak;
                     processed.flight_request = flight_request;
+                    processed.refused_sprint = refused_sprint;
                     if input.immobile || input.mode == sim::MovementMode::Riding {
                         // Frozen travel and mount-owned jumping cannot continue a local jump arc.
                         processed.jump_initiated = false;
@@ -429,7 +415,7 @@ impl LocalPhysicsController {
                     if let (Some(seated), Some(sample)) = (seated, frame.samples.last_mut()) {
                         sample.movement = seated.delta;
                     }
-                    while self.sample_history.len() >= self.history_capacity {
+                    while self.sample_history.len() >= retained_ticks {
                         self.sample_history.pop_front();
                     }
                     self.sample_history.push_back(

@@ -20,7 +20,7 @@ pub(crate) fn send_movement_prediction_sync(
     gameplay::movement::send_movement_prediction_sync(
         &mut physics,
         &client_interaction::movement::world_view::GameplayWorldView(stream),
-        player_runtime.facts.air_drag_modifier(),
+        player_runtime.facts.movement_modifiers().air_drag,
         movement_speed.reported_current(),
         Some(using_item),
         |packet| network.send_movement_packet(packet).is_ok(),

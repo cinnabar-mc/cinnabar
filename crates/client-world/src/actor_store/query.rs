@@ -258,6 +258,10 @@ impl ActorStore {
         self.items.identifier_for_network_id(network_id)
     }
 
+    pub(crate) fn item_network_id(&self, identifier: &str) -> Option<i32> {
+        self.items.network_id_for_identifier(identifier)
+    }
+
     /// Reads protection resolved for this numeric item registry entry.
     pub(crate) fn item_armour(&self, network_id: i32) -> assets::item::armour::ItemArmour {
         self.items.item_armour(network_id)
@@ -286,6 +290,9 @@ impl ActorStore {
     /// Returns numerical use admission shared by gameplay, presentation and audio.
     pub(crate) fn item_use_profile(&self, network_id: i32) -> crate::EffectiveItemUse {
         self.items.item_use_profile(network_id)
+    }
+    pub(crate) fn use_cooldown_category(&self, name: &str) -> Option<crate::UseCooldownCategory> {
+        self.items.use_cooldown_category(name)
     }
     /// Retrieves the item's effective attack facts without guessing from its name.
     pub(crate) fn item_attack_timing(

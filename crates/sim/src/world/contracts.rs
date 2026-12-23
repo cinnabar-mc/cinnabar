@@ -1,7 +1,7 @@
 //! Collision query contract shared by live palettes and synthetic worlds.
 
 use super::{
-    Aabb, BlockPhysicsFacts, BlockPhysicsFlags, BlockPhysicsSample, CollisionQuery,
+    Aabb, ActorMover, BlockPhysicsFacts, BlockPhysicsFlags, BlockPhysicsSample, CollisionQuery,
     CollisionRegistryIdentity, CollisionSnapshot, DEFAULT_SURFACE_FRICTION, LenientCollisionBoxes,
     LenientSkipCounts, PistonPush, ProvenancedCollider, SurfaceResponse, Vec3, WorldQueryError,
 };
@@ -33,6 +33,11 @@ pub trait CollisionWorld {
         Ok(None)
     }
 
+    /// Whether the block pushes no body out of its own cell. Unknown ids are not one-way.
+    fn is_one_way(&self, _runtime_id: u64) -> bool {
+        false
+    }
+
     /// Retains the world read by this tick when the adapter supports historical replay.
     fn snapshot(&self) -> Option<CollisionSnapshot> {
         None
@@ -42,14 +47,29 @@ pub trait CollisionWorld {
     /// at that tick's progress. Worlds without tick-dependent geometry ignore it.
     fn begin_tick(&self, _tick: u64) {}
 
-    /// Piston arms that move on the update of client simulation tick `tick` and whose push
-    /// cube may overlap `query`. Worlds without piston actors push nothing.
+    /// Holds every block a piston moves at the progress the shown tick reached, dropping where
+    /// the tick started, until [`Self::begin_tick`]. Pistons move actors in this state.
+    fn settle_pistons(&self) {}
+
+    /// Piston arms and the blocks they move that advance on the update of client simulation
+    /// tick `tick` and may meet `query`. Worlds without piston actors push nothing.
     fn piston_pushes(
         &self,
         _query: Aabb,
         _tick: u64,
     ) -> Result<Option<CollisionQuery<Vec<PistonPush>>>, WorldQueryError> {
         Ok(None)
+    }
+
+    /// Deepest overlap, per axis in blocks, that the solid actors around `body` let a
+    /// `mover` be ejected from. Zero without any, which leaves its own limit in force.
+    fn actor_ejection_limit(&self, _mover: ActorMover, _body: Aabb) -> [f32; 3] {
+        [0.0; 3]
+    }
+
+    /// Mobs other than the player whose box meets `region`.
+    fn mobs_within(&self, _region: Aabb) -> u32 {
+        0
     }
 
     fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError>;
@@ -164,6 +184,14 @@ pub trait CollisionWorld {
                 powder_snow: Vec::new(),
             },
         })
+    }
+
+    /// Colliders for a boat's move. The solid actors among them may differ from a player's.
+    fn collision_boxes_for_boat(
+        &self,
+        query: Aabb,
+    ) -> Result<CollisionQuery<Vec<ProvenancedCollider>>, WorldQueryError> {
+        self.collision_boxes_with_provenance(query)
     }
 
     /// Visits material facts from the primary layer upward, without retaining an identity.
