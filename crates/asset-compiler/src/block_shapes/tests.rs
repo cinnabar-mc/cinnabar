@@ -477,6 +477,85 @@ fn pane_clipping_keeps_the_centre_extent_for_one_sided_connections() {
 }
 
 #[test]
+fn bubble_columns_let_the_water_in_their_extra_layer_flow() {
+    let record = record("minecraft:bubble_column");
+    let seed = fixture().1.by_sequential_id(record.sequential_id).unwrap();
+    let flow = compile(record, seed).shapes.unwrap().flow.unwrap();
+    assert_eq!(flow.liquid_depth, None);
+    assert!(!flow.blocks_motion && !flow.is_solid);
+    assert_eq!((flow.blocked_faces, flow.allowed_faces), (0, 0x3f));
+}
+
+/// Compiles the flow facts of every state of a block, with its state string.
+fn flows(name: &str) -> Vec<(&'static str, assets::block_shapes::CompiledFlow)> {
+    let (records, seed) = fixture();
+    records
+        .iter()
+        .filter(|record| record.name.as_ref() == name)
+        .map(|record| {
+            let input = seed.by_sequential_id(record.sequential_id).unwrap();
+            let flow = compile(record, input).shapes.unwrap().flow;
+            (record.canonical_state.as_ref(), flow.unwrap())
+        })
+        .collect()
+}
+
+#[test]
+fn every_known_block_has_flow_facts() {
+    let (records, seed) = fixture();
+    let missing: Vec<_> = records
+        .iter()
+        .filter(|record| record.name.as_ref() != assets::facts::block::RESERVED_BLOCK_NAME)
+        .filter(|record| {
+            let input = seed.by_sequential_id(record.sequential_id).unwrap();
+            compile(record, input).shapes.unwrap().flow.is_none()
+        })
+        .map(|record| record.name.as_ref())
+        .collect();
+    assert!(missing.is_empty(), "{missing:?}");
+}
+
+#[test]
+fn flow_materials_do_not_follow_collision_boxes() {
+    for (name, blocks_motion, is_solid) in [
+        ("minecraft:short_grass", false, false),
+        ("minecraft:white_carpet", false, false),
+        ("minecraft:wall_sign", true, true),
+        ("minecraft:campfire", false, true),
+        ("minecraft:powder_snow", true, false),
+        ("minecraft:chest", true, true),
+    ] {
+        for (state, flow) in flows(name) {
+            assert_eq!(
+                (flow.blocks_motion, flow.is_solid),
+                (blocks_motion, is_solid),
+                "{name} {state}"
+            );
+        }
+    }
+}
+
+/// Vanilla treats a shelf's cardinal index as a face index, so only two of its
+/// directions close a side and neither closes its back.
+#[test]
+fn shelves_close_the_face_vanilla_derives_from_their_cardinal_index() {
+    for (state, flow) in flows("minecraft:oak_shelf") {
+        let closed = 0x3f & !flow.allowed_faces;
+        let expected = if state.contains("south") {
+            1 << 1
+        } else if state.contains("west") {
+            1 << 0
+        } else if state.contains("north") {
+            1 << 3
+        } else {
+            1 << 2
+        };
+        assert_eq!(closed, expected, "{state}");
+        assert!(!flow.stairs);
+    }
+}
+
+#[test]
 fn vine_property_and_scaffold_full_top_are_distinct_facts() {
     for (name, vine, scaffold) in [
         ("oak_leaves", true, false),

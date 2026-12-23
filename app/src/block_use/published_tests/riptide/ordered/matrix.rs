@@ -178,8 +178,11 @@ fn ordered_input_boundary_matrix_keeps_every_later_edge_behind_the_prefix() {
                 Edge::Press | Edge::Attack | Edge::Release | Edge::ConsumedRelease | Edge::Mining
             ) {
                 // A charging trident ignores pressed and held Attack, so attack and mining edges
-                // follow an ended use.
+                // follow an ended use and the action delay it leaves.
                 world.resource_mut::<ItemUseRuntime>().cancel_for_respawn();
+                world
+                    .resource_mut::<Time<Real>>()
+                    .advance_by(simulation_clock::TICK_DURATION * 4);
             }
             if matches!(edge, Edge::Use) {
                 world.resource_mut::<ItemUseRuntime>().cancel_for_respawn();

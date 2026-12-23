@@ -24,6 +24,15 @@ impl FrozenBlockObservation {
     pub fn hit_distance(&self) -> f64 {
         crate::melee::block_pick_distance(self.ray.origin, self.target.hit_world)
     }
+
+    /// Whether the observed block stays targeted from the camera actor's ticked `position`.
+    pub fn in_pick_range(&self, position: [f32; 3], reach: f64) -> bool {
+        if self.ray.freeform {
+            pick_point_in_range(self.target.hit_world, position, reach)
+        } else {
+            block_pick_in_range(self.target.position, position, reach)
+        }
+    }
 }
 
 /// Whether a pick's `point` lies within `reach` of `position`, the camera actor's ticked
@@ -34,8 +43,9 @@ pub fn pick_point_in_range(point: [f32; 3], position: [f32; 3], reach: f64) -> b
     reach * reach >= z * z + y * y + x * x
 }
 
-/// Whether a picked block stays targeted. Vanilla measures to the block's centre, not to
-/// the ray's intercept, so a hit inside the clipped ray can still be dropped.
+/// Whether a block picked by the crosshair stays targeted. Vanilla measures to the block's
+/// centre, not to the ray's intercept, so a hit inside the clipped ray can still be dropped.
+/// Only a finger's pick is measured to its intercept.
 pub fn block_pick_in_range(block: [i32; 3], position: [f32; 3], reach: f64) -> bool {
     pick_point_in_range(block.map(|axis| axis as f32 + 0.5), position, reach)
 }
@@ -61,6 +71,7 @@ impl FrozenBlockObservation {
             ray: FrozenMiningRay {
                 origin: [0.5, 65.62, 0.5],
                 direction: [0.0, -1.0, 0.0],
+                freeform: false,
                 movement_world_identity: identity.clone(),
                 world_identity: identity.clone(),
             },

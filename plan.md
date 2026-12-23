@@ -311,9 +311,13 @@ acceptance remain incomplete; see the [backend contract](crates/render/src/frame
   back down once; whether the vanilla client draws the same correction is unverified. The
   client tick order of arm
   updates against the player's move, pushes while immobile or riding, chunk-resend actor
-  lifetime, camera collision against arms, and collision and pushes of blocks a piston moves
-  are unverified. Blocks a piston pushes (`MovingBlock`
-  rendering) are incomplete. The body's up and down faces keep their own UV table, not yet
+  lifetime and camera collision against arms are unverified. Blocks a piston moves
+  (`MovingBlock`) collide in the whole cells their last step crossed, carry a player standing
+  on them sideways, push the ones they overlap, and slime reverses the player's fall; none of
+  it is compared against a recording. A carried block collides as one box around its own
+  shapes, which is provisional for blocks whose native box differs. Incomplete: a push of more
+  than half a block plus half the player's height, which native starts with a teleport when the
+  way is clear, camera collision against moved blocks, and `MovingBlock` rendering. The body's up and down faces keep their own UV table, not yet
   reconciled with the shared flips for cropped spans. Native-server captures remain.
 - [ ] Close chiseled-bookshelf native-gallery acceptance with two consecutive exact
   GPU-completed model-stream witnesses.
@@ -398,8 +402,8 @@ acceptance remain incomplete; see the [backend contract](crates/render/src/frame
   preserving scan order, visibility priority and tick advancement. World changes retain base
   catalog analysis while replacing display lifetimes and server-pack bindings. Native visual
   and hardware frame qualification remain open.
-  Shulker lids still need animated collision bounds and standing-on-open-lid acceptance;
-  accepting server actor displacement alone does not complete this behavior.
+  Shulker boxes follow their lids and attached blocks each tick; standing on an opening lid
+  still needs retail acceptance.
   Local actor displacement also needs matched interpolation-timing acceptance.
 - [ ] Close protocol/content integration findings and required upstream fixes through
   the current PR, review and acceptance workflow. Follow the current branch policy.
@@ -647,6 +651,17 @@ is a broader claim than the presence of these features.
   Touch remains open even when an owner-deprioritized touch witness does not gate a
   narrower scenario verdict.
 
+Auto-steps ignore ceilings above the starting head along the path and need room only at the
+landing, so carpet and closed trapdoors are walkable under a two-block roof; a retail packet
+comparison of that step is outstanding.
+A move ejects the player from overlapped blocks on the shallowest axis for two ticks, then
+ignores them, also right after a teleport or correction. Under the server's
+push-towards-closest-space flag it ignores them at once and a 0.1 horizontal velocity push
+follows the tick. Boats eject for the same two ticks. Solid actors within two blocks raise the
+ejection limit, a happy ghast's the most. A shulker raises it along its lid
+only. Boats collide with stackable actors, players with collidable ones. Incomplete: only a
+teleport into one block has a retail packet comparison.
+
 View Bobbing offers Off, Full and Minimal. Minimal retains first-person hand bobbing
 with a steady movement camera in both animation modes; hurt and death effects remain
 independent. Full also bobs the native third-person cameras, while hurt, death and
@@ -668,6 +683,27 @@ implementation.
 Fixed-tick movement and correction replay apply liquid sprint stops and sprint
 speed-modifier edges before travel; see [swimming triggers](docs/reference/swimming-trigger.md).
 Speed authority follows actor lifetimes and survives prediction resets.
+The held sneak control guards edges, sinks in water and slows the coming tick, while the
+crouch pose follows the space around the player and ends in flight. A pose changes the
+colliding body after the move of its tick, as in the recorded session. Incomplete: against BDS
+retail enters a 1.5-block opening on the tick sneak is pressed, one tick before Cinnabar, and what
+selects between the two orders is not identified. The riptide release tick, open flowing water and
+the tick powder snow and soul speed change the speed attribute also still draw small corrections.
+Local physics replays one recorded 1.26.70 session with identical positions, deltas and move
+vectors: flat walking and sprinting, sneaking, low openings, ledges, still water, creative
+flight, teleports, knockback, position corrections, and moving while attacking and mining. The
+attack and mining packets themselves have no such comparison. Gliding, riptide,
+climbing, scaffolding, flowing liquids, bouncing blocks, touch, gamepad, server friction, air
+drag and bounciness attributes, a full session of matched input packets and the raw jump and
+sneak flags under a server input lock have no such comparison and stay unverified. Incomplete:
+the touch control that toggles flight height. Lava's pull on a submerged player whose gravity
+the server cleared is unverified. Movement speed attributes above 32 are ignored to keep
+collision queries bounded; vanilla's limit is not confirmed.
+Water currents use each block's material and the faces its shape closes, including stairs and
+shelves. Incomplete: a custom block's `minecraft:liquid_detection` component is not read, and
+`red_shrub` is assumed to let water past like other plants. Also unverified: the tick a crawl
+resizes the player, lifts by a piston whose arm block arrives a tick after it moves, and the
+position change when farmland is trampled.
 Incomplete: live strict-server acceptance of the surface-exit and wet-jump sprint stops.
 Server sprint metadata preserves the local Toggle Sprint request. Held sprint
 restarts after a server clear when admission conditions hold. Native rendered
@@ -702,8 +738,9 @@ Keep raw, analogue and processed input semantics distinct. A boat steered from i
 controlling seat is client-predicted with vanilla paddle, momentum, steering and buoyancy
 constants; rendered BDS acceptance covers straight and turning rows. A seat that locks
 rotation turns the rider's view with its vehicle and holds it within the seat's range.
-Incomplete: vanilla rewinds a vehicle correction and replays the recorded inputs, while
-Cinnabar restarts prediction from the corrected state and snaps the rider like a teleport.
+A vehicle correction rewinds the boat to its tick and replays the recorded inputs. On water the
+client and server draw their waves independently, so heights still differ there, as in vanilla.
+Incomplete: whether vanilla sends the paddling input flags from the keyboard is unverified.
 Server motion of a predicted boat replaces its predicted motion; vanilla's handling is
 unverified. Horse prediction and boat-to-boat collision remain open.
 Native boat hulls draw vanilla's depth-only box after all opaque geometry and before water, so
@@ -795,10 +832,17 @@ remain incomplete.
 Animation-only flags must remain separate from gameplay and correction authority.
 Snapped corrections and teleports keep the local input tick when the server stamp is
 unretained or ahead; acceptance on servers that stamp their own clock is outstanding.
+Teleports land live without replaying. Within 16 blocks they keep retained history for later
+rewinds; farther ones and Reset moves with a retained stamp clear it. A correction of the newest tick takes effect
+one tick later, after that tick's input is sent as sampled. Normal and Rotation moves leave
+their offset as velocity.
 A Normal-mode local `MovePlayer` with resident target terrain eases position and rotation over three ticks,
 including correction replay, preserving the packet's position precision. Vehicle IDs resolve at each
 packet's ordered commit: unknown IDs take this path; resolved vehicles keep the correction path.
 An unloaded target is placed directly without replacing an active ease.
+Actor moves the server forces on the local player ease the same way, toward their aim as well, over
+the packet's duration when it is longer; only unloaded targets and marked teleports of at least half
+a block are placed. A move that must complete holds later ones until it lands.
 Incomplete: travel ordering, using collision-origin availability as terrain residency, the grounded
 interpolation adjustment, correction-path handling for mounted targets, broader exact-version
 confirmation and live acceptance.
@@ -825,10 +869,12 @@ keep the slowdown their live tick recorded. Glide, swim and crawl retain indepen
 their own trigger transitions produce actions, and their combined state feeds
 the compact body, swim blend and eye offset. Replay preserves the pending swim-blend
 input across immobile pose transitions; only changed swim or crawl corrections replace it.
-Still incomplete: the Riptide spin's entity-hit end, which
-needs a mob classification the entity facts lack (vanilla counts mobs whose box meets the
-player's grown by one block, scaling velocity by -0.2 per hit); block-climber flags; and
-live-server evidence for these adoptions.
+Before travel, each tick of a Riptide spin strikes the mobs within a block of the player's box,
+scaling velocity by -0.2 for each and ending the spin; the previous move's side collision, its
+ground contact after five ticks, and age end it too. Replay reuses the count struck live.
+Still incomplete: block-climber flags, and live-server evidence for these adoptions and for
+Riptide. The tick on which a mob strike lands is unverified: a local dedicated server
+bounced the player about two ticks after the client did.
 Live-server pickup and remote-player stance acceptance remains outstanding.
 Sneaking box height, pose fit and crouch eye follow StartGame's base game version
 (standing height before 1.20.10), including server resizes after prediction resets.
@@ -849,13 +895,6 @@ the animation. Live bench camera/body alignment and special passenger families
 remain unqualified.
 Remote alive notices restore depleted health to the streamed maximum while keeping
 movement interpolation intact. Repeated notices preserve a living actor's hurt timing.
-
-The anchor probe after teleports and replayed corrections reads the mover's contextual
-collision, so scaffolding and powder snow the player's own move passes through never push
-the anchor. Its instantaneous, bounded push-out from real solids remains a provisional
-recovery policy: vanilla runs no separate push-out after a teleport, and its closest-space
-push instead nudges horizontal velocity toward free space by at most 0.1 block per tick
-for actors with the push-towards-closest-space flag, which is not modelled.
 
 Camera aim-policy reports are sent only for cameras configured by server presets,
 distinguish both third-person views and retry changes that have not entered the outbound
@@ -1554,6 +1593,8 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   duplicates from every row in the layout on both remap and row reset, while Cinnabar's other
   rows can still share a control or refuse the reset. Vanilla's handling of a keyboard Menu Cancel inside text boxes is unverified, and
   cross-platform device acceptance remains incomplete.
+  Controller Start opens pause in a world, unless another screen owns input, and resumes from it. Whether
+  vanilla's pause screen also closes on Start is unverified, and physical controller acceptance remains open.
   Signs, command blocks, server forms, data-driven forms, emotes, mob effects, chat and inventories take keyboard
   Signs, server forms, data-driven forms, emotes, mob effects, chat and inventories take keyboard
   and pointer input as the frame's owner: the scene on top when the frame began, while it stays on
@@ -1750,11 +1791,16 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   Remote actors share local simulation ticks. Advancing on elapsed time during local
   pauses is provisional. Parity across pauses and resumption remains incomplete.
   Hover precedes held equipment and movement for its tick.
-  Matched server-box packet acceptance remains incomplete. The survival
-  block-versus-miss bands at that cap, the creative cap's shortening by the pick ray and
-  actor occlusion of the block outline remain incomplete.
+  Actors and blocks on the crosshair ray resolve to one target within the game mode's attack
+  range; the matched retail comparison of its boundary bands remains outstanding.
+  Matched server-box packet acceptance remains incomplete.
   Desktop input retains every transition in a complete arrival batch, including
-  repeated attack taps. Held mining and placement follow the latest hand-action
+  repeated attack taps. An actor attack swings before and after its transaction. For 200 ms
+  after an attack, an air use or a Survival touch miss, presses drop the leading swing and
+  cannot start a destroy or a use. An actor hit with an item on attack cooldown reports a missed
+  swing in place of the second swing. Servers can start and end item cooldowns, without a matched
+  retail comparison. Incomplete: vanilla reports a held touch miss.
+  Held mining and placement follow the latest hand-action
   press; releasing a button does not resume an older held action. Item charging
   retains its separate use-button handling. Refused interaction admission and
   comparative combat animation/audio latency acceptance remain incomplete.
@@ -2485,6 +2531,8 @@ Flathub submission remain incomplete.
   Keep browser gesture activation and background work within the host's event-loop rules.
   Touch-capable hosts expose persisted look sensitivity and control guidance. A utility dropdown, chat and pause share a centered row, with the dropdown on its own original icon rather than pause's; the dropdown toggles Debug Overlay and Player List and opens Emotes; inventory access follows the HUD hotbar. With that button the built-in HUD's status rows and bars span the hotbar's full width, as `centered_gui_elements_at_bottom_middle_touch` does in the pinned vanilla pack; a matched native touch frame remains outstanding. The joystick-and-crosshair layout uses proportional movement/action centers and height-based sizes. A Control mode option offers Bedrock's three modes, saved per install and defaulting to tap to interact: joystick or the classic D-pad (default centre and height share, forward diagonals while moving forward, centre jump) for movement, and world taps and holds (0.25 s tap window, 0.4 s hold, 0.05 screen-width turn threshold) or crosshair attack and use buttons for interaction. Unverified and provisional: which action each gesture performs on each target, crosshair visibility per mode, the turn threshold's sensitivity factor, D-pad axis values and diagonal rule, down diagonals, and sneak and sprint in the classic layout. Confirmed gap: the classic D-pad covers the start of bottom-left chat lines. Touchscreen settings offers a touch-control layout draft with dragging, corner resizing (0.5–3× uniform scale), alignment guides, snapping, grid, touch-accessible Undo/Redo, Save, Cancel and Reset; saved positions and sizes drive both artwork and hit regions. Control resizing is a Cinnabar layout-editor feature with no verified Bedrock size range. Mods with the controls grant add up to four labelled buttons each (sixteen shown) in the dropdown's button style; taps complete on release inside the button, reach only the owning mod's next frame, and placements persist by button id in the same editor. The sensitivity curve, movement/action parity, remapping, cutout handling and physical-device layout acceptance remain open.
   Touch-capable hosts expose persisted look sensitivity and control guidance. A utility dropdown, chat and pause share a centered row, with the dropdown on its own original icon rather than pause's; the dropdown toggles Debug Overlay and Player List and opens Emotes; inventory access follows the HUD hotbar. The touch Use button admits block placement and held repeats through the shared block-use handler. An action-button drag can turn the camera while the button stays held. The action-button threshold and matched-device interaction and packet comparison remain unverified. The sensitivity curve, movement/action layouts, remapping, customization, cutout handling and device layout acceptance remain open.
+  Controller look follows vanilla's stick turn rate and sensitivity curve at full deflection. The stick dead zone and
+  partial-deflection response, a side-by-side comparison with the vanilla client and physical controller acceptance remain open.
   Menu scroll regions and chat history accept captured finger drags; swipes cancel pending taps, and form slider gestures retain their own control. Native gesture calibration and full route/device acceptance remain open.
   Menu text editors request platform keyboards again on field changes and retaps. On mobile, the active screen requests the platform keyboard for its focused text editor, including inventory search, anvil and book text, signs, command blocks, server forms and mod fields. Inventory field retaps reopen the keyboard and tapping outside dismisses it. Android keyboard overlap reduces the UI layout viewport and reveals unchanged menu focus after resize. The People drawer filters the current friend list by gamertag. Global people lookup, remaining gameplay text entry, full composition support and device IME acceptance remain open.
 - The iOS IPA (`docs/ios.md`) runs each Go core in-process from a linked C archive and loads

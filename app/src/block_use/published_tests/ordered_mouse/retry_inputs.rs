@@ -81,7 +81,10 @@ fn ordered_mouse_retry_inputs_held_actor_or_air_attack_can_start_mining() {
             block(app.world_mut(), Some(original));
         }
         let mut sent = Vec::new();
-        for tick in 102..106 {
+        for tick in 102..108 {
+            app.world_mut()
+                .resource_mut::<Time<Real>>()
+                .advance_by(simulation_clock::TICK_DURATION);
             attack_progress_tests::ticks(app.world_mut(), tick, tick + 1);
             frame(&mut app);
             sent.extend(captured.drain());

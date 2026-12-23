@@ -94,12 +94,14 @@ fn observe(
             stream.authority(),
             ray.origin().to_array(),
             ray.direction().to_array(),
-            reach,
+            gameplay::melee::TargetRange::for_player(
+                player_runtime.facts.game_mode_capabilities(),
+                input_mode,
+            ),
             observed
                 .value
                 .as_ref()
                 .map(|observed| observed.hit_distance()),
-            stream.authority().local_mount_unique_id(),
         )
     {
         return Some(PickAttempt {

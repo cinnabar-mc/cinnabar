@@ -107,7 +107,7 @@ fn local_pose_feeds_and_identity_filters_refresh_collision_snapshots() {
     let teleported = store.movement_collider_snapshot(2, 20);
     assert_ne!(original, teleported);
     assert_eq!(
-        teleported[0],
+        teleported[0].bounds,
         store.get(1).unwrap().movement_collision_bounds().unwrap()
     );
     feed.position[0] = 8.0;
@@ -119,12 +119,15 @@ fn local_pose_feeds_and_identity_filters_refresh_collision_snapshots() {
     ));
     store.advance_interpolation_ticks(1);
     assert_eq!(
-        store.movement_collider_snapshot(2, 20)[0],
+        store.movement_collider_snapshot(2, 20)[0].bounds,
         store.get(1).unwrap().movement_collision_bounds().unwrap()
     );
     assert_ne!(teleported, store.movement_collider_snapshot(2, 20));
     assert!(store.movement_collider_snapshot(1, 10).is_empty());
-    assert_eq!((original[0].0[0] + original[0].1[0]) * 0.5, 0.0);
+    assert_eq!(
+        (original[0].bounds.0[0] + original[0].bounds.1[0]) * 0.5,
+        0.0
+    );
 }
 
 #[test]

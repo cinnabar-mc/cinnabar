@@ -47,7 +47,6 @@ pub use eye::player_pose_eye_drop;
 pub use motion_ticks::PhysicsMotionSample;
 pub use timeline::ServerControlFlags;
 
-use super::anchor_probe::AnchorProbeState;
 use super::locomotion::{ModeIntent, ModeObservation, ModeTracker};
 use super::state::{ProcessedMovementState, ReplayJumpArcFold};
 
@@ -152,8 +151,6 @@ pub struct PhysicsSampleContext {
     pub analogue_move_vector: [f32; 2],
     pub mode_intent: ModeIntent,
     pub input: super::TickInput,
-    /// Current permissions gate new input; committed controls revoke retained requests.
-    pub input_locks: protocol::ClientInputLocks,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -296,6 +293,8 @@ pub struct LocalPhysicsController {
     /// Server velocity replacements, retained while a replay can still reach them.
     server_motions: VecDeque<sim::MotionOverlay>,
     actor_position_pending: Option<actor_move::ActorPositionUpdate>,
+    /// A correction of the current tick, waiting for the next one to complete.
+    current_correction: Option<super::PhysicsAnchor>,
     /// A server ground flag the next completed tick starts with, adopted after any pending
     /// actor position.
     server_ground_pending: Option<bool>,
@@ -319,10 +318,6 @@ pub struct LocalPhysicsController {
     /// One admitted release waiting for a successful movement tick.
     riptide_pending: Option<RiptideRequest>,
     boosts: super::boosts::BoostTimeline,
-    /// Bounded spawn-anchor depenetration state (provisional recovery
-    /// policy): the pending probe, per-epoch failure budget, and any frozen
-    /// embedded-anchor hold.
-    anchor_state: super::anchor_probe::AnchorProbeState,
     /// Locomotion mode selector and the previous tick's sampled environment it reads.
     modes: ModeTracker,
     last_environment: sim::MovementEnvironment,
@@ -364,6 +359,7 @@ impl Default for LocalPhysicsController {
             motion_ticks: VecDeque::with_capacity(MAX_LOCAL_PHYSICS_TICKS_PER_FRAME),
             motion_anchor: None,
             server_motions: VecDeque::new(),
+            current_correction: None,
             actor_position_pending: None,
             server_ground_pending: None,
             movement_lerp: None,
@@ -378,7 +374,6 @@ impl Default for LocalPhysicsController {
             sync_pending: Vec::new(),
             riptide_pending: None,
             boosts: Default::default(),
-            anchor_state: super::anchor_probe::AnchorProbeState::new(),
             modes: ModeTracker::default(),
             last_environment: sim::MovementEnvironment::default(),
             dimension_waiting: false,
@@ -429,7 +424,7 @@ impl LocalPhysicsController {
         self.discard_next_elapsed = self.is_active();
     }
 
-    /// Advances only when a finite, simulable server motion enters live prediction.
+    /// Advances only when a finite server motion enters live prediction.
     pub const fn knockback_sequence(&self) -> u64 {
         self.knockback_sequence
     }

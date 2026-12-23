@@ -57,12 +57,14 @@ struct MiningAdmission {
     packets: Vec<protocol::Packet>,
     inventory: inventory::PlayerInventoryLedger,
     predictions: Vec<[i32; 3]>,
+    now_millis: u64,
 }
 
 impl MiningAdmission {
     /// Starts with the caller's movement history and empty interaction owners.
     fn new(ticker: MovementTicker) -> Self {
         Self {
+            now_millis: 1,
             ticker,
             melee: Default::default(),
             mining: Default::default(),
@@ -95,8 +97,10 @@ impl MiningAdmission {
                 _ => None,
             },
             swing_duration: actor_animation::ACTOR_SWING_TICKS,
-            now_millis: 1,
+            now_millis: self.now_millis,
+            creative: false,
             item_attack: None,
+            attack_cooldown: None,
         })
     }
 
@@ -146,7 +150,7 @@ impl MiningAdmission {
                 allow_mining_start: true,
                 attack_held: !matches!(input, DestroyInput::Released),
                 authority,
-                now_millis: 1,
+                now_millis: self.now_millis,
                 local_runtime_id: 8,
             },
             crate::melee::AttackEffects {

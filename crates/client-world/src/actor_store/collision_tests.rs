@@ -26,7 +26,11 @@ fn collidable_definitions_supply_bounds_and_exclude_self_and_mount() {
     }
     let boxes = store.movement_collider_snapshot(0, 0);
     assert_eq!(boxes.len(), records.len());
-    for (bounds, record) in boxes.iter().zip(&records) {
+    for (collider, record) in boxes.iter().zip(&records) {
+        if record.fact.native_class == NativeEntityClass::Shulker {
+            continue;
+        }
+        let bounds = collider.bounds;
         let [width, height] = record.fact.collision.unwrap_or([
             DEFAULT_ACTOR_COLLISION_WIDTH,
             DEFAULT_ACTOR_COLLISION_HEIGHT,
@@ -52,7 +56,10 @@ fn collidable_actors_without_definition_sizes_use_the_server_box() {
     let record = EntityFacts::pinned()
         .records
         .iter()
-        .find(|record| record.fact.collidable && record.fact.collision.is_none())
+        .find(|record| {
+            record.fact.native_class != NativeEntityClass::Shulker
+                && record.fact.collision.is_none()
+        })
         .unwrap();
     let size = 1.0;
     store.apply(
@@ -63,6 +70,12 @@ fn collidable_actors_without_definition_sizes_use_the_server_box() {
             1,
             &record.identifier,
             [
+                ActorMetadata {
+                    key: ActorDataKey::FlagsTwo.wire_value(),
+                    value: ActorMetadataValue::FlagsExtended(
+                        1 << (ActorFlag::Collidable.wire_value() - 64),
+                    ),
+                },
                 ActorMetadata {
                     key: ActorDataKey::Width.wire_value(),
                     value: ActorMetadataValue::Float(size),
@@ -78,8 +91,8 @@ fn collidable_actors_without_definition_sizes_use_the_server_box() {
     let (min, max) = store
         .movement_collider_snapshot(0, 0)
         .first()
-        .copied()
-        .unwrap();
+        .unwrap()
+        .bounds;
     assert_eq!(max[0] - min[0], size);
     assert_eq!(max[1] - min[1], size);
 }
@@ -138,8 +151,8 @@ fn moving_actors_use_current_collision_feet_and_synced_scale() {
     let before = store
         .movement_collider_snapshot(0, 0)
         .first()
-        .copied()
-        .unwrap();
+        .unwrap()
+        .bounds;
     store.apply(
         1,
         2,
@@ -168,17 +181,69 @@ fn moving_actors_use_current_collision_feet_and_synced_scale() {
     let midway = store
         .movement_collider_snapshot(0, 0)
         .first()
-        .copied()
-        .unwrap();
+        .unwrap()
+        .bounds;
     assert!(((midway.0[0] + midway.1[0]) * 0.5 - 1.0).abs() < 1e-6);
     store.advance_interpolation_ticks(half_ticks);
     let after = store
         .movement_collider_snapshot(0, 0)
         .first()
-        .copied()
-        .unwrap();
+        .unwrap()
+        .bounds;
     assert!(
         ((after.0[0] + after.1[0]) * 0.5 - (before.0[0] + before.1[0]) * 0.5 - 2.0).abs() < 1e-6
     );
     assert!((after.1[1] - after.0[1] - 2.0 * (before.1[1] - before.0[1])).abs() < 1e-6);
+}
+
+#[test]
+fn a_solid_happy_ghast_ejects_from_deeper_vertical_overlaps() {
+    let limit = |name: &str| {
+        let mut store = ActorStore::new(1, 0);
+        spawn(&mut store, 1, name);
+        store.apply(
+            1,
+            2,
+            ActorEvent::Metadata(ActorMetadataUpdateEvent {
+                dimension: 0,
+                runtime_id: 1,
+                metadata: [ActorMetadata {
+                    key: ActorDataKey::FlagsTwo.wire_value(),
+                    value: ActorMetadataValue::FlagsExtended(
+                        1 << (ActorFlag::Collidable.wire_value() - 64),
+                    ),
+                }]
+                .into(),
+                properties: [].into(),
+                tick: 2,
+            }),
+        );
+        store.movement_collider_snapshot(0, 0)[0].ejection_limit
+    };
+    assert_eq!(limit("minecraft:happy_ghast"), [0.1, 2.0, 0.1]);
+    assert_eq!(limit("minecraft:boat"), [0.1; 3]);
+}
+
+#[test]
+fn stackable_actors_block_boats_without_blocking_players() {
+    let mut store = ActorStore::new(1, 0);
+    spawn(&mut store, 1, "minecraft:pig");
+    assert!(store.movement_collider_snapshot(0, 0).is_empty());
+    store.apply(
+        1,
+        2,
+        ActorEvent::Metadata(ActorMetadataUpdateEvent {
+            dimension: 0,
+            runtime_id: 1,
+            metadata: [ActorMetadata {
+                key: ActorDataKey::Flags.wire_value(),
+                value: ActorMetadataValue::Flags(1 << ActorFlag::Stackable.wire_value()),
+            }]
+            .into(),
+            properties: [].into(),
+            tick: 2,
+        }),
+    );
+    let collider = store.movement_collider_snapshot(0, 0)[0];
+    assert_eq!((collider.collidable, collider.stackable), (false, true));
 }

@@ -60,6 +60,7 @@ pub(crate) fn press(
     };
     runtime.synchronize(movement.interaction_authority_identity());
     runtime.observe_input(true, false);
+    runtime.observe_item_use_delay(item_use.rearm_millis());
     let now = u64::try_from(context.time.elapsed().as_millis()).unwrap_or(u64::MAX);
     let timing = selected_attack_timing(&player, &context.client_world);
     picked.crosshair = runtime.observe_attack_target(
@@ -104,12 +105,13 @@ pub(crate) fn press(
                 )
             }),
         now_millis: now,
+        creative: player.facts.player_game_mode() == Some(protocol::PlayerGameMode::Creative),
         item_attack: timing
             .filter(|timing| timing.piercing_weapon)
-            .map(|timing| ItemAttackPress {
+            .map(|_| ItemAttackPress {
                 direction: picked.direction,
-                cooldown: timing.attack_cooldown.clone(),
             }),
+        attack_cooldown: timing.and_then(|timing| timing.attack_cooldown.clone()),
     };
     let caps = player.facts.game_mode_capabilities();
     let focused =
@@ -123,11 +125,7 @@ pub(crate) fn press(
                 &context,
                 {
                     let (origin, ticked) = input.context.attack.block_pick();
-                    crate::survival_mining::DestroyPick {
-                        origin,
-                        ticked,
-                        held: None,
-                    }
+                    crate::survival_mining::DestroyPick { origin, ticked }
                 },
                 caps,
                 input.context.mode,

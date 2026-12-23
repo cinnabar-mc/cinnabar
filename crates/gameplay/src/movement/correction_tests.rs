@@ -443,7 +443,7 @@ impl CollisionWorld for ClimbableWall {
 }
 
 #[test]
-fn next_ladder_tick_cannot_consume_an_unsent_stale_horizontal_collision() {
+fn a_correction_without_velocity_keeps_the_ladder_climb() {
     let world = ClimbableWall(VersionedWall(1));
     let (mut physics, frame) = collided_prediction(&world);
     let corrected_tick = physics.state().unwrap().tick;
@@ -463,10 +463,8 @@ fn next_ladder_tick_cannot_consume_an_unsent_stale_horizontal_collision() {
     let corrected_y = physics.state().unwrap().position.y;
     let next = physics.advance(Duration::from_millis(50), Default::default(), &world);
     assert!(next.blocked.is_none(), "{:?}", next.blocked);
-    assert!(
-        physics.state().unwrap().position.y <= corrected_y,
-        "stale horizontal collision produced an unauthorized ladder ascent"
-    );
+    let climbed = physics.state().unwrap().position.y - corrected_y;
+    assert!((climbed - 0.2).abs() < 1.0e-6, "{climbed}");
 }
 
 #[test]

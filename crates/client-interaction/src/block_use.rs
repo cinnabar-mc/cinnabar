@@ -1,10 +1,12 @@
 //! Retained block-use picks and placement observations.
 use crate::{mining::verified_selection, movement::PhysicsCollisionRegistries};
+use assets::facts::VesselKind;
 use bevy::prelude::Resource;
 use client_presentation::local_player::{InteractionOriginSnapshot, LocalViewPose};
 use client_ui::ui_runtime::UiRuntime;
 use gameplay::{
-    block_use::UseSurroundings, interaction_authority::FrozenBlockObservation,
+    block_use::{UseSurroundings, VesselUse, VesselWorld},
+    interaction_authority::FrozenBlockObservation,
     mining::FrozenMiningSelection,
 };
 use sim::PaletteWorld;
@@ -187,6 +189,26 @@ pub fn predicted_seed_planting(
     Some((cell, crop))
 }
 
+/// The world change a held bucket or bottle's use on the observed block makes, read through the caller's
+/// palette view.
+pub fn predicted_vessel(
+    collisions: &PhysicsCollisionRegistries,
+    stream: &chunk_pipeline::WorldStream,
+    world: &PaletteWorld<'_>,
+    observed: &FrozenBlockObservation,
+) -> Option<VesselUse> {
+    let item = &observed.selection.item;
+    let identifier = stream.authority().item_identifier(item.network_id())?;
+    let vessel = VesselKind::from_identifier(&identifier, item.metadata())?;
+    VesselWorld {
+        collisions,
+        mode: stream.network_id_mode(),
+        world,
+        evaporates: stream.current_dimension() == protocol::NETHER_DIMENSION_ID,
+    }
+    .use_on(vessel, observed.target.position, observed.target.face)
+}
+
 /// The block a selected door or bed item places, which vanilla items name without carrying
 /// a block of their own. Block items resolve through [`held_block_store_id`] instead.
 pub fn paired_item_block(
@@ -216,12 +238,11 @@ pub fn paired_item_fits(
     let Some(build_height) = build_height(stream) else {
         return false;
     };
-    let (yaw, _, _) = view.rotation().to_euler(bevy::math::EulerRot::YXZ);
     gameplay::block_use::paired_item_fits(
         collisions.block_facts(mode, block),
         observed.target.position,
         observed.target.face,
-        gameplay::movement::wire_yaw(180.0 - yaw.to_degrees()),
+        player_yaw(view),
         surroundings,
         build_height,
         |cell| {
@@ -231,6 +252,29 @@ pub fn paired_item_fits(
     )
 }
 
+/// The player's yaw in vanilla's convention, in degrees clockwise from south.
+fn player_yaw(view: LocalViewPose) -> f32 {
+    let (yaw, _, _) = view.rotation().to_euler(bevy::math::EulerRot::YXZ);
+    sim::wrap_degrees(180.0 - yaw.to_degrees())
+}
+
+/// The cake left by a use, which adds a held candle or eats a slice when `can_eat`.
+pub fn predicted_cake(
+    collisions: &PhysicsCollisionRegistries,
+    stream: &chunk_pipeline::WorldStream,
+    clicked: u32,
+    held: Option<u32>,
+    can_eat: bool,
+) -> Option<u32> {
+    let mode = stream.network_id_mode();
+    held.and_then(|held| gameplay::block_use::candle_cake(collisions, mode, clicked, held))
+        .or_else(|| {
+            can_eat
+                .then(|| gameplay::block_use::eaten_cake(collisions, mode, clicked))
+                .flatten()
+        })
+}
+
 /// Resolves switch prediction through the caller's observed palette view.
 pub fn predicted_toggle(
     collisions: &PhysicsCollisionRegistries,
@@ -238,6 +282,7 @@ pub fn predicted_toggle(
     world: &PaletteWorld<'_>,
     position: [i32; 3],
     clicked: u32,
+    view: LocalViewPose,
 ) -> Option<([i32; 3], u32)> {
     gameplay::block_use::predicted_toggle(
         collisions,
@@ -245,6 +290,7 @@ pub fn predicted_toggle(
         world,
         position,
         clicked,
+        player_yaw(view),
     )
 }
 /// Resolves placement through the caller's palette view, preserving its query observation.
@@ -259,7 +305,7 @@ pub fn predicted_placement(
 ) -> Option<gameplay::block_use::PredictedPlacement> {
     let mode = stream.network_id_mode();
     let build_height = build_height(stream)?;
-    let (yaw, pitch, _) = view.rotation().to_euler(bevy::math::EulerRot::YXZ);
+    let (_, pitch, _) = view.rotation().to_euler(bevy::math::EulerRot::YXZ);
     gameplay::block_use::predicted_placement(
         collisions,
         mode,
@@ -270,7 +316,7 @@ pub fn predicted_placement(
             input: gameplay::placement_state::PlacementInput {
                 face: observed.target.face,
                 click_position: observed.target.relative_hit,
-                yaw: gameplay::movement::wire_yaw(180.0 - yaw.to_degrees()),
+                yaw: player_yaw(view),
                 pitch: -pitch.to_degrees(),
             },
             surroundings,

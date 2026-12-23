@@ -94,6 +94,7 @@ mod replay;
 mod server_animation;
 mod shulker;
 pub use server_animation::ServerAnimationCompiler;
+pub use shulker::{advance_shulker_peek, shulker_lid_opening};
 mod schedule;
 mod skin;
 mod skin_layers;

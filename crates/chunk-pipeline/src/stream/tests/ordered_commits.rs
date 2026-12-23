@@ -428,7 +428,7 @@ fn speed_attribute_burst_behind_a_pending_decode_commits_one_control_per_update(
             movement: Some(movement),
             underwater: Some(underwater),
             lava: Some(lava),
-            air_drag_modifier: Some(air_drag),
+            modifiers: client_world::MovementModifiers { air_drag: Some(air_drag), .. },
             ..
         }) if movement.current == f64::from(last)
             && *underwater == f64::from(last / 2.0)

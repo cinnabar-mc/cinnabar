@@ -40,6 +40,6 @@ pub use block_render_method::BlockRenderMethod;
 pub use generated::{
     ActorDataKey, ActorFlag, Attribute, CommandArgFlag, CommandArgType, ContainerName, Effect,
     Enchantment, HASHED_AIR_NETWORK_ID, HorseFlag, LevelEvent, ParticleType, PlayerFlag,
-    SEQUENTIAL_AIR_NETWORK_ID, SPEED_EFFECT_MODIFIER_ID, SPRINT_SPEED_MODIFIER_ID, WindowID,
-    WindowType,
+    SEQUENTIAL_AIR_NETWORK_ID, SLOWNESS_EFFECT_MODIFIER_ID, SPEED_EFFECT_MODIFIER_ID,
+    SPRINT_SPEED_MODIFIER_ID, WindowID, WindowType,
 };

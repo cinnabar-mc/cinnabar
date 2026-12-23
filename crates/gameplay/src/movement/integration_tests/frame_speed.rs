@@ -23,6 +23,8 @@ fn speed_frame(sprint: semantic_input::ActionPhase) -> super::PhysicsFrameInput 
         sneak: Default::default(),
         toggle_sprint: false,
         always_sprint: false,
+        fly_up_slow: Default::default(),
+        fly_down_slow: Default::default(),
         toggle_sneak: false,
         facts: Default::default(),
         item_use_modifier: None,
@@ -437,7 +439,7 @@ fn outbound_yaw_and_head_yaw_use_vanilla_ranges() {
         (0.0, 0.0),
         (540.0, -180.0),
     ] {
-        assert_eq!(super::wire_yaw(degrees), yaw, "{degrees}");
+        assert_eq!(sim::wrap_degrees(degrees), yaw, "{degrees}");
     }
     for (yaw, head) in [(135.0, -225.0), (90.0, 90.0), (-170.0, -170.0)] {
         assert_eq!(super::wire_head_yaw(yaw), head, "{yaw}");
@@ -589,6 +591,7 @@ fn movement_override_preserves_direction_and_releases_with_the_override() {
         speed.begin_session(7, 0);
         let walk_speed = 0.12_f32;
         assert!(speed.apply(7, 1, 0, attribute(f64::from(walk_speed), walk_speed, None)));
+        let mut ended_speed = crate::test_support::joined_speed(walk_speed);
         let mut effects = super::LocalMovementEffectTimeline::default();
         for enabled in [false, true, true, false] {
             let mut frame = speed_frame(semantic_input::ActionPhase { held: true, ..Default::default() });
@@ -601,9 +604,12 @@ fn movement_override_preserves_direction_and_releases_with_the_override() {
             let sample = physics.sample_at(ticker.completed_tick()).unwrap();
             assert_eq!(sample.processed.sprinting, enabled && direction != [0.0; 2], "{direction:?}, enabled={enabled}");
             let expected_speed = if sample.processed.sprinting {
-                walk_speed * sim::SPRINT_SPEED_MULTIPLIER as f32
-            } else { walk_speed };
-            assert_eq!(speed.current(), Some(f64::from(expected_speed)));
+                f64::from(walk_speed * sim::SPRINT_SPEED_MULTIPLIER as f32)
+            } else { ended_speed };
+            assert_eq!(speed.current(), Some(expected_speed));
+            if sample.processed.sprinting {
+                ended_speed = f64::from(walk_speed);
+            }
             assert_eq!(sample.move_vector[0].partial_cmp(&0.0), direction[0].partial_cmp(&0.0));
             assert_eq!(sample.move_vector[1].partial_cmp(&0.0), direction[1].partial_cmp(&0.0));
         }

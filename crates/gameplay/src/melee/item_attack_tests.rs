@@ -21,12 +21,13 @@ fn press(tick: u64) -> PressContext {
         }),
         swing_duration: 19,
         now_millis: tick * 50,
+        creative: false,
         item_attack: Some(ItemAttackPress {
             direction: [0.0, 0.0, -1.0],
-            cooldown: Some(protocol::ItemAttackCooldown {
-                category: "test:shared".into(),
-                ticks: 19,
-            }),
+        }),
+        attack_cooldown: Some(protocol::ItemAttackCooldown {
+            category: "test:shared".into(),
+            ticks: 19,
         }),
     }
 }
@@ -99,7 +100,7 @@ fn piercing_attacks_report_aim_for_air_actor_and_block_targets_without_mining() 
 fn shared_attack_cooldown_expires_on_its_tick_and_full_queue_does_not_start_it() {
     let mut runtime = MeleeRuntime::default();
     let mut swings = SwingTracker::default();
-    let cooldown = press(100).item_attack.unwrap().cooldown.unwrap();
+    let cooldown = press(100).attack_cooldown.unwrap();
     runtime.observe_input(true, true);
     resolve_and_send(
         &mut runtime,
@@ -183,4 +184,69 @@ fn invalid_item_attack_aim_neither_swings_nor_consumes_a_cooldown() {
     let outcome = runtime.resolve(Crosshair::Miss, &input, &mut SwingTracker::default());
     assert!(outcome.packets.is_empty());
     assert!(runtime.attack_cooldowns.is_empty());
+}
+
+/// An actor hit with an ordinary item starts its attack timer. Until that ends, the next hit still
+/// attacks but reports a missed swing in place of the swing after it.
+#[test]
+fn an_actor_hit_on_attack_cooldown_reports_a_missed_swing() {
+    let mut runtime = MeleeRuntime::default();
+    let target = Crosshair::Actor(ActorHit {
+        runtime_id: 8,
+        distance: 2.0,
+        point: [10.0, 51.0, -5.0],
+    });
+    for (tick, kinds, missed) in [
+        (
+            100,
+            &[
+                "AnimatePacket",
+                "InventoryTransactionPacket",
+                "AnimatePacket",
+            ][..],
+            false,
+        ),
+        (
+            118,
+            &["AnimatePacket", "InventoryTransactionPacket"][..],
+            true,
+        ),
+        (
+            123,
+            &[
+                "AnimatePacket",
+                "InventoryTransactionPacket",
+                "AnimatePacket",
+            ][..],
+            false,
+        ),
+    ] {
+        let input = PressContext {
+            item_attack: None,
+            ..press(tick)
+        };
+        runtime.observe_input(true, true);
+        let outcome = runtime.resolve(target, &input, &mut SwingTracker::default());
+        let sent: Vec<_> = outcome
+            .packets
+            .iter()
+            .map(|packet| format!("{:?}", packet.kind()))
+            .collect();
+        assert_eq!(sent, kinds);
+        assert_eq!(outcome.missed_swing, missed);
+    }
+}
+
+#[test]
+fn starting_a_cooldown_drops_expired_categories() {
+    let mut runtime = MeleeRuntime::default();
+    for tick in 0..100 {
+        let cooldown = protocol::ItemAttackCooldown {
+            category: format!("test:{tick}").into(),
+            ticks: 2,
+        };
+        runtime.start_cooldown(&cooldown, tick);
+        assert_eq!(runtime.cooldown_progress(&cooldown, tick), 1.0);
+    }
+    assert_eq!(runtime.attack_cooldowns.len(), 2);
 }
