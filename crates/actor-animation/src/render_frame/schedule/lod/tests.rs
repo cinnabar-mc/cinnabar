@@ -1,0 +1,495 @@
+use super::super::tests::{crowd, output};
+use super::*;
+use crate::render_frame::tests::add_layer_geometry;
+use assets::{CompiledMolangExpression, MolangOp, MolangQuery, MolangSymbol, MolangSymbolKind};
+use protocol_ids::{ActorDataKey, ActorFlag};
+
+/// Beside the view ray, so distance alone picks the tier. Views look along +Z from the origin.
+const ASIDE: f32 = 2.5;
+
+/// [`layered_mob`]'s camera query and variable symbols.
+const CAMERA_DISTANCE: u32 = 1;
+const SWAY: u32 = 3;
+
+/// Remote actors whose opening swings have finished.
+struct Lobby {
+    store: ActorAnimationStore,
+    actors: HashMap<u64, TestActor>,
+    main_hand: Option<Arc<str>>,
+    local: bool,
+    /// Blocks each actor walks per tick.
+    stride: f32,
+    camera: [f32; 3],
+}
+
+impl Lobby {
+    /// Walking players.
+    fn new(count: u64, blocks: impl Fn(u64) -> f32) -> Self {
+        let (store, actors) = crowd(count, 0);
+        Self::settle(store, actors, 0.05, blocks)
+    }
+
+    /// Mobs drawn with `assets`.
+    fn mobs(
+        assets: Arc<RuntimeEntityAssets>,
+        count: u64,
+        stride: f32,
+        blocks: impl Fn(u64) -> f32,
+    ) -> Self {
+        let mut store = ActorAnimationStore::with_assets(assets);
+        let actors: HashMap<_, _> = (1..=count)
+            .map(|id| {
+                let actor = TestActor {
+                    runtime_id: id,
+                    unique_id: id as i64,
+                    ..Default::default()
+                };
+                store.insert(1, 0, &actor);
+                (id, actor)
+            })
+            .collect();
+        Self::settle(store, actors, stride, blocks)
+    }
+
+    /// Stands each id's body centre at eye level, `blocks(id)` ahead of the camera.
+    fn settle(
+        store: ActorAnimationStore,
+        mut actors: HashMap<u64, TestActor>,
+        stride: f32,
+        blocks: impl Fn(u64) -> f32,
+    ) -> Self {
+        for (&id, actor) in &mut actors {
+            actor.position = [ASIDE, -DEFAULT_HALF_HEIGHT, blocks(id)];
+        }
+        let mut lobby = Self {
+            store,
+            actors,
+            main_hand: None,
+            local: false,
+            stride,
+            camera: [0.0; 3],
+        };
+        for _ in 0..8 {
+            lobby.tick();
+        }
+        lobby
+    }
+
+    fn tick(&mut self) {
+        for actor in self.actors.values_mut() {
+            actor.previous_position = actor.position;
+            actor.position[0] += self.stride;
+        }
+        let context = ActorTickContext {
+            main_hand: self.main_hand.clone(),
+            is_local: self.local,
+            is_local_player: self.local,
+            ..Default::default()
+        };
+        self.store
+            .advance_tick(&self.actors, None, None, true, false, |_| context.clone());
+    }
+
+    fn ids(&self) -> Vec<u64> {
+        (1..=self.actors.len() as u64).collect()
+    }
+
+    /// Samples every actor in id order, which these lobbies keep nearest first.
+    fn frame(&self, lod: Option<AnimationLod>, alpha: f32) -> ActorRenderFrame<'_> {
+        let mut frame =
+            ActorRenderFrame::new(&self.store, &self.actors, [0.0; 2], self.camera, alpha);
+        if let Some(lod) = lod {
+            frame.set_animation_lod(lod);
+        }
+        frame.sample_ordered(&self.ids());
+        frame
+    }
+
+    fn paced(&self, index: u64, alpha: f32) -> ActorRenderFrame<'_> {
+        self.frame(
+            Some(AnimationLod {
+                frame: index,
+                crowd: self.actors.len(),
+            }),
+            alpha,
+        )
+    }
+
+    /// The pose pair `layer` draws: its own, or the completed body pair when it carries none.
+    fn drawn<'a>(&'a self, id: u64, layer: &'a RenderTextureLayer) -> [&'a [BoneTransform]; 2] {
+        if layer.pose.is_empty() {
+            let rig = self.store.get(id).unwrap();
+            [rig.previous, rig.current]
+        } else {
+            [&layer.previous_pose, &layer.pose]
+        }
+    }
+}
+
+/// A mob whose pre-animation script stores `source` in a variable, and whose layer draws its own
+/// geometry with a clip reading `read`. Its body clip reads nothing.
+fn layered_mob(source: MolangQuery, read: MolangOp) -> Arc<RuntimeEntityAssets> {
+    let mut compiled = add_layer_geometry(crate::test_support::counting_random_compiled(
+        "minecraft:test",
+    ));
+    compiled.render.layers[0].color = None;
+    compiled.molang_symbols = [
+        (MolangSymbolKind::Name, "wield"),
+        (
+            MolangSymbolKind::Query,
+            MolangQuery::DistanceFromCamera.descriptor().name,
+        ),
+        (MolangSymbolKind::Query, source.descriptor().name),
+        (MolangSymbolKind::Variable, "variable.sway"),
+    ]
+    .map(|(kind, identifier)| MolangSymbol {
+        kind,
+        identifier: identifier.into(),
+    })
+    .into();
+    compiled.molang_ops = vec![
+        MolangOp::LoadQuery(2),
+        MolangOp::StoreVariable(SWAY),
+        MolangOp::Push(crate::test_support::scalar(0.0)),
+        read,
+    ]
+    .into();
+    compiled.molang_expressions = [(0, 3), (3, 1)]
+        .map(|(first_op, op_count)| CompiledMolangExpression {
+            first_op,
+            op_count,
+            max_stack: 1,
+        })
+        .into();
+    compiled.animation_keyframes[0].expressions = [None; 3];
+    compiled.animation_keyframes[1].expressions = [Some(1), None, None];
+    Arc::new(RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap())
+}
+
+fn spent(frame: &ActorRenderFrame<'_>) -> usize {
+    MAX_MOLANG_OPS_PER_RENDER_FRAME - frame.remaining_ops()
+}
+
+#[test]
+fn tiers_follow_distance_view_urgency_and_budgets() {
+    use AnimationTier::{High, LowFrequency, Medium};
+    let crowded = AnimationLod {
+        frame: 0,
+        crowd: CROWD + 1,
+    };
+    let sparse = AnimationLod {
+        crowd: CROWD,
+        ..crowded
+    };
+    let empty = AnimationWork::default();
+    let subject = |blocks: f32, centred, urgent| Subject {
+        distance_squared: blocks * blocks,
+        centred,
+        urgent,
+    };
+    for (lod, blocks, centred, urgent, expected) in [
+        (crowded, CLOSE_BLOCKS, false, false, High),
+        (crowded, 15.0, true, false, High),
+        (crowded, 15.0, false, false, Medium),
+        (sparse, 15.0, false, false, High),
+        (sparse, 30.0, true, false, Medium),
+        (sparse, 60.0, true, false, LowFrequency),
+        (crowded, 60.0, false, true, High),
+        (crowded, f32::NAN, false, false, High),
+    ] {
+        assert_eq!(
+            lod.tier(subject(blocks, centred, urgent), &empty),
+            expected,
+            "{blocks} blocks, centred {centred}, urgent {urgent}, crowd {}",
+            lod.crowd
+        );
+    }
+    let near_full = AnimationWork {
+        high: HIGH_BUDGET,
+        ..empty
+    };
+    let full = AnimationWork {
+        medium: MEDIUM_BUDGET,
+        ..near_full
+    };
+    assert_eq!(crowded.tier(subject(12.0, true, false), &near_full), Medium);
+    assert_eq!(
+        crowded.tier(subject(12.0, true, false), &full),
+        LowFrequency
+    );
+    assert_eq!(crowded.tier(subject(12.0, true, true), &full), High);
+    assert_eq!(
+        crowded.tier(subject(CLOSE_BLOCKS, false, false), &full),
+        High
+    );
+}
+
+/// Servers may number actors with gaps, which plain `id % stride` would pile onto one frame.
+#[test]
+fn stepped_ids_sample_once_per_stride_and_spread_over_its_frames() {
+    for tier in [AnimationTier::Medium, AnimationTier::LowFrequency] {
+        let stride = tier.stride();
+        for step in 1..=4 {
+            let ids: Vec<u64> = (1..=100).map(|id| id * step).collect();
+            for &id in &ids {
+                let samples = (0..stride).filter(|&frame| tier.due(id, frame)).count();
+                assert_eq!(samples, 1, "id {id}");
+            }
+            for frame in 0..stride {
+                let due = ids.iter().filter(|&&id| tier.due(id, frame)).count();
+                assert!(
+                    due.abs_diff(100 / stride as usize) <= 3,
+                    "{tier:?}, id step {step}, frame {frame}: {due} due"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_hundred_actor_lobby_samples_under_half_its_poses_every_frame() {
+    let blocks = |id: u64| match id {
+        1..=10 => 4.0 + id as f32 * 0.9,
+        11..=50 => 17.0 + (id - 10) as f32 * 0.45,
+        _ => 40.0 + (id - 50) as f32,
+    };
+    let mut paced = Lobby::new(100, blocks);
+    let mut exact = Lobby::new(100, blocks);
+    assert_eq!(
+        paced.paced(0, 0.05).animation_work().held,
+        0,
+        "actors never drawn before all sample"
+    );
+    for index in 1..=30 {
+        if index % 3 == 0 {
+            paced.tick();
+            exact.tick();
+        }
+        let alpha = 0.1 + (index % 3) as f32 * 0.3;
+        let mut frame = paced.paced(index, alpha);
+        let work = frame.animation_work();
+        assert_eq!(
+            (work.high, work.medium, work.low_frequency),
+            (10, MEDIUM_BUDGET, 58)
+        );
+        let sampled = work.crowd() - work.held;
+        assert!(
+            (35..=41).contains(&sampled),
+            "frame {index} sampled {sampled} actors"
+        );
+        let (ops, every) = (spent(&frame), spent(&exact.frame(None, alpha)));
+        assert!(ops * 2 < every, "frame {index}: {ops} of {every} ops");
+        for id in paced.ids() {
+            let layers = frame.layers_with_skin(id).unwrap();
+            assert!(!layers.render.is_empty(), "actor {id}");
+            for layer in layers.render.iter() {
+                let [previous, current] = paced.drawn(id, layer);
+                assert!(!current.is_empty());
+                assert_eq!(current.len(), previous.len());
+                for bone in current.iter().chain(previous) {
+                    assert!(
+                        bone.rotation
+                            .iter()
+                            .chain(&bone.translation_scale)
+                            .all(|value| value.is_finite())
+                    );
+                }
+            }
+        }
+    }
+    assert_eq!(paced.store.frame_fallbacks(), 0);
+}
+
+/// A held pose must come from the current tick, or actors would snap back when a tick ends.
+#[test]
+fn held_frames_reuse_the_ticks_sample_then_the_next_ticks_completed_pose() {
+    let mut lobby = Lobby::new(1, |_| 60.0);
+    let sampled = lobby.paced(3, 0.1).layers_with_skin(1).unwrap().render;
+    let sampled = sampled.into_owned();
+    let mut frame = lobby.paced(4, 0.6);
+    assert_eq!((frame.animation_work().held, spent(&frame)), (1, 0));
+    let held = frame.layers_with_skin(1).unwrap();
+    assert_eq!(&*held.render, &*sampled);
+    assert!(Arc::ptr_eq(&held.render[0].pose, &sampled[0].pose));
+    drop(held);
+    drop(frame);
+    let last_tick = lobby.store.get(1).unwrap().current.to_vec();
+    lobby.tick();
+    let mut frame = lobby.paced(5, 0.1);
+    assert_eq!((frame.animation_work().held, spent(&frame)), (1, 0));
+    let held = frame.layers_with_skin(1).unwrap();
+    assert_eq!(&*held.render, lobby.store.get(1).unwrap().render);
+    let [previous, current] = lobby.drawn(1, &held.render[0]);
+    assert_eq!(previous, last_tick, "blends on from the last tick's pose");
+    assert_ne!(current, &*sampled[0].pose);
+}
+
+/// A crowd around the camera outnumbers the high budget, yet none of it may step.
+#[test]
+fn close_players_and_mobs_sample_every_frame_past_the_high_budget() {
+    const CLOSE: u64 = HIGH_BUDGET as u64 + 10;
+    let blocks = |id: u64| 2.0 + id as f32 * 0.15;
+    let mob = layered_mob(
+        MolangQuery::ModifiedDistanceMoved,
+        MolangOp::LoadVariable(SWAY),
+    );
+    for lobby in [
+        Lobby::new(CLOSE, blocks),
+        Lobby::mobs(mob, CLOSE, 0.05, blocks),
+    ] {
+        for index in 0..6 {
+            let work = lobby
+                .paced(index, 0.1 + index as f32 * 0.1)
+                .animation_work();
+            assert_eq!(
+                (work.high, work.crowd(), work.held),
+                (CLOSE as usize, CLOSE as usize, 0),
+                "frame {index}"
+            );
+        }
+    }
+}
+
+/// A standing mob's layer on its own geometry leaves its completed pose pair between ticks when
+/// it follows frame time or the camera, so holding it would step it back. One that follows the
+/// walk stands still with the mob and stays paced.
+#[test]
+fn idle_mobs_hold_only_layers_that_match_their_completed_pose() {
+    let sway = MolangOp::LoadVariable(SWAY);
+    for (name, source, read, held) in [
+        ("frame time", MolangQuery::LifeTime, sway, false),
+        (
+            "camera",
+            MolangQuery::ModifiedDistanceMoved,
+            MolangOp::LoadQuery(CAMERA_DISTANCE),
+            false,
+        ),
+        ("walk", MolangQuery::ModifiedDistanceMoved, sway, true),
+    ] {
+        let assets = layered_mob(source, read);
+        let lobby = || Lobby::mobs(Arc::clone(&assets), 1, 0.0, |_| 60.0);
+        let (mut paced, mut exact) = (lobby(), lobby());
+        let body = paced.store.rigs.values().next().unwrap();
+        assert!(
+            !body.render_frame.as_ref().unwrap().samples_camera_poses,
+            "{name}: only the layer's own clip may read the camera"
+        );
+        let (mut holds, mut offsets) = (0, Vec::new());
+        for index in 0..12 {
+            if index % 3 == 0 {
+                paced.tick();
+                exact.tick();
+            }
+            let alpha = 0.1 + (index % 3) as f32 * 0.3;
+            for lobby in [&mut paced, &mut exact] {
+                lobby.camera[2] = index as f32 * 0.25;
+            }
+            let (mut actual, mut expected) = (paced.paced(index, alpha), exact.frame(None, alpha));
+            holds += actual.animation_work().held;
+            assert!(
+                output(&mut actual, &[1]) == output(&mut expected, &[1]),
+                "{name}: frame {index}"
+            );
+            let layers = actual.layers_with_skin(1).unwrap();
+            assert_eq!(layers.render[0].geometry, Some(1));
+            let [previous, current] = paced
+                .drawn(1, &layers.render[0])
+                .map(|pose| pose[0].translation_scale[0]);
+            offsets.push((previous + (current - previous) * alpha).abs());
+        }
+        assert_eq!(holds > 0, held, "{name}: held {holds} frames");
+        if source == MolangQuery::LifeTime {
+            assert!(offsets.is_sorted_by(|a, b| a < b), "{name}: {offsets:?}");
+        }
+    }
+}
+
+#[test]
+fn a_held_actor_samples_at_once_when_its_state_changes_or_it_comes_near() {
+    fn set_flag(lobby: &mut Lobby, flag: ActorFlag) {
+        lobby.actors.get_mut(&1).unwrap().metadata.insert(
+            ActorDataKey::Flags.wire_value(),
+            ActorMetadataValue::Flags(1 << flag.wire_value()),
+        );
+    }
+    type Change = fn(&mut Lobby);
+    let changes: [(&str, bool, Change); 13] = [
+        ("nothing", false, |_| {}),
+        ("a tick alone", false, Lobby::tick),
+        ("sneaking", true, |l| set_flag(l, ActorFlag::Sneaking)),
+        ("swimming", true, |l| set_flag(l, ActorFlag::Swimming)),
+        ("gliding", true, |l| set_flag(l, ActorFlag::Gliding)),
+        ("using an item", true, |l| set_flag(l, ActorFlag::UsingItem)),
+        ("damage", true, |l| {
+            l.actors.get_mut(&1).unwrap().status.overlay_alpha = 0.5;
+        }),
+        ("death", true, |l| {
+            l.actors.get_mut(&1).unwrap().status.dead = true;
+        }),
+        ("a held item", true, |l| {
+            l.main_hand = Some("minecraft:diamond_sword".into());
+            l.tick();
+        }),
+        ("a swing", true, |l| {
+            l.store.start_swing(1, ACTOR_SWING_TICKS, ACTOR_SWING_TICKS);
+            // The first tick starts the swing at rest; the second moves the arm.
+            l.tick();
+            l.tick();
+        }),
+        ("a reset", true, |l| {
+            l.store.mark_reset(1);
+            l.tick();
+        }),
+        ("coming near", true, |l| {
+            l.actors.get_mut(&1).unwrap().position[2] = 10.0;
+        }),
+        ("being targeted", true, |l| {
+            l.actors.get_mut(&1).unwrap().position[0] = 0.0;
+        }),
+    ];
+    assert!((3..=6).all(|frame| !AnimationTier::LowFrequency.due(1, frame)));
+    for (name, wakes, change) in changes {
+        let mut lobby = Lobby::new(1, |_| 60.0);
+        assert_eq!(lobby.paced(3, 0.1).animation_work().held, 0);
+        assert_eq!(lobby.paced(4, 0.2).animation_work().held, 1);
+        change(&mut lobby);
+        assert_eq!(
+            lobby.paced(5, 0.5).animation_work().held == 0,
+            wakes,
+            "{name}"
+        );
+    }
+    let lobby = Lobby::new(1, |_| 60.0);
+    lobby.paced(3, 0.1);
+    let returning = lobby.paced(5, 0.3).animation_work();
+    assert_eq!(returning.held, 0, "an actor back in view samples at once");
+}
+
+#[test]
+fn near_and_local_actors_match_an_unpaced_frame_exactly() {
+    for (local, blocks) in [(false, 6.0), (true, 60.0)] {
+        let lobby = || {
+            let mut lobby = Lobby::new(10, |id| blocks + id as f32 * 0.5);
+            lobby.local = local;
+            lobby.tick();
+            lobby
+        };
+        let (mut paced, mut exact) = (lobby(), lobby());
+        for index in 0..9 {
+            if index % 3 == 0 {
+                paced.tick();
+                exact.tick();
+            }
+            let alpha = 0.1 + (index % 3) as f32 * 0.3;
+            let (mut actual, mut expected) = (paced.paced(index, alpha), exact.frame(None, alpha));
+            let work = actual.animation_work();
+            assert_eq!(
+                (work.high, work.crowd()),
+                if local { (0, 0) } else { (10, 10) }
+            );
+            assert_eq!(actual.remaining_ops(), expected.remaining_ops());
+            let ids = paced.ids();
+            assert!(output(&mut actual, &ids) == output(&mut expected, &ids));
+        }
+    }
+}

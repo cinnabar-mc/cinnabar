@@ -14,7 +14,7 @@ mod cape_tests;
 
 /// A held stack's data value, block and tags: a change re-equips the item, while its count and
 /// network instance do not.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub struct StackVariant {
     pub metadata: u32,
     pub block_runtime_id: i32,

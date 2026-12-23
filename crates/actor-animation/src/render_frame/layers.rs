@@ -6,6 +6,10 @@ pub(super) enum Request {
     Layers,
     Visibility,
     Remote(u64),
+    /// Samples now and keeps the result for the frames this actor skips.
+    Paced,
+    /// Reuses this tick's last sample, or its completed layers, without evaluating.
+    Held,
 }
 
 impl ActorAnimationStore {
@@ -79,6 +83,11 @@ impl ActorAnimationStore {
         }) else {
             return Some(completed());
         };
+        if request == Request::Held {
+            let cache = frame.cache.lock().unwrap();
+            let held = cache.retained.as_ref().and_then(|last| last.held(state));
+            return Some(held.unwrap_or_else(completed));
+        }
         if *remaining_ops == 0 {
             return Some(fallback());
         }
@@ -200,6 +209,7 @@ impl ActorAnimationStore {
             compositions,
             retained,
             visibility: _,
+            paced: _,
         } = &mut *scratch;
         let revision = match request {
             Request::Remote(stamp)
@@ -218,34 +228,37 @@ impl ActorAnimationStore {
             }
             _ => None,
         };
-        let retained = if cache::enabled()
-            && (revision.is_some()
-                || !state.complete_spear_variables
-                || layout.engine.spear.is_empty())
-        {
+        let reusable =
+            revision.is_some() || !state.complete_spear_variables || layout.engine.spear.is_empty();
+        // Skipped frames draw the last sample even where its inputs cannot prove it unchanged.
+        let keep = matches!(request, Request::Remote(_) | Request::Paced);
+        let mut retained = if cache::enabled() && (reusable || keep) {
             Some(retained.get_or_insert_with(|| retained::Sample::new(&evaluator, state, frame)))
         } else {
             None
         };
-        let mut retained = retained;
-        if let Some(retained) = retained.as_mut()
-            && let Some(layers) = retained.get(
-                retained::Key::new(
-                    &evaluator,
-                    state,
-                    motion_changed,
-                    swing,
-                    sample_skin,
-                    revision,
-                ),
+        if let Some(retained) = retained.as_mut() {
+            retained.keep = keep;
+            let key = retained::Key::new(
+                &evaluator,
+                state,
+                motion_changed,
+                swing,
+                sample_skin,
+                revision,
+            );
+            if !reusable {
+                retained.begin(key);
+            } else if let Some(layers) = retained.get(
+                key,
                 &evaluator,
                 &frame.motion.variables,
                 state,
                 &budget,
                 render,
-            )
-        {
-            return Some(layers);
+            ) {
+                return Some(layers);
+            }
         }
         let mut variables = variable_scratch.lease(&frame.motion.variables);
         let rig = assets.rig_bindings().get(state.rig_binding)?;

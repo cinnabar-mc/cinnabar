@@ -28,6 +28,7 @@ pub(super) struct BodyCaches<'a> {
     pub coverage: &'a [u64],
     pub camera_subject: Option<actor_animation::ActorLifetimeId>,
     pub entity_distance: render_api::EntityDistance, // Full whenever `coverage` is requested.
+    pub animation_lod: Option<actor_animation::AnimationLod>, // Absent samples every body exactly.
     pub poses: &'a mut PoseConversions,
     pub java_poses: &'a mut java::PoseScratch,
     pub native_pose: &'a mut hand::NativePoseCache,
@@ -107,6 +108,7 @@ pub(super) fn sample<'a>(
         coverage,
         camera_subject,
         entity_distance,
+        animation_lod,
         poses,
         java_poses,
         native_pose,
@@ -134,6 +136,9 @@ pub(super) fn sample<'a>(
     remote_skin_layers.clear();
     let mut occlusion_work = occlusion::PreparationWork::default();
     let mut render_frame = stream.map(|stream| stream.authority().actor_render_frame(partial_tick));
+    if let (Some(frame), Some(lod)) = (render_frame.as_mut(), animation_lod) {
+        frame.set_animation_lod(lod);
+    }
     let (local_runtime_id, actor_session_id, dimension, remotes, canonical_local, unrigged_actors) =
         stream
             .map(|stream| {

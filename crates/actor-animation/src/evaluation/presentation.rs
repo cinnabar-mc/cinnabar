@@ -6,6 +6,7 @@ impl PresentationReads {
     pub(super) fn union(self, other: Self) -> Self {
         Self {
             frame: self.frame || other.frame,
+            time: self.time || other.time,
             camera: self.camera || other.camera,
             swing: self.swing || other.swing,
         }
@@ -17,14 +18,17 @@ impl VariableLayout {
     pub(super) fn bind_presentation_inputs(&mut self, assets: &RuntimeEntityAssets) {
         self.plans = rig_plans::RigPlans::default();
         self.presentation_symbols = (0..assets.molang_symbols().len())
-            .map(|symbol| PresentationReads {
-                frame: assets
+            .map(|symbol| {
+                let sampling = assets
                     .molang_query_binding(symbol as u32)
-                    .is_some_and(|query| {
-                        query.descriptor().sampling != assets::MolangQuerySampling::Tick
-                    }),
-                camera: camera::camera_symbol(assets, symbol as u32, false),
-                swing: camera::camera_symbol(assets, symbol as u32, true),
+                    .map(|query| query.descriptor().sampling);
+                PresentationReads {
+                    frame: sampling
+                        .is_some_and(|sampling| sampling != assets::MolangQuerySampling::Tick),
+                    time: sampling == Some(assets::MolangQuerySampling::Frame),
+                    camera: camera::camera_symbol(assets, symbol as u32, false),
+                    swing: camera::camera_symbol(assets, symbol as u32, true),
+                }
             })
             .collect();
         self.expression_inputs =
@@ -77,6 +81,7 @@ impl VariableLayout {
             .copied()
             .unwrap_or(PresentationReads {
                 frame: true,
+                time: true,
                 camera: true,
                 swing: true,
             })
@@ -89,6 +94,7 @@ impl VariableLayout {
             .copied()
             .unwrap_or(PresentationReads {
                 frame: true,
+                time: true,
                 camera: true,
                 swing: true,
             })
@@ -318,9 +324,8 @@ mod tests {
 
     fn reads(symbol: u32) -> PresentationReads {
         PresentationReads {
-            frame: false,
             camera: symbol == CAMERA,
-            swing: false,
+            ..Default::default()
         }
     }
 
