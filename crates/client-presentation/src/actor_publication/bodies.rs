@@ -136,19 +136,30 @@ pub(super) fn sample<'a>(
                 let local_runtime_id = stream.local_player_runtime_id();
                 let mut remotes = Vec::with_capacity(stream.authority().actor_count());
                 let mut canonical_local = None;
-                let mut pending = Vec::new();
-                let mut rigs: Vec<_> = stream
-                    .authority()
-                    .actor_rigs()
-                    .filter_map(|rig| Some((stream.authority().actor(rig.actor.runtime_id)?, rig)))
-                    .collect();
+                // Sized up front so a steady frame allocates the same however many actors it draws.
+                let mut rigs = Vec::with_capacity(stream.authority().actor_count());
+                let mut remote_players = 0;
+                for rig in stream.authority().actor_rigs() {
+                    let Some(actor) = stream.authority().actor(rig.actor.runtime_id) else {
+                        continue;
+                    };
+                    remote_players += usize::from(
+                        actor.runtime_id != local_runtime_id
+                            && matches!(actor.kind, protocol::ActorKind::Player { .. }),
+                    );
+                    let order = admission_order(actor, local_runtime_id, partial_tick, cull_view);
+                    rigs.push((order, actor, rig));
+                }
                 let rigged = rigs.len();
-                rigs.sort_by_cached_key(|(actor, _)| {
-                    admission_order(actor, local_runtime_id, partial_tick, cull_view)
-                });
+                // Runtime ids make every key unique, so an unstable sort is deterministic.
+                rigs.sort_unstable_by_key(|(order, ..)| *order);
+                let mut pending = Vec::with_capacity(if java_mode { 0 } else { remote_players });
+                if let Some(frame) = render_frame.as_mut() {
+                    frame.reserve_layers(rigged);
+                }
                 let mut skins = SkinReservations::default();
                 let crowded = SkinReservations::needed(rigged);
-                for (actor, rig) in rigs {
+                for (_, actor, rig) in rigs {
                     if actor.painting.is_some() || camera_subject == Some(rig.actor) {
                         continue;
                     }

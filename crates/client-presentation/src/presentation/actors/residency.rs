@@ -2,7 +2,7 @@
 use super::{ActorPresentationBatch, ActorRigPresentation, ActorRigRoute};
 use bevy::platform::collections::HashMap;
 use render_api::SkinRgba8;
-use render_model::{MAX_RENDERED_PLAYERS, player_skins_fit};
+use render_model::{MAX_PLAYER_SKIN_SLOTS, MAX_RENDERED_PLAYERS, player_skins_fit};
 
 /// Distinct skins admitted so far, in layer order.
 #[derive(Default)]
@@ -13,6 +13,20 @@ pub(super) struct SkinAdmission {
 }
 
 impl SkinAdmission {
+    /// An empty admission with room for every skin `bodies` can draw.
+    pub fn for_bodies(bodies: &[ActorRigPresentation]) -> Self {
+        let skins = bodies
+            .iter()
+            .filter(|body| body.artwork.is_none() && body.skin_rgba8.is_some())
+            .count()
+            .min(MAX_PLAYER_SKIN_SLOTS);
+        Self {
+            layers: Vec::with_capacity(skins),
+            layer_of: HashMap::with_capacity(skins),
+            bytes: 0,
+        }
+    }
+
     /// Whether the skin is admitted already or still fits the arrays.
     fn accepts(&self, skin: &SkinRgba8) -> bool {
         player_skins_fit(self.layers.len() + 1, self.bytes + skin.len())

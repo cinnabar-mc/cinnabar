@@ -436,6 +436,7 @@ mod tests {
             router
                 .route(semantic_input::DeviceFrame {
                     keyboard_mouse: Some(semantic_input::KeyboardMouseFrame {
+                        activity_sequence: 1,
                         keys: keys.clone(),
                         ..Default::default()
                     }),

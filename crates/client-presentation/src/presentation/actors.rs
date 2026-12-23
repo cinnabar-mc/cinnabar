@@ -583,8 +583,10 @@ pub fn select_actor_presentations_for_view(
     view: Option<ActorCullView>,
 ) -> ActorPresentationBatch {
     // The newest identity of each remote actor wins; equal identities keep the first.
-    let mut latest = Vec::<ActorRigPresentation>::new();
-    let mut index_of = bevy::platform::collections::HashMap::<u64, usize>::default();
+    let remotes = remotes.into_iter();
+    let capacity = remotes.size_hint().0;
+    let mut latest = Vec::<ActorRigPresentation>::with_capacity(capacity);
+    let mut index_of = bevy::platform::collections::HashMap::<u64, usize>::with_capacity(capacity);
     for remote in remotes {
         let identity = remote.submission.input.identity;
         if identity.runtime_id == 0 || identity.runtime_id == local_runtime_id {
@@ -618,7 +620,7 @@ pub fn select_actor_presentations_for_view(
     }
 
     let mut artwork = HashMap::with_capacity(selected.len());
-    let mut skins = SkinAdmission::default();
+    let mut skins = SkinAdmission::for_bodies(&selected);
     let mut submissions = Vec::with_capacity(selected.len());
     for mut presentation in selected {
         if presentation.submission.route == ActorRigRoute::NoDraw {
