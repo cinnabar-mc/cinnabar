@@ -357,14 +357,9 @@ fn draws_for(node: &LaidOut, env: &LayoutEnv) -> Vec<(Rect, Draw)> {
 
 /// The texture path `control` draws as a sprite, if any.
 pub(crate) fn sprite_texture(control: &ResolvedControl) -> Option<&str> {
-    let properties = &control.properties;
     let path = match control.control_type.as_deref()? {
-        "image" => properties.get("texture")?.as_str(),
-        // An `image_cycler` shows its first `images` entry until it cycles.
-        "image_cycler" => properties
-            .get("images")?
-            .as_array()?
-            .first()?
+        "image" => control.properties.get("texture")?.as_str(),
+        "image_cycler" => crate::component::current_entry(control)?
             .get("texture_path")?
             .as_str(),
         _ => None,

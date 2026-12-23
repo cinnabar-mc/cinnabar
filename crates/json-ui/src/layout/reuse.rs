@@ -11,6 +11,7 @@ use crate::anim::Inherited;
 use crate::emit::{DrawNode, RectOut, StateGate};
 use crate::input::{HitRegion, HitScope};
 use crate::state::ViewState;
+use crate::tree::ResolvedControl;
 
 #[cfg(test)]
 mod tests;
@@ -370,6 +371,29 @@ pub(crate) struct Output {
     pub(crate) hits: Arc<[HitRegion]>,
     pub(crate) cancel: Option<String>,
     pub(crate) root_panel: Option<RectOut>,
+}
+
+impl Output {
+    /// Decide the popup of each tooltip trigger. That compares controls a spliced or culled
+    /// layout may leave out, so a screen with a trigger is laid out again in full.
+    pub(super) fn place_popups(
+        &mut self,
+        root: &ResolvedControl,
+        root_size: [f64; 2],
+        env: &LayoutEnv,
+        state: &ViewState,
+        cache: &mut super::MeasureCache,
+    ) {
+        if self.hits.iter().all(|hit| hit.widget.tooltip.is_none()) {
+            return;
+        }
+        cache.enter(root);
+        let (whole, _) = super::lay_out(root, root_size, env, state, false, None);
+        cache.leave();
+        let mut hits = self.hits.to_vec();
+        crate::component::place_popups(&whole, &mut hits);
+        self.hits = hits.into();
+    }
 }
 
 /// Emit `root`'s draws, hit regions, cancel target and `root_panel`, splicing

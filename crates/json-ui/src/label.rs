@@ -66,11 +66,8 @@ pub(crate) fn localizes(control: &ResolvedControl) -> bool {
 /// The label's text as it draws; binding already emptied an unbound `#name`,
 /// so a bound payload starting with `#` is literal text.
 pub(crate) fn text(control: &ResolvedControl) -> String {
-    let texts = |key: &str| control.properties.get(key).and_then(Value::as_array);
-    // A `label_cycler` shows its first `text_labels` entry until it cycles.
     if control.control_type.as_deref() == Some("label_cycler") {
-        return texts("text_labels")
-            .and_then(|labels| labels.first())
+        return crate::component::current_entry(control)
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();

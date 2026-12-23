@@ -67,9 +67,9 @@ pub use bind::{
 pub use bound_tree::{BoundTree, LaidTree};
 pub use catalog::{Catalog, ControlScope, LoadError, ROOT_NAMESPACE, RawControl};
 pub use component::{
-    ButtonEvent, ButtonInput, CARET_BLINK_SECONDS, CARET_GLYPH, Components, Dispatch, Dispatcher,
-    EditMeta, PointerInput, ScreenEvent, SelectionWheelMeta, SliderMeta, SoundMeta, TextEdit,
-    TextType, ToggleManager, ToggleMeta, Widget,
+    ButtonEvent, ButtonInput, CARET_BLINK_SECONDS, CARET_GLYPH, Components, CyclerMeta, Dispatch,
+    Dispatcher, EditMeta, PointerInput, ScreenEvent, SelectionWheelMeta, SliderMeta, SoundMeta,
+    TextEdit, TextType, ToggleManager, ToggleMeta, TooltipMeta, TooltipPopup, Widget,
 };
 pub use context::Context;
 pub use emit::{

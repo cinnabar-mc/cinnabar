@@ -149,7 +149,7 @@ pub(super) struct Track {
     pub(super) views_below: bool,
     /// A visibility-scheduled binding awaits the next refresh in this subtree.
     pub(super) visibility_pending: bool,
-    /// Whether every ancestor was visible when the last bind settled.
+    /// Whether every ancestor showed its contents when the last bind settled.
     shown_above: bool,
     /// Properties of the last bake.
     baked: Option<Properties>,
@@ -327,6 +327,8 @@ impl Scope {
             && self.retained_parent == other.retained_parent
             && self.retained_incarnation == other.retained_incarnation
             && self.layout_key == other.layout_key
+            && (Arc::ptr_eq(&self.shown_names, &other.shown_names)
+                || self.shown_names == other.shown_names)
             && self.incarnation == other.incarnation
             && self.shown == other.shown
             && (Arc::ptr_eq(&self.expansions, &other.expansions)
@@ -578,8 +580,8 @@ fn finish_preparation(node: &mut Node) {
 }
 
 /// Settle the bind's bookkeeping bottom-up: counts, reads, fixed points and
-/// what changed. `shown_above` is whether every ancestor ended the bind visible.
-/// Returns whether the subtree changed.
+/// what changed. `shown_above` is whether every ancestor ended the bind showing
+/// its contents. Returns whether the subtree changed.
 pub(super) fn finish(node: &mut Node, binder: &Binder<'_>, shown_above: bool) -> bool {
     let mut dirty = node.track.fresh || node.track.touched;
     let moved = node.track.shown_above != shown_above;
@@ -588,8 +590,9 @@ pub(super) fn finish(node: &mut Node, binder: &Binder<'_>, shown_above: bool) ->
         node.memory.hidden = !(shown_above && node.native.visible(node.src.get()));
     }
     let visible = !node.memory.hidden;
+    let shown_below = shown_above && node.scope.shows_contents(&node.src, &node.native);
     for child in &mut node.children {
-        dirty |= finish(child, binder, visible);
+        dirty |= finish(child, binder, shown_below);
     }
     node.track.dirty = dirty;
     if !dirty && !moved {
@@ -604,9 +607,11 @@ pub(super) fn finish(node: &mut Node, binder: &Binder<'_>, shown_above: bool) ->
     track.count = 1;
     let mut below = track.reads.0.clone();
     track.scroll = track.observes_scroll;
-    // A grid whose cell count a view sets expands only after views settle, so
-    // it rebuilds every bind rather than keep cells for a stale count.
-    track.stable = track.settled && !super::grid::grid_awaits_views(node.src.get(), &node.bindings);
+    // A grid whose cell count a view or a cycler sets expands only after views settle,
+    // so it rebuilds every bind rather than keep cells for a stale count.
+    track.stable = track.settled
+        && !super::grid::grid_awaits_views(node.src.get(), &node.bindings)
+        && crate::component::page_target(node.src.get()).is_none();
     // Settling can run out of rounds before rebuilding what a view showed.
     let revealed = visible && !node.scope.shown;
     track.visibility_pending = node.memory.seen.values().any(|seen| *seen != visible)

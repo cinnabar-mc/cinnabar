@@ -235,10 +235,9 @@ pub(crate) fn layout_reusing(
         records.then_some(&mut cache.placements),
     );
     cache.leave();
-    (
-        reuse::output(&laid, env, &mut cache.placements, gated),
-        report,
-    )
+    let mut output = reuse::output(&laid, env, &mut cache.placements, gated);
+    output.place_popups(root, root_size, env, state, cache);
+    (output, report)
 }
 
 /// A culling layout keeps the memos its caller entered.

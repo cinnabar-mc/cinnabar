@@ -144,7 +144,7 @@ pub(super) fn parse(control: &ResolvedControl, diagnostics: &mut Vec<String>) ->
     };
     // A grid's `grid_dimension_binding` asks the controller for its size
     // every refresh.
-    if control.control_type.as_deref() == Some("grid")
+    if control.is_grid()
         && let Some(name) = control
             .properties
             .get("grid_dimension_binding")

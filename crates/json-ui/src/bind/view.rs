@@ -229,9 +229,9 @@ fn holds(control: &crate::tree::ResolvedControl, name: &str) -> bool {
 
 /// Whether showing `node`'s ancestors lets a visibility-scheduled binding in its subtree run.
 fn awaits_visibility(node: &Node) -> bool {
-    node.native.visible(node.src.get())
-        && (node.bindings.iter().any(Binding::uses_visibility)
-            || node.children.iter().any(awaits_visibility))
+    (node.native.visible(node.src.get()) && node.bindings.iter().any(Binding::uses_visibility))
+        || (node.scope.shows_contents(&node.src, &node.native)
+            && node.children.iter().any(awaits_visibility))
 }
 
 impl Binder<'_> {
@@ -247,9 +247,10 @@ impl Binder<'_> {
             if self.rebuild_revealed(root) {
                 // Rebuilding drops the still-hidden subtrees that names had built.
                 tried.clear();
+                self.pages.missed.clear();
                 continue;
             }
-            let mut expanded = false;
+            let mut expanded = self.link_pages(root);
             for name in missed {
                 if tried.insert(name.clone()) {
                     expanded |= self.expand_named(root, &name, &|| true);
@@ -267,12 +268,17 @@ impl Binder<'_> {
 
     /// Build the hidden subtrees whose templates hold a control named `name`,
     /// as the client resolves names through hidden controls. `shown` tells whether
-    /// `node`'s ancestors are visible, asked only where a subtree builds.
-    fn expand_named(&mut self, node: &mut Node, name: &str, shown: &dyn Fn() -> bool) -> bool {
+    /// `node`'s ancestors show their contents, asked only where a subtree builds.
+    pub(super) fn expand_named(
+        &mut self,
+        node: &mut Node,
+        name: &str,
+        shown: &dyn Fn() -> bool,
+    ) -> bool {
         let mut expanded = false;
         if node.deferred.is_some() && holds(node.src.get(), name) {
             let scope = node.deferred.take().unwrap_or_default();
-            let shown = shown() && node.native.visible(node.src.get());
+            let shown = shown() && node.scope.shows_contents(&node.src, &node.native);
             self.build_deferred(node, scope, shown);
             expanded = true;
         }
@@ -280,9 +286,10 @@ impl Binder<'_> {
             src,
             native,
             children,
+            scope,
             ..
         } = node;
-        let shown_below = || shown() && native.visible(src.get());
+        let shown_below = || shown() && scope.shows_contents(src, native);
         for child in children {
             expanded |= self.expand_named(child, name, &shown_below);
         }
@@ -296,7 +303,7 @@ impl Binder<'_> {
         if node.track.quiet() && !node.track.hidden_below {
             return false;
         }
-        if !node.native.visible(node.src.get()) {
+        if !node.scope.shows_contents(&node.src, &node.native) {
             return false;
         }
         let mut rebuilt = false;
