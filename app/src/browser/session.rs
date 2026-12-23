@@ -6,7 +6,7 @@ use client_runtime::network::NetworkHandle;
 use simulation_clock::identity::SessionGeneration;
 
 use crate::{
-    game_session::SessionWorld,
+    game_session::{EndCause, SessionWorld},
     runtime::network::{resource_packs::PackApplication, session::Preparation},
 };
 
@@ -171,7 +171,7 @@ pub(super) fn apply_commands(
             network: next,
         } => {
             debug_assert_eq!(generation, mailbox.generation);
-            state.retire(generation);
+            state.end(&EndCause::Replaced, generation);
             *state.movement = client_interaction::movement::MovementTicker::with_epoch_publisher(
                 next.physics_epoch_publisher(),
             );
@@ -179,11 +179,17 @@ pub(super) fn apply_commands(
             mailbox.connected = true;
         }
         Command::Disconnect | Command::Stop => {
-            state.retire(0);
+            let stopping = matches!(command, Command::Stop);
+            let cause = if stopping {
+                EndCause::Exiting
+            } else {
+                EndCause::UserLeft
+            };
+            state.end(&cause, 0);
             *network = NetworkHandle::disconnected();
             mailbox.connected = false;
             mailbox.event = Some(Event::Disconnected);
-            if matches!(command, Command::Stop) {
+            if stopping {
                 exit.write(AppExit::Success);
             }
         }
@@ -200,19 +206,25 @@ pub(super) fn observe_terminal(
     if !mailbox.connected {
         return;
     }
-    let event = if let Some(transfer) = state.client_world.transfer_notice.take() {
-        Some(Event::Transfer {
-            host: transfer.host,
-            port: transfer.port,
-        })
+    let (cause, event) = if let Some(notice) = state.client_world.transfer_notice.take() {
+        let event = Event::Transfer {
+            host: notice.host.clone(),
+            port: notice.port,
+        };
+        (EndCause::Transferred(notice), event)
+    } else if let Some(failure) = state.fatal_error.0.take() {
+        // The network already recorded whether the server closed the session.
+        let cause = EndCause::Failed {
+            failure: failure.clone(),
+            remote_close: false,
+        };
+        (cause, Event::Failed(failure))
     } else {
-        state.fatal_error.0.take().map(Event::Failed)
+        return;
     };
-    if let Some(event) = event {
-        network.shutdown();
-        state.retire(0);
-        *network = NetworkHandle::disconnected();
-        mailbox.connected = false;
-        mailbox.event = Some(event);
-    }
+    network.shutdown();
+    state.end(&cause, 0);
+    *network = NetworkHandle::disconnected();
+    mailbox.connected = false;
+    mailbox.event = Some(event);
 }

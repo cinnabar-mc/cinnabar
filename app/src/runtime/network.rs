@@ -1,4 +1,7 @@
-use crate::runtime::world::AppWorldState;
+use crate::{
+    game_session::{EndCause, EndingSession},
+    runtime::world::AppWorldState,
+};
 use bevy::{
     ecs::system::SystemParam,
     prelude::{Res, ResMut},
@@ -125,26 +128,23 @@ pub(crate) fn receive_network_events(
         && state.client_world.transfer_notice.is_none()
         && network.worker_ended()
     {
-        terminal = Some((
-            controls::SessionEnd::stopped(),
-            state.client_world.network_decode_errors,
-        ));
+        terminal = Some((EndCause::Stopped, state.client_world.network_decode_errors));
     }
-    if let Some((end, decode_error_count)) = terminal {
-        controls::Retirement {
-            player_runtime: &mut player_runtime,
+    if let Some((cause, decode_error_count)) = terminal {
+        EndingSession {
+            resource_packs: &mut resource_pack_admission,
+            pack_reload: pack_reload.as_deref_mut(),
+            ui: &mut state.ui_runtime,
+            player: &mut player_runtime,
             client_world: &mut state.client_world,
             fatal_error: &mut state.fatal_error.0,
-            ui_runtime: &mut state.ui_runtime,
-            resource_pack_admission: &mut resource_pack_admission,
-            pack_reload: pack_reload.as_deref_mut(),
             movement: &mut state.movement,
             local_physics: &mut state.local_physics,
-            frame: &mut local_player.frame,
+            local_frame: &mut local_player.frame,
             interaction: &mut local_player.interaction,
-            avatar: &mut local_player.avatar,
+            avatar: Some(&mut local_player.avatar),
         }
-        .apply(end, decode_error_count);
+        .record(cause, decode_error_count);
         // World data queued behind the end belongs to a session that is already over.
         return;
     }

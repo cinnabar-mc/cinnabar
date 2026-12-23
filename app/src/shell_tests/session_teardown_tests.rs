@@ -356,8 +356,7 @@ fn terminal_queued_after_receive_wins_over_closed_physics_send_and_recovers_laun
 }
 
 fn connecting_menu(stage: launcher::menu::view::JoinStage) -> (MenuRuntime, SessionController) {
-    let mut controller = SessionController::default();
-    controller.set_connecting(true);
+    let controller = SessionController::default().with_login_in_progress();
     let mut menu = MenuRuntime::new(true, 2, "Player".to_owned());
     menu_fixture::suppress_catalog(&mut menu);
     menu.show_connecting();
