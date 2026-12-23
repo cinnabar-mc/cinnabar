@@ -80,7 +80,29 @@ impl Lifecycle {
                 !self.respawn.awaiting_respawn(),
                 now,
             ),
-            _ => {}
+            // No handshake step: the caller hands these to `Motion::apply`. A nonspatial respawn
+            // phase was already consumed above.
+            CommittedControlEvent::ClientInputLocks { .. }
+            | CommittedControlEvent::NetworkStackLatency { .. }
+            | CommittedControlEvent::LocalMovementEffect { .. }
+            | CommittedControlEvent::LocalGameMode { .. }
+            | CommittedControlEvent::LocalMovementFlags { .. }
+            | CommittedControlEvent::LocalMovementSpeed { .. }
+            | CommittedControlEvent::MovePlayer { .. }
+            | CommittedControlEvent::PlayerMovementCorrection { .. }
+            | CommittedControlEvent::VehicleMovementCorrection { .. }
+            | CommittedControlEvent::LocalActorMotion { .. }
+            | CommittedControlEvent::LocalActorMove { .. }
+            | CommittedControlEvent::LocalMovementBoost { .. }
+            | CommittedControlEvent::LocalHurt { .. }
+            | CommittedControlEvent::PlayerListChanged { .. }
+            | CommittedControlEvent::DimensionChangeAck { .. }
+            | CommittedControlEvent::Respawn { .. }
+            | CommittedControlEvent::SetTime { .. }
+            | CommittedControlEvent::WorldClocks { .. }
+            | CommittedControlEvent::DaylightCycle { .. }
+            | CommittedControlEvent::WeatherCycle { .. }
+            | CommittedControlEvent::Weather { .. } => {}
         }
         nonspatial
     }

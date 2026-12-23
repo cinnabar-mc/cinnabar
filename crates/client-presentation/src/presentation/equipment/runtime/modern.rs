@@ -183,7 +183,7 @@ impl EquipmentRuntime {
         let model_scale = std::array::from_fn::<_, 3, _>(|axis| {
             evaluated.scale * evaluated.axis_scale[axis] * held_scale
         });
-        let placed = self.attachment_poses.sample(
+        let placed = self.poses.attachments.sample(
             body,
             (
                 false,
@@ -193,7 +193,7 @@ impl EquipmentRuntime {
                     LAYER_MAIN_HAND
                 },
             ),
-            self.poses.frame,
+            self.poses.memo.frame,
             placement_cache::Inputs {
                 assets: &assets,
                 bones: &body_bones,
@@ -263,6 +263,7 @@ impl EquipmentRuntime {
             .filter(|_| super::java::java_draws_attachable(&item.identifier))
             .and_then(|hand| {
                 let raster = self
+                    .rigs
                     .java_rasters
                     .entry(key)
                     .or_insert_with(|| {
@@ -331,13 +332,13 @@ impl EquipmentRuntime {
         key: AttachableMeshKey,
         texture: &assets::EquipmentTexture,
     ) -> Option<EntityRigId> {
-        if let Some(rig) = self.attachable_meshes.get(&key) {
+        if let Some(rig) = self.rigs.attachables.get(&key) {
             return Some(*rig);
         }
         let rig = self.build_item_mesh(|rig| {
             render_model::attachable_geometry(assets, key.1 as usize, rig, texture).ok()
         })?;
-        self.attachable_meshes.insert(key, rig);
+        self.rigs.attachables.insert(key, rig);
         Some(rig)
     }
 }

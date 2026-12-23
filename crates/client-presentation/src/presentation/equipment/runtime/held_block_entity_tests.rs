@@ -286,7 +286,8 @@ fn held_block_entity_models_keep_cutout_alpha_and_block_grips() {
         let kind = HeldBlockEntity::from_item(&identifier).unwrap();
         let rig = equipment_rig_id(index as u32);
         runtime
-            .held_block_entities
+            .block_entities
+            .held
             .models
             .insert(kind, (rig, location, span));
         for held_kind in [HeldKind::Block(7), HeldKind::Sprite, HeldKind::Other] {
@@ -330,7 +331,8 @@ fn held_block_entity_alpha_uses_only_admitted_models_after_session_materials() {
     let kind = HeldBlockEntity::from_item(&item.identifier).unwrap();
     let rig = equipment_rig_id(0);
     runtime
-        .held_block_entities
+        .block_entities
+        .held
         .models
         .insert(kind, (rig, fallback.presentation.location, [1.0; 2]));
     let [width, height] = assets::BLOCK_ITEM_SHEET_SIZE.map(u32::from);

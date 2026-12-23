@@ -89,6 +89,7 @@ impl EquipmentRuntime {
         };
         let poses = self
             .poses
+            .memo
             .share(body, LAYER_MAIN_HAND, [&[previous], &[current]]);
         layers.push(super::push::held_glint(
             layer_presentation(body, LAYER_MAIN_HAND, mesh, poses, location, 0),
@@ -122,6 +123,7 @@ impl EquipmentRuntime {
         let rest = [rest_bone([0.0; 3])];
         let poses = self
             .poses
+            .memo
             .share(body, FIRST_PERSON_ITEM_LAYER, [&rest, &rest]);
         Some(FirstPersonItem {
             presentation: super::push::held_glint(
@@ -151,6 +153,7 @@ impl EquipmentRuntime {
         let rest = [rest_bone([0.0; 3])];
         let poses = self
             .poses
+            .memo
             .share(body, FIRST_PERSON_ITEM_LAYER, [&rest, &rest]);
         Some(FirstPersonItem {
             presentation: super::push::held_glint(

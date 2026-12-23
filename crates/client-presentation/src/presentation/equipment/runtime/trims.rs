@@ -179,7 +179,9 @@ impl EquipmentRuntime {
             None
         } else {
             match self.meshes.iter().find(|(_, cached)| **cached == Some(rig)) {
-                Some((MeshKey::Sprite(index), _)) => Some(*self.placements.get(*index)?.as_ref()?),
+                Some((MeshKey::Sprite(index), _)) => {
+                    Some(*self.artwork.placements.get(*index)?.as_ref()?)
+                }
                 Some((MeshKey::Session(index), _)) => {
                     let (selected, placement, selected_location) =
                         self.session_sprite(&item.identifier, item.metadata)?;
