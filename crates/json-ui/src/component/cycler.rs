@@ -36,12 +36,14 @@ impl CyclerMeta {
     }
 
     /// The page button `id` turns to from `page`, wrapping at both ends; `None` for other buttons.
+    /// A `page` past the end, left by a longer list, counts as the last.
     pub fn turned(&self, id: &str, page: usize) -> Option<usize> {
         let last = self.pages.saturating_sub(1);
+        let page = page.min(last);
         if self.next_button.as_deref() == Some(id) {
-            Some(if page >= last { 0 } else { page + 1 })
+            Some(if page == last { 0 } else { page + 1 })
         } else if self.previous_button.as_deref() == Some(id) {
-            Some(page.checked_sub(1).map_or(last, |page| page.min(last)))
+            Some(page.checked_sub(1).unwrap_or(last))
         } else {
             None
         }

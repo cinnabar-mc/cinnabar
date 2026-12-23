@@ -1,11 +1,14 @@
 //! Tooltip triggers: hovering or focusing one shows the popup above it, or the one below
 //! when the first would cross the top of its `tooltip_area`.
 
+use std::collections::BTreeMap;
+
 use super::{Components, descendant, text_of};
 use crate::input::HitRegion;
 use crate::layout::LaidOut;
+use crate::predicate::Scalar;
 use crate::tree::ResolvedControl;
-use crate::widgets::prop_str;
+use crate::widgets::{enabled, prop_str};
 
 /// The bag value naming the popup a trigger shows, absent while it shows none.
 const POPUP_PROPERTY: &str = "#tooltip_popup";
@@ -36,6 +39,8 @@ impl TooltipPopup {
 pub struct TooltipMeta {
     top: Option<String>,
     area: Option<String>,
+    /// The trigger's own `enabled`, whatever its ancestors'.
+    enabled: bool,
     /// The popup a hover starting on this layout shows; `None` without a top popup or an area.
     pub popup: Option<TooltipPopup>,
 }
@@ -46,6 +51,7 @@ impl TooltipMeta {
         is_trigger(control).then(|| Self {
             top: text_of(control, "tooltip_top_content_control"),
             area: text_of(control, "tooltip_area"),
+            enabled: enabled(control),
             popup: None,
         })
     }
@@ -53,6 +59,13 @@ impl TooltipMeta {
 
 fn is_trigger(control: &ResolvedControl) -> bool {
     control.control_type.as_deref() == Some("tooltip_trigger")
+}
+
+/// Drop the popup a trigger's retained bag still names; a standing component write restores it.
+pub(super) fn clear_popup(control: &ResolvedControl, own: &mut BTreeMap<String, Scalar>) {
+    if is_trigger(control) {
+        own.remove(POPUP_PROPERTY);
+    }
 }
 
 /// The triggers directly under `control`, whose popups resolve within it.
@@ -139,7 +152,8 @@ fn parent_of<'n, 'a>(node: &'n LaidOut<'a>, key: &str) -> Option<&'n LaidOut<'a>
 }
 
 /// Show a popup for each trigger newly in `hovered` or `focused`, and hide those left. The
-/// popup chosen on entry stays until the trigger is left.
+/// popup chosen on entry stays until the trigger is left. A trigger that is itself disabled
+/// ignores both; a disabled ancestor changes nothing.
 pub(super) fn follow_hover(
     regions: &[HitRegion],
     hovered: &[String],
@@ -147,7 +161,7 @@ pub(super) fn follow_hover(
     components: &mut Components,
 ) {
     for region in regions {
-        let Some(meta) = &region.widget.tooltip else {
+        let Some(meta) = region.widget.tooltip.as_ref().filter(|meta| meta.enabled) else {
             continue;
         };
         let over = hovered.contains(&region.key) || focused == Some(region.key.as_str());

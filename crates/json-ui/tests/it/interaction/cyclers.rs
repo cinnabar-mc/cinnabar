@@ -109,6 +109,21 @@ fn short_lists_stay_on_their_first_page() {
     }
 }
 
+// A page left past the end by a longer list steps from the last entry shown.
+#[test]
+fn a_shrunk_list_steps_back_from_its_last_page() {
+    for kind in ["image_cycler", "label_cycler"] {
+        let list = |entries: &[&str]| page(vec![cycler("c", kind, entries, json!({}))]);
+        let mut screen = Screen::new(list(&["a", "b", "c", "d", "e", "f"]));
+        tap(&mut screen, "button.left");
+        assert_eq!(drawn(&screen, "c").as_deref(), Some("f"), "{kind}");
+        screen.root = list(&["a", "b", "c"]);
+        assert_eq!(drawn(&screen, "c").as_deref(), Some("c"), "{kind}");
+        tap(&mut screen, "button.left");
+        assert_eq!(drawn(&screen, "c").as_deref(), Some("b"), "{kind}");
+    }
+}
+
 fn linked() -> Vec<ResolvedControl> {
     vec![
         cycler("picture", "image_cycler", &["a", "b", "c"], json!({})),

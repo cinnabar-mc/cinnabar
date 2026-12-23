@@ -140,6 +140,7 @@ pub(crate) fn write_bag(
             Scalar::Text(name),
         );
     }
+    tooltip::clear_popup(control, own);
     let Some(bag) = components.bag(key) else {
         return;
     };

@@ -1,8 +1,10 @@
 //! Tooltip triggers choosing between the popup above them and the one below.
 
+use std::sync::Arc;
+
 use json_ui::{
-    BoundTree, Draw, InputMode, PointerInput, ResolvedControl, TooltipPopup, ViewState, emit,
-    layout_with,
+    BindState, BoundTree, DataSource, Draw, EmptyLibrary, InputMode, PointerInput, ResolvedControl,
+    Scalar, TooltipPopup, ViewState, bind_incremental, bind_stateful, emit, layout_with,
 };
 use serde_json::{Value, json};
 
@@ -61,8 +63,11 @@ fn screen_at(y: f64, triggers: Vec<ResolvedControl>) -> Screen {
 
 /// The popup texts drawn.
 fn texts(screen: &Screen) -> Vec<String> {
-    let bound = screen.bound();
-    let (laid, _) = layout_with(&bound, [200.0, 200.0], &env(), &screen.view);
+    texts_of(&screen.bound(), &screen.view)
+}
+
+fn texts_of(bound: &ResolvedControl, view: &ViewState) -> Vec<String> {
+    let (laid, _) = layout_with(bound, [200.0, 200.0], &env(), view);
     emit(&laid, &env())
         .into_iter()
         .filter_map(|node| match node.draw {
@@ -84,6 +89,35 @@ fn hover_shows_the_top_popup_and_leaving_hides_it() {
     assert_eq!(texts(&screen), ["above"]);
     screen.hover(AWAY);
     assert!(texts(&screen).is_empty());
+}
+
+// Bindings keep a trigger's bag between refreshes, which must not keep its popup.
+#[test]
+fn leaving_hides_the_popup_over_a_kept_bind_state() {
+    let bindings = json!([{ "binding_name": "#option_text" }]);
+    for incremental in [false, true] {
+        let mut screen = screen_at(100.0, vec![trigger("t", json!({ "bindings": bindings }))]);
+        let root = Arc::new(screen.root.clone());
+        let mut state = BindState::new();
+        let mut refresh = |view: &ViewState| {
+            let mut data = DataSource::new();
+            data.set_global("#option_text", Scalar::Text("option".into()));
+            data.set_components(view.components.clone());
+            let bound = if incremental {
+                bind_incremental(&root, &Arc::new(data), &EmptyLibrary, &mut state)
+            } else {
+                bind_stateful(&root, &data, &EmptyLibrary, &mut state).0
+            };
+            texts_of(&bound, view)
+        };
+        assert!(refresh(&screen.view).is_empty());
+        for _ in 0..2 {
+            screen.hover([5.0, 105.0]);
+            assert_eq!(refresh(&screen.view), ["above"], "{incremental}");
+            screen.hover(AWAY);
+            assert!(refresh(&screen.view).is_empty(), "{incremental}");
+        }
+    }
 }
 
 // The top popup may touch the area's top edge; only crossing it flips to the bottom one.
@@ -142,10 +176,20 @@ fn a_trigger_without_its_area_shows_nothing() {
     }
 }
 
-// A disabled option still explains itself.
+// A trigger's own `enabled: false` turns its tooltip off.
 #[test]
-fn a_disabled_trigger_still_shows_its_popup() {
+fn a_disabled_trigger_shows_nothing() {
     let mut screen = screen_at(100.0, vec![trigger("t", json!({ "enabled": false }))]);
+    screen.hover([5.0, 105.0]);
+    assert!(texts(&screen).is_empty());
+}
+
+// A disabled option still explains itself through an enabled trigger.
+#[test]
+fn a_trigger_under_a_disabled_parent_still_shows_its_popup() {
+    let mut screen = screen_at(100.0, vec![trigger("t", json!({}))]);
+    let option = &mut screen.root.children[1];
+    option.properties.insert("enabled".into(), json!(false));
     screen.hover([5.0, 105.0]);
     assert_eq!(texts(&screen), ["above"]);
 }
