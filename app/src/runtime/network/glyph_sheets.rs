@@ -271,12 +271,12 @@ impl FaceCompile {
             Some((FaceName::BuiltIn(name), _)) => {
                 named.insert(name.into(), cells);
             }
-            Some((FaceName::Declared(name), _)) => {
-                if metadata::admit(&cells, &mut self.declared_budget) {
-                    named.insert(name, cells);
-                }
+            Some((FaceName::Declared(name), _))
+                if metadata::admit(&cells, &mut self.declared_budget) =>
+            {
+                named.insert(name, cells);
             }
-            None => {}
+            Some((FaceName::Declared(_), _)) | None => {}
         }
         false
     }

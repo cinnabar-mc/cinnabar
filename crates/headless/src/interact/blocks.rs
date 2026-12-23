@@ -1,6 +1,6 @@
 //! One use press on the block or actor in reach.
 
-use super::{Aim, AimScene, Interactions, PRESS, Scene, aim::Target};
+use super::{AimScene, Interactions, PRESS, Scene, aim::Target};
 use anyhow::{Result, bail};
 use assets::entity::offered_use::OfferedUse;
 use client_session::BatchSendError;
@@ -19,7 +19,6 @@ use sim::PaletteWorld;
 
 /// The press being resolved and the completed tick it follows.
 struct Press {
-    aim: Aim,
     state: UnsentSampleView,
     clock: RepeatClock,
 }
@@ -96,7 +95,6 @@ impl Interactions {
             return Ok(());
         }
         let press = Press {
-            aim,
             state,
             clock: RepeatClock::for_state(scene.now, &state, mode),
         };
