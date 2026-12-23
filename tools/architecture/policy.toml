@@ -1120,6 +1120,12 @@ kind = "environment_variable"
 producer = "crates/client-session/src/markers.rs"
 consumer = "app/src/runtime/network/session.rs"
 
+[[markers]]
+literal = "CINNABAR_DISABLE_CHUNK_CACHE"
+kind = "environment_variable"
+producer = "crates/client-session/src/markers.rs"
+consumer = "app/src/modding/packets.rs"
+
 # Gameplay consumes shell observations instead of the menu owner.
 [[module_boundaries]]
 path = "app/src/block_selection"
