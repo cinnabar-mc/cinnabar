@@ -1,6 +1,6 @@
 use super::{
     budget_files::{Budget, load, package_of, refresh, write},
-    policy::{Row, Status, accepted_reason, compare, report},
+    policy::{Row, Status, accepted_reason, compare, enforce, report},
     *,
 };
 
@@ -178,6 +178,44 @@ fn pending_budgets_pass_until_recorded_but_still_compare_with_the_merge_base() {
     assert!(
         report(&[improved], &[]).contains("--record"),
         "the budget is still pending"
+    );
+}
+
+/// The check's exit follows recorded budgets; a pending one only reports, whatever it measured.
+#[test]
+fn enforcement_passes_kept_and_pending_budgets_and_fails_exceeded_ones() {
+    let measured = counts(&[(MESH, 103_000), (SCENE, 900)]);
+    let rows = |mesh| {
+        let committed = budgets(&[(MESH, budget(mesh)), (SCENE, budget(None))]);
+        compare(&committed, &measured, None, false)
+    };
+    assert!(enforce(&rows(Some(100_000))).is_ok());
+    assert!(enforce(&rows(None)).is_ok());
+
+    let exceeded = enforce(&rows(Some(99_000))).unwrap_err().to_string();
+    assert!(
+        exceeded.contains(&format!(
+            "{MESH} instructions: over ceiling; measured 103000, budget 99000 (+4.04%), \
+             no merge base"
+        )),
+        "{exceeded}"
+    );
+    assert!(!exceeded.contains(SCENE), "{exceeded}");
+}
+
+/// A count over its ceiling can sit close to the merge base, so both changes must show.
+#[test]
+fn failures_show_the_change_from_the_merge_base_and_the_budget() {
+    let row = judge(budget(Some(100_000)), Some(103_500), 104_000, false);
+    let failure = enforce(std::slice::from_ref(&row)).unwrap_err().to_string();
+    assert!(
+        failure.contains("measured 104000, budget 100000 (+4.00%), merge base 103500 (+0.48%)"),
+        "{failure}"
+    );
+    let table = report(&[row], &[]);
+    assert!(
+        table.contains("| 103500 | 100000 | 104000 | +0.48% | +4.00% | **over ceiling** |"),
+        "{table}"
     );
 }
 

@@ -52,6 +52,12 @@ const INPUT_SYSTEMS: [InputSystem; 6] = [
 /// A connected world with no screen open, whose UI frame repeats while nothing changes.
 fn fight_world() -> World {
     let mut world = fixture_world();
+    enter_fight(&mut world);
+    world
+}
+
+/// Gives a UI world a fight's input resources and a released HUD that repeats unchanged frames.
+pub(super) fn enter_fight(world: &mut World) {
     world.init_resource::<render_scene::UiRenderSceneResource>();
     world.init_resource::<render_scene::UiRenderStatsResource>();
     world.init_resource::<ButtonInput<KeyCode>>();
@@ -64,7 +70,7 @@ fn fight_world() -> World {
     world.init_resource::<client_shell::ui_resources::FrameInputOwner>();
     let window = world
         .query_filtered::<Entity, With<PrimaryWindow>>()
-        .single(&world)
+        .single(world)
         .unwrap();
     world.entity_mut(window).insert(CursorOptions::default());
     world.get_mut::<Window>(window).unwrap().focused = true;
@@ -82,7 +88,6 @@ fn fight_world() -> World {
     let mut presentation = world.resource_mut::<UiPresentationResource>();
     presentation.startup_mut().release(1);
     presentation.set_frame_reuse(client_ui::ui_runtime::presentation::FrameReuse::Skip);
-    world
 }
 
 /// Routes one frame of held forward movement and attack.
@@ -116,7 +121,10 @@ fn ui_input_ticks(world: &World) -> [Tick; 3] {
 }
 
 /// Runs one held frame: the systems that marked a UI input changed, and whether the HUD built.
-fn frame(world: &mut World, router: &mut SemanticInputRuntime) -> (Vec<&'static str>, bool) {
+pub(super) fn frame(
+    world: &mut World,
+    router: &mut SemanticInputRuntime,
+) -> (Vec<&'static str>, bool) {
     hold_forward_and_attack(world, router);
     let mut marked = Vec::new();
     for (name, run) in INPUT_SYSTEMS {

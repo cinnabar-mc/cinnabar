@@ -16,6 +16,7 @@ use render_model::ActorArtworkPages;
 use render_scene::{ActorRenderFrame, ActorRenderScene};
 use std::sync::Arc;
 
+mod ffa_crowd;
 mod fixture;
 use fixture::*;
 
@@ -36,8 +37,13 @@ struct Session {
 impl Session {
     /// Builds every required startup input from original, always-present fixture sources.
     fn new() -> Self {
+        Self::with_equipment(equipment_files(false, true))
+    }
+
+    /// Builds the startup inputs with `equipment` as the attachables pack.
+    fn with_equipment(equipment: Files) -> Self {
         let mut files = player_files(true);
-        files.extend(equipment_files(false, true));
+        files.extend(equipment);
         let compiled = pack_entity_compiler::compile_actor_pack(files)
             .unwrap()
             .unwrap();

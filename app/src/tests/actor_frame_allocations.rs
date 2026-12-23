@@ -136,17 +136,22 @@ fn rig_tick(world: &World) -> Option<u64> {
 
 /// The world's real-clock start, so every frame advances by exactly one frame however long
 /// setup took.
-fn frame_clock(world: &World) -> Instant {
+pub(super) fn frame_clock(world: &World) -> Instant {
     world.resource::<Time<Real>>().startup()
 }
 
-/// Advances the real clock by one 60 Hz frame and runs the actor motion and publication systems
-/// in the live frame's order.
-fn actor_frame(world: &mut World, clock: &mut Instant) {
+/// Advances the real clock by one 60 Hz frame.
+pub(super) fn advance_frame_clock(world: &mut World, clock: &mut Instant) {
     *clock += Duration::from_nanos(16_666_667);
     world
         .resource_mut::<Time<Real>>()
         .update_with_instant(*clock);
+}
+
+/// Advances the clock by one frame and runs the actor motion and publication systems in the live
+/// frame's order.
+pub(super) fn actor_frame(world: &mut World, clock: &mut Instant) {
+    advance_frame_clock(world, clock);
     world
         .run_system_cached(crate::runtime::network::advance_actor_motion)
         .unwrap();

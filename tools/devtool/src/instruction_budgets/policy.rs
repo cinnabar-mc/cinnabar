@@ -3,8 +3,9 @@
 use super::{
     NOISE_PERCENT, PERF_PROFILE,
     budget_files::{Budget, Budgets, Counts, Measurement},
-    percent_change,
+    error, percent_change,
 };
+use crate::DevtoolError;
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
@@ -63,7 +64,30 @@ pub(super) struct Row {
 impl Row {
     /// Percent change from the merge base, or from the budget without one.
     fn change(&self) -> Option<f64> {
-        Some(percent_change(self.base.or(self.budget)?, self.measured?))
+        self.change_from(self.base.or(self.budget))
+    }
+
+    /// Percent change from `reference` to the measurement.
+    fn change_from(&self, reference: Option<u64>) -> Option<f64> {
+        Some(percent_change(reference?, self.measured?))
+    }
+
+    /// The row's counts, with the measurement's change from each limit.
+    fn describe(&self) -> String {
+        let limit = |name: &str, value: Option<u64>| match (value, self.change_from(value)) {
+            (Some(value), Some(change)) => format!("{name} {value} ({change:+.2}%)"),
+            (Some(value), None) => format!("{name} {value}"),
+            (None, _) => format!("no {name}"),
+        };
+        format!(
+            "{} {}: {}; measured {}, {}, {}",
+            self.id,
+            self.metric,
+            self.label().replace("**", ""),
+            count_cell(self.measured),
+            limit("budget", self.budget),
+            limit("merge base", self.base),
+        )
     }
 
     /// Table wording for the row's status.
@@ -81,6 +105,27 @@ impl Row {
             Status::Stale => "**budget without a measurement**".into(),
         }
     }
+}
+
+/// Fails with every row over a limit or incomplete. Pending budgets only report.
+pub(super) fn enforce(rows: &[Row]) -> Result<(), DevtoolError> {
+    let failures: Vec<_> = rows
+        .iter()
+        .filter(|row| row.status.fails())
+        .map(|row| format!("\n  {}", row.describe()))
+        .collect();
+    if failures.is_empty() {
+        return Ok(());
+    }
+    Err(error(format!(
+        "budgets exceeded or incomplete:{}",
+        failures.concat()
+    )))
+}
+
+/// A count as a table cell.
+fn count_cell(value: Option<u64>) -> String {
+    value.map_or_else(|| "-".to_owned(), |value| value.to_string())
 }
 
 /// The reason on a pull request's first `perf-accepted: <reason>` line; the unfilled placeholder
@@ -230,26 +275,28 @@ fn counter_rows(
 
 /// Renders the comparison as Markdown, with `notes` below the table and hints only when needed.
 pub(super) fn report(rows: &[Row], notes: &[String]) -> String {
-    let cell = |value: Option<u64>| value.map_or_else(|| "-".to_owned(), |value| value.to_string());
+    let change = |row: &Row, reference| {
+        row.change_from(reference)
+            .map_or_else(|| "-".to_owned(), |change| format!("{change:+.2}%"))
+    };
     let mut text = format!(
         "## Performance budgets\n\nInstructions may grow {NOISE_PERCENT}% over the merge base and \
          {CEILING_HEADROOM_PERCENT}% over the budget, or a test's own larger tolerance. Work \
          counters may not grow over either. Improvements pass.\n\n\
-         | Test | Metric | Merge base | Budget | Measured | Change | Status |\n\
-         | --- | --- | ---: | ---: | ---: | ---: | --- |\n"
+         | Test | Metric | Merge base | Budget | Measured | vs base | vs budget | Status |\n\
+         | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |\n"
     );
     for row in rows {
-        let change = row
-            .change()
-            .map_or_else(|| "-".to_owned(), |change| format!("{change:+.2}%"));
         let _ = writeln!(
             text,
-            "| `{}` | {} | {} | {} | {} | {change} | {} |",
+            "| `{}` | {} | {} | {} | {} | {} | {} | {} |",
             row.id,
             row.metric,
-            cell(row.base),
-            cell(row.budget),
-            cell(row.measured),
+            count_cell(row.base),
+            count_cell(row.budget),
+            count_cell(row.measured),
+            change(row, row.base),
+            change(row, row.budget),
             row.label()
         );
     }

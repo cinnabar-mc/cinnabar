@@ -18,6 +18,7 @@ use {
     launcher::menu::{MenuAction, MenuScreen},
 };
 
+pub(super) mod fight_hud;
 mod fight_input;
 mod hud_runtime_ticks;
 mod hud_visibility;
