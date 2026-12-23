@@ -10,6 +10,7 @@ impl LocalPhysicsController {
             .as_ref()
             .is_some_and(|state| state.spin_attack_ticks.is_some())
             && self
+                .posture
                 .server_flags
                 .launched_spin()
                 .is_some_and(|launch| launch > tick)
@@ -29,7 +30,9 @@ impl LocalPhysicsController {
     pub(in crate::movement) fn end_cancelled_launch_spin(&mut self) {
         if let Some(state) = self.state.as_mut() {
             state.spin_attack_ticks = None;
-            self.sync_state.accept_poses(self.modes.pose_flags(), false);
+            self.posture
+                .sync_state
+                .accept_poses(self.modes.pose_flags(), false);
         }
     }
 
@@ -87,7 +90,7 @@ impl LocalPhysicsController {
     ) -> Result<(), PhysicsCorrectionError> {
         self.riptide_pending = None;
         let mut changed = false;
-        for input in self.history.retained_inputs_after_mut(tick) {
+        for input in self.retained.history.retained_inputs_after_mut(tick) {
             changed |= input.riptide.take().is_some();
         }
         if changed {

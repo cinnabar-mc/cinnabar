@@ -3,17 +3,17 @@ use super::*;
 impl LocalPhysicsController {
     /// Fixed ticks a frame of `elapsed` would complete, without advancing the clock.
     pub fn ticks_due(&self, elapsed: Duration) -> u64 {
-        if self.state.is_none() || self.discard_next_elapsed {
+        if self.state.is_none() || self.clock.discard_next_elapsed {
             return 0;
         }
-        whole_ticks(self.accumulated_seconds + elapsed.as_secs_f64())
+        whole_ticks(self.clock.accumulated_seconds + elapsed.as_secs_f64())
     }
 
     /// Shortest frame that completes the next fixed tick.
     pub(in crate::movement) fn time_to_next_tick(&self) -> Duration {
-        let remaining = (LOCAL_PHYSICS_TICK_SECONDS - self.accumulated_seconds).max(0.0);
+        let remaining = (LOCAL_PHYSICS_TICK_SECONDS - self.clock.accumulated_seconds).max(0.0);
         let elapsed = Duration::from_secs_f64(remaining);
-        if whole_ticks(self.accumulated_seconds + elapsed.as_secs_f64()) == 0 {
+        if whole_ticks(self.clock.accumulated_seconds + elapsed.as_secs_f64()) == 0 {
             // Rounding to whole nanoseconds can fall just short of the boundary.
             elapsed + Duration::from_nanos(1)
         } else {
@@ -24,15 +24,15 @@ impl LocalPhysicsController {
     /// Time already accrued toward the next tick while prediction runs.
     pub(in crate::movement) fn tick_clock(&self) -> Option<TickClock> {
         self.state.is_some().then_some(TickClock {
-            accumulated_seconds: self.accumulated_seconds,
-            discard_next_elapsed: self.discard_next_elapsed,
+            accumulated_seconds: self.clock.accumulated_seconds,
+            discard_next_elapsed: self.clock.discard_next_elapsed,
         })
     }
 
     /// Restores a clock taken before the timeline was replaced.
     pub(in crate::movement) fn resume_tick_clock(&mut self, clock: TickClock) {
-        self.accumulated_seconds = clock.accumulated_seconds;
-        self.discard_next_elapsed = clock.discard_next_elapsed;
+        self.clock.accumulated_seconds = clock.accumulated_seconds;
+        self.clock.discard_next_elapsed = clock.discard_next_elapsed;
     }
 }
 

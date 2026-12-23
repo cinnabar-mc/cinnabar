@@ -7,11 +7,11 @@ impl WorldAuthority {
     /// Publishes complete authority once per source lifetime, including before its body exists.
     pub(super) fn publish_local_actor_replacement(&mut self, sequence: u64) {
         let revision = self.actors.local_actor_revision();
-        if revision == self.published_local_actor_revision {
+        if revision == self.local.published_local_actor_revision {
             return;
         }
-        self.published_local_actor_revision = revision;
-        let actor = self.actors.get(self.local_player_runtime_id);
+        self.local.published_local_actor_revision = revision;
+        let actor = self.actors.get(self.local.local_player_runtime_id);
         let flags = crate::MovementFlagUpdate::for_replacement(actor);
         let dimensions = actor.map_or_else(
             || crate::ExplicitDimensions::for_spawn(revision),
@@ -27,8 +27,8 @@ impl WorldAuthority {
         )
         .expect("replacement always publishes attribute authority");
         if let CommittedControlEvent::LocalMovementSpeed { movement, .. } = speed {
-            self.local_movement_speed = movement.map(|attribute| attribute.current);
-            self.local_movement_default = movement
+            self.local.local_movement_speed = movement.map(|attribute| attribute.current);
+            self.local.local_movement_default = movement
                 .map_or(movement_attribute::REGISTERED_MOVEMENT_SPEED, |attribute| {
                     attribute.default()
                 });
@@ -50,7 +50,10 @@ impl WorldAuthority {
         tick: u64,
         attributes: &[ActorAttribute],
     ) {
-        let Some(actor) = self.actors.actor_authority(self.local_player_runtime_id) else {
+        let Some(actor) = self
+            .actors
+            .actor_authority(self.local.local_player_runtime_id)
+        else {
             return;
         };
         let control = movement_attributes(
@@ -58,7 +61,7 @@ impl WorldAuthority {
             self.current_dimension,
             tick,
             false,
-            self.local_movement_default,
+            self.local.local_movement_default,
             |name| {
                 attributes
                     .iter()
@@ -73,8 +76,8 @@ impl WorldAuthority {
                 ..
             } = control
             {
-                self.local_movement_speed = Some(attribute.current);
-                self.local_movement_default = attribute.default();
+                self.local.local_movement_speed = Some(attribute.current);
+                self.local.local_movement_default = attribute.default();
             }
             self.push_committed_control(control);
         }

@@ -223,23 +223,24 @@ pub fn flush_player_auth_inputs_guarded<E>(
         ticker.refresh_outbox_reconciliation();
         return Ok(0);
     }
-    if !ticker.outbox.is_empty() && evidence_context.is_none() {
+    if !ticker.queues.outbox.is_empty() && evidence_context.is_none() {
         return Err(MovementSendError::MissingEvidenceContext);
     }
 
     let mut sent = 0;
     for _ in 0..budget {
-        let Some(mut sample) = ticker.outbox.front().cloned() else {
+        let Some(mut sample) = ticker.queues.outbox.front().cloned() else {
             break;
         };
         if ticker
+            .release
             .held_release
             .as_ref()
             .is_some_and(|held| sample.snapshot.tick > held.tick)
         {
             break;
         }
-        if ticker.tick_evidence.len() == OUTBOX_CAPACITY {
+        if ticker.queues.tick_evidence.len() == OUTBOX_CAPACITY {
             ticker.fail_physics_authority(&PhysicsAuthorityFault::OutboxOverflow);
             break;
         }
@@ -249,7 +250,7 @@ pub fn flush_player_auth_inputs_guarded<E>(
         let interaction_epoch = sample
             .mining
             .as_ref()
-            .map(|_| &ticker.mining_epoch_publisher);
+            .map(|_| &ticker.epochs.mining_epoch_publisher);
         let interaction_guard = interaction_epoch
             .map(|publisher| {
                 let movement_packet = player_auth_input_with_interactions(
@@ -337,10 +338,10 @@ pub fn flush_player_auth_inputs_guarded<E>(
 impl MovementTicker {
     /// Retains the immutable state of a movement input written to the socket.
     fn confirm_sent(&mut self, sample: &QueuedPhysicsSample) {
-        if self.sent_history.len() == OUTBOX_CAPACITY {
-            self.sent_history.pop_front();
+        if self.queues.sent_history.len() == OUTBOX_CAPACITY {
+            self.queues.sent_history.pop_front();
         }
-        self.sent_history.push_back(SentPhysicsSample {
+        self.queues.sent_history.push_back(SentPhysicsSample {
             session_generation: sample.session_generation,
             tick: sample.snapshot.tick,
             position: sample.snapshot.position,
@@ -351,24 +352,26 @@ impl MovementTicker {
     /// Commits the oldest matching socket receipt and retires its release launch.
     pub fn acknowledge_physics_send(&mut self, identity: PhysicsSendIdentity) -> bool {
         if self
+            .queues
             .pending_sends
             .front()
             .is_none_or(|pending| pending.identity != identity)
         {
             return false;
         }
-        if self.tick_evidence.len() == OUTBOX_CAPACITY {
-            self.pending_sends.pop_front();
+        if self.queues.tick_evidence.len() == OUTBOX_CAPACITY {
+            self.queues.pending_sends.pop_front();
             self.fail_physics_authority(&PhysicsAuthorityFault::OutboxOverflow);
             return false;
         }
         let pending = self
+            .queues
             .pending_sends
             .pop_front()
             .expect("matching pending socket acknowledgement was checked");
         if self.physics_is_authorized()
             && identity.session_generation.get() == self.session_generation
-            && identity.reanchor_epoch == self.reanchor_epoch
+            && identity.reanchor_epoch == self.epochs.reanchor_epoch
         {
             self.confirm_sent(&pending.sample);
             self.confirm_held_release_facing(identity.tick.get());
@@ -376,8 +379,9 @@ impl MovementTicker {
         if identity.session_generation.get() == self.session_generation {
             self.confirm_riptide_input_written(identity.tick.get());
         }
-        self.sent_physics_packet_count = self.sent_physics_packet_count.saturating_add(1);
-        self.tick_evidence.push_back(pending.evidence);
+        self.counts.sent_physics_packet_count =
+            self.counts.sent_physics_packet_count.saturating_add(1);
+        self.queues.tick_evidence.push_back(pending.evidence);
         self.refresh_outbox_reconciliation();
         true
     }
@@ -393,7 +397,8 @@ impl MovementTicker {
         &self,
         after: Option<u64>,
     ) -> Vec<(u64, crate::survival_mining::TickMotion)> {
-        self.outbox
+        self.queues
+            .outbox
             .iter()
             .filter(|sample| after.is_none_or(|after| sample.snapshot.tick > after))
             .map(|sample| {
@@ -428,7 +433,7 @@ impl MovementTicker {
 
     /// The newest unsent tick, which standalone interaction packets precede.
     pub fn newest_unsent_sample(&self) -> Option<UnsentSampleView> {
-        self.outbox.back().map(UnsentSampleView::from_queued)
+        self.queues.outbox.back().map(UnsentSampleView::from_queued)
     }
 
     /// The end state of the last completed tick. Vanilla runs build actions before each
@@ -468,7 +473,7 @@ impl MovementTicker {
 
     /// The tick a break made now rides, whose movement is the first to miss the block.
     pub(crate) fn next_break_tick(&self) -> Option<u64> {
-        if self.held_release.is_some() || !self.accepts_block_interactions() {
+        if self.release.held_release.is_some() || !self.accepts_block_interactions() {
             return None;
         }
         self.completed_tick().checked_add(1)
@@ -477,10 +482,11 @@ impl MovementTicker {
     /// A frame-time interaction once every completed tick has entered the outbound FIFO.
     /// It reports the newest admitted tick's position and precedes the next tick's input.
     pub fn between_ticks_sample(&self) -> Option<InteractionSample> {
-        if !self.outbox.is_empty() || self.held_release.is_some() {
+        if !self.queues.outbox.is_empty() || self.release.held_release.is_some() {
             return None;
         }
         let (tick, position) = self
+            .queues
             .pending_sends
             .back()
             .map(|pending| {
@@ -490,7 +496,8 @@ impl MovementTicker {
                 )
             })
             .or_else(|| {
-                self.sent_history
+                self.queues
+                    .sent_history
                     .back()
                     .filter(|sent| sent.session_generation == self.session_generation)
                     .map(|sent| (sent.tick, sent.position))
@@ -503,7 +510,8 @@ impl MovementTicker {
 
     /// Looks up only the exact tick still owned by the unsent movement queue.
     pub fn unsent_sample_at(&self, tick: u64) -> Option<UnsentSampleView> {
-        self.outbox
+        self.queues
+            .outbox
             .iter()
             .find(|sample| sample.snapshot.tick == tick)
             .map(UnsentSampleView::from_queued)
@@ -517,7 +525,8 @@ impl MovementTicker {
         let first = self
             .completed_tick()
             .saturating_sub(recent_ticks as u64 - 1);
-        self.outbox
+        self.queues
+            .outbox
             .iter()
             .find(|sample| sample.snapshot.tick >= first)
             .map(UnsentSampleView::from_queued)
@@ -525,7 +534,8 @@ impl MovementTicker {
 
     /// Whether an interaction precedes the first unsent input, without needing pose history.
     pub fn is_first_unsent_tick(&self, tick: u64) -> bool {
-        self.outbox
+        self.queues
+            .outbox
             .front()
             .is_some_and(|sample| sample.snapshot.tick == tick)
     }
@@ -546,7 +556,7 @@ impl MovementTicker {
     /// Holds a release until its last preceding input is written, preserving facing and launch
     /// order. Later inputs wait behind it and an authority change first drops it.
     pub fn hold_release_after_tick(&mut self, tick: u64, packets: Vec<Packet>) {
-        self.held_release = Some(HeldRelease {
+        self.release.held_release = Some(HeldRelease {
             tick,
             packets,
             facing_sent: false,
@@ -563,21 +573,23 @@ impl MovementTicker {
         rotation: [f32; 2],
     ) {
         let tick = self
+            .release
             .held_release
             .as_ref()
             .map_or(self.completed_tick(), |held| held.tick);
         if let Some(request) = physics.request_riptide_after_tick(level, rotation, tick) {
-            if let Some(held) = self.held_release.as_mut() {
+            if let Some(held) = self.release.held_release.as_mut() {
                 held.riptide = Some(request);
             } else {
-                self.admitted_riptide = Some(request);
+                self.release.admitted_riptide = Some(request);
             }
         }
     }
 
     /// Returns the launch boundary that a correction will discard with its unsent facing.
     pub(super) fn unconfirmed_riptide_release_tick(&self) -> Option<u64> {
-        self.held_release
+        self.release
+            .held_release
             .as_ref()
             .filter(|held| held.riptide.is_some() && !held.facing_sent)
             .map(|held| held.tick)
@@ -588,8 +600,9 @@ impl MovementTicker {
         &self,
         physics: &super::LocalPhysicsController,
     ) -> Option<super::physics::RiptideRequest> {
-        self.admitted_riptide.or_else(|| {
+        self.release.admitted_riptide.or_else(|| {
             match self
+                .release
                 .held_release
                 .as_ref()
                 .filter(|held| held.riptide.is_some())
@@ -597,7 +610,8 @@ impl MovementTicker {
                 Some(held) if held.facing_sent => held.riptide,
                 Some(_) => None,
                 None => physics.pending_riptide_request().filter(|request| {
-                    self.written_riptide_tick
+                    self.release
+                        .written_riptide_tick
                         .is_none_or(|tick| tick <= request.after_tick)
                 }),
             }
@@ -606,45 +620,47 @@ impl MovementTicker {
 
     /// Captures movement use state separately from the release's frozen charge decision.
     pub fn retain_release_use_modifier(&mut self, modifier: Option<f64>) {
-        if let Some(held) = self.held_release.as_mut() {
+        if let Some(held) = self.release.held_release.as_mut() {
             held.use_modifier = modifier;
         }
     }
 
     /// Keeps slowdown through the facing tick, independently of later transport pressure.
     pub fn release_use_modifier(&self) -> Option<(u64, f64)> {
-        let held = self.held_release.as_ref()?;
+        let held = self.release.held_release.as_ref()?;
         Some((held.tick, held.use_modifier?))
     }
 
     /// Retires only the admitted release preceding this written movement input.
     pub(super) fn confirm_riptide_input_written(&mut self, tick: u64) {
         if self
+            .release
             .admitted_riptide
             .is_some_and(|request| tick > request.after_tick)
         {
-            self.admitted_riptide = None;
-            self.written_riptide_tick = Some(tick);
+            self.release.admitted_riptide = None;
+            self.release.written_riptide_tick = Some(tick);
         }
     }
 
     /// Resolves a late socket receipt before a restored launch can run again.
     pub(super) fn settle_riptide_input(&self, physics: &mut super::LocalPhysicsController) {
-        if let Some(tick) = self.written_riptide_tick {
+        if let Some(tick) = self.release.written_riptide_tick {
             physics.retire_written_riptide_request(tick);
         }
     }
 
     /// Whether a held release still waits; later uses must not overtake it.
     pub const fn has_held_release(&self) -> bool {
-        self.held_release.is_some()
+        self.release.held_release.is_some()
     }
 
     /// Whether a held release waits only on its facing tick's write: the tick already exists,
     /// so the release goes out without further ticks. One whose facing tick is still to come
     /// needs physics to produce it.
     pub fn held_release_awaits_written_tick(&self) -> bool {
-        self.held_release
+        self.release
+            .held_release
             .as_ref()
             .is_some_and(|held| held.tick <= self.completed_tick())
     }
@@ -654,7 +670,12 @@ impl MovementTicker {
         &mut self,
         send: impl FnOnce(Vec<Packet>) -> Result<(), protocol::BatchSendError>,
     ) {
-        let Some(held) = self.held_release.as_ref().filter(|held| held.facing_sent) else {
+        let Some(held) = self
+            .release
+            .held_release
+            .as_ref()
+            .filter(|held| held.facing_sent)
+        else {
             return;
         };
         match send(held.packets.clone()) {
@@ -662,17 +683,22 @@ impl MovementTicker {
                 // FIFO facing receipts ensure an earlier launch is written before a later
                 // release can be admitted, so at most one admitted launch needs retention.
                 if let Some(request) = held.riptide {
-                    self.admitted_riptide = Some(request);
+                    self.release.admitted_riptide = Some(request);
                 }
-                self.held_release = None;
+                self.release.held_release = None;
             }
             Err(protocol::BatchSendError::Full) => {}
-            Err(protocol::BatchSendError::Closed) => self.held_release = None,
+            Err(protocol::BatchSendError::Closed) => self.release.held_release = None,
         }
     }
 
     pub(super) fn confirm_held_release_facing(&mut self, tick: u64) {
-        if let Some(held) = self.held_release.as_mut().filter(|held| held.tick == tick) {
+        if let Some(held) = self
+            .release
+            .held_release
+            .as_mut()
+            .filter(|held| held.tick == tick)
+        {
             held.facing_sent = true;
         }
     }
@@ -684,6 +710,7 @@ impl MovementTicker {
             return false;
         }
         let Some(sample) = self
+            .queues
             .outbox
             .iter_mut()
             .find(|sample| sample.snapshot.tick == tick)
@@ -693,7 +720,7 @@ impl MovementTicker {
                 .is_some_and(|sample| sample.tick == tick)
                 && self.physics_is_authorized()
             {
-                self.next_tick_rotation = Some((pitch, yaw));
+                self.staged.next_tick_rotation = Some((pitch, yaw));
                 return true;
             }
             return false;
@@ -716,6 +743,7 @@ impl MovementTicker {
 
     fn mark_unsent_flag(&mut self, tick: u64, flag: protocol::PlayerInputFlags) -> bool {
         if let Some(sample) = self
+            .queues
             .outbox
             .iter_mut()
             .find(|sample| sample.snapshot.tick == tick)
@@ -727,18 +755,22 @@ impl MovementTicker {
         if tick != self.next_tick || !self.physics_is_authorized() {
             return false;
         }
-        self.next_tick_flags |= flag;
+        self.staged.next_tick_flags |= flag;
         true
     }
 
     /// Action flags for the tick being built; corrections keep them, authority changes drop them.
     pub(super) fn take_next_tick_flags(&mut self) -> protocol::PlayerInputFlags {
-        std::mem::replace(&mut self.next_tick_flags, protocol::PlayerInputFlags::NONE)
+        std::mem::replace(
+            &mut self.staged.next_tick_flags,
+            protocol::PlayerInputFlags::NONE,
+        )
     }
 
     /// Whether committed destroy maintenance already owns this unsent input.
     pub(crate) fn carries_survival_mining(&self, tick: u64) -> bool {
-        self.outbox
+        self.queues
+            .outbox
             .iter()
             .any(|sample| sample.snapshot.tick == tick && sample.mining.is_some())
     }
@@ -753,6 +785,7 @@ impl MovementTicker {
             return false;
         }
         let Some(sample) = self
+            .queues
             .outbox
             .iter_mut()
             .find(|sample| sample.snapshot.tick == tick && sample.mining.is_none())
@@ -779,7 +812,7 @@ impl MovementTicker {
     ) -> (SessionGeneration, PositionAuthorityGeneration) {
         (
             SessionGeneration::new(self.session_generation),
-            self.interaction_epoch,
+            self.epochs.interaction_epoch,
         )
     }
 
@@ -790,7 +823,7 @@ impl MovementTicker {
     ) -> (SessionGeneration, PositionAuthorityGeneration) {
         (
             SessionGeneration::new(self.session_generation),
-            self.reanchor_epoch,
+            self.epochs.reanchor_epoch,
         )
     }
 
@@ -806,13 +839,18 @@ impl MovementTicker {
     pub(super) fn correction_authority_changed(&mut self, revoke_interactions: bool) {
         let flags = self.take_next_tick_flags();
         let discarded_facing = self
+            .release
             .held_release
             .as_ref()
             .is_some_and(|held| !held.facing_sent && held.tick == self.next_tick);
-        let rotation = self.next_tick_rotation.take().filter(|_| !discarded_facing);
+        let rotation = self
+            .staged
+            .next_tick_rotation
+            .take()
+            .filter(|_| !discarded_facing);
         self.reanchor_position_authority(revoke_interactions);
-        self.next_tick_flags = flags;
-        self.next_tick_rotation = rotation;
+        self.staged.next_tick_flags = flags;
+        self.staged.next_tick_rotation = rotation;
     }
 
     /// Invalidates every transport-owned sample and queued interaction after a
@@ -824,34 +862,35 @@ impl MovementTicker {
     /// Publishes a new transport epoch atomically with sample invalidation. Revoking
     /// interactions also starts a new interaction identity, which resets their owners.
     fn reanchor_position_authority(&mut self, revoke_interactions: bool) {
-        self.next_tick_flags = protocol::PlayerInputFlags::NONE;
-        self.next_tick_rotation = None;
-        self.reanchor_epoch = self.reanchor_epoch.next();
-        self.epoch_publisher.send_if_modified(|published| {
-            if *published == self.reanchor_epoch {
+        self.staged.next_tick_flags = protocol::PlayerInputFlags::NONE;
+        self.staged.next_tick_rotation = None;
+        self.epochs.reanchor_epoch = self.epochs.reanchor_epoch.next();
+        self.epochs.epoch_publisher.send_if_modified(|published| {
+            if *published == self.epochs.reanchor_epoch {
                 false
             } else {
-                *published = self.reanchor_epoch;
+                *published = self.epochs.reanchor_epoch;
                 true
             }
         });
         if revoke_interactions {
             // The destroy machine observes the new identity and resets.
-            self.interaction_epoch = self.interaction_epoch.next();
+            self.epochs.interaction_epoch = self.epochs.interaction_epoch.next();
             self.invalidate_mining();
         }
         // A release whose facing never reached the socket must not launch without it.
         if self
+            .release
             .held_release
             .as_ref()
             .is_some_and(|held| !held.facing_sent)
         {
-            self.held_release = None;
+            self.release.held_release = None;
         }
-        for pending in &mut self.pending_sends {
+        for pending in &mut self.queues.pending_sends {
             pending.retry_after_cancellation = false;
         }
-        self.sent_history.clear();
+        self.queues.sent_history.clear();
         self.refresh_outbox_reconciliation();
     }
 }
