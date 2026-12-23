@@ -402,27 +402,22 @@ pub(crate) fn prepare_ui_layers(
                 *layer.held.lock().expect("UI layer content lock") = None;
             }
         }
-        let unblended = camera.is_none_or(|camera| {
-            matches!(
-                camera.output_mode,
-                CameraOutputMode::Write {
-                    blend_state: None,
-                    ..
-                }
-            )
-        });
-        let direct_output = unblended
-            && target.out_texture().is_some_and(|output| {
-                views
+        // The output texture may only be acquired after preparation, so views sharing it are
+        // found by their camera's target.
+        let direct_output = target.out_texture_size() == Some(UVec2::new(size.width, size.height))
+            && camera.is_some_and(|camera| {
+                matches!(
+                    camera.output_mode,
+                    CameraOutputMode::Write {
+                        blend_state: None,
+                        ..
+                    }
+                ) && views
                     .iter()
-                    .filter(|(_, other, _, _)| {
-                        other
-                            .out_texture()
-                            .is_some_and(|other| other.id() == output.id())
-                    })
+                    .filter_map(|(_, _, other, _)| other)
+                    .filter(|other| other.target == camera.target)
                     .count()
                     == 1
-                    && crate::render_bounds::extent(output) == [size.width, size.height]
             });
         let (last, segments) = layers
             .split_last()

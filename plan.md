@@ -31,6 +31,8 @@ evidence; the [workspace map](docs/architecture/workspace.md) explains code owne
    Windows VSync queue depth uses coarse work estimates to try one queued frame and
    observed acquisition cadence to restore two. Failed probes back off exponentially;
    missing GPU samples leave the cadence policy running.
+   Swap chain textures are acquired after the frame is prepared, so that work overlaps the
+   wait. The effect on frame time is unmeasured on Windows DX12, Vulkan and Metal hardware.
    Desktop VSync defaults to Off, preferring Immediate, then Mailbox, then FIFO, the same
    order as the `--no-vsync` session lock; Off (no tearing) prefers Mailbox, then Immediate,
    then FIFO. Mailbox can be bounded at refresh × frame latency on some Windows setups.

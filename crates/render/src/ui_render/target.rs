@@ -392,10 +392,8 @@ pub(crate) fn prepare_native_ui_targets(
                 && extent
                     .iter()
                     .all(|&value| value <= device.limits().max_texture_dimension_2d)
-                && target
-                    .out_texture()
-                    .map(|output| crate::render_bounds::extent(output))
-                    == Some(*extent)
+                // The output texture itself may only be acquired after preparation.
+                && target.out_texture_size().map(|output| output.to_array()) == Some(*extent)
                 && [
                     render_scene::SCENE_COLOR_FORMAT,
                     render_scene::SCENE_HDR_FORMAT,
@@ -526,9 +524,9 @@ impl<'a> UiTarget<'a> {
             NativeUiTarget::post_process_write,
         )
     }
-    /// Borrows the native presentation attachment independently of scene size.
-    pub(crate) fn out_texture(self) -> Option<&'a TextureView> {
-        self.output.out_texture()
+    /// The presentation attachment's size, known before its texture is acquired.
+    pub(crate) fn out_texture_size(self) -> Option<UVec2> {
+        self.output.out_texture_size()
     }
     /// Acquires the final attachment and records its use for presentation.
     pub(crate) fn out_texture_color_attachment(
