@@ -14,6 +14,8 @@ use crate::ui_runtime::presentation::{
     FrameReuse, ItemIconFrames, PendingUiPublication, ServerUiPack,
 };
 
+mod layout_animation;
+
 /// A presentation over fixture artwork, the minimal UI carrier and a small HUD screen drawing
 /// the HUD's own renderers and bindings, which needs no local files.
 fn fixture_presentation() -> Option<UiPresentationRuntime> {

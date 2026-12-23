@@ -1,10 +1,10 @@
 //! A screen bound and laid out once per model: its resolved tree is kept per catalog and its
 //! layout until the data, view, viewport, physical pixel grid, language or texture metadata change.
 
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 use json_ui::{
-    BindState, CachedLibrary, Catalog, CatalogLibrary, Context, DataSource, FormRender,
+    Animator, BindState, CachedLibrary, Catalog, CatalogLibrary, Context, DataSource, FormRender,
     LayoutCacheKey, ResolveCache, ResolvedControl, ViewState, bind_incremental, rebind,
     render_bound_cached, resolve_with_limits,
 };
@@ -22,11 +22,13 @@ pub struct CachedScreen {
     /// catalog keeps only the controls it declares as before.
     pub keeps_bindings: bool,
     /// Fixed native grids retain their admission settings when the catalog changes.
-    virtual_grids: std::collections::BTreeMap<String, usize>,
+    virtual_grids: BTreeMap<String, usize>,
     laid: Option<Laid>,
     measures: json_ui::MeasureCache,
     /// Layout passes run after binding or display inputs change, for work regressions.
     pub passes: usize,
+    /// Animated lengths ignored so far because they were not finite numbers.
+    non_finite: u64,
     /// Screens resolved on the frame rather than found prepared.
     #[cfg(any(test, feature = "test-support"))]
     pub resolves: usize,
@@ -47,6 +49,8 @@ struct Laid {
     layout: LayoutCacheKey,
     language: [usize; 3],
     texture_metadata: u64,
+    /// An animation brought grid cells into view that the next bind must build.
+    grid_moved: bool,
     render: FormRender,
 }
 
@@ -171,6 +175,7 @@ impl CachedScreen {
         let layout = LayoutCacheKey::new(root, px, env);
         let fresh = self.laid.as_ref().is_some_and(|laid| {
             !self.binding.has_pending_visibility()
+                && !laid.grid_moved
                 && laid.reference == reference
                 && Arc::ptr_eq(&laid.catalog, catalog)
                 && laid.layout == layout
@@ -252,6 +257,7 @@ impl CachedScreen {
                     if !changed && same_frame && laid.view == *view {
                         laid.render.bound = bound;
                         laid.data = data;
+                        laid.grid_moved = false;
                         self.laid = Some(laid);
                         return self.laid.as_ref().map(|laid| &laid.render);
                     }
@@ -291,6 +297,60 @@ impl CachedScreen {
                 layout,
                 language,
                 texture_metadata,
+                grid_moved: false,
+            });
+        }
+        self.laid.as_ref().map(|laid| &laid.render)
+    }
+
+    /// The screen just rendered under `env`, with its size and offset animations applied to
+    /// layout at `now`. It lays out once more only when one changed a length. A screen whose
+    /// owner never calls this moves those controls at paint, without their siblings or hits.
+    pub fn animate(
+        &mut self,
+        env: &json_ui::LayoutEnv,
+        animator: &mut Animator,
+        now: f64,
+        clocks: Option<&BTreeMap<String, f64>>,
+    ) -> Option<&FormRender> {
+        let reference = &self.laid.as_ref()?.reference;
+        let skipped = self.non_finite;
+        let changed =
+            self.measures
+                .sample_animations(animator, now, clocks, env, &mut self.non_finite);
+        if skipped == 0 && self.non_finite > 0 {
+            tracing::warn!(
+                target: "json_ui",
+                reference,
+                "screen animation reached a length that is not finite; keeping the last one"
+            );
+        }
+        if changed {
+            // The old output is dropped here, so the new layout takes it over without a copy.
+            let Laid {
+                reference,
+                catalog,
+                data,
+                view,
+                layout,
+                language,
+                texture_metadata,
+                render: FormRender { bound, .. },
+                ..
+            } = self.laid.take()?;
+            let render = render_bound_cached(bound, layout.root(), env, &view, &mut self.measures);
+            self.passes += 1;
+            let grid_moved = self.binding.show_grid_cells(&render.report);
+            self.laid = Some(Laid {
+                reference,
+                catalog,
+                data,
+                view,
+                layout,
+                language,
+                texture_metadata,
+                grid_moved,
+                render,
             });
         }
         self.laid.as_ref().map(|laid| &laid.render)

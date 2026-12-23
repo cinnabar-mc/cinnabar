@@ -1,0 +1,158 @@
+//! Size animations of a retained screen drive its layout across data updates.
+
+use json_ui::Animator;
+use serde_json::{Value, json};
+
+use super::*;
+
+/// A screen stacking a wrapped, growing box over a label, whose box text and visibility are bound.
+struct Fixture {
+    catalog: Arc<Catalog>,
+    screen: CachedScreen,
+    animator: Animator,
+    text: &'static str,
+    shown: bool,
+}
+
+impl Fixture {
+    /// The box, 10 px square as authored, animates as `grow` says. With `fitting`, a scroll view
+    /// whose content fits hides its bar beside it, so no layout can reuse the last one's.
+    fn new(mut grow: Value, fitting: bool) -> Self {
+        grow["anim_type"] = json!("size");
+        let bound = |name: &str, target: &str| json!([{"binding_name":name,"binding_name_override":target}]);
+        let boxed = json!({"type":"panel","size":[10,10],"anims":["@fixture.grow"],"controls":[
+            {"text":{"type":"label","text":"#label","size":[10,8],"bindings":bound("#text", "#label")}}
+        ]});
+        let mut controls = vec![json!({"stack":{"type":"stack_panel","size":[100,"100%c"],
+        "anchor_from":"top_left","anchor_to":"top_left","controls":[
+            {"wrapper":{"type":"panel","size":[100,"100%c"],"bindings":bound("#shown", "#visible"),
+                "controls":[{"boxed":boxed}]}},
+            {"after":{"type":"label","text":"after","size":[10,8]}}
+        ]}})];
+        if fitting {
+            controls.push(json!({"view":{"type":"scroll_view","size":[40,40],
+            "scroll_view_port":"port","scroll_content":"content","scrollbar_track":"track",
+            "scrollbar_box":"thumb","scroll_box_and_track_panel":"bars","controls":[
+                {"port":{"type":"panel","size":[30,40],"controls":[
+                    {"content":{"type":"label","text":"fits","size":[10,8]}}]}},
+                {"bars":{"type":"panel","size":[4,40],"controls":[
+                    {"track":{"type":"scroll_track","size":[4,40],"controls":[
+                        {"thumb":{"type":"scrollbar_box","size":[4,10],"draggable":"vertical"}}
+                    ]}}]}}
+            ]}}));
+        }
+        let mut catalog = Catalog::default();
+        catalog.overlay_text(
+            "ui/fixture.json",
+            &json!({"namespace":"fixture","grow":grow,
+                "root":{"type":"panel","size":[100,100],"controls":controls}})
+            .to_string(),
+        );
+        Self {
+            catalog: Arc::new(catalog),
+            screen: CachedScreen::default(),
+            animator: Animator::new(),
+            text: "first",
+            shown: true,
+        }
+    }
+
+    /// Renders one frame at `now`, returning its draws and where the label under the box sits.
+    fn frame(&mut self, now: f64) -> (Arc<[json_ui::DrawNode]>, f64) {
+        let measure = DisplayMeasure {
+            metrics: TextMetrics::for_viewport([1280, 720], DpiScale::new(1.0).unwrap(), None),
+            px: 2.0,
+        };
+        let env = LayoutEnv {
+            text: &measure,
+            textures: &measure,
+        };
+        let mut data = DataSource::new();
+        data.set_global("#text", Scalar::Text(self.text.into()));
+        data.set_global("#shown", Scalar::Bool(self.shown));
+        let at = ([100.0; 2], 2.0, [0; 3]);
+        self.screen
+            .render(
+                "fixture.root",
+                &self.catalog,
+                &Context::default(),
+                Arc::new(data),
+                at,
+                &env,
+            )
+            .unwrap();
+        let render = self
+            .screen
+            .animate(&env, &mut self.animator, now, None)
+            .unwrap();
+        self.animator.end_frame();
+        let after = render.nodes.iter().find(|node| node.name == "after");
+        (Arc::clone(&render.nodes), after.unwrap().dest.y)
+    }
+}
+
+/// Endpoints reading the control's own size compound every tick unless they stay frozen at the
+/// authored one, and a data update must neither restart the timeline nor move them.
+#[test]
+fn own_size_endpoints_and_the_timeline_survive_ticks_and_data_updates() {
+    for fitting in [false, true] {
+        let grow = json!({"from":["100%x","100%y"],"to":["100%x","300%y"],"duration":1});
+        let mut fixture = Fixture::new(grow, fitting);
+        for (now, text, y) in [
+            (0.0, "first", 10.0),
+            (0.25, "first", 15.0),
+            (0.5, "second", 20.0),
+            (0.625, "third", 22.5),
+            (0.75, "third", 25.0),
+            (1.0, "third", 30.0),
+            (2.0, "fourth", 30.0),
+        ] {
+            fixture.text = text;
+            let passes = fixture.screen.passes;
+            let (nodes, after) = fixture.frame(now);
+            assert_eq!(after, y, "at {now}, fitting {fitting}");
+            assert!(
+                fixture.screen.passes - passes <= 2,
+                "at {now}: {} passes",
+                fixture.screen.passes - passes
+            );
+            assert!(
+                nodes.iter().any(
+                    |node| matches!(&node.draw, Draw::Text { text: drawn, .. } if drawn == text)
+                ),
+                "{text} at {now}"
+            );
+        }
+        let (settled, passes) = (fixture.frame(3.0).0, fixture.screen.passes);
+        assert!(Arc::ptr_eq(&settled, &fixture.frame(4.0).0));
+        assert_eq!(fixture.screen.passes, passes);
+    }
+}
+
+#[test]
+fn a_waiting_size_animation_costs_no_layout_until_its_event_plays_it() {
+    let grow = json!({"from":[10,10],"to":[10,30],"duration":1,"play_event":"fixture.play"});
+    let mut fixture = Fixture::new(grow, false);
+    let (waiting, y) = fixture.frame(0.0);
+    assert_eq!((y, fixture.screen.passes), (10.0, 1));
+    assert!(Arc::ptr_eq(&waiting, &fixture.frame(5.0).0));
+    assert_eq!(fixture.screen.passes, 1);
+    fixture.animator.fire("fixture.play");
+    assert_eq!(fixture.frame(5.5).1, 20.0);
+    assert_eq!(fixture.frame(6.0).1, 30.0);
+    assert_eq!(fixture.screen.passes, 3);
+}
+
+#[test]
+fn a_hidden_size_animation_starts_over_when_its_parent_shows_again() {
+    let grow = json!({"from":[10,10],"to":[10,30],"duration":1});
+    let mut fixture = Fixture::new(grow, false);
+    assert_eq!(fixture.frame(0.0).1, 10.0);
+    assert_eq!(fixture.frame(0.5).1, 20.0);
+    fixture.shown = false;
+    fixture.frame(0.75);
+    fixture.frame(1.0);
+    fixture.shown = true;
+    assert_eq!(fixture.frame(2.0).1, 10.0);
+    assert_eq!(fixture.frame(2.5).1, 20.0);
+}

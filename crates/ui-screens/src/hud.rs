@@ -289,6 +289,7 @@ impl HudScreens {
         };
         let px = frame.metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
         let language = frame.language;
+        let now = frame.now;
         let hunger_animation = std::cell::RefCell::new(&mut self.hunger_animation);
         let advanced = std::cell::RefCell::new(Vec::new());
         let advance_hunger = |key: &str, instance| {
@@ -313,10 +314,11 @@ impl HudScreens {
                     .then_some(self.chat_local_player.as_ref()),
             )
         };
+        let clocks = &self.clocks;
         let art = ScreenArt {
             text_format: Some(&text_format),
             nearest_sampling: true,
-            clocks: Some(&self.clocks),
+            clocks: Some(clocks),
             ..ScreenArt::default()
         };
         let mut items = ItemRenderer { icons, id_aux: &[] };
@@ -350,7 +352,8 @@ impl HudScreens {
                 art,
                 &mut paint_frame,
                 |env, root| {
-                    screen.render(reference, catalog, context, data, (root, px, language), env)
+                    screen.render(reference, catalog, context, data, (root, px, language), env)?;
+                    screen.animate(env, &mut engine.animator(), now, Some(clocks))
                 },
             )
         };

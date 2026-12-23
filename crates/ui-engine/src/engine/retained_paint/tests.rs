@@ -68,6 +68,21 @@ impl Fixture {
 
     /// The fixture with its engine's image reads and decodes scheduled by `work`.
     fn with_work(work: ImageWork) -> Self {
+        Self::showing(
+            work,
+            json!({"namespace":"fixture",
+            "fade":{"anim_type":"alpha","from":0,"to":1,"duration":1},
+            "root":{"type":"panel","size":[100,80],"clips_children":true,"controls":[{"fader":{
+                "type":"panel","size":[100,80],"propagate_alpha":true,"anims":["@fixture.fade"],
+                "controls":[{"rect":{
+                    "type":"custom","renderer":json_ui::rounded::RENDERER,"size":[40,20],
+                    "offset":[20,20],"anchor_from":"top_left","anchor_to":"top_left",
+                    "color":[0.8,0.6,0.4,1],"radius":6}}]}}]}}),
+        )
+    }
+
+    /// The fixture showing `document`'s `fixture.root` instead.
+    fn showing(work: ImageWork, document: serde_json::Value) -> Self {
         let bytes = assets::encode_ui_catalog([1; 32], &[], &[], &[], &[]).unwrap();
         let engine = FormEngine::new(
             Arc::new(assets::RuntimeUiAssets::decode(&bytes).unwrap()),
@@ -77,15 +92,7 @@ impl Fixture {
             Arc::new(NoImages),
             work,
         );
-        let doc = json!({"namespace":"fixture",
-            "fade":{"anim_type":"alpha","from":0,"to":1,"duration":1},
-            "root":{"type":"panel","size":[100,80],"clips_children":true,"controls":[{"fader":{
-                "type":"panel","size":[100,80],"propagate_alpha":true,"anims":["@fixture.fade"],
-                "controls":[{"rect":{
-                    "type":"custom","renderer":json_ui::rounded::RENDERER,"size":[40,20],
-                    "offset":[20,20],"anchor_from":"top_left","anchor_to":"top_left",
-                    "color":[0.8,0.6,0.4,1],"radius":6}}]}}]}})
-        .to_string();
+        let doc = document.to_string();
         let catalog = Catalog::from_files([
             ("ui/_global_variables.json", b"{}".as_slice()),
             (
@@ -157,7 +164,8 @@ impl Fixture {
                         Arc::clone(data),
                         at(root),
                         env,
-                    )
+                    )?;
+                    screen.animate(env, &mut engine.animator(), now, None)
                 })
                 .unwrap();
         } else {
@@ -170,7 +178,8 @@ impl Fixture {
                         Arc::clone(data),
                         at(root),
                         env,
-                    )
+                    )?;
+                    screen.animate(env, &mut engine.animator(), now, None)
                 })
                 .unwrap();
         }
@@ -227,6 +236,36 @@ fn unchanged_settled_frames_reuse_the_paint_and_each_change_paints_once() {
     changed(&mut fixture, "a fired event");
     fixture.screen.invalidate_textures();
     changed(&mut fixture, "a new layout");
+}
+
+/// No paint samples a panel that draws nothing, so only its layout says the screen still moves.
+#[test]
+fn a_growing_panel_without_draws_keeps_the_paint_unsettled_until_it_ends() {
+    let mut fixture = Fixture::showing(
+        ImageWork::inline(),
+        json!({"namespace":"fixture",
+            "grow":{"anim_type":"size","from":[10,10],"to":[10,40],"duration":1},
+            "root":{"type":"stack_panel","size":[100,80],"controls":[
+                {"spacer":{"type":"panel","size":[10,10],"anims":["@fixture.grow"]}},
+                {"rect":{"type":"custom","renderer":json_ui::rounded::RENDERER,"size":[40,20],
+                    "color":[0.8,0.6,0.4,1],"radius":6}}]}}),
+    );
+    let mut last = Vec::new();
+    for (paints, now) in (1..).zip([0.0, 0.25, 0.5, 0.75]) {
+        let (nodes, _) = fixture.frame(now, true, true);
+        assert_ne!(nodes, last, "the rectangle froze at {now}");
+        assert_eq!(fixture.retained.paints, paints);
+        assert!(!fixture.engine.retained_settled(&fixture.retained), "{now}");
+        last = nodes;
+    }
+    let settled = fixture.frame(1.0, true, true);
+    assert!(fixture.engine.retained_settled(&fixture.retained));
+    // A frame that is not built keeps the finished animation from starting over.
+    assert!(fixture.engine.repeat_retained(&fixture.retained, 2.0));
+    fixture.engine.animator().end_frame();
+    assert_eq!(fixture.frame(3.0, true, true), settled);
+    assert_eq!(fixture.retained.paints, 5);
+    assert_eq!(fixture.frame(4.0, true, false), settled);
 }
 
 /// A replayed screen reuses the atlas keys it resolved and still requires them each frame;

@@ -1957,15 +1957,19 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   layout, clipping, culling and hit regions, including events, resets, loops, destruction,
   render waits and channels mixed on one control. Anchored offsets, widget- and pointer-owned
   controls and everything under them stay on the paint path; their layout composition remains
-  incomplete, as do generic screens. Space freed by `destroy_at_end` is not yet given back to
+  incomplete. The HUD, its crosshair overlay and toasts use the same layout path, and a data
+  update keeps running animations in place. Containers, chat, menus and mod surfaces still
+  animate size and offset at paint. Space freed by `destroy_at_end` is not yet given back to
   its stack. `%cm`/`%sm` and keyword endpoints, complex child/sibling dependencies and
   native-view acceptance remain unverified; no retail capture of the event, loop or
-  render-wait cases has been made. Each animated frame lays out incrementally:
+  render-wait cases, or of an animated server HUD or toast, has been made, and neither have
+  matching Cinnabar captures. Each animated frame lays out incrementally:
   it measures and places the animated controls, their ancestors and what they move, and
   scrolling a settled form keeps its measurements. While a fitting scroll view hides its bar,
   a frame still places the whole form. The `grow_*` and `settled_scroll` cases of the
   `server_form_edits` benchmark have not been run, so performance acceptance remains open.
-  Next is the same layout path for generic screens, HUD first.
+  Animated HUD ticks have no benchmark yet. Next are containers and other generic screens, once
+  measured.
   Overlapping requests keep the active form and answer busy, including reused IDs.
   Answered button and custom forms retain their rendered surface for an explicitly provisional
   250 ms handoff grace: a replacement received in that window swaps in place, otherwise the

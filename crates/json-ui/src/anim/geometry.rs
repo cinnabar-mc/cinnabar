@@ -10,15 +10,23 @@ use super::runtime::{LayoutSample, LayoutSamples};
 use super::{AnimNode, Animator, ControlAnims, GRAPH_KEY, Motion};
 use crate::expr::{Length, length_from_value};
 use crate::layout::Lengths;
-use crate::{FormRender, LaidOut, LayoutEnv, MeasureCache, ResolvedControl, ViewState};
+use crate::{
+    FormRender, LaidOut, LayoutEnv, MeasureCache, ResolvedControl, TextureSource, ViewState,
+};
 
 #[cfg(test)]
 mod tests;
 
 struct Program {
     path: Vec<usize>,
-    animation: Arc<ControlAnims>,
     gates: Vec<crate::emit::StateGate>,
+    track: Track,
+}
+
+/// One control's animated lengths, between the endpoints the layout it was captured from froze.
+/// That layout must read the control's authored lengths, or the animation feeds on itself.
+pub(crate) struct Track {
+    animation: Arc<ControlAnims>,
     /// Each graph node's ends per axis, parsed once.
     ends: Vec<[(Length, Length); 2]>,
     /// What `lengths` came from; none while the authored rules hold.
@@ -109,31 +117,12 @@ impl GeometryLayout {
         animator.keep_removed(&self.owned_controls, clocks);
         let mut changed = Vec::new();
         for (index, program) in self.programs.iter_mut().enumerate() {
-            let samples = if animator.is_destroyed(&program.animation.key) {
-                animator
-                    .hold_layout(&program.animation)
-                    .unwrap_or(program.samples)
-            } else if program.gates.iter().all(|gate| gate.shown(view)) {
-                animator.sample_layout(&program.animation, now, clocks, env.textures)
-            } else {
-                LayoutSamples::default()
-            };
-            if samples == program.samples {
-                continue;
-            }
-            program.samples = samples;
-            let mut lengths = program.at(samples);
-            for (length, last) in [
-                (&mut lengths.size, &program.lengths.size),
-                (&mut lengths.offset, &program.lengths.offset),
-            ] {
-                if !length.iter().flatten().all(Length::is_finite) {
-                    length.clone_from(last);
-                    self.non_finite += 1;
-                }
-            }
-            if lengths != program.lengths {
-                program.lengths = lengths;
+            let shown = program.gates.iter().all(|gate| gate.shown(view));
+            let skipped = &mut self.non_finite;
+            if program
+                .track
+                .sample(animator, now, clocks, env.textures, shown, skipped)
+            {
                 changed.push(index);
             }
         }
@@ -185,7 +174,72 @@ impl GeometryLayout {
 impl Program {
     /// The control's path and what layout must read for it.
     fn write(&self) -> (&[usize], Lengths) {
-        (&self.path, self.lengths.clone())
+        (&self.path, self.track.lengths.clone())
+    }
+}
+
+impl Track {
+    pub(crate) fn new(animation: &Arc<ControlAnims>) -> Self {
+        Self {
+            animation: Arc::clone(animation),
+            ends: animation.graph.nodes.iter().map(ends).collect(),
+            samples: LayoutSamples::default(),
+            lengths: Lengths::default(),
+        }
+    }
+
+    pub(crate) fn key(&self) -> &str {
+        &self.animation.key
+    }
+
+    /// What layout must read for the control.
+    pub(crate) fn lengths(&self) -> &Lengths {
+        &self.lengths
+    }
+
+    /// Whether the animation has written a length, so the authored ones no longer hold.
+    pub(crate) fn written(&self) -> bool {
+        self.samples != LayoutSamples::default()
+    }
+
+    /// Takes the lengths at `now`: the authored ones while not `shown`, the last ones once
+    /// removed. Returns whether they changed. A length that is not finite keeps the last and
+    /// adds to `skipped`.
+    pub(crate) fn sample(
+        &mut self,
+        animator: &mut Animator,
+        now: f64,
+        clocks: Option<&BTreeMap<String, f64>>,
+        textures: &dyn TextureSource,
+        shown: bool,
+        skipped: &mut u64,
+    ) -> bool {
+        let samples = if animator.is_destroyed(&self.animation.key) {
+            animator
+                .hold_layout(&self.animation)
+                .unwrap_or(self.samples)
+        } else if shown {
+            animator.sample_layout(&self.animation, now, clocks, textures)
+        } else {
+            LayoutSamples::default()
+        };
+        if samples == self.samples {
+            return false;
+        }
+        self.samples = samples;
+        let mut lengths = self.at(samples);
+        for (length, last) in [
+            (&mut lengths.size, &self.lengths.size),
+            (&mut lengths.offset, &self.lengths.offset),
+        ] {
+            if !length.iter().flatten().all(Length::is_finite) {
+                length.clone_from(last);
+                *skipped += 1;
+            }
+        }
+        let changed = lengths != self.lengths;
+        self.lengths = lengths;
+        changed
     }
 
     /// The lengths `samples` write, on the channels layout may apply.
@@ -264,21 +318,11 @@ fn collect(
 ) {
     crate::emit::visit_gated(laid, |laid, gates| {
         owned.push(laid.key.clone());
-        if let Some(context) = &laid.anim
-            && let Some(own) = &context.own
-            && own.placeable()
-            && context
-                .movers
-                .iter()
-                .all(|mover| Arc::ptr_eq(mover, own) || !mover.paint_only())
-        {
+        if let Some(own) = laid.anim.as_ref().and_then(|anim| anim.placeable()) {
             out.push(Program {
                 path: paths[&std::ptr::from_ref(laid.control).addr()].clone(),
-                animation: Arc::clone(own),
                 gates: gates.to_vec(),
-                ends: own.graph.nodes.iter().map(ends).collect(),
-                samples: LayoutSamples::default(),
-                lengths: Lengths::default(),
+                track: Track::new(own),
             });
         }
     });

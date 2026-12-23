@@ -4,11 +4,12 @@
 //! A control's length only reaches measurements of that control and its ancestors: every
 //! other memo is keyed by the extent it was measured under.
 
-use std::cell::RefCell;
+use std::{cell::RefCell, collections::BTreeMap, sync::Arc};
 
 use super::measure::{Addresses, Key, Memo, PlaceKey};
 use super::reuse::ROOT;
-use super::{Axis, ResolvedControl, axis_index};
+use super::{Axis, LayoutEnv, ResolvedControl, axis_index};
+use crate::anim::{Animator, ControlAnims, NodeAnim, Track};
 use crate::expr::Length;
 
 thread_local! {
@@ -20,6 +21,91 @@ thread_local! {
 pub(crate) struct Lengths {
     pub(crate) size: Option<[Length; 2]>,
     pub(crate) offset: Option<[Length; 2]>,
+}
+
+/// The animated controls a screen's layouts placed, by the record keys from the root to each.
+/// Siblings share one allocation, so key order is document order.
+pub(super) type Programs = BTreeMap<Box<[usize]>, Program>;
+
+/// A control whose size or offset animation layout may apply.
+pub(super) struct Program {
+    track: Track,
+    /// Whether the last layout to place it showed it; a hidden one stops and later starts over.
+    shown: bool,
+    /// Layout reads its lengths, so `track` keeps the endpoints it has.
+    driven: bool,
+    /// The next layout must take its lengths.
+    pending: bool,
+}
+
+impl Program {
+    fn new(own: &Arc<ControlAnims>) -> Self {
+        Self {
+            track: Track::new(own),
+            shown: true,
+            driven: false,
+            pending: false,
+        }
+    }
+
+    /// Samples the animation at `now`. One that has written nothing yet needs no layout.
+    pub(super) fn sample(
+        &mut self,
+        animator: &mut Animator,
+        now: f64,
+        clocks: Option<&BTreeMap<String, f64>>,
+        env: &LayoutEnv,
+        skipped: &mut u64,
+    ) {
+        if self.shown {
+            // Paint keeps a removal alive only through what it draws.
+            animator.hides(self.track.key(), clocks);
+        }
+        let changed = self
+            .track
+            .sample(animator, now, clocks, env.textures, self.shown, skipped);
+        self.pending = changed || (!self.driven && self.track.written());
+    }
+
+    pub(super) fn pending(&self) -> bool {
+        self.pending
+    }
+
+    /// Whether the last layout read its authored lengths.
+    pub(super) fn authored(&self) -> bool {
+        !self.driven
+    }
+
+    /// The lengths the next layout must read, once.
+    pub(super) fn take(&mut self) -> Option<Lengths> {
+        if !std::mem::take(&mut self.pending) {
+            return None;
+        }
+        self.driven = true;
+        Some(self.track.lengths().clone())
+    }
+}
+
+/// Notes the control at the end of `trail` as a layout just placed it. Endpoints come only from
+/// a layout that read its authored lengths.
+pub(super) fn record(
+    programs: &mut Programs,
+    trail: &[usize],
+    anim: Option<&NodeAnim>,
+    shown: bool,
+) {
+    let Some((anim, own)) = anim.and_then(|anim| Some((anim, anim.own.as_ref()?))) else {
+        return;
+    };
+    if own.laid_out() {
+        if let Some(program) = programs.get_mut(trail) {
+            program.shown = shown;
+        }
+    } else if let Some(own) = anim.placeable().filter(|_| shown) {
+        programs.insert(trail.into(), Program::new(own));
+    } else {
+        programs.remove(trail);
+    }
 }
 
 /// A memo entry whose extent an animation may never produce again.
@@ -69,6 +155,23 @@ impl Geometry {
         self.writes.insert(control, lengths);
     }
 
+    /// Whether layout reads the lengths of any of `controls`.
+    pub(super) fn drives_any(&self, controls: &Addresses) -> bool {
+        self.writes.keys().any(|control| controls.contains(control))
+    }
+
+    /// Returns every control to its authored lengths; yields the animated ones and their
+    /// ancestors, whose measurements and placements no longer hold.
+    pub(super) fn release(&mut self) -> Addresses {
+        std::mem::take(self).hot
+    }
+
+    /// Forgets log entries of `controls`, whose measurements are gone.
+    pub(super) fn forget(&mut self, controls: &Addresses) {
+        self.log
+            .retain(|entry| !controls.contains(&entry.address()));
+    }
+
     /// Takes what a tick must drop; everything measured from now on is logged.
     pub(super) fn tick(&mut self) -> Vec<Entry> {
         self.sampled = true;
@@ -96,10 +199,6 @@ impl Geometry {
         if !self.hot.is_empty() && (self.sampled || self.hot.contains(&entry.address())) {
             self.log.push(entry);
         }
-    }
-
-    pub(super) fn is_empty(&self) -> bool {
-        self.hot.is_empty()
     }
 
     #[cfg(test)]

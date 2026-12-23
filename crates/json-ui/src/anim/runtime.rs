@@ -130,6 +130,8 @@ pub struct Animator {
     origin: Option<f64>,
     /// The paint being recorded between [`Animator::record`] and [`Animator::finish_record`].
     recording: Option<AnimationRecord>,
+    /// What the last screen's layout sampled, for the paint that follows it.
+    laid_out: AnimationRecord,
     /// Button events fired so far; any of them may restart a settled animation.
     events_fired: u64,
     /// Samples for a draw that paints nothing, which may keep running without changing it.
@@ -207,7 +209,16 @@ impl Animator {
             return None;
         }
         component.touched = true;
+        note_sample(&mut self.recording, &anims.key, false, false);
         Some(component.placed)
+    }
+
+    /// Runs `sample` for one screen's layout and keeps what it touches for the paint that
+    /// follows: no paint samples a control that draws nothing, yet the screen moves with it.
+    pub(crate) fn record_layout(&mut self, sample: impl FnOnce(&mut Self)) {
+        let paint = self.recording.replace(AnimationRecord::default());
+        sample(self);
+        self.laid_out = std::mem::replace(&mut self.recording, paint).unwrap_or_default();
     }
 
     /// Whether the control `anims` animates started after its layout sampled it and belongs at
@@ -404,11 +415,13 @@ impl Animator {
         self.destroyed
             .retain(|_, removed| std::mem::replace(&mut removed.met, false));
         self.fired.clear();
+        self.laid_out = AnimationRecord::default();
     }
 
-    /// Starts recording what the following samples touch; [`Self::finish_record`] returns it.
+    /// Starts recording what the following samples touch, after what the screen's layout did;
+    /// [`Self::finish_record`] returns it.
     pub fn record(&mut self) {
-        self.recording = Some(AnimationRecord::default());
+        self.recording = Some(std::mem::take(&mut self.laid_out));
     }
 
     /// Ends the recording [`Self::record`] started.
