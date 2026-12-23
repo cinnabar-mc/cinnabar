@@ -52,6 +52,9 @@ pub(crate) struct FarTerrain {
     source_revision: Option<((u64, u64), u64, u64)>,
     source_cursor: TerrainPublicationCursor,
     retiring: Vec<Retiring>,
+    /// Stands in for the pack's colours, so fixtures can draw chosen ones.
+    #[cfg(test)]
+    fixture_palette: Option<far_terrain::SurfacePalette>,
 }
 
 /// Microseconds since the Unix epoch: summary versions this run stamps exceed earlier runs'.
@@ -89,6 +92,8 @@ impl FarTerrain {
             source_revision: None,
             source_cursor: TerrainPublicationCursor::default(),
             retiring: Vec::new(),
+            #[cfg(test)]
+            fixture_palette: None,
         }
     }
 
@@ -346,8 +351,9 @@ impl NearRadius {
     }
 }
 
-/// Destination, level, dimension, stream/transition generation and terrain resource identity.
-type WorldIdentity<D> = (D, Option<u64>, i32, (u64, u64), [u8; 32]);
+/// Destination, level, dimension and stream/transition generation. Packs are left out: a
+/// switch only recolours what is cached.
+type WorldIdentity<D> = (D, Option<u64>, i32, (u64, u64));
 
 /// The world and session the cache was last pointed at, so unchanged frames skip the
 /// identity hash.
@@ -425,7 +431,6 @@ pub(crate) fn feed_far_terrain(
                 world.level_identity,
                 stream.current_dimension(),
                 stream.terrain_generation(),
-                world.terrain_resource_identity,
             )
         });
     let enabled = target.is_some();
@@ -442,31 +447,19 @@ pub(crate) fn feed_far_terrain(
         active
             .0
             .as_ref()
-            .map(|(destination, level, dimension, generation, resources)| {
-                (
-                    destination.as_str(),
-                    *level,
-                    *dimension,
-                    *generation,
-                    *resources,
-                )
+            .map(|(destination, level, dimension, generation)| {
+                (destination.as_str(), *level, *dimension, *generation)
             });
     if current != target {
         match target {
-            Some((destination, level, dimension, _, resources)) => {
+            Some((destination, level, dimension, _)) => {
                 if let Some(level) = level {
-                    far.cache
-                        .begin_visit_with_resources(destination, level, dimension, resources);
+                    far.cache.begin_visit(destination, level, dimension);
                 } else if destination.starts_with("local:") {
                     // The launcher supplies a stable local-world ID independently of StartGame.
-                    far.cache
-                        .begin_visit_with_resources(destination, 0, dimension, resources);
+                    far.cache.begin_visit(destination, 0, dimension);
                 } else {
-                    far.cache.begin_uncertain_visit_with_resources(
-                        destination,
-                        dimension,
-                        resources,
-                    );
+                    far.cache.begin_uncertain_visit(destination, dimension);
                 }
             }
             None => far.cache.leave_world(),
@@ -483,15 +476,22 @@ pub(crate) fn feed_far_terrain(
             capacity: scene.capacity,
             ..Default::default()
         };
-        active.0 = target.map(|(destination, level, dimension, generation, resources)| {
-            (
-                destination.to_owned(),
-                level,
-                dimension,
-                generation,
-                resources,
-            )
+        active.0 = target.map(|(destination, level, dimension, generation)| {
+            (destination.to_owned(), level, dimension, generation)
         });
+    }
+    // Preparing colours changes nothing other systems read, so the world stays unchanged.
+    let palette = world
+        .bypass_change_detection()
+        .stream
+        .as_mut()
+        .filter(|_| enabled)
+        .and_then(WorldStream::far_surface_palette);
+    #[cfg(test)]
+    let palette = far.fixture_palette.clone().or(palette);
+    if let Some(palette) = &palette {
+        far.cache.set_palette(palette);
+        far.tiles.set_palette(palette);
     }
     let mut summary_budget = SummaryBudget::default();
     far.drain_retiring(now, &mut summary_budget);
@@ -596,7 +596,10 @@ pub(crate) fn feed_far_terrain(
         near_radius,
         horizon,
     ));
-    far.tiles.update(far.cache.store(), now);
+    // Tiles wait for the pack's colours rather than being built without them.
+    if palette.is_some() {
+        far.tiles.update(far.cache.store(), now);
+    }
     let revision = far.tiles.revision();
     if near_changed || far.published != Some(revision) || scene.capacity != capacity {
         *scene = FarTerrainScene {

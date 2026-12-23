@@ -1,9 +1,9 @@
-//! Downsamples column summaries into a tile's cells and meshes them as blocky terrain.
+//! Downsamples column surfaces into a tile's cells and meshes them as blocky terrain.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::{
-    COLUMN_SIDE, ColumnPos, ColumnSummary, SurfaceCell, TileCoverage, TileKey,
+    COLUMN_SIDE, ColumnPos, SurfaceCell, SurfaceColumn, TileCoverage, TileKey,
     config::{SKIRT_DEPTH_BLOCKS, TILE_CELLS},
 };
 
@@ -34,7 +34,7 @@ impl TileGrid {
     /// water's mean surface, when most of its blocks are; colour is the mean. Columns outside
     /// the tile only lower its skirts.
     #[must_use]
-    pub fn build(key: TileKey, columns: &[(ColumnPos, ColumnSummary)]) -> Self {
+    pub fn build(key: TileKey, columns: &[(ColumnPos, SurfaceColumn)]) -> Self {
         #[derive(Clone, Copy, Default)]
         struct Sum {
             count: u32,
@@ -50,10 +50,10 @@ impl TileGrid {
         let [origin_x, origin_z] = key.origin();
         let mut sums = vec![Sum::default(); CELLS];
         let mut lowest = i16::MAX;
-        for (pos, summary) in columns {
+        for (pos, column) in columns {
             let column_x = pos.x * COLUMN_SIDE as i32 - origin_x;
             let column_z = pos.z * COLUMN_SIDE as i32 - origin_z;
-            for (index, cell) in summary.cells().iter().enumerate() {
+            for (index, cell) in column.cells().iter().enumerate() {
                 if cell.is_empty() {
                     continue;
                 }

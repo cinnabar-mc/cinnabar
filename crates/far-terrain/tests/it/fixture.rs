@@ -9,7 +9,10 @@ use assets::{
     ResolvedBiomeTints, RuntimeAssets, TextureArray, TextureMip, TexturePage, TextureRef,
     VisualKind,
 };
-use far_terrain::{ColumnSnapshot, SurfaceColours, SurfaceContext};
+use far_terrain::{
+    ColumnSnapshot, MaterialId, SurfaceColours, SurfaceColumn, SurfaceContext, SurfacePalette,
+    SurfaceResolver, summarise_column,
+};
 use world::{RawBlockIds, SubChunk};
 
 pub const AIR: u32 = 0;
@@ -35,7 +38,18 @@ pub const GRASS_TINT: [f32; 3] = [0.2, 0.5, 0.1];
 pub const FOLIAGE_TINT: [f32; 3] = [0.1, 0.4, 0.1];
 pub const WATER_TINT: [f32; 3] = [0.1, 0.2, 0.8];
 
+/// Light a torch gives off, and what a block of water takes from the sky.
+pub const TORCH_EMISSION: u8 = 14;
+pub const WATER_FILTER: u8 = 1;
+
 const LEAF_MATERIAL_BASE: u32 = 4;
+/// Network hashes are the sequential IDs above this.
+const HASH_BASE: u32 = 0x10000;
+
+/// The canonical identity of a fixture block.
+pub fn material_id(block: u32) -> MaterialId {
+    MaterialId::from_network_hash(HASH_BASE + block)
+}
 
 fn visual(kind: VisualKind, flags: BlockFlags, material: u32, variant: u32) -> BlockVisual {
     BlockVisual {
@@ -56,11 +70,11 @@ fn visual(kind: VisualKind, flags: BlockFlags, material: u32, variant: u32) -> B
     }
 }
 
-/// Layers: white, sand, grey, and a leaf texture whose transparent half must not count.
-fn textures() -> TextureArray {
+/// Layers: white, `sand`, grey, and a leaf texture whose transparent half must not count.
+fn textures(sand: [u8; 3]) -> TextureArray {
     let layers: [Box<dyn Fn(u32) -> [u8; 4]>; 4] = [
         Box::new(|_| [255; 4]),
-        Box::new(|_| [SAND_RGB[0], SAND_RGB[1], SAND_RGB[2], 255]),
+        Box::new(move |_| [sand[0], sand[1], sand[2], 255]),
         Box::new(|_| [128, 128, 128, 255]),
         Box::new(|texel| {
             if texel % 2 == 0 {
@@ -113,7 +127,8 @@ fn material(layer: u32, flags: u32) -> Material {
     }
 }
 
-pub fn runtime_assets() -> RuntimeAssets {
+/// The fixture pack with its sand texture recoloured.
+pub fn runtime_assets(sand: [u8; 3]) -> RuntimeAssets {
     let cube = BlockFlags::CUBE_GEOMETRY | BlockFlags::OCCLUDES_FULL_FACE;
     let visuals = vec![
         visual(
@@ -168,10 +183,18 @@ pub fn runtime_assets() -> RuntimeAssets {
         MATERIAL_FLAG_FOLIAGE_TINT | assets::MATERIAL_FLAG_SEASONAL_FOLIAGE,
     ));
     let compiled = CompiledAssets {
-        light_properties: vec![assets::LightProperties::default(); visuals.len()]
-            .into_boxed_slice(),
+        light_properties: (0..visuals.len() as u32)
+            .map(|block| {
+                match block {
+                    TORCH => assets::LightProperties::new(TORCH_EMISSION, 0),
+                    WATER => assets::LightProperties::new(0, WATER_FILTER),
+                    _ => Ok(assets::LightProperties::default()),
+                }
+                .unwrap()
+            })
+            .collect(),
         hashed: (0..visuals.len() as u32)
-            .map(|id| (0x10000 + id, id))
+            .map(|id| (HASH_BASE + id, id))
             .collect(),
         visuals: visuals.into_boxed_slice(),
         materials: materials.into_boxed_slice(),
@@ -213,7 +236,7 @@ pub fn runtime_assets() -> RuntimeAssets {
         ]),
         animations: Box::new([]),
         animation_frames: Box::new([]),
-        texture_pages: vec![TexturePage::new(textures())].into_boxed_slice(),
+        texture_pages: vec![TexturePage::new(textures(sand))].into_boxed_slice(),
         biomes: CompiledBiomeAssets::diagnostic(),
         provenance: assets::BlobProvenance {
             source_manifest_sha256: [0xA5; 32],
@@ -251,15 +274,29 @@ pub fn tints() -> ResolvedBiomeTints {
 }
 
 pub fn context() -> SurfaceContext {
-    let assets = Arc::new(runtime_assets());
+    repacked_context(SAND_RGB)
+}
+
+/// The same session under a pack whose sand is `sand`.
+pub fn repacked_context(sand: [u8; 3]) -> SurfaceContext {
+    let assets = Arc::new(runtime_assets(sand));
     SurfaceContext {
         air: AIR,
         colours: Arc::new(SurfaceColours::new(&assets)),
         assets,
         mode: NetworkIdMode::Sequential,
-        tints: Arc::new(tints()),
         default_biome: 0,
     }
+}
+
+/// The colours of `context`'s pack under the fixture's biome tints.
+pub fn palette(context: &SurfaceContext) -> SurfacePalette {
+    SurfacePalette::new(Arc::clone(&context.colours), Arc::new(tints()))
+}
+
+/// Summarises `column` and resolves what is seen of it from above.
+pub fn surface(context: &SurfaceContext, column: &ColumnSnapshot) -> SurfaceColumn {
+    SurfaceResolver::new(&palette(context)).column(&summarise_column(context, column))
 }
 
 fn zig_zag(value: u32) -> Vec<u8> {

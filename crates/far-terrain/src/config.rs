@@ -9,6 +9,9 @@ pub const MAX_HORIZON_CHUNKS: u32 = 255;
 /// Average size of one compressed column summary.
 pub const AVERAGE_SUMMARY_BYTES: u64 = 512;
 
+/// Largest compressed column summary; a column that compresses worse gives up middle spans.
+pub const MAX_SUMMARY_BYTES: usize = 4096;
+
 /// Disk cache cap for one server: every column of a square around the farthest horizon.
 pub const DEFAULT_SERVER_DISK_CAP_BYTES: u64 =
     (2 * (MAX_HORIZON_CHUNKS as u64 + 1)).pow(2) * AVERAGE_SUMMARY_BYTES;
@@ -127,7 +130,15 @@ pub const SUMMARY_BYTES_PER_UPDATE: usize = 256 << 10;
 /// Disk events started per update, including empty and obsolete events.
 pub const CACHE_EVENTS_PER_UPDATE: usize = 32;
 
-/// Water deeper than this many blocks is summarised as open water without a floor.
+/// Ground buried this far under a column's lowest surface is summarised as solid: caves there
+/// cannot be seen from afar and would dominate the cache.
+pub const BURIED_DEPTH_BLOCKS: i32 = 32;
+
+/// Sky light assumed lost beneath each solid span where no solved light exists, standing in
+/// for what reaches under bridges and canopies from their sides.
+pub const COVERED_SKY_LOSS: u8 = 5;
+
+/// Water deeper than this many blocks is drawn as open water without a floor.
 pub const MAX_WATER_SCAN_DEPTH: u8 = 32;
 
 /// Opacity of one block of water over its floor; each further block absorbs a share more.

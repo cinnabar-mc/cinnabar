@@ -1,19 +1,13 @@
 use bevy::prelude::{App, Last};
-use far_terrain::{ColumnSummary, SurfaceCell, config::WORLD_PROBE_COLUMNS};
+use far_terrain::{ColumnSummary, MaterialId, config::WORLD_PROBE_COLUMNS};
 
 use super::*;
 
 const SERVER: &str = "remote:play.example.net:19132";
 
-/// Encodes a uniformly colored, original surface summary at the requested height.
+/// Encodes level ground of one block at the requested height.
 pub(super) fn flat(height: i16) -> EncodedSummary {
-    let mut summary = ColumnSummary::default();
-    summary.cells_mut().fill(SurfaceCell {
-        height,
-        rgb: [90, 140, 60],
-        water_depth: 0,
-    });
-    summary.encode()
+    ColumnSummary::flat(height, MaterialId::from_network_hash(1)).encode()
 }
 
 fn join(cache: &mut FarTerrainCache, now: Instant) {
@@ -535,13 +529,8 @@ fn disabling_mid_join_keeps_far_terrain_out_of_the_old_radius() {
     let mut store = SummaryStore::new(usize::MAX);
     for x in -40..40 {
         for z in -40..40 {
-            let mut summary = ColumnSummary::default();
-            summary.cells_mut().fill(SurfaceCell {
-                height: 64,
-                rgb: [90, 140, 60],
-                water_depth: 0,
-            });
-            store.admit(ColumnPos::new(x, z), &summary);
+            let ground = ColumnSummary::flat(64, MaterialId::UNKNOWN);
+            store.admit(ColumnPos::new(x, z), &ground);
         }
     }
     let (centre, full_detail, loaded, horizon) = ([0, 0], 8, 16, 32);

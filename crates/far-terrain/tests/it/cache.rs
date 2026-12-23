@@ -4,27 +4,29 @@ use std::{
 };
 
 use far_terrain::{
-    ColumnPos, ColumnSummary, FarTerrainCache, FarTerrainConfig, SummaryStore, SurfaceCell,
+    ColumnPos, ColumnSpan, ColumnSummary, FarTerrainCache, FarTerrainConfig, MaterialId,
+    SummaryStore, SurfacePalette,
     config::{REGION_FLUSH_AFTER, WORLD_PROBE_COLUMNS, WORLD_PROBE_TIMEOUT},
 };
 
 const SERVER: &str = "remote:play.example.net:19132";
 
-const GRASS: [u8; 3] = [90, 140, 60];
-const SANDSTONE: [u8; 3] = [216, 203, 155];
+const GRASS: MaterialId = MaterialId::from_network_hash(1);
+const SANDSTONE: MaterialId = MaterialId::from_network_hash(2);
+/// Another state of grass, which looks the same.
+const GRASS_STATE: MaterialId = MaterialId::from_network_hash(3);
 
 fn flat(height: i16) -> ColumnSummary {
-    coloured(height, GRASS)
+    ColumnSummary::flat(height, GRASS)
 }
 
-fn coloured(height: i16, rgb: [u8; 3]) -> ColumnSummary {
-    let mut summary = ColumnSummary::default();
-    summary.cells_mut().fill(SurfaceCell {
-        height,
-        rgb,
-        water_depth: 0,
-    });
-    summary
+/// Colours of one pack for the blocks above, `shade` telling packs apart.
+fn pack(shade: u8) -> SurfacePalette {
+    SurfacePalette::fixed([
+        (GRASS, [90, 140, shade]),
+        (GRASS_STATE, [91, 140, shade]),
+        (SANDSTONE, [216, 203, shade]),
+    ])
 }
 
 /// Region files in a namespace directory; resolving reserves the directory itself.
@@ -76,62 +78,45 @@ fn reload(cache: &mut FarTerrainCache, pos: ColumnPos, now: Instant) -> Option<C
     cache.store().summary(pos).map(Result::unwrap)
 }
 
-/// Resolves identical terrain probes under the selected resource generation.
-fn join_resources(cache: &mut FarTerrainCache, resources: [u8; 32], now: Instant) {
-    cache.begin_visit_with_resources(SERVER, 42, 0, resources);
-    for x in 0..=WORLD_PROBE_COLUMNS as i32 {
-        cache.admit(0, ColumnPos::new(x, 0), flat(64).encode(), now);
-    }
-    cache.sync();
-    cache.poll(now);
-    assert!(cache.namespace().is_some());
-}
-
+/// Every pack reads the same cached columns, across visits and runs.
 #[test]
-fn resource_generations_keep_separate_surface_colors_on_disk() {
+fn a_pack_switch_keeps_the_cached_columns() {
     let root = tempfile::tempdir().unwrap();
     let now = Instant::now();
     let position = ColumnPos::new(100, 100);
-    let mut cache = cache(root.path());
-    join_resources(&mut cache, [1; 32], now);
-    let first = cache.namespace().unwrap();
-    cache.admit(0, position, flat(80).encode(), now);
-    cache.flush_all();
-    cache.sync();
+    let mut first = cache(root.path());
+    first.set_palette(&pack(60));
+    join(&mut first, 64, now);
+    first.admit(0, position, flat(80).encode(), now);
+    let namespace = first.namespace();
+    let stored = first.store().encoded(position).cloned();
+    first.set_palette(&pack(200));
+    assert_eq!(first.namespace(), namespace);
+    assert_eq!(first.store().encoded(position).cloned(), stored);
+    leave(&mut first);
+    drop(first);
 
-    join_resources(&mut cache, [2; 32], now);
-    assert_ne!(cache.namespace().unwrap(), first);
-    assert!(reload(&mut cache, position, now).is_none());
-    let mut green = flat(80);
-    for cell in green.cells_mut() {
-        cell.rgb = [30, 200, 70];
-    }
-    cache.admit(0, position, green.encode(), now);
-    cache.flush_all();
-    cache.sync();
-
-    join_resources(&mut cache, [1; 32], now);
-    assert_eq!(cache.namespace().unwrap(), first);
-    assert_eq!(reload(&mut cache, position, now), Some(flat(80)));
-    join_resources(&mut cache, [2; 32], now);
-    assert_eq!(reload(&mut cache, position, now), Some(green));
+    let mut second = cache(root.path());
+    second.set_palette(&pack(10));
+    join(&mut second, 64, now);
+    assert_eq!(second.namespace(), namespace);
+    assert_eq!(reload(&mut second, position, now), Some(flat(80)));
 }
 
 #[test]
-fn resource_generations_share_one_server_disk_quota() {
+fn worlds_share_one_server_disk_quota() {
     use far_terrain::{DiskBounds, DiskCache, DiskEvent, RegionPos, Versioned, encode_region};
     let root = tempfile::tempdir().unwrap();
-    let now = Instant::now();
-    let mut routing = FarTerrainCache::new(FarTerrainConfig::default(), None, 0);
-    let namespaces = [1, 2, 3, 4, 5].map(|resource| {
-        join_resources(&mut routing, [resource; 32], now);
-        routing.namespace().unwrap()
-    });
-    routing.begin_visit("remote:another.example.net:19132", 42, 0);
-    routing.admit(0, ColumnPos::new(0, 0), flat(64).encode(), now);
-    routing.sync();
-    routing.poll(now + WORLD_PROBE_TIMEOUT);
-    let other = routing.namespace().unwrap();
+    let world = |server: &str, level| {
+        far_terrain::WorldKey {
+            server: far_terrain::ServerKey::from_destination(server),
+            dimension: 0,
+            level,
+        }
+        .namespace(0)
+    };
+    let namespaces = [1, 2, 3, 4, 5].map(|level| world(SERVER, level));
+    let other = world("remote:another.example.net:19132", 1);
     let summary = Versioned {
         version: 1,
         summary: flat(80).encode(),
@@ -168,13 +153,10 @@ fn resource_generations_share_one_server_disk_quota() {
             }
         }
     }
-    assert_eq!(
-        retained, 2,
-        "resource switches share the destination's allowance"
-    );
+    assert_eq!(retained, 2, "worlds share the destination's allowance");
     assert!(
         other_retained,
-        "pack generations cannot evict another server by multiplying their allowance"
+        "a server's worlds cannot evict another server by multiplying its allowance"
     );
 }
 
@@ -222,48 +204,61 @@ fn a_different_map_under_the_same_identity_starts_a_fresh_namespace() {
     );
 }
 
-/// Flat lobbies at one height are told apart by what their surface is made of.
+/// Flat lobbies at one height are told apart by what their surface is made of, whether or
+/// not the pack's colours are known yet.
 #[test]
-fn equal_height_maps_with_different_surface_colours_take_separate_epochs() {
-    let root = tempfile::tempdir().unwrap();
-    let now = Instant::now();
-    let ghost = ColumnPos::new(100, 100);
-    let mut cache = cache(root.path());
-    join_surface(&mut cache, &coloured(64, GRASS), now);
-    let grass = cache.namespace().unwrap();
-    cache.admit(0, ghost, flat(80).encode(), now);
-    leave(&mut cache);
+fn equal_height_maps_with_different_surfaces_take_separate_epochs() {
+    for palette in [SurfacePalette::default(), pack(60)] {
+        let root = tempfile::tempdir().unwrap();
+        let now = Instant::now();
+        let ghost = ColumnPos::new(100, 100);
+        let lobby = |material| ColumnSummary::flat(64, material);
+        let mut cache = cache(root.path());
+        cache.set_palette(&palette);
+        join_surface(&mut cache, &lobby(GRASS), now);
+        let grass = cache.namespace().unwrap();
+        cache.admit(0, ghost, flat(80).encode(), now);
+        leave(&mut cache);
 
-    join_surface(&mut cache, &coloured(64, SANDSTONE), now);
-    let sandstone = cache.namespace().unwrap();
-    assert_eq!(sandstone.epoch, grass.epoch + 1);
-    assert_eq!(reload(&mut cache, ghost, now), None);
-    leave(&mut cache);
+        join_surface(&mut cache, &lobby(SANDSTONE), now);
+        let sandstone = cache.namespace().unwrap();
+        assert_eq!(sandstone.epoch, grass.epoch + 1);
+        assert_eq!(reload(&mut cache, ghost, now), None);
+        leave(&mut cache);
 
-    join_surface(&mut cache, &coloured(64, GRASS), now);
-    assert_eq!(cache.namespace(), Some(grass));
-    leave(&mut cache);
-    join_surface(&mut cache, &coloured(64, SANDSTONE), now);
-    assert_eq!(cache.namespace(), Some(sandstone));
+        join_surface(&mut cache, &lobby(GRASS), now);
+        assert_eq!(cache.namespace(), Some(grass));
+        leave(&mut cache);
+        join_surface(&mut cache, &lobby(SANDSTONE), now);
+        assert_eq!(cache.namespace(), Some(sandstone));
+    }
 }
 
-/// A few rebuilt blocks and one step of colour rounding still read as the same world.
+/// A few rebuilt blocks, and states that look the same within a step of colour rounding, still
+/// read as the same world.
 #[test]
 fn small_block_edits_keep_the_cached_epoch() {
     let root = tempfile::tempdir().unwrap();
     let now = Instant::now();
     let mut cache = cache(root.path());
-    join_surface(&mut cache, &coloured(64, GRASS), now);
+    cache.set_palette(&pack(60));
+    join_surface(&mut cache, &flat(64), now);
     let namespace = cache.namespace();
     leave(&mut cache);
 
-    let mut edited = coloured(64, GRASS.map(|channel| channel + 1));
-    for cell in &mut edited.cells_mut()[..12] {
-        cell.rgb = SANDSTONE;
-    }
-    for cell in &mut edited.cells_mut()[12..24] {
-        cell.height += 5;
-    }
+    let edited = ColumnSummary::from_fn(|x, z| {
+        let (material, max_y) = match z * 16 + x {
+            0..12 => (SANDSTONE, 63),
+            12..24 => (GRASS_STATE, 68),
+            _ => (GRASS_STATE, 63),
+        };
+        [ColumnSpan {
+            min_y: 32,
+            max_y,
+            material,
+            ..ColumnSpan::default()
+        }]
+    });
     join_surface(&mut cache, &edited, now);
     assert_eq!(cache.namespace(), namespace);
 }
