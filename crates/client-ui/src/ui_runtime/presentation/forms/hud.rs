@@ -241,7 +241,8 @@ impl UiPresentationRuntime {
             },
             &mut paint_frame,
         )?;
-        time.settled(light_settled && self.screens.hud.settled(renderer, crosshair));
+        let holds_until = self.screens.hud.holds_until(renderer, crosshair);
+        time.holds_until(holds_until.filter(|_| light_settled));
         self.hud_painted[usize::from(crosshair)] = true;
         if hide_crosshair {
             nodes.truncate(rollback.0);
@@ -283,7 +284,7 @@ impl UiPresentationRuntime {
 
 impl UiPresentationRuntime {
     /// Repeats, for a frame at `now_millis` that is not built, what reusing the last build's
-    /// settled HUD paints does besides drawing; `false` when a paint would draw differently.
+    /// held HUD paints does besides drawing; `false` when a paint would draw differently.
     pub(in super::super) fn repeat_hud_paints(&mut self, now_millis: u64) -> bool {
         let Some(engine) = self.engine.as_deref() else {
             return !self.hud_painted.contains(&true);

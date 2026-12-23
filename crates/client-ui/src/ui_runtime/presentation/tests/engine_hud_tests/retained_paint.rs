@@ -1,5 +1,5 @@
-//! A settled engine HUD reuses its paint and its publication; a visible change paints once, and
-//! running animations paint every frame until they settle. Every frame matches a full paint.
+//! A settled or waiting engine HUD reuses its paint and its publication; a visible change paints
+//! once, and running animations paint every frame until they settle. Every frame matches a full paint.
 
 use super::*;
 
@@ -134,28 +134,34 @@ fn each_visible_hud_change_paints_once() {
 }
 
 #[test]
-fn a_fading_chat_line_paints_every_frame_until_it_settles() {
+fn a_chat_line_paints_as_it_arrives_and_every_frame_it_fades() {
     let Some(mut fixture) = Fixture::settled() else {
         eprintln!(
-            "skipping a_fading_chat_line_paints_every_frame_until_it_settles: fixture unavailable; requires installed local carriers (make assets)"
+            "skipping a_chat_line_paints_as_it_arrives_and_every_frame_it_fades: fixture unavailable; requires installed local carriers (make assets)"
         );
         return;
     };
     fixture.next();
+    let arrived = fixture.now;
     let line = SequencedUiEvent {
-        local_millis: fixture.now,
+        local_millis: arrived,
         ..chat_line(2, "gg")
     };
     fixture.runtime.apply(&mut fixture.player, line).unwrap();
-    for _ in 0..10 {
-        let (_, paints) = fixture.next();
-        assert_eq!(
-            paints[0], 1,
-            "the visible chat line animates at {}",
-            fixture.now
-        );
+    let (_, paints) = fixture.next();
+    assert_eq!(paints[0], 1, "the chat line arrives");
+    test_time::eventually("the chat line's artwork to settle", || {
+        fixture.step().1 == [0, 0]
+    });
+    // Lines stay for ten seconds, then fade over one.
+    for (offset, paints_each) in [(0, 0), (9_000, 0), (10_100, 1)] {
+        fixture.now = fixture.now.max(arrived + offset);
+        for _ in 0..10 {
+            let (_, paints) = fixture.next();
+            assert_eq!(paints[0], paints_each, "at {} ms", fixture.now - arrived);
+        }
     }
-    fixture.now += 12_000;
+    fixture.now = arrived + 12_000;
     fixture.step();
     let (_, paints) = fixture.next();
     assert_eq!(paints, [0, 0], "the faded chat line settles");
