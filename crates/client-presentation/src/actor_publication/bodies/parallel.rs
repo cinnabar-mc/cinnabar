@@ -14,6 +14,8 @@ pub(super) fn publish(
     frame: Option<&mut actor_animation::ActorRenderFrame<'_>>,
     cull_view: Option<ActorCullView>,
     combat_visuals: render_api::CombatVisuals,
+    poses: &mut PoseConversions,
+    profiler: Option<&RuntimeStageProfiler>,
     skin_rigs: &mut SkinRigCache,
     mut equipment: Option<&mut EquipmentRuntime>,
     new_geometries: &mut Vec<render_model::ActorRigGeometry>,
@@ -30,14 +32,16 @@ pub(super) fn publish(
         .iter()
         .map(|body| body.rig.actor.runtime_id)
         .collect();
+    let sampling = profiler.map(|profiler| profiler.time(RuntimeStage::ActorPoseSampling));
     frame.sample_remote_players(&ids);
+    drop(sampling);
     for RemoteBody {
         rig,
         actor,
         mut presentation,
     } in pending.drain(..)
     {
-        let skin = hand::NativePoseCache::apply_frame_body(frame, &mut presentation);
+        let skin = hand::NativePoseCache::apply_frame_body(frame, &mut presentation, poses);
         if let Some(skin) = &skin {
             remote_skin_layers.insert(rig.actor.runtime_id, Arc::clone(skin));
         }

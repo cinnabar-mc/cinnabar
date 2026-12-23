@@ -198,6 +198,7 @@ impl EquipmentRuntime {
                 assets: &assets,
                 bones: &body_bones,
                 owner_names: owner_rig.bone_names,
+                owner_revision: owner_rig.presentation_revision,
                 owner_layers: owner_rig.render,
                 geometry: (geometry_index, evaluated.geometry),
                 local: pose,

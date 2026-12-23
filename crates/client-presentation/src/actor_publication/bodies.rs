@@ -38,6 +38,7 @@ pub(super) struct BodyCaches<'a> {
     pub equipment: Option<&'a mut EquipmentRuntime>,
     pub cape_reach: f32, // How far a drawn cape can swing from its wearer.
     pub scratch: &'a mut BodyScratch,
+    pub profiler: Option<&'a RuntimeStageProfiler>,
 }
 
 /// Remote persona layers sampled this frame, by runtime id.
@@ -124,6 +125,7 @@ pub(super) fn sample<'a>(
         mut equipment,
         cape_reach,
         scratch,
+        profiler,
     } = caches;
     let mut java_posed = std::mem::take(&mut scratch.java_posed);
     java_posed.clear();
@@ -221,6 +223,8 @@ pub(super) fn sample<'a>(
                             render_frame.as_mut(),
                             cull_view,
                             combat_visuals,
+                            poses,
+                            profiler,
                             skin_rigs,
                             equipment.as_deref_mut(),
                             new_geometries,
@@ -294,6 +298,8 @@ pub(super) fn sample<'a>(
                             render_frame.as_mut(),
                             cull_view,
                             combat_visuals,
+                            poses,
+                            profiler,
                             skin_rigs,
                             equipment.as_deref_mut(),
                             new_geometries,
@@ -394,6 +400,7 @@ pub(super) fn sample<'a>(
                                 && let Some(skin) = hand::NativePoseCache::apply_frame_body(
                                     frame,
                                     &mut presentation,
+                                    poses,
                                 )
                             {
                                 remote_skin_layers.insert(rig.actor.runtime_id, skin);
@@ -467,6 +474,8 @@ pub(super) fn sample<'a>(
                     render_frame.as_mut(),
                     cull_view,
                     combat_visuals,
+                    poses,
+                    profiler,
                     skin_rigs,
                     equipment,
                     new_geometries,

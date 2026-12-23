@@ -246,10 +246,9 @@ pub fn prepare_actor_render_frame(
         stream.map(|stream| stream.resolved_server_position().position),
     );
     let hand_camera_fov = params.presentation.hand_camera_fov();
-    let preparation = params
-        .profiler
-        .as_deref()
-        .map(|profiler| profiler.time(RuntimeStage::ActorPreparation));
+    let profiler = params.profiler.as_deref();
+    let time = |stage| profiler.map(|profiler| profiler.time(stage));
+    let preparation = time(RuntimeStage::ActorPreparation);
     let cull_view = params.presentation.cull_view();
     let actor_distance = params.presentation.settings.actor_distance();
     let mut new_geometries = Vec::new();
@@ -267,6 +266,7 @@ pub fn prepare_actor_render_frame(
         })
         .map_or(&[][..], |requests| requests.runtime_ids.as_slice());
     params.animation_lod.frame = params.animation_lod.frame.wrapping_add(1);
+    let sampling = time(RuntimeStage::ActorBodySampling);
     let mut bodies = bodies::sample(
         stream,
         &input,
@@ -284,10 +284,13 @@ pub fn prepare_actor_render_frame(
             equipment: params.equipment.as_deref_mut(),
             cape_reach: state.cape_state.reach(client_world.entity_assets),
             scratch: &mut state.body_scratch,
+            profiler,
         },
         |stream, view, low, high| !pack_shadows && hides_box(stream, view, low, high),
         &mut new_geometries,
     );
+    drop(sampling);
+    let placement = time(RuntimeStage::ActorBodyPlacement);
     state.paintings.refresh(
         client_world.entity_assets,
         client_world.pack_entities.as_deref(),
@@ -362,6 +365,7 @@ pub fn prepare_actor_render_frame(
     let selected_count = bodies
         .occlusion
         .record_selection(&batch, bodies.local_runtime_id);
+    drop(placement);
     layers::attach(
         &mut batch,
         stream,
@@ -385,6 +389,7 @@ pub fn prepare_actor_render_frame(
             cape_state: &mut state.cape_state,
             skin_layers: &mut state.skin_layers,
             skin_rigs: &mut state.skin_rigs,
+            profiler,
         },
         artwork,
         client_world.entity_assets,
@@ -396,6 +401,7 @@ pub fn prepare_actor_render_frame(
         ),
         &mut new_geometries,
     );
+    let effects = time(RuntimeStage::ActorEffects);
     if let Some(equipment) = params.equipment.as_deref_mut() {
         equipment.finish_shield_frame();
         new_geometries.extend(equipment.take_pending_geometries());
@@ -486,12 +492,13 @@ pub fn prepare_actor_render_frame(
         params.animation_lod.crowd = work.crowd();
         bevy::log::trace!(?work, "actor animation work");
     }
+    drop(effects);
     drop(preparation);
     register_geometries(
         &mut params.hand_builder.0,
         &mut params.scene,
         new_geometries,
-        params.profiler.as_deref(),
+        profiler,
     );
     let independent_layers = state.hat_state.independent_layers(&batch);
     params.prepared.0 = Some(commit::PendingActorPublication::new(

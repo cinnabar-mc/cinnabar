@@ -309,6 +309,7 @@ impl Arena {
                 cape_state: &mut self.state.cape_state,
                 skin_layers: &mut self.state.skin_layers,
                 skin_rigs: &mut self.caches.skin_rigs,
+                profiler: None,
             },
             &self.artwork,
             Some(&self.entities),

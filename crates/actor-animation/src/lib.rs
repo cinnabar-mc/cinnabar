@@ -49,7 +49,7 @@ pub use head_rotation::HeadRotation;
 mod rig;
 pub use rig::{
     ActorAnimationStats, ActorLifetimeId, ActorRigSnapshot, BoneTransform, EntityRigId, HandPhase,
-    ItemAnimationState, LocalSwingProgress, PresentationRevision,
+    ItemAnimationState, LocalSwingProgress, OwnerBoneNames, PresentationRevision,
 };
 mod rig_map;
 use rig_map::RigMap;

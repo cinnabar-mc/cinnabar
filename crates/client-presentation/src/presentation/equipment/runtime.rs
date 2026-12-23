@@ -196,6 +196,7 @@ struct AttachableRigs {
     selected: std::collections::BTreeSet<EntityRigId>,
     /// Startup equipment meshes returned to the scene for registration.
     startup: std::collections::BTreeSet<EntityRigId>,
+    selections: pack::PlayerSelections,
 }
 
 #[derive(Resource)]
@@ -380,6 +381,7 @@ impl EquipmentRuntime {
                 java_rasters: BTreeMap::new(),
                 selected: Default::default(),
                 startup: geometries.iter().copied().map(equipment_rig_id).collect(),
+                selections: Default::default(),
             },
             dial_frames: Default::default(),
             show_custom_item_models: ui::DEFAULT_SHOW_CUSTOM_ITEM_MODELS,
