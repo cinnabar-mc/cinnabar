@@ -29,10 +29,10 @@ fn thread_budget_reserves_frame_headroom_by_core_count() {
         (2, 1, 2),
         (4, 1, 2),
         (6, 1, 2),
-        (8, 2, 2),
-        (12, 3, 4),
-        (16, 4, 7),
-        (24, 7, 12),
+        (8, 1, 3),
+        (12, 2, 5),
+        (16, 3, 8),
+        (24, 6, 13),
         (32, 9, 18),
     ] {
         let size = PoolSize::for_cores(cores);

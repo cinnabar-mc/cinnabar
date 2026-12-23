@@ -71,7 +71,10 @@ impl PoolSize {
         let threads = cores
             .saturating_sub(reserved_cores(cores))
             .max(MIN_WORLD_THREADS);
-        let background = (threads * 2 / 3).max(super::MIN_EFFECTIVE_LIGHT_JOB_CAP);
+        // Rounded up: initial light gates meshes, and background threads mesh and decode too.
+        let background = (threads * 2)
+            .div_ceil(3)
+            .max(super::MIN_EFFECTIVE_LIGHT_JOB_CAP);
         Self {
             foreground: threads - background,
             background,
