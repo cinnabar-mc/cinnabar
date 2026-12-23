@@ -67,9 +67,10 @@ fn line_geometry(layout: &ui::TextLayout) -> [i32; 2] {
 }
 
 #[test]
-fn minecraftten_alias_normalizes_outline_line_height_across_rasters() {
+fn native_face_normalizes_outline_line_height_across_rasters() {
     let face = assets::carriers::FONT_TEN.font_face.unwrap();
-    let alias = face.json_ui_alias.unwrap();
+    // The substitute's own name: the JSON-UI alias moves two-line labels to the backup.
+    let alias = face.name;
     let default = fixture_font();
     // Different raster sizes ensure sizing follows the catalog rather than a face-name table.
     for em in [26, 52] {
@@ -947,6 +948,7 @@ fn filtered_outline_labels_preserve_fractional_positions() {
             let first = label_positioned(
                 [8.125, 8.125, 100., 20.],
                 &font,
+                "0",
                 &options,
                 metrics.gui_scale,
                 px,
@@ -954,6 +956,7 @@ fn filtered_outline_labels_preserve_fractional_positions() {
             let next = label_positioned(
                 [8.375, 8.375, 100., 20.],
                 &font,
+                "0",
                 &options,
                 metrics.gui_scale,
                 px,
@@ -974,7 +977,8 @@ fn filtered_outline_labels_preserve_fractional_positions() {
 #[test]
 fn unavailable_primary_uses_backup_for_label_measurement_and_paint() {
     let face = assets::carriers::FONT_TEN.font_face.unwrap();
-    let alias = face.json_ui_alias.unwrap();
+    // The substitute's own name: the JSON-UI alias moves two-line labels to the backup.
+    let alias = face.name;
     let font = fixture_font()
         .with_named_font(face.name, &native_font(26))
         .unwrap();
@@ -1143,6 +1147,70 @@ fn backup_selection_preserves_available_primary_and_open_default() {
     ] {
         assert_eq!(font.resolve_font_name(primary, backup), expected);
     }
+}
+
+/// Matched retail labels: a pixel face has no line feed and no named face has sheet glyphs, so
+/// the whole label moves to its backup, or stays when the backup cannot draw it either.
+#[test]
+fn a_label_its_face_cannot_draw_uses_the_backup_face() {
+    let ten = assets::carriers::FONT_TEN.font_face.unwrap();
+    let smooth = assets::carriers::FONT_SMOOTH.font_face.unwrap();
+    let font = fixture_font()
+        .with_named_font(ten.name, &native_font(26))
+        .unwrap()
+        .with_named_font(smooth.name, &native_font(26))
+        .unwrap()
+        .with_named_font("mod", &native_font(26))
+        .unwrap();
+    let ten = ten.json_ui_alias.unwrap();
+    let smooth = smooth.json_ui_alias.unwrap();
+    for (text, primary, backup, expected) in [
+        ("0", ten, None, ten),
+        ("§l§c0§r", ten, None, ten),
+        ("0\n0", ten, None, "default"),
+        ("0\r\n0", ten, None, "default"),
+        ("0\n", ten, None, "default"),
+        ("0\n0", ten, Some("default"), "default"),
+        ("0\n0", ten, Some("unavailable"), "default"),
+        ("0\n0", ten, Some(smooth), smooth),
+        ("0\n0", smooth, None, smooth),
+        ("0☺", ten, None, "default"),
+        ("0☺", ten, Some(smooth), ten),
+        ("0☺", smooth, None, "default"),
+        ("0☺", smooth, Some(ten), smooth),
+        ("\u{e100} 0", ten, None, "default"),
+        ("\u{e100} 0", ten, Some(smooth), ten),
+        ("\u{e100} 0", smooth, None, "default"),
+        ("0\n☺", "mod", None, "mod"),
+    ] {
+        assert_eq!(
+            face_for_text(&font, text, primary, backup),
+            expected,
+            "{text:?} in {primary} with {backup:?}"
+        );
+    }
+    let metrics = TextMetrics::for_viewport([1280, 720], DpiScale::new(1.0).unwrap(), Some(2));
+    let screen = |face: &str| {
+        serde_json::json!({
+            "namespace": "fixture",
+            "screen": {"type":"button", "size":["100%c","100%c"], "controls":[
+                {"caption":{"type":"label", "text":"00\n§l00", "localize":false, "font_type":face}}
+            ]}
+        })
+        .to_string()
+    };
+    let painted = |face: &str| {
+        let (frame, nodes) = paint_fixture(&font, metrics, &screen(face));
+        let glyphs = nodes
+            .iter()
+            .find_map(|node| match node.visual() {
+                UiVisual::Text { layout, .. } => Some(layout.glyphs().to_vec()),
+                _ => None,
+            })
+            .unwrap();
+        (frame.hits[0].rect, glyphs)
+    };
+    assert_eq!(painted(ten), painted("default"));
 }
 
 /// Keep-out bounds of an aligned label cover its glyphs, not the alignment space before them.

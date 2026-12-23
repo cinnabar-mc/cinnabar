@@ -763,7 +763,18 @@ impl Canvas<'_> {
         } else {
             self.logical(&drawn.clip)
         };
-        let dest = if let Draw::Text { options, .. } = &node.draw {
+        let dest = if let Draw::Text {
+            text,
+            localize,
+            options,
+            ..
+        } = &node.draw
+        {
+            let text = if *localize {
+                text_paint::localized(text, self.translate)
+            } else {
+                Cow::Borrowed(text.as_str())
+            };
             pixel_snap::translated(
                 [drawn.dest.x, drawn.dest.y, drawn.dest.w, drawn.dest.h],
                 self.art.pixel_snap_offset,
@@ -772,6 +783,7 @@ impl Canvas<'_> {
                     text_paint::label_positioned(
                         rect,
                         self.font,
+                        &text,
                         options,
                         self.metrics.gui_scale,
                         self.px,

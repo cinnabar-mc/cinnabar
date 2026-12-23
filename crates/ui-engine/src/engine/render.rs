@@ -9,7 +9,7 @@ use super::{
     Art, Canvas, FormEngine, ScreenArt, dependencies, host_edit,
     retained_paint::{PaintInputs, Painted, RetainedPaint, reusable},
     screen::{CustomRenderer, PaintError, PaintFrame},
-    text_paint::{Measure, label_font, label_metrics, label_positioned},
+    text_paint::{Measure, label_font, label_font_name, label_metrics, label_positioned},
     tooltip,
 };
 use crate::{
@@ -321,18 +321,22 @@ fn edit_texts(
         .filter_map(|region| {
             let (target, _) = region.widget.edit.as_ref()?.text_target.as_ref()?;
             nodes.iter().find_map(|node| match &node.draw {
-                Draw::Text { scale, options, .. } if node.key == *target => {
-                    let label = label_metrics(metrics, font, label_font(font, options), *scale);
-                    let name = font.resolve_font_name(
-                        options.font_type.as_deref().unwrap_or("default"),
-                        options.backup_font_type.as_deref(),
-                    );
+                Draw::Text {
+                    text,
+                    scale,
+                    options,
+                    ..
+                } if node.key == *target => {
+                    let label =
+                        label_metrics(metrics, font, label_font(font, text, options), *scale);
+                    let name = label_font_name(font, text, options);
                     Some(EditText {
                         key: region.key.clone(),
                         left: left
                             + label_positioned(
                                 [node.dest.x, node.dest.y, node.dest.w, node.dest.h],
                                 font,
+                                text,
                                 options,
                                 metrics.gui_scale,
                                 px,

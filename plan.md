@@ -1602,7 +1602,7 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   draws it from built-in glyph pages, neither of which the fetched pack has. Cinnabar lists
   only the 16 Xbox and 3 mouse emoticons and draws them with original art on page E0 beneath
   pack glyph pages. Named label faces draw pack sheet glyphs they lack, ahead of their
-  shipped fallback, at the default font's size; whether vanilla's named fonts do is unverified. The code points follow
+  shipped fallback, at the default font's size, only where the label keeps that face. The code points follow
   community documentation and are unverified against the game's list. Other vanilla emoticons, a pack's own `font/emoticons.json` (its
   code-point key is unverified), left-stick direction tokens, the light-variant tokens, touch
   icons (touch still names the keyboard bindings with text) and the vanilla key-name table
@@ -1611,6 +1611,13 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   (`make font-smooth-assets`) instead of the default face, with pack sheet glyphs and then
   Sans for characters it lacks; a missing carrier keeps the default. Smooth sizing has no
   matched native capture yet, so live acceptance remains open.
+  A label whose named face lacks part of its text draws entirely in its backup face, `default`
+  when none is authored, unless the backup lacks it too; matched against native 1.26.70.3, where
+  `MinecraftTen` has no line feed and neither named face has sheet glyphs. Native draws `?` or a
+  box for the missing characters of a label that stays in its face, and replaces controls such as
+  tabs; Cinnabar draws sheet glyphs and fallback characters there, and nothing for controls.
+  Characters the shipped faces or their fallback have but the native faces lack still keep the label's
+  face.
   The HUD paper doll retains its source geometry and samples its own GPU bone palette while
   a screen shows another player renderer. Animation keeps the HUD topology and texture pages;
   broader HUD and hardware frame-work acceptance remain open.

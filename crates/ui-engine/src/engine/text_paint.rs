@@ -8,7 +8,7 @@ use assets::{FontLineMetrics, RuntimeFontCatalog};
 use json_ui::{LabelShape, TextAlign, TextMeasure, TextOptions};
 use ui::{
     FONT_DESIGN_PIXEL_TEXELS, TextLayoutCache, TextLayoutRequest, TextLineAlign, TextShadow,
-    TextWrap, UiNode, UiScale, UiVisual, WordChop,
+    TextWrap, UiNode, UiScale, UiVisual, WordChop, face_draws_text,
 };
 
 use super::{Canvas, rect, screen::PaintError, tooltip::TEXT_PITCH};
@@ -23,13 +23,57 @@ const OUTLINE_LABEL_HEIGHT_GUI: f32 = 12.0;
 /// Selects one installed face for measurement, painting, positioning and edit metadata.
 pub(super) fn label_font<'a>(
     font: &'a RuntimeFontCatalog,
+    text: &str,
     options: &TextOptions,
 ) -> &'a RuntimeFontCatalog {
-    let name = font.resolve_font_name(
+    font.font_named(label_font_name(font, text, options))
+}
+
+/// The name behind [`label_font`], given the text as painted.
+pub(super) fn label_font_name<'a>(
+    font: &RuntimeFontCatalog,
+    text: &str,
+    options: &'a TextOptions,
+) -> &'a str {
+    face_for_text(
+        font,
+        text,
         options.font_type.as_deref().unwrap_or("default"),
         options.backup_font_type.as_deref(),
-    );
-    font.font_named(name)
+    )
+}
+
+/// The whole label moves to its backup face, `default` when none is authored, if the primary
+/// cannot draw all of its text and the backup can. Otherwise it stays in the primary.
+fn face_for_text<'a>(
+    font: &RuntimeFontCatalog,
+    text: &str,
+    primary: &'a str,
+    backup: Option<&'a str>,
+) -> &'a str {
+    let draws = |name: &str| draws_text(font, name, text);
+    let selected = font.resolve_font_name(primary, backup);
+    if draws(selected) {
+        return selected;
+    }
+    let backup = backup.filter(|_| selected == primary).unwrap_or("default");
+    let backup = font.resolve_font_name(backup, None);
+    if draws(backup) { backup } else { selected }
+}
+
+/// Native `MinecraftTen` has no line feed, while `smooth` has one. Faces without a native
+/// counterpart, such as a mod's, keep all their text, as does the default font.
+fn draws_text(font: &RuntimeFontCatalog, name: &str, text: &str) -> bool {
+    let is = |carrier: assets::carriers::Carrier| {
+        carrier
+            .font_face
+            .is_some_and(|face| face.json_ui_alias == Some(name))
+    };
+    let ten = is(assets::carriers::FONT_TEN);
+    if !ten && !is(assets::carriers::FONT_SMOOTH) {
+        return true;
+    }
+    face_draws_text(font.font_named(name), !ten, text)
 }
 
 /// Resolved face geometry shared by label measurement, painting and edit metadata.
@@ -109,11 +153,12 @@ pub fn label_origin(
 pub(super) fn label_positioned(
     dest: [f64; 4],
     font: &RuntimeFontCatalog,
+    text: &str,
     options: &TextOptions,
     gui_scale: f32,
     px: f32,
 ) -> [f32; 4] {
-    let selected = label_font(font, options);
+    let selected = label_font(font, text, options);
     if selected.linear_sampling() {
         let [x, y, w, h] = dest.map(|value| value as f32 * px);
         [x, y, x + w, y + h]
@@ -323,7 +368,7 @@ impl TextMeasure for Measure<'_, '_> {
         width: Option<f64>,
         shape: LabelShape,
     ) -> [f64; 2] {
-        let name = self.font.resolve_font_name(font, backup);
+        let name = face_for_text(self.font, text, font, backup);
         self.font_label(text, width, shape, self.font.font_named(name))
     }
 
@@ -344,7 +389,7 @@ pub fn painted_label_request<'a>(
     align: TextAlign,
     px: f32,
 ) -> TextLayoutRequest<'a> {
-    let selected = label_font(font, options);
+    let selected = label_font(font, text, options);
     label_metrics(metrics, font, selected, scale).painted_request(text, dest, options, align, px)
 }
 
@@ -366,7 +411,7 @@ impl Canvas<'_> {
         if text.is_empty() {
             return Ok(());
         }
-        let selected = label_font(self.font, style.options);
+        let selected = label_font(self.font, &text, style.options);
         let metrics = label_metrics(self.metrics, self.font, selected, style.scale);
         let request = metrics.painted_request(&text, dest, style.options, style.align, self.px);
         let Ok(layout) = self.layouts.layout(request) else {
