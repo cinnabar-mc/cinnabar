@@ -50,7 +50,7 @@ pub struct Written {
 }
 
 /// The last layout writer and its normalized progress, before resolving dimensional terms.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct LayoutSample {
     pub(super) node: usize,
     pub(super) progress: f32,
@@ -307,6 +307,16 @@ impl Animator {
             true
         });
         hidden
+    }
+
+    /// Keeps removed roots alive for the owner of `keys`, as painting each control would.
+    pub(super) fn keep_removed(&mut self, keys: &[String], clocks: Option<&BTreeMap<String, f64>>) {
+        if self.destroyed.is_empty() {
+            return;
+        }
+        for key in keys {
+            self.hides(key, clocks);
+        }
     }
 
     /// Drop components no paint touched since the last call, so a control that

@@ -42,7 +42,7 @@ pub(super) enum FormTree {
 pub(super) struct GeometryForm {
     /// The tree as bound; `layout` animates its own copy.
     bound: BoundTree,
-    layout: GeometryLayout,
+    pub(super) layout: GeometryLayout,
 }
 
 impl FormTree {
@@ -73,13 +73,23 @@ impl FormTree {
         match self {
             Self::Bound(_) => None,
             Self::Static(laid) => Some(Arc::clone(laid.render())),
-            Self::Geometry(form) => Some(form.layout.sample(
-                &mut animator.lock().unwrap_or_else(|poison| poison.into_inner()),
-                now,
-                None,
-                env,
-                view,
-            )),
+            Self::Geometry(form) => {
+                let skipped = form.layout.non_finite_samples();
+                let render = form.layout.sample(
+                    &mut animator.lock().unwrap_or_else(|poison| poison.into_inner()),
+                    now,
+                    None,
+                    env,
+                    view,
+                );
+                if skipped == 0 && form.layout.non_finite_samples() > 0 {
+                    tracing::warn!(
+                        target: "server_form",
+                        "form animation reached a length that is not finite; keeping the last one"
+                    );
+                }
+                Some(render)
+            }
         }
     }
 }
@@ -189,12 +199,20 @@ impl FormEngine {
                 .laid
                 .take_if(|laid| laid.measured != measured || !laid.view.same_layout(view));
             if cache.laid.is_none() {
-                let mut bound = cache.tree.take()?.into_bound();
-                if last.is_none_or(|last| last.measured != measured) {
-                    bound = bound.remeasured();
-                }
+                let measures = last.is_some_and(|last| last.measured == measured);
+                let tree = match cache.tree.take()? {
+                    // Its next sample lays it out for the new view over what it measured.
+                    tree @ FormTree::Geometry(_) if measures => tree,
+                    tree => {
+                        let mut bound = tree.into_bound();
+                        if !measures {
+                            bound = bound.remeasured();
+                        }
+                        FormTree::lay_out(bound, root, env, view)
+                    }
+                };
                 *passes += 1;
-                cache.tree = Some(FormTree::lay_out(bound, root, env, view));
+                cache.tree = Some(tree);
                 cache.laid = Some(LaidInputs {
                     view: view.clone(),
                     measured,

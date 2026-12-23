@@ -6,10 +6,15 @@ use std::{
     collections::{HashMap, HashSet},
 };
 
+use super::geometry::{self, Entry, Geometry, Lengths};
 use super::{Axis, LayoutEnv, Rect, ResolvedControl, axis_index, grid, size, stack};
 use crate::expr::{Length, Unit};
 
-type Key = (usize, Option<u64>, Option<u64>);
+/// A control's address and known extent.
+pub(super) type Key = (usize, Option<u64>, Option<u64>);
+
+/// A parent's address, size and the physical pixel size it was placed under.
+pub(super) type PlaceKey = (usize, u64, u64, u64);
 
 /// Every child's `[w, h]`, shared so memo hits do not copy.
 pub(super) type Sizes = std::sync::Arc<[[f64; 2]]>;
@@ -17,7 +22,7 @@ pub(super) type Sizes = std::sync::Arc<[[f64; 2]]>;
 /// Memo maps keyed by control addresses and small integers, hashed cheaply.
 pub(super) type Memo<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<AddressHasher>>;
 
-type Addresses = HashSet<usize, std::hash::BuildHasherDefault<AddressHasher>>;
+pub(super) type Addresses = HashSet<usize, std::hash::BuildHasherDefault<AddressHasher>>;
 
 /// Addresses of controls an update changed, with their ancestors, and of those
 /// it removed.
@@ -74,7 +79,7 @@ pub(super) struct Children {
     pub(super) maximum: [f64; 2],
 }
 
-type PlaceMemo = Memo<(usize, u64, u64, u64), ([u64; 4], Placements)>;
+type PlaceMemo = Memo<PlaceKey, ([u64; 4], Placements)>;
 
 /// Stable target addresses and visibility masks, shared with the emit pass.
 pub(super) type Targets = std::sync::Arc<[(usize, u8)]>;
@@ -180,6 +185,7 @@ pub(super) fn reset() {
     STYLES.with(|memo| memo.borrow_mut().clear());
     SUPPRESSED.with(|set| set.borrow_mut().clear());
     super::scroll::reset();
+    geometry::reset();
 }
 
 /// Whether a scroll view hides `control`, its bar panel.
@@ -205,6 +211,7 @@ pub(super) fn suppress(panel: usize, hidden: bool) -> bool {
         CHILDREN.with(|memo| memo.borrow_mut().clear());
         SIZES.with(|memo| memo.borrow_mut().clear());
         PLACED.with(|memo| memo.borrow_mut().clear());
+        geometry::keep_natural();
     }
     changed
 }
@@ -223,10 +230,11 @@ pub struct MeasureCache {
     styles: Memo<usize, super::style::Style>,
     suppressed: HashSet<usize>,
     roles: super::scroll::RoleMemo,
+    geometry: Geometry,
     /// The last update started over for a suppressed scroll bar panel, which its
     /// layouts will likely suppress again.
     restarted: bool,
-    /// The root's address last layout; a moved root's entries go stale.
+    /// The root's address last layout; a moved root's entries go stale. `ROOT` when it left none.
     root: usize,
     /// The last layout's placements and output, for splicing unchanged subtrees.
     pub(super) placements: super::reuse::Placements,
@@ -247,6 +255,7 @@ impl MeasureCache {
             styles,
             suppressed,
             roles,
+            geometry,
             restarted: _,
             root: _,
             placements: _,
@@ -261,6 +270,13 @@ impl MeasureCache {
             + styles.len()
             + suppressed.len()
             + roles.len()
+            + geometry.retained_entries()
+    }
+
+    /// Bookkeeping kept for animation, none in a tree without any.
+    #[cfg(test)]
+    pub(super) fn animated_entries(&self) -> usize {
+        self.geometry.retained_entries()
     }
 
     /// Replace changed controls in place and retain measurements of untouched subtrees.
@@ -296,6 +312,86 @@ impl MeasureCache {
         }
     }
 
+    /// Lets animation place the controls at `paths` in `tree`, which this cache has not laid
+    /// out yet. An animated tree is never patched.
+    pub(crate) fn drive<'p>(
+        &mut self,
+        tree: &ResolvedControl,
+        paths: impl IntoIterator<Item = &'p [usize]>,
+    ) {
+        for path in paths {
+            self.geometry.drive(geometry::trail(tree, path));
+        }
+    }
+
+    /// Replaces the lengths of `changed` driven controls. The next layout of `tree` measures
+    /// and places those controls, their ancestors and whatever they resize or move.
+    pub(crate) fn animate<'p>(
+        &mut self,
+        tree: &ResolvedControl,
+        changed: impl IntoIterator<Item = (&'p [usize], Lengths)>,
+    ) {
+        self.show_scroll_bars();
+        for entry in self.geometry.tick() {
+            match entry {
+                Entry::Children(key) => {
+                    self.children.remove(&key);
+                }
+                Entry::Natural(key) => {
+                    self.natural.remove(&key);
+                }
+                Entry::Sizes(key) => {
+                    self.sizes.remove(&key);
+                }
+                Entry::Placed(key) => {
+                    self.placed.remove(&key);
+                }
+            }
+        }
+        self.vacate_root();
+        for (path, lengths) in changed {
+            let mut control = super::reuse::ROOT;
+            for address in geometry::trail(tree, path) {
+                self.placements.forget(address, false);
+                control = address;
+            }
+            for slot in 0..size::SLOTS {
+                self.lengths.remove(&(control, slot));
+            }
+            self.flags.remove(&control);
+            self.geometry.write(control, lengths);
+        }
+    }
+
+    /// Starts the next layout as a first one does, with no scroll bar panel suppressed yet:
+    /// whether one fits depends on the sizes measured while it showed. Text stays measured.
+    pub(crate) fn show_scroll_bars(&mut self) {
+        self.restarted = !self.suppressed.is_empty();
+        if self.restarted {
+            self.suppressed.clear();
+            self.children.clear();
+            self.sizes.clear();
+            self.placed.clear();
+            self.geometry.keep_natural();
+        }
+    }
+
+    /// Drops the root's remaining entries, once a tick dropped those holding an extent, so
+    /// entering a moved root scans no memo.
+    fn vacate_root(&mut self) {
+        let root = std::mem::replace(&mut self.root, super::reuse::ROOT);
+        for slot in 0..size::SLOTS {
+            self.lengths.remove(&(root, slot));
+        }
+        self.flags.remove(&root);
+        for locked in [false, true] {
+            self.targets.remove(&(root, locked));
+        }
+        self.styles.remove(&root);
+        self.roles.remove(&root);
+        self.geometry.move_root(root, super::reuse::ROOT);
+    }
+
     /// Drop measurements of the `dirty` control addresses.
     fn forget(
         &mut self,
@@ -304,6 +400,7 @@ impl MeasureCache {
             removed,
         }: Dirty,
     ) {
+        debug_assert!(self.geometry.is_empty(), "an animated tree was patched");
         // The root moves into the render call; its cached address differs from `tree`.
         dirty.insert(self.root);
         if !self.suppressed.is_empty() {
@@ -342,14 +439,19 @@ impl MeasureCache {
         STYLES.with(|memo| std::mem::swap(&mut *memo.borrow_mut(), &mut self.styles));
         SUPPRESSED.with(|set| std::mem::swap(&mut *set.borrow_mut(), &mut self.suppressed));
         super::scroll::swap(&mut self.roles);
+        geometry::swap(&mut self.geometry);
     }
 
     /// Make these the live memos for a layout of `root`.
     pub(super) fn enter(&mut self, root: &ResolvedControl) {
         self.swap();
         let address = std::ptr::from_ref(root).addr();
-        if self.root != address {
-            let stale = self.root;
+        let stale = self.root;
+        if stale == address {
+            return;
+        }
+        // An animation tick already dropped what the root left behind.
+        if stale != super::reuse::ROOT {
             CHILDREN.with(|memo| memo.borrow_mut().retain(|key, _| key.0 != stale));
             NATURAL.with(|memo| memo.borrow_mut().retain(|key, _| key.0 != stale));
             SIZES.with(|memo| memo.borrow_mut().retain(|key, _| key.0 != stale));
@@ -364,8 +466,9 @@ impl MeasureCache {
                 set.borrow_mut().remove(&stale);
             });
             super::scroll::forget(stale);
-            self.root = address;
         }
+        geometry::move_root(stale, address);
+        self.root = address;
     }
 
     /// Park the live memos again after the layout.
@@ -452,6 +555,7 @@ pub(super) fn children(
         maximum,
     };
     CHILDREN.with(|memo| memo.borrow_mut().insert(key, measured));
+    geometry::note(Entry::Children(key));
     measured
 }
 
@@ -470,6 +574,7 @@ pub(super) fn sizes(parent: &ResolvedControl, extent: [Option<f64>; 2], env: &La
         relative_sizes(parent, extent, env).into()
     };
     SIZES.with(|memo| memo.borrow_mut().insert(key, measured.clone()));
+    geometry::note(Entry::Sizes(key));
     measured
 }
 
@@ -583,6 +688,7 @@ pub(super) fn natural(
     }
     let measured = read();
     NATURAL.with(|memo| memo.borrow_mut().insert(key, measured));
+    geometry::note(Entry::Natural(key));
     measured
 }
 
@@ -628,6 +734,7 @@ pub(super) fn placed_children<'a>(
     });
     let placed = relative.visible(clip, rect).iter().map(shift).collect();
     PLACED.with(|memo| memo.borrow_mut().insert(key, (linear, relative)));
+    geometry::note(Entry::Placed(key));
     placed
 }
 
