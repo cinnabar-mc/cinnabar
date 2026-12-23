@@ -120,8 +120,9 @@ fn report([frame, main, render, gpu]: [f64; 4]) -> PerformanceReport {
             window_mode: "Windowed".into(),
             present_mode: "Immediate".into(),
             frame_latency: Some(2),
-            vrr: "Unknown".into(),
+            vrr: "not detected (setting Off)".into(),
             frame_cap: None,
+            held_at_refresh: false,
         },
         settings: Settings {
             in_world: true,
@@ -178,7 +179,7 @@ fn every_section_reaches_the_text() {
         "Renderer API: requested Auto; using Dx12; reason: first\n",
         "VRAM: 12.0 GiB\nSoftware adapter: no\n",
         "[Display]\nRefresh rate: 144.00 Hz | window 2560x1440 | Windowed\n",
-        "Present mode: Immediate | frame latency 2 | VRR Unknown\nFrame cap: none\n",
+        "Present mode: Immediate | frame latency 2 | VRR: not detected (setting Off)\nFrame cap: none\n",
         "[Settings]\nScene: in a world\nRender distance: 24 requested | 12 granted\n",
         "MSAA: 8x requested | 4x actual\nRender scale: 100%\nRenderer: Vanilla\nActive mods: 3\n",
         "Terrain: MultiDrawIndirect, Gpu culling\n",
@@ -311,6 +312,26 @@ fn holding_the_cap_is_capped_and_missing_it_is_not() {
     assert!(report.text(None).contains("Frame cap: 60 FPS\n"));
     report.recent.as_mut().unwrap().frame.median = ms(24.0);
     assert_eq!(report.bottleneck(), Some(Bottleneck::CpuBound));
+}
+
+/// A driver cap at the refresh rate would otherwise read as unclear.
+#[test]
+fn a_driver_refresh_cap_is_named_unless_the_client_caps_frames_itself() {
+    let mut report = report([6.03, 3.32, 1.08, 0.88]);
+    report.display.refresh_hz = Some(165.0);
+    assert_eq!(report.bottleneck(), Some(Bottleneck::Unclear));
+    report.display.held_at_refresh = true;
+    assert_eq!(report.limiting_lane(), Some(LimitingLane::Wait));
+    let text = report.text(None);
+    assert!(
+        text.contains(
+            "[Bottleneck]\nDisplay/driver-capped (held at display refresh with V-Sync off; \
+             check GPU driver Vertical Sync or G-SYNC settings)\n"
+        ),
+        "{text}"
+    );
+    report.display.frame_cap = Some(ms(1e3 / 165.0));
+    assert_eq!(report.bottleneck(), Some(Bottleneck::FrameCapped));
 }
 
 #[test]

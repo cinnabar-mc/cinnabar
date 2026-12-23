@@ -380,6 +380,11 @@ impl SlowFrameRecorder {
     pub fn frame_means(&self, since: Instant) -> Option<FrameMeans> {
         self.history().frame_means(since)
     }
+
+    /// Typical focused frames since about `since`, or `None` without any.
+    pub fn refresh_cap_frames(&self, since: Instant) -> Option<render_model::RefreshCapFrames> {
+        self.history().refresh_cap_frames(since)
+    }
 }
 
 impl FrameWindow {

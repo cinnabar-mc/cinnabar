@@ -29,6 +29,8 @@ map](docs/architecture/workspace.md) explains code ownership.
      implemented. Displayed cadence, input latency, surface-reconfiguration stalls, macOS automatic
      VRR and fullscreen VSync-off cadence still need hardware qualification. Vulkan has no GPU
      admission.
+   - The performance report and Video settings name a driver or display holding frames at the refresh
+     rate with VSync off. Detection is tested against reported timings, not yet on hardware.
    - Windowed DX12 with VSync off still hitches while DXGI holds the swap chain's latency handle.
      The cause is unconfirmed: PresentMon must show whether Windows or the GPU retired the two
      preceding presents late.

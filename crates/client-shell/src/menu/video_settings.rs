@@ -1,6 +1,7 @@
 //! Persists video settings after their Bevy adapters publish applied values.
 use super::MenuRuntime;
 use bevy::prelude::ResMut;
+use launcher::menu::view::VsyncView;
 use launcher_host::video_settings::{SavedVideoSettings, save, writer};
 
 /// GUI scale and window settings with their pending save.
@@ -15,7 +16,20 @@ pub(super) struct MenuDisplay {
     pub(super) video_settings_writer: Option<writer::Writer>,
     pub(super) last_saved_video_settings: SavedVideoSettings,
     pub(super) failed_video_settings_save: Option<SavedVideoSettings>,
-    pub(super) vsync_override: Option<bool>,
+    pub(super) vsync: VsyncView,
+}
+
+impl MenuRuntime {
+    /// Publishes whether the driver or display holds frames at the refresh rate with VSync off.
+    pub fn set_held_at_refresh(&mut self, held: bool) {
+        self.display.vsync.held_at_refresh = held;
+    }
+
+    /// The last published reading, so callers can skip an unchanged write.
+    #[must_use]
+    pub fn held_at_refresh(&self) -> bool {
+        self.display.vsync.held_at_refresh
+    }
 }
 
 /// Run after the fullscreen and GUI adapters so the stored tuple is the applied

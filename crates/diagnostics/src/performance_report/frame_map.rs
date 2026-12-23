@@ -66,7 +66,7 @@ impl PerformanceReport {
     #[must_use]
     pub fn limiting_lane(&self) -> Option<LimitingLane> {
         let recent = self.recent.as_ref()?;
-        if self.holds_cap(recent) {
+        if self.display.held_at_refresh || self.holds_cap(recent) {
             return Some(LimitingLane::Wait);
         }
         let (lane, median) = [

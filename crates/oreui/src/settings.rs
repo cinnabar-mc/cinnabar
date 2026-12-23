@@ -691,7 +691,7 @@ impl Content<'_, '_> {
         let value = self.view.settings_options.get(index);
         let (title, description) = self.option_text(id);
         if id == SettingId::Vsync
-            && let Some(on) = self.view.vsync_override
+            && let Some(on) = self.view.vsync.forced
         {
             return self.boolean(
                 &title,

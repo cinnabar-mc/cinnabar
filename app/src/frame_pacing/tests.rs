@@ -37,7 +37,8 @@ fn pacing_app(session: Session, limit: FrameRateLimit) -> (App, Entity) {
     pacing_app_with(session, limit, |_| {})
 }
 
-fn pacing_app_with(
+/// A focused 120 Hz session after one update, with `video` applied over the saved settings.
+pub(super) fn pacing_app_with(
     (launch_cap, ignore_window_state): Session,
     limit: FrameRateLimit,
     video: impl FnOnce(&mut ui::VideoSettings),

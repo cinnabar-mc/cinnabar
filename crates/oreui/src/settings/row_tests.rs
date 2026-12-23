@@ -786,6 +786,37 @@ fn option_descriptions_do_not_expose_missing_translation_keys() {
     }
 }
 
+/// The hint may appear only for a detected cap with VSync off, leaving other rows unchanged.
+#[test]
+fn the_refresh_cap_hint_follows_the_vsync_help_only_when_detected() {
+    use render_api::VsyncMode;
+    let hint = super::labels::REFRESH_CAP_HINT.replace(' ', "");
+    let render = |held_at_refresh, saved: VsyncMode| {
+        let mut view = MenuView::new(true, "Player".into());
+        view.vsync.held_at_refresh = held_at_refresh;
+        std::sync::Arc::make_mut(&mut view.settings_options)
+            .set(SettingId::Vsync.index(), saved as i32);
+        let (_, _, nodes) = paint(HashMap::new(), |canvas| {
+            let mut content = Content {
+                canvas,
+                view: &view,
+                span: [100.0, 900.0],
+                column_width: 800.0,
+                y: 100.0,
+                translate: &|_| None,
+                nested: false,
+            };
+            content.option(SettingId::Vsync).unwrap();
+            content.option(SettingId::Vrr).unwrap();
+        });
+        rendered_text(&nodes)
+    };
+    let detected = render(true, VsyncMode::Off);
+    assert_eq!(detected.matches(&hint).count(), 1, "{detected}");
+    assert_eq!(detected.replace(&hint, ""), render(false, VsyncMode::Off));
+    assert!(!render(true, VsyncMode::On).contains(&hint));
+}
+
 /// The pack's size template substitutes the percentage instead of printing its placeholder.
 #[test]
 fn chat_font_size_formats_translated_values_and_remains_editable() {

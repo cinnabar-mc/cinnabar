@@ -87,6 +87,20 @@ pub(super) const SEARCH_STATES: &[State] = &[
         fixture: || settings_search("vsync"),
     },
     State {
+        name: "settings-vsync-refresh-cap",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || {
+            let Fixture::Menu(mut view) = settings_search("vsync") else {
+                unreachable!("settings search is a menu fixture");
+            };
+            view.vsync.held_at_refresh = true;
+            Arc::make_mut(&mut view.settings_options)
+                .set(SettingId::Vsync.index(), render_api::VsyncMode::Off as i32);
+            Fixture::Menu(view)
+        },
+    },
+    State {
         name: "settings-search-empty",
         size: SIZE,
         gui_scale: GUI_SCALE,

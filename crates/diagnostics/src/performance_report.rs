@@ -81,9 +81,12 @@ pub struct Display {
     pub window_mode: String,
     pub present_mode: String,
     pub frame_latency: Option<u32>,
+    /// What the platform reported and the player's setting.
     pub vrr: String,
     /// The shortest frame VSync or the frame limit allows; `None` when uncapped.
     pub frame_cap: Option<Duration>,
+    /// The driver or display holds frames at the refresh rate with VSync off.
+    pub held_at_refresh: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -145,6 +148,7 @@ pub struct HardHitchMeans {
 pub enum Bottleneck {
     SoftwareRendering,
     FrameCapped,
+    DisplayCapped,
     Healthy,
     CpuBound,
     GpuBound,
@@ -158,6 +162,9 @@ impl Bottleneck {
         match self {
             Self::SoftwareRendering => "Software rendering",
             Self::FrameCapped => "Frame-capped / VSync",
+            Self::DisplayCapped => {
+                "Display/driver-capped (held at display refresh with V-Sync off; check GPU driver Vertical Sync or G-SYNC settings)"
+            }
             Self::Healthy => "Healthy",
             Self::CpuBound => "CPU-bound",
             Self::GpuBound => "GPU-bound",
@@ -203,6 +210,9 @@ impl PerformanceReport {
         let frame = recent.frame.median.as_secs_f64();
         if self.holds_cap(recent) {
             return Some(Bottleneck::FrameCapped);
+        }
+        if self.display.held_at_refresh {
+            return Some(Bottleneck::DisplayCapped);
         }
         let refresh = self.display.refresh_hz.unwrap_or(DEFAULT_REFRESH_HZ);
         if recent.average_fps >= refresh && recent.one_percent_low_fps >= refresh * STEADY_SHARE {
@@ -390,7 +400,7 @@ impl Display {
         );
         lines.push(
             format!(
-                "Present mode: {} | frame latency {} | VRR {}",
+                "Present mode: {} | frame latency {} | VRR: {}",
                 self.present_mode,
                 or_not_reported(self.frame_latency),
                 self.vrr
