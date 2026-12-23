@@ -82,13 +82,14 @@ class GuardDelegateModel(unittest.TestCase):
         for text in [guard.ALLOWLIST, "opus, claude-opus-5-6", "gpt-6.2-sol"]:
             self.assertIn(text, reason)
 
-    def test_blank_allowlist_keeps_default_rules(self):
+    def test_blank_allowlist_allows_no_named_model(self):
         for value in ["", " , "]:
-            self.assert_allowed(delegate("gpt-6.2-sol"), {guard.ALLOWLIST: value})
-            self.assert_blocked(delegate("gemini-4-neon"), {guard.ALLOWLIST: value})
+            for model in ["gpt-6.2-sol", "sonnet", "gemini-4-neon"]:
+                self.assert_blocked(delegate(model), {guard.ALLOWLIST: value})
+                self.assert_blocked(agent(model), {guard.ALLOWLIST: value})
 
     def test_inherited_model_is_allowed(self):
-        for env in [{}, {guard.ALLOWLIST: "opus"}]:
+        for env in [{}, {guard.ALLOWLIST: "opus"}, {guard.ALLOWLIST: ""}]:
             for call in [{}, {"task": "neon haiku", "role": "review"}, {"target": None},
                          {"target": {}}, delegate(None), delegate(""), agent(None), agent(" ")]:
                 self.assert_allowed(call, env)
@@ -103,6 +104,11 @@ class GuardDelegateModel(unittest.TestCase):
             (blocked, {guard.UNRESTRICTED: "1"}, 0),
             (json.dumps({"tool_input": agent("opus")}), {}, 0),
             (json.dumps({"tool_name": "Bash", "tool_input": {"command": "echo haiku"}}), {}, 0),
+            (json.dumps({"tool_name": "Bash", "tool_input": agent("haiku")}), {}, 0),
+            (json.dumps({"tool_name": "mcp__x__ask", "tool_input": agent("haiku")}), {}, 0),
+            (json.dumps({"tool_name": "delegate_task", "tool_input": delegate("haiku")}), {}, 2),
+            (json.dumps({"tool_name": "mcp__t3-code__delegate_task",
+                         "tool_input": delegate("haiku")}), {}, 2),
             (json.dumps({"tool_input": {"model": 5, "target": "neon"}}), {}, 0),
             (json.dumps({"tool_input": None}), {}, 0),
             ("[]", {}, 0),
@@ -121,6 +127,7 @@ class GuardDelegateModel(unittest.TestCase):
         matchers = [entry["matcher"] for entry in settings["hooks"]["PreToolUse"]
                     if any("guard-delegate-model.py" in hook["command"] for hook in entry["hooks"])]
         self.assertEqual(matchers, ["mcp__t3-code__delegate_task|delegate_task|Agent"])
+        self.assertEqual(matchers, ["|".join(guard.TOOLS)])
 
 
 if __name__ == "__main__":

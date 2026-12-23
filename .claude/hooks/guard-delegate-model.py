@@ -4,6 +4,7 @@ import json
 import os
 import sys
 
+TOOLS = ("mcp__t3-code__delegate_task", "delegate_task", "Agent")
 UNRESTRICTED = "CINNABAR_ALLOW_UNRESTRICTED_DELEGATE_MODELS"
 ALLOWLIST = "CINNABAR_ALLOWED_DELEGATE_MODELS"
 ALLOW_NEON = "CINNABAR_ALLOW_NEON"
@@ -27,12 +28,12 @@ def denial(tool_input, env):
         return None
     name = model.lower()
 
-    # An allowlist replaces the default rules; a blank one counts as unset.
-    allowed = [entry.strip() for entry in env.get(ALLOWLIST, "").split(",") if entry.strip()]
-    if allowed:
+    # An allowlist replaces the default rules; a blank one allows no named model.
+    if ALLOWLIST in env:
+        allowed = [entry.strip() for entry in env[ALLOWLIST].split(",") if entry.strip()]
         if any(entry.lower() in name for entry in allowed):
             return None
-        return f"model '{model}' is not in {ALLOWLIST} ({', '.join(allowed)})."
+        return f"model '{model}' is not in {ALLOWLIST} ({', '.join(allowed) or 'empty'})."
 
     if any(family in name for family in ("fable", "haiku")):
         return f"model '{model}' is from a banned family (fable, haiku)."
@@ -47,7 +48,10 @@ def denial(tool_input, env):
 
 if __name__ == "__main__":
     try:
-        reason = denial(json.load(sys.stdin).get("tool_input", {}), os.environ)
+        event = json.load(sys.stdin)
+        if event.get("tool_name", "Agent") not in TOOLS:
+            sys.exit(0)
+        reason = denial(event.get("tool_input", {}), os.environ)
     except Exception:
         sys.exit(0)  # fail open on malformed input
     if reason:
