@@ -21,7 +21,7 @@ fn pending_outer_mesh(published: bool) -> (WorldStream, MeshCompletion) {
         let now = Instant::now();
         let since = stream.mesh.revisions.dirty(key).unwrap().since;
         stream.acknowledge_mesh_upload(key, revision, since, now);
-        assert!(stream.mesh.applied_mesh_generations.contains_key(&key));
+        assert_eq!(stream.mesh.sections.applied_generation(key), Some(revision));
         stream.mark_dirty_exact(key, now);
     }
     assert_eq!(stream.dispatch_mesh_jobs([0.0; 3], 1), 1);

@@ -143,8 +143,8 @@ fn provenance_only_completion_preserves_sampled_mesh_identity() {
         original_light_revision
     );
     assert_eq!(
-        stream.mesh.mesh_jobs.in_flight.get(&key),
-        Some(&mesh_revision)
+        stream.mesh.mesh_jobs.in_flight[&key].revision,
+        mesh_revision
     );
     assert!(!stream.mesh.mesh_jobs.pending.contains_key(&key));
     assert!(

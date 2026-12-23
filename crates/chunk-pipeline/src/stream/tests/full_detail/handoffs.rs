@@ -32,9 +32,7 @@ fn assert_near_coverage(stream: &WorldStream, revision: u64) {
     assert!(drawn(stream, 5), "published near coverage must remain");
     assert_eq!(stream.near_drawn_columns().0, revision);
     assert!(keys.iter().all(|key| {
-        stream.mesh.applied_mesh_generations.contains_key(key)
-            && !stream.mesh.withdrawn_meshes.contains(key)
-            && stream.mesh.revisions.dirty(*key).is_none()
+        stream.mesh.sections.is_presented(*key) && stream.mesh.revisions.dirty(*key).is_none()
     }));
     assert!(!meshing(stream, 5), "no obsolete removal may be queued");
 }

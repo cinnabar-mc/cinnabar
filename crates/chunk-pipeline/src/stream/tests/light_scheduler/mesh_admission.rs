@@ -31,7 +31,7 @@ fn superseded_mesh_completion_cannot_publish_geometry() {
     install_current_light(&mut stream, key, 0, 0, false);
     stream.mark_dirty_exact(key, Instant::now());
     assert_eq!(stream.dispatch_mesh_jobs([0.0; 3], 1), 1);
-    let cancelled = Arc::clone(&stream.mesh.mesh_cancellations[&key]);
+    let cancelled = stream.mesh.mesh_jobs.in_flight[&key].cancellation();
     stream.mark_dirty_exact(key, Instant::now());
     assert!(cancelled.load(Ordering::Acquire));
     let completion = stream

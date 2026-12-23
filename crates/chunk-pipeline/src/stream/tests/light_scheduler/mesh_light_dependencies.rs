@@ -56,8 +56,8 @@ fn mesh_dispatch_waits_for_every_known_light_halo_slot() {
     install_current_light(&mut stream, corner, 0, 0, false);
     assert_eq!(stream.dispatch_mesh_jobs([0.0; 3], 1), 1);
     assert_eq!(
-        stream.mesh.mesh_jobs.in_flight.get(&center),
-        Some(&mesh_revision)
+        stream.mesh.mesh_jobs.in_flight[&center].revision,
+        mesh_revision
     );
 }
 
@@ -218,7 +218,12 @@ fn mesh_dispatch_waits_for_current_light() {
     complete_one_light(&mut stream, [0.0; 3]);
     assert_eq!(stream.dispatch_mesh_jobs([0.0; 3], 1), 1);
     assert_eq!(
-        stream.mesh.mesh_jobs.in_flight.get(&key).copied(),
+        stream
+            .mesh
+            .mesh_jobs
+            .in_flight
+            .get(&key)
+            .map(|job| job.revision),
         stream.mesh.revisions.dirty(key).map(|dirty| dirty.revision)
     );
 }

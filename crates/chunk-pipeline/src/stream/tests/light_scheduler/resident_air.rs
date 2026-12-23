@@ -234,8 +234,8 @@ fn resident_air_removal_fences_old_mesh_and_later_non_air_replacement() {
     stream.acknowledge_mesh_upload(key, generation, dirty_since, Instant::now());
     assert!(stream.is_mesh_clean(key));
     assert_eq!(
-        stream.mesh.applied_mesh_generations[&key],
-        replacement_generation
+        stream.mesh.sections.applied_generation(key),
+        Some(replacement_generation)
     );
 }
 
@@ -375,7 +375,7 @@ fn air_turned_back_to_geometry_is_rebuilt_without_removal_credit() {
     resident(&mut stream, key, super::uniform_sub_chunk(0));
     stream.mark_changed(key, Instant::now());
     assert_eq!(stream.dispatch_mesh_jobs_with_limits([8.0; 3], 1, 1), 0);
-    assert!(stream.mesh.air_removals.contains_key(&key));
+    assert!(stream.mesh.air_removals.contains(key));
     resident(&mut stream, key, super::uniform_sub_chunk(2));
     stream.mark_changed(key, Instant::now());
     settle_light(&mut stream, [8.0; 3]);
@@ -402,7 +402,7 @@ fn urgent_removal_outranks_a_queued_air_section() {
     assert_eq!(stream.dispatch_mesh_jobs_with_limits([8.0; 3], 0, 1), 0);
     resident(&mut stream, calm, super::uniform_sub_chunk(0));
     stream.mark_changed(calm, Instant::now());
-    assert!(stream.mesh.air_removals.contains_key(&calm));
+    assert!(stream.mesh.air_removals.contains(calm));
     resident(&mut stream, urgent, super::uniform_sub_chunk(0));
     stream.mark_dirty_exact_with_priority(urgent, Instant::now(), true);
     let config = render_api::PublicationServiceConfig::DEFAULT;
@@ -483,33 +483,6 @@ fn air_geometry_flips_without_worker_capacity_keep_one_returned_record() {
 
     assert_eq!(records(&stream), after_one_flip);
     assert!(after_one_flip <= 2);
-}
-
-/// Stale returned-section records are pruned a bounded slice per dispatch, and all of them
-/// over enough dispatches.
-#[test]
-fn stale_air_returns_are_pruned_a_bounded_slice_per_dispatch() {
-    let mut stream = lit_stream(1);
-    let queued = SubChunkKey::new(1, -8, 0, 0);
-    resident(&mut stream, queued, super::uniform_sub_chunk(2));
-    stream.mark_dirty_exact(queued, Instant::now());
-    for x in 0..200 {
-        stream
-            .mesh
-            .air_requeued
-            .insert(SubChunkKey::new(1, x, 0, 0), 1);
-    }
-
-    stream.dispatch_mesh_jobs_with_limits([8.0; 3], 0, 1);
-    assert_eq!(
-        stream.mesh.air_requeued.len(),
-        200 - AIR_REQUEUE_PRUNES_PER_DISPATCH
-    );
-
-    for _ in 0..200 {
-        stream.dispatch_mesh_jobs_with_limits([8.0; 3], 0, 1);
-    }
-    assert!(stream.mesh.air_requeued.is_empty());
 }
 
 /// Replacing an urgent removal while credit is exhausted must preserve the current removal.

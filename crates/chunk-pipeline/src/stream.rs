@@ -121,7 +121,10 @@ use client_world::ingestion::{
 use column_set::ColumnSubChunkSet;
 use helpers::*;
 use lighting::types::*;
+use meshing::admission::MeshJob;
 use meshing::biome_records::pack_biome_record;
+use meshing::removals::AirRemovals;
+use meshing::sections::MeshSections;
 use meshing::types::*;
 use request_queue::RequestQueue;
 
@@ -389,23 +392,11 @@ struct MeshWork {
     mesh_tx: MailboxSender<MeshCompletion>,
     mesh_rx: Mailbox<MeshCompletion>,
     revisions: RevisionTracker,
-    applied_mesh_generations: HashMap<SubChunkKey, u64>,
-    /// Sections whose last acknowledged mesh withdrew them, as past full detail, so none is drawn.
-    withdrawn_meshes: HashSet<SubChunkKey>,
-    mesh_dependency_masks: HashMap<SubChunkKey, dirty::RegisteredMeshDependencies>,
-    mesh_jobs: scheduler::KeyedJobs<PendingMesh, u64, 2>,
+    sections: MeshSections,
+    mesh_jobs: scheduler::KeyedJobs<PendingMesh, MeshJob, 2>,
     admitted_mesh_jobs: Arc<AtomicUsize>,
     mesh_memory: meshing::memory::MeshMemoryBudget,
-    mesh_cancellations: HashMap<SubChunkKey, Arc<AtomicBool>>,
-    /// Queued sections found to be air, by their pending revision; drained under removal credit.
-    air_removals: BTreeMap<SubChunkKey, u64>,
-    /// Last air entry examined, so bounded passes over `air_removals` rotate through it.
-    air_removal_cursor: Option<SubChunkKey>,
-    /// Sections the air pass returned to the worker queue, by revision, until a dispatch pops them.
-    air_requeued: BTreeMap<SubChunkKey, u64>,
-    /// Last `air_requeued` entry pruned, so bounded passes rotate through it.
-    air_requeue_cursor: Option<SubChunkKey>,
-    urgent_mesh_in_flight: HashSet<SubChunkKey>,
+    air_removals: AirRemovals,
     staged_mesh_completions: VecDeque<MeshCompletion>,
     staged_mesh_bytes: u64,
     publication_allowance: Option<PublicationAllowance>,

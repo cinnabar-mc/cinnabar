@@ -136,7 +136,7 @@ fn transfer_meshes_precede_backlog_and_release_priority_after_completion() {
 
     for (key, revision) in [(feet, feet_revision), (footing, footing_revision)] {
         assert_eq!(stream.dispatch_mesh_jobs_with_limits(position, 1, 0), 1);
-        assert_eq!(stream.mesh.mesh_jobs.in_flight[&key], revision);
+        assert_eq!(stream.mesh.mesh_jobs.in_flight[&key].revision, revision);
         assert!(!stream.mesh.mesh_jobs.in_flight.contains_key(&unrelated));
         let result = stream
             .mesh
@@ -149,7 +149,7 @@ fn transfer_meshes_precede_backlog_and_release_priority_after_completion() {
     stream.set_dimension_transfer_priority(None);
     assert_eq!(stream.dispatch_mesh_jobs_with_limits(position, 1, 0), 1);
     assert_eq!(
-        stream.mesh.mesh_jobs.in_flight[&unrelated],
+        stream.mesh.mesh_jobs.in_flight[&unrelated].revision,
         unrelated_revision
     );
     let result = stream

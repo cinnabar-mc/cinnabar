@@ -267,7 +267,11 @@ fn definition_replacement_supersedes_queued_and_in_flight_old_tints() {
     let source = stream.authority.terrain().sub_chunk(key).unwrap();
     let biome_source = stream.authority.terrain().biome_storage(key).unwrap();
     let old_generation = stream.mesh.revisions.mark_dirty(key, Instant::now());
-    stream.mesh.mesh_jobs.in_flight.insert(key, old_generation);
+    stream
+        .mesh
+        .mesh_jobs
+        .in_flight
+        .insert(key, MeshJob::new(old_generation, false));
     let old_tint_identity = stream.biome_tint_identity();
     let old_tint_revision = old_tint_identity.revision();
     let old_resolved = stream.resolved_biome_tints_snapshot();
@@ -307,7 +311,11 @@ fn definition_replacement_supersedes_queued_and_in_flight_old_tints() {
         urgent: false,
     });
     assert_eq!(stream.pending_mesh_change_count(), 1);
-    stream.mesh.mesh_jobs.in_flight.insert(key, old_generation);
+    stream
+        .mesh
+        .mesh_jobs
+        .in_flight
+        .insert(key, MeshJob::new(old_generation, false));
 
     stream
         .submit(

@@ -687,7 +687,12 @@ fn settled_neighbourhood() -> (WorldStream, u64, [i32; 3], SubChunkKey, [f32; 3]
 fn await_urgent_result(stream: &WorldStream) -> bool {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        let urgent_in_flight = !stream.mesh.urgent_mesh_in_flight.is_empty()
+        let urgent_in_flight = stream
+            .mesh
+            .mesh_jobs
+            .in_flight
+            .values()
+            .any(|job| job.urgent)
             || stream
                 .lighting
                 .jobs

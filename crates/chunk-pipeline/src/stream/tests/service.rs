@@ -41,7 +41,11 @@ fn stream_with_ready_worker_service() -> WorldStream {
         let revision = stream.mark_dirty_exact(key, Instant::now());
         if x == 4 {
             stream.mesh.mesh_jobs.remove_pending(&key);
-            stream.mesh.mesh_jobs.in_flight.insert(key, revision);
+            stream
+                .mesh
+                .mesh_jobs
+                .in_flight
+                .insert(key, MeshJob::new(revision, false));
             stream
                 .mesh
                 .mesh_tx

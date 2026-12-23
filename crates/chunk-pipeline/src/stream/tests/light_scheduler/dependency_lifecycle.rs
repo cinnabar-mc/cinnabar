@@ -119,8 +119,8 @@ fn unchanged_uniform_light_completion_preserves_mesh_currentness_and_waiters() {
         Some(mesh_revision)
     );
     assert_eq!(
-        stream.mesh.mesh_jobs.in_flight.get(&key),
-        Some(&mesh_revision)
+        stream.mesh.mesh_jobs.in_flight[&key].revision,
+        mesh_revision
     );
     assert!(!stream.lighting.waiters.contains_key(&key));
     assert!(stream.lighting.jobs.pending.contains_key(&waiter));

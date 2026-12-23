@@ -112,12 +112,9 @@ fn light_churn_supersedes_pending_mesh_in_place() {
     let revision = stream.mark_dirty_exact(key, Instant::now());
     stream.mesh.mesh_jobs.pending.remove(&key);
     stream.mesh.mesh_jobs.scan.clear();
-    stream.mesh.mesh_jobs.in_flight.insert(key, revision);
-    let cancelled = Arc::new(AtomicBool::new(false));
-    stream
-        .mesh
-        .mesh_cancellations
-        .insert(key, Arc::clone(&cancelled));
+    let job = MeshJob::new(revision, false);
+    let cancelled = job.cancellation();
+    stream.mesh.mesh_jobs.in_flight.insert(key, job);
     stream.mark_changed_light_mesh_dependents(key, [true; 6], Instant::now(), false);
     let successor = stream.mesh.mesh_jobs.pending[&key];
     for _ in 0..100 {

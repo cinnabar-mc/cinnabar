@@ -172,8 +172,8 @@ fn mesh_dispatch_bounds_resident_readiness_scan_and_keeps_window_progressing() {
 
     assert_eq!(stream.dispatch_mesh_jobs([16.0, 0.0, 0.0], 1), 1);
     assert_eq!(
-        stream.mesh.mesh_jobs.in_flight.get(&farther),
-        Some(&farther_revision)
+        stream.mesh.mesh_jobs.in_flight[&farther].revision,
+        farther_revision
     );
 }
 
@@ -209,8 +209,8 @@ fn exhausted_removal_authority_still_reclassifies_ready_resident_work() {
 
     assert_eq!(stream.dispatch_mesh_jobs([0.0; 3], 1), 1);
     assert_eq!(
-        stream.mesh.mesh_jobs.in_flight.get(&resident),
-        Some(&resident_revision)
+        stream.mesh.mesh_jobs.in_flight[&resident].revision,
+        resident_revision
     );
 }
 
@@ -417,7 +417,11 @@ fn light_column_batch_inherits_any_member_urgency() {
 fn ordinary_mesh_redirty_inherits_in_flight_urgency() {
     let mut stream = lit_stream(0);
     let key = SubChunkKey::new(0, 0, 0, 0);
-    stream.mesh.urgent_mesh_in_flight.insert(key);
+    stream
+        .mesh
+        .mesh_jobs
+        .in_flight
+        .insert(key, MeshJob::new(1, true));
 
     stream.mark_dirty_exact(key, Instant::now());
 

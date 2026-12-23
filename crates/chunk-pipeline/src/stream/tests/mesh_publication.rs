@@ -139,7 +139,11 @@ fn mesh_completion_carries_current_palette_native_biome_record() {
     let source = stream.authority.terrain().sub_chunk(key).unwrap();
     let biome_source = stream.authority.terrain().biome_storage(key).unwrap();
     let generation = stream.mesh.revisions.mark_dirty(key, Instant::now());
-    stream.mesh.mesh_jobs.in_flight.insert(key, generation);
+    stream
+        .mesh
+        .mesh_jobs
+        .in_flight
+        .insert(key, MeshJob::new(generation, false));
     let mesh = mesh_sub_chunk(
         &stream.mesh_inputs.classifier,
         stream.runtime_assets(),
@@ -208,7 +212,11 @@ fn stale_biome_snapshot_cannot_publish_an_old_tint_record() {
     let source = stream.authority.terrain().sub_chunk(key).unwrap();
     let old_biome = stream.authority.terrain().biome_storage(key).unwrap();
     let generation = stream.mesh.revisions.mark_dirty(key, Instant::now());
-    stream.mesh.mesh_jobs.in_flight.insert(key, generation);
+    stream
+        .mesh
+        .mesh_jobs
+        .in_flight
+        .insert(key, MeshJob::new(generation, false));
     let mesh = mesh_sub_chunk(
         &stream.mesh_inputs.classifier,
         stream.runtime_assets(),
@@ -283,7 +291,11 @@ fn changed_neighbour_biome_cannot_publish_a_stale_cross_chunk_blend() {
     let old_record =
         super::pack_biome_record(&biome_sources, &stream.resolved_biome_tints_snapshot());
     let generation = stream.mesh.revisions.mark_dirty(key, Instant::now());
-    stream.mesh.mesh_jobs.in_flight.insert(key, generation);
+    stream
+        .mesh
+        .mesh_jobs
+        .in_flight
+        .insert(key, MeshJob::new(generation, false));
     let mesh = mesh_sub_chunk(
         &stream.mesh_inputs.classifier,
         stream.runtime_assets(),

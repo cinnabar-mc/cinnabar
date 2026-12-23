@@ -154,16 +154,11 @@ impl WorldStream {
         );
         // An evicted key's removal ack must not re-enter the map its eviction just pruned.
         if self.residency.resident.contains(&key) || self.residency.known_air.contains(&key) {
-            self.mesh.applied_mesh_generations.insert(key, generation);
             // A column that wants no mesh was meshed as a removal.
-            if self.wants_mesh(key.chunk()) {
-                self.mesh.withdrawn_meshes.remove(&key);
-            } else {
-                self.mesh.withdrawn_meshes.insert(key);
-            }
+            let withdrawn = !self.wants_mesh(key.chunk());
+            self.mesh.sections.acknowledge(key, generation, withdrawn);
         } else {
-            self.mesh.applied_mesh_generations.remove(&key);
-            self.mesh.withdrawn_meshes.remove(&key);
+            self.mesh.sections.retire(key);
         }
         self.mesh.revisions.clear_if_current(key, generation);
         self.note_near_drawn(key.chunk());

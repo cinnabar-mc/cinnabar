@@ -323,7 +323,7 @@ impl WorldStream {
                 !self.residency.resident.contains(key)
                     || self.residency.known_air.contains(key)
                     || self.authority.terrain().sub_chunk(*key).is_none()
-                    || self.mesh.applied_mesh_generations.get(key) != Some(generation)
+                    || self.mesh.sections.applied_generation(*key) != Some(*generation)
             })
         {
             return None;
@@ -370,7 +370,7 @@ impl WorldStream {
                     pending = true;
                 }
                 Some(_) => return ForcedRemeshManifestState::Invalid,
-                None if self.mesh.applied_mesh_generations.get(&key) == Some(&generation) => {}
+                None if self.mesh.sections.applied_generation(key) == Some(generation) => {}
                 None => return ForcedRemeshManifestState::Invalid,
             }
         }

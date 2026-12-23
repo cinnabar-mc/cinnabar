@@ -65,7 +65,6 @@ impl WorldStream {
             || !self.mesh.staged_mesh_completions.is_empty()
             || !self.mesh.air_removals.is_empty()
             || self.budget.urgent_work_due
-            || !self.mesh.urgent_mesh_in_flight.is_empty()
             || self.retention.retention_due
             || self.has_pending_full_detail()
             || !self.far_summaries_idle()

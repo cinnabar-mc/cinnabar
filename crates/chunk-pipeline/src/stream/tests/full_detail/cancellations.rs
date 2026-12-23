@@ -112,15 +112,16 @@ fn repeated_cancellation_preserves_existing_members() {
         .column(ChunkKey::new(0, 0, 0))
         .next()
         .unwrap();
-    let applied = stream.mesh.applied_mesh_generations[&key];
+    let applied = stream.mesh.sections.applied_generation(key);
+    assert!(applied.is_some());
     for _ in 0..4 {
         stream.set_full_detail_radius(None);
         stream.set_full_detail_radius(Some(3));
     }
     finish_detail(&mut stream);
     assert!(drawn(&stream, 0));
-    assert_eq!(stream.mesh.applied_mesh_generations[&key], applied);
-    assert!(!stream.mesh.withdrawn_meshes.contains(&key));
+    assert_eq!(stream.mesh.sections.applied_generation(key), applied);
+    assert!(stream.mesh.sections.is_presented(key));
     assert!(
         !meshing(&stream, 0),
         "unchanged membership needs no refresh"
