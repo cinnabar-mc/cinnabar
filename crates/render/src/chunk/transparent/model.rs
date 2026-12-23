@@ -238,7 +238,6 @@ impl Default for TransparentSortRuntime {
             requested_at: HashMap::new(),
             staged_distinct_tint_counts: HashMap::new(),
             committed_distinct_tint_count: 0,
-            last_indirect_identity: None,
             manifest: None,
             ref_ceiling: MAX_TRANSPARENT_DRAW_REFS,
             last_ceiling_log: None,

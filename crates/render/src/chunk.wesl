@@ -288,9 +288,9 @@ fn vertex_unit(
 }
 
 // Per-section and indirect draws fetch their vertex index and first instance from vertex
-// buffer 0, offset by the base vertex on every backend. GPU-culled commands bind the
-// cull kernel's draw offsets (`chunk/gpu_cull/cull.wgsl`), CPU-planned draws an identity buffer
-// whose instance part is zero, keeping their builtin first instance.
+// buffer 0, offset by the base vertex on every backend. Indirect commands bind their own draw
+// offsets, from the cull kernel (`chunk/gpu_cull/cull.wgsl`) or the CPU, and have a zero builtin
+// first instance; direct draws bind an identity buffer whose instance part is zero.
 @vertex
 fn vertex(
     @location(0) offsets: vec2<u32>,

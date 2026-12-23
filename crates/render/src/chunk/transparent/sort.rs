@@ -109,7 +109,7 @@ pub(in crate::chunk) fn transparent_ref_growth_copies(
 }
 
 /// Grows both slots to hold `refs`, copying resident refs on the GPU so growth uploads nothing.
-/// Returns whether the buffer was replaced, which invalidates written indirect args.
+/// Returns whether the buffer was replaced.
 pub(in crate::chunk) fn ensure_transparent_ref_capacity(
     arena: &mut ChunkGpuArena,
     device: &RenderDevice,
@@ -212,6 +212,7 @@ pub(in crate::chunk) fn transparent_liquid_phase_groups(
     Some(groups)
 }
 
+/// The single draw of every ref in `snapshot`.
 pub(in crate::chunk) fn transparent_indirect_args(
     snapshot: &TransparentOrderedSnapshot,
     slot_refs: usize,

@@ -1095,6 +1095,7 @@ fn failed_background_upload_keeps_the_active_arena() {
         "packed chunk quads",
         "terrain identity vertex offsets",
         "packed chunk indirect commands",
+        "packed chunk indirect offsets",
         "terrain arena upload",
         "terrain resource sorts upload",
     ] {

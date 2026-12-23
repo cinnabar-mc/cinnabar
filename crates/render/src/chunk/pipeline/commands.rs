@@ -1,3 +1,5 @@
+use crate::chunk::gpu::arena::buffers::{INDIRECT_OFFSET_BYTES, create_indirect_offset_buffer};
+use crate::chunk::gpu_cull::model::offset_args;
 use crate::chunk::transparent::liquid::{
     transparent_frame_draws, transparent_frame_draws_for_range,
 };
@@ -97,8 +99,8 @@ pub(in crate::chunk) fn prepare_depth_liquid_indirect_batch_draws<'a>(
     (commands, drawn)
 }
 
-/// Grows the indirect buffer to hold `commands`; false, keeping the old buffer and what it
-/// holds, when the device is out of memory for a larger one.
+/// Grows the indirect commands and their vertex offsets to hold `commands`; false, keeping both
+/// old buffers and what they hold, when the device is out of memory for larger ones.
 pub(in crate::chunk) fn reserve_indirect_commands(
     arena: &mut ChunkGpuArena,
     render_device: &RenderDevice,
@@ -108,18 +110,24 @@ pub(in crate::chunk) fn reserve_indirect_commands(
         return true;
     }
     let capacity = commands.next_power_of_two();
-    let Some(buffer) = create_indirect_buffer(render_device, capacity) else {
+    let (Some(buffer), Some(offsets)) = (
+        create_indirect_buffer(render_device, capacity),
+        create_indirect_offset_buffer(render_device, capacity),
+    ) else {
         return false;
     };
     arena.indirect_capacity = capacity;
     arena.indirect_buffer = buffer;
+    arena.indirect_offset_buffer = offsets;
     arena.uploaded_indirect_bytes.clear();
     crate::chunk::gpu::telemetry::log_arena_capacity(arena, "indirect commands grew");
     true
 }
 
-/// Writes the frame's indirect commands unless the buffer already holds exactly these bytes;
-/// returns the bytes written or a failed-generation error.
+/// Writes the frame's indirect commands and their vertex offsets unless the buffers already stand
+/// for exactly these commands; returns the bytes written or a failed-generation error. Shaders
+/// see each command's base vertex and first instance only through its offsets: DX12 leaves both
+/// out of the index builtins of indirect draws.
 pub(in crate::chunk) fn upload_indirect_commands_if_changed(
     arena: &mut ChunkGpuArena,
     render_device: &RenderDevice,
@@ -133,26 +141,40 @@ pub(in crate::chunk) fn upload_indirect_commands_if_changed(
     if arena.uploaded_indirect_bytes == bytes {
         return Ok(0);
     }
+    let written = commands.len() as u64 * (INDEXED_INDIRECT_BYTES + INDIRECT_OFFSET_BYTES);
     #[cfg(feature = "tracy")]
     let _span = bevy::log::info_span!(
         "terrain.indirect_write",
         commands = commands.len(),
-        bytes = bytes.len()
+        bytes = written
     )
     .entered();
+    let (args, offsets): (Vec<_>, Vec<_>) = (0..)
+        .zip(commands)
+        .map(|(draw, command)| offset_args(draw, bytemuck::cast(*command)))
+        .unzip();
     crate::gpu_allocation::terrain_write(
         render_device,
         "terrain indirect upload",
-        bytes.len() as u64,
+        written,
         || {
-            render_queue.profiled_write_buffer(&arena.indirect_buffer, 0, bytes);
+            render_queue.profiled_write_buffer(
+                &arena.indirect_buffer,
+                0,
+                bytemuck::cast_slice(&args),
+            );
+            render_queue.profiled_write_buffer(
+                &arena.indirect_offset_buffer,
+                0,
+                bytemuck::cast_slice(&offsets),
+            );
         },
     )?;
     #[cfg(feature = "tracy")]
     drop(_span);
     arena.uploaded_indirect_bytes.clear();
     arena.uploaded_indirect_bytes.extend_from_slice(bytes);
-    Ok(bytes.len() as u64)
+    Ok(written)
 }
 
 pub(in crate::chunk) fn sorted_visible_entities<T>(
@@ -300,9 +322,9 @@ pub(in crate::chunk) fn record_visibility_mdi_submissions(
     probe.record_mdi(view, keys)
 }
 
-// Both supported paths use `first_instance` to select packed quad records and
-// `base_vertex / 4` to select the per-draw origin. Direct drawing is the
-// fallback only on adapters that expose BASE_VERTEX. This draws the cutout run.
+// A draw's first instance selects packed quad records and its base vertex / 4 the per-draw origin.
+// Direct draws pass both natively, indirect ones through `indirect_offset_buffer`. Direct drawing
+// is the fallback only on adapters that expose BASE_VERTEX. This draws the cutout run.
 pub(in crate::chunk) struct DrawPackedChunk;
 
 pub(in crate::chunk) struct DrawTransparentLiquid;
@@ -473,6 +495,8 @@ impl RenderCommand<Transparent3d> for DrawTransparentLiquidDirect {
     }
 }
 
+/// Draws the whole committed snapshot at once. The draw is direct: its first instance reaches the
+/// shader only through the instance index, which DX12 indirect draws leave it out of.
 pub(in crate::chunk) struct DrawTransparentLiquidIndirect;
 
 impl<P: PhaseItem> RenderCommand<P> for DrawTransparentLiquidIndirect {
@@ -502,12 +526,18 @@ impl<P: PhaseItem> RenderCommand<P> for DrawTransparentLiquidIndirect {
         else {
             return RenderCommandResult::Skip;
         };
-        if snapshot.refs().is_empty() {
+        let Some(args) = transparent_indirect_args(snapshot, arena.transparent_slot_refs)
+            .filter(|args| args.instance_count != 0)
+        else {
             return RenderCommandResult::Skip;
-        }
+        };
         pass.set_bind_group(0, bind_group, &[view_offset.offset]);
         pass.set_index_buffer(arena.index_buffer.slice(..), IndexFormat::Uint32);
-        pass.draw_indexed_indirect(&arena.transparent_indirect_buffer, 0);
+        pass.draw_indexed(
+            args.first_index..args.first_index + args.index_count,
+            args.base_vertex,
+            args.first_instance..args.first_instance + args.instance_count,
+        );
         let frame_probe = frame_probe.into_inner();
         frame_probe.record_transparent_draw(snapshot.generation(), || {
             transparent_frame_draws(snapshot, arena)
@@ -706,7 +736,7 @@ impl<P: PhaseItem> RenderCommand<P> for DrawPackedChunksIndirect {
         };
         pass.set_bind_group(0, bind_group, &[view_offset.offset]);
         pass.set_index_buffer(arena.index_buffer.slice(..), IndexFormat::Uint32);
-        pass.set_vertex_buffer(0, arena.vertex_offset_buffer.slice(..));
+        pass.set_vertex_buffer(0, arena.indirect_offset_buffer.slice(..));
         pass.multi_draw_indexed_indirect(&arena.indirect_buffer, indirect_offset, command_count);
         if let Some(batch) = batches.0.get(&item.entity()) {
             frame_probe.record_mdi_draws(batch.drawn_allocations.iter().copied());
@@ -755,7 +785,7 @@ impl<P: PhaseItem> RenderCommand<P> for DrawPackedModelsIndirect {
         };
         pass.set_bind_group(0, bind_group, &[view_offset.offset]);
         pass.set_index_buffer(arena.model_index_buffer.slice(..), IndexFormat::Uint32);
-        pass.set_vertex_buffer(0, arena.vertex_offset_buffer.slice(..));
+        pass.set_vertex_buffer(0, arena.indirect_offset_buffer.slice(..));
         pass.multi_draw_indexed_indirect(&arena.indirect_buffer, indirect_offset, command_count);
         frame_probe.record_mdi_streams(
             batch.drawn_allocations.iter().copied(),
@@ -806,7 +836,7 @@ impl<P: PhaseItem> RenderCommand<P> for DrawDepthLiquidsIndirect {
         };
         pass.set_bind_group(0, bind_group, &[view_offset.offset]);
         pass.set_index_buffer(arena.index_buffer.slice(..), IndexFormat::Uint32);
-        pass.set_vertex_buffer(0, arena.vertex_offset_buffer.slice(..));
+        pass.set_vertex_buffer(0, arena.indirect_offset_buffer.slice(..));
         pass.multi_draw_indexed_indirect(
             &arena.indirect_buffer,
             batch.indirect_offset,

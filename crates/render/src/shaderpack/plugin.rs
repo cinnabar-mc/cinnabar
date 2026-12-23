@@ -400,8 +400,10 @@ impl TerrainDraws for ViewTerrain<'_> {
         pass: &mut TrackedRenderPass<'w>,
         category: GeometryCategory,
         shadow: bool,
+        reads_draw_indices: bool,
     ) -> u32 {
-        self.geometry.draw(pass, category, self.view, shadow)
+        self.geometry
+            .draw(pass, category, self.view, shadow, reads_draw_indices)
     }
 
     fn emulation_inputs<'a>(

@@ -478,3 +478,60 @@ fn direct_terrain_unit_shaders_validate_with_and_without_msaa_cutout() {
         }
     }
 }
+
+/// Terrain drawn by indirect commands takes its vertex index and first instance from vertex
+/// buffer 0 in every variant; DX12 leaves both out of the builtins of indirect draws.
+#[test]
+fn indirect_terrain_vertices_fetch_their_draw_offsets_in_every_variant() {
+    for (name, raw, entry_name) in [
+        ("cube", include_str!("../../src/chunk.wesl"), "vertex"),
+        ("model", include_str!("../../src/model.wesl"), "vertex"),
+        (
+            "liquid",
+            include_str!("../../src/liquid.wesl"),
+            "vertex_depth",
+        ),
+    ] {
+        for definitions in [
+            &[][..],
+            &["ALPHA_TO_COVERAGE"][..],
+            &["TERRAIN_TINT_CACHE"][..],
+            &["PACKED_TERRAIN"][..],
+            &["PACKED_TERRAIN", "ALPHA_TO_COVERAGE"][..],
+            &["ENHANCED"][..],
+            &["ENHANCED", "ALPHA_TO_COVERAGE"][..],
+            &["ENHANCED_SHADOW"][..],
+        ] {
+            let source = shader_source::composed(raw, definitions);
+            let module = naga::front::wgsl::parse_str(&source)
+                .unwrap_or_else(|error| panic!("{name} {definitions:?}: {error}"));
+            naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::all(),
+            )
+            .validate(&module)
+            .unwrap_or_else(|error| panic!("{name} {definitions:?}: {error:?}"));
+            let entry = module
+                .entry_points
+                .iter()
+                .find(|entry| entry.name == entry_name)
+                .unwrap_or_else(|| panic!("{name} {definitions:?} lacks {entry_name}"));
+            let bindings = entry
+                .function
+                .arguments
+                .iter()
+                .map(|argument| argument.binding.clone().expect("bound vertex input"))
+                .collect::<Vec<_>>();
+            assert!(
+                matches!(
+                    bindings[..],
+                    [
+                        naga::Binding::Location { location: 0, .. },
+                        naga::Binding::BuiltIn(naga::BuiltIn::InstanceIndex),
+                    ]
+                ),
+                "{name} {definitions:?}: {bindings:?}"
+            );
+        }
+    }
+}

@@ -103,6 +103,34 @@ pub fn resolve_culled_args(
     ]
 }
 
+/// CPU-planned `args` as command `draw` of its buffer, and that command's own offset entries: the
+/// form the cull kernels write, which [`resolve_culled_args`] reverses.
+pub fn offset_args(
+    draw: u32,
+    args: [u32; ARGS_WORDS as usize],
+) -> (
+    [u32; ARGS_WORDS as usize],
+    [[u32; 2]; OFFSET_CORNERS as usize],
+) {
+    let [
+        index_count,
+        instance_count,
+        first_index,
+        base_vertex,
+        first_instance,
+    ] = args;
+    (
+        [
+            index_count,
+            instance_count,
+            first_index,
+            draw * OFFSET_CORNERS,
+            0,
+        ],
+        std::array::from_fn(|corner| [base_vertex + corner as u32, first_instance]),
+    )
+}
+
 /// Compacted draw streams, in the order the opaque pass draws them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CullStream {

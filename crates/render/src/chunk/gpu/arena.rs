@@ -119,10 +119,11 @@ pub(in crate::chunk) struct ChunkGpuArena {
     pub(in crate::chunk) biome_buffer: Buffer,
     pub(in crate::chunk) index_buffer: Buffer,
     pub(in crate::chunk) model_index_buffer: Buffer,
-    /// Identity vertex offsets for CPU-planned terrain draws.
+    /// Identity vertex offsets for direct terrain draws.
     pub(in crate::chunk) vertex_offset_buffer: Buffer,
     pub(in crate::chunk) indirect_buffer: Buffer,
-    pub(in crate::chunk) transparent_indirect_buffer: Buffer,
+    /// Vertex buffer 0 of `indirect_buffer`'s commands, four entries each.
+    pub(in crate::chunk) indirect_offset_buffer: Buffer,
     pub(in crate::chunk) transparent_ref_buffer: Buffer,
     /// Per-slot capacity of `transparent_ref_buffer`, which is also the second slot's offset.
     pub(in crate::chunk) transparent_slot_refs: usize,
@@ -134,7 +135,7 @@ pub(in crate::chunk) struct ChunkGpuArena {
     pub(in crate::chunk) origin_capacity: usize,
     pub(in crate::chunk) biome_capacity: usize,
     pub(in crate::chunk) indirect_capacity: usize,
-    /// What `indirect_buffer` currently holds, so an unchanged frame skips its write.
+    /// The planned commands the indirect buffers stand for, so an unchanged frame skips its write.
     pub(in crate::chunk) uploaded_indirect_bytes: Vec<u8>,
     pub(in crate::chunk) quad_len: usize,
     pub(in crate::chunk) geometry_stream_len: usize,
