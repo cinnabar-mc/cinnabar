@@ -276,6 +276,8 @@ collects their frame statistics and errors. A failed cell does not stop the othe
 command exits nonzero. `--benchmark-compare` accepts two cells with different overrides
 when the client binary, GPU name and every other condition match. Driver shader caches
 outside the user template persist between cells, so the first run of a cell can be colder.
+The client's DX12 shader cache is inside the user copy, so every cell starts with the template's
+entries unless the shell sets `WGPU_DX12_SHADER_CACHE_DIR`.
 
 ## Evidence limits
 
