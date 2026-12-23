@@ -482,7 +482,7 @@ fn touch_resume_returns_capture_after_focus_loss() {
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(menu)
         .insert_resource(UiPresentationResource(presentation))
-        .insert_resource(MenuClipboard::with_access(|_| None, |_| {}))
+        .insert_resource(MenuClipboard::with_access(|_| None, |_| true))
         .add_systems(
             Update,
             drive_menu_input.before(client_shell::menu::screen_focus::publish_screen_focus),
@@ -642,7 +642,7 @@ fn remapped_side_button_inventory_dismissal_returns_capture() {
         .init_resource::<Touches>()
         .add_message::<KeyboardInput>()
         .insert_resource(menu)
-        .insert_resource(MenuClipboard::with_access(|_| None, |_| {}))
+        .insert_resource(MenuClipboard::with_access(|_| None, |_| true))
         .insert_resource(UiPresentationResource(
             UiPresentationRuntime::new(fixture_font()).unwrap(),
         ))
@@ -762,7 +762,7 @@ fn explicit_join_keeps_return_authorization_across_loading() {
             .add_message::<KeyboardInput>()
             .insert_resource(menu)
             .insert_resource(UiPresentationResource(presentation))
-            .insert_resource(MenuClipboard::with_access(|_| None, |_| {}))
+            .insert_resource(MenuClipboard::with_access(|_| None, |_| true))
             .add_systems(
                 Update,
                 drive_menu_input.before(client_shell::menu::screen_focus::publish_screen_focus),

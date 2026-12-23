@@ -130,7 +130,10 @@ impl Harness {
                     count.fetch_add(1, Ordering::Relaxed);
                     Some(text.lock().unwrap().clone())
                 },
-                move |text| *copied.lock().unwrap() = text,
+                move |text| {
+                    *copied.lock().unwrap() = text;
+                    true
+                },
             ))
             .add_systems(Update, drive_chat_keyboard_input);
         let window = app

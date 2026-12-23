@@ -35,6 +35,7 @@ pub struct FrameIntervals {
 /// Timing over the last [`HISTORY_WINDOW`], or as much of it as was recorded.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RecentPerformance {
+    /// Focused time measured; background time inside the window is left out.
     pub covered: Duration,
     pub frames: Option<FrameIntervals>,
     pub main: Option<Percentiles>,
@@ -110,11 +111,27 @@ fn frame_intervals(sorted: &[u32]) -> Option<FrameIntervals> {
     })
 }
 
-/// Cumulative counters at one moment; two of them bound a window.
+/// Counters summed over closed focused frames only.
+#[derive(Clone, Copy, Debug)]
+struct Totals {
+    frames: u64,
+    stages: [u64; STAGES],
+    counts: SlowFrameCounts,
+}
+
+/// Focused totals at one moment; two of them bound a window.
 #[derive(Clone, Copy, Debug)]
 struct Checkpoint {
     at: Instant,
-    frames: u64,
+    focused: Totals,
+}
+
+/// A frame boundary with the recorder's counters there, which include background frames.
+#[derive(Debug)]
+struct Boundary {
+    at: Instant,
+    /// Whether the frame it began is focused and visible.
+    foreground: bool,
     stages: [u64; STAGES],
     counts: SlowFrameCounts,
 }
@@ -126,9 +143,8 @@ pub(crate) struct FrameHistory {
     render: Series,
     gpu: Series,
     checkpoints: VecDeque<Checkpoint>,
-    /// The latest boundary, and whether the frame it began is focused and visible.
-    current: Option<(Instant, bool)>,
-    frame_count: u64,
+    current: Option<Boundary>,
+    focused: Totals,
 }
 
 impl Default for FrameHistory {
@@ -141,7 +157,11 @@ impl Default for FrameHistory {
             gpu: Series::default(),
             checkpoints: VecDeque::with_capacity(CHECKPOINTS),
             current: None,
-            frame_count: 0,
+            focused: Totals {
+                frames: 0,
+                stages: [0; STAGES],
+                counts: SlowFrameCounts::default(),
+            },
         }
     }
 }
@@ -149,7 +169,12 @@ impl Default for FrameHistory {
 impl FrameHistory {
     /// Keeps whole-frame measurements of focused frames; other stages only have totals.
     pub(crate) fn record(&mut self, stage: RuntimeStage, elapsed: Duration) {
-        let Some((at, true)) = self.current else {
+        let Some(Boundary {
+            at,
+            foreground: true,
+            ..
+        }) = self.current
+        else {
             return;
         };
         match stage {
@@ -169,14 +194,24 @@ impl FrameHistory {
         stages: &[u64; STAGES],
         counts: SlowFrameCounts,
     ) {
-        if let Some((started, true)) = self.current
+        if let Some(started) = &self.current
+            && started.foreground
             && foreground
         {
             self.frames
-                .push(now, now.saturating_duration_since(started));
+                .push(now, now.saturating_duration_since(started.at));
+            self.focused.frames += 1;
+            for (index, total) in self.focused.stages.iter_mut().enumerate() {
+                *total += stages[index].saturating_sub(started.stages[index]);
+            }
+            self.focused.counts.add(counts.since(started.counts));
         }
-        self.frame_count += u64::from(self.current.is_some());
-        self.current = Some((now, foreground));
+        self.current = Some(Boundary {
+            at: now,
+            foreground,
+            stages: *stages,
+            counts,
+        });
         for series in [
             &mut self.frames,
             &mut self.main,
@@ -193,79 +228,148 @@ impl FrameHistory {
             if self.checkpoints.len() == CHECKPOINTS {
                 self.checkpoints.pop_front();
             }
-            self.checkpoints
-                .push_back(self.checkpoint(now, stages, counts));
+            self.checkpoints.push_back(Checkpoint {
+                at: now,
+                focused: self.focused,
+            });
         }
     }
 
-    fn checkpoint(
-        &self,
-        at: Instant,
-        stages: &[u64; STAGES],
-        counts: SlowFrameCounts,
-    ) -> Checkpoint {
-        Checkpoint {
-            at,
-            frames: self.frame_count,
-            stages: *stages,
-            counts,
-        }
-    }
-
-    /// Summarises the retained window against the current cumulative counters.
-    pub(crate) fn summary(
-        &self,
-        stages: &[u64; STAGES],
-        counts: SlowFrameCounts,
-    ) -> Option<RecentPerformance> {
-        let (now, _) = self.current?;
-        let base = self
+    /// Summarises the closed focused frames in the retained window.
+    pub(crate) fn summary(&self) -> Option<RecentPerformance> {
+        let now = self.current.as_ref()?.at;
+        let base = &self
             .checkpoints
             .iter()
-            .find(|checkpoint| now.saturating_duration_since(checkpoint.at) <= HISTORY_WINDOW)?;
-        let frames = (self.frame_count - base.frames).max(1);
+            .find(|checkpoint| now.saturating_duration_since(checkpoint.at) <= HISTORY_WINDOW)?
+            .focused;
+        let frames = (self.focused.frames - base.frames).max(1);
         let mut slowest: Vec<_> = RuntimeStage::ALL
             .into_iter()
             .filter(|stage| is_frame_work(*stage))
             .map(|stage| {
-                let total = stages[stage as usize].saturating_sub(base.stages[stage as usize]);
+                let total = self.focused.stages[stage as usize] - base.stages[stage as usize];
                 (stage, Duration::from_nanos(total / frames))
             })
             .filter(|(_, mean)| !mean.is_zero())
             .collect();
         slowest.sort_by_key(|(_, mean)| std::cmp::Reverse(*mean));
         slowest.truncate(SLOWEST);
+        let intervals = self.frames.sorted();
+        let covered: u64 = intervals.iter().map(|micros| u64::from(*micros)).sum();
         Some(RecentPerformance {
-            covered: now.saturating_duration_since(base.at),
-            frames: frame_intervals(&self.frames.sorted()),
+            // The oldest interval may start just before the window.
+            covered: Duration::from_micros(covered).min(HISTORY_WINDOW),
+            frames: frame_intervals(&intervals),
             main: percentiles(&self.main.sorted()),
             render: percentiles(&self.render.sorted()),
             gpu: percentiles(&self.gpu.sorted()),
             slowest_stages: slowest,
-            slow_frames: counts.since(base.counts),
+            slow_frames: self.focused.counts.since(base.counts),
         })
     }
 }
 
-/// Whether a stage names frame-thread work, not a whole frame, a phase, a wait or a worker.
-/// GPU passes are excluded because ordinary play times only the whole GPU frame.
+/// Whether a stage names frame-thread work that can explain a slow frame.
 fn is_frame_work(stage: RuntimeStage) -> bool {
-    stage.gpu_index().is_none()
-        && !matches!(
-            stage,
-            RuntimeStage::MainFrame
-                | RuntimeStage::MainPreUpdate
-                | RuntimeStage::MainFixedUpdate
-                | RuntimeStage::MainUpdate
-                | RuntimeStage::MainPostUpdate
-                | RuntimeStage::RenderFrame
-                | RuntimeStage::SurfacePreparation
-                | RuntimeStage::InputAge
-                | RuntimeStage::InputPacingWait
-                | RuntimeStage::FramePacingLateness
-                | RuntimeStage::WorldService
-                | RuntimeStage::TransparentWorker
-        )
+    match stage {
+        RuntimeStage::ActorSessionSetup
+        | RuntimeStage::PackReload
+        | RuntimeStage::WorldPoll
+        | RuntimeStage::RenderSubmission
+        | RuntimeStage::ActorGeometrySetup
+        | RuntimeStage::ActorArtworkSetup
+        | RuntimeStage::ActorEquipmentSetup
+        | RuntimeStage::NetworkIngestion
+        | RuntimeStage::WorldStream
+        | RuntimeStage::WorldServiceReclaim
+        | RuntimeStage::CaveVisibility
+        | RuntimeStage::RenderQueueApplication
+        | RuntimeStage::ChunkExtraction
+        | RuntimeStage::GpuPreparation
+        | RuntimeStage::IndirectPreparation
+        | RuntimeStage::TransparentPreparation
+        | RuntimeStage::OpaqueQueue
+        | RuntimeStage::OpaqueDiagnostics
+        | RuntimeStage::OpaqueBatchPlanning
+        | RuntimeStage::TransparentQueue
+        | RuntimeStage::AcceptanceTelemetry
+        | RuntimeStage::ActorPublication
+        | RuntimeStage::ActorAnimation
+        | RuntimeStage::ActorPreparation
+        | RuntimeStage::ActorRigBuild
+        | RuntimeStage::UiPublication
+        | RuntimeStage::UiPreparation
+        | RuntimeStage::Particles
+        | RuntimeStage::Audio
+        | RuntimeStage::BlockEntities
+        | RuntimeStage::ShaderpackGeometry
+        | RuntimeStage::ShaderpackUniforms
+        | RuntimeStage::ShaderpackRecord => true,
+        // Whole frames, phases, pacing and acquisition waits, and workers.
+        RuntimeStage::SurfacePreparation
+        | RuntimeStage::WorldService
+        | RuntimeStage::TransparentWorker
+        | RuntimeStage::MainFrame
+        | RuntimeStage::MainPreUpdate
+        | RuntimeStage::MainFixedUpdate
+        | RuntimeStage::MainUpdate
+        | RuntimeStage::MainPostUpdate
+        | RuntimeStage::RenderFrame
+        | RuntimeStage::InputAge
+        | RuntimeStage::InputPacingWait
+        | RuntimeStage::FramePacingLateness => false,
+        // Ordinary play times only the whole GPU frame, not its passes.
+        RuntimeStage::GpuFrame
+        | RuntimeStage::GpuShadows
+        | RuntimeStage::GpuOpaque
+        | RuntimeStage::GpuTransparent
+        | RuntimeStage::GpuUi
+        | RuntimeStage::GpuUiRaster
+        | RuntimeStage::GpuUiModel
+        | RuntimeStage::GpuUiComposite
+        | RuntimeStage::GpuUiInvert
+        | RuntimeStage::GpuUiBackdrop
+        | RuntimeStage::GpuHand
+        | RuntimeStage::GpuPost
+        | RuntimeStage::GpuTonemapping
+        | RuntimeStage::GpuFxaa
+        | RuntimeStage::GpuBlit
+        | RuntimeStage::GpuCullEarly
+        | RuntimeStage::GpuCullHiz
+        | RuntimeStage::GpuCullRaster
+        | RuntimeStage::GpuCullLate
+        | RuntimeStage::GpuTerrainLate
+        | RuntimeStage::GpuTerrainOpaque
+        | RuntimeStage::GpuTerrainTransparent
+        | RuntimeStage::GpuTerrainSolid
+        | RuntimeStage::GpuTerrainCutout
+        | RuntimeStage::GpuTerrainModel
+        | RuntimeStage::GpuTerrainDepthLiquid
+        | RuntimeStage::GpuOpaqueOther
+        | RuntimeStage::GpuActors
+        | RuntimeStage::GpuParticles
+        | RuntimeStage::GpuSky
+        | RuntimeStage::GpuPanorama
+        | RuntimeStage::GpuModPass0
+        | RuntimeStage::GpuModPass1
+        | RuntimeStage::GpuModPass2
+        | RuntimeStage::GpuModPass3
+        | RuntimeStage::GpuModPass4
+        | RuntimeStage::GpuModPass5
+        | RuntimeStage::GpuModPass6
+        | RuntimeStage::GpuModPass7
+        | RuntimeStage::GpuModPrimitives
+        | RuntimeStage::GpuFarTerrain
+        | RuntimeStage::GpuShaderpackExpansion
+        | RuntimeStage::GpuShaderpackShadow
+        | RuntimeStage::GpuShaderpackOpaque
+        | RuntimeStage::GpuShaderpackDeferred
+        | RuntimeStage::GpuShaderpackTranslucent
+        | RuntimeStage::GpuShaderpackComposite
+        | RuntimeStage::GpuIdle
+        | RuntimeStage::GpuFrameCompletionLatency => false,
+    }
 }
 
 impl RuntimeStageProfiler {
@@ -299,11 +403,7 @@ mod tests {
     }
 
     fn frames(history: &FrameHistory) -> FrameIntervals {
-        history
-            .summary(&NO_STAGES, SlowFrameCounts::default())
-            .unwrap()
-            .frames
-            .unwrap()
+        history.summary().unwrap().frames.unwrap()
     }
 
     #[test]
@@ -325,9 +425,7 @@ mod tests {
         let mut history = started(start);
         let now = run(&mut history, start, 20, Duration::from_millis(500));
         run(&mut history, now, 6_100, Duration::from_millis(10));
-        let recent = history
-            .summary(&NO_STAGES, SlowFrameCounts::default())
-            .unwrap();
+        let recent = history.summary().unwrap();
         assert!((recent.frames.unwrap().average_fps - 100.0).abs() < 1e-6);
         assert!(recent.covered <= HISTORY_WINDOW);
         assert!(recent.covered >= HISTORY_WINDOW - CHECKPOINT_INTERVAL);
@@ -339,12 +437,35 @@ mod tests {
         let start = Instant::now();
         let mut history = started(start);
         let mut now = run(&mut history, start, 10, Duration::from_millis(10));
+        let mut stages = NO_STAGES;
+        let mut counts = SlowFrameCounts::default();
         for foreground in [false, false, true] {
             now += Duration::from_millis(200);
             history.record(RuntimeStage::MainFrame, Duration::from_millis(150));
-            history.begin_frame(now, foreground, &NO_STAGES, SlowFrameCounts::default());
+            stages[RuntimeStage::WorldStream as usize] += 100_000_000;
+            counts.slow += 1;
+            counts.hitches += 1;
+            history.begin_frame(now, foreground, &stages, counts);
         }
-        assert_eq!(frames(&history).times.p99, Duration::from_millis(10));
+        stages[RuntimeStage::Audio as usize] += 11_000_000;
+        counts.slow += 1;
+        history.begin_frame(now + Duration::from_millis(10), true, &stages, counts);
+
+        let recent = history.summary().unwrap();
+        assert_eq!(recent.covered, Duration::from_millis(110));
+        assert_eq!(recent.frames.unwrap().times.p99, Duration::from_millis(10));
+        assert_eq!(
+            recent.slowest_stages,
+            [(RuntimeStage::Audio, Duration::from_millis(1))],
+            "11 focused frames share the focused work"
+        );
+        assert_eq!(
+            recent.slow_frames,
+            SlowFrameCounts {
+                slow: 1,
+                ..SlowFrameCounts::default()
+            }
+        );
         assert_eq!(history.main.0.len(), 1, "only the focused frame's own work");
     }
 
@@ -359,7 +480,7 @@ mod tests {
             ..SlowFrameCounts::default()
         };
         history.begin_frame(start, true, &stages, before);
-        for frame in 1..=4 {
+        for frame in 1..=3 {
             history.begin_frame(
                 start + Duration::from_millis(10 * frame),
                 true,
@@ -379,7 +500,8 @@ mod tests {
             hitches: 9,
             ..before
         };
-        let recent = history.summary(&stages, after).unwrap();
+        history.begin_frame(start + Duration::from_millis(40), true, &stages, after);
+        let recent = history.summary().unwrap();
         assert_eq!(
             recent.slowest_stages,
             [

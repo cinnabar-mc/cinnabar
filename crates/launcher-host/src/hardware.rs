@@ -73,20 +73,52 @@ pub fn on_external_power() -> Option<bool> {
         let supplies = std::fs::read_dir("/sys/class/power_supply").ok()?;
         external_power(supplies.flatten().filter_map(|supply| {
             let read = |name| std::fs::read_to_string(supply.path().join(name)).ok();
-            Some((read("type")?, read("online")?))
+            Some(PowerSupply {
+                kind: read("type")?,
+                scope: read("scope"),
+                online: read("online"),
+            })
         }))
     }
     #[cfg(not(any(windows, target_os = "linux")))]
     None
 }
 
-/// Whether any `(type, online)` mains supply is online; `None` without one, as on a desktop.
+/// One `/sys/class/power_supply` entry; batteries usually have no `online` file.
 #[cfg(any(target_os = "linux", test))]
-fn external_power(supplies: impl Iterator<Item = (String, String)>) -> Option<bool> {
-    supplies
-        .filter(|(kind, _)| matches!(kind.trim(), "Mains" | "USB"))
-        .map(|(_, online)| online.trim() != "0")
-        .reduce(|any, online| any || online)
+struct PowerSupply {
+    kind: String,
+    /// `Device` marks a peripheral's own supply, such as a wireless mouse battery.
+    scope: Option<String>,
+    online: Option<String>,
+}
+
+/// Whether a charger is online; `None` when none is and the machine has no battery to run on.
+#[cfg(any(target_os = "linux", test))]
+fn external_power(supplies: impl Iterator<Item = PowerSupply>) -> Option<bool> {
+    let mut battery = false;
+    for supply in supplies {
+        if supply
+            .scope
+            .as_deref()
+            .is_some_and(|scope| scope.trim() == "Device")
+        {
+            continue;
+        }
+        match supply.kind.trim() {
+            "Mains" | "USB"
+                if supply
+                    .online
+                    .as_deref()
+                    .is_some_and(|online| online.trim() != "0") =>
+            {
+                return Some(true);
+            }
+            "Battery" => battery = true,
+            _ => {}
+        }
+    }
+    battery.then_some(false)
 }
 
 #[cfg(any(target_os = "linux", target_os = "android", test))]
@@ -173,21 +205,42 @@ mod tests {
         );
     }
 
+    fn supply(kind: &str, online: Option<&str>) -> PowerSupply {
+        PowerSupply {
+            kind: format!("{kind}\n"),
+            scope: None,
+            online: online.map(|online| format!("{online}\n")),
+        }
+    }
+
     #[test]
-    fn any_online_mains_supply_is_external_power() {
-        let power = |supplies: &[(&str, &str)]| {
-            external_power(
-                supplies
-                    .iter()
-                    .map(|(kind, online)| ((*kind).to_owned(), (*online).to_owned())),
-            )
-        };
-        assert_eq!(power(&[("Mains\n", "0\n"), ("USB\n", "1\n")]), Some(true));
+    fn any_online_charger_is_external_power() {
+        let power = |supplies: Vec<PowerSupply>| external_power(supplies.into_iter());
         assert_eq!(
-            power(&[("Mains\n", "0\n"), ("Battery\n", "1\n")]),
+            power(vec![
+                supply("Battery", None),
+                supply("Mains", Some("0")),
+                supply("USB", Some("1")),
+            ]),
+            Some(true)
+        );
+        assert_eq!(
+            power(vec![supply("Mains", Some("0")), supply("Battery", None)]),
             Some(false)
         );
-        assert_eq!(power(&[]), None);
+        assert_eq!(power(Vec::new()), None);
+    }
+
+    /// A desktop's idle USB-C port and wireless mouse are not a laptop running on battery.
+    #[test]
+    fn a_desktop_without_its_own_battery_reports_no_power_source() {
+        let mouse = PowerSupply {
+            scope: Some("Device\n".to_owned()),
+            ..supply("Battery", Some("1"))
+        };
+        let usb = || supply("USB", Some("0"));
+        assert_eq!(external_power([usb()].into_iter()), None);
+        assert_eq!(external_power([usb(), mouse].into_iter()), None);
     }
 
     #[test]

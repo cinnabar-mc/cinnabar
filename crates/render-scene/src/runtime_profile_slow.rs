@@ -109,6 +109,26 @@ impl SlowFrameCounts {
         }
     }
 
+    /// Adds the events in `later`.
+    pub(crate) const fn add(&mut self, later: Self) {
+        let Self {
+            slow,
+            interval,
+            main,
+            render,
+            gpu,
+            hitches,
+            hard_hitches,
+        } = later;
+        self.slow += slow;
+        self.interval += interval;
+        self.main += main;
+        self.render += render;
+        self.gpu += gpu;
+        self.hitches += hitches;
+        self.hard_hitches += hard_hitches;
+    }
+
     /// Events counted after `earlier`.
     #[must_use]
     pub const fn since(self, earlier: Self) -> Self {
@@ -293,8 +313,7 @@ impl SlowFrameRecorder {
 
     /// Summarises the retained history, or `None` before the first frame.
     pub fn recent_performance(&self) -> Option<RecentPerformance> {
-        let counts = self.counts();
-        self.history().summary(&self.snapshot(), counts)
+        self.history().summary()
     }
 }
 

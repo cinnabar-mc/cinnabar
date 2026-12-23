@@ -879,7 +879,7 @@ pub fn drive_menu_input(
                 }
                 KeyCode::KeyC => {
                     if let Some(text) = menu.selected_text() {
-                        clipboard.write_text(text.to_owned());
+                        let _ = clipboard.write_text(text.to_owned());
                     }
                     continue;
                 }

@@ -16,6 +16,7 @@ use render_scene::{
 use std::{sync::Arc, time::Duration};
 
 const COPIED: &str = "Performance report copied to the clipboard";
+const NOT_COPIED: &str = "Could not copy the performance report to the clipboard";
 
 /// Set by the F3 chord; the settings button asks through the menu.
 #[derive(Resource, Default)]
@@ -44,23 +45,23 @@ fn answer_requests(
 
 fn copy_report(world: &mut World) {
     let text = sample(world).text(crash_report::redact::home().as_deref());
-    let Some(mut clipboard) = world.get_resource_mut::<MenuClipboard>() else {
-        return;
-    };
-    clipboard.write_text(text);
+    let copied = world
+        .get_resource_mut::<MenuClipboard>()
+        .is_some_and(|mut clipboard| clipboard.write_text(text));
+    let outcome = if copied { COPIED } else { NOT_COPIED };
     // A visible menu covers chat, and a notice would replace a dialog already open there.
     if let Some(mut menu) = world.get_resource_mut::<MenuRuntime>()
         && menu.is_visible()
         && !menu.dialog_open()
     {
-        menu.show_notice(COPIED);
+        menu.show_notice(outcome);
         return;
     }
     let now = world.get_resource::<Time<Real>>().map_or(0, |time| {
         u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX)
     });
     if let Some(mut ui) = world.get_resource_mut::<UiRuntimeResource>() {
-        ui.push_local_chat_line(Arc::from(format!("[Debug] {COPIED}")), now);
+        ui.push_local_chat_line(Arc::from(format!("[Debug] {outcome}")), now);
     }
 }
 
@@ -276,7 +277,10 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(MenuClipboard::with_access(
             |_| None,
-            move |text| writer.lock().unwrap().push(text),
+            move |text| {
+                writer.lock().unwrap().push(text);
+                true
+            },
         ))
         .insert_resource(UiRuntimeResource(client_ui::ui_runtime::UiRuntime::new(1)));
         if let Some(menu) = menu {
@@ -324,6 +328,22 @@ mod tests {
                 .chat()
                 .messages()
                 .is_empty()
+        );
+    }
+
+    /// Platforms without a clipboard must not claim the report was copied.
+    #[test]
+    fn a_failed_copy_is_reported_as_a_failure() {
+        let (mut app, _) = report_app(None);
+        app.insert_resource(MenuClipboard::with_access(|_| None, |_| false));
+        app.world_mut().resource_mut::<ReportRequest>().0 = true;
+        app.update();
+        let ui = app.world().resource::<UiRuntimeResource>();
+        let messages = ui.chat().messages();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(
+            messages[0].message.as_ref(),
+            "[Debug] Could not copy the performance report to the clipboard"
         );
     }
 
