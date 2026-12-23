@@ -2971,7 +2971,9 @@ full APK and physical-device profiler acceptance remain incomplete.
 
 The scripted resident-render benchmark copies a frozen fixture and isolated user template,
 flies real-time camera paths and exports exact interval statistics with native stage spans.
-It rejects lost frame evidence and incompatible report conditions. Visible-cohort readiness,
+It rejects lost frame evidence and incompatible report conditions. An optional matrix crosses
+graphics backends, culling modes and DX12 shader compilers and fails cells whose client reports
+a different backend or compiler. No matrix has run on Windows hardware yet. Visible-cohort readiness,
 authoritative streaming routes, GPU source-frame coverage, repeated-run confidence intervals,
 shipping-artifact equivalence and hardware release qualification remain incomplete.
 

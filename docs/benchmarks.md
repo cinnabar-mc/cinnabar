@@ -89,7 +89,8 @@ column counts do not prove complete visible terrain or streaming performance.
 The resident wait uses a square inscribed in the server's circular delivery radius;
 it does not wait for undelivered square corners at the full requested radius.
 
-The runner currently supports Linux and macOS host probes. `report.json` contains
+The runner supports Linux, macOS and Windows hosts. On Windows, `binary` and
+`server_binary` may omit `.exe`. `report.json` contains
 exact average, 1% and 0.1% low FPS, frame-time percentiles and a fixed-edge histogram.
 `manifest.json` links input and trace hashes, native CPU stage splits, sampled GPU
 execution spans, GPU-completed title/world endpoints, sampled family peak RSS,
@@ -104,6 +105,47 @@ or missing phases. Its ratios are first/second and describe diagnostic interval
 statistics only. One process run has no confidence interval. Full stage tracing
 changes the workload; neither this report nor a matching comparison closes a
 shipping-artifact, displayed-pacing, streaming, stability or hardware release gate.
+
+## Renderer matrix
+
+An optional `matrix` in the plan runs every combination of renderer overrides from one
+command, each in fresh copies of the world and user template:
+
+```json
+"matrix": {
+  "backends": ["dx12", "vulkan"],
+  "culling": ["gpu", "cpu"],
+  "dx12_compilers": ["dxc", "fxc"],
+  "repeats": 3
+}
+```
+
+`backends` is required: `dx12` or `vulkan` on Windows, `vulkan` on Linux and `metal` on
+macOS. `culling` defaults to `gpu`, `dx12_compilers` to `dxc` and `repeats` to 1. The
+compiler axis applies only to DX12, so this example has six cells. Each repeat runs all
+cells before the next begins. Cells set `WGPU_BACKEND`, `WGPU_DX12_COMPILER` and
+`CINNABAR_CPU_CULLING` themselves; plans without a matrix inherit them from the shell.
+
+In PowerShell, from the checkout:
+
+```powershell
+$env:CINNABAR_CRASH_UI = '0'
+target\release\cinnabar-mcp.exe --repo . --benchmark C:\bench\plan.json C:\bench\run-1
+```
+
+DXC cells need `dxcompiler.dll` beside the client, which `make play-build` or
+`packaging/windows/fetch-dxc.ps1` puts there. A cell fails if the client used another
+backend or shader compiler, or ran GPU culling passes in a `cpu` cell. A `gpu` cell with
+`gpu_cull_passes_timed: false` in its manifest is unconfirmed: the device may have fallen
+back to CPU culling or lack timestamps. Check `terrain draw path` in its `client.log`.
+
+Each cell writes an ordinary report under `<output>/<cell>-r<repeat>/`, and `matrix.json`
+collects their frame statistics and errors. A failed cell does not stop the others, but the
+command exits nonzero. `--benchmark-compare` accepts two cells with different overrides
+when the client binary, GPU name and every other condition match. Driver shader caches
+outside the user template persist between cells, so the first run of a cell can be colder.
+
+## Evidence limits
 
 Trace overwrites, missing frame sequences and unclosed final intervals fail capture.
 Intervals belong to their starting frame, including a stall ending after the route.
