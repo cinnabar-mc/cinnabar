@@ -98,6 +98,7 @@ mod url_images_tests;
 pub use containers::{beacon_pyramid_level, observe_station_block};
 
 use super::{UiPresentationError, UiPresentationRuntime};
+use crate::ui_runtime::forms::engine_input;
 use crate::ui_runtime::scene_stack::ScreenSettingsTable;
 use crate::ui_runtime::{LocalFormAction, ServerFormIdentity, UiRuntime};
 use assets::RuntimeUiAssets;
@@ -818,6 +819,7 @@ impl UiPresentationRuntime {
                 let state = runtime.server_forms().engine();
                 let remote = renderer.textures.remote.clone();
                 let images = |url: &str| remote.state(url);
+                renderer.set_form_input_mode(engine_input::engine_mode(runtime.input_mode));
                 match model::engine_model(
                     &entry.model,
                     state,

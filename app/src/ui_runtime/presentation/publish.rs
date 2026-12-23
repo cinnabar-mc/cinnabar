@@ -29,16 +29,16 @@ pub(crate) struct PreparedUiPublication(pub(crate) Option<PendingUiPublication>)
 
 pub(crate) fn observe_mount_jump_input(
     input: Res<client_state::SemanticInputSnapshot>,
+    mut device: client_shell::input_activity::UsedDevice,
     mut runtime: ResMut<UiRuntimeResource>,
     time: Res<Time<Real>>,
 ) {
+    let mode = device.mode(input.snapshot().map(|snapshot| snapshot.input_mode));
     let now_millis = u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX);
     client_shell::ui_resources::update(&mut runtime, |runtime| {
         runtime.set_mount_jump_held(input.phase(semantic_input::Action::Jump).held, now_millis)
             | runtime.set_player_list_held(input.phase(semantic_input::Action::PlayerList).held)
-            | input
-                .snapshot()
-                .is_some_and(|snapshot| runtime.set_input_mode(snapshot.input_mode))
+            | mode.is_some_and(|mode| runtime.set_input_mode(mode))
     });
 }
 

@@ -138,9 +138,10 @@ pub struct UiRuntime {
     pub session: session::SessionUi,
     item_fuel_catalog: Option<Arc<assets::RuntimeEntityAssets>>,
     toast_display_millis: u64,
-    /// The player's bindings and active input mode, which name the controls in
+    /// The player's bindings, which name the controls in
     /// `:_input_<binding>:` placeholders when server text arrives.
     control_settings: Arc<launcher::menu::settings_options::SettingsOptions>,
+    /// The device the player is using, which names those controls and binds server forms.
     input_mode: semantic_input::InputMode,
     /// Developer captures never draw toasts.
     hide_toasts: bool,
@@ -887,8 +888,8 @@ impl UiRuntime {
         changed
     }
 
-    /// Names controls in server text received from now on for this input mode.
-    /// Whether the mode changed.
+    /// Names controls in server text received from now on, and binds server forms, for the
+    /// device the player is using. Whether the mode changed.
     pub fn set_input_mode(&mut self, mode: semantic_input::InputMode) -> bool {
         std::mem::replace(&mut self.input_mode, mode) != mode
     }

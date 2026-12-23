@@ -1,7 +1,13 @@
 use super::*;
 use bevy::{
-    input::{ButtonState, gamepad::Gamepad, keyboard::Key},
+    input::{
+        gamepad::{GamepadAxis, GamepadButton},
+        keyboard::Key,
+        mouse::MouseButtonInput,
+        touch::TouchInput,
+    },
     prelude::{App, Entity, IntoScheduleConfigs, ResMut, Resource, Update},
+    window::CursorMoved,
 };
 
 #[derive(Resource, Default)]
@@ -118,4 +124,166 @@ fn missing_input_resources_count_as_input() {
         .add_systems(Update, count.in_set(RawInputReaders));
     app.update();
     assert_eq!(runs(&app), 1);
+}
+
+/// What the gameplay router reports, and the mode screens end up with.
+#[derive(Resource)]
+struct Mode {
+    routed: Option<InputMode>,
+    used: InputMode,
+}
+
+/// Keeps the mode over idle frames, as the UI runtime does.
+fn track(mut device: UsedDevice, mut mode: ResMut<Mode>) {
+    if let Some(used) = device.mode(mode.routed) {
+        mode.used = used;
+    }
+}
+
+/// A mouse player under a screen with an idle gamepad connected, which the router reports.
+fn screen_app() -> (App, Entity) {
+    let mut app = App::new();
+    app.add_message::<WindowEvent>()
+        .insert_resource(ScreenFocus {
+            ui_focused: true,
+            ..Default::default()
+        })
+        .insert_resource(Mode {
+            routed: Some(InputMode::GamePad),
+            used: InputMode::KeyboardMouse,
+        })
+        .add_systems(Update, track);
+    let pad = app.world_mut().spawn(Gamepad::default()).id();
+    app.update();
+    (app, pad)
+}
+
+/// Runs a frame carrying `event` and returns the mode after it.
+fn after(app: &mut App, event: Option<WindowEvent>) -> InputMode {
+    if let Some(event) = event {
+        app.world_mut().write_message(event);
+    }
+    app.update();
+    app.world().resource::<Mode>().used
+}
+
+fn click() -> WindowEvent {
+    WindowEvent::MouseButtonInput(MouseButtonInput {
+        button: MouseButton::Left,
+        state: ButtonState::Pressed,
+        window: Entity::PLACEHOLDER,
+    })
+}
+
+fn touch(phase: TouchPhase) -> WindowEvent {
+    WindowEvent::TouchInput(TouchInput {
+        phase,
+        position: Vec2::ZERO,
+        window: Entity::PLACEHOLDER,
+        force: None,
+        id: 1,
+    })
+}
+
+fn key(key_code: KeyCode) -> WindowEvent {
+    WindowEvent::KeyboardInput(KeyboardInput {
+        key_code,
+        logical_key: Key::Character("e".into()),
+        state: ButtonState::Pressed,
+        text: None,
+        repeat: false,
+        window: Entity::PLACEHOLDER,
+    })
+}
+
+fn moved(delta: Vec2) -> WindowEvent {
+    WindowEvent::CursorMoved(CursorMoved {
+        window: Entity::PLACEHOLDER,
+        position: Vec2::ONE,
+        delta: Some(delta),
+    })
+}
+
+/// A connected gamepad nobody touches never takes a screen from the mouse.
+#[test]
+fn a_screen_keeps_the_mode_until_another_device_is_used() {
+    let (mut app, pad) = screen_app();
+    assert_eq!(after(&mut app, None), InputMode::KeyboardMouse);
+
+    let press = |app: &mut App, down: bool| {
+        let mut pad = app.world_mut().get_mut::<Gamepad>(pad).unwrap();
+        pad.digital_mut().reset_all();
+        if down {
+            pad.digital_mut().press(GamepadButton::South);
+        }
+    };
+    press(&mut app, true);
+    assert_eq!(after(&mut app, None), InputMode::GamePad);
+    press(&mut app, false);
+    assert_eq!(after(&mut app, None), InputMode::GamePad, "idle frames");
+    assert_eq!(after(&mut app, Some(moved(Vec2::ZERO))), InputMode::GamePad);
+    assert_eq!(after(&mut app, Some(click())), InputMode::KeyboardMouse);
+    assert_eq!(
+        after(&mut app, Some(touch(TouchPhase::Started))),
+        InputMode::Touch
+    );
+    assert_eq!(
+        after(&mut app, Some(moved(Vec2::X))),
+        InputMode::KeyboardMouse
+    );
+    assert_eq!(
+        after(&mut app, Some(touch(TouchPhase::Ended))),
+        InputMode::KeyboardMouse,
+        "only a landing finger counts"
+    );
+}
+
+/// A stick held over counts once, so it cannot trade modes with a moving mouse every frame.
+#[test]
+fn a_held_stick_is_used_once() {
+    let (mut app, pad) = screen_app();
+    app.world_mut()
+        .get_mut::<Gamepad>(pad)
+        .unwrap()
+        .analog_mut()
+        .set(GamepadAxis::LeftStickX, 0.9);
+    assert_eq!(after(&mut app, None), InputMode::GamePad);
+    assert_eq!(
+        after(&mut app, Some(moved(Vec2::X))),
+        InputMode::KeyboardMouse
+    );
+    assert_eq!(after(&mut app, None), InputMode::KeyboardMouse);
+}
+
+/// Touch keyboards send key events too, so a platform that counts none stays on touch.
+#[test]
+fn a_touch_keyboard_is_not_a_keyboard() {
+    let (mut app, _) = screen_app();
+    after(&mut app, Some(touch(TouchPhase::Started)));
+    app.insert_resource(ConnectedPhysicalDevices::default());
+    assert_eq!(
+        after(&mut app, Some(key(KeyCode::Backspace))),
+        InputMode::Touch
+    );
+    app.insert_resource(ConnectedPhysicalDevices {
+        keyboards: 1,
+        ..Default::default()
+    });
+    assert_eq!(
+        after(&mut app, Some(key(KeyCode::Backspace))),
+        InputMode::KeyboardMouse
+    );
+}
+
+/// Gameplay keeps the router's mode, and input from before a screen opened stays behind.
+#[test]
+fn gameplay_follows_the_router() {
+    let (mut app, _) = screen_app();
+    app.insert_resource(ScreenFocus::default());
+    assert_eq!(after(&mut app, Some(click())), InputMode::GamePad);
+    app.insert_resource(ScreenFocus {
+        ui_focused: true,
+        ..Default::default()
+    });
+    assert_eq!(after(&mut app, None), InputMode::GamePad);
 }
