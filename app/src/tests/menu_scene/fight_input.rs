@@ -4,7 +4,7 @@
 use super::hud_visibility::fixture_world;
 use super::*;
 use crate::{
-    hotbar::ordered::flush_existing,
+    hotbar::{flush_hotbar_selection, ordered::flush_existing},
     semantic_controls::SemanticInputRuntime,
     ui_runtime::{
         emotes::{cancel_emote_from_gameplay, drive_emote_input},
@@ -26,7 +26,7 @@ use semantic_input::Action;
 type InputSystem = (&'static str, fn(&mut World));
 
 /// The systems that read a fight's input before the HUD is prepared.
-const INPUT_SYSTEMS: [InputSystem; 5] = [
+const INPUT_SYSTEMS: [InputSystem; 6] = [
     ("emote wheel", |world| {
         world.run_system_cached(drive_emote_input).unwrap();
     }),
@@ -41,7 +41,10 @@ const INPUT_SYSTEMS: [InputSystem; 5] = [
     ("emote cancel", |world| {
         world.run_system_cached(cancel_emote_from_gameplay).unwrap();
     }),
-    ("hotbar announcement", |world| {
+    ("unordered hotbar announcement", |world| {
+        world.run_system_cached(flush_hotbar_selection).unwrap();
+    }),
+    ("ordered hotbar announcement", |world| {
         world.run_system_cached(flush_existing).unwrap();
     }),
 ];
@@ -153,6 +156,27 @@ fn held_movement_and_attack_repeat_the_hud() {
         let (marked, built) = frame(&mut world, &mut router);
         assert!(marked.is_empty(), "held frame {held}: {marked:?} marked");
         assert!(!built, "held frame {held} built the HUD");
+    }
+}
+
+/// A menu over the world blocks the wheel and the effects screen every frame; closed ones have
+/// nothing to retire.
+#[test]
+fn a_blocking_menu_leaves_closed_screens_unchanged() {
+    let _catalog = cosmetics::test_support::playback_catalog();
+    let mut world = fight_world();
+    world.insert_resource(MenuRuntime::new(true, 2, "Tester".into()));
+    let blocked = |world: &mut World| {
+        world.run_system_cached(drive_emote_input).unwrap();
+        world
+            .run_system_cached(drive_mob_effect_screen_input)
+            .unwrap();
+        ui_input_ticks(world)
+    };
+    // The first frame settles the wheel's identity and slots.
+    let settled = blocked(&mut world);
+    for _ in 0..3 {
+        assert_eq!(blocked(&mut world), settled);
     }
 }
 
