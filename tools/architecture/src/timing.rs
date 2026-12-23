@@ -330,18 +330,16 @@ impl<'ast> Visit<'ast> for RustScan {
         self.scan_macro_tokens(mac.tokens.clone());
     }
 
-    /// Records supported sleep and clock calls with their span line and current test scope.
-    fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
-        if let syn::Expr::Path(function) = &*call.func {
-            let path = function
-                .path
-                .segments
-                .iter()
-                .map(|part| part.ident.to_string())
-                .collect();
-            self.record_call(path, call.span());
-        }
-        syn::visit::visit_expr_call(self, call);
+    /// Records sleeps and clock reads whether called or passed on, as in `.then(Instant::now)`.
+    fn visit_expr_path(&mut self, function: &'ast syn::ExprPath) {
+        let path = function
+            .path
+            .segments
+            .iter()
+            .map(|part| part.ident.to_string())
+            .collect();
+        self.record_call(path, function.span());
+        syn::visit::visit_expr_path(self, function);
     }
 }
 
@@ -545,6 +543,32 @@ fn live() {
                 format!("crates/a/src/lib.rs:3: {SLEEP_HELP}"),
                 format!("crates/a/src/lib.rs:4: {CLOCK_HELP}"),
                 format!("crates/a/src/lib.rs:5: {CLOCK_HELP}"),
+            ]
+        );
+    }
+
+    #[test]
+    fn functions_passed_by_path_count_as_calls() {
+        let found = diagnostics(&[(
+            "crates/a/src/lib.rs",
+            r#"use std::time::Instant as Clock;
+fn live(enabled: bool) {
+    enabled.then(Instant::now);
+    let read = std::time::SystemTime::now;
+    enabled.then(Clock::now);
+    enabled.then(Instant::elapsed);
+    enabled.then(|| now);
+}
+#[cfg(test)] fn helper() { Some(Duration::ZERO).map(std::thread::sleep); true.then(Instant::now); }
+"#,
+        )]);
+        assert_eq!(
+            found,
+            [
+                format!("crates/a/src/lib.rs:3: {CLOCK_HELP}"),
+                format!("crates/a/src/lib.rs:4: {CLOCK_HELP}"),
+                format!("crates/a/src/lib.rs:5: {CLOCK_HELP}"),
+                format!("crates/a/src/lib.rs:9: {SLEEP_HELP}"),
             ]
         );
     }

@@ -1,5 +1,7 @@
 //! Bedrock packets encoded with the generated wire contract.
 
+#![forbid(unsafe_code)]
+
 mod actor;
 mod audio;
 mod blob_cache;
@@ -279,10 +281,8 @@ pub use world::{
 };
 mod movement_transport;
 pub use movement_transport::{BatchSendError, InteractionPacketGuard, PhysicsSendIdentity};
-
 mod fast_transfer_action;
 pub use fast_transfer_action::FastTransferAction;
-
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 

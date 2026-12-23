@@ -1,5 +1,7 @@
 //! Deterministic Bedrock movement simulation.
 
+#![forbid(unsafe_code)]
+
 mod aabb;
 mod conformance;
 mod destroy;
