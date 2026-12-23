@@ -80,8 +80,8 @@ impl Lifecycle {
                 !self.respawn.awaiting_respawn(),
                 now,
             ),
-            // No handshake step: the caller hands these to `Motion::apply`. A nonspatial respawn
-            // phase was already consumed above.
+            // No step left here: acknowledgements and nonspatial respawns were handled above, and
+            // the caller hands the rest to `Motion::apply`.
             CommittedControlEvent::ClientInputLocks { .. }
             | CommittedControlEvent::NetworkStackLatency { .. }
             | CommittedControlEvent::LocalMovementEffect { .. }
