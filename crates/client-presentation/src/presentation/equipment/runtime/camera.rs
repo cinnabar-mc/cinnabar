@@ -44,6 +44,17 @@ impl EquipmentRuntime {
         Some(masked)
     }
 
+    /// Whether first person places `item` from the camera alone: only an authored definition rides
+    /// the owner's bones, and an item drawing its native mesh uses none.
+    pub(crate) fn draws_in_camera_space(&self, item: &WornItem) -> bool {
+        let defined = |catalog: Option<&Arc<RuntimeEquipmentCatalog>>| {
+            catalog.is_some_and(|catalog| !catalog.bindings_for(&item.identifier).is_empty())
+        };
+        self.uses_native_item_mesh(&item.identifier, false)
+            || !(defined(self.pack.as_ref().and_then(|pack| pack.catalog.as_ref()))
+                || defined(self.catalog.as_ref()))
+    }
+
     /// The main-hand item as a first-person layer, when it is drawable. An attachable rides the
     /// posed `rightItem` bone; any other item carries a camera-space bone (`view_space`), placed
     /// by vanilla's first-person transforms for the arm's `hand` state.

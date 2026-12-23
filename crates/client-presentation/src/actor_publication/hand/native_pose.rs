@@ -72,6 +72,9 @@ pub(in super::super) struct NativePoseCache {
     pub(super) sample_work: (u64, u64),
     #[cfg(test)]
     pub(super) layer_samples: u64,
+    /// The part of `layer_samples` that also posed the body.
+    #[cfg(test)]
+    pub(super) pose_samples: u64,
 }
 
 /// Only changed layers need ownership beyond the authority borrow.
@@ -83,15 +86,16 @@ struct SampledLayers {
 }
 
 impl NativePoseCache {
-    /// Reads visibility from the same retained sample later used by the native pose.
+    /// Reads visibility from the same retained sample later used by the native pose, or from the
+    /// visibility gates alone when `unposed` promises that no later consumer needs that pose.
     pub(in super::super) fn visibility(
         &mut self,
         inputs: &HandInputs<'_>,
-        java_mode: bool,
+        unposed: bool,
     ) -> Option<actor_animation::RenderVisibility> {
         let runtime_id = inputs.presentation.submission.input.identity.runtime_id;
         let rig = inputs.stream.authority().actor_rig(runtime_id)?;
-        let visibility_only = java_mode
+        let visibility_only = unposed
             || (inputs.equipment_input.main.is_none()
                 && inputs.equipment_input.off.is_none()
                 && inputs
@@ -139,6 +143,7 @@ impl NativePoseCache {
         #[cfg(test)]
         {
             self.layer_samples += 1;
+            self.pose_samples += u64::from(!input.visibility_only);
         }
         if let Some(render) = self
             .sampled

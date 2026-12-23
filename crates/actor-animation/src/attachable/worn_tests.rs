@@ -185,3 +185,66 @@ fn stock_shaped_armour_evaluates_only_when_an_input_it_reads_changes() {
         "a clip that moves with time keeps its clock"
     );
 }
+
+/// Wings authored as stock wings are: a held pose chosen by one of the owner's postures.
+fn posture_wings(posture: &str) -> Arc<RuntimeEntityAssets> {
+    let mut compiled = owner_reference_tests::compiled_fixture(false);
+    compiled.molang_symbols[1].identifier = posture.into();
+    compiled.molang_ops = [MolangOp::LoadQuery(1)].into();
+    compiled.molang_expressions[0].op_count = 1;
+    compiled.molang_expressions[0].max_stack = 1;
+    Arc::new(RuntimeEntityAssets::from_compiled(compiled).unwrap())
+}
+
+#[test]
+fn stock_shaped_wings_evaluate_only_when_the_owner_changes_posture() {
+    let input = AttachableAnimationInput {
+        worn: true,
+        delta_seconds: Some(0.01),
+        ..Default::default()
+    };
+    // Sleeping is no flag, so it is set on the actor itself.
+    for (posture, flag) in [
+        ("query.is_gliding", Some(ActorFlag::Gliding)),
+        ("query.is_sneaking", Some(ActorFlag::Sneaking)),
+        ("query.is_swimming", Some(ActorFlag::Swimming)),
+        ("query.is_sleeping", None),
+    ] {
+        let mut runtime = AttachablesRuntime::new(posture_wings(posture));
+        let mut rig = owner_rig();
+        let mut owner = crate::tests::actor_with_metadata(HashMap::new());
+        let mut offsets = Vec::new();
+        for posed in [false, true, false] {
+            match flag {
+                Some(flag) => {
+                    let bits = u64::from(posed) << flag.wire_value();
+                    owner.metadata.insert(0, ActorMetadataValue::Flags(bits));
+                }
+                None => owner.status.sleeping = posed,
+            }
+            for frame in 0..5 {
+                rig.completed_tick += 1;
+                let input = AttachableAnimationInput {
+                    frame_alpha: frame as f32 * 0.25,
+                    ..input
+                };
+                let drawn = runtime
+                    .evaluate("minecraft:test_item", &owner, &rig, input)
+                    .unwrap()
+                    .pose[0]
+                    .translation_scale[0];
+                if frame == 0 {
+                    offsets.push(drawn);
+                }
+                assert_eq!(Some(&drawn), offsets.last(), "{posture}, frame {frame}");
+            }
+            assert_eq!(
+                runtime.commits as usize,
+                offsets.len(),
+                "{posture}: a steady posture never reruns the scripts"
+            );
+        }
+        assert_ne!(offsets[0], offsets[1], "{posture} reaches the scripts");
+        assert_eq!(offsets[0], offsets[2], "{posture}");
+    }
+}

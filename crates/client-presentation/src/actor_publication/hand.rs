@@ -362,6 +362,22 @@ pub(super) struct HandInputs<'a> {
     pub(super) aspect: f32,
 }
 
+/// Whether the camera alone places everything this hand shows, so no sampled bone reaches a draw.
+/// An ordinary main item also hides the arms, unless it turns out to have no artwork.
+fn draws_in_camera_space(
+    rig: &actor_animation::ActorRigSnapshot<'_>,
+    input: &ActorEquipmentInput,
+    equipment: &EquipmentRuntime,
+) -> bool {
+    let ordinary = |item: &crate::presentation::equipment::WornItem| {
+        item.identifier.as_ref() != assets::facts::FILLED_MAP_IDENTIFIER
+            && equipment.draws_in_camera_space(item)
+    };
+    rig.held_item_scale.is_none()
+        && input.main.as_ref().is_some_and(ordinary)
+        && input.off.as_ref().is_none_or(ordinary)
+}
+
 /// Builds vanilla arms and attachables with the displayed stack and its actual owner.
 pub(super) fn vanilla_hand_source(
     mut inputs: HandInputs<'_>,
@@ -384,11 +400,14 @@ pub(super) fn vanilla_hand_source(
             .actor(runtime_id)
             .is_some_and(|actor| rig.animation_variables.uses_legacy_swing(actor));
     let bare = legacy && inputs.equipment_input.main.is_none();
-    if !bare || inputs.equipment_input.off.is_some() {
+    let unposed = !java_mode
+        && main_selection.is_none()
+        && draws_in_camera_space(&rig, inputs.equipment_input, equipment);
+    if !unposed && (!bare || inputs.equipment_input.off.is_some()) {
         native_pose.apply(&mut inputs);
         rig.held_item_scale = native_pose.held_item_scale;
     }
-    let map_inputs = inputs.clone();
+    let mut map_inputs = inputs.clone();
     let HandInputs {
         stream,
         presentation,
@@ -550,6 +569,13 @@ pub(super) fn vanilla_hand_source(
             .map(|item| item.identifier.as_ref()),
     )
     .with_undrawn_main(items[0].is_some());
+    let presentation = if unposed && (arms.right || arms.left) {
+        // The main item has no artwork, so the posed arm shows in its place.
+        native_pose.apply(&mut map_inputs);
+        map_inputs.presentation
+    } else {
+        presentation
+    };
     let body = if bare {
         // The right arm uses rest geometry; offhand items retain their sampled native parent.
         let mut arm = presentation.submission.clone();
@@ -653,14 +679,11 @@ pub(super) fn source(
     equipment: &mut EquipmentRuntime,
     cache: &mut java::HandCache,
 ) -> Option<HandSource> {
-    let visibility = cache.native_pose.visibility(&inputs, java_mode)?;
     let runtime_id = inputs.presentation.submission.input.identity.runtime_id;
-    let combat_visuals = inputs
-        .stream
-        .authority()
-        .actor_rig(runtime_id)?
-        .animation_variables
-        .combat_visuals();
+    let rig = inputs.stream.authority().actor_rig(runtime_id)?;
+    let combat_visuals = rig.animation_variables.combat_visuals();
+    let unposed = java_mode || draws_in_camera_space(&rig, inputs.equipment_input, equipment);
+    let visibility = cache.native_pose.visibility(&inputs, unposed)?;
     let mut source =
         unmasked_source(inputs.clone(), java_mode, equipment, cache).or_else(|| {
             (visibility.hides_body() || visibility.hides_held_items()).then_some(HandSource {

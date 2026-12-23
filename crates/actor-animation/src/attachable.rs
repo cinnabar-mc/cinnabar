@@ -193,6 +193,38 @@ struct AttachableState {
     static_draw: Option<static_draw::StaticDraw>,
 }
 
+impl AttachableState {
+    /// Marks the retained result as this evaluation's when no input it reads has changed.
+    fn reuses_static(
+        &mut self,
+        identifier: &str,
+        owner_rig: &ActorRigSnapshot<'_>,
+        input: &static_draw::Inputs,
+        evaluation: u64,
+    ) -> bool {
+        if self.identifier.as_ref() != identifier {
+            return false;
+        }
+        self.discard_preview();
+        let unchanged = self.static_draw.as_mut().is_some_and(|cached| {
+            cached.input == *input
+                && cached
+                    .owner_names
+                    .matches(owner_rig.bone_names, owner_rig.presentation_revision)
+                && cached
+                    .owner_layers
+                    .iter()
+                    .copied()
+                    .eq(static_draw::owner_layer_models(owner_rig))
+        });
+        if unchanged {
+            self.rig.completed_tick = owner_rig.completed_tick;
+            self.last_used = evaluation;
+        }
+        unchanged
+    }
+}
+
 /// Retained script/controller state per owner, hand and render perspective.
 #[derive(Debug)]
 pub struct AttachablesRuntime {
@@ -284,6 +316,17 @@ impl AttachablesRuntime {
             input.worn,
             if input.worn { input.worn_slot } else { 0 },
         );
+        let static_input = static_draw::Inputs::new(owner, owner_rig, input);
+        // An unchanged result needs neither the definition search nor the state admission below.
+        if !self.previewing
+            && self.states.get_mut(&key).is_some_and(|state| {
+                state.reuses_static(identifier, owner_rig, &static_input, self.evaluations + 1)
+            })
+        {
+            self.evaluations += 1;
+            let state = self.states.get(&key)?;
+            return state.snapshot(&self.assets, state.rig.rig_binding);
+        }
         if self
             .states
             .first_key_value()
@@ -353,23 +396,6 @@ impl AttachablesRuntime {
         let entry = self.states.get_mut(&key)?;
         entry.discard_preview();
         entry.last_used = self.evaluations;
-        let static_input = static_draw::Inputs::new(owner, owner_rig, input);
-        if !self.previewing
-            && entry.static_draw.as_mut().is_some_and(|cached| {
-                cached.input == static_input
-                    && cached
-                        .owner_names
-                        .matches(owner_rig.bone_names, owner_rig.presentation_revision)
-                    && cached
-                        .owner_layers
-                        .iter()
-                        .copied()
-                        .eq(static_draw::owner_layer_models(owner_rig))
-            })
-        {
-            entry.rig.completed_tick = owner_rig.completed_tick;
-            return entry.snapshot(&self.assets, binding);
-        }
         entry.static_draw = None;
         let state = &mut entry.rig;
         let mut context = selection::owner_context(owner_rig, input);
