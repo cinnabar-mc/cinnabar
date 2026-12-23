@@ -501,7 +501,7 @@ fn queries_page_size(
 }
 
 /// Collects the bit test guarding each page-size query that `block` or its callees run;
-/// `None` marks a query no bit test guards.
+/// `None` marks a query no bit test guards. The multisampled footprint's own query is exempt.
 fn page_size_query_guards(
     module: &naga::Module,
     function: &naga::Function,
@@ -543,6 +543,14 @@ fn page_size_query_guards(
             }
             naga::Statement::Call { function, .. } => {
                 let callee = &module.functions[*function];
+                // The multisampled cutout footprint measures its contour in page texels.
+                if callee
+                    .name
+                    .as_deref()
+                    .is_some_and(|name| name.ends_with("cutout_alpha_array"))
+                {
+                    continue;
+                }
                 page_size_query_guards(module, callee, &callee.body, guard, guards);
             }
             _ => {}
@@ -559,7 +567,9 @@ fn cube_fragments_query_texture_sizes_only_for_rescaled_references() {
         &[][..],
         &["PACKED_TERRAIN"][..],
         &["TERRAIN_UNITS"][..],
+        &[crate::alpha_coverage::SHADER_DEF][..],
         &["ENHANCED"][..],
+        &["ENHANCED", crate::alpha_coverage::SHADER_DEF][..],
         &["ENHANCED_SHADOW"][..],
     ] {
         let source = crate::shader_source::composed(include_str!("../../chunk.wesl"), definitions);
