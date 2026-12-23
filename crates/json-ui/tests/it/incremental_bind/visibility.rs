@@ -4,7 +4,44 @@
 use super::*;
 
 /// A screen whose `label` sits in a static panel under `panel`, given the fields that show it.
-fn screen(condition: &str, mut panel: Value) -> Catalog {
+fn screen(condition: &str, panel: Value) -> Catalog {
+    catalog(controls(condition, panel))
+}
+
+/// [`screen`] with a `reader` outside the panel copying the label's text.
+fn screen_read_outside(condition: &str, panel: Value) -> Catalog {
+    let mut controls = controls(condition, panel);
+    controls.push(reader());
+    catalog(controls)
+}
+
+/// [`screen_read_outside`] whose `inner` panel follows `#inner_shown` through a view of its own.
+fn nested_screen(condition: &str, panel: Value) -> Catalog {
+    let mut controls = controls(condition, panel);
+    controls[1]["panel"]["controls"][0]["inner"]["bindings"] = serde_json::json!([
+        { "binding_type": "view", "source_control_name": "inner_switch",
+          "source_property_name": "#on", "target_property_name": "#visible" }
+    ]);
+    controls.push(serde_json::json!({ "inner_switch": {
+        "type": "panel", "size": [0, 0],
+        "bindings": [ { "binding_name": "#inner_shown", "binding_name_override": "#on" } ]
+    } }));
+    controls.push(reader());
+    catalog(controls)
+}
+
+fn reader() -> Value {
+    serde_json::json!({ "reader": {
+        "type": "label", "text": "#copy", "size": ["default", 10],
+        "bindings": [
+            { "binding_type": "view", "source_control_name": "label",
+              "source_property_name": "#text", "target_property_name": "#copy" }
+        ]
+    } })
+}
+
+/// The `switch` holding `#shown` and the `panel` around the label.
+fn controls(condition: &str, mut panel: Value) -> Vec<Value> {
     panel["type"] = "panel".into();
     panel["size"] = serde_json::json!([100, 20]);
     panel["controls"] = serde_json::json!([{ "inner": {
@@ -18,15 +55,19 @@ fn screen(condition: &str, mut panel: Value) -> Catalog {
             } ]
         } } ]
     } }]);
+    vec![
+        serde_json::json!({ "switch": {
+            "type": "panel", "size": [0, 0],
+            "bindings": [ { "binding_name": "#shown", "binding_name_override": "#on" } ]
+        } }),
+        serde_json::json!({ "panel": panel }),
+    ]
+}
+
+fn catalog(controls: Vec<Value>) -> Catalog {
     let ui = serde_json::json!({
         "namespace": "vis",
-        "root": { "type": "panel", "size": ["100%", "100%"], "controls": [
-            { "switch": {
-                "type": "panel", "size": [0, 0],
-                "bindings": [ { "binding_name": "#shown", "binding_name_override": "#on" } ]
-            } },
-            { "panel": panel }
-        ] }
+        "root": { "type": "panel", "size": ["100%", "100%"], "controls": controls }
     });
     Catalog::from_files([
         ("ui/_global_variables.json", b"{}".as_slice()),
@@ -46,15 +87,19 @@ fn data(shown: bool, source: &str) -> DataSource {
     data
 }
 
-/// The label's text after the last refresh; `None` while its subtree is not built.
-fn label(pair: &Pair) -> Option<String> {
-    fn walk(control: &ResolvedControl) -> Option<String> {
-        if control.name == "label" {
+/// The text `name` shows after the last refresh; `None` while its subtree is not built.
+fn text_of(pair: &Pair, name: &str) -> Option<String> {
+    fn walk(control: &ResolvedControl, name: &str) -> Option<String> {
+        if control.name == name {
             return control.properties["text"].as_str().map(str::to_owned);
         }
-        control.children.iter().find_map(walk)
+        control.children.iter().find_map(|child| walk(child, name))
     }
-    walk(&pair.laid.as_ref().unwrap().bound)
+    walk(&pair.laid.as_ref().unwrap().bound, name)
+}
+
+fn label(pair: &Pair) -> Option<String> {
+    text_of(pair, "label")
 }
 
 /// A global binding drops the hidden subtree at once; a view hides it after it was built.
@@ -117,27 +162,87 @@ fn hiding_an_ancestor_settles() {
     }
 }
 
+/// A panel shown once a view reads `#ready` from the label inside it.
+fn shown_by_its_label() -> Value {
+    serde_json::json!({
+        "visible": false, "property_bag": { "#visible": false },
+        "bindings": [
+            { "binding_type": "view", "source_control_name": "label",
+              "source_property_name": "#ready", "target_property_name": "#visible" }
+        ]
+    })
+}
+
+const CONDITIONS: [&str; 3] = ["visible", "always_when_visible", "visibility_changed"];
+
 // A view naming a control inside a hidden panel builds it hidden. Once that view shows the panel,
-// the bindings that waited run on the next refresh, which hosts are told to make.
+// the bindings that waited run in the same refresh.
 #[test]
 fn bindings_built_hidden_run_once_a_view_shows_their_ancestor() {
-    for condition in ["visible", "always_when_visible", "visibility_changed"] {
-        let catalog = screen(
-            condition,
-            serde_json::json!({
-                "visible": false, "property_bag": { "#visible": false },
-                "bindings": [
-                    { "binding_type": "view", "source_control_name": "label",
-                      "source_property_name": "#ready", "target_property_name": "#visible" }
-                ]
-            }),
-        );
+    for condition in CONDITIONS {
+        let catalog = screen(condition, shown_by_its_label());
         let mut pair = Pair::new(&catalog, "vis.root", Context::desktop());
-        pair.refresh(data(true, "text"), condition);
-        assert_eq!(label(&pair).as_deref(), Some("seed"), "{condition}");
-        assert!(pair.incremental.0.has_pending_visibility(), "{condition}");
-        pair.refresh(data(true, "text"), condition);
-        assert_eq!(label(&pair).as_deref(), Some("text"), "{condition}");
-        assert!(!pair.incremental.0.has_pending_visibility(), "{condition}");
+        for _ in 0..3 {
+            pair.refresh(data(true, "text"), condition);
+            assert_eq!(label(&pair).as_deref(), Some("text"), "{condition}");
+            assert!(!pair.incremental.0.has_pending_visibility(), "{condition}");
+        }
+        let idle = pair.refresh(data(true, "text"), condition).rebuilt;
+        assert!(
+            idle.is_empty(),
+            "{condition}: idle refresh rebuilt {idle:?}"
+        );
+    }
+}
+
+// A label built while hidden, because a control outside names it, kept its old text when a view
+// showed its reused panel.
+#[test]
+fn a_reused_panel_rebuilds_what_it_built_hidden_once_shown() {
+    let [_, by_view] = ways_to_hide();
+    for condition in CONDITIONS {
+        // Hiding itself runs `visibility_changed`, so only a later change leaves its text stale.
+        for hidden in [&["second"][..], &["second", "third"]] {
+            let step = format!("{condition}, {hidden:?}");
+            let catalog = screen_read_outside(condition, by_view.clone());
+            let mut pair = Pair::new(&catalog, "vis.root", Context::desktop());
+            pair.refresh(data(false, "first"), &step);
+            assert_eq!(label(&pair).as_deref(), Some("first"), "{step}");
+            for text in hidden {
+                pair.refresh(data(false, text), &step);
+            }
+            let latest = hidden.last().copied();
+            pair.refresh(data(true, hidden[hidden.len() - 1]), &step);
+            assert_eq!(label(&pair).as_deref(), latest, "{step}");
+            assert_eq!(text_of(&pair, "reader").as_deref(), latest, "{step}");
+            assert!(!pair.incremental.0.has_pending_visibility(), "{step}");
+        }
+    }
+}
+
+// Showing a panel whose label is still hidden by an inner panel must not lose track of the label.
+#[test]
+fn an_inner_panel_shown_later_still_runs_waiting_bindings() {
+    let [_, by_view] = ways_to_hide();
+    for condition in CONDITIONS {
+        let catalog = nested_screen(condition, by_view.clone());
+        let mut pair = Pair::new(&catalog, "vis.root", Context::desktop());
+        for (outer, inner, text) in [
+            (false, false, "first"),
+            (false, false, "second"),
+            (false, false, "third"),
+            (true, false, "third"),
+            (true, true, "third"),
+        ] {
+            let mut data = data(outer, text);
+            data.set_global("#inner_shown", Scalar::Bool(inner));
+            pair.refresh(data, condition);
+        }
+        assert_eq!(label(&pair).as_deref(), Some("third"), "{condition}");
+        assert_eq!(
+            text_of(&pair, "reader").as_deref(),
+            Some("third"),
+            "{condition}"
+        );
     }
 }

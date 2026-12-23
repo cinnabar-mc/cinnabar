@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use super::apply::BagScope;
 use super::native;
-use super::spec::{Kind, Source, ViewScope};
+use super::spec::{Binding, Kind, Source, ViewScope};
 use super::{Binder, Node, Src};
 use crate::predicate::{self, Scalar};
 
@@ -227,15 +227,28 @@ fn holds(control: &crate::tree::ResolvedControl, name: &str) -> bool {
         .any(|child| child.name == name || holds(child, name))
 }
 
+/// Whether showing `node`'s ancestors lets a visibility-scheduled binding in its subtree run.
+fn awaits_visibility(node: &Node) -> bool {
+    node.native.visible(node.src.get())
+        && (node.bindings.iter().any(Binding::uses_visibility)
+            || node.children.iter().any(awaits_visibility))
+}
+
 impl Binder<'_> {
     /// Settle every view until no observed value changes, building subtrees
-    /// views reveal and hidden ones holding a control a view names.
+    /// views reveal and hidden ones holding a control a view names, and rebuilding
+    /// the latter once revealed.
     pub(super) fn settle_views(&mut self, root: &mut Node) {
         let mut work = std::mem::take(&mut self.state.view_work);
         let mut tried = HashSet::new();
         let mut settled = false;
         for _ in 0..EXPANSION_ROUNDS {
             let (missed, converged) = self.settle_round(root, &mut work);
+            if self.rebuild_revealed(root) {
+                // Rebuilding drops the still-hidden subtrees that names had built.
+                tried.clear();
+                continue;
+            }
             let mut expanded = false;
             for name in missed {
                 if tried.insert(name.clone()) {
@@ -275,6 +288,32 @@ impl Binder<'_> {
         }
         node.track.dirty |= expanded;
         expanded
+    }
+
+    /// Rebuild subtrees built while hidden that views have since shown, so the bindings that
+    /// waited for visibility run in this refresh; `true` when any was rebuilt.
+    fn rebuild_revealed(&mut self, node: &mut Node) -> bool {
+        if node.track.quiet() && !node.track.hidden_below {
+            return false;
+        }
+        if !node.native.visible(node.src.get()) {
+            return false;
+        }
+        let mut rebuilt = false;
+        // Kept while nothing can run yet: a view may still show a panel further down.
+        if node.built_hidden.is_some()
+            && node.children.iter().any(awaits_visibility)
+            && let Some(scope) = node.built_hidden.take()
+        {
+            self.build_deferred(node, *scope, true);
+            rebuilt = true;
+        } else {
+            for child in &mut node.children {
+                rebuilt |= self.rebuild_revealed(child);
+            }
+        }
+        node.track.dirty |= rebuilt;
+        rebuilt
     }
 
     /// Passes of view notifications; returns the source names that missed and whether no

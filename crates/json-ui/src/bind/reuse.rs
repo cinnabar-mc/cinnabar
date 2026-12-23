@@ -143,6 +143,8 @@ pub(super) struct Track {
     pub(super) dirty: bool,
     /// The subtree holds a control whose children wait to be built.
     pub(super) deferred_below: bool,
+    /// The subtree holds children built while hidden.
+    pub(super) hidden_below: bool,
     /// The subtree holds a view binding.
     pub(super) views_below: bool,
     /// A visibility-scheduled binding awaits the next refresh in this subtree.
@@ -360,9 +362,27 @@ impl Binder<'_> {
         previous
     }
 
-    /// The memory a rebuilt control continues from, and what it was; its
-    /// children wait in the pool for their own rebuild or reuse.
-    pub(super) fn replace(&mut self, previous: Node) -> (Option<Retained>, Box<Prior>) {
+    /// Returns a control already placed this bind to the pool, so rebuilding it reaches the
+    /// same keys and counts against the budget once.
+    pub(super) fn recycle(&mut self, node: Node) {
+        self.unplace(&node);
+        self.pool.insert(node.key, node);
+    }
+
+    /// Gives back the keys and budget `node`'s subtree took.
+    fn unplace(&mut self, node: &Node) {
+        self.created = self.created.saturating_sub(1);
+        let key = super::sibling_key(&node.src, node.scope.parent_key);
+        self.keys.remove(&key);
+        for child in &node.children {
+            self.unplace(child);
+        }
+    }
+
+    /// The memory a rebuilt control continues from, and what it was when the last
+    /// bind ended, if it existed; its children wait in the pool for their own
+    /// rebuild or reuse.
+    pub(super) fn replace(&mut self, previous: Node) -> (Option<Retained>, Option<Box<Prior>>) {
         let Node {
             src,
             own,
@@ -374,28 +394,41 @@ impl Binder<'_> {
             track,
             ..
         } = previous;
-        let keys = children.iter().map(|child| child.key).collect();
+        let keys = track
+            .touched_children
+            .unwrap_or_else(|| children.iter().map(|child| child.key).collect());
         for child in children {
             self.pool.insert(child.key, child);
         }
-        let prior = Box::new(Prior {
-            src,
-            retained,
-            own: if retained { own.clone() } else { Bag::new() },
-            native: if retained {
-                native.clone()
-            } else {
-                Native::default()
-            },
-            memory: if retained {
-                memory.clone()
-            } else {
-                Retained::default()
-            },
-            deferred: deferred.is_some(),
-            children: keys,
-            baked: track.baked,
-        });
+        let prior = if track.fresh {
+            // Built earlier this bind: patches still address what that build replaced, and
+            // views that fired over its bag fire again over the rebuilt one.
+            memory.views = track
+                .prior
+                .as_ref()
+                .map(|prior| prior.memory.views.clone())
+                .unwrap_or_default();
+            track.prior
+        } else {
+            Some(Box::new(Prior {
+                src,
+                retained,
+                own: if retained { own.clone() } else { Bag::new() },
+                native: if retained {
+                    native.clone()
+                } else {
+                    Native::default()
+                },
+                memory: if retained {
+                    memory.clone()
+                } else {
+                    Retained::default()
+                },
+                deferred: deferred.is_some(),
+                children: keys,
+                baked: track.baked,
+            }))
+        };
         let continued = retained.then(|| {
             memory.bag = own;
             memory.native = native.props;
@@ -574,12 +607,13 @@ pub(super) fn finish(node: &mut Node, binder: &Binder<'_>, shown_above: bool) ->
     // A grid whose cell count a view sets expands only after views settle, so
     // it rebuilds every bind rather than keep cells for a stale count.
     track.stable = track.settled && !super::grid::grid_awaits_views(node.src.get(), &node.bindings);
-    // Bindings built under a hidden ancestor that a view then showed have yet to run.
+    // Settling can run out of rounds before rebuilding what a view showed.
     let revealed = visible && !node.scope.shown;
     track.visibility_pending = node.memory.seen.values().any(|seen| *seen != visible)
         || (revealed && node.bindings.iter().any(Binding::uses_visibility));
     track.stable &= !track.visibility_pending;
     track.deferred_below = node.deferred.is_some();
+    track.hidden_below = node.built_hidden.is_some();
     track.views_below = node
         .bindings
         .iter()
@@ -590,6 +624,7 @@ pub(super) fn finish(node: &mut Node, binder: &Binder<'_>, shown_above: bool) ->
         track.scroll |= child.track.scroll;
         track.stable &= child.track.stable;
         track.deferred_below |= child.track.deferred_below;
+        track.hidden_below |= child.track.hidden_below;
         track.views_below |= child.track.views_below;
         track.visibility_pending |= child.track.visibility_pending;
     }

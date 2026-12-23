@@ -213,6 +213,39 @@ fn visibility_conditions_wait_for_hidden_ancestors() {
     }
 }
 
+// B16/B17/B18: a form binds once, so a panel shown by a view of a control inside it must show that
+// control's current value at once. A view sharing a target with a global binding still wins.
+#[test]
+fn a_panel_shown_by_its_own_content_binds_it_in_one_pass() {
+    for condition in ["visible", "always_when_visible", "visibility_changed"] {
+        let label = leaf(
+            "label",
+            "label",
+            json!({
+                "text": "#out",
+                "property_bag": { "#out": "seed", "#ready": true, "#mine": "view" },
+                "bindings": [
+                    { "binding_name": "#source", "binding_name_override": "#out",
+                      "binding_condition": condition },
+                    { "binding_name": "#source", "binding_name_override": "#shared" },
+                    view("", "#mine", "#shared")
+                ]
+            }),
+        );
+        let panel = ctrl(
+            "panel",
+            "panel",
+            json!({ "visible": false, "bindings": [view("label", "#ready", "#visible")] }),
+            vec![label],
+        );
+        let root = ctrl("root", "panel", json!({}), vec![panel]);
+        let bound = bind(&root, &global("#source", text("fresh")), &EmptyLibrary);
+        let label = find(&bound, "label");
+        assert_eq!(get(label, "text"), Some(&json!("fresh")), "{condition}");
+        assert_eq!(get(label, "#shared"), Some(&json!("view")), "{condition}");
+    }
+}
+
 // B13: an unknown condition reads `none` and is reported.
 #[test]
 fn unknown_condition_falls_back_to_none() {
