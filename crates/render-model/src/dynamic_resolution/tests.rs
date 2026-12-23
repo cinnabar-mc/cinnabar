@@ -285,3 +285,24 @@ fn a_lighter_load_raises_the_level_after_five_steady_seconds() {
     );
     assert!(raised[1].0 - raised[0].0 >= RAISE_AFTER);
 }
+
+/// Misses the GPU did not cause must not hold a lowered level, nor lower it again.
+#[test]
+fn a_cpu_bound_load_with_gpu_room_restores_the_ceiling_and_stays_there() {
+    for gpu in [0.2, 0.8] {
+        let mut simulation = Simulation::new(LIMITS);
+        simulation.run(Load::gpu(0.0, 2.5), 10);
+        assert_eq!(simulation.percent, 57);
+        let dropped = simulation.changes.len();
+        let load = Load {
+            cpu: 1.2,
+            ..Load::gpu(0.0, gpu)
+        };
+        simulation.run(load, 600);
+        let raised: Vec<_> = simulation.changes[dropped..]
+            .iter()
+            .map(|(_, percent)| *percent)
+            .collect();
+        assert_eq!(raised, [65, 75, 85, 100], "{gpu}");
+    }
+}

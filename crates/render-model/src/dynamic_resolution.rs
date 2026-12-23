@@ -166,18 +166,19 @@ impl DynamicResolution {
         let over =
             missed && gpu > budget.mul_f64(GPU_OVER) && frame.cpu <= budget.mul_f64(CPU_FITS);
         self.over_since = over.then(|| self.over_since.unwrap_or(now));
-        self.steady_since = (!missed).then(|| self.steady_since.unwrap_or(now));
+        // A miss with room for a larger size is not the GPU's, so it must not block raising.
+        let raise_fits = self.level > 0 && self.fits(self.level - 1, budget, gpu);
+        self.steady_since = (!missed || raise_fits).then(|| self.steady_since.unwrap_or(now));
         let lasted = |since: Option<Duration>, span| {
             since.is_some_and(|since| now.saturating_sub(since) >= span)
         };
-        let fits = |level| self.predict(gpu, level) <= budget.mul_f64(GPU_TARGET);
         if lasted(self.over_since, DROP_AFTER)
             && now >= self.drops.until
             && self.level + 1 < self.count
         {
             let lowest = (self.level + MAX_DROP_LEVELS).min(self.count - 1);
             let target = (self.level + 1..lowest)
-                .find(|level| fits(*level))
+                .find(|level| self.fits(*level, budget, gpu))
                 .unwrap_or(lowest);
             if self
                 .raised_at
@@ -195,17 +196,18 @@ impl DynamicResolution {
         } else if self.level > 0
             && now >= self.raises.until
             && (lasted(self.steady_since, PROBE_AFTER)
-                || lasted(self.steady_since, RAISE_AFTER) && fits(self.level - 1))
+                || lasted(self.steady_since, RAISE_AFTER) && raise_fits)
         {
             self.change(now, self.level - 1);
             self.raised_at = Some(now);
         }
     }
 
-    /// Scales all GPU time by pixel count, which overestimates the cost of going up.
-    fn predict(&self, gpu: Duration, level: usize) -> Duration {
+    /// Whether `level` leaves GPU room. Scales all GPU time by pixel count, which overestimates
+    /// the cost of going up.
+    fn fits(&self, level: usize, budget: Duration, gpu: Duration) -> bool {
         let side = f64::from(self.levels[level]) / f64::from(self.levels[self.level].max(1));
-        gpu.mul_f64(side * side)
+        gpu.mul_f64(side * side) <= budget.mul_f64(GPU_TARGET)
     }
 
     fn change(&mut self, now: Duration, level: usize) {

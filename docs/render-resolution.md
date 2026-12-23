@@ -31,8 +31,9 @@ Render Resolution of 55% or less there is no lower step, so nothing changes.
 - **Target:** the display's refresh rate, or the FPS limit when that is lower.
 - **Lowering:** the frame rate is missed, GPU time alone is over the target and CPU time is
   not. It moves through 85, 75, 65, 57 and 50%. A step that does not help is undone.
-- **Raising:** one step after 5 seconds without a miss when the measured GPU time leaves room,
-  or as a trial after 30 seconds. Failed trials wait longer each time, up to 4 minutes.
+- **Raising:** one step after 5 seconds in which the measured GPU time leaves room, even if the
+  CPU misses the frame rate, or as a trial after 30 seconds without a miss. Failed trials wait
+  longer each time, up to 4 minutes.
 - **Holding:** menus, loading screens and background windows keep the current size.
 - **Not used:** with shader packs or Enhanced, without GPU timing, in the browser client, in
   hidden or fixed-clock developer runs, and when `CINNABAR_RENDER_SCALE` is set.
