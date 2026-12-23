@@ -31,6 +31,8 @@ pub struct ActorFrameState {
     pub(super) java_hand: java::HandCache,
     pub(super) java_poses: java::PoseScratch,
     pub(super) body_scratch: super::bodies::BodyScratch,
+    /// Paces remote pose samples; counts rendered frames, not time.
+    pub(super) animation_lod: actor_animation::AnimationLod,
     pub(super) input: Option<ActorFrameInput>,
     pub(super) step: Option<crate::actor_clock::ActorFrameStep>,
     motion_step: Option<crate::actor_clock::ActorFrameStep>, // Taken by early remote motion.

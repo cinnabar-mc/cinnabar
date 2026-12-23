@@ -18,6 +18,7 @@ mod visibility;
 pub(crate) use visibility::{take_memo_hits, without_memo};
 
 use motion_endpoint::{MotionEndpoint, MotionEndpointState};
+pub use schedule::lod::{AnimationLod, AnimationWork};
 
 /// Completed slices stay borrowed; sampled layers own only their frame's changed pose data.
 #[derive(Clone)]
@@ -40,6 +41,8 @@ pub struct ActorRenderFrame<'a> {
     alpha: f32,
     remaining_ops: usize,
     sampled_layers: HashMap<u64, Option<ActorRenderLayers<'a>>>,
+    /// Absent when every actor samples exactly.
+    pacing: Option<schedule::lod::Pacing>,
 }
 
 impl<'a> ActorRenderFrame<'a> {
@@ -63,6 +66,7 @@ impl<'a> ActorRenderFrame<'a> {
             },
             remaining_ops: MAX_MOLANG_OPS_PER_RENDER_FRAME,
             sampled_layers: HashMap::new(),
+            pacing: None,
         }
     }
 
@@ -157,6 +161,11 @@ impl<'a> ActorRenderFrame<'a> {
         runtime_id: u64,
         request: layers::Request,
     ) -> Option<&ActorRenderLayers<'a>> {
+        let request = if self.sampled_layers.contains_key(&runtime_id) {
+            request
+        } else {
+            self.pace(runtime_id, request)
+        };
         self.sampled_layers
             .entry(runtime_id)
             .or_insert_with(|| {
@@ -324,6 +333,8 @@ pub(crate) struct FrameSamplingCache {
     compositions: composition::Compositions,
     retained: Option<retained::Sample>,
     visibility: Option<visibility::Plan>,
+    /// Survives ticks, so a held actor still wakes when its state changes.
+    paced: Option<schedule::lod::Paced>,
 }
 
 impl FrameSamplingCache {

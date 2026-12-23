@@ -264,6 +264,7 @@ pub fn prepare_actor_render_frame(
             })
         })
         .map_or(&[][..], |requests| requests.runtime_ids.as_slice());
+    state.animation_lod.frame = state.animation_lod.frame.wrapping_add(1);
     let mut bodies = bodies::sample(
         stream,
         &input,
@@ -273,6 +274,7 @@ pub fn prepare_actor_render_frame(
             coverage,
             camera_subject,
             entity_distance: actor_distance,
+            animation_lod: Some(state.animation_lod),
             poses: &mut state.poses,
             java_poses: &mut state.java_poses,
             native_pose: &mut state.java_hand.native_pose,
@@ -474,6 +476,11 @@ pub fn prepare_actor_render_frame(
         }
         _ => Vec::new(),
     };
+    if let Some(frame) = &bodies.render_frame {
+        let work = frame.animation_work();
+        state.animation_lod.crowd = work.crowd();
+        bevy::log::trace!(?work, "actor animation work");
+    }
     drop(preparation);
     register_geometries(
         &mut params.hand_builder.0,

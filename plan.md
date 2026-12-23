@@ -1102,8 +1102,12 @@ acceptance remains incomplete.
   independent random streams, string ownership and write tracking. Full rendered and hardware
   qualification of animation publication remains open. Ordinary remote players can reuse
   animation layers for part of a tick based on camera distance, including while the camera
-  moves unless their scripts read it. Placement still interpolates every frame. The visual
-  cadence in crowded lobbies remains unverified.
+  moves unless their scripts read it. Placement still interpolates every frame.
+  [Three animation tiers](crates/actor-animation/src/render_frame/schedule/lod.rs) sample
+  distant and crowded remote players and mobs every second or fifth frame. Skipped frames draw
+  the tick's last sample or its completed pose pair, and state changes sample at once. Fixed
+  ticks still evaluate every animated rig, and the optional Java pose path is not paced. The
+  visual cadence and frame time of a live crowded lobby remain unverified.
   Entity, attachable and skin `poly_mesh` share native parsing, inheritance, UV resolution and
   tessellation order. The rig's vertex capacity skips a mesh that would pass it, and no native
   limit was found in parse or compile, so that capacity remains unverified parity work. The quad
