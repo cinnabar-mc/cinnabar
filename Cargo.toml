@@ -68,6 +68,7 @@ members = [
     "crates/render-api",
     "crates/cosmetics",
     "crates/test-alloc",
+    "crates/test-instructions",
     "crates/test-time",
     "crates/render-model",
     "crates/render-scene",
@@ -295,6 +296,18 @@ inherits = "release"
 codegen-units = 16
 lto = false
 incremental = true
+debug = false
+
+# `devtool instruction-budgets`: release code generation for the counted hot paths. LTO stays off
+# because CI's cache drops linked binaries, so thin LTO would redo its codegen on every run.
+# Callgrind needs symbols to find the counted region and line tables to attribute a change.
+[profile.perf]
+inherits = "release"
+lto = false
+split-debuginfo = "off"
+strip = "none"
+
+[profile.perf.package."*"]
 debug = false
 
 [workspace.lints.clippy]

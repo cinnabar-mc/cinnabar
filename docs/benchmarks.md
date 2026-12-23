@@ -1,3 +1,89 @@
+# Performance CI
+
+| Tier | Runs | Checks | Blocks |
+| --- | --- | --- | --- |
+| 1. Performance budgets | Pull requests that affect a budgeted crate, and full runs on `main` | Instructions and work counters of hot paths, under Callgrind | Report-only until the rollout below ends |
+| 2. Paired CPU benchmarks | Planned: nightly on a quiet host | Wall time of alternating base and head builds, for the cache, SIMD, lock and parallel costs that instruction counts miss | Never; it alerts |
+| 3. Hardware replays | By hand with the [headless benchmarks](#headless-chunk-benchmarks) and renderer runs below; a nightly GPU replay is planned | Frame time, p99 and hitches | Releases |
+
+Wall-clock time never gates a pull request: shared runners vary too much.
+
+## Performance budgets
+
+A test whose name starts with `instruction_budget_` warms its scenario, then wraps the steady work
+in `test_instructions::count`. It can also report exact work, such as allocations or HUD builds,
+with `test_instructions::record`. CI's `Performance budgets` job builds only the budgeted crates in
+the release-like `perf` profile, measures the pull request and its merge base on the same runner,
+and applies these limits:
+
+- Instructions may not grow more than 1% over the merge base.
+- Instructions may not grow more than 3% over the recorded budget, which bounds drift across merges.
+  A pull request at or below its merge base passes even when that base is already over; full runs,
+  which have no merge base, still fail.
+- Work counters may not grow at all, over the merge base or over the recorded limit.
+- Improvements pass and show as `IMPROVED`.
+- A test without a budget, a budget without a test, and a crate that uses `test-instructions`
+  without a budget file all fail.
+
+A test noisier than 1% can set a larger `tolerance_percent`. The job writes its table to the run
+summary and uploads `perf-budgets`: `counts.json` and one Callgrind profile and log per test.
+`callgrind_annotate <test>.callgrind` attributes a change to functions. Counts track work, not wall
+time, so frame-time claims still need the hardware runs.
+
+```sh
+cargo run -p devtool --locked -- instruction-budgets                          # measure and check
+cargo run -p devtool --locked -- instruction-budgets --packages-with-budgets  # the crates it builds
+```
+
+Measuring needs x86-64 Linux, Valgrind and cargo-nextest. `--cargo-profile` selects another
+profile, which then checks only work counters. `--fail-on never` only reports.
+
+### Add a budget
+
+1. Add an `instruction_budget_*` test beside the code it protects, with `test-instructions` as a
+   dev-dependency. Keep the counted work deterministic, well under a second natively, and on the
+   test thread: make it the only Rayon worker when the path uses Rayon. Assert the behavior too.
+2. Add the test to `tools/devtool/instruction-budgets/<package>.json`, creating the file for a new
+   crate. The key is nextest's binary id, a space and the test's full name. A `null` count is
+   pending: it passes until CI's first count is recorded.
+
+   ```json
+   {
+     "meshing::it instruction_budgets::instruction_budget_example": {
+       "instructions": null,
+       "counters": { "allocations": 0 }
+     }
+   }
+   ```
+
+3. Record the first count from the job's artifact. This works on any machine:
+
+   ```sh
+   gh run download <run> --name perf-budgets --dir perf-budgets
+   cargo run -p devtool --locked -- instruction-budgets --record --counts perf-budgets/counts.json
+   ```
+
+### Change a budget
+
+`--record` fills pending budgets and `--ratchet` lowers budgets that the counts beat by more than
+the test's tolerance. Both accept only CI's counts and never raise a limit. `perf-ratchet.yml` runs
+both weekly against `main` and opens a pull request.
+
+To accept an intended increase, add this line to the pull request description and rerun the job:
+
+```text
+perf-accepted: <reason>
+```
+
+It waives the merge-base limits of instructions and work counters only. If a count also passes the
+3% ceiling, or a work counter its recorded limit, raise that number by hand in the crate's budget
+file, so a reviewer sees it.
+
+### Rollout
+
+The job is report-only. It joins `ci-ok` once CI has recorded every budget in the `perf` profile and
+two weeks of runs show fewer than 1% false failures.
+
 # Headless chunk benchmarks
 
 Criterion covers palette/column decode, full light solves, cube meshing, biome records,

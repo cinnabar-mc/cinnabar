@@ -141,6 +141,7 @@ jobs:
       macos: ${{ steps.affected.outputs.macos }}
       windows: ${{ steps.affected.outputs.windows }}
       names: ${{ steps.affected.outputs.names }}
+      perf: ${{ steps.affected.outputs.perf }}
       tests: ${{ steps.affected.outputs.tests }}
       macos_tests: ${{ steps.affected.outputs.macos_tests }}
       windows_tests: ${{ steps.affected.outputs.windows_tests }}
@@ -365,6 +366,95 @@ jobs:
           cargo-messages: >-
             ${{ steps.build-tests.outcome == 'success' && steps.lint.outcome == 'success'
             && format('{0}/cargo-units.jsonl', runner.temp) || '' }}
+
+  # Checks instruction and work-counter budgets of the hot paths a change affects, building only
+  # the budgeted crates in the `perf` profile. Report-only: `ci-ok` leaves it out until every budget
+  # is recorded and two weeks of runs show under 1% false failures. Promoting it means removing
+  # `continue-on-error` and adding the job to `ci-ok`.
+  perf-budgets:
+    permissions:
+      contents: read
+      actions: write
+      pull-requests: read
+    name: Performance budgets
+    needs: [changes, preflight]
+    if: >-
+      !cancelled() && needs.changes.result == 'success'
+      && needs.changes.outputs.run == 'true' && needs.changes.outputs.runtime == 'true'
+      && (needs.changes.outputs.full == 'true'
+        || (needs.preflight.result == 'success' && needs.preflight.outputs.perf == 'true'))
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    # Full runs may start without a cache; on main they save the one pull requests restore.
+    timeout-minutes: ${{ needs.changes.outputs.full == 'true' && 90 || 25 }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # The merge commit's first parent is the base it is compared against.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+      - uses: dtolnay/rust-toolchain@1.99.0
+      - name: Restore Rust build cache
+        id: rust-cache
+        uses: ./.github/actions/build-cache
+        with:
+          lane: perf-ci
+          cargo-outputs: perf
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - name: Install Valgrind and Linux desktop development libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes valgrind libwayland-dev libxkbcommon-dev libasound2-dev libudev-dev
+      - name: Build the budget runner
+        run: |
+          cargo build -p devtool --locked
+          cp target/debug/devtool "$RUNNER_TEMP/devtool"
+      # The same runner and tools count both sides. Without base counts, only the committed
+      # budgets apply, so a base that fails to build cannot block the change.
+      - name: Measure the merge base
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 10
+        run: |
+          git checkout --quiet --detach HEAD^1
+          env -u GITHUB_STEP_SUMMARY "$RUNNER_TEMP/devtool" instruction-budgets \
+            --fail-on never --out "$RUNNER_TEMP/perf-base"
+      # Reads the description now, so a rerun sees a `perf-accepted:` line added after the push.
+      - name: Check performance budgets
+        id: budgets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PULL_REQUEST: ${{ github.event.pull_request.number }}
+        run: |
+          git checkout --quiet --detach "$GITHUB_SHA"
+          args=(--out "$RUNNER_TEMP/perf-budgets")
+          if [ -f "$RUNNER_TEMP/perf-base/counts.json" ]; then
+            args+=(--base-counts "$RUNNER_TEMP/perf-base/counts.json")
+          fi
+          if [ -n "$PULL_REQUEST" ]; then
+            gh api "repos/$REPO/pulls/$PULL_REQUEST" --jq '.body // ""' > "$RUNNER_TEMP/description.md"
+            args+=(--accepted-in "$RUNNER_TEMP/description.md")
+          fi
+          "$RUNNER_TEMP/devtool" instruction-budgets "${args[@]}"
+      - name: Upload counts and Callgrind profiles
+        if: ${{ !cancelled() && steps.budgets.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: perf-budgets
+          path: ${{ runner.temp }}/perf-budgets
+          if-no-files-found: warn
+      - name: Save Rust build cache
+        if: ${{ !cancelled() && steps.budgets.outcome != 'skipped' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+        continue-on-error: true
+        uses: ./.github/actions/build-cache
+        with:
+          phase: save
+          lane: perf-ci
+          key: ${{ steps.rust-cache.outputs.key }}
+          bucket: ${{ steps.rust-cache.outputs.bucket }}
+          paths: ${{ steps.rust-cache.outputs.paths }}
 
   go:
     permissions:

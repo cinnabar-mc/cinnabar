@@ -48,7 +48,8 @@ gate rejects missing and stale declarations. A Windows or macOS job runs when a 
 crate declares that platform, a shader or workflow changes, or every test runs. It tests
 the affected crates that declare the platform, with only the client's library tests. Full
 runs catch platform-only breakage reached through another crate's API. Packaging,
-physics-bootstrap, and PowerShell-harness jobs run when their inputs change.
+physics-bootstrap, and PowerShell-harness jobs run when their inputs change. The report-only
+[performance budgets](../benchmarks.md#performance-budgets) job runs when a budgeted crate is affected.
 
 The full three-platform matrix runs on `main` every six hours and can be requested
 with `gh workflow run ci.yml --ref <branch>`. `ci-cache.yml` checks
