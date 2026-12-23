@@ -13,11 +13,13 @@ CINNABAR_USER_ROOT="$root" CINNABAR_DEVELOPER_CONTROL="$root/control.json" \
 ```
 
 Use the developer-control client with the published endpoint. Each process owns
-its user directory and accepts one offline loopback fixture at a time. Connect
-with a numeric loopback address and port. Wait for `state` to report
+its user directory and joins one offline loopback fixture at a time. The first
+join starts one `bedrock-core`, which every later join and transfer reuses; it is
+replaced only if it stops answering. It inherits `GOMAXPROCS` and `GOMEMLIMIT`.
+Connect with a numeric loopback address and port. Wait for `state` to report
 `in_world`, a positive `tick` and a server position before sending input.
 
-The client runs overworld terrain and movement simulation, accepts look and
+The client runs terrain and movement simulation in any dimension, accepts look and
 movement bindings, sends chat, selects hotbar slots and supports personal
 inventory open, click and close. The inventory snapshot reports a zero-based
 `selected_hotbar_slot`. State separates the last authoritative `server_position`
@@ -32,17 +34,27 @@ arrived are solid barriers and solid actors collide. Block IDs outside the pinne
 registry and the server's custom blocks become air. A latency probe is answered
 only after every earlier movement input is queued.
 
+A dimension change drops the old terrain and freezes the player until the server
+acknowledges it and the columns around the destination arrive; `state` reports
+`dimension` and `dimension_transfer`. Death withholds input and requests a respawn
+at once, since there is no death screen; `respawn_input_held` stays true until the
+server's spawn is accepted. A server transfer starts a new session on the same
+core, with `in_world` false until it loads. A target off this machine, or more
+redirects than the graphical client follows, ends the session with an error. These
+checks cover transfers received after login; the Go core follows earlier ones itself.
+
 A nonzero pack count reports admission only. There is no audio, window, camera,
-screenshot or recording output. Unsupported commands fail. A transfer, respawn
-or dimension change ends the session with an error. A terrain column has five
-seconds from its first accepted request to complete, including retries.
+screenshot or recording output. Unsupported commands fail. A terrain column has
+five seconds of session time from its first accepted request to complete,
+including retries.
 Replacement requests wait for earlier replies to drain. Missing replies fail
 the session.
 
-Disconnect before reuse. The session, core process, input and world are dropped.
+Disconnect before reuse. The session, input and world are dropped; the core stays.
 Check for `session_active=false`, `in_world=false`, `driven=false` and no
 server position. A new session can reuse the registry and downloaded pack
-archives. Send `quit` to stop the process.
+archives. Send `quit` to stop the process and its core. A core that has not exited
+two seconds after its input closes is killed.
 
 ## Reconnect check and timing
 
@@ -57,7 +69,7 @@ CINNABAR_HEADLESS_RECONNECTS=100 cargo test --locked --profile play \
   -p cinnabar-headless --test loopback -- --nocapture
 ```
 
-The cold measurement includes process startup. Each warm session reconnects,
+The cold measurement includes both processes starting. Each warm session reconnects,
 waits for the first physics tick, holds forward for at least six ticks, and
 disconnects with input still held. The test checks the idle snapshot and input
 state on rejoin. The default is one reconnect.

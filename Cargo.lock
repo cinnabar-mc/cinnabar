@@ -2420,6 +2420,7 @@ dependencies = [
  "simulation-clock",
  "tempfile",
  "test-time",
+ "tokio",
  "world",
 ]
 

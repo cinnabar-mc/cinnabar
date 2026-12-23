@@ -1,13 +1,15 @@
 //! Searching withholds input; each ready control completes its own handshake.
 
+use crate::{
+    item_use::ItemUseRuntime,
+    movement::{LocalPhysicsController, MovementTicker},
+};
 use client_world::CommittedControlEvent;
 use protocol::Packet;
 
-use client_interaction::movement::{LocalPhysicsController, MovementTicker};
-use client_session::PacketSendError;
-
+/// Holds the local player's input from death until the server hears it has respawned.
 #[derive(Debug, Default)]
-pub(crate) struct RespawnLifecycle {
+pub struct RespawnLifecycle {
     session: Option<u64>,
     last_sequence: Option<u64>,
     pending_control_sequence: Option<u64>,
@@ -16,7 +18,8 @@ pub(crate) struct RespawnLifecycle {
 }
 
 impl RespawnLifecycle {
-    pub(crate) fn synchronize_session(&mut self, session: Option<u64>) {
+    /// Drops a respawn that belongs to any session but `session`.
+    pub fn synchronize_session(&mut self, session: Option<u64>) {
         if self.session != session {
             *self = Self {
                 session,
@@ -26,12 +29,14 @@ impl RespawnLifecycle {
     }
 
     /// Whether a committed death or searching respawn still waits for its ready phase.
-    pub(crate) const fn awaiting_respawn(&self) -> bool {
+    #[must_use]
+    pub const fn awaiting_respawn(&self) -> bool {
         self.searching
     }
 
     /// Input remains withheld until the native completion precedes it in the queue.
-    pub(crate) fn input_held(&self) -> bool {
+    #[must_use]
+    pub fn input_held(&self) -> bool {
         self.searching
             || self.completion_actor.is_some()
             || self
@@ -40,7 +45,7 @@ impl RespawnLifecycle {
     }
 
     /// Withholds fresh gameplay while committed death or respawn phases await older controls.
-    pub(super) fn retain_committed_input_hold(&mut self, controls: &[CommittedControlEvent]) {
+    pub fn retain_committed_input_hold(&mut self, controls: &[CommittedControlEvent]) {
         for control in controls {
             let sequence = match control {
                 CommittedControlEvent::LocalDeath { sequence } => sequence,
@@ -56,15 +61,16 @@ impl RespawnLifecycle {
         }
     }
 
-    /// Applies ordered death and respawn readiness before spatial reconciliation.
-    pub(super) fn consume_nonspatial_phase(
+    /// Applies ordered death and respawn readiness before spatial reconciliation, returning
+    /// whether the control needs none.
+    pub fn consume_nonspatial_phase(
         &mut self,
         session: u64,
         control: &CommittedControlEvent,
         local_actor: u64,
         movement: &mut MovementTicker,
         physics: &mut LocalPhysicsController,
-        item_use: Option<&mut client_interaction::item_use::ItemUseRuntime>,
+        item_use: Option<&mut ItemUseRuntime>,
     ) -> bool {
         let (sequence, respawn) = match control {
             CommittedControlEvent::LocalDeath { sequence } => (sequence, None),
@@ -81,7 +87,7 @@ impl RespawnLifecycle {
         if respawn.is_none_or(|respawn| respawn.searching_for_spawn()) {
             self.begin_search(movement, physics, item_use);
             if let Some(respawn) = respawn {
-                super::control_apply::log_respawn(*respawn);
+                log_respawn(*respawn);
             }
             return true;
         }
@@ -101,7 +107,7 @@ impl RespawnLifecycle {
         &mut self,
         movement: &mut MovementTicker,
         physics: &mut LocalPhysicsController,
-        item_use: Option<&mut client_interaction::item_use::ItemUseRuntime>,
+        item_use: Option<&mut ItemUseRuntime>,
     ) {
         if !self.searching {
             movement.begin_respawn_search(physics);
@@ -113,10 +119,11 @@ impl RespawnLifecycle {
         self.completion_actor = None;
     }
 
-    pub(crate) fn queue_completion(
+    /// Sends the completion a ready control owes; a refused packet leaves it owed.
+    pub fn queue_completion<E>(
         &mut self,
-        mut send: impl FnMut(Packet) -> Result<(), PacketSendError>,
-    ) -> Result<(), PacketSendError> {
+        send: impl FnOnce(Packet) -> Result<(), E>,
+    ) -> Result<(), E> {
         if let Some(actor) = self.completion_actor {
             send(protocol::respawn_ready_packet(actor))?;
             self.completion_actor = None;
@@ -125,6 +132,15 @@ impl RespawnLifecycle {
     }
 }
 
+/// Records a committed respawn phase as it takes effect.
+pub fn log_respawn(respawn: protocol::RespawnEvent) {
+    tracing::info!(
+        state = respawn.state,
+        runtime_entity_id = respawn.runtime_entity_id,
+        position = ?respawn.position,
+        "applying committed Respawn"
+    );
+}
+
 #[cfg(test)]
-#[path = "respawn_tests.rs"]
 mod tests;

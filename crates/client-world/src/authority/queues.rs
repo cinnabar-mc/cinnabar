@@ -42,9 +42,29 @@ impl WorldAuthority {
     }
 
     /// Retires an unknown initial death before its delayed health snapshot arrives.
-    pub fn commit_local_respawn_ready(&mut self, sequence: u64) {
+    pub(super) fn commit_local_respawn_ready(&mut self, sequence: u64) {
         self.local_player_dead.get_or_insert(true);
         self.push_committed_ui(CommittedUiEvent::LocalRespawnReady { sequence });
+    }
+
+    /// Queues one respawn phase; only a ready one moves the player.
+    pub fn commit_respawn(
+        &mut self,
+        sequence: u64,
+        respawn: RespawnEvent,
+    ) -> ResolvedServerPosition {
+        let resolved = if respawn.ready_to_spawn() {
+            self.commit_local_respawn_ready(sequence);
+            self.resolve_position(sequence, respawn.position)
+        } else {
+            self.resolved_server_position()
+        };
+        self.push_committed_control(CommittedControlEvent::Respawn {
+            sequence,
+            respawn,
+            resolved,
+        });
+        resolved
     }
 
     /// Counts consumer deltas that retain world admission credit.

@@ -4,6 +4,7 @@ mod block_cracks;
 mod block_entity_visuals;
 #[cfg(any(target_arch = "wasm32", test))]
 pub mod browser_jobs;
+mod dimension_handshake;
 pub mod game_mode_capabilities;
 pub mod ingestion;
 mod item;
@@ -12,6 +13,7 @@ pub mod server_position;
 pub mod ui_read;
 
 pub use block_cracks::{ActiveBlockCrack, BlockCrackSnapshot, BlockCrackStatus};
+pub use dimension_handshake::DimensionTransfer;
 
 pub use local_player_facts::{LocalPlayerFacts, LocalPlayerStat};
 

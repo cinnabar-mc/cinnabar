@@ -6,6 +6,8 @@ use protocol::{
 };
 use sim::CollisionWorld;
 
+mod transitions;
+
 /// A session at the origin of an empty overworld with no terrain.
 pub(crate) fn fixture() -> Result<Terrain> {
     let network = NetworkHandle::disconnected();
@@ -17,7 +19,7 @@ pub(crate) fn fixture() -> Result<Terrain> {
         auto_fly: false,
         collision_registry_complete: true,
     };
-    let motion = Motion::new(&network, start, [0.; 2])?;
+    let motion = Motion::new(&network, start, [0.; 2], 0)?;
     Terrain::new(
         protocol::WorldBootstrap {
             local_player_unique_id: 1,
@@ -50,10 +52,11 @@ fn column() -> LevelChunkEvent {
     }
 }
 
-/// Loads one column that the server reported as entirely air.
+/// Loads one column of the current dimension that the server reported as entirely air.
 fn load_air_column(terrain: &mut Terrain, x: i32, z: i32) -> Result<()> {
     terrain.column(
         &LevelChunkEvent {
+            dimension: terrain.authority.current_dimension(),
             x,
             z,
             mode: LevelChunkMode::LimitedRequests { highest: 0 },
@@ -360,7 +363,7 @@ fn an_unanswered_section_fails_the_fixture() -> Result<()> {
     let mut terrain = fixture()?;
     terrain.column(&column(), &[])?;
     terrain.dispatch(|_| Ok(()))?;
-    terrain.replies.values_mut().next().unwrap().deadline = Instant::now();
+    terrain.elapsed += REPLY_TIMEOUT;
     assert!(terrain.dispatch(|_| Ok(())).is_err());
     Ok(())
 }

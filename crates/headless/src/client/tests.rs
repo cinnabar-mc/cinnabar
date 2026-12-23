@@ -1,0 +1,92 @@
+use super::*;
+use crate::core_process::tests::{LEAVING, requests, stand_in};
+use client_session::{NetworkControlEvent, NetworkHandle};
+
+/// A session in a loaded world that the server has just sent to `host`.
+fn transferring_to(host: &str) -> Result<Session> {
+    let (network, controls) = NetworkHandle::stub_with_control_sender();
+    controls
+        .try_send(NetworkControlEvent::Transferred {
+            target: SessionTransferTarget {
+                host: host.to_owned(),
+                port: 19134,
+            },
+            decode_error_count: 0,
+        })
+        .unwrap();
+    Ok(Session::fixture(network, terrain::tests::fixture()?))
+}
+
+fn connect(address: &str) -> Command {
+    Command::Connect {
+        address: address.to_owned(),
+        auth_cache: None,
+    }
+}
+
+#[test]
+fn reconnecting_keeps_the_core_and_drops_the_session() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut client = Client::new(root.path().to_owned(), stand_in)?;
+    let mut cores = Vec::new();
+    for address in ["127.0.0.1:19132", "127.0.0.1:19133"] {
+        client.command(connect(address))?;
+        assert_eq!(client.command(Command::State)?["session_active"], true);
+        cores.push(client.core.id());
+        client.command(Command::Disconnect)?;
+        assert_eq!(client.command(Command::State)?["session_active"], false);
+    }
+    assert!(cores[0].is_some());
+    assert_eq!(cores[0], cores[1]);
+    assert_eq!(client.generation(), 2);
+    Ok(())
+}
+
+/// A followed transfer keeps the process but nothing the old server sent.
+#[test]
+fn a_server_transfer_starts_a_clean_session_on_the_same_core() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut client = Client::new(root.path().to_owned(), stand_in)?;
+    client.command(connect("127.0.0.1:19132"))?;
+    let core = client.core.id();
+    client.session = Some(transferring_to("localhost")?);
+    assert!(client.command(Command::State)?["ignored_events"].is_object());
+
+    client.advance();
+    let state = client.command(Command::State)?;
+    assert_eq!(state["session_active"], true);
+    assert_eq!(state["in_world"], false);
+    assert!(state["ignored_events"].is_null());
+    assert_eq!(client.generation(), 2);
+    assert_eq!(client.core.id(), core);
+    assert_eq!(
+        requests(client.core.core_mut()),
+        ["127.0.0.1:19132", LEAVING, "127.0.0.1:19134"]
+    );
+    Ok(())
+}
+
+/// Neither a server elsewhere nor a transfer loop may be followed.
+#[test]
+fn refused_transfers_end_the_session_without_a_join() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    for (host, transfers_left, reason) in [
+        ("192.0.2.1", MAX_TRANSFER_CHAIN_HOPS, "local fixtures only"),
+        (
+            "fixture.example",
+            MAX_TRANSFER_CHAIN_HOPS,
+            "local fixtures only",
+        ),
+        ("[::1]", 0, "server transfer limit reached"),
+    ] {
+        let mut client = Client::new(root.path().to_owned(), stand_in)?;
+        client.transfers_left = transfers_left;
+        client.session = Some(transferring_to(host)?);
+        client.advance();
+        let error = client.command(Command::State).unwrap_err().to_string();
+        assert!(error.contains(reason), "{host}: {error}");
+        assert!(client.session().is_none());
+        assert_eq!(client.core.id(), None);
+    }
+    Ok(())
+}

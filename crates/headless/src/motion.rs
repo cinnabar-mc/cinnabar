@@ -3,9 +3,9 @@ use anyhow::{Result, ensure};
 use client_session::{NetworkHandle, PacketSendError};
 use gameplay::movement::{
     LocalMovementEffectTimeline, LocalMovementSpeedAuthority, LocalPhysicsController,
-    LocomotionState, MovementSendError, MovementTicker, PhysicsAuthorityGate, PhysicsFrameInput,
-    PhysicsTickEvidenceContext, bootstrap::StartGamePhysics, flush_player_auth_inputs_guarded,
-    send_movement_prediction_sync_for_actor,
+    LocomotionState, MovementSendError, MovementTicker, PhysicsAuthorityGate, PhysicsFrameHold,
+    PhysicsFrameInput, PhysicsTickEvidenceContext, bootstrap::StartGamePhysics,
+    flush_player_auth_inputs_guarded, send_movement_prediction_sync_for_actor,
 };
 use semantic_input::Action;
 use simulation_clock::TICK_DURATION;
@@ -29,13 +29,14 @@ impl Motion {
         net: &NetworkHandle<usize>,
         start: StartGamePhysics,
         rotation: [f32; 2],
+        dimension: i32,
     ) -> Result<Self> {
         let mut ticker = MovementTicker::with_epoch_publisher(net.physics_epoch_publisher());
         let mut physics = LocalPhysicsController::default();
         let mut effects = LocalMovementEffectTimeline::default();
         effects.begin_session(start.session_generation);
         let mut speed = LocalMovementSpeedAuthority::default();
-        speed.begin_session(start.session_generation, 0);
+        speed.begin_session(start.session_generation, dimension);
         start
             .apply(
                 PhysicsAuthorityGate::ProductionEnabled,
@@ -60,6 +61,8 @@ impl Motion {
         &mut self,
         control: client_world::CommittedControlEvent,
         world: &sim::PaletteWorld<'_>,
+        dimension: i32,
+        dimension_transfer_active: bool,
     ) {
         use client_world::CommittedControlEvent;
         match control {
@@ -80,24 +83,27 @@ impl Motion {
             physics: &mut self.physics,
             effects: &mut self.effects,
             speed: &mut self.speed,
-            dimension: 0,
-            dimension_transfer_active: false,
+            dimension,
+            dimension_transfer_active,
         }
         .apply(control, world, |_| {});
     }
 
+    /// Runs and sends one movement tick; `hold` freezes the player instead of simulating.
     pub fn step(
         &mut self,
         world: &sim::PaletteWorld<'_>,
         authority: &client_world::WorldAuthority,
         net: &NetworkHandle<usize>,
+        hold: Option<PhysicsFrameHold>,
     ) -> Result<()> {
+        let dimension = authority.current_dimension();
         ensure!(
             self.ticker.physics_is_authorized(),
             "lost physics authority"
         );
         if !self.ticker.can_advance_physics_frame() {
-            return self.flush(net);
+            return self.flush(net, dimension);
         }
         let actions = self.controls.frame(&mut self.rotation)?;
         let [pitch, yaw] = self.rotation;
@@ -137,7 +143,7 @@ impl Motion {
                 ..Default::default()
             },
             item_use_modifier: None,
-            hold: None,
+            hold,
         };
         ensure!(
             self.locomotion.advance(
@@ -150,7 +156,7 @@ impl Motion {
             ),
             "lost physics authority"
         );
-        self.flush(net)?;
+        self.flush(net, dimension)?;
         let using_item = self.physics.live_using_item();
         send_movement_prediction_sync_for_actor(
             &mut self.physics,
@@ -162,11 +168,11 @@ impl Motion {
         );
         Ok(())
     }
-    fn flush(&mut self, net: &NetworkHandle<usize>) -> Result<()> {
+    fn flush(&mut self, net: &NetworkHandle<usize>, dimension: i32) -> Result<()> {
         let context = PhysicsTickEvidenceContext {
             fifo_sequence: self.sequence,
             pose_generation: self.ticker.session_generation(),
-            dimension: 0,
+            dimension,
             perspective: Default::default(),
             camera_blocked: false,
             camera_fallback: false,
@@ -204,7 +210,7 @@ mod tests {
             auto_fly: false,
             collision_registry_complete: true,
         };
-        let mut motion = Motion::new(&NetworkHandle::disconnected(), start, [0.; 2])?;
+        let mut motion = Motion::new(&NetworkHandle::disconnected(), start, [0.; 2], 0)?;
         motion.speed.apply(
             7,
             1,

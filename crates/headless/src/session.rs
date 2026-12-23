@@ -1,38 +1,16 @@
-use crate::{items::Items, motion::Motion, terrain::Terrain};
+use crate::{core_process::Core, items::Items, motion::Motion, terrain::Terrain};
 use anyhow::{Context, Result, bail, ensure};
 use client_session::{
-    NetworkConfig, NetworkControlEvent as Control, NetworkHandle, PreparedSession, WorldIngress,
+    NetworkConfig, NetworkControlEvent as Control, NetworkHandle, PreparedSession,
+    SessionTransferTarget, WorldIngress,
 };
 use developer_control::protocol::Command as Request;
 use gameplay::movement::PhysicsCollisionRegistries;
 use gameplay::movement::bootstrap::StartGamePhysics;
-use protocol::{ClientRandomId, ClientSkin, LoginSettings, WorldEvent};
+use protocol::{ClientRandomId, ClientSkin, HudEvent, LoginSettings, UiEvent, WorldEvent};
 use serde_json::{Value, json};
 use simulation_clock::{TICK_DURATION, identity::SessionGeneration};
-use std::{
-    env,
-    path::Path,
-    process::{Child, Command, Stdio},
-    thread,
-    time::{Duration, Instant},
-};
-
-struct Core(Child);
-
-impl Drop for Core {
-    fn drop(&mut self) {
-        drop(self.0.stdin.take());
-        let until = Instant::now() + Duration::from_millis(500);
-        while Instant::now() < until {
-            if let Ok(Some(_)) = self.0.try_wait() {
-                return;
-            }
-            thread::sleep(Duration::from_millis(5));
-        }
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
+use std::time::Instant;
 
 pub struct Session {
     network: NetworkHandle<usize>,
@@ -42,8 +20,6 @@ pub struct Session {
     identity: protocol::session_wire::SessionIdentity,
     chat_sequence: u64,
     chat: std::collections::VecDeque<String>,
-    _core: Core,
-    _dir: tempfile::TempDir,
 }
 
 impl Drop for Session {
@@ -53,29 +29,10 @@ impl Drop for Session {
 }
 
 impl Session {
-    pub fn start(root: &Path, address: String, generation: u64) -> Result<Self> {
-        let dir = tempfile::tempdir()?;
-        let cache = root.join("data/resource-packs/v1/objects");
-        std::fs::create_dir_all(&cache)?;
-        let mut core = Core(
-            Command::new(env::current_exe()?.with_file_name("bedrock-core"))
-                .arg("-socket-dir")
-                .arg(dir.path())
-                .arg("-upstream")
-                .arg(&address)
-                .arg("-resource-pack-cache-dir")
-                .arg(&cache)
-                .stdin(Stdio::piped())
-                .spawn()?,
-        );
-        let end = Instant::now() + bridge::CORE_START_TIMEOUT;
-        while !bridge::bridge_endpoint_exists(dir.path()) {
-            ensure!(core.0.try_wait()?.is_none(), "core exited before startup");
-            ensure!(Instant::now() < end, "core startup timed out");
-            thread::sleep(Duration::from_millis(5));
-        }
+    /// Joins the server `core` selected for this session, whose address login repeats.
+    pub fn start(core: &Core, address: String, generation: u64) -> Result<Self> {
         let config = NetworkConfig {
-            socket_dir: dir.path().to_owned(),
+            socket_dir: core.socket_dir().to_owned(),
             session_generation: SessionGeneration::new(generation),
             display_name: "Headless".to_owned(),
             client_random_id: ClientRandomId::new(i64::from(std::process::id())).unwrap(),
@@ -92,7 +49,7 @@ impl Session {
             },
             login_settings: LoginSettings {
                 server_address: address,
-                resource_pack_cache_dir: Some(cache),
+                resource_pack_cache_dir: Some(core.pack_cache().to_owned()),
                 ..Default::default()
             },
         };
@@ -122,7 +79,12 @@ impl Session {
             Default::default(),
             None,
         )?;
-        Ok(Self {
+        Ok(Self::new(network))
+    }
+
+    /// A session still waiting for its world.
+    fn new(network: NetworkHandle<usize>) -> Self {
+        Self {
             network,
             terrain: None,
             items: None,
@@ -130,10 +92,17 @@ impl Session {
             chat_sequence: 0,
             chat: Default::default(),
             next: Instant::now(),
-            _core: core,
-            _dir: dir,
-        })
+        }
     }
+
+    /// A session already in `terrain`, over a network the test drives.
+    #[cfg(test)]
+    pub(crate) fn fixture(network: NetworkHandle<usize>, terrain: Terrain) -> Self {
+        let mut session = Self::new(network);
+        session.terrain = Some(terrain);
+        session
+    }
+
     pub fn command(&mut self, command: Request) -> Result<Value> {
         let t = self.terrain.as_mut().context("world is loading")?;
         let items = self.items.as_mut().context("inventory is loading")?;
@@ -208,6 +177,9 @@ impl Session {
                     "tick": t.motion.ticker.sent_physics_packet_count(),
                     "grounded": t.motion.physics.state().is_some_and(|s|s.on_ground),
                     "packs": t.packs,
+                    "dimension": t.authority.current_dimension(),
+                    "dimension_transfer": t.lifecycle.transferring(),
+                    "respawn_input_held": t.lifecycle.input_held(),
                     "ignored_events": ignored
                 })
             }
@@ -219,7 +191,28 @@ impl Session {
             }),
         }
     }
-    pub fn pump(&mut self, physics: &mut PhysicsCollisionRegistries) -> Result<()> {
+    /// Runs due work, returning the target once the server transfers the player elsewhere.
+    pub fn pump(
+        &mut self,
+        physics: &mut PhysicsCollisionRegistries,
+    ) -> Result<Option<SessionTransferTarget>> {
+        if let Some(target) = self.drain_controls(physics)? {
+            return Ok(Some(target));
+        }
+        let played = self.play(physics);
+        // The worker reports why it ended before its closed queue fails a send.
+        if played.is_err()
+            && let Some(target) = self.drain_controls(physics)?
+        {
+            return Ok(Some(target));
+        }
+        played.map(|()| None)
+    }
+
+    fn drain_controls(
+        &mut self,
+        physics: &mut PhysicsCollisionRegistries,
+    ) -> Result<Option<SessionTransferTarget>> {
         let net = &mut self.network;
         while let Ok(event) = net.control_events_mut().try_recv() {
             match event {
@@ -265,6 +258,7 @@ impl Session {
                             collision_registry_complete: physics.is_complete(),
                         },
                         player_rotation,
+                        world.dimension,
                     )?;
                     self.terrain = Some(Terrain::new(
                         world,
@@ -274,6 +268,7 @@ impl Session {
                         registration,
                         &custom_blocks,
                     )?);
+                    // Some servers send terrain only to a player who has finished loading.
                     ensure!(net.finish_loading(), "loading queue full");
                     net.flush_frame();
                     self.next = Instant::now();
@@ -296,7 +291,8 @@ impl Session {
                 Control::ChatPacketSendFailed { message, .. } | Control::Failed { message, .. } => {
                     bail!("{message}")
                 }
-                Control::Transferred { .. } | Control::Stopped { .. } => bail!("session ended"),
+                Control::Transferred { target, .. } => return Ok(Some(target)),
+                Control::Stopped { .. } => bail!("session ended"),
                 _ => {}
             }
         }
@@ -304,13 +300,18 @@ impl Session {
             !net.control_events_mut().is_closed(),
             "network worker stopped"
         );
+        Ok(None)
+    }
+
+    fn play(&mut self, physics: &PhysicsCollisionRegistries) -> Result<()> {
+        let net = &mut self.network;
         let Some(t) = &mut self.terrain else {
             return Ok(());
         };
         let items = self.items.as_mut().context("missing inventory")?;
         let session = &mut items.session;
         let mut budget = 256;
-        while t.answer_latency_probe(net)? && budget > 0 {
+        while t.answer_latency_probe(net)? && t.lifecycle.complete_respawn(net)? && budget > 0 {
             budget -= 1;
             let Ok(ingress) = net.world_events_mut().try_recv() else {
                 break;
@@ -357,12 +358,15 @@ impl Session {
                                 self.chat.push_back(text.chars().take(1024).collect());
                             };
                             match event {
-                                protocol::UiEvent::Text(text) => append(&text.message),
-                                protocol::UiEvent::RawText(raw) => append(&raw.text.message),
-                                protocol::UiEvent::CommandOutput(output) => {
+                                UiEvent::Text(text) => append(&text.message),
+                                UiEvent::RawText(raw) => append(&raw.text.message),
+                                UiEvent::CommandOutput(output) => {
                                     for msg in output.messages.iter() {
                                         append(&msg.message_id);
                                     }
+                                }
+                                event @ UiEvent::Hud(HudEvent::Health { .. }) => {
+                                    t.apply(WorldEvent::Ui(event), physics)?;
                                 }
                                 event => t.ignore(&event),
                             }
@@ -405,22 +409,7 @@ mod state_tests {
         ] {
             terrain.apply(event, &physics)?;
         }
-        let idle = Command::new(env::current_exe()?)
-            .arg("--list")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .spawn()?;
-        let session = Session {
-            network: NetworkHandle::disconnected(),
-            terrain: Some(terrain),
-            next: Instant::now(),
-            items: None,
-            identity: Default::default(),
-            chat_sequence: 0,
-            chat: Default::default(),
-            _core: Core(idle),
-            _dir: tempfile::tempdir()?,
-        };
+        let session = Session::fixture(NetworkHandle::disconnected(), terrain);
         assert_eq!(
             session.state()["ignored_events"],
             json!({"PublisherUpdate": 1, "ServerPolicy": 2})
