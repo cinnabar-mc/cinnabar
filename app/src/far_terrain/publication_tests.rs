@@ -9,6 +9,7 @@ use bevy::{
     mesh::MeshPlugin,
     prelude::{App, MinimalPlugins},
     render::RenderApp,
+    time::TimeUpdateStrategy,
     window::WindowPlugin,
 };
 use chunk_pipeline::WorldMeshChange;
@@ -23,6 +24,9 @@ use render_scene::{
     ChunkUploadBudget, ChunkUploadPriority, ChunkUploadToken,
 };
 use world::{ChunkKey, SubChunkKey};
+
+/// Frames a near/far fade spans on the fixture's fixed clock.
+const FADE_FRAMES: u32 = 2;
 
 /// Publishes current receipt scope before refreshing the read-only draw target.
 fn refresh_target(
@@ -155,6 +159,9 @@ fn publication_app(
         .insert_resource(texture_assets)
         .insert_resource(tints)
         .insert_resource(scene)
+        .insert_resource(TimeUpdateStrategy::ManualDuration(
+            far_terrain::HANDOFF_DURATION / FADE_FRAMES,
+        ))
         .add_plugins(ChunkRenderPlugin::with_budget(budget))
         .add_plugins(FarTerrainRenderPlugin);
     app.finish();
@@ -462,6 +469,15 @@ fn outgoing_draw_switch_is_atomic_through_delayed_and_budget_split_physical_remo
         !far.near.contains(pos),
         "the CPU mask no longer owns draw publication"
     );
+    for _ in 0..FADE_FRAMES {
+        settle_publication_noop_frame(&mut app);
+        let (near, far_drawn) = publication_terrain_draws(&mut app, column);
+        assert_eq!(
+            (near.len(), far_drawn),
+            (3, true),
+            "both drawers stay until the fade ends"
+        );
+    }
 
     for frame in 2..5 {
         allowance.begin_frame(frame, 0, 0, 0, config.maximum_frame_items);
@@ -709,6 +725,14 @@ fn first_delivered_air_masks_cached_terrain_at_either_mesh_radius() {
                 stream.pending_mesh_change_count() == sections
             });
             publish_changes(&mut app, &mut stream);
+            for _ in 0..FADE_FRAMES {
+                settle_publication_noop_frame(&mut app);
+                assert_eq!(
+                    publication_terrain_draws(&mut app, column),
+                    (vec![], true),
+                    "cached terrain fades out over delivered air"
+                );
+            }
             settle_publication_noop_frame(&mut app);
             assert_eq!(
                 publication_terrain_draws(&mut app, column),
