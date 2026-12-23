@@ -71,6 +71,7 @@ members = [
     "crates/test-alloc",
     "crates/test-instructions",
     "crates/test-time",
+    "crates/render-mode",
     "crates/render-model",
     "crates/render-scene",
     "crates/inventory",

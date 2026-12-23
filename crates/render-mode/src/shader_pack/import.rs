@@ -79,7 +79,7 @@ pub(super) fn work_pending(world: &World) -> bool {
 }
 
 /// Adds the drop and picker imports to the render-mode plugin.
-pub(in crate::render_mode) fn configure(app: &mut App) {
+pub(crate) fn configure(app: &mut App) {
     configure_with(app, Arc::new(picker::pick_files));
 }
 
