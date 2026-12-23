@@ -316,3 +316,48 @@ fn a_blocked_slot_without_a_clear_landing_does_not_cause_repeated_hops() {
         previous = frame.feet;
     }
 }
+
+// Above about 158 frames a second the last steps towards the goal are too short to take, and
+// trying them in every direction made a settled follower cost more than a walking one.
+#[test]
+fn a_settled_follower_probes_one_direction_at_high_frame_rates() {
+    let rig = rig();
+    for rate in [60.0, 200.0, 240.0] {
+        let mut follower = Follower::default();
+        let (clips, clears) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
+        let mut step = |owner| {
+            follower
+                .advance(
+                    &rig,
+                    owner,
+                    0.0,
+                    1.0 / rate,
+                    |_, _, _| Some(0.0),
+                    |_, _, delta| {
+                        clips.set(clips.get() + 1);
+                        delta
+                    },
+                    |_, _| {
+                        clears.set(clears.get() + 1);
+                        true
+                    },
+                )
+                .unwrap()
+        };
+        step(Vec3::ZERO);
+        let owner = Vec3::new(0.0, 0.0, 4.0);
+        let mut settled = step(owner);
+        for _ in 0..(rate as usize * 10) {
+            settled = step(owner);
+        }
+        assert!(settled.feet.distance(owner) < 2.5, "{rate} Hz");
+        clips.set(0);
+        clears.set(0);
+        for _ in 0..100 {
+            assert_eq!(step(owner).feet, settled.feet, "{rate} Hz");
+        }
+        // One steering and one falling sweep; the goal, body, heading and result are checked.
+        assert!(clips.get() <= 200, "{} sweeps at {rate} Hz", clips.get());
+        assert!(clears.get() <= 400, "{} checks at {rate} Hz", clears.get());
+    }
+}

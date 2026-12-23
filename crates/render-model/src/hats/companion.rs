@@ -30,6 +30,9 @@ pub use clearance::Clearance;
 mod navigation;
 use navigation::{ARRIVAL, GRAVITY, Hop, placement};
 
+/// Squared length a step must exceed to move the follower, which lets it settle at its goal.
+const MIN_STEP_SQUARED: f32 = 0.0000001;
+
 /// Locomotion state selects authored clips without relying on item or bone names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Gait {
@@ -320,8 +323,12 @@ impl Follower {
                             self.trick = None;
                             break;
                         }
+                        // Every direction requests the same length, so none could move it.
+                        if supported && requested.length_squared() <= MIN_STEP_SQUARED {
+                            break;
+                        }
                         if supported
-                            && movement.length_squared() > 0.0000001
+                            && movement.length_squared() > MIN_STEP_SQUARED
                             && (target - candidate).length_squared()
                                 < (target - feet).length_squared()
                             && clear(candidate, heading)
