@@ -298,7 +298,7 @@ fn fragmented_arena_admits_fitting_uploads_beyond_a_repeatedly_failing_prefix() 
         blocked.origin = chunk_origin(blocked.key);
         app.world_mut().spawn(blocked.clone());
     }
-    for _ in 0..GPU_UPDATE_OVERDUE_FRAMES {
+    for _ in 0..2 {
         app.world_mut().run_system_once(prepare_gpu_chunks).unwrap();
         assert_eq!(
             app.world().resource::<ChunkGpuUploadStats>().chunk_updates,

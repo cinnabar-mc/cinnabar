@@ -7,6 +7,7 @@ mod priority;
 mod residents;
 
 pub(in crate::chunk) use free_ranges::FreeRanges;
+pub(in crate::chunk) use priority::UploadView;
 pub(in crate::chunk) use residents::ResidentAllocations;
 
 /// Storage retained before the first chunk and after an idle arena is released.
@@ -239,9 +240,8 @@ impl GpuUpdateCandidate {
 }
 
 pub(in crate::chunk) const MAX_GPU_UPDATE_FAIRNESS_ENTRIES: usize = 65_536;
-pub(in crate::chunk) const GPU_UPDATE_OVERDUE_FRAMES: u32 = 2;
 /// An update waiting this long goes before every nearer one, oldest first, so a backlog that
-/// keeps refilling near the camera still serves it; younger overdue updates go nearest first.
+/// keeps refilling near the camera still serves it; younger updates go in view-rank order.
 pub(in crate::chunk) const GPU_UPDATE_STARVED_FRAMES: u32 = 60;
 
 #[derive(Resource)]
@@ -372,14 +372,14 @@ pub(in crate::chunk) const fn chunk_tint_identity_is_active(
 pub(in crate::chunk) fn plan_gpu_chunk_updates(
     candidates: Vec<GpuUpdateCandidate>,
     allocations: &HashMap<Entity, ArenaAllocation>,
-    camera_position: Vec3,
+    view: impl Into<UploadView>,
     active_tint_identity: ChunkBiomeTintIdentity,
     fairness: &GpuUpdateFairness,
 ) -> Vec<Entity> {
     priority::plan_updates(
         candidates,
         allocations,
-        camera_position,
+        view.into(),
         active_tint_identity,
         fairness,
     )

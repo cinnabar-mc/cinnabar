@@ -515,7 +515,11 @@ acceptance remain incomplete; see the [backend contract](crates/render/src/frame
   preparation waits for worker and result capacity while urgent reserves and independent
   removals retain service. GPU upload preparation also stops admitting after its elapsed
   allowance, allowing one eligible upload to progress and retaining deferred permits and
-  priority order. Matched burst-frame, streaming and join qualification remain open.
+  priority order. The allowance is larger while a loading screen hides the world. Uploads
+  order by distance weighted toward the view, and only updates that waited through the
+  starvation bound pass better-ranked ones. A pack reload that holds geometry no longer
+  counts as GPU pressure, and removal caps recover as fast as geometry caps. Matched
+  burst-frame, streaming and join qualification remain open.
   Eviction skips a second removal for settled air with an
   acknowledged GPU publication; dirty or unfinished sections still publish removals.
   Biome-only heights without section or publication ownership skip withdrawals;
