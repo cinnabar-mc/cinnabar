@@ -9,24 +9,25 @@ mod worlds;
 impl MenuRuntime {
     /// Queues storage measurements; navigation never reads archives on the input thread.
     pub(super) fn refresh_storage(&mut self) {
-        if self.storage_reader.is_none() {
+        if self.preferences.storage_reader.is_none() {
             match StorageReader::new() {
                 Ok(reader) => {
-                    self.storage_reader = Some(reader);
-                    Arc::make_mut(&mut self.storage).expanded =
+                    self.preferences.storage_reader = Some(reader);
+                    Arc::make_mut(&mut self.preferences.storage).expanded =
                         CATEGORIES.map(|category| category == "cache");
                 }
                 Err(error) => {
-                    Arc::make_mut(&mut self.storage).error = Some(error.to_string());
+                    Arc::make_mut(&mut self.preferences.storage).error = Some(error.to_string());
                     self.dialog = Some(MenuDialog::StorageError);
                     return;
                 }
             }
         }
-        let view = Arc::make_mut(&mut self.storage);
+        let view = Arc::make_mut(&mut self.preferences.storage);
         view.loading = true;
         view.error = None;
         if let Err(error) = self
+            .preferences
             .storage_reader
             .as_mut()
             .unwrap()
@@ -34,36 +35,36 @@ impl MenuRuntime {
         {
             view.loading = false;
             view.error = Some(error.to_string());
-            self.storage_reader = None;
+            self.preferences.storage_reader = None;
             self.dialog = Some(MenuDialog::StorageError);
         }
     }
 
     /// Publishes a completed inventory without waiting for metadata or thumbnail reads.
     pub fn poll_storage(&mut self) {
-        if !self.storage.loading {
+        if !self.preferences.storage.loading {
             return;
         }
-        let Some(reader) = &self.storage_reader else {
+        let Some(reader) = &self.preferences.storage_reader else {
             return;
         };
         match reader.poll() {
             Ok(Some(mut view)) => {
-                view.expanded = self.storage.expanded;
-                view.error = self.storage.error.clone().or(view.error);
-                self.storage = Arc::new(view);
+                view.expanded = self.preferences.storage.expanded;
+                view.error = self.preferences.storage.error.clone().or(view.error);
+                self.preferences.storage = Arc::new(view);
             }
             Ok(None) => return,
             Err(error) => {
-                let view = Arc::make_mut(&mut self.storage);
+                let view = Arc::make_mut(&mut self.preferences.storage);
                 view.loading = false;
                 view.error = Some(error.to_string());
-                self.storage_reader = None;
+                self.preferences.storage_reader = None;
             }
         }
-        if self.storage.error.is_some()
+        if self.preferences.storage.error.is_some()
             && self.screen == launcher::menu::MenuScreen::Settings
-            && self.settings.section == SECTION_INDEX
+            && self.preferences.settings.section == SECTION_INDEX
         {
             self.dialog = Some(MenuDialog::StorageError);
         }
@@ -71,7 +72,7 @@ impl MenuRuntime {
 
     /// Handles cache selection and confirms destructive cache operations.
     pub(super) fn activate_storage(&mut self, action: StorageAction) {
-        if self.storage.loading
+        if self.preferences.storage.loading
             && matches!(
                 action,
                 StorageAction::DeletePack(_)
@@ -85,10 +86,10 @@ impl MenuRuntime {
         }
         match action {
             StorageAction::DeletePack(index) => {
-                if index >= self.storage.cached.len() {
+                if index >= self.preferences.storage.cached.len() {
                     return;
                 }
-                let storage = Arc::make_mut(&mut self.storage);
+                let storage = Arc::make_mut(&mut self.preferences.storage);
                 storage.selected = Some(index);
                 storage.selected_world = None;
                 self.activate_storage(StorageAction::RequestDelete);
@@ -99,7 +100,7 @@ impl MenuRuntime {
                 self.focus_field(launcher::menu::MenuField::StorageQuery);
             }
             StorageAction::Toggle(index) => {
-                if let Some(expanded) = Arc::make_mut(&mut self.storage)
+                if let Some(expanded) = Arc::make_mut(&mut self.preferences.storage)
                     .expanded
                     .get_mut(usize::from(index))
                 {
@@ -107,14 +108,14 @@ impl MenuRuntime {
                 }
             }
             StorageAction::SelectWorld(index) => {
-                let view = Arc::make_mut(&mut self.storage);
+                let view = Arc::make_mut(&mut self.preferences.storage);
                 view.selected_world = (view.selected_world != Some(index)
                     && index < view.worlds.len())
                 .then_some(index);
                 view.selected = None;
             }
             StorageAction::Select(index) => {
-                let view = Arc::make_mut(&mut self.storage);
+                let view = Arc::make_mut(&mut self.preferences.storage);
                 view.selected_world = None;
                 view.selected =
                     (view.selected != Some(index) && index < view.cached.len()).then_some(index);
@@ -123,21 +124,24 @@ impl MenuRuntime {
             | StorageAction::RequestDelete
             | StorageAction::RequestScreenshots => {
                 if self.over_world() || self.is_connecting() || self.session.owns_directory {
-                    Arc::make_mut(&mut self.storage).error =
+                    Arc::make_mut(&mut self.preferences.storage).error =
                         Some("Leave the world before clearing downloaded packs.".into());
                     self.dialog = Some(MenuDialog::StorageError);
                     return;
                 }
-                if action == StorageAction::RequestDelete && self.storage.selected_world.is_some() {
+                if action == StorageAction::RequestDelete
+                    && self.preferences.storage.selected_world.is_some()
+                {
                     self.request_storage_world_delete();
                     return;
                 }
                 let (root, paths) = match action {
                     StorageAction::RequestDelete => {
                         let Some(item) = self
+                            .preferences
                             .storage
                             .selected
-                            .and_then(|index| self.storage.cached.get(index))
+                            .and_then(|index| self.preferences.storage.cached.get(index))
                         else {
                             return;
                         };
@@ -148,7 +152,8 @@ impl MenuRuntime {
                     }
                     StorageAction::RequestScreenshots => (
                         self.layout.screenshots_dir(),
-                        self.storage
+                        self.preferences
+                            .storage
                             .screenshots
                             .iter()
                             .map(|item| item.path.clone())
@@ -156,7 +161,8 @@ impl MenuRuntime {
                     ),
                     _ => (
                         self.layout.resource_pack_cache_dir(),
-                        self.storage
+                        self.preferences
+                            .storage
                             .cached
                             .iter()
                             .map(|item| item.path.clone())
@@ -167,20 +173,21 @@ impl MenuRuntime {
                     return;
                 }
                 let summary = if action == StorageAction::RequestDelete {
-                    self.storage
+                    self.preferences
+                        .storage
                         .selected
-                        .and_then(|index| self.storage.cached.get(index))
+                        .and_then(|index| self.preferences.storage.cached.get(index))
                         .map(|item| format!("{} {}\n{}", item.name, item.version, item.pack_id))
                         .unwrap_or_default()
                 } else {
                     format!("All {} downloaded server packs", paths.len())
                 };
-                Arc::make_mut(&mut self.storage).delete_summary = summary;
-                Arc::make_mut(&mut self.storage).pending_delete = Some((root, paths));
-                Arc::make_mut(&mut self.storage).deleting_screenshots =
+                Arc::make_mut(&mut self.preferences.storage).delete_summary = summary;
+                Arc::make_mut(&mut self.preferences.storage).pending_delete = Some((root, paths));
+                Arc::make_mut(&mut self.preferences.storage).deleting_screenshots =
                     action == StorageAction::RequestScreenshots;
                 if action != StorageAction::RequestDelete {
-                    Arc::make_mut(&mut self.storage).selected = None;
+                    Arc::make_mut(&mut self.preferences.storage).selected = None;
                 }
                 self.dialog = Some(MenuDialog::StorageDelete);
             }
@@ -195,16 +202,18 @@ impl MenuRuntime {
                 if self.over_world() || self.is_connecting() || self.session.owns_directory {
                     return;
                 }
-                let Some((root, paths)) = Arc::make_mut(&mut self.storage).pending_delete.take()
+                let Some((root, paths)) = Arc::make_mut(&mut self.preferences.storage)
+                    .pending_delete
+                    .take()
                 else {
                     return;
                 };
                 let result = paths.iter().try_for_each(|path| remove_entry(&root, path));
-                let expanded = self.storage.expanded;
+                let expanded = self.preferences.storage.expanded;
                 self.refresh_storage();
-                Arc::make_mut(&mut self.storage).expanded = expanded;
+                Arc::make_mut(&mut self.preferences.storage).expanded = expanded;
                 if let Err(error) = result {
-                    Arc::make_mut(&mut self.storage).error =
+                    Arc::make_mut(&mut self.preferences.storage).error =
                         Some(format!("Could not delete stored content: {error}"));
                     self.dialog = Some(MenuDialog::StorageError);
                 }

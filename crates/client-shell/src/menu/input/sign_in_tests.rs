@@ -39,7 +39,7 @@ fn sign_in_close_cancels_like_the_button_above_a_hidden_editor() {
             }
             let mut menu = MenuRuntime::new(true, 2, "Offline Player".into());
             menu.screen = MenuScreen::DressingRoom;
-            std::sync::Arc::make_mut(&mut menu.dressing_room).editor = Some(SkinEditor {
+            std::sync::Arc::make_mut(&mut menu.skins.dressing_room).editor = Some(SkinEditor {
                 index: 0,
                 mode: SkinEditorMode::Rename,
                 target: SkinEditorTarget::Skin,
@@ -53,7 +53,7 @@ fn sign_in_close_cancels_like_the_button_above_a_hidden_editor() {
             assert!(menu.dialog.is_none());
             assert!(menu.sign_in_cancelled);
             assert!(!menu.view().sign_in_prompt_open());
-            assert!(menu.dressing_room.editor.is_some());
+            assert!(menu.skins.dressing_room.editor.is_some());
             assert_eq!(
                 menu.accounts.operation.is_some(),
                 adding_account,
@@ -149,7 +149,7 @@ fn device_prompt_actions_precede_a_hidden_skin_editor() {
     use launcher::dressing_room::{SkinEditor, SkinEditorMode, SkinEditorTarget};
     let mut menu = MenuRuntime::new(true, 2, "Offline Player".into());
     menu.screen = MenuScreen::DressingRoom;
-    std::sync::Arc::make_mut(&mut menu.dressing_room).editor = Some(SkinEditor {
+    std::sync::Arc::make_mut(&mut menu.skins.dressing_room).editor = Some(SkinEditor {
         index: 0,
         mode: SkinEditorMode::Rename,
         target: SkinEditorTarget::Skin,
@@ -166,14 +166,14 @@ fn device_prompt_actions_precede_a_hidden_skin_editor() {
     );
     menu.go_back_from_input();
     assert_eq!(menu.current_auth().as_ref(), &AuthState::SignedOut);
-    assert!(menu.dressing_room.editor.is_some());
+    assert!(menu.skins.dressing_room.editor.is_some());
 }
 
 #[test]
 fn device_prompt_releases_pending_binding_capture() {
     let mut menu = MenuRuntime::new(true, 2, "Offline Player".into());
     menu.screen = MenuScreen::Settings;
-    menu.settings.key_remap = Some(0);
+    menu.preferences.settings.key_remap = Some(0);
     menu.apply_control_auth(AuthState::AwaitingCode {
         uri: "https://example.invalid".into(),
         code: "TEST-CODE".into(),
@@ -206,7 +206,7 @@ fn completed_add_account_prompt_keeps_cancel_above_a_hidden_editor() {
     use launcher::dressing_room::{SkinEditor, SkinEditorMode, SkinEditorTarget};
     let mut menu = MenuRuntime::new(true, 2, "Offline Player".into());
     menu.screen = MenuScreen::DressingRoom;
-    std::sync::Arc::make_mut(&mut menu.dressing_room).editor = Some(SkinEditor {
+    std::sync::Arc::make_mut(&mut menu.skins.dressing_room).editor = Some(SkinEditor {
         index: 0,
         mode: SkinEditorMode::Rename,
         target: SkinEditorTarget::Skin,
@@ -219,7 +219,7 @@ fn completed_add_account_prompt_keeps_cancel_above_a_hidden_editor() {
     menu.activate_focused();
     assert!(menu.dialog.is_none());
     assert!(menu.sign_in_cancelled);
-    assert!(menu.dressing_room.editor.is_some());
+    assert!(menu.skins.dressing_room.editor.is_some());
 }
 
 #[test]

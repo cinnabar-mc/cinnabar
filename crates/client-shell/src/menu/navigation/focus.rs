@@ -48,7 +48,7 @@ impl NavigationFocus {
 impl MenuRuntime {
     /// Reads popup ownership from borrowed runtime state without copying catalogs or feeds.
     pub(in crate::menu) fn navigation_popup_open(&self) -> bool {
-        self.input_owner().is_popup() || self.dressing_room.editor.is_some()
+        self.input_owner().is_popup() || self.skins.dressing_room.editor.is_some()
     }
 
     /// Retains base-screen focus without treating modal controls as screen controls.

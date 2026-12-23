@@ -30,7 +30,7 @@ impl MenuRuntime {
             action => action,
         };
         if let Some(index) = self.focus_actions().iter().position(|candidate| {
-            if self.settings.dropdown.is_some() {
+            if self.preferences.settings.dropdown.is_some() {
                 *candidate == action
             } else {
                 same_control(*candidate, action)
@@ -38,8 +38,8 @@ impl MenuRuntime {
         }) {
             self.focused = index;
             self.navigation_focus.record_input(Some(action));
-            self.settings_input.geometry.reset_anchor();
-            self.settings_input.geometry.remember(action);
+            self.preferences.settings_input.geometry.reset_anchor();
+            self.preferences.settings_input.geometry.remember(action);
             self.retain_settings_slider_selection();
         }
     }
@@ -49,7 +49,7 @@ impl MenuRuntime {
         self.field = None;
         self.focus_pointer(MenuAction::SettingsOption(
             index,
-            self.settings_options.get(usize::from(index)),
+            self.preferences.settings_options.get(usize::from(index)),
         ));
     }
 
@@ -67,7 +67,10 @@ impl MenuRuntime {
         }
         self.navigation_focus
             .record_input(Some(actions[self.focused]));
-        self.settings_input.geometry.remember(actions[self.focused]);
+        self.preferences
+            .settings_input
+            .geometry
+            .remember(actions[self.focused]);
         self.retain_settings_slider_selection();
     }
 
@@ -99,8 +102,8 @@ impl MenuRuntime {
         }
         if self.screen == MenuScreen::Settings
             && self.dialog.is_none()
-            && self.settings.dropdown.is_none()
-            && self.settings_input.geometry.native
+            && self.preferences.settings.dropdown.is_none()
+            && self.preferences.settings_input.geometry.native
             && let MenuAction::SettingsScale(_) = action
         {
             self.toggle_gui_scale_slider_selection();
@@ -108,7 +111,7 @@ impl MenuRuntime {
         }
         if self.screen == MenuScreen::Settings
             && self.dialog.is_none()
-            && self.settings.dropdown.is_none()
+            && self.preferences.settings.dropdown.is_none()
             && let MenuAction::SettingsOption(index, _) = action
         {
             match SETTINGS_OPTIONS
@@ -117,8 +120,8 @@ impl MenuRuntime {
             {
                 Some(SettingKind::Slider) => {
                     self.field = None;
-                    self.settings.slider_selected =
-                        (self.settings.slider_selected != Some(index)).then_some(index);
+                    self.preferences.settings.slider_selected =
+                        (self.preferences.settings.slider_selected != Some(index)).then_some(index);
                     return;
                 }
                 Some(SettingKind::Toggle) => {
@@ -139,7 +142,10 @@ impl MenuRuntime {
                     .get(usize::from(index))
                     .is_some_and(|option| matches!(option.kind, SettingKind::Toggle)) =>
             {
-                MenuAction::SettingsOption(index, 1 - self.settings_options.get(usize::from(index)))
+                MenuAction::SettingsOption(
+                    index,
+                    1 - self.preferences.settings_options.get(usize::from(index)),
+                )
             }
             MenuAction::SettingsFullscreen(_) => MenuAction::SettingsFullscreen(!self.fullscreen),
             action => action,
@@ -152,19 +158,19 @@ impl MenuRuntime {
             || self.dialog.is_some()
             || self.sign_in_focus().is_some()
         {
-            self.settings_input.actions.clear();
-            self.settings.slider_selected = None;
-            self.settings_input.geometry = SettingsFocusGeometry::default();
+            self.preferences.settings_input.actions.clear();
+            self.preferences.settings.slider_selected = None;
+            self.preferences.settings_input.geometry = SettingsFocusGeometry::default();
             return;
         }
         let previous = self.focus_actions().get(self.focused).copied();
-        let picker = self.settings.dropdown.is_some();
+        let picker = self.preferences.settings.dropdown.is_some();
         let mut visible = Vec::new();
         for action in actions {
             let action = match action {
                 action if picker => action,
                 MenuAction::SettingsOption(index, choice) => {
-                    let value = self.settings_options.get(usize::from(index));
+                    let value = self.preferences.settings_options.get(usize::from(index));
                     let target = match SETTINGS_OPTIONS
                         .get(usize::from(index))
                         .map(|option| option.kind)
@@ -191,9 +197,9 @@ impl MenuRuntime {
             }
         }
         if visible.is_empty() {
-            self.settings_input.actions.clear();
+            self.preferences.settings_input.actions.clear();
             self.focused = 0;
-            self.settings.slider_selected = None;
+            self.preferences.settings.slider_selected = None;
             return;
         }
         self.focused = previous
@@ -210,7 +216,7 @@ impl MenuRuntime {
                 previous.and_then(|action| self.responsive_settings_focus(action, &visible))
             })
             .unwrap_or(self.focused.min(visible.len() - 1));
-        self.settings_input.actions = visible;
+        self.preferences.settings_input.actions = visible;
         self.retain_settings_slider_selection();
     }
 
@@ -234,11 +240,12 @@ impl MenuRuntime {
         if axis == SettingsFocusAxis::Horizontal
             && self.screen == MenuScreen::Settings
             && self.dialog.is_none()
-            && let Some(index) = self.settings.slider_selected
+            && let Some(index) = self.preferences.settings.slider_selected
             && let Some(option) = SETTINGS_OPTIONS.get(usize::from(index))
         {
-            let value = self.settings_options.get(usize::from(index));
+            let value = self.preferences.settings_options.get(usize::from(index));
             let next = self
+                .preferences
                 .settings_options
                 .offset_value(usize::from(index), direction)
                 .clamp(option.min, option.max);
@@ -252,15 +259,22 @@ impl MenuRuntime {
         }
         if self.screen != MenuScreen::Settings
             || self.dialog.is_some()
-            || !self.settings_input.geometry.native
+            || !self.preferences.settings_input.geometry.native
         {
             self.move_focus(direction);
             return;
         }
-        let Some(current) = self.settings_input.actions.get(self.focused).copied() else {
+        let Some(current) = self
+            .preferences
+            .settings_input
+            .actions
+            .get(self.focused)
+            .copied()
+        else {
             return;
         };
         let Some(next) = self
+            .preferences
             .settings_input
             .geometry
             .directional(current, axis, direction)
@@ -268,6 +282,7 @@ impl MenuRuntime {
             return;
         };
         if let Some(index) = self
+            .preferences
             .settings_input
             .actions
             .iter()
@@ -279,7 +294,7 @@ impl MenuRuntime {
                 None => self.field = None,
             }
             self.navigation_focus.record_input(Some(next));
-            self.settings_input.geometry.remember(next);
+            self.preferences.settings_input.geometry.remember(next);
             self.retain_settings_slider_selection();
         }
     }
@@ -290,8 +305,9 @@ impl MenuRuntime {
         let row = MenuAction::SettingsScale(self.gui_scale_display_offset).settings_slider_row();
         self.field = None;
         let adjustable = self.gui_scale_choices.len() > 1;
-        let selected = self.settings.slider_selected;
-        self.settings.slider_selected = row.filter(|row| adjustable && selected != Some(*row));
+        let selected = self.preferences.settings.slider_selected;
+        self.preferences.settings.slider_selected =
+            row.filter(|row| adjustable && selected != Some(*row));
     }
 
     /// Moves a selected GUI-scale slider one modifier in `direction`, stopping at either end.
@@ -300,7 +316,7 @@ impl MenuRuntime {
         let row = MenuAction::SettingsScale(self.gui_scale_display_offset).settings_slider_row();
         if self.screen != MenuScreen::Settings
             || self.dialog.is_some()
-            || self.settings.slider_selected != row
+            || self.preferences.settings.slider_selected != row
         {
             return false;
         }
@@ -320,21 +336,25 @@ impl MenuRuntime {
     }
 
     pub(super) fn clear_settings_slider_selection(&mut self) -> bool {
-        self.settings.slider_selected.take().is_some()
+        self.preferences.settings.slider_selected.take().is_some()
     }
 
     fn retain_settings_slider_selection(&mut self) {
         let retained = self.screen == MenuScreen::Settings
             && self.dialog.is_none()
-            && self.settings.dropdown.is_none()
-            && self.settings.slider_selected.is_some_and(|selected| {
-                self.focus_actions()
-                    .get(self.focused)
-                    .and_then(|action| action.settings_slider_row())
-                    == Some(selected)
-            });
+            && self.preferences.settings.dropdown.is_none()
+            && self
+                .preferences
+                .settings
+                .slider_selected
+                .is_some_and(|selected| {
+                    self.focus_actions()
+                        .get(self.focused)
+                        .and_then(|action| action.settings_slider_row())
+                        == Some(selected)
+                });
         if !retained {
-            self.settings.slider_selected = None;
+            self.preferences.settings.slider_selected = None;
         }
     }
 
@@ -345,9 +365,10 @@ impl MenuRuntime {
     ) -> Option<usize> {
         let replacement = match previous {
             MenuAction::SettingsOption(index, _) => MenuAction::SettingsDropdown(index),
-            MenuAction::SettingsDropdown(index) => {
-                MenuAction::SettingsOption(index, self.settings_options.get(usize::from(index)))
-            }
+            MenuAction::SettingsDropdown(index) => MenuAction::SettingsOption(
+                index,
+                self.preferences.settings_options.get(usize::from(index)),
+            ),
             _ => return None,
         };
         visible.iter().position(|action| *action == replacement)
@@ -358,11 +379,11 @@ impl MenuRuntime {
         targets: &[SettingsFocusTarget],
         landmarks: &[SettingsFocusLandmark],
     ) {
-        if landmarks.is_empty() && !self.settings_input.geometry.native {
+        if landmarks.is_empty() && !self.preferences.settings_input.geometry.native {
             return;
         }
         let previous = self.focus_actions().get(self.focused).copied();
-        let had_native_focus = self.settings_input.geometry.native;
+        let had_native_focus = self.preferences.settings_input.geometry.native;
         self.refresh_settings_focus(targets.iter().map(|target| target.action));
         if self.screen != MenuScreen::Settings
             || self.dialog.is_some()
@@ -370,16 +391,25 @@ impl MenuRuntime {
         {
             return;
         }
-        self.settings_input.geometry.update(targets, landmarks);
-        let previous_valid = previous
-            .is_some_and(|previous| self.settings_input.geometry.target(previous).is_some());
+        self.preferences
+            .settings_input
+            .geometry
+            .update(targets, landmarks);
+        let previous_valid = previous.is_some_and(|previous| {
+            self.preferences
+                .settings_input
+                .geometry
+                .target(previous)
+                .is_some()
+        });
         let responsive = previous.and_then(|previous| {
-            self.responsive_settings_focus(previous, &self.settings_input.actions)
+            self.responsive_settings_focus(previous, &self.preferences.settings_input.actions)
         });
         if (!had_native_focus || !previous_valid)
             && responsive.is_none()
-            && let Some(entry) = self.settings_input.geometry.entry()
+            && let Some(entry) = self.preferences.settings_input.geometry.entry()
             && let Some(index) = self
+                .preferences
                 .settings_input
                 .actions
                 .iter()
@@ -387,8 +417,14 @@ impl MenuRuntime {
         {
             self.focused = index;
         }
-        if let Some(action) = self.settings_input.actions.get(self.focused).copied() {
-            self.settings_input.geometry.remember(action);
+        if let Some(action) = self
+            .preferences
+            .settings_input
+            .actions
+            .get(self.focused)
+            .copied()
+        {
+            self.preferences.settings_input.geometry.remember(action);
         }
         self.retain_settings_slider_selection();
     }
@@ -425,6 +461,7 @@ impl MenuRuntime {
     fn dialog_focus_actions(&self, dialog: MenuDialog) -> Vec<MenuAction> {
         match dialog {
             MenuDialog::MinecraftImport => self
+                .content
                 .minecraft_import
                 .actions()
                 .into_iter()
@@ -532,7 +569,7 @@ impl MenuRuntime {
                 let mut actions = nav();
                 actions[4] = MenuAction::OpenAccounts;
                 actions.push(MenuAction::Navigate(MenuScreen::DressingRoom));
-                if self.replays.library.available {
+                if self.content.replays.library.available {
                     actions.push(MenuAction::Navigate(MenuScreen::Replays));
                 }
                 actions.extend((0..self.friends.len().min(1)).map(MenuAction::PlayFriend));
@@ -550,7 +587,7 @@ impl MenuRuntime {
                     MenuAction::LocalWorld(LocalWorldAction::OpenTemplates),
                     MenuAction::LocalWorld(LocalWorldAction::Import),
                 ]);
-                for index in 0..self.local_worlds.len() {
+                for index in 0..self.worlds.local_worlds.len() {
                     actions.extend([
                         MenuAction::PlayLocalWorld(index),
                         MenuAction::LocalWorld(LocalWorldAction::Edit(index)),
@@ -668,14 +705,14 @@ impl MenuRuntime {
                 }
                 actions
             }
-            MenuScreen::Settings if self.global_resources.settings.is_some() => {
-                self.settings_input.actions.clone()
+            MenuScreen::Settings if self.content.global_resources.settings.is_some() => {
+                self.preferences.settings_input.actions.clone()
             }
             MenuScreen::Settings
-                if self.settings_input.geometry.native
-                    || !self.settings_input.actions.is_empty() =>
+                if self.preferences.settings_input.geometry.native
+                    || !self.preferences.settings_input.actions.is_empty() =>
             {
-                self.settings_input.actions.clone()
+                self.preferences.settings_input.actions.clone()
             }
             MenuScreen::Settings => {
                 let mut actions = nav();
@@ -714,7 +751,7 @@ impl MenuRuntime {
                 actions
             }
             MenuScreen::Death if !self.death_controls_ready() => Vec::new(),
-            MenuScreen::Death if self.death_presentation.hardcore => {
+            MenuScreen::Death if self.death.death_presentation.hardcore => {
                 vec![MenuAction::DeathExitWorld, MenuAction::Respawn]
             }
             MenuScreen::Death => vec![MenuAction::Respawn, MenuAction::OpenDeathGameMenu],

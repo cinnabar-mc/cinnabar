@@ -143,7 +143,7 @@ pub(super) fn drive(
             {
                 menu.input_mode = MenuInputMode::Touch;
                 menu.set_option(index, value);
-                menu.settings.slider_pointer = presentation
+                menu.preferences.settings.slider_pointer = presentation
                     .settings_slider_drag_fraction(index, point)
                     .map(|fraction| launcher::menu::view::SettingsSliderPointer {
                         option: index,
@@ -155,7 +155,7 @@ pub(super) fn drive(
         }
         if touches.get_pressed(id).is_none() {
             capture.touch_slider = None;
-            menu.settings.slider_pointer = None;
+            menu.preferences.settings.slider_pointer = None;
         }
     }
     if let Some((id, action, start)) = capture.touch_press

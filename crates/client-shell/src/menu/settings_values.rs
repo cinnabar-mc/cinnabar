@@ -61,7 +61,10 @@ impl MenuRuntime {
     #[cfg(target_os = "macos")]
     pub(crate) fn prefers_borderless_fullscreen(&self) -> bool {
         use launcher::menu::settings_options::SettingId;
-        self.settings_options.value(SettingId::BorderlessFullscreen) != 0
+        self.preferences
+            .settings_options
+            .value(SettingId::BorderlessFullscreen)
+            != 0
     }
 }
 

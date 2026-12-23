@@ -34,7 +34,7 @@ fn settings_swipe_moves_content_without_activating_the_pressed_row() {
     touch(&mut app, window, start - Vec2::Y * 150.0, TouchPhase::Ended);
     build(&mut app);
     let menu = app.world().resource::<MenuRuntime>();
-    assert_eq!(menu.settings_options.value(option), value);
+    assert_eq!(menu.preferences.settings_options.value(option), value);
     let moved = app
         .world()
         .resource::<UiPresentationResource>()
@@ -65,6 +65,7 @@ fn settings_second_finger_does_not_steal_a_pending_tap() {
     assert_eq!(
         app.world()
             .resource::<MenuRuntime>()
+            .preferences
             .settings_options
             .value(option),
         value
@@ -73,6 +74,7 @@ fn settings_second_finger_does_not_steal_a_pending_tap() {
     assert_eq!(
         app.world()
             .resource::<MenuRuntime>()
+            .preferences
             .settings_options
             .value(option),
         1 - value
@@ -173,6 +175,7 @@ fn accessibility_fixture() -> (App, Entity, SettingId, i32, ui::UiRect) {
     let value = app
         .world()
         .resource::<MenuRuntime>()
+        .preferences
         .settings_options
         .value(option);
     let bounds = app
@@ -453,7 +456,7 @@ fn shader_slider_touch_drag_updates_steps_and_mouse_capture_rejects_new_screens(
     mouse(&mut app, window, end, None);
     let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
     assert!(menu.take_shader_option_actions().is_empty());
-    assert!(menu.settings_input.shader_slider_drag.is_none());
+    assert!(menu.preferences.settings_input.shader_slider_drag.is_none());
     assert_eq!(
         native_release_action(action(0), Some(action(3))),
         Some(action(3))

@@ -18,10 +18,10 @@ impl MenuRuntime {
         {
             return false;
         }
-        if self.dressing_room.busy && action == MenuAction::EditSkinName {
+        if self.skins.dressing_room.busy && action == MenuAction::EditSkinName {
             return true;
         }
-        self.dressing_room.editor.is_some()
+        self.skins.dressing_room.editor.is_some()
             && !matches!(
                 action,
                 MenuAction::EditSkinName
@@ -40,12 +40,14 @@ impl MenuRuntime {
     ) {
         let name = match target {
             SkinEditorTarget::Skin => self
+                .skins
                 .dressing_room
                 .skins
                 .get(index)
                 .filter(|entry| entry.imported)
                 .map(|entry| entry.name.clone()),
             SkinEditorTarget::Cape => self
+                .skins
                 .dressing_room
                 .capes
                 .get(index)
@@ -57,7 +59,7 @@ impl MenuRuntime {
         };
         self.skin_name.set_text(&name);
         let draft = self.skin_name.as_str().to_owned();
-        let view = Arc::make_mut(&mut self.dressing_room);
+        let view = Arc::make_mut(&mut self.skins.dressing_room);
         view.editor = Some(SkinEditor {
             index,
             mode,
@@ -76,7 +78,7 @@ impl MenuRuntime {
     }
 
     pub(in crate::menu) fn sync_skin_name_draft(&mut self) {
-        if let Some(editor) = Arc::make_mut(&mut self.dressing_room).editor.as_mut()
+        if let Some(editor) = Arc::make_mut(&mut self.skins.dressing_room).editor.as_mut()
             && editor.mode == SkinEditorMode::Rename
         {
             editor.draft = self.skin_name.as_str().to_owned();
@@ -85,6 +87,7 @@ impl MenuRuntime {
 
     pub(super) fn save_skin_name(&mut self) {
         let Some(editor) = self
+            .skins
             .dressing_room
             .editor
             .as_ref()
@@ -102,6 +105,7 @@ impl MenuRuntime {
 
     pub(super) fn confirm_skin_delete(&mut self) {
         let Some(editor) = self
+            .skins
             .dressing_room
             .editor
             .as_ref()
@@ -116,7 +120,7 @@ impl MenuRuntime {
     }
 
     pub(super) fn cancel_skin_editor(&mut self) {
-        let Some(editor) = Arc::make_mut(&mut self.dressing_room).editor.take() else {
+        let Some(editor) = Arc::make_mut(&mut self.skins.dressing_room).editor.take() else {
             return;
         };
         self.field = None;

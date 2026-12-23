@@ -122,7 +122,7 @@ impl MenuRuntime {
     #[must_use]
     pub fn playing_local_world(&self) -> Option<&str> {
         self.local_world_active
-            .then_some(self.local_ui.world_id.as_deref())
+            .then_some(self.worlds.local_ui.world_id.as_deref())
             .flatten()
     }
 
@@ -134,29 +134,34 @@ impl MenuRuntime {
 
     /// The core's stable local-world identifier, independent of a rename or invite.
     pub fn local_world_identity(&self) -> Option<&str> {
-        self.local_ui.world_id.as_deref()
+        self.worlds.local_ui.world_id.as_deref()
     }
 
     /// Includes deliberate joins whose local-world preparation completes on a later frame.
     pub(super) fn gameplay_return_pending(&self) -> bool {
         use launcher::local_worlds::prompt::{PromptButton, PromptFor};
         self.intents.join.is_some()
-            || self.local_world_requested.is_some()
-            || self.local_ui.actions.iter().any(|action| match *action {
-                LocalWorldAction::Create
-                | LocalWorldAction::PlayFromEdit
-                | LocalWorldAction::AcceptEula => true,
-                LocalWorldAction::Prompt(button) => {
-                    self.local_ui.view.prompt.is_some_and(|prompt| {
-                        prompt.buttons().contains(&button)
-                            && matches!(
-                                (button, prompt.blocking),
-                                (PromptButton::Retry, PromptFor::Play | PromptFor::CreateBds)
-                            )
-                    })
-                }
-                _ => false,
-            })
+            || self.worlds.local_world_requested.is_some()
+            || self
+                .worlds
+                .local_ui
+                .actions
+                .iter()
+                .any(|action| match *action {
+                    LocalWorldAction::Create
+                    | LocalWorldAction::PlayFromEdit
+                    | LocalWorldAction::AcceptEula => true,
+                    LocalWorldAction::Prompt(button) => {
+                        self.worlds.local_ui.view.prompt.is_some_and(|prompt| {
+                            prompt.buttons().contains(&button)
+                                && matches!(
+                                    (button, prompt.blocking),
+                                    (PromptButton::Retry, PromptFor::Play | PromptFor::CreateBds)
+                                )
+                        })
+                    }
+                    _ => false,
+                })
     }
 
     /// Mirror the module's worlds and screens, forward presses and typed text, join a world
@@ -165,12 +170,12 @@ impl MenuRuntime {
         worlds.set_host(self.local_world_host());
         self.sync_storage_worlds(worlds);
         self.push_local_text(worlds);
-        for action in std::mem::take(&mut self.local_ui.actions) {
+        for action in std::mem::take(&mut self.worlds.local_ui.actions) {
             if let Some(input) = action.input() {
                 worlds.input(input);
             }
         }
-        let before = self.local_ui.view.screen;
+        let before = self.worlds.local_ui.view.screen;
         let mut view = worlds.menu().view();
         if view.screen != before {
             self.load_local_text(&view);
@@ -198,17 +203,17 @@ impl MenuRuntime {
                         .options
                         .enabled(launcher::local_worlds::options::WorldOption::Multiplayer)
             });
-            self.local_ui.world_id = Some(id.clone());
+            self.worlds.local_ui.world_id = Some(id.clone());
             let name = world.map_or(id, |world| world.name.clone());
             self.request_local_world_join(name, hosted);
-            self.local_ui.max_players = worlds.menu().max_players();
+            self.worlds.local_ui.max_players = worlds.menu().max_players();
         }
         if self.local_world_joined && self.is_connecting() {
-            let name = self.local_ui.joining.as_deref().unwrap_or_default();
+            let name = self.worlds.local_ui.joining.as_deref().unwrap_or_default();
             view.progress = Some(Progress::connecting(name));
         }
         self.finish_storage_world(view.screen);
-        self.local_ui.view = view;
+        self.worlds.local_ui.view = view;
         let active = self.local_world_joined && (in_session || self.is_connecting());
         self.sync_world_settings(worlds, active && in_session);
         if active != self.local_world_active {
@@ -217,9 +222,9 @@ impl MenuRuntime {
                 // The core saves and stops the world once its session is over.
                 worlds.leave_world();
                 self.local_world_joined = false;
-                self.local_ui.joining = None;
-                self.local_ui.hosted = false;
-                self.local_ui.max_players = None;
+                self.worlds.local_ui.joining = None;
+                self.worlds.local_ui.hosted = false;
+                self.worlds.local_ui.max_players = None;
             }
         }
     }
@@ -227,9 +232,9 @@ impl MenuRuntime {
     /// Sends Settings' Game section presses and typed numbers to the played world, then mirrors it.
     fn sync_world_settings(&mut self, worlds: &mut LocalWorlds, playing: bool) {
         use launcher::local_worlds::in_world::Action;
-        let id = self.local_ui.world_id.clone().filter(|_| playing);
+        let id = self.worlds.local_ui.world_id.clone().filter(|_| playing);
         let field = self.field;
-        let ui = &mut self.local_ui;
+        let ui = &mut self.worlds.local_ui;
         for &option in &ui.in_world_editing {
             let current = ui
                 .in_world
@@ -274,7 +279,7 @@ impl MenuRuntime {
             action,
             launcher::local_worlds::in_world::Action::OptionField(_)
         ) {
-            self.local_ui.in_world_actions.push(action);
+            self.worlds.local_ui.in_world_actions.push(action);
         }
     }
 
@@ -282,39 +287,45 @@ impl MenuRuntime {
     pub(super) fn world_settings_view(
         &self,
     ) -> Option<std::sync::Arc<launcher::local_worlds::in_world::View>> {
-        let mut world = self.local_ui.in_world.clone()?;
-        for &id in &self.local_ui.in_world_editing {
+        let mut world = self.worlds.local_ui.in_world.clone()?;
+        for &id in &self.worlds.local_ui.in_world_editing {
             std::sync::Arc::make_mut(&mut world)
                 .option_text
-                .insert(id, self.local_ui.options[&id].as_str().to_owned());
+                .insert(id, self.worlds.local_ui.options[&id].as_str().to_owned());
         }
         Some(world)
     }
 
     /// The local-world screens' state for the menu view, with the fields' live text.
     pub(super) fn local_view(&self) -> WorldsView {
-        let mut view = self.local_ui.view.clone();
+        let mut view = self.worlds.local_ui.view.clone();
         match view.screen {
             Screen::Create => {
-                self.local_ui
+                self.worlds
+                    .local_ui
                     .name
                     .as_str()
                     .clone_into(&mut view.create.name);
-                self.local_ui
+                self.worlds
+                    .local_ui
                     .seed
                     .as_str()
                     .clone_into(&mut view.create.seed_text);
             }
             Screen::Edit => {
                 if let Some(edit) = &mut view.edit {
-                    self.local_ui.name.as_str().clone_into(&mut edit.name);
+                    self.worlds
+                        .local_ui
+                        .name
+                        .as_str()
+                        .clone_into(&mut edit.name);
                 }
             }
             _ => {}
         }
-        for &id in &self.local_ui.editing {
+        for &id in &self.worlds.local_ui.editing {
             view.option_text
-                .insert(id, self.local_ui.options[&id].as_str().to_owned());
+                .insert(id, self.worlds.local_ui.options[&id].as_str().to_owned());
         }
         view
     }
@@ -324,15 +335,18 @@ impl MenuRuntime {
         matches!(
             self.screen,
             MenuScreen::Play | MenuScreen::Social | MenuScreen::Servers
-        ) && !matches!(self.local_ui.view.screen, Screen::List | Screen::Opening)
+        ) && !matches!(
+            self.worlds.local_ui.view.screen,
+            Screen::List | Screen::Opening
+        )
     }
 
     pub(super) fn queue_local_action(&mut self, action: LocalWorldAction) {
-        self.local_ui.actions.push(action);
+        self.worlds.local_ui.actions.push(action);
     }
 
     fn push_local_text(&mut self, worlds: &mut LocalWorlds) {
-        let ui = &self.local_ui;
+        let ui = &self.worlds.local_ui;
         for &id in &ui.editing {
             let text = ui.options[&id].as_str();
             if matches!(ui.view.screen, Screen::Create | Screen::Edit)
@@ -342,10 +356,11 @@ impl MenuRuntime {
             }
         }
         let field = self.field;
-        self.local_ui
+        self.worlds
+            .local_ui
             .editing
             .retain(|&id| field == Some(MenuField::WorldOption(id)));
-        let ui = &self.local_ui;
+        let ui = &self.worlds.local_ui;
         let view = &ui.view;
         match view.screen {
             Screen::Create
@@ -371,12 +386,12 @@ impl MenuRuntime {
     fn load_local_text(&mut self, view: &WorldsView) {
         match view.screen {
             Screen::Create => {
-                self.local_ui.name.set_text(&view.create.name);
-                self.local_ui.seed.set_text(&view.create.seed_text);
+                self.worlds.local_ui.name.set_text(&view.create.name);
+                self.worlds.local_ui.seed.set_text(&view.create.seed_text);
             }
             Screen::Edit => {
                 if let Some(edit) = &view.edit {
-                    self.local_ui.name.set_text(&edit.name);
+                    self.worlds.local_ui.name.set_text(&edit.name);
                 }
             }
             _ => {}
@@ -394,7 +409,7 @@ impl MenuRuntime {
     /// Keyboard and gamepad focus order on the local-world screens.
     pub(super) fn local_focus_actions(&self) -> Option<Vec<MenuAction>> {
         use launcher::menu::worlds_tab::LocalWorldAction as A;
-        let view = &self.local_ui.view;
+        let view = &self.worlds.local_ui.view;
         let local = |actions: &[LocalWorldAction]| {
             Some(
                 actions
@@ -498,8 +513,8 @@ impl MenuRuntime {
         self.remember_session_origin();
         self.stop_catalog();
         self.local_world_joined = true;
-        self.local_ui.joining = Some(name.clone());
-        self.local_ui.hosted = hosted;
+        self.worlds.local_ui.joining = Some(name.clone());
+        self.worlds.local_ui.hosted = hosted;
         self.intents.join = Some(client_state::JoinIntent {
             address: name,
             auth_cache: None,
@@ -519,7 +534,7 @@ impl MenuRuntime {
 
     /// The open world is hosted for Xbox friends under the signed-in account.
     pub(super) fn hosting_world(&self) -> bool {
-        self.local_ui.hosted && !self.feeds.profile.xuid.is_empty()
+        self.worlds.local_ui.hosted && !self.feeds.profile.xuid.is_empty()
     }
 
     /// The address Discord friends join the open world by, while the core hosts it for Xbox
@@ -536,7 +551,10 @@ impl MenuRuntime {
 
     /// The hosted world's player limit, for the Discord card's party size.
     pub fn hosted_world_max_players(&self) -> Option<u32> {
-        self.local_ui.max_players.filter(|_| self.hosting_world())
+        self.worlds
+            .local_ui
+            .max_players
+            .filter(|_| self.hosting_world())
     }
 }
 
@@ -592,13 +610,13 @@ mod tests {
                 &[PromptButton::Retry][..],
             ),
         ] {
-            menu.local_ui.view.prompt = Some(Prompt { kind, blocking });
+            menu.worlds.local_ui.view.prompt = Some(Prompt { kind, blocking });
             for button in [
                 PromptButton::Retry,
                 PromptButton::GetDocker,
                 PromptButton::Cancel,
             ] {
-                menu.local_ui.actions.clear();
+                menu.worlds.local_ui.actions.clear();
                 assert!(!menu.gameplay_return_pending());
                 menu.queue_local_action(LocalWorldAction::Prompt(button));
                 assert_eq!(
@@ -608,8 +626,8 @@ mod tests {
                 );
             }
         }
-        menu.local_ui.view.prompt = None;
-        menu.local_ui.actions.clear();
+        menu.worlds.local_ui.view.prompt = None;
+        menu.worlds.local_ui.actions.clear();
         menu.queue_local_action(LocalWorldAction::Prompt(PromptButton::Retry));
         assert!(!menu.gameplay_return_pending());
     }
@@ -629,32 +647,6 @@ mod tests {
         assert_eq!(
             local_world_host(&profile, true),
             Host::Xuid("2535400000000002".to_owned())
-        );
-    }
-
-    #[test]
-    fn a_chosen_card_selects_the_world_in_the_module() {
-        let mut menu = MenuRuntime::new(true, 2, "Steve".to_owned());
-        let mut worlds = LocalWorlds::default();
-        menu.sync_local_worlds(&mut worlds, false);
-        assert!(menu.view().local_worlds.is_empty());
-        menu.activate(MenuAction::PlayLocalWorld(0));
-        assert_eq!(menu.take_local_world_request(), None);
-    }
-
-    /// Keyboard and gamepad focus cannot reach the tab or navigation behind the import modal.
-    #[test]
-    fn importing_blocks_focus_behind_its_modal() {
-        let mut menu = MenuRuntime::new(true, 2, "Steve".to_owned());
-        menu.activate(MenuAction::Navigate(MenuScreen::Play));
-        menu.local_ui.view.screen = Screen::Importing;
-        assert_eq!(menu.focus_actions(), Vec::<MenuAction>::new());
-        menu.move_focus(1);
-        menu.activate_focused();
-        assert_eq!(menu.view().screen, MenuScreen::Play);
-        assert!(
-            menu.local_ui.actions.is_empty(),
-            "nothing reached the module"
         );
     }
 
@@ -713,50 +705,6 @@ mod tests {
     }
 
     /// Create-screen presses reach the module, and typed text lands in its form before submit.
-    /// Back during a saved world's Docker probe must reach the module, or a late verdict joins it.
-    #[test]
-    fn back_during_the_docker_probe_reaches_the_module() {
-        use launcher::local_worlds::world::{Prefs, UnavailableReason, World, WorldStatus};
-        use launcher::local_worlds::{Event, Input, WorldsMenu};
-
-        let mut worlds = WorldsMenu::default();
-        worlds.apply(Event::Listed(vec![World {
-            id: "saved".into(),
-            name: "Saved".into(),
-            game_mode: Default::default(),
-            generator: Default::default(),
-            difficulty: Default::default(),
-            backend: bridge::Backend::Bds,
-            seed: 1,
-            created_unix: 0,
-            last_played_unix: 0,
-            size_bytes: 0,
-            options: Default::default(),
-            options_unavailable: false,
-        }]));
-        worlds.apply(Event::Prefs(
-            Prefs::default(),
-            WorldStatus {
-                state: bridge::WorldState::Idle,
-                world_id: None,
-                backend: None,
-                paused: false,
-                pause_supported: true,
-                error: None,
-                setup: None,
-                backend_unavailable_reason: Some(UnavailableReason::DockerMissing),
-                max_players: None,
-            },
-        ));
-        assert!(!worlds.update(Input::Play).is_empty());
-        let mut menu = MenuRuntime::new(true, 2, "Steve".to_owned());
-        menu.activate(MenuAction::Navigate(MenuScreen::Play));
-        menu.local_ui.view = worlds.view();
-        menu.local_ui.actions.clear();
-        menu.go_back();
-        assert_eq!(menu.local_ui.actions, vec![LocalWorldAction::Back]);
-    }
-
     #[test]
     fn create_screen_presses_and_text_reach_the_module() {
         let mut menu = MenuRuntime::new(true, 2, "Steve".to_owned());
@@ -766,13 +714,13 @@ mod tests {
         menu.sync_local_worlds(&mut worlds, false);
         assert_eq!(menu.view().local.screen, Screen::Create);
         assert_eq!(
-            menu.local_ui.name.as_str(),
+            menu.worlds.local_ui.name.as_str(),
             "My World",
             "the form's text loads"
         );
         menu.activate(MenuAction::LocalWorld(LocalWorldAction::NameField));
         assert_eq!(menu.field, Some(MenuField::WorldName));
-        menu.local_ui.name.set_text("Castle");
+        menu.worlds.local_ui.name.set_text("Castle");
         menu.activate(MenuAction::LocalWorld(LocalWorldAction::GameMode(
             GameMode::Creative,
         )));
@@ -801,7 +749,8 @@ mod tests {
         menu.activate(MenuAction::LocalWorld(LocalWorldAction::OptionField(
             O::SleepPercentage,
         )));
-        menu.local_ui
+        menu.worlds
+            .local_ui
             .options
             .get_mut(&O::SleepPercentage)
             .unwrap()
@@ -817,8 +766,12 @@ mod tests {
         menu.activate(MenuAction::LocalWorld(LocalWorldAction::OptionField(
             O::SleepPercentage,
         )));
-        assert_eq!(menu.local_ui.options[&O::SleepPercentage].as_str(), "35");
-        menu.local_ui
+        assert_eq!(
+            menu.worlds.local_ui.options[&O::SleepPercentage].as_str(),
+            "35"
+        );
+        menu.worlds
+            .local_ui
             .options
             .get_mut(&O::SleepPercentage)
             .unwrap()
@@ -842,10 +795,20 @@ mod tests {
         menu.activate(MenuAction::LocalWorld(LocalWorldAction::OptionField(
             O::SleepPercentage,
         )));
-        let editor = menu.local_ui.options.get_mut(&O::SleepPercentage).unwrap();
+        let editor = menu
+            .worlds
+            .local_ui
+            .options
+            .get_mut(&O::SleepPercentage)
+            .unwrap();
         editor.set_text("35");
         menu.sync_local_worlds(&mut worlds, false);
-        let editor = menu.local_ui.options.get_mut(&O::SleepPercentage).unwrap();
+        let editor = menu
+            .worlds
+            .local_ui
+            .options
+            .get_mut(&O::SleepPercentage)
+            .unwrap();
         editor.set_text("355");
         menu.activate(MenuAction::LocalWorld(LocalWorldAction::Tab(Tab::Cheats)));
         assert_eq!(menu.field, None);
@@ -880,7 +843,7 @@ mod tests {
             options_unavailable: false,
             size_bytes: 0,
         }]));
-        menu.local_ui.world_id = Some("world-id".into());
+        menu.worlds.local_ui.world_id = Some("world-id".into());
         menu.local_world_joined = true;
         menu.sync_local_worlds(&mut worlds, false);
         assert!(menu.view().world_settings.is_none(), "not yet in the world");
@@ -896,8 +859,12 @@ mod tests {
             O::RespawnRadius,
         )));
         assert_eq!(menu.field, Some(MenuField::WorldOption(O::RespawnRadius)));
-        assert_eq!(menu.local_ui.options[&O::RespawnRadius].as_str(), "10");
-        menu.local_ui
+        assert_eq!(
+            menu.worlds.local_ui.options[&O::RespawnRadius].as_str(),
+            "10"
+        );
+        menu.worlds
+            .local_ui
             .options
             .get_mut(&O::RespawnRadius)
             .unwrap()
@@ -925,7 +892,8 @@ mod tests {
             10,
             "the focused field does not automatically retry rejected text"
         );
-        menu.local_ui
+        menu.worlds
+            .local_ui
             .options
             .get_mut(&O::RespawnRadius)
             .unwrap()
@@ -963,10 +931,20 @@ mod tests {
         menu.activate(MenuAction::LocalWorld(LocalWorldAction::OptionField(
             O::SleepPercentage,
         )));
-        let editor = menu.local_ui.options.get_mut(&O::SleepPercentage).unwrap();
+        let editor = menu
+            .worlds
+            .local_ui
+            .options
+            .get_mut(&O::SleepPercentage)
+            .unwrap();
         editor.set_text("35");
         menu.sync_local_worlds(&mut worlds, false);
-        let editor = menu.local_ui.options.get_mut(&O::SleepPercentage).unwrap();
+        let editor = menu
+            .worlds
+            .local_ui
+            .options
+            .get_mut(&O::SleepPercentage)
+            .unwrap();
         editor.set_text("355");
         menu.activate(MenuAction::LocalWorld(LocalWorldAction::Back));
         menu.sync_local_worlds(&mut worlds, false);

@@ -93,6 +93,7 @@ impl MenuRuntime {
             return;
         }
         let hint = self
+            .preferences
             .settings_options
             .named_key_control(BindingId::InteractWithToast)
             .map(|key| join_requests::respond_hint(&key_name(key)))

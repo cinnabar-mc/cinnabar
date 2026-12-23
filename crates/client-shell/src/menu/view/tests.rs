@@ -82,7 +82,7 @@ fn settings_views_retain_interactions_without_including_live_pointer_capture() {
     let mut menu = menu();
     menu.enter(launcher::menu::MenuScreen::Settings);
     let original = menu.view();
-    menu.settings_input.slider_drag =
+    menu.preferences.settings_input.slider_drag =
         Some(launcher::menu::settings_options::SettingId::Gamma.index() as u16);
     assert_eq!(original, menu.view());
 

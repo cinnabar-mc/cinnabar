@@ -28,7 +28,7 @@ impl MenuRuntime {
         }
         PendingLayers {
             connecting: self.is_connecting(),
-            local_progress: self.local_ui.progress_open(),
+            local_progress: self.worlds.local_ui.progress_open(),
             server_trust: self.feeds.server_trust.is_some(),
             dialog: self.dialog,
             // Placeholder accounts are always presented as signed in.
@@ -54,7 +54,7 @@ impl MenuRuntime {
         if self.scene() == Some(MenuScreen::Settings)
             && self.settings_section()
                 == Some(launcher::menu::settings_sections::SettingSection::GlobalTexturePack)
-            && self.global_resources.can_apply()
+            && self.content.global_resources.can_apply()
         {
             self.activate(MenuAction::GlobalResources(
                 launcher::global_resources::Action::Apply,
@@ -206,7 +206,7 @@ impl MenuRuntime {
     pub(super) fn step_play_tab(&mut self, step: isize) {
         if !self.visible
             || self.is_connecting()
-            || self.local_ui.progress_open()
+            || self.worlds.local_ui.progress_open()
             || self.field.is_some()
             || self.input_owner() != MenuInputOwner::Screen
             || self.local_screen_open()
@@ -234,24 +234,24 @@ impl MenuRuntime {
         self.close_realm_membership();
         if screen == MenuScreen::Death
             && self.screen != MenuScreen::Death
-            && self.death_shown
-            && self.death_presentation.controls_ready()
+            && self.death.death_shown
+            && self.death.death_presentation.controls_ready()
         {
-            self.death_presentation.return_seconds = Some(0.0);
+            self.death.death_presentation.return_seconds = Some(0.0);
         }
         if screen != MenuScreen::Settings {
             self.settings_query.set_text("");
-            self.settings.filter = Default::default();
+            self.preferences.settings.filter = Default::default();
             self.storage_query.set_text("");
         }
         self.screen = screen;
         self.navigation_focus.enter();
-        if screen != MenuScreen::DressingRoom && self.dressing_room.editor.is_some() {
-            std::sync::Arc::make_mut(&mut self.dressing_room).editor = None;
+        if screen != MenuScreen::DressingRoom && self.skins.dressing_room.editor.is_some() {
+            std::sync::Arc::make_mut(&mut self.skins.dressing_room).editor = None;
         }
-        self.settings_input.geometry = super::focus::SettingsFocusGeometry::default();
-        self.settings.slider_selected = None;
-        self.settings_input.actions.clear();
+        self.preferences.settings_input.geometry = super::focus::SettingsFocusGeometry::default();
+        self.preferences.settings.slider_selected = None;
+        self.preferences.settings_input.actions.clear();
         if screen == MenuScreen::Profile {
             self.feeds.profile_refresh_requested = true;
         }
@@ -288,25 +288,27 @@ impl MenuRuntime {
     /// Closes the route's own panels first, then returns to the screen below; an in-game root
     /// closes the menu.
     fn leave_screen(&mut self) {
-        if self.dressing_room.editor.is_some() {
+        if self.skins.dressing_room.editor.is_some() {
             self.activate(launcher::menu::MenuAction::DressingRoom(
                 launcher::dressing_room::Action::Cancel,
             ));
             return;
         }
-        if self.screen == MenuScreen::DressingRoom && self.dressing_room.cosmetic_filter_open {
+        if self.screen == MenuScreen::DressingRoom && self.skins.dressing_room.cosmetic_filter_open
+        {
             self.activate(MenuAction::DressingRoom(
                 launcher::dressing_room::Action::ToggleCosmeticFilter,
             ));
             return;
         }
-        if self.screen == MenuScreen::Settings && self.global_resources.settings.is_some() {
-            self.global_resource_actions
+        if self.screen == MenuScreen::Settings && self.content.global_resources.settings.is_some() {
+            self.content
+                .global_resource_actions
                 .push(launcher::global_resources::Action::CloseSettings);
             return;
         }
         if self.screen == MenuScreen::Settings
-            && let Some(index) = self.settings.dropdown
+            && let Some(index) = self.preferences.settings.dropdown
         {
             self.activate(MenuAction::SettingsDropdown(index));
             return;
@@ -332,7 +334,7 @@ impl MenuRuntime {
                 self.show_top();
                 self.restore_navigation_focus();
             }
-            MenuScreen::Pause if self.death_shown => {
+            MenuScreen::Pause if self.death.death_shown => {
                 self.navigation_focus = NavigationFocus::default();
                 self.history.reset(MenuScreen::Death);
                 self.show_top();

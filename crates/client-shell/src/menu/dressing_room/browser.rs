@@ -108,8 +108,8 @@ impl MenuRuntime {
         position: Option<ui::UiPoint>,
     ) -> Option<DressingRoomImport> {
         if self.screen() != launcher::menu::MenuScreen::DressingRoom
-            || self.dressing_room.busy
-            || self.dressing_room.editor.is_some()
+            || self.skins.dressing_room.busy
+            || self.skins.dressing_room.editor.is_some()
         {
             return None;
         }
@@ -117,7 +117,7 @@ impl MenuRuntime {
             Some(point) => presentation.hit_test_menu(point)?,
             None => *self.focus_actions().get(self.focused)?,
         };
-        let cape = match (action, self.dressing_room.section) {
+        let cape = match (action, self.skins.dressing_room.section) {
             (
                 MenuAction::DressingRoom(Action::Import),
                 launcher::dressing_room::DressingRoomSection::Skins,
@@ -129,11 +129,11 @@ impl MenuRuntime {
             _ => return None,
         };
         self.ensure_dressing_room();
-        let worker = self.dressing_room_worker.as_mut()?;
+        let worker = self.skins.dressing_room_worker.as_mut()?;
         let (sender, receiver) = crossbeam_channel::bounded(1);
         worker.commands.try_send(Job::Pick(cape, receiver)).ok()?;
         worker.pending += 1;
-        let view = Arc::make_mut(&mut self.dressing_room);
+        let view = Arc::make_mut(&mut self.skins.dressing_room);
         view.busy = true;
         view.message = None;
         Some(DressingRoomImport { sender, cape })

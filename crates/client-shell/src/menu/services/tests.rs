@@ -32,12 +32,12 @@ fn hidden_play_paces_the_service_pass_and_anything_waited_on_runs_it() {
         "a held core decision runs every frame"
     );
     menu.feeds.profile_refresh_requested = false;
-    menu.skin_update_pending = true;
+    menu.skins.skin_update_pending = true;
     assert!(
         menu.services_due(true, later),
         "a skin change on its way runs every frame"
     );
-    menu.skin_update_pending = false;
+    menu.skins.skin_update_pending = false;
     menu.intents.disconnect = true;
     assert!(menu.services_due(true, later));
     menu.intents.disconnect = false;

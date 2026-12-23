@@ -139,7 +139,8 @@ mod tests {
             assert_eq!(key, Some(physical));
             let usage = crate::physical_input::keyboard_usage(physical).unwrap();
             assert_eq!(
-                menu.settings_options
+                menu.preferences
+                    .settings_options
                     .key_name(PhysicalControl::KeyboardUsage(usage)),
                 expected
             );

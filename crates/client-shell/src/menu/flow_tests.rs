@@ -323,7 +323,7 @@ fn device_code_focus_starts_on_open_link_and_error_focus_starts_on_retry() {
         menu.input_mode = mode;
         for screen in [MenuScreen::Home, MenuScreen::Settings] {
             menu.screen = screen;
-            menu.settings_input.actions = vec![MenuAction::Navigate(MenuScreen::Home)];
+            menu.preferences.settings_input.actions = vec![MenuAction::Navigate(MenuScreen::Home)];
             let bounds = ui::UiRect::new(
                 ui::UiPoint::new(0.0, 0.0).unwrap(),
                 ui::UiPoint::new(100.0, 100.0).unwrap(),
@@ -415,8 +415,8 @@ fn death_respawn_requests_cannot_cross_session_replacement() {
         }
         menu.advance_death_controls(10.0);
         assert!(!menu.send_respawn_request(|| panic!("stale session request")));
-        assert!(!menu.death_shown);
-        assert!(!menu.death_loading);
+        assert!(!menu.death.death_shown);
+        assert!(!menu.death.death_loading);
     }
 }
 
@@ -576,11 +576,11 @@ fn death_cancels_a_pending_settings_key_capture() {
     menu.show_world();
     menu.open_pause();
     menu.activate(MenuAction::Navigate(MenuScreen::Settings));
-    menu.settings.key_remap = Some(0);
+    menu.preferences.settings.key_remap = Some(0);
     menu.open_death();
     assert_eq!(menu.screen(), MenuScreen::Death);
     assert!(
-        menu.settings.key_remap.is_none(),
+        menu.preferences.settings.key_remap.is_none(),
         "death input cannot change a hidden binding"
     );
 }
@@ -657,7 +657,7 @@ fn death_game_menu_returns_to_the_same_ready_death() {
 fn death_hardcore_exit_retains_progress_and_never_queues_respawn() {
     let mut menu = MenuRuntime::new(false, 2, "Steve".into());
     menu.open_death();
-    menu.death_presentation.hardcore = true;
+    menu.death.death_presentation.hardcore = true;
     menu.activate(MenuAction::DeathExitWorld);
     assert!(!menu.take_disconnect_request());
     menu.advance_death_controls(super::death::DEATH_CONTROLS_DELAY_SECONDS);

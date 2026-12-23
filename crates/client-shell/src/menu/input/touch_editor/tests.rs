@@ -124,6 +124,7 @@ fn touch_editor_second_finger_cannot_steal_drag_and_cancellation_rolls_it_back()
     assert!(
         app.world()
             .resource::<MenuRuntime>()
+            .preferences
             .settings_options
             .touch_layout()
             .position("jump")
@@ -163,12 +164,13 @@ fn touch_editor_save_button_commits_only_the_completed_draft() {
     let menu = app.world().resource::<MenuRuntime>();
     assert!(!menu.touch_editor_active());
     assert!(
-        menu.settings_options
+        menu.preferences
+            .settings_options
             .touch_layout()
             .position("chat")
             .is_some()
     );
-    assert!(menu.settings_dirty);
+    assert!(menu.preferences.settings_dirty);
     assert_eq!(menu.screen(), MenuScreen::Settings);
 }
 
@@ -193,7 +195,12 @@ fn touch_editor_toolbar_swipe_does_not_save_or_close_the_draft() {
     );
     touch(&mut app, window, 1, TouchPhase::Ended, save);
     assert!(app.world().resource::<MenuRuntime>().touch_editor_active());
-    assert!(!app.world().resource::<MenuRuntime>().settings_dirty);
+    assert!(
+        !app.world()
+            .resource::<MenuRuntime>()
+            .preferences
+            .settings_dirty
+    );
 }
 
 /// Physical mouse hold state survives the menu's per-frame button consumption.
@@ -239,6 +246,7 @@ fn touch_editor_mouse_drag_survives_frames_without_repeated_button_events() {
     assert!(
         app.world()
             .resource::<MenuRuntime>()
+            .preferences
             .settings_options
             .touch_layout()
             .position("jump")
@@ -276,7 +284,12 @@ fn touch_editor_release_outside_toolbar_without_move_does_not_activate() {
             "{action}"
         );
         assert_eq!(bounds(&app, "jump"), edited, "{action}");
-        assert!(!app.world().resource::<MenuRuntime>().settings_dirty);
+        assert!(
+            !app.world()
+                .resource::<MenuRuntime>()
+                .preferences
+                .settings_dirty
+        );
     }
 }
 
