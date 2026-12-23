@@ -176,6 +176,22 @@ fn a_session_end_hands_back_the_block_caches_and_keeps_the_text_layouts() {
     assert_eq!(next.layouts.built_layout_count(), layouts);
 }
 
+/// A full catalog left in the ended value means the session change indexed every state again.
+#[test]
+fn session_changes_move_the_beacon_tints_instead_of_rebuilding_them() {
+    let red =
+        protocol::block_state_network_hash("minecraft:hard_red_stained_glass", std::iter::empty());
+    let tint =
+        |runtime: &BlockEntityRuntime| runtime.beacon_tints.get(assets::NetworkIdMode::Hashed, red);
+    let mut runtime = BlockEntityRuntime::new();
+    runtime.bind_session(Some((1, 0)));
+    assert_eq!(tint(&runtime), assets::BeaconTint::Red);
+
+    let next = runtime.next_session();
+    assert_eq!(tint(&next), assets::BeaconTint::Red);
+    assert_eq!(tint(&runtime), assets::BeaconTint::Unresolved);
+}
+
 #[test]
 fn framed_map_wire_colors_reach_the_rgba_canvas() {
     let expected = [

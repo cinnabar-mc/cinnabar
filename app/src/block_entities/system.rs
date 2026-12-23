@@ -153,18 +153,23 @@ pub(crate) struct BlockEntityRuntime {
 impl SessionScoped for BlockEntityRuntime {
     /// Text layouts are keyed by their content and beacon tints are pinned, so both stay valid.
     fn next_session(&mut self) -> Self {
-        let mut next = Self::new();
+        let no_tints = assets::BeaconTintCatalog::from_records(&[]);
+        let mut next = Self::with_beacon_tints(std::mem::replace(&mut self.beacon_tints, no_tints));
         std::mem::swap(&mut next.layouts, &mut self.layouts);
-        std::mem::swap(&mut next.beacon_tints, &mut self.beacon_tints);
         next
     }
 }
 
 impl BlockEntityRuntime {
     pub(crate) fn new() -> Self {
+        Self::with_beacon_tints(assets::BeaconTintCatalog::pinned())
+    }
+
+    /// Takes the catalog because indexing every pinned state is too slow for a session change.
+    fn with_beacon_tints(beacon_tints: assets::BeaconTintCatalog) -> Self {
         Self {
             lids: ContainerLids::default(),
-            beacon_tints: assets::BeaconTintCatalog::pinned(),
+            beacon_tints,
             columns: HashMap::new(),
             rescans: columns::RescanOrder::default(),
             settled: None,
