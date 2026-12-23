@@ -1502,6 +1502,8 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   Browser preparation and hardware warmup and first-open qualification remain incomplete.
   Rounded JSON-UI chrome supports bounded analytic box shadows with cached geometry;
   full menu visual and hardware frame-work acceptance remains open.
+  Aseprite flip-books rescale `uv_size` by the sheet's real size over its `meta.size`;
+  the retail comparison with a resized sheet remains open.
   Profile banners and the Create World preview use prepared perspective views of the
   fetched panorama, with featured screenshots and saved-world thumbnails taking priority.
   Optional panorama views use the capacity left after other UI textures; budget fallback

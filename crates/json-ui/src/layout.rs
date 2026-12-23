@@ -155,11 +155,8 @@ pub trait TextureSource {
         0
     }
 
-    /// An aseprite sheet's frames, for `aseprite_flip_book`.
-    fn aseprite_frames(
-        &self,
-        _path: &str,
-    ) -> Option<std::sync::Arc<[crate::sidecar::AsepriteFrame]>> {
+    /// An aseprite sheet's sidecar, for `aseprite_flip_book`.
+    fn aseprite_sheet(&self, _path: &str) -> Option<std::sync::Arc<crate::sidecar::AsepriteSheet>> {
         None
     }
 }

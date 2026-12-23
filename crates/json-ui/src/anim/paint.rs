@@ -209,14 +209,29 @@ impl DrawNode {
                     color.map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8)
                 });
                 let mut written = written;
+                let sheet = own
+                    .writes(AnimKind::Aseprite)
+                    .then(|| textures?.aseprite_sheet(texture))
+                    .flatten();
                 if let Some(ms) = written.aseprite_ms {
-                    let frames = textures.and_then(|source| source.aseprite_frames(texture));
-                    written.uv = Some(aseprite_origin(frames.as_deref().unwrap_or(&[]), ms));
+                    written.uv = Some(match &sheet {
+                        Some(sheet) => aseprite_origin(&sheet.frames, ms),
+                        None => [0.0, 0.0],
+                    });
                 }
                 // Only a uv or flip-book write reads the texture's size; others keep the uv.
                 let uv = if written.uv.is_some() || written.flip.is_some() {
                     let meta = textures.and_then(|source| source.texture(texture));
-                    sprite_uv(anim, &written, *uv, meta.map(|meta| meta.base_size))
+                    // Aseprite frames address the image's own pixels, whatever its `base_size`.
+                    let size = meta.map(|meta| {
+                        if sheet.is_some() {
+                            meta.pixels
+                        } else {
+                            meta.base_size
+                        }
+                    });
+                    let authored = sheet.as_ref().map_or([0.0; 2], |sheet| sheet.size);
+                    sprite_uv(anim, &written, *uv, size, authored)
                 } else {
                     *uv
                 };
@@ -246,8 +261,15 @@ impl DrawNode {
     }
 }
 
-/// The sprite's uv rect once uv or flip-book animations have written it.
-fn sprite_uv(anim: &NodeAnim, written: &Written, uv: UvRect, base: Option<[f64; 2]>) -> UvRect {
+/// The sprite's uv rect once uv or flip-book animations have written it. As in
+/// vanilla, a nonzero `authored` sheet size rescales `uv_size` but never the origin.
+fn sprite_uv(
+    anim: &NodeAnim,
+    written: &Written,
+    uv: UvRect,
+    base: Option<[f64; 2]>,
+    authored: [f32; 2],
+) -> UvRect {
     let Some([width, height]) = base.map(|size| size.map(|axis| axis as f32)) else {
         return uv;
     };
@@ -255,7 +277,15 @@ fn sprite_uv(anim: &NodeAnim, written: &Written, uv: UvRect, base: Option<[f64; 
         return uv;
     }
     let mut origin = written.uv.unwrap_or(anim.uv_rest);
-    let mut size = anim.uv_size_rest.unwrap_or([width, height]);
+    let mut size = anim.uv_size_rest.map_or([width, height], |size| {
+        std::array::from_fn(|axis| {
+            if authored[axis] > 0.0 {
+                size[axis] * ([width, height][axis] / authored[axis])
+            } else {
+                size[axis]
+            }
+        })
+    });
     if written.uv.is_none() && written.flip.is_none() {
         return uv;
     }

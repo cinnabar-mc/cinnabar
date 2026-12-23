@@ -673,7 +673,7 @@ impl ServerAtlas {
             .or_else(|| self.pack.as_ref()?.sidecar(key))
     }
 
-    pub fn aseprite_frames(&self, key: &str) -> Option<Arc<[json_ui::AsepriteFrame]>> {
+    pub fn aseprite_sheet(&self, key: &str) -> Option<Arc<json_ui::AsepriteSheet>> {
         self.frames.get(key, !self.hotbar_pack_blocked(key))
     }
 

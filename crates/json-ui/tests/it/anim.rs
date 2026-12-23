@@ -2,8 +2,8 @@
 //! chains, events, lifecycle flags, flip-book geometry and property writes.
 
 use json_ui::{
-    AnimEvent, Animated, Animator, AsepriteFrame, Catalog, Context, Draw, DrawNode, LayoutEnv,
-    TextMeasure, TextureMeta, TextureSource, emit, layout, resolve,
+    AnimEvent, Animated, Animator, AsepriteFrame, AsepriteSheet, Catalog, Context, Draw, DrawNode,
+    LayoutEnv, TextMeasure, TextureMeta, TextureSource, emit, layout, resolve,
 };
 
 struct ZeroText;
@@ -25,20 +25,23 @@ impl TextureSource for Strip {
         Some(TextureMeta::plain(base_size))
     }
 
-    fn aseprite_frames(&self, path: &str) -> Option<std::sync::Arc<[AsepriteFrame]>> {
+    fn aseprite_sheet(&self, path: &str) -> Option<std::sync::Arc<AsepriteSheet>> {
         (path == "textures/ui/sheet").then(|| {
-            vec![
-                AsepriteFrame {
-                    x: 10,
-                    y: 0,
-                    duration_ms: 1000,
-                },
-                AsepriteFrame {
-                    x: 84,
-                    y: 0,
-                    duration_ms: 100,
-                },
-            ]
+            AsepriteSheet {
+                frames: vec![
+                    AsepriteFrame {
+                        x: 10,
+                        y: 0,
+                        duration_ms: 1000,
+                    },
+                    AsepriteFrame {
+                        x: 84,
+                        y: 0,
+                        duration_ms: 100,
+                    },
+                ],
+                size: [0.0, 0.0],
+            }
             .into()
         })
     }
@@ -372,6 +375,99 @@ fn aseprite_flip_book_uses_sheet_frames() {
     assert!((first.u0 - 10.0 / 16.0).abs() < 1e-5);
     let second = play(&mut animator, image, 0.5, 1.05).uv.unwrap();
     assert!((second.u0 - 84.0 / 16.0).abs() < 1e-5);
+}
+
+/// An aseprite sheet of `pixels` texels whose sidecar declares `authored` and `base_size`.
+struct Resized {
+    pixels: [f64; 2],
+    base_size: [f64; 2],
+    authored: [f32; 2],
+}
+impl TextureSource for Resized {
+    fn texture(&self, _path: &str) -> Option<TextureMeta> {
+        Some(TextureMeta {
+            base_size: self.base_size,
+            ..TextureMeta::plain(self.pixels)
+        })
+    }
+
+    fn aseprite_sheet(&self, _path: &str) -> Option<std::sync::Arc<AsepriteSheet>> {
+        let frame = AsepriteFrame {
+            x: 64,
+            y: 32,
+            duration_ms: 1000,
+        };
+        Some(std::sync::Arc::new(AsepriteSheet {
+            frames: vec![frame],
+            size: self.authored,
+        }))
+    }
+}
+
+/// The painted `[x, y, w, h]` in sheet texels of an aseprite frame at (64, 32) with `uv_size`.
+fn resized_frame(source: &Resized, uv_size: &str) -> [f32; 4] {
+    let nodes = draws(
+        &format!(
+            r#""frames": {{ "anim_type": "aseprite_flip_book", "initial_uv": [0, 0] }},
+            "image": {{ "type": "image", "texture": "textures/ui/sheet", "size": [16, 16],
+                {uv_size} "uv": "@audit.frames" }}"#
+        ),
+        "image",
+    );
+    let uv = node(&nodes, "image")
+        .animate(&mut Animator::new(), 0.0, None, Some(source))
+        .uv
+        .unwrap();
+    let [width, height] = source.pixels.map(|axis| axis as f32);
+    [
+        uv.u0 * width,
+        uv.v0 * height,
+        (uv.u1 - uv.u0) * width,
+        (uv.v1 - uv.v0) * height,
+    ]
+}
+
+// A sheet resized since export rescales `uv_size` per axis; frame origins stay in real texels.
+#[test]
+fn aseprite_uv_size_follows_the_real_sheet_size() {
+    let cases = [
+        ([810.0, 64.0], [818.0, 64.0], [32.0 * 810.0 / 818.0, 16.0]),
+        ([512.0, 512.0], [256.0, 256.0], [64.0, 32.0]),
+        ([512.0, 256.0], [256.0, 256.0], [64.0, 16.0]),
+        ([256.0, 256.0], [256.0, 256.0], [32.0, 16.0]),
+        ([512.0, 512.0], [0.0, 256.0], [32.0, 32.0]),
+        ([512.0, 512.0], [256.0, 0.0], [64.0, 16.0]),
+        ([512.0, 512.0], [0.0, 0.0], [32.0, 16.0]),
+    ];
+    for (pixels, authored, size) in cases {
+        // A `base_size` beside the timeline must not become the divisor.
+        for base_size in [pixels, [100.0, 100.0]] {
+            let source = Resized {
+                pixels,
+                base_size,
+                authored,
+            };
+            let drawn = resized_frame(&source, r#""uv_size": [32, 16],"#);
+            for (value, expected) in drawn.into_iter().zip([64.0, 32.0, size[0], size[1]]) {
+                assert!(
+                    (value - expected).abs() < 1e-2,
+                    "{pixels:?} authored {authored:?}: {drawn:?}"
+                );
+            }
+        }
+    }
+}
+
+// Without `uv_size` a sprite spans the whole image, which is already in real texels.
+#[test]
+fn aseprite_default_uv_size_is_not_rescaled() {
+    let source = Resized {
+        pixels: [512.0, 512.0],
+        base_size: [512.0, 512.0],
+        authored: [256.0, 256.0],
+    };
+    let [_, _, width, height] = resized_frame(&source, "");
+    assert!((width - 512.0).abs() < 1e-2 && (height - 512.0).abs() < 1e-2);
 }
 
 // N10/N11/N24/N25/N26: substituted ends, the 1 s default duration, inline

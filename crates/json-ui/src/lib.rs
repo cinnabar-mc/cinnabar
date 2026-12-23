@@ -115,7 +115,7 @@ pub use screens::{
     rebind_screen, render_screen, resolve_screen, root_settings, screen_settings,
 };
 pub use sidecar::{
-    AsepriteFrame, NineSlice, TextureMeta, parse_aseprite_frames, parse_texture_meta,
+    AsepriteFrame, AsepriteSheet, NineSlice, TextureMeta, parse_aseprite_sheet, parse_texture_meta,
 };
 pub use sprite::nine_slice;
 pub use state::{FocusMemory, LayoutReport, ScrollMetrics, ScrollRetained, ViewState};
