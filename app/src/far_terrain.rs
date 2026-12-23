@@ -11,18 +11,22 @@ use bevy::{
     prelude::{AppExit, DetectChangesMut, Local, MessageReader, Res, ResMut, Resource},
     render::renderer::RenderDevice,
 };
-use chunk_pipeline::{FarColumnSummary, FarSummaryInbox, TerrainPublicationCursor, WorldStream};
+use chunk_pipeline::{
+    FarColumnSummary, FarSummaryInbox, TerrainPublicationCursor, WorldStream, far_terrain_form,
+};
 use client_state::RuntimeSettings;
 use far_terrain::{
     ColumnPos, EncodedSummary, FarTerrainCache, FarTerrainConfig, FarTiles, NearMask,
-    RetiringSession, SummaryBudget, TileLimits, TileView,
+    RetiringSession, SummaryBudget, TerrainForm, TileLimits, TileView,
 };
 use render_api::{
     HardwareTier,
     far_terrain::{far_horizon_chunks, full_detail_chunks},
 };
 use render_scene::{
-    FarTerrainCapacity, FarTerrainScene, device_memory::DeviceTier, shaderpack::ShaderPackStatus,
+    FarTerrainCapacity, FarTerrainScene,
+    device_memory::DeviceTier,
+    shaderpack::{ShaderPackFarTerrain, ShaderPackStatus},
 };
 
 use crate::{runtime::world::ClientWorld, session::SessionController};
@@ -198,7 +202,7 @@ impl FarTerrain {
     /// Summarises the stream's resident columns before it is dropped, so this session's
     /// edits reach the cache even though no column retires through eviction.
     pub(crate) fn retire_stream(&mut self, stream: &mut WorldStream) {
-        if !stream.far_terrain_enabled() || !in_overworld(stream) {
+        if !stream.far_terrain_enabled() || current_form(stream).is_none() {
             return;
         }
         let Some(session) = self.cache.retire_session() else {
@@ -331,10 +335,9 @@ impl FarTerrain {
     }
 }
 
-/// Far terrain exists only in the Overworld; the other dimensions never summarise, cache or
-/// draw it.
-fn in_overworld(stream: &WorldStream) -> bool {
-    stream.current_dimension() == protocol::OVERWORLD_DIMENSION_ID
+/// The current dimension's far terrain; without one it never summarises, caches or draws any.
+fn current_form(stream: &WorldStream) -> Option<TerrainForm> {
+    far_terrain_form(stream.current_dimension())
 }
 
 /// Longest far terrain stays after being turned off while near terrain catches up.
@@ -375,6 +378,7 @@ pub(crate) fn feed_far_terrain(
     device_tier: Option<Res<DeviceTier>>,
     scene: Option<ResMut<FarTerrainScene>>,
     pack: Option<Res<ShaderPackStatus>>,
+    pack_far_terrain: Option<Res<ShaderPackFarTerrain>>,
     device: Option<Res<RenderDevice>>,
     mut active: Local<ActiveWorld>,
 ) {
@@ -391,9 +395,16 @@ pub(crate) fn feed_far_terrain(
     // Auto runs far terrain only past what this device meshes in full detail by default;
     // below that nothing of it runs, exactly as with Off. A loaded shader pack draws the
     // world as Java does, without far terrain (its frames show sky past render distance), so
-    // none of it runs then either and near terrain meshes every loaded column.
-    let shader_pack = pack.as_deref().is_some_and(ShaderPackStatus::is_ready);
-    let available = !shader_pack && world.stream.as_ref().is_some_and(in_overworld);
+    // none of it runs then either and near terrain meshes every loaded column. Only a pack that
+    // opts in keeps it.
+    let hidden_by_pack = pack.as_deref().is_some_and(ShaderPackStatus::is_ready)
+        && !pack_far_terrain.is_some_and(|opted_in| opted_in.0);
+    let form = world
+        .stream
+        .as_ref()
+        .filter(|_| !hidden_by_pack)
+        .and_then(current_form);
+    let available = form.is_some();
     let wanted = available
         && video
             .far_terrain
@@ -463,6 +474,9 @@ pub(crate) fn feed_far_terrain(
             None => far.cache.leave_world(),
         }
         far.tiles.clear();
+        if let Some(form) = form {
+            far.tiles.set_form(form);
+        }
         far.near_view = None;
         far.published = None;
         far.horizon_blocks = None;

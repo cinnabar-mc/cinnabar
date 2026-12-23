@@ -1,5 +1,12 @@
 use super::*;
 
+// `world` and `protocol` may not depend on each other, so their dimension IDs are matched here.
+const _: () = assert!(
+    world::OVERWORLD_DIMENSION_ID == protocol::OVERWORLD_DIMENSION_ID
+        && world::NETHER_DIMENSION_ID == protocol::NETHER_DIMENSION_ID
+        && world::END_DIMENSION_ID == protocol::END_DIMENSION_ID
+);
+
 impl WorldAuthority {
     /// Reads the server's admitted range, falling back to StartGame's overworld or the
     /// built-in dimension range.

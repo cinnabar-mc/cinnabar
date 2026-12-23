@@ -40,7 +40,7 @@ pub use region::{
 
 pub use colours::SurfaceColours;
 pub use config::FarTerrainConfig;
-pub use extract::{ColumnSnapshot, SurfaceContext, SurfaceScan, summarise_column};
+pub use extract::{ColumnSnapshot, SurfaceContext, SurfaceScan, TerrainForm, summarise_column};
 pub use handoff::{
     HANDOFF_DEPTH_SHIFT, HANDOFF_DIRECTION_SHIFT, HANDOFF_DURATION, HANDOFF_FAR, HANDOFF_NEAR,
     HANDOFF_OVER_NEAR, HANDOFF_RANK_BLOCKS, HANDOFF_STEPS, HANDOFF_YIELDS, Handoff,

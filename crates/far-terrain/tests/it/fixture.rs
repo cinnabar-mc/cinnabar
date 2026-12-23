@@ -11,7 +11,7 @@ use assets::{
 };
 use far_terrain::{
     ColumnSnapshot, MaterialId, SurfaceColours, SurfaceColumn, SurfaceContext, SurfacePalette,
-    SurfaceResolver, summarise_column,
+    SurfaceResolver, TerrainForm, summarise_column,
 };
 use world::{RawBlockIds, SubChunk};
 
@@ -299,6 +299,15 @@ pub fn repacked_context(sand: [u8; 3]) -> SurfaceContext {
         assets,
         mode: NetworkIdMode::Sequential,
         default_biome: 0,
+        form: TerrainForm::Ground,
+    }
+}
+
+/// The same pack in a dimension of floating islands.
+pub fn islands_context() -> SurfaceContext {
+    SurfaceContext {
+        form: TerrainForm::Islands,
+        ..context()
     }
 }
 
@@ -309,7 +318,9 @@ pub fn palette(context: &SurfaceContext) -> SurfacePalette {
 
 /// Summarises `column` and resolves what is seen of it from above.
 pub fn surface(context: &SurfaceContext, column: &ColumnSnapshot) -> SurfaceColumn {
-    SurfaceResolver::new(&palette(context)).column(&summarise_column(context, column))
+    SurfaceResolver::new(&palette(context))
+        .with_form(context.form)
+        .column(&summarise_column(context, column))
 }
 
 fn zig_zag(value: u32) -> Vec<u8> {

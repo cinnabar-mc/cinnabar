@@ -6,8 +6,8 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 
 use crate::{
     ColumnPos, ColumnSummary, EncodedSummary, SummaryBudget, SummaryStore, SurfaceColumn,
-    SurfacePalette, SurfaceResolver, TileCoverage, TileGrid, TileKey, TileLimits, TileMesh,
-    TileView,
+    SurfacePalette, SurfaceResolver, TerrainForm, TileCoverage, TileGrid, TileKey, TileLimits,
+    TileMesh, TileView,
     config::{
         DETAIL_STEPS, LEVEL_COUNT, MAX_TILE_BUILDS, TILE_BUILD_BYTES_PER_UPDATE,
         TILE_BUILD_COLUMNS_PER_UPDATE, TILE_REBUILD_INTERVAL,
@@ -75,6 +75,7 @@ pub struct FarTiles {
     view: Option<TileView>,
     limits: TileLimits,
     palette: SurfacePalette,
+    form: TerrainForm,
     /// The finest detail step the built geometry has been found to fit.
     pressure: usize,
     /// The detail step selected now, at least `pressure`.
@@ -98,6 +99,7 @@ impl Default for FarTiles {
             view: None,
             limits: TileLimits::default(),
             palette: SurfacePalette::default(),
+            form: TerrainForm::default(),
             pressure: 0,
             step: 0,
             selected: BTreeMap::new(),
@@ -114,6 +116,13 @@ impl Default for FarTiles {
 }
 
 impl FarTiles {
+    /// Reads later builds' columns as terrain of `form`; set it while no tile is selected, as
+    /// on entering a dimension.
+    pub fn set_form(&mut self, form: TerrainForm) {
+        debug_assert!(self.selected.is_empty(), "tiles built as another form");
+        self.form = form;
+    }
+
     /// Colours later builds with `palette`, rebuilding every tile if it differs. Tiles stay
     /// drawn in their old colours until then.
     pub fn set_palette(&mut self, palette: &SurfacePalette) {
@@ -428,8 +437,9 @@ impl FarTiles {
         self.in_flight += 1;
         let tx = self.tx.clone();
         let palette = self.palette.clone();
+        let form = self.form;
         rayon::spawn(move || {
-            let mut resolver = SurfaceResolver::new(&palette);
+            let mut resolver = SurfaceResolver::new(&palette).with_form(form);
             let surfaces: Vec<(ColumnPos, SurfaceColumn)> = columns
                 .into_iter()
                 .filter_map(|(pos, encoded)| {
