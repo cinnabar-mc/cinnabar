@@ -1474,8 +1474,10 @@ Joins, memory and uploads:
 - Incomplete: real memory-pressure acceptance, recovery of Bevy-owned view targets, and discrete-GPU
   memory placement, pressure recovery and frame-pacing qualification of terrain arenas.
 
-Unmeasured optimizations are incomplete performance evidence. Preserve packed terrain storage and
-shared render resources while measuring implementation choices.
+Check deterministic work in CI: bounded queues, invalidation, stale-work rejection, retained memory,
+allocations, uploads and unnecessary rebuilds. Unmeasured optimizations are incomplete performance
+evidence. Preserve packed terrain storage and shared render resources while measuring implementation
+choices.
 
 Windows raw mouse: frame pacing with an 8 kHz mouse and buffered reads are unmeasured on Windows
 hardware. In-world screens with a free cursor still receive every raw report, and gameplay reports
