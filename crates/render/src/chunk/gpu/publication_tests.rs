@@ -966,7 +966,8 @@ fn identical_indirect_commands_are_not_rewritten() {
         first_instance: 0,
     }; 4];
     let mut arena = app.world_mut().resource_mut::<ChunkGpuArena>();
-    let bytes = 4 * (INDEXED_INDIRECT_BYTES + super::arena::buffers::INDIRECT_OFFSET_BYTES);
+    let bytes =
+        4 * (INDEXED_INDIRECT_BYTES + crate::chunk::gpu::arena::buffers::INDIRECT_OFFSET_BYTES);
     assert_eq!(
         upload_indirect_commands_if_changed(&mut arena, &device, &queue, &commands).unwrap(),
         bytes

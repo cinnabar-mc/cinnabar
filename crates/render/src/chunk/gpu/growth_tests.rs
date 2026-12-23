@@ -542,7 +542,7 @@ fn indirect_growth_without_memory_keeps_the_buffer() {
     assert_eq!(
         upload_indirect_commands_if_changed(&mut arena, &device, &queue, &commands).unwrap(),
         commands.len() as u64
-            * (INDEXED_INDIRECT_BYTES + super::arena::buffers::INDIRECT_OFFSET_BYTES)
+            * (INDEXED_INDIRECT_BYTES + crate::chunk::gpu::arena::buffers::INDIRECT_OFFSET_BYTES)
     );
     assert_ne!(arena.indirect_buffer.id(), buffer);
     assert_ne!(arena.indirect_offset_buffer.id(), offsets);
