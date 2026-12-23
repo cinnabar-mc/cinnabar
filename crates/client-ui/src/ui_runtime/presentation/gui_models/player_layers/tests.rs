@@ -25,7 +25,11 @@ fn files() -> Vec<(Box<str>, Vec<u8>)> {
 }
 
 fn pack() -> Arc<assets::SessionEntityPack> {
-    let compiled = pack_entity_compiler::compile_actor_pack(files())
+    pack_from(files())
+}
+
+fn pack_from(files: Vec<(Box<str>, Vec<u8>)>) -> Arc<assets::SessionEntityPack> {
+    let compiled = pack_entity_compiler::compile_actor_pack(files)
         .unwrap()
         .unwrap();
     Arc::new(assets::SessionEntityPack {
@@ -486,4 +490,50 @@ fn a_repeat_after_a_miss_in_the_same_frame_keeps_the_new_layers() {
     assert_ne!(turned, ahead, "a turned camera moves the texture phase");
     ui.capture_hud_player(Some(local), false);
     assert_eq!(phases(&ui), turned);
+}
+
+/// Controller artwork that no longer fits beside the server's sheets must not keep the sheets, or
+/// any other rebuilt page, out of the published catalog.
+#[test]
+fn controller_artwork_never_blocks_server_sheets_that_leave_it_no_room() {
+    let mut files = files();
+    let (_, png) = files
+        .iter_mut()
+        .find(|(path, _)| path.ends_with("preview_layers.png"))
+        .unwrap();
+    let mut large = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(1024, 1024, image::Rgba([20, 200, 150, 255]))
+        .write_to(&mut large, image::ImageFormat::Png)
+        .unwrap();
+    *png = large.into_inner();
+    let pack = pack_from(files);
+    let mut stream = super::super::live_player::tests::player_stream(
+        Arc::clone(&pack.assets),
+        Arc::clone(&pack.assets),
+    );
+    stream.advance_actor_interpolation_ticks(1);
+    for sheets_first in [true, false] {
+        let mut ui = presentation(false);
+        ui.set_preview_player_layers(Some(Arc::clone(&pack)));
+        if sheets_first {
+            super::super::test_support::fill_native_sheets(&mut ui);
+        }
+        ui.capture_hud_player(Some(stream.authority().local_player_ui()), false);
+        if !sheets_first {
+            assert!(!ui.gui_models.player_layers.pages.is_empty());
+            super::super::test_support::fill_native_sheets(&mut ui);
+            stream.advance_actor_interpolation_ticks(1);
+            ui.capture_hud_player(Some(stream.authority().local_player_ui()), false);
+        }
+        assert!(super::super::test_support::native_sheets_published(&ui));
+        assert!(ui.gui_models.player_layers.layers.is_empty());
+        let before = Arc::clone(&ui.textures);
+        ui.set_player_preview_skin(Some(&[90; 64 * 64 * 4]), Default::default());
+        ui.rebuild_dynamic_textures();
+        assert_ne!(
+            ui.textures.identity(),
+            before.identity(),
+            "a later rebuild publishes the new skin; sheets first {sheets_first}"
+        );
+    }
 }

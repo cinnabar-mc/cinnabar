@@ -35,12 +35,11 @@ impl UiPresentationRuntime {
         let first = self.textures.dynamic_start()
             + render_model::UI_SELECTED_MODEL_PAGE_OFFSET
             + self.gui_models.player_layers.pages.len();
-        let mut bytes: usize = self
-            .gui_models
-            .player_layers
-            .pages
+        let mut growth: usize = self
+            .server_ui_sheet_pages()
             .iter()
-            .map(|page| page.pixels().len())
+            .chain(&self.gui_models.player_layers.pages)
+            .map(|page| render_model::ui_native_sheet_growth(page.byte_len()))
             .sum();
         let hands = &self.player_preview_gear.hands;
         let base = self.equipment_catalog.as_deref();
@@ -201,10 +200,11 @@ impl UiPresentationRuntime {
                     continue;
                 }
                 if index == pages.len() {
-                    if bytes + page.pixels().len() > render_model::MAX_UI_NATIVE_SHEET_BYTES {
+                    let page_growth = render_model::ui_native_sheet_growth(page.byte_len());
+                    if growth + page_growth > render_model::MAX_UI_NATIVE_SHEET_BYTES {
                         continue;
                     }
-                    bytes += page.pixels().len();
+                    growth += page_growth;
                     pages.push(page.clone());
                 }
                 draws.push(HeldLayer {
@@ -254,6 +254,8 @@ impl UiPresentationRuntime {
             .enumerate()
             .all(|(index, page)| self.textures.pages().get(first + index) == Some(page))
         {
+            // A rejected page left here would fail every later rebuild too.
+            self.gui_models.live_equipment.pages.clear();
             for hand in &mut self.gui_models.live_equipment.hands {
                 if hand.as_ref().is_some_and(|layers| !layers.is_empty()) {
                     *hand = None;

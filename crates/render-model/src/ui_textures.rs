@@ -88,6 +88,15 @@ pub const MAX_UI_NATIVE_SHEET_PAGES: usize = 8;
 pub const UI_SELECTED_MODEL_PAGE_OFFSET: usize =
     UI_NATIVE_SHEET_PAGE_OFFSET + MAX_UI_NATIVE_SHEET_PAGES;
 pub const MAX_UI_NATIVE_SHEET_BYTES: usize = 96 * 1024 * 1024;
+/// Bytes a page of `byte_len` takes from [`MAX_UI_NATIVE_SHEET_BYTES`], which native sheets,
+/// selected model sources and held equipment share. A blank slot's bytes are reserved already.
+pub const fn ui_native_sheet_growth(byte_len: usize) -> usize {
+    byte_len.saturating_sub(
+        UI_DYNAMIC_PAGE_SIDE as usize
+            * UI_DYNAMIC_PAGE_SIDE as usize
+            * UiTextureFormat::Rgba8.bytes_per_texel(),
+    )
+}
 /// Virtual sheets are tiled into ordinary device-supported texture extents.
 pub const MAX_UI_NATIVE_SHEET_SIDE: u32 = MAX_UI_TEXTURE_SIDE * 4;
 /// Growth beyond blank extents of bounded skin, model, session-icon and UI-image slots.
@@ -580,11 +589,10 @@ impl UiTextureCatalog {
         {
             return Err(UiRenderRejectReason::InvalidTextureExtent);
         }
-        let blank_bytes = UI_DYNAMIC_PAGE_SIDE as usize * UI_DYNAMIC_PAGE_SIDE as usize * 4;
         let native_bytes = dynamic
             .iter()
             .skip(UI_NATIVE_SHEET_PAGE_OFFSET)
-            .map(|page| page.byte_len().saturating_sub(blank_bytes))
+            .map(|page| ui_native_sheet_growth(page.byte_len()))
             .sum::<usize>();
         if native_bytes > MAX_UI_NATIVE_SHEET_BYTES {
             return Err(UiRenderRejectReason::TextureByteLimitExceeded {
