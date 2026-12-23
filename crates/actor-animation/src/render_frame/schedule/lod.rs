@@ -5,7 +5,7 @@
 use super::*;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-/// Actors this close keep full rate wherever the camera looks.
+/// Actors this close keep full rate wherever the camera looks and however many there are.
 const CLOSE_BLOCKS: f32 = 8.0;
 const HIGH_BLOCKS: f32 = 16.0;
 const MEDIUM_BLOCKS: f32 = 36.0;
@@ -87,18 +87,17 @@ impl AnimationLod {
     /// Picks a tier given the actors already assigned, which the caller orders nearest first.
     fn tier(self, subject: Subject, work: &AnimationWork) -> AnimationTier {
         let distance = subject.distance_squared;
-        if subject.urgent || !distance.is_finite() {
+        if subject.urgent || !distance.is_finite() || distance <= CLOSE_BLOCKS * CLOSE_BLOCKS {
             return AnimationTier::High;
         }
-        let mut tier = if distance <= CLOSE_BLOCKS * CLOSE_BLOCKS
-            || (distance <= HIGH_BLOCKS * HIGH_BLOCKS && (subject.centred || self.crowd <= CROWD))
-        {
-            AnimationTier::High
-        } else if distance <= MEDIUM_BLOCKS * MEDIUM_BLOCKS {
-            AnimationTier::Medium
-        } else {
-            AnimationTier::LowFrequency
-        };
+        let mut tier =
+            if distance <= HIGH_BLOCKS * HIGH_BLOCKS && (subject.centred || self.crowd <= CROWD) {
+                AnimationTier::High
+            } else if distance <= MEDIUM_BLOCKS * MEDIUM_BLOCKS {
+                AnimationTier::Medium
+            } else {
+                AnimationTier::LowFrequency
+            };
         if tier == AnimationTier::High && work.high >= HIGH_BUDGET {
             tier = AnimationTier::Medium;
         }
@@ -169,12 +168,13 @@ impl ActorRenderFrame<'_> {
             return request;
         };
         let context = &frame.motion.context;
-        // A pose facing the camera, or a frame-sampled model scale, would visibly step.
+        // Poses or layers that follow the camera or frame, and sampled scales, would visibly step.
         if context.is_local
             || context.is_local_player
             || context.is_local_first_person
             || frame.samples_camera_poses
             || frame.samples_rig_scale(actor)
+            || layers_follow_frame(store, state, frame, actor)
         {
             return request;
         }
@@ -202,6 +202,26 @@ impl ActorRenderFrame<'_> {
             request => request,
         }
     }
+}
+
+/// Applies [`camera::layers_follow_frame`] to the layers and clips of the completed tick.
+fn layers_follow_frame(
+    store: &ActorAnimationStore,
+    state: &ActorRigState,
+    frame: &FrameState,
+    actor: &dyn AnimatedActor,
+) -> bool {
+    let catalog = if state.pack {
+        store.pack.as_ref().map(|pack| (&pack.assets, &pack.layout))
+    } else {
+        store.assets.as_ref().map(|assets| (assets, &store.layout))
+    };
+    let moving = frame.needs_swell_sampling(actor)
+        || frame.needs_rotation_sampling()
+        || frame.needs_walk_sampling();
+    catalog.is_some_and(|(assets, layout)| {
+        camera::layers_follow_frame(assets, layout, &frame.motion.clips, &state.render, !moving)
+    })
 }
 
 /// Measures an actor's body centre against the view.

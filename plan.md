@@ -1105,9 +1105,10 @@ acceptance remains incomplete.
   moves unless their scripts read it. Placement still interpolates every frame.
   [Three animation tiers](crates/actor-animation/src/render_frame/schedule/lod.rs) sample
   distant and crowded remote players and mobs every second or fifth frame. Skipped frames draw
-  the tick's last sample or its completed pose pair, and state changes sample at once. Fixed
-  ticks still evaluate every animated rig, and the optional Java pose path is not paced. The
-  visual cadence and frame time of a live crowded lobby remain unverified.
+  the tick's last sample or its completed pose pair, and state changes sample at once. Actors
+  within eight blocks, and poses or layers that follow the camera or frame time, sample every
+  frame. Fixed ticks still evaluate every animated rig, and the optional Java pose path is not
+  paced. The visual cadence and frame time of a live crowded lobby remain unverified.
   Entity, attachable and skin `poly_mesh` share native parsing, inheritance, UV resolution and
   tessellation order. The rig's vertex capacity skips a mesh that would pass it, and no native
   limit was found in parse or compile, so that capacity remains unverified parity work. The quad
