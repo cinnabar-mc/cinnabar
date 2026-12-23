@@ -4,7 +4,7 @@ use super::*;
 struct RequestIdentity {
     chunk: ChunkKey,
     base_sub_chunk_y: i32,
-    count: usize,
+    heights: u128,
     demand: u64,
 }
 
@@ -20,7 +20,7 @@ impl From<&PendingSubChunkRequest> for RequestIdentity {
         Self {
             chunk: request.chunk,
             base_sub_chunk_y: request.base_sub_chunk_y,
-            count: request.count,
+            heights: request.heights,
             demand: request.demand,
         }
     }
@@ -141,10 +141,6 @@ impl RequestQueue {
         });
     }
 
-    pub(super) fn has_reservation(&self, world_sequence: u64) -> bool {
-        self.reservation_index(world_sequence).is_some()
-    }
-
     /// Fills a reservation in place; the request keeps the reservation's age.
     pub(super) fn replace_reservation(
         &mut self,
@@ -173,6 +169,32 @@ impl RequestQueue {
         self.slots.push_back(Slot::Ready { request, priority });
     }
 
+    /// Whether an unsent intent of this demand already asks for the height.
+    pub(super) fn is_queued(&self, key: SubChunkKey, demand: u64) -> bool {
+        self.slots.column(key.chunk()).any(|slot| {
+            matches!(slot, Slot::Ready { request, .. }
+                if request.demand == demand && request.contains(key.y))
+        })
+    }
+
+    /// Adds a height to this demand's unsent retry, which keeps its place in the queue.
+    pub(super) fn merge_retry(&mut self, key: SubChunkKey, demand: u64) -> bool {
+        self.slots.update_column(key.chunk(), |slot| match slot {
+            Slot::Ready { request, priority } if priority.retry && request.demand == demand => {
+                request.insert(key.y)
+            }
+            _ => false,
+        })
+    }
+
+    /// Counts unsent retry intents.
+    pub(super) fn retry_count(&self) -> usize {
+        self.slots
+            .iter()
+            .filter(|slot| matches!(slot, Slot::Ready { priority, .. } if priority.retry))
+            .count()
+    }
+
     /// Requeues work transport failed to send ahead of everything else.
     pub(super) fn retry_front(&mut self, request: PendingSubChunkRequest) {
         let mut priority = self
@@ -181,6 +203,12 @@ impl RequestQueue {
             .unwrap_or_else(|| RequestPriority::new(self.allocate_sequence(), false));
         priority.transport_retry = true;
         self.slots.push_front(Slot::Ready { request, priority });
+    }
+
+    /// Counts the positions of the intent `pop_next` would return.
+    pub(super) fn next_position_count(&self) -> Option<usize> {
+        self.next_ready()
+            .map(|(_, request, _)| request.position_count())
     }
 
     pub(super) fn pop_next(
@@ -220,10 +248,12 @@ impl RequestQueue {
         });
     }
 
-    /// Drops queued ready work; reservations stay in place.
-    pub(super) fn cancel_ready(&mut self, cancel: impl Fn(&PendingSubChunkRequest) -> bool) {
-        self.slots
-            .retain(|slot| !matches!(slot, Slot::Ready { request, .. } if cancel(request)));
+    /// Drops one height from every unsent intent, and any intent left empty.
+    pub(super) fn cancel_height(&mut self, key: SubChunkKey) {
+        self.slots.retain_column(key.chunk(), |slot| match slot {
+            Slot::Ready { request, .. } => request.remove(key.y),
+            Slot::Reserved { .. } => true,
+        });
     }
 
     /// Retires indexed ready work and dispatched identities without visiting other columns.
@@ -247,15 +277,20 @@ impl RequestQueue {
     }
 
     /// Returns only the oldest ready intent; an unfilled reservation is a barrier.
+    fn next_ready(&self) -> Option<(i128, &PendingSubChunkRequest, &RequestPriority)> {
+        match self.slots.entries().next()? {
+            (index, Slot::Ready { request, priority }) => Some((index, request, priority)),
+            (_, Slot::Reserved { .. }) => None,
+        }
+    }
+
+    /// Classifies the intent `pop_next` would dispatch.
     fn select(
         &self,
         player_chunk: Option<ChunkKey>,
         required_columns: &BTreeSet<ChunkKey>,
     ) -> Option<Selection> {
-        let (index, slot) = self.slots.entries().next()?;
-        let Slot::Ready { request, priority } = slot else {
-            return None;
-        };
+        let (index, request, priority) = self.next_ready()?;
         Some(Selection {
             index,
             class: request_class(
@@ -310,12 +345,7 @@ mod tests {
 
     /// Builds one bounded intent for queue ordering checks.
     fn request(chunk: ChunkKey, y: i32) -> PendingSubChunkRequest {
-        PendingSubChunkRequest {
-            demand: 0,
-            chunk,
-            base_sub_chunk_y: y,
-            count: 1,
-        }
+        PendingSubChunkRequest::new(chunk, y, 1, 0).unwrap()
     }
 
     /// Reservation replacement and transport retries preserve the derived column index.
@@ -336,7 +366,10 @@ mod tests {
         queue.reserve(8);
         queue.cancel_reservation(8);
         queue.slots.assert_consistent();
-        queue.cancel_ready(|request| request.chunk == b);
+        queue.cancel_height(SubChunkKey::from_chunk(b, 1));
+        assert_eq!(queue.len(), 2, "other heights stay queued");
+        queue.cancel_height(SubChunkKey::from_chunk(b, 0));
+        assert_eq!(queue.len(), 1);
         queue.slots.assert_consistent();
         queue.push_ready(request(b, 1), false);
         queue.cancel_columns(&BTreeSet::from([a]));
