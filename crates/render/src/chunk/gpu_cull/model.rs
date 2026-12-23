@@ -429,6 +429,30 @@ pub struct CullViewInput {
     pub index_counts: [u32; STREAM_COUNT],
 }
 
+/// Opaque fog around an eye, as the main world admits it for culling.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CullFog {
+    pub eye: [f32; 3],
+    /// Straight-line distance, as the fog shaders measure it, past which terrain is pure fog.
+    pub distance: f32,
+    /// Highest top of a box with only fog colour behind it.
+    pub ceiling: f32,
+}
+
+impl CullFog {
+    /// Whether every point of the box is hidden; its WGSL twin is `fogged_out`.
+    pub fn hides(&self, low: [f32; 3], high: [f32; 3]) -> bool {
+        let mut squared = 0.0;
+        for axis in 0..3 {
+            let gap = (low[axis] - self.eye[axis])
+                .max(self.eye[axis] - high[axis])
+                .max(0.0);
+            squared += gap * gap;
+        }
+        high[1] <= self.ceiling && squared > self.distance * self.distance
+    }
+}
+
 /// The uniform both cull kernels read; its WGSL twin is `CullView`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
@@ -445,6 +469,10 @@ pub struct CullViewUniform {
     pub region_draws: [u32; 4],
     /// [`order_base`] of the slot draw order the count and emit kernels visit.
     pub order: [u32; 4],
+    /// [`CullFog`] eye and distance; a zero distance culls nothing.
+    pub fog: [f32; 4],
+    /// [`CullFog`] ceiling in x.
+    pub fog_limit: [f32; 4],
 }
 
 impl CullViewUniform {
@@ -494,7 +522,19 @@ impl CullViewUniform {
                 slots,
                 0,
             ],
+            fog: [0.0; 4],
+            fog_limit: [0.0; 4],
         }
+    }
+
+    /// Also culls what `fog` hides.
+    pub fn with_fog(mut self, fog: Option<CullFog>) -> Self {
+        if let Some(fog) = fog {
+            let [x, y, z] = fog.eye;
+            self.fog = [x, y, z, fog.distance];
+            self.fog_limit[0] = fog.ceiling;
+        }
+        self
     }
 }
 

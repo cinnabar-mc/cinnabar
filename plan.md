@@ -448,6 +448,15 @@ acceptance remain incomplete; see the [backend contract](crates/render/src/frame
   Matched-output frame-time and movement qualification remain incomplete;
   raster occlusion stays off by default pending hardware acceptance.
 
+- Terrain sections wholly past opaque fog are not drawn; loading, meshing and upload are
+  unchanged. The nearest point of each section is measured as the fog shaders measure it, with a
+  one-block margin. A section stays unless the backdrop behind it is flat fog colour: under water
+  or lava, in the Nether, or below eye level by day. Pack skyboxes, the End sky, stars, a low sun
+  and clouds behind the section keep it. The cull starts behind the farthest unfogged or additive
+  draw, such as particles, beams and name tags, and is off while mods, lightning, media screens or
+  server shapes draw in the world. Shader packs, Enhanced, SMAA and motion blur draw all terrain.
+  Matched live captures and frame-time measurements are pending.
+
   Sorted water draws coalesce adjacent contiguous reference ranges after particle
   interleaving. Pipeline, view, reference gaps and other draw kinds end a batch;
   model and mixed water/model runs retain their existing draws. Matched-scene
