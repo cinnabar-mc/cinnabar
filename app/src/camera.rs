@@ -16,6 +16,8 @@ use client_presentation::camera::{
 use client_presentation::camera::{antialiasing, motion_blur, overlay_publish};
 pub(crate) mod aim_assist;
 pub(crate) mod aim_highlight;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod dynamic_resolution;
 mod facts;
 mod focus;
 pub(crate) mod freeform_pick;

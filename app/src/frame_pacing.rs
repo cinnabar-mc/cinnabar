@@ -37,7 +37,7 @@ pub(crate) struct FramePacingEnvironment<'w> {
 
 impl FramePacingEnvironment<'_> {
     /// Uses the menu ceiling outside a ready world, while diagnostic runs keep their cadence.
-    fn context(&self, ignore_window_state: bool) -> FrameRateContext {
+    pub(crate) fn context(&self, ignore_window_state: bool) -> FrameRateContext {
         if ignore_window_state
             || (self
                 .world
@@ -94,6 +94,15 @@ impl FramePacingRuntime {
     #[cfg(any(test, feature = "developer-control"))]
     pub(crate) fn set_suspended(&mut self, suspended: bool) {
         self.suspended = suspended;
+    }
+
+    /// Whether hidden, acceptance or fixed-clock work needs a fixed amount of rendering.
+    pub(crate) fn measuring(&self) -> bool {
+        self.ignore_window_state || self.suspended
+    }
+
+    pub(crate) fn occluded(&self) -> bool {
+        self.occluded
     }
 
     fn pacing(
@@ -217,4 +226,4 @@ pub(crate) fn track_display_refresh(
 
 #[cfg(test)]
 #[path = "frame_pacing/tests.rs"]
-mod tests;
+pub(crate) mod tests;

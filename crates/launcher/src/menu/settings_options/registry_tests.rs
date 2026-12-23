@@ -117,6 +117,27 @@ fn far_terrain_distance_controls_are_adjacent() {
     );
 }
 
+/// The controls that size and rebuild the world image stay together.
+#[test]
+fn resolution_controls_are_adjacent() {
+    let rows: Vec<_> = SettingPanel::VideoPerformance
+        .options()
+        .map(|row| row.id)
+        .collect();
+    let at = rows
+        .iter()
+        .position(|id| *id == SettingId::RenderResolution)
+        .unwrap();
+    assert_eq!(
+        &rows[at..at + 3],
+        &[
+            SettingId::RenderResolution,
+            SettingId::RenderScaleSharpen,
+            SettingId::DynamicResolution
+        ]
+    );
+}
+
 #[test]
 fn every_reset_changes_only_its_registered_members_and_keeps_bindings() {
     for group in [

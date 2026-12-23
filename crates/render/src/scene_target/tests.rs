@@ -772,6 +772,16 @@ fn only_plain_sdr_views_with_a_resolve_table_and_ui_output_resolve_lazily() {
     );
     world.insert_resource(crate::ui_render::composite::output::UiPresentInstalled);
     assert!(super::nodes::resolves_lazily(&world, plain));
+    let reserved = world
+        .spawn((
+            crate::render_test_support::camera(false),
+            crate::render_scale::RenderScaleReserve(bevy::math::UVec2::ONE),
+        ))
+        .id();
+    assert!(
+        super::nodes::resolves_lazily(&world, reserved),
+        "a warm UI target must not cost a full-size view its lazy resolve"
+    );
     let hdr = world.spawn(crate::render_test_support::camera(true)).id();
     let fxaa = world
         .spawn((

@@ -1,7 +1,10 @@
 //! Native-resolution UI composition after the reduced world has finished rendering.
 
 use super::upscale::{FsrConstants, UpscalePass, UpscalePipeline, UpscalePipelines};
-use crate::gpu_allocation::{self, FailedRequests};
+use crate::{
+    gpu_allocation::{self, FailedRequests},
+    render_scale::{RenderScaleOutput, RenderScaleReserve},
+};
 use bevy::{
     core_pipeline::blit::{BlitPipeline, BlitPipelineKey},
     prelude::*,
@@ -95,10 +98,12 @@ impl NativeUiTarget {
         })
     }
 
-    /// Keeps only this frame's native scene and presentation observations.
-    fn begin_frame(&self, cache: &PipelineCache, sharpen: bool) {
+    /// Keeps only this frame's native scene and presentation observations. A target that is only
+    /// `reserved` stays unavailable.
+    fn begin_frame(&self, cache: &PipelineCache, sharpen: bool, reserved: bool) {
         self.available.store(
-            self.seed_pipelines.ready_pass(cache, sharpen).is_some()
+            !reserved
+                && self.seed_pipelines.ready_pass(cache, sharpen).is_some()
                 && cache.get_render_pipeline(self.present_pipeline).is_some(),
             Ordering::Relaxed,
         );
@@ -108,7 +113,7 @@ impl NativeUiTarget {
     }
 
     /// Keeps preparation and drawing on the same target while pipelines compile.
-    fn is_available(&self) -> bool {
+    pub(super) fn is_available(&self) -> bool {
         self.available.load(Ordering::Relaxed)
     }
 
@@ -345,7 +350,16 @@ fn encode_blit(
 /// Includes device, extent and both formats so changed allocation requests retry immediately.
 type NativeUiRequest = (wgpu::Device, [u32; 2], TextureFormat, TextureFormat);
 
-/// Allocates only for an admitted scaled view whose real output still matches its marker.
+type NativeUiView = (
+    Entity,
+    &'static ViewTarget,
+    Option<&'static RenderScaleOutput>,
+    Option<&'static RenderScaleReserve>,
+    Option<&'static NativeUiTarget>,
+);
+
+/// Allocates only for an admitted scaled or reserved view whose real output still matches its
+/// marker.
 #[allow(clippy::too_many_arguments)] // View admission and the two pipeline owners share one allocation boundary.
 pub(crate) fn prepare_native_ui_targets(
     mut commands: Commands,
@@ -356,24 +370,23 @@ pub(crate) fn prepare_native_ui_targets(
     mut upscale: Option<ResMut<UpscalePipeline>>,
     mut failed: Local<FailedRequests<NativeUiRequest>>,
     sharpen: Option<Res<crate::render_scale::RenderScaleSharpen>>,
-    views: Query<(
-        Entity,
-        &ViewTarget,
-        Option<&crate::render_scale::RenderScaleOutput>,
-        Option<&NativeUiTarget>,
-    )>,
+    views: Query<NativeUiView>,
     removed: Query<Entity, (With<NativeUiTarget>, Without<ViewTarget>)>,
 ) {
     failed.retain(|entity| {
         views
             .get(entity)
-            .is_ok_and(|(_, _, scaled, _)| scaled.is_some())
+            .is_ok_and(|(_, _, scaled, reserve, _)| scaled.is_some() || reserve.is_some())
     });
     for entity in &removed {
         commands.entity(entity).remove::<NativeUiTarget>();
     }
-    for (entity, target, scaled, previous) in &views {
-        let extent = scaled.map(|output| output.0.to_array());
+    for (entity, target, scaled, reserve, previous) in &views {
+        let reserved = scaled.is_none();
+        let extent = scaled
+            .map(|output| output.0)
+            .or(reserve.map(|reserve| reserve.0))
+            .map(|output| output.to_array());
         let admitted = extent.filter(|extent| {
             !extent.contains(&0)
                 && extent
@@ -402,6 +415,7 @@ pub(crate) fn prepare_native_ui_targets(
             previous.begin_frame(
                 &cache,
                 sharpen.as_ref().is_some_and(|filter| filter.0.is_some()),
+                reserved,
             );
             continue;
         }
@@ -447,6 +461,7 @@ pub(crate) fn prepare_native_ui_targets(
             native.begin_frame(
                 &cache,
                 sharpen.as_ref().is_some_and(|filter| filter.0.is_some()),
+                reserved,
             );
             commands.entity(entity).insert(native);
         } else if previous.is_some() {

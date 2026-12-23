@@ -536,7 +536,7 @@ pub(crate) fn ui_overlay(
         context,
         world,
     );
-    if native.is_some() {
+    if native.is_some_and(NativeUiTarget::is_available) {
         crate::scene_target::ensure_resolved(world, view_entity, context);
     }
     // Keep screen UI reachable in the reduced view if native composition is unavailable.

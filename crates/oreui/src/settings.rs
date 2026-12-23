@@ -655,6 +655,10 @@ impl Content<'_, '_> {
         if id == SettingId::GraphicsApi && platform.backends().len() < 2 {
             return false;
         }
+        // The browser build has no pacing or GPU timing to drive it.
+        if id == SettingId::DynamicResolution && cfg!(target_arch = "wasm32") {
+            return false;
+        }
         id.definition()
             .section
             .iter()

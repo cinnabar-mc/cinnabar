@@ -1,7 +1,7 @@
 //! Always-on attribution using bounded counters, with no formatting on fast frames.
 
 use crate::RuntimeStage;
-use crate::runtime_profile::history::{FrameHistory, RecentPerformance};
+use crate::runtime_profile::history::{FrameHistory, FrameMeans, RecentPerformance};
 use std::fmt::Write;
 use std::{
     sync::{
@@ -314,6 +314,11 @@ impl SlowFrameRecorder {
     /// Summarises the retained history, or `None` before the first frame.
     pub fn recent_performance(&self) -> Option<RecentPerformance> {
         self.history().summary()
+    }
+
+    /// Averages the focused frames since `since`, or `None` without any.
+    pub fn frame_means(&self, since: Instant) -> Option<FrameMeans> {
+        self.history().frame_means(since)
     }
 }
 

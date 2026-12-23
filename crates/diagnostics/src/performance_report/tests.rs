@@ -62,6 +62,7 @@ fn report([frame, main, render, gpu]: [f64; 4]) -> PerformanceReport {
             requested_msaa: Some(8),
             actual_msaa: Some(4),
             render_scale_percent: Some(100),
+            dynamic_render_scale_maximum: None,
             active_mods: 3,
             renderer: "Vanilla".into(),
             terrain: Some("MultiDrawIndirect, Gpu culling".into()),
@@ -113,6 +114,18 @@ fn every_section_reaches_the_text() {
         assert!(text.contains(expected), "missing {expected:?} in:\n{text}");
     }
     assert!(!text.contains(PLACEHOLDER), "{text}");
+}
+
+#[test]
+fn a_dynamic_render_scale_names_its_maximum() {
+    let mut report = report([20.0, 18.0, 5.0, 6.0]);
+    report.settings.render_scale_percent = Some(75);
+    report.settings.dynamic_render_scale_maximum = Some(100);
+    let text = report.text(None);
+    assert!(
+        text.contains("Render scale: 75% | dynamic, up to 100%\n"),
+        "{text}"
+    );
 }
 
 #[test]

@@ -19,7 +19,7 @@ fn fixed(fps: u16) -> FrameRateLimit {
 type Session = (Option<u32>, bool);
 
 /// Supplies an empty diagnostic world without carriers, networking or server fixtures.
-fn playing_world() -> crate::runtime::world::ClientWorld {
+pub(crate) fn playing_world() -> crate::runtime::world::ClientWorld {
     crate::runtime::world::ClientWorld {
         stream: Some(chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
             dimension: 0,

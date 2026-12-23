@@ -38,7 +38,7 @@ pub const FSR_SHARPNESS_STOPS: f32 = 0.2;
 /// This platform's highest starting world resolution, used until the device and window are known.
 pub const DEFAULT_RENDER_SCALE_PERCENT: u8 = platform_render_scale_percent(DevicePlatform::CURRENT);
 /// Lowest recommended world resolution: FSR1 is made for at most 2x upscaling per dimension.
-const MIN_RECOMMENDED_RENDER_SCALE_PERCENT: u8 = 50;
+pub const MIN_RECOMMENDED_RENDER_SCALE_PERCENT: u8 = 50;
 /// Recommendations from here up use native resolution: upscaling would cost more than it saves.
 const NATIVE_RENDER_SCALE_THRESHOLD_PERCENT: u8 = 95;
 const RECOMMENDED_RENDER_SCALE_STEP: f64 = 5.0;
@@ -257,6 +257,8 @@ pub struct VideoSettings {
     pub render_scale_percent: u8,
     /// Applies RCAS sharpening after FSR1 world upscaling.
     pub render_scale_sharpen: bool,
+    /// Lowers the world resolution below `render_scale_percent` while the GPU is overloaded.
+    pub dynamic_resolution: bool,
     pub motion_blur: MotionBlurQuality,
     pub smaa_mode: SmaaMode,
     pub ui_scale: f32,
@@ -306,6 +308,7 @@ impl Default for VideoSettings {
             anti_aliasing_samples: DEFAULT_ANTI_ALIASING_SAMPLES,
             render_scale_percent: DEFAULT_RENDER_SCALE_PERCENT,
             render_scale_sharpen: DEFAULT_RENDER_SCALE_SHARPEN,
+            dynamic_resolution: false,
             motion_blur: MotionBlurQuality::default(),
             smaa_mode: DEFAULT_SMAA_MODE,
             ui_scale: 1.0,

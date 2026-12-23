@@ -93,7 +93,7 @@ const CLOUD_DISTANCE: SettingDefinition = SettingId::CloudDistance.definition();
 
 // Each row supplies every preset. Balanced reads existing defaults, including device limits.
 // Cloud distance keeps Minimum and Ultra distinct where device limits make the other rows equal.
-// Frame pacing and render resolution stay separate player preferences.
+// Frame pacing, render resolution and dynamic resolution stay separate player preferences.
 const PRESET_OPTIONS: &[PresetOption] = &[
     PresetOption {
         id: SettingId::RenderDistance,
