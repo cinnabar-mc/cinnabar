@@ -10,7 +10,7 @@ mod commit;
 mod companions;
 pub(crate) mod fishing_line;
 mod flames;
-mod geometry;
+pub(crate) mod geometry;
 mod ground_effects;
 mod hand_frame;
 mod hand_publication;
