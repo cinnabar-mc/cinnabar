@@ -11,7 +11,7 @@ use bevy::{
     render::{
         Extract, ExtractSchedule, Render, RenderStartup, RenderSystems,
         renderer::RenderAdapter,
-        view::window::{ExtractedWindow, prepare_windows},
+        view::window::{ExtractedWindow, SurfaceData, create_surfaces, prepare_windows},
     },
     window::{PresentMode, PrimaryWindow, WindowOccluded},
 };
@@ -69,10 +69,23 @@ impl AdaptiveFrameLatency {
     }
 
     /// Excludes the surface-reconfiguration hitch from workload evidence.
-    pub(crate) fn discard_current_frame(&mut self) {
+    fn discard_current_frame(&mut self) {
         self.started = None;
         self.last_acquired = None;
         self.cpu.fill(None);
+    }
+
+    /// Discards this frame if any window's configured depth differs from its requested one, since
+    /// configuring waits for the device to go idle outside the timed acquisition.
+    fn discard_if_reconfiguring(
+        &mut self,
+        depths: impl IntoIterator<Item = (u32, Option<std::num::NonZeroU32>)>,
+    ) {
+        if depths.into_iter().any(|(configured, requested)| {
+            requested.is_some_and(|requested| requested.get() != configured)
+        }) {
+            self.discard_current_frame();
+        }
     }
 
     /// Retains coarse feeding work on the caller's clock, excluding acquisition waits.
@@ -158,7 +171,7 @@ impl AdaptiveFrameLatency {
 }
 
 /// Installs Windows measurements independently of input-admission prediction.
-pub(super) fn install(app: &mut SubApp) {
+pub(crate) fn install(app: &mut SubApp) {
     app.init_resource::<AdaptiveFrameLatency>()
         .add_systems(ExtractSchedule, extract_context)
         .add_systems(RenderStartup, install_acquisition_timing)
@@ -166,6 +179,9 @@ pub(super) fn install(app: &mut SubApp) {
             Render,
             (
                 begin_frame.before(RenderSystems::ExtractCommands),
+                discard_reconfigured_frame
+                    .after(RenderSystems::ExtractCommands)
+                    .before(create_surfaces),
                 end_frame.after(RenderSystems::PostCleanup),
             ),
         );
@@ -292,6 +308,19 @@ fn begin_frame(
     let elapsed = now.saturating_duration_since(adaptive.epoch);
     let selected = adaptive.model.update(elapsed, refresh, None, None);
     policy.publish_frame_latency(selected);
+}
+
+/// Must run before Bevy configures the surface, which makes the two depths equal again.
+fn discard_reconfigured_frame(
+    windows: Query<(&ExtractedWindow, &SurfaceData)>,
+    mut adaptive: ResMut<AdaptiveFrameLatency>,
+) {
+    adaptive.discard_if_reconfiguring(windows.iter().map(|(window, surface)| {
+        (
+            surface.configuration().desired_maximum_frame_latency,
+            window.desired_maximum_frame_latency,
+        )
+    }));
 }
 
 /// Retains this frame's render feeding work after subtracting surface acquisition.
