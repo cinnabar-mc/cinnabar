@@ -35,7 +35,7 @@ fn fixture() -> (
     };
     let cooldown = {
         let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let stream = client.stream_mut().unwrap();
         assert!(stream.seed_item_registry(registry.clone()));
         stream.authority().item_use_profile(15000).cooldown.unwrap()
     };
@@ -92,7 +92,7 @@ fn drain_server_cooldowns(
     mut melee: ResMut<client_interaction::melee::MeleeRuntime>,
 ) {
     crate::item_use::server_cooldowns::apply(
-        world.stream.as_mut().unwrap(),
+        world.stream_mut().unwrap(),
         movement.completed_tick(),
         Some(&mut item_use),
         Some(&mut melee),
@@ -110,7 +110,7 @@ fn a_server_cooldown_gates_its_category_until_it_expires_or_is_cleared() {
     let tick = world.resource::<MovementTicker>().completed_tick();
     let send = |world: &mut World, ticks| {
         let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let stream = client.stream_mut().unwrap();
         stream
             .submit(
                 stream.committed_sequence() + 1,

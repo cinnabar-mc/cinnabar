@@ -104,13 +104,11 @@ pub(super) fn publish_bootstrap_equipment(
             EquipmentIngress::ActorPresentation(sequenced) => {
                 let sequenced = *sequenced;
                 client_world
-                    .stream
-                    .as_mut()
+                    .stream_mut()
                     .map(|stream| stream.submit(sequenced.sequence.get(), sequenced.event))
             }
             EquipmentIngress::CommitOnly { fifo_sequence } => client_world
-                .stream
-                .as_mut()
+                .stream_mut()
                 .map(|stream| stream.commit(fifo_sequence)),
             EquipmentIngress::Buffered => None,
         };

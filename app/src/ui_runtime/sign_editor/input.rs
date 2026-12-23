@@ -73,7 +73,7 @@ pub(crate) fn drive_sign_editor(
         return;
     }
     if !runtime.sign_editor().is_open()
-        && let Some(stream) = client_world.stream.as_mut()
+        && let Some(stream) = client_world.stream_mut()
         && let Some(request) = stream.take_pending_sign_edit()
     {
         let [x, y, z] = request.position;
@@ -102,7 +102,7 @@ pub(crate) fn drive_sign_editor(
         return;
     }
     if let Some(edit) = runtime.sign_editor_mut().active_mut()
-        && let Some(stream) = client_world.stream.as_ref()
+        && let Some(stream) = client_world.stream()
         && let Some(collisions) = collisions.as_deref()
     {
         edit.resolve_block(|[x, y, z]| {

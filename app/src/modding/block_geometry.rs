@@ -26,9 +26,8 @@ pub(crate) fn prepare(
         jobs.0 = None;
     }
     let Some(stream) = world
-        .stream
-        .as_ref()
-        .filter(|_| !world.dimension_transfer.active())
+        .stream()
+        .filter(|_| !world.dimension_transfer_active())
     else {
         return;
     };

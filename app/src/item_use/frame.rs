@@ -37,7 +37,7 @@ pub(super) fn observe(
         release_facing,
         sample: pinned_sample,
     } = policy;
-    let stream = context.client_world.stream.as_ref()?;
+    let stream = context.client_world.stream()?;
     let now_millis = u64::try_from(context.time.elapsed().as_millis()).unwrap_or(u64::MAX);
     let air_use = selected_air_use_with_projectile(
         player_runtime,

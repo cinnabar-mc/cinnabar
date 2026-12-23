@@ -108,10 +108,7 @@ fn server_input_locks_reject_mod_jump_requests_while_physics_is_paused() {
             .insert_resource(physics)
             .insert_resource(movement)
             .insert_resource(finalized_input(false))
-            .insert_resource(ClientWorld {
-                stream: Some(stream()),
-                ..Default::default()
-            })
+            .insert_resource(ClientWorld::with_stream(stream()))
             .insert_resource(UiRuntimeResource(client_ui::ui_runtime::UiRuntime::new(7)))
             .init_resource::<ObservedEligibility>()
             .add_systems(Update, request_jump);
@@ -174,10 +171,7 @@ fn native_camera_rotation_and_movement_share_the_final_body_yaw() {
         )))
         .insert_resource(finalized_input(false))
         .insert_resource(LocalViewPose::new(Vec3::ZERO, Quat::IDENTITY))
-        .insert_resource(ClientWorld {
-            stream: Some(stream()),
-            ..Default::default()
-        })
+        .insert_resource(ClientWorld::with_stream(stream()))
         .insert_resource(UiRuntimeResource(client_ui::ui_runtime::UiRuntime::new(7)))
         .init_resource::<super::super::super::native_input::NativeInput>()
         .add_systems(Update, apply);
@@ -212,10 +206,7 @@ fn only_a_supplied_forward_axis_redirects_sprint() {
         7,
     )));
     world.insert_resource(finalized_input(false));
-    world.insert_resource(ClientWorld {
-        stream: Some(stream()),
-        ..Default::default()
-    });
+    world.insert_resource(ClientWorld::with_stream(stream()));
     world.init_resource::<NativeInput>();
     world.init_resource::<ModMovementInputActive>();
     for (forward, redirected) in [(Some(0.0), true), (None, false)] {

@@ -105,7 +105,7 @@ pub(crate) fn drive_command_block(
         return;
     }
     let mut opened = false;
-    if let Some(stream) = client_world.stream.as_mut()
+    if let Some(stream) = client_world.stream_mut()
         && runtime.command_block().has_request()
         && let Some(position @ [x, y, z]) = runtime.command_block_mut().take_request()
     {

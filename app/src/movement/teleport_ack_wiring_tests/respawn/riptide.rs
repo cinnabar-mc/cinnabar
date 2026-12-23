@@ -124,7 +124,7 @@ fn assert_respawn_discards_release(stage: ReleaseStage, search: bool, predicted:
             .resource_mut::<bevy::prelude::Time<bevy::time::Real>>()
             .advance_by(TICK_DURATION * 2);
         app.update();
-        assert!(app.world().resource::<ClientWorld>().respawn.input_held());
+        assert!(app.world().resource::<ClientWorld>().respawn_holds_input());
         let ticker = app.world().resource::<MovementTicker>();
         assert_eq!(ticker.completed_tick(), before + 2);
         assert!(
@@ -150,7 +150,7 @@ fn assert_respawn_discards_release(stage: ReleaseStage, search: bool, predicted:
         }),
     );
     app.update();
-    assert!(!app.world().resource::<ClientWorld>().respawn.input_held());
+    assert!(!app.world().resource::<ClientWorld>().respawn_holds_input());
     let mut ticker = app.world_mut().remove_resource::<MovementTicker>().unwrap();
     let mut physics = app
         .world_mut()

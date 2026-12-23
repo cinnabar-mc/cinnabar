@@ -64,8 +64,7 @@ fn live_reload_world_software_witness() {
     let changed = Arc::downgrade(
         app.world()
             .resource::<ClientWorld>()
-            .stream
-            .as_ref()
+            .stream()
             .unwrap()
             .runtime_assets(),
     );
@@ -130,7 +129,7 @@ fn varint(bytes: &mut Vec<u8>, mut value: u32) {
 /// Renders mesh-emitted quads using the current live stream's texture pages.
 fn draw(app: &bevy::prelude::App, air: u32, chunk: &world::SubChunk) -> image::RgbaImage {
     let world = app.world().resource::<ClientWorld>();
-    let assets = world.stream.as_ref().unwrap().runtime_assets();
+    let assets = world.stream().unwrap().runtime_assets();
     let mesh = meshing::mesh_sub_chunk(
         &meshing::BlockClassifier::new(air),
         assets,

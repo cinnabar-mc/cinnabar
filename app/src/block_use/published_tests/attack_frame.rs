@@ -29,8 +29,7 @@ pub(super) fn actor_boxes(world: &mut World, id: u64, boxes: &[([f32; 3], [f32; 
     );
     let kind = world
         .resource::<crate::runtime::world::ClientWorld>()
-        .stream
-        .as_ref()
+        .stream()
         .unwrap()
         .authority()
         .actor(99)
@@ -38,7 +37,7 @@ pub(super) fn actor_boxes(world: &mut World, id: u64, boxes: &[([f32; 3], [f32; 
         .kind
         .clone();
     let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-    let stream = client.stream.as_mut().unwrap();
+    let stream = client.stream_mut().unwrap();
     let sequence = stream.committed_sequence() + 1;
     stream
         .submit(
@@ -88,7 +87,7 @@ fn attack_frame_visible_box_is_not_rejected_by_an_off_ray_obstructed_box() {
         );
         {
             let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-            let stream = client.stream.as_mut().unwrap();
+            let stream = client.stream_mut().unwrap();
             let block = stream
                 .collision_store()
                 .sub_chunk_ref(world::SubChunkKey::new(0, 0, 0, 0))
@@ -134,8 +133,7 @@ fn attack_frame_distinct_squared_distances_keep_the_nearer_actor_when_roots_tie(
     }
     let ids: Vec<_> = world
         .resource::<crate::runtime::world::ClientWorld>()
-        .stream
-        .as_ref()
+        .stream()
         .unwrap()
         .authority()
         .remote_actors()
@@ -155,7 +153,7 @@ fn attack_frame_distinct_squared_distances_keep_the_nearer_actor_when_roots_tie(
     world.insert_resource(ray);
     {
         let client = world.resource::<crate::runtime::world::ClientWorld>();
-        let authority = client.stream.as_ref().unwrap().authority();
+        let authority = client.stream().unwrap().authority();
         let ray = world
             .resource::<InteractionOriginSnapshot>()
             .outbound_ray()

@@ -375,7 +375,7 @@ pub(crate) fn synchronize_semantic_input_authority(
     let (controls_generation, controls) = settings.controls_update();
     let dimension = client_world
         .as_deref()
-        .and_then(|world| world.stream.as_ref())
+        .and_then(|world| world.stream())
         .map_or(0, chunk_pipeline::WorldStream::current_dimension);
     let context = if focus.absorbs_input {
         InputContext::UiFocused

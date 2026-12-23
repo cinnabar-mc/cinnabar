@@ -61,7 +61,12 @@ fn presentation() -> UiPresentationRuntime {
 /// The actor publication world with three filled item frames and the block-entity scene.
 fn framed_world() -> (World, Entity) {
     let mut source = fixture(0, EYE, false);
-    let mut stream = source.resource_mut::<ClientWorld>().stream.take().unwrap();
+    let mut stream = source
+        .resource_mut::<ClientWorld>()
+        .session
+        .take()
+        .unwrap()
+        .stream;
     let frame = assets::read_registry_for_protocol(
         assets::pinned_block_registry_bytes(),
         assets::active_content_registry_protocol(),
@@ -91,7 +96,7 @@ fn framed_world() -> (World, Entity) {
         );
     }
     let mut world = crate::runtime::network::actor_publication_test_world();
-    world.resource_mut::<ClientWorld>().stream = Some(stream);
+    world.resource_mut::<ClientWorld>().set_stream(stream);
     world.insert_resource(source.remove_resource::<BlockEntityFont>().unwrap());
     world.insert_resource(source.remove_resource::<BlockEntityRuntime>().unwrap());
     world.insert_resource(

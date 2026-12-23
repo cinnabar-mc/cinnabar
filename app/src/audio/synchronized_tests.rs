@@ -8,8 +8,7 @@ struct Heard(Vec<SequencedAudioEvent>);
 
 fn advance_actor_tick(mut world: ResMut<ClientWorld>) {
     world
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .advance_actor_interpolation_frame(1);
 }
@@ -95,14 +94,15 @@ fn synchronized_audio_is_delivered_in_the_actor_completion_frame_once() {
                 .after(client_state::ClientFrameSet::ActorPreparation)
                 .after(drain_actor_audio),
         );
-    app.world_mut().resource_mut::<ClientWorld>().stream = Some(stream);
+    app.world_mut()
+        .resource_mut::<ClientWorld>()
+        .set_stream(stream);
     configure(&mut app);
     app.update();
     assert_eq!(
         app.world()
             .resource::<ClientWorld>()
-            .stream
-            .as_ref()
+            .stream()
             .unwrap()
             .authority()
             .actor(7)

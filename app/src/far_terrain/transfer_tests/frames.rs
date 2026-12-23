@@ -120,8 +120,7 @@ impl Capture {
             .app
             .world()
             .resource::<ClientWorld>()
-            .stream
-            .as_ref()
+            .stream()
             .map(WorldStream::terrain_generation);
         let acknowledgements = self
             .app

@@ -141,7 +141,7 @@ fn ordered_frame_local_overflow_ends_accepted_item_use_before_neutral_rearm() {
                 let mut client = app
                     .world_mut()
                     .resource_mut::<crate::runtime::world::ClientWorld>();
-                let stream = client.stream.as_mut().unwrap();
+                let stream = client.stream_mut().unwrap();
                 stream.predict_block([4, 2, 6], 0, stream.air_block_id());
             }
             mouse_frame(app.world_mut(), MouseButton::Right, &[ButtonState::Pressed]);

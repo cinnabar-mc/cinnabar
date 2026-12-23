@@ -58,7 +58,7 @@ pub(super) fn current_target(
     let origin = context.origin.as_deref()?;
     let ray = origin.outbound_ray()?;
     let world = context.world.as_deref()?;
-    let stream = world.stream.as_ref()?;
+    let stream = world.stream()?;
     let movement = context.movement.as_deref()?;
     let input = context.input.as_deref()?.snapshot()?;
     let player = context.player.as_deref()?;
@@ -511,7 +511,7 @@ impl ModuleObserver {
         let Some(authority) = gameplay
             .world
             .as_ref()
-            .and_then(|world| world.stream.as_ref())
+            .and_then(|world| world.stream())
             .map(|stream| stream.authority())
         else {
             return ModuleObservations::default();

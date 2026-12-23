@@ -28,8 +28,7 @@ pub(crate) fn press(
             &player,
             context
                 .client_world
-                .stream
-                .as_ref()
+                .stream()
                 .map(|stream| stream.authority()),
         );
     let resolved = (|| {

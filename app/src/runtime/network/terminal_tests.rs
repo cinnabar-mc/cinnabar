@@ -56,7 +56,7 @@ fn receive(app: &mut App) -> Option<String> {
 #[test]
 fn queued_world_data_keeps_the_disconnect_reason() {
     let (mut app, controls) = joined_app();
-    app.world_mut().resource_mut::<ClientWorld>().stream = None;
+    app.world_mut().resource_mut::<ClientWorld>().session = None;
     controls
         .try_send(NetworkControlEvent::Failed {
             message: "closed".into(),
@@ -89,7 +89,7 @@ fn rejected_world_data_keeps_the_first_failure() {
     for bootstrapped in [false, true] {
         let (mut app, _controls) = joined_app();
         if !bootstrapped {
-            app.world_mut().resource_mut::<ClientWorld>().stream = None;
+            app.world_mut().resource_mut::<ClientWorld>().session = None;
         }
         // Sequence zero is always older than the stream's next one.
         queue_world_event(&mut app, 0);
@@ -108,7 +108,7 @@ fn rejected_world_data_keeps_the_first_failure() {
 #[test]
 fn a_dead_worker_ends_the_join_instead_of_connecting_forever() {
     let (mut app, controls) = joined_app();
-    app.world_mut().resource_mut::<ClientWorld>().stream = None;
+    app.world_mut().resource_mut::<ClientWorld>().session = None;
     let controller = SessionController::default().with_login_in_progress();
     let mut menu = MenuRuntime::new(true, 2, "Player".to_owned());
     client_shell::menu::test_support::suppress_catalog(&mut menu);
@@ -154,7 +154,7 @@ fn a_login_failing_before_bootstrap_restores_the_menu_packs() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let (mut app, controls) = joined_app();
-    app.world_mut().resource_mut::<ClientWorld>().stream = None;
+    app.world_mut().resource_mut::<ClientWorld>().session = None;
     let mut menu = MenuRuntime::new(true, 2, "Player".to_owned());
     client_shell::menu::test_support::suppress_catalog(&mut menu);
     menu.show_connecting();

@@ -62,8 +62,9 @@ fn assert_respawn_input_lifecycle(dimension: i32, death: WorldEvent) {
     let mut physics = LocalPhysicsController::default();
     physics.reanchor_network_position(initial, 100, false);
     let mut app = wiring_app(authorized_ticker(false), physics);
-    app.world_mut().resource_mut::<ClientWorld>().stream =
-        Some(fixture_stream_in_dimension(dimension));
+    app.world_mut()
+        .resource_mut::<ClientWorld>()
+        .set_stream(fixture_stream_in_dimension(dimension));
     let (network, mut captured) = NetworkHandle::<PackApplication>::stub_capturing_packets();
     app.insert_resource(network)
         .insert_resource(client_presentation::camera::AutoFly::new(false))
@@ -89,17 +90,12 @@ fn assert_respawn_input_lifecycle(dimension: i32, death: WorldEvent) {
         Some(initial)
     );
     let world = app.world().resource::<ClientWorld>();
-    let actor = world.stream.as_ref().unwrap().local_player_runtime_id();
+    let actor = world.stream().unwrap().local_player_runtime_id();
     assert_eq!(
-        world
-            .stream
-            .as_ref()
-            .unwrap()
-            .resolved_server_position()
-            .position,
+        world.stream().unwrap().resolved_server_position().position,
         initial
     );
-    assert!(world.respawn.input_held());
+    assert!(world.respawn_holds_input());
     let ticker = app.world().resource::<MovementTicker>();
     assert_eq!(ticker.completed_tick(), 102);
     assert!(
@@ -126,10 +122,9 @@ fn assert_respawn_input_lifecycle(dimension: i32, death: WorldEvent) {
     assert!(
         app.world()
             .resource::<ClientWorld>()
-            .dimension_transfer
-            .active()
+            .dimension_transfer_active()
     );
-    assert!(app.world().resource::<ClientWorld>().respawn.input_held());
+    assert!(app.world().resource::<ClientWorld>().respawn_holds_input());
     assert_eq!(
         app.world().resource::<MovementTicker>().completed_tick(),
         102
@@ -158,7 +153,7 @@ fn assert_respawn_input_lifecycle(dimension: i32, death: WorldEvent) {
             .network_position(),
         Some(destination)
     );
-    assert!(!app.world().resource::<ClientWorld>().respawn.input_held());
+    assert!(!app.world().resource::<ClientWorld>().respawn_holds_input());
     assert_eq!(
         app.world()
             .resource::<NetworkHandle<PackApplication>>()
@@ -175,7 +170,7 @@ fn assert_respawn_input_lifecycle(dimension: i32, death: WorldEvent) {
             })),
         );
         app.update();
-        assert!(!app.world().resource::<ClientWorld>().respawn.input_held());
+        assert!(!app.world().resource::<ClientWorld>().respawn_holds_input());
     }
     // The existing transfer hold still permits zero-motion input after native Action7.
     app.world_mut()

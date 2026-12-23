@@ -55,7 +55,7 @@ fn reconnect_drives_two_fresh_production_attempts_and_retires_old_controls() {
                 .unwrap()
                 .contains("127.0.0.1:19132")
         );
-        assert!(app.world().resource::<ClientWorld>().stream.is_none());
+        assert!(app.world().resource::<ClientWorld>().session.is_none());
         if attempt == 0 {
             app.world_mut()
                 .resource_mut::<MenuRuntime>()

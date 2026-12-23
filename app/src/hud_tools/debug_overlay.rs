@@ -174,7 +174,7 @@ fn apply_debug_chords(
                 };
                 Arc::from(format!("[Debug] Chunk borders: {status}"))
             }
-            bindings::DebugChord::ReloadChunks => Arc::from(match client_world.stream.as_mut() {
+            bindings::DebugChord::ReloadChunks => Arc::from(match client_world.stream_mut() {
                 Some(stream) => {
                     stream.remesh_all_resident(web_time::Instant::now());
                     "[Debug] Reloading all chunks"
@@ -419,7 +419,7 @@ impl ChunkBorderKey {
     /// Reads the player's section and the active stream's admitted height range.
     fn from_context(context: &DebugContext) -> Option<Self> {
         let (pos, _, _) = spatial::player_origins(&context.frame, context.view.as_deref())?;
-        let stream = context.client_world.stream.as_ref()?;
+        let stream = context.client_world.stream()?;
         let dimension = stream.current_dimension();
         let side = world::SUB_CHUNK_SIDE as f32;
         Some(Self {

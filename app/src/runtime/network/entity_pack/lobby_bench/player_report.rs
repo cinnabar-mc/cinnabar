@@ -205,7 +205,7 @@ fn report_states(
     packet_index: usize,
     out: &Path,
 ) {
-    let stream = world.resource::<ClientWorld>().stream.as_ref().unwrap();
+    let stream = world.resource::<ClientWorld>().stream().unwrap();
     let rendered = world.resource::<ActorRenderFrame>();
     for (actor, profile) in stream.authority().render_players() {
         let ActorKind::Player { uuid, .. } = &actor.kind else {
@@ -281,9 +281,9 @@ fn lobby_player_report() {
     for (index, (id, body)) in capture.packets.iter().enumerate() {
         {
             let mut client = world.resource_mut::<ClientWorld>();
-            replay.apply(client.stream.as_mut().unwrap(), *id, body);
+            replay.apply(client.stream_mut().unwrap(), *id, body);
             drain_through(
-                client.stream.as_mut().unwrap(),
+                client.stream_mut().unwrap(),
                 replay.local_position,
                 replay.sequence,
             );

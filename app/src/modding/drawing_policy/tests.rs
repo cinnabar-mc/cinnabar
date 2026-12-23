@@ -255,10 +255,7 @@ fn drawing_fence_tracks_actor_incarnations_without_server_negotiation() {
     let stream = stream();
     let actor_session = stream.authority().actor_session_id();
     let mut world = World::new();
-    world.insert_resource(crate::runtime::world::ClientWorld {
-        stream: Some(stream),
-        ..Default::default()
-    });
+    world.insert_resource(crate::runtime::world::ClientWorld::with_stream(stream));
     let mut state = SystemState::<super::super::gameplay::GameplayContext>::new(&mut world);
     let mut frame = DrawingFrame::default();
     {
@@ -279,8 +276,7 @@ fn drawing_fence_tracks_actor_incarnations_without_server_negotiation() {
         [],
         world
             .resource::<crate::runtime::world::ClientWorld>()
-            .stream
-            .as_ref()
+            .stream()
             .map(|s| s.authority()),
         &mut frame,
     );
@@ -290,7 +286,7 @@ fn drawing_fence_tracks_actor_incarnations_without_server_negotiation() {
     let replacement_session = replacement.authority().actor_session_id();
     world
         .resource_mut::<crate::runtime::world::ClientWorld>()
-        .stream = Some(replacement);
+        .set_stream(replacement);
     let mut frame = DrawingFrame::default();
     {
         let gameplay = state.get_mut(&mut world).unwrap();
@@ -304,8 +300,7 @@ fn drawing_fence_tracks_actor_incarnations_without_server_negotiation() {
         [],
         world
             .resource::<crate::runtime::world::ClientWorld>()
-            .stream
-            .as_ref()
+            .stream()
             .map(|s| s.authority()),
         &mut frame,
     );
@@ -313,7 +308,7 @@ fn drawing_fence_tracks_actor_incarnations_without_server_negotiation() {
     assert_ne!(actor_session, replacement_session);
     world
         .resource_mut::<crate::runtime::world::ClientWorld>()
-        .stream = None;
+        .session = None;
     let mut frame = DrawingFrame::default();
     {
         let gameplay = state.get_mut(&mut world).unwrap();
@@ -355,14 +350,12 @@ fn dimension_loading_gap_keeps_the_guest_under_the_same_actor_authority() {
     .unwrap();
     let mut hosts = ModHosts::new(host, vec![]);
     let mut world = World::new();
-    world.insert_resource(crate::runtime::world::ClientWorld {
-        stream: Some(stream),
-        ..Default::default()
-    });
+    world.insert_resource(crate::runtime::world::ClientWorld::with_stream(stream));
     let mut state = SystemState::<super::super::gameplay::GameplayContext>::new(&mut world);
     assert!(!bind(&mut hosts, &state.get_mut(&mut world).unwrap()));
     world
         .resource_mut::<crate::runtime::world::ClientWorld>()
+        .session_mut()
         .dimension_transfer
         .begin(
             1,
@@ -383,6 +376,7 @@ fn dimension_loading_gap_keeps_the_guest_under_the_same_actor_authority() {
     assert!(!bind(&mut hosts, &state.get_mut(&mut world).unwrap()));
     world
         .resource_mut::<crate::runtime::world::ClientWorld>()
+        .session_mut()
         .dimension_transfer = Default::default();
     assert!(bind(&mut hosts, &state.get_mut(&mut world).unwrap()));
     assert!(hosts.host(0).is_active());
@@ -390,7 +384,7 @@ fn dimension_loading_gap_keeps_the_guest_under_the_same_actor_authority() {
     assert!(!hosts.host(0).needs_drawing_restart());
     world
         .resource_mut::<crate::runtime::world::ClientWorld>()
-        .stream = Some(self::stream());
+        .set_stream(self::stream());
     assert!(bind(&mut hosts, &state.get_mut(&mut world).unwrap()));
     assert!(hosts.host(0).is_revoked());
 }

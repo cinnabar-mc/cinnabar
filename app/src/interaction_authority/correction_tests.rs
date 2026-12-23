@@ -43,7 +43,7 @@ fn pick(
     collisions: &PhysicsCollisionRegistries,
     ui: &UiRuntime,
 ) -> FrozenBlockObservation {
-    let stream = world.stream.as_ref().unwrap();
+    let stream = world.stream().unwrap();
     let mut view = LocalViewPose::default();
     view.set_subject_position(
         ViewVec3::from_array(physics.render_eye_position().unwrap()),
@@ -169,10 +169,7 @@ fn correction_picks_follow_the_visible_crosshair_while_network_position_is_corre
             .is_sub_chunk_loaded(world::SubChunkKey::new(0, 0, 0, 0)),
         "fixture terrain must be authoritative before interaction rays"
     );
-    let world = ClientWorld {
-        stream: Some(stream),
-        ..Default::default()
-    };
+    let world = ClientWorld::with_stream(stream);
     let ui = UiRuntime::new(7);
     let mut physics = LocalPhysicsController::default();
     physics.reanchor_network_position([4.5, 2.620_01, 8.5], 100, true);

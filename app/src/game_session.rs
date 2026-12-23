@@ -72,7 +72,7 @@ impl EndingSession<'_> {
             reload.end_session();
         }
         self.quiesce(&cause);
-        self.client_world.network_decode_errors = decode_error_count;
+        self.client_world.connection.decode_errors = decode_error_count;
         let failure = match cause {
             EndCause::Failed { failure, .. } => failure,
             EndCause::Stopped => "network session stopped unexpectedly".to_owned(),
@@ -83,7 +83,7 @@ impl EndingSession<'_> {
                     decode_error_count,
                     "server transferred the session"
                 );
-                self.client_world.transfer_notice = Some(notice);
+                self.client_world.connection.transfer_notice = Some(notice);
                 return;
             }
             // The host acts on its own ends directly, leaving nothing to record.
@@ -137,21 +137,11 @@ impl EndingSession<'_> {
         }
         let release = leave.section("world_release");
         release_off_frame((
-            self.client_world.stream.take(),
-            self.client_world.pack_entities.take(),
-            self.client_world.prepared_actor_artwork.take(),
-            self.client_world.session_items.take(),
-            self.client_world.pending_digger_registry.take(),
-            std::mem::take(&mut self.client_world.mining_filters),
-            std::mem::take(&mut self.client_world.digger_filters),
+            // Large, so taken before ending would free it on the frame.
+            self.client_world.connection.pack_entities.take(),
+            self.client_world.end_session(),
             release,
         ));
-        self.client_world.pending_surface_spawn = None;
-        self.client_world.level_identity = None;
-        self.client_world.transfer_notice = None;
-        self.client_world.network_decode_errors = 0;
-        self.client_world.client_blob_cache_enabled = false;
-        self.client_world.client_blob_cache = Default::default();
         *self.fatal_error = None;
     }
 }

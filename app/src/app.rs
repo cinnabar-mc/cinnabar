@@ -820,7 +820,10 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
                 >,
             ),
     );
-    if let Some(service) = client_runtime::world_service::WorldServiceSlot::from_environment()? {
+    if let Some(service) = client_runtime::world_service::WorldServiceSlot::<
+        crate::runtime::world::WorldSession,
+    >::from_environment()?
+    {
         app.insert_resource(service);
     }
     app.insert_resource(crate::far_terrain::FarTerrain::new(Some(far_terrain_dir)))

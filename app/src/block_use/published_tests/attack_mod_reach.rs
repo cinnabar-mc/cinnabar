@@ -8,7 +8,7 @@ use protocol::test_support::transactions::observe_transaction;
 /// Clears the fixture's near obstruction and optionally places one at another position.
 fn obstruction(world: &mut World, position: Option<[i32; 3]>) {
     let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-    let stream = client.stream.as_mut().unwrap();
+    let stream = client.stream_mut().unwrap();
     let block = stream
         .collision_store()
         .sub_chunk_ref(world::SubChunkKey::new(0, 0, 0, 0))

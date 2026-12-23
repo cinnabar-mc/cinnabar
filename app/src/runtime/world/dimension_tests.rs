@@ -9,8 +9,8 @@ use std::time::Duration;
 fn dimension_start_progresses_without_a_window_but_done_waits_for_server_and_terrain() {
     let clock = WorldClock::default();
     let session = clock.session_generation();
-    let mut world = ClientWorld {
-        stream: Some(chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
+    let mut world =
+        ClientWorld::with_stream(chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
             dimension: 1,
             local_player_runtime_id: 42,
             local_player_unique_id: 42,
@@ -18,10 +18,8 @@ fn dimension_start_progresses_without_a_window_but_done_waits_for_server_and_ter
             world_spawn_position: [8, 64, 8],
             air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
             block_network_ids_are_hashes: false,
-        })),
-        ..ClientWorld::default()
-    };
-    world.dimension_transfer.begin(
+        }));
+    world.session_mut().dimension_transfer.begin(
         session,
         11,
         ChangeDimensionEvent {
@@ -33,23 +31,11 @@ fn dimension_start_progresses_without_a_window_but_done_waits_for_server_and_ter
         true,
         Duration::ZERO,
     );
-    let position = world
-        .stream
-        .as_ref()
-        .unwrap()
-        .resolved_server_position()
-        .position;
+    let position = world.stream().unwrap().resolved_server_position().position;
+    assert!(!world.stream().unwrap().dimension_transfer_ready(position));
     assert!(
         !world
-            .stream
-            .as_ref()
-            .unwrap()
-            .dimension_transfer_ready(position)
-    );
-    assert!(
-        !world
-            .stream
-            .as_ref()
+            .stream()
             .unwrap()
             .dimension_transfer_presentable(position)
     );
@@ -62,7 +48,8 @@ fn dimension_start_progresses_without_a_window_but_done_waits_for_server_and_ter
         .init_resource::<bevy::prelude::Time<bevy::time::Real>>()
         .add_systems(Update, advance_dimension_transfer);
     app.update();
-    let transfer = &app.world().resource::<ClientWorld>().dimension_transfer;
+    let world = app.world().resource::<ClientWorld>();
+    let transfer = &world.session.as_ref().unwrap().dimension_transfer;
     assert!(transfer.waiting_for_switch());
     assert!(transfer.active(), "presentation still holds local movement");
     assert_eq!(
@@ -73,6 +60,7 @@ fn dimension_start_progresses_without_a_window_but_done_waits_for_server_and_ter
     );
     app.world_mut()
         .resource_mut::<ClientWorld>()
+        .session_mut()
         .dimension_transfer
         .acknowledge(11);
     app.update();
@@ -85,6 +73,7 @@ fn dimension_start_progresses_without_a_window_but_done_waits_for_server_and_ter
     assert!(
         app.world_mut()
             .resource_mut::<ClientWorld>()
+            .session_mut()
             .dimension_transfer
             .take_presentation_reset(),
         "no frame has presented the restart yet"

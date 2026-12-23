@@ -82,10 +82,7 @@ pub(crate) fn drive_world_stream(
         time,
         ..
     } = state;
-    let active_session = client_world
-        .stream
-        .as_ref()
-        .map(WorldStream::terrain_generation);
+    let active_session = client_world.stream().map(WorldStream::terrain_generation);
     if synchronize_terrain_generation(
         &mut rendered_session,
         active_session,
@@ -95,7 +92,7 @@ pub(crate) fn drive_world_stream(
         *visibility = CaveVisibilityCache::default();
         diagnostic_quads.0.clear();
     }
-    let Some(stream) = client_world.stream.as_mut() else {
+    let Some(stream) = client_world.stream_mut() else {
         ui_runtime.clear_disconnected_block_cracks();
         return;
     };
@@ -175,22 +172,20 @@ pub(crate) fn drive_world_stream(
         runtime.project_block_cracks(stream.block_crack_snapshot())
     });
     let camera_position = view.eye_translation();
-    let resolved_surface_spawn = client_world.pending_surface_spawn.and_then(|anchor| {
-        client_world
-            .stream
-            .as_ref()
-            .and_then(|stream| stream.surface_eye_position(anchor[0], anchor[1]))
+    let resolved_surface_spawn = client_world.session.as_ref().and_then(|session| {
+        let [x, z] = session.pending_surface_spawn?;
+        session.stream.surface_eye_position(x, z)
     });
     #[cfg(feature = "acceptance")]
     let resolved_mutation_coordinate = acceptance.mutation_surface_anchor().and_then(|anchor| {
-        client_world.stream.as_ref().and_then(|stream| {
+        client_world.stream().and_then(|stream| {
             stream
                 .surface_eye_position(anchor[0], anchor[1])
                 .map(|position| deterministic_mutation_coordinate(position, anchor))
         })
     });
 
-    let send_error = client_world.stream.as_mut().and_then(|stream| {
+    let send_error = client_world.stream_mut().and_then(|stream| {
         let actor_position = local_physics
             .network_position()
             .unwrap_or(stream.resolved_server_position().position);
@@ -211,7 +206,7 @@ pub(crate) fn drive_world_stream(
     let mut published_items = 0_usize;
     let mut published_payload_items = 0_usize;
     let mut published_bytes = 0_u64;
-    if let Some(stream) = client_world.stream.as_mut() {
+    if let Some(stream) = client_world.stream_mut() {
         // Block changes from this frame's interaction or ingress publish once their workers
         // finish, not one poll later.
         stream.service_urgent_work();
@@ -346,7 +341,7 @@ pub(crate) fn drive_world_stream(
             break;
         }
     }
-    if let Some(stream) = client_world.stream.as_ref() {
+    if let Some(stream) = client_world.stream() {
         let (pending_mesh_jobs, in_flight_mesh_jobs) = stream.mesh_job_counts();
         let previous = publication.diagnostics().last_work;
         let allowance = publication.allowance();
@@ -377,7 +372,9 @@ pub(crate) fn drive_world_stream(
         movement.reanchor_surface_spawn(tick, position);
         local_physics.reanchor_network_position(position, tick, true);
         movement.enforce_local_physics_authority(&mut local_physics);
-        client_world.pending_surface_spawn = None;
+        if let Some(session) = client_world.session.as_mut() {
+            session.pending_surface_spawn = None;
+        }
         info!(position = ?position, "resolved temporary Bedrock spawn from packed terrain");
     }
     #[cfg(feature = "acceptance")]

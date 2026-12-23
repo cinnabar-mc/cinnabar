@@ -224,7 +224,7 @@ pub(super) fn apply(
         ]
     };
     timings.mark(bootstrap_timing::BootstrapPhase::Session);
-    let stream = super::bootstrap_world::build(
+    let session = super::bootstrap_world::build(
         super::bootstrap_world::StreamBootstrap {
             world: bootstrap,
             custom_blocks: &custom_blocks,
@@ -233,6 +233,7 @@ pub(super) fn apply(
             player_game_mode_uses_world_default,
             terrain_before_spawn,
             overworld_range,
+            level_identity,
         },
         &packs,
         registries,
@@ -248,7 +249,7 @@ pub(super) fn apply(
         },
         &mut timings,
     );
-    let resolved = stream.resolved_server_position();
+    let resolved = session.stream.resolved_server_position();
     #[cfg(feature = "acceptance")]
     if acceptance.enabled() {
         acceptance.set_mutation_surface_anchor(acceptance_surface_anchor(resolved.position));
@@ -280,9 +281,9 @@ pub(super) fn apply(
             format!("local Physics authority failed closed: {fault:?}"),
         );
     }
-    client_world.pending_surface_spawn = resolved.surface_anchor;
-    client_world.level_identity = level_identity;
-    client_world.stream = Some(stream);
+    if let Some(replaced) = client_world.session.replace(session) {
+        client_runtime::session::release_off_frame(replaced);
+    }
     timings.mark(bootstrap_timing::BootstrapPhase::WorldStream);
     if !super::equipment::publish_bootstrap_equipment(
         &mut player_runtime,
@@ -306,7 +307,7 @@ pub(super) fn apply(
         server_authoritative_block_breaking,
         fatal_error.0.is_none(),
     );
-    if let Some(stream) = client_world.stream.as_ref() {
+    if let Some(stream) = client_world.stream() {
         player_runtime.facts.bind_local_abilities(
             session_generation,
             stream.biome_tint_identity().stream(),

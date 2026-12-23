@@ -41,7 +41,7 @@ pub(crate) fn collect_death_fov_inputs(
     inputs: ResMut<CameraFovInputs>,
 ) {
     client_presentation::camera::actor_effects::collect_death_fov_inputs(
-        world.as_deref().and_then(|world| world.stream.as_ref()),
+        world.as_deref().and_then(|world| world.stream()),
         partial_tick,
         inputs,
     );
@@ -68,7 +68,7 @@ pub(crate) fn apply_actor_damage_camera_rotation(
         server,
         world.as_deref().map(
             |world| client_presentation::observations::WorldObservation {
-                stream: world.stream.as_ref(),
+                stream: world.stream(),
             },
         ),
         partial_tick.map_or(0.0, |tick| tick.0),
@@ -100,7 +100,7 @@ pub(crate) fn advance_presentation_state(
         view,
         client_world.as_deref().map(
             |world| client_presentation::observations::WorldObservation {
-                stream: world.stream.as_ref(),
+                stream: world.stream(),
             },
         ),
         physics
@@ -150,7 +150,7 @@ pub(crate) fn update_screen_overlays(
         ui.as_deref().map(|ui| &ui.0),
         client_world.as_deref().map(
             |world| client_presentation::observations::WorldObservation {
-                stream: world.stream.as_ref(),
+                stream: world.stream(),
             },
         ),
         collisions
@@ -187,7 +187,7 @@ pub(crate) fn apply_camera_presentation(
         clock.map_or(0, |clock| clock.session_generation()),
         client_world.as_deref().map(
             |world| client_presentation::observations::WorldObservation {
-                stream: world.stream.as_ref(),
+                stream: world.stream(),
             },
         ),
         collisions

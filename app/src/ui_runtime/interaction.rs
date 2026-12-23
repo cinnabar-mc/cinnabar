@@ -287,7 +287,7 @@ pub(crate) fn drive_chat_keyboard_input(
     let (window, mut cursor) = window.into_inner();
     let authority = world
         .as_deref()
-        .and_then(|world| world.stream.as_ref())
+        .and_then(|world| world.stream())
         .map(|stream| stream.authority());
     let input_available = driven.is_some()
         || (window.focused && focus.as_ref().is_none_or(|focus| focus.available()));

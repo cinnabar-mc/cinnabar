@@ -35,7 +35,7 @@ pub(crate) fn resolve_local_player_presentation(
     physics: Res<LocalPhysicsController>,
 ) {
     view.resolve_presentation(
-        world.stream.as_mut(),
+        world.stream_mut(),
         &*collisions,
         settings.perspective(),
         physics.render_feet_position(),
@@ -66,7 +66,7 @@ pub(crate) fn resolve_camera_pose(
     };
     client_presentation::local_player::resolve_camera_pose(
         client_presentation::observations::WorldObservation {
-            stream: client_world.stream.as_ref(),
+            stream: client_world.stream(),
         },
         &*collisions,
         settings,
@@ -100,7 +100,7 @@ pub(crate) fn publish_local_player_frame(
     };
     client_presentation::local_player::publish_local_player_frame(
         client_presentation::observations::WorldObservation {
-            stream: client_world.stream.as_ref(),
+            stream: client_world.stream(),
         },
         observed,
         settings,
@@ -178,7 +178,7 @@ fn local_point_light(sources: &PointLightSources) -> render_scene::WorldPointLig
         return render_scene::WorldPointLightSource::default();
     };
     let player = sources.player.as_deref();
-    let profile = sources.world.stream.as_ref().and_then(|stream| {
+    let profile = sources.world.stream().and_then(|stream| {
         let main_hand = player
             .and_then(|player| player.selected_stack())
             .and_then(|item| item_light_profile(stream, item.block_runtime_id));
@@ -249,7 +249,7 @@ fn additional_item_point_lights(
     else {
         return additional;
     };
-    let Some(stream) = sources.world.stream.as_ref() else {
+    let Some(stream) = sources.world.stream() else {
         return additional;
     };
     let ItemLightScratch {

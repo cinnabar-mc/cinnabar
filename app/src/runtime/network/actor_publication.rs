@@ -12,6 +12,7 @@ use bevy::{
 };
 use client_presentation::actor_publication::ActorFramePartialTick;
 use client_presentation::actor_publication::{ActorFrameInput, ActorWorld};
+use client_presentation::prepared_actor_artwork::PreparedActorArtwork;
 use client_shell::ui_resources::{UiPresentationResource, UiRuntimeResource};
 use {
     crate::runtime::{shutdown::FatalError, world::ClientWorld},
@@ -22,6 +23,8 @@ use {
 };
 
 use launcher::menu::settings_options::SettingId;
+use std::sync::Arc;
+
 /// Projects local damage only after actor ticking, clearing it when the session leaves gameplay.
 pub(crate) fn publish_local_actor_damage(
     world: Res<ClientWorld>,
@@ -32,9 +35,8 @@ pub(crate) fn publish_local_actor_damage(
         return;
     };
     let actor = world
-        .stream
-        .as_ref()
-        .filter(|_| fatal_error.0.is_none() && world.transfer_notice.is_none())
+        .stream()
+        .filter(|_| fatal_error.0.is_none() && world.connection.transfer_notice.is_none())
         .and_then(|stream| stream.authority().actor(stream.local_player_runtime_id()));
     client_shell::ui_resources::update(ui, |ui| ui.publish_local_actor_health(actor));
 }
@@ -75,7 +77,7 @@ pub(crate) fn advance_actor_motion(
 ) {
     client_presentation::actor_publication::advance_actor_motion(
         &mut state,
-        world.stream.as_mut(),
+        world.stream_mut(),
         time.delta().min(simulation_clock::MAX_FRAME_ELAPSED),
         effects.and_then(|effects| effects.simulation_step()),
         physics.and_then(|physics| physics.predicted_vehicle_feed()),
@@ -90,7 +92,7 @@ pub(crate) fn complete_actor_motion_trace(
         Res<client_runtime::network::NetworkHandle<super::resource_packs::PackApplication>>,
     >,
 ) {
-    if world.stream.is_some()
+    if world.session.is_some()
         && let Some(trace) = network.as_ref().and_then(|network| network.pick_trace())
         && let Some(step) = state.frame_step()
     {
@@ -156,7 +158,7 @@ pub(crate) fn advance_actor_frame(
     let _timer = profiler
         .as_deref()
         .map(|profiler| profiler.time(render_scene::RuntimeStage::ActorPublication));
-    let stream = world.stream.as_ref();
+    let stream = world.stream();
     let local_equipment = stream.map_or_else(Default::default, |stream| {
         client_presentation::presentation::equipment::local_input_cached(
             &mut equipment_cache,
@@ -246,7 +248,7 @@ pub(crate) fn advance_actor_frame(
             })
         },
     };
-    if let Some(stream) = world.stream.as_mut() {
+    if let Some(stream) = world.stream_mut() {
         stream.set_local_motion_authority(
             movement
                 .as_deref()
@@ -254,25 +256,9 @@ pub(crate) fn advance_actor_frame(
                 .map(|movement| movement.interaction_authority_identity()),
         );
     }
-    let ClientWorld {
-        stream,
-        entity_assets,
-        pack_entities,
-        session_items,
-        prepared_actor_artwork,
-        ..
-    } = &mut *world;
+    let mut no_artwork = None;
     client_presentation::actor_publication::advance_actor_frame(
-        ActorWorld {
-            stream: stream.as_mut(),
-            collisions: collisions
-                .as_deref()
-                .map(|value| value as &dyn client_presentation::observations::CollisionLookup),
-            entity_assets: entity_assets.as_deref(),
-            pack_entities: pack_entities.clone(),
-            session_items: session_items.clone(),
-            prepared_actor_artwork,
-        },
+        actor_world(&mut world, collisions.as_deref(), &mut no_artwork),
         input,
         |stream| {
             if let Some(collisions) = collisions.as_deref() {
@@ -302,6 +288,31 @@ pub(crate) fn advance_actor_frame(
         },
         params,
     );
+}
+
+/// Borrows the world an actor frame publishes; `no_artwork` stands in while no session holds any.
+fn actor_world<'a>(
+    world: &'a mut ClientWorld,
+    collisions: Option<&'a PhysicsCollisionRegistries>,
+    no_artwork: &'a mut Option<Arc<PreparedActorArtwork>>,
+) -> ActorWorld<'a> {
+    let (stream, session_items, prepared_actor_artwork) = match &mut world.session {
+        Some(session) => (
+            Some(&mut session.stream),
+            session.session_items.clone(),
+            &mut session.prepared_actor_artwork,
+        ),
+        None => (None, None, no_artwork),
+    };
+    ActorWorld {
+        stream,
+        collisions: collisions
+            .map(|value| value as &dyn client_presentation::observations::CollisionLookup),
+        entity_assets: world.entity_assets.as_deref(),
+        pack_entities: world.connection.pack_entities.clone(),
+        session_items,
+        prepared_actor_artwork,
+    }
 }
 
 /// Gameplay clocks borrowed only after the interaction owners have admitted this frame's actions.
@@ -337,7 +348,7 @@ pub(crate) fn prepare_actor_render_frame(
         .as_deref()
         .and_then(|player| crate::melee::selected_attack_timing(player, &world))
         .and_then(|timing| timing.swing_duration_ticks);
-    let stream = world.stream.as_ref();
+    let stream = world.stream();
     let swing_progress = stream.and_then(|_| {
         let movement = movement.as_deref()?;
         let swings = swings.as_deref_mut()?;
@@ -360,7 +371,7 @@ pub(crate) fn prepare_actor_render_frame(
         Some(progress)
     });
     if let (Some(stream), Some(movement), Some(swings)) = (
-        world.stream.as_mut(),
+        world.stream_mut(),
         movement
             .as_deref()
             .filter(|movement| movement.physics_is_authorized()),
@@ -381,27 +392,11 @@ pub(crate) fn prepare_actor_render_frame(
             });
         stream.sync_local_swing_motion(movement.interaction_authority_identity(), samples);
     }
-    let ClientWorld {
-        stream,
-        entity_assets,
-        pack_entities,
-        session_items,
-        prepared_actor_artwork,
-        ..
-    } = &mut *world;
+    let mut no_artwork = None;
     let occlusion_budget = std::cell::RefCell::new(meshing::occlusion::OcclusionBudget::default());
     let projection_safe = std::cell::Cell::new(None);
     client_presentation::actor_publication::prepare_actor_render_frame(
-        ActorWorld {
-            stream: stream.as_mut(),
-            collisions: collisions
-                .as_deref()
-                .map(|value| value as &dyn client_presentation::observations::CollisionLookup),
-            entity_assets: entity_assets.as_deref(),
-            pack_entities: pack_entities.clone(),
-            session_items: session_items.clone(),
-            prepared_actor_artwork,
-        },
+        actor_world(&mut world, collisions.as_deref(), &mut no_artwork),
         swing_progress,
         |stream, view, low, high| {
             #[cfg(feature = "tracy")]
@@ -459,7 +454,7 @@ pub(crate) fn publish_entity_shadows(
     scene: Option<ResMut<render_scene::EntityShadowScene>>,
 ) {
     client_presentation::entity_shadows::drive_entity_shadows(
-        world.stream.as_ref(),
+        world.stream(),
         &player,
         partial_tick,
         local,

@@ -320,15 +320,15 @@ fn a_replaced_editor_ignores_the_click_of_the_frame_that_replaced_it() {
     let (mut app, window) = app_pointing_at_the_command_box();
     app.world_mut()
         .resource_mut::<crate::runtime::world::ClientWorld>()
-        .stream = Some(chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
-        dimension: 0,
-        local_player_runtime_id: 1,
-        local_player_unique_id: 1,
-        player_position: [0.0, 64.0, 0.0],
-        world_spawn_position: [0, 64, 0],
-        air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
-        block_network_ids_are_hashes: false,
-    }));
+        .set_stream(chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
+            dimension: 0,
+            local_player_runtime_id: 1,
+            local_player_unique_id: 1,
+            player_position: [0.0, 64.0, 0.0],
+            world_spawn_position: [0, 64, 0],
+            air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
+            block_network_ids_are_hashes: false,
+        }));
     app.update();
     app.world_mut()
         .resource_mut::<UiRuntimeResource>()

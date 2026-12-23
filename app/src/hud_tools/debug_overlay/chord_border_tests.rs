@@ -65,8 +65,8 @@ fn reload_chunks_reports_whether_a_world_is_loaded() {
     for world_loaded in [false, true] {
         let mut app = overlay_app();
         if world_loaded {
-            app.world_mut().resource_mut::<ClientWorld>().stream =
-                Some(chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
+            app.world_mut().resource_mut::<ClientWorld>().set_stream(
+                chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
                     dimension: 0,
                     local_player_runtime_id: 1,
                     local_player_unique_id: 1,
@@ -74,7 +74,8 @@ fn reload_chunks_reports_whether_a_world_is_loaded() {
                     world_spawn_position: [0; 3],
                     air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
                     block_network_ids_are_hashes: false,
-                }));
+                }),
+            );
         }
         {
             let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
@@ -409,7 +410,9 @@ fn set_border_world(app: &mut App, dimension: i32, minimum_y: i32, maximum_y: i3
             }]),
         )
         .unwrap();
-    app.world_mut().resource_mut::<ClientWorld>().stream = Some(stream);
+    app.world_mut()
+        .resource_mut::<ClientWorld>()
+        .set_stream(stream);
     set_border_position(app, feet);
     app.world_mut()
         .resource_mut::<DebugOverlayState>()
@@ -464,7 +467,7 @@ fn chunk_borders_reuse_the_buffer_inside_a_section_and_clear_when_hidden() {
         &vertices,
         &app.world().resource::<ModRenderScene>().debug_vertices
     ));
-    app.world_mut().resource_mut::<ClientWorld>().stream = None;
+    app.world_mut().resource_mut::<ClientWorld>().session = None;
     app.update();
     assert!(
         app.world()

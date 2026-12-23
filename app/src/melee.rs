@@ -69,7 +69,7 @@ pub(crate) fn complete_melee_actor_frame(
     mut target: ResMut<MeleeTarget>,
 ) {
     if target.has_published_inputs(movement.position_authority_identity().1)
-        && let Some(stream) = world.stream.as_ref()
+        && let Some(stream) = world.stream()
     {
         target
             .frames
@@ -194,8 +194,7 @@ pub(crate) fn prepare_melee(
             &player_runtime,
             context
                 .client_world
-                .stream
-                .as_ref()
+                .stream()
                 .map(|stream| stream.authority()),
         ),
     ) {
@@ -292,7 +291,7 @@ fn maintain_attacks(
         }
         let picked = target.attack?;
         let input = context.input.snapshot()?;
-        let stream = context.client_world.stream.as_ref()?;
+        let stream = context.client_world.stream()?;
         if movement.has_held_release() {
             return None;
         }
@@ -379,8 +378,7 @@ fn maintain_attacks(
     };
     let local_runtime_id = context
         .client_world
-        .stream
-        .as_ref()
+        .stream()
         .map_or(0, |stream| stream.local_player_runtime_id());
     let authority = held_break::authority(&player);
     let completed_tick = movement.completed_tick();
@@ -424,7 +422,7 @@ fn maintain_attacks(
                     .begin_mining_request(slot, damage)
             },
             predict_break: |position| {
-                if let Some(stream) = world.stream.as_mut() {
+                if let Some(stream) = world.stream_mut() {
                     stream.predict_block(position, 0, stream.air_block_id());
                 }
             },
@@ -485,8 +483,7 @@ pub(crate) fn attack_cue(
 ) -> client_audio::audio::predicted::LocalAttackCue {
     let target_is_mob = context
         .client_world
-        .stream
-        .as_ref()
+        .stream()
         .and_then(|stream| stream.authority().actor(target_runtime_id))
         .is_none_or(is_mob);
     let physics = context.physics.as_deref();
@@ -509,7 +506,7 @@ pub(crate) fn selected_attack_timing<'a>(
     player: &client_state::PlayerRuntime,
     world: &'a ClientWorld,
 ) -> Option<&'a protocol::ItemAttackTiming> {
-    let stream = world.stream.as_ref()?;
+    let stream = world.stream()?;
     let item = stream
         .authority()
         .canonical_item_stack(player.selected_backing_stack()?)?;

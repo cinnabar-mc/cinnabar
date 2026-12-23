@@ -62,7 +62,7 @@ impl HoverSender {
 
 /// A new spawn can reuse both actor IDs before the queue drains.
 fn live(world: &ClientWorld, actor: HoveredActor) -> bool {
-    world.stream.as_ref().is_some_and(|stream| {
+    world.stream().is_some_and(|stream| {
         let world = stream.authority();
         let id = actor.identity.runtime_id;
         world.actor_lifetime(id) == Some(actor.identity)
@@ -80,7 +80,7 @@ pub(super) fn held_item_key(
     let Some(stack) = player.selected_stack().filter(|stack| !stack.is_empty()) else {
         return (0, 0);
     };
-    let armour_damage = world.stream.as_ref().is_some_and(|stream| {
+    let armour_damage = world.stream().is_some_and(|stream| {
         let world = stream.authority();
         matches!(
             world.item_armour(stack.network_id),

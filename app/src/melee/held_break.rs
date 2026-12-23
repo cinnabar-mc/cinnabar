@@ -49,8 +49,7 @@ impl HeldMining {
                 player,
                 context
                     .client_world
-                    .stream
-                    .as_ref()
+                    .stream()
                     .map(|stream| stream.authority()),
             )
             && (button || request.is_some_and(|request| request.block_mining));
@@ -192,7 +191,7 @@ pub(crate) fn predict_held_break(
         },
     );
     if let Some(position) = broken
-        && let Some(stream) = context.client_world.stream.as_mut()
+        && let Some(stream) = context.client_world.stream_mut()
     {
         stream.predict_block(position, 0, stream.air_block_id());
     }

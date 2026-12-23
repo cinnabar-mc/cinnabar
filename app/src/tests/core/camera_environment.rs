@@ -83,19 +83,16 @@ fn camera_environment_samples_the_live_biome_for_atmosphere_profiles() {
     );
     let identity = [7; 32];
     let mut app = App::new();
-    app.insert_resource(ClientWorld {
-        stream: Some(stream),
-        ..Default::default()
-    })
-    .init_resource::<render_scene::chunk::capacity::ChunkArenaCapacityHint>()
-    .init_resource::<CameraMediumState>()
-    .init_resource::<EnvironmentContext>()
-    .init_resource::<FogBindings>()
-    .insert_resource(render_scene::AtmosphereTextureAssets::new(
-        atmosphere.clone(),
-        identity,
-    ))
-    .add_systems(Update, update_camera_medium);
+    app.insert_resource(ClientWorld::with_stream(stream))
+        .init_resource::<render_scene::chunk::capacity::ChunkArenaCapacityHint>()
+        .init_resource::<CameraMediumState>()
+        .init_resource::<EnvironmentContext>()
+        .init_resource::<FogBindings>()
+        .insert_resource(render_scene::AtmosphereTextureAssets::new(
+            atmosphere.clone(),
+            identity,
+        ))
+        .add_systems(Update, update_camera_medium);
     let camera = app
         .world_mut()
         .spawn((
@@ -151,7 +148,7 @@ fn camera_environment_samples_the_live_biome_for_atmosphere_profiles() {
     let context = app.world().resource::<EnvironmentContext>();
     assert!(context.camera_biome_identifier.is_none());
     assert!(context.camera_biome_temperature.is_none());
-    app.world_mut().resource_mut::<ClientWorld>().stream = None;
+    app.world_mut().resource_mut::<ClientWorld>().session = None;
     app.update();
     assert_eq!(
         *app.world().resource::<EnvironmentContext>(),

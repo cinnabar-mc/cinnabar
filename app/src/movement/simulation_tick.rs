@@ -24,7 +24,7 @@ pub(crate) fn record_simulation_tick(
     let Some(tick) = tick else {
         return;
     };
-    let Some(stream) = client_world.bypass_change_detection().stream.as_mut() else {
+    let Some(stream) = client_world.bypass_change_detection().stream_mut() else {
         return;
     };
     if let Err(error) = stream.set_simulation_tick(tick) {

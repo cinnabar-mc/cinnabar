@@ -115,7 +115,7 @@ fn steady_actor_world(actors: u64) -> World {
         Arc::new(assets::RuntimeAssets::diagnostic()),
         Arc::clone(&entities),
     );
-    client_world.stream = Some(stream);
+    client_world.set_stream(stream);
     actor_frame_world(
         client_world,
         scene,
@@ -129,8 +129,7 @@ fn steady_actor_world(actors: u64) -> World {
 fn rig_tick(world: &World) -> Option<u64> {
     world
         .resource::<crate::runtime::world::ClientWorld>()
-        .stream
-        .as_ref()
+        .stream()
         .and_then(|stream| stream.authority().actor_rig(100))
         .map(|rig| rig.completed_tick)
 }

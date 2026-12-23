@@ -672,7 +672,7 @@ fn the_post_join_reload_publishes_the_join_outputs() {
     ));
     assert!(same(&ui.server_ui().cloned(), &joined.server_ui));
     let world = app.world().resource::<crate::runtime::world::ClientWorld>();
-    assert!(same(&world.pack_entities, &joined.entities));
+    assert!(same(&world.connection.pack_entities, &joined.entities));
 }
 
 // A join compiles on as many threads as the world workers, which idle until its world exists,

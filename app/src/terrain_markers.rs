@@ -24,7 +24,7 @@ fn publish(
 ) {
     let shown = world
         .as_deref()
-        .and_then(|world| world.stream.as_ref())
+        .and_then(|world| world.stream())
         .zip(player.as_deref())
         .map_or(0, |(stream, player)| {
             let held = player

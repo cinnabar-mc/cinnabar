@@ -1,6 +1,6 @@
-//! Lends the world stream to its between-frames service after the frame's last schedule and
-//! takes it back before the next frame's first, so commits and light and mesh scheduling
-//! overlap render extraction and frame pacing instead of the next frame's critical path.
+//! Lends the world session to the stream's between-frames service after the frame's last
+//! schedule and takes it back before the next frame's first, so commits and light and mesh
+//! scheduling overlap render extraction and frame pacing instead of the next frame's critical path.
 
 use std::time::Duration;
 use web_time::Instant;
@@ -11,7 +11,7 @@ use bevy::{
 };
 use render_scene::{ChunkUploadBudget, RuntimeStage, RuntimeStageProfiler};
 
-use super::{ClientWorld, WorldStreamFramePoll};
+use super::{ClientWorld, WorldSession, WorldStreamFramePoll};
 use client_presentation::local_player::LocalViewPose;
 use client_runtime::world_service::{WorldServiceLaunch, WorldServiceReclaim, WorldServiceSlot};
 
@@ -22,7 +22,7 @@ pub(crate) fn configure_world_service(app: &mut App) {
 }
 
 fn launch_world_service(
-    slot: Option<ResMut<WorldServiceSlot>>,
+    slot: Option<ResMut<WorldServiceSlot<WorldSession>>>,
     client_world: Option<ResMut<ClientWorld>>,
     view: Option<Res<LocalViewPose>>,
     upload_budget: Option<Res<ChunkUploadBudget>>,
@@ -32,18 +32,18 @@ fn launch_world_service(
     else {
         return;
     };
-    let Some(stream) = client_world.stream.take() else {
+    let Some(session) = client_world.session.take() else {
         return;
     };
     slot.service.launch(
-        stream,
+        session,
         view.eye_translation().to_array(),
         upload_budget.max_per_frame,
     );
 }
 
 fn reclaim_world_service(
-    slot: Option<ResMut<WorldServiceSlot>>,
+    slot: Option<ResMut<WorldServiceSlot<WorldSession>>>,
     client_world: Option<ResMut<ClientWorld>>,
     frame_poll: Option<ResMut<WorldStreamFramePoll>>,
     profiler: Option<Res<RuntimeStageProfiler>>,
@@ -59,10 +59,10 @@ fn reclaim_world_service(
     };
     let reclaimed = started.elapsed();
     assert!(
-        client_world.stream.is_none(),
-        "a world stream appeared while the service held the previous one"
+        client_world.session.is_none(),
+        "a world session appeared while the service held the previous one"
     );
-    client_world.stream = Some(serviced.stream);
+    client_world.session = Some(serviced.stream);
     // The frame's publication diagnostics cover the service's work as well as its own poll.
     frame_poll.report = serviced.report;
     if let Some(profiler) = profiler {

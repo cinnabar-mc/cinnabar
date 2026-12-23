@@ -33,7 +33,7 @@ pub(crate) fn update_camera_medium(
     mut arena_hint: ResMut<render_scene::chunk::capacity::ChunkArenaCapacityHint>,
     mut samples: Local<CameraSamples>,
 ) {
-    let Some((stream, camera)) = client_world.stream.as_ref().zip(camera.single().ok()) else {
+    let Some((stream, camera)) = client_world.stream().zip(camera.single().ok()) else {
         arena_hint.set_if_neq(render_scene::chunk::capacity::ChunkArenaCapacityHint::default());
         medium.0 = CameraMedium::Air;
         *context = EnvironmentContext::default();

@@ -13,7 +13,7 @@ pub(crate) fn send_movement_prediction_sync(
     movement_speed: Res<LocalMovementSpeedAuthority>,
     network: Option<Res<NetworkHandle<PackApplication>>>,
 ) {
-    let (Some(network), Some(stream)) = (network.as_deref(), client_world.stream.as_ref()) else {
+    let (Some(network), Some(stream)) = (network.as_deref(), client_world.stream()) else {
         return;
     };
     let using_item = physics.live_using_item();

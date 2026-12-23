@@ -47,7 +47,7 @@ pub(super) fn fixture_world() -> World {
             render_model::ActorArtworkPages::default(),
         );
     let mut client = player_world(entities.clone());
-    let stream = client.stream.as_mut().unwrap();
+    let stream = client.stream_mut().unwrap();
     stream
         .submit(
             3,

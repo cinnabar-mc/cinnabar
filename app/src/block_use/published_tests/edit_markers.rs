@@ -35,7 +35,7 @@ fn pickle_fixture(deny: [i32; 3]) -> (World, client_session::CapturedPackets) {
 /// The primary block the local client shows at `position`.
 fn shown(world: &World, position: [i32; 3]) -> u32 {
     let client = world.resource::<crate::runtime::world::ClientWorld>();
-    let stream = client.stream.as_ref().unwrap();
+    let stream = client.stream().unwrap();
     sim::PaletteWorld::new(
         stream.collision_store(),
         world

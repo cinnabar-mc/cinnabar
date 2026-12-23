@@ -28,7 +28,7 @@ fn island() -> EncodedSummary {
 
 fn with_stream<T>(app: &mut App, run: impl FnOnce(&mut WorldStream) -> T) -> T {
     let mut world = app.world_mut().resource_mut::<ClientWorld>();
-    run(world.stream.as_mut().unwrap())
+    run(world.stream_mut().unwrap())
 }
 
 fn change_dimension(app: &mut App, sequence: u64, dimension: i32) {
@@ -273,7 +273,7 @@ fn leaving_from_the_nether_retires_no_summaries() {
     app.world_mut()
         .resource_scope(|world, mut far: Mut<FarTerrain>| {
             let mut world = world.resource_mut::<ClientWorld>();
-            let stream = world.stream.as_mut().unwrap();
+            let stream = world.stream_mut().unwrap();
             assert!(stream.far_terrain_enabled());
             far.retire_stream(stream);
             assert!(far.retiring.is_empty());

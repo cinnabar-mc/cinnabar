@@ -134,7 +134,7 @@ fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rej
     assert!(stream.authority().actor(1).is_none());
     assert!(stream.authority().actor_rig(1).is_none());
     let mut world = ClientWorld::new_with_entity_assets(assets, entities);
-    world.stream = Some(stream);
+    world.set_stream(stream);
     let mut runtime = UiRuntime::new(1);
     runtime
         .publish_local_runtime_id(&mut player_runtime, 1, 1)
@@ -185,8 +185,7 @@ fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rej
         &mut runtime,
         &mut presentation,
         world
-            .stream
-            .as_ref()
+            .stream()
             .map(|stream| stream.authority().inventory_ui()),
         client_presentation::camera::CameraSettingsAuthority::default().perspective(),
         0,
@@ -369,8 +368,7 @@ fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rej
             .interaction_authority_identity();
         app.world_mut()
             .resource_mut::<ClientWorld>()
-            .stream
-            .as_mut()
+            .stream_mut()
             .unwrap()
             .submit(index as u64 + 1, event)
             .unwrap();
@@ -580,15 +578,10 @@ fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rej
             );
             assert!(
                 fresh.authority().actor_session_id()
-                    > world
-                        .stream
-                        .as_ref()
-                        .unwrap()
-                        .authority()
-                        .actor_session_id()
+                    > world.stream().unwrap().authority().actor_session_id()
             );
             assert!(fresh.authority().actor(1).is_none());
-            world.stream = Some(fresh);
+            world.set_stream(fresh);
         }
         let current_input = input.clone();
         app.world_mut()
@@ -622,15 +615,7 @@ fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rej
              player_runtime: Res<PlayerRuntime>,
              runtime: Res<UiRuntimeResource>,
              world: Res<ClientWorld>| {
-                assert!(
-                    world
-                        .stream
-                        .as_ref()
-                        .unwrap()
-                        .authority()
-                        .actor(1)
-                        .is_none()
-                );
+                assert!(world.stream().unwrap().authority().actor(1).is_none());
                 assert!(!hand.observe(&player_runtime, &runtime, &world, true, false, [640, 480]));
                 let (reason, values) = hand.diagnostic_snapshot(
                     &player_runtime,

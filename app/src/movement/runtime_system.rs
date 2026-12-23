@@ -79,9 +79,10 @@ pub(crate) fn advance_local_physics(
         return;
     }
     settle_passed_through_vehicle(&mut client_world, &physics);
-    let Some(stream) = client_world.stream.as_ref() else {
+    let Some(session) = client_world.session.as_ref() else {
         return;
     };
+    let stream = &session.stream;
     let semantic = input.snapshot();
     let active = semantic.is_some();
     let input_mode = semantic.map_or(PlayerInputMode::Mouse, |snapshot| {
@@ -155,12 +156,12 @@ pub(crate) fn advance_local_physics(
             .item_use
             .as_deref()
             .and_then(|item_use| item_use.movement_modifier()),
-        hold: (client_world.dimension_transfer.active() || client_world.respawn.input_held()).then(
-            || gameplay::movement::PhysicsFrameHold {
+        hold: (session.dimension_transfer.active() || session.respawn.input_held()).then(|| {
+            gameplay::movement::PhysicsFrameHold {
                 registry: collisions.registry(stream.network_id_mode()).identity(),
-                withhold_input: client_world.respawn.input_held(),
-            },
-        ),
+                withhold_input: session.respawn.input_held(),
+            }
+        }),
     };
     let spectating = settings
         .spectator
@@ -199,7 +200,7 @@ pub(crate) fn advance_local_physics(
     let world = super::collision_world(
         stream,
         collisions.registry(stream.network_id_mode()),
-        &client_world.movement_colliders,
+        &session.movement_colliders,
     );
     // The client gets the player off a mount it places them beside before the frame's ticks;
     // the server moves riders off any other mount once it has the request.
@@ -285,14 +286,15 @@ pub(super) fn leave_local_mount<'a>(
     collisions: &'a PhysicsCollisionRegistries,
     physics: &LocalPhysicsController,
 ) -> Option<sim::PaletteWorld<'a>> {
-    client_world.stream.as_mut()?.leave_local_mount();
+    client_world.stream_mut()?.leave_local_mount();
     settle_passed_through_vehicle(client_world, physics);
     let client_world: &'a ClientWorld = client_world;
-    let stream = client_world.stream.as_ref()?;
+    let session = client_world.session.as_ref()?;
+    let stream = &session.stream;
     Some(super::collision_world(
         stream,
         collisions.registry(stream.network_id_mode()),
-        &client_world.movement_colliders,
+        &session.movement_colliders,
     ))
 }
 
@@ -303,7 +305,7 @@ pub(super) fn settle_passed_through_vehicle(
     client_world: &mut ClientWorld,
     physics: &LocalPhysicsController,
 ) {
-    let Some(stream) = client_world.stream.as_mut() else {
+    let Some(stream) = client_world.stream_mut() else {
         return;
     };
     let Some((min, max)) = stream.authority().local_passed_through_vehicle_bounds() else {

@@ -76,7 +76,7 @@ pub(crate) fn log_world_lighting(
     time: Res<Time<Real>>,
     mut state: Local<LightingLogState>,
 ) {
-    let Some(stream) = world.stream.as_ref() else {
+    let Some(stream) = world.stream() else {
         return;
     };
     if !state.due(

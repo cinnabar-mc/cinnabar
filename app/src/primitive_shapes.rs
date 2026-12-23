@@ -44,7 +44,7 @@ fn publish(
     publisher: Local<PrimitiveShapePublisher>,
 ) {
     client_presentation::primitive_shapes::drive_primitive_shapes(
-        world.stream.as_mut(),
+        world.stream_mut(),
         scene,
         clock.time.elapsed_secs(),
         clock.partial.0,
@@ -95,20 +95,14 @@ mod tests {
     /// Stands in for actor preparation: advances interpolation and the frame's partial tick.
     fn advance_actor(mut world: ResMut<ClientWorld>, mut partial: ResMut<ActorFramePartialTick>) {
         world
-            .stream
-            .as_mut()
+            .stream_mut()
             .unwrap()
             .advance_actor_interpolation_frame(1);
         partial.0 = 0.5;
     }
 
     fn rendered(app: &App) -> [f32; 3] {
-        let stream = app
-            .world()
-            .resource::<ClientWorld>()
-            .stream
-            .as_ref()
-            .unwrap();
+        let stream = app.world().resource::<ClientWorld>().stream().unwrap();
         let partial = app.world().resource::<ActorFramePartialTick>().0;
         stream
             .authority()
@@ -206,10 +200,7 @@ mod tests {
             .insert_resource(UiPresentationResource(
                 UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap(),
             ))
-            .insert_resource(ClientWorld {
-                stream: Some(stream()),
-                ..Default::default()
-            })
+            .insert_resource(ClientWorld::with_stream(stream()))
             .add_systems(
                 Update,
                 advance_actor.in_set(ClientFrameSet::ActorPreparation),

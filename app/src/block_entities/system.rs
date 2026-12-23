@@ -328,7 +328,7 @@ pub(crate) fn update_block_entity_scene(
         .unwrap_or_default();
     if !scene.has_assets() {
         dragon_death::update_without_atlas(
-            client_world.stream.as_ref(),
+            client_world.stream(),
             actor_partial_tick.0,
             camera.map(|(transform, ..)| transform.translation),
             entity_distance,
@@ -345,7 +345,7 @@ pub(crate) fn update_block_entity_scene(
     let clock = SceneClock {
         ticks: now_seconds * TICKS_PER_SECOND,
     };
-    let Some(stream) = client_world.stream.as_ref() else {
+    let Some(stream) = client_world.stream() else {
         runtime.bind_session(None);
         placements.0.0.clear();
         culled_placements.begin(None);

@@ -164,7 +164,7 @@ fn enhanced_lobby_replay_on_native_gpu() {
         let due = rest.len() * (frame + 1) / 120;
         {
             let mut client_world = world.resource_mut::<crate::runtime::world::ClientWorld>();
-            let stream = client_world.stream.as_mut().unwrap();
+            let stream = client_world.stream_mut().unwrap();
             while next < due {
                 let (id, body) = &rest[next];
                 replay.apply(stream, *id, body);
@@ -192,7 +192,7 @@ fn enhanced_lobby_replay_on_native_gpu() {
         {
             use client_ui::ui_runtime::presentation::{nametag_atlas, nametags};
             let client = world.resource::<crate::runtime::world::ClientWorld>();
-            let stream = client.stream.as_ref().unwrap();
+            let stream = client.stream().unwrap();
             let anchors: Vec<_> = stream
                 .authority()
                 .actor_rigs()
