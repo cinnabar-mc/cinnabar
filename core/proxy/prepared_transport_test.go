@@ -266,15 +266,17 @@ func BenchmarkJoinTransportOverlap(b *testing.B) {
 
 // Authentication slower than the upstream's login deadline must not fail the join on the expired prefix.
 func TestPreparedTransportRedialsAfterUpstreamLoginTimeout(t *testing.T) {
-	for _, authDelay := range []time.Duration{160 * time.Millisecond, time.Second} {
-		t.Run(authDelay.String(), func(t *testing.T) { redialAfterLoginTimeout(t, authDelay) })
+	// Keep the login deadline wide enough for a fresh loopback handshake under -race.
+	const loginTimeout = time.Second
+	for _, authDelay := range []time.Duration{loginTimeout + 100*time.Millisecond, 2 * loginTimeout} {
+		t.Run(authDelay.String(), func(t *testing.T) { redialAfterLoginTimeout(t, loginTimeout, authDelay) })
 	}
 }
 
-func redialAfterLoginTimeout(t *testing.T, authDelay time.Duration) {
+func redialAfterLoginTimeout(t *testing.T, loginTimeout, authDelay time.Duration) {
 	listener, err := minecraft.ListenConfig{
 		AuthenticationDisabled: true,
-		LoginTimeout:           150 * time.Millisecond,
+		LoginTimeout:           loginTimeout,
 		ErrorLog:               slog.New(slog.DiscardHandler),
 	}.Listen("raknet", "127.0.0.1:0")
 	if err != nil {

@@ -13,16 +13,19 @@ pub struct PlayerState {
 impl PlayerState {
     /// Starts both domain owners at the same session generation.
     pub fn new(session: u64) -> Self {
-        Self {
+        let mut state = Self {
             inventory: inventory::InventorySession::new(session),
             facts: client_world::LocalPlayerFacts::new(session),
-        }
+        };
+        state.refresh_inventory_permissions();
+        state
     }
 
     /// Retires both owners together when the network session changes.
     pub fn begin_session(&mut self, session: u64) {
         self.inventory.begin_session(session);
         self.facts.begin_session(session);
+        self.refresh_inventory_permissions();
     }
 
     /// Refreshes command permissions from current facts before exposing the mutable ledger.
