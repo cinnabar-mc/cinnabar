@@ -3,7 +3,7 @@
 use super::{ModelCache, ModelKey};
 use client_world::{DroppedItemView, MAX_DROPPED_ITEM_COPIES};
 use render_model::{
-    ActorCullView, DroppedItemInstance, DroppedItemShape, DroppedItemSpawnPose,
+    ActorCullView, DroppedItemInstance, DroppedItemModel, DroppedItemShape, DroppedItemSpawnPose,
     dropped_item::DroppedItemFrustum, native_dropped_item_transform,
 };
 
@@ -26,6 +26,28 @@ pub(super) fn retain_lifetimes(cache: &mut ModelCache, dropped: &[DroppedItemVie
     cache
         .spawn_poses
         .retain(|lifetime, _| live.contains(lifetime));
+}
+
+impl ModelCache {
+    /// Whether the placement at `index` was culled and its `model` stays within the reach its
+    /// holder's cull box assumed.
+    pub(super) fn placement_is_culled(
+        &mut self,
+        index: usize,
+        model: u32,
+        culled: Option<&render_scene::CulledItemPlacementsResource>,
+    ) -> bool {
+        if culled.is_none_or(|culled| culled.0.binary_search(&index).is_err()) {
+            return false;
+        }
+        // Static sprites and cubes are centred and span one unit.
+        matches!(
+            self.models[model as usize],
+            DroppedItemModel::Sprite(_) | DroppedItemModel::Cube(_)
+        ) || self
+            .bounds(model)
+            .is_some_and(|bounds| bounds.within(render_model::PLACED_ITEM_REACH))
+    }
 }
 
 /// One item's current interpolation and its lifetime's original first-render inputs.

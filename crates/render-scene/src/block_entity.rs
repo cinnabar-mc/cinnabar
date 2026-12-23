@@ -35,6 +35,11 @@ pub struct BlockSelectionFrameResource(pub render_model::BlockSelectionFrame);
 #[derive(Clone, Debug, Default, PartialEq, Resource, Deref, DerefMut)]
 pub struct StaticItemPlacementsResource(pub render_model::StaticItemPlacements);
 
+/// Ascending indices of the [`StaticItemPlacementsResource`] items whose holder cannot be seen
+/// this frame. Their models stay resident, so turning the camera does not rebuild the item atlas.
+#[derive(Clone, Debug, Default, PartialEq, Resource, Deref, DerefMut)]
+pub struct CulledItemPlacementsResource(pub Vec<usize>);
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -134,8 +134,7 @@ fn admit(
     work.admit(
         None::<&culling::CaveCulling<'_, fn(SubChunkKey) -> bool>>,
         Some(matrix),
-        template,
-        block,
+        culling::bounds(&BlockEntityScene::default(), template, block),
     )
 }
 
@@ -595,36 +594,103 @@ fn hidden_enchanting_books_resume_without_restarting_their_animation() {
 }
 
 #[test]
-fn hidden_stateless_models_and_held_items_submit_no_geometry() {
+fn hidden_stateless_models_submit_no_geometry() {
     let mut fixture = Fixture::new();
-    let item = HeldItem {
-        shield_pattern: None,
-        trim: None,
-        identifier: Arc::from("minecraft:apple"),
-        metadata: 0,
-    };
     for template in [
         Template::Static(BlockEntityKind::EndPortal),
         Template::Conduit {
             active: true,
             hunting: false,
         },
-        Template::FlowerPot {
-            plant: PlantBlock {
-                identifier: Arc::from("minecraft:dandelion"),
-                states: serde_json::Map::new(),
-            },
-        },
-        Template::Campfire {
-            yaw_degrees: 0.0,
-            items: [Some(item), None, None, None],
-        },
     ] {
         assert_eq!(
             fixture.resolve(&template, [0, 64, 0], (0.0, 0.0), true),
             None
         );
-        assert!(fixture.held.is_empty(), "hidden items submit no placements");
+        assert!(fixture.held.is_empty());
+    }
+}
+
+/// Every template that hands items to the item renderer, in every orientation.
+fn item_holders() -> Vec<Template> {
+    let item = HeldItem {
+        shield_pattern: None,
+        trim: None,
+        identifier: Arc::from("minecraft:apple"),
+        metadata: 0,
+    };
+    let mut holders = vec![Template::FlowerPot {
+        plant: PlantBlock {
+            identifier: Arc::from("minecraft:dandelion"),
+            states: serde_json::Map::new(),
+        },
+    }];
+    for facing in [Facing::North, Facing::South, Facing::West, Facing::East] {
+        holders.push(Template::Campfire {
+            yaw_degrees: facing.yaw_degrees(),
+            items: std::array::from_fn(|_| Some(item.clone())),
+        });
+    }
+    for outward in 0..6 {
+        for turn in 0..8 {
+            holders.push(Template::ItemFrame {
+                model: ItemFrameModel {
+                    glow: false,
+                    outward,
+                    full_face: false,
+                    map: None,
+                },
+                item: Some(item.clone()),
+                rotation_degrees: turn as f32 * render_model::ITEM_FRAME_ROTATION_STEP_DEGREES,
+                map_id: None,
+            });
+        }
+    }
+    holders
+}
+
+/// The cull box assumes only how far an item model reaches, so it must hold any such model at
+/// every pose its holder gives it: sprite, block and shield.
+#[test]
+fn item_holders_pose_their_items_inside_their_cull_box() {
+    let block = [3, 64, -7];
+    let reach = render_model::PLACED_ITEM_REACH;
+    let mut fixture = Fixture::new();
+    for template in item_holders() {
+        let bounds = culling::bounds(&fixture.scene, &template, block).unwrap();
+        fixture.held.clear();
+        fixture.resolve(&template, block, (0.0, 0.0), false);
+        assert!(!fixture.held.is_empty(), "{template:?}");
+        for placement in &fixture.held {
+            let sprite = placement.world_from_item;
+            let shield = render_model::equipment::shield::framed_transform(sprite);
+            for rows in [Some(sprite), Some(shield), placement.world_from_block]
+                .into_iter()
+                .flatten()
+            {
+                for (axis, [x, y, z, origin]) in rows.into_iter().enumerate() {
+                    let extent = (x.abs() + y.abs() + z.abs()) * reach;
+                    assert!(
+                        origin - extent >= bounds.low[axis] && origin + extent <= bounds.high[axis],
+                        "{template:?} reaches {extent} past {origin} on axis {axis}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Dropping a hidden item's placement would rebuild the item atlas on every camera turn.
+#[test]
+fn hidden_item_holders_keep_their_placements_and_submit_no_geometry() {
+    let block = [3, 64, -7];
+    let mut fixture = Fixture::new();
+    for template in item_holders() {
+        fixture.held.clear();
+        fixture.resolve(&template, block, (0.0, 0.0), false);
+        let visible = std::mem::take(&mut fixture.held);
+        assert_eq!(fixture.resolve(&template, block, (0.0, 0.0), true), None);
+        assert_eq!(fixture.held, visible);
     }
 }
 

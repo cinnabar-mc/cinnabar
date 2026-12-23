@@ -169,6 +169,7 @@ fn fixture(beacon_count: usize, eye: Vec3, fill_portals: bool) -> World {
     )));
     world.init_resource::<render_scene::BlockEntityFrameResource>();
     world.init_resource::<render_scene::StaticItemPlacementsResource>();
+    world.init_resource::<render_scene::CulledItemPlacementsResource>();
     world.init_resource::<ActorFramePartialTick>();
     world.init_resource::<Time<Real>>();
     world
@@ -256,6 +257,39 @@ fn beacon_cache_waits_for_distance_admission_even_after_column_edits() {
         assert_eq!(previous.as_ref(), current.as_ref());
         previous = Arc::clone(current);
     }
+}
+
+/// A level view above a beacon holds only its beam; looking away stops drawing it.
+#[test]
+fn a_beam_is_drawn_while_it_crosses_a_view_that_misses_its_beacon() {
+    let eye = Vec3::new(0.5, 50.0, 40.0);
+    let mut world = fixture(1, eye, false);
+    let camera = world
+        .spawn((
+            Transform::from_translation(eye),
+            Projection::default(),
+            client_presentation::camera::FlyCamera::default(),
+        ))
+        .id();
+    for (yaw, drawn) in [(0.0, true), (std::f32::consts::PI, false), (0.0, true)] {
+        world.get_mut::<Transform>(camera).unwrap().rotation = Quat::from_rotation_y(yaw);
+        world.run_system_once(update_block_entity_scene).unwrap();
+        let frame = world.resource::<render_scene::BlockEntityFrameResource>();
+        assert_eq!(!frame.overlay.is_empty(), drawn, "yaw {yaw}");
+    }
+    // A shader pack's shadow map needs models behind the camera.
+    world.get_mut::<Transform>(camera).unwrap().rotation =
+        Quat::from_rotation_y(std::f32::consts::PI);
+    world
+        .entity_mut(camera)
+        .insert(render_scene::shaderpack::ShaderPackRendering);
+    world.run_system_once(update_block_entity_scene).unwrap();
+    assert!(
+        !world
+            .resource::<render_scene::BlockEntityFrameResource>()
+            .overlay
+            .is_empty()
+    );
 }
 
 #[test]

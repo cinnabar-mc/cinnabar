@@ -82,6 +82,7 @@ pub(super) struct DroppedItemPublisher<'w, 's> {
     textures: Option<Res<'w, ChunkTextureAssets>>,
     block_entities: Option<Res<'w, render_scene::BlockEntitySceneResource>>,
     placements: Option<Res<'w, render_scene::StaticItemPlacementsResource>>,
+    culled: Option<Res<'w, render_scene::CulledItemPlacementsResource>>,
     cache: Local<'s, ModelCache>,
     scratch: Local<'s, PublishScratch>,
     device: Option<Res<'w, bevy::render::renderer::RenderDevice>>,
@@ -738,12 +739,15 @@ impl DroppedItemPublisher<'_, '_> {
 
             // Static items share carried models and icon fallbacks with dropped items.
             if let Some(placements) = self.placements.as_ref() {
-                for (placement, &icon) in placements.0.0.iter().zip(placement_icons.iter()) {
+                let placed = placements.0.0.iter().zip(placement_icons.iter());
+                for (index, (placement, &icon)) in placed.enumerate() {
                     let model = Self::placement_model(cache, icons, assets, placement, icon);
                     let Some(model) = model else {
                         continue;
                     };
-                    if cache.is_planning() {
+                    if cache.is_planning()
+                        || cache.placement_is_culled(index, model, self.culled.as_deref())
+                    {
                         continue;
                     }
                     let rows = match &cache.models[model as usize] {

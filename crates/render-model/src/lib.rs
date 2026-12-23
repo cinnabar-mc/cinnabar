@@ -209,7 +209,8 @@ pub use block_entity::{
 };
 pub use block_entity::{
     BLOCK_ENTITY_REACH_BLOCKS, BlockEntityAtlasImage, BlockEntityFrame, BlockEntityKind,
-    BlockEntityLight, BlockEntityScene, BlockEntitySubmission, CrackInstance, SceneClock,
+    BlockEntityLight, BlockEntityScene, BlockEntitySubmission, CrackInstance, SceneClock, WorldBox,
+    beacon_beam_box, block_reach_box,
 };
 pub use block_entity::{
     BLOCK_ENTITY_VERTEX_WORDS, BlockEntityVertex, Facing, MAX_BLOCK_ENTITY_VERTICES,
@@ -231,12 +232,13 @@ pub use block_entity::{
     FramedMap, ITEM_FRAME_PANEL_FRONT_PIXELS, ITEM_FRAME_ROTATION_STEP_DEGREES, ItemFrameModel,
     item_frame_block_transform, item_frame_item_transform,
 };
+pub use block_entity::{
+    ITEM_HOLDER_REACH_BLOCKS, PLACED_ITEM_REACH, StaticItemPlacement, StaticItemPlacements,
+    matrix_rows, overlay_item_transform,
+};
 pub use block_entity::{Oxidation, StatueModel, StatuePose};
 pub use block_entity::{SignFace, SignModel, SignMount};
 pub use block_entity::{SkullKind, SkullModel, SkullMount, floor_yaw_degrees, skull_geometry};
-pub use block_entity::{
-    StaticItemPlacement, StaticItemPlacements, matrix_rows, overlay_item_transform,
-};
 pub use celestial::{
     NIGHT_SKY_TRANSFER, celestial_angle, day_plateau, daylight, lightmap_sky_darken,
     star_brightness, sun_direction, sunrise_band,

@@ -168,6 +168,46 @@ fn draw(
     true
 }
 
+/// A model past the reach its holder's cull box assumed is drawn even when the holder is culled.
+#[test]
+fn culled_placements_still_draw_models_that_outreach_their_holder() {
+    let culled = render_scene::CulledItemPlacementsResource(vec![0, 2]);
+    let slab = DroppedItemModel::Sprite(DroppedItemSprite {
+        width: 1,
+        height: 1,
+        rgba8: Arc::from([255; 4]),
+    });
+    // A block corner at `extent` lies at `extent / 256 - 0.5` model units.
+    for (model, hidden) in [
+        (cube(), true),
+        (slab, true),
+        (block(128), true),
+        (block(192), false),
+        (block(4096), false),
+    ] {
+        let mut cache = ModelCache::default();
+        let key = ModelKey::Block {
+            hashed: false,
+            id: 1,
+        };
+        frame(&mut cache, std::slice::from_ref(&key));
+        let slot = cache
+            .model(
+                key,
+                || render_model::dropped_item::ItemModelCost::from_model(&model),
+                || Some(model.clone()),
+            )
+            .unwrap();
+        assert_eq!(
+            cache.placement_is_culled(0, slot, Some(&culled)),
+            hidden,
+            "{model:?}"
+        );
+        assert!(!cache.placement_is_culled(1, slot, Some(&culled)));
+        assert!(!cache.placement_is_culled(0, slot, None));
+    }
+}
+
 #[test]
 fn hidden_admitted_models_skip_resolution_builds_and_lights_on_every_plane() {
     let frustum = frustum();
