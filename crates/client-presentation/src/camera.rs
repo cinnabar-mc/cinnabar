@@ -182,7 +182,7 @@ impl Plugin for CameraPresentationPlugin {
                 self.auto_fly,
                 self.capture_on_start,
             ))
-            .init_resource::<CameraSettingsAuthority>()
+            .init_session_resource::<CameraSettingsAuthority>()
             .init_resource::<antialiasing::CameraAntiAliasingSupport>()
             .init_resource::<CameraFovInputs>()
             .init_resource::<CameraFovState>()

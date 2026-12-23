@@ -8,6 +8,7 @@ use std::{
 use proc_macro2::{Punct, Spacing, TokenStream, TokenTree};
 use syn::{punctuated::Punctuated, spanned::Spanned, visit::Visit};
 
+use super::lifetimes::scan::LifetimeScan;
 use crate::rust_scope::{ModulePaths, is_rust_test, item_attributes, marks_test_scope};
 
 /// Containers that make a `static` shared mutable state. Atomics stay out: they are counters and IDs.
@@ -43,15 +44,19 @@ pub(super) struct FileScan {
     pub(super) ignores: Vec<Site>,
     /// Statics holding mutable state, by enclosing function and name.
     pub(super) globals: Vec<Site>,
+    /// Resource facts, empty unless `resources` was set.
+    pub(super) lifetimes: LifetimeScan,
 }
 
 impl FileScan {
-    /// Scans a source, or returns `None` when it does not parse.
+    /// Scans a source, or returns `None` when it does not parse. `resources` also scans the
+    /// resources it declares and uses.
     pub(super) fn parse(
         path: &str,
         source: &str,
         test_features: &BTreeSet<String>,
         events: &[String],
+        resources: bool,
     ) -> Option<Self> {
         let file = syn::parse_file(source).ok()?;
         let test = is_rust_test(path)
@@ -67,6 +72,11 @@ impl FileScan {
             function: String::new(),
             scan: Self {
                 test,
+                lifetimes: if resources {
+                    LifetimeScan::of(&file, test_features, test)
+                } else {
+                    LifetimeScan::default()
+                },
                 ..Self::default()
             },
         };
@@ -379,7 +389,7 @@ fn ignore_reasons(meta: &syn::Meta) -> Vec<String> {
 }
 
 /// The last segment of a named type, without its generics.
-fn type_name(ty: &syn::Type) -> Option<String> {
+pub(super) fn type_name(ty: &syn::Type) -> Option<String> {
     match ty {
         syn::Type::Path(path) => Some(path.path.segments.last()?.ident.to_string()),
         syn::Type::Paren(inner) => type_name(&inner.elem),

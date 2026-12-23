@@ -2684,6 +2684,7 @@ dependencies = [
  "render",
  "render-api",
  "render-scene",
+ "session-scope",
  "simulation-clock",
  "tempfile",
  "test-time",

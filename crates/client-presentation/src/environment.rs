@@ -40,6 +40,12 @@ pub struct EnvironmentContext {
     pub far_horizon_blocks: Option<f32>,
 }
 
+impl session_scope::SessionScoped for EnvironmentContext {
+    fn next_session(&mut self) -> Self {
+        Self::default()
+    }
+}
+
 /// Active client profile identifiers. Lighting remains routed through the
 /// current provisional scalar shader until native RGB calibration is available.
 #[derive(Resource, Debug, Clone, Default, Eq, PartialEq)]

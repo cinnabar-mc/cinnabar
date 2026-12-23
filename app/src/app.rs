@@ -673,7 +673,7 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     .insert_resource(environment::CameraMediumState::default())
     .insert_resource(client_presentation::environment::weather::LightningFlashState::default())
     .init_resource::<client_presentation::environment::fog::FogBindings>()
-    .insert_resource(EnvironmentContext::default())
+    .init_session_resource::<EnvironmentContext>()
     .insert_resource(EnvironmentProfileRoute::default())
     .insert_resource(movement_ticker)
     .insert_resource(if args.freecam || args.auto_fly {

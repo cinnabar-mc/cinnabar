@@ -26,6 +26,7 @@ tracing.workspace = true
 render = { path = "../render" }
 render-scene = { path = "../render-scene" }
 render-api = { path = "../render-api" }
+session-scope = { path = "../session-scope" }
 simulation-clock = { path = "../simulation-clock" }
 tokio.workspace = true
 

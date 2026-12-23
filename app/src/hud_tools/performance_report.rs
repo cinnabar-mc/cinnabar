@@ -24,6 +24,8 @@ const NOT_COPIED: &str = "Could not copy the performance report to the clipboard
 #[derive(Resource, Default)]
 pub(super) struct ReportRequest(pub bool);
 
+impl session_scope::ProcessScoped for ReportRequest {}
+
 pub(super) fn configure(app: &mut App) {
     app.init_resource::<ReportRequest>()
         .add_systems(Last, answer_requests);

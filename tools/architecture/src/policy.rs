@@ -50,6 +50,8 @@ pub(super) struct Policy {
     #[serde(default)]
     pub(super) global_state: Option<GlobalStateRules>,
     #[serde(default)]
+    pub(super) resource_lifetimes: Option<ResourceLifetimeRules>,
+    #[serde(default)]
     pub(super) versioned_data: Option<VersionedDataRules>,
 }
 
@@ -97,6 +99,16 @@ pub(super) struct IgnoredTestRules {
 #[serde(deny_unknown_fields)]
 pub(super) struct GlobalStateRules {
     pub(super) edge_crates: Vec<String>,
+}
+
+/// Crates whose ECS resources must say how long their data lives.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ResourceLifetimeRules {
+    /// Crate names; a trailing `*` matches every name with that prefix.
+    pub(super) crates: Vec<String>,
+    /// The `SystemParam` a system takes to end a session.
+    pub(super) ending_param: String,
 }
 
 /// Data files named after a version must name the one `target` pins.
@@ -233,7 +245,7 @@ pub(super) struct CrateRule {
     /// Limits all Rust source lines in a shared hub.
     #[serde(default)]
     pub(super) max_rust_lines: Option<usize>,
-    /// Allows only data declarations and module wiring, with no executable items.
+    /// Allows only data declarations, `ProcessScoped` markers and module wiring, with no executable items.
     #[serde(default)]
     pub(super) contract_only: bool,
     /// Reject these packages through local dependency paths, including this crate's tests.
