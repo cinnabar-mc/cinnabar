@@ -3,7 +3,7 @@
 //! crosshair and the vignette, laid out relative to each JSON-UI renderer's control. Heart
 //! rows and absorption sprites follow the Bedrock HUD's display rules.
 
-use crate::ui_runtime::gameplay_hud::HeartVariant;
+use crate::ui_runtime::{gameplay_authority::MILLIS_PER_SERVER_TICK, gameplay_hud::HeartVariant};
 use assets::HudTextureRole;
 
 use super::{
@@ -84,14 +84,8 @@ pub(in super::super) fn capture(
     use launcher::menu::settings_options::{
         INVERT_CROSSHAIR_OPTION, SettingId, THIRD_PERSON_CROSSHAIR_OPTION,
     };
-    // Only effects and the survival rows read the tick; without them it draws nothing.
-    let now_tick = if player_runtime.facts.survival_stats_visible()
-        || !runtime.gameplay_hud().effects().is_empty()
-    {
-        runtime.estimated_server_tick_at(clock)
-    } else {
-        None
-    };
+    // Moving hearts read every tick themselves; the rest changes only with the effects.
+    let now_tick = runtime.effects_tick_at(clock);
     let mode_allows_hotbar = player_runtime
         .facts
         .player_game_mode()
@@ -202,7 +196,7 @@ fn hearts(
             HudTextureRole::AbsorptionHeartHalf,
         )
     };
-    HeartPaint {
+    let mut paint = HeartPaint {
         current: rows.current,
         previous: damage.map_or(0, |damage| {
             (damage.previous_health.max(0.0).ceil() as u32).min(rows.maximum)
@@ -210,7 +204,7 @@ fn hearts(
         absorption: rows.absorption,
         health_hearts: rows.health_hearts,
         total: rows.total,
-        tick: now_tick.unwrap_or_else(|| clock.steps_since(0, 50)),
+        tick: 0,
         regenerating: runtime.gameplay_hud().regeneration_active(now_tick),
         sprites: [
             Some(Cell::icon(
@@ -232,7 +226,14 @@ fn hearts(
                 .and_then(|_| heart_role(variant, Some(true), 1))
                 .and_then(sprite),
         ],
+    };
+    // Still hearts leave the tick unread, so it does not end the frame.
+    if paint.moves() {
+        paint.tick = runtime
+            .estimated_server_tick_at(clock)
+            .unwrap_or_else(|| clock.steps_since(0, MILLIS_PER_SERVER_TICK));
     }
+    paint
 }
 
 /// Armor sits one row above the highest heart row, only while armor is worn.
@@ -403,3 +404,5 @@ fn effects(runtime: &UiRuntime, now_tick: Option<u64>) -> MobEffects {
 
 #[cfg(test)]
 mod absorption_tests;
+#[cfg(test)]
+mod tick_tests;

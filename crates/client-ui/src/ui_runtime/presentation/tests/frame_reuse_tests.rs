@@ -15,6 +15,7 @@ use crate::ui_runtime::presentation::{
 };
 
 mod layout_animation;
+mod status_rows;
 mod waits;
 
 /// A presentation over fixture artwork, the minimal UI carrier and a small HUD screen drawing
@@ -893,7 +894,7 @@ fn script(harness: &mut Harness, carriers: bool) {
     // The uncovered HUD's controls play their entrance again.
     harness.run(700, 16);
 
-    // Low hunger shakes every game tick, and the frame builds each tick; restored, it holds.
+    // The hunger row refills.
     harness.change(|_, runtime| {
         let hud = &mut runtime.session.hud;
         hud.set_stats(hud.health(), stat(20, 20), hud.armor(), hud.air());
@@ -901,12 +902,12 @@ fn script(harness: &mut Harness, carriers: bool) {
     });
     harness.assert_changes("hunger restored", true);
 
-    // Idle again: survival rows read the game tick, so frames repeat between ticks.
+    // Idle again: frames repeat.
     let repeats = harness.repeats;
     harness.run(1_000, 5);
     assert!(
         harness.repeats >= repeats + 150,
-        "idle frames repeat between game ticks: {}",
+        "idle frames repeat: {}",
         harness.repeats - repeats
     );
     // Writers that change nothing report so, and the frame repeats.
