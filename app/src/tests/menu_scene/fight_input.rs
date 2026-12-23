@@ -50,7 +50,7 @@ const INPUT_SYSTEMS: [InputSystem; 6] = [
 ];
 
 /// A connected world with no screen open, whose UI frame repeats while nothing changes.
-fn fight_world() -> World {
+pub(super) fn fight_world() -> World {
     let mut world = fixture_world();
     world.init_resource::<render_scene::UiRenderSceneResource>();
     world.init_resource::<render_scene::UiRenderStatsResource>();
@@ -104,8 +104,9 @@ fn hold_forward_and_attack(world: &mut World, router: &mut SemanticInputRuntime)
     ));
 }
 
-/// The change ticks of the resources the UI frame is built from.
-fn ui_input_ticks(world: &World) -> [Tick; 3] {
+/// The change ticks of the UI runtime, the presentation and the player, which the UI frame is
+/// built from.
+pub(super) fn ui_input_ticks(world: &World) -> [Tick; 3] {
     [
         world.resource_ref::<UiRuntimeResource>().last_changed(),
         world
@@ -203,4 +204,102 @@ fn movement_that_ends_an_emote_marks_the_runtime_changed() {
             .is_none()
     );
     assert_ne!(ui_input_ticks(&world)[0], before[0]);
+}
+
+/// A menu opened over an open wheel closes it and drops its pointer, which the UI frame must see.
+#[test]
+fn closing_an_open_emote_wheel_marks_the_ui_changed() {
+    let _catalog = cosmetics::test_support::playback_catalog();
+    let mut world = fight_world();
+    world.insert_resource(MenuRuntime::new(true, 2, "Tester".into()));
+    // The first frame settles the wheel's identity and slots.
+    world.run_system_cached(drive_emote_input).unwrap();
+    world
+        .resource_mut::<UiRuntimeResource>()
+        .emotes_mut()
+        .open();
+    world
+        .resource_mut::<UiPresentationResource>()
+        .set_emote_pointer(Some(ui::UiPoint::new(4.0, 4.0).unwrap()));
+    world.increment_change_tick();
+    let before = ui_input_ticks(&world);
+    world.run_system_cached(drive_emote_input).unwrap();
+    assert!(!world.resource::<UiRuntimeResource>().emotes().is_open());
+    let after = ui_input_ticks(&world);
+    assert_ne!(after[0], before[0], "the closed wheel");
+    assert_ne!(after[1], before[1], "the dropped pointer");
+}
+
+/// Leaving the menu closes an open touch editor, which the UI frame must see.
+#[test]
+fn closing_an_open_touch_editor_marks_the_presentation_changed() {
+    let mut world = fight_world();
+    world.run_system_cached(drive_menu_input).unwrap();
+    let mut view = launcher::menu::MenuView::new(true, "Tester".into());
+    view.screen = MenuScreen::Settings;
+    view.touch_available = true;
+    view.touch_editor_open = true;
+    world.resource_scope(|world, mut presentation: Mut<UiPresentationResource>| {
+        presentation.set_menu_view(Some(view));
+        // Painting the editor's screen opens it.
+        presentation
+            .build(
+                world.resource::<PlayerRuntime>(),
+                world.resource::<UiRuntimeResource>(),
+                0,
+                [1280, 720],
+                ui::DpiScale::new(1.0).unwrap(),
+            )
+            .unwrap();
+    });
+    let open = |world: &World| {
+        let presentation = world.resource::<UiPresentationResource>();
+        presentation.touch_editor_bounds("jump").is_some()
+    };
+    assert!(open(&world));
+    world.increment_change_tick();
+    let before = ui_input_ticks(&world);
+    world.run_system_cached(drive_menu_input).unwrap();
+    assert!(!open(&world));
+    assert_ne!(ui_input_ticks(&world)[1], before[1]);
+}
+
+/// Preparation replacing the previewed skin with the menu's is a change the UI frame must see.
+#[test]
+fn replacing_the_preview_skin_marks_the_presentation_changed() {
+    let _catalog = cosmetics::test_support::playback_catalog();
+    let mut world = fight_world();
+    let mut router = SemanticInputRuntime::default();
+    test_time::eventually("the menu's skin is previewed and the HUD settles", || {
+        !frame(&mut world, &mut router).1
+    });
+    let menu_skin = world
+        .resource::<MenuRuntime>()
+        .player_skin()
+        .standard_skin();
+    // A cape alone replaces the preview at once, with no geometry to prepare.
+    let (width, height) = render_api::CAPE_DIMENSIONS[0];
+    let caped = StandardSkin {
+        cape: Some(render_api::CapeImage {
+            width,
+            height,
+            rgba8: vec![255; (width * height * 4) as usize].into(),
+        }),
+        ..menu_skin.clone()
+    };
+    assert!(
+        world
+            .resource_mut::<UiPresentationResource>()
+            .bypass_change_detection()
+            .set_menu_preview_skin(&caped)
+    );
+    world.increment_change_tick();
+    let before = ui_input_ticks(&world);
+    world.run_system_cached(prepare_ui_runtime).unwrap();
+    assert!(
+        world
+            .resource::<UiPresentationResource>()
+            .menu_preview_skin_shown(&menu_skin)
+    );
+    assert_ne!(ui_input_ticks(&world)[1], before[1]);
 }

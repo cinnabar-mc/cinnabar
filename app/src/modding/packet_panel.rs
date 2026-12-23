@@ -1,5 +1,6 @@
 //! Presents a packet owner's generic panel surface through the shared JSON-UI path.
 use super::packets::PacketMods;
+use bevy::prelude::ResMut;
 use client_shell::ui_resources::UiPresentationResource;
 use mod_ui::PanelUiOwner;
 
@@ -21,10 +22,11 @@ pub(super) fn poll_detached(packets: &mut PacketMods) -> bool {
     true
 }
 
-/// Exchanges a physical sample with the session mailbox without executing guest code.
+/// Exchanges a physical sample with the session mailbox without executing guest code. Borrows the
+/// presentation mutably, marking it changed, only for a new panel revision or a retired surface.
 pub(super) fn poll(
     packets: &mut PacketMods,
-    presentation: &mut UiPresentationResource,
+    presentation: &mut ResMut<UiPresentationResource>,
     viewport: Option<[f32; 2]>,
     mut extension: Option<&mut super::ModRuntime>,
 ) {
