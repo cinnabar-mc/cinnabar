@@ -60,7 +60,7 @@ replace (
 	github.com/sandertv/gophertunnel => github.com/hashimthearab/gophertunnel v1.25.3-0.20261214035435-e7b7fc41c22c
 )
 
-replace github.com/df-mc/go-nethernet => github.com/hashimthearab/go-nethernet v0.0.0-20261214220222-1d6bd031943a
+replace github.com/df-mc/go-nethernet => github.com/hashimthearab/go-nethernet v0.0.0-20261223052042-bd6f2619f326
 
 // go-nethernet's own replacements, repeated because Go applies only the main module's. They carry
 // connected DTLS transports for peers that negotiate no SRTP profile, as data-channel-only
