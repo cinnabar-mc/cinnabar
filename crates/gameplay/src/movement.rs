@@ -4,7 +4,7 @@ use std::{collections::VecDeque, time::Duration};
 
 #[cfg(test)]
 use protocol::PlayerInputMode;
-use protocol::{PlayerAuthInputSnapshot, PlayerInputFlags};
+use protocol::{PhysicsSendIdentity, PlayerAuthInputSnapshot, PlayerInputFlags};
 
 mod authority;
 mod boosts;
@@ -39,7 +39,6 @@ mod state;
 mod teleport_ack;
 pub mod trace;
 pub mod vehicle;
-pub use authority::PhysicsSendIdentity;
 pub use authority::{PhysicsAuthorityFault, PhysicsAuthorityFaultRecord, PhysicsAuthorityGate};
 pub use collision_registries::{PhysicsCollisionRegistries, PhysicsCollisionRegistryError};
 pub use control_trace::{trace_local_attributes, trace_server_control};
@@ -69,7 +68,7 @@ pub use outbox::OUTBOX_CAPACITY;
 #[cfg(any(test, feature = "test-support"))]
 pub use outbox::flush_player_auth_inputs;
 pub use outbox::{
-    InteractionPacketGuard, InteractionSample, MovementOutboxReconciliation, UnsentSampleView,
+    InteractionSample, MovementOutboxReconciliation, UnsentSampleView,
     flush_player_auth_inputs_guarded,
 };
 use physics::PhysicsCorrectionConfirmation;

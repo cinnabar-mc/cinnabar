@@ -2,10 +2,10 @@
 
 use super::{Crosshair, MeleeRuntime, PressContext, SwingTracker, queue::Work, resolve_and_send};
 use crate::{
-    BatchSendError,
     movement::MovementTicker,
     survival_mining::{BlockBreakingAuthority, DestroyInput, SurvivalMiningRuntime},
 };
+use protocol::BatchSendError;
 
 /// Current facts used when the next queued press can enter the outbound FIFO.
 pub struct AttackFrame<'a> {

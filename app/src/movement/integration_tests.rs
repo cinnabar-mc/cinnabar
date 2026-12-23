@@ -97,7 +97,7 @@ fn replay_with_admitted_future_ticks(
 ) -> (
     MovementTicker,
     LocalPhysicsController,
-    Vec<gameplay::movement::PhysicsSendIdentity>,
+    Vec<protocol::PhysicsSendIdentity>,
 ) {
     let mut physics = LocalPhysicsController::default();
     physics.reanchor_network_position([0.0, 2.620_01, 0.0], 100, true);

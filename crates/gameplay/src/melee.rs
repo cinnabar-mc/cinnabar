@@ -1,6 +1,8 @@
 //! Attack target selection, local swings and ordered combat admission.
-use crate::{BatchSendError, mining::FrozenMiningSelection, movement::MiningEffects};
-use protocol::{ActorUseAction, ActorUseRequest, PlayerGameMode, PlayerInputMode, SwingSource};
+use crate::{mining::FrozenMiningSelection, movement::MiningEffects};
+use protocol::{
+    ActorUseAction, ActorUseRequest, BatchSendError, PlayerGameMode, PlayerInputMode, SwingSource,
+};
 use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
 
 /// Wall-clock delay an attack puts on the next use, block destroy and leading swing.

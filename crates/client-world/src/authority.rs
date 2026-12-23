@@ -14,15 +14,18 @@ use protocol::{
     ActorAttribute, ActorEvent, ActorHandedness, AudioEvent, BiomeDefinitionEvent, BlockCrackEvent,
     ChangeDimensionEvent, CustomBlocks, DaylightCycleUpdateEvent, DimensionHeightDiagnostic,
     DimensionRange, MAX_DIMENSION_DEFINITIONS, MovePlayerEvent, OVERWORLD_DIMENSION_ID,
-    PlayerMovementCorrectionEvent, PrimitiveShapesEvent, RespawnEvent, ServerPolicy, SetTimeEvent,
-    UiEvent, WeatherUpdateEvent, WorldBootstrap, WorldEvent, vanilla_dimension_range,
+    PlayerMovementCorrectionEvent, RespawnEvent, ServerPolicy, SetTimeEvent, UiEvent,
+    WeatherUpdateEvent, WorldBootstrap, WorldEvent, vanilla_dimension_range,
 };
 #[cfg(test)]
 use protocol::{
     ActorAttributesUpdateEvent, ActorKind, ActorMetadata, ActorMetadataUpdateEvent,
     ActorMetadataValue, ActorSpawnEvent, CustomBlock, CustomBlockVisuals, CustomSelection,
-    CustomStateAxis, CustomStateValue, PrimitiveShapeChange,
+    CustomStateAxis, CustomStateValue,
 };
+#[cfg(test)]
+use render_api::primitive_shapes::PrimitiveShapeChange;
+use render_api::primitive_shapes::PrimitiveShapesEvent;
 use std::{
     collections::BTreeSet,
     collections::VecDeque,

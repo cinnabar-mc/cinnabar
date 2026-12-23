@@ -3,7 +3,6 @@
 use super::{AimScene, Interactions, PRESS, Scene, aim::Target};
 use anyhow::{Result, bail};
 use assets::entity::offered_use::OfferedUse;
-use client_session::BatchSendError;
 use gameplay::{
     block_use::{
         LocalUse, PlacementTarget, RepeatClock, UseFacts, UsePlan, UsePose, UseScene,
@@ -14,6 +13,7 @@ use gameplay::{
     mining::{FrozenMiningSelection, hand_interaction_selection, verified_selection},
     movement::UnsentSampleView,
 };
+use protocol::BatchSendError;
 use semantic_input::Action;
 use sim::PaletteWorld;
 

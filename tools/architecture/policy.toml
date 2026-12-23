@@ -1276,32 +1276,6 @@ sleep_exceptions = [
     { path = "tools/localserver/experience/helpers_test.go", reason = "separate Go module without core's testwait; convert with its own helper" },
 ]
 
-# These named protocol, bridge and client-session shims are removed with #532.
-
-[[reexport_allowances]]
-path = "crates/client-session/src/lib.rs"
-exports = [
-    "session::BatchSendError",
-]
-
-[[reexport_allowances]]
-path = "crates/client-session/src/session.rs"
-exports = [
-    "protocol::BatchSendError",
-]
-
-[[reexport_allowances]]
-path = "crates/client-ui/src/ui_runtime.rs"
-exports = [
-    "interaction::FastTransferAction",
-]
-
-[[reexport_allowances]]
-path = "crates/client-ui/src/ui_runtime/interaction.rs"
-exports = [
-    "protocol::FastTransferAction",
-]
-
 # Macro support: `diagnostics::log_every!` and `log_once!` expand through `$crate`, so callers
 # need no direct `tracing` dependency.
 [[reexport_allowances]]
@@ -1310,25 +1284,20 @@ exports = [
     "tracing",
 ]
 
+# Admitted wire records for consumers that may not depend on `protocol`: `chunk-pipeline`
+# production and `player-state`. Remove an export when neither names it.
 [[reexport_allowances]]
 path = "crates/client-world/src/ingestion/mod.rs"
 exports = [
-    "protocol::ActorAttribute",
     "protocol::ActorBlockSyncMessage",
-    "protocol::ActorEvent",
-    "protocol::ActorHandedness",
-    "protocol::AudioEvent",
     "protocol::BiomeDefinitionEvent",
     "protocol::BiomeDefinitionsEvent",
     "protocol::BlockCrackAction",
     "protocol::BlockCrackEvent",
-    "protocol::BlockEntityUpdateEvent",
     "protocol::BlockEventEvent",
     "protocol::BlockUpdateEvent",
-    "protocol::ChangeDimensionEvent",
     "protocol::CustomBlocks",
     "protocol::CustomStateValue",
-    "protocol::DaylightCycleUpdateEvent",
     "protocol::DimensionHeightDiagnostic",
     "protocol::DimensionRange",
     "protocol::GameModeUpdate",
@@ -1337,71 +1306,26 @@ exports = [
     "protocol::ItemRegistryEvent",
     "protocol::LevelChunkEvent",
     "protocol::LevelChunkMode",
-    "protocol::MAP_IMAGE_SIDE",
     "protocol::MapDataEvent",
-    "protocol::MovePlayerEvent",
     "protocol::NetworkItemStack",
     "protocol::OpenSignEvent",
     "protocol::PLAYER_NETWORK_OFFSET",
-    "protocol::Packet",
     "protocol::ParticleEvent",
-    "protocol::PlayerMovementCorrectionEvent",
-    "protocol::RespawnEvent",
-    "protocol::SetTimeEvent",
     "protocol::SubChunkBatchEvent",
     "protocol::SubChunkDiagnostic",
     "protocol::SubChunkReplyAdmissionEvent",
-    "protocol::SubChunkResult",
     "protocol::SubChunkUnavailable",
     "protocol::SyncedBlockUpdateEvent",
-    "protocol::UiEvent",
-    "protocol::WeatherUpdateEvent",
     "protocol::WorldBootstrap",
     "protocol::WorldEvent",
-    "protocol::request_sub_chunk_column",
     "protocol::vanilla_dimension_range",
 ]
 
+# `chunk-pipeline` production names this timing but may not depend on `protocol`.
 [[reexport_allowances]]
 path = "crates/client-world/src/lib.rs"
 exports = [
     "protocol::ItemAttackTiming",
-]
-
-[[reexport_allowances]]
-path = "crates/gameplay/src/lib.rs"
-exports = [
-    "protocol::BatchSendError",
-]
-
-[[reexport_allowances]]
-path = "crates/gameplay/src/movement.rs"
-exports = [
-    "authority::PhysicsSendIdentity",
-    "outbox::InteractionPacketGuard",
-]
-
-[[reexport_allowances]]
-path = "crates/gameplay/src/movement/authority.rs"
-exports = [
-    "protocol::PhysicsSendIdentity",
-]
-
-[[reexport_allowances]]
-path = "crates/gameplay/src/movement/outbox.rs"
-exports = [
-    "protocol::InteractionPacketGuard",
-]
-
-[[reexport_allowances]]
-path = "crates/protocol/src/lib.rs"
-exports = [
-    "render_api::primitive_shapes::PrimitiveShapeChange",
-    "render_api::primitive_shapes::PrimitiveShapeData",
-    "render_api::primitive_shapes::PrimitiveShapeKind",
-    "render_api::primitive_shapes::PrimitiveShapeUpdate",
-    "render_api::primitive_shapes::PrimitiveShapesEvent",
-    "render_api::primitive_shapes::PrimitiveText",
 ]
 
 # Player local worlds use BDS. Dragonfly runs only in checkout developer tools.

@@ -135,7 +135,7 @@ fn worker_light_summary_matches_direct_prediction_commit() {
 /// A queued packet burst prepares one replacement and keeps every actor transition ordered.
 #[test]
 fn synced_packet_burst_shares_one_worker_and_one_mesh_fence() {
-    use client_world::ingestion::{ActorBlockSyncMessage, SyncedBlockUpdateEvent};
+    use protocol::{ActorBlockSyncMessage, SyncedBlockUpdateEvent};
     let mut stream = lit_stream(0);
     stream.set_custom_block_ids(4..5);
     let key = SubChunkKey::new(0, 0, 0, 0);

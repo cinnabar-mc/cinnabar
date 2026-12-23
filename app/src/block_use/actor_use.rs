@@ -138,8 +138,8 @@ pub(crate) fn advance(
             );
             true
         }
-        Err(client_session::BatchSendError::Full) => false,
-        Err(client_session::BatchSendError::Closed) => {
+        Err(protocol::BatchSendError::Full) => false,
+        Err(protocol::BatchSendError::Closed) => {
             runtime.clear_press();
             true
         }

@@ -50,7 +50,7 @@ fn ticker_with_samples(
     ticker
 }
 
-fn admit_all(ticker: &mut MovementTicker) -> Vec<super::PhysicsSendIdentity> {
+fn admit_all(ticker: &mut MovementTicker) -> Vec<protocol::PhysicsSendIdentity> {
     let mut identities = Vec::new();
     flush_player_auth_inputs(
         ticker,

@@ -103,7 +103,7 @@ fn a_rejected_batch_does_not_emit_an_empty_frame_or_lose_packet_capacity() {
     handle.commands = commands;
     assert!(matches!(
         handle.send_inventory_packets(vec![test_packet(), test_packet()]),
-        Err(super::super::BatchSendError::Full)
+        Err(protocol::BatchSendError::Full)
     ));
     assert_eq!(handle.pending_command_count(), 0);
     handle.flush_frame();

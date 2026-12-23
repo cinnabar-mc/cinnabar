@@ -174,7 +174,7 @@ fn riptide_release_follows_completed_inputs_and_precedes_the_launch_input() {
             .tick,
         111
     );
-    ticker.send_held_release(|_| Err(gameplay::BatchSendError::Full));
+    ticker.send_held_release(|_| Err(protocol::BatchSendError::Full));
     flush(&mut ticker, 1);
     assert!(captured.drain().is_empty());
     ticker.send_held_release(|packets| network.send_inventory_packets(packets));

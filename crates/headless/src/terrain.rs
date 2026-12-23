@@ -6,7 +6,7 @@ use crate::{
     motion::Motion,
 };
 use anyhow::{Result, bail, ensure};
-use client_session::{BatchSendError, NetworkHandle, PacketSendError};
+use client_session::{NetworkHandle, PacketSendError};
 use client_world::WorldAuthority;
 use gameplay::movement::{
     PhysicsCollisionRegistries, PhysicsFrameHold, session_blocks::SessionBlockRegistration,
@@ -20,8 +20,8 @@ use std::{
 };
 
 use protocol::{
-    ChangeDimensionEvent, DimensionRange, HudEvent, LevelChunkEvent, LevelChunkMode,
-    SubChunkResult, UiEvent, WorldEvent,
+    BatchSendError, ChangeDimensionEvent, DimensionRange, HudEvent, LevelChunkEvent,
+    LevelChunkMode, SubChunkResult, UiEvent, WorldEvent,
 };
 use world::{BlockIds, ChunkKey, SubChunkKey};
 

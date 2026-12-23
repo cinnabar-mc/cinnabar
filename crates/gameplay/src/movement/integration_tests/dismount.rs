@@ -136,7 +136,11 @@ fn dismount_input_follows_the_vehicle_context_without_repeating_held_buttons() {
                     Ok(())
                 });
             }
-            let exits = if jump_pressed { jump_exits } else { sneak_exits };
+            let exits = if jump_pressed {
+                jump_exits
+            } else {
+                sneak_exits
+            };
             assert_eq!(sent, usize::from(exits), "{kind:?} jump {jump_pressed}");
         }
     }
@@ -295,11 +299,17 @@ fn dismount_request_keeps_the_seated_pose_until_the_server_unlinks() {
         ));
         locals.flush_dismount(physics.network_position().unwrap(), |_| Ok(()));
         assert_eq!(physics.mode(), sim::MovementMode::Riding);
-        assert_eq!(physics.state().unwrap().position, sim::Vec3::new(2.0, 3.0, 4.0));
+        assert_eq!(
+            physics.state().unwrap().position,
+            sim::Vec3::new(2.0, 3.0, 4.0)
+        );
         assert_eq!(physics.latest_sneak_sprint(), Some((false, false)));
         let sample = ticker.pending_samples().last().unwrap().clone();
         assert!(sample.snapshot.flags.bits() & PlayerInputFlags::SNEAK_CURRENT_RAW.bits() != 0);
-        assert_eq!(sample.snapshot.flags.bits() & PlayerInputFlags::START_SNEAKING.bits(), 0);
+        assert_eq!(
+            sample.snapshot.flags.bits() & PlayerInputFlags::START_SNEAKING.bits(),
+            0
+        );
     }
     let mut frame = speed_frame(Default::default());
     frame.sneak.held = true;
@@ -418,7 +428,11 @@ impl CollisionWorld for BlockFloor {
     fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
         let colliders = self.collision_boxes_with_provenance(query)?;
         Ok(CollisionQuery {
-            value: colliders.value.into_iter().map(|collider| collider.aabb).collect(),
+            value: colliders
+                .value
+                .into_iter()
+                .map(|collider| collider.aabb)
+                .collect(),
             identity: colliders.identity,
         })
     }
@@ -526,7 +540,11 @@ impl Rider {
     }
 
     /// Runs a frame in `world`. Returns whether its ticks ran.
-    fn advance_in(&mut self, mut frame: super::PhysicsFrameInput, world: &impl CollisionWorld) -> bool {
+    fn advance_in(
+        &mut self,
+        mut frame: super::PhysicsFrameInput,
+        world: &impl CollisionWorld,
+    ) -> bool {
         if self.left_on_client {
             frame.facts = frame.facts.off_mount();
         }
@@ -590,12 +608,12 @@ impl Rider {
     }
 
     /// Hands the queued movement to transport without its socket writes confirmed yet.
-    fn send_movement(&mut self) -> Vec<super::PhysicsSendIdentity> {
+    fn send_movement(&mut self) -> Vec<protocol::PhysicsSendIdentity> {
         self.send_movement_within(usize::MAX)
     }
 
     /// Hands at most `budget` queued movement packets to transport, unwritten.
-    fn send_movement_within(&mut self, budget: usize) -> Vec<super::PhysicsSendIdentity> {
+    fn send_movement_within(&mut self, budget: usize) -> Vec<protocol::PhysicsSendIdentity> {
         let mut identities = Vec::new();
         flush_player_auth_inputs(
             &mut self.ticker,
@@ -696,11 +714,19 @@ fn a_seated_movement_backlog_drains_before_the_rider_gets_off() {
             assert!(rider.ticker.acknowledge_physics_send(identity));
         }
         if !rider.advance(boat_frame(false)) {
-            assert_eq!(rider.ticker.completed_tick(), ticked, "no seated tick joins it");
+            assert_eq!(
+                rider.ticker.completed_tick(),
+                ticked,
+                "no seated tick joins it"
+            );
         }
         frames += 1;
     }
-    assert_eq!(rider.sent.len(), 1, "the rider got off within {frames} frames");
+    assert_eq!(
+        rider.sent.len(),
+        1,
+        "the rider got off within {frames} frames"
+    );
     assert_ne!(rider.physics.mode(), sim::MovementMode::Riding);
 }
 
@@ -727,7 +753,10 @@ fn seated_movement_still_queued_keeps_the_rider_seated() {
     rider.advance(boat_frame(false));
     rider.advance(sneak_press(speed_frame(Default::default()).delta));
     assert_eq!(rider.physics.mode(), sim::MovementMode::Riding);
-    assert!(rider.sent.is_empty(), "seated movement goes ahead of the request");
+    assert!(
+        rider.sent.is_empty(),
+        "seated movement goes ahead of the request"
+    );
     assert!(!rider.flush_movement().is_empty());
     rider.advance(boat_frame(false));
     assert_ne!(rider.physics.mode(), sim::MovementMode::Riding);
@@ -758,7 +787,10 @@ fn a_server_owned_dismount_waits_for_the_server() {
     press.sneak.held = true;
     rider.advance(press);
     assert_eq!(rider.physics.mode(), sim::MovementMode::Riding);
-    assert!(rider.sent.is_empty(), "the client does not place this rider");
+    assert!(
+        rider.sent.is_empty(),
+        "the client does not place this rider"
+    );
     let seat = rider.physics.network_position().unwrap();
     let mut sent = Vec::new();
     rider.locals.flush_dismount(seat, |packet| {
@@ -858,7 +890,10 @@ fn a_held_item_release_keeps_the_rider_seated_until_it_goes_out() {
     rider.ticker.hold_release_after_tick(facing, Vec::new());
     rider.advance(sneak_press(speed_frame(Default::default()).delta));
     assert_eq!(rider.physics.mode(), sim::MovementMode::Riding);
-    assert!(rider.sent.is_empty(), "the request waits behind the release");
+    assert!(
+        rider.sent.is_empty(),
+        "the request waits behind the release"
+    );
     rider.ticker.confirm_held_release_facing(facing);
     rider.ticker.send_held_release(|_| Ok(()));
     rider.flush_movement();
@@ -882,7 +917,10 @@ fn a_release_facing_a_later_tick_lets_the_ticks_run() {
     );
     assert!(rider.ticker.completed_tick() >= facing);
     assert_eq!(rider.physics.mode(), sim::MovementMode::Riding);
-    assert!(rider.sent.is_empty(), "the request waits behind the release");
+    assert!(
+        rider.sent.is_empty(),
+        "the request waits behind the release"
+    );
     rider.flush_movement();
     rider.ticker.send_held_release(|_| Ok(()));
     assert!(!rider.ticker.has_held_release());
@@ -902,7 +940,10 @@ fn unwritten_seated_movement_keeps_the_rider_seated() {
     assert!(!unwritten.is_empty());
     rider.advance(sneak_press(speed_frame(Default::default()).delta));
     assert_eq!(rider.physics.mode(), sim::MovementMode::Riding);
-    assert!(rider.sent.is_empty(), "the request waits for the seated writes");
+    assert!(
+        rider.sent.is_empty(),
+        "the request waits for the seated writes"
+    );
     for identity in unwritten {
         assert!(rider.ticker.acknowledge_physics_send(identity));
     }
@@ -980,7 +1021,10 @@ fn a_tick_waiting_for_collision_data_keeps_the_rider_seated() {
     rider.advance_in(walking, &Unloaded);
     rider.flush_movement();
     rider.advance(sneak_press(speed_frame(Default::default()).delta));
-    assert!(rider.sent.is_empty(), "the request waits for a completed tick");
+    assert!(
+        rider.sent.is_empty(),
+        "the request waits for a completed tick"
+    );
     rider.flush_movement();
     rider.advance(boat_frame(false));
     assert_ne!(rider.physics.mode(), sim::MovementMode::Riding);

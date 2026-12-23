@@ -6,10 +6,9 @@
 //! while the provisional spawn-settle gate suppresses transmission, drained
 //! and withheld instead.
 
-pub use protocol::InteractionPacketGuard;
 use protocol::{
-    Packet, PlayerAuthInputError, player_auth_input_with_interactions,
-    player_auth_input_with_mining_request,
+    InteractionPacketGuard, Packet, PhysicsSendIdentity, PlayerAuthInputError,
+    player_auth_input_with_interactions, player_auth_input_with_mining_request,
 };
 use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
 
@@ -64,8 +63,8 @@ impl MovementOutboxReconciliation {
 }
 
 use super::{
-    MovementTicker, PhysicsAuthorityFault, PhysicsSendIdentity, PhysicsTickEvidenceContext,
-    QueuedPhysicsSample, SentPhysicsSample,
+    MovementTicker, PhysicsAuthorityFault, PhysicsTickEvidenceContext, QueuedPhysicsSample,
+    SentPhysicsSample,
 };
 
 /// A release batch fenced behind the input tick that carries its facing.
@@ -653,7 +652,7 @@ impl MovementTicker {
     /// Sends a held release once its facing tick was written; a full queue keeps the fence.
     pub fn send_held_release(
         &mut self,
-        send: impl FnOnce(Vec<Packet>) -> Result<(), crate::BatchSendError>,
+        send: impl FnOnce(Vec<Packet>) -> Result<(), protocol::BatchSendError>,
     ) {
         let Some(held) = self.held_release.as_ref().filter(|held| held.facing_sent) else {
             return;
@@ -667,8 +666,8 @@ impl MovementTicker {
                 }
                 self.held_release = None;
             }
-            Err(crate::BatchSendError::Full) => {}
-            Err(crate::BatchSendError::Closed) => self.held_release = None,
+            Err(protocol::BatchSendError::Full) => {}
+            Err(protocol::BatchSendError::Closed) => self.held_release = None,
         }
     }
 

@@ -185,7 +185,7 @@ fn release(
         for receipt in receipts {
             assert!(ticker.acknowledge_physics_send(receipt));
         }
-        ticker.send_held_release(|_| Err(crate::BatchSendError::Full));
+        ticker.send_held_release(|_| Err(protocol::BatchSendError::Full));
     }
     assert!(ticker.has_held_release());
 }

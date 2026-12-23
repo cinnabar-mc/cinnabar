@@ -233,5 +233,5 @@ explicit dependency imports where external globs could supply an exported name.
 The architecture gate also rejects glob re-exports with restricted visibility and
 executable file headers regardless of extension. Files marked `binary` in Git
 need a named ownership record; executable files cannot use that exemption.
-Temporary, individually named protocol and session forwarding APIs are tracked
-in `tools/architecture/policy.toml` for removal with #532.
+The few named exceptions and their reasons are the `reexport_allowances` in
+`tools/architecture/policy.toml`.

@@ -74,7 +74,7 @@ fn assert_respawn_discards_release(stage: ReleaseStage, search: bool, predicted:
         ticker.request_riptide(&mut physics, 3, [-30.0, 90.0]);
         if matches!(stage, ReleaseStage::FacingWritten | ReleaseStage::Admitted) {
             write_inputs(&mut ticker, &network);
-            ticker.send_held_release(|_| Err(gameplay::BatchSendError::Full));
+            ticker.send_held_release(|_| Err(protocol::BatchSendError::Full));
             assert!(ticker.has_held_release());
         }
         if matches!(stage, ReleaseStage::Admitted) {

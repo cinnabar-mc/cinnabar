@@ -255,7 +255,7 @@ pub(crate) fn advance(
         runtime.refuse_transport(
             tick,
             resolved.outcome,
-            matches!(result, Some(Err(client_session::BatchSendError::Full))),
+            matches!(result, Some(Err(protocol::BatchSendError::Full))),
         );
         before_swing.defer_unadmitted_attempt(swings);
         *swings = before_swing;

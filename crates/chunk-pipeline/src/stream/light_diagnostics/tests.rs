@@ -105,9 +105,7 @@ fn lighting_provenance_retains_sources_until_eviction_and_session_modes_survive(
     stream.diagnose_sub_chunk_commit(key, source);
     stream.diagnose_sub_chunk_reply(
         key,
-        &PreparedSubChunkResult::Unavailable(
-            client_world::ingestion::SubChunkUnavailable::Undefined,
-        ),
+        &PreparedSubChunkResult::Unavailable(protocol::SubChunkUnavailable::Undefined),
         None,
     );
     assert_eq!(
@@ -149,7 +147,7 @@ fn report_formats_heightmaps_advertised_bounds_and_filter_above_the_eye() {
         .commit_decoded_sub_chunk(key, decoded)
         .unwrap();
     stream.sync_resident(key);
-    let map = client_world::ingestion::HeightmapDiagnostic {
+    let map = protocol::HeightmapDiagnostic {
         kind: 2,
         payload_present: false,
         sample_count: 0,
