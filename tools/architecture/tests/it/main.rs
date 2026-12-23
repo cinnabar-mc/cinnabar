@@ -1,3 +1,4 @@
+mod debt_ratchet;
 mod dependency_fixture;
 mod gameplay_session_boundary;
 mod git_ignored_trees;

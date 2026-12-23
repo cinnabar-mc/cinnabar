@@ -18,7 +18,6 @@ fn bounded_observed_text(value: &str) -> String {
 
 pub(super) const MAX_PRESENTED_SCOREBOARD_ROWS: usize = 15;
 pub(super) const MAX_PRESENTED_PLAYER_LIST_ROWS: usize = protocol::MAX_PLAYER_LIST_RECORDS;
-pub(super) const MAX_PRESENTED_BELOW_NAME_ROWS: usize = ui::MAX_SCORES;
 /// Provisional hearts-row placeholder cap: one ten-heart row, the Java
 /// sidebar's single-row capacity, pending a version-matched native witness
 /// for hearts-style criteria. Overflowing scores present only this bound.
@@ -32,7 +31,6 @@ pub(super) enum ScoreboardPresentationScope {
         reason = "the player-list projection must not render on the always-on HUD surface"
     )]
     PlayerList,
-    ActorNameplate,
 }
 
 impl ScoreboardPresentationScope {
@@ -40,7 +38,6 @@ impl ScoreboardPresentationScope {
         match self {
             Self::HudSidebar => DisplaySlot::Sidebar,
             Self::PlayerList => DisplaySlot::List,
-            Self::ActorNameplate => DisplaySlot::BelowName,
         }
     }
 
@@ -48,7 +45,6 @@ impl ScoreboardPresentationScope {
         match self {
             Self::HudSidebar => MAX_PRESENTED_SCOREBOARD_ROWS,
             Self::PlayerList => MAX_PRESENTED_PLAYER_LIST_ROWS,
-            Self::ActorNameplate => MAX_PRESENTED_BELOW_NAME_ROWS,
         }
     }
 }
@@ -70,27 +66,6 @@ pub(super) struct PresentedScoreboard {
     pub(super) scope: ScoreboardPresentationScope,
     pub(super) title: Arc<str>,
     pub(super) rows: Vec<PresentedScoreboardRow>,
-}
-
-#[allow(
-    dead_code,
-    reason = "the actor-nameplate surface consumes this after native geometry is measured"
-)]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct PresentedBelowNameRow {
-    pub(super) owner: ScoreOwner,
-    pub(super) score: i32,
-}
-
-#[allow(
-    dead_code,
-    reason = "the actor-nameplate surface consumes this after native geometry is measured"
-)]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct PresentedBelowNameScores {
-    pub(super) scope: ScoreboardPresentationScope,
-    pub(super) objective_display_name: Arc<str>,
-    pub(super) rows: Vec<PresentedBelowNameRow>,
 }
 
 #[derive(Debug, Default)]
@@ -239,9 +214,6 @@ pub(super) fn project_scoreboard_for_scope(
     scope: ScoreboardPresentationScope,
     mut resolve_protocol_owner: impl FnMut(&ScoreOwner) -> Option<Arc<str>>,
 ) -> Option<PresentedScoreboard> {
-    if scope == ScoreboardPresentationScope::ActorNameplate {
-        return None;
-    }
     let projection = store.projection_bounded(scope.slot(), scope.maximum_rows(), |owner| {
         !matches!(owner, ScoreOwner::None)
     })?;
@@ -290,30 +262,4 @@ pub(super) fn required_sidebar_owner_ids(store: &ScoreboardStore) -> Vec<i64> {
                 .collect()
         })
         .unwrap_or_default()
-}
-
-#[allow(
-    dead_code,
-    reason = "below-name objectives fail closed until the actor-nameplate surface has measured native geometry"
-)]
-pub(super) fn project_below_name_scores(
-    store: &ScoreboardStore,
-) -> Option<PresentedBelowNameScores> {
-    let projection = store.projection_bounded(
-        DisplaySlot::BelowName,
-        MAX_PRESENTED_BELOW_NAME_ROWS,
-        |owner| matches!(owner, ScoreOwner::Player(_) | ScoreOwner::Entity(_)),
-    )?;
-    Some(PresentedBelowNameScores {
-        scope: ScoreboardPresentationScope::ActorNameplate,
-        objective_display_name: projection.display_name,
-        rows: projection
-            .rows
-            .into_iter()
-            .map(|row| PresentedBelowNameRow {
-                owner: row.owner,
-                score: row.score,
-            })
-            .collect(),
-    })
 }

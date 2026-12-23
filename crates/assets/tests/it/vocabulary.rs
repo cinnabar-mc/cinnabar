@@ -196,9 +196,7 @@ fn table_domain(file: &str) -> &'static str {
         | "item-armour-v2259.json"
         | "item-durability-v2259.json"
         | "default-sprite-bindings-1.26.70.json" => "retail_item",
-        "block-item-routes-v1001.json"
-        | "block-entities-v1001.json"
-        | "visual-invisible-v1001.json" => "legacy_block",
+        "block-item-routes-v1001.json" | "block-entities-v1001.json" => "legacy_block",
         "block-entities-v2259.json"
         | "block-item-routes-v2259.json"
         | "gui-cube-lighting-v2193.json"
@@ -364,7 +362,6 @@ fn walk(refs: &mut BTreeSet<Reference>, file: &str, value: &Value, path: &str, d
                             | "/movement_census/unmodeled"
                             | "/movement_census/unresolved"
                     )
-                    || (path.is_empty() && file == "visual-invisible-v1001.json")
                 {
                     add(refs, file, &child, domain, value.as_str().unwrap());
                 } else {

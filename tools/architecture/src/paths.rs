@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use workspace_declarations::{TABLE, within};
 
@@ -90,4 +90,19 @@ pub(super) fn cinnabar_list<'a>(
         .and_then(toml::Value::as_array)
         .into_iter()
         .flatten()
+}
+
+/// Resolves `.` and `..` steps without touching the filesystem.
+pub(super) fn normal_path(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            component => normalized.push(component.as_os_str()),
+        }
+    }
+    normalized
 }

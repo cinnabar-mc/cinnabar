@@ -314,3 +314,9 @@ debug = false
 # Diagnostics go through `tracing`; stdout/stderr contracts carry a reasoned `#[expect]`.
 print_stderr = "warn"
 print_stdout = "warn"
+# Leftover debugging and stubs never merge.
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+# Bevy systems and borrowed render contexts take one parameter per resource.
+too_many_arguments = "allow"
