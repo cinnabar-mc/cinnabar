@@ -260,8 +260,12 @@ fn idle_frames_repeat_and_a_hud_setting_change_rebuilds() {
     world
         .resource_mut::<UiPresentationResource>()
         .set_frame_reuse(client_ui::ui_runtime::presentation::FrameReuse::Skip);
+    let profiler = render_scene::RuntimeStageProfiler::for_gameplay(false, None);
+    world.insert_resource(profiler.clone());
+    let already_built = world.resource::<UiPresentationResource>().frames_built();
     let frame = |world: &mut World| {
         let built = world.resource::<UiPresentationResource>().frames_built();
+        profiler.begin_frame(true, false);
         world.run_system_cached(prepare_ui_runtime).unwrap();
         world.run_system_cached(publish_ui_runtime).unwrap();
         world.increment_change_tick();
@@ -275,6 +279,14 @@ fn idle_frames_repeat_and_a_hud_setting_change_rebuilds() {
         .set_session_option(SettingId::HideHud, Some(1));
     assert!(frame(&mut world), "hiding the HUD rebuilds the frame");
     test_time::eventually("the hidden HUD repeats", || !frame(&mut world));
+    profiler.begin_frame(true, false);
+    let counts = profiler.recent_performance().unwrap().ui_publications;
+    let built = world.resource::<UiPresentationResource>().frames_built() - already_built;
+    assert_eq!(counts.built, built, "the report counts every build");
+    assert!(
+        counts.repeated >= 3,
+        "the report counts repeats: {counts:?}"
+    );
 }
 
 /// Camera motion rebuilds the HUD only while the dimension has a locator marker; the vignette's

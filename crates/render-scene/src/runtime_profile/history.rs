@@ -2,6 +2,7 @@
 
 use super::{RuntimeStage, RuntimeStageProfiler, budget_map::StageMeans};
 use crate::{SlowFrameCounts, runtime_profile_slow::HardHitch};
+use render_model::{UiPublication, UiPublicationCounts};
 use std::{collections::VecDeque, time::Duration};
 use web_time::Instant;
 
@@ -63,6 +64,8 @@ pub struct RecentPerformance {
     pub slow_frames: SlowFrameCounts,
     /// `None` without a hard hitch in the window.
     pub hard_hitch_means: Option<HardHitchMeans>,
+    /// How the focused frames' UI was published, whichever screen it showed.
+    pub ui_publications: UiPublicationCounts,
 }
 
 /// Mean times per hard hitch.
@@ -71,6 +74,8 @@ pub struct HardHitchMeans {
     pub main: Duration,
     /// The rest of the interval, such as waiting for the render thread.
     pub between_updates: Duration,
+    /// Render-thread wait for a drawable, which overlaps the other times.
+    pub surface_wait: Duration,
     /// Stages timed before the main frame ended, slowest first; nested stages overlap.
     pub slowest_stages: Vec<(RuntimeStage, Duration)>,
 }
@@ -200,6 +205,7 @@ struct Totals {
     stages: [u64; STAGES],
     counts: SlowFrameCounts,
     hard_hitches: HardHitch,
+    ui_publications: UiPublicationCounts,
 }
 
 /// Focused totals at one moment; two of them bound a window.
@@ -219,6 +225,8 @@ struct Boundary {
     tick: bool,
     /// That frame's main update, once finished.
     main: Option<Duration>,
+    /// How that frame's UI was published, once it was.
+    ui_publication: Option<UiPublication>,
     stages: [u64; STAGES],
     counts: SlowFrameCounts,
 }
@@ -251,6 +259,7 @@ impl Default for FrameHistory {
                 stages: [0; STAGES],
                 counts: SlowFrameCounts::default(),
                 hard_hitches: HardHitch::ZERO,
+                ui_publications: UiPublicationCounts::default(),
             },
         }
     }
@@ -278,6 +287,13 @@ impl FrameHistory {
     pub(crate) fn mark_simulation_tick(&mut self) {
         if let Some(frame) = &mut self.current {
             frame.tick = true;
+        }
+    }
+
+    /// Keeps how the open frame's UI was published until the frame closes.
+    pub(crate) fn record_ui_publication(&mut self, publication: UiPublication) {
+        if let Some(frame) = &mut self.current {
+            frame.ui_publication = Some(publication);
         }
     }
 
@@ -310,12 +326,16 @@ impl FrameHistory {
             if let Some(hard_hitch) = hard_hitch {
                 self.focused.hard_hitches.add(hard_hitch);
             }
+            if let Some(publication) = started.ui_publication {
+                self.focused.ui_publications.record(publication);
+            }
         }
         self.current = Some(Boundary {
             at: now,
             foreground,
             tick: false,
             main: None,
+            ui_publication: None,
             stages: *stages,
             counts,
         });
@@ -388,6 +408,7 @@ impl FrameHistory {
             slowest_stages: slowest_stages(&self.focused.stages, &base.stages, frames, SLOWEST),
             slow_frames: self.focused.counts.since(base.counts),
             hard_hitch_means: self.focused.hard_hitch_means(base),
+            ui_publications: self.focused.ui_publications.since(base.ui_publications),
         })
     }
 }
@@ -400,6 +421,7 @@ impl Totals {
         (count > 0).then(|| HardHitchMeans {
             main: (total.main - base.main) / divisor,
             between_updates: (total.between_updates - base.between_updates) / divisor,
+            surface_wait: (total.surface_wait - base.surface_wait) / divisor,
             slowest_stages: slowest_stages(&total.stages, &base.stages, count, HARD_HITCH_SLOWEST),
         })
     }
@@ -433,6 +455,13 @@ impl RuntimeStageProfiler {
         self.state.slow.as_ref()?.recent_performance()
     }
 
+    /// Records how the current main frame's UI was published.
+    pub fn record_ui_publication(&self, publication: UiPublication) {
+        if let Some(slow) = &self.state.slow {
+            slow.record_ui_publication(publication);
+        }
+    }
+
     /// Mean times of the focused frames since `since`, or `None` without any.
     #[must_use]
     pub fn frame_means(&self, since: Instant) -> Option<FrameMeans> {
@@ -444,6 +473,7 @@ impl RuntimeStageProfiler {
 mod tests {
     use super::*;
     use crate::FrameLane;
+    use render_model::UiRebuildCause;
 
     const NO_STAGES: [u64; STAGES] = [0; STAGES];
 
@@ -676,6 +706,45 @@ mod tests {
         );
     }
 
+    /// Only closed focused frames inside the window count, each once.
+    #[test]
+    fn ui_publications_cover_only_focused_frames_in_the_window() {
+        let start = Instant::now();
+        let mut history = started(start);
+        let built = |cause: UiRebuildCause| UiPublication::Built(cause.into());
+        let mut now = start;
+        let mut frame = |history: &mut FrameHistory, publication, foreground| {
+            history.record_ui_publication(publication);
+            now += Duration::from_millis(10);
+            history.begin_frame(
+                now,
+                foreground,
+                &NO_STAGES,
+                SlowFrameCounts::default(),
+                None,
+            );
+        };
+        frame(&mut history, built(UiRebuildCause::Viewport), true);
+        for _ in 0..6_200 {
+            frame(&mut history, UiPublication::PoseOnly, true);
+        }
+        let before = history.summary().unwrap().ui_publications;
+        assert_eq!(before.built, 0, "the first build left the window");
+        assert_eq!(before.repeated, 0);
+
+        frame(&mut history, built(UiRebuildCause::PlayerState), true);
+        frame(&mut history, UiPublication::Repeated, true);
+        for foreground in [false, false, true] {
+            frame(&mut history, built(UiRebuildCause::Animation), foreground);
+        }
+        history.record_ui_publication(UiPublication::Repeated);
+        let counts = history.summary().unwrap().ui_publications;
+        assert_eq!([counts.built, counts.repeated], [1, 1]);
+        assert_eq!(counts.caused_by(UiRebuildCause::PlayerState), 1);
+        assert_eq!(counts.caused_by(UiRebuildCause::Animation), 0);
+        assert_eq!(counts.caused_by(UiRebuildCause::Viewport), 0);
+    }
+
     #[test]
     fn recording_never_allocates() {
         let start = Instant::now();
@@ -686,6 +755,8 @@ mod tests {
                 now += Duration::from_micros(500);
                 history.begin_frame(now, true, &NO_STAGES, SlowFrameCounts::default(), None);
                 history.mark_simulation_tick();
+                history
+                    .record_ui_publication(UiPublication::Built(UiRebuildCause::Animation.into()));
                 history.record(RuntimeStage::MainFrame, Duration::from_micros(300));
                 history.record(RuntimeStage::GpuFrame, Duration::from_micros(400));
             }

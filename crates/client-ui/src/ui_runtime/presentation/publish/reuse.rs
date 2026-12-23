@@ -10,6 +10,7 @@ use super::super::{UiPresentationRuntime, frame_clock::FrameClock, player_previe
 use super::commit::PendingUiPublication;
 #[cfg(debug_assertions)]
 use render_model::UiRenderInput;
+use render_model::{UiPublication, UiRebuildCause, UiRebuildCauses};
 use std::sync::Arc;
 use ui::{DpiScale, IconRef};
 
@@ -69,15 +70,21 @@ impl CapturedInputs {
         }
     }
 
-    /// Whether at most the preview's pose differs.
-    fn matches_besides_pose(&self, other: &Self) -> bool {
+    /// What differs first besides the preview's pose, or `None` when at most the pose does.
+    fn change_besides_pose(&self, other: &Self) -> Option<UiRebuildCause> {
         let ((ready, _, shown, hands), (other_ready, _, other_shown, other_hands)) =
             (self.preview, other.preview);
-        (ready, shown, hands) == (other_ready, other_shown, other_hands)
-            && self.skin == other.skin
-            && self.item_icons == other.item_icons
-            && self.physical_size == other.physical_size
-            && self.dpi_scale == other.dpi_scale
+        if self.physical_size != other.physical_size || self.dpi_scale != other.dpi_scale {
+            Some(UiRebuildCause::Viewport)
+        } else if self.item_icons != other.item_icons {
+            Some(UiRebuildCause::ItemIcons)
+        } else if (ready, shown, hands) != (other_ready, other_shown, other_hands)
+            || self.skin != other.skin
+        {
+            Some(UiRebuildCause::PlayerPreview)
+        } else {
+            None
+        }
     }
 
     /// Whether a drawn player model sways with the time.
@@ -95,8 +102,8 @@ impl CapturedInputs {
 /// How publication uses the last built frame.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Reuse {
-    /// Something it was built from changed.
-    Build,
+    /// It cannot serve, for these causes.
+    Build(UiRebuildCauses),
     /// It repeats exactly.
     Repeat,
     /// At most the pose of the player model it drew changed.
@@ -129,6 +136,12 @@ impl UiPresentationRuntime {
         self.frames_built
     }
 
+    /// How the last [`render_prepared_ui`](super::commit::render_prepared_ui) published its
+    /// frame, or `None` when it was rejected.
+    pub fn last_publication(&self) -> Option<UiPublication> {
+        self.last_publication
+    }
+
     /// Repeated frames whose check build drew something else.
     pub fn frame_reuse_mismatches(&self) -> u64 {
         self.frame_reuse_mismatches
@@ -137,9 +150,14 @@ impl UiPresentationRuntime {
     /// How the last built frame serves `inputs` at `now_millis`, given unchanged revisioned
     /// inputs. Collects completed asynchronous work first, as a build would.
     pub(super) fn reuse_for(&mut self, inputs: &CapturedInputs, now_millis: u64) -> Reuse {
-        let reuse = self.built_frame.as_ref().map_or(Reuse::Build, |built| {
-            if !built.clock.holds_at(now_millis) || !built.inputs.matches_besides_pose(inputs) {
-                return Reuse::Build;
+        let build = |cause: UiRebuildCause| Reuse::Build(cause.into());
+        let first = build(UiRebuildCause::FirstFrame);
+        let reuse = self.built_frame.as_ref().map_or(first, |built| {
+            if !built.clock.holds_at(now_millis) {
+                return build(UiRebuildCause::Animation);
+            }
+            if let Some(cause) = built.inputs.change_besides_pose(inputs) {
+                return build(cause);
             }
             let same_pose = built.inputs == *inputs;
             match &built.player_model {
@@ -155,11 +173,11 @@ impl UiPresentationRuntime {
                     Reuse::Repeat
                 }
                 Some(model) if model.gear == self.player_preview_gear => Reuse::Repose,
-                _ => Reuse::Build,
+                _ => build(UiRebuildCause::PlayerPreview),
             }
         });
-        if reuse != Reuse::Build && self.collect_async_work() {
-            return Reuse::Build;
+        if !matches!(reuse, Reuse::Build(_)) && self.collect_async_work() {
+            return build(UiRebuildCause::AsyncWork);
         }
         reuse
     }

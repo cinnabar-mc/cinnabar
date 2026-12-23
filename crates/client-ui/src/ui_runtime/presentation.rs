@@ -147,6 +147,7 @@ pub struct UiPresentationRuntime {
     frame_reuse_mismatches: u64,
     /// Frames publication built rather than repeated.
     frames_built: u64,
+    last_publication: Option<render_model::UiPublication>, // `None` after a rejected frame
     /// HUD captures that ran rather than repeated.
     #[cfg(test)]
     hud_captures: usize,
