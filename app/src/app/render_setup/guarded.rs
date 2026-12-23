@@ -55,6 +55,23 @@ impl RendererGuard {
     }
 }
 
+/// The adapters startup found and the one it settled on.
+#[derive(Resource, Clone, Debug)]
+pub(crate) struct RendererSelection {
+    /// Every adapter of every probed API, including incompatible ones.
+    pub adapters: Vec<wgpu::AdapterInfo>,
+    pub chosen: wgpu::AdapterInfo,
+    /// The requested API, the API in use and why.
+    pub reason: String,
+}
+
+/// Adds an adapter once, since a retry probes the same API again.
+fn list_adapter(listed: &mut Vec<wgpu::AdapterInfo>, info: wgpu::AdapterInfo) {
+    if !listed.contains(&info) {
+        listed.push(info);
+    }
+}
+
 /// Applies explicit overrides, platform defaults and crash recovery before device creation.
 pub(super) fn render_plugin(
     app: &mut App,
@@ -101,7 +118,8 @@ pub(super) fn render_plugin(
     let software = force_fallback(&settings);
     let crashed = guard.recovery.crashed_choice();
     let automatic = candidates(defaults, &supported, None, None, &[]);
-    let ((creation, chosen), fallback) = with_video_fallback(
+    let listed = std::cell::RefCell::new(Vec::<wgpu::AdapterInfo>::new());
+    let ((creation, chosen, info), fallback) = with_video_fallback(
         environment.is_some(),
         video,
         crashed,
@@ -157,6 +175,7 @@ pub(super) fn render_plugin(
                         }
                         let mut found = Vec::new();
                         for adapter in native {
+                            list_adapter(&mut listed.borrow_mut(), adapter.get_info());
                             if let Err(error) = meets_requirements(&adapter) {
                                 failures.push(format!(
                                     "{} ({backend:?}): {error:#}",
@@ -199,11 +218,12 @@ pub(super) fn render_plugin(
                     let backend = candidate.backend;
                     let compiler = dx12_shader_compiler.borrow().clone();
                     let (instance, adapter) = fxc_on_warp(app, &settings, &compiler, candidate)?;
+                    let info = adapter.get_info();
                     if backend == Backend::Dx12 {
                         let fxc = matches!(compiler, wgpu::Dx12Compiler::Fxc)
                             || render::device_settings::software_adapter_requires_fxc(
                                 &compiler,
-                                &adapter.get_info(),
+                                &info,
                             );
                         log(format_args!(
                             "{} {}",
@@ -212,7 +232,7 @@ pub(super) fn render_plugin(
                         ));
                     }
                     bevy::tasks::block_on(create_renderer(instance, adapter, &settings))
-                        .map(|creation| (creation, backend))
+                        .map(|creation| (creation, backend, info))
                 })
                 })
                 .with_context(|| {
@@ -228,10 +248,13 @@ pub(super) fn render_plugin(
             })
         },
     )?;
-    log(format_args!(
-        "{}",
-        summary(environment.as_deref(), video, chosen, fallback.as_ref())
-    ));
+    let reason = summary(environment.as_deref(), video, chosen, fallback.as_ref());
+    log(format_args!("{reason}"));
+    app.insert_resource(RendererSelection {
+        adapters: listed.into_inner(),
+        chosen: info,
+        reason,
+    });
     install_guard(app, guard);
     if let Some(fallback) = fallback {
         install_notice(app, notice(&fallback, chosen, platform));

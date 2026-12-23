@@ -128,6 +128,9 @@ pub use panorama::PanoramaScene;
 pub use particles::{ParticleGpuFrame, ParticleSimulation, particle_view, update_particle_frame};
 pub use primitive_shapes::PrimitiveShapesScene;
 pub use readiness::{PipelineWarmupReadiness, SampleCountPreflight, SampleCountRequest};
+pub use runtime_profile::history::{
+    FrameIntervals, HISTORY_WINDOW, Percentiles, RecentPerformance,
+};
 pub use runtime_profile::{
     RuntimeStage, RuntimeStageProfileSnapshot, RuntimeStageProfiler, RuntimeStageSample,
     RuntimeStageSpans, begin_stage_span, end_stage_span,
@@ -139,7 +142,7 @@ pub use screen_overlay::{
     ScreenOverlayScene, ScreenOverlayTextures,
 };
 pub use skybox::SkyboxSettings;
-pub use terrain_culling::ChunkOcclusionCulling;
+pub use terrain_culling::{ChunkOcclusionCulling, TerrainCulling, TerrainDrawPath};
 pub use terrain_markers::TerrainMarkerLayers;
 pub use ui::{UiRenderSceneResource, UiRenderStatsResource};
 pub use ui_glint::{UiGlintSettings, UiItemGlintTexture};

@@ -759,7 +759,7 @@ pub(crate) fn drive_chat_keyboard_input(
                     if let Some(selection) = runtime.chat_editor().selection() {
                         let text = runtime.chat_editor().as_str()[selection].to_owned();
                         if let Some(clipboard) = clipboard.as_deref_mut() {
-                            clipboard.write_text(text);
+                            let _ = clipboard.write_text(text);
                         } else {
                             let _ = PlatformClipboard.write_text(text);
                         }

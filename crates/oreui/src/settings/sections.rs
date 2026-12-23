@@ -529,7 +529,16 @@ fn general(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
         )?;
     }
     content.heading("options.cinnabar.advanced", "")?;
-    options(content, SettingPanel::GeneralAdvanced)
+    options(content, SettingPanel::GeneralAdvanced)?;
+    super::services::action_row(
+        content,
+        "Copy performance report",
+        "Copy hardware, settings and recent frame timing for a bug report, without private details.",
+        "Copy",
+        Some(MenuAction::SettingsSupport(
+            SupportAction::CopyPerformanceReport,
+        )),
+    )
 }
 
 fn creator(content: &mut Content<'_, '_>) -> Result<(), PaintError> {

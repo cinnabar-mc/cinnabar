@@ -359,6 +359,15 @@ pub(super) fn settings_general_diagnostics_on() -> Fixture {
     Fixture::Menu(Box::new(view))
 }
 
+/// Scrolls the General section to its last row, the Copy performance report button.
+pub(super) fn settings_general_performance_report() -> Fixture {
+    let mut view = settings(SettingSection::General.definition().name);
+    view.focused_action = Some(MenuAction::SettingsSupport(
+        launcher::menu::settings_support::SupportAction::CopyPerformanceReport,
+    ));
+    Fixture::Menu(Box::new(view))
+}
+
 /// Shows the same physical hotbar binding with a fallback or an observed AZERTY label.
 pub(super) fn settings_keyboard_layout(observed: bool) -> Fixture {
     use launcher::menu::settings_options::{

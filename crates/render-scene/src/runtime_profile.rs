@@ -7,6 +7,7 @@ use std::{
 };
 use web_time::Instant;
 
+pub mod history;
 mod samples;
 mod thread_cpu;
 use samples::StageSampleAccumulator;

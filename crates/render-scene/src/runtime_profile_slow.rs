@@ -1,6 +1,7 @@
 //! Always-on attribution using bounded counters, with no formatting on fast frames.
 
 use crate::RuntimeStage;
+use crate::runtime_profile::history::{FrameHistory, RecentPerformance};
 use std::fmt::Write;
 use std::{
     sync::{
@@ -107,6 +108,40 @@ impl SlowFrameCounts {
             *count += u64::from(reasons & bit != 0);
         }
     }
+
+    /// Adds the events in `later`.
+    pub(crate) const fn add(&mut self, later: Self) {
+        let Self {
+            slow,
+            interval,
+            main,
+            render,
+            gpu,
+            hitches,
+            hard_hitches,
+        } = later;
+        self.slow += slow;
+        self.interval += interval;
+        self.main += main;
+        self.render += render;
+        self.gpu += gpu;
+        self.hitches += hitches;
+        self.hard_hitches += hard_hitches;
+    }
+
+    /// Events counted after `earlier`.
+    #[must_use]
+    pub const fn since(self, earlier: Self) -> Self {
+        Self {
+            slow: self.slow - earlier.slow,
+            interval: self.interval - earlier.interval,
+            main: self.main - earlier.main,
+            render: self.render - earlier.render,
+            gpu: self.gpu - earlier.gpu,
+            hitches: self.hitches - earlier.hitches,
+            hard_hitches: self.hard_hitches - earlier.hard_hitches,
+        }
+    }
 }
 
 /// One slow frame, kept in the bounded trace even when its text is suppressed.
@@ -132,6 +167,7 @@ pub struct SlowFrameRecorder {
     /// Render budget violations since the last frame boundary.
     violations: AtomicU8,
     frame: Mutex<FrameWindow>,
+    history: Mutex<FrameHistory>,
 }
 
 impl Default for SlowFrameRecorder {
@@ -142,6 +178,7 @@ impl Default for SlowFrameRecorder {
             interval_nanos: AtomicU64::new(0),
             violations: AtomicU8::new(0),
             frame: crate::runtime_profile::initialized_mutex(FrameWindow::default()),
+            history: crate::runtime_profile::initialized_mutex(FrameHistory::default()),
         }
     }
 }
@@ -184,6 +221,12 @@ impl SlowFrameRecorder {
     pub fn record(&self, stage: RuntimeStage, elapsed: Duration) -> Option<SlowFrameEvent> {
         let nanos = u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX);
         self.totals[stage as usize].fetch_add(nanos, Ordering::Relaxed);
+        if matches!(
+            stage,
+            RuntimeStage::MainFrame | RuntimeStage::RenderFrame | RuntimeStage::GpuFrame
+        ) {
+            self.history().record(stage, elapsed);
+        }
         match stage {
             RuntimeStage::MainFrame => {
                 let totals = self.snapshot();
@@ -250,10 +293,27 @@ impl SlowFrameRecorder {
         let totals = self.snapshot();
         let budgets = self.budgets();
         let violations = self.violations.swap(0, Ordering::Relaxed);
-        self.frame
+        let mut frame = self
+            .frame
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let outcome = frame.advance(now, totals, focused, occluded, &budgets, violations);
+        let counts = frame.counts;
+        drop(frame);
+        self.history()
+            .begin_frame(now, focused && !occluded, &totals, counts);
+        outcome
+    }
+
+    fn history(&self) -> std::sync::MutexGuard<'_, FrameHistory> {
+        self.history
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .advance(now, totals, focused, occluded, &budgets, violations)
+    }
+
+    /// Summarises the retained history, or `None` before the first frame.
+    pub fn recent_performance(&self) -> Option<RecentPerformance> {
+        self.history().summary()
     }
 }
 

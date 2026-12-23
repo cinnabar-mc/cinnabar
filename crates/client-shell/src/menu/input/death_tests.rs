@@ -126,7 +126,7 @@ fn death_controls_advance_on_real_time_while_simulation_is_paused() {
         UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap(),
     ))
     .insert_resource(MenuRuntime::new(false, 2, "Player".into()))
-    .insert_resource(MenuClipboard::with_access(|_| None, |_| {}))
+    .insert_resource(MenuClipboard::with_access(|_| None, |_| true))
     .add_systems(Update, drive_menu_input);
     app.world_mut().spawn((
         Window {
@@ -182,7 +182,7 @@ fn death_respawn_retains_explicit_cursor_return_until_recovery() {
         UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap(),
     ))
     .insert_resource(MenuRuntime::new(false, 2, "Player".into()))
-    .insert_resource(MenuClipboard::with_access(|_| None, |_| {}))
+    .insert_resource(MenuClipboard::with_access(|_| None, |_| true))
     .add_systems(Update, drive_menu_input);
     let window = app
         .world_mut()

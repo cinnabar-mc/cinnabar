@@ -322,6 +322,18 @@ fn general_advanced_rows_toggle_diagnostics_and_explain_the_capture() {
             "{id:?} toggles on from its default"
         );
     }
+    assert!(
+        heading
+            < text
+                .find("Copyperformancereport")
+                .expect("missing the report row")
+    );
+    assert!(hits.iter().any(|(action, _)| {
+        *action
+            == MenuAction::SettingsSupport(
+                launcher::menu::settings_support::SupportAction::CopyPerformanceReport,
+            )
+    }));
 }
 
 #[test]

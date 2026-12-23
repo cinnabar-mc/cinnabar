@@ -1,0 +1,214 @@
+use super::*;
+
+fn ms(millis: f64) -> Duration {
+    Duration::from_secs_f64(millis / 1e3)
+}
+
+fn times(median: f64) -> Option<Percentiles> {
+    Some(Percentiles {
+        median: ms(median),
+        p99: ms(median * 2.0),
+    })
+}
+
+fn adapter(name: &str, driver: &str) -> Adapter {
+    Adapter {
+        name: name.into(),
+        backend: "Dx12".into(),
+        kind: "DiscreteGpu".into(),
+        driver: driver.into(),
+        ..Adapter::default()
+    }
+}
+
+/// A 144 Hz uncapped machine whose medians are `[frame, main, render, gpu]` milliseconds.
+fn report([frame, main, render, gpu]: [f64; 4]) -> PerformanceReport {
+    let nvidia = adapter("NVIDIA GeForce RTX 4070", "32.0.15.6094");
+    PerformanceReport {
+        build: Build {
+            product: "Cinnabar".into(),
+            version: "1.2.3".into(),
+            commit: "0123456789ab".into(),
+            profile: "release".into(),
+            os: "Windows build 22631.4460 (23H2)".into(),
+            arch: "x86_64".into(),
+        },
+        hardware: Hardware {
+            cpu: Some("Intel(R) Core(TM) i7-9700K CPU @ 3.60GHz".into()),
+            threads: Some(8),
+            memory_bytes: Some(16 << 30),
+            power: Some("AC".into()),
+            adapters: vec![
+                nvidia.clone(),
+                adapter("Intel(R) UHD Graphics 630", "31.0.101.333"),
+            ],
+            chosen: Some(nvidia),
+            selection: Some("Renderer API: requested Auto; using Dx12; reason: first".into()),
+            video_memory_bytes: Some(12 << 30),
+        },
+        display: Display {
+            refresh_hz: Some(144.0),
+            resolution: Some([2560, 1440]),
+            window_mode: "Windowed".into(),
+            present_mode: "Immediate".into(),
+            frame_latency: Some(2),
+            vrr: "Unknown".into(),
+            frame_cap: None,
+        },
+        settings: Settings {
+            in_world: true,
+            requested_render_distance: Some(24),
+            granted_render_distance: Some(12),
+            requested_msaa: Some(8),
+            actual_msaa: Some(4),
+            render_scale_percent: Some(100),
+            active_mods: 3,
+            renderer: "Vanilla".into(),
+            terrain: Some("MultiDrawIndirect, Gpu culling".into()),
+        },
+        recent: Some(Recent {
+            covered: Duration::from_secs(60),
+            average_fps: 1e3 / frame,
+            one_percent_low_fps: 500.0 / frame,
+            frame: times(frame).unwrap(),
+            main: times(main),
+            render: times(render),
+            gpu: times(gpu),
+            slowest_stages: vec![("world_stream".into(), ms(2.5))],
+            gpu_passes: vec![("opaque".into(), ms(1.25))],
+            slow_frames: 31,
+            hitches: 7,
+            hard_hitches: 2,
+        }),
+    }
+}
+
+#[test]
+fn every_section_reaches_the_text() {
+    let text = report([20.0, 18.0, 5.0, 6.0]).text(None);
+    for expected in [
+        "Cinnabar performance report",
+        "[Build & OS]\nVersion: 1.2.3 | commit 0123456789ab | release\n",
+        "OS: Windows build 22631.4460 (23H2) | x86_64",
+        "[Hardware]\nCPU: Intel(R) Core(TM) i7-9700K CPU @ 3.60GHz | threads 8\nRAM: 16.0 GiB\nPower: AC\n",
+        "- NVIDIA GeForce RTX 4070 | Dx12 | DiscreteGpu | driver 32.0.15.6094\n",
+        "- Intel(R) UHD Graphics 630 | Dx12 | DiscreteGpu | driver 31.0.101.333\n",
+        "GPU used: NVIDIA GeForce RTX 4070 | Dx12 |",
+        "Renderer API: requested Auto; using Dx12; reason: first\n",
+        "VRAM: 12.0 GiB\nSoftware adapter: no\n",
+        "[Display]\nRefresh rate: 144.00 Hz | window 2560x1440 | Windowed\n",
+        "Present mode: Immediate | frame latency 2 | VRR Unknown\nFrame cap: none\n",
+        "[Settings]\nScene: in a world\nRender distance: 24 requested | 12 granted\n",
+        "MSAA: 8x requested | 4x actual\nRender scale: 100%\nRenderer: Vanilla\nActive mods: 3\n",
+        "Terrain: MultiDrawIndirect, Gpu culling\n",
+        "[Last 60 seconds]\nFPS: 50 average | 25 1% low | 60 s measured\n",
+        "Frame: 20.00 ms median | 40.00 ms p99\nMain thread: 18.00 ms median",
+        "Render thread: 5.00 ms median",
+        "GPU: 6.00 ms median | 12.00 ms p99\n",
+        "Slowest stages (mean per frame): world_stream 2.50 ms\n",
+        "GPU passes (last timed frame): opaque 1.25 ms\n",
+        "Slow frames: 31 | hitches 7 | hard hitches 2\n",
+        "[Bottleneck]\nCPU-bound\n",
+    ] {
+        assert!(text.contains(expected), "missing {expected:?} in:\n{text}");
+    }
+    assert!(!text.contains(PLACEHOLDER), "{text}");
+}
+
+#[test]
+fn the_longest_processor_names_the_bottleneck() {
+    for (medians, expected) in [
+        ([20.0, 18.0, 5.0, 6.0], Bottleneck::CpuBound),
+        ([20.0, 4.0, 17.0, 6.0], Bottleneck::CpuBound),
+        ([20.0, 4.0, 5.0, 19.0], Bottleneck::GpuBound),
+        ([20.0, 4.0, 5.0, 6.0], Bottleneck::Unclear),
+    ] {
+        assert_eq!(report(medians).bottleneck(), Some(expected), "{medians:?}");
+    }
+}
+
+#[test]
+fn unmeasured_gpu_time_is_not_blamed_on_the_cpu() {
+    let mut report = report([20.0, 4.0, 5.0, 0.0]);
+    report.recent.as_mut().unwrap().gpu = None;
+    assert_eq!(report.bottleneck(), Some(Bottleneck::Unclear));
+    assert!(report.text(None).contains("GPU: not measured\n"));
+}
+
+#[test]
+fn holding_the_cap_is_capped_and_missing_it_is_not() {
+    let mut report = report([16.7, 15.0, 5.0, 6.0]);
+    report.display.frame_cap = Some(ms(1e3 / 60.0));
+    assert_eq!(report.bottleneck(), Some(Bottleneck::FrameCapped));
+    assert!(report.text(None).contains("Frame cap: 60 FPS\n"));
+    report.recent.as_mut().unwrap().frame.median = ms(24.0);
+    assert_eq!(report.bottleneck(), Some(Bottleneck::CpuBound));
+}
+
+#[test]
+fn a_software_adapter_outranks_every_other_verdict() {
+    let mut report = report([20.0, 4.0, 5.0, 19.0]);
+    report.display.frame_cap = Some(ms(20.0));
+    report.hardware.chosen.as_mut().unwrap().software = true;
+    assert_eq!(report.bottleneck(), Some(Bottleneck::SoftwareRendering));
+    assert!(report.text(None).contains("Software adapter: yes\n"));
+}
+
+#[test]
+fn a_steady_rate_above_the_refresh_is_healthy() {
+    let mut report = report([4.0, 3.5, 2.0, 3.0]);
+    report.recent.as_mut().unwrap().one_percent_low_fps = 130.0;
+    assert_eq!(report.bottleneck(), Some(Bottleneck::Healthy));
+    report.recent.as_mut().unwrap().one_percent_low_fps = 40.0;
+    assert_eq!(report.bottleneck(), Some(Bottleneck::CpuBound));
+}
+
+#[test]
+fn missing_facts_print_without_a_verdict() {
+    let text = PerformanceReport::default().text(None);
+    assert!(text.contains("CPU: not reported | threads not reported\nRAM: not reported\n"));
+    assert!(text.contains("GPUs found:\n- not reported\nGPU used: not reported\n"));
+    assert!(text.contains("[Bottleneck]\nNot enough data\n"));
+}
+
+/// Free-form renderer and driver text can carry anything the player's machine put in it.
+#[test]
+fn private_text_never_reaches_the_report() {
+    let mut report = report([20.0, 18.0, 5.0, 6.0]);
+    report.hardware.selection = Some(
+        "reason: C:\\Users\\Alice Smith\\AppData\\dxc.dll missing\n\
+         D:\\Profiles\\alice\\cache; play.example.net:19132; 203.0.113.7; \
+         gamertag=\"Private Player\"; xuid 2535400000000000; alice@example.invalid"
+            .into(),
+    );
+    report.settings.renderer = "shader pack Private Player".into();
+    report.hardware.adapters[0].driver_info = "/home/alice/mesa".into();
+    let text = report.text(Some("D:\\Profiles\\alice\\"));
+    for private in [
+        "Alice",
+        "alice",
+        "example.net",
+        "19132",
+        "203.0.113.7",
+        "Private Player",
+        "2535400000000000",
+    ] {
+        assert!(!text.contains(private), "leaked {private:?} in:\n{text}");
+    }
+    assert!(text.contains(PLACEHOLDER));
+    assert!(text.contains("driver 32.0.15.6094"), "{text}");
+}
+
+/// Text escaped past the redaction limit is withheld instead of copied raw.
+#[test]
+fn unredactable_lines_are_withheld() {
+    let mut value = "play.example.net".to_owned();
+    for _ in 0..=crash_report::redact::MAX_ESCAPE_DEPTH + 1 {
+        value = serde_json::to_string(&value).unwrap();
+    }
+    let mut report = report([20.0, 18.0, 5.0, 6.0]);
+    report.hardware.selection = Some(value);
+    let text = report.text(None);
+    assert!(!text.contains("example"), "{text}");
+    assert!(text.contains("[Bottleneck]\nCPU-bound\n"));
+}

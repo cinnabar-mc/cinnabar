@@ -250,7 +250,7 @@ impl Harness {
                     let text = read.lock().unwrap().clone();
                     (text.len() <= limit).then_some(text)
                 },
-                |_| {},
+                |_| true,
             ))
             .add_systems(Update, (drive_menu_input, publish).chain());
         let window = app

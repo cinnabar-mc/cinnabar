@@ -1,0 +1,485 @@
+//! The plain-text performance report a player pastes into a bug report.
+//!
+//! Callers sample the machine and pass what they know; missing facts print as `not reported`.
+//! Every line goes through the shared redaction rules before it leaves this module.
+
+use crash_report::redact::{Learned, PLACEHOLDER};
+use std::time::Duration;
+
+#[cfg(test)]
+mod tests;
+
+const NOT_REPORTED: &str = "not reported";
+/// A median frame this close to the cap counts as holding it.
+const CAP_TOLERANCE: f64 = 1.1;
+/// The share of a median frame one processor must fill to be named the bottleneck.
+const BOUND_SHARE: f64 = 0.6;
+/// The share of the refresh rate the 1% low must reach for a healthy verdict.
+const STEADY_SHARE: f64 = 0.75;
+/// Refresh rate assumed when the display reports none.
+const DEFAULT_REFRESH_HZ: f64 = 60.0;
+
+/// Everything one report prints.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PerformanceReport {
+    pub build: Build,
+    pub hardware: Hardware,
+    pub display: Display,
+    pub settings: Settings,
+    /// `None` before the first measured frame.
+    pub recent: Option<Recent>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Build {
+    pub product: String,
+    pub version: String,
+    pub commit: String,
+    pub profile: String,
+    pub os: String,
+    pub arch: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Hardware {
+    pub cpu: Option<String>,
+    pub threads: Option<usize>,
+    pub memory_bytes: Option<u64>,
+    pub power: Option<String>,
+    /// Every adapter the probed graphics APIs listed.
+    pub adapters: Vec<Adapter>,
+    pub chosen: Option<Adapter>,
+    /// The renderer's own statement of what it requested, chose and why.
+    pub selection: Option<String>,
+    /// Dedicated memory of the chosen adapter; `None` when shared or unreported.
+    pub video_memory_bytes: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Adapter {
+    pub name: String,
+    pub backend: String,
+    /// The device type, such as `DiscreteGpu`.
+    pub kind: String,
+    pub driver: String,
+    pub driver_info: String,
+    pub software: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Display {
+    pub refresh_hz: Option<f64>,
+    pub resolution: Option<[u32; 2]>,
+    pub window_mode: String,
+    pub present_mode: String,
+    pub frame_latency: Option<u32>,
+    pub vrr: String,
+    /// The shortest frame VSync or the frame limit allows; `None` when uncapped.
+    pub frame_cap: Option<Duration>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Settings {
+    pub in_world: bool,
+    pub requested_render_distance: Option<i32>,
+    pub granted_render_distance: Option<i32>,
+    pub requested_msaa: Option<u32>,
+    pub actual_msaa: Option<u32>,
+    pub render_scale_percent: Option<u8>,
+    pub active_mods: usize,
+    pub renderer: String,
+    pub terrain: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Percentiles {
+    pub median: Duration,
+    pub p99: Duration,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Recent {
+    pub covered: Duration,
+    pub average_fps: f64,
+    pub one_percent_low_fps: f64,
+    pub frame: Percentiles,
+    pub main: Option<Percentiles>,
+    pub render: Option<Percentiles>,
+    pub gpu: Option<Percentiles>,
+    /// Mean time per frame, slowest first.
+    pub slowest_stages: Vec<(String, Duration)>,
+    /// The latest individually timed GPU passes, when any were measured.
+    pub gpu_passes: Vec<(String, Duration)>,
+    pub slow_frames: u64,
+    pub hitches: u64,
+    pub hard_hitches: u64,
+}
+
+/// What limited the median frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bottleneck {
+    SoftwareRendering,
+    FrameCapped,
+    Healthy,
+    CpuBound,
+    GpuBound,
+    /// Nothing measured fills the frame, such as when the adapter cannot time GPU work.
+    Unclear,
+}
+
+impl Bottleneck {
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::SoftwareRendering => "Software rendering",
+            Self::FrameCapped => "Frame-capped / VSync",
+            Self::Healthy => "Healthy",
+            Self::CpuBound => "CPU-bound",
+            Self::GpuBound => "GPU-bound",
+            Self::Unclear => "Unclear",
+        }
+    }
+}
+
+/// One line; `version` is appended after redaction because the IPv4 rule matches some drivers.
+struct Line {
+    text: String,
+    version: String,
+}
+
+impl From<String> for Line {
+    fn from(text: String) -> Self {
+        Self {
+            text,
+            version: String::new(),
+        }
+    }
+}
+
+impl From<&str> for Line {
+    fn from(text: &str) -> Self {
+        text.to_owned().into()
+    }
+}
+
+impl PerformanceReport {
+    /// What limited the recent frames, or `None` before any were measured.
+    #[must_use]
+    pub fn bottleneck(&self) -> Option<Bottleneck> {
+        let recent = self.recent.as_ref()?;
+        if self
+            .hardware
+            .chosen
+            .as_ref()
+            .is_some_and(|adapter| adapter.software)
+        {
+            return Some(Bottleneck::SoftwareRendering);
+        }
+        let frame = recent.frame.median.as_secs_f64();
+        if self
+            .display
+            .frame_cap
+            .is_some_and(|cap| frame <= cap.as_secs_f64() * CAP_TOLERANCE)
+        {
+            return Some(Bottleneck::FrameCapped);
+        }
+        let refresh = self.display.refresh_hz.unwrap_or(DEFAULT_REFRESH_HZ);
+        if recent.average_fps >= refresh && recent.one_percent_low_fps >= refresh * STEADY_SHARE {
+            return Some(Bottleneck::Healthy);
+        }
+        let median = |times: Option<Percentiles>| {
+            times.map_or(0.0, |times: Percentiles| times.median.as_secs_f64())
+        };
+        // The main and render threads run side by side, so the longer one sets the CPU's pace.
+        let cpu = median(recent.main).max(median(recent.render));
+        let gpu = median(recent.gpu);
+        Some(if cpu.max(gpu) < frame * BOUND_SHARE {
+            Bottleneck::Unclear
+        } else if gpu >= cpu {
+            Bottleneck::GpuBound
+        } else {
+            Bottleneck::CpuBound
+        })
+    }
+
+    /// The redacted report. `home` is the player's home directory. A line too deeply escaped to
+    /// redact safely is withheld whole.
+    #[must_use]
+    pub fn text(&self, home: Option<&str>) -> String {
+        let lines = self.lines();
+        let mut learned = Learned::default();
+        if let Some(home) = home {
+            learned.home(home);
+        }
+        for line in &lines {
+            // A line that fails here fails below too, where it is withheld.
+            let _ = learned.text(&line.text);
+        }
+        let redactor = learned.redactor();
+        let mut out = String::new();
+        for line in lines {
+            out.push_str(redactor.text(&line.text).as_deref().unwrap_or(PLACEHOLDER));
+            out.push_str(&line.version);
+            out.push('\n');
+        }
+        out
+    }
+
+    fn lines(&self) -> Vec<Line> {
+        let mut lines = vec![format!("{} performance report", self.build.product).into()];
+        self.build.append(&mut lines);
+        self.hardware.append(&mut lines);
+        self.display.append(&mut lines);
+        self.settings.append(&mut lines);
+        lines.push("".into());
+        lines.push("[Last 60 seconds]".into());
+        match &self.recent {
+            Some(recent) => recent.append(&mut lines),
+            None => lines.push("No focused frames measured yet".into()),
+        }
+        lines.push("".into());
+        lines.push("[Bottleneck]".into());
+        lines.push(
+            self.bottleneck()
+                .map_or("Not enough data", Bottleneck::label)
+                .into(),
+        );
+        lines
+    }
+}
+
+impl Build {
+    fn append(&self, lines: &mut Vec<Line>) {
+        lines.push("".into());
+        lines.push("[Build & OS]".into());
+        lines.push(
+            format!(
+                "Version: {} | commit {} | {}",
+                self.version, self.commit, self.profile
+            )
+            .into(),
+        );
+        lines.push(format!("OS: {} | {}", self.os, self.arch).into());
+    }
+}
+
+impl Hardware {
+    fn append(&self, lines: &mut Vec<Line>) {
+        lines.push("".into());
+        lines.push("[Hardware]".into());
+        lines.push(
+            format!(
+                "CPU: {} | threads {}",
+                or_not_reported(self.cpu.as_deref()),
+                or_not_reported(self.threads)
+            )
+            .into(),
+        );
+        lines.push(format!("RAM: {}", or_not_reported(self.memory_bytes.map(gib))).into());
+        if let Some(power) = &self.power {
+            lines.push(format!("Power: {power}").into());
+        }
+        lines.push("GPUs found:".into());
+        if self.adapters.is_empty() {
+            lines.push(format!("- {NOT_REPORTED}").into());
+        }
+        lines.extend(self.adapters.iter().map(|adapter| adapter.line("- ")));
+        lines.push(self.chosen.as_ref().map_or_else(
+            || format!("GPU used: {NOT_REPORTED}").into(),
+            |adapter| adapter.line("GPU used: "),
+        ));
+        if let Some(selection) = &self.selection {
+            lines.push(selection.lines().collect::<Vec<_>>().join(" ").into());
+        }
+        lines.push(
+            format!(
+                "VRAM: {}",
+                self.video_memory_bytes
+                    .map_or_else(|| "shared or not reported".to_owned(), gib)
+            )
+            .into(),
+        );
+        lines.push(
+            format!(
+                "Software adapter: {}",
+                or_not_reported(self.chosen.as_ref().map(|adapter| if adapter.software {
+                    "yes"
+                } else {
+                    "no"
+                }))
+            )
+            .into(),
+        );
+    }
+}
+
+impl Adapter {
+    fn line(&self, label: &str) -> Line {
+        let mut line = Line::from(format!(
+            "{label}{} | {} | {}",
+            self.name, self.backend, self.kind
+        ));
+        if !self.driver_info.is_empty() {
+            line.text.push_str(" | ");
+            line.text.push_str(&self.driver_info);
+        }
+        line.text.push_str(" | driver ");
+        if self.driver.is_empty() {
+            line.text.push_str(NOT_REPORTED);
+        } else if self
+            .driver
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'.')
+        {
+            line.version.clone_from(&self.driver);
+        } else {
+            line.text.push_str(&self.driver);
+        }
+        line
+    }
+}
+
+impl Display {
+    fn append(&self, lines: &mut Vec<Line>) {
+        lines.push("".into());
+        lines.push("[Display]".into());
+        lines.push(
+            format!(
+                "Refresh rate: {} | window {} | {}",
+                or_not_reported(self.refresh_hz.map(|hz| format!("{hz:.2} Hz"))),
+                or_not_reported(
+                    self.resolution
+                        .map(|[width, height]| format!("{width}x{height}"))
+                ),
+                self.window_mode
+            )
+            .into(),
+        );
+        lines.push(
+            format!(
+                "Present mode: {} | frame latency {} | VRR {}",
+                self.present_mode,
+                or_not_reported(self.frame_latency),
+                self.vrr
+            )
+            .into(),
+        );
+        lines.push(
+            format!(
+                "Frame cap: {}",
+                self.frame_cap.map_or_else(
+                    || "none".to_owned(),
+                    |cap| format!("{:.0} FPS", 1.0 / cap.as_secs_f64())
+                )
+            )
+            .into(),
+        );
+    }
+}
+
+impl Settings {
+    fn append(&self, lines: &mut Vec<Line>) {
+        lines.push("".into());
+        lines.push("[Settings]".into());
+        lines.push(
+            format!(
+                "Scene: {}",
+                if self.in_world { "in a world" } else { "menu" }
+            )
+            .into(),
+        );
+        lines.push(
+            format!(
+                "Render distance: {} requested | {} granted",
+                or_not_reported(self.requested_render_distance),
+                or_not_reported(self.granted_render_distance)
+            )
+            .into(),
+        );
+        lines.push(
+            format!(
+                "MSAA: {} requested | {} actual",
+                or_not_reported(self.requested_msaa.map(|samples| format!("{samples}x"))),
+                or_not_reported(self.actual_msaa.map(|samples| format!("{samples}x")))
+            )
+            .into(),
+        );
+        lines.push(
+            format!(
+                "Render scale: {}",
+                or_not_reported(self.render_scale_percent.map(|scale| format!("{scale}%")))
+            )
+            .into(),
+        );
+        lines.push(format!("Renderer: {}", self.renderer).into());
+        lines.push(format!("Active mods: {}", self.active_mods).into());
+        lines.push(format!("Terrain: {}", or_not_reported(self.terrain.as_deref())).into());
+    }
+}
+
+impl Recent {
+    fn append(&self, lines: &mut Vec<Line>) {
+        lines.push(
+            format!(
+                "FPS: {:.0} average | {:.0} 1% low | {:.0} s measured",
+                self.average_fps,
+                self.one_percent_low_fps,
+                self.covered.as_secs_f64()
+            )
+            .into(),
+        );
+        for (name, times) in [
+            ("Frame", Some(self.frame)),
+            ("Main thread", self.main),
+            ("Render thread", self.render),
+            ("GPU", self.gpu),
+        ] {
+            lines.push(
+                times
+                    .map_or_else(
+                        || format!("{name}: not measured"),
+                        |times| {
+                            format!(
+                                "{name}: {} median | {} p99",
+                                millis(times.median),
+                                millis(times.p99)
+                            )
+                        },
+                    )
+                    .into(),
+            );
+        }
+        for (heading, stages) in [
+            ("Slowest stages (mean per frame)", &self.slowest_stages),
+            ("GPU passes (last timed frame)", &self.gpu_passes),
+        ] {
+            if stages.is_empty() {
+                continue;
+            }
+            let stages: Vec<_> = stages
+                .iter()
+                .map(|(name, elapsed)| format!("{name} {}", millis(*elapsed)))
+                .collect();
+            lines.push(format!("{heading}: {}", stages.join(", ")).into());
+        }
+        lines.push(
+            format!(
+                "Slow frames: {} | hitches {} | hard hitches {}",
+                self.slow_frames, self.hitches, self.hard_hitches
+            )
+            .into(),
+        );
+    }
+}
+
+fn or_not_reported(value: Option<impl ToString>) -> String {
+    value.map_or_else(|| NOT_REPORTED.to_owned(), |value| value.to_string())
+}
+
+fn millis(duration: Duration) -> String {
+    format!("{:.2} ms", duration.as_secs_f64() * 1e3)
+}
+
+fn gib(bytes: u64) -> String {
+    format!("{:.1} GiB", bytes as f64 / f64::from(1 << 30))
+}

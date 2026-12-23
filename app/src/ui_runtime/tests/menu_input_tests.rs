@@ -189,7 +189,10 @@ fn modifier_selection_and_paste_are_bounded_unicode_safe_and_input_owned() {
             let text = "server-🌍";
             (text.len() <= maximum).then(|| text.to_owned())
         },
-        move |text| *observed_copy.lock().unwrap() = Some(text),
+        move |text| {
+            *observed_copy.lock().unwrap() = Some(text);
+            true
+        },
     ));
     app.world_mut()
         .resource_mut::<MenuRuntime>()
@@ -254,8 +257,10 @@ fn modifier_selection_and_paste_are_bounded_unicode_safe_and_input_owned() {
 
 #[test]
 fn caret_keys_move_inside_the_focused_field_and_edits_land_at_the_caret() {
-    let (mut app, window) =
-        menu_input_app(MenuClipboard::with_access(|_| Some("Z".to_owned()), |_| {}));
+    let (mut app, window) = menu_input_app(MenuClipboard::with_access(
+        |_| Some("Z".to_owned()),
+        |_| true,
+    ));
     app.world_mut()
         .resource_mut::<MenuRuntime>()
         .activate(MenuAction::PlayAddServer);
@@ -317,7 +322,7 @@ fn shift_arrows_select_characters_that_copy_and_typing_replace() {
     let (copies, copied) = std::sync::mpsc::channel();
     let (mut app, window) = menu_input_app(MenuClipboard::with_access(
         |_| None,
-        move |text| copies.send(text).unwrap(),
+        move |text| copies.send(text).is_ok(),
     ));
     app.world_mut()
         .resource_mut::<MenuRuntime>()
@@ -707,7 +712,7 @@ fn consent_approval_frame_cannot_activate_or_edit_the_underlying_menu() {
 
 #[test]
 fn retained_overlay_loss_opens_pause_and_focus_gain_keeps_it_open() {
-    let (mut app, window) = menu_input_app(MenuClipboard::with_access(|_| None, |_| {}));
+    let (mut app, window) = menu_input_app(MenuClipboard::with_access(|_| None, |_| true));
     let mut menu = MenuRuntime::new(false, 2, "test".into());
     let pause = launcher::menu::settings_options::SETTINGS_OPTIONS
         .iter()
@@ -736,7 +741,7 @@ fn retained_overlay_loss_opens_pause_and_focus_gain_keeps_it_open() {
 
 #[test]
 fn disabled_focus_pause_still_leaves_overlay_input_released() {
-    let (mut app, _) = menu_input_app(MenuClipboard::with_access(|_| None, |_| {}));
+    let (mut app, _) = menu_input_app(MenuClipboard::with_access(|_| None, |_| true));
     let mut menu = MenuRuntime::new(false, 2, "test".into());
     let pause = launcher::menu::settings_options::SETTINGS_OPTIONS
         .iter()
