@@ -250,7 +250,7 @@ impl EquipmentRuntime {
 
     /// Player selections searched rather than shared since the runtime was built.
     #[cfg(test)]
-    pub(super) fn player_selection_searches(&self) -> usize {
+    pub(in crate::presentation::equipment) fn player_selection_searches(&self) -> usize {
         self.rigs.selections.searches
     }
 

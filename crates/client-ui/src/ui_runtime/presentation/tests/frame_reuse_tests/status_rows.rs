@@ -94,13 +94,17 @@ fn an_empty_saturation_builds_only_the_frames_its_row_moves_on() {
     };
     saturate(&mut harness, 0.0);
     let shakes = 3;
-    let built = (0..shakes * 61)
+    let built_count = (0..shakes * 61)
         .filter(|_| {
             harness.now += 5;
             harness.frame()
         })
         .count();
-    assert_eq!(built, 2 * shakes, "each shake and each settling builds");
+    assert_eq!(
+        built_count,
+        2 * shakes,
+        "each shake and each settling builds"
+    );
     saturate(&mut harness, 5.0);
     assert_eq!(built(&mut harness, 20), [false; 20]);
 }
