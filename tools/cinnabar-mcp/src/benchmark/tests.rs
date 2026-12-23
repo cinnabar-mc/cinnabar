@@ -181,6 +181,65 @@ fn memory_includes_descendants_without_charging_unrelated_processes() {
     assert!(observe::family_rss("11 10 200", 10).is_err());
 }
 
+/// A reused PID would otherwise charge the client for processes older than it.
+#[test]
+fn windows_memory_skips_processes_older_than_their_listed_parent() {
+    let process = |started, resident, private| observe::Process {
+        started,
+        resident,
+        private,
+    };
+    let processes = std::collections::BTreeMap::<u32, _>::from([
+        (10, process(50, 100, 80)),
+        (11, process(60, 20, 10)),
+        (12, process(60, 3, 2)),
+        (20, process(40, 5000, 5000)),
+        (21, process(70, 7000, 7000)),
+        (30, process(90, 9000, 9000)),
+    ]);
+    // 20 names a dead parent whose PID the client now has, 21 is its child, 13 has exited.
+    let parents = [
+        (12, 11),
+        (11, 10),
+        (10, 1),
+        (20, 10),
+        (21, 20),
+        (30, 1),
+        (13, 10),
+    ];
+    let read = |pid: u32| processes.get(&pid).copied();
+    assert_eq!(
+        observe::owned_memory(&parents, 10, read),
+        Ok(observe::Memory {
+            resident: 123,
+            private: Some(92),
+        })
+    );
+    assert!(observe::owned_memory(&parents, 13, read).is_err());
+    assert!(observe::owned_memory(&parents[..2], 10, read).is_err());
+    assert!(observe::owned_memory(&parents, 10, |_| Some(process(50, 0, 0))).is_err());
+}
+
+#[test]
+fn private_bytes_are_reported_only_where_they_were_sampled() {
+    let metrics = |memory, samples| {
+        let mut metrics = std::collections::BTreeMap::new();
+        let summary = observe::memory_summary(memory, samples, 0);
+        report::add_memory(&mut metrics, &summary).unwrap();
+        metrics.into_keys().collect::<Vec<_>>()
+    };
+    let memory = |private| observe::Memory {
+        resident: 1 << 20,
+        private,
+    };
+    assert_eq!(metrics(memory(None), 1), ["memory.rss_peak_mb"]);
+    assert_eq!(
+        metrics(memory(Some(1 << 20)), 1),
+        ["memory.private_peak_mb", "memory.rss_peak_mb"]
+    );
+    assert!(metrics(observe::Memory::default(), 0).is_empty());
+}
+
 #[test]
 fn frozen_world_copy_is_stable_and_never_changes_the_source() {
     let root = tempfile::tempdir().unwrap();
@@ -519,5 +578,7 @@ fn host_probes_read_this_machine_and_process() {
     let hardware = observe::hardware().unwrap();
     assert!(hardware["ram_mb"].as_f64().unwrap() > 0.);
     assert!(!hardware["os_version"].as_str().unwrap().is_empty());
-    assert!(observe::sample_family(std::process::id()).unwrap() > 0);
+    let memory = observe::sample_family(std::process::id()).unwrap();
+    assert!(memory.resident > 0);
+    assert_eq!(memory.private.is_some_and(|bytes| bytes > 0), cfg!(windows));
 }
