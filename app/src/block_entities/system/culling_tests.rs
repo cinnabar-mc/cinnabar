@@ -5,6 +5,9 @@ use super::*;
 
 const GENERATION: u64 = 7;
 
+/// Cave culling whose terrain lookup is a plain function.
+type KnownCulling<'a> = CaveCulling<'a, fn(SubChunkKey) -> bool>;
+
 /// A section key in the fixture dimension.
 fn key(x: i32, y: i32, z: i32) -> SubChunkKey {
     SubChunkKey::new(0, x, y, z)
@@ -89,12 +92,7 @@ fn stale_or_unknown_results_prepare_every_candidate() {
     let culling = CaveCulling::new(&unpublished, key(0, 4, 0), GENERATION, known);
     assert_eq!(admit_all(Some(&culling), None, hidden).prepared, 4);
     assert_eq!(
-        admit_all(
-            None::<&CaveCulling<'_, fn(SubChunkKey) -> bool>>,
-            None,
-            hidden
-        )
-        .prepared,
+        admit_all(None::<&KnownCulling<'_>>, None, hidden).prepared,
         4
     );
 }
@@ -173,7 +171,7 @@ const BEACON: Template = Template::Beacon {
 
 /// Admits each of `templates` at `block` against one view and cave result.
 fn admitted(
-    culling: Option<&CaveCulling<'_, fn(SubChunkKey) -> bool>>,
+    culling: Option<&KnownCulling<'_>>,
     clip_from_world: Option<Mat4>,
     templates: &[Template],
     block: [i32; 3],
@@ -262,11 +260,7 @@ fn a_beacon_below_the_view_stays_prepared_while_its_beam_crosses_it() {
 
 /// Counts the fixture templates with only camera visibility deciding admission.
 fn view_work(matrix: Option<Mat4>, block: [i32; 3]) -> BlockEntityWork {
-    admit_all(
-        None::<&CaveCulling<'_, fn(SubChunkKey) -> bool>>,
-        matrix,
-        block,
-    )
+    admit_all(None::<&KnownCulling<'_>>, matrix, block)
 }
 
 /// The camera looks down negative Z with a reverse-depth near plane.
