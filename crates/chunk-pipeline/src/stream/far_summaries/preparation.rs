@@ -117,6 +117,7 @@ pub(super) struct PendingContext {
     pub(super) assets: Arc<RuntimeAssets>,
     pub(super) mode: NetworkIdMode,
     pub(super) default_biome: u32,
+    pub(super) form: TerrainForm,
 }
 
 impl PendingContext {
@@ -128,6 +129,7 @@ impl PendingContext {
             mode: self.mode,
             colours: self.prepared.colours()?,
             default_biome: self.default_biome,
+            form: self.form,
         })
     }
 }

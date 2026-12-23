@@ -25,7 +25,7 @@ pub use stream::{
     StageDurations, SubChunkOutcomeCounters, SubChunkRequestBatch, TerrainPublicationCursor,
     TerrainSampleCache, ViewCohortStatus, WORK_RESULT_CAPACITY, WorldMeshChange, WorldStream,
     WorldStreamFatalError, WorldStreamNormalizationStats, WorldStreamPoll, WorldStreamService,
-    WorldStreamStats, world_worker_threads,
+    WorldStreamStats, far_terrain_form, world_worker_threads,
 };
 #[cfg(feature = "publication-test-support")]
 pub use stream::{FarSummaryFixture, PublicationFixtureIdentity, PublicationFixtureSnapshot};

@@ -83,6 +83,17 @@ impl ColumnSnapshot {
     }
 }
 
+/// What a dimension's terrain stands on, which decides how deep columns are followed and how
+/// they are lit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TerrainForm {
+    /// Ground down to the world's bottom under an open sky.
+    #[default]
+    Ground,
+    /// Islands over the void without sky light, each followed to its true underside.
+    Islands,
+}
+
 /// Session registries a summary resolves blocks and biomes against.
 #[derive(Clone)]
 pub struct SurfaceContext {
@@ -92,6 +103,7 @@ pub struct SurfaceContext {
     pub mode: NetworkIdMode,
     pub colours: Arc<SurfaceColours>,
     pub default_biome: u32,
+    pub form: TerrainForm,
 }
 
 /// What extraction needs to know of one block state.
@@ -169,13 +181,18 @@ impl SurfaceContext {
 }
 
 /// Tells which spans of a column [`SurfaceScan`] stopped following before their true bottom:
-/// those that end with a section as deep as [`SurfaceScan::finish_buried`] waits for.
-pub(crate) fn stopped_short(column: &ColumnSummary) -> impl Fn(&ColumnSpan) -> bool + use<> {
+/// those that end with a section as deep as [`SurfaceScan::finish_buried`] waits for. Islands
+/// are always followed to theirs.
+pub(crate) fn stopped_short(
+    column: &ColumnSummary,
+    form: TerrainForm,
+) -> impl Fn(&ColumnSpan) -> bool + use<> {
     let lowest = column
         .cells()
         .map(|spans| spans.first().map(|top| i32::from(top.max_y) + 1))
         .min()
-        .flatten();
+        .flatten()
+        .filter(|_| form == TerrainForm::Ground);
     move |span| {
         lowest.is_some_and(|lowest| i32::from(span.min_y) <= lowest - BURIED_DEPTH_BLOCKS)
             && span.min_y.rem_euclid(COLUMN_SIDE as i16) == 0
@@ -266,6 +283,7 @@ impl CellScan {
         &mut self,
         block: Block,
         y: i16,
+        form: TerrainForm,
         biome: impl FnOnce() -> u16,
         light: impl FnOnce() -> Option<SpanLight>,
     ) {
@@ -273,7 +291,7 @@ impl CellScan {
             if let Some(span) = self.open_span(kind) {
                 span.min_y = y;
             } else {
-                let light = self.span_light(block, light());
+                let light = self.span_light(block, light(), form);
                 self.push(ColumnSpan {
                     min_y: y,
                     max_y: y,
@@ -296,15 +314,22 @@ impl CellScan {
     }
 
     /// Light above a new span: the solved sample, or an estimate from the blocks around it.
-    /// Dark sky over the highest span means its light was never solved.
-    fn span_light(&mut self, block: Block, solved: Option<SpanLight>) -> SpanLight {
+    /// Dark sky over the highest span means its light was never solved, except where there is
+    /// no sky light at all.
+    fn span_light(
+        &mut self,
+        block: Block,
+        solved: Option<SpanLight>,
+        form: TerrainForm,
+    ) -> SpanLight {
+        let sunlit = form == TerrainForm::Ground;
         if self.len == 0 {
-            self.unlit = solved.is_none_or(|light| light.sky() == 0);
+            self.unlit = solved.is_none_or(|light| sunlit && light.sky() == 0);
         }
         match solved {
             Some(light) if !self.unlit => light,
             _ => SpanLight::new(
-                self.sky,
+                if sunlit { self.sky } else { 0 },
                 solved
                     .map_or(0, SpanLight::block)
                     .max(self.emission_above)
@@ -408,7 +433,9 @@ impl SurfaceScan {
         if unfinished > 0 {
             self.blocks(context, section_y, storages, &blocks, solid, biome, light);
         }
-        self.finish_buried(i32::from(bottom));
+        if context.form == TerrainForm::Ground {
+            self.finish_buried(i32::from(bottom));
+        }
     }
 
     /// Visits every block of a section below the cells still being followed.
@@ -456,6 +483,7 @@ impl SurfaceScan {
                 cell.visit(
                     block,
                     bottom + i16::from(local_y),
+                    context.form,
                     || context.biome(biome, x, local_y, z),
                     || {
                         let (section, y) = if local_y == 15 {

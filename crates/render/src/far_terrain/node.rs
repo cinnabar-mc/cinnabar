@@ -24,12 +24,16 @@ type FarTerrainQuery = (
 
 /// One instanced draw per visible tile, settled tiles first so their early depth hides what
 /// fades behind them, then water, ice and glass over the finished solid terrain; no pass at all
-/// for a layer with nothing visible.
-pub(super) fn far_terrain(
+/// for a layer with nothing visible. `AFTER_PACK` is the pass over a shader pack's finished
+/// frame, which replaces the ordinary one on cameras whose world the pack draws.
+pub(crate) fn far_terrain<const AFTER_PACK: bool>(
     world: &World,
     query: bevy::render::renderer::ViewQuery<FarTerrainQuery>,
     mut context: RenderContext,
 ) -> bevy::ecs::error::Result {
+    if !crate::shaderpack::native_pass_enabled(world, query.entity(), AFTER_PACK) {
+        return Ok(());
+    }
     let (camera, target, scene, depth, offset, state) = query.into_inner();
     let pipelines = world.resource::<PipelineCache>();
     let (Some((_, bind_group)), Some(_), Some(lightmap)) = (

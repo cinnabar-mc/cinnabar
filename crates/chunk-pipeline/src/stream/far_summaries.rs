@@ -5,6 +5,7 @@ use crossbeam_channel::Select;
 use crossbeam_channel::unbounded;
 use far_terrain::{
     ColumnSnapshot, EncodedSummary, SummaryBudget, SurfaceColours, SurfaceContext, SurfacePalette,
+    TerrainForm,
 };
 
 use super::*;
@@ -19,6 +20,17 @@ pub use test_support::FarSummaryFixture;
 
 use preparation::{PendingContext, PreparedAssets};
 use producer::{Event, Producer, Progress};
+
+/// How `dimension`'s terrain is summarised and drawn from afar; `None` where it never is. The
+/// Nether's roof would hide everything below it, and custom dimensions are not supported.
+#[must_use]
+pub const fn far_terrain_form(dimension: i32) -> Option<TerrainForm> {
+    match dimension {
+        protocol::OVERWORLD_DIMENSION_ID => Some(TerrainForm::Ground),
+        protocol::END_DIMENSION_ID => Some(TerrainForm::Islands),
+        _ => None,
+    }
+}
 
 /// Sources captured and copied jobs admitted per owner poll or inbox drain.
 const JOBS_PER_POLL: usize = 2;
@@ -584,9 +596,13 @@ impl WorldStream {
         self.lighting.store.light(key)
     }
 
-    /// Retains final immutable sources; global admission decides when their copies run.
+    /// Retains final immutable sources; global admission decides when their copies run. Columns
+    /// of dimensions without far terrain are dropped.
     pub(super) fn spawn_far_summaries(&mut self, columns: Vec<(ChunkKey, ColumnSnapshot)>) {
         for (column, snapshot) in columns {
+            let Some(form) = far_terrain_form(column.dimension) else {
+                continue;
+            };
             let ids = self.decode_ids(column.dimension);
             let context = PendingContext {
                 prepared: self.prepared_far_assets(&ids.assets),
@@ -594,6 +610,7 @@ impl WorldStream {
                 assets: ids.assets,
                 mode: ids.mode,
                 default_biome: ids.default_biome,
+                form,
             };
             self.far_terrain.inbox.enqueue(column, snapshot, context);
         }

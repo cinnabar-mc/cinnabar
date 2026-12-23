@@ -48,6 +48,7 @@ impl FarSummaryFixture {
             assets: Arc::clone(&self.assets),
             mode: NetworkIdMode::Sequential,
             default_biome: 0,
+            form: TerrainForm::default(),
         };
         inbox.enqueue(column, snapshot, context);
     }

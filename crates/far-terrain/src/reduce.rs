@@ -147,7 +147,7 @@ fn push(bodies: &mut Vec<Body>, body: Body, gap: i32) {
 
 /// One run standing for whatever each member shows of a body: its mean colour, opacity and sky
 /// light, block light leaning toward the brightest so lamps stay visible, and for water its
-/// mean level.
+/// mean level. No floor is known below a rooted run, so nothing may show through it.
 fn combined(members: &[CellRuns<'_>], body: &Body) -> SurfaceRun {
     let &Body {
         layer, top, bottom, ..
@@ -188,7 +188,7 @@ fn combined(members: &[CellRuns<'_>], body: &Body) -> SurfaceRun {
         rooted,
         rgb: rgb.map(|sum| (sum / count) as u8),
         light: SpanLight::new(mean(sky) as u8, (mean(block) + brightest).div_ceil(2) as u8),
-        opacity: mean(opacity) as u8,
+        opacity: if rooted { u8::MAX } else { mean(opacity) as u8 },
     }
 }
 

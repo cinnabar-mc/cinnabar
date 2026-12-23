@@ -178,6 +178,8 @@ pub(crate) struct PackGpu {
     /// `separateAo` and `oldLighting` from `shaders.properties`.
     pub separate_ao: bool,
     pub old_lighting: bool,
+    /// The pack asks for far terrain over its finished frame.
+    pub far_terrain: bool,
     /// Pack-wide placeholder bound for the atlas until Cinnabar's atlas is built.
     pub atlas_placeholder: usize,
     /// Pack-wide `lightmap` texture some geometry program samples; rewritten each frame the
@@ -934,6 +936,7 @@ fn build_translation(
             actor_ids,
             separate_ao: flag("separateAo"),
             old_lighting: flag("oldLighting"),
+            far_terrain: translation.properties.far_terrain(),
             atlas_placeholder,
             lightmap,
             effects,

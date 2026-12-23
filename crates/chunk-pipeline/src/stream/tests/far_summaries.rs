@@ -40,6 +40,29 @@ fn dimension_round_trip_cancels_old_far_summaries() {
     assert_eq!(current[0].column, ChunkKey::new(0, 2, 0));
 }
 
+/// The Overworld and the End are summarised, each in its own form. Nether and custom columns
+/// issue no job even while extraction is still on from the dimension before.
+#[test]
+fn only_dimensions_with_far_terrain_are_summarised() {
+    use far_terrain::TerrainForm;
+    for (dimension, form) in [
+        (protocol::OVERWORLD_DIMENSION_ID, Some(TerrainForm::Ground)),
+        (protocol::NETHER_DIMENSION_ID, None),
+        (protocol::END_DIMENSION_ID, Some(TerrainForm::Islands)),
+        (1000, None),
+    ] {
+        assert_eq!(crate::far_terrain_form(dimension), form);
+        let mut stream = stream(true);
+        let column = ChunkKey::new(dimension, 3, 0);
+        let snapshot = far_terrain::ColumnSnapshot::new(Arc::default(), Vec::new());
+        stream.spawn_far_summaries(vec![(column, snapshot)]);
+        assert_eq!(stream.far_summaries_idle(), form.is_none(), "{dimension}");
+        if form.is_some() {
+            assert_eq!(drain_until(&mut stream, 1)[0].column, column);
+        }
+    }
+}
+
 fn stream(enabled: bool) -> WorldStream {
     let mut stream = WorldStream::new(WorldBootstrap {
         local_player_unique_id: 1,
@@ -306,6 +329,7 @@ fn summaries_take_solved_light_and_estimate_the_rest() {
             mode: NetworkIdMode::Sequential,
             colours: Arc::new(far_terrain::SurfaceColours::new(stream.runtime_assets())),
             default_biome: 0,
+            form: far_terrain::TerrainForm::default(),
         };
         let snapshot = stream.far_snapshot(column);
         let slice = snapshot.surface_slice(None, far_terrain::SurfaceSlice::MIN_BYTES);

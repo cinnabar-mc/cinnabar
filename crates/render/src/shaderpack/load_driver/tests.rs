@@ -70,3 +70,26 @@ fn a_running_superseded_worker_does_not_hold_up_the_next_pack() {
     assert!(!reason.is_empty());
     assert!(world.resource::<Loader>().job.is_none());
 }
+
+/// A finished load says whether its pack opted in, replacing what the pack before it said.
+#[test]
+fn a_finished_load_publishes_its_far_terrain_opt_in() {
+    use render_scene::shaderpack::ShaderPackFarTerrain;
+    let opt_in = format!("{}=true", shaderpack::FAR_TERRAIN_PROPERTY);
+    for (properties, opted_in) in [(opt_in.as_str(), true), ("", false)] {
+        let pack = {
+            let mut built = super::super::plugin::native_tests::ready_world_with(properties);
+            built.remove_resource::<LoadedShaderPack>().unwrap().0
+        };
+        let pack = pack.and_then(Arc::into_inner).expect("the only owner");
+        let (mut world, send) = running("Dusk.zip");
+        world.insert_resource(ShaderPackFarTerrain(!opted_in));
+        assert!(send.send(Ok(pack)).is_ok());
+        drive(&mut world);
+        assert!(world.resource::<ShaderPackStatus>().is_ready());
+        assert_eq!(
+            *world.resource::<ShaderPackFarTerrain>(),
+            ShaderPackFarTerrain(opted_in)
+        );
+    }
+}

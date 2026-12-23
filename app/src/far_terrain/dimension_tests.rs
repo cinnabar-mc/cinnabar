@@ -1,12 +1,30 @@
-//! Far terrain runs only in the Overworld, whose cache outlives visits elsewhere.
+//! Far terrain runs in the Overworld and the End, each with its own cache, and never in the
+//! Nether.
 
 use super::tests::{far_terrain_app, flat};
 use super::*;
 use bevy::prelude::{App, Mut};
-use far_terrain::{NamespaceKey, config::WORLD_PROBE_COLUMNS};
-use protocol::{NETHER_DIMENSION_ID, OVERWORLD_DIMENSION_ID};
+use far_terrain::{
+    ColumnSpan, ColumnSummary, FACE_DOWN, FarQuad, MaterialId, NamespaceKey,
+    config::WORLD_PROBE_COLUMNS,
+};
+use protocol::{END_DIMENSION_ID, NETHER_DIMENSION_ID, OVERWORLD_DIMENSION_ID};
+use std::collections::BTreeSet;
 
-const END_DIMENSION_ID: i32 = 2;
+/// Top and bottom faces of [`island`]. The bottom would pass for ground cut short.
+const ISLAND: [i16; 2] = [96, 32];
+
+/// A column of one island, deeper than ground is followed.
+fn island() -> EncodedSummary {
+    let [top, bottom] = ISLAND;
+    let span = ColumnSpan {
+        min_y: bottom,
+        max_y: top - 1,
+        material: MaterialId::from_network_hash(1),
+        ..ColumnSpan::default()
+    };
+    ColumnSummary::from_fn(|_, _| [span]).encode()
+}
 
 fn with_stream<T>(app: &mut App, run: impl FnOnce(&mut WorldStream) -> T) -> T {
     let mut world = app.world_mut().resource_mut::<ClientWorld>();
@@ -57,13 +75,13 @@ fn load_column(app: &mut App, sequence: u64, dimension: i32) {
     });
 }
 
-/// Admits the columns that identify the Overworld fixture.
-fn admit_probes(app: &mut App) {
+/// Admits the columns that identify a fixture world.
+fn admit_probes(app: &mut App, dimension: i32, summary: &EncodedSummary) {
     let now = Instant::now();
     let mut far = app.world_mut().resource_mut::<FarTerrain>();
     for x in 0..WORLD_PROBE_COLUMNS as i32 {
         far.cache
-            .admit(OVERWORLD_DIMENSION_ID, ColumnPos::new(x, 0), flat(64), now);
+            .admit(dimension, ColumnPos::new(x, 0), summary.clone(), now);
     }
 }
 
@@ -107,26 +125,25 @@ fn cached(root: &std::path::Path) -> (Vec<String>, usize) {
     (names, regions)
 }
 
-/// The Nether and the End mesh their loaded columns in full and never touch the cache.
+/// The Nether meshes its loaded columns in full and never touches the cache.
 #[test]
-fn other_dimensions_produce_no_far_terrain() {
-    for dimension in [NETHER_DIMENSION_ID, END_DIMENSION_ID] {
-        let root = tempfile::tempdir().unwrap();
-        let mut app = far_terrain_app(64);
-        app.insert_resource(FarTerrain::new(Some(root.path().to_owned())));
-        change_dimension(&mut app, 1, dimension);
+fn the_nether_produces_no_far_terrain() {
+    let dimension = NETHER_DIMENSION_ID;
+    let root = tempfile::tempdir().unwrap();
+    let mut app = far_terrain_app(64);
+    app.insert_resource(FarTerrain::new(Some(root.path().to_owned())));
+    change_dimension(&mut app, 1, dimension);
+    app.update();
+    load_column(&mut app, 2, dimension);
+    for _ in 0..4 {
+        with_stream(&mut app, |stream| {
+            stream.poll([0.0; 3], 0);
+        });
         app.update();
-        load_column(&mut app, 2, dimension);
-        for _ in 0..4 {
-            with_stream(&mut app, |stream| {
-                stream.poll([0.0; 3], 0);
-            });
-            app.update();
-            assert_inactive(&mut app);
-        }
-        app.world().resource::<FarTerrain>().cache.sync();
-        assert_eq!(cached(root.path()), (Vec::new(), 0));
+        assert_inactive(&mut app);
     }
+    app.world().resource::<FarTerrain>().cache.sync();
+    assert_eq!(cached(root.path()), (Vec::new(), 0));
 }
 
 /// A Nether visit hides the Overworld's far terrain at once, and returning finds its cache.
@@ -137,7 +154,7 @@ fn returning_from_the_nether_restores_the_overworld_cache() {
     let mut app = far_terrain_app(64);
     app.insert_resource(FarTerrain::new(Some(root.path().to_owned())));
     app.update();
-    admit_probes(&mut app);
+    admit_probes(&mut app, OVERWORLD_DIMENSION_ID, &flat(64));
     app.world_mut().resource_mut::<FarTerrain>().cache.admit(
         OVERWORLD_DIMENSION_ID,
         distant,
@@ -176,7 +193,7 @@ fn returning_from_the_nether_restores_the_overworld_cache() {
     assert!(with_stream(&mut app, |stream| stream.far_terrain_enabled()));
     assert!(app.world().resource::<FarTerrainScene>().tiles.is_empty());
     assert_eq!(namespace(&app), None, "resolved again from new probes");
-    admit_probes(&mut app);
+    admit_probes(&mut app, OVERWORLD_DIMENSION_ID, &flat(64));
     test_time::eventually("the cached Overworld is drawn again", || {
         app.update();
         let restored = {
@@ -190,6 +207,59 @@ fn returning_from_the_nether_restores_the_overworld_cache() {
     assert_eq!(
         far.cache.store().encoded(distant).unwrap().hash,
         flat(96).hash
+    );
+}
+
+/// The End draws its islands to their undersides from its own cache, and neither dimension ever
+/// shows the other's columns.
+#[test]
+fn the_end_is_drawn_and_cached_apart_from_the_overworld() {
+    let root = tempfile::tempdir().unwrap();
+    let distant = ColumnPos::new(30, 0);
+    let mut app = far_terrain_app(64);
+    app.insert_resource(FarTerrain::new(Some(root.path().to_owned())));
+    app.update();
+    let visit = |app: &mut App, dimension: i32, summary: EncodedSummary| {
+        let mut far = app.world_mut().resource_mut::<FarTerrain>();
+        assert!(!far.cache.store().contains(distant), "from elsewhere");
+        far.cache
+            .admit(dimension, distant, summary.clone(), Instant::now());
+        assert!(app.world().resource::<FarTerrainScene>().tiles.is_empty());
+        admit_probes(app, dimension, &summary);
+        test_time::eventually("the dimension draws far terrain", || {
+            app.update();
+            let tiles = &app.world().resource::<FarTerrainScene>().tiles;
+            namespace(app).is_some() && tiles.iter().any(|tile| !tile.quads.is_empty())
+        });
+        namespace(app).unwrap()
+    };
+    let overworld = visit(&mut app, OVERWORLD_DIMENSION_ID, flat(96));
+
+    change_dimension(&mut app, 1, END_DIMENSION_ID);
+    app.update();
+    assert!(with_stream(&mut app, |stream| stream.far_terrain_enabled()));
+    let end = visit(&mut app, END_DIMENSION_ID, island());
+    assert_eq!(
+        [overworld.dimension, end.dimension],
+        [OVERWORLD_DIMENSION_ID, END_DIMENSION_ID]
+    );
+    let undersides: BTreeSet<i16> = app
+        .world()
+        .resource::<FarTerrainScene>()
+        .tiles
+        .iter()
+        .flat_map(|tile| tile.quads.iter().map(|&quad| FarQuad::unpack(quad)))
+        .filter(|quad| quad.face == FACE_DOWN)
+        .map(|quad| quad.top)
+        .collect();
+    assert_eq!(undersides, BTreeSet::from([ISLAND[1]]));
+
+    let mut far = app.world_mut().resource_mut::<FarTerrain>();
+    far.cache.finish();
+    let names: BTreeSet<String> = cached(root.path()).0.into_iter().collect();
+    assert_eq!(
+        names,
+        BTreeSet::from([overworld.directory(), end.directory()])
     );
 }
 

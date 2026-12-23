@@ -200,8 +200,13 @@ its stored light, with edges toward unexplored columns left open and water, ice 
 in a second pass; the mesh, seam, layer and shader decoding tests are written but unrun, and rendered captures and hardware budgets are still
 required. Far Terrain and
 Full-Detail Distance are restored in Video settings with Off as the default and retired saved
-keys ignored. Owner-approved rendered comparisons of the transitions and matched on/off
-hardware profiles at 32+ chunks are still required. No phase or
+keys ignored. The End now has far terrain with its own cache identity, true island undersides and
+no sky light; the Nether issues no summary job. A shader pack gets far terrain only through an
+explicit opt-in, drawn natively after its final pass. With these the far-terrain code is complete,
+but none of the new regressions has been compiled or run. Acceptance evidence is still absent:
+owner-approved rendered comparisons of the transitions, matched on/off hardware profiles at 32+
+chunks on UHD 620 and Metal, a hitch-free flight at 128 blocks per second, a retail Bedrock
+comparison, and a live capture under an opted-in shader pack. No phase or
 performance gate closes here.
 
 ## P2.5-NATIVE-BIOME

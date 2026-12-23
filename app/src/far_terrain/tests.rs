@@ -140,6 +140,27 @@ fn a_ready_shader_pack_turns_far_terrain_off_and_meshes_every_column() {
     assert!(app.world().resource::<FarTerrainScene>().tiles.is_empty());
 }
 
+/// A pack that opts in keeps far terrain running; the setting still decides whether it does.
+#[test]
+fn an_opted_in_shader_pack_keeps_far_terrain() {
+    let mut app = far_terrain_app(64);
+    app.insert_resource(ShaderPackStatus::Ready("Dusk.zip".into()));
+    let running = |app: &mut App| {
+        app.update();
+        let world = app.world().resource::<ClientWorld>();
+        world.stream.as_ref().unwrap().far_terrain_enabled()
+    };
+    for opted_in in [false, true, false, true] {
+        app.insert_resource(ShaderPackFarTerrain(opted_in));
+        assert_eq!(running(&mut app), opted_in);
+    }
+    let mut settings = app.world_mut().resource_mut::<RuntimeSettings>();
+    let mut user = settings.user_settings_update().1.clone();
+    user.video.far_terrain = render_api::far_terrain::FarTerrainMode::Off;
+    settings.replace_user_settings(user);
+    assert!(!running(&mut app));
+}
+
 /// The published hardware tier sets the far-terrain budget and horizon.
 #[test]
 fn published_hardware_tier_sets_capacity_and_horizon() {
