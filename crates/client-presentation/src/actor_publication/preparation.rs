@@ -303,8 +303,8 @@ pub fn advance_actor_frame(
     layer_poses.begin_frame();
     let first_person = crate::camera::hand_first_person(Some(&*settings), server_camera.as_deref());
     let java_mode = settings.feel().java_animations;
-    // Java selects poses and items; the shared combat profile always owns bob, hurt and glint.
-    let combat_visuals = render_api::DEFAULT_COMBAT_VISUALS;
+    // Java selects poses and items; the combat profile always owns bob, hurt and glint.
+    let combat_visuals = settings.feel().combat_visuals;
     let mut local_feed = input.local_feed.take();
     if let Some(feed) = local_feed.as_mut() {
         feed.first_person = first_person;
@@ -327,6 +327,7 @@ pub fn advance_actor_frame(
             .map(|item| item.as_ref().map(|item| item.variant).unwrap_or_default());
     }
     if let Some(stream) = client_world.stream.as_mut() {
+        stream.set_actor_combat_visuals(combat_visuals);
         if let Some(equipment) = equipment.as_deref() {
             stream.set_item_use_overlays(equipment.item_use_overlays());
             stream.set_item_use_durations(equipment.item_use_durations());

@@ -654,6 +654,13 @@ pub(super) fn source(
     cache: &mut java::HandCache,
 ) -> Option<HandSource> {
     let visibility = cache.native_pose.visibility(&inputs, java_mode)?;
+    let runtime_id = inputs.presentation.submission.input.identity.runtime_id;
+    let combat_visuals = inputs
+        .stream
+        .authority()
+        .actor_rig(runtime_id)?
+        .animation_variables
+        .combat_visuals();
     let mut source =
         unmasked_source(inputs.clone(), java_mode, equipment, cache).or_else(|| {
             (visibility.hides_body() || visibility.hides_held_items()).then_some(HandSource {
@@ -667,6 +674,10 @@ pub(super) fn source(
                 body_camera: None,
             })
         })?;
+    for (layer, _) in source.items.iter_mut().flatten() {
+        let material = &mut layer.presentation.submission.material;
+        material.glint.select_profile(combat_visuals);
+    }
     source.apply_visibility(visibility);
     Some(source)
 }

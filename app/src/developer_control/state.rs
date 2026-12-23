@@ -370,6 +370,8 @@ pub(super) fn snapshot(world: &World) -> Value {
         "hud": world.get_resource::<UiRuntimeResource>().map(|ui| hud_snapshot(ui.hud())),
         "java_animations": world.get_resource::<client_presentation::camera::CameraSettingsAuthority>()
             .map(|settings| settings.feel().java_animations),
+        "combat_visuals": world.get_resource::<client_presentation::camera::CameraSettingsAuthority>()
+            .map(|settings| format!("{:?}", settings.feel().combat_visuals)),
         "perspective": world.get_resource::<client_presentation::camera::CameraSettingsAuthority>()
             .map(|settings| format!("{:?}", settings.perspective())),
         "view_tilt": world.get_resource::<client_presentation::camera::CameraSettingsAuthority>()

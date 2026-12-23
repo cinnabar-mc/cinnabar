@@ -282,6 +282,8 @@ pub struct VideoSettings {
     pub damage_bob: f32,
     /// Java Edition 1.7 player animations instead of vanilla Bedrock's.
     pub java_animations: bool,
+    /// Attack swing, hurt, glint and view-bob rules.
+    pub combat_visuals: render_api::CombatVisuals,
     /// Bedrock's Fancy Graphics: server packs load `materials/fancy.json` as their entity
     /// material list, and `materials/sad.json` with it off.
     pub fancy_graphics: bool,
@@ -326,6 +328,7 @@ impl Default for VideoSettings {
             outline_selection: DEFAULT_OUTLINE_SELECTION,
             damage_bob: 1.0,
             java_animations: false,
+            combat_visuals: render_api::DEFAULT_COMBAT_VISUALS,
             fancy_graphics: true,
             show_custom_item_models: DEFAULT_SHOW_CUSTOM_ITEM_MODELS,
             show_other_player_cosmetics: DEFAULT_SHOW_OTHER_PLAYER_COSMETICS,

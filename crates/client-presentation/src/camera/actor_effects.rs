@@ -63,7 +63,7 @@ pub fn apply_actor_damage_camera_rotation(
         {
             return;
         }
-        let bob = if render_api::DEFAULT_COMBAT_VISUALS == render_api::CombatVisuals::Legacy112 {
+        let bob = if settings.feel().combat_visuals == render_api::CombatVisuals::Legacy112 {
             actor.map_or(Mat4::IDENTITY, |actor| {
                 legacy_bob(actor, endpoints, physics_partial_tick, geometry)
             })
@@ -78,7 +78,7 @@ pub fn apply_actor_damage_camera_rotation(
         return;
     }
     let alpha = render_model::legacy_combat::partial_tick(partial_tick);
-    if render_api::DEFAULT_COMBAT_VISUALS == render_api::CombatVisuals::Legacy112 {
+    if settings.feel().combat_visuals == render_api::CombatVisuals::Legacy112 {
         shake.0 = actor.and_then(|actor| legacy_damage_shake(actor, alpha));
         let tilt = tilt_view_effect(settings.view_tilt_rotation());
         let sample = |bobbing| {

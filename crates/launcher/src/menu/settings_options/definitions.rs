@@ -85,11 +85,15 @@ pub const ANIMATION_CHOICES: &[SettingChoice] = &[
     },
     SettingChoice {
         name: "animations_radio_bedrock",
-        label: "Bedrock",
+        label: "Bedrock 1.12",
+    },
+    SettingChoice {
+        name: "animations_radio_latest_bedrock",
+        label: "Latest Bedrock",
     },
 ];
 
-/// Bedrock animation is the default; Java 1.7 stays selectable.
+/// Bedrock 1.12 is the default; saved indexes keep their meaning, so new choices append.
 pub const ANIMATIONS_OPTION: SettingDefinition = SettingId::Animations.definition();
 
 /// Bobbing choices retain the saved toggle values and append the hand-only mode.

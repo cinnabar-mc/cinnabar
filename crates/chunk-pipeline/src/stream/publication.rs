@@ -248,6 +248,10 @@ impl WorldStream {
     pub fn set_actor_animation_view(&mut self, view: Option<actor_animation::ActorAnimationView>) {
         self.authority.set_actor_animation_view(view)
     }
+    /// Selects the attack rules actors animate with: the local rig at once, others at their tick.
+    pub fn set_actor_combat_visuals(&mut self, visuals: render_api::CombatVisuals) {
+        self.authority.set_actor_combat_visuals(visuals)
+    }
     /// Sets the view's world position that camera-relative queries sample per tick.
     pub fn set_actor_camera_position(&mut self, position: [f32; 3]) {
         self.authority.set_actor_camera_position(position)

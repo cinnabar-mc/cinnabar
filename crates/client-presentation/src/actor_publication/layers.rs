@@ -64,7 +64,7 @@ pub(super) fn attach(
         local_runtime_id,
         local_equipment: _,
         java_posed,
-        combat_visuals: _,
+        combat_visuals,
         local_emote_pose: _,
         remote_emote_poses: _,
         native_body_sampled,
@@ -145,6 +145,7 @@ pub(super) fn attach(
         layer_poses,
     );
     for submission in &mut batch.submissions {
+        submission.material.glint.select_profile(combat_visuals);
         if submission.material.state.is_some_and(|state| state.glint) {
             equipment_layers::animate_material_glint(submission, partial_tick, glint_settings);
         } else if submission.material.glint.texture == render_model::GlintTexture::Item {

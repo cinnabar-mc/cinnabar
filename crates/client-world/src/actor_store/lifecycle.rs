@@ -181,6 +181,7 @@ impl ActorStore {
                 camera_rotation: [0.0; 2],
                 camera_position: [0.0; 3],
                 animation_view: None,
+                combat_visuals: render_api::DEFAULT_COMBAT_VISUALS,
             },
             notices: ActorNotices {
                 status_notices: Vec::new(),
@@ -923,7 +924,7 @@ impl ActorStore {
                             .unwrap_or_default();
                         self.animation.start_swing(
                             lifetime.runtime_id,
-                            effects.bedrock_ticks(render_api::DEFAULT_COMBAT_VISUALS),
+                            effects.bedrock_ticks(self.view.combat_visuals),
                             effects.ticks(),
                         );
                     }

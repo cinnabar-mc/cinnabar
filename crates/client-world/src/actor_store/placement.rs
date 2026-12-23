@@ -429,6 +429,12 @@ impl ActorStore {
         self.view.animation_view = view;
     }
 
+    /// Selects the attack rules; a change refreshes the local rig without waiting for a tick.
+    pub(crate) fn set_combat_visuals(&mut self, visuals: render_api::CombatVisuals) {
+        self.local_feed.local_view_dirty |= self.view.combat_visuals != visuals;
+        self.view.combat_visuals = visuals;
+    }
+
     /// Records the view's world position for camera-relative animation queries.
     pub(crate) fn set_camera_position(&mut self, position: [f32; 3]) {
         if position.iter().all(|value| value.is_finite())

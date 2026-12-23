@@ -704,7 +704,7 @@ struct LocalActorFeed {
     local_flying: bool,
 }
 
-/// Camera facts frame samples read.
+/// Camera and presentation facts frame samples read.
 #[derive(Debug)]
 struct ActorView {
     /// Advances whenever the camera rotation or position frame samples read changes.
@@ -715,6 +715,7 @@ struct ActorView {
     camera_position: [f32; 3],
     /// Rigs outside this view hold their pose instead of animating.
     animation_view: Option<actor_animation::ActorAnimationView>,
+    combat_visuals: render_api::CombatVisuals, // The player's selected attack rules.
 }
 
 /// Ride links, seats and the locally steered vehicle.

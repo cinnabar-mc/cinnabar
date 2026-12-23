@@ -189,6 +189,48 @@ fn idle_empty_hand_reuses_its_source_across_frames() {
     assert_eq!(instance(frames.published()), instance(first));
 }
 
+/// Switching the combat profile between actor ticks replaces the kept hand on the next frame:
+/// the modern arm leaves the 1.12 camera stack, and switching back restores it.
+#[test]
+fn a_live_combat_profile_switch_replaces_the_kept_hand() {
+    use render_api::CombatVisuals::{Legacy112, Modern};
+    let mut frames = Frames::new(None);
+    let placement = |frames: &Frames| {
+        let instances = frames.published();
+        instances
+            .iter()
+            .map(|instance| instance.world_from_actor)
+            .collect::<Vec<_>>()
+    };
+    let select = |frames: &mut Frames, generation, visuals| {
+        let mut user = ui::UserSettings::default();
+        user.gameplay.default_perspective = semantic_input::PerspectiveMode::FirstPerson;
+        user.video.combat_visuals = visuals;
+        frames
+            .world
+            .resource_mut::<crate::camera::CameraSettingsAuthority>()
+            .replace(generation, &user)
+            .unwrap();
+    };
+    frames.frame(7, None);
+    frames.frame(3, None);
+    let legacy = placement(&frames);
+    let tick = frames
+        .stream
+        .authority()
+        .actor_rig(1)
+        .unwrap()
+        .completed_tick;
+    select(&mut frames, 2, Modern);
+    frames.frame(3, None);
+    assert_ne!(placement(&frames), legacy);
+    select(&mut frames, 3, Legacy112);
+    frames.frame(3, None);
+    assert_eq!(placement(&frames), legacy);
+    let rig = frames.stream.authority().actor_rig(1).unwrap();
+    assert_eq!(rig.completed_tick, tick, "no actor tick separates them");
+}
+
 /// While the arm swings across ticks its phases move with the frame fraction, so no source is
 /// kept; the debug rebuild checks the frames that do reuse one.
 #[test]

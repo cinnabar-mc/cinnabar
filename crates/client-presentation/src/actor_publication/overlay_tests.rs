@@ -406,10 +406,7 @@ fn inherited_and_authored_overlays_preserve_unmasked_worn_categories_for_each_pr
                                     "the primary controller must not restyle a later body layer"
                                 );
                                 let worn = drawn(&batch, equipment::ELYTRA_LAYER);
-                                let own_overlay = if authored_armor
-                                    && !wings
-                                    && profile == CombatVisuals::Legacy112
-                                {
+                                let own_overlay = if authored_armor && !wings {
                                     pack_overlay_rgba8(ARMOR_OVERLAY)
                                 } else {
                                     0
@@ -591,6 +588,57 @@ fn a_fully_equipped_remote_player_resolves_its_equipment_once() {
         assert_eq!(drawn, expected, "{profile:?}");
         assert_eq!(resolutions, 1, "{profile:?}");
     }
+}
+
+/// Switching profiles over retained publication state restyles worn armor on the next frame:
+/// modern armor takes no hurt overlay and no 1.12 material bit.
+#[test]
+fn a_live_profile_switch_restyles_worn_armor() {
+    let (stream, entities, mut runtime, pages, mut state) = fully_equipped();
+    let mut frames = Vec::new();
+    for profile in [
+        CombatVisuals::Legacy112,
+        CombatVisuals::Modern,
+        CombatVisuals::Legacy112,
+    ] {
+        let legacy = profile == CombatVisuals::Legacy112;
+        let batch = publish_overlay(
+            &stream,
+            &entities,
+            &mut runtime,
+            &pages,
+            &mut state,
+            false,
+            profile,
+            false,
+            &mut Default::default(),
+        );
+        assert_ne!(
+            drawn(&batch, render_model::ACTOR_LAYER_BODY).overlay_rgba8,
+            0,
+            "the body keeps its hurt overlay"
+        );
+        assert!(batch.submissions.iter().all(|draw| {
+            let glint = draw.material.glint;
+            glint.texture != render_model::GlintTexture::Actor || glint.profile == profile
+        }));
+        let worn: Vec<_> = equipment_draws(&batch)
+            .into_iter()
+            .map(|(draw, _)| draw)
+            .filter(|draw| equipment::is_armor_layer(draw.input.identity.layer))
+            .collect();
+        assert_eq!(worn.len(), 4);
+        for draw in &worn {
+            assert_eq!(draw.overlay_rgba8 != 0, legacy, "{profile:?}");
+            assert_eq!(
+                draw.material.gpu_word() & render_model::LEGACY_COMBAT_MATERIAL_FLAG != 0,
+                legacy,
+                "{profile:?}"
+            );
+        }
+        frames.push(worn);
+    }
+    assert_eq!(frames[0], frames[2]);
 }
 
 /// Occlusion measures a grip before the pose is known, so layers must replace it.

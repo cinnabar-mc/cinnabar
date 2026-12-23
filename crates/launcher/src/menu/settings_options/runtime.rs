@@ -77,7 +77,14 @@ impl SettingsOptions {
             render_api::EntityDistance::from_percent(self.value(SettingId::EntityDistance));
         settings.video.view_bobbing =
             ui::ViewBobbing::from_value(self.value(SettingId::ViewBobbing));
-        settings.video.java_animations = self.value(ANIMATIONS_OPTION.id) == 0;
+        // The Animations choices are Java 1.7, Bedrock 1.12, then Latest Bedrock.
+        let animations = self.value(ANIMATIONS_OPTION.id);
+        settings.video.java_animations = animations == 0;
+        settings.video.combat_visuals = if animations == 2 {
+            render_api::CombatVisuals::Modern
+        } else {
+            render_api::CombatVisuals::Legacy112
+        };
         // The Graphics Mode choices are Simple, then Fancy.
         settings.video.fancy_graphics = self.value(SettingId::GraphicsMode) != 0;
         settings.video.show_custom_item_models = self.value(SettingId::ShowCustomItemModels) != 0;

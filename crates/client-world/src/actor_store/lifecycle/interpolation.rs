@@ -193,6 +193,7 @@ impl ActorStore {
             );
             let camera_rotation = self.view.camera_rotation;
             let camera_position = self.view.camera_position;
+            let combat_visuals = self.view.combat_visuals;
             let property_registry = &self.facts.property_registry;
             let prepared = self.animation.has_skin_preparation();
             let players = if prepared {
@@ -332,7 +333,7 @@ impl ActorStore {
                     .use_animation
                     .or_else(|| main_hand_use.animation.fact());
                 actor_animation::ActorTickContext {
-                    combat_visuals: render_api::DEFAULT_COMBAT_VISUALS,
+                    combat_visuals,
                     appearance_pending: !self.roster.ready_appearances.admits(
                         actor, prepared, &self.roster.players, &self.roster.unlisted_players,
                     ),
@@ -373,7 +374,7 @@ impl ActorStore {
                         actor
                             .status
                             .swing_effects
-                            .bedrock_ticks(render_api::DEFAULT_COMBAT_VISUALS)
+                            .bedrock_ticks(combat_visuals)
                     },
                     java_swing_ticks: if is_local {
                         local_java_swing_ticks
