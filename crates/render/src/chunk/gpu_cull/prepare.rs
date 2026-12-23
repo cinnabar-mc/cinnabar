@@ -263,7 +263,10 @@ pub(super) fn prepare_gpu_cull(
     mut cull: ResMut<GpuCull>,
     frame: Res<GpuCullFrame>,
     mut feedback: ResMut<super::feedback::GpuCullFeedback>,
-    views: Query<CullViewComponents>,
+    (views, fog): (
+        Query<CullViewComponents>,
+        Option<Res<visibility::fog::FogCulledViews>>,
+    ),
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
     profiler: Option<Res<RuntimeStageProfiler>>,
@@ -336,6 +339,7 @@ pub(super) fn prepare_gpu_cull(
         .as_ref()
         .map_or([1, 1], |prepared| prepared.pyramid.depth_size);
     let input = cull_view_input(extracted, frustum, depth_size, hiz_mips);
+    let fog = fog.as_deref().and_then(|culls| culls.of(view.main.id()));
     for phase in CullPhase::ALL {
         let mut uniform = CullViewUniform::new(
             &input,
@@ -343,7 +347,8 @@ pub(super) fn prepare_gpu_cull(
             cull.slot_count(),
             storage.capacity,
             cull.kernels.workgroup,
-        );
+        )
+        .with_fog(fog);
         if cull.raster_enabled {
             uniform.depth[3] = if cull.raster.is_some() {
                 super::model::OCCLUSION_RASTER

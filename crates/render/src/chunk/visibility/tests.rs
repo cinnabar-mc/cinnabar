@@ -135,7 +135,7 @@ fn set_of(entities: &[Entity], sections: &[Section]) -> ChunkVisibilitySet {
 
 fn culled(set: &ChunkVisibilitySet, frustum: &Frustum) -> Vec<Entity> {
     let mut out = Vec::new();
-    set.cull_into(frustum, &mut out, &mut CullScratch::default());
+    set.cull_into(frustum, None, &mut out, &mut CullScratch::default());
     out
 }
 
@@ -447,7 +447,7 @@ fn incremental_updates_match_full_recomputation() {
         // The camera holds still for a few changes at a time.
         let frustum = &frusta[step / 5 % frusta.len()];
         assert_eq!(
-            retained.update(&set, frustum),
+            retained.update(&set, frustum, None),
             culled(&set, frustum),
             "step {step}"
         );
@@ -795,4 +795,96 @@ fn published_lists_never_lag_a_change() {
         assert!(changed[event] > 0, "event {event} never changed a list");
     }
     assert!(in_place_remeshes > 0, "no section was remeshed in place");
+}
+
+/// Fog drops exactly the frustum-visible sections it hides, using the padded model bounds.
+#[test]
+fn fog_removes_only_hidden_sections_from_the_culled_list() {
+    let mut rng = Rng(0x5EED_0008);
+    let scene = sections(&mut rng, [0; 3], 900, 8);
+    let (_, _, entities) = bevy_reference(&scene);
+    let set = set_of(&entities, &scene);
+    let eye = Vec3::new(3.0, 90.0, -5.0);
+    let frustum = perspective(eye, Vec3::new(1.0, -0.4, 0.3), 1.2, 1.5, 0.1);
+    let all = culled(&set, &frustum);
+    let mut removed = 0;
+    for (distance, ceiling) in [(20.0, f32::MAX), (60.0, f32::MAX), (60.0, 90.0)] {
+        let fog = CullFog {
+            eye: eye.to_array(),
+            distance,
+            ceiling,
+        };
+        let expected: Vec<_> = all
+            .iter()
+            .copied()
+            .filter(|entity| {
+                let at = entities.iter().position(|other| other == entity).unwrap();
+                let bounds = if scene[at].models {
+                    crate::chunk::bounds::MODEL_BOUNDS
+                } else {
+                    crate::chunk::bounds::FULL_BOUNDS
+                };
+                let [low, high] = bounds.map(|corner| {
+                    std::array::from_fn(|axis| (scene[at].origin[axis] + corner[axis]) as f32)
+                });
+                !fog.hides(low, high)
+            })
+            .collect();
+        let mut list = CulledList::default();
+        assert_eq!(list.update(&set, &frustum, None), all);
+        assert_eq!(list.update(&set, &frustum, Some(fog)), expected);
+        assert_eq!(list.update(&set, &frustum, None), all, "fog cleared");
+        removed += all.len() - expected.len();
+    }
+    assert!(removed > 0, "the fixture must reach past the fog");
+}
+
+/// Fog culling changes one camera's list and leaves the section loaded and shown.
+#[test]
+fn fogged_sections_leave_the_published_list_but_stay_resident() {
+    let mut app = culling_app();
+    let frustum = orthographic(Vec3::splat(-200.0), Vec3::splat(200.0));
+    app.insert_resource(
+        render_scene::AtmosphereFrame::from_bedrock_time(6_000.0, 0.0, 0.0)
+            .with_camera_medium(meshing::CameraMedium::Water),
+    )
+    .insert_resource(render_scene::CloudVisibility(false));
+    let stock = app
+        .world_mut()
+        .spawn((Camera::default(), frustum, VisibleEntities::default()))
+        .id();
+    let pack = app
+        .world_mut()
+        .spawn((
+            Camera::default(),
+            frustum,
+            VisibleEntities::default(),
+            render_scene::shaderpack::ShaderPackRendering,
+        ))
+        .id();
+    let keys = [0, 3, 4, 8].map(|x| SubChunkKey::new(0, x, 0, 0));
+    for key in keys {
+        app.world_mut()
+            .resource_mut::<ChunkRenderQueue>()
+            .try_insert(
+                key,
+                crate::chunk::tests::solid_test_mesh(),
+                ChunkUploadPriority::new(0.0),
+            )
+            .unwrap();
+    }
+    app.update();
+    let entities = keys.map(|key| app.world().resource::<ChunkEntities>().0[&key]);
+    // Water fog ends at 60: the section at 48 straddles it and the one at 64 lies past it.
+    assert_eq!(chunk_list(&app, stock), sorted(entities[..2].to_vec()));
+    assert_eq!(chunk_list(&app, pack), sorted(entities.to_vec()));
+    for entity in entities {
+        assert!(
+            app.world()
+                .get::<InheritedVisibility>(entity)
+                .unwrap()
+                .get()
+        );
+        assert!(app.world().get::<ChunkRenderInstance>(entity).is_some());
+    }
 }
