@@ -54,6 +54,40 @@ files = 8
 [event_discards]
 enums = ["WorldEvent", "CommittedControlEvent", "NetworkControlEvent"]
 
+# Tests skip with a named missing-fixture message; only benchmarks and manual checks are ignored.
+[ignored_tests]
+reasons = ["benchmark:", "manual:"]
+
+# Process entry points and platform glue. Elsewhere state has an owner that teardown drops.
+[global_state]
+edge_crates = [
+    "app",
+    "cinnabar-android",
+    "cinnabar-ios",
+    "web-client",
+    "launcher-host",
+    "first-run",
+    "bootstrap-ui",
+    "crash-monitor",
+]
+
+# Data named `*-v<protocol>.*` or `*-<game version>.*` must match the pinned target.
+[versioned_data]
+target = "assets/bedrock-target.json"
+directories = ["assets", "crates/assets/data"]
+exceptions = [
+    { path = "assets/biome-coverage-v1001.json", reason = "registrygen's biome projection test reads the v1001 coverage" },
+    { path = "assets/block-entity-renderers-v1001.json", reason = "blockentitygen's reviewed renderer manifest, not yet migrated" },
+    { path = "assets/vanilla-fallback-source-v1001.json", reason = "provenance of the v1001 inventory the fallback rekey starts from" },
+    { path = "crates/assets/data/biome-registry-v1001.bin", reason = "legacy registry decode and biome projection fixture" },
+    { path = "crates/assets/data/block-entities-v1001.json", reason = "still backs the runtime block entity facts, not yet migrated" },
+    { path = "crates/assets/data/block-item-routes-v1001.json", reason = "registrygen's legacy route fixture" },
+    { path = "crates/assets/data/block-light-registry-v1001.bin", reason = "legacy light registry decode fixture" },
+    { path = "crates/assets/data/block-registry-v1001.bin", reason = "fallback rekey input and compiler test registry" },
+    { path = "crates/assets/data/gui-cube-lighting-v2193.json", reason = "GUI cube lighting not yet re-extracted for the current target" },
+    { path = "crates/assets/data/neutral-actor-materials-v1.json", reason = "the number is the file's schema version" },
+]
+
 # Original art, never Mojang content.
 [[owned_artifacts]]
 path = "examples/mods/cosmic/assets/moon.png"
@@ -2329,7 +2363,7 @@ forbidden_dependencies = ["protocol", "world"]
 [[crates]]
 name = "mod-docs"
 path = "tools/mod-docs"
-allowed_dependencies = ["mod-api", "mod-host", "server-experience", "ui"]
+allowed_dependencies = ["mod-api", "mod-host", "semantic-input", "server-experience", "ui"]
 
 [[identifier_literal_exceptions]]
 path = "tools/mod-docs/src/types.rs"

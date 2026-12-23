@@ -45,6 +45,12 @@ pub(super) struct Policy {
     pub(super) god_types: Option<GodTypeLimits>,
     #[serde(default)]
     pub(super) event_discards: EventDiscardRules,
+    #[serde(default)]
+    pub(super) ignored_tests: IgnoredTestRules,
+    #[serde(default)]
+    pub(super) global_state: Option<GlobalStateRules>,
+    #[serde(default)]
+    pub(super) versioned_data: Option<VersionedDataRules>,
 }
 
 /// Documents that must each track the required completion IDs.
@@ -77,6 +83,39 @@ pub(super) struct GodTypeLimits {
 #[serde(deny_unknown_fields)]
 pub(super) struct EventDiscardRules {
     pub(super) enums: Vec<String>,
+}
+
+/// Prefixes a new `#[ignore]` reason must start with; none turns the rule off.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct IgnoredTestRules {
+    pub(super) reasons: Vec<String>,
+}
+
+/// Crates at the process or platform edge, the only ones that may add mutable statics.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct GlobalStateRules {
+    pub(super) edge_crates: Vec<String>,
+}
+
+/// Data files named after a version must name the one `target` pins.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct VersionedDataRules {
+    /// The JSON manifest holding `wire_protocol` and `game_version`.
+    pub(super) target: String,
+    pub(super) directories: Vec<String>,
+    #[serde(default)]
+    pub(super) exceptions: Vec<VersionedDataException>,
+}
+
+/// A file that keeps another version in its name; the reason says why.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct VersionedDataException {
+    pub(super) path: String,
+    pub(super) reason: String,
 }
 
 /// Identifier sources, their owners, and the remaining per-file migration budgets.

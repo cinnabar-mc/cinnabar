@@ -6006,6 +6006,7 @@ dependencies = [
  "anyhow",
  "mod-api",
  "mod-host",
+ "semantic-input",
  "server-experience",
  "tempfile",
  "ui",

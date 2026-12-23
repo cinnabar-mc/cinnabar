@@ -13,4 +13,5 @@ mod presentation_boundary;
 mod reads;
 mod render_boundary;
 mod ui_world_boundary;
+mod versioned_data;
 mod workspace_docs;

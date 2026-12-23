@@ -1,9 +1,9 @@
 use super::*;
 
-/// Growth from `before` to `after` under small God-type limits.
+/// Growth from `before` to `after` under small God-type limits, with `edge` as an edge crate.
 fn growth(before: &[(&str, &str)], after: &[(&str, &str)]) -> Vec<String> {
     let policy = toml::from_str::<Policy>(
-        "production_rust_max = 1\nmodule_root_max = 1\npowershell_max = 1\ntest_max = 1\n[god_types]\nfields = 3\nfiles = 2\n[event_discards]\nenums = ['WorldEvent']\n[[crates]]\nname = 'a'\npath = 'a'\n[[crates]]\nname = 'b'\npath = 'b'",
+        "production_rust_max = 1\nmodule_root_max = 1\npowershell_max = 1\ntest_max = 1\n[god_types]\nfields = 3\nfiles = 2\n[event_discards]\nenums = ['WorldEvent']\n[ignored_tests]\nreasons = ['benchmark:', 'manual:']\n[global_state]\nedge_crates = ['edge']\n[[crates]]\nname = 'edge'\npath = 'edge'\n[[crates]]\nname = 'a'\npath = 'a'\n[[crates]]\nname = 'b'\npath = 'b'",
     )
     .unwrap();
     let measure = |sources: &[(&str, &str)]| {
@@ -175,4 +175,103 @@ fn existing_discards_are_kept_per_function() {
     assert_eq!(growth(&before, &[("b/src/moved.rs", &*one)]), [""; 0]);
     assert_eq!(growth(&before, &[("a/src/lib.rs", &*two)]).len(), 2);
     assert_eq!(growth(&before, &[("a/src/lib.rs", &*elsewhere)]).len(), 1);
+}
+
+/// A test with the given extra attribute, inside an ordinary test module.
+fn slow_test(attribute: &str) -> String {
+    format!("#[cfg(test)] mod tests {{ #[test] {attribute} fn slow() {{}} }}")
+}
+
+#[test]
+fn new_ignored_tests_need_a_listed_reason() {
+    for attribute in [
+        "#[ignore]",
+        "#[ignore = \"flaky\"]",
+        "#[ignore = \"benchmark\"]",
+        "#[ignore = \"manual: \"]",
+        "#[cfg_attr(windows, ignore)]",
+        "#[cfg_attr(windows, ignore = \"flaky\")]",
+    ] {
+        let found = growth(&[], &[("a/src/lib.rs", &slow_test(attribute))]);
+        assert_eq!(found.len(), 1, "{attribute}: {found:?}");
+        assert!(
+            found[0].starts_with("a/src/lib.rs:1: `slow` is ignored"),
+            "{found:?}"
+        );
+    }
+    for attribute in [
+        "",
+        "#[ignore = \"manual: requires hardware\"]",
+        "#[ignore = \"benchmark: run explicitly\"]",
+        "#[cfg_attr(windows, ignore = \"manual: requires a console\")]",
+    ] {
+        let found = growth(&[], &[("a/src/lib.rs", &slow_test(attribute))]);
+        assert_eq!(found, [""; 0], "{attribute}");
+    }
+}
+
+/// An existing reason may move with its test, but not change to another bad one or be copied.
+#[test]
+fn existing_ignored_tests_are_kept_by_name_and_reason() {
+    let old = slow_test("#[ignore = \"offline timing\"]");
+    let changed = slow_test("#[ignore = \"flaky\"]");
+    let before = [("a/src/lib.rs", &*old)];
+    assert_eq!(growth(&before, &[("b/tests/moved.rs", &*old)]), [""; 0]);
+    assert_eq!(growth(&before, &[("a/src/lib.rs", &*changed)]).len(), 1);
+    let found = growth(&before, &[before[0], ("b/src/lib.rs", &*old)]);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("b/src/lib.rs:1:"), "{found:?}");
+}
+
+#[test]
+fn new_mutable_statics_outside_edge_crates_fail() {
+    for source in [
+        "static mut STATE: u32 = 0;",
+        "static STATE: Mutex<u8> = Mutex::new(0);",
+        "pub static STATE: std::sync::RwLock<u8> = std::sync::RwLock::new(0);",
+        "static STATE: OnceLock<u8> = OnceLock::new();",
+        "static STATE: LazyLock<Mutex<u8>> = LazyLock::new(Mutex::default);",
+        "use std::sync::Mutex as Lock; static STATE: Lock<u8> = Lock::new(0);",
+        "type Shared = Mutex<u8>; static STATE: Shared = Mutex::new(0);",
+        "fn get() { static STATE: OnceLock<u8> = OnceLock::new(); }",
+        "thread_local! { static STATE: RefCell<u8> = const { RefCell::new(0) } }",
+        "thread_local! { static STATE: RefCell<u8> = RefCell::new(0); }",
+    ] {
+        let found = growth(&[], &[("a/src/lib.rs", source)]);
+        assert_eq!(found.len(), 1, "{source}: {found:?}");
+        assert!(
+            found[0].starts_with("a/src/lib.rs:1: static `STATE` is new global mutable state"),
+            "{found:?}"
+        );
+        let edge = growth(&[], &[("edge/src/lib.rs", source)]);
+        assert_eq!(edge, [""; 0], "{source}");
+    }
+}
+
+#[test]
+fn counters_tables_owned_state_and_test_locks_stay_legal() {
+    for source in [
+        "static NEXT: AtomicU64 = AtomicU64::new(0);",
+        "static NAMES: [&str; 1] = [\"a\"];",
+        "static TABLE: LazyLock<Vec<u8>> = LazyLock::new(Vec::new);",
+        "struct Owner { state: Mutex<u8> }",
+        "fn run() { let state = Mutex::new(0); }",
+        "thread_local! { static CALLS: Cell<u8> = const { Cell::new(0) } }",
+        "#[cfg(test)] static LOCK: Mutex<()> = Mutex::new(());",
+        "#[cfg(test)] thread_local! { static SEEN: RefCell<u8> = RefCell::new(0); }",
+        "#[cfg(test)] mod tests { static LOCK: Mutex<()> = Mutex::new(()); }",
+    ] {
+        let found = growth(&[], &[("a/src/lib.rs", source)]);
+        assert_eq!(found, [""; 0], "{source}");
+    }
+}
+
+#[test]
+fn existing_mutable_statics_may_move_but_not_multiply() {
+    let state = "static STATE: Mutex<u8> = Mutex::new(0);";
+    let before = [("a/src/lib.rs", state)];
+    assert_eq!(growth(&before, &[("b/src/moved.rs", state)]), [""; 0]);
+    let found = growth(&before, &[before[0], ("b/src/lib.rs", state)]);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("b/src/lib.rs:1:"), "{found:?}");
 }

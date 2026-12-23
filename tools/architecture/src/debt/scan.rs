@@ -1,13 +1,17 @@
-//! Extracts one file's struct sizes, mutation sites and discarded events.
+//! Extracts one file's struct sizes, mutation sites, discarded events, ignored tests and globals.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
-use syn::{spanned::Spanned, visit::Visit};
+use proc_macro2::{Punct, Spacing, TokenStream, TokenTree};
+use syn::{punctuated::Punctuated, spanned::Spanned, visit::Visit};
 
 use crate::rust_scope::{ModulePaths, is_rust_test, item_attributes, marks_test_scope};
+
+/// Containers that make a `static` shared mutable state. Atomics stay out: they are counters and IDs.
+const GLOBAL_CONTAINERS: [&str; 4] = ["Mutex", "RwLock", "RefCell", "OnceLock"];
 
 /// A struct's size where it is defined.
 pub(super) struct StructSize {
@@ -16,14 +20,13 @@ pub(super) struct StructSize {
     pub(super) fields: usize,
 }
 
-/// A catch-all arm that drops an event.
-pub(super) struct Discard {
-    pub(super) event: String,
-    pub(super) function: String,
+/// One finding, keyed by names so that moving its file is not new debt.
+pub(super) struct Site {
+    pub(super) key: (String, String),
     pub(super) line: usize,
 }
 
-/// Production facts of one file; items in test scope are left out.
+/// Facts of one file; items in test scope are left out, except ignored tests.
 #[derive(Default)]
 pub(super) struct FileScan {
     pub(super) test: bool,
@@ -34,7 +37,12 @@ pub(super) struct FileScan {
     pub(super) mutated: BTreeSet<String>,
     /// Types with a `&mut self` method in this file.
     pub(super) self_mutating: BTreeSet<String>,
-    pub(super) discards: Vec<Discard>,
+    /// Catch-all arms that drop an event, by enum and function.
+    pub(super) discards: Vec<Site>,
+    /// `#[ignore]` attributes by test and reason, which is empty when none is given.
+    pub(super) ignores: Vec<Site>,
+    /// Statics holding mutable state, by enclosing function and name.
+    pub(super) globals: Vec<Site>,
 }
 
 impl FileScan {
@@ -46,20 +54,13 @@ impl FileScan {
         events: &[String],
     ) -> Option<Self> {
         let file = syn::parse_file(source).ok()?;
-        let mut aliases = Aliases {
-            events,
-            names: events
-                .iter()
-                .map(|event| (event.clone(), event.clone()))
-                .collect(),
-        };
-        aliases.visit_file(&file);
         let test = is_rust_test(path)
             || path.split('/').any(|part| part == "benches")
             || marks_test_scope(&file.attrs, test_features);
         let mut visitor = Visitor {
             test_features,
-            events: aliases.names,
+            events: local_names(events.iter().map(String::as_str), &file),
+            containers: local_names(GLOBAL_CONTAINERS, &file),
             in_test: test,
             module_paths: ModulePaths::new(Path::new(path)),
             owner: None,
@@ -74,25 +75,33 @@ impl FileScan {
     }
 }
 
-/// Local names of the listed enums, including import renames and type aliases.
-struct Aliases<'a> {
-    events: &'a [String],
-    names: BTreeMap<String, String>,
+/// Maps each name a file uses for one of `types`, through import renames and type aliases, to it.
+fn local_names<'a>(
+    types: impl IntoIterator<Item = &'a str>,
+    file: &syn::File,
+) -> BTreeMap<String, String> {
+    let mut aliases = Aliases(
+        types
+            .into_iter()
+            .map(|name| (name.to_owned(), name.to_owned()))
+            .collect(),
+    );
+    aliases.visit_file(file);
+    aliases.0
 }
 
-impl Visit<'_> for Aliases<'_> {
+struct Aliases(BTreeMap<String, String>);
+
+impl Visit<'_> for Aliases {
     fn visit_use_rename(&mut self, rename: &syn::UseRename) {
-        if self.events.iter().any(|event| rename.ident == event) {
-            self.names
-                .insert(rename.rename.to_string(), rename.ident.to_string());
+        if let Some(name) = self.0.get(&rename.ident.to_string()).cloned() {
+            self.0.insert(rename.rename.to_string(), name);
         }
     }
 
     fn visit_item_type(&mut self, item: &syn::ItemType) {
-        if let Some(name) = type_name(&item.ty)
-            && self.events.contains(&name)
-        {
-            self.names.insert(item.ident.to_string(), name);
+        if let Some(name) = type_name(&item.ty).and_then(|name| self.0.get(&name).cloned()) {
+            self.0.insert(item.ident.to_string(), name);
         }
     }
 }
@@ -100,6 +109,7 @@ impl Visit<'_> for Aliases<'_> {
 struct Visitor<'a> {
     test_features: &'a BTreeSet<String>,
     events: BTreeMap<String, String>,
+    containers: BTreeMap<String, String>,
     in_test: bool,
     module_paths: ModulePaths,
     /// The enclosing `impl` or trait's type.
@@ -184,6 +194,32 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
         }
     }
 
+    fn visit_item_static(&mut self, item: &'ast syn::ItemStatic) {
+        let mut containers = Containers {
+            names: &self.containers,
+            found: matches!(item.mutability, syn::StaticMutability::Mut(_)),
+        };
+        containers.visit_type(&item.ty);
+        if containers.found && !self.in_test {
+            self.scan.globals.push(Site {
+                key: (self.function.clone(), item.ident.to_string()),
+                line: item.ident.span().start().line,
+            });
+        }
+        syn::visit::visit_item_static(self, item);
+    }
+
+    /// Reads the statics inside `thread_local!`; other macro bodies stay opaque.
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        let name = mac.path.segments.last();
+        if name.is_some_and(|name| name.ident == "thread_local")
+            && let Some(statics) = thread_locals(&mac.tokens)
+        {
+            self.visit_file(&statics);
+        }
+        syn::visit::visit_macro(self, mac);
+    }
+
     fn visit_item_enum(&mut self, item: &'ast syn::ItemEnum) {
         self.scan.enums.insert(item.ident.to_string());
     }
@@ -207,6 +243,14 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
     fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
         self.enter_owner(None, |this| {
             this.enter_function(&item.sig.ident, |this| {
+                for attribute in &item.attrs {
+                    for reason in ignore_reasons(&attribute.meta) {
+                        this.scan.ignores.push(Site {
+                            key: (this.function.clone(), reason),
+                            line: attribute.span().start().line,
+                        });
+                    }
+                }
                 syn::visit::visit_item_fn(this, item);
             });
         });
@@ -259,17 +303,27 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
                 .collect();
             for arm in &expression.arms {
                 if is_catch_all(&arm.pat) && discards(&arm.body) {
-                    self.scan
-                        .discards
-                        .extend(events.iter().map(|event| Discard {
-                            event: event.clone(),
-                            function: self.function.clone(),
-                            line: arm.span().start().line,
-                        }));
+                    self.scan.discards.extend(events.iter().map(|event| Site {
+                        key: (event.clone(), self.function.clone()),
+                        line: arm.span().start().line,
+                    }));
                 }
             }
         }
         syn::visit::visit_expr_match(self, expression);
+    }
+}
+
+/// Finds a mutable container anywhere in a type, such as the `Mutex` in `LazyLock<Mutex<T>>`.
+struct Containers<'a> {
+    names: &'a BTreeMap<String, String>,
+    found: bool,
+}
+
+impl<'ast> Visit<'ast> for Containers<'_> {
+    fn visit_path_segment(&mut self, segment: &'ast syn::PathSegment) {
+        self.found |= self.names.contains_key(&segment.ident.to_string());
+        syn::visit::visit_path_segment(self, segment);
     }
 }
 
@@ -293,6 +347,34 @@ struct PatternPaths<'ast>(Vec<&'ast syn::Path>);
 impl<'ast> Visit<'ast> for PatternPaths<'ast> {
     fn visit_path(&mut self, path: &'ast syn::Path) {
         self.0.push(path);
+    }
+}
+
+/// Parses `thread_local!` declarations as statics; the last one may omit its semicolon.
+fn thread_locals(tokens: &TokenStream) -> Option<syn::File> {
+    let mut ended = tokens.clone();
+    ended.extend([TokenTree::from(Punct::new(';', Spacing::Alone))]);
+    syn::parse2(tokens.clone())
+        .or_else(|_| syn::parse2(ended))
+        .ok()
+}
+
+/// The reason of each `ignore` in an attribute, directly or through `cfg_attr`; empty when missing.
+fn ignore_reasons(meta: &syn::Meta) -> Vec<String> {
+    match meta {
+        syn::Meta::Path(path) if path.is_ident("ignore") => vec![String::new()],
+        syn::Meta::NameValue(pair) if pair.path.is_ident("ignore") => match &pair.value {
+            syn::Expr::Lit(syn::ExprLit {
+                lit: syn::Lit::Str(reason),
+                ..
+            }) => vec![reason.value()],
+            _ => vec![String::new()],
+        },
+        syn::Meta::List(list) if list.path.is_ident("cfg_attr") => list
+            .parse_args_with(Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
+            .map(|metas| metas.iter().skip(1).flat_map(ignore_reasons).collect())
+            .unwrap_or_default(),
+        _ => Vec::new(),
     }
 }
 
