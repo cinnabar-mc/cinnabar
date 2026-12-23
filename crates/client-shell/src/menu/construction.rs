@@ -212,6 +212,7 @@ impl MenuRuntime {
             shader_options: Default::default(),
             minecraft_import: std::sync::Arc::new(minecraft_import),
             minecraft_import_requests: Vec::new(),
+            performance_report_requested: false,
             replays: Default::default(),
             settings: initial.settings,
             settings_input: focus::SettingsInput::default(),

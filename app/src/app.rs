@@ -121,6 +121,7 @@ use {
 
 mod render_setup;
 mod replay_startup;
+pub(crate) use render_setup::RendererSelection;
 use render_setup::RendererSetup;
 
 const PHYSICS_REGISTRY_SHA256: &str =

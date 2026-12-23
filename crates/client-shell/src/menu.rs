@@ -220,6 +220,7 @@ pub struct MenuRuntime {
     shader_options: shader_options::ShaderOptions,
     minecraft_import: std::sync::Arc<launcher::minecraft_import::Snapshot>,
     minecraft_import_requests: Vec<launcher_host::minecraft_import::Request>,
+    performance_report_requested: bool,
     replays: replays::Replays,
     settings: launcher::menu::view::SettingsInteraction,
     settings_input: focus::SettingsInput,
