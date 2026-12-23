@@ -633,13 +633,11 @@ impl SemanticInputRouter {
             strengths[Action::LookRight as usize] - strengths[Action::LookLeft as usize],
             strengths[Action::LookDown as usize] - strengths[Action::LookUp as usize],
         ];
-        // Mouse look stays in device counts; the camera applies vanilla's sensitivity curve.
+        // Mouse look stays in device counts and stick look in deflection; the camera applies
+        // vanilla's sensitivity curve.
         let (sensitivity, invert_y) = match input_mode {
             InputMode::KeyboardMouse => (1.0, self.settings.invert_mouse_y),
-            InputMode::GamePad => (
-                self.settings.gamepad_look_sensitivity,
-                self.settings.invert_gamepad_y,
-            ),
+            InputMode::GamePad => (1.0, self.settings.invert_gamepad_y),
             InputMode::Touch => (self.settings.touch_look_sensitivity, false),
         };
         if invert_y {
