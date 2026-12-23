@@ -96,6 +96,7 @@ mod shulker;
 pub use server_animation::ServerAnimationCompiler;
 pub use shulker::{advance_shulker_peek, shulker_lid_opening};
 mod schedule;
+pub use schedule::MAX_HELPERS;
 mod skin;
 mod skin_layers;
 mod skin_preparation;

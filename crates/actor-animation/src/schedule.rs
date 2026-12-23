@@ -429,7 +429,7 @@ const RESUME_WARMUP_SHARE: usize = 4;
 /// Rigs each pool helper must have to itself to repay waking it.
 const RIGS_PER_HELPER: usize = 8;
 /// Helpers beside the calling thread; the world pool already holds most cores.
-const MAX_HELPERS: usize = 3;
+pub const MAX_HELPERS: usize = 3;
 
 /// Catalogs a helper holds past the caller's borrow.
 #[derive(Clone)]
