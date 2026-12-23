@@ -284,7 +284,7 @@ fn late_inventory_contents_prepare_newly_visible_controls_before_first_open() {
                 "bindings":[
                     {"binding_type":"collection", "binding_collection_name":"hotbar_items",
                         "binding_name":"#hover_text", "binding_name_override":"#caption"},
-                    {"binding_type":"view", "source_property_name":"(#caption = '200')",
+                    {"binding_type":"view", "source_property_name":"(#caption = '§f200§r§r§r')",
                         "target_property_name":"#visible"}
                 ],
                 "controls":fixed_labels()
@@ -306,6 +306,10 @@ fn late_inventory_contents_prepare_newly_visible_controls_before_first_open() {
     runtime.toggle_inventory(&mut player, None);
     let expected = draw(&mut cold, &runtime, &player, 100);
     let opened = draw(&mut warm, &runtime, &player, 100);
+    assert!(
+        !opened.vertices.is_empty(),
+        "the named cell shows its labels"
+    );
     assert_eq!(opened.vertices, expected.vertices);
     let rebuilt = warm.engine_inventory_rebuilt() - prepared;
     assert!(
