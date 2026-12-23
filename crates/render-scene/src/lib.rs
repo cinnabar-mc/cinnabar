@@ -109,7 +109,7 @@ pub use cloud_visibility::{CloudDistanceChunks, CloudVisibility};
 pub use dropped_item::{DroppedItemRepublish, DroppedItemScene};
 pub use enhanced::EnhancedRendering;
 pub use entity_shadow::EntityShadowScene;
-pub use far_terrain::{FarTerrainResidency, FarTerrainScene};
+pub use far_terrain::{FarTerrainCapacity, FarTerrainResidency, FarTerrainScene};
 pub use gpu_times::GpuFrameTimes;
 pub use hand_rig::HandRigScene;
 pub use lighting::{WorldFullbright, WorldLighting, WorldPointLight, WorldPointLightSource};

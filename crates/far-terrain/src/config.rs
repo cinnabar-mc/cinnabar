@@ -3,11 +3,20 @@
 /// Compressed column summaries kept in memory before the least recently used are dropped.
 pub const DEFAULT_MEMORY_BUDGET_BYTES: usize = 32 << 20;
 
-/// Disk cache cap for one server.
-pub const DEFAULT_SERVER_DISK_CAP_BYTES: u64 = 64 << 20;
+/// The farthest horizon far terrain is drawn to, in chunks.
+pub const MAX_HORIZON_CHUNKS: u32 = 255;
+
+/// Average size of one compressed column summary.
+pub const AVERAGE_SUMMARY_BYTES: u64 = 512;
+
+/// Disk cache cap for one server: every column of a square around the farthest horizon.
+pub const DEFAULT_SERVER_DISK_CAP_BYTES: u64 =
+    (2 * (MAX_HORIZON_CHUNKS as u64 + 1)).pow(2) * AVERAGE_SUMMARY_BYTES;
 
 /// Disk cache cap across every server.
 pub const DEFAULT_GLOBAL_DISK_CAP_BYTES: u64 = 512 << 20;
+
+const _: () = assert!(DEFAULT_SERVER_DISK_CAP_BYTES <= DEFAULT_GLOBAL_DISK_CAP_BYTES / 2);
 
 /// A region's waiting changes are written once this many columns wait.
 pub const REGION_FLUSH_COLUMNS: usize = 128;
@@ -51,6 +60,44 @@ pub const LEVEL_COUNT: u8 = 5;
 /// A tile splits into four finer ones while it is closer to the near-terrain edge than this
 /// many of its own widths.
 pub const LEVEL_SPLIT_DISTANCE: f32 = 1.0;
+
+/// One way of trading far-terrain detail for a smaller selection.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DetailStep {
+    /// Tiles split while closer than this many of their own widths to the finest area.
+    pub split_widths: f32,
+    /// Finest area as a share of [`crate::TileView::settled_blocks`]; `None` takes in every
+    /// column near terrain still draws, however far out.
+    pub finest_share: Option<f32>,
+    /// Share of the horizon past the loaded radius given up.
+    pub given_up: f32,
+}
+
+/// Keeps [`DETAIL_STEPS`] readable as a table, in field order.
+const fn step(split_widths: f32, finest_share: Option<f32>, given_up: f32) -> DetailStep {
+    DetailStep {
+        split_widths,
+        finest_share,
+        given_up,
+    }
+}
+
+/// How a selection over its budget steps down. Columns waiting to hand over to far terrain
+/// coarsen first, to the level they settle at anyway; then the ring past the near radius; then
+/// the ring's inner edge. The horizon comes in last.
+pub const DETAIL_STEPS: [DetailStep; 11] = [
+    step(LEVEL_SPLIT_DISTANCE, None, 0.0),
+    step(LEVEL_SPLIT_DISTANCE, Some(1.0), 0.0),
+    step(0.5, Some(1.0), 0.0),
+    step(0.25, Some(1.0), 0.0),
+    step(0.0, Some(1.0), 0.0),
+    step(0.25, Some(0.75), 0.0),
+    step(0.25, Some(0.5), 0.0),
+    step(0.0, Some(0.5), 0.25),
+    step(0.0, Some(0.5), 0.5),
+    step(0.0, Some(0.5), 0.75),
+    step(0.0, Some(0.5), 1.0),
+];
 
 /// Finest tiles are kept built this far either side of the near-terrain edge, so a column
 /// changing drawer already has its far tile.

@@ -20,23 +20,23 @@ type FarTerrainQuery = (
     &'static FarTerrainView,
 );
 
-/// One instanced draw per visible tile; no pass at all when nothing is visible.
+/// One instanced draw per visible tile, settled tiles first so their early depth hides what
+/// fades behind them; no pass at all when nothing is visible.
 pub(super) fn far_terrain(
     world: &World,
     query: bevy::render::renderer::ViewQuery<FarTerrainQuery>,
     mut context: RenderContext,
 ) -> bevy::ecs::error::Result {
     let (camera, target, scene, depth, offset, state) = query.into_inner();
-    let (Some((_, bind_group)), Some(pipeline), Some(lightmap)) = (
+    let pipelines = world.resource::<PipelineCache>();
+    let (Some((_, bind_group)), Some(steady), Some(lightmap)) = (
         state.bind_group.as_ref(),
-        world
-            .resource::<PipelineCache>()
-            .get_render_pipeline(state.pipeline),
+        pipelines.get_render_pipeline(state.steady.pipeline),
         world.get_resource::<crate::lighting::LightmapGpu>(),
     ) else {
         return Ok(());
     };
-    if state.visible.is_empty()
+    if state.is_empty()
         || world
             .get_resource::<render_scene::PanoramaScene>()
             .is_some_and(|panorama| !panorama.game_visible())
@@ -61,14 +61,23 @@ pub(super) fn far_terrain(
         };
         pass.set_camera_viewport(&viewport);
     }
-    pass.set_render_pipeline(pipeline);
-    pass.set_bind_group(0, bind_group, &[offset.offset]);
-    pass.set_bind_group(1, &lightmap.bind_group, &[]);
-    for draw in &state.visible {
-        pass.draw(
-            draw.quads.start * 6..draw.quads.end * 6,
-            draw.slot..draw.slot + 1,
-        );
+    let handoff = pipelines.get_render_pipeline(state.handoff.pipeline);
+    for (pipeline, draws) in [
+        (Some(steady), &state.steady.draws),
+        (handoff, &state.handoff.draws),
+    ] {
+        let Some(pipeline) = pipeline.filter(|_| !draws.is_empty()) else {
+            continue;
+        };
+        pass.set_render_pipeline(pipeline);
+        pass.set_bind_group(0, bind_group, &[offset.offset]);
+        pass.set_bind_group(1, &lightmap.bind_group, &[]);
+        for draw in draws {
+            pass.draw(
+                draw.quads.start * 6..draw.quads.end * 6,
+                draw.slot..draw.slot + 1,
+            );
+        }
     }
     Ok(())
 }

@@ -32,7 +32,10 @@ use far_terrain::{
     ColumnPos, NearMask, TileKey, TileMesh,
     config::{LEVEL_COUNT, TILE_CELLS},
 };
-use render_scene::{FarTerrainResidency, FarTerrainScene};
+use render_scene::{
+    FarTerrainCapacity, FarTerrainResidency, FarTerrainScene,
+    far_terrain::{QUAD_BYTES, TILE_LAYER_BYTES, TILE_RECORD_BYTES},
+};
 
 use super::SHADER;
 
@@ -46,13 +49,9 @@ mod upload;
 mod views;
 
 #[cfg(test)]
-use views::BindGroupKey;
+use views::{BindGroupKey, FarBatch};
 pub(super) use views::{FarTerrainView, prepare_far_terrain_views};
 
-const QUAD_BYTES: u64 = 8;
-const TILE_RECORD_BYTES: u64 = 16;
-/// One RGBA8 colour layer of a tile.
-const TILE_LAYER_BYTES: u64 = (TILE_CELLS * TILE_CELLS * 4) as u64;
 const MASK_HEADER_WORDS: usize = 4;
 const UPLOAD_TILES_PER_FRAME: usize = 8;
 const UPLOAD_BYTES_PER_FRAME: u64 = 1024 * 1024;
@@ -64,11 +63,14 @@ struct Resident {
     visible: bool,
     /// Ordered opacity and depth rank of each column, in `TileKey::columns` order.
     presentation: Vec<u8>,
+    /// Whether any column has a depth rank, which only the handoff pipeline applies.
+    ranked: bool,
 }
 
 /// One tile drawn this frame: its slot is the instance index the shader reads its record by.
 #[derive(Clone)]
 pub(super) struct FarDraw {
+    key: TileKey,
     pub(super) slot: u32,
     pub(super) quads: Range<u32>,
     pub(super) bounds: Aabb,
@@ -105,6 +107,8 @@ impl FarTerrainScratch {
 
 #[derive(Resource)]
 pub(crate) struct FarTerrainGpu {
+    /// The device tier's ceiling on slots and quads.
+    capacity: FarTerrainCapacity,
     quads: Buffer,
     quad_capacity: u32,
     ranges: super::ranges::QuadRanges,
@@ -179,6 +183,7 @@ impl FarTerrainGpu {
         );
         let (colours, colours_view) = colour_texture(device, 1);
         Self {
+            capacity: FarTerrainCapacity::default(),
             quads: storage_buffer(device, "far terrain quads", QUAD_BYTES),
             quad_capacity: 1,
             ranges: Default::default(),
@@ -262,8 +267,8 @@ impl FarTerrainGpu {
             .wanted
             .extend(tiles.iter().map(|mesh| mesh.key));
         if self.tile_goal != self.scratch.wanted {
-            // A retarget commits only already-proven transitions before changing their proofs.
-            self.finish_tile_handoffs();
+            // A retarget commits the proven transitions whose proofs it changes, and no others.
+            self.finish_retargeted_handoffs();
             self.tile_goal.clone_from(&self.scratch.wanted);
         }
         let mut stale = std::mem::take(&mut self.scratch.keys);
@@ -441,11 +446,12 @@ impl FarTerrainGpu {
         let mut ranges = std::mem::take(&mut self.scratch.ranges);
         ranges.clone_from(&self.ranges);
         let mut allocated = None;
+        let max_quads = self.ceiling(device).quads;
         for (index, key) in candidates.iter().enumerate() {
             ranges.release(self.resident[key].quads.clone());
             let quads = ranges.allocate(count);
             // Grow before retiring anything, so a failed growth leaves every resident drawn.
-            if quads.end > max_quads(device)
+            if quads.end > max_quads
                 || !self.grow_quads(device, queue, quads.end, self.quad_requirement(count))
             {
                 ranges.release(quads);
@@ -493,6 +499,26 @@ impl FarTerrainGpu {
         self.presentation_steps.clear();
     }
 
+    /// The tier's ceiling within what this device's bindings allow.
+    fn ceiling(&self, device: &RenderDevice) -> FarTerrainCapacity {
+        self.capacity.within(&device.limits())
+    }
+
+    /// Adopts a tier's ceiling. Storage already past a lower one is dropped and refilled
+    /// within it.
+    fn set_capacity(&mut self, device: &RenderDevice, capacity: FarTerrainCapacity) {
+        if self.capacity == capacity {
+            return;
+        }
+        self.capacity = capacity;
+        self.growth_blocked = false;
+        self.applied_tiles = None;
+        if self.slots > capacity.slots || self.quad_capacity > capacity.quads {
+            self.invalidate_publication();
+            self.release_storage(device);
+        }
+    }
+
     /// Returns grown storage to its initial size once nothing is resident, as when far
     /// terrain is turned off or a shader pack draws the world without it.
     fn release_storage(&mut self, device: &RenderDevice) {
@@ -534,7 +560,7 @@ impl FarTerrainGpu {
         handoff::write_colours(queue, &self.colours, mesh, slot, presentation);
     }
 
-    /// Takes a free layer and record slot, growing their resources within device limits.
+    /// Takes a free layer and record slot, growing their resources within the ceiling.
     fn allocate_slot(&mut self, device: &RenderDevice, queue: &RenderQueue) -> Option<u32> {
         if self.free_slots.is_empty() {
             self.grow_slots(device, queue, self.slots.saturating_add(1));
@@ -544,13 +570,7 @@ impl FarTerrainGpu {
 
     /// Copies existing layers and records before publishing larger replacements.
     fn grow_slots(&mut self, device: &RenderDevice, queue: &RenderQueue, required: u32) {
-        let limits = device.limits();
-        let limit = limits.max_texture_array_layers.min(
-            (limits
-                .max_storage_buffer_binding_size
-                .min(limits.max_buffer_size)
-                / TILE_RECORD_BYTES) as u32,
-        );
+        let limit = self.ceiling(device).slots;
         let slots = required.min(limit).max(1).next_power_of_two().min(limit);
         if slots <= self.slots || self.growth_blocked {
             return;
@@ -596,9 +616,8 @@ impl FarTerrainGpu {
         queue: &RenderQueue,
         count: u32,
     ) -> Option<Range<u32>> {
-        let max_quads = max_quads(device);
         let range = self.ranges.allocate(count);
-        if range.end > max_quads
+        if range.end > self.ceiling(device).quads
             || !self.grow_quads(device, queue, range.end, self.quad_requirement(count))
         {
             self.ranges.release(range);
@@ -625,11 +644,8 @@ impl FarTerrainGpu {
         required: u32,
         requirement: Requirement,
     ) -> bool {
-        let capacity = required
-            .min(max_quads(device))
-            .max(1)
-            .next_power_of_two()
-            .min(max_quads(device));
+        let limit = self.ceiling(device).quads;
+        let capacity = required.min(limit).max(1).next_power_of_two().min(limit);
         if capacity <= self.quad_capacity {
             return true;
         }
@@ -689,16 +705,6 @@ fn upload_order(keys: impl Iterator<Item = TileKey>) -> Vec<(usize, (u8, usize))
     let mut order = Vec::new();
     upload_order_into(keys, &mut order);
     order
-}
-
-/// Maximum number of packed quads that one storage binding can hold.
-fn max_quads(device: &RenderDevice) -> u32 {
-    let limits = device.limits();
-    (limits
-        .max_storage_buffer_binding_size
-        .min(limits.max_buffer_size)
-        / QUAD_BYTES)
-        .min(u64::from(u32::MAX)) as u32
 }
 
 /// Creates storage that can be migrated without replaying its CPU payload.
@@ -822,6 +828,7 @@ pub(crate) fn prepare_far_terrain(
         gpu.invalidate_publication();
         gpu.applied_world = Some(scene.residency.clone());
     }
+    gpu.set_capacity(&device, scene.capacity);
     // The extracted frame clock, shared with near admission, so both read one instant.
     let now = time.map(|time| time.elapsed());
     gpu.set_empty_coverage(

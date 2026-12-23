@@ -64,16 +64,30 @@ impl DeviceTier {
         }
     }
 
-    /// The most chunks of cached terrain this tier draws past what the server loaded.
+    /// Chunks of cached terrain this tier draws past what the server loaded.
     #[must_use]
-    pub const fn max_far_reach_chunks(self) -> u32 {
+    pub const fn far_reach_chunks(self) -> u32 {
         match self {
             Self::Low => 32,
             Self::Mid => 96,
             Self::High => 255,
         }
     }
+
+    /// The most GPU memory far-terrain tiles may take, including the old buffers kept alive
+    /// while grown ones are filled.
+    #[must_use]
+    pub const fn far_terrain_gpu_bytes(self) -> u64 {
+        match self {
+            Self::Low => 36 << 20,
+            Self::Mid => 144 << 20,
+            Self::High => 288 << 20,
+        }
+    }
 }
+
+/// The farthest horizon on any device, in chunks from the player.
+pub const MAX_FAR_HORIZON_CHUNKS: u32 = 255;
 
 /// The "Full-detail distance" setting's Auto value; other values are chunks.
 pub const FULL_DETAIL_AUTO: u32 = 0;
@@ -119,26 +133,41 @@ pub const fn full_detail_chunks(
     }
 }
 
-/// How far past the server's loaded radius cached terrain is drawn: out to the render
-/// distance, which is how far the player sees, within the device tier's budget.
+/// How far far terrain is drawn: the tier's reach past the radius the server loaded. The
+/// render distance, which is what the server is asked for, has no part in it.
 #[must_use]
-pub const fn far_reach_chunks(render_distance: u32, loaded_radius: u32, tier: DeviceTier) -> u32 {
-    let wanted = render_distance.saturating_sub(loaded_radius);
-    let cap = tier.max_far_reach_chunks();
-    if wanted < cap { wanted } else { cap }
+pub const fn far_horizon_chunks(loaded_radius: u32, tier: DeviceTier) -> u32 {
+    let wanted = loaded_radius.saturating_add(tier.far_reach_chunks());
+    if loaded_radius > MAX_FAR_HORIZON_CHUNKS {
+        loaded_radius
+    } else if wanted < MAX_FAR_HORIZON_CHUNKS {
+        wanted
+    } else {
+        MAX_FAR_HORIZON_CHUNKS
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Cached terrain fills only the gap between what the server sends and the render distance.
+    /// The horizon extends what the server loaded by the tier's reach, up to one maximum.
     #[test]
-    fn far_reach_fills_the_gap_to_the_render_distance_within_the_tier() {
-        assert_eq!(far_reach_chunks(64, 12, DeviceTier::High), 52);
-        assert_eq!(far_reach_chunks(12, 12, DeviceTier::High), 0);
-        assert_eq!(far_reach_chunks(8, 12, DeviceTier::High), 0);
-        assert_eq!(far_reach_chunks(255, 8, DeviceTier::Low), 32);
+    fn horizon_extends_the_loaded_radius_by_the_tier() {
+        assert_eq!(far_horizon_chunks(12, DeviceTier::Low), 44);
+        assert_eq!(far_horizon_chunks(12, DeviceTier::Mid), 108);
+        assert_eq!(
+            far_horizon_chunks(12, DeviceTier::High),
+            MAX_FAR_HORIZON_CHUNKS
+        );
+        assert_eq!(
+            far_horizon_chunks(MAX_FAR_HORIZON_CHUNKS, DeviceTier::Low),
+            MAX_FAR_HORIZON_CHUNKS
+        );
+        assert!(
+            far_horizon_chunks(300, DeviceTier::Low) >= 300,
+            "loaded columns past the maximum keep their far drawer"
+        );
         assert_eq!(
             DeviceTier::from_recommended_render_distance(10),
             DeviceTier::Low

@@ -1,11 +1,63 @@
 //! Far-terrain tiles and the near-column mask the far pass draws with.
 
-use bevy::prelude::Resource;
-use far_terrain::{COLUMN_SIDE, ColumnPos, NearMask, TileKey, TileMesh, config::LEVEL_COUNT};
+use bevy::{prelude::Resource, render::render_resource::WgpuLimits};
+use far_terrain::{
+    COLUMN_SIDE, ColumnPos, NearMask, TileKey, TileMesh,
+    config::{LEVEL_COUNT, TILE_CELLS},
+};
+use render_api::far_terrain::DeviceTier;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
 };
+
+/// GPU bytes of one packed quad.
+pub const QUAD_BYTES: u64 = 8;
+/// GPU bytes of one tile's record.
+pub const TILE_RECORD_BYTES: u64 = 16;
+/// GPU bytes of one tile's RGBA8 colour layer.
+pub const TILE_LAYER_BYTES: u64 = (TILE_CELLS * TILE_CELLS * 4) as u64;
+
+/// The most tiles and quads the far pass stores, whatever the scene asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FarTerrainCapacity {
+    pub slots: u32,
+    pub quads: u32,
+}
+
+impl FarTerrainCapacity {
+    /// Capacity whose storage stays within the tier's GPU budget. Slots and quads each stop
+    /// at a power of two within a quarter of it: every smaller buffer their doubling copied
+    /// from adds up to less than the last one, so all of them fit at once.
+    #[must_use]
+    pub const fn for_tier(tier: DeviceTier) -> Self {
+        let share = tier.far_terrain_gpu_bytes() / 4;
+        Self {
+            slots: 1 << (share / (TILE_RECORD_BYTES + TILE_LAYER_BYTES)).ilog2(),
+            quads: 1 << (share / QUAD_BYTES).ilog2(),
+        }
+    }
+
+    /// This capacity within what one device's bindings and texture arrays allow.
+    #[must_use]
+    pub fn within(self, limits: &WgpuLimits) -> Self {
+        let binding = limits
+            .max_storage_buffer_binding_size
+            .min(limits.max_buffer_size);
+        let fit = |capacity: u32, bytes: u64| u64::from(capacity).min(binding / bytes) as u32;
+        Self {
+            slots: fit(self.slots, TILE_RECORD_BYTES).min(limits.max_texture_array_layers),
+            quads: fit(self.quads, QUAD_BYTES),
+        }
+    }
+}
+
+impl Default for FarTerrainCapacity {
+    /// The middle tier, used until the device's own is known.
+    fn default() -> Self {
+        Self::for_tier(DeviceTier::Mid)
+    }
+}
 
 /// What the far pass draws; replaced whole when anything in it changes.
 #[derive(Resource, bevy::render::extract_resource::ExtractResource, Clone, Default)]
@@ -20,6 +72,8 @@ pub struct FarTerrainScene {
     pub residency: FarTerrainResidency,
     /// Requested near publications; render ownership determines the effective mask.
     pub target: Option<Arc<far_terrain::TerrainTarget>>,
+    /// Hard ceiling on the storage these tiles may take.
+    pub capacity: FarTerrainCapacity,
 }
 
 /// A world's drawable tile revisions; a new world starts with a separate acknowledgement.
@@ -82,5 +136,54 @@ impl FarTerrainResidency {
             .near
             .as_ref()
             .is_some_and(|near| !near.contains(&column))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Full storage and every buffer its growth copied from stay within the tier's budget.
+    #[test]
+    fn capacity_and_its_growth_copies_fit_the_tier_budget() {
+        for tier in [DeviceTier::Low, DeviceTier::Mid, DeviceTier::High] {
+            let capacity = FarTerrainCapacity::for_tier(tier);
+            let grown = |capacity: u32, bytes: u64| -> u64 {
+                std::iter::successors(Some(1_u32), |size| size.checked_mul(2))
+                    .take_while(|size| *size <= capacity)
+                    .map(|size| u64::from(size) * bytes)
+                    .sum()
+            };
+            let peak = grown(capacity.slots, TILE_RECORD_BYTES + TILE_LAYER_BYTES)
+                + grown(capacity.quads, QUAD_BYTES);
+            assert!(
+                peak <= tier.far_terrain_gpu_bytes(),
+                "{tier:?} takes {peak}"
+            );
+        }
+        assert_eq!(
+            FarTerrainCapacity::for_tier(DeviceTier::Low),
+            FarTerrainCapacity {
+                slots: 512,
+                quads: 1 << 20,
+            }
+        );
+    }
+
+    /// A device that offers fewer layers or smaller bindings lowers the tier's capacity.
+    #[test]
+    fn device_limits_lower_the_capacity() {
+        let limits = WgpuLimits {
+            max_texture_array_layers: 256,
+            max_storage_buffer_binding_size: 1024 * QUAD_BYTES,
+            ..Default::default()
+        };
+        assert_eq!(
+            FarTerrainCapacity::for_tier(DeviceTier::High).within(&limits),
+            FarTerrainCapacity {
+                slots: 256,
+                quads: 1024,
+            }
+        );
     }
 }

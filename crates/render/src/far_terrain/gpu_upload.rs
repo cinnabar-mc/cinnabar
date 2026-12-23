@@ -36,6 +36,7 @@ impl TileUpload<'_> {
                 quads: self.quads.take().expect("reserved quads"),
                 visible: false,
                 presentation,
+                ranked: false,
             },
         );
         Ok(())
