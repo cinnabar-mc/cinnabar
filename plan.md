@@ -1545,6 +1545,12 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   Command edit shortcuts from the modifiers held at the end of the frame and skip them for a frame in
   which Alt was held, so an Alt release followed by Ctrl+V within one frame types `v` instead of
   pasting; per-press ordering of modifier changes within a frame remains incomplete.
+  Server forms read the device last used as `$mouse`, `$touch`, `$game_pad` and
+  `#is_using_gamepad`. An open form resolves again when it changes, while the reference client
+  appears to choose the `$` variables only when it creates or reloads a screen. `$pocket_screen`
+  stays false because there is no UI profile option, gamepad presses still reach form button
+  mappings as keyboard input, and the retail comparison is unverified. The gameplay router can
+  still report a connected but idle gamepad while a screen is open.
   stable retained resources and correct supported DPI/aspect behavior. Tiled images
   retain full coverage with bounded repeat geometry across cropped regions and sliced
   borders; large collection admission and hardware frame-work acceptance remain incomplete.

@@ -16,6 +16,7 @@ use crate::{
     text_metrics::TextMetrics,
 };
 
+mod input_mode;
 mod pack_replacement;
 mod placement;
 mod static_scroll;

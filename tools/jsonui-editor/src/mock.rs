@@ -165,7 +165,7 @@ impl MockData {
             (Some(form), _) => {
                 let model = form.model();
                 context = json_ui::form_context(&model, &context);
-                let mut data = json_ui::form_data_source(&model);
+                let mut data = json_ui::form_data_source(&model, &context);
                 if let Some(id) = json_ui::form_factory_id(&model) {
                     data.set_factory_id(id);
                 }

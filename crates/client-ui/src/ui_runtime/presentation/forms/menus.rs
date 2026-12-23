@@ -540,7 +540,7 @@ impl UiPresentationRuntime {
             button2: popup.button2,
         });
         let context = json_ui::form_context(&model, &menu_screens::retail_context());
-        let mut data = json_ui::form_data_source(&model);
+        let mut data = json_ui::form_data_source(&model, &context);
         let reference = if dialog
             == Some(launcher::menu::MenuDialog::SettingsSupport(
                 launcher::menu::settings_support::SupportDialog::Help,

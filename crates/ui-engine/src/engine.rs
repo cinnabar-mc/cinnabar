@@ -86,7 +86,9 @@ pub struct FormEngine {
     pub server_ui: bool,
     /// The last form's bound tree and laid-out output, reused while unchanged.
     pub cache: Option<FormCache>,
-    /// What form binds resolved from `catalog`, reused by the next.
+    /// What forms resolve in: the registry's context for the device the player is using.
+    form_context: Context,
+    /// What form binds resolved from `catalog` in `form_context`, reused by the next.
     form_templates: json_ui::FormTemplates,
     /// Base form bind and layout passes, excluding sampled geometry refreshes.
     pub passes: [usize; 2],
@@ -196,6 +198,7 @@ impl FormEngine {
             server_sheet_pages: Vec::new(),
             server_ui: false,
             cache: None,
+            form_context: registry.context().clone(),
             form_templates: json_ui::FormTemplates::default(),
             passes: [0; 2],
             animator: std::sync::Mutex::default(),

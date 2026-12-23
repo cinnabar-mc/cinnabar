@@ -3,8 +3,8 @@
 use std::sync::{Arc, Mutex};
 
 use json_ui::{
-    BoundTree, FormModel, FormRender, GeometryLayout, LaidTree, LayoutEnv, ViewState,
-    bind_form_over,
+    BoundTree, FormModel, FormRender, FormTemplates, GeometryLayout, InputMode, LaidTree,
+    LayoutEnv, ViewState, bind_form_over,
 };
 
 use super::{
@@ -120,6 +120,17 @@ impl FormEngine {
         (drawn, missing)
     }
 
+    /// Binds forms for the device the player is using. Packs gate controls on it, so a changed
+    /// mode resolves the form again; an unchanged one keeps its tree and layout.
+    pub fn set_form_input_mode(&mut self, mode: InputMode) {
+        if self.form_context.input_mode() == mode {
+            return;
+        }
+        self.form_context = std::mem::take(&mut self.form_context).with_input_mode(mode);
+        self.form_templates = FormTemplates::default();
+        self.cache = None;
+    }
+
     /// Renders `model` with supported layout animations; returns none without its template.
     pub fn render(
         &mut self,
@@ -142,7 +153,7 @@ impl FormEngine {
                 tree: bind_form_over(
                     model,
                     &self.catalog,
-                    self.registry.context(),
+                    &self.form_context,
                     components,
                     &mut self.form_templates,
                 )
