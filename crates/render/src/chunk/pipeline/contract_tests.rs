@@ -439,3 +439,326 @@ fn tint_cache_key_selects_the_cached_cube_program_only_when_bound() {
         "a descriptor built without the cache has no cached program to select"
     );
 }
+
+/// The mask of a `value & MASK != 0` condition.
+fn tested_bits(
+    module: &naga::Module,
+    function: &naga::Function,
+    condition: naga::Handle<naga::Expression>,
+) -> Option<u32> {
+    use naga::{BinaryOperator, Expression, Literal};
+    let literal = |expression: naga::Handle<Expression>| match function.expressions[expression] {
+        Expression::Literal(Literal::U32(value)) => Some(value),
+        Expression::Constant(constant) => {
+            match module.global_expressions[module.constants[constant].init] {
+                Expression::Literal(Literal::U32(value)) => Some(value),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    let Expression::Binary {
+        op: BinaryOperator::NotEqual,
+        left,
+        right,
+    } = function.expressions[condition]
+    else {
+        return None;
+    };
+    let Expression::Binary {
+        op: BinaryOperator::And,
+        right: mask,
+        ..
+    } = function.expressions[left]
+    else {
+        return None;
+    };
+    literal(mask).filter(|_| literal(right) == Some(0))
+}
+
+/// Whether `expression` asks for the size of a texture array, as every atlas page is.
+fn queries_page_size(
+    module: &naga::Module,
+    function: &naga::Function,
+    expression: naga::Handle<naga::Expression>,
+) -> bool {
+    let naga::Expression::ImageQuery {
+        image,
+        query: naga::ImageQuery::Size { .. },
+    } = function.expressions[expression]
+    else {
+        return false;
+    };
+    let ty = match function.expressions[image] {
+        naga::Expression::FunctionArgument(index) => function.arguments[index as usize].ty,
+        naga::Expression::GlobalVariable(global) => module.global_variables[global].ty,
+        ref other => panic!("unsupported image operand {other:?}"),
+    };
+    matches!(
+        module.types[ty].inner,
+        naga::TypeInner::Image { arrayed: true, .. }
+    )
+}
+
+/// Collects the bit test guarding each page-size query that `block` or its callees run;
+/// `None` marks a query no bit test guards.
+fn page_size_query_guards(
+    module: &naga::Module,
+    function: &naga::Function,
+    block: &naga::Block,
+    guard: Option<u32>,
+    guards: &mut Vec<Option<u32>>,
+) {
+    for statement in block.iter() {
+        match statement {
+            naga::Statement::Emit(range) => {
+                for expression in range.clone() {
+                    if queries_page_size(module, function, expression) {
+                        guards.push(guard);
+                    }
+                }
+            }
+            naga::Statement::Block(inner) => {
+                page_size_query_guards(module, function, inner, guard, guards);
+            }
+            naga::Statement::If {
+                condition,
+                accept,
+                reject,
+            } => {
+                let accepted = tested_bits(module, function, *condition).or(guard);
+                page_size_query_guards(module, function, accept, accepted, guards);
+                page_size_query_guards(module, function, reject, guard, guards);
+            }
+            naga::Statement::Switch { cases, .. } => {
+                for case in cases {
+                    page_size_query_guards(module, function, &case.body, guard, guards);
+                }
+            }
+            naga::Statement::Loop {
+                body, continuing, ..
+            } => {
+                page_size_query_guards(module, function, body, guard, guards);
+                page_size_query_guards(module, function, continuing, guard, guards);
+            }
+            naga::Statement::Call { function, .. } => {
+                let callee = &module.functions[*function];
+                page_size_query_guards(module, callee, &callee.body, guard, guards);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Every cube fragment samples, so textures that fill their page must not pay for a size query.
+#[test]
+fn cube_fragments_query_texture_sizes_only_for_rescaled_references() {
+    use crate::material_shader::gpu_grid_texture_ref;
+    let page_size = assets::TILE_SIZE;
+    for definitions in [
+        &[][..],
+        &["PACKED_TERRAIN"][..],
+        &["TERRAIN_UNITS"][..],
+        &["ENHANCED"][..],
+        &["ENHANCED_SHADOW"][..],
+    ] {
+        let source = crate::shader_source::composed(include_str!("../../chunk.wesl"), definitions);
+        let module = naga::front::wgsl::parse_str(&source).unwrap();
+        for entry in &module.entry_points {
+            if entry.stage != naga::ShaderStage::Fragment {
+                continue;
+            }
+            let label = format!("{definitions:?} {}", entry.name);
+            let mut guards = Vec::new();
+            page_size_query_guards(
+                &module,
+                &entry.function,
+                &entry.function.body,
+                None,
+                &mut guards,
+            );
+            assert!(!guards.is_empty(), "{label} still rescales pack textures");
+            for guard in guards {
+                let mask = guard.unwrap_or_else(|| panic!("{label} always queries a size"));
+                for page in 0..assets::MAX_TEXTURE_PAGES as u32 {
+                    for layer in [0, assets::TEXTURE_LAYER_MASK] {
+                        let reference = assets::TextureRef::new(page, layer).unwrap();
+                        let encode =
+                            |size, grid| gpu_grid_texture_ref(reference, size, page_size, grid);
+                        assert_eq!(encode([page_size; 2], 0) & mask, 0, "{label}");
+                        for rescaled in [
+                            encode([1, page_size], 0),
+                            encode([page_size, assets::MAX_TILE_SIZE], 0),
+                            encode([page_size; 2], 1),
+                            encode([page_size; 2], assets::TERRAIN_QUAD_SHIFT_MASK as u8),
+                        ] {
+                            assert_ne!(rescaled & mask, 0, "{label} {rescaled:#x}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Renders every page through the cube sampler and coverage helper, repeating and minifying.
+fn cube_reference_pixels(
+    gpu: &crate::gpu_snapshot::Gpu,
+    atlas: &wgpu::TextureView,
+    enhanced: bool,
+    references: &[u32],
+) -> Vec<u8> {
+    use crate::material_shader::{
+        NATIVE_LEAF_SAMPLER_BINDING, NATIVE_LEAF_TEXTURE_BINDINGS, SAMPLED_TEXTURE_BINDINGS,
+    };
+    let (definitions, textures): (&[&str], _) = if enhanced {
+        (
+            &[crate::alpha_coverage::SHADER_DEF, "ENHANCED"],
+            SAMPLED_TEXTURE_BINDINGS,
+        )
+    } else {
+        (
+            &[crate::alpha_coverage::SHADER_DEF],
+            NATIVE_LEAF_TEXTURE_BINDINGS,
+        )
+    };
+    let sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
+        address_mode_u: wgpu::AddressMode::Repeat,
+        address_mode_v: wgpu::AddressMode::Repeat,
+        ..crate::material_shader::native_leaf_sampler_descriptor()
+    });
+    let mut bindings: Vec<_> = textures
+        .into_iter()
+        .map(|binding| wgpu::BindGroupEntry {
+            binding,
+            resource: wgpu::BindingResource::TextureView(atlas),
+        })
+        .collect();
+    for binding in std::iter::once(6).chain((!enhanced).then_some(NATIVE_LEAF_SAMPLER_BINDING)) {
+        bindings.push(wgpu::BindGroupEntry {
+            binding,
+            resource: wgpu::BindingResource::Sampler(&sampler),
+        });
+    }
+    let source = format!(
+        r#"{}
+@vertex fn reference_vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {{
+    let uv = vec2(f32((index << 1u) & 2u), f32(index & 2u));
+    return vec4(uv * 2.0 - vec2(1.0), 0.5, 1.0);
+}}
+@fragment fn reference_fragment(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {{
+    let references = array({});
+    let reference = references[(u32(position.x) / 32u) % {}u];
+    // Three repeats per cell keep pixel centres off texel edges.
+    let uv = fract(position.xy / 32.0) * 3.0 - vec2(0.5);
+    let gradient = f32(u32(position.y) / 64u) * 0.25;
+    let dx = vec2(gradient, 0.0);
+    let dy = vec2(0.0, gradient);
+    let sampled = sample_material_texture_ref(reference, uv, dx, dy, 0u);
+    let cutout = cube_alpha_footprint(reference, uv, dx, dy, sampled, 0u);
+    return vec4(sampled.rg, cutout.coverage, 1.0);
+}}
+"#,
+        crate::shader_source::standalone(include_str!("../../chunk.wesl"), definitions),
+        references
+            .iter()
+            .map(|reference| format!("{reference}u"))
+            .collect::<Vec<_>>()
+            .join(", "),
+        references.len(),
+    );
+    gpu.render(
+        &source,
+        "reference_vertex",
+        &[crate::gpu_snapshot::Draw {
+            fragment: "reference_fragment",
+            vertices: 0..3,
+            bindings: &bindings,
+            blend: None,
+            write_depth: true,
+        }],
+    )
+}
+
+/// Skipping the size query must address the texels and mips that rescaling by one does.
+#[test]
+fn page_filling_cube_textures_sample_like_explicitly_sized_ones() {
+    use crate::material_shader::gpu_grid_texture_ref;
+    use wgpu::util::DeviceExt;
+    let Some(gpu) = crate::gpu_snapshot::Gpu::for_fixture("page-filling cube textures") else {
+        return;
+    };
+    let side = assets::TILE_SIZE;
+    let base: Vec<_> = (0..side * side)
+        .flat_map(|pixel| {
+            let (x, y) = (pixel % side, pixel / side);
+            let alpha = if (x / 3 + y / 3).is_multiple_of(2) {
+                255
+            } else {
+                0
+            };
+            [(x * 16) as u8, (y * 16) as u8, 0, alpha]
+        })
+        .collect();
+    let texels: Vec<_> = assets::build_legacy_terrain_mip_chain(&base, side)
+        .unwrap()
+        .iter()
+        .flat_map(|mip| mip.rgba8.to_vec())
+        .collect();
+    let atlas = gpu
+        .device
+        .create_texture_with_data(
+            &gpu.queue,
+            &wgpu::TextureDescriptor {
+                label: Some("page-filling texture"),
+                size: wgpu::Extent3d {
+                    width: side,
+                    height: side,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: assets::MIP_COUNT,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            &texels,
+        )
+        .create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+    // A page size of zero makes the encoder spell out dimensions that equal the page's.
+    let references = |page_size| -> Vec<_> {
+        (0..assets::MAX_TEXTURE_PAGES as u32)
+            .map(|page| {
+                let reference = assets::TextureRef::new(page, 0).unwrap();
+                gpu_grid_texture_ref(reference, [side; 2], page_size, 0)
+            })
+            .collect()
+    };
+    let (filling, sized) = (references(side), references(0));
+    assert!(
+        filling
+            .iter()
+            .zip(&sized)
+            .all(|(left, right)| left != right)
+    );
+    for enhanced in [false, true] {
+        let actual = cube_reference_pixels(&gpu, &atlas, enhanced, &filling);
+        let expected = cube_reference_pixels(&gpu, &atlas, enhanced, &sized);
+        let pixels = actual.as_chunks::<4>().0;
+        assert!(
+            pixels.iter().any(|pixel| pixel != &pixels[0]),
+            "the fixture draws a varied texture"
+        );
+        for (index, (actual, expected)) in actual.iter().zip(&expected).enumerate() {
+            assert!(
+                actual.abs_diff(*expected) <= 1,
+                "Enhanced={enhanced} byte {index}: {actual} instead of {expected}"
+            );
+        }
+    }
+}
