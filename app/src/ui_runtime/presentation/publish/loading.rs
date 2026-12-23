@@ -120,6 +120,7 @@ pub(super) fn prepare_loading(
                     false
                 }
             } || !observation.pipelines_ready
+                || !runtime.entry_glyphs_ready()
                 || client_world.dimension_transfer.waiting_for_switch()
                 || (client_world.dimension_transfer.active() && !local_terrain_ready),
         },

@@ -1,9 +1,9 @@
 //! Session bitmap fonts: Unicode sheets and Bedrock's mapped `default8.png` cells.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     io::Cursor,
-    rc::Rc,
+    ops::RangeInclusive,
     sync::Arc,
 };
 
@@ -12,7 +12,7 @@ use assets::{CellGlyph, GlyphSheet, SHEET_GRID, extract_cells, texel_size_64};
 use image::{ImageFormat, ImageReader, Limits};
 use resource_pack::LayeredPackView;
 
-use client_ui::ui_runtime::presentation::SessionGlyphSheets;
+use client_ui::ui_runtime::presentation::{GlyphPublication, SessionGlyphSheets};
 
 mod mapping;
 mod metadata;
@@ -20,6 +20,8 @@ mod metadata;
 const MAX_SHEET_SOURCE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_SHEET_SIDE: u32 = 4096;
 const MAX_CELLS: usize = 65_536;
+/// Where packs keep fonts, at the root and under each language's `texts/<lang>/`.
+const FONT_DIRECTORY: &str = "font/";
 /// The Unicode pages of vanilla's default font, which include its built-in emoticon page.
 const DEFAULT_UNICODE_PREFIX: &str = "font/glyph_";
 
@@ -41,9 +43,11 @@ enum SheetKind {
 
 /// Crops the stack's sheets, decoding each once however many faces name it. Only the cropped
 /// cells are kept, never a whole decoded sheet.
-struct SheetCells<'a> {
-    view: &'a LayeredPackView,
-    cropped: HashMap<(String, SheetKind), Option<Rc<[CellGlyph]>>>,
+struct SheetCells {
+    view: LayeredPackView,
+    /// The language whose sheets win, fixed when the compile starts.
+    language: String,
+    cropped: HashMap<(String, SheetKind), Option<Arc<[CellGlyph]>>>,
     /// Pixel bytes `cropped` may still retain; sheets beyond it decode again on reuse.
     budget: usize,
     /// Cropped pixel bytes one bitmap face may draw.
@@ -52,10 +56,11 @@ struct SheetCells<'a> {
     truncated: usize,
 }
 
-impl<'a> SheetCells<'a> {
-    fn new(view: &'a LayeredPackView) -> Self {
+impl SheetCells {
+    fn new(view: LayeredPackView, language: String) -> Self {
         Self {
             view,
+            language,
             cropped: HashMap::new(),
             budget: assets::MAX_FONT_SOURCE_BYTES as usize,
             face_limit: assets::MAX_FONT_SOURCE_BYTES as usize,
@@ -64,16 +69,17 @@ impl<'a> SheetCells<'a> {
     }
 
     /// The cells of the winning valid sheet at `name`, or `None` when no layer has one.
-    fn get(&mut self, name: String, kind: SheetKind) -> Option<Rc<[CellGlyph]>> {
+    fn get(&mut self, name: String, kind: SheetKind) -> Option<Arc<[CellGlyph]>> {
         let key = (name, kind);
         if let Some(known) = self.cropped.get(&key) {
             return known.clone();
         }
-        let cells: Option<Rc<[CellGlyph]>> = match kind {
-            SheetKind::Default8 => {
-                read_named_sheet(self.view, 0, &key.0).map(|sheet| default_cells(&sheet).into())
-            }
-            SheetKind::Unicode(high_byte) => read_named_sheet(self.view, high_byte, &key.0)
+        let cells: Option<Arc<[CellGlyph]>> = match kind {
+            SheetKind::Default8 => self
+                .read(0, &key.0)
+                .map(|sheet| default_cells(&sheet).into()),
+            SheetKind::Unicode(high_byte) => self
+                .read(high_byte, &key.0)
                 .map(|sheet| extract_cells(&sheet).into()),
         };
         let bytes: usize = cells
@@ -87,44 +93,314 @@ impl<'a> SheetCells<'a> {
         }
         cells
     }
-}
 
-/// Packs every glyph sheet present in the stack, with the built-in emoticon page where no pack
-/// replaces it, or `None` when the stack has no sheets.
-pub(crate) fn compile_session_glyphs(view: &LayeredPackView) -> Option<Arc<SessionGlyphSheets>> {
-    let Faces { cells, named } = compile_faces(view)?;
-    Some(Arc::new(SessionGlyphSheets::with_named(cells, named)))
-}
-
-/// Crops the stack's sheets into the cells of each face.
-fn compile_faces(view: &LayeredPackView) -> Option<Faces> {
-    let sheets = &mut SheetCells::new(view);
-    let cells = bitmap(sheets, Some("font/default8"), Some(DEFAULT_UNICODE_PREFIX));
-    let mut named = BTreeMap::new();
-    named.insert("rune".into(), bitmap(sheets, Some("font/ascii_sga"), None));
-    named.insert(
-        "unicode".into(),
-        bitmap(sheets, None, Some(DEFAULT_UNICODE_PREFIX)),
-    );
-    metadata::apply(sheets, &cells, &mut named);
-    if sheets.truncated > 0 {
-        bevy::log::warn!(
-            fonts = sheets.truncated,
-            limit_bytes = sheets.face_limit,
-            "server fonts lost glyphs past the per-font pixel limit"
-        );
+    /// A malformed optional sheet falls through to the next valid layer.
+    fn read(&self, high_byte: u8, name: &str) -> Option<GlyphSheet> {
+        let localized = localized(&self.language, name);
+        [localized.as_str(), name].into_iter().find_map(|path| {
+            self.view
+                .read_layers_capped(path, MAX_SHEET_SOURCE_BYTES)
+                .rev()
+                .find_map(|bytes| decode_sheet(high_byte, &bytes))
+        })
     }
-    let builtin = builtin_emoticon_cells();
-    let cells = match named.remove("default") {
-        Some(resolved) => with_missing_emoticons(resolved, &cells, &builtin),
-        None => cells,
+}
+
+/// The copy of font file `path` that `language` prefers.
+fn localized(language: &str, path: &str) -> String {
+    format!("texts/{language}/{path}")
+}
+
+/// Starts packing every glyph sheet present in the stack, with the built-in emoticon page where
+/// no pack replaces it, and returns the pending set at once. `None` when no layer ships fonts.
+pub(crate) fn compile_session_glyphs(view: &LayeredPackView) -> Option<Arc<SessionGlyphSheets>> {
+    let faces = FaceCompile::plan(view)?;
+    let (sheets, publication) = SessionGlyphSheets::pending();
+    let mut job = GlyphJob {
+        faces,
+        publication: Some(publication),
     };
-    // Without any pack sheet the UI draws the built-in emoticon page by itself.
-    cells
-        .iter()
-        .chain(named.values().flatten())
-        .any(|cell| !builtin.contains(cell))
-        .then_some(Faces { cells, named })
+    // A thread of its own: a rayon job queued here could be stolen by the join's own waits.
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        #[cfg(test)]
+        let stack = view.stack().fingerprint().clone();
+        let spawned = std::thread::Builder::new()
+            .name("server-glyphs".into())
+            .spawn(move || {
+                #[cfg(test)]
+                gate::wait(&stack);
+                let _zone = bevy::log::info_span!("pack.glyphs.decode").entered();
+                while !job.step() {}
+            });
+        if let Err(error) = spawned {
+            bevy::log::warn!(%error, "server glyph decode could not start");
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    crate::browser::jobs::glyphs(move || job.step());
+    Some(sheets)
+}
+
+/// The detached decode of one pending set.
+struct GlyphJob {
+    faces: FaceCompile,
+    /// Taken when the set is published; dropping the job before then publishes the built-in set.
+    publication: Option<GlyphPublication>,
+}
+
+impl GlyphJob {
+    /// Decodes at most one sheet or outline font; true once published or no longer wanted.
+    fn step(&mut self) -> bool {
+        if self
+            .publication
+            .as_ref()
+            .is_none_or(GlyphPublication::abandoned)
+        {
+            return true;
+        }
+        if !self.faces.step() {
+            return false;
+        }
+        if let Some(publication) = self.publication.take() {
+            match self.faces.finish() {
+                Some(Faces { cells, named }) => publication.publish(cells, named),
+                None => publication.publish_builtin(),
+            }
+        }
+        true
+    }
+}
+
+/// Where a compiled face goes.
+enum FaceName {
+    Default,
+    BuiltIn(&'static str),
+    /// Declared by the pack's font metadata, within its shared pixel budget.
+    Declared(String),
+}
+
+/// The files a face draws from.
+enum FaceSource {
+    Bitmap(BitmapFace),
+    Outline { path: String, size: f32 },
+}
+
+/// Crops a stack's sheets into the cells of each face, one sheet or outline font per step.
+struct FaceCompile {
+    sheets: SheetCells,
+    metadata: Option<serde_json::Value>,
+    /// Faces still to build, in the order their pixels are charged.
+    faces: VecDeque<(FaceName, FaceSource)>,
+    built: Faces,
+    /// Pixel bytes that declared fonts and aliases may still store.
+    declared_budget: usize,
+}
+
+impl FaceCompile {
+    /// Plans every face of the active language and records on `view` each file they may read, as
+    /// the reads themselves happen after the compile returns. `None` when no layer ships fonts.
+    fn plan(view: &LayeredPackView) -> Option<Self> {
+        let language = pack_runtime::pack_language::active_language_code();
+        let directories = [
+            FONT_DIRECTORY.to_owned(),
+            localized(&language, FONT_DIRECTORY),
+        ];
+        for directory in &directories {
+            view.track_contents(directory);
+        }
+        let packs = view.stack().packs();
+        if !packs.iter().any(|pack| {
+            directories
+                .iter()
+                .any(|directory| !pack.files_under_any_case(directory).is_empty())
+        }) {
+            return None;
+        }
+        let reads = LayeredPackView::new(view.shared_stack());
+        let metadata = metadata::read(&reads);
+        let mut faces = VecDeque::from([
+            (
+                FaceName::Default,
+                FaceSource::bitmap(Some("font/default8"), Some(DEFAULT_UNICODE_PREFIX)),
+            ),
+            (
+                FaceName::BuiltIn("rune"),
+                FaceSource::bitmap(Some("font/ascii_sga"), None),
+            ),
+            (
+                FaceName::BuiltIn("unicode"),
+                FaceSource::bitmap(None, Some(DEFAULT_UNICODE_PREFIX)),
+            ),
+        ]);
+        faces.extend(metadata.iter().flat_map(metadata::declared_faces));
+        for path in faces.iter().flat_map(|(_, source)| source.paths()) {
+            if !path.starts_with(FONT_DIRECTORY) {
+                view.track_contents(path);
+                view.track_contents(&localized(&language, path));
+            }
+        }
+        Some(Self {
+            sheets: SheetCells::new(reads, language),
+            metadata,
+            faces,
+            built: Faces::default(),
+            declared_budget: assets::MAX_FONT_SOURCE_BYTES as usize,
+        })
+    }
+
+    /// Reads at most one sheet or outline font; true once every face is built.
+    fn step(&mut self) -> bool {
+        let Some((_, source)) = self.faces.front_mut() else {
+            return true;
+        };
+        let cells = match source {
+            FaceSource::Bitmap(face) => {
+                if !face.step(&mut self.sheets) {
+                    return false;
+                }
+                std::mem::take(&mut face.cells)
+            }
+            FaceSource::Outline { path, size } => {
+                metadata::outline(&self.sheets.view, path, *size).unwrap_or_default()
+            }
+        };
+        let named = &mut self.built.named;
+        match self.faces.pop_front() {
+            Some((FaceName::Default, _)) => self.built.cells = cells,
+            Some((FaceName::BuiltIn(name), _)) => {
+                named.insert(name.into(), cells);
+            }
+            Some((FaceName::Declared(name), _)) => {
+                if metadata::admit(&cells, &mut self.declared_budget) {
+                    named.insert(name, cells);
+                }
+            }
+            None => {}
+        }
+        false
+    }
+
+    /// Resolves aliases over the built faces; `None` when the packs drew nothing of their own.
+    fn finish(&mut self) -> Option<Faces> {
+        let Faces { cells, mut named } = std::mem::take(&mut self.built);
+        if let Some(root) = &self.metadata {
+            metadata::apply_aliases(
+                root,
+                &self.sheets.language,
+                &cells,
+                &mut named,
+                &mut self.declared_budget,
+            );
+        }
+        if self.sheets.truncated > 0 {
+            bevy::log::warn!(
+                fonts = self.sheets.truncated,
+                limit_bytes = self.sheets.face_limit,
+                "server fonts lost glyphs past the per-font pixel limit"
+            );
+        }
+        let builtin = builtin_emoticon_cells();
+        let cells = match named.remove("default") {
+            Some(resolved) => with_missing_emoticons(resolved, &cells, &builtin),
+            None => cells,
+        };
+        // Without any pack sheet the UI draws the built-in emoticon page by itself.
+        cells
+            .iter()
+            .chain(named.values().flatten())
+            .any(|cell| !builtin.contains(cell))
+            .then_some(Faces { cells, named })
+    }
+}
+
+impl FaceSource {
+    /// A bitmap face over a `default8` mapped sheet and the Unicode pages under a prefix.
+    fn bitmap(ascii: Option<&str>, unicode: Option<&str>) -> Self {
+        Self::Bitmap(BitmapFace::new(ascii, unicode))
+    }
+
+    /// The files, or prefixes of files, this face may read before localization.
+    fn paths(&self) -> impl Iterator<Item = &str> {
+        let paths = match self {
+            Self::Bitmap(face) => [face.ascii.as_deref(), face.unicode.as_deref()],
+            Self::Outline { path, .. } => [Some(path.as_str()), None],
+        };
+        paths.into_iter().flatten()
+    }
+}
+
+/// A named bitmap font part way through its `default8` mapping and Unicode pages.
+struct BitmapFace {
+    /// The mapped sheet, until it is read.
+    ascii: Option<String>,
+    unicode: Option<String>,
+    /// Unicode pages not looked up yet.
+    pages: RangeInclusive<u8>,
+    cells: Vec<CellGlyph>,
+    /// Characters the mapped sheet draws, which the Unicode pages leave alone.
+    mapped: HashSet<char>,
+    /// Pixel bytes of `cells`.
+    bytes: usize,
+}
+
+impl BitmapFace {
+    fn new(ascii: Option<&str>, unicode: Option<&str>) -> Self {
+        Self {
+            ascii: ascii.map(|path| format!("{}.png", path.trim_end_matches(".png"))),
+            unicode: unicode.map(str::to_owned),
+            pages: 0..=u8::MAX,
+            cells: Vec::new(),
+            mapped: HashSet::new(),
+            bytes: 0,
+        }
+    }
+
+    /// Adds the next sheet any layer has; true once the face is complete.
+    fn step(&mut self, sheets: &mut SheetCells) -> bool {
+        if let Some(name) = self.ascii.take() {
+            if let Some(cells) = sheets.get(name, SheetKind::Default8) {
+                self.cells = cells.to_vec();
+                self.mapped = cells.iter().map(|cell| cell.codepoint).collect();
+                self.bytes = cells.iter().map(|cell| cell.rgba8.len()).sum();
+            }
+            return self.unicode.is_none();
+        }
+        let Some(prefix) = &self.unicode else {
+            return true;
+        };
+        for high_byte in self.pages.by_ref() {
+            let sheet = [
+                format!("{prefix}{high_byte:02X}.png"),
+                format!("{prefix}{high_byte:02x}.png"),
+            ]
+            .into_iter()
+            .find_map(|name| sheets.get(name, SheetKind::Unicode(high_byte)));
+            // Vanilla draws its emoticons from a built-in page that packs may replace.
+            let page = sheet.or_else(|| {
+                (high_byte == BUILTIN_EMOTICON_PAGE && prefix == DEFAULT_UNICODE_PREFIX)
+                    .then(|| builtin_emoticon_cells().into())
+            });
+            let Some(page) = page else { continue };
+            for cell in page.iter() {
+                if self.mapped.contains(&cell.codepoint) {
+                    continue;
+                }
+                let mut cell = cell.clone();
+                if cell.codepoint == ' ' {
+                    blank_space(&mut cell);
+                }
+                self.bytes += cell.rgba8.len();
+                if self.cells.len() >= MAX_CELLS || self.bytes > sheets.face_limit {
+                    sheets.truncated += 1;
+                    return true;
+                }
+                self.cells.push(cell);
+            }
+            return false;
+        }
+        true
+    }
 }
 
 /// `resolved`, a default face that font metadata declared, plus the emoticon code points it
@@ -135,8 +411,7 @@ fn with_missing_emoticons(
     bitmap: &[CellGlyph],
     builtin: &[CellGlyph],
 ) -> Vec<CellGlyph> {
-    let present: std::collections::HashSet<_> =
-        resolved.iter().map(|cell| cell.codepoint).collect();
+    let present: HashSet<_> = resolved.iter().map(|cell| cell.codepoint).collect();
     resolved.extend(
         bitmap
             .iter()
@@ -149,70 +424,6 @@ fn with_missing_emoticons(
             .cloned(),
     );
     resolved
-}
-
-/// Reads a named bitmap's default8 mapping and Unicode pages using one locale.
-fn bitmap(
-    sheets: &mut SheetCells<'_>,
-    ascii: Option<&str>,
-    unicode: Option<&str>,
-) -> Vec<CellGlyph> {
-    let mut cells = ascii
-        .and_then(|path| {
-            let name = format!("{}.png", path.trim_end_matches(".png"));
-            sheets.get(name, SheetKind::Default8)
-        })
-        .map(|cells| cells.to_vec())
-        .unwrap_or_default();
-    let mapped: std::collections::HashSet<_> = cells.iter().map(|cell| cell.codepoint).collect();
-    let mut bytes: usize = cells.iter().map(|cell| cell.rgba8.len()).sum();
-    if let Some(prefix) = unicode {
-        for high_byte in 0..=u8::MAX {
-            let sheet = [
-                format!("{prefix}{high_byte:02X}.png"),
-                format!("{prefix}{high_byte:02x}.png"),
-            ]
-            .into_iter()
-            .find_map(|name| sheets.get(name, SheetKind::Unicode(high_byte)));
-            // Vanilla draws its emoticons from a built-in page that packs may replace.
-            let page = sheet.or_else(|| {
-                (high_byte == BUILTIN_EMOTICON_PAGE && prefix == DEFAULT_UNICODE_PREFIX)
-                    .then(|| builtin_emoticon_cells().into())
-            });
-            if let Some(page) = page {
-                for cell in page.iter() {
-                    if mapped.contains(&cell.codepoint) {
-                        continue;
-                    }
-                    let mut cell = cell.clone();
-                    if cell.codepoint == ' ' {
-                        blank_space(&mut cell);
-                    }
-                    bytes += cell.rgba8.len();
-                    if cells.len() >= MAX_CELLS || bytes > sheets.face_limit {
-                        sheets.truncated += 1;
-                        return cells;
-                    }
-                    cells.push(cell);
-                }
-            }
-        }
-    }
-    cells
-}
-
-/// A malformed optional sheet falls through to the next valid layer.
-fn read_named_sheet(view: &LayeredPackView, high_byte: u8, name: &str) -> Option<GlyphSheet> {
-    let localized = format!(
-        "texts/{}/{}",
-        pack_runtime::pack_language::active_language_code(),
-        name
-    );
-    [localized.as_str(), name].into_iter().find_map(|path| {
-        view.read_layers_capped(path, MAX_SHEET_SOURCE_BYTES)
-            .rev()
-            .find_map(|bytes| decode_sheet(high_byte, &bytes))
-    })
 }
 
 /// Decodes only a valid, bounded sheet with at least one pixel per cell of its 16-by-16 grid.
@@ -289,6 +500,9 @@ fn default_cells(sheet: &GlyphSheet) -> Vec<CellGlyph> {
     }
     cells
 }
+
+#[cfg(test)]
+pub(super) use tests::{decode_now, gate};
 
 #[cfg(test)]
 mod tests;

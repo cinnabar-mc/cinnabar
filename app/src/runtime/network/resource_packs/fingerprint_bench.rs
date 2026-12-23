@@ -286,6 +286,10 @@ fn join_part_timing() {
     time("glyphs", &|view| {
         compile_session_glyphs(view);
     });
+    // Detached from the join; world entry waits for it.
+    time("glyph_decode", &|view| {
+        super::super::glyph_sheets::decode_now(view);
+    });
     time("entities", &|view| {
         pack_runtime::entity_pack::compile_session_entities(
             &stack_fingerprint(&stack),

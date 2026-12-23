@@ -98,6 +98,7 @@ pub struct SessionUi {
     pub(super) grindstone_cache: grindstone::PreviewCache,
     pub(super) server_ui: Option<Arc<presentation::ServerUiPack>>,
     pub(super) session_glyphs: Option<Arc<presentation::SessionGlyphSheets>>,
+    pub(super) entry_awaits_glyphs: bool, // `session_glyphs` came from the join
     /// Authoritative display names of real player/entity score owners,
     /// refreshed from the world stream before committed events apply.
     pub(super) score_owner_names: std::collections::BTreeMap<i64, Arc<str>>,
@@ -194,6 +195,7 @@ impl SessionUi {
             grindstone_cache: Default::default(),
             server_ui: None,
             session_glyphs: None,
+            entry_awaits_glyphs: false,
         }
     }
 

@@ -785,10 +785,10 @@ pub(super) fn summary(application: &super::PackApplication) -> String {
             .map(|icon| (icon.identifier.clone(), icon.metadata, icon.rgba8.clone()))
             .collect::<Vec<_>>()
     });
-    let glyphs = application
-        .glyph_sheets
-        .as_ref()
-        .map(|glyphs| format!("{glyphs:?}"));
+    let glyphs = application.glyph_sheets.as_ref().map(|glyphs| {
+        test_time::eventually("the detached glyph decode", || glyphs.is_ready());
+        format!("{glyphs:?}")
+    });
     let entities = application
         .entities
         .as_ref()
@@ -823,6 +823,30 @@ fn parallel_preparation_matches_a_serial_one() {
         assert!(application.entities.is_some() && application.server_ui.is_some());
     }
     assert_eq!(summary(&serial), summary(&parallel));
+}
+
+/// The glyph decode runs beside the join, even when one thread both compiles and waits.
+#[test]
+fn compiling_returns_while_the_glyph_decode_is_held() {
+    let _cache = overlay_cache();
+    let stack = every_subscriber(29);
+    let held = super::super::glyph_sheets::gate::hold(stack.fingerprint());
+    let compile = std::thread::spawn(move || {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .unwrap()
+            .install(|| super::prepare_validated_application(stack, every_input()))
+    });
+    test_time::eventually_within(
+        std::time::Duration::from_secs(60),
+        "the compile to return during the glyph decode",
+        || compile.is_finished(),
+    );
+    let glyphs = compile.join().unwrap().glyph_sheets.expect("glyph sheets");
+    assert!(!glyphs.is_ready());
+    drop(held);
+    test_time::eventually("the released glyph decode", || glyphs.is_ready());
 }
 
 // Cancellation that lands while a part compiles stops every later part and yields nothing.

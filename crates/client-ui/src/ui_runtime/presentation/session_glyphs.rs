@@ -3,7 +3,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::Arc,
+    sync::{Arc, OnceLock, Weak},
 };
 
 use assets::{CellGlyph, SheetGlyph, pack_faces};
@@ -15,9 +15,15 @@ use ui_engine::pages::FIRST_GLYPH_PAGE;
 #[cfg(test)]
 mod tests;
 
-/// A session's server fonts, packed once into shared pages.
+/// A session's server fonts, which a detached decode may still be preparing.
 #[derive(Debug)]
 pub struct SessionGlyphSheets {
+    prepared: OnceLock<PreparedGlyphs>,
+}
+
+/// Every font of one pack stack, packed once into shared pages.
+#[derive(Clone, Debug)]
+struct PreparedGlyphs {
     pages: Vec<UiTexturePage>,
     glyphs: Vec<SheetGlyph>,
     named: BTreeMap<String, Vec<SheetGlyph>>,
@@ -48,14 +54,87 @@ impl SessionGlyphSheets {
         &BUILTIN
     }
 
-    /// The default font's packed glyphs; their pages count from the first glyph page.
-    pub fn glyphs(&self) -> &[SheetGlyph] {
-        &self.glyphs
+    /// A set whose glyphs arrive later through the returned publication.
+    pub fn pending() -> (Arc<Self>, GlyphPublication) {
+        let sheets = Arc::new(Self {
+            prepared: OnceLock::new(),
+        });
+        let publication = GlyphPublication(Arc::downgrade(&sheets));
+        (sheets, publication)
     }
 
-    /// Packs the default and named fonts together. The source cells are dropped afterwards, so
-    /// the pages hold the only copy of the pixels.
+    /// Whether the glyphs and their widths are final.
+    pub fn is_ready(&self) -> bool {
+        self.prepared.get().is_some()
+    }
+
+    /// The default font's packed glyphs, empty while pending; their pages count from the first
+    /// glyph page.
+    pub fn glyphs(&self) -> &[SheetGlyph] {
+        self.prepared
+            .get()
+            .map_or(&[][..], |prepared| prepared.glyphs.as_slice())
+    }
+
+    /// Packs the default and named fonts together, ready at once.
     pub fn with_named(cells: Vec<CellGlyph>, named: BTreeMap<String, Vec<CellGlyph>>) -> Self {
+        Self {
+            prepared: OnceLock::from(PreparedGlyphs::pack(cells, named)),
+        }
+    }
+}
+
+/// The only writer of one pending set. Dropping it unpublished, as a panicking decode does,
+/// publishes the built-in emoticons, so nothing waits on the set forever.
+#[derive(Debug)]
+pub struct GlyphPublication(Weak<SessionGlyphSheets>);
+
+impl GlyphPublication {
+    /// Whether nothing holds the set any more, so its decode can stop.
+    pub fn abandoned(&self) -> bool {
+        self.0.strong_count() == 0
+    }
+
+    /// Packs the fonts and makes the set ready.
+    pub fn publish(self, cells: Vec<CellGlyph>, named: BTreeMap<String, Vec<CellGlyph>>) {
+        self.set(PreparedGlyphs::pack(cells, named));
+    }
+
+    /// Makes the set ready with the built-in emoticons, for packs without glyphs of their own.
+    pub fn publish_builtin(self) {
+        self.set(PreparedGlyphs::builtin());
+    }
+
+    /// Fills the set if anything still holds it; the first value wins.
+    fn set(&self, prepared: PreparedGlyphs) {
+        if let Some(sheets) = self.0.upgrade() {
+            let _ = sheets.prepared.set(prepared);
+        }
+    }
+}
+
+impl Drop for GlyphPublication {
+    fn drop(&mut self) {
+        if self.0.upgrade().is_some_and(|sheets| !sheets.is_ready()) {
+            tracing::warn!("server glyph decode stopped early; drawing the built-in emoticons");
+            self.set(PreparedGlyphs::builtin());
+        }
+    }
+}
+
+impl PreparedGlyphs {
+    /// The built-in emoticons, sharing their pages.
+    fn builtin() -> Self {
+        SessionGlyphSheets::builtin()
+            .prepared
+            .get()
+            .cloned()
+            .expect("the built-in set is packed when it is created")
+    }
+
+    /// Packs every font together. The source cells are dropped afterwards, so the pages hold the
+    /// only copy of the pixels.
+    fn pack(cells: Vec<CellGlyph>, named: BTreeMap<String, Vec<CellGlyph>>) -> Self {
         let faces: Vec<&[CellGlyph]> = std::iter::once(&cells)
             .chain(named.values())
             .map(Vec::as_slice)
@@ -85,19 +164,34 @@ impl SessionGlyphSheets {
     }
 }
 
-/// The packed pages for the sheets last seen on the UI runtime.
+/// The packed pages of the ready sheets last installed from the UI runtime.
 #[derive(Default)]
 pub(super) struct SessionGlyphPages {
     source: Option<Arc<SessionGlyphSheets>>,
+    /// The session whose text `source` draws.
+    session: Option<u64>,
     pub(super) pages: Vec<UiTexturePage>,
 }
 
-/// Installs the packed pages and swaps the layout font when the runtime's sheet set changes
-/// identity.
+/// Installs the packed pages and swaps the layout font in one step when the runtime's sheet set
+/// changes identity. A set still decoding leaves the session's installed font and pages alone,
+/// or shows the built-in emoticons when those belong to an earlier session.
 pub(super) fn observe(
     runtime: &mut UiPresentationRuntime,
     sheets: Option<&Arc<SessionGlyphSheets>>,
 ) -> bool {
+    let session = runtime.texture_session;
+    let sheets = match sheets {
+        Some(pending) if !pending.is_ready() => {
+            let installed = &runtime.session_glyphs;
+            if installed.source.is_some() && installed.session == session {
+                return false;
+            }
+            Some(SessionGlyphSheets::builtin())
+        }
+        sheets => sheets,
+    };
+    runtime.session_glyphs.session = session;
     let unchanged = match (&runtime.session_glyphs.source, sheets) {
         (Some(current), Some(next)) => Arc::ptr_eq(current, next),
         (None, None) => true,
@@ -107,10 +201,12 @@ pub(super) fn observe(
         return false;
     }
     let pages = sheets
-        .map(|sheets| sheets.pages.clone())
+        .and_then(|sheets| sheets.prepared.get())
+        .map(|prepared| prepared.pages.clone())
         .unwrap_or_default();
     runtime.session_glyphs = SessionGlyphPages {
         source: sheets.cloned(),
+        session,
         pages,
     };
     runtime.font = font(runtime);
@@ -122,7 +218,11 @@ pub(super) fn observe(
 /// Reconstructs current server fonts and the private alias without moving atlas ownership.
 pub(super) fn font(runtime: &UiPresentationRuntime) -> Arc<assets::RuntimeFontCatalog> {
     let first_page = runtime.textures.dynamic_start() + FIRST_GLYPH_PAGE;
-    let source = runtime.session_glyphs.source.as_ref();
+    let source = runtime
+        .session_glyphs
+        .source
+        .as_ref()
+        .and_then(|sheets| sheets.prepared.get());
     let shifted = |glyphs: &[SheetGlyph]| {
         glyphs
             .iter()
@@ -136,7 +236,7 @@ pub(super) fn font(runtime: &UiPresentationRuntime) -> Arc<assets::RuntimeFontCa
     let font = source.map_or_else(
         || runtime.base_font.clone(),
         |source| {
-            let mut glyphs = shifted(source.glyphs());
+            let mut glyphs = shifted(&source.glyphs);
             let default = runtime.base_font.with_glyphs(&glyphs, |_| true);
             let mut named: BTreeMap<_, _> = source
                 .named

@@ -881,7 +881,7 @@ pub(super) fn install_session_glyphs(
     setup_succeeded: bool,
 ) {
     if runtime.session_id() == generation {
-        runtime.set_session_glyphs(glyphs.filter(|_| setup_succeeded));
+        runtime.set_join_glyphs(glyphs.filter(|_| setup_succeeded));
     }
 }
 
