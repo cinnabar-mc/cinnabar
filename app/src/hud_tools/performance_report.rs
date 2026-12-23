@@ -8,12 +8,12 @@ use client_shell::{
     ui_resources::UiRuntimeResource,
 };
 use diagnostics::performance_report::{
-    Adapter, Build, Display, HardHitchMeans, Hardware, Percentiles, PerformanceReport, Recent,
-    Settings,
+    Adapter, Build, Display, FrameMap, FrameTimes, HardHitchMeans, Hardware, LaneStages,
+    Percentiles, PerformanceReport, Recent, Settings, StageRow,
 };
 use render_scene::{
-    ChunkOcclusionCulling, RuntimeStageProfiler, TerrainCulling, TerrainDrawPath,
-    device_memory::DedicatedGraphicsMemory, shaderpack::ShaderPackStatus,
+    ChunkOcclusionCulling, FrameLane, RecentPerformance, RuntimeStageProfiler, TerrainCulling,
+    TerrainDrawPath, device_memory::DedicatedGraphicsMemory, shaderpack::ShaderPackStatus,
 };
 use std::{sync::Arc, time::Duration};
 
@@ -238,13 +238,51 @@ fn terrain(path: TerrainDrawPath, caves: bool) -> String {
     format!("{draws} | {culling} | occlusion culling {caves}")
 }
 
+fn times(times: render_scene::Percentiles) -> Percentiles {
+    Percentiles {
+        median: times.median,
+        p99: times.p99,
+    }
+}
+
+/// Copies every lane the profiler sums or lists, so a new stage or lane needs no change here.
+fn frame_map(recent: &RecentPerformance) -> FrameMap {
+    let spread = |spread: render_scene::FrameTimes| FrameTimes {
+        frames: spread.frames,
+        mean: spread.mean,
+        times: times(spread.times),
+    };
+    FrameMap {
+        main_non_tick: recent.main_non_tick.map(spread),
+        main_tick: recent.main_tick.map(spread),
+        between_updates: recent.between_updates.map(spread),
+        lanes: FrameLane::ALL
+            .into_iter()
+            // Ordinary play times GPU passes on few frames, so their means would mislead; the
+            // report lists the last timed frame's passes instead.
+            .filter(|lane| *lane != FrameLane::Gpu)
+            .map(|lane| LaneStages {
+                name: lane.name().to_owned(),
+                stages: recent
+                    .stage_means
+                    .rows(lane)
+                    .into_iter()
+                    .map(|row| StageRow {
+                        name: row.name.to_owned(),
+                        depth: row.depth,
+                        mean: row.mean,
+                    })
+                    .collect(),
+                unattributed: recent.stage_means.unattributed(lane),
+            })
+            .collect(),
+    }
+}
+
 fn recent(profiler: &RuntimeStageProfiler) -> Option<Recent> {
     let recent = profiler.recent_performance()?;
     let frames = recent.frames?;
-    let times = |times: render_scene::Percentiles| Percentiles {
-        median: times.median,
-        p99: times.p99,
-    };
+    let frame_map = frame_map(&recent);
     let named = |(stage, elapsed): (render_scene::RuntimeStage, Duration)| {
         (stage.name().to_owned(), elapsed)
     };
@@ -272,6 +310,7 @@ fn recent(profiler: &RuntimeStageProfiler) -> Option<Recent> {
             between_updates: means.between_updates,
             slowest_stages: means.slowest_stages.into_iter().map(named).collect(),
         }),
+        frame_map,
     })
 }
 
@@ -279,6 +318,7 @@ fn recent(profiler: &RuntimeStageProfiler) -> Option<Recent> {
 mod tests {
     use super::*;
     use launcher::menu::{MenuAction, settings_support::SupportAction};
+    use render_scene::RuntimeStage;
     use std::sync::Mutex;
 
     /// Builds the report systems with a captured clipboard, and `menu` when given.
@@ -413,6 +453,42 @@ mod tests {
             "Frame cap: 144 FPS\n",
             "Frame: ",
             "[Bottleneck]\nSoftware rendering\n",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in:\n{text}");
+        }
+    }
+
+    /// The map comes from the profiler's own stage table, including work no stage names.
+    #[test]
+    fn profiled_stages_reach_the_frame_map() {
+        let profiler = RuntimeStageProfiler::for_gameplay(false, None);
+        profiler.begin_frame(true, false);
+        profiler.mark_simulation_tick();
+        for (stage, millis) in [
+            (RuntimeStage::ActorAnimation, 2),
+            (RuntimeStage::ActorPublication, 3),
+            (RuntimeStage::UpdateGameplay, 1),
+            (RuntimeStage::MainUpdate, 4),
+            (RuntimeStage::MainFrame, 6),
+        ] {
+            profiler.record(
+                stage,
+                std::time::Instant::now(),
+                Duration::from_millis(millis),
+            );
+        }
+        profiler.begin_frame(true, false);
+        let mut world = World::new();
+        world.insert_resource(profiler);
+        let text = sample(&mut world).text(None);
+        for expected in [
+            "Main (non-tick): none | Main (tick): 6.00 ms median / 6.00 ms p99 / 6.00 ms mean (1 frames)\n",
+            "Main stages (mean per frame)\n\
+             - main_update 4.00 ms\n\
+             \x20 - actor_publication 3.00 ms\n\
+             \x20   - actor_animation 2.00 ms\n\
+             \x20 - update_gameplay 1.00 ms\n\
+             - unattributed 2.00 ms\n",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in:\n{text}");
         }

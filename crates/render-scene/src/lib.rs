@@ -128,12 +128,16 @@ pub use panorama::PanoramaScene;
 pub use particles::{ParticleGpuFrame, ParticleSimulation, particle_view, update_particle_frame};
 pub use primitive_shapes::PrimitiveShapesScene;
 pub use readiness::{PipelineWarmupReadiness, SampleCountPreflight, SampleCountRequest};
+pub use runtime_profile::budget_map::{FrameLane, StageMeans, StageRow, StageScope};
 pub use runtime_profile::history::{
-    FrameIntervals, FrameMeans, HISTORY_WINDOW, HardHitchMeans, Percentiles, RecentPerformance,
+    FrameIntervals, FrameMeans, FrameTimes, HISTORY_WINDOW, HardHitchMeans, Percentiles,
+    RecentPerformance,
 };
+pub use runtime_profile::sections::UpdateSections;
+pub use runtime_profile::stage::RuntimeStage;
 pub use runtime_profile::{
-    RuntimeStage, RuntimeStageProfileSnapshot, RuntimeStageProfiler, RuntimeStageSample,
-    RuntimeStageSpans, begin_stage_span, end_stage_span,
+    RuntimeStageProfileSnapshot, RuntimeStageProfiler, RuntimeStageSample, RuntimeStageSpans,
+    begin_stage_span, end_stage_span,
 };
 pub use runtime_profile_slow::{FrameBudgets, SlowFrameCounts};
 pub use screen_fire::ScreenFireTexture;

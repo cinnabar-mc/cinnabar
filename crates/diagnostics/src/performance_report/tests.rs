@@ -21,6 +21,53 @@ fn adapter(name: &str, driver: &str) -> Adapter {
     }
 }
 
+fn spread(frames: usize, median: f64) -> Option<FrameTimes> {
+    Some(FrameTimes {
+        frames,
+        mean: ms(median * 1.25),
+        times: times(median)?,
+    })
+}
+
+fn row(name: &str, depth: usize, mean: Duration) -> StageRow {
+    StageRow {
+        name: name.into(),
+        depth,
+        mean,
+    }
+}
+
+fn frame_map(frame: f64, main: f64) -> FrameMap {
+    FrameMap {
+        main_non_tick: spread(2_000, main),
+        main_tick: spread(1_000, main * 2.0),
+        between_updates: spread(3_000, (frame - main).max(0.0)),
+        lanes: vec![
+            LaneStages {
+                name: "Main".into(),
+                stages: vec![
+                    row("main_update", 0, ms(3.0)),
+                    row("actor_publication", 1, ms(2.0)),
+                    row("actor_animation", 2, ms(1.5)),
+                    row("audio", 1, Duration::from_nanos(400)),
+                    row("main_first", 0, ms(0.25)),
+                ],
+                unattributed: Some(ms(0.5)),
+            },
+            LaneStages {
+                name: "Between updates".into(),
+                stages: Vec::new(),
+                unattributed: Some(Duration::ZERO),
+            },
+            LaneStages {
+                name: "Overlapping".into(),
+                stages: Vec::new(),
+                unattributed: None,
+            },
+        ],
+    }
+}
+
 /// A 144 Hz uncapped machine whose medians are `[frame, main, render, gpu]` milliseconds.
 fn report([frame, main, render, gpu]: [f64; 4]) -> PerformanceReport {
     let nvidia = adapter("NVIDIA GeForce RTX 4070", "32.0.15.6094");
@@ -89,6 +136,7 @@ fn report([frame, main, render, gpu]: [f64; 4]) -> PerformanceReport {
                     ("audio".into(), Duration::from_nanos(400)),
                 ],
             }),
+            frame_map: frame_map(frame, main),
         }),
     }
 }
@@ -125,6 +173,48 @@ fn every_section_reaches_the_text() {
         assert!(text.contains(expected), "missing {expected:?} in:\n{text}");
     }
     assert!(!text.contains(PLACEHOLDER), "{text}");
+}
+
+/// The map ends the report, with nested stages indented and unnamed time always shown.
+#[test]
+fn the_frame_map_lists_each_lane_under_the_limiting_one() {
+    let text = report([20.0, 18.0, 5.0, 6.0]).text(None);
+    let expected = "\n\n[Critical-path frame map]\n\
+        MAIN-BOUND | main 18.00 ms | between updates 2.00 ms | render 5.00 ms | GPU 6.00 ms (medians)\n\
+        Main (non-tick): 18.00 ms median / 36.00 ms p99 / 22.50 ms mean (2000 frames) | \
+        Main (tick): 36.00 ms median / 72.00 ms p99 / 45.00 ms mean (1000 frames)\n\
+        Between updates (frame - main): 2.00 ms median / 4.00 ms p99 / 2.50 ms mean (3000 frames)\n\
+        Main stages (mean per frame)\n\
+        - main_update 3.00 ms\n\
+        \x20 - actor_publication 2.00 ms\n\
+        \x20   - actor_animation 1.50 ms\n\
+        - main_first 0.25 ms\n\
+        - unattributed 0.50 ms\n\
+        Between updates stages (mean per frame)\n\
+        - unattributed 0.00 ms\n";
+    assert!(text.ends_with(expected), "missing {expected:?} in:\n{text}");
+}
+
+#[test]
+fn the_longest_lane_limits_the_frame() {
+    for (medians, expected) in [
+        ([20.0, 18.0, 5.0, 6.0], LimitingLane::Main),
+        ([20.0, 4.0, 17.0, 6.0], LimitingLane::Render),
+        ([20.0, 4.0, 5.0, 19.0], LimitingLane::Gpu),
+        ([20.0, 4.0, 5.0, 6.0], LimitingLane::Wait),
+    ] {
+        let report = report(medians);
+        assert_eq!(report.limiting_lane(), Some(expected), "{medians:?}");
+        assert!(
+            report
+                .text(None)
+                .contains(&format!("\n{} | ", expected.label()))
+        );
+    }
+    let mut capped = report([16.7, 15.0, 5.0, 6.0]);
+    capped.display.frame_cap = Some(ms(1e3 / 60.0));
+    assert_eq!(capped.limiting_lane(), Some(LimitingLane::Wait));
+    assert_eq!(PerformanceReport::default().limiting_lane(), None);
 }
 
 #[test]

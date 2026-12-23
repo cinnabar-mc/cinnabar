@@ -1,11 +1,17 @@
+use bevy::app::MainScheduleOrder;
+use bevy::ecs::schedule::ScheduleLabel;
 use bevy::prelude::*;
 use bevy::window::{PrimaryWindow, WindowOccluded};
+use client_state::ClientFrameSet;
 use std::time::Duration;
 #[cfg(feature = "tracy")]
 use std::time::Instant;
 use {
     render::FramePacing,
-    render_scene::{FrameBudgets, RuntimeStageProfiler},
+    render_scene::{
+        FrameBudgets, RuntimeStage, RuntimeStageProfiler, RuntimeStageSpans, UpdateSections,
+        begin_stage_span, end_stage_span,
+    },
 };
 
 use crate::present_mode::DisplayRefresh;
@@ -18,6 +24,93 @@ pub(crate) fn profiler(
     RuntimeStageProfiler::for_gameplay(enabled, trace_path)
         .with_diagnostic_sink(diagnostics::console::defer_stderr)
         .with_thread_cpu_clock(diagnostics::thread_cpu::thread_cpu_time)
+}
+
+const MAIN_FRAME: usize = RuntimeStage::MainFrame as usize;
+const MAIN_FIRST: usize = RuntimeStage::MainFirst as usize;
+const MAIN_LAST: usize = RuntimeStage::MainLast as usize;
+
+/// Times every main update from `FrameStart` to `Last`, split into phases and update sections.
+pub(crate) fn install(app: &mut App, profiler: RuntimeStageProfiler) {
+    render::FrameStart::install(app);
+    app.insert_resource(profiler)
+        .init_resource::<RuntimeStageSpans>()
+        .add_systems(
+            render::FrameStart,
+            (
+                track_frame_interval,
+                trace_frame_focus,
+                begin_stage_span::<MAIN_FRAME>,
+                begin_stage_span::<MAIN_FIRST>,
+            )
+                .chain(),
+        )
+        .add_systems(
+            Last,
+            (
+                end_stage_span::<MAIN_LAST>,
+                end_stage_span::<MAIN_FRAME>,
+                flush_trace_on_exit,
+            )
+                .chain()
+                .after(client_runtime::shutdown::arm_shutdown_watchdog),
+        );
+    render::install_main_phase_spans(app);
+    install_update_sections(app);
+}
+
+/// The stage that covers a frame set's work outside named stages. It has no wildcard, so a new
+/// set must be placed to compile.
+pub(crate) const fn update_section(set: ClientFrameSet) -> RuntimeStage {
+    match set {
+        ClientFrameSet::RawInput
+        | ClientFrameSet::SemanticSample
+        | ClientFrameSet::UiAuthority
+        | ClientFrameSet::SemanticFinalize => RuntimeStage::UpdateInput,
+        ClientFrameSet::Physics
+        | ClientFrameSet::Camera
+        | ClientFrameSet::Interaction
+        | ClientFrameSet::NetworkSend => RuntimeStage::UpdateGameplay,
+        ClientFrameSet::WorldPublication => RuntimeStage::UpdateWorld,
+        ClientFrameSet::ActorPreparation
+        | ClientFrameSet::ActorFinalization
+        | ClientFrameSet::ActorPublication => RuntimeStage::UpdateActors,
+        ClientFrameSet::UiPreparation | ClientFrameSet::UiPublication => RuntimeStage::UpdateUi,
+    }
+}
+
+/// Opens the first update section before any `Update` system and closes the last after them all.
+#[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
+enum UpdateBoundary {
+    Before,
+    After,
+}
+
+/// Switches sections between neighbouring frame sets that belong to different ones.
+fn install_update_sections(app: &mut App) {
+    app.init_resource::<UpdateSections>();
+    let mut order = app.world_mut().resource_mut::<MainScheduleOrder>();
+    order.insert_before(Update, UpdateBoundary::Before);
+    order.insert_after(Update, UpdateBoundary::After);
+    let [first, .., last] = ClientFrameSet::ALL;
+    app.add_systems(UpdateBoundary::Before, enter(Some(update_section(first))))
+        .add_systems(UpdateBoundary::After, enter(None))
+        .add_systems(
+            Update,
+            enter(Some(RuntimeStage::UpdateMaintenance)).after(last),
+        );
+    for sets in ClientFrameSet::ALL.windows(2) {
+        let next = update_section(sets[1]);
+        if next != update_section(sets[0]) {
+            app.add_systems(Update, enter(Some(next)).after(sets[0]).before(sets[1]));
+        }
+    }
+}
+
+fn enter(
+    next: Option<RuntimeStage>,
+) -> impl FnMut(ResMut<UpdateSections>, Res<RuntimeStageProfiler>) + Send + Sync + 'static {
+    move |mut sections, profiler| sections.enter(&profiler, next)
 }
 
 /// Feeds slow-frame thresholds the primary window's monitor interval, or a slower frame cap.

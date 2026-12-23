@@ -1,6 +1,6 @@
 //! The last minute of focused frame timing, kept in fixed buffers for player reports.
 
-use super::{RuntimeStage, RuntimeStageProfiler};
+use super::{RuntimeStage, RuntimeStageProfiler, budget_map::StageMeans};
 use crate::{SlowFrameCounts, runtime_profile_slow::HardHitch};
 use std::{collections::VecDeque, time::Duration};
 use web_time::Instant;
@@ -25,6 +25,14 @@ pub struct Percentiles {
     pub p99: Duration,
 }
 
+/// The spread of one measurement over the frames that have it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrameTimes {
+    pub frames: usize,
+    pub mean: Duration,
+    pub times: Percentiles,
+}
+
 /// Focused start-to-start frame intervals over the window.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FrameIntervals {
@@ -41,9 +49,15 @@ pub struct RecentPerformance {
     pub covered: Duration,
     pub frames: Option<FrameIntervals>,
     pub main: Option<Percentiles>,
+    /// `main` split by whether the frame advanced the fixed-rate simulation.
+    pub main_non_tick: Option<FrameTimes>,
+    pub main_tick: Option<FrameTimes>,
+    /// Each frame's interval less its main update.
+    pub between_updates: Option<FrameTimes>,
     pub render: Option<Percentiles>,
     /// `None` when the adapter cannot time GPU frames.
     pub gpu: Option<Percentiles>,
+    pub stage_means: StageMeans,
     /// Frame-thread stages by mean time per frame, slowest first; nested stages overlap.
     pub slowest_stages: Vec<(RuntimeStage, Duration)>,
     pub slow_frames: SlowFrameCounts,
@@ -72,9 +86,17 @@ pub struct FrameMeans {
     pub gpu: Option<Duration>,
 }
 
-/// Measurements stamped with the frame boundary they followed.
+#[derive(Clone, Copy, Debug)]
+struct Sample {
+    /// The frame boundary the measurement followed.
+    at: Instant,
+    micros: u32,
+    /// Whether the frame advanced the fixed-rate simulation.
+    tick: bool,
+}
+
 #[derive(Debug)]
-struct Series(VecDeque<(Instant, u32)>);
+struct Series(VecDeque<Sample>);
 
 impl Default for Series {
     fn default() -> Self {
@@ -84,19 +106,22 @@ impl Default for Series {
 
 impl Series {
     /// Evicts the oldest sample rather than growing.
-    fn push(&mut self, at: Instant, elapsed: Duration) {
+    fn push(&mut self, at: Instant, elapsed: Duration, tick: bool) {
         if self.0.len() == SAMPLES {
             self.0.pop_front();
         }
-        self.0
-            .push_back((at, u32::try_from(elapsed.as_micros()).unwrap_or(u32::MAX)));
+        self.0.push_back(Sample {
+            at,
+            micros: u32::try_from(elapsed.as_micros()).unwrap_or(u32::MAX),
+            tick,
+        });
     }
 
     fn expire(&mut self, now: Instant) {
         while self
             .0
             .front()
-            .is_some_and(|(at, _)| now.saturating_duration_since(*at) > HISTORY_WINDOW)
+            .is_some_and(|sample| now.saturating_duration_since(sample.at) > HISTORY_WINDOW)
         {
             self.0.pop_front();
         }
@@ -108,15 +133,24 @@ impl Series {
             .0
             .iter()
             .rev()
-            .take_while(|(at, _)| *at >= since)
-            .fold((0_usize, 0_u64), |(count, total), (_, micros)| {
-                (count + 1, total + u64::from(*micros))
+            .take_while(|sample| sample.at >= since)
+            .fold((0_usize, 0_u64), |(count, total), sample| {
+                (count + 1, total + u64::from(sample.micros))
             });
         (count > 0).then(|| (count, Duration::from_micros(total / count as u64)))
     }
 
     fn sorted(&self) -> Vec<u32> {
-        let mut samples: Vec<_> = self.0.iter().map(|(_, micros)| *micros).collect();
+        self.sorted_where(|_| true)
+    }
+
+    fn sorted_where(&self, keep: impl Fn(&Sample) -> bool) -> Vec<u32> {
+        let mut samples: Vec<_> = self
+            .0
+            .iter()
+            .filter(|sample| keep(sample))
+            .map(|sample| sample.micros)
+            .collect();
         samples.sort_unstable();
         samples
     }
@@ -133,6 +167,16 @@ fn percentiles(sorted: &[u32]) -> Option<Percentiles> {
     Some(Percentiles {
         median: rank(50)?,
         p99: rank(99)?,
+    })
+}
+
+fn frame_times(sorted: &[u32]) -> Option<FrameTimes> {
+    let times = percentiles(sorted)?;
+    let total: u64 = sorted.iter().map(|micros| u64::from(*micros)).sum();
+    Some(FrameTimes {
+        frames: sorted.len(),
+        mean: Duration::from_micros(total / sorted.len() as u64),
+        times,
     })
 }
 
@@ -171,6 +215,10 @@ struct Boundary {
     at: Instant,
     /// Whether the frame it began is focused and visible.
     foreground: bool,
+    /// Whether that frame has advanced the fixed-rate simulation.
+    tick: bool,
+    /// That frame's main update, once finished.
+    main: Option<Duration>,
     stages: [u64; STAGES],
     counts: SlowFrameCounts,
 }
@@ -179,6 +227,7 @@ struct Boundary {
 pub(crate) struct FrameHistory {
     frames: Series,
     main: Series,
+    between_updates: Series,
     render: Series,
     gpu: Series,
     checkpoints: VecDeque<Checkpoint>,
@@ -192,6 +241,7 @@ impl Default for FrameHistory {
         Self {
             frames: Series::default(),
             main: Series::default(),
+            between_updates: Series::default(),
             render: Series::default(),
             gpu: Series::default(),
             checkpoints: VecDeque::with_capacity(CHECKPOINTS),
@@ -209,19 +259,25 @@ impl Default for FrameHistory {
 impl FrameHistory {
     /// Keeps whole-frame measurements of focused frames; other stages only have totals.
     pub(crate) fn record(&mut self, stage: RuntimeStage, elapsed: Duration) {
-        let Some(Boundary {
-            at,
-            foreground: true,
-            ..
-        }) = self.current
-        else {
+        let Some(frame) = self.current.as_mut().filter(|frame| frame.foreground) else {
             return;
         };
-        match stage {
-            RuntimeStage::MainFrame => self.main.push(at, elapsed),
-            RuntimeStage::RenderFrame => self.render.push(at, elapsed),
-            RuntimeStage::GpuFrame => self.gpu.push(at, elapsed),
-            _ => {}
+        let series = match stage {
+            RuntimeStage::MainFrame => {
+                frame.main = Some(elapsed);
+                &mut self.main
+            }
+            RuntimeStage::RenderFrame => &mut self.render,
+            RuntimeStage::GpuFrame => &mut self.gpu,
+            _ => return,
+        };
+        series.push(frame.at, elapsed, frame.tick);
+    }
+
+    /// Marks the open frame, before its main update is recorded.
+    pub(crate) fn mark_simulation_tick(&mut self) {
+        if let Some(frame) = &mut self.current {
+            frame.tick = true;
         }
     }
 
@@ -240,8 +296,12 @@ impl FrameHistory {
             && started.foreground
             && foreground
         {
-            self.frames
-                .push(now, now.saturating_duration_since(started.at));
+            let interval = now.saturating_duration_since(started.at);
+            self.frames.push(now, interval, started.tick);
+            if let Some(main) = started.main {
+                self.between_updates
+                    .push(now, interval.saturating_sub(main), started.tick);
+            }
             self.focused.frames += 1;
             for (index, total) in self.focused.stages.iter_mut().enumerate() {
                 *total += stages[index].saturating_sub(started.stages[index]);
@@ -254,12 +314,15 @@ impl FrameHistory {
         self.current = Some(Boundary {
             at: now,
             foreground,
+            tick: false,
+            main: None,
             stages: *stages,
             counts,
         });
         for series in [
             &mut self.frames,
             &mut self.main,
+            &mut self.between_updates,
             &mut self.render,
             &mut self.gpu,
         ] {
@@ -303,14 +366,25 @@ impl FrameHistory {
             .focused;
         let frames = (self.focused.frames - base.frames).max(1);
         let intervals = self.frames.sorted();
+        let between_updates = frame_times(&self.between_updates.sorted());
+        let main_split = |tick| frame_times(&self.main.sorted_where(|sample| sample.tick == tick));
         let covered: u64 = intervals.iter().map(|micros| u64::from(*micros)).sum();
         Some(RecentPerformance {
             // The oldest interval may start just before the window.
             covered: Duration::from_micros(covered).min(HISTORY_WINDOW),
             frames: frame_intervals(&intervals),
             main: percentiles(&self.main.sorted()),
+            main_non_tick: main_split(false),
+            main_tick: main_split(true),
+            between_updates,
             render: percentiles(&self.render.sorted()),
             gpu: percentiles(&self.gpu.sorted()),
+            stage_means: StageMeans::new(
+                std::array::from_fn(|stage| {
+                    Duration::from_nanos((self.focused.stages[stage] - base.stages[stage]) / frames)
+                }),
+                between_updates.map_or(Duration::ZERO, |times| times.mean),
+            ),
             slowest_stages: slowest_stages(&self.focused.stages, &base.stages, frames, SLOWEST),
             slow_frames: self.focused.counts.since(base.counts),
             hard_hitch_means: self.focused.hard_hitch_means(base),
@@ -340,7 +414,7 @@ fn slowest_stages(
 ) -> Vec<(RuntimeStage, Duration)> {
     let mut slowest: Vec<_> = RuntimeStage::ALL
         .into_iter()
-        .filter(|stage| is_frame_work(*stage))
+        .filter(|stage| stage.is_frame_work())
         .map(|stage| {
             let total = total[stage as usize] - base[stage as usize];
             (stage, Duration::from_nanos(total / frames))
@@ -350,108 +424,6 @@ fn slowest_stages(
     slowest.sort_by_key(|(_, mean)| std::cmp::Reverse(*mean));
     slowest.truncate(limit);
     slowest
-}
-
-/// Whether a stage names frame-thread work that can explain a slow frame.
-fn is_frame_work(stage: RuntimeStage) -> bool {
-    match stage {
-        RuntimeStage::ActorSessionSetup
-        | RuntimeStage::PackReload
-        | RuntimeStage::WorldPoll
-        | RuntimeStage::RenderSubmission
-        | RuntimeStage::ActorGeometrySetup
-        | RuntimeStage::ActorArtworkSetup
-        | RuntimeStage::ActorEquipmentSetup
-        | RuntimeStage::NetworkIngestion
-        | RuntimeStage::WorldStream
-        | RuntimeStage::WorldServiceReclaim
-        | RuntimeStage::CaveVisibility
-        | RuntimeStage::RenderQueueApplication
-        | RuntimeStage::ChunkExtraction
-        | RuntimeStage::GpuPreparation
-        | RuntimeStage::IndirectPreparation
-        | RuntimeStage::TransparentPreparation
-        | RuntimeStage::OpaqueQueue
-        | RuntimeStage::OpaqueDiagnostics
-        | RuntimeStage::OpaqueBatchPlanning
-        | RuntimeStage::TransparentQueue
-        | RuntimeStage::AcceptanceTelemetry
-        | RuntimeStage::ActorPublication
-        | RuntimeStage::ActorAnimation
-        | RuntimeStage::ActorPreparation
-        | RuntimeStage::ActorRigBuild
-        | RuntimeStage::UiPublication
-        | RuntimeStage::UiPreparation
-        | RuntimeStage::Particles
-        | RuntimeStage::Audio
-        | RuntimeStage::BlockEntities
-        | RuntimeStage::ShaderpackGeometry
-        | RuntimeStage::ShaderpackUniforms
-        | RuntimeStage::ShaderpackRecord => true,
-        // Whole frames, phases, pacing and acquisition waits, and workers.
-        RuntimeStage::SurfacePreparation
-        | RuntimeStage::WorldService
-        | RuntimeStage::TransparentWorker
-        | RuntimeStage::MainFrame
-        | RuntimeStage::MainPreUpdate
-        | RuntimeStage::MainFixedUpdate
-        | RuntimeStage::MainUpdate
-        | RuntimeStage::MainPostUpdate
-        | RuntimeStage::RenderFrame
-        | RuntimeStage::InputAge
-        | RuntimeStage::InputPacingWait
-        | RuntimeStage::FramePacingLateness => false,
-        // Ordinary play times only the whole GPU frame, not its passes.
-        RuntimeStage::GpuFrame
-        | RuntimeStage::GpuShadows
-        | RuntimeStage::GpuOpaque
-        | RuntimeStage::GpuTransparent
-        | RuntimeStage::GpuUi
-        | RuntimeStage::GpuUiRaster
-        | RuntimeStage::GpuUiModel
-        | RuntimeStage::GpuUiComposite
-        | RuntimeStage::GpuUiInvert
-        | RuntimeStage::GpuUiBackdrop
-        | RuntimeStage::GpuHand
-        | RuntimeStage::GpuPost
-        | RuntimeStage::GpuTonemapping
-        | RuntimeStage::GpuFxaa
-        | RuntimeStage::GpuBlit
-        | RuntimeStage::GpuCullEarly
-        | RuntimeStage::GpuCullHiz
-        | RuntimeStage::GpuCullRaster
-        | RuntimeStage::GpuCullLate
-        | RuntimeStage::GpuTerrainLate
-        | RuntimeStage::GpuTerrainOpaque
-        | RuntimeStage::GpuTerrainTransparent
-        | RuntimeStage::GpuTerrainSolid
-        | RuntimeStage::GpuTerrainCutout
-        | RuntimeStage::GpuTerrainModel
-        | RuntimeStage::GpuTerrainDepthLiquid
-        | RuntimeStage::GpuOpaqueOther
-        | RuntimeStage::GpuActors
-        | RuntimeStage::GpuParticles
-        | RuntimeStage::GpuSky
-        | RuntimeStage::GpuPanorama
-        | RuntimeStage::GpuModPass0
-        | RuntimeStage::GpuModPass1
-        | RuntimeStage::GpuModPass2
-        | RuntimeStage::GpuModPass3
-        | RuntimeStage::GpuModPass4
-        | RuntimeStage::GpuModPass5
-        | RuntimeStage::GpuModPass6
-        | RuntimeStage::GpuModPass7
-        | RuntimeStage::GpuModPrimitives
-        | RuntimeStage::GpuFarTerrain
-        | RuntimeStage::GpuShaderpackExpansion
-        | RuntimeStage::GpuShaderpackShadow
-        | RuntimeStage::GpuShaderpackOpaque
-        | RuntimeStage::GpuShaderpackDeferred
-        | RuntimeStage::GpuShaderpackTranslucent
-        | RuntimeStage::GpuShaderpackComposite
-        | RuntimeStage::GpuIdle
-        | RuntimeStage::GpuFrameCompletionLatency => false,
-    }
 }
 
 impl RuntimeStageProfiler {
@@ -471,6 +443,7 @@ impl RuntimeStageProfiler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::FrameLane;
 
     const NO_STAGES: [u64; STAGES] = [0; STAGES];
 
@@ -607,6 +580,102 @@ mod tests {
         assert_eq!(recent.slow_frames.hitches, 2);
     }
 
+    /// Simulation ticks land on a few frames, whose extra work a combined median would hide.
+    #[test]
+    fn tick_frames_are_measured_apart_from_the_rest() {
+        let start = Instant::now();
+        let mut history = started(start);
+        let mut now = start;
+        for frame in 0..10 {
+            let tick = frame % 5 == 0;
+            if tick {
+                history.mark_simulation_tick();
+            }
+            let main = Duration::from_millis(if tick { 6 } else { 2 });
+            history.record(RuntimeStage::MainFrame, main);
+            now += Duration::from_millis(8);
+            history.begin_frame(now, true, &NO_STAGES, SlowFrameCounts::default(), None);
+        }
+        let recent = history.summary().unwrap();
+        let times = |frames, millis| {
+            let time = Duration::from_millis(millis);
+            Some(FrameTimes {
+                frames,
+                mean: time,
+                times: Percentiles {
+                    median: time,
+                    p99: time,
+                },
+            })
+        };
+        assert_eq!(recent.main_non_tick, times(8, 2));
+        assert_eq!(recent.main_tick, times(2, 6));
+        assert_eq!(
+            recent.between_updates,
+            Some(FrameTimes {
+                frames: 10,
+                mean: Duration::from_micros(5_200),
+                times: Percentiles {
+                    median: Duration::from_millis(6),
+                    p99: Duration::from_millis(6),
+                },
+            })
+        );
+    }
+
+    /// The gap needs both ends of a frame, so an unfinished or background frame has none.
+    #[test]
+    fn time_between_updates_needs_a_finished_focused_frame() {
+        let start = Instant::now();
+        let mut history = started(start);
+        let mut now = run(&mut history, start, 1, Duration::from_millis(8));
+        assert_eq!(history.summary().unwrap().between_updates, None);
+        for foreground in [false, true] {
+            history.record(RuntimeStage::MainFrame, Duration::from_millis(2));
+            now += Duration::from_millis(200);
+            history.begin_frame(
+                now,
+                foreground,
+                &NO_STAGES,
+                SlowFrameCounts::default(),
+                None,
+            );
+        }
+        assert_eq!(history.summary().unwrap().between_updates, None);
+    }
+
+    /// Main work no top-level stage timed must show up without anyone listing it.
+    #[test]
+    fn untimed_main_work_is_reported_as_unattributed() {
+        let start = Instant::now();
+        let mut history = started(start);
+        let mut stages = NO_STAGES;
+        for (stage, millis) in [
+            (RuntimeStage::MainFrame, 10),
+            (RuntimeStage::MainUpdate, 7),
+            (RuntimeStage::WorldStream, 4),
+        ] {
+            stages[stage as usize] = millis * 1_000_000;
+        }
+        history.record(RuntimeStage::MainFrame, Duration::from_millis(10));
+        history.begin_frame(
+            start + Duration::from_millis(12),
+            true,
+            &stages,
+            SlowFrameCounts::default(),
+            None,
+        );
+        let means = history.summary().unwrap().stage_means;
+        assert_eq!(
+            means.unattributed(FrameLane::Main),
+            Some(Duration::from_millis(3))
+        );
+        assert_eq!(
+            means.lane_total(FrameLane::FrameOverhead),
+            Some(Duration::from_millis(2))
+        );
+    }
+
     #[test]
     fn recording_never_allocates() {
         let start = Instant::now();
@@ -616,6 +685,8 @@ mod tests {
             for _ in 0..SAMPLES + 10 {
                 now += Duration::from_micros(500);
                 history.begin_frame(now, true, &NO_STAGES, SlowFrameCounts::default(), None);
+                history.mark_simulation_tick();
+                history.record(RuntimeStage::MainFrame, Duration::from_micros(300));
                 history.record(RuntimeStage::GpuFrame, Duration::from_micros(400));
             }
         });

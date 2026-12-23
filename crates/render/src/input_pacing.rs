@@ -438,6 +438,13 @@ impl InputPacer {
             )
         };
         let profiler = main.get_resource::<RuntimeStageProfiler>().cloned();
+        if let Some(profiler) = &profiler {
+            profiler.record(
+                RuntimeStage::RenderHandoff,
+                ready,
+                handed.saturating_duration_since(ready),
+            );
+        }
         if let (Some(profiler), Some(started)) = (&profiler, update_started) {
             profiler.record(
                 RuntimeStage::InputAge,

@@ -130,6 +130,29 @@ pub(crate) fn advance_actor_frame(
         #[cfg(not(target_arch = "wasm32"))]
         account,
     } = observations;
+    // Resolving the screen policy is UI work, timed as such before actor publication starts.
+    let renders_game = {
+        let _ui = profiler
+            .as_deref()
+            .map(|profiler| profiler.time(render_scene::RuntimeStage::UiPreparation));
+        #[cfg(not(target_arch = "wasm32"))]
+        let renders_game = client_shell::screen_policy::renders_game(
+            &player,
+            ui.as_deref().map(|ui| &ui.0),
+            menu.as_deref(),
+            ui_presentation
+                .as_deref()
+                .map(|presentation| &presentation.0),
+        );
+        #[cfg(target_arch = "wasm32")]
+        let renders_game =
+            ui.as_deref()
+                .zip(ui_presentation.as_deref())
+                .is_none_or(|(ui, presentation)| {
+                    presentation.renders_game_behind(&player, &ui.0, None)
+                });
+        renders_game
+    };
     let _timer = profiler
         .as_deref()
         .map(|profiler| profiler.time(render_scene::RuntimeStage::ActorPublication));
@@ -185,65 +208,44 @@ pub(crate) fn advance_actor_frame(
         &time,
         &mut shared_state,
     );
-    let input =
-        ActorFrameInput {
-            cosmetics: skin.cosmetics.clone(),
-            local_feed,
-            predicted_eye,
-            predicted_feet,
-            local_equipment,
-            swing_progress: None,
-            // Resolving the screen policy is UI work, attributed as such inside actor publication.
-            renders_game: {
-                let _ui = profiler
-                    .as_deref()
-                    .map(|profiler| profiler.time(render_scene::RuntimeStage::UiPreparation));
-                #[cfg(not(target_arch = "wasm32"))]
-                let renders_game = client_shell::screen_policy::renders_game(
-                    &player,
-                    ui.as_deref().map(|ui| &ui.0),
-                    menu.as_deref(),
-                    ui_presentation
-                        .as_deref()
-                        .map(|presentation| &presentation.0),
-                );
-                #[cfg(target_arch = "wasm32")]
-                let renders_game = ui.as_deref().zip(ui_presentation.as_deref()).is_none_or(
-                    |(ui, presentation)| presentation.renders_game_behind(&player, &ui.0, None),
-                );
-                renders_game
-            },
+    let input = ActorFrameInput {
+        cosmetics: skin.cosmetics.clone(),
+        local_feed,
+        predicted_eye,
+        predicted_feet,
+        local_equipment,
+        swing_progress: None,
+        renders_game,
+        #[cfg(not(target_arch = "wasm32"))]
+        remote_emotes: shared.emotes,
+        #[cfg(not(target_arch = "wasm32"))]
+        remote_hats: shared.hats,
+        #[cfg(target_arch = "wasm32")]
+        remote_emotes: Vec::new(),
+        #[cfg(target_arch = "wasm32")]
+        remote_hats: Vec::new(),
+        custom_emote: ui
+            .as_deref()
+            .and_then(|ui| ui.emotes().playback())
+            .map(|playback| {
+                let now = u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX);
+                (playback.emote, playback.elapsed(now))
+            }),
+        hide_hand: {
             #[cfg(not(target_arch = "wasm32"))]
-            remote_emotes: shared.emotes,
-            #[cfg(not(target_arch = "wasm32"))]
-            remote_hats: shared.hats,
+            let options = menu.as_ref().map(|menu| menu.settings_snapshot().0);
             #[cfg(target_arch = "wasm32")]
-            remote_emotes: Vec::new(),
-            #[cfg(target_arch = "wasm32")]
-            remote_hats: Vec::new(),
-            custom_emote: ui
-                .as_deref()
-                .and_then(|ui| ui.emotes().playback())
-                .map(|playback| {
-                    let now = u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX);
-                    (playback.emote, playback.elapsed(now))
-                }),
-            hide_hand: {
-                #[cfg(not(target_arch = "wasm32"))]
-                let options = menu.as_ref().map(|menu| menu.settings_snapshot().0);
-                #[cfg(target_arch = "wasm32")]
-                let options = Some(std::sync::Arc::clone(&options.0));
-                options.is_some_and(|settings| {
-                    !client_presentation::presentation::visibility::GameplayOverlayVisibility::new(
-                        settings.value(SettingId::HideHud) != 0,
-                        settings.value(SettingId::HideHand) != 0,
-                        player.facts.player_game_mode()
-                            == Some(protocol::PlayerGameMode::Spectator),
-                    )
-                    .hand
-                })
-            },
-        };
+            let options = Some(std::sync::Arc::clone(&options.0));
+            options.is_some_and(|settings| {
+                !client_presentation::presentation::visibility::GameplayOverlayVisibility::new(
+                    settings.value(SettingId::HideHud) != 0,
+                    settings.value(SettingId::HideHand) != 0,
+                    player.facts.player_game_mode() == Some(protocol::PlayerGameMode::Spectator),
+                )
+                .hand
+            })
+        },
+    };
     if let Some(stream) = world.stream.as_mut() {
         stream.set_local_motion_authority(
             movement

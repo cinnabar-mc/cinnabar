@@ -217,6 +217,7 @@ pack-compiler = { path = "../crates/pack-compiler" }
 pack-entity-compiler = { path = "../crates/pack-compiler/entity" }
 chunk-pipeline = { path = "../crates/chunk-pipeline", features = ["publication-test-support"] }
 render = { path = "../crates/render", features = ["publication-test-support"] }
+render-scene = { path = "../crates/render-scene", features = ["publication-test-support"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 libc = "0.2"
