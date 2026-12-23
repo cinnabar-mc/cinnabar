@@ -115,6 +115,8 @@ pub struct HudFrame {
     /// The stream's current dimension, which picks the loading backdrop.
     pub dimension: i32,
     pub sleep: SleepTimeline,
+    /// Ambient brightness in `0.0..=1.0` around the camera; `None` without a lit world.
+    pub ambient_brightness: Option<f32>,
     pub engine_containers: bool, // container screens draw through JSON-UI instead
     pub item_names: std::collections::HashMap<(i32, u32), std::sync::Arc<str>>, // tooltip names
 }
