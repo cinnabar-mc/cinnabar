@@ -73,6 +73,8 @@ use bevy::{
     },
 };
 use meshing::{ChunkBiomeTintIdentity, CubeQuadLayout, Face};
+#[cfg(test)]
+use render_api::apple_gpu_identity;
 use render_api::{PublicationPermit, PublicationPermitStage, PublicationServiceConfig};
 use world::SubChunkKey;
 
@@ -180,9 +182,7 @@ use gpu::types::{
     transparent_model_direct_draw_command,
 };
 #[cfg(test)]
-use gpu::types::{
-    StreamAddresses, apple_gpu_identity, cube_lighting_record_address, mdi_stream_addresses,
-};
+use gpu::types::{StreamAddresses, cube_lighting_record_address, mdi_stream_addresses};
 #[cfg(feature = "enhanced")]
 use gpu::types::{cube_stream_addresses_valid, shared_stream_ranges_disjoint};
 #[cfg(test)]

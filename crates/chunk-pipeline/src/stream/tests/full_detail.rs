@@ -379,8 +379,8 @@ fn covered_columns_always_keep_a_drawer() {
     }
     // The Far Terrain setting and the requested render distance decide it as the app does,
     // so Auto crosses its threshold back and forth as the render distance changes.
-    use render_api::far_terrain::{DeviceTier, FarTerrainMode};
-    let tier = DeviceTier::Mid;
+    use render_api::{HardwareTier, far_terrain::FarTerrainMode};
+    let tier = HardwareTier::Mid;
     let mut mode = FarTerrainMode::On;
     let mut render = 64;
     let mut far_on = true;

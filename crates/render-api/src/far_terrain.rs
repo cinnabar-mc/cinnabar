@@ -1,5 +1,7 @@
 //! Far-terrain policy shared by settings, both menus and far terrain itself.
 
+use crate::HardwareTier;
+
 /// The Far Terrain modes in their stable saved order. Retired settings keys are ignored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FarTerrainMode {
@@ -34,7 +36,7 @@ impl FarTerrainMode {
 
     /// True when far terrain runs at `render_distance` requested chunks on `tier`.
     #[must_use]
-    pub const fn enabled(self, render_distance: u32, tier: DeviceTier) -> bool {
+    pub const fn enabled(self, render_distance: u32, tier: HardwareTier) -> bool {
         match self {
             Self::Auto => render_distance > tier.auto_full_detail_chunks(),
             Self::On => true,
@@ -43,27 +45,7 @@ impl FarTerrainMode {
     }
 }
 
-/// How much far-terrain work a device can take, judged by its recommended render distance.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum DeviceTier {
-    Low,
-    Mid,
-    High,
-}
-
-impl DeviceTier {
-    /// Below 16 recommended chunks is low end, below 32 mid range, the rest high end.
-    #[must_use]
-    pub const fn from_recommended_render_distance(chunks: u8) -> Self {
-        if chunks < 16 {
-            Self::Low
-        } else if chunks < 32 {
-            Self::Mid
-        } else {
-            Self::High
-        }
-    }
-
+impl HardwareTier {
     /// Chunks of cached terrain this tier draws past what the server loaded.
     #[must_use]
     pub const fn far_reach_chunks(self) -> u32 {
@@ -99,7 +81,7 @@ pub const MIN_FULL_DETAIL_CHUNKS: u32 = 16;
 pub const MAX_FULL_DETAIL_CHUNKS: u32 = 64;
 pub const FULL_DETAIL_STEP_CHUNKS: u32 = 16;
 
-impl DeviceTier {
+impl HardwareTier {
     /// Chunks meshed in full detail when the setting is Auto.
     #[must_use]
     pub const fn auto_full_detail_chunks(self) -> u32 {
@@ -117,7 +99,7 @@ impl DeviceTier {
 pub const fn full_detail_chunks(
     setting: u32,
     render_distance: u32,
-    tier: DeviceTier,
+    tier: HardwareTier,
 ) -> Option<u32> {
     let chosen = if setting == FULL_DETAIL_AUTO {
         tier.auto_full_detail_chunks()
@@ -136,7 +118,7 @@ pub const fn full_detail_chunks(
 /// How far far terrain is drawn: the tier's reach past the radius the server loaded. The
 /// render distance, which is what the server is asked for, has no part in it.
 #[must_use]
-pub const fn far_horizon_chunks(loaded_radius: u32, tier: DeviceTier) -> u32 {
+pub const fn far_horizon_chunks(loaded_radius: u32, tier: HardwareTier) -> u32 {
     let wanted = loaded_radius.saturating_add(tier.far_reach_chunks());
     if loaded_radius > MAX_FAR_HORIZON_CHUNKS {
         loaded_radius
@@ -154,38 +136,26 @@ mod tests {
     /// The horizon extends what the server loaded by the tier's reach, up to one maximum.
     #[test]
     fn horizon_extends_the_loaded_radius_by_the_tier() {
-        assert_eq!(far_horizon_chunks(12, DeviceTier::Low), 44);
-        assert_eq!(far_horizon_chunks(12, DeviceTier::Mid), 108);
+        assert_eq!(far_horizon_chunks(12, HardwareTier::Low), 44);
+        assert_eq!(far_horizon_chunks(12, HardwareTier::Mid), 108);
         assert_eq!(
-            far_horizon_chunks(12, DeviceTier::High),
+            far_horizon_chunks(12, HardwareTier::High),
             MAX_FAR_HORIZON_CHUNKS
         );
         assert_eq!(
-            far_horizon_chunks(MAX_FAR_HORIZON_CHUNKS, DeviceTier::Low),
+            far_horizon_chunks(MAX_FAR_HORIZON_CHUNKS, HardwareTier::Low),
             MAX_FAR_HORIZON_CHUNKS
         );
         assert!(
-            far_horizon_chunks(300, DeviceTier::Low) >= 300,
+            far_horizon_chunks(300, HardwareTier::Low) >= 300,
             "loaded columns past the maximum keep their far drawer"
-        );
-        assert_eq!(
-            DeviceTier::from_recommended_render_distance(10),
-            DeviceTier::Low
-        );
-        assert_eq!(
-            DeviceTier::from_recommended_render_distance(28),
-            DeviceTier::Mid
-        );
-        assert_eq!(
-            DeviceTier::from_recommended_render_distance(48),
-            DeviceTier::High
         );
     }
 
     /// Auto runs far terrain only past the tier's automatic full-detail radius.
     #[test]
     fn auto_enables_only_past_the_full_detail_radius() {
-        for tier in [DeviceTier::Low, DeviceTier::Mid, DeviceTier::High] {
+        for tier in [HardwareTier::Low, HardwareTier::Mid, HardwareTier::High] {
             let threshold = tier.auto_full_detail_chunks();
             assert!(!FarTerrainMode::Auto.enabled(threshold, tier));
             assert!(FarTerrainMode::Auto.enabled(threshold + 1, tier));

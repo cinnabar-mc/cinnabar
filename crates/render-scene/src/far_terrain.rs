@@ -5,7 +5,7 @@ use far_terrain::{
     COLUMN_SIDE, ColumnPos, NearMask, TileKey, TileMesh,
     config::{LEVEL_COUNT, TILE_CELLS},
 };
-use render_api::far_terrain::DeviceTier;
+use render_api::HardwareTier;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -30,7 +30,7 @@ impl FarTerrainCapacity {
     /// at a power of two within a quarter of it: every smaller buffer their doubling copied
     /// from adds up to less than the last one, so all of them fit at once.
     #[must_use]
-    pub const fn for_tier(tier: DeviceTier) -> Self {
+    pub const fn for_tier(tier: HardwareTier) -> Self {
         let share = tier.far_terrain_gpu_bytes() / 4;
         Self {
             slots: 1 << (share / (TILE_RECORD_BYTES + TILE_LAYER_BYTES)).ilog2(),
@@ -55,7 +55,7 @@ impl FarTerrainCapacity {
 impl Default for FarTerrainCapacity {
     /// The middle tier, used until the device's own is known.
     fn default() -> Self {
-        Self::for_tier(DeviceTier::Mid)
+        Self::for_tier(HardwareTier::Mid)
     }
 }
 
@@ -146,7 +146,7 @@ mod tests {
     /// Full storage and every buffer its growth copied from stay within the tier's budget.
     #[test]
     fn capacity_and_its_growth_copies_fit_the_tier_budget() {
-        for tier in [DeviceTier::Low, DeviceTier::Mid, DeviceTier::High] {
+        for tier in [HardwareTier::Low, HardwareTier::Mid, HardwareTier::High] {
             let capacity = FarTerrainCapacity::for_tier(tier);
             let grown = |capacity: u32, bytes: u64| -> u64 {
                 std::iter::successors(Some(1_u32), |size| size.checked_mul(2))
@@ -162,7 +162,7 @@ mod tests {
             );
         }
         assert_eq!(
-            FarTerrainCapacity::for_tier(DeviceTier::Low),
+            FarTerrainCapacity::for_tier(HardwareTier::Low),
             FarTerrainCapacity {
                 slots: 512,
                 quads: 1 << 20,
@@ -179,7 +179,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            FarTerrainCapacity::for_tier(DeviceTier::High).within(&limits),
+            FarTerrainCapacity::for_tier(HardwareTier::High).within(&limits),
             FarTerrainCapacity {
                 slots: 256,
                 quads: 1024,
