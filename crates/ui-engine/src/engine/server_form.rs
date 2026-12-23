@@ -133,7 +133,6 @@ impl FormEngine {
         let now = frame.now;
         let text = frame.language;
         let font = frame.font.identity();
-        let texture_metadata = self.textures.metadata_revision();
         let art = Art {
             assets: &self.assets,
             set: &self.textures,
@@ -148,6 +147,7 @@ impl FormEngine {
         let drawn = render_with(art, frame, screen_art, move |env, root| {
             let cache = cache.as_mut()?;
             let layout = json_ui::LayoutCacheKey::new(root, px, env);
+            let texture_metadata = env.textures.metadata_revision();
             let fresh = cache.laid.as_ref().is_some_and(|laid| {
                 laid.view.same_layout(view)
                     && laid.layout == layout

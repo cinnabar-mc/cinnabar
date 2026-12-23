@@ -90,7 +90,9 @@ fn prepare_with<R: Borrow<FormRender>>(
     ];
     let render = {
         let cache = RefCell::new(&mut *frame.layouts);
-        let atlas = textures.set.lock();
+        let mut atlas = textures.set.lock();
+        // A layout omits images whose size is unknown, so finished reads must arrive before it.
+        atlas.poll_native_images();
         let view = Textures {
             assets: textures.assets,
             set: textures.set,

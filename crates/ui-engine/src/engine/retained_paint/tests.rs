@@ -5,7 +5,7 @@ use std::{
     sync::{Arc, LazyLock},
 };
 
-use json_ui::{Catalog, Context, DataSource};
+use json_ui::{Catalog, Context, DataSource, ViewState};
 use serde_json::json;
 use ui::{DpiScale, FONT_DESIGN_PIXEL_TEXELS, SafeArea, TextLayoutCache, UiNode};
 
@@ -17,13 +17,16 @@ use crate::{
         Canvas, FormEngine, ScreenArt,
         screen::{CustomDraw, CustomRenderer, PaintError, PaintFrame, ScreenRegistry},
     },
-    sources::{ImageWork, RemoteImage, RemoteSource},
+    sources::{ImageWork, LocalPack, RemoteImage, RemoteSource},
     test_support::fixture_font,
     text_metrics::TextMetrics,
 };
 
-static REGISTRY: LazyLock<ScreenRegistry> =
-    LazyLock::new(|| ScreenRegistry::new(Context::desktop()));
+static REGISTRY: LazyLock<ScreenRegistry> = LazyLock::new(|| {
+    let mut registry = ScreenRegistry::new(Context::desktop());
+    registry.screen("fixture.root");
+    registry
+});
 
 struct NoImages;
 impl RemoteSource for NoImages {
@@ -426,4 +429,121 @@ fn an_image_that_loads_during_a_paint_is_painted_by_the_next_frame() {
     let settled = fixture.retained.paints;
     fixture.frame(7.0, true, true);
     assert_eq!(fixture.retained.paints, settled, "then the paint is reused");
+}
+
+/// An installed pack whose only file is too large to read outside a worker.
+struct LargeImage(Vec<u8>);
+
+impl LargeImage {
+    const TEXTURE: &'static str = "textures/ui/large";
+
+    fn new() -> Self {
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(16, 16, image::Rgba([255; 4]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        png.resize(resource_pack::MAX_PACK_TEXTURE_BYTES as usize + 1, 0);
+        Self(png)
+    }
+}
+
+impl LocalPack for LargeImage {
+    fn file_size(&self, path: &str) -> Option<u64> {
+        (path == format!("{}.png", Self::TEXTURE)).then_some(self.0.len() as u64)
+    }
+
+    fn read(&self, path: &str, limit: u64) -> Option<Vec<u8>> {
+        (self.file_size(path)? <= limit).then(|| self.0.clone())
+    }
+}
+
+/// A layout omits an image whose size is still being read. When the read finishes during the
+/// paint, the next frame lays the image out, whether the host polls the atlas or not.
+#[test]
+fn an_image_read_during_a_paint_is_laid_out_by_the_next_frame() {
+    let mut fixture = Fixture::with_work(ImageWork {
+        clock: None,
+        workers: true,
+    });
+    let doc = json!({"namespace":"fixture",
+        "root":{"type":"panel","size":[100,80],"controls":[
+            {"rect":{"type":"custom","renderer":json_ui::rounded::RENDERER,"size":[40,20],
+                "color":[0.8,0.6,0.4,1],"radius":6}},
+            {"large":{"type":"image","size":[16,16],"texture":LargeImage::TEXTURE,
+                "allow_debug_missing_texture":false}}]}})
+    .to_string();
+    let catalog = Catalog::from_files([
+        ("ui/_global_variables.json", b"{}".as_slice()),
+        (
+            "ui/_ui_defs.json",
+            br#"{"ui_defs":["ui/fixture.json"]}"#.as_slice(),
+        ),
+        ("ui/fixture.json", doc.as_bytes()),
+    ])
+    .unwrap();
+    fixture.engine.install_pack_catalog(Arc::new(catalog), None);
+    fixture
+        .engine
+        .textures
+        .set_fallbacks(HashMap::new(), Arc::new(LargeImage::new()));
+    fixture.reporter.awaits_images = true;
+    let confined = fixture.engine.textures.confined(&[], 8, 2);
+    let metrics = TextMetrics::for_viewport([400, 320], DpiScale::new(1.0).unwrap(), Some(1));
+    let px = metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
+    let context = Context::desktop();
+    let data = Arc::new(DataSource::new());
+    let view = ViewState::default();
+    for package in [true, false] {
+        let mut laid_out = |now| {
+            let Fixture {
+                reporter,
+                engine,
+                screen,
+                font,
+                layouts,
+                ..
+            } = &mut fixture;
+            let (mut nodes, mut next) = (Vec::new(), 1);
+            let mut frame = PaintFrame {
+                layouts,
+                font,
+                metrics,
+                solid_page: 0,
+                safe_area: SafeArea::ZERO,
+                content: [400.0, 320.0],
+                translate: &|_| None,
+                language: [0; 3],
+                now,
+                nodes: &mut nodes,
+                next: &mut next,
+                renderers: &mut [reporter],
+            };
+            let art = ScreenArt::default();
+            if package {
+                let catalog = Arc::clone(engine.catalog());
+                engine.draw_with(&confined, art, &mut frame, |env, root| {
+                    screen.render(
+                        "fixture.root",
+                        &catalog,
+                        &context,
+                        Arc::clone(&data),
+                        (root, px, [0; 3]),
+                        env,
+                    )
+                })
+            } else {
+                engine.render_screen("fixture.root", &data, &context, &view, art, &mut frame)
+            }
+            .unwrap()
+            .unwrap();
+            nodes.len()
+        };
+        let without = laid_out(0.0);
+        // The next frame's layout requests the decode its own paint then waits for.
+        laid_out(1.0);
+        assert!(
+            laid_out(2.0) > without,
+            "the image is missing, package screen: {package}"
+        );
+    }
 }
