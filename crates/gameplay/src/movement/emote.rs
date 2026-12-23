@@ -6,18 +6,18 @@ use protocol::PlayerInputFlags;
 impl MovementTicker {
     /// Starts the duration announced by an admitted Emote packet; a later start replaces it.
     pub fn start_emote(&mut self, length_ticks: u32) {
-        self.emote_ticks = length_ticks;
+        self.staged.emote_ticks = length_ticks;
     }
 
     /// Ends the current emote without rewriting already captured movement inputs.
     pub fn stop_emote(&mut self) {
-        self.emote_ticks = 0;
+        self.staged.emote_ticks = 0;
     }
 
     /// Normal ticking consumes duration before the input packet reports the remaining status.
     pub(super) fn advance_emote_input(&mut self) -> PlayerInputFlags {
-        self.emote_ticks = self.emote_ticks.saturating_sub(1);
-        PlayerInputFlags::NONE.with_mask(PlayerInputFlags::EMOTING, self.emote_ticks != 0)
+        self.staged.emote_ticks = self.staged.emote_ticks.saturating_sub(1);
+        PlayerInputFlags::NONE.with_mask(PlayerInputFlags::EMOTING, self.staged.emote_ticks != 0)
     }
 }
 

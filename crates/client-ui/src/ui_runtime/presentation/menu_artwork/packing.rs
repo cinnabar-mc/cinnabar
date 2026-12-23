@@ -131,6 +131,7 @@ pub(super) fn pack(set: &ArtworkSet, cache: &DecodeCache, id: u64, complete: boo
         .collect();
     Packed {
         id,
+        #[cfg(any(test, feature = "test-support"))]
         complete,
         pages,
         refs,

@@ -108,7 +108,7 @@ fn nonbinary_primary_bits_and_captured_directions_survive_replay_replacement() {
         assert_eq!(retained.analogue_move_vector, [-1.0, -1.0]);
     }
     // Captured input stays immutable; only replay-owned output is corrupted.
-    for (pending, retained) in ticker.outbox.iter_mut().zip(&plan.replayed_samples) {
+    for (pending, retained) in ticker.queues.outbox.iter_mut().zip(&plan.replayed_samples) {
         pending.snapshot.position = [99.0; 3];
         pending.snapshot.delta = [99.0; 3];
         pending.snapshot.flags = pending

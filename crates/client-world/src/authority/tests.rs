@@ -461,7 +461,7 @@ fn biome_tint_revision_overflow_keeps_the_previous_atomic_snapshot() {
         [0.0; 3],
         None,
     );
-    authority.biome_tint_revision = u64::MAX;
+    authority.biomes.biome_tint_revision = u64::MAX;
     let previous = Arc::clone(authority.resolved_biome_tints());
 
     let report = authority.apply_biome_definitions(Arc::from([BiomeDefinitionEvent {

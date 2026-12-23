@@ -174,7 +174,10 @@ impl EquipmentRuntime {
             .filter(|binding| {
                 input.worn
                     && binding.geometry.resolution == EntityDependencyResolution::External
-                    && self.external_armor.contains(&binding.geometry.identifier)
+                    && self
+                        .worn
+                        .external_armor
+                        .contains(&binding.geometry.identifier)
             })
             .map(|binding| binding.geometry.identifier.clone())
             .collect();
@@ -321,27 +324,30 @@ impl EquipmentRuntime {
     pub fn set_pack_layer(&mut self, layer: Option<PackEquipmentLayer>) {
         self.clear_shield_patterns();
         self.trims.clear();
-        self.worn_reaches.clear();
+        self.worn.reaches.clear();
         // Startup texture meshes also depend on the replaced artwork layer.
-        self.java_rasters.clear();
-        self.free_meshes
-            .extend(self.attachable_meshes.values().copied());
-        self.attachable_meshes.clear();
-        self.texture_mesh_geometries.clear();
-        self.free_meshes
-            .extend(self.native_meshes.values().copied());
-        self.native_meshes.clear();
+        self.rigs.java_rasters.clear();
+        self.mesh_slots
+            .free
+            .extend(self.rigs.attachables.values().copied());
+        self.rigs.attachables.clear();
+        self.rigs.texture_meshes.clear();
+        self.mesh_slots
+            .free
+            .extend(self.rigs.native.values().copied());
+        self.rigs.native.clear();
         // Pack equipment ids name the replaced pack's geometry indices.
         self.pending.retain(|geometry| {
-            !self.free_meshes.contains(&geometry.id)
+            !self.mesh_slots.free.contains(&geometry.id)
                 && !render_model::is_pack_equipment_rig_id(geometry.id)
         });
-        self.selected_geometries
+        self.rigs
+            .selected
             .retain(|rig| !render_model::is_pack_equipment_rig_id(*rig));
-        self.armor_maps.retain(|(body, geometry), _| {
+        self.worn.armor_maps.retain(|(body, geometry), _| {
             !geometry.starts_with(ARMOR_CACHE_PREFIX) && !is_pack_body_key(*body)
         });
-        self.body_bones.retain(|body, _| !is_pack_body_key(*body));
+        self.bones.body.retain(|body, _| !is_pack_body_key(*body));
         self.pack = layer.map(|(assets, catalog, locations)| PackEquipment {
             native_items: super::native::recognize(
                 &assets,
@@ -410,7 +416,7 @@ impl EquipmentRuntime {
                 placement.location,
             ));
         }
-        if let Some(placement) = self.texture_locations.get(texture) {
+        if let Some(placement) = self.artwork.texture_locations.get(texture) {
             return Some((
                 Arc::clone(base),
                 placement.texture_index,
@@ -429,7 +435,7 @@ impl EquipmentRuntime {
         let locations = if from_pack {
             &self.pack.as_ref()?.texture_locations
         } else {
-            &self.texture_locations
+            &self.artwork.texture_locations
         };
         locations
             .get(identifier)
@@ -443,7 +449,7 @@ impl EquipmentRuntime {
         let geometry = pack.assets.rig_geometries().get(binding as usize)?.geometry;
         let key = assets::PACK_RIG_ID_BASE.checked_add(geometry)?;
         let assets = &pack.assets;
-        let entry = self.body_bones.entry(key).or_insert_with(|| {
+        let entry = self.bones.body.entry(key).or_insert_with(|| {
             Some(Arc::new(body_bones(geometry_bone_names(
                 assets,
                 geometry as usize,

@@ -10,32 +10,37 @@ impl ServerAtlas {
     /// waiting: this frame's paints request them again if they still draw them, so a download
     /// no screen draws any more is neither polled nor kept alive by repeated frames.
     pub fn begin_frame(&mut self) {
-        self.frame_starts = Some([self.protected(), self.clock + 1]);
+        self.residency.frame_starts = Some([self.protected(), self.residency.clock + 1]);
         self.slots.begin_frame();
         self.decodes.deferred = false;
-        self.untracked_remote.set(false);
-        self.loading_remote.get_mut().clear();
+        self.downloads.untracked.set(false);
+        self.downloads.loading.get_mut().clear();
     }
 
     /// Carries on the frame `replaced` was in, so a pack installed while a frame builds protects
     /// what the rest of it draws.
     pub(crate) fn continue_frame(&mut self, replaced: &Self) {
-        if replaced.frame_starts.is_some() {
-            self.frame_starts = Some([self.clock + 1; 2]);
+        if replaced.residency.frame_starts.is_some() {
+            self.residency.frame_starts = Some([self.residency.clock + 1; 2]);
         }
     }
 
     /// The first request whose draws eviction must spare: the frame's, or this one's alone where
     /// the host does not mark frames.
     pub(super) fn protected(&self) -> u64 {
-        self.frame_starts.map_or(self.clock, |[_, current]| current)
+        self.residency
+            .frame_starts
+            .map_or(self.residency.clock, |[_, current]| current)
     }
 
     /// The first request of the previous frame: what was last drawn before it has been idle for
     /// a whole frame, so screens drawn on alternate frames never take each other's slots.
     pub(super) fn recent(&self) -> u64 {
-        self.frame_starts
-            .map_or(self.clock.saturating_sub(1), |[previous, _]| previous)
+        self.residency
+            .frame_starts
+            .map_or(self.residency.clock.saturating_sub(1), |[previous, _]| {
+                previous
+            })
             .max(1)
     }
 
@@ -62,13 +67,15 @@ impl ServerAtlas {
     /// A slot a shrunk image wants counts once a frame leaves it undrawn, as the next may take it.
     pub fn completions_waiting(&self) -> bool {
         self.decodes.deferred
-            || self.untracked_remote.get()
+            || self.downloads.untracked.get()
             || self.decodes.jobs.completion_waiting()
             || self
+                .residency
                 .frame_starts
                 .is_some_and(|[_, current]| self.slots.promotion_waiting(current))
-            || self.remote.as_ref().is_some_and(|remote| {
-                self.loading_remote
+            || self.downloads.remote.as_ref().is_some_and(|remote| {
+                self.downloads
+                    .loading
                     .borrow()
                     .iter()
                     .any(|url| settled(remote.state(url)))
@@ -78,7 +85,7 @@ impl ServerAtlas {
     /// Whether `key`'s image is still being read, downloaded or decoded for a page or slot. One
     /// that is absent, undecodable, or decoded without room anywhere is not.
     pub(crate) fn image_loading(&self, key: &str) -> bool {
-        if self.resident.contains_key(key)
+        if self.residency.resident.contains_key(key)
             || self.client_rasters.contains_key(key)
             || self.decodes.failed(key)
         {
@@ -101,8 +108,8 @@ impl ServerAtlas {
         declared.is_some()
             || reading
             || self.fallback(key).is_some()
-            || (!self.extra.borrow().contains_key(key)
-                && (!is_remote(key) || self.remote.is_some()))
+            || (!self.fallbacks.extra.borrow().contains_key(key)
+                && (!is_remote(key) || self.downloads.remote.is_some()))
     }
 
     /// Whether background image work this atlas submitted has not finished yet, for tests that
@@ -112,7 +119,7 @@ impl ServerAtlas {
         self.decodes.jobs.in_flight()
             || self.native.in_flight()
             || self.outlines.in_flight()
-            || self.local_reads.in_flight()
+            || self.fallbacks.local_reads.in_flight()
             || self
                 .pack
                 .as_ref()

@@ -74,8 +74,8 @@ impl WorldAuthority {
     pub fn set_custom_block_identities(&mut self, definitions: &CustomBlocks) {
         let prepared = PreparedBlockIdentities::new(
             definitions,
-            self.network_id_mode,
-            self.custom_block_ids.clone(),
+            self.blocks.network_id_mode,
+            self.blocks.custom_block_ids.clone(),
         );
         self.install_custom_block_identities(prepared);
     }
@@ -86,16 +86,16 @@ impl WorldAuthority {
         reason = "SESSION_CUSTOM_BLOCK_IDENTITIES is a stderr marker read during live sessions"
     )]
     pub fn install_custom_block_identities(&mut self, prepared: PreparedBlockIdentities) {
-        assert_eq!(prepared.mode, self.network_id_mode);
-        assert_eq!(prepared.custom_ids, self.custom_block_ids);
-        self.block_names.revision = self.block_names.revision.wrapping_add(1);
-        self.block_names.custom = prepared.names;
-        self.custom_block_identities = prepared.identities;
+        assert_eq!(prepared.mode, self.blocks.network_id_mode);
+        assert_eq!(prepared.custom_ids, self.blocks.custom_block_ids);
+        self.blocks.block_names.revision = self.blocks.block_names.revision.wrapping_add(1);
+        self.blocks.block_names.custom = prepared.names;
+        self.blocks.custom_block_identities = prepared.identities;
         eprintln!(
             "SESSION_CUSTOM_BLOCK_IDENTITIES session={} mode={:?} states={} skipped_definitions={}",
             self.actor_session_id,
-            self.network_id_mode,
-            self.custom_block_identities.len(),
+            self.blocks.network_id_mode,
+            self.blocks.custom_block_identities.len(),
             prepared.skipped,
         );
     }
@@ -196,12 +196,12 @@ impl BlockNames {
 impl WorldAuthority {
     /// Resolves a block identifier to the active session's internal store IDs.
     pub fn block_ids_for_name(&self, name: &str) -> &[u32] {
-        self.block_names.ids(name)
+        self.blocks.block_names.ids(name)
     }
 
     /// Changes when custom names are replaced or the background pinned index becomes ready.
     pub fn block_name_revision(&self) -> u64 {
-        self.block_names.revision()
+        self.blocks.block_names.revision()
     }
 
     /// What vanilla's adventure block-permission check sees in the hand for one edit of
@@ -352,8 +352,11 @@ mod tests {
             world.set_custom_block_ids(ids.clone());
             let before = world.block_name_revision();
             world.install_custom_block_identities(prepared);
-            assert!(Arc::ptr_eq(&identities, &world.custom_block_identities));
-            assert!(Arc::ptr_eq(&names, &world.block_names.custom));
+            assert!(Arc::ptr_eq(
+                &identities,
+                &world.blocks.custom_block_identities
+            ));
+            assert!(Arc::ptr_eq(&names, &world.blocks.block_names.custom));
             let id = if mode == NetworkIdMode::Sequential {
                 10
             } else {
@@ -368,7 +371,7 @@ mod tests {
                 ids,
             ));
             assert!(world.block_ids_for_name("example:prepared").is_empty());
-            assert!(world.custom_block_identities.is_empty());
+            assert!(world.blocks.custom_block_identities.is_empty());
             assert_eq!(identities.get(&hash), Some(&id));
             assert_eq!(names.get("example:prepared").unwrap(), &[id]);
         }
