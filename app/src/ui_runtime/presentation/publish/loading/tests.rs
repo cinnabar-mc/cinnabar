@@ -9,6 +9,17 @@ use render_model::VisibilityKeyDigest;
 
 #[test]
 fn sparse_startup_waits_for_mesh_acknowledgement_and_a_fresh_gpu_frame() {
+    complete_sparse_startup(false);
+}
+
+/// The server waits for loading to finish, so a pause may cover it but never hold it up.
+#[test]
+fn pausing_while_building_terrain_still_finishes_loading() {
+    complete_sparse_startup(true);
+}
+
+/// Takes an all-air spawn from its first loading frame to the queued completion.
+fn complete_sparse_startup(paused: bool) {
     let mut stream = chunk_pipeline::WorldStream::new(WorldBootstrap {
         dimension: 0,
         local_player_runtime_id: 42,
@@ -52,7 +63,7 @@ fn sparse_startup_waits_for_mesh_acknowledgement_and_a_fresh_gpu_frame() {
             &network,
             LoadingObservation {
                 restart: false,
-                menu_visible: false,
+                menu_visible: paused,
                 snapshot: VisibilityDiagnosticSnapshot {
                     frame_generation,
                     gpu_completed_opaque: Some(VisibilityKeyDigest { count: 0, hash: 0 }),
@@ -67,10 +78,11 @@ fn sparse_startup_waits_for_mesh_acknowledgement_and_a_fresh_gpu_frame() {
         );
         (
             presentation.loading_stage(),
-            presentation.startup_mut().completion_queued,
+            presentation.startup_mut().completion_queued(),
         )
     };
-    let loading = (Some(LoadingStage::BuildingTerrain), false);
+    // The pause screen stays on top of the loading it covers.
+    let loading = ((!paused).then_some(LoadingStage::BuildingTerrain), false);
     assert_eq!(observe(&mut client_world, 1, true), loading);
 
     client_world
@@ -243,7 +255,7 @@ fn release_local_terrain(
         );
     }
     assert_eq!(
-        presentation.startup_mut().completion_queued,
+        presentation.startup_mut().completion_queued(),
         completion_queued
     );
     assert!(fatal_error.is_none());

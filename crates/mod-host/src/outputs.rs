@@ -49,8 +49,8 @@ impl ModHost {
     pub fn queue_touch_press(&mut self, id: &str) -> bool {
         self.instance.queue_touch_press(id)
     }
-    /// Complete movement input from the last frame callback completed in its frame.
-    pub fn movement_input(&self) -> Option<crate::GameplayMovementInput> {
+    /// Movement override from the last frame callback completed in its frame.
+    pub fn movement_input(&self) -> Option<crate::GameplayMovementOverride> {
         self.instance.movement_input()
     }
     /// Sprint and sneak held as if bound, from the last frame callback completed in its frame.

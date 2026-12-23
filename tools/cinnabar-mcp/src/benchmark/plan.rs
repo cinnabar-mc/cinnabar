@@ -1,5 +1,6 @@
 //! Validated inputs for deterministic resident-render flights.
 
+use super::matrix::Matrix;
 use developer_control::camera::{CameraPath, Easing, Keyframe};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -23,6 +24,7 @@ pub(super) struct Plan {
     pub(super) render_distance: u32,
     pub(super) warmup_s: f32,
     pub(super) routes: Vec<Route>,
+    pub(super) matrix: Option<Matrix>, // absent for a single run with inherited renderer choices
 }
 
 /// One straight, constant-speed camera flight through a fully resident fixture.

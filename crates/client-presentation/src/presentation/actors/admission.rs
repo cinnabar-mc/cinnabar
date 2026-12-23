@@ -23,6 +23,28 @@ pub(crate) fn actor_is_render_candidate(
         && view.contains_distance(feet)
 }
 
+/// Orders bodies for admission: the local player, then nearest to the camera, then runtime id.
+pub(crate) fn admission_order(
+    actor: &client_world::ActorSnapshot,
+    local_runtime_id: u64,
+    partial_tick: f32,
+    view: Option<render_model::ActorCullView>,
+) -> (bool, u32, u64) {
+    let distance_squared = view.map_or(0.0, |view| {
+        super::interpolated_position(actor, partial_tick.clamp(0.0, 1.0))
+            .map_or(f32::INFINITY, |feet| {
+                view.camera_position.distance_squared(feet.into())
+            })
+    });
+    // Non-negative floats order by their bits.
+    let distance = distance_squared.to_bits();
+    (
+        actor.runtime_id != local_runtime_id,
+        distance,
+        actor.runtime_id,
+    )
+}
+
 /// Rejects ineligible remote bodies before invoking their authored scale sampler.
 pub(crate) fn sample_candidate_scale<'a>(
     rig: actor_animation::ActorRigSnapshot<'a>,

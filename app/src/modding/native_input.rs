@@ -16,13 +16,13 @@ pub(super) struct NativeInput {
 }
 
 impl NativeInput {
-    /// Replaces axes and adds button holds as if bound within one world, keeping the player's
-    /// control modes in effect; omission retires owned buttons.
+    /// Replaces the supplied axes and adds button holds as if bound within one world, keeping the
+    /// player's other axis and control modes; omission retires owned buttons.
     fn apply_controls(
         &mut self,
         input: &mut semantic_input::finalized::FinalizedInput,
         scope: Option<(u64, i32)>,
-        controls: Option<mod_host::GameplayMovementInput>,
+        controls: Option<mod_host::GameplayMovementOverride>,
     ) {
         let controls = controls.filter(|_| scope.is_some());
         if self
@@ -121,10 +121,11 @@ pub(super) fn look_delta(
 }
 
 impl super::gameplay::GameplayContext<'_> {
-    /// Applies a granted complete control vector while walking owns input; omission releases it.
+    /// Applies a granted movement override while walking owns input; omission releases it.
+    /// Sprint follows any direction only when the mod chose the forward axis.
     pub(super) fn apply_movement_input(
         &mut self,
-        controls: Option<mod_host::GameplayMovementInput>,
+        controls: Option<mod_host::GameplayMovementOverride>,
         input_owned: bool,
         ui: &client_ui::ui_runtime::UiRuntime,
     ) {
@@ -138,7 +139,7 @@ impl super::gameplay::GameplayContext<'_> {
         });
         let controls = controls.filter(|_| scope.is_some());
         if let Some(published) = self.movement_override.as_mut() {
-            published.0 = controls.is_some();
+            published.0 = controls.is_some_and(|controls| controls.forward.is_some());
         }
         let (Some(state), Some(input)) = (self.native_input.as_mut(), self.input.as_mut()) else {
             return;
@@ -352,9 +353,9 @@ mod tests {
             .run_system_once(|mut gameplay: super::super::gameplay::GameplayContext| {
                 let ui = client_ui::ui_runtime::UiRuntime::new(7);
                 gameplay.apply_movement_input(
-                    Some(mod_host::GameplayMovementInput {
-                        right: 1.0,
-                        forward: 0.0,
+                    Some(mod_host::GameplayMovementOverride {
+                        right: Some(1.0),
+                        forward: Some(0.0),
                         jump: false,
                         sneak: false,
                         sprint: true,
@@ -378,9 +379,9 @@ mod tests {
             semantic_input::finalized::FinalizedInput::from_finalized(router.finalize().unwrap())
         };
         let mut state = NativeInput::default();
-        let controls = mod_host::GameplayMovementInput {
-            right: -0.5,
-            forward: 0.75,
+        let controls = mod_host::GameplayMovementOverride {
+            right: Some(-0.5),
+            forward: Some(0.75),
             jump: true,
             sneak: true,
             sprint: false,
@@ -399,9 +400,9 @@ mod tests {
         state.apply_controls(
             &mut next,
             Some((1, 0)),
-            Some(mod_host::GameplayMovementInput {
-                right: 0.25,
-                forward: -1.0,
+            Some(mod_host::GameplayMovementOverride {
+                right: Some(0.25),
+                forward: Some(-1.0),
                 jump: false,
                 sneak: false,
                 sprint: true,
@@ -423,6 +424,50 @@ mod tests {
         state.apply_controls(&mut no_owner, None, Some(controls));
         assert_eq!(no_owner.movement(), [0.0; 2]);
         assert!(!no_owner.phase(semantic_input::Action::Jump).held);
+    }
+
+    /// An override of one axis keeps the player's own input on the other.
+    #[test]
+    fn partial_controls_keep_the_untouched_native_axis() {
+        // Forward and right on the default keyboard bindings.
+        let keys = vec![0x1a, 0x07];
+        let walking = || {
+            let mut router = semantic_input::SemanticInputRouter::default();
+            router
+                .route(semantic_input::DeviceFrame {
+                    keyboard_mouse: Some(semantic_input::KeyboardMouseFrame {
+                        keys: keys.clone(),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                })
+                .unwrap();
+            semantic_input::finalized::FinalizedInput::from_finalized(router.finalize().unwrap())
+        };
+        assert_eq!(walking().raw_movement(), [1.0, 1.0], "control");
+        for (right, forward, merged) in [
+            (Some(-1.0), None, [-1.0, 1.0]),
+            (None, Some(-1.0), [1.0, -1.0]),
+            (None, None, [1.0, 1.0]),
+        ] {
+            let mut frame = walking();
+            NativeInput::default().apply_controls(
+                &mut frame,
+                Some((1, 0)),
+                Some(mod_host::GameplayMovementOverride {
+                    right,
+                    forward,
+                    jump: false,
+                    sneak: false,
+                    sprint: false,
+                }),
+            );
+            assert_eq!(frame.raw_movement(), merged);
+            assert_eq!(
+                frame.movement(),
+                semantic_input::clamp_movement_vector(merged)
+            );
+        }
     }
 
     #[test]

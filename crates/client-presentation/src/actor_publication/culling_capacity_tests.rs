@@ -156,9 +156,25 @@ fn player_world(
     skin_of: impl Fn(u64) -> protocol::PlayerSkin,
     visible_feet: [f32; 3],
 ) -> WorldStream {
-    let mut stream = new_stream(assets, offscreen as u64 + 2);
     let visible = offscreen as u64 + 1;
-    let entries: Vec<_> = (1..=visible)
+    crowd_world(assets, visible, skin_of, |id| {
+        if id == visible {
+            visible_feet
+        } else {
+            OFFSCREEN_FEET
+        }
+    })
+}
+
+/// Spawns `count` remote players with ready appearances where `feet_of` places each runtime id.
+fn crowd_world(
+    assets: &Arc<assets::RuntimeEntityAssets>,
+    count: u64,
+    skin_of: impl Fn(u64) -> protocol::PlayerSkin,
+    feet_of: impl Fn(u64) -> [f32; 3],
+) -> WorldStream {
+    let mut stream = new_stream(assets, count + 1);
+    let entries: Vec<_> = (1..=count)
         .map(|id| PlayerListEntry::Add {
             uuid: (id as u128).to_le_bytes(),
             unique_id: id as i64,
@@ -176,7 +192,7 @@ fn player_world(
             })),
         )
         .unwrap();
-    for id in 1..=visible {
+    for id in 1..=count {
         stream
             .submit(
                 id + 1,
@@ -186,16 +202,12 @@ fn player_world(
                         uuid: (id as u128).to_le_bytes(),
                         username: "fixture".into(),
                     },
-                    if id == visible {
-                        visible_feet
-                    } else {
-                        OFFSCREEN_FEET
-                    },
+                    feet_of(id),
                 ))),
             )
             .unwrap();
     }
-    prepare_player_crowd(&mut stream, visible as usize);
+    prepare_player_crowd(&mut stream, count as usize);
     stream.advance_actor_interpolation_frame(3);
     stream
 }
@@ -416,6 +428,70 @@ fn assert_player_capacity(custom_model: bool, offscreen: usize) {
         assert_eq!(built.manifest.len(), 1);
         assert_eq!(built.manifest[0].identity.runtime_id, visible);
     }
+}
+
+/// Later runtime ids stand nearer, so admission by runtime id would keep exactly the wrong bodies.
+#[test]
+fn crowds_past_the_skin_arrays_draw_the_nearest_players_and_never_sample_the_rest() {
+    let slots = render_model::MAX_PLAYER_SKIN_SLOTS as u64;
+    let (assets, artwork) = catalog(Some("query.frame_alpha < 0.75"), true, "Geometry.default");
+    for count in [150, slots + 8] {
+        let stream = crowd_world(
+            &assets,
+            count,
+            |id| skin(id, false),
+            |id| [0.0, 0.0, -5.0 - (count - id) as f32 * 0.25],
+        );
+        let (sampled, _) = Caches::default().sample(&stream, &artwork, 0.5);
+        let batch =
+            select_actor_presentations(sampled.local_runtime_id, false, None, sampled.remotes);
+        let mut drawn: Vec<_> = batch
+            .submissions
+            .iter()
+            .filter(|draw| draw.route != ActorRigRoute::NoDraw)
+            .map(|draw| draw.input.identity.runtime_id)
+            .collect();
+        drawn.sort_unstable();
+        let first_drawn = count.saturating_sub(slots) + 1;
+        assert!(
+            drawn.iter().copied().eq(first_drawn..=count),
+            "{count} players: only the farthest may be dropped, drew {drawn:?}"
+        );
+        let mut frame = sampled.render_frame.unwrap();
+        for id in 1..=count {
+            let before = frame.remaining_ops();
+            frame.layers(id).unwrap();
+            assert_eq!(
+                frame.remaining_ops() == before,
+                id >= first_drawn,
+                "{count} players: actor {id} is sampled only when drawn"
+            );
+        }
+    }
+}
+
+/// Controllers that may replace the body defer its frustum test until after sampling.
+#[test]
+fn nearer_players_behind_the_camera_return_their_skins_to_visible_ones() {
+    let behind = render_model::MAX_PLAYER_SKIN_SLOTS as u64;
+    let (assets, artwork) = catalog(
+        None,
+        true,
+        "query.frame_alpha > 0.75 ? Geometry.wide : Geometry.default",
+    );
+    let stream = crowd_world(
+        &assets,
+        behind + 1,
+        |id| skin(id, false),
+        |id| [0.0, 0.0, if id > behind { -30.0 } else { 20.0 }],
+    );
+    let (sampled, _) = Caches::default().sample(&stream, &artwork, 0.5);
+    let ids: Vec<_> = sampled
+        .remotes
+        .iter()
+        .map(|body| body.submission.input.identity.runtime_id)
+        .collect();
+    assert_eq!(ids, [behind + 1]);
 }
 
 #[test]

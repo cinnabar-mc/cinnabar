@@ -40,6 +40,10 @@ fn collect_at(
     packets
 }
 
+fn phase(transfer: &DimensionTransfer) -> TransferPhase {
+    transfer.active.as_ref().unwrap().phase
+}
+
 /// Supersedes a transfer without replacing its local player or session.
 fn replace_transfer(transfer: &mut DimensionTransfer, epoch: u64, id: Option<u32>) {
     transfer.begin(
@@ -160,7 +164,7 @@ fn dimension_done_waits_for_start_server_and_terrain_then_keeps_loading_until_pr
             Some(0)
         )]
     );
-    assert!(!transfer.active.as_ref().unwrap().server_acknowledged);
+    assert_eq!(phase(&transfer), TransferPhase::AwaitServerAck);
     assert!(collect(&mut transfer).is_empty());
     transfer.acknowledge(11);
     assert!(collect_at(&mut transfer, Duration::ZERO, false).is_empty());
@@ -205,11 +209,11 @@ fn server_acknowledgement_is_epoch_bounded_and_does_not_repeat_control_packets()
         )]
     );
     transfer.acknowledge(10);
-    assert!(!transfer.active.as_ref().unwrap().server_acknowledged);
+    assert_eq!(phase(&transfer), TransferPhase::AwaitServerAck);
     assert!(collect(&mut transfer).is_empty());
     transfer.acknowledge(11);
     transfer.acknowledge(11);
-    assert!(transfer.active.as_ref().unwrap().server_acknowledged);
+    assert_eq!(phase(&transfer), TransferPhase::AwaitTerrain);
     assert_eq!(
         collect(&mut transfer),
         [protocol::dimension_change_done_packet(42)]
@@ -345,7 +349,12 @@ fn session_replacement_and_superseding_transfer_drop_obsolete_loading_identity()
     );
     transfer.acknowledge(11);
     transfer.acknowledge(20);
-    assert!(!transfer.active.as_ref().unwrap().server_acknowledged);
+    assert_eq!(
+        phase(&transfer),
+        TransferPhase::AnnounceStart {
+            server_acknowledged: false
+        }
+    );
     assert_eq!(
         collect(&mut transfer),
         [protocol::loading_screen_packet(
@@ -435,9 +444,8 @@ fn dimension_start_progresses_without_a_window_but_done_waits_for_server_and_ter
         .add_systems(Update, advance_dimension_transfer);
     app.update();
     let transfer = &app.world().resource::<ClientWorld>().dimension_transfer;
-    assert!(transfer.active.as_ref().unwrap().start_queued);
+    assert_eq!(phase(transfer), TransferPhase::AwaitServerAck);
     assert!(transfer.waiting_for_switch());
-    assert!(!transfer.active.as_ref().unwrap().server_acknowledged);
     assert!(transfer.active(), "presentation still holds local movement");
     assert!(transfer.active.as_ref().unwrap().presentation_pending);
     assert_eq!(
@@ -464,10 +472,10 @@ fn server_wait_timeout_defers_one_update_and_still_requires_destination_terrain(
     let mut transfer = transfer(Some(5));
     assert_eq!(collect(&mut transfer).len(), 1);
     assert!(collect_at(&mut transfer, SERVER_ACK_TIMEOUT, true).is_empty());
-    assert!(!transfer.active.as_ref().unwrap().server_acknowledged);
+    assert_eq!(phase(&transfer), TransferPhase::AwaitServerAck);
     let expired = SERVER_ACK_TIMEOUT + Duration::from_nanos(1);
     assert!(collect_at(&mut transfer, expired, true).is_empty());
-    assert!(transfer.active.as_ref().unwrap().server_acknowledged);
+    assert_eq!(phase(&transfer), TransferPhase::AwaitTerrain);
     assert!(collect_at(&mut transfer, expired, false).is_empty());
     assert_eq!(
         collect_at(&mut transfer, expired, true),
@@ -477,4 +485,63 @@ fn server_wait_timeout_defers_one_update_and_still_requires_destination_terrain(
         transfer.active(),
         "presentation is a separate readiness gate"
     );
+}
+
+/// Each update takes at most one step, and a repeated acknowledgement never moves a later one back.
+#[test]
+fn transfer_phases_advance_one_step_per_update() {
+    let mut transfer = transfer(Some(5));
+    collect(&mut transfer);
+    assert_eq!(phase(&transfer), TransferPhase::AwaitServerAck);
+    collect(&mut transfer);
+    assert_eq!(phase(&transfer), TransferPhase::AwaitServerAck);
+    transfer.acknowledge(11);
+    assert_eq!(phase(&transfer), TransferPhase::AwaitTerrain);
+    collect_at(&mut transfer, Duration::ZERO, false);
+    assert_eq!(phase(&transfer), TransferPhase::AwaitTerrain);
+    collect(&mut transfer);
+    assert_eq!(phase(&transfer), TransferPhase::AwaitPresentation);
+    transfer.acknowledge(11);
+    collect(&mut transfer);
+    assert_eq!(phase(&transfer), TransferPhase::AwaitPresentation);
+    replace_transfer(&mut transfer, 12, None);
+    assert_eq!(
+        phase(&transfer),
+        TransferPhase::AnnounceStart {
+            server_acknowledged: false
+        }
+    );
+}
+
+/// An acknowledgement that beats the start report skips the server wait, not the report.
+#[test]
+fn early_acknowledgement_is_kept_until_start_is_accepted() {
+    let mut transfer = transfer(Some(5));
+    transfer.acknowledge(11);
+    let early = TransferPhase::AnnounceStart {
+        server_acknowledged: true,
+    };
+    assert_eq!(phase(&transfer), early);
+    assert!(
+        transfer
+            .send_before_presentation(Duration::ZERO, true, |packet| Err(PacketSendError::Full(
+                packet
+            )))
+            .is_err()
+    );
+    assert_eq!(phase(&transfer), early);
+    assert_eq!(collect(&mut transfer).len(), 1);
+    assert_eq!(phase(&transfer), TransferPhase::AwaitTerrain);
+}
+
+/// Control packets advance without a window, so the reset can still be owed after dimension-done.
+#[test]
+fn presentation_reset_is_owed_once_in_any_phase() {
+    let mut transfer = transfer(None);
+    transfer.acknowledge(11);
+    collect(&mut transfer);
+    collect(&mut transfer);
+    assert_eq!(phase(&transfer), TransferPhase::AwaitPresentation);
+    assert!(transfer.take_presentation_reset());
+    assert!(!transfer.take_presentation_reset());
 }

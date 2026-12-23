@@ -207,43 +207,6 @@ impl ChunkRenderQueue {
         .map_err(|(mesh, _)| mesh)
     }
 
-    pub fn try_update_tracked_with_biome(
-        &mut self,
-        key: SubChunkKey,
-        mesh: ChunkMesh,
-        biome: PackedBiomeRecord,
-        priority: ChunkUploadPriority,
-        token: ChunkUploadToken,
-    ) -> Result<(), (ChunkMesh, PackedBiomeRecord)> {
-        self.try_enqueue(
-            key,
-            mesh,
-            biome,
-            ChunkBiomeTintIdentity::default(),
-            priority,
-            Some(token),
-        )
-    }
-
-    pub fn try_update_tracked_with_biome_revision(
-        &mut self,
-        key: SubChunkKey,
-        mesh: ChunkMesh,
-        biome: PackedBiomeRecord,
-        tint_revision: u64,
-        priority: ChunkUploadPriority,
-        token: ChunkUploadToken,
-    ) -> Result<(), (ChunkMesh, PackedBiomeRecord)> {
-        self.try_update_tracked_with_biome_identity(
-            key,
-            mesh,
-            biome,
-            ChunkBiomeTintIdentity::new(0, tint_revision),
-            priority,
-            token,
-        )
-    }
-
     pub fn try_update_tracked_with_biome_identity(
         &mut self,
         key: SubChunkKey,

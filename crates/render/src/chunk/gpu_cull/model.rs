@@ -259,11 +259,16 @@ impl CullRecord {
         camera: CullCamera,
         indices: [u32; STREAM_COUNT],
     ) -> [u64; STREAM_COUNT] {
-        let solid: u64 = self
-            .solid_runs(camera.facing(self.origin))
-            .iter()
-            .map(|run| u64::from(run.end - run.start))
-            .sum();
+        let facing = camera.facing(self.origin);
+        let mut start = 0;
+        let mut solid = 0;
+        for slot in 0..6 {
+            let end = self.solid_end(slot);
+            if facing & (1 << solid_slot_face(slot)) != 0 {
+                solid += u64::from(end - start);
+            }
+            start = end;
+        }
         let counts = [
             solid,
             self.cutout().len() as u64,

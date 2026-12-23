@@ -224,7 +224,10 @@ pub(super) fn drain(
             break;
         }
         let Some(stream) = client_world.stream.as_mut() else {
-            *fatal_error = Some("received world data before StartGame bootstrap".to_owned());
+            record_fatal_error(
+                fatal_error,
+                "received world data before StartGame bootstrap".to_owned(),
+            );
             continue;
         };
         let sequenced = match route_player_ingress(player_runtime, ui_runtime, stream, sequenced) {
@@ -260,7 +263,7 @@ pub(super) fn drain(
         let submitted = stream.submit(sequenced.sequence.get(), sequenced.event);
         stream.dispatch_ingress_decode();
         if let Err(error) = submitted {
-            *fatal_error = Some(format!("world FIFO rejected data: {error}"));
+            record_fatal_error(fatal_error, format!("world FIFO rejected data: {error}"));
         }
     }
     if let Some(stream) = client_world.stream.as_mut() {

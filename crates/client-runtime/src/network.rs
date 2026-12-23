@@ -61,6 +61,15 @@ impl<P: Send + Sync + 'static> NetworkHandle<P> {
         handle
     }
 
+    /// Whether a live session's worker exited and every control it sent has been taken.
+    /// An idle handle has no worker, though its channels are closed too.
+    pub fn worker_ended(&mut self) -> bool {
+        let live = self.core_socket_dir.is_some();
+        let controls = self.inner.control_events_mut();
+        // Closed first: a control sent before the close is then still counted.
+        live && controls.is_closed() && controls.is_empty()
+    }
+
     /// Binds event processing to this session's captured diagnostic attempt.
     pub fn enter_join_profile(&self) -> bridge::join_profile::Binding {
         self.join_profile.enter()

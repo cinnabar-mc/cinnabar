@@ -338,7 +338,8 @@ pub(crate) fn drive_world_stream(
                 continue;
             };
             if stream.retry_mesh_change_front(retry).is_err() {
-                fatal_error.0 = Some(
+                record_fatal_error(
+                    &mut fatal_error.0,
                     "failed to restore a render update to the bounded world retry FIFO".to_owned(),
                 );
             }

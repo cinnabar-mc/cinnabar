@@ -273,7 +273,6 @@ pub(crate) struct SessionResources<'w> {
     startup_actor_artwork: Option<Res<'w, StartupActorArtwork>>,
     block_entity_scene: Option<ResMut<'w, render_scene::BlockEntitySceneResource>>,
     ui_catalog: Option<Res<'w, crate::runtime::network::PackUiCatalog>>,
-    pack_reload: Option<Res<'w, crate::runtime::network::PackReload>>,
     input: Option<Res<'w, client_state::SemanticInputSnapshot>>,
     far_terrain: Option<ResMut<'w, crate::far_terrain::FarTerrain>>,
     packet_mods: Option<Res<'w, crate::modding::packets::PacketMods>>,
@@ -569,7 +568,7 @@ fn poll_join(
                 client_random_id,
                 session.actor_artwork.as_deref().map(|artwork| &artwork.0),
                 session.ui_catalog.as_deref(),
-                session.pack_reload.as_deref(),
+                session.state.pack_reload.as_deref(),
                 session.packet_mods.as_ref().and_then(|mods| {
                     mods.session_relay(controller.blob_cache.enables_upstream_client_cache())
                 }),

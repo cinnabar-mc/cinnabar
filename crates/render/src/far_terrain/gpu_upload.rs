@@ -18,12 +18,14 @@ impl TileUpload<'_> {
         mesh: &Arc<TileMesh>,
         bytes: u64,
     ) -> Result<(), crate::gpu_allocation::TerrainWriteError> {
+        let presentation = handoff::settled(mesh.key);
         crate::gpu_allocation::terrain_write(device, "far terrain tile upload", bytes, || {
             self.gpu.upload(
                 queue,
                 mesh,
                 self.slot,
                 self.quads.as_ref().expect("reserved quads"),
+                &presentation,
             );
         })?;
         self.gpu.resident.insert(
@@ -33,6 +35,7 @@ impl TileUpload<'_> {
                 slot: self.slot,
                 quads: self.quads.take().expect("reserved quads"),
                 visible: false,
+                presentation,
             },
         );
         Ok(())

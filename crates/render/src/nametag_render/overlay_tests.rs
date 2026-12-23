@@ -306,7 +306,7 @@ fn ordinary_views_do_not_warm_shader_pack_label_variants() {
         output: None,
     };
     pipeline.prewarm(&cache, view, &mut ids).unwrap();
-    assert_eq!(ids.len(), 4);
+    assert_eq!(ids.len(), NametagDepth::ALL.len());
     ids.clear();
     pipeline
         .prewarm(
@@ -318,7 +318,7 @@ fn ordinary_views_do_not_warm_shader_pack_label_variants() {
             &mut ids,
         )
         .unwrap();
-    assert_eq!(ids.len(), 8);
+    assert_eq!(ids.len(), 2 * NametagDepth::ALL.len());
 }
 
 /// Builds a noop view with compatible colour and depth for overlay preparation.

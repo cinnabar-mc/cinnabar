@@ -103,6 +103,7 @@ impl Controls {
                 self.look = None;
             }
         }
+        rotation[1] = gameplay::movement::wire_yaw(rotation[1]);
         self.sequence += 1;
         let keyboard = KeyboardMouseFrame {
             keys: self.keys.keys().copied().collect(),
@@ -149,7 +150,7 @@ mod tests {
             rotation,
         )?;
         let frame = controls.frame(&mut rotation)?;
-        assert_eq!(rotation, [20., 180.]);
+        assert_eq!(rotation, [20., -180.]);
         assert!(frame.movement[1] > 0. && frame.phases[Action::Jump as usize].pressed);
         assert!(
             controls
@@ -164,7 +165,7 @@ mod tests {
                 .is_err()
         );
         let next = controls.frame(&mut rotation)?;
-        assert_eq!(rotation, [40., 190.]);
+        assert_eq!(rotation, [40., -170.]);
         assert!(next.movement[1] > 0. && next.phases[Action::Jump as usize].released);
         controls.apply(
             &InputCommand {
@@ -175,6 +176,33 @@ mod tests {
         )?;
         assert_eq!(controls.frame(&mut rotation)?.movement, [0.; 2]);
         assert!(!controls.driven());
+        Ok(())
+    }
+
+    /// Sent yaw stays wrapped across the seam and after an unwrapped server rotation.
+    #[test]
+    fn yaw_stays_wrapped_across_the_seam() -> Result<()> {
+        let mut controls = Controls::default();
+        let mut rotation = [0., 170.];
+        controls.apply(
+            &InputCommand {
+                look: Some(Look {
+                    yaw: -170.,
+                    pitch: 0.,
+                    relative: false,
+                    frames: 4,
+                }),
+                ..Default::default()
+            },
+            rotation,
+        )?;
+        for expected in [175., -180., -175., -170.] {
+            controls.frame(&mut rotation)?;
+            assert_eq!(rotation[1], expected);
+        }
+        rotation[1] = 350.;
+        controls.frame(&mut rotation)?;
+        assert_eq!(rotation[1], -10.);
         Ok(())
     }
 

@@ -1,6 +1,7 @@
 //! Scripted, single-client resident-render benchmarks over developer control.
 
 mod files;
+mod matrix;
 mod observe;
 mod plan;
 mod report;

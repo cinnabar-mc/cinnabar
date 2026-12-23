@@ -197,7 +197,8 @@ pub(in crate::chunk) struct DirectOcclusion {
     adaptive: bool,
     reset_masks: bool,
     admission: super::visibility_admission::VisibilityAdmission,
-    measured_candidates: [Vec<u32>; SLOTS],
+    /// Slot and submitted indices of every candidate behind each pending verdict.
+    measured_candidates: [Vec<(u32, u64)>; SLOTS],
     capture_masks: bool,
     depth_pipelines: HashMap<CachedRenderPipelineId, CachedRenderPipelineId>,
     storage: Option<OcclusionStorage>,
@@ -418,12 +419,9 @@ impl DirectOcclusion {
                 let data = buffer.slice(..).get_mapped_range().expect("readback buffer is mapped");
                 let words: &[u32] = bytemuck::cast_slice(&data);
                 if *adaptive && tag.basis.world == history.world() {
-                    let candidates = &measured_candidates[slot];
-                    let hidden = candidates.iter().filter(|&&index| {
-                        words.get(index as usize / 32)
-                            .is_some_and(|word| word >> (index % 32) & 1 != 0)
-                    }).count();
-                    admission.observe(tag.frame, candidates.len(), hidden);
+                    let (candidates, hidden) =
+                        super::work_admission::masked_work(words, &measured_candidates[slot]);
+                    admission.observe(tag.frame, candidates, hidden);
                 }
                 history.apply(tag, words);
                 if *same_frame && *capture_masks {
@@ -598,10 +596,10 @@ pub(in crate::chunk) fn prepare_direct_occlusion(
             let candidates = &mut occlusion.measured_candidates[slot];
             candidates.clear();
             candidates.extend(frame.candidates.iter().filter_map(|(entity, _)| {
-                allocations
-                    .get(*entity)
-                    .ok()
-                    .map(|(allocation, _)| allocation.metadata_index)
+                let slot = allocations.get(*entity).ok()?.0.metadata_index;
+                let record = occlusion.table.records().get(slot as usize)?;
+                let indices = record.submitted_indices(input.camera, input.index_counts);
+                Some((slot, indices.iter().sum()))
             }));
         }
         if slot.is_none() {
