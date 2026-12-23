@@ -11,7 +11,7 @@ use bevy::{
     prelude::{Local, Projection, Query, Res, ResMut, Time, Transform, With},
 };
 use client_presentation::actor_publication::ActorFramePartialTick;
-use client_presentation::actor_publication::{ActorFrameInput, ActorWorld};
+use client_presentation::actor_publication::{ActorFrameInput, ActorWorld, LocalSwingFrame};
 use client_presentation::prepared_actor_artwork::PreparedActorArtwork;
 use client_shell::ui_resources::{UiPresentationResource, UiRuntimeResource};
 use {
@@ -61,6 +61,7 @@ pub(crate) struct ActorObservations<'w> {
     item_use: Option<Res<'w, client_interaction::item_use::ItemUseRuntime>>,
     input: Option<Res<'w, client_state::SemanticInputSnapshot>>,
     movement: Option<Res<'w, MovementTicker>>,
+    swings: Option<Res<'w, client_interaction::melee::SwingTracker>>,
     time: Res<'w, Time<Real>>,
     profiler: Option<Res<'w, render_scene::RuntimeStageProfiler>>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -100,6 +101,59 @@ pub(crate) fn complete_actor_motion_trace(
     }
 }
 
+/// Completes the swing through the last physics tick and samples it at the physics fraction.
+/// This consumes the tick in `swings`; pass a copy to preview it.
+fn local_swing_progress(
+    world: &ClientWorld,
+    player: Option<&PlayerRuntime>,
+    movement: &MovementTicker,
+    physics: &LocalPhysicsController,
+    effects: Option<&client_interaction::movement::LocalMovementEffectTimeline>,
+    swings: &mut client_interaction::melee::SwingTracker,
+) -> Option<actor_animation::LocalSwingProgress> {
+    world.stream()?;
+    if let Some(effects) = effects {
+        swings.sync_ticks_for_item(
+            movement.interaction_authority_identity(),
+            movement.completed_tick(),
+            effects,
+            player
+                .and_then(|player| crate::melee::selected_attack_timing(player, world))
+                .and_then(|timing| timing.swing_duration_ticks),
+        );
+    }
+    Some(actor_animation::LocalSwingProgress {
+        frame_alpha: Some(physics.tick_alpha()),
+        ..swings.published_progress(movement.completed_tick())
+    })
+}
+
+/// The body motion of the swing's completed ticks, empty unless local physics moves the player.
+fn local_swing_motion(
+    movement: &MovementTicker,
+    physics: &LocalPhysicsController,
+    swings: &client_interaction::melee::SwingTracker,
+) -> impl Iterator<Item = actor_animation::LocalSwingMotionSample> {
+    let frame_alpha = Some(physics.tick_alpha());
+    movement
+        .physics_is_authorized()
+        .then_some(swings.committed_samples())
+        .into_iter()
+        .flatten()
+        .filter_map(move |(tick, progress)| {
+            let sample = physics.sample_at(tick)?;
+            Some(actor_animation::LocalSwingMotionSample {
+                tick,
+                delta: sample.movement,
+                yaw: sample.yaw,
+                progress: actor_animation::LocalSwingProgress {
+                    frame_alpha,
+                    ..progress
+                },
+            })
+        })
+}
+
 /// Captures live owners and evaluates actor visuals after this frame's sends.
 pub(crate) fn advance_actor_frame(
     observations: ActorObservations,
@@ -127,6 +181,7 @@ pub(crate) fn advance_actor_frame(
         item_use,
         input,
         movement,
+        swings,
         time,
         profiler,
         #[cfg(not(target_arch = "wasm32"))]
@@ -213,13 +268,47 @@ pub(crate) fn advance_actor_frame(
         &time,
         &mut shared_state,
     );
+    let hide_hand = {
+        #[cfg(not(target_arch = "wasm32"))]
+        let options = menu.as_ref().map(|menu| menu.settings_snapshot().0);
+        #[cfg(target_arch = "wasm32")]
+        let options = Some(std::sync::Arc::clone(&options.0));
+        options.is_some_and(|settings| {
+            !client_presentation::presentation::visibility::GameplayOverlayVisibility::new(
+                settings.value(SettingId::HideHud) != 0,
+                settings.value(SettingId::HideHand) != 0,
+                player.facts.player_game_mode() == Some(protocol::PlayerGameMode::Spectator),
+            )
+            .hand
+        })
+    };
+    // Final preparation owns the tick's publication, so readiness only previews it.
+    let swing_progress = movement
+        .as_deref()
+        .zip(swings.as_deref())
+        .filter(|_| renders_game && !hide_hand && params.shows_local_hand())
+        .and_then(|(movement, swings)| {
+            let mut swings = swings.clone();
+            Some(LocalSwingFrame {
+                authority: movement.interaction_authority_identity(),
+                progress: local_swing_progress(
+                    &world,
+                    Some(&*player),
+                    movement,
+                    &physics,
+                    effects.as_deref(),
+                    &mut swings,
+                )?,
+                motion: local_swing_motion(movement, &physics, &swings).collect(),
+            })
+        });
     let input = ActorFrameInput {
         cosmetics: skin.cosmetics.clone(),
         local_feed,
         predicted_eye,
         predicted_feet,
         local_equipment,
-        swing_progress: None,
+        swing_progress,
         renders_game,
         #[cfg(not(target_arch = "wasm32"))]
         remote_emotes: shared.emotes,
@@ -236,20 +325,7 @@ pub(crate) fn advance_actor_frame(
                 let now = u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX);
                 (playback.emote, playback.elapsed(now))
             }),
-        hide_hand: {
-            #[cfg(not(target_arch = "wasm32"))]
-            let options = menu.as_ref().map(|menu| menu.settings_snapshot().0);
-            #[cfg(target_arch = "wasm32")]
-            let options = Some(std::sync::Arc::clone(&options.0));
-            options.is_some_and(|settings| {
-                !client_presentation::presentation::visibility::GameplayOverlayVisibility::new(
-                    settings.value(SettingId::HideHud) != 0,
-                    settings.value(SettingId::HideHand) != 0,
-                    player.facts.player_game_mode() == Some(protocol::PlayerGameMode::Spectator),
-                )
-                .hand
-            })
-        },
+        hide_hand,
     };
     if let Some(stream) = world.stream_mut() {
         stream.set_local_motion_authority(
@@ -348,53 +424,29 @@ pub(crate) fn prepare_actor_render_frame(
         cave,
         icons,
     } = observations;
-    let item_swing_ticks = player
-        .as_deref()
-        .and_then(|player| crate::melee::selected_attack_timing(player, &world))
-        .and_then(|timing| timing.swing_duration_ticks);
-    let stream = world.stream();
-    let swing_progress = stream.and_then(|_| {
-        let movement = movement.as_deref()?;
-        let swings = swings.as_deref_mut()?;
-        if let Some(effects) = effects.as_deref() {
-            swings.sync_ticks_for_item(
-                movement.interaction_authority_identity(),
-                movement.completed_tick(),
-                effects,
-                item_swing_ticks,
-            );
-        }
-        let mut progress = swings.published_progress(movement.completed_tick());
-        progress.frame_alpha = Some(physics.tick_alpha());
+    let mut swing_progress = None;
+    if let (Some(movement), Some(swings)) = (movement.as_deref(), swings.as_deref_mut())
+        && let Some(progress) = local_swing_progress(
+            &world,
+            player.as_deref(),
+            movement,
+            &physics,
+            effects.as_deref(),
+            swings,
+        )
+        && let Some(stream) = world.stream_mut()
+    {
         bevy::log::trace!(
             tick = movement.completed_tick(),
             alpha = physics.tick_alpha(),
             progress = progress.bedrock_progress(physics.tick_alpha()),
             "local swing sampled"
         );
-        Some(progress)
-    });
-    if let (Some(stream), Some(movement), Some(swings)) = (
-        world.stream_mut(),
-        movement
-            .as_deref()
-            .filter(|movement| movement.physics_is_authorized()),
-        swings.as_deref(),
-    ) {
-        let alpha = physics.tick_alpha();
-        let samples = swings
-            .committed_samples()
-            .filter_map(|(tick, mut progress)| {
-                let sample = physics.sample_at(tick)?;
-                progress.frame_alpha = Some(alpha);
-                Some(actor_animation::LocalSwingMotionSample {
-                    tick,
-                    delta: sample.movement,
-                    yaw: sample.yaw,
-                    progress,
-                })
-            });
-        stream.sync_local_swing_motion(movement.interaction_authority_identity(), samples);
+        stream.sync_local_swing_motion(
+            movement.interaction_authority_identity(),
+            local_swing_motion(movement, &physics, swings),
+        );
+        swing_progress = Some(progress);
     }
     let mut no_artwork = None;
     let occlusion_budget = std::cell::RefCell::new(meshing::occlusion::OcclusionBudget::default());

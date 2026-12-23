@@ -354,10 +354,6 @@ pub fn advance_actor_frame(
         if let Some(feed) = &local_feed {
             stream.sync_local_player_pose(feed);
         }
-        // Attacks, mining and use swing the local arm at once; the server echoes no swing.
-        if let Some(progress) = input.swing_progress {
-            stream.sync_local_swing(progress);
-        }
         let watched = spectator
             .and_then(|spectator| {
                 let target = spectator.target?;
@@ -390,6 +386,13 @@ pub fn advance_actor_frame(
             sample_world(stream);
         }
         stream.advance_actor_interpolation_frame(step.ticks);
+        // The tick reads the swing drawn last frame, so this frame's lands after it. Final
+        // preparation then repeats these samples and reuses the pose readiness took.
+        if let Some(swing) = input.swing_progress.take() {
+            stream.sync_local_swing_motion(swing.authority, swing.motion);
+            stream.sync_local_swing(swing.progress);
+            stream.refresh_local_view();
+        }
     } else {
         drop(inputs);
     }

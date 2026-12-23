@@ -109,8 +109,8 @@ pub(super) fn prepare(
                 aspect,
             };
             // The ready source keeps its own pose, so reusing it reads only the visibility gates.
-            // Readiness runs before this frame's physics fraction arrives, which would otherwise
-            // sample a second pose only to discard it.
+            // A physics fraction that readiness did not see would otherwise sample a second pose
+            // only to discard it.
             if key == *ready_hand_key
                 && !samples_item_scale
                 && !holds_map
