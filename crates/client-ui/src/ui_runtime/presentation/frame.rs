@@ -565,6 +565,52 @@ impl UiPresentationRuntime {
     }
 }
 
+impl UiPresentationRuntime {
+    /// The last frame with its HUD doll moved to the current pose, sharing every draw buffer;
+    /// `None` when the doll or its textures would draw as more than a new pose.
+    pub(super) fn repose_last_frame(&self) -> Option<UiRenderInput> {
+        let (last, previous) = (self.last_frame.as_ref()?, self.last_input.as_ref()?);
+        if previous.textures != self.textures {
+            return None;
+        }
+        let doll = self.repose_hud_doll()?;
+        let mut drawn = last
+            .nodes
+            .iter()
+            .filter_map(|node| match node.visual() {
+                UiVisual::Mesh(mesh) | UiVisual::TintedMesh { mesh, .. } if mesh.is_skinned() => {
+                    Some(mesh)
+                }
+                _ => None,
+            })
+            .peekable();
+        // Another mesh means the doll wears, holds or is made of something else.
+        if drawn.peek().is_none() || !drawn.all(|mesh| Arc::ptr_eq(mesh, &doll)) {
+            return None;
+        }
+        let (physical_size, dpi_scale, _) = last.frame;
+        let mut input = previous.clone();
+        input.models = super::gui_models::hud_model::model_poses(
+            &self.gui_models.hud_model,
+            &self.gui_models.screen_model,
+            &last.draw,
+            &last.nodes,
+            dpi_scale,
+            physical_size,
+        );
+        input.validate_update(previous).is_ok().then_some(input)
+    }
+
+    /// Publishes a reposed last frame under the next revision, or `None` when its pose held.
+    pub(super) fn publish_reposed(&mut self, input: UiRenderInput) -> Option<UiRenderInput> {
+        let moved = self
+            .last_input
+            .as_ref()
+            .is_none_or(|previous| previous.models != input.models);
+        moved.then(|| self.advance_revision(input))
+    }
+}
+
 /// Whether the node draws `§k` text, which re-rolls its glyphs from the frame's clock.
 fn obfuscated(node: &UiNode) -> bool {
     match node.visual() {

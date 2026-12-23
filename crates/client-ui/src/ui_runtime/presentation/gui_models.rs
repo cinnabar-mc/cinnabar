@@ -152,6 +152,8 @@ pub(super) struct GuiModels {
     live_renderer_shown: std::sync::atomic::AtomicBool,
     /// Whether the last build drew the player model in any preview.
     player_model_drawn: std::sync::atomic::AtomicBool,
+    /// Whether the last build drew it outside the HUD.
+    screen_model_drawn: std::sync::atomic::AtomicBool,
     cosmetics: cosmetic_previews::Previews,
     pub(super) particles: cosmetic_particles::PreviewParticles,
     pub(super) wearing_elytra: bool,
@@ -353,6 +355,9 @@ impl UiPresentationRuntime {
         self.gui_models
             .player_model_drawn
             .store(false, std::sync::atomic::Ordering::Relaxed);
+        self.gui_models
+            .screen_model_drawn
+            .store(false, std::sync::atomic::Ordering::Relaxed);
         // Node identities change between frames, so no doll keeps another frame's controls.
         for in_hud in [true, false] {
             self.gui_models
@@ -435,23 +440,19 @@ impl UiPresentationRuntime {
         self.gui_models
             .player_model_drawn
             .store(true, std::sync::atomic::Ordering::Relaxed);
+        if !targets.in_hud {
+            self.gui_models
+                .screen_model_drawn
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         let live_renderer = matches!(view, player_preview::PreviewView::Live { .. });
         if live_renderer {
             self.gui_models
                 .live_renderer_shown
                 .store(true, std::sync::atomic::Ordering::Relaxed);
         }
-        if (view == player_preview::PreviewView::Hud
-            || (targets.in_hud
-                && matches!(
-                    view,
-                    player_preview::PreviewView::Doll { .. }
-                        | player_preview::PreviewView::DollLook { .. }
-                )
-                && self.gui_models.player_layers.has_layers())
-            || (live_renderer && self.gui_models.live_player.fresh))
-            && !self.hud_cpu_reference()
-            && (live_renderer || self.gui_models.live_player.body.geometry.is_some())
+        if self.doll_draws_captured_actor(view, targets.in_hud)
+            || (live_renderer && self.gui_models.live_player.fresh && !self.hud_cpu_reference())
         {
             let instances = nodes
                 .iter()
@@ -638,6 +639,19 @@ impl UiPresentationRuntime {
             |_| None,
             modulated,
         );
+    }
+
+    /// Whether a doll with `view` draws the captured actor from its bone palette.
+    fn doll_draws_captured_actor(&self, view: player_preview::PreviewView, in_hud: bool) -> bool {
+        use player_preview::PreviewView;
+        let doll = match view {
+            PreviewView::Hud => true,
+            PreviewView::Doll { .. } | PreviewView::DollLook { .. } => {
+                in_hud && self.gui_models.player_layers.has_layers()
+            }
+            PreviewView::Live { .. } | PreviewView::SkinSelector { .. } => false,
+        };
+        doll && !self.hud_cpu_reference() && self.gui_models.live_player.body.geometry.is_some()
     }
 
     #[cfg(test)]
