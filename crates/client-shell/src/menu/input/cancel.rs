@@ -1,43 +1,65 @@
 //! Routes cancel input through selected controls before leaving the menu.
 
 use super::*;
+use bevy::prelude::DetectChangesMut;
+use launcher::menu::flow::MenuInputOwner;
 
 impl GuiScaleDrag {
-    /// Releases gestures when Back replaces the screen beneath the pointer.
-    pub(super) fn cancel_pointer(
+    /// Drops every pointer and finger capture on the menu. The physical button state
+    /// (`left_held`, `pointer_down`) and the pressed action stay for the caller to settle.
+    /// The presentation is marked changed only when it held a gesture, so idle frames leave
+    /// the UI frame's revision alone.
+    pub(super) fn release_captures(
         &mut self,
         menu: &mut MenuRuntime,
-        presentation: &mut UiPresentationRuntime,
+        presentation: &mut impl DetectChangesMut<Inner = UiPresentationResource>,
     ) {
-        presentation.cancel_menu_player_preview_input();
-        presentation.cancel_menu_server_list_input();
+        crate::ui_resources::update(presentation, |presentation| {
+            let scrolling = presentation.menu_touch_scrolling();
+            if scrolling {
+                presentation.move_menu_touch_scroll(None, false);
+            }
+            scrolling
+                | presentation.cancel_touch_editor_pointer()
+                | presentation.cancel_menu_player_preview_input()
+                | presentation.cancel_menu_server_list_input()
+        });
         self.captured = false;
-        self.left_held = false;
         self.pending_press = None;
         self.touch_press = None;
         self.touch_slider = None;
         self.preview_touch = None;
         self.server_list_touch = None;
-        self.menu_touch = None;
         self.scroll_touch = None;
-        presentation.move_menu_touch_scroll(None, false);
-        menu.pointer_down = false;
-        menu.pressed = None;
+        self.menu_touch = None;
+        self.editor_touch = None;
         menu.settings.slider_pointer = None;
         menu.settings_input.slider_drag = None;
         menu.settings_input.shader_slider_drag = None;
     }
+
+    /// Releases gestures and the held button when Back replaces the screen beneath the pointer.
+    pub(super) fn cancel_pointer(
+        &mut self,
+        menu: &mut MenuRuntime,
+        presentation: &mut impl DetectChangesMut<Inner = UiPresentationResource>,
+    ) {
+        self.release_captures(menu, presentation);
+        self.left_held = false;
+        menu.pointer_down = false;
+        menu.pressed = None;
+    }
 }
 
 impl MenuRuntime {
-    /// A selected vanilla edit box consumes cancel before the screen handles it.
+    /// A selected vanilla edit box consumes cancel before the screen handles it, unless another
+    /// layer covers that screen.
     pub(super) fn go_back_from_input(&mut self) {
-        if self.sign_in_focus().is_some() || self.join_request_prompted() {
+        if self.input_owner() != MenuInputOwner::Screen {
             self.go_back();
             return;
         }
         if self.screen == launcher::menu::MenuScreen::Settings
-            && self.dialog.is_none()
             && (!self.settings_query.as_str().is_empty()
                 || self.settings.filter != Default::default())
             && self.settings.slider_selected.is_none()
@@ -55,7 +77,6 @@ impl MenuRuntime {
         }
         if self.screen == launcher::menu::MenuScreen::Settings
             && self.settings.section == launcher::menu::settings_storage::SECTION_INDEX
-            && self.dialog.is_none()
             && !self.storage_query.as_str().is_empty()
         {
             self.activate(launcher::menu::MenuAction::SettingsStorage(
@@ -247,6 +268,54 @@ mod tests {
                 Some(MenuScreen::Pause),
                 "the consumed Enter must not activate Resume on the next frame"
             );
+        }
+    }
+
+    /// A field missed here leaves a lifted finger owning later input.
+    #[test]
+    fn releasing_captures_drops_every_finger_and_only_back_drops_the_held_button() {
+        for back in [false, true] {
+            let mut world = World::new();
+            world.insert_resource(UiPresentationResource(
+                UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap(),
+            ));
+            let mut presentation = world.resource_mut::<UiPresentationResource>();
+            let mut menu = MenuRuntime::new(true, 2, "Player".into());
+            menu.pointer_down = true;
+            menu.pressed = Some(MenuAction::AddBack);
+            menu.settings_input.slider_drag = Some(0);
+            let finger = Some(7);
+            let mut drag = GuiScaleDrag {
+                left_held: true,
+                captured: true,
+                touch_slider: Some((7, 0)),
+                pending_press: Some(MenuAction::AddBack),
+                touch_press: Some((7, MenuAction::AddBack, UiPoint::new(0.0, 0.0).unwrap())),
+                preview_touch: finger,
+                server_list_touch: finger,
+                scroll_touch: finger,
+                menu_touch: finger,
+                editor_touch: Some(touch_editor::Capture::begin(&mut presentation, 7, [0.0; 2])),
+                ..Default::default()
+            };
+            if back {
+                drag.cancel_pointer(&mut menu, &mut presentation);
+            } else {
+                drag.release_captures(&mut menu, &mut presentation);
+            }
+            assert_eq!(drag.scroll_touch, None);
+            assert_eq!(drag.server_list_touch, None);
+            assert!(drag.editor_touch.is_none());
+            assert_eq!(drag.preview_touch, None);
+            assert_eq!(drag.menu_touch, None);
+            assert_eq!(drag.touch_slider, None);
+            assert_eq!(drag.pending_press, None);
+            assert!(drag.touch_press.is_none());
+            assert!(!drag.captured);
+            assert_eq!(menu.settings_input.slider_drag, None);
+            assert_eq!(drag.left_held, !back);
+            assert_eq!(menu.pointer_down, !back);
+            assert_eq!(menu.pressed.is_some(), !back);
         }
     }
 

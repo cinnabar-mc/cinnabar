@@ -48,27 +48,7 @@ impl NavigationFocus {
 impl MenuRuntime {
     /// Reads popup ownership from borrowed runtime state without copying catalogs or feeds.
     pub(in crate::menu) fn navigation_popup_open(&self) -> bool {
-        #[cfg(feature = "developer-control")]
-        if self.sign_in_fixture.is_some() {
-            return self.dialog.is_some();
-        }
-        if self.dialog.is_some()
-            || self.dressing_room.editor.is_some()
-            || (self.is_connecting() && self.feeds.server_trust.is_some())
-            || self.join_request_pending()
-        {
-            return true;
-        }
-        if self.presentation_accounts || !self.sign_in_prompt_layer_available() {
-            return false;
-        }
-        let auth = self.current_auth();
-        auth.as_ref().awaiting_browser()
-            || (self.sign_in_requested
-                && matches!(
-                    auth.as_ref(),
-                    super::super::AuthState::Checking | super::super::AuthState::Failed(_)
-                ))
+        self.input_owner().is_popup() || self.dressing_room.editor.is_some()
     }
 
     /// Retains base-screen focus without treating modal controls as screen controls.

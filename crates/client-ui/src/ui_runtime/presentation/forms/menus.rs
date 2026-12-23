@@ -9,7 +9,7 @@ use super::super::{UiPresentationError, UiPresentationRuntime, menu, rect};
 use super::menu_sounds::MenuSounds;
 use super::preview_renderer::PreviewRenderer;
 use crate::ui_runtime::UiRuntime;
-use launcher::menu::{MenuAction, MenuField, MenuView};
+use launcher::menu::{MenuAction, MenuField, MenuView, flow::MenuInputOwner};
 use ui_engine::caret::TextSpot;
 use ui_engine::engine::{self, screen::PaintFrame};
 use ui_engine::frame::EngineFrame;
@@ -464,8 +464,8 @@ impl UiPresentationRuntime {
 }
 
 impl UiPresentationRuntime {
-    /// The vanilla popup for the join's trust question, else `view`'s open dialog, else a Discord
-    /// join request, drawn over its screen with the only hit targets that then count.
+    /// The popup that owns `view`'s input, drawn over its screen with the only hit targets that
+    /// then count; `None` when the screen layer itself owns it.
     #[allow(clippy::too_many_arguments)]
     fn append_dialog(
         &mut self,
@@ -477,12 +477,14 @@ impl UiPresentationRuntime {
         metrics: TextMetrics,
         [width, height]: [f32; 2],
     ) -> Option<MenuHits> {
-        let trust = view.server_trust_prompt();
-        let join = view.join_request_prompt();
-        let dialog = if trust.is_some() || join.is_some() {
-            None
-        } else {
-            Some(view.dialog?)
+        let owner = view.input_owner();
+        let dialog = match owner {
+            MenuInputOwner::Dialog(dialog) => Some(dialog),
+            MenuInputOwner::ServerTrust | MenuInputOwner::JoinRequest => None,
+            MenuInputOwner::SignIn
+            | MenuInputOwner::Disconnect
+            | MenuInputOwner::RealmMembership
+            | MenuInputOwner::Screen => return None,
         };
         if has_native_dialog(dialog) {
             self.screens.menu_sounds = MenuSounds::OreUi;
@@ -507,10 +509,13 @@ impl UiPresentationRuntime {
         }
         let rollback = (nodes.len(), *next);
         let translate = |key: &str| runtime.translation(key);
-        let popup = match (trust, join, dialog) {
-            (Some(prompt), _, _) => launcher::menu::dialogs::server_trust(&prompt.url, &translate),
-            (None, Some(name), _) => launcher::menu::dialogs::join_request(name, &translate),
-            (None, None, dialog) => launcher::menu::dialogs::dialog(view, dialog?, &translate),
+        let popup = match dialog {
+            Some(dialog) => launcher::menu::dialogs::dialog(view, dialog, &translate),
+            None if owner == MenuInputOwner::ServerTrust => {
+                let prompt = view.server_trust_prompt()?;
+                launcher::menu::dialogs::server_trust(&prompt.url, &translate)
+            }
+            None => launcher::menu::dialogs::join_request(view.join_request_prompt()?, &translate),
         };
         if view.out_of_game() {
             return Some(

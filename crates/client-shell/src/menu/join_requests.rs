@@ -15,7 +15,7 @@ use semantic_input::Action;
 use ui::{StandingToast, ToastPress};
 
 use client_state::SemanticInputSnapshot;
-use {super::MenuRuntime, launcher::menu::MenuAction};
+use {super::MenuRuntime, launcher::menu::flow::MenuInputOwner};
 
 #[derive(Debug, Default)]
 pub(super) struct JoinRequestUi {
@@ -120,13 +120,9 @@ impl MenuRuntime {
             .map(|request| request.name.clone())
     }
 
-    /// Whether the popup is up: the menu shows and no other popup outranks it.
+    /// Whether the popup is up: the menu shows and no other layer outranks it.
     pub(super) fn join_request_prompted(&self) -> bool {
-        self.visible
-            && self.sign_in_focus().is_none()
-            && self.dialog.is_none()
-            && !(self.is_connecting() && self.feeds.server_trust.is_some())
-            && self.join_requests.requests.current().is_some()
+        self.visible && self.input_owner() == MenuInputOwner::JoinRequest
     }
 
     pub(super) fn answer_join_request(&mut self, accept: bool) {
@@ -134,16 +130,6 @@ impl MenuRuntime {
             self.join_requests.replies.push_back(reply);
         }
         self.focused = 0;
-    }
-
-    /// Keyboard and gamepad order while the popup is up.
-    pub(super) fn join_request_focus_actions(&self) -> Option<Vec<MenuAction>> {
-        self.join_request_prompted().then(|| {
-            vec![
-                MenuAction::JoinRequest(true),
-                MenuAction::JoinRequest(false),
-            ]
-        })
     }
 }
 

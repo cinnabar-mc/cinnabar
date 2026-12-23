@@ -74,7 +74,7 @@ pub(super) struct Capture {
 }
 impl Capture {
     /// Starts continuous dragging immediately; toolbar actions wait for a matching release.
-    fn begin(p: &mut UiPresentationRuntime, id: u64, start: [f32; 2]) -> Self {
+    pub(super) fn begin(p: &mut UiPresentationRuntime, id: u64, start: [f32; 2]) -> Self {
         let action = p.touch_editor_action_at(start);
         let tap = action.as_deref().is_some_and(|action| {
             !action.starts_with("hud.card:") && !action.starts_with("hud.resize:")
