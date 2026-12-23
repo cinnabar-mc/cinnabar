@@ -581,8 +581,10 @@ fn ranked_sources(set: &ArtworkSet) -> (Vec<Source>, bool) {
     (all, left_out)
 }
 
-/// Art-page sources for server UI textures, keyed apart from launcher artwork.
-fn server_art(entries: Vec<&(String, Arc<[u8]>)>) -> impl Iterator<Item = Source> + '_ {
+/// Art-page sources for server UI textures, keyed apart from launcher artwork. Ones too big for
+/// a server page come first, so smaller overflow only fills the room they leave.
+fn server_art(mut entries: Vec<&(String, Arc<[u8]>)>) -> impl Iterator<Item = Source> + '_ {
+    entries.sort_by_cached_key(|(_, bytes)| !ui_engine::atlas::exceeds_page(bytes));
     entries
         .into_iter()
         .map(|(key, bytes)| Source::Bytes(format!("{SERVER_ART_PREFIX}{key}"), Arc::clone(bytes)))

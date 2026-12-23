@@ -1549,12 +1549,14 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   Tiled images retain full coverage with bounded repeat geometry across cropped
   regions and sliced borders; large collection admission and hardware frame-work
   acceptance remain incomplete.
-  Server UI textures larger than a 256-pixel page draw from full-resolution copies on the two
+  Server UI textures larger than a 256-pixel page, and smaller ones the eight server pages have
+  no room for (a page holds one 128-pixel square icon), draw from full-resolution copies on the two
   art pages. A full registry replaces textures no frame still draws. The textures a frame
-  draws pack ahead of launcher artwork; the pages repack for a new drawn set when a drawn
-  texture lacks a copy or the last packing left sources out. Vanilla loads each image as its own
-  texture, so a screen drawing more large images than the art pages and server pages hold
-  still leaves some blank; that bound is incomplete parity work.
+  draws pack ahead of launcher artwork, larger-than-page ones first; the pages repack for a new
+  drawn set when a drawn texture lacks a copy or the last packing left sources out. Vanilla loads
+  each image as its own texture, so a screen drawing more images than the server pages, the
+  32-texture registry and the art pages hold still leaves some blank; removing that bound is
+  incomplete parity work, as is overflow of TGA images, which the art pages do not decode.
 - [ ] `P5.2-HUD` — Close received text, titles, actionbar, toasts, survival/status HUD
   and lifecycle behavior without leaking UI-owned input into movement.
   Server locator packets now reach session-owned locations and the pack-positioned bar

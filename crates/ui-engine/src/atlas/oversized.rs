@@ -1,5 +1,5 @@
 //! Shared, sorted source metadata for full-resolution artwork requests, and the registry
-//! that decides which oversized textures the art pages are offered.
+//! that decides which textures the server pages cannot hold are offered to the art pages.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -7,14 +7,40 @@ use std::{
     sync::Arc,
 };
 
-/// Oversized textures offered to the art pages at once: enough for a screenful of large
-/// server-menu icons and their backdrops.
+/// Textures offered to the art pages at once, oversized or overflowed: enough for a screenful
+/// of large server-menu icons and their backdrops.
 pub(super) const MAX_OVERSIZED: usize = 32;
 
 /// Sorted keys and their shared encoded source bytes.
 type SourceEntries = Vec<(String, Arc<[u8]>)>;
 
-/// An immutable view of oversized texture keys and their original encoded bytes.
+/// Drawn textures no server page had room for, with their source bytes.
+pub(super) type Overflow<'a> = Vec<(&'a str, Arc<[u8]>)>;
+
+/// `size` scaled down, keeping its aspect, to fit one page.
+pub(super) fn fitted(size: [u32; 2]) -> [u32; 2] {
+    let largest = size[0].max(size[1]);
+    if largest <= super::PAGE_SIDE {
+        return size;
+    }
+    size.map(|side| {
+        (u64::from(side) * u64::from(super::PAGE_SIDE) / u64::from(largest)).max(1) as u32
+    })
+}
+
+/// Whether an encoded image is too big for a server page, read from its header.
+pub fn exceeds_page(bytes: &[u8]) -> bool {
+    super::dimensions(bytes).is_some_and(|size| fitted(size) != size)
+}
+
+impl super::Source {
+    /// Whether the page copy is a downscale of the image.
+    pub(super) fn is_fitted(&self) -> bool {
+        self.packed != self.size
+    }
+}
+
+/// An immutable view of oversized and overflowed texture keys and their original encoded bytes.
 /// The atlas keeps at most `MAX_OVERSIZED` entries. Readers share the current vector;
 /// a source edit detaches it without copying pixels or retaining previous snapshots.
 #[derive(Clone, Default)]
@@ -79,9 +105,9 @@ pub struct OversizedFrame {
     pub uncovered: bool,
 }
 
-/// Which oversized textures the art pages are offered. A texture drawn while the registry is
-/// full replaces one no frame has drawn since the last [`Registry::end_frame`], so a screen
-/// that scrolls through more large images than fit keeps offering the ones on screen.
+/// Which oversized and overflowed textures the art pages are offered. A texture drawn while the
+/// registry is full replaces one no frame has drawn since the last [`Registry::end_frame`], so a
+/// screen that scrolls through more large images than fit keeps offering the ones on screen.
 #[derive(Default)]
 pub(super) struct Registry {
     offered: OversizedTextures,
@@ -99,7 +125,7 @@ impl Registry {
         self.offered.clone()
     }
 
-    /// Records that the current frame draws `key` at a fitted size, offering its source.
+    /// Records that the current frame needs `key`'s full-resolution copy, offering its source.
     pub(super) fn draw(&mut self, key: &str, bytes: &Arc<[u8]>) {
         if !self.drawn.contains_key(key) && self.offered.len() >= MAX_OVERSIZED {
             let frame = self.frame;
@@ -121,6 +147,14 @@ impl Registry {
             None => {
                 self.drawn.insert(key.to_owned(), self.frame);
             }
+        }
+    }
+
+    /// Offers textures the server pages had no room for. Called after the request's oversized
+    /// textures are drawn, so overflow never takes their places in a full registry.
+    pub(super) fn draw_overflow(&mut self, overflow: Overflow<'_>) {
+        for (key, bytes) in overflow {
+            self.draw(key, &bytes);
         }
     }
 
@@ -172,7 +206,7 @@ impl Registry {
 }
 
 impl super::ServerAtlas {
-    /// Drawn textures a page had to shrink, by key, with their source bytes.
+    /// Drawn textures a page had to shrink or had no room for, by key, with their source bytes.
     pub fn oversized(&self) -> OversizedTextures {
         self.oversized.offered()
     }

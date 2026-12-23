@@ -2,7 +2,8 @@
 //! pack stack shadows the vanilla carrier's of the same path, and its `*.json`
 //! sidecar shadows the carrier's independently. Each image is read, decoded and
 //! shelf-packs into the reserved 256x256 dynamic pages only when a rendered
-//! screen draws it; one larger than a page packs downscaled. A frame decodes
+//! screen draws it; one larger than a page packs downscaled, and one the pages have
+//! no room for is offered to the full-resolution art pages. A frame decodes
 //! inline only within a small budget on the host's clock and hands the rest to
 //! workers, or to a later frame when the host has none; decoded pixels are kept
 //! (bounded) so an evicted texture repacks without decoding again. Undecodable
@@ -32,7 +33,7 @@ mod local_sources;
 mod outlines;
 mod oversized;
 mod pending_work;
-pub use oversized::{OversizedFrame, OversizedTextures};
+pub use oversized::{OversizedFrame, OversizedTextures, exceeds_page};
 mod client_rasters;
 pub use client_rasters::LOCAL_PLAYER_HEAD;
 pub mod native_sheets;
@@ -316,7 +317,7 @@ pub struct ServerAtlas {
     dirty: bool,
     metadata_revision: u64,
     metadata_dirty: bool,
-    /// Drawn textures too big for a page, for the full-resolution art pages.
+    /// Drawn textures too big for a page or left without room, for the art pages.
     oversized: oversized::Registry,
     decodes: Decodes,
     native_enabled: bool,
@@ -732,7 +733,7 @@ impl ServerAtlas {
 
     /// Make every texture in `keys` resident for this frame: pack textures, then
     /// vanilla images and downloaded URLs. A texture
-    /// that fits nowhere without evicting one drawn this frame is left out.
+    /// that fits nowhere without evicting one drawn this frame is offered to the art pages.
     pub fn require<'a>(&mut self, keys: impl IntoIterator<Item = &'a str>) {
         self.clock += 1;
         self.require_current(keys);
@@ -784,13 +785,15 @@ impl ServerAtlas {
         });
         let deadline = self.work.deadline(INLINE_DECODE_BUDGET);
         let mut changed = Vec::new();
+        let mut overflow = Vec::new();
         for key in missing {
             if !self.resident.contains_key(key)
-                && let Some(page) = self.place(key, self.work.before(deadline))
+                && let Some(page) = self.place(key, self.work.before(deadline), &mut overflow)
             {
                 changed.push(page);
             }
         }
+        self.oversized.draw_overflow(overflow);
         changed.sort_unstable();
         changed.dedup();
         for page in changed {
@@ -812,10 +815,15 @@ impl ServerAtlas {
         }
     }
 
-    /// Pack `key`'s decoded pixels, returning the page it landed on; `None`
-    /// while its decode is still on a worker or waits for a later frame.
-    fn place(&mut self, key: &str, within_budget: bool) -> Option<usize> {
-        let (size, rgba, fitted) = if let Some(image) = self.client_rasters.get(key) {
+    /// Pack `key`'s decoded pixels, returning the page it landed on; `None` while its decode is
+    /// pending or when no page has room, which adds a page-sized source to `overflow`.
+    fn place<'a>(
+        &mut self,
+        key: &'a str,
+        within_budget: bool,
+        overflow: &mut oversized::Overflow<'a>,
+    ) -> Option<usize> {
+        let (size, rgba, source) = if let Some(image) = self.client_rasters.get(key) {
             (image.dimensions(), Arc::new(image.pixels().to_vec()), None)
         } else {
             let source = match self.image(key) {
@@ -823,18 +831,20 @@ impl ServerAtlas {
                 None if self.gui_sheet_read_pending(key) => return None,
                 None => self.fallback(key)?,
             };
-            let fitted = (source.packed != source.size).then(|| Arc::clone(&source.bytes));
-            if let Some(bytes) = &fitted {
-                self.oversized.draw(key, bytes);
+            if source.is_fitted() {
+                self.oversized.draw(key, &source.bytes);
             }
-            let size = source.packed;
             let decode_on = DecodeOn::choose(self.work.workers, within_budget, source.bytes.len());
             let rgba = self.decodes.get(key, &source, decode_on)?;
-            (size, rgba, fitted)
+            (source.packed, rgba, Some(source))
         };
-        let (index, origin) = self.slot(size)?;
-        if let Some(bytes) = fitted {
-            self.oversized.fitted(key, &bytes);
+        let Some((index, origin)) = self.slot(size) else {
+            let unfitted = source.filter(|source| !source.is_fitted());
+            overflow.extend(unfitted.map(|source| (key, source.bytes)));
+            return None;
+        };
+        if let Some(source) = source.filter(Source::is_fitted) {
+            self.oversized.fitted(key, &source.bytes);
         }
         let page = &mut self.pages[index];
         let row_bytes = PAGE_SIDE as usize * 4;
@@ -903,7 +913,7 @@ fn source(bytes: std::sync::Arc<[u8]>) -> Option<Source> {
     Some(Source {
         bytes,
         size,
-        packed: fitted(size),
+        packed: oversized::fitted(size),
     })
 }
 
@@ -933,15 +943,6 @@ fn reader(bytes: &[u8]) -> Option<ImageReader<Cursor<&[u8]>>> {
         reader.set_format(image::ImageFormat::Tga);
     }
     Some(reader)
-}
-
-/// `size` scaled down, keeping its aspect, to fit one page.
-fn fitted(size: [u32; 2]) -> [u32; 2] {
-    let largest = size[0].max(size[1]);
-    if largest <= PAGE_SIDE {
-        return size;
-    }
-    size.map(|side| (u64::from(side) * u64::from(PAGE_SIDE) / u64::from(largest)).max(1) as u32)
 }
 
 /// Keeps fitted compatibility images within their existing decoded-area envelope.
