@@ -56,8 +56,9 @@ pub(crate) struct ViewDraws {
 
 /// One listed translucent section's sorted faces.
 struct SectionOrder {
-    /// What the order depends on besides the section's placement.
     class: FaceOrderClass,
+    /// Camera it was sorted from. Near classes round it, so they are reused only at this one.
+    camera: Vec3,
     /// Its part of [`ViewDraws::translucent_indices`].
     indices: Range<usize>,
 }
@@ -194,7 +195,8 @@ impl ViewDraws {
     }
 
     /// The lists [`Self::build`] makes, copying from these the face order of every section
-    /// whose placement and order class still hold. Only listed sections' orders are kept.
+    /// whose placement and order class (for a near one, the exact camera) still hold. Only
+    /// listed sections' orders are kept.
     pub(crate) fn rebuild(&self, inputs: &DrawInputs<'_>) -> Self {
         let mut by_page = inputs.sections.clone();
         by_page.sort_unstable_by_key(|section| (section.page, section.faces.start));
@@ -261,6 +263,7 @@ impl ViewDraws {
                         section.stamp,
                         SectionOrder {
                             class,
+                            camera: inputs.face_eye.unwrap_or_default().as_vec3(),
                             indices: first..draws.translucent_indices.len(),
                         },
                     );
@@ -317,7 +320,10 @@ impl ViewDraws {
                 let held = self
                     .orders
                     .get(&section.stamp)
-                    .filter(|order| order.class == class)
+                    .filter(|order| {
+                        order.class == class
+                            && (matches!(class, FaceOrderClass::Far(_)) || order.camera == camera)
+                    })
                     .map(|order| &self.translucent_indices[order.indices.clone()]);
                 (class, Cow::Borrowed(held.unwrap_or_default()))
             })
@@ -374,6 +380,7 @@ impl ViewDraws {
 
     /// Takes `built`'s lists as the ones for inputs `key`, writing them into the retained
     /// indirect buffer (grown to fit) when the device draws through multi-draw-indirect.
+    /// Returns the range of translucent indices written.
     pub(crate) fn replace(
         &mut self,
         built: ViewDraws,
@@ -381,18 +388,18 @@ impl ViewDraws {
         device: &RenderDevice,
         queue: &RenderQueue,
         multi_draw: bool,
-    ) {
+    ) -> Range<usize> {
         self.commands = built.commands;
         self.runs = built.runs;
         self.orders = built.orders;
         self.key = Some(key);
-        self.upload_translucent(built.translucent_indices, device, queue);
+        let written = self.upload_translucent(built.translucent_indices, device, queue);
         if !multi_draw {
             self.indirect = None;
-            return;
+            return written;
         }
         if self.commands.is_empty() {
-            return;
+            return written;
         }
         let bytes: Vec<u8> = self
             .commands
@@ -416,6 +423,7 @@ impl ViewDraws {
         if let Some(buffer) = &self.indirect {
             queue.write_buffer(buffer, 0, &bytes);
         }
+        written
     }
 
     /// Retains `indices`, writing them from the first that differs from what the buffer holds.

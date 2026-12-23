@@ -72,9 +72,7 @@ fn advance(
     (device, queue): &(RenderDevice, RenderQueue),
 ) -> Range<usize> {
     let next = draws.rebuild(inputs);
-    let written = draws.upload_translucent(next.translucent_indices.clone(), device, queue);
-    draws.replace(next, inputs.key(), device, queue, false);
-    written
+    draws.replace(next, inputs.key(), device, queue, false)
 }
 
 /// Stamps of the sections a rebuild for `inputs` would sort instead of copying.
@@ -125,7 +123,6 @@ fn incremental_rebuilds_match_a_full_sort_along_a_camera_path() {
     let mut draws = ViewDraws::default();
     let mut reused = 0;
     for step in 0..300 {
-        // Whole multiples of the order class's camera quantum.
         let eye = DVec3::new(-20.0, 3.0, 5.0) + DVec3::new(0.25, 0.125, 0.0625) * f64::from(step);
         let inputs = inputs(&sections, eye);
         reused += sections.len() - resorted(&draws, &inputs).len();
@@ -163,6 +160,31 @@ fn only_sections_whose_order_class_changed_are_sorted_again() {
     assert_full_sort(&draws, &crossed);
 }
 
+/// A rebuild another section forces must not keep a near order sorted from elsewhere in the
+/// camera quantum.
+#[test]
+fn near_orders_are_reused_only_at_the_exact_camera() {
+    let mut near = section(0, [0, 0, 0]);
+    near.translucent.truncate(2);
+    for (face, x) in near.translucent.iter_mut().zip([11.5, 12.5]) {
+        face.centroid = Vec3::new(x, 8.0, 8.0);
+    }
+    // Turns near as the camera enters block 12.
+    let sections = [near, section(1, [1, 0, 0])];
+    let gpu = noop_gpu();
+    let mut draws = ViewDraws::default();
+    let before = DVec3::new(11.999, 8.0, 8.0);
+    let after = DVec3::new(12.001, 8.0, 8.0);
+    let class =
+        |eye: DVec3| TransparentFaceMetric::new(eye.as_vec3()).class(SubChunkKey::new(0, 0, 0, 0));
+    assert_eq!(class(before), class(after));
+    advance(&mut draws, &inputs(&sections, before), &gpu);
+    let moved = inputs(&sections, after);
+    assert_eq!(resorted(&draws, &moved), [0, 1]);
+    advance(&mut draws, &moved, &gpu);
+    assert_full_sort(&draws, &moved);
+}
+
 /// Indices the buffer already holds must not be written again.
 #[test]
 fn unchanged_orders_are_not_uploaded_again() {
@@ -198,10 +220,23 @@ fn unchanged_orders_are_not_uploaded_again() {
         section_indices..2 * section_indices
     );
 
-    // A longer list needs a new buffer, which starts empty.
+    // A longer list needs a new buffer, which starts empty even where the lists agree.
+    let held = draws.translucent_indices.clone();
+    let mut nearest = sections[0].translucent[0].clone();
+    nearest.index = 3;
+    nearest.stable = [3, 0];
+    nearest.centroid.x = 15.0;
+    sections[0].translucent.push(nearest);
+    sections[0].stamp = 3;
+    let extended = inputs(&sections, at(15.0));
+    let written = advance(&mut draws, &extended, &gpu);
+    assert_eq!(written, 0..2 * section_indices + FACE_INDICES.len());
+    assert!(draws.translucent_indices.starts_with(&held));
+
     sections.push(along_x(2, [8, 0, 0]));
     let grown = inputs(&sections, at(15.0));
-    assert_eq!(advance(&mut draws, &grown, &gpu), 0..3 * section_indices);
+    let written = advance(&mut draws, &grown, &gpu);
+    assert_eq!(written, 0..3 * section_indices + FACE_INDICES.len());
 }
 
 /// Placing a section again must drop its old order, and leaving the list must free it.
