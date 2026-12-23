@@ -1,5 +1,5 @@
 //! Shared session-state retirement before a host starts another login.
-use crate::runtime::{shutdown::FatalError, world::ClientWorld};
+use crate::runtime::{network::PackReload, shutdown::FatalError, world::ClientWorld};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use client_interaction::movement::{LocalPhysicsController, MovementTicker};
@@ -30,6 +30,7 @@ pub(crate) fn quiesce_local_player(
 #[derive(SystemParam)]
 pub(crate) struct SessionWorld<'w> {
     pub(crate) resource_packs: ResMut<'w, ResourcePackAdmissionState>,
+    pub(crate) pack_reload: Option<ResMut<'w, PackReload>>,
     pub(crate) runtime: ResMut<'w, UiRuntimeResource>,
     pub(crate) player_runtime: ResMut<'w, PlayerRuntime>,
     pub(crate) client_world: ResMut<'w, ClientWorld>,
@@ -47,6 +48,9 @@ impl SessionWorld<'_> {
         let _section = leave.section("world_detach");
         let _span = bevy::log::info_span!("session.retire_world").entered();
         self.resource_packs.begin_generation(generation);
+        if let Some(reload) = self.pack_reload.as_mut() {
+            reload.end_session();
+        }
         {
             let _section = leave.section("ui_reset");
             begin_session(&mut self.runtime, &mut self.player_runtime, generation);
