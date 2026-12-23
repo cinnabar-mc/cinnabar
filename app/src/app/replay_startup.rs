@@ -1,9 +1,14 @@
-use super::{args::ClientArgs, logging, render_setup};
+use super::{
+    args::ClientArgs,
+    logging, render_setup,
+    startup::actor_art::{ActorArt, ActorArtSources},
+};
 use crate::runtime::shutdown::{TerminalCause, exit_on_gpu_failure};
 use anyhow::{Context, Result, bail};
 use assets::carriers::startup::{
-    load_menu_assets, load_world_assets_observed, require_hud_assets,
-    select_asset_path_from_environment,
+    load_menu_assets, load_optional_equipment_assets, load_world_assets_observed,
+    require_actor_assets, require_hud_assets, require_icon_assets,
+    select_asset_path_from_environment, vanilla_source_manifest_json,
 };
 use bevy::{
     prelude::{App, DefaultPlugins, First, PluginGroup, Update, default},
@@ -32,6 +37,21 @@ pub(super) fn run(args: &ClientArgs, path: &Path) -> Result<()> {
     let world_assets = selection.path.clone();
     let assets = load_world_assets_observed(selection, carriers, &())
         .context("load replay terrain carrier; run `make assets` to rebuild")?;
+    let entities = Arc::clone(assets.entities.runtime());
+    let actor_art = ActorArt::prepare(ActorArtSources {
+        actors: &require_actor_assets(&world_assets, &assets.entities)
+            .context("load the actor carrier; run `make assets` to rebuild")?,
+        entities: &entities,
+        equipment: load_optional_equipment_assets(&world_assets, &assets.entities),
+        icons: Arc::clone(
+            require_icon_assets(&world_assets, vanilla_source_manifest_json())
+                .context("load the item icon carrier; run `make assets` to rebuild")?
+                .runtime(),
+        ),
+        terrain: Arc::clone(&assets.runtime),
+        block_entities: crate::block_entities::load_block_entity_carrier(&world_assets),
+        particles: crate::particles::load_optional_carrier(&world_assets).as_deref(),
+    })?;
     let (atmosphere, identity) = assets.atmosphere.into_parts();
     let settings = launcher::menu::settings_options::SettingsOptions::load(
         &layout
@@ -73,7 +93,7 @@ pub(super) fn run(args: &ClientArgs, path: &Path) -> Result<()> {
     crate::replay::viewer::install(
         &mut app,
         path,
-        Arc::clone(&assets.runtime),
+        (Arc::clone(&assets.runtime), entities),
         layout.user_data_root.join(crate::replay::DIRECTORY),
         args.replay_export,
         Arc::new(settings),
@@ -92,6 +112,7 @@ pub(super) fn run(args: &ClientArgs, path: &Path) -> Result<()> {
     );
     render_setup::finish(&mut app)?;
     app.add_plugins((
+        render::ActorRenderPlugin,
         render::ChunkRenderPlugin::default(),
         render::AtmospherePlugin,
         render::startup_presentation::StartupPresentationPlugin,
@@ -100,6 +121,11 @@ pub(super) fn run(args: &ClientArgs, path: &Path) -> Result<()> {
     .insert_resource(crate::runtime::world::startup_biome_tints(&assets.runtime))
     .insert_resource(ChunkTextureAssets::new(assets.runtime))
     .insert_resource(AtmosphereTextureAssets::new(atmosphere, identity))
+    .insert_resource(render_scene::ActorArtworkResource(actor_art.artwork))
+    .insert_resource(actor_art.equipment)
+    .insert_resource(actor_art.flames)
+    .insert_resource(actor_art.scene)
+    .insert_resource(actor_art.hands)
     .add_systems(First, crate::lifecycle::acknowledge_startup)
     .add_systems(Update, exit_on_gpu_failure);
     crate::replay::viewer::prepare_export_rendering(&mut app);

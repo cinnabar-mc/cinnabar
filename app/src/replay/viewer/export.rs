@@ -1,8 +1,12 @@
 mod encoder;
 
-use super::{Playback, ReplayCamera, SPEEDS, TerrainUpload, update_playback, upload_terrain};
+use super::{
+    Playback, ReplayCamera, SPEEDS, TerrainUpload, players::ReplayPlayers, update_playback,
+    upload_terrain,
+};
 use bevy::{
     camera::{NormalizedRenderTarget, RenderTarget},
+    ecs::system::SystemParam,
     prelude::{
         App, AppExit, Assets, ButtonInput, Commands, DetectChangesMut, Entity, Handle, Image,
         IntoScheduleConfigs, KeyCode, MessageReader, MessageWriter, On, Projection, Query, Res,
@@ -42,6 +46,23 @@ const CANCELLED: &str = "Video export cancelled";
 type ExportView<'w, 's> =
     Single<'w, 's, (&'static mut RenderTarget, &'static mut Projection), With<ReplayCamera>>;
 
+/// What the clip draws, which a video waits for before its first frame.
+#[derive(SystemParam)]
+struct ExportScene<'w> {
+    terrain: Res<'w, TerrainUpload>,
+    players: Option<Res<'w, ReplayPlayers>>,
+}
+
+impl ExportScene<'_> {
+    fn ready(&self) -> bool {
+        self.terrain.complete
+            && self
+                .players
+                .as_ref()
+                .is_none_or(|players| players.settled())
+    }
+}
+
 #[derive(Resource)]
 struct VideoExport {
     directory: PathBuf,
@@ -54,7 +75,8 @@ struct VideoExport {
 struct ExportRun {
     encoder: Encoder,
     target: Handle<Image>,
-    /// Set once the current camera pose has rendered with all its terrain sorted and uploaded.
+    /// Set once the current moment has rendered with all its terrain sorted and uploaded and its
+    /// players in their own skins, armour and items.
     rendered: Arc<AtomicBool>,
     previous: RenderTarget,
     saved_playhead: Duration,
@@ -92,7 +114,8 @@ pub(super) fn prepare_rendering(app: &mut App) {
             Render,
             finish_export_warmup
                 .in_set(RenderSystems::Cleanup)
-                .run_if(render::terrain_uploads_complete),
+                .run_if(render::terrain_uploads_complete)
+                .run_if(render::actor_uploads_complete),
         );
 }
 
@@ -131,8 +154,8 @@ fn advance(
     mut playback: ResMut<Playback>,
     (camera, mut images): (ExportView<'_, '_>, ResMut<Assets<Image>>),
     (input, time): (Res<ButtonInput<KeyCode>>, Res<Time<Real>>),
-    (terrain, queue, pipelines, shader): (
-        Res<TerrainUpload>,
+    (scene, queue, pipelines, shader): (
+        ExportScene,
         Res<ChunkRenderQueue>,
         Res<PipelineWarmupReadiness>,
         Option<Res<ShaderPackStatus>>,
@@ -153,7 +176,7 @@ fn advance(
         } else if cancelled {
             Some(Err(CANCELLED.into()))
         } else {
-            run.advance(&mut commands, &mut playback, now)
+            run.advance(&mut commands, &mut playback, now, scene.ready())
         };
         let Some(result) = result else { return };
         let run = export.run.take().expect("export in progress");
@@ -182,7 +205,7 @@ fn advance(
         report(Err(reason), &mut playback, export.automatic, &mut exit);
         return;
     }
-    if !terrain.complete
+    if !scene.ready()
         || queue.pending_len() != 0
         || !pipelines.is_ready()
         || shader.as_deref().is_some_and(|status| {
@@ -242,6 +265,7 @@ impl ExportRun {
         commands: &mut Commands,
         playback: &mut Playback,
         now: Duration,
+        scene_ready: bool,
     ) -> Option<Result<PathBuf, String>> {
         match self.encoder.progress.try_recv() {
             Ok(Progress::Finished(result)) => {
@@ -264,6 +288,9 @@ impl ExportRun {
         }
         if now.saturating_sub(self.last_progress) > TIMEOUT {
             return Some(Err("The video export stopped making progress".into()));
+        }
+        if !scene_ready {
+            self.rendered = Arc::default();
         }
         if self.capture.is_none()
             && self.captured < self.count
@@ -324,7 +351,7 @@ fn report(
 mod tests {
     use super::*;
     use bevy::{
-        prelude::{AssetEvent, Camera, PostUpdate, UVec2},
+        prelude::{AssetEvent, Camera, Mut, PostUpdate, UVec2},
         render::{camera::camera_system, texture::ManualTextureViews},
         window::{PrimaryWindow, Window, WindowCreated, WindowResized, WindowScaleFactorChanged},
     };
@@ -488,6 +515,47 @@ mod tests {
             encoder.frames.send(Ok(pixels)).unwrap();
             test_time::eventually("encoded frame", || !encoder.progress.is_empty());
         }
+    }
+
+    #[test]
+    fn an_exported_frame_waits_for_the_skins_its_players_wear() {
+        if video_encode::find_ffmpeg().is_err() {
+            eprintln!("missing fixture: FFmpeg");
+            return;
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = export_app(directory.path(), Some(VideoFormat::Landscape));
+        app.insert_resource(ShaderPackStatus::Ready("pack".into()));
+        app.update();
+        app.update();
+        let unsettled = ReplayPlayers::new(
+            &app.world().resource::<Playback>().clip,
+            Arc::new(assets::RuntimeAssets::diagnostic()),
+            crate::tests::player_animation::entities(),
+            client_shell::player_skin::LocalPlayerSkin::generated_default("").standard_skin(),
+        )
+        .unwrap();
+        assert!(!unsettled.settled());
+        app.insert_resource(unsettled);
+        let captures = |app: &mut App, rendered: bool| {
+            let export = app.world().resource::<VideoExport>();
+            let run = export.run.as_ref().unwrap();
+            run.rendered.fetch_or(rendered, Ordering::AcqRel);
+            app.update();
+            let export = app.world().resource::<VideoExport>();
+            export.run.as_ref().unwrap().capture.is_some()
+        };
+        assert!(!captures(&mut app, true));
+        app.world_mut()
+            .resource_scope(|world, mut players: Mut<ReplayPlayers>| {
+                let clip = &world.resource::<Playback>().clip;
+                test_time::eventually("the players' skins", || {
+                    players.seek(clip, Duration::ZERO);
+                    players.settled()
+                });
+            });
+        assert!(!captures(&mut app, false));
+        assert!(captures(&mut app, true));
     }
 
     #[test]

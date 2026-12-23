@@ -8,6 +8,7 @@ use std::{
 
 mod clip;
 mod library;
+mod players;
 mod record;
 pub(crate) mod viewer;
 
@@ -21,7 +22,7 @@ pub(crate) fn install(app: &mut App, directory: PathBuf, world_assets: PathBuf) 
 pub(crate) const DIRECTORY: &str = "replays";
 const EXTENSION: &str = "cnbrreplay";
 const WINDOW: Duration = Duration::from_secs(30);
-const SAMPLE_INTERVAL: Duration = Duration::from_millis(100);
+const SAMPLE_INTERVAL: Duration = Duration::from_millis(50);
 const MAX_SAMPLES: usize = (WINDOW.as_millis() / SAMPLE_INTERVAL.as_millis()) as usize + 1;
 const SECTION_RADIUS: i32 = 2;
 const REGION_WIDTH: usize = (SECTION_RADIUS * 2 + 1) as usize;
@@ -84,54 +85,67 @@ impl Pose {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Sample {
     at: Duration,
     pose: Pose,
+    /// The player whose eyes the camera looks through.
+    eyes: Option<u32>,
+    players: Vec<players::PlayerFrame>,
+}
+
+impl Sample {
+    fn player(&self, player: u32) -> Option<&players::PlayerFrame> {
+        self.players.iter().find(|frame| frame.player == player)
+    }
+
+    fn relative(&self, first: Duration, origin: Vec3) -> Self {
+        let mut sample = self.clone();
+        sample.at -= first;
+        sample.pose.position -= origin;
+        for frame in &mut sample.players {
+            frame.motion.position = (Vec3::from(frame.motion.position) - origin).into();
+        }
+        sample
+    }
 }
 
 #[derive(Default)]
-struct RollingPoses {
+struct RollingSamples {
     generation: Option<(u64, u64)>,
     samples: VecDeque<Sample>,
+    capture: players::PlayerCapture,
 }
 
-impl RollingPoses {
-    fn observe(&mut self, generation: (u64, u64), sample: Sample) {
+impl RollingSamples {
+    /// Forgets what lies before the window ending `at` or belongs to another terrain, and
+    /// answers whether the next sample is due.
+    fn advance(&mut self, generation: (u64, u64), at: Duration) -> bool {
         if self.generation != Some(generation) {
-            self.generation = Some(generation);
-            self.samples.clear();
+            *self = Self {
+                generation: Some(generation),
+                ..Self::default()
+            };
         }
         while self
             .samples
             .front()
-            .is_some_and(|first| sample.at.saturating_sub(first.at) > WINDOW)
+            .is_some_and(|first| at.saturating_sub(first.at) > WINDOW)
         {
             self.samples.pop_front();
         }
-        if self
-            .samples
+        self.samples
             .back()
-            .is_none_or(|last| sample.at.saturating_sub(last.at) >= SAMPLE_INTERVAL)
-        {
-            self.samples.push_back(sample);
-        }
+            .is_none_or(|last| at.saturating_sub(last.at) >= SAMPLE_INTERVAL)
     }
 
-    fn relative_samples(&self, end: Sample, origin: Vec3) -> Vec<Sample> {
+    fn relative_samples(&self, end: &Sample, origin: Vec3) -> Vec<Sample> {
         let first = self.samples.front().map_or(end.at, |sample| sample.at);
         self.samples
             .iter()
-            .copied()
             .filter(|sample| end.at.saturating_sub(sample.at) >= Duration::from_millis(1))
             .chain([end])
-            .map(|sample| Sample {
-                at: sample.at - first,
-                pose: Pose {
-                    position: sample.pose.position - origin,
-                    ..sample.pose
-                },
-            })
+            .map(|sample| sample.relative(first, origin))
             .collect()
     }
 }

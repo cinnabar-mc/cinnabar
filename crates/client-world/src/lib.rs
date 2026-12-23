@@ -35,6 +35,7 @@ pub use actor_store::{
     seat_world_offset, tnt_presentation,
 };
 pub use actor_store::{HandStack, UseEquipment, equipment_enchantments};
+pub use actor_store::{RECORDED_FLAG_MASK, RecordedEquipment, RecordedItem, RecordedPlayerTick};
 pub use block_entity_visuals::{
     BackingBlockIdentity, BlockEntityVisualDiagnostics, BlockEntityVisualRoute,
     adjudicate_block_entity_visual,

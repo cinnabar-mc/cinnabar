@@ -33,6 +33,12 @@ impl ActorStore {
         }
         ActorApplyResult::Updated
     }
+
+    /// Lets every player wear its own skin when the recording bounds the memory they share, which
+    /// the live limit counts again for each player.
+    pub(crate) fn share_recorded_skins(&mut self) {
+        self.max_player_skin_bytes = usize::MAX;
+    }
 }
 
 #[cfg(test)]

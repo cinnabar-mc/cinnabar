@@ -553,6 +553,9 @@ fn gpu_fault_matrix_buffers_skip_partial_publications_and_recover_draws() {
             let (fault, calls) = fail_at(label, 1);
             assert!(draw_frame(&mut app, &next).is_empty(), "{label}");
             assert!(calls.borrow().iter().any(|owner| owner == label), "{label}");
+            let complete =
+                |app: &App| crate::actor_uploads_complete(app.sub_app(RenderApp).world());
+            assert!(!complete(&app), "{label}");
             if label == "shared actor rig vertices" {
                 assert!(
                     !calls
@@ -586,6 +589,7 @@ fn gpu_fault_matrix_buffers_skip_partial_publications_and_recover_draws() {
             drop(fault);
             let recovered = publication(3, &[100], 1);
             assert_eq!(draw_frame(&mut app, &recovered).len(), 1, "{label}");
+            assert!(complete(&app), "{label}");
             assert_eq!(app.sub_app(RenderApp).world().resource::<Frames>().0, 3);
         }
     }

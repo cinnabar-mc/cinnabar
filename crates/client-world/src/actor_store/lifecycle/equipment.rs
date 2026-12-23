@@ -109,4 +109,12 @@ impl ActorStore {
     pub(crate) fn take_equipment_notices(&mut self) -> Vec<crate::EquipmentNotice> {
         self.items.take_notices()
     }
+
+    /// Dresses a recorded player; an item the registry does not name draws nothing.
+    pub(crate) fn dress_recorded_player(&mut self, runtime_id: u64, equipment: &RecordedEquipment) {
+        if let Some(lifetime) = self.lifetime(runtime_id) {
+            self.items
+                .dress_recorded(lifetime, self.latest_sequence, equipment);
+        }
+    }
 }

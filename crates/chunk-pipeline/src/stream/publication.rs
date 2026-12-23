@@ -286,6 +286,31 @@ impl WorldStream {
     pub fn sync_local_swing(&mut self, progress: actor_animation::LocalSwingProgress) {
         self.authority.sync_local_swing(progress);
     }
+    /// Lets every player wear its own skin when the recording bounds the memory they share, which
+    /// the live limit counts again for each player.
+    pub fn share_recorded_skins(&mut self) {
+        self.authority.share_recorded_skins();
+    }
+    /// Publishes new and changed appearances whether or not time passes; true while any remain.
+    pub fn prepare_recorded_appearances(&mut self) -> bool {
+        self.authority.prepare_recorded_appearances()
+    }
+    /// Sets where the next interpolation tick leaves a recorded player, without easing.
+    pub fn feed_recorded_player(
+        &mut self,
+        runtime_id: u64,
+        tick: &client_world::RecordedPlayerTick,
+    ) {
+        self.authority.feed_recorded_player(runtime_id, tick);
+    }
+    /// Dresses a recorded player; an item the registry does not name draws nothing.
+    pub fn dress_recorded_player(
+        &mut self,
+        runtime_id: u64,
+        equipment: &client_world::RecordedEquipment,
+    ) {
+        self.authority.dress_recorded_player(runtime_id, equipment);
+    }
     /// Selects the local motion authority before the actor clock advances unrelated animation.
     pub fn set_local_motion_authority(
         &mut self,

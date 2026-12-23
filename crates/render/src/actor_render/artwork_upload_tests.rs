@@ -210,8 +210,10 @@ fn shaderpack_activation_keeps_pending_fallback_pages_native() {
         .into();
     let frames = large.rgba8.len().div_ceil(UPLOAD_BYTES_PER_FRAME);
     assert!(frames > 1);
-    for _ in 0..frames {
+    for step in 1..=frames {
         draw_frame(&mut app, &frame);
+        let world = app.sub_app(RenderApp).world();
+        assert_eq!(crate::actor_uploads_complete(world), step == frames);
     }
     let previous = app
         .sub_app(RenderApp)
@@ -233,6 +235,7 @@ fn shaderpack_activation_keeps_pending_fallback_pages_native() {
             gpu.artwork.page(1).unwrap()._texture.id() != previous,
             ready
         );
+        assert_eq!(crate::actor_uploads_complete(world), ready);
         assert!(gpu.pack_supports_span(&gpu.spans[0]));
         assert_eq!(gpu.pack_supports_span(&gpu.spans[1]), ready);
         let mut replaced = Vec::new();

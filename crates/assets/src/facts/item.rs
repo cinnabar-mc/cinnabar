@@ -255,6 +255,42 @@ impl PotionForm {
     }
 }
 
+/// Armour trim materials the vanilla game registers.
+pub const VANILLA_TRIM_MATERIALS: [&str; 11] = [
+    "quartz",
+    "iron",
+    "netherite",
+    "redstone",
+    "copper",
+    "gold",
+    "emerald",
+    "diamond",
+    "lapis",
+    "amethyst",
+    "resin",
+];
+/// Armour trim patterns the vanilla game registers.
+pub const VANILLA_TRIM_PATTERNS: [&str; 18] = [
+    "sentry",
+    "vex",
+    "flow",
+    "snout",
+    "host",
+    "coast",
+    "bolt",
+    "raiser",
+    "shaper",
+    "wayfinder",
+    "eye",
+    "spire",
+    "dune",
+    "tide",
+    "silence",
+    "ward",
+    "wild",
+    "rib",
+];
+
 /// Native armour texture materials that are absent from tool-tier tags.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]

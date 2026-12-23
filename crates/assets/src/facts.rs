@@ -39,7 +39,7 @@ pub use item::{
     ItemRepairMaterial, ItemTag, ItemTagDefinition, ItemTagSet, ItemTier, ItemTraits,
     ItemUseAnimationFact, LEGACY_ITEM_ALIASES, LILY_PAD_IDENTIFIER, PotionForm,
     SPAWN_EGG_IDENTIFIER, SPAWN_EGG_SUFFIX, TIPPED_ARROW_ATLAS_KEY, TOTEM_IDENTIFIER,
-    harness_color, has_bucket_name, is_boat_item,
+    VANILLA_TRIM_MATERIALS, VANILLA_TRIM_PATTERNS, harness_color, has_bucket_name, is_boat_item,
 };
 pub use item_carrier::{
     ITEM_FACTS_EXPANSION_PATH, ITEM_FACTS_FILENAME, ITEM_FACTS_INPUTS, ITEM_FACTS_SOURCE_PATH,

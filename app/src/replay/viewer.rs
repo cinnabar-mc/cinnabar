@@ -1,6 +1,6 @@
 use super::{Pose, clip::Clip};
 use anyhow::{Context, Result, ensure};
-use assets::{NetworkIdMode, RuntimeAssets};
+use assets::{NetworkIdMode, RuntimeAssets, RuntimeEntityAssets};
 use bevy::{
     core_pipeline::tonemapping::Tonemapping,
     prelude::{
@@ -13,8 +13,11 @@ use bevy::{
     time::Real,
     window::PrimaryWindow,
 };
-use client_presentation::environment::{
-    EnvironmentContext, WeatherState, WorldClock, atmosphere::derive_profiled_atmosphere_frame,
+use client_presentation::{
+    camera::FlyCamera,
+    environment::{
+        EnvironmentContext, WeatherState, WorldClock, atmosphere::derive_profiled_atmosphere_frame,
+    },
 };
 use client_ui::ui_runtime::presentation::standalone::StandalonePainter;
 use launcher::{
@@ -33,6 +36,7 @@ use world::{MeshNeighbourhood, SubChunk, SubChunkKey};
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 mod export;
 mod overlay;
+mod players;
 
 const KEYFRAME_LIMIT: usize = 128;
 const SEEK_STEP: Duration = Duration::from_secs(1);
@@ -76,7 +80,7 @@ struct Playback {
 pub(crate) fn install(
     app: &mut App,
     path: &std::path::Path,
-    assets: Arc<RuntimeAssets>,
+    (assets, entities): (Arc<RuntimeAssets>, Arc<RuntimeEntityAssets>),
     video_directory: std::path::PathBuf,
     export_request: Option<VideoFormat>,
     settings: Arc<SettingsOptions>,
@@ -91,6 +95,9 @@ pub(crate) fn install(
         .air_network_id(NetworkIdMode::Sequential)
         .context("terrain carrier has no air block")?;
     let sections = std::mem::take(&mut clip.sections);
+    let default_skin =
+        client_shell::player_skin::LocalPlayerSkin::generated_default("").standard_skin();
+    let players = players::ReplayPlayers::new(&clip, Arc::clone(&assets), entities, default_skin)?;
     let (send, meshes) = crossbeam_channel::bounded(2);
     std::thread::Builder::new()
         .name("replay-terrain".to_owned())
@@ -139,6 +146,7 @@ pub(crate) fn install(
         clip,
     });
     add_systems(app);
+    players::install(app, players);
     app.insert_resource(overlay::Overlay::new(painter, settings))
         .add_systems(
             Update,
@@ -230,6 +238,7 @@ fn spawn_camera(mut commands: Commands, playback: Res<Playback>) {
         Msaa::Off,
         Tonemapping::Linear,
         ReplayCamera,
+        FlyCamera::default(),
         Transform::from_translation(pose.position).with_rotation(pose.rotation),
     ));
 }
@@ -610,7 +619,12 @@ mod tests {
                 sky_ticks: 0,
                 weather: [0.0; 2],
                 samples: [Duration::ZERO, SEEK_STEP]
-                    .map(|at| super::super::Sample { at, pose })
+                    .map(|at| super::super::Sample {
+                        at,
+                        pose,
+                        eyes: None,
+                        players: Vec::new(),
+                    })
                     .into(),
                 sections: default(),
             },

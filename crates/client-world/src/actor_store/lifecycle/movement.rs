@@ -151,4 +151,42 @@ impl ActorStore {
         }
         ActorApplyResult::Updated
     }
+
+    /// Sets where the next interpolation tick leaves a recorded player, without easing.
+    pub(crate) fn feed_recorded_player(&mut self, runtime_id: u64, tick: &RecordedPlayerTick) {
+        let revision = self.latest_sequence;
+        let Some(actor) = self.actors.get_mut(&runtime_id) else {
+            return;
+        };
+        actor.apply_metadata(&tick.metadata(), revision, &mut self.hitbox_budget);
+        let pose = ActorPose {
+            y_origin: Default::default(),
+            position: tick.position,
+            pitch: tick.pitch,
+            yaw: tick.yaw,
+            head_yaw: tick.head_yaw,
+        };
+        actor.received_pose = pose;
+        // Without a received movement or remaining ticks, a tick lands on the pose exactly.
+        actor.status.movement_interpolation = Default::default();
+        actor.interpolation_ticks_remaining = 0;
+        actor.on_ground = Some(tick.on_ground);
+        actor.teleported = tick.teleported;
+        if tick.teleported {
+            actor.previous_pose = pose;
+            actor.set_current_pose(pose);
+        }
+        self.effect_members.update(actor);
+        if tick.teleported {
+            self.animation.mark_reset(runtime_id);
+        }
+        self.animation.sync_local_swing(
+            runtime_id,
+            actor_animation::LocalSwingProgress {
+                bedrock: tick.swing,
+                java: tick.swing,
+                frame_alpha: None,
+            },
+        );
+    }
 }
