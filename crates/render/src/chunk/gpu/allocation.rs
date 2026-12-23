@@ -159,9 +159,11 @@ impl ChunkGpuArena {
                 },
             )?,
             indirect_buffer: initial_indirect_buffer(render_device)?,
-            indirect_offset_buffer: super::arena::buffers::create_indirect_offset_buffer(
+            indirect_offset_buffer: crate::gpu_allocation::buffer(
                 render_device,
-                INITIAL_INDIRECT_CAPACITY,
+                &super::arena::buffers::indirect_offset_buffer_descriptor(
+                    INITIAL_INDIRECT_CAPACITY,
+                ),
             )?,
             transparent_ref_buffer: crate::gpu_allocation::checked(
                 render_device,

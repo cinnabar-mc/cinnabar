@@ -24,19 +24,26 @@ pub(in crate::chunk) fn create_indirect_offset_buffer(
 ) -> Option<Buffer> {
     crate::gpu_allocation::terrain_buffer(
         render_device,
-        &BufferDescriptor {
-            label: Some("packed chunk indirect offsets"),
-            size: command_capacity as u64 * INDIRECT_OFFSET_BYTES,
-            usage: BufferUsages::VERTEX
-                | BufferUsages::COPY_DST
-                | if cfg!(test) {
-                    BufferUsages::COPY_SRC
-                } else {
-                    BufferUsages::empty()
-                },
-            mapped_at_creation: false,
-        },
+        &indirect_offset_buffer_descriptor(command_capacity),
     )
+}
+
+/// Describes the vertex offsets of `command_capacity` indirect commands.
+pub(in crate::chunk::gpu) fn indirect_offset_buffer_descriptor(
+    command_capacity: usize,
+) -> BufferDescriptor<'static> {
+    BufferDescriptor {
+        label: Some("packed chunk indirect offsets"),
+        size: command_capacity as u64 * INDIRECT_OFFSET_BYTES,
+        usage: BufferUsages::VERTEX
+            | BufferUsages::COPY_DST
+            | if cfg!(test) {
+                BufferUsages::COPY_SRC
+            } else {
+                BufferUsages::empty()
+            },
+        mapped_at_creation: false,
+    }
 }
 
 /// Describes the shared indexed indirect-command buffer at its requested capacity.
