@@ -100,7 +100,7 @@ impl<'de> Deserialize<'de> for SequenceCount {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-#[allow(dead_code)]
+#[allow(dead_code, reason = "fields only name the accepted carrier keys")]
 struct SymbolProbe {
     mount_equipment: de::IgnoredAny,
     kind: de::IgnoredAny,
@@ -157,7 +157,7 @@ impl<'de> Deserialize<'de> for SymbolSequenceCount {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-#[allow(dead_code)]
+#[allow(dead_code, reason = "fields only name the accepted carrier keys")]
 struct GeometryProbe {
     identifier: de::IgnoredAny,
     inherits: de::IgnoredAny,
@@ -173,7 +173,7 @@ struct GeometryProbe {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-#[allow(dead_code)]
+#[allow(dead_code, reason = "fields only name the accepted carrier keys")]
 struct BoneProbe {
     name: de::IgnoredAny,
     parent: de::IgnoredAny,
