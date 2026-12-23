@@ -633,6 +633,58 @@ fn render_wait_holds_until_the_download_settles() {
     }
 }
 
+// A parent that emits no sprite must still load the image its visible child waits for.
+#[test]
+fn child_is_released_when_its_spriteless_parents_image_loads() {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(20, 10, image::Rgba([255; 4]))
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    let ready = RemoteImage::Ready(bytes.into_inner().into());
+    // Culled outside the root's clip, then unresolved without the missing-texture image.
+    for (parent_x, debug_missing) in [(-40, true), (0, false)] {
+        let download = Arc::new(Download(std::sync::Mutex::new(RemoteImage::Loading)));
+        let mut engine = engine_with(
+            catalog(
+                json!({"type":"panel","size":[200,100],"clips_children":true,"controls":[
+                    {"art":{"type":"image","size":[20,10],"offset":[parent_x,0],
+                        "anchor_from":"top_left","anchor_to":"top_left",
+                        "texture":"https://example.invalid/art.png",
+                        "allow_debug_missing_texture":debug_missing,
+                        "alpha":"@fixture.fade","propagate_alpha":true,"controls":[
+                        {"fill":{"type":"image","size":[5,5],"offset":[-parent_x,0],
+                            "anchor_from":"top_left","anchor_to":"top_left","color":[1,0,0]}}
+                    ]}}
+                ]}),
+                json!({"fade":{"anim_type":"alpha","from":0,"to":1,"duration":1,
+                    "wait_until_rendered_to_play":true,"end_event":"fixture.ready"}}),
+            ),
+            download.clone(),
+        );
+        engine.set_server_atlas(crate::atlas::ServerAtlas::new(&[], None, 1), 7);
+        for (now, alpha, ended) in [
+            (0.0, None, 0),
+            (2.0, None, 0),
+            (3.0, None, 0),
+            (3.5, Some(128), 0),
+            (4.0, Some(255), 1),
+        ] {
+            if now == 3.0 {
+                *download.0.lock().unwrap() = ready.clone();
+            }
+            let (_, nodes) = paint(&mut engine, now, |engine, frame| {
+                engine.render(&model(), &ViewState::default(), frame)
+            });
+            let fill = nodes.iter().find_map(|node| match node.visual() {
+                UiVisual::Solid { color, .. } => Some(color[3]),
+                _ => None,
+            });
+            assert_eq!(fill, alpha, "parent at {parent_x}, {now}");
+            assert_eq!(engine.animator().take_events().len(), ended, "at {now}");
+        }
+    }
+}
+
 #[test]
 fn legacy_reset_wait_keeps_exact_from_with_exponential_easing() {
     let mut engine = engine(catalog(
