@@ -52,9 +52,7 @@ fn loading_screen_keeps_artwork_uvs_with_the_pixels_they_address() {
         ..Default::default()
     });
     presentation.set_loading_stage(Some(LoadingStage::BuildingTerrain));
-    frame(&player_runtime, &mut presentation);
-    presentation.finish_menu_artwork();
-    let before = snapshot::rasterize(&frame(&player_runtime, &mut presentation));
+    let before = snapshot::rasterize(&settled(&player_runtime, &mut presentation));
     let [title_x, title_y] = carrier::center(&presentation);
 
     // A completed worker atlas is installed while the next frame is being built.

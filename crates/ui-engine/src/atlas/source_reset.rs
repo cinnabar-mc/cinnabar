@@ -38,7 +38,7 @@ impl ServerAtlas {
         self.resident.clear();
         self.pages.clear();
         self.images.clear();
-        self.oversized = Default::default();
+        self.slots = Default::default();
         self.dirty = true;
         self.metadata_revision = self.metadata_revision.wrapping_add(1);
         self.metadata_dirty = true;

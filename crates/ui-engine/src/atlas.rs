@@ -2,8 +2,8 @@
 //! pack stack shadows the vanilla carrier's of the same path, and its `*.json`
 //! sidecar shadows the carrier's independently. Each image is read, decoded and
 //! shelf-packs into the reserved 256x256 dynamic pages only when a rendered
-//! screen draws it; one larger than a page packs downscaled, and one the pages have
-//! no room for is offered to the full-resolution art pages. A frame decodes
+//! screen draws it; one larger than a page, or left without room, draws from a slot
+//! of its own. An image drawn this frame is never evicted. A frame decodes
 //! inline only within a small budget on the host's clock and hands the rest to
 //! workers, or to a later frame when the host has none; decoded pixels are kept
 //! (bounded) so an evicted texture repacks without decoding again. Undecodable
@@ -24,17 +24,16 @@ use render_model::UiTexturePage;
 use crate::revision::{AtlasRevision, Revision};
 use crate::sources::{ImageWork, LocalPack, RemoteSource, is_remote};
 
+mod client_rasters;
 mod fallbacks;
 pub(crate) mod fitted;
 mod frame_sidecars;
 pub(crate) mod gui_sheet;
+mod image_slots;
 pub mod jobs;
 mod local_sources;
 mod outlines;
-mod oversized;
 mod pending_work;
-pub use oversized::{OversizedFrame, OversizedTextures, exceeds_page};
-mod client_rasters;
 pub use client_rasters::LOCAL_PLAYER_HEAD;
 pub mod native_sheets;
 pub mod preread;
@@ -225,7 +224,7 @@ fn read_source(
 }
 
 /// Where a resident server texture sits: its page (relative to the first
-/// server page) and pixel rect.
+/// server page, past the shared ones for a slot) and pixel rect.
 #[derive(Clone, Copy, Debug)]
 pub struct ServerTexture {
     pub page: u16,
@@ -233,7 +232,7 @@ pub struct ServerTexture {
 }
 
 /// A pack texture known by its header, decoded only when a screen draws it.
-/// One larger than a page packs downscaled to fit; UVs stay normalized.
+/// One larger than a page packs onto it downscaled to fit; UVs stay normalized.
 #[derive(Clone)]
 struct Source {
     bytes: std::sync::Arc<[u8]>,
@@ -313,12 +312,15 @@ pub struct ServerAtlas {
     pages: Vec<Page>,
     images: Vec<UiTexturePage>,
     max_pages: usize,
+    /// Counts requests; a page or slot is stamped with the last one that drew it.
     clock: u64,
+    /// The first requests of the previous and current frames, once a host marks frames.
+    frame_starts: Option<[u64; 2]>,
     dirty: bool,
     metadata_revision: u64,
     metadata_dirty: bool,
-    /// Drawn textures too big for a page or left without room, for the art pages.
-    oversized: oversized::Registry,
+    /// Images too big for a page or left without room there.
+    slots: image_slots::ImageSlots,
     decodes: Decodes,
     native_enabled: bool,
     native: native_sheets::NativeSheets,
@@ -373,14 +375,9 @@ impl DecodeOn {
 }
 
 impl Decodes {
-    /// Files finished worker decodes; whether any finished.
-    fn collect(&mut self) -> bool {
-        let mut collected = false;
-        while let Some((key, pixels)) = self.jobs.collect() {
-            self.store(key, pixels);
-            collected = true;
-        }
-        collected
+    /// Whether `key` is remembered as undecodable.
+    fn failed(&self, key: &str) -> bool {
+        self.failed.iter().any(|failed| failed == key)
     }
 
     fn store(&mut self, key: String, pixels: Option<Vec<u8>>) {
@@ -409,7 +406,7 @@ impl Decodes {
         if let Some(pixels) = self.pixels.get(key) {
             return Some(Arc::clone(pixels));
         }
-        if self.failed.iter().any(|failed| failed == key) || self.jobs.pending() == Some(key) {
+        if self.failed(key) || self.jobs.pending() == Some(key) {
             return None;
         }
         match decode_on {
@@ -525,7 +522,7 @@ impl ServerAtlas {
                 Some(source) => source
                     .size
                     .into_iter()
-                    .any(|side| side > crate::pages::WHOLE_ART_PAGE),
+                    .any(|side| side > render_model::UI_SERVER_IMAGE_SIDE),
                 None => self
                     .pack
                     .as_ref()
@@ -598,7 +595,7 @@ impl ServerAtlas {
             self.metadata_dirty = true;
             self.revision.bump();
         }
-        ready | self.native.collect() | self.outlines.collect()
+        ready | self.native.collect() | self.outlines.collect() | self.collect_decodes()
     }
 
     /// Changes to image dimensions must rebuild normalized UVs, aspect ratios and slice geometry.
@@ -732,8 +729,8 @@ impl ServerAtlas {
     }
 
     /// Make every texture in `keys` resident for this frame: pack textures, then
-    /// vanilla images and downloaded URLs. A texture
-    /// that fits nowhere without evicting one drawn this frame is offered to the art pages.
+    /// vanilla images and downloaded URLs. A texture that fits nowhere without evicting one
+    /// drawn this frame is counted and left undrawn.
     pub fn require<'a>(&mut self, keys: impl IntoIterator<Item = &'a str>) {
         self.clock += 1;
         self.require_current(keys);
@@ -741,16 +738,13 @@ impl ServerAtlas {
 
     /// Adds prepared artwork without making earlier draws in this paint eligible for eviction.
     pub(crate) fn require_current<'a>(&mut self, keys: impl IntoIterator<Item = &'a str>) {
-        // A finished decode changes what a paint resolves, even before its texture is placed.
-        if self.decodes.collect() {
-            self.revision.bump();
-        }
         self.poll_native_images();
         // Mark what is already resident first, so a miss never evicts a page
         // this frame still draws.
-        let mut missing = Vec::new();
+        let (mut missing, mut shrunk) = (Vec::new(), Vec::new());
         for key in keys {
-            if self.is_native_sheet(key) {
+            let native = self.is_native_sheet(key);
+            if native {
                 let Some(source) = self.native_source(key) else {
                     continue;
                 };
@@ -762,9 +756,10 @@ impl ServerAtlas {
                 }
             }
             match self.resident.get(key) {
-                Some(texture) => {
-                    self.pages[usize::from(texture.page)].used = self.clock;
-                    self.oversized.draw_resident(key);
+                Some(&texture) => {
+                    if self.draw_resident(key, texture) && !native {
+                        shrunk.push(key);
+                    }
                 }
                 None => missing.push(key),
             }
@@ -793,7 +788,18 @@ impl ServerAtlas {
                 changed.push(page);
             }
         }
-        self.oversized.draw_overflow(overflow);
+        // Large images claimed their slots above, so smaller overflow only takes what is left.
+        for (key, source) in overflow {
+            let slotted = self.native_enabled
+                && !source.is_fitted()
+                && self.place_in_slot(key, &source, self.work.before(deadline));
+            if !slotted {
+                self.count_unplaced(key);
+            }
+        }
+        for key in shrunk {
+            self.promote(key, self.work.before(deadline));
+        }
         changed.sort_unstable();
         changed.dedup();
         for page in changed {
@@ -815,13 +821,14 @@ impl ServerAtlas {
         }
     }
 
-    /// Pack `key`'s decoded pixels, returning the page it landed on; `None` while its decode is
-    /// pending or when no page has room, which adds a page-sized source to `overflow`.
+    /// Pack `key`'s decoded pixels, returning the shared page it landed on; `None` when it has a
+    /// slot instead, while its decode is pending, or when no page has room, which adds it to
+    /// `overflow`.
     fn place<'a>(
         &mut self,
         key: &'a str,
         within_budget: bool,
-        overflow: &mut oversized::Overflow<'a>,
+        overflow: &mut Vec<(&'a str, Source)>,
     ) -> Option<usize> {
         let (size, rgba, source) = if let Some(image) = self.client_rasters.get(key) {
             (image.dimensions(), Arc::new(image.pixels().to_vec()), None)
@@ -831,21 +838,22 @@ impl ServerAtlas {
                 None if self.gui_sheet_read_pending(key) => return None,
                 None => self.fallback(key)?,
             };
-            if source.is_fitted() {
-                self.oversized.draw(key, &source.bytes);
+            if self.decodes.failed(key)
+                || self.native_enabled
+                    && (source.is_fitted() || self.slots.claimed(key))
+                    && !self.is_native_sheet(key)
+                    && self.place_in_slot(key, &source, within_budget)
+            {
+                return None;
             }
             let decode_on = DecodeOn::choose(self.work.workers, within_budget, source.bytes.len());
             let rgba = self.decodes.get(key, &source, decode_on)?;
             (source.packed, rgba, Some(source))
         };
         let Some((index, origin)) = self.slot(size) else {
-            let unfitted = source.filter(|source| !source.is_fitted());
-            overflow.extend(unfitted.map(|source| (key, source.bytes)));
+            overflow.extend(source.map(|source| (key, source)));
             return None;
         };
-        if let Some(source) = source.filter(Source::is_fitted) {
-            self.oversized.fitted(key, &source.bytes);
-        }
         let page = &mut self.pages[index];
         let row_bytes = PAGE_SIDE as usize * 4;
         let width = size[0] as usize * 4;
@@ -881,12 +889,12 @@ impl ServerAtlas {
             let index = self.pages.len() - 1;
             return Some((index, self.pages[index].allocate(size)?));
         }
-        let clock = self.clock;
+        let protected = self.protected();
         let (index, _) = self
             .pages
             .iter()
             .enumerate()
-            .filter(|(_, page)| page.used < clock)
+            .filter(|(_, page)| page.used < protected)
             .min_by_key(|(_, page)| page.used)?;
         let page = &mut self.pages[index];
         for key in page.keys.drain(..) {
@@ -896,7 +904,6 @@ impl ServerAtlas {
                 .is_some_and(|slot| usize::from(slot.page) == index)
             {
                 self.resident.remove(&key);
-                self.oversized.evicted(&key);
             }
         }
         self.revision.bump();
@@ -913,7 +920,7 @@ fn source(bytes: std::sync::Arc<[u8]>) -> Option<Source> {
     Some(Source {
         bytes,
         size,
-        packed: oversized::fitted(size),
+        packed: fitted::fitted(size, PAGE_SIDE),
     })
 }
 

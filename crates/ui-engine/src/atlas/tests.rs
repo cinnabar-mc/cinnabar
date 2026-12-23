@@ -161,11 +161,8 @@ fn textures_pack_when_drawn_with_their_sidecars() {
     assert_eq!(
         atlas.placement("textures/ui/wide").unwrap().rect[2..],
         [256, 2],
-        "an oversized texture packs downscaled"
+        "a texture larger than a page packs downscaled where the atlas has no slots"
     );
-    let oversized = atlas.oversized();
-    assert_eq!(oversized.len(), 1, "and is offered to the art pages");
-    assert_eq!(oversized[0].0, "textures/ui/wide");
 }
 
 // A sidecar with no pack image still overrides; an image alone leaves no sidecar.

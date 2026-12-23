@@ -1667,14 +1667,18 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   Tiled images retain full coverage with bounded repeat geometry across cropped
   regions and sliced borders; large collection admission and hardware frame-work
   acceptance remain incomplete.
-  Server UI textures larger than a 256-pixel page, and smaller ones the eight server pages have
-  no room for (a page holds one 128-pixel square icon), draw from full-resolution copies on the two
-  art pages. A full registry replaces textures no frame still draws. The textures a frame
-  draws pack ahead of launcher artwork, larger-than-page ones first; the pages repack for a new
-  drawn set when a drawn texture lacks a copy or the last packing left sources out. Vanilla loads
-  each image as its own texture, so a screen drawing more images than the server pages, the
-  32-texture registry and the art pages hold still leaves some blank; removing that bound is
-  incomplete parity work, as is overflow of TGA images, which the art pages do not decode.
+  Server UI textures larger than a 256-pixel page, and smaller ones the eight shared server
+  pages have no room for (a page holds one 128-pixel square icon), each draw from a dedicated
+  slot: 32 slots for images up to 512 pixels and 4 up to 1,024, allocated in groups when first
+  needed. Larger images draw from the original-image sheets. Nothing drawn earlier in a frame is
+  evicted by a later screen; idle images leave least recently drawn first, and slots empty on a
+  pack reload or session change. A shrunk image moves to a full-size slot once one goes undrawn
+  for a whole frame. Vanilla loads each image as its own texture, so the bounds that
+  remain are incomplete parity work: a fifth 1,024-pixel image shrinks to 512 pixels, large
+  images past the 36 slots shrink to a 256-pixel copy, images with no slot or page left are
+  counted, logged and not drawn, and original-image sheets stay resident until the pack changes.
+  Slot memory and upload cost on phones and in the browser are calculated, not measured, and the
+  comparison with retail is unverified.
 - [ ] `P5.2-HUD` — Close received text, titles, actionbar, toasts, survival/status HUD
   and lifecycle behavior without leaking UI-owned input into movement.
   Server locator packets now reach session-owned locations and the pack-positioned bar

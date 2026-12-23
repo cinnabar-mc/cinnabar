@@ -213,6 +213,11 @@ pub(super) fn font_texture_array_with_hud_and_icons(
         ),
         render_model::MAX_UI_NATIVE_SHEET_PAGES,
     ));
+    let blank_slot = UiTexturePage::empty_server_image();
+    planned.extend(std::iter::repeat_n(
+        (blank_slot.dimensions(), blank_slot.format()),
+        render_model::UI_SERVER_IMAGE_PAGES,
+    ));
     let plan = UiTexturePlan::with_formats(&planned)
         .map_err(|_| UiPresentationError::InvalidFontTexture)?;
     if plan.bytes() > MAX_UI_FIXED_TEXTURE_BYTES {
@@ -392,6 +397,10 @@ pub(super) fn font_texture_array_with_hud_and_icons(
     pages.extend(std::iter::repeat_n(
         blank,
         render_model::MAX_UI_NATIVE_SHEET_PAGES,
+    ));
+    pages.extend(std::iter::repeat_n(
+        blank_slot,
+        render_model::UI_SERVER_IMAGE_PAGES,
     ));
     let mut source = Sha256::new();
     source.update(b"ui-source-catalog-v1");

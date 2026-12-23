@@ -34,6 +34,7 @@ pub(super) fn observe_session(runtime: &mut UiPresentationRuntime, session: u64)
     runtime.gui_models.particles.reset();
     runtime.gui_models.shield_icons.clear();
     runtime.gui_models.trim_icons.clear();
+    runtime.release_server_ui_slots();
     runtime.held_viewmodel_source = None;
     runtime.offhand_viewmodel_source = None;
     runtime.menu_artwork_set = Default::default();
@@ -317,6 +318,13 @@ pub(super) fn rebuild(runtime: &mut UiPresentationRuntime) {
             .cloned()
             .unwrap_or_else(|| runtime.blank_dynamic_page.clone())
     }));
+    let slots = runtime.server_ui_slot_pages();
+    dynamic.extend((0..render_model::UI_SERVER_IMAGE_PAGES).map(|offset| {
+        slots
+            .get(offset)
+            .cloned()
+            .unwrap_or_else(UiTexturePage::empty_server_image)
+    }));
     dynamic.extend(runtime.gui_models.player_layers.pages.iter().cloned());
     dynamic.extend(runtime.gui_models.live_equipment.pages.iter().cloned());
     // Equal per-page identities preserve old immutable payload ownership.
@@ -340,7 +348,6 @@ pub(super) fn rebuild(runtime: &mut UiPresentationRuntime) {
             if let Some(refs) = menu_refs {
                 runtime.menu_artwork.refs = refs;
                 runtime.menu_artwork_dirty = false;
-                runtime.refresh_full_res_art();
             }
             if menu_changed {
                 runtime.menu_artwork_loader.take();

@@ -225,16 +225,16 @@ fn loading_screen_snapshot() {
             )
             .unwrap()
     };
-    // The first frame places pack textures; the second draws their full-resolution copies.
+    // The first frame requests pack textures; later ones draw them as their decodes land.
     build(&mut presentation);
     presentation.finish_menu_artwork();
+    test_time::eventually("pack textures finish decoding", || {
+        build(&mut presentation);
+        let engine = presentation.engine.as_deref().unwrap();
+        !engine.image_work_in_flight() && !engine.texture_completions_waiting()
+    });
     let input = build(&mut presentation);
     super::super::forms::snapshot::write(&input, "loading_screen");
-    if std::env::var_os("CINNABAR_FORM_PACK_DIR").is_some() {
-        presentation.drop_full_res_art();
-        let input = build(&mut presentation);
-        super::super::forms::snapshot::write(&input, "loading_screen-server-page");
-    }
 }
 
 #[test]

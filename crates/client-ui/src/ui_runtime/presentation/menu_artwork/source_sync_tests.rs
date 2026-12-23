@@ -2,21 +2,22 @@
 
 use super::*;
 use crate::ui_runtime::presentation::dynamic_textures;
+use json_ui::TextureSource as _;
 use ui_engine::{
     atlas::ServerAtlas,
     sources::{ImageWork, RemoteImage, RemoteSource},
     textures::TextureSet,
 };
 
-/// Encodes an original oversized source with deterministic pixels.
+/// Encodes a source too large for a shared page, with deterministic pixels.
 fn png(color: u8) -> Vec<u8> {
-    sized_png(512, color)
+    sized_png([512; 2], color)
 }
 
-/// Encodes a square source of one color.
-fn sized_png(side: u32, color: u8) -> Vec<u8> {
+/// Encodes a source of one color.
+fn sized_png([width, height]: [u32; 2], color: u8) -> Vec<u8> {
     let mut bytes = Cursor::new(Vec::new());
-    image::RgbaImage::from_pixel(side, side, image::Rgba([color, 2, 3, 255]))
+    image::RgbaImage::from_pixel(width, height, image::Rgba([color, 2, 3, 255]))
         .write_to(&mut bytes, image::ImageFormat::Png)
         .unwrap();
     bytes.into_inner()
@@ -61,197 +62,164 @@ fn install(runtime: &mut UiPresentationRuntime, files: &[(&str, Vec<u8>)]) {
         .require(files.iter().map(|entry| entry.0));
 }
 
-#[test]
-fn unchanged_painted_publications_reuse_metadata_allocate_nothing_and_request_nothing() {
-    let mut runtime = presentation();
-    install(&mut runtime, &[("z", png(1)), ("a", png(2))]);
-    let bytes: Arc<[u8]> = png(3).into();
-    runtime.menu_artwork_set.paths = (0..128)
-        .map(|i| (format!("absent-fixture-{i}"), 128))
-        .collect();
-    runtime.menu_artwork_set.images = vec![("fixture-image".into(), bytes.clone())];
-    runtime.menu_artwork_set.skins = vec![SkinArtwork {
-        key: "skin".into(),
-        skin: render_api::StandardSkin {
-            width: 64,
-            height: 64,
-            rgba8: vec![255; 64 * 64 * 4].into(),
-            cape: None,
-            geometry: None,
-        },
-    }];
-    runtime.menu_artwork_set.capes = vec![CapeArtwork {
-        key: "cape".into(),
-        cape: render_api::CapeImage {
-            width: 64,
-            height: 32,
-            rgba8: vec![255; 64 * 32 * 4].into(),
-        },
-        thumbnail: false,
-    }];
+/// The server's own textures: enough to fill every slot, and icons past the shared pages.
+fn crowded_pack() -> Vec<(String, Vec<u8>)> {
+    let groups = render_model::UI_SERVER_IMAGE_GROUPS;
+    let slots = groups
+        .iter()
+        .flat_map(|group| group.slots().map(move |_| [group.image_side, 8]));
+    let icons = std::iter::repeat_n([128, 128], ui_engine::pages::SERVER_UI_PAGES + 4);
+    (0u8..)
+        .zip(slots.chain(icons))
+        .map(|(index, size)| {
+            (
+                format!("textures/server{index:02}.png"),
+                sized_png(size, index),
+            )
+        })
+        .collect()
+}
+
+/// Installs `files` as a server pack does and draws them all in one frame.
+fn draw_pack(runtime: &mut UiPresentationRuntime, files: &[(String, Vec<u8>)]) {
+    let textures = &mut runtime.engine.as_mut().unwrap().textures;
+    let pages = ui_engine::pages::SERVER_UI_PAGES;
+    textures.set_atlas(ServerAtlas::new(files, None, pages), textures.server_page);
+    let atlas = textures.atlas_mut();
+    atlas.begin_frame();
+    atlas.require(files.iter().map(|(path, _)| path.trim_end_matches(".png")));
     runtime.sync_server_ui_pages();
+}
+
+/// GPU bytes the current catalog allocates.
+fn resident_bytes(runtime: &UiPresentationRuntime) -> usize {
+    runtime.textures.resident_plan().bytes()
+}
+
+/// A server that fills every image slot requests no launcher repack and takes no place from
+/// the Dressing Room's thumbnails and gallery textures.
+#[test]
+fn server_images_leave_the_art_pages_to_menu_and_cosmetic_art() {
+    let gallery = render_model::hats::fixture::gallery();
+    let all = cosmetics::Item::all();
+    let visible: Vec<_> = gallery
+        .iter()
+        .map(|item| all.iter().position(|candidate| candidate == item).unwrap())
+        .collect();
+    let mut runtime = presentation();
+    runtime.sync_artwork_set(ArtworkSet {
+        images: vec![("world-thumbnail".into(), png(4).into())],
+        cosmetics: cosmetic_requests::requested(&[], &visible, true),
+        ..Default::default()
+    });
     runtime.finish_menu_artwork();
-    let source = runtime.oversized_ui_textures();
     let requested = runtime.menu_artwork_loader.requested;
-    let paths = runtime.menu_artwork_set.paths.as_ptr();
+    let keys = |runtime: &UiPresentationRuntime| -> Vec<_> {
+        sources(&runtime.menu_artwork_set)
+            .iter()
+            .map(Source::key)
+            .collect()
+    };
+    let expected = keys(&runtime);
+    for item in gallery {
+        let thumbnail = item.thumbnail_key();
+        assert!(expected.iter().any(|key| key.0 == thumbnail), "{thumbnail}");
+    }
+    let drawn = runtime.menu_artwork.refs.clone();
+    assert!(drawn.contains_key("world-thumbnail"));
+
+    draw_pack(&mut runtime, &crowded_pack());
+    assert_eq!(runtime.menu_artwork_loader.requested, requested);
+    assert!(keys(&runtime) == expected);
+    assert!(runtime.menu_artwork.refs == drawn);
+}
+
+/// Unchanged frames publish nothing: no page rebuild, no artwork request, no allocation.
+#[test]
+fn unchanged_server_images_publish_nothing() {
+    let mut runtime = presentation();
+    draw_pack(&mut runtime, &crowded_pack());
+    let requested = runtime.menu_artwork_loader.requested;
+    let published = Arc::clone(&runtime.textures);
     let (_, allocations) = test_alloc::measure(|| {
         for _ in 0..100 {
             runtime.sync_server_ui_pages();
-            assert!(runtime.oversized_ui_textures().shares_storage(&source));
         }
     });
     assert_eq!(allocations.calls, 0);
-    assert_eq!(allocations.bytes, 0);
     assert_eq!(runtime.menu_artwork_loader.requested, requested);
-    assert!(Arc::ptr_eq(&runtime.menu_artwork_set.images[0].1, &bytes));
-    assert_eq!(runtime.menu_artwork_set.paths.as_ptr(), paths);
-    assert_eq!(
-        source
-            .iter()
-            .map(|entry| entry.0.as_str())
-            .collect::<Vec<_>>(),
-        ["a", "z"]
-    );
+    assert!(Arc::ptr_eq(&runtime.textures, &published));
 }
 
+/// Every image a slot holds publishes its own pixels at its source size, on the page its draws
+/// name.
 #[test]
-fn replaced_removed_and_equal_byte_sources_publish_without_generation_collisions() {
+fn slot_images_publish_the_pixels_their_draws_sample() {
     let mut runtime = presentation();
-    let bytes = png(4);
-    install(&mut runtime, &[("art", bytes.clone())]);
-    let local_revision = runtime
-        .engine
-        .as_ref()
-        .unwrap()
-        .textures
-        .lock()
-        .metadata_revision();
-    runtime.sync_server_ui_pages();
-    let original = runtime.menu_artwork_set.oversized.clone();
-    let mut requested = runtime.menu_artwork_loader.requested;
-    for replacement in [bytes.clone(), png(9)] {
-        install(&mut runtime, &[("art", replacement)]);
-        assert_eq!(
-            runtime
-                .engine
-                .as_ref()
-                .unwrap()
-                .textures
-                .lock()
-                .metadata_revision(),
-            local_revision
-        );
-        runtime.sync_server_ui_pages();
-        requested += 1;
-        assert_eq!(runtime.menu_artwork_loader.requested, requested);
-        assert!(!Arc::ptr_eq(
-            &runtime.menu_artwork_set.oversized[0].1,
-            &original[0].1
-        ));
-    }
-    assert_eq!(original[0].1.as_ref(), bytes.as_slice());
-    install(&mut runtime, &[("new", png(7))]);
-    runtime.sync_server_ui_pages();
-    assert_eq!(runtime.menu_artwork_set.oversized[0].0, "new");
-    assert_eq!(runtime.menu_artwork_loader.requested, requested + 1);
-    install(&mut runtime, &[]);
-    runtime.sync_server_ui_pages();
-    assert!(runtime.menu_artwork_set.oversized.is_empty());
-    assert_eq!(runtime.menu_artwork_loader.requested, requested + 2);
-}
-
-#[test]
-fn completed_download_requests_art_and_evicted_fitted_pages_keep_the_snapshot() {
-    let mut runtime = presentation();
-    let download = Arc::new(Download(std::sync::Mutex::new(RemoteImage::Loading)));
-    let textures = &mut runtime.engine.as_mut().unwrap().textures;
-    textures.remote = download.clone();
-    textures.set_atlas(
-        ServerAtlas::new(&[("other.png".into(), png(2))], None, 1),
-        textures.server_page,
-    );
-    let key = "https://fixture.invalid/art.png";
-    textures.atlas_mut().require([key]);
-    runtime.sync_server_ui_pages();
-    let requested = runtime.menu_artwork_loader.requested;
-    *download.0.lock().unwrap() = RemoteImage::Ready(png(1).into());
-    runtime
-        .engine
-        .as_mut()
-        .unwrap()
-        .textures
-        .atlas_mut()
-        .require([key]);
-    runtime.sync_server_ui_pages();
-    assert_eq!(runtime.menu_artwork_loader.requested, requested + 1);
-    runtime
-        .engine
-        .as_mut()
-        .unwrap()
-        .textures
-        .atlas_mut()
-        .require(["other"]);
-    runtime.sync_server_ui_pages();
-    let retained = runtime.menu_artwork_set.oversized.clone();
-    let requested = runtime.menu_artwork_loader.requested;
-    assert!(
-        runtime
-            .engine
-            .as_ref()
-            .unwrap()
-            .textures
-            .lock()
-            .placement(key)
-            .is_none()
-    );
-    runtime
-        .engine
-        .as_mut()
-        .unwrap()
-        .textures
-        .atlas_mut()
-        .require([key]);
-    runtime.sync_server_ui_pages();
-    assert!(runtime.menu_artwork_set.oversized.shares_storage(&retained));
-    assert_eq!(runtime.menu_artwork_loader.requested, requested);
-    runtime.finish_menu_artwork();
-    let art = runtime.menu_artwork.refs[&format!("{SERVER_ART_PREFIX}{key}")];
+    let files = crowded_pack();
+    draw_pack(&mut runtime, &files);
     let engine = runtime.engine.as_ref().unwrap();
-    let lock = engine.textures.lock();
+    let atlas = engine.textures.lock();
     let textures = ui_engine::textures::Textures {
         assets: engine.assets(),
         set: &engine.textures,
-        atlas: &lock,
+        atlas: &atlas,
         images: None,
     };
-    assert_eq!(textures.sprite(key).unwrap().0, art.page);
-    assert_eq!(
-        art.uv[2] - art.uv[0],
-        512,
-        "packing refreshes the full-resolution mapping"
-    );
+    let first_slot = runtime.textures.dynamic_start() + render_model::UI_SERVER_IMAGE_PAGE_OFFSET;
+    let slots = first_slot..first_slot + render_model::UI_SERVER_IMAGE_PAGES;
+    let mut slotted = 0;
+    for (color, (path, _)) in (0u8..).zip(&files) {
+        let key = path.trim_end_matches(".png");
+        let Some((page, rect)) = textures.sprite(key) else {
+            assert!(
+                usize::from(color) >= slots.len() + ui_engine::pages::SERVER_UI_PAGES,
+                "{key} is not drawn"
+            );
+            continue;
+        };
+        let page = usize::from(page);
+        slotted += usize::from(slots.contains(&page));
+        let page = &runtime.textures.pages()[page];
+        let [left, top, width, height] = rect.map(|edge| edge as usize);
+        assert_eq!(
+            textures.texture(key).unwrap().pixels,
+            [width as f64, height as f64]
+        );
+        for [x, y] in [[left, top], [left + width - 1, top + height - 1]] {
+            let texel = (y * page.dimensions()[0] as usize + x) * 4;
+            assert_eq!(page.pixels()[texel..texel + 4], [color, 2, 3, 255]);
+        }
+    }
+    assert_eq!(slotted, slots.len());
 }
 
+/// Slots cost GPU memory only while a server's images need them: a replaced pack and an ended
+/// session both give all of it back.
 #[test]
-fn absent_engine_and_session_reset_do_not_reuse_a_stale_snapshot() {
+fn pack_reloads_and_session_ends_release_slot_memory() {
     let mut runtime = presentation();
-    install(&mut runtime, &[("art", png(1))]);
-    runtime.sync_server_ui_pages();
-    let engine = runtime.engine.take();
-    let requested = runtime.menu_artwork_loader.requested;
-    runtime.sync_server_ui_pages();
-    assert!(runtime.menu_artwork_set.oversized.is_empty());
-    assert_eq!(runtime.menu_artwork_loader.requested, requested + 1);
-    let (_, allocations) = test_alloc::measure(|| runtime.sync_server_ui_pages());
-    assert_eq!(allocations.calls, 0);
-    runtime.engine = engine;
-    runtime.sync_server_ui_pages();
-    assert_eq!(runtime.menu_artwork_loader.requested, requested + 2);
     dynamic_textures::observe_session(&mut runtime, 1);
+    draw_pack(&mut runtime, &[]);
+    let idle = resident_bytes(&runtime);
+    let files = crowded_pack();
+    let slot_bytes: usize = render_model::UI_SERVER_IMAGE_GROUPS
+        .iter()
+        .map(|group| group.slots().len() * (group.page_side as usize).pow(2) * 4)
+        .sum();
+    draw_pack(&mut runtime, &files);
+    assert!(resident_bytes(&runtime) >= idle + slot_bytes);
+    draw_pack(&mut runtime, &[]);
+    assert_eq!(resident_bytes(&runtime), idle, "a new pack starts empty");
+
+    draw_pack(&mut runtime, &files);
     dynamic_textures::observe_session(&mut runtime, 2);
-    assert!(runtime.menu_artwork_set.oversized.is_empty());
     runtime.sync_server_ui_pages();
-    assert_eq!(runtime.menu_artwork_loader.requested, requested + 3);
+    assert!(runtime.server_ui_slot_pages().is_empty());
+    assert!(resident_bytes(&runtime) < idle + slot_bytes);
+    let first = runtime.textures.dynamic_start() + render_model::UI_SERVER_IMAGE_PAGE_OFFSET;
+    let slots = &runtime.textures.pages()[first..first + render_model::UI_SERVER_IMAGE_PAGES];
+    assert!(slots.iter().all(|page| page.dimensions() == [1; 2]));
 }
 
 #[test]
@@ -270,7 +238,6 @@ fn unchanged_gallery_polls_and_installs_worker_results_and_resets_its_request() 
     done.send(Packed {
         id: requested,
         complete: true,
-        left_out: false,
         pages: vec![
             render_model::UiTexturePage::owned(
                 [side; 2],
@@ -304,32 +271,6 @@ fn unchanged_gallery_polls_and_installs_worker_results_and_resets_its_request() 
     assert!(runtime.menu_artwork_loader.gallery.is_some());
 }
 
-#[test]
-fn same_sources_restore_full_resolution_after_an_atlas_reinstallation() {
-    let mut runtime = presentation();
-    install(&mut runtime, &[("art", png(1))]);
-    runtime.sync_server_ui_pages();
-    runtime.finish_menu_artwork();
-    let requested = runtime.menu_artwork_loader.requested;
-    let engine = runtime.engine.as_mut().unwrap();
-    let atlas = std::mem::take(engine.textures.atlas_mut());
-    engine
-        .textures
-        .set_atlas(atlas, engine.textures.server_page);
-    runtime.sync_server_ui_pages();
-    assert_eq!(runtime.menu_artwork_loader.requested, requested);
-    let engine = runtime.engine.as_ref().unwrap();
-    let lock = engine.textures.lock();
-    let textures = ui_engine::textures::Textures {
-        assets: engine.assets(),
-        set: &engine.textures,
-        atlas: &lock,
-        images: None,
-    };
-    let sprite = textures.sprite("art").unwrap();
-    assert_eq!(sprite.1[2..], [512.0, 512.0]);
-}
-
 /// An installed source whose encoded length exercises background file completion.
 struct LocalImage(Vec<u8>);
 
@@ -346,7 +287,7 @@ impl ui_engine::sources::LocalPack for LocalImage {
 }
 
 #[test]
-fn asynchronous_file_completion_still_polls_and_requests_new_artwork() {
+fn a_file_read_in_the_background_publishes_its_slot_page() {
     let mut runtime = presentation();
     let mut bytes = png(19);
     bytes.resize(resource_pack::MAX_PACK_TEXTURE_BYTES as usize + 1, 0);
@@ -376,22 +317,16 @@ fn asynchronous_file_completion_still_polls_and_requests_new_artwork() {
                 .is_some()
         },
     );
-    runtime
-        .engine
-        .as_mut()
-        .unwrap()
-        .textures
-        .atlas_mut()
-        .require(["textures/async"]);
-    runtime.sync_server_ui_pages();
-    assert_eq!(runtime.menu_artwork_loader.requested, requested + 1);
-    assert_eq!(runtime.menu_artwork_set.oversized[0].0, "textures/async");
-    runtime.finish_menu_artwork();
-    assert!(
+    test_time::eventually("the installed image reaches the texture catalog", || {
+        let atlas = runtime.engine.as_mut().unwrap().textures.atlas_mut();
+        atlas.require(["textures/async"]);
+        runtime.sync_server_ui_pages();
         runtime
-            .menu_artwork_icon(&format!("{SERVER_ART_PREFIX}textures/async"))
-            .is_some()
-    );
+            .server_ui_slot_pages()
+            .iter()
+            .any(|page| page.pixels()[..4] == [19, 2, 3, 255])
+    });
+    assert_eq!(runtime.menu_artwork_loader.requested, requested);
 }
 
 #[test]
@@ -496,22 +431,6 @@ fn simultaneous_mod_modal_and_server_pages_all_publish_without_an_artwork_change
 }
 
 #[test]
-fn equivalent_source_metadata_is_compared_once_then_retained_without_requests() {
-    let mut runtime = presentation();
-    install(&mut runtime, &[("art", png(3))]);
-    runtime.sync_server_ui_pages();
-    let source = runtime.oversized_ui_textures();
-    runtime.menu_artwork_set.oversized = source.iter().cloned().collect();
-    assert!(!source.shares_storage(&runtime.menu_artwork_set.oversized));
-    let requested = runtime.menu_artwork_loader.requested;
-    runtime.sync_server_ui_pages();
-    assert!(source.shares_storage(&runtime.menu_artwork_set.oversized));
-    let (_, allocations) = test_alloc::measure(|| runtime.sync_server_ui_pages());
-    assert_eq!(allocations.calls, 0);
-    assert_eq!(runtime.menu_artwork_loader.requested, requested);
-}
-
-#[test]
 fn storage_icons_follow_filtered_rows_and_corrupt_images_leave_the_placeholder() {
     use launcher::menu::{
         MenuAction, MenuScreen,
@@ -554,300 +473,4 @@ fn storage_icons_follow_filtered_rows_and_corrupt_images_leave_the_placeholder()
     let source = Source::Bytes(source.0, source.1);
     cache.decode(std::slice::from_ref(&source));
     assert!(cache.get(&source.key()).is_some());
-}
-
-/// Large server textures a frame draws without full-resolution art pack ahead of the
-/// launcher artwork a session keeps from the last menu, so a screenful of server-menu icons
-/// is not crowded off the art pages.
-#[test]
-fn drawn_server_art_packs_before_launcher_artwork() {
-    let mut runtime = presentation();
-    runtime.menu_artwork_set.paths = vec![("avatar".into(), MAX_ARTWORK_SIDE)];
-    runtime.menu_artwork_set.images = vec![("world-thumbnail".into(), png(4).into())];
-    install(&mut runtime, &[("textures/drawn", png(1))]);
-    runtime.end_ui_frame();
-    let order: Vec<String> = sources(&runtime.menu_artwork_set)
-        .iter()
-        .map(|source| source.key().0)
-        .collect();
-    let position = |key: &str| order.iter().position(|entry| entry == key).unwrap();
-    let drawn = position(&format!("{SERVER_ART_PREFIX}textures/drawn"));
-    assert!(drawn < position("world-thumbnail"), "{order:?}");
-    assert!(drawn < position("avatar"), "{order:?}");
-}
-
-/// Scrolling back to large icons the art pages lost re-prioritizes them once the pack in flight
-/// lands, without discarding that pack first.
-#[test]
-fn drawn_art_without_copies_repacks_after_the_pack_in_flight() {
-    let mut runtime = presentation();
-    let keys: Vec<String> = (0..12).map(|i| format!("icon{i:02}")).collect();
-    let files: Vec<_> = (0u8..)
-        .zip(&keys)
-        .map(|(color, key)| (format!("{key}.png"), png(color)))
-        .collect();
-    let textures = &mut runtime.engine.as_mut().unwrap().textures;
-    textures.set_atlas(ServerAtlas::new(&files, None, 1), textures.server_page);
-    let draw = |runtime: &mut UiPresentationRuntime, key: &str| {
-        let textures = &mut runtime.engine.as_mut().unwrap().textures;
-        textures.atlas_mut().require([key]);
-        runtime.end_ui_frame();
-    };
-    let has_art = |runtime: &UiPresentationRuntime, key: &str| {
-        let art = format!("{SERVER_ART_PREFIX}{key}");
-        runtime.menu_artwork.refs.contains_key(&art)
-    };
-    for key in &keys {
-        draw(&mut runtime, key);
-    }
-    runtime.finish_menu_artwork();
-    let missing: Vec<&String> = keys.iter().filter(|key| !has_art(&runtime, key)).collect();
-    assert!(missing.len() >= 2, "every icon fit the art pages");
-    let (first, second) = (missing[0], missing[1]);
-    let requested = runtime.menu_artwork_loader.requested;
-    draw(&mut runtime, first);
-    assert_eq!(runtime.menu_artwork_loader.requested, requested + 1);
-    draw(&mut runtime, second);
-    assert_eq!(
-        runtime.menu_artwork_loader.requested,
-        requested + 1,
-        "a priority change keeps the pack in flight"
-    );
-    runtime.finish_menu_artwork();
-    assert!(has_art(&runtime, first));
-    draw(&mut runtime, second);
-    assert_eq!(runtime.menu_artwork_loader.requested, requested + 2);
-    runtime.finish_menu_artwork();
-    assert!(has_art(&runtime, second));
-}
-
-/// Closing a screen whose large textures crowded launcher artwork off the art pages repacks
-/// with that artwork first again.
-#[test]
-fn a_closed_screen_restores_the_launcher_artwork_its_art_displaced() {
-    let mut runtime = presentation();
-    runtime.menu_artwork_set.images = vec![("world-thumbnail".into(), png(4).into())];
-    let files: Vec<(String, Vec<u8>)> = (0u8..4)
-        .map(|index| (format!("textures/drawn{index}"), png(index)))
-        .collect();
-    let files: Vec<(&str, Vec<u8>)> = files
-        .iter()
-        .map(|(key, bytes)| (key.as_str(), bytes.clone()))
-        .collect();
-    install(&mut runtime, &files);
-    runtime.end_ui_frame();
-    runtime.finish_menu_artwork();
-    assert!(
-        runtime.menu_artwork_icon("world-thumbnail").is_none(),
-        "the drawn art fit beside the thumbnail"
-    );
-    runtime.end_ui_frame();
-    runtime.finish_menu_artwork();
-    assert!(runtime.menu_artwork_icon("world-thumbnail").is_some());
-    let requested = runtime.menu_artwork_loader.requested;
-    runtime.end_ui_frame();
-    assert_eq!(
-        runtime.menu_artwork_loader.requested, requested,
-        "the restored order holds"
-    );
-}
-
-/// Large icons a frame draws from art installed before the pack in flight are checked again
-/// once that pack lands, so an icon the new atlas left out is packed again.
-#[test]
-fn covered_art_a_pack_in_flight_drops_repacks() {
-    let mut runtime = presentation();
-    let keys: Vec<String> = (0..12).map(|i| format!("icon{i:02}")).collect();
-    let files: Vec<_> = (0u8..)
-        .zip(&keys)
-        .map(|(color, key)| (format!("{key}.png"), png(color)))
-        .collect();
-    let textures = &mut runtime.engine.as_mut().unwrap().textures;
-    textures.set_atlas(ServerAtlas::new(&files, None, 1), textures.server_page);
-    let draw = |runtime: &mut UiPresentationRuntime, key: &str| {
-        let textures = &mut runtime.engine.as_mut().unwrap().textures;
-        textures.atlas_mut().require([key]);
-        runtime.end_ui_frame();
-    };
-    let has_art = |runtime: &UiPresentationRuntime, key: &str| {
-        let art = format!("{SERVER_ART_PREFIX}{key}");
-        runtime.menu_artwork.refs.contains_key(&art)
-    };
-    for key in &keys {
-        draw(&mut runtime, key);
-    }
-    runtime.finish_menu_artwork();
-    let missing = keys.iter().find(|key| !has_art(&runtime, key)).unwrap();
-    let covered = keys.last().unwrap();
-    assert!(has_art(&runtime, covered));
-    let requested = runtime.menu_artwork_loader.requested;
-    draw(&mut runtime, missing);
-    assert_eq!(runtime.menu_artwork_loader.requested, requested + 1);
-    draw(&mut runtime, covered);
-    runtime.finish_menu_artwork();
-    assert!(
-        !has_art(&runtime, covered),
-        "the pack in flight kept the covered icon"
-    );
-    draw(&mut runtime, covered);
-    assert_eq!(runtime.menu_artwork_loader.requested, requested + 2);
-    runtime.finish_menu_artwork();
-    assert!(has_art(&runtime, covered));
-}
-
-/// A drawn large texture that an installed atlas lacks repacks even when the pages did not run
-/// out, as when the source cap leaves it out.
-#[test]
-fn drawn_art_missing_from_an_atlas_with_room_repacks() {
-    let mut runtime = presentation();
-    install(
-        &mut runtime,
-        &[("textures/first", png(1)), ("textures/second", png(2))],
-    );
-    runtime.end_ui_frame();
-    let requested = runtime.menu_artwork_loader.requested;
-    runtime
-        .engine
-        .as_mut()
-        .unwrap()
-        .textures
-        .atlas_mut()
-        .require(["textures/first"]);
-    runtime.end_ui_frame();
-    assert_eq!(runtime.menu_artwork_loader.requested, requested);
-    let (_done, results) = crossbeam_channel::unbounded();
-    runtime.menu_artwork_loader.results = results;
-    let side = render_model::UI_ART_PAGE_SIDE;
-    runtime.menu_artwork_loader.set_pending_fixture(
-        vec![
-            render_model::UiTexturePage::owned(
-                [side; 2],
-                vec![0; (side * side * 4) as usize].into(),
-            )
-            .unwrap(),
-        ],
-        HashMap::new(),
-    );
-    runtime.rebuild_dynamic_textures();
-    assert!(runtime.menu_artwork_loader.settled());
-    assert!(!runtime.menu_artwork_loader.left_out());
-    runtime
-        .engine
-        .as_mut()
-        .unwrap()
-        .textures
-        .atlas_mut()
-        .require(["textures/first"]);
-    runtime.end_ui_frame();
-    assert_eq!(runtime.menu_artwork_loader.requested, requested + 1);
-}
-
-/// Closing a screen whose large texture pushed launcher artwork past the source cap repacks
-/// with that artwork first again, even when the pages had room.
-#[test]
-fn a_closed_screen_restores_the_launcher_artwork_the_source_cap_left_out() {
-    let mut runtime = presentation();
-    let mut small = Vec::new();
-    image::RgbaImage::from_pixel(4, 4, image::Rgba([9, 9, 9, 255]))
-        .write_to(&mut Cursor::new(&mut small), image::ImageFormat::Png)
-        .unwrap();
-    let small: Arc<[u8]> = small.into();
-    runtime.menu_artwork_set.images = (0..MAX_ARTWORKS)
-        .map(|index| (format!("icon{index:02}"), Arc::clone(&small)))
-        .collect();
-    let last = format!("icon{:02}", MAX_ARTWORKS - 1);
-    install(&mut runtime, &[("textures/drawn", png(1))]);
-    runtime.end_ui_frame();
-    runtime.finish_menu_artwork();
-    assert!(
-        runtime.menu_artwork_icon(&last).is_none(),
-        "the cap kept every launcher icon"
-    );
-    runtime.end_ui_frame();
-    runtime.finish_menu_artwork();
-    assert!(runtime.menu_artwork_icon(&last).is_some());
-}
-
-/// Server icons past the server pages reach the published art pages with their own pixels at
-/// their source size.
-#[test]
-fn icons_past_the_server_pages_publish_on_the_art_pages() {
-    let mut runtime = presentation();
-    let keys: Vec<String> = (0..24).map(|i| format!("textures/icon{i:02}")).collect();
-    let files: Vec<_> = (0u8..)
-        .zip(&keys)
-        .map(|(color, key)| (format!("{key}.png"), sized_png(128, color)))
-        .collect();
-    let pages = ui_engine::pages::SERVER_UI_PAGES;
-    let textures = &mut runtime.engine.as_mut().unwrap().textures;
-    textures.set_atlas(ServerAtlas::new(&files, None, pages), textures.server_page);
-    textures
-        .atlas_mut()
-        .require(keys.iter().map(String::as_str));
-    runtime.end_ui_frame();
-    runtime.finish_menu_artwork();
-    let engine = runtime.engine.as_ref().unwrap();
-    let atlas = engine.textures.lock();
-    let textures = ui_engine::textures::Textures {
-        assets: engine.assets(),
-        set: &engine.textures,
-        atlas: &atlas,
-        images: None,
-    };
-    let mut overflowed = 0;
-    for (color, key) in (0u8..).zip(&keys) {
-        let (page, rect) = textures.sprite(key).expect("every icon draws");
-        assert_eq!(rect[2..], [128.0; 2]);
-        if atlas.placement(key).is_some() {
-            continue;
-        }
-        overflowed += 1;
-        let page = &runtime.textures.pages()[usize::from(page)];
-        assert_eq!(page.dimensions(), [render_model::UI_ART_PAGE_SIDE; 2]);
-        let [left, top] = [rect[0], rect[1]].map(|edge| edge as usize);
-        for [x, y] in [[left, top], [left + 127, top + 127]] {
-            let texel = (y * page.dimensions()[0] as usize + x) * 4;
-            assert_eq!(page.pixels()[texel..texel + 4], [color, 2, 3, 255]);
-        }
-    }
-    assert_eq!(overflowed, keys.len() - pages);
-}
-
-/// Overflowed icons rank behind textures too big for a server page, whatever their keys, and
-/// still fill the room left beside large art that does not fit.
-#[test]
-fn overflowed_icons_fill_the_room_large_art_leaves() {
-    let icons: Vec<String> = (0..16).map(|i| format!("a-icon{i:02}")).collect();
-    let large: Vec<String> = (0..3).map(|i| format!("z-large{i}")).collect();
-    let source = |key: &String, side: u32| -> (String, Arc<[u8]>) {
-        (key.clone(), sized_png(side, 1).into())
-    };
-    let set = ArtworkSet {
-        oversized: icons
-            .iter()
-            .map(|key| source(key, 128))
-            .chain(large.iter().map(|key| source(key, 512)))
-            .collect(),
-        drawn_oversized: icons.iter().chain(&large).cloned().collect(),
-        ..Default::default()
-    };
-    let mut cache = DecodeCache::default();
-    let missing = cache.missing(&set);
-    let order: Vec<_> = missing.iter().map(|source| source.key().0).collect();
-    for (index, key) in large.iter().enumerate() {
-        assert_eq!(order[index], format!("{SERVER_ART_PREFIX}{key}"));
-    }
-    cache.decode(&missing);
-    let packed = pack(&set, &cache, 0, true);
-    let has_art = |key: &String| {
-        packed
-            .refs
-            .contains_key(&format!("{SERVER_ART_PREFIX}{key}"))
-    };
-    assert!(has_art(&large[0]) && has_art(&large[1]));
-    assert!(
-        packed.left_out && !has_art(&large[2]),
-        "the fixture overfills the pages"
-    );
-    assert!(icons.iter().all(has_art), "a misfit blanked smaller icons");
 }

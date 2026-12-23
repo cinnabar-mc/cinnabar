@@ -131,3 +131,100 @@ fn original_ui_sheets_preserve_static_artwork_and_bound_aggregate_growth() {
         })
     ));
 }
+
+/// Every reserved dynamic page behind one static texel, with no image in any slot.
+fn unused() -> UiTextureCatalog {
+    let small = rgba([UI_DYNAMIC_PAGE_SIDE; 2]);
+    let art = rgba([UI_ART_PAGE_SIDE; 2]);
+    let mut pages = vec![rgba([1; 2])];
+    pages.extend((0..UI_SELECTED_MODEL_PAGE_OFFSET).map(|offset| {
+        if offset == UI_LOCAL_FONT_PAGE_OFFSET {
+            rgba([UI_LOCAL_FONT_PAGE_SIDE; 2])
+        } else if (MAX_UI_DYNAMIC_PAGES..UI_NATIVE_SHEET_PAGE_OFFSET).contains(&offset) {
+            art.clone()
+        } else if UI_SERVER_IMAGE_SLOTS.contains(&offset) {
+            UiTexturePage::empty_server_image()
+        } else {
+            small.clone()
+        }
+    }));
+    UiTextureCatalog::new(pages, 1).unwrap()
+}
+
+/// Full server slots, full original sheets and full selected player art are all admitted
+/// together, and passing one allowance never spends another's.
+#[test]
+fn server_slots_sheets_and_selected_art_never_reject_each_other() {
+    let base = unused();
+    let large = [
+        rgba([MAX_UI_TEXTURE_SIDE; 2]),
+        rgba([MAX_UI_TEXTURE_SIDE, MAX_UI_TEXTURE_SIDE / 2]),
+    ];
+    let mut pages = base.pages()[1..].to_vec();
+    for group in &UI_SERVER_IMAGE_GROUPS {
+        for slot in group.slots() {
+            pages[UI_SERVER_IMAGE_PAGE_OFFSET + slot] = UiTexturePage::blank_server_image(group);
+        }
+    }
+    let slots = base.replace_dynamic(pages.clone()).unwrap();
+    assert_eq!(slots.fixed_budget_bytes(), base.fixed_budget_bytes());
+    assert_eq!(slots.static_identity(), base.static_identity());
+    pages[UI_NATIVE_SHEET_PAGE_OFFSET..][..2].clone_from_slice(&large);
+    pages.extend(large.iter().cloned());
+    let full = base
+        .replace_dynamic(pages.clone())
+        .expect("each producer has its own allowance");
+    assert!(full.plan().bytes() <= MAX_UI_TEXTURE_BYTES);
+
+    let rejected = |pages: Vec<UiTexturePage>| {
+        matches!(
+            base.replace_dynamic(pages),
+            Err(UiRenderRejectReason::TextureByteLimitExceeded {
+                limit: MAX_UI_NATIVE_SHEET_BYTES,
+                ..
+            })
+        )
+    };
+    let mut selected = pages.clone();
+    selected.push(large[1].clone());
+    assert!(rejected(selected));
+    pages[UI_NATIVE_SHEET_PAGE_OFFSET + 2] = large[1].clone();
+    assert!(rejected(pages));
+}
+
+/// Unused slots share one texel, and an opened group is its own bucket of its own size.
+#[test]
+fn server_slots_cost_nothing_until_their_group_opens() {
+    let base = unused();
+    let bucket = |catalog: &UiTextureCatalog, side: u32| {
+        catalog
+            .resident_plan()
+            .buckets()
+            .iter()
+            .find(|bucket| bucket.dimensions == [side; 2])
+            .copied()
+    };
+    for group in &UI_SERVER_IMAGE_GROUPS {
+        assert!(bucket(&base, group.page_side).is_none());
+        let mut pages = base.pages()[1..].to_vec();
+        for slot in group.slots() {
+            pages[UI_SERVER_IMAGE_PAGE_OFFSET + slot] = UiTexturePage::blank_server_image(group);
+        }
+        let last = UI_SERVER_IMAGE_PAGE_OFFSET + group.slots().end - 1;
+        let side = group.page_side as usize;
+        pages[last] =
+            UiTexturePage::owned([group.page_side; 2], vec![9; side * side * 4].into()).unwrap();
+        let open = base.replace_dynamic(pages.clone()).unwrap();
+        assert_eq!(
+            bucket(&open, group.page_side).map(|bucket| bucket.layers as usize),
+            Some(group.slots().len()),
+            "a group allocates whole"
+        );
+        assert_eq!(
+            open.resident_plan().bytes(),
+            base.resident_plan().bytes() + group.slots().len() * side * side * 4
+        );
+        pages[last] = rgba([group.page_side - 1; 2]);
+        assert!(base.replace_dynamic(pages).is_err());
+    }
+}

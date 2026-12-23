@@ -103,12 +103,11 @@ impl UiPresentationRuntime {
         dynamic_textures::rebuild(self);
     }
 
-    /// Service art at `paths`, plus the engine's oversized textures, on the art
-    /// pages once the worker has packed them; the last atlas draws meanwhile.
+    /// Service art at `paths` on the art pages once the worker has packed them; the last atlas
+    /// draws meanwhile.
     pub fn sync_menu_artwork(&mut self, paths: Vec<(String, u32)>) {
         let set = menu_artwork::ArtworkSet {
             paths,
-            oversized: self.oversized_ui_textures(),
             cosmetics: menu_artwork::cosmetic_requests::requested(
                 &self.menu_preview_model.cosmetics,
                 &[],
@@ -125,10 +124,7 @@ impl UiPresentationRuntime {
             .mod_menu_branding
             .as_ref()
             .and_then(|branding| branding.logo.clone());
-        set.drawn_oversized
-            .clone_from(&self.menu_artwork_set.drawn_oversized);
         if !set.same(&self.menu_artwork_set) {
-            set.drawn_oversized.clone_from(&self.frame_oversized);
             self.menu_artwork_set = set.clone();
             self.menu_artwork_loader.request(set);
         }

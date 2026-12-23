@@ -1,9 +1,6 @@
 //! A retained paint is reused only while everything it read is unchanged and settled.
 
-use std::{
-    collections::HashMap,
-    sync::{Arc, LazyLock},
-};
+use std::sync::{Arc, LazyLock};
 
 use json_ui::{Catalog, Context, DataSource};
 use serde_json::json;
@@ -224,7 +221,7 @@ fn unchanged_settled_frames_reuse_the_paint_and_each_change_paints_once() {
     };
     fixture.solid_page = 1;
     changed(&mut fixture, "a frame input");
-    fixture.engine.textures.set_full_res(HashMap::new());
+    fixture.engine.textures.set_custom_pack_hotbar(false);
     changed(&mut fixture, "a texture source");
     fixture.engine.animator().fire("button.fixture");
     changed(&mut fixture, "a fired event");
