@@ -70,7 +70,7 @@ pub(super) fn hop(
     goal: Vec3,
     direction: Vec3,
     yaw: f32,
-    recess: bool,
+    mut recess: bool,
     terrain: &mut impl FnMut(Vec3, f32, f32) -> Option<f32>,
     clip: &mut impl FnMut(Vec3, f32, Vec3) -> Vec3,
     clear: &mut impl FnMut(Vec3, f32) -> bool,
@@ -83,6 +83,8 @@ pub(super) fn hop(
         }
         let probe = feet + direction * length;
         let Some(ground) = terrain(probe, 1.0, 3.0) else {
+            // Nothing to stand on here, so whatever lies beyond is not a mere recess.
+            recess = false;
             continue;
         };
         let level = (ground - feet.y).abs() <= STEP;

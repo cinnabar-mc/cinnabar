@@ -523,6 +523,10 @@ fn chasms_walls_and_blocked_recesses_are_not_hopped() {
         ("wide chasm", &[(-9.0, 0.0, 1.0), (1.9, 9.0, 1.0)]),
         ("bottomless crack", &[(-9.0, 0.0, 1.0), (1.0, 9.0, 1.0)]),
         (
+            "bottomless crack behind a stair",
+            &[(-9.0, 0.0, 1.0), (0.0, 0.5, 0.5), (1.5, 9.0, 1.0)],
+        ),
+        (
             "wall on level ground",
             &[(-9.0, 0.0, 1.0), (0.0, 0.5, 3.0), (0.5, 9.0, 1.0)],
         ),
@@ -583,4 +587,42 @@ fn a_channel_too_narrow_to_turn_in_is_hopped_out_of() {
         last = step(Vec3::new(0.0, 1.0, 3.0));
     }
     assert!(last.z > 3.5 && last.y == 1.0, "still at {last:?}");
+}
+
+// Lifting over a lip must not double the sweeps of a pet waiting at a wall.
+#[test]
+fn a_pet_held_by_a_wall_rarely_retries_the_lift() {
+    let ground = Strips(&[(-9.0, 0.0, 1.0), (0.0, 0.5, 3.0), (0.5, 9.0, 1.0)]);
+    let rig = rig();
+    let mut follower = Follower::default();
+    let clips = std::cell::Cell::new(0);
+    let mut step = |owner| {
+        follower
+            .advance(
+                &rig,
+                owner,
+                0.0,
+                1.0 / 60.0,
+                |feet, rise, drop| ground.terrain(feet, rise, drop),
+                |feet, _, delta| {
+                    clips.set(clips.get() + 1);
+                    ground.clip(feet, delta)
+                },
+                |feet, _| ground.clear(feet),
+            )
+            .unwrap()
+            .feet
+    };
+    step(Vec3::Y);
+    let owner = Vec3::new(0.0, 1.0, 4.0);
+    for _ in 0..240 {
+        step(owner);
+    }
+    let held = step(owner);
+    clips.set(0);
+    for _ in 0..60 {
+        assert_eq!(step(owner), held);
+    }
+    // Five steering sweeps and one falling sweep a frame, plus a lift a few times a second.
+    assert!(clips.get() <= 400, "{} sweeps", clips.get());
 }

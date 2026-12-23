@@ -300,8 +300,10 @@ impl Follower {
                         let heading = self.yaw + turn.clamp(-8.0 * dt, 8.0 * dt);
                         let requested =
                             direction * (self.velocity.length().min(7.5) * dt).min(distance);
+                        // A pet held by a wall retries the lift no more often than a hop.
+                        let lift = support.filter(|_| self.hop_retry == 0.0);
                         let Some((start, movement)) = navigation::stride(
-                            feet, heading, requested, support, &mut clip, &mut clear,
+                            feet, heading, requested, lift, &mut clip, &mut clear,
                         ) else {
                             continue;
                         };
