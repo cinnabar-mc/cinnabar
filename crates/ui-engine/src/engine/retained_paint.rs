@@ -1,5 +1,5 @@
-//! Reuses a screen's last paint while everything it read is unchanged and its animations have
-//! settled, repeating only the paint's bookkeeping: animation clocks and destroyed roots, mask
+//! Reuses a screen's last paint while everything it read is unchanged and its animations settled
+//! or only wait, repeating only the paint's bookkeeping: animation clocks and destroyed roots, mask
 //! rasters and outlines it keeps resident.
 
 use std::{collections::BTreeMap, sync::Arc};
@@ -107,36 +107,36 @@ impl RetainedPaint {
         self.required.clear();
     }
 
-    /// Keeps a completed paint whose animations have all settled.
+    /// Keeps a completed paint whose animations have all settled or only wait.
     pub(super) fn remember(&mut self, painted: Painted) {
         debug_assert!(!painted.animation.playing());
         self.last = Some(painted);
     }
 
-    /// Whether the last paint was kept and, its other inputs unchanged, would be reused at any
-    /// later time: no animation it drew or ticked is still running.
-    /// Whether the last paint was kept and, its other inputs unchanged, would be reused: every
-    /// animation it drew has settled. Animations it only ticked may still run; repeating the
-    /// paint's bookkeeping each frame (see [`Self::repeat`]) keeps them advancing.
-    pub(super) fn settled(&self, animator: &std::sync::Mutex<json_ui::Animator>) -> bool {
-        self.last.as_ref().is_some_and(|last| {
-            animator
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner())
-                .can_replay(&last.animation)
-        })
+    /// Until when the last paint, its other inputs unchanged, would be reused; see
+    /// [`json_ui::Animator::holds_until`]. Animations it only ticked may still run; repeating the
+    /// paint's bookkeeping each frame (see [`Self::repeat`]) keeps them and its waits advancing.
+    pub(super) fn holds_until(
+        &self,
+        animator: &std::sync::Mutex<json_ui::Animator>,
+    ) -> Option<f64> {
+        animator
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .holds_until(&self.last.as_ref()?.animation)
     }
 
     /// Repeats the kept paint's animation bookkeeping at `now` for a frame that is not painted,
-    /// as reusing it would; `false` when the paint would now draw differently: a ticked
-    /// animation fired an event or destroyed a control.
+    /// as reusing it would; `false` when the paint would now draw differently: a button event
+    /// fired, a `wait` it drew ended, or a ticked animation fired an event or destroyed a control.
     pub(super) fn repeat(&self, animator: &std::sync::Mutex<json_ui::Animator>, now: f64) -> bool {
         let Some(last) = self.last.as_ref() else {
             return false;
         };
         let mut animator = animator.lock().unwrap_or_else(|poison| poison.into_inner());
         let events = animator.pending_events();
-        animator.can_replay(&last.animation)
+        animator.events_fired() == last.events_fired
+            && animator.can_replay(&last.animation)
             && animator.replay(&last.animation, now)
             && animator.pending_events() == events
     }

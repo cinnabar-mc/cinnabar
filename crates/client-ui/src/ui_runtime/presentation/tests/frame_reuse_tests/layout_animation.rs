@@ -6,7 +6,6 @@ use super::*;
 
 /// A HUD stacking a panel that draws nothing, animated by `grow`, over a label.
 fn growing_hud(grow: &Value) -> Option<UiPresentationRuntime> {
-    let mut presentation = fixture_presentation()?;
     let mut grow = grow.clone();
     grow["anim_type"] = json!("size");
     let hud = json!({"namespace":"hud","fixture_grow":grow,"hud_screen":{"type":"screen","controls":[
@@ -16,6 +15,12 @@ fn growing_hud(grow: &Value) -> Option<UiPresentationRuntime> {
                 {"below":{"type":"label","text":"Below","localize":false}}
             ]}}
     ]}});
+    showing(&hud)
+}
+
+/// The fixture presentation with `hud` as its server's `ui/hud_screen.json`.
+pub(super) fn showing(hud: &Value) -> Option<UiPresentationRuntime> {
+    let mut presentation = fixture_presentation()?;
     presentation.set_server_ui_pack(&ServerUiPack {
         ui_layers: vec![vec![
             (
@@ -30,7 +35,7 @@ fn growing_hud(grow: &Value) -> Option<UiPresentationRuntime> {
 }
 
 /// Where the repeating presentation last laid out the label under the panel.
-fn below(harness: &Harness) -> f64 {
+pub(super) fn below(harness: &Harness) -> f64 {
     let nodes = harness.repeating.hud_draw_nodes();
     nodes
         .iter()

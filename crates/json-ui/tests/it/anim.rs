@@ -7,6 +7,7 @@ use json_ui::{
 };
 
 mod render_wait;
+mod wait_hold;
 
 struct ZeroText;
 impl TextMeasure for ZeroText {

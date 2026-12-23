@@ -13,6 +13,9 @@ use crate::sidecar::TextureSource;
 const MIN_DURATION: f32 = 0.01;
 /// Floor under a flip-book's frames per second.
 const MIN_FPS: f32 = 0.1;
+/// Seconds before its duration at which an animation counts as finished, so rounding in the clock
+/// or an `f32` duration cannot make it miss the frame it ends on.
+const END_SLACK: f64 = 1e-5;
 /// Most `next` links followed within one tick, against zero-length cycles.
 const MAX_LINKS_PER_TICK: usize = 64;
 
@@ -86,7 +89,8 @@ enum State {
 #[derive(Clone, Copy, Debug)]
 struct Instance {
     state: State,
-    elapsed: f32,
+    /// Seconds played; `f64` so many short frames end it when one long frame would.
+    elapsed: f64,
     accum: f32,
     frame: f32,
     reversed: bool,
@@ -101,6 +105,8 @@ struct Component {
     /// What the last layout took from `layout`.
     placed: LayoutSamples,
     rendered: bool,
+    /// Animations finished so far, wrapping; a paint recorded before one finished is stale.
+    turns: u32,
     /// Clock value the component was created at, when set by the caller.
     born: Option<f64>,
     last: f64,
@@ -139,11 +145,11 @@ pub struct Animator {
 }
 
 /// What one paint did to an [`Animator`]: the components it sampled, the destroyed roots it
-/// kept removed, and whether a sampled animation was still running afterwards.
+/// kept removed, and whether a sampled animation was still changing afterwards.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AnimationRecord {
-    /// Components whose values the paint drew.
-    sampled: Vec<String>,
+    /// Components whose values the paint drew, and their finished animations when it did.
+    sampled: Vec<(String, u32)>,
     /// Components the paint only ticked, for draws their settled alphas hid.
     ticked: Vec<String>,
     met: Vec<String>,
@@ -151,7 +157,7 @@ pub struct AnimationRecord {
 }
 
 impl AnimationRecord {
-    /// Whether a drawn animation still advances with time, so the paint changes every frame.
+    /// Whether a drawn animation still changes every frame; one in a `wait` does not.
     pub fn playing(&self) -> bool {
         self.playing
     }
@@ -209,7 +215,7 @@ impl Animator {
             return None;
         }
         component.touched = true;
-        note_sample(&mut self.recording, &anims.key, false, false);
+        note_sample(&mut self.recording, component, false);
         Some(component.placed)
     }
 
@@ -312,15 +318,8 @@ impl Animator {
                 component.render();
                 component.tick(0.0, &mut self.events, &mut self.destroyed);
             }
-            let written = component.written;
-            let playing = component.playing();
-            note_sample(
-                &mut self.recording,
-                &anims.key,
-                playing && !self.quiet,
-                self.quiet,
-            );
-            return written;
+            note_sample(&mut self.recording, component, self.quiet);
+            return component.written;
         }
         let mut component = Component::new(Arc::clone(anims), born, now);
         for event in &self.fired {
@@ -331,21 +330,15 @@ impl Animator {
             && let Some(born) = born
             && now > born
         {
-            component.tick((now - born) as f32, &mut self.events, &mut self.destroyed);
+            component.tick(now - born, &mut self.events, &mut self.destroyed);
         }
         if loaded() {
             component.render();
         }
         component.tick(0.0, &mut self.events, &mut self.destroyed);
         let written = component.sample(now, &mut self.events, &mut self.destroyed);
-        let playing = component.playing();
+        note_sample(&mut self.recording, &component, self.quiet);
         self.components.insert(anims.key.clone(), component);
-        note_sample(
-            &mut self.recording,
-            &anims.key,
-            playing && !self.quiet,
-            self.quiet,
-        );
         written
     }
 
@@ -427,23 +420,27 @@ impl Animator {
     /// Ends the recording [`Self::record`] started.
     pub fn finish_record(&mut self) -> AnimationRecord {
         let mut record = self.recording.take().unwrap_or_default();
-        for keys in [&mut record.sampled, &mut record.ticked, &mut record.met] {
+        record.sampled.sort_unstable();
+        record.sampled.dedup();
+        for keys in [&mut record.ticked, &mut record.met] {
             keys.sort_unstable();
             keys.dedup();
         }
         record
     }
 
-    /// Whether a paint recorded as `record` would draw exactly as it did: every component it
-    /// drew still exists and is settled, every component it only ticked still exists and waits for
-    /// no texture, and every root it found destroyed still is.
+    /// Whether a paint recorded as `record` would draw exactly as it did when last ticked; see
+    /// [`Self::holds_until`].
     pub fn can_replay(&self, record: &AnimationRecord) -> bool {
-        !record.playing
-            && record.sampled.iter().all(|key| {
-                self.components
-                    .get(key)
-                    .is_some_and(|component| !component.playing())
-            })
+        self.holds_until(record).is_some()
+    }
+
+    /// The clock value from which a paint recorded as `record` may draw differently: the end of
+    /// the earliest `wait` it drew, infinite once settled. None when it already may: a component
+    /// it drew is gone, changing or has finished an animation since, one it only ticked is gone
+    /// or waits for its texture, or a root it found destroyed is back.
+    pub fn holds_until(&self, record: &AnimationRecord) -> Option<f64> {
+        let kept = !record.playing
             && record
                 .ticked
                 .iter()
@@ -451,16 +448,36 @@ impl Animator {
             && record
                 .met
                 .iter()
-                .all(|root| self.destroyed.contains_key(root))
+                .all(|root| self.destroyed.contains_key(root));
+        if !kept {
+            return None;
+        }
+        let mut until = f64::INFINITY;
+        for (key, turns) in &record.sampled {
+            let component = self.components.get(key)?;
+            if component.turns != *turns || component.changing() {
+                return None;
+            }
+            until = until.min(component.holds_until());
+        }
+        Some(until)
     }
 
     /// Repeats a replayable paint's bookkeeping at `now` without painting: its components tick
     /// and survive [`Self::end_frame`], and its destroyed roots stay removed. Returns `false`
-    /// when a ticked animation destroyed a control, so the paint must run again; sampling the
-    /// same components again at the same `now` changes nothing further.
+    /// when an animation it drew finished, such as a `wait`, or a ticked one destroyed a control,
+    /// so the paint must run again; sampling the same components again at the same `now` changes
+    /// nothing further.
     pub fn replay(&mut self, record: &AnimationRecord, now: f64) -> bool {
         let destroyed = self.destroyed.len();
-        for key in record.sampled.iter().chain(&record.ticked) {
+        let mut holds = true;
+        for (key, turns) in &record.sampled {
+            if let Some(component) = self.components.get_mut(key) {
+                component.sample(now, &mut self.events, &mut self.destroyed);
+                holds &= component.turns == *turns;
+            }
+        }
+        for key in &record.ticked {
             if let Some(component) = self.components.get_mut(key) {
                 component.sample(now, &mut self.events, &mut self.destroyed);
             }
@@ -470,7 +487,7 @@ impl Animator {
                 removed.met = true;
             }
         }
-        self.destroyed.len() == destroyed
+        holds && self.destroyed.len() == destroyed
     }
 
     /// End and destroy events not yet taken.
@@ -495,22 +512,32 @@ impl Animator {
     }
 }
 
-/// Adds a sample to the running recording, if any: a `quiet` one only keeps its component
-/// ticking, and a `playing` one makes the paint unreplayable, so collection stops.
-fn note_sample(recording: &mut Option<AnimationRecord>, key: &str, playing: bool, quiet: bool) {
+/// Adds `component`'s sample to the running recording, if any: a `quiet` one only keeps it
+/// ticking, and a changing one makes the paint unreplayable, so collection stops.
+fn note_sample(recording: &mut Option<AnimationRecord>, component: &Component, quiet: bool) {
     let Some(record) = recording.as_mut().filter(|record| !record.playing) else {
         return;
     };
-    if playing {
+    let key = &component.anims.key;
+    if quiet {
+        record.ticked.push(key.clone());
+    } else if component.changing() {
         *record = AnimationRecord {
             playing: true,
             ..AnimationRecord::default()
         };
-    } else if quiet {
-        record.ticked.push(key.to_owned());
     } else {
-        record.sampled.push(key.to_owned());
+        record.sampled.push((key.clone(), component.turns));
     }
+}
+
+/// Seconds `node` still runs after `elapsed`; zero or less once it has finished.
+fn remaining(node: &AnimNode, elapsed: f64) -> f64 {
+    // A zero duration ends on the first frame, whose delta always exceeds the floor.
+    if node.duration <= 0.0 {
+        return 0.0;
+    }
+    f64::from(node.duration.max(MIN_DURATION)) - elapsed - END_SLACK
 }
 
 impl Component {
@@ -535,6 +562,7 @@ impl Component {
             layout: LayoutSamples::default(),
             placed: LayoutSamples::default(),
             rendered: false,
+            turns: 0,
             born,
             last: now,
             touched: true,
@@ -553,7 +581,7 @@ impl Component {
         let dt = now - self.last;
         if dt > 0.0 {
             self.last = now;
-            self.tick(dt as f32, events, destroyed);
+            self.tick(dt, events, destroyed);
         } else if dt < 0.0 {
             self.last = now;
         }
@@ -577,6 +605,33 @@ impl Component {
     /// Whether an active instance advances with time, or will once its texture loads.
     fn playing(&self) -> bool {
         self.any_active(State::Playing) || self.held()
+    }
+
+    /// The clock value from which the component may write something else: `last` itself while an
+    /// animation plays or awaits its texture, else the end of its earliest `wait`, else never.
+    fn holds_until(&self) -> f64 {
+        if self.destroyed {
+            return f64::INFINITY;
+        }
+        let end = |&index: &usize| {
+            let node = &self.anims.graph.nodes[index];
+            let instance = &self.instances[index];
+            match instance.state {
+                State::Waiting => f64::INFINITY,
+                State::Playing if node.kind == AnimKind::Wait => {
+                    // Each head that reached a shared wait advances it.
+                    let heads = self.active.iter().filter(|&&head| head == index).count();
+                    self.last + remaining(node, instance.elapsed) / heads as f64
+                }
+                State::Playing | State::WaitRender => self.last,
+            }
+        };
+        self.active.iter().map(end).fold(f64::INFINITY, f64::min)
+    }
+
+    /// Whether the component may write something else on the very next tick.
+    fn changing(&self) -> bool {
+        self.holds_until() <= self.last
     }
 
     /// The control painted with its texture loaded, so waiting instances start.
@@ -653,7 +708,7 @@ impl Component {
 
     fn tick(
         &mut self,
-        dt: f32,
+        dt: f64,
         events: &mut Vec<AnimEvent>,
         destroyed: &mut BTreeMap<String, DestroyedRoot>,
     ) {
@@ -674,6 +729,7 @@ impl Component {
                     slot += 1;
                     break;
                 };
+                self.turns = self.turns.wrapping_add(1);
                 let node = &self.anims.graph.nodes[index];
                 if let Some(name) = node.destroy_at_end.clone()
                     && let Some(key) = self.anims.ancestor_key(&name)
@@ -719,7 +775,7 @@ impl Component {
     }
 
     /// Advance one instance by `dt`; `Some(leftover)` once it has finished.
-    fn step(&mut self, index: usize, dt: f32) -> Option<f32> {
+    fn step(&mut self, index: usize, dt: f64) -> Option<f64> {
         let node = &self.anims.graph.nodes[index];
         let has_sprite = self.anims.has_sprite;
         let rest_alpha = self.anims.rest_alpha;
@@ -728,7 +784,7 @@ impl Component {
         match node.kind {
             AnimKind::FlipBook => return flip_step(node, instance, written, dt),
             AnimKind::Aseprite => {
-                instance.accum += dt;
+                instance.accum += dt as f32;
                 written.aseprite_ms = Some((instance.accum * 1000.0) as i32 as i64);
                 return None;
             }
@@ -737,13 +793,12 @@ impl Component {
             _ => {}
         }
         instance.elapsed += dt;
-        // A zero duration ends on the first frame, whose delta always exceeds the floor.
-        let raw = if node.duration <= 0.0 {
+        let finished = remaining(node, instance.elapsed) <= 0.0;
+        let t = if finished {
             1.0
         } else {
-            instance.elapsed / node.duration.max(MIN_DURATION)
+            (instance.elapsed / f64::from(node.duration.max(MIN_DURATION))) as f32
         };
-        let t = raw.clamp(0.0, 1.0);
         let ease = |channel: usize| node.easing.apply(node.from[channel], node.to[channel], t);
         match node.kind {
             AnimKind::Alpha => {
@@ -768,7 +823,7 @@ impl Component {
                 progress: t,
             },
         );
-        (raw >= 1.0).then(|| (instance.elapsed - node.duration.max(0.0)).max(0.0))
+        finished.then(|| (instance.elapsed - f64::from(node.duration.max(0.0))).max(0.0))
     }
 }
 
@@ -777,8 +832,8 @@ fn flip_step(
     node: &AnimNode,
     instance: &mut Instance,
     written: &mut Written,
-    dt: f32,
-) -> Option<f32> {
+    dt: f64,
+) -> Option<f64> {
     let count = node.frame_count as f32;
     let next = instance.frame + 1.0;
     if count <= next && !node.looping {
@@ -789,7 +844,7 @@ fn flip_step(
         return None;
     }
     let spf = 1.0 / node.fps.max(MIN_FPS);
-    instance.accum += dt;
+    instance.accum += dt as f32;
     if spf <= instance.accum {
         instance.accum -= spf;
         instance.frame = next;
@@ -899,5 +954,19 @@ mod tests {
             let written = animator.sample(&anim, 0.5, None).size.unwrap();
             assert_eq!(written[0], node.from[0] + 5.0);
         }
+    }
+
+    // Two heads advance the wait they share twice per tick, so it ends in half its time.
+    #[test]
+    fn a_shared_wait_holds_only_until_its_heads_end_it() {
+        let anim = control(vec![node("wait", 0.0, 0.0)], vec![0, 0]);
+        let mut animator = Animator::new();
+        animator.record();
+        animator.sample(&anim, 0.0, None);
+        let record = animator.finish_record();
+        let until = animator.holds_until(&record).unwrap();
+        assert!((0.4999..0.5).contains(&until), "{until}");
+        assert!(animator.replay(&record, 0.499));
+        assert!(!animator.replay(&record, 0.5));
     }
 }

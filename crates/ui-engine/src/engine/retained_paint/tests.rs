@@ -1,4 +1,4 @@
-//! A retained paint is reused only while everything it read is unchanged and settled.
+//! A retained paint is reused only while everything it read is unchanged and settled or waiting.
 
 use std::sync::{Arc, LazyLock};
 
@@ -114,6 +114,26 @@ impl Fixture {
             solid_page: 0,
             opacity_scale: None,
         }
+    }
+
+    /// Until when the last paint would be reused.
+    fn held(&self) -> Option<f64> {
+        self.engine.retained_holds_until(&self.retained)
+    }
+
+    /// Whether the last paint holds until `end`, give or take the end's rounding slack.
+    fn holds_until(&self, end: f64) -> bool {
+        self.held()
+            .is_some_and(|until| until <= end && end - until < 1e-4)
+    }
+
+    /// Repeats the last paint for a frame at `now` that is not built.
+    fn repeat(&mut self, now: f64) -> bool {
+        let repeats = self.engine.repeat_retained(&self.retained, now);
+        if repeats {
+            self.engine.animator().end_frame();
+        }
+        repeats
     }
 
     /// Draws and ends one frame at `now`, through the retained paint when `retained`.
@@ -255,17 +275,128 @@ fn a_growing_panel_without_draws_keeps_the_paint_unsettled_until_it_ends() {
         let (nodes, _) = fixture.frame(now, true, true);
         assert_ne!(nodes, last, "the rectangle froze at {now}");
         assert_eq!(fixture.retained.paints, paints);
-        assert!(!fixture.engine.retained_settled(&fixture.retained), "{now}");
+        assert_eq!(fixture.held(), None, "{now}");
         last = nodes;
     }
     let settled = fixture.frame(1.0, true, true);
-    assert!(fixture.engine.retained_settled(&fixture.retained));
+    assert_eq!(fixture.held(), Some(f64::INFINITY));
     // A frame that is not built keeps the finished animation from starting over.
     assert!(fixture.engine.repeat_retained(&fixture.retained, 2.0));
     fixture.engine.animator().end_frame();
     assert_eq!(fixture.frame(3.0, true, true), settled);
     assert_eq!(fixture.retained.paints, 5);
     assert_eq!(fixture.frame(4.0, true, false), settled);
+}
+
+/// A rounded rectangle that waits two seconds, then fades out over one.
+fn waiting_to_fade() -> Fixture {
+    Fixture::showing(
+        ImageWork::inline(),
+        json!({"namespace":"fixture",
+            "stay":{"anim_type":"wait","duration":2,"next":"@fixture.fade"},
+            "fade":{"anim_type":"alpha","from":1,"to":0,"duration":1},
+            "root":{"type":"panel","size":[100,80],"propagate_alpha":true,
+                "anims":["@fixture.stay"],"controls":[{"rect":{
+                    "type":"custom","renderer":json_ui::rounded::RENDERER,"size":[40,20],
+                    "color":[0.8,0.6,0.4,1],"radius":6}}]}}),
+    )
+}
+
+/// Reused and unbuilt frames both keep a wait's clock, and its fade starts on time.
+#[test]
+fn a_paint_is_reused_until_its_wait_ends_then_fades_every_frame() {
+    let mut fixture = waiting_to_fade();
+    let shown = fixture.frame(0.0, true, true);
+    assert!(!shown.0.is_empty());
+    for now in [0.25, 0.75, 1.25] {
+        assert!(fixture.holds_until(2.0), "before {now}");
+        assert_eq!(fixture.frame(now, true, true), shown);
+        assert_eq!(fixture.frame(now, true, false), shown);
+        assert!(fixture.repeat(now + 0.25));
+    }
+    assert!(fixture.repeat(1.999));
+    assert_eq!(fixture.retained.paints, 1);
+    assert!(!fixture.repeat(2.0), "the wait's end must build");
+    assert_eq!(fixture.frame(2.0, true, true), shown, "the fade's start");
+    let mut last = shown;
+    for (paints, now) in (3..).zip([2.25, 2.5, 2.75, 3.0]) {
+        assert_eq!(fixture.held(), None, "before {now}");
+        let faded = fixture.frame(now, true, true);
+        assert_ne!(faded, last, "the fade froze at {now}");
+        assert_eq!(fixture.retained.paints, paints);
+        last = faded;
+    }
+    assert_eq!(fixture.held(), Some(f64::INFINITY));
+    assert_eq!(fixture.frame(9.0, true, true), last);
+    assert_eq!(fixture.retained.paints, 6);
+}
+
+#[test]
+fn a_button_event_during_a_wait_paints_once_without_moving_its_end() {
+    let mut fixture = waiting_to_fade();
+    fixture.frame(0.0, true, true);
+    fixture.engine.animator().fire("button.fixture");
+    assert!(!fixture.repeat(0.5));
+    for now in [0.5, 1.0, 1.5] {
+        fixture.frame(now, true, true);
+        assert_eq!(fixture.retained.paints, 2, "at {now}");
+        assert!(fixture.holds_until(2.0), "at {now}");
+    }
+    fixture.frame(2.0, true, true);
+    assert_eq!(fixture.retained.paints, 3);
+}
+
+/// Layout samples a size animation before the paint is compared, so the wait before it may
+/// already have ended by then.
+#[test]
+fn a_wait_before_a_size_animation_holds_until_the_layout_moves() {
+    let mut fixture = Fixture::showing(
+        ImageWork::inline(),
+        json!({"namespace":"fixture",
+            "stay":{"anim_type":"wait","duration":1,"next":"@fixture.grow"},
+            "grow":{"anim_type":"size","from":[10,10],"to":[10,40],"duration":1},
+            "root":{"type":"stack_panel","size":[100,80],"controls":[
+                {"spacer":{"type":"panel","size":[10,10],"anims":["@fixture.stay"]}},
+                {"rect":{"type":"custom","renderer":json_ui::rounded::RENDERER,"size":[40,20],
+                    "color":[0.8,0.6,0.4,1],"radius":6}}]}}),
+    );
+    let still = fixture.frame(0.0, true, true);
+    for now in [0.25, 0.5, 0.75] {
+        assert!(fixture.holds_until(1.0), "before {now}");
+        assert_eq!(fixture.frame(now, true, true), still);
+    }
+    assert_eq!(fixture.retained.paints, 1);
+    fixture.frame(1.0, true, true);
+    let mut last = still;
+    for (paints, now) in (3..).zip([1.25, 1.5, 1.75, 2.0]) {
+        assert_eq!(fixture.held(), None, "before {now}");
+        let moved = fixture.frame(now, true, true);
+        assert_ne!(moved, last, "the rectangle froze at {now}");
+        assert_eq!(fixture.retained.paints, paints);
+        last = moved;
+    }
+    assert_eq!(fixture.held(), Some(f64::INFINITY));
+}
+
+/// The layout's sample destroys the control and leaves nothing running, which must still paint.
+#[test]
+fn a_control_the_layout_destroys_as_its_wait_ends_is_not_drawn_again() {
+    let mut fixture = Fixture::showing(
+        ImageWork::inline(),
+        json!({"namespace":"fixture",
+            "stay":{"anim_type":"wait","duration":1,"destroy_at_end":"gone"},
+            "grow":{"anim_type":"size","from":[40,20],"to":[40,40],"duration":1,
+                "play_event":"fixture.play"},
+            "root":{"type":"panel","size":[100,80],"controls":[{"gone":{
+                "type":"panel","size":[40,20],"anims":["@fixture.stay","@fixture.grow"],
+                "controls":[{"rect":{"type":"custom","renderer":json_ui::rounded::RENDERER,
+                    "size":[40,20],"color":[0.8,0.6,0.4,1],"radius":6}}]}}]}}),
+    );
+    for now in [0.0, 0.5, 1.0, 1.5] {
+        let (nodes, _) = fixture.frame(now, true, true);
+        assert_eq!(nodes.is_empty(), now >= 1.0, "at {now}");
+        assert_eq!(fixture.retained.paints, 1 + usize::from(now >= 1.0));
+    }
 }
 
 /// A replayed screen reuses the atlas keys it resolved and still requires them each frame;

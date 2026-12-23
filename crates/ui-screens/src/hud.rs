@@ -266,7 +266,8 @@ impl HudScreens {
 
     /// Paints the HUD screen, or its crosshair overlay, returning its laid-out frame; `frame`'s
     /// renderers draw ahead of the HUD's native and item renderers. A paint whose inputs all
-    /// match the screen's last one, with no animation or hunger shake running, reuses its output.
+    /// match the screen's last one, with no animation past its `wait` or hunger shake running,
+    /// reuses its output.
     pub fn paint(
         &mut self,
         engine: &FormEngine,
@@ -374,22 +375,23 @@ impl HudScreens {
         drawn
     }
 
-    /// Whether the HUD screen's, or the crosshair overlay's, last paint would be reused while
-    /// everything it was painted from holds: it was kept, no animation it drew still runs, and no
-    /// hunger icon shakes.
-    pub fn settled(&self, engine: &FormEngine, crosshair: bool) -> bool {
+    /// The clock value, in seconds, until which the HUD screen's, or the crosshair overlay's, last
+    /// paint would be reused while everything it was painted from holds; infinite once settled.
+    /// None when it was not kept, an animation it drew still changes it, or a hunger icon shakes.
+    pub fn holds_until(&self, engine: &FormEngine, crosshair: bool) -> Option<f64> {
         let retained = if crosshair {
             &self.crosshair_paint
         } else {
             &self.hud_paint
         };
-        engine.retained_settled(&retained.paint)
-            && retained.drawn.as_ref().is_some_and(|(paint, _, _)| {
-                !paint.hunger.saturation_empty || retained.hunger.is_empty()
-            })
+        let (paint, _, _) = retained.drawn.as_ref()?;
+        if paint.hunger.saturation_empty && !retained.hunger.is_empty() {
+            return None;
+        }
+        engine.retained_holds_until(&retained.paint)
     }
 
-    /// Ticks a settled paint's animations at `now` for a frame that is not built, as reusing it
+    /// Ticks a held paint's animations at `now` for a frame that is not built, as reusing it
     /// would; `false` when the HUD screen's, or the crosshair overlay's, paint would now draw
     /// differently. Ticking again at the same `now` changes nothing.
     pub fn repeat_settled_animations(

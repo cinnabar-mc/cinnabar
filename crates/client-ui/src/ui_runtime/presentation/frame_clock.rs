@@ -153,8 +153,8 @@ impl FrameClock {
     }
 
     /// The time for a JSON-UI paint, whose animations read it. Report through
-    /// [`EngineTime::settled`] whether the paint's output holds; a paint that does not report is
-    /// taken to change every frame.
+    /// [`EngineTime::holds_until`] how long the paint's output holds; a paint that does not
+    /// report is taken to change every frame.
     pub fn engine(&self) -> EngineTime<'_> {
         EngineTime {
             clock: self,
@@ -177,7 +177,7 @@ impl FrameClock {
     }
 }
 
-/// The time handed to one JSON-UI paint, until the paint reports whether its output holds.
+/// The time handed to one JSON-UI paint, until the paint reports how long its output holds.
 #[must_use = "an unreported paint is taken to change every frame"]
 pub struct EngineTime<'a> {
     clock: &'a FrameClock,
@@ -190,13 +190,15 @@ impl EngineTime<'_> {
         self.clock.now_seconds
     }
 
-    /// Reports whether the paint's output holds while its other inputs do: no animation it
-    /// drew or ticked is still running.
+    /// Reports the time in seconds until which the paint's output holds while its other inputs
+    /// do, infinite once settled; none when it changes every frame.
     #[track_caller]
-    pub fn settled(self, settled: bool) {
+    pub fn holds_until(self, seconds: Option<f64>) {
         self.reported.set(true);
-        if !settled {
-            self.clock.changes_every_frame();
+        match seconds {
+            // The first whole millisecond to reach it; the cast saturates, so infinity is forever.
+            Some(seconds) => self.clock.holds_until((seconds * 1_000.0).ceil() as u64),
+            None => self.clock.changes_every_frame(),
         }
     }
 }
@@ -253,12 +255,27 @@ mod tests {
     #[test]
     fn unreported_paints_change_every_frame() {
         let clock = FrameClock::new(5);
-        clock.engine().settled(true);
-        assert!(clock.holds_at(6));
+        clock.engine().holds_until(Some(f64::INFINITY));
+        assert!(clock.holds_at(u64::MAX - 1));
         let _ = clock.engine();
         assert!(!clock.holds_at(5));
         let clock = FrameClock::new(5);
-        clock.engine().settled(false);
+        clock.engine().holds_until(None);
         assert!(!clock.holds_at(5));
+    }
+
+    /// The frame that builds is the first whose own time in seconds reaches the paint's end.
+    #[test]
+    fn paints_hold_until_the_first_millisecond_that_reaches_their_end() {
+        for (seconds, first) in [(2.999_99, 3_000), (3.0, 3_000), (3.000_4, 3_001)] {
+            let clock = FrameClock::new(1_000);
+            clock.engine().holds_until(Some(seconds));
+            assert!(clock.holds_at(first - 1), "{seconds}");
+            assert!(!clock.holds_at(first), "{seconds}");
+            assert!(FrameClock::new(first).now_seconds >= seconds);
+        }
+        let clock = FrameClock::new(1_000);
+        clock.engine().holds_until(Some(1.0));
+        assert!(!clock.holds_at(1_000), "an end already reached builds next");
     }
 }

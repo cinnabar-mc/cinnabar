@@ -15,6 +15,7 @@ use crate::ui_runtime::presentation::{
 };
 
 mod layout_animation;
+mod waits;
 
 /// A presentation over fixture artwork, the minimal UI carrier and a small HUD screen drawing
 /// the HUD's own renderers and bindings, which needs no local files.

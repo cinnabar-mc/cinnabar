@@ -29,20 +29,21 @@ impl FormEngine {
         prepare_with(self.art(), frame, art, draw, None)
     }
 
-    /// Whether `retained` kept its last paint and would reuse it while the paint's other inputs
-    /// hold: no animation it drew still runs.
-    pub fn retained_settled(&self, retained: &RetainedPaint) -> bool {
-        retained.settled(&self.animator)
+    /// The clock value, in seconds, until which `retained` would reuse its last paint while the
+    /// paint's other inputs hold: when the first `wait` it drew ends, infinite once every
+    /// animation settled. None when it kept no paint or an animation it drew still changes it.
+    pub fn retained_holds_until(&self, retained: &RetainedPaint) -> Option<f64> {
+        retained.holds_until(&self.animator)
     }
 
-    /// Repeats `retained`'s settled paint bookkeeping at `now` for a frame that is not painted;
+    /// Repeats `retained`'s paint bookkeeping at `now` for a frame that is not painted;
     /// `false` when the paint would now draw differently.
     pub fn repeat_retained(&self, retained: &RetainedPaint, now: f64) -> bool {
         retained.repeat(&self.animator, now)
     }
 
     /// [`Self::draw`] that reuses `retained`'s last paint while the layout, frame, art, textures
-    /// and animations it read are unchanged and its animations have settled. `reuse` is the
+    /// and animations it read are unchanged and its animations settled or wait. `reuse` is the
     /// caller's word that `frame`'s renderers and `art`'s callbacks draw as they did then.
     pub fn draw_retained<R: Borrow<FormRender>>(
         &self,
