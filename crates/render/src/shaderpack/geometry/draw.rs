@@ -488,28 +488,6 @@ impl ViewDraws {
     }
 }
 
-/// Whether `vertex` reads its vertex or instance index.
-pub(crate) fn reads_draw_indices(vertex: &naga::Module) -> bool {
-    let read = |binding: &Option<naga::Binding>| {
-        matches!(
-            binding,
-            Some(naga::Binding::BuiltIn(
-                naga::BuiltIn::VertexIndex | naga::BuiltIn::InstanceIndex
-            ))
-        )
-    };
-    vertex
-        .entry_points
-        .iter()
-        .flat_map(|entry| &entry.function.arguments)
-        .any(|argument| match &vertex.types[argument.ty].inner {
-            naga::TypeInner::Struct { members, .. } if argument.binding.is_none() => {
-                members.iter().any(|member| read(&member.binding))
-            }
-            _ => read(&argument.binding),
-        })
-}
-
 /// Whether indirect commands draw exactly as direct ones would. DX12 leaves the base vertex and
 /// first instance out of the index builtins of indirect draws; vertex fetch applies both.
 pub(crate) fn indirect_matches_direct(backend: wgpu::Backend, reads_draw_indices: bool) -> bool {
@@ -526,6 +504,7 @@ pub(crate) fn face_indices(faces: u32) -> Vec<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shaderpack::draw_pipelines::reads_draw_indices;
 
     fn rest(range: Range<u32>) -> [Range<u32>; FACING_GROUPS] {
         let mut groups: [Range<u32>; FACING_GROUPS] =

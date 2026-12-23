@@ -619,7 +619,7 @@ fn build_translation(
                     }
                 }
                 let reads_draw_indices = stages.iter().any(|(stage, module)| {
-                    *stage == StageKind::Vertex && super::geometry::reads_draw_indices(module)
+                    *stage == StageKind::Vertex && super::draw_pipelines::reads_draw_indices(module)
                 });
                 let vertex = modules
                     .into_iter()
