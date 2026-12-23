@@ -7,7 +7,7 @@ use {
     super::*,
     launcher::menu::auth::AuthState,
     launcher::menu::worlds_tab::LocalWorldAction,
-    launcher::menu::{MenuAction, MenuDialog, MenuScreen, MenuServerTab},
+    launcher::menu::{MenuAction, MenuDialog, MenuScreen, MenuServerTab, flow::MenuInputOwner},
 };
 
 mod settings;
@@ -393,123 +393,124 @@ impl MenuRuntime {
         self.retain_settings_slider_selection();
     }
 
-    /// The actions keyboard and gamepad focus cycles through on the current screen.
+    /// The actions keyboard and gamepad focus cycles through on the layer that owns input.
     pub(super) fn focus_actions(&self) -> Vec<MenuAction> {
-        if let Some(state) = &self.realm_membership.state {
-            return state
-                .actions()
-                .into_iter()
-                .map(MenuAction::RealmMembership)
-                .collect();
-        }
-        if self.is_connecting() && self.feeds.server_trust.is_some() {
-            return vec![
+        match self.input_owner() {
+            MenuInputOwner::ServerTrust => vec![
                 MenuAction::ServerTrust(true),
                 MenuAction::ServerTrust(false),
-            ];
+            ],
+            MenuInputOwner::Dialog(dialog) => self.dialog_focus_actions(dialog),
+            MenuInputOwner::SignIn => self.sign_in_focus().unwrap_or_default(),
+            MenuInputOwner::JoinRequest => vec![
+                MenuAction::JoinRequest(true),
+                MenuAction::JoinRequest(false),
+            ],
+            MenuInputOwner::Disconnect if self.can_reconnect() => {
+                vec![MenuAction::Reconnect, MenuAction::DismissDialog]
+            }
+            MenuInputOwner::Disconnect => vec![MenuAction::DismissDialog],
+            MenuInputOwner::RealmMembership => self
+                .realm_membership
+                .state
+                .iter()
+                .flat_map(|state| state.actions())
+                .map(MenuAction::RealmMembership)
+                .collect(),
+            MenuInputOwner::Screen => self.screen_focus_actions(),
         }
-        if !self.is_connecting()
-            && self.dialog.is_none()
-            && let Some(actions) = self.sign_in_focus()
-        {
-            return actions;
-        }
-        if let Some(dialog) = self.dialog {
-            return match dialog {
-                MenuDialog::MinecraftImport => self
-                    .minecraft_import
-                    .actions()
-                    .into_iter()
-                    .map(MenuAction::MinecraftImport)
-                    .collect(),
-                MenuDialog::Accounts => {
-                    if let Some(actions) = self.sign_in_focus() {
-                        return actions;
-                    }
-                    if self.feeds.account_adding {
-                        return vec![MenuAction::CancelSignIn];
-                    }
-                    let mut actions: Vec<_> = self
-                        .feeds
-                        .accounts
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, account)| {
-                            Some(&account.id) != self.feeds.account_active_id.as_ref()
-                        })
-                        .map(|(index, _)| MenuAction::SwitchAccount(index))
-                        .collect();
-                    if self.feeds.license_account {
-                        actions.push(MenuAction::RemoveLicenseAccountDialog);
-                    }
-                    actions.extend([
-                        MenuAction::AddAccount,
-                        MenuAction::Navigate(MenuScreen::Profile),
-                        MenuAction::DismissDialog,
-                    ]);
-                    actions
+    }
+
+    /// The controls of an open dialog, in focus order.
+    fn dialog_focus_actions(&self, dialog: MenuDialog) -> Vec<MenuAction> {
+        match dialog {
+            MenuDialog::MinecraftImport => self
+                .minecraft_import
+                .actions()
+                .into_iter()
+                .map(MenuAction::MinecraftImport)
+                .collect(),
+            MenuDialog::Accounts => {
+                if let Some(actions) = self.sign_in_focus() {
+                    return actions;
                 }
-                MenuDialog::SettingsResetGroup(group) => vec![
-                    MenuAction::SettingsConfirmResetGroup(group),
+                if self.feeds.account_adding {
+                    return vec![MenuAction::CancelSignIn];
+                }
+                let mut actions: Vec<_> = self
+                    .feeds
+                    .accounts
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, account)| {
+                        Some(&account.id) != self.feeds.account_active_id.as_ref()
+                    })
+                    .map(|(index, _)| MenuAction::SwitchAccount(index))
+                    .collect();
+                if self.feeds.license_account {
+                    actions.push(MenuAction::RemoveLicenseAccountDialog);
+                }
+                actions.extend([
+                    MenuAction::AddAccount,
+                    MenuAction::Navigate(MenuScreen::Profile),
                     MenuAction::DismissDialog,
-                ],
-                MenuDialog::SettingsResetBindings(gamepad) => vec![
-                    MenuAction::SettingsConfirmResetBindings(gamepad),
-                    MenuAction::DismissDialog,
-                ],
-                MenuDialog::SettingsSupport(
-                    launcher::menu::settings_support::SupportDialog::Help,
-                ) => vec![
+                ]);
+                actions
+            }
+            MenuDialog::SettingsResetGroup(group) => vec![
+                MenuAction::SettingsConfirmResetGroup(group),
+                MenuAction::DismissDialog,
+            ],
+            MenuDialog::SettingsResetBindings(gamepad) => vec![
+                MenuAction::SettingsConfirmResetBindings(gamepad),
+                MenuAction::DismissDialog,
+            ],
+            MenuDialog::SettingsSupport(launcher::menu::settings_support::SupportDialog::Help) => {
+                vec![
                     MenuAction::SettingsSupport(
                         launcher::menu::settings_support::SupportAction::Open(
                             launcher::menu::settings_support::SupportLink::Help,
                         ),
                     ),
                     MenuAction::DismissDialog,
-                ],
-                MenuDialog::SettingsSupport(_) => vec![MenuAction::DismissDialog],
-                MenuDialog::StorageError | MenuDialog::Notice => vec![MenuAction::DismissDialog],
-                MenuDialog::StorageDelete => vec![
-                    MenuAction::SettingsStorage(
-                        launcher::menu::settings_storage::StorageAction::ConfirmDelete,
-                    ),
-                    MenuAction::DismissDialog,
-                ],
-                MenuDialog::Exit => vec![MenuAction::ConfirmExit, MenuAction::DismissDialog],
-                MenuDialog::DeathQuit => {
-                    vec![MenuAction::ConfirmDeathQuit, MenuAction::DismissDialog]
-                }
-                MenuDialog::RemoveShaderPack(index, revision) => vec![
-                    MenuAction::DismissDialog,
-                    MenuAction::ConfirmRemoveShaderPack(index, revision),
-                ],
-                MenuDialog::RemoveLicenseAccount => vec![
-                    MenuAction::ConfirmRemoveLicenseAccount,
-                    MenuAction::DismissDialog,
-                ],
-                MenuDialog::RemoveSaved(index) => vec![
-                    MenuAction::ConfirmRemoveSaved(index),
-                    MenuAction::DismissDialog,
-                ],
-                MenuDialog::RemoveReplay(index) => vec![
-                    MenuAction::DismissDialog,
-                    MenuAction::Replays(launcher::replays::Action::ConfirmDelete(index)),
-                ],
-                MenuDialog::LeaveRealm(id) => {
-                    vec![MenuAction::ConfirmLeaveRealm(id), MenuAction::DismissDialog]
-                }
-            };
+                ]
+            }
+            MenuDialog::SettingsSupport(_) => vec![MenuAction::DismissDialog],
+            MenuDialog::StorageError | MenuDialog::Notice => vec![MenuAction::DismissDialog],
+            MenuDialog::StorageDelete => vec![
+                MenuAction::SettingsStorage(
+                    launcher::menu::settings_storage::StorageAction::ConfirmDelete,
+                ),
+                MenuAction::DismissDialog,
+            ],
+            MenuDialog::Exit => vec![MenuAction::ConfirmExit, MenuAction::DismissDialog],
+            MenuDialog::DeathQuit => {
+                vec![MenuAction::ConfirmDeathQuit, MenuAction::DismissDialog]
+            }
+            MenuDialog::RemoveShaderPack(index, revision) => vec![
+                MenuAction::DismissDialog,
+                MenuAction::ConfirmRemoveShaderPack(index, revision),
+            ],
+            MenuDialog::RemoveLicenseAccount => vec![
+                MenuAction::ConfirmRemoveLicenseAccount,
+                MenuAction::DismissDialog,
+            ],
+            MenuDialog::RemoveSaved(index) => vec![
+                MenuAction::ConfirmRemoveSaved(index),
+                MenuAction::DismissDialog,
+            ],
+            MenuDialog::RemoveReplay(index) => vec![
+                MenuAction::DismissDialog,
+                MenuAction::Replays(launcher::replays::Action::ConfirmDelete(index)),
+            ],
+            MenuDialog::LeaveRealm(id) => {
+                vec![MenuAction::ConfirmLeaveRealm(id), MenuAction::DismissDialog]
+            }
         }
-        if let Some(actions) = self.join_request_focus_actions() {
-            return actions;
-        }
-        if self.disconnect_message.is_some() && !self.is_connecting() {
-            return if self.can_reconnect() {
-                vec![MenuAction::Reconnect, MenuAction::DismissDialog]
-            } else {
-                vec![MenuAction::DismissDialog]
-            };
-        }
+    }
+
+    /// The route's own controls once nothing covers them.
+    fn screen_focus_actions(&self) -> Vec<MenuAction> {
         let nav = || {
             vec![
                 MenuAction::Navigate(MenuScreen::Home),

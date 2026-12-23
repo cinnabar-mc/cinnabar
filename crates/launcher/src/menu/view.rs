@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     MenuAction, MenuDialog, MenuField, MenuList, MenuScreen, MenuServerTab, auth::AuthState,
+    flow::MenuInputOwner,
 };
 use ui::IconRef;
 
@@ -709,11 +710,9 @@ impl MenuView {
 
     /// The oldest Discord join request's sender, asked in a popup once no other popup is up.
     pub fn join_request_prompt(&self) -> Option<&str> {
-        self.join_request.as_deref().filter(|_| {
-            self.dialog.is_none()
-                && !self.sign_in_prompt_open()
-                && self.server_trust_prompt().is_none()
-        })
+        self.join_request
+            .as_deref()
+            .filter(|_| self.input_owner() == MenuInputOwner::JoinRequest)
     }
 
     /// Whether Settings lists `section`: Server only over a world, Game only in the host's world.
@@ -731,22 +730,12 @@ impl MenuView {
 
     /// Whether a popup draws over the screen and takes its input.
     pub fn popup_open(&self) -> bool {
-        self.dialog.is_some()
-            || self.sign_in_prompt_open()
-            || self.server_trust_prompt().is_some()
-            || self.join_request.is_some()
-            || self.dressing_room.editor.is_some()
+        self.input_owner().is_popup() || self.dressing_room.editor.is_some()
     }
 
     /// The standalone sign-in prompt replaces the route until it finishes or is cancelled.
     pub fn sign_in_prompt_open(&self) -> bool {
-        self.dialog.is_none()
-            && !self.connecting
-            && self.local.progress.is_none()
-            && self.disconnect_message.is_none()
-            && (self.auth_state.awaiting_browser()
-                || (self.sign_in_requested
-                    && matches!(self.auth_state, AuthState::Checking | AuthState::Failed(_))))
+        self.input_owner() == MenuInputOwner::SignIn
     }
 
     /// Whether the launcher is waiting for Microsoft sign-in or Xbox signup in a browser.

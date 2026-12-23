@@ -7,10 +7,40 @@ pub(super) use focus::NavigationFocus;
 
 use {
     super::MenuRuntime,
-    launcher::menu::{MenuAction, MenuScreen, worlds_tab::LocalWorldAction},
+    launcher::menu::{
+        MenuAction, MenuDialog, MenuScreen,
+        flow::{MenuInputOwner, PendingLayers},
+        worlds_tab::LocalWorldAction,
+    },
 };
 
 impl MenuRuntime {
+    /// The layer that takes focus and Back, resolved by the same order as the presented view
+    /// but without building one.
+    pub(super) fn input_owner(&self) -> MenuInputOwner {
+        #[cfg(feature = "developer-control")]
+        if self.sign_in_fixture.is_some() {
+            return PendingLayers {
+                dialog: self.dialog,
+                ..Default::default()
+            }
+            .owner();
+        }
+        PendingLayers {
+            connecting: self.is_connecting(),
+            local_progress: self.local_ui.progress_open(),
+            server_trust: self.feeds.server_trust.is_some(),
+            dialog: self.dialog,
+            // Placeholder accounts are always presented as signed in.
+            sign_in: !self.presentation_accounts
+                && self.current_auth().prompts_sign_in(self.sign_in_requested),
+            join_request: self.join_request_pending(),
+            disconnect: self.disconnect_message.is_some(),
+            realm_membership: self.realm_membership.state.is_some(),
+        }
+        .owner()
+    }
+
     /// Records the accepted leave action once before the session controller consumes it.
     pub(super) fn request_disconnect(&mut self) {
         if !self.intents.disconnect {
@@ -177,12 +207,8 @@ impl MenuRuntime {
         if !self.visible
             || self.is_connecting()
             || self.local_ui.progress_open()
-            || self.dialog.is_some()
             || self.field.is_some()
-            || self.disconnect_message.is_some()
-            || self.realm_membership.state.is_some()
-            || self.sign_in_focus().is_some()
-            || self.join_request_prompted()
+            || self.input_owner() != MenuInputOwner::Screen
             || self.local_screen_open()
         {
             return;
@@ -237,37 +263,31 @@ impl MenuRuntime {
         self.visible = true;
     }
 
-    /// Returns to the screen below; an in-game root closes the menu.
+    /// Backs out of the layer that owns input, never one hidden beneath it.
     pub(super) fn go_back(&mut self) {
-        if self.dialog == Some(launcher::menu::MenuDialog::MinecraftImport) {
-            let action =
-                if self.minecraft_import.phase == launcher::minecraft_import::Phase::Offered {
-                    launcher::minecraft_import::Action::NotNow
-                } else {
-                    launcher::minecraft_import::Action::Close
-                };
-            self.activate_minecraft_import(action);
-            return;
+        match self.input_owner() {
+            MenuInputOwner::ServerTrust => self.answer_server_trust(false),
+            MenuInputOwner::Dialog(MenuDialog::MinecraftImport) => {
+                self.dismiss_minecraft_import(MenuAction::DismissDialog);
+            }
+            MenuInputOwner::Dialog(MenuDialog::Accounts) if self.sign_in_focus().is_some() => {
+                self.activate(MenuAction::CancelSignIn);
+            }
+            MenuInputOwner::Dialog(_) => self.dismiss_accounts(),
+            MenuInputOwner::SignIn => self.activate(MenuAction::CancelSignIn),
+            // Declines, as vanilla's modal escape.
+            MenuInputOwner::JoinRequest => self.answer_join_request(false),
+            MenuInputOwner::Disconnect => self.dismiss_disconnect(),
+            MenuInputOwner::RealmMembership => {
+                self.activate_realm_membership(launcher::menu::realm_membership::Action::Back);
+            }
+            MenuInputOwner::Screen => self.leave_screen(),
         }
-        if self.realm_membership.state.is_some() {
-            self.activate_realm_membership(launcher::menu::realm_membership::Action::Back);
-            return;
-        }
-        if !self.is_connecting()
-            && matches!(
-                self.dialog,
-                None | Some(launcher::menu::MenuDialog::Accounts)
-            )
-            && self.sign_in_focus().is_some()
-        {
-            self.activate(MenuAction::CancelSignIn);
-            return;
-        }
-        // Back on a join request's popup declines it, as vanilla's modal escape.
-        if self.join_request_prompted() {
-            self.answer_join_request(false);
-            return;
-        }
+    }
+
+    /// Closes the route's own panels first, then returns to the screen below; an in-game root
+    /// closes the menu.
+    fn leave_screen(&mut self) {
         if self.dressing_room.editor.is_some() {
             self.activate(launcher::menu::MenuAction::DressingRoom(
                 launcher::dressing_room::Action::Cancel,
@@ -285,14 +305,6 @@ impl MenuRuntime {
                 .push(launcher::global_resources::Action::CloseSettings);
             return;
         }
-        if self.dialog.is_some() {
-            self.dismiss_accounts();
-            return;
-        }
-        if self.disconnect_message.is_some() && !self.is_connecting() {
-            self.dismiss_disconnect();
-            return;
-        }
         if self.screen == MenuScreen::Settings
             && let Some(index) = self.settings.dropdown
         {
@@ -301,11 +313,6 @@ impl MenuRuntime {
         }
         if self.local_screen_open() {
             self.queue_local_action(LocalWorldAction::Back);
-            return;
-        }
-        // Back on the server trust question declines it.
-        if self.is_connecting() && self.feeds.server_trust.is_some() {
-            self.answer_server_trust(false);
             return;
         }
         // Back on the join progress screen is its cancel button, where vanilla offers one.
@@ -346,6 +353,9 @@ mod tests;
 
 #[cfg(test)]
 mod focus_tests;
+
+#[cfg(test)]
+mod owner_tests;
 
 #[cfg(test)]
 mod global_resources_tests;

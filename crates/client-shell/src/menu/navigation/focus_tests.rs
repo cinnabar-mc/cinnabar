@@ -407,6 +407,11 @@ fn borrowed_popup_ownership_matches_the_presented_prompt() {
                     menu.view().popup_open(),
                     "auth={auth:?}, requested={requested}, context={context}"
                 );
+                assert_eq!(
+                    menu.input_owner(),
+                    menu.view().input_owner(),
+                    "auth={auth:?}, requested={requested}, context={context}"
+                );
             }
         }
     }

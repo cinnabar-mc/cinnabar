@@ -330,16 +330,7 @@ pub fn drive_menu_input(
     }
     menu.settings.slider_hovered = None;
     if consent.is_some_and(|consent| consent.0) || pack_cover {
-        cancel_pointer_input(&mut presentation);
-        gui_scale_drag.editor_touch = None;
-        gui_scale_drag.preview_touch = None;
-        menu.settings.slider_pointer = None;
-        menu.settings_input.slider_drag = None;
-        menu.settings_input.shader_slider_drag = None;
-        gui_scale_drag.pending_press = None;
-        gui_scale_drag.touch_press = None;
-        gui_scale_drag.touch_slider = None;
-        gui_scale_drag.menu_touch = None;
+        gui_scale_drag.release_captures(&mut menu, &mut presentation);
         keyboard_messages.clear();
         menu.pressed = None;
         menu.hovered = None;
@@ -349,7 +340,6 @@ pub fn drive_menu_input(
             keys.reset_all();
             mouse_buttons.reset_all();
         }
-        gui_scale_drag.captured = false;
         gui_scale_drag.left_held = false;
         if let Some(messages) = mouse_messages.as_deref() {
             gui_scale_drag.mouse_cursor.clear(messages);
@@ -400,17 +390,7 @@ pub fn drive_menu_input(
                 && (!menu.is_visible() || runtime.server_forms().settings_form_active())
             || runtime.data_driven_ui().owns_input() && !menu.is_visible()
     }) {
-        cancel_pointer_input(&mut presentation);
-        gui_scale_drag.editor_touch = None;
-        gui_scale_drag.preview_touch = None;
-        menu.settings.slider_pointer = None;
-        menu.settings_input.slider_drag = None;
-        menu.settings_input.shader_slider_drag = None;
-        gui_scale_drag.pending_press = None;
-        gui_scale_drag.touch_press = None;
-        gui_scale_drag.touch_slider = None;
-        gui_scale_drag.menu_touch = None;
-        gui_scale_drag.captured = false;
+        gui_scale_drag.release_captures(&mut menu, &mut presentation);
         gui_scale_drag.left_held = false;
         keyboard_messages.clear();
         return;
@@ -419,17 +399,7 @@ pub fn drive_menu_input(
     if driven.is_none()
         && (!window.focused || focus.as_ref().is_some_and(|focus| !focus.available()))
     {
-        cancel_pointer_input(&mut presentation);
-        gui_scale_drag.editor_touch = None;
-        gui_scale_drag.preview_touch = None;
-        menu.settings.slider_pointer = None;
-        menu.settings_input.slider_drag = None;
-        menu.settings_input.shader_slider_drag = None;
-        gui_scale_drag.pending_press = None;
-        gui_scale_drag.touch_press = None;
-        gui_scale_drag.touch_slider = None;
-        gui_scale_drag.menu_touch = None;
-        gui_scale_drag.captured = false;
+        gui_scale_drag.release_captures(&mut menu, &mut presentation);
         gui_scale_drag.left_held = false;
         if !menu.is_visible()
             && menu.settings_options.value(SettingId::PauseMenuOnFocusLost) != 0
@@ -500,17 +470,7 @@ pub fn drive_menu_input(
         }
     }
     if !menu.is_visible() {
-        cancel_pointer_input(&mut presentation);
-        gui_scale_drag.editor_touch = None;
-        gui_scale_drag.preview_touch = None;
-        menu.settings.slider_pointer = None;
-        menu.settings_input.slider_drag = None;
-        menu.settings_input.shader_slider_drag = None;
-        gui_scale_drag.pending_press = None;
-        gui_scale_drag.touch_press = None;
-        gui_scale_drag.touch_slider = None;
-        gui_scale_drag.menu_touch = None;
-        gui_scale_drag.captured = false;
+        gui_scale_drag.release_captures(&mut menu, &mut presentation);
         // Gameplay/chat handled these messages already. In particular, do not
         // replay the Escape that opens pause as "back" on the following frame.
         *modifiers = MenuModifiers::default();
@@ -988,13 +948,3 @@ mod play_tab_tests;
 
 #[cfg(test)]
 mod press_sound_tests;
-
-/// Drops pointer gestures in progress on the menu's surfaces, borrowing the presentation mutably
-/// only when one was, so idle frames leave it unchanged for the UI frame's revision.
-fn cancel_pointer_input(presentation: &mut ResMut<UiPresentationResource>) {
-    crate::ui_resources::update(presentation, |presentation| {
-        presentation.cancel_touch_editor_pointer()
-            | presentation.cancel_menu_player_preview_input()
-            | presentation.cancel_menu_server_list_input()
-    });
-}
