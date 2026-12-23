@@ -57,7 +57,7 @@ impl Admission {
     }
 
     /// Feedback from a previous selection cannot change the current view's admission.
-    fn observe(&mut self, view: Entity, frame: u64, candidates: usize, hidden: usize) {
+    fn observe(&mut self, view: Entity, frame: u64, candidates: u64, hidden: u64) {
         if self.view != Some(view) || frame < self.first_frame || candidates == 0 {
             return;
         }
@@ -74,7 +74,10 @@ struct Sample {
     view: Entity,
     frame: u64,
     slots: u32,
-    work: Option<(WorkContext, Vec<[u64; STREAM_COUNT]>)>,
+    /// The configuration a calibrated verdict must match; `None` without a calibration.
+    context: Option<WorkContext>,
+    /// Submitted indices of each decision word's record, captured with the decisions.
+    weights: Option<Vec<[u64; STREAM_COUNT]>>,
 }
 
 /// The previous prepared cull and the storage whose visibility history it updates.
@@ -113,7 +116,7 @@ impl GpuCullFeedback {
         }
     }
 
-    /// Uncalibrated frames do not construct work snapshots or inspect adapter metadata.
+    /// Uncalibrated frames do not inspect adapter metadata.
     pub(super) fn calibrated(&self) -> bool {
         self.calibration.is_some()
     }
@@ -138,18 +141,31 @@ impl GpuCullFeedback {
                         let decisions = bytemuck::cast_slice(&data);
                         let (candidates, hidden) = rejection_counts(decisions);
                         bevy::log::debug!(candidates, hidden, "terrain occlusion feedback");
-                        match self.measured_profitability(sample, decisions, candidates) {
+                        let work = sample
+                            .weights
+                            .as_ref()
+                            .filter(|_| candidates != 0)
+                            .map(|weights| rejected_work(decisions, weights));
+                        match work.and_then(|work| self.measured_profitability(sample, work)) {
                             Some(profitable) => self.admission.observe_profitability(
                                 sample.view,
                                 sample.frame,
                                 profitable,
                             ),
-                            None => self.admission.observe(
-                                sample.view,
-                                sample.frame,
-                                candidates,
-                                hidden,
-                            ),
+                            None => {
+                                let (candidates, hidden) = work.map_or(
+                                    (candidates as u64, hidden as u64),
+                                    |(candidates, hidden)| {
+                                        (candidates.iter().sum(), hidden.iter().sum())
+                                    },
+                                );
+                                self.admission.observe(
+                                    sample.view,
+                                    sample.frame,
+                                    candidates,
+                                    hidden,
+                                );
+                            }
                         }
                     }
                     sample.buffer.unmap();
@@ -167,20 +183,18 @@ impl GpuCullFeedback {
             })
     }
 
-    /// The calibrated verdict for a sample, or `None` when the count policy must decide because
-    /// no candidates, weights or matching measurement are available.
+    /// The calibrated verdict for a sample's candidate and hidden indices, or `None` when the
+    /// hidden share must decide because no matching measurement is available.
     fn measured_profitability(
         &self,
         sample: &Sample,
-        decisions: &[u32],
-        candidates: usize,
+        (candidate_indices, hidden_indices): ([u64; STREAM_COUNT], [u64; STREAM_COUNT]),
     ) -> Option<bool> {
-        let calibration = self.calibration.as_ref().filter(|_| candidates != 0)?;
-        let (context, weights) = sample
-            .work
+        let calibration = self.calibration.as_ref()?;
+        let context = sample
+            .context
             .as_ref()
-            .filter(|(context, _)| self.context.as_ref() == Some(context))?;
-        let (candidate_indices, hidden_indices) = rejected_work(decisions, weights);
+            .filter(|context| self.context.as_ref() == Some(context))?;
         let profitable = calibration.profitable(context, hidden_indices)?;
         bevy::log::debug!(
             ?candidate_indices,
@@ -253,16 +267,13 @@ impl GpuCullFeedback {
                 view,
                 frame: 0,
                 slots: 0,
-                work: None,
+                context: None,
+                weights: None,
             });
         }
         let sample = self.sample.as_mut().expect("sample storage was ensured");
-        sample.work = self
-            .calibration
-            .as_ref()
-            .and(self.context.clone())
-            .zip(work)
-            .map(|(context, work)| (context, work.snapshot()));
+        sample.context = self.calibration.as_ref().and(self.context.clone());
+        sample.weights = work.map(|work| work.snapshot());
         sample.view = view;
         sample.frame = self.admission.frame;
         sample.slots = slots;
