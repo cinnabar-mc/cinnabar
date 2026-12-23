@@ -445,8 +445,8 @@ impl AttachablesRuntime {
         };
         let retain_static = budget.static_draw == Some(true)
             && evaluated.render.is_some()
-            && evaluated.clip_clocks.is_empty()
-            && static_draw::eligible(state, &evaluated.controllers);
+            && static_draw::clocks_are_timeless(&self.assets, &evaluated.clip_clocks)
+            && static_draw::eligible(&self.assets, state, &evaluated.controllers);
         if self.previewing {
             entry.preview = Some(Preview {
                 evaluated,

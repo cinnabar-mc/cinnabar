@@ -137,7 +137,8 @@ struct BodyBoneCaches {
 struct WornGeometry {
     armor_geometry: BTreeMap<Box<str>, Option<Arc<ArmorGeometry>>>,
     external_armor: external_armor::ExternalArmor,
-    armor_maps: BTreeMap<(u32, Box<str>), ArmorBoneMap>,
+    /// By body geometry key and armor rig.
+    armor_maps: BTreeMap<(u32, EntityRigId), ArmorBoneMap>,
     /// Drawn bones of each worn item's possible models, measured once per installed pack.
     reaches: BTreeMap<Box<str>, reach::BoneReaches>,
     skull_reach: f32, // Farthest any worn head draws from the head bone.
@@ -178,6 +179,8 @@ struct MeshSlots {
 struct PoseCaches {
     memo: PoseMemo,
     attachments: placement_cache::PlacementCache,
+    /// One armor piece's previous and current poses, refilled per piece.
+    armor: [Vec<RenderBoneTransform>; 2],
 }
 
 /// Attachable and equipment rigs already built or registered.

@@ -220,8 +220,9 @@ impl EquipmentRuntime {
             },
             |endpoint, index| {
                 if selected.hidden_bones.contains(&(index as u32)) {
-                    return Some(hidden_bone());
+                    return Some(placement_cache::Placed::Fixed(hidden_bone()));
                 }
+                let root = evaluated.bone_parent(geometry_index, index)?;
                 compose_parent(
                     parent_for_root(
                         OwnerSkeleton::body(
@@ -238,11 +239,12 @@ impl EquipmentRuntime {
                                 ..input
                             }
                         },
-                        evaluated.bone_parent(geometry_index, index)?,
+                        root,
                         model_scale,
                     )?,
                     pose[index],
                 )
+                .map(|bone| placement_cache::Placed::under(root, bone))
             },
         )?;
         let texture_source = assets.sources().get(selected.source as usize)?;
