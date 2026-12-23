@@ -140,21 +140,15 @@ fn removal_heavy_mesh_work_prioritizes_real_meshes_and_respects_poll_budget() {
     let light_revision = 11;
     stream
         .lighting
-        .block_generations
-        .insert(real, block_generation);
+        .sections
+        .set_block_generation(real, block_generation);
     stream
         .lighting
         .store
         .insert_resident(real, SubChunkLight::dark(light_revision));
-    stream.lighting.ownership.insert(
+    stream.lighting.sections.record_solve(
         real,
-        LightOwnership {
-            block_generation,
-            light_revision,
-        },
-    );
-    stream.lighting.direct_sky.insert(
-        real,
+        block_generation,
         StoredDirectSky {
             light_revision,
             mask: Arc::new(DirectSkyMask::Uniform(false)),

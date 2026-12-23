@@ -79,6 +79,7 @@ fn startup_deferred_lane_discards_superseded_revision_and_bounds_work() {
         let pending = PendingLight {
             revision: 2,
             urgent: false,
+            woken: false,
             queued_at: Instant::now(),
         };
         stream.lighting.jobs.pending.insert(key, pending);

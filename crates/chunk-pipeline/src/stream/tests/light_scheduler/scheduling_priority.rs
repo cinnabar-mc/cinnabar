@@ -303,7 +303,7 @@ fn retained_column_batch_does_not_requeue_accepted_members() {
     }
 
     assert_eq!(stream.dispatch_light_jobs([8.0, 120.0, 8.0], 1), 2);
-    assert!(stream.lighting.waiters.is_empty());
+    assert!(stream.lighting.waiters.inputs().is_empty());
     for _ in 0..2 {
         let completion = stream
             .lighting
@@ -379,7 +379,7 @@ fn urgent_light_completion_keeps_follow_on_work_urgent() {
         .position(|&offset| offset_sub_chunk_key(key, offset) == Some(neighbour))
         .unwrap();
     changed_faces[changed_face] = true;
-    let direct_sky = stream.lighting.direct_sky[&key].clone();
+    let direct_sky = stream.lighting.sections.sky(key).clone();
 
     stream.finish_accepted_light_completion(key, 1, &direct_sky, changed_faces, true);
 
@@ -388,10 +388,7 @@ fn urgent_light_completion_keeps_follow_on_work_urgent() {
         stream.lighting.jobs.pending[&neighbour].revision,
         ordinary_revision
     );
-    assert_eq!(
-        stream.lighting.priority_wakeups.get(&neighbour),
-        Some(&ordinary_revision)
-    );
+    assert!(stream.lighting.jobs.pending[&neighbour].woken);
 }
 
 #[test]
@@ -523,7 +520,7 @@ fn release_full_view_known_air_lighting_completes_within_two_seconds() {
                 stream.lighting.jobs.pending.len(),
                 stream.lighting.jobs.lanes[0].ready.len(),
                 stream.lighting.jobs.lanes[0].deferred.len(),
-                stream.lighting.waiters.len()
+                stream.lighting.waiters.inputs().len()
             );
             continue;
         }
@@ -550,7 +547,7 @@ fn release_full_view_known_air_lighting_completes_within_two_seconds() {
         elapsed.as_millis()
     );
 
-    assert!(stream.lighting.waiters.is_empty());
+    assert!(stream.lighting.waiters.inputs().is_empty());
     assert!(keys.iter().all(|key| stream.light_is_current(*key)));
     assert_eq!(
         stream.stats().light_uniform_fast_path_jobs as usize,
@@ -573,8 +570,8 @@ fn face_adjacent_initial_light_jobs_are_dispatched_independently() {
 
     assert!(stream.lighting.store.light(left).is_some());
     assert!(stream.lighting.store.light(right).is_some());
-    assert!(!stream.lighting.ownership.contains_key(&left));
-    assert!(!stream.lighting.ownership.contains_key(&right));
+    assert!(stream.lighting.sections.ownership(left).is_none());
+    assert!(stream.lighting.sections.ownership(right).is_none());
     assert_eq!(stream.dispatch_light_jobs([16.0, 8.0, 8.0], 2), 1);
     assert_eq!(stream.lighting.jobs.in_flight.len(), 1);
 }

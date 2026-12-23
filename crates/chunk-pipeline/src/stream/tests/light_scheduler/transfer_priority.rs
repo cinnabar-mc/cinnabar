@@ -45,7 +45,7 @@ fn late_destination_light_dependencies_precede_stationary_view_backlog() {
     }
     let lower_revision = stream.mark_light_dirty_exact(lower).unwrap();
     let upper_revision = stream.mark_light_dirty_exact(upper).unwrap();
-    let generation = stream.lighting.block_generations[&lower];
+    let generation = stream.lighting.sections.block_generation(lower).unwrap();
     assert!(!stream.light_dispatch_ready(lower));
 
     let unrelated = SubChunkKey::new(0, 2, 4, 0);
@@ -80,7 +80,10 @@ fn late_destination_light_dependencies_precede_stationary_view_backlog() {
         lower_revision
     );
     assert!(!stream.lighting.jobs.in_flight.contains_key(&unrelated));
-    assert_eq!(stream.lighting.block_generations[&lower], generation);
+    assert_eq!(
+        stream.lighting.sections.block_generation(lower).unwrap(),
+        generation
+    );
     assert_eq!(
         stream.lighting.jobs.pending[&unrelated].revision,
         unrelated_revision

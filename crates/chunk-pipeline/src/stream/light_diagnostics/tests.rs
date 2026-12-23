@@ -60,16 +60,10 @@ fn lighting_report_distinguishes_stored_darkness_and_current_solve() {
     assert!(
         report.contains("stored_block_sky=Some((0, 0)) solved_block_sky=None solve_current=false")
     );
-    stream.lighting.block_generations.insert(key, 1);
-    stream.lighting.ownership.insert(
+    stream.lighting.sections.set_block_generation(key, 1);
+    stream.lighting.sections.record_solve(
         key,
-        LightOwnership {
-            block_generation: 1,
-            light_revision: 0,
-        },
-    );
-    stream.lighting.direct_sky.insert(
-        key,
+        1,
         StoredDirectSky {
             light_revision: 0,
             mask: Arc::new(DirectSkyMask::Uniform(false)),

@@ -178,8 +178,8 @@ impl LegacySnapshot {
                 .filter_map(|key| {
                     stream
                         .lighting
-                        .direct_sky
-                        .get(&key)
+                        .sections
+                        .direct_sky(key)
                         .cloned()
                         .map(|value| (key, value))
                 })
@@ -429,7 +429,7 @@ fn edits_while_jobs_wait_preserve_inputs_and_requeue_stale_completions() {
     let light_revision = stream.mark_light_dirty_exact(key).unwrap();
     let identity = LightJobIdentity {
         revision: light_revision,
-        block_generation: stream.lighting.block_generations[&key],
+        block_generation: stream.lighting.sections.block_generation(key).unwrap(),
         previous_light_generation: stream
             .lighting
             .store
@@ -685,7 +685,7 @@ impl NeighbourLight {
                 words[index / 64] &= !(1 << (index % 64));
             }
             stream.lighting.store.insert_resident(key, light);
-            stream.lighting.direct_sky.insert(
+            stream.lighting.sections.set_direct_sky(
                 key,
                 StoredDirectSky {
                     light_revision: revision,
@@ -694,7 +694,7 @@ impl NeighbourLight {
             );
         }
         if matches!(self, Self::Outdated) {
-            *stream.lighting.block_generations.get_mut(&key).unwrap() += 1;
+            stream.lighting.sections.bump_block_generation(key);
         }
         assert_eq!(
             stream.light_is_current(key),

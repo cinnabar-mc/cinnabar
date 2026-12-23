@@ -201,23 +201,17 @@ pub(super) fn install_current_light(
     let light_revision = block_generation.wrapping_add(10_000);
     stream
         .lighting
-        .block_generations
-        .insert(key, block_generation);
+        .sections
+        .set_block_generation(key, block_generation);
     let light = SubChunkLight::uniform(block, sky, light_revision).unwrap();
     if resident_blocks {
         stream.lighting.store.insert_resident(key, light);
     } else {
         stream.lighting.store.insert_known_air(key, light);
     }
-    stream.lighting.ownership.insert(
+    stream.lighting.sections.record_solve(
         key,
-        LightOwnership {
-            block_generation,
-            light_revision,
-        },
-    );
-    stream.lighting.direct_sky.insert(
-        key,
+        block_generation,
         StoredDirectSky {
             light_revision,
             mask: Arc::new(DirectSkyMask::Uniform(direct)),
@@ -238,7 +232,7 @@ fn synthetic_light_completion(
     let revision = stream.mark_light_dirty_exact(key).unwrap();
     let identity = LightJobIdentity {
         revision,
-        block_generation: stream.lighting.block_generations[&key],
+        block_generation: stream.lighting.sections.block_generation(key).unwrap(),
         previous_light_generation: stream
             .lighting
             .store

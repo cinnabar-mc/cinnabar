@@ -60,19 +60,13 @@ impl DispatchFixture {
                 .commit_sub_chunk(key, section.clone())
                 .unwrap();
             stream.residency.resident.insert(key);
-            stream.lighting.block_generations.insert(key, 1);
+            stream.lighting.sections.set_block_generation(key, 1);
             let mut light = SubChunkLight::uniform(0, 15, 1).unwrap();
             light.set(LightChannel::Block, 8, 8, 8, 7).unwrap();
             stream.lighting.store.insert_resident(key, light);
-            stream.lighting.ownership.insert(
+            stream.lighting.sections.record_solve(
                 key,
-                LightOwnership {
-                    block_generation: 1,
-                    light_revision: 1,
-                },
-            );
-            stream.lighting.direct_sky.insert(
-                key,
+                1,
                 StoredDirectSky {
                     light_revision: 1,
                     mask: Arc::new(DirectSkyMask::Uniform(true)),

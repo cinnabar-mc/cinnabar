@@ -67,14 +67,14 @@ impl WorldStream {
                 .revisions
                 .dirty(key)
                 .map(|dirty| dirty.revision),
-            self.lighting.block_generations.get(&key),
+            self.lighting.sections.block_generation(key),
             self.lighting
                 .store
                 .light(key)
                 .map(|light| light.generation()),
             self.lighting
-                .direct_sky
-                .get(&key)
+                .sections
+                .direct_sky(key)
                 .map(|direct| direct.light_revision),
             self.residency.resident.contains(&key),
             self.lighting.jobs.pending.contains_key(&key),

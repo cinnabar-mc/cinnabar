@@ -1,4 +1,5 @@
 use super::super::*;
+use super::waiters::SourceWaiters;
 
 impl WorldStream {
     /// Keeps nearby pending work's priority while executing its highest light dependency.
@@ -83,16 +84,14 @@ impl WorldStream {
         }
 
         let view = self.scheduler_view(camera_position);
-        let wakeups = &self.lighting.priority_wakeups;
         let mut local_ingress = false;
-        let probe_near = self.lighting.jobs.ingress(
-            view,
-            self.budget.poll_deadline,
-            |key, revision, pending| {
-                local_ingress |= scheduler::light_column_is_near(view, key);
-                (0, pending.urgent || wakeups.get(&key) == Some(&revision))
-            },
-        );
+        let probe_near =
+            self.lighting
+                .jobs
+                .ingress(view, self.budget.poll_deadline, |key, _, pending| {
+                    local_ingress |= scheduler::light_column_is_near(view, key);
+                    (0, pending.urgent || pending.woken)
+                });
 
         let mut near = self.transfer_light_candidates();
         if probe_near || local_ingress {
@@ -192,9 +191,11 @@ impl WorldStream {
             }
             if !self.light_dispatch_ready(key) {
                 if let Some(above) = offset_sub_chunk_key(key, [0, 1, 0]) {
-                    self.lighting.waiters.entry(above).or_default().insert(key);
+                    self.lighting.waiters.await_input(above, key);
                 }
-                self.lighting.priority_wakeups.remove(&key);
+                if let Some(pending) = self.lighting.jobs.pending.get_mut(&key) {
+                    pending.woken = false;
+                }
                 continue;
             }
             if let Some(neighbour) = key
@@ -206,17 +207,13 @@ impl WorldStream {
                 })
             {
                 // Completion releases this exclusion even when the shared face is unchanged.
-                self.lighting
-                    .exclusion_waiters
-                    .entry(neighbour)
-                    .or_default()
-                    .insert(key);
+                self.lighting.waiters.await_exclusion(neighbour, key);
                 if queued {
                     self.lighting.jobs.lanes[0].deferred.push(candidate);
                 }
                 continue;
             }
-            let Some(block_generation) = self.lighting.block_generations.get(&key).copied() else {
+            let Some(block_generation) = self.lighting.sections.block_generation(key) else {
                 if queued {
                     self.lighting.jobs.lanes[0].deferred.push(candidate);
                 }
@@ -224,7 +221,6 @@ impl WorldStream {
             };
             let Some(bounds) = light_bounds(key) else {
                 self.lighting.jobs.pending.remove(&key);
-                self.lighting.priority_wakeups.remove(&key);
                 continue;
             };
 
@@ -260,14 +256,12 @@ impl WorldStream {
                 {
                     break;
                 }
-                let Some(next_block_generation) =
-                    self.lighting.block_generations.get(&next).copied()
+                let Some(next_block_generation) = self.lighting.sections.block_generation(next)
                 else {
                     break;
                 };
                 let Some(next_bounds) = light_bounds(next) else {
                     self.lighting.jobs.pending.remove(&next);
-                    self.lighting.priority_wakeups.remove(&next);
                     break;
                 };
                 batch_keys.insert(next);
@@ -296,9 +290,7 @@ impl WorldStream {
                 })
                 .collect::<Vec<_>>();
             for member in &batch_keys {
-                self.lighting
-                    .last_dispatched_batch
-                    .insert(*member, batch_id);
+                self.lighting.sections.note_dispatched(*member, batch_id);
             }
             selected.extend(batch_keys);
             self.lighting
@@ -357,10 +349,10 @@ impl WorldStream {
         context: &LightBatchContext<'_>,
         batch_id: u64,
     ) -> PreparedLightJob {
-        if !self.lighting.ownership.contains_key(&key) {
+        if self.lighting.sections.ownership(key).is_none() {
             debug_assert!(self.lighting.store.light(key).is_some());
         }
-        self.lighting.remove_waiter_target(key);
+        self.lighting.waiters.remove_target(key);
         let blocks = self.light_block_snapshot_with_top(key, context.top_sub_chunk_y);
         self.register_untrusted_light_waiters(key, context.retained, context.top_sub_chunk_y);
         let prior = self.light_prior_snapshot(key);
@@ -369,8 +361,8 @@ impl WorldStream {
         // this key whole.
         let changed = self
             .lighting
-            .changed_cells
-            .remove(&key)
+            .sections
+            .take_changed_cells(key)
             .filter(|_| {
                 key.mesh_dependents()
                     .filter(|neighbour| *neighbour != key)
@@ -395,7 +387,6 @@ impl WorldStream {
             urgent: pending.urgent,
         };
         self.lighting.jobs.remove_pending(&key);
-        self.lighting.priority_wakeups.remove(&key);
         self.lighting.jobs.in_flight.insert(key, identity);
         PreparedLightJob {
             key,
@@ -424,7 +415,7 @@ impl WorldStream {
         self.take_prepared_light_job(
             key,
             self.lighting.jobs.pending[&key],
-            self.lighting.block_generations[&key],
+            self.lighting.sections.block_generation(key).unwrap(),
             light_bounds(key).unwrap(),
             &context,
             self.lighting.next_batch_id,
@@ -450,11 +441,7 @@ impl WorldStream {
             .lighting
             .revisions
             .is_current(completion.key, completion.identity.revision)
-            && self
-                .lighting
-                .block_generations
-                .get(&completion.key)
-                .copied()
+            && self.lighting.sections.block_generation(completion.key)
                 == Some(completion.identity.block_generation)
             && self.residency.resident.contains(&completion.key)
             && self
@@ -481,14 +468,7 @@ impl WorldStream {
                         }
                     }
                 };
-                self.lighting.failures.insert(
-                    completion.key,
-                    LightFailure {
-                        revision: completion.identity.revision,
-                        block_generation: completion.identity.block_generation,
-                        error,
-                    },
-                );
+                self.lighting.failed_section = Some(completion.key);
                 self.lighting.fatal_failure = true;
                 self.fatal_error = Some(fatal);
                 self.lighting.clear_after_fatal();
@@ -508,7 +488,7 @@ impl WorldStream {
         let monotonic_faces = if equal_prior.as_ref().is_some_and(|prior| {
             prior.matches(
                 self.lighting.store.light(completion.key),
-                self.lighting.direct_sky.get(&completion.key),
+                self.lighting.sections.direct_sky(completion.key),
             )
         }) {
             [true; 6]
@@ -530,8 +510,8 @@ impl WorldStream {
             };
             let Some(current_direct) = self
                 .lighting
-                .direct_sky
-                .get(&completion.key)
+                .sections
+                .direct_sky(completion.key)
                 .filter(|direct| direct.light_revision == light_revision)
                 .cloned()
             else {
@@ -542,7 +522,7 @@ impl WorldStream {
                 );
                 return;
             };
-            self.lighting.ownership.insert(
+            self.lighting.sections.renew_ownership(
                 completion.key,
                 LightOwnership {
                     block_generation: completion.identity.block_generation,
@@ -578,16 +558,11 @@ impl WorldStream {
                 light_revision,
                 mask: direct_sky,
             };
-            self.lighting.ownership.insert(
+            self.lighting.sections.record_solve(
                 completion.key,
-                LightOwnership {
-                    block_generation: completion.identity.block_generation,
-                    light_revision,
-                },
+                completion.identity.block_generation,
+                new_direct.clone(),
             );
-            self.lighting
-                .direct_sky
-                .insert(completion.key, new_direct.clone());
             self.lighting
                 .revisions
                 .clear_if_current(completion.key, completion.identity.revision);
@@ -621,16 +596,11 @@ impl WorldStream {
             );
             return;
         }
-        self.lighting.ownership.insert(
+        self.lighting.sections.record_solve(
             completion.key,
-            LightOwnership {
-                block_generation: completion.identity.block_generation,
-                light_revision: completion.identity.revision,
-            },
+            completion.identity.block_generation,
+            new_direct.clone(),
         );
-        self.lighting
-            .direct_sky
-            .insert(completion.key, new_direct.clone());
         self.lighting
             .revisions
             .clear_if_current(completion.key, completion.identity.revision);
@@ -681,7 +651,10 @@ impl WorldStream {
         urgent: bool,
         monotonic_faces: [bool; 6],
     ) {
-        let mut invalidated = self.lighting.waiters.remove(&key).unwrap_or_default();
+        let SourceWaiters {
+            inputs: mut invalidated,
+            exclusions: mut requeue,
+        } = self.lighting.waiters.take(key);
         let completed_uniform_direct_sky = self
             .lighting
             .store
@@ -694,7 +667,7 @@ impl WorldStream {
             if let Some(neighbour) = offset_sub_chunk_key(key, offset) {
                 let neighbour_in_flight = self.lighting.jobs.in_flight.contains_key(&neighbour);
                 let neighbour_in_same_batch =
-                    self.lighting.last_dispatched_batch.get(&neighbour) == Some(&batch_id);
+                    self.lighting.sections.last_batch(neighbour) == Some(batch_id);
                 if !neighbour_in_flight && self.lighting.jobs.pending.contains_key(&neighbour) {
                     // A deferred neighbour needs the same readiness wake as an explicit waiter.
                     invalidated.insert(neighbour);
@@ -708,8 +681,8 @@ impl WorldStream {
                     && self.light_is_current(neighbour)
                     && self.lighting.store.light(neighbour).is_some_and(|light| {
                         self.lighting
-                            .direct_sky
-                            .get(&neighbour)
+                            .sections
+                            .direct_sky(neighbour)
                             .is_some_and(|direct| {
                                 is_uniform_direct_sky(light, direct.mask.as_ref())
                             })
@@ -720,11 +693,6 @@ impl WorldStream {
                 invalidated.insert(neighbour);
             }
         }
-        let mut requeue = self
-            .lighting
-            .exclusion_waiters
-            .remove(&key)
-            .unwrap_or_default();
         requeue.extend(invalidated.iter().copied());
         for neighbour in requeue {
             if self.current_known_target_dominates_source_face(key, neighbour, monotonic_faces) {
@@ -733,22 +701,24 @@ impl WorldStream {
             if let Some(pending) = self.lighting.jobs.pending.get_mut(&neighbour) {
                 let revision = pending.revision;
                 let effective_urgent = urgent || pending.urgent;
-                if invalidated.contains(&neighbour) {
-                    self.lighting.changed_cells.remove(&neighbour);
-                }
+                pending.woken = true;
                 if effective_urgent {
                     pending.urgent = true;
+                }
+                if invalidated.contains(&neighbour) {
+                    self.lighting.sections.take_changed_cells(neighbour);
                 }
                 self.lighting
                     .jobs
                     .rescan(neighbour, revision, effective_urgent);
-                self.lighting.priority_wakeups.insert(neighbour, revision);
                 continue;
             }
             if invalidated.contains(&neighbour)
-                && let Some(revision) = self.mark_light_dirty_exact_with_priority(neighbour, urgent)
+                && self
+                    .mark_light_dirty_exact_with_priority(neighbour, urgent)
+                    .is_some()
             {
-                self.lighting.priority_wakeups.insert(neighbour, revision);
+                self.lighting.wake_pending(neighbour);
             }
         }
         // Geometry dispatch checks each notified key after all accepted light invalidations.
@@ -779,8 +749,8 @@ impl WorldStream {
         self.light_is_current(above)
             && self.lighting.store.light(above).is_some_and(|light| {
                 self.lighting
-                    .direct_sky
-                    .get(&above)
+                    .sections
+                    .direct_sky(above)
                     .is_some_and(|direct| is_uniform_direct_sky(light, direct.mask.as_ref()))
             })
     }

@@ -149,11 +149,11 @@ fn publish_biome_mesh(stream: &mut WorldStream, key: SubChunkKey) -> PackedBiome
 fn biome_only_resends_preserve_solved_light() {
     for block in [Some(2), None] {
         let (mut stream, key) = settled_biome_column(block);
-        let generations = stream.lighting.block_generations.clone();
+        let generations = stream.lighting.sections.block_generations();
         let next_generation = stream.lighting.next_block_generation;
         let light = Arc::clone(stream.lighting.store.light(key).unwrap());
-        let direct = Arc::clone(&stream.lighting.direct_sky[&key].mask);
-        let ownership = stream.lighting.ownership[&key];
+        let direct = Arc::clone(&stream.lighting.sections.sky(key).mask);
+        let ownership = stream.lighting.sections.ownership(key).unwrap();
         let blocks = stream.authority.terrain().sub_chunk(key);
         let dispatched = stream.stats.publication_stages.light_jobs_dispatched;
 
@@ -168,16 +168,20 @@ fn biome_only_resends_preserve_solved_light() {
             assert!(after.is_none());
         }
         assert_eq!(
-            stream.lighting.block_generations, generations,
+            stream.lighting.sections.block_generations(),
+            generations,
             "block={block:?}"
         );
         assert_eq!(stream.lighting.next_block_generation, next_generation);
-        assert_eq!(stream.lighting.ownership[&key], ownership);
+        assert_eq!(stream.lighting.sections.ownership(key).unwrap(), ownership);
         assert!(Arc::ptr_eq(
             stream.lighting.store.light(key).unwrap(),
             &light
         ));
-        assert!(Arc::ptr_eq(&stream.lighting.direct_sky[&key].mask, &direct));
+        assert!(Arc::ptr_eq(
+            &stream.lighting.sections.sky(key).mask,
+            &direct
+        ));
         assert!(
             stream
                 .residency
@@ -201,7 +205,7 @@ fn biome_only_resends_preserve_solved_light() {
 fn emitter_and_filter_changes_in_a_biome_resend_still_relight() {
     for (before, after) in [(2, 1), (1, 2), (2, 3), (3, 2)] {
         let (mut stream, key) = settled_biome_column(Some(before));
-        let generation = stream.lighting.block_generations[&key];
+        let generation = stream.lighting.sections.block_generation(key).unwrap();
         stream
             .submit(2, inline_biome_event(Some(after), 9))
             .unwrap();
@@ -216,7 +220,7 @@ fn emitter_and_filter_changes_in_a_biome_resend_still_relight() {
                 .runtime_id(0, 8, 8, 8),
             Some(after)
         );
-        assert!(stream.lighting.block_generations[&key] > generation);
+        assert!(stream.lighting.sections.block_generation(key).unwrap() > generation);
         assert!(stream.lighting.jobs.pending.contains_key(&key));
         assert!(!stream.light_is_current(key));
     }
@@ -252,11 +256,11 @@ fn new_residency_initializes_light_even_when_only_biomes_changed_in_the_store() 
             vanilla_dimension_range(0).unwrap().sub_chunk_count
         );
         assert!(
-            stream
-                .residency
-                .resident
-                .iter()
-                .all(|key| stream.lighting.block_generations.contains_key(key))
+            stream.residency.resident.iter().all(|key| stream
+                .lighting
+                .sections
+                .block_generation(*key)
+                .is_some())
         );
         assert!(stream.lighting.jobs.pending.contains_key(&key));
         assert!(!stream.light_is_current(key));
@@ -269,7 +273,7 @@ fn new_residency_overrides_a_worker_light_neutral_summary() {
     let (mut stream, key) = settled_biome_column(Some(2));
     stream.set_custom_block_ids(4..5);
     stream.residency.resident.remove(&key);
-    let generation = stream.lighting.block_generations[&key];
+    let generation = stream.lighting.sections.block_generation(key).unwrap();
     let prepared = prepare_biome_column(&stream, Some(4), 9);
     let PreparedWorldEvent::InlineLevelChunk { light_neutral, .. } = &prepared else {
         unreachable!();
@@ -279,7 +283,7 @@ fn new_residency_overrides_a_worker_light_neutral_summary() {
     stream.apply_prepared(prepared);
 
     assert!(stream.residency.resident.contains(&key));
-    assert!(stream.lighting.block_generations[&key] > generation);
+    assert!(stream.lighting.sections.block_generation(key).unwrap() > generation);
     assert!(stream.lighting.jobs.pending.contains_key(&key));
     assert!(!stream.light_is_current(key));
 }
@@ -302,7 +306,7 @@ fn intervening_emitter_mutations_invalidate_prepared_biome_resend_proofs() {
             .update_block(key, BlockUpdate::new(8, 8, 8, 0, 1), 0)
             .unwrap();
         install_current_light(&mut stream, key, 15, 15, true);
-        let generation = stream.lighting.block_generations[&key];
+        let generation = stream.lighting.sections.block_generation(key).unwrap();
 
         stream.apply_prepared(prepared);
 
@@ -315,7 +319,7 @@ fn intervening_emitter_mutations_invalidate_prepared_biome_resend_proofs() {
                 .runtime_id(0, 8, 8, 8),
             Some(replacement)
         );
-        assert!(stream.lighting.block_generations[&key] > generation);
+        assert!(stream.lighting.sections.block_generation(key).unwrap() > generation);
         assert!(stream.lighting.jobs.pending.contains_key(&key));
         assert!(!stream.light_is_current(key));
         super::super::light_scheduler::settle_light(&mut stream, [8.0; 3]);
@@ -334,13 +338,13 @@ fn intervening_emitter_mutations_invalidate_prepared_biome_resend_proofs() {
 #[test]
 fn removing_stored_blocks_in_a_biome_resend_still_relights_air() {
     let (mut stream, key) = settled_biome_column(Some(1));
-    let generation = stream.lighting.block_generations[&key];
+    let generation = stream.lighting.sections.block_generation(key).unwrap();
     stream.submit(2, inline_biome_event(None, 9)).unwrap();
     complete_pending_decode_jobs(&mut stream);
 
     assert!(stream.authority.terrain().sub_chunk(key).is_none());
     assert!(stream.residency.known_air.contains(&key));
-    assert!(stream.lighting.block_generations[&key] > generation);
+    assert!(stream.lighting.sections.block_generation(key).unwrap() > generation);
     assert!(stream.lighting.jobs.pending.contains_key(&key));
 }
 
@@ -393,7 +397,7 @@ fn known_air_biome_resend_remeshes_diagonal_tint_halo_without_relighting() {
     install_current_light(&mut stream, geometry, 0, 15, true);
     stream.mark_dirty_exact(geometry, Instant::now());
     let before = publish_biome_mesh(&mut stream, geometry);
-    let generations = stream.lighting.block_generations.clone();
+    let generations = stream.lighting.sections.block_generations();
     let light = Arc::clone(stream.lighting.store.light(geometry).unwrap());
     let tints = stream.resolved_biome_tints_snapshot();
     assert_eq!(
@@ -407,7 +411,7 @@ fn known_air_biome_resend_remeshes_diagonal_tint_halo_without_relighting() {
 
     assert_eq!(after.tint_index_at([-1, 8, -1]), Some(tints.dense_index(9)));
     assert_eq!(after.tint_index(8, 8, 8), Some(tints.dense_index(7)));
-    assert_eq!(stream.lighting.block_generations, generations);
+    assert_eq!(stream.lighting.sections.block_generations(), generations);
     assert!(Arc::ptr_eq(
         stream.lighting.store.light(geometry).unwrap(),
         &light

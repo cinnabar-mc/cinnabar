@@ -217,3 +217,39 @@ fn local_death_holds_input_behind_older_controls_and_rearms_after_ready() {
     lifecycle.synchronize_session(Some(8));
     assert!(!lifecycle.input_held());
 }
+
+/// Each phase replaces the last: a death before the completion is sent cancels it, and only the
+/// next ready control owes one, for its own actor.
+#[test]
+fn a_death_before_completion_replaces_the_phase_and_its_owed_actor() {
+    let mut lifecycle = RespawnLifecycle::default();
+    let mut movement = MovementTicker::default();
+    let mut physics = LocalPhysicsController::default();
+    let ready = |sequence| control(sequence, 1, [0.0; 3]);
+    let death = CommittedControlEvent::LocalDeath { sequence: 2 };
+    for (event, actor, phase) in [
+        (ready(1), 42, RespawnPhase::Completing { actor: 42 }),
+        (death, 42, RespawnPhase::Searching),
+        (ready(3), 56, RespawnPhase::Completing { actor: 56 }),
+    ] {
+        lifecycle.consume_nonspatial_phase(7, &event, actor, &mut movement, &mut physics, None);
+        assert_eq!(lifecycle.phase, phase);
+        assert_eq!(
+            lifecycle.awaiting_respawn(),
+            phase == RespawnPhase::Searching
+        );
+        assert!(lifecycle.input_held());
+    }
+    let mut packets = Vec::new();
+    for _ in 0..2 {
+        lifecycle
+            .queue_completion::<Packet>(|packet| {
+                packets.push(packet);
+                Ok(())
+            })
+            .unwrap();
+    }
+    assert_eq!(packets, [protocol::respawn_ready_packet(56)]);
+    assert_eq!(lifecycle.phase, RespawnPhase::Settled);
+    assert!(!lifecycle.input_held());
+}

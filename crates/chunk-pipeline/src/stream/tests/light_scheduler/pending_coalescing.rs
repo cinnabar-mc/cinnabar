@@ -7,11 +7,11 @@ fn queued_light_changes_preserve_one_revision_age_and_ingress_entry() {
     install_current_light(&mut stream, key, 0, 0, false);
     stream.mark_light_changed_sources([key]);
     let pending = stream.lighting.jobs.pending[&key];
-    let generation = stream.lighting.block_generations[&key];
+    let generation = stream.lighting.sections.block_generation(key).unwrap();
     for _ in 0..32 {
         stream.mark_light_changed_sources([key]);
     }
-    assert!(stream.lighting.block_generations[&key] > generation);
+    assert!(stream.lighting.sections.block_generation(key).unwrap() > generation);
     assert_eq!(
         stream.lighting.jobs.pending[&key].revision,
         pending.revision
@@ -35,13 +35,8 @@ fn queued_light_urgency_promotes_once_and_retains_dependency_wakeups() {
     install_current_light(&mut stream, key, 0, 0, false);
     let revision = stream.mark_light_dirty_exact(key).unwrap();
     let queued_at = stream.lighting.jobs.pending[&key].queued_at;
-    stream
-        .lighting
-        .waiters
-        .entry(dependency)
-        .or_default()
-        .insert(key);
-    stream.lighting.priority_wakeups.insert(key, revision);
+    stream.lighting.waiters.await_input(dependency, key);
+    stream.lighting.wake_pending(key);
     for urgent in [false, true, true, false, true] {
         assert_eq!(
             stream.mark_light_dirty_exact_with_priority(key, urgent),
@@ -51,8 +46,8 @@ fn queued_light_urgency_promotes_once_and_retains_dependency_wakeups() {
     assert!(stream.lighting.jobs.pending[&key].urgent);
     assert_eq!(stream.lighting.jobs.pending[&key].queued_at, queued_at);
     assert_eq!(stream.lighting.jobs.scan.len(), 2);
-    assert_eq!(stream.lighting.priority_wakeups.get(&key), Some(&revision));
-    assert!(stream.lighting.waiters[&dependency].contains(&key));
+    assert!(stream.lighting.jobs.pending[&key].woken);
+    assert!(stream.lighting.waiters.inputs()[&dependency].contains(&key));
 }
 
 #[test]
@@ -128,25 +123,20 @@ fn a_neighbour_relight_drops_pending_changed_cells_across_its_changed_face() {
             Some(&[cell]),
         );
     }
-    assert!(stream.lighting.changed_cells.contains_key(&west));
-    assert!(stream.lighting.changed_cells.contains_key(&east));
-    stream
-        .lighting
-        .exclusion_waiters
-        .entry(west)
-        .or_default()
-        .insert(east);
+    assert!(stream.lighting.sections.changed_cells(west).is_some());
+    assert!(stream.lighting.sections.changed_cells(east).is_some());
+    stream.lighting.waiters.await_exclusion(west, east);
     let mut changed_faces = [false; 6];
     changed_faces[LIGHT_NEIGHBOUR_OFFSETS
         .iter()
         .position(|&offset| offset_sub_chunk_key(west, offset) == Some(east))
         .unwrap()] = true;
-    let direct_sky = stream.lighting.direct_sky[&west].clone();
+    let direct_sky = stream.lighting.sections.sky(west).clone();
 
     stream.finish_accepted_light_completion(west, 1, &direct_sky, changed_faces, true);
 
     assert!(stream.lighting.jobs.pending.contains_key(&east));
-    assert!(!stream.lighting.changed_cells.contains_key(&east));
+    assert!(stream.lighting.sections.changed_cells(east).is_none());
 }
 
 /// Scheduling exclusions preserve an interior edit until every unchanged blocker finishes.
@@ -186,7 +176,10 @@ fn unchanged_exclusion_completions_preserve_incremental_light_input() {
         .unwrap();
         assert!(stream.commit_block_mutations(vec![mutation]));
         let pending = stream.lighting.jobs.pending[&target];
-        assert_eq!(stream.lighting.changed_cells[&target], [cell]);
+        assert_eq!(
+            stream.lighting.sections.changed_cells(target).unwrap(),
+            [cell]
+        );
 
         while !completions.is_empty() {
             // The worker has finished, but its identity still excludes the edited target.
@@ -197,7 +190,8 @@ fn unchanged_exclusion_completions_preserve_incremental_light_input() {
             assert!(
                 stream
                     .lighting
-                    .exclusion_waiters
+                    .waiters
+                    .exclusions()
                     .values()
                     .any(|waiters| waiters.contains(&target))
             );
@@ -220,11 +214,7 @@ fn unchanged_exclusion_completions_preserve_incremental_light_input() {
                 pending.queued_at
             );
             assert_eq!(
-                stream
-                    .lighting
-                    .changed_cells
-                    .get(&target)
-                    .map(Vec::as_slice),
+                stream.lighting.sections.changed_cells(target),
                 Some(&[cell][..])
             );
         }
@@ -236,8 +226,8 @@ fn unchanged_exclusion_completions_preserve_incremental_light_input() {
             solved.replacement.get(LightChannel::Block, 8, 8, 8),
             Some(15)
         );
-        assert!(stream.lighting.waiters.is_empty());
-        assert!(stream.lighting.exclusion_waiters.is_empty());
+        assert!(stream.lighting.waiters.inputs().is_empty());
+        assert!(stream.lighting.waiters.exclusions().is_empty());
     }
 }
 
@@ -253,20 +243,19 @@ fn untrusted_waiter_takes_precedence_over_an_unchanged_exclusion_wake() {
         false,
         [false; 6],
     );
-    for waiters in [
-        &mut stream.lighting.waiters,
-        &mut stream.lighting.exclusion_waiters,
-    ] {
-        waiters.entry(source).or_default().insert(target);
-    }
-    assert_eq!(stream.lighting.changed_cells[&target], [cell]);
+    stream.lighting.waiters.await_input(source, target);
+    stream.lighting.waiters.await_exclusion(source, target);
+    assert_eq!(
+        stream.lighting.sections.changed_cells(target).unwrap(),
+        [cell]
+    );
 
     stream.accept_light_completion(completion);
 
     assert_eq!(stream.stats.noop_light_jobs, 1);
     assert!(stream.take_pending_light_job(target).changed.is_none());
-    assert!(stream.lighting.waiters.is_empty());
-    assert!(stream.lighting.exclusion_waiters.is_empty());
+    assert!(stream.lighting.waiters.inputs().is_empty());
+    assert!(stream.lighting.waiters.exclusions().is_empty());
 }
 
 /// Stale completions cannot certify an exclusion's boundary or bypass input validation.
@@ -283,14 +272,17 @@ fn stale_exclusion_completion_keeps_the_seed_until_untrusted_input_validation() 
     );
     let pending = stream.lighting.jobs.pending[&target];
     assert_eq!(stream.dispatch_light_jobs([24.0, 8.0, 8.0], 1), 0);
-    assert!(stream.lighting.exclusion_waiters[&source].contains(&target));
+    assert!(stream.lighting.waiters.exclusions()[&source].contains(&target));
     stream.mark_light_dirty_exact(source).unwrap();
 
     stream.accept_light_completion(completion);
 
     assert_eq!(stream.stats.stale_light_jobs, 1);
     assert_eq!(stream.stats.noop_light_jobs, 0);
-    assert_eq!(stream.lighting.changed_cells[&target], [cell]);
+    assert_eq!(
+        stream.lighting.sections.changed_cells(target).unwrap(),
+        [cell]
+    );
     assert_eq!(
         stream.lighting.jobs.pending[&target].revision,
         pending.revision
@@ -299,9 +291,9 @@ fn stale_exclusion_completion_keeps_the_seed_until_untrusted_input_validation() 
         stream.lighting.jobs.pending[&target].queued_at,
         pending.queued_at
     );
-    assert!(stream.lighting.exclusion_waiters[&source].contains(&target));
+    assert!(stream.lighting.waiters.exclusions()[&source].contains(&target));
     assert!(stream.take_pending_light_job(target).changed.is_none());
-    assert!(stream.lighting.exclusion_waiters.is_empty());
+    assert!(stream.lighting.waiters.exclusions().is_empty());
 }
 
 /// Per-key removal, fatal shutdown and complete retirement release scheduling edges.
@@ -309,12 +301,7 @@ fn stale_exclusion_completion_keeps_the_seed_until_untrusted_input_validation() 
 fn exclusion_waiters_follow_lighting_lifecycle_cleanup() {
     for retirement in 0..4 {
         let (mut stream, source, target, _) = seeded_adjacent_light();
-        stream
-            .lighting
-            .exclusion_waiters
-            .entry(source)
-            .or_default()
-            .insert(target);
+        stream.lighting.waiters.await_exclusion(source, target);
         match retirement {
             0 => stream.lighting.remove_key(source),
             1 => stream.lighting.remove_key(target),
@@ -322,7 +309,7 @@ fn exclusion_waiters_follow_lighting_lifecycle_cleanup() {
             3 => stream.lighting.retire_all(),
             _ => unreachable!(),
         }
-        assert!(stream.lighting.exclusion_waiters.is_empty());
+        assert!(stream.lighting.waiters.exclusions().is_empty());
     }
 }
 

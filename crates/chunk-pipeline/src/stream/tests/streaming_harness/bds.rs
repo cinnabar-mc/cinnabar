@@ -112,7 +112,7 @@ fn bds_join_dense_columns_drain_with_a_stationary_camera() {
         harness.stream.mesh.mesh_jobs.pending.len(),
         harness.stream.lighting.jobs.lanes[0].ready.len(),
         harness.stream.lighting.jobs.lanes[0].deferred.len(),
-        harness.stream.lighting.waiters.len(),
+        harness.stream.lighting.waiters.inputs().len(),
         harness.stream.residency.loaded_columns.len(),
         harness.stream.publisher.required_columns.len()
     );

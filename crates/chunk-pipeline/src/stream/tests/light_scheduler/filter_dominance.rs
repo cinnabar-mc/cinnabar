@@ -117,7 +117,7 @@ fn install_source(
     let replacement_direct = DirectSkyMask::Uniform(direct);
     let monotonic_faces = stream.monotonic_light_faces(key, &replacement, &replacement_direct);
     stream.lighting.store.insert_known_air(key, replacement);
-    stream.lighting.direct_sky.get_mut(&key).unwrap().mask = Arc::new(replacement_direct);
+    stream.lighting.sections.direct_sky_mut(key).mask = Arc::new(replacement_direct);
     monotonic_faces
 }
 

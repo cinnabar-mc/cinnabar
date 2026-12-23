@@ -20,7 +20,7 @@ fn camera_move_reranks_far_dependency_notifications() {
     }
     stream.mesh.mesh_jobs.scan.clear();
     for key in [old_best, new_best] {
-        let direct = stream.lighting.direct_sky[&key].clone();
+        let direct = stream.lighting.sections.sky(key).clone();
         stream.finish_accepted_light_completion(key, 0, &direct, [false; 6], false);
     }
     let after = [(17.0 + 0.5) * side, side / 2.0, side / 2.0];
@@ -78,7 +78,7 @@ fn far_notifications_survive_camera_moves_before_refresh_finishes() {
     let pending = stream.mesh.mesh_jobs.pending[&new_best];
     for _ in 0..32 {
         for key in [old_best, new_best] {
-            let direct = stream.lighting.direct_sky[&key].clone();
+            let direct = stream.lighting.sections.sky(key).clone();
             stream.finish_accepted_light_completion(key, 0, &direct, [false; 6], false);
         }
     }
@@ -146,7 +146,7 @@ fn blocked_far_notifications_allow_geometry_during_camera_refresh() {
     stream.mark_light_dirty_exact(blocked).unwrap();
     let neighbour = SubChunkKey::new(1, blocked.x, 1, 0);
     install_current_light(&mut stream, neighbour, 0, 0, false);
-    let direct = stream.lighting.direct_sky[&neighbour].clone();
+    let direct = stream.lighting.sections.sky(neighbour).clone();
     stream.finish_accepted_light_completion(neighbour, 0, &direct, [false; 6], false);
     let camera = [40.0, 8.0, 8.0];
     let mut dispatched = false;
@@ -188,7 +188,7 @@ fn notified_mesh_retains_retry_history_until_queued_work_is_cleared() {
     queue_mesh(&mut stream, view, SubChunkKey::new(1, -64, 0, 0), true);
     stream.mark_light_dirty_exact(key).unwrap();
     for _ in 0..32 {
-        let direct = stream.lighting.direct_sky[&key].clone();
+        let direct = stream.lighting.sections.sky(key).clone();
         stream.finish_accepted_light_completion(key, 0, &direct, [false; 6], false);
     }
     let after = stream.scheduler_view([40.0, 8.0, 8.0]);
@@ -223,7 +223,7 @@ fn notified_mesh_retains_retry_history_until_queued_work_is_cleared() {
     assert!(stream.mesh.mesh_jobs.pending.is_empty());
     assert!(stream.mesh.mesh_jobs.lanes[RESIDENT_MESH_LANE].is_empty());
     assert!(stream.mesh.mesh_jobs.retries.pop().is_none());
-    let direct = stream.lighting.direct_sky[&key].clone();
+    let direct = stream.lighting.sections.sky(key).clone();
     stream.finish_accepted_light_completion(key, 0, &direct, [false; 6], false);
     assert_eq!(stream.dispatch_mesh_jobs(view.position, 1), 0);
 }
@@ -251,7 +251,7 @@ fn previous_generation_notifications_coalesce_and_make_progress() {
     stream.mark_light_dirty_exact(visible).unwrap();
     let neighbour = SubChunkKey::new(1, visible.x, 1, 0);
     install_current_light(&mut stream, neighbour, 0, 0, false);
-    let direct = stream.lighting.direct_sky[&neighbour].clone();
+    let direct = stream.lighting.sections.sky(neighbour).clone();
     stream.finish_accepted_light_completion(neighbour, 0, &direct, [false; 6], false);
     let after = stream.scheduler_view([40.0, 8.0, 8.0]);
     stream.mesh.mesh_jobs.refresh.refresh(
@@ -360,7 +360,7 @@ fn ready_notification_dispatches_before_unrelated_view_refresh() {
         stream.mark_light_dirty_exact(key).unwrap();
     }
     stream.mesh.mesh_jobs.scan.clear();
-    let direct = stream.lighting.direct_sky[&visible].clone();
+    let direct = stream.lighting.sections.sky(visible).clone();
     stream.finish_accepted_light_completion(visible, 0, &direct, [false; 6], false);
     let after = stream.scheduler_view([40.0, 8.0, 8.0]);
     stream.mesh.mesh_jobs.refresh.refresh(
@@ -440,7 +440,7 @@ fn notification_rerank_compares_both_views_before_ordinary_geometry() {
         queue_mesh(&mut stream, before, key, true);
         stream.mark_light_dirty_exact(key).unwrap();
     }
-    let direct = stream.lighting.direct_sky[&old_best].clone();
+    let direct = stream.lighting.sections.sky(old_best).clone();
     stream.finish_accepted_light_completion(old_best, 0, &direct, [false; 6], false);
     let middle = stream.scheduler_view([72.0, 8.0, 8.0]);
     stream.mesh.mesh_jobs.refresh.refresh(
@@ -449,7 +449,7 @@ fn notification_rerank_compares_both_views_before_ordinary_geometry() {
         Some(Instant::now()),
         |_, _| true,
     );
-    let direct = stream.lighting.direct_sky[&new_best].clone();
+    let direct = stream.lighting.sections.sky(new_best).clone();
     stream.finish_accepted_light_completion(new_best, 0, &direct, [false; 6], false);
     let after = stream.scheduler_view([488.0, 8.0, 8.0]);
     let ordinary = SubChunkKey::new(1, 22, 0, 0);
