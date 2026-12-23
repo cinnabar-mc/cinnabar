@@ -200,9 +200,9 @@ fn failed_column_evidence_has_a_cap_and_is_pruned_without_resident_terrain() {
     }
     assert_eq!(stream.light_diagnostics.columns.len(), MAX_RETAINED_COLUMNS);
     assert!(stream.light_diagnostics.column_evidence_truncated);
-    assert!(stream.resident.is_empty());
+    assert!(stream.residency.resident.is_empty());
     assert!(stream.requests.requested.is_empty());
-    stream.chunk_radius = Some(1);
+    stream.retention.chunk_radius = Some(1);
     stream.reevaluate_chunk_retention();
     assert!(stream.light_diagnostics.columns.len() < MAX_RETAINED_COLUMNS);
     assert!(

@@ -98,11 +98,11 @@ fn command_macro_space_types_arguments_in_native_settings() {
         menu_input_app_with(crate::menu::MenuClipboard::default(), presentation);
     {
         let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
-        menu.screen = MenuScreen::Settings;
-        menu.settings.section =
+        menu.nav.screen = MenuScreen::Settings;
+        menu.preferences.settings.section =
             client_ui::test_support::settings_section_index("keyboard_and_mouse_forced_index")
                 .unwrap();
-        menu.settings_input.actions = vec![MenuAction::SettingsMacroCommand(0)];
+        menu.preferences.settings_input.actions = vec![MenuAction::SettingsMacroCommand(0)];
         menu.activate(MenuAction::SettingsMacroCommand(0));
     }
     let view = app.world().resource::<MenuRuntime>().view();
@@ -143,7 +143,10 @@ fn command_macro_space_types_arguments_in_native_settings() {
     );
     assert_eq!(menu.field_text(MenuField::MacroCommand(0)), "time set day");
     assert_eq!(
-        menu.settings_options.macro_send_text(0).as_deref(),
+        menu.preferences
+            .settings_options
+            .macro_send_text(0)
+            .as_deref(),
         Some("/time set day")
     );
 }
@@ -151,8 +154,8 @@ fn command_macro_space_types_arguments_in_native_settings() {
 #[test]
 fn command_macro_invalid_draft_does_not_replace_the_saved_command() {
     let mut menu = MenuRuntime::new(true, 2, "Macros".into());
-    menu.screen = MenuScreen::Settings;
-    menu.settings.section =
+    menu.nav.screen = MenuScreen::Settings;
+    menu.preferences.settings.section =
         client_ui::test_support::settings_section_index("keyboard_and_mouse_forced_index").unwrap();
     menu.activate(MenuAction::SettingsMacroCommand(0));
     menu.edit_text(&"x".repeat(ui::MAX_CHAT_INPUT_BYTES));
@@ -167,7 +170,7 @@ fn command_macro_invalid_draft_does_not_replace_the_saved_command() {
         menu.field_text(MenuField::MacroCommand(0)).len(),
         ui::MAX_CHAT_INPUT_BYTES
     );
-    assert_eq!(menu.settings_options.macro_command(0), "");
+    assert_eq!(menu.preferences.settings_options.macro_command(0), "");
     let presentation = UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
     let (mut app, window) =
         menu_input_app_with(crate::menu::MenuClipboard::default(), presentation);
@@ -176,6 +179,7 @@ fn command_macro_invalid_draft_does_not_replace_the_saved_command() {
     assert_eq!(
         app.world()
             .resource::<MenuRuntime>()
+            .preferences
             .settings_options
             .macro_send_text(0)
             .unwrap()

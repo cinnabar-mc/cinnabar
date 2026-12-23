@@ -188,7 +188,7 @@ fn settings(world: &mut World) -> Settings {
             .map(|video| video.render_scale_percent),
         active_mods: world
             .get_resource::<MenuRuntime>()
-            .map_or(0, |menu| menu.mods.library.active.len()),
+            .map_or(0, |menu| menu.content.mods.library.active.len()),
         renderer: video.map_or_else(String::new, |video| {
             renderer(video, world.get_resource::<ShaderPackStatus>())
         }),
@@ -432,7 +432,10 @@ mod tests {
             .insert_resource(crate::app::RendererSelection {
                 adapters: vec![info.clone()],
                 chosen: info,
-                reason: "Renderer API: requested Auto".into(),
+                reason: "Renderer API: requested Auto; used as a last resort despite its driver \
+                         rule: Intel(R) UHD Graphics 620 (Dx12): Intel drivers older than \
+                         31.0.101.3430 are avoided; skipped Intel(R) UHD Graphics 620 (Vulkan)"
+                    .into(),
             })
             .insert_resource(crate::present_mode::DisplayRefresh(
                 render_model::DisplayTiming {
@@ -450,6 +453,9 @@ mod tests {
         let text = sample(app.world_mut()).text(None);
         for expected in [
             "- WARP | Dx12 | Cpu | driver 10.0.26100.1\n",
+            "; used as a last resort despite its driver rule: Intel(R) UHD Graphics 620 (Dx12): \
+             Intel drivers older than 31.0.101.3430 are avoided; \
+             skipped Intel(R) UHD Graphics 620 (Vulkan)\n",
             "Refresh rate: 144.00 Hz",
             "Present mode: Fifo",
             "Frame cap: 144 FPS\n",

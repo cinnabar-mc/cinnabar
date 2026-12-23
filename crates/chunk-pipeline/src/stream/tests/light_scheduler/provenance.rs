@@ -8,7 +8,7 @@ fn unchanged_packed_light_completion_advances_only_block_ownership() {
         .authority
         .update_block(key, BlockUpdate::new(8, 8, 8, 0, 1), 0)
         .unwrap();
-    stream.resident.insert(key);
+    stream.residency.resident.insert(key);
     stream.mark_changed(key, Instant::now());
     complete_one_light(&mut stream, [8.0; 3]);
     let original_light = Arc::clone(stream.lighting.store.light(key).unwrap());
@@ -20,12 +20,14 @@ fn unchanged_packed_light_completion_advances_only_block_ownership() {
     stream.mark_light_changed_sources([key]);
     let replacement_block_generation = stream.lighting.block_generations[&key];
     let pending_mesh_before = stream
+        .mesh
         .mesh_jobs
         .pending
         .iter()
         .map(|(key, pending)| (*key, (pending.revision, pending.since)))
         .collect::<BTreeSet<_>>();
     let mesh_revisions_before = stream
+        .mesh
         .revisions
         .entries
         .iter()
@@ -50,6 +52,7 @@ fn unchanged_packed_light_completion_advances_only_block_ownership() {
     );
     assert_eq!(
         stream
+            .mesh
             .mesh_jobs
             .pending
             .iter()
@@ -59,6 +62,7 @@ fn unchanged_packed_light_completion_advances_only_block_ownership() {
     );
     assert_eq!(
         stream
+            .mesh
             .revisions
             .entries
             .iter()
@@ -107,6 +111,7 @@ fn provenance_only_completion_preserves_sampled_mesh_identity() {
     let mesh_revision = stream.mark_dirty_exact(key, Instant::now());
     assert_eq!(stream.dispatch_mesh_jobs([0.0; 3], 1), 1);
     let mesh_completion = stream
+        .mesh
         .mesh_rx
         .recv_timeout(Duration::from_secs(2))
         .expect("mesh worker completion");
@@ -137,8 +142,11 @@ fn provenance_only_completion_preserves_sampled_mesh_identity() {
         stream.lighting.ownership[&key].light_revision,
         original_light_revision
     );
-    assert_eq!(stream.mesh_jobs.in_flight.get(&key), Some(&mesh_revision));
-    assert!(!stream.mesh_jobs.pending.contains_key(&key));
+    assert_eq!(
+        stream.mesh.mesh_jobs.in_flight.get(&key),
+        Some(&mesh_revision)
+    );
+    assert!(!stream.mesh.mesh_jobs.pending.contains_key(&key));
     assert!(
         stream
             .light_prior_snapshot(key)
@@ -210,6 +218,7 @@ fn stale_light_value_mesh_is_requeued_but_provenance_identity_is_ignored() {
     let revision = stream.mark_dirty_exact(center, Instant::now());
     assert_eq!(stream.dispatch_mesh_jobs([0.0; 3], 1), 1);
     let completion = stream
+        .mesh
         .mesh_rx
         .recv_timeout(Duration::from_secs(2))
         .expect("mesh worker completion");
@@ -219,12 +228,13 @@ fn stale_light_value_mesh_is_requeued_but_provenance_identity_is_ignored() {
 
     assert_eq!(stream.stats().stale_mesh_jobs, 1);
     assert!(stream.take_mesh_changes().is_empty());
-    assert!(!stream.mesh_jobs.in_flight.contains_key(&center));
-    assert_eq!(stream.mesh_jobs.pending[&center].revision, revision);
-    assert!(stream.revisions.is_current(center, revision));
+    assert!(!stream.mesh.mesh_jobs.in_flight.contains_key(&center));
+    assert_eq!(stream.mesh.mesh_jobs.pending[&center].revision, revision);
+    assert!(stream.mesh.revisions.is_current(center, revision));
 
     assert_eq!(stream.dispatch_mesh_jobs([0.0; 3], 1), 1);
     let completion = stream
+        .mesh
         .mesh_rx
         .recv_timeout(Duration::from_secs(2))
         .expect("provenance-only identity mesh completion");
@@ -233,7 +243,7 @@ fn stale_light_value_mesh_is_requeued_but_provenance_identity_is_ignored() {
     stream.accept_mesh_completion(completion);
     assert_eq!(stream.stats().stale_mesh_jobs, 1);
     assert_eq!(stream.take_mesh_changes().len(), 1);
-    assert!(!stream.mesh_jobs.pending.contains_key(&center));
+    assert!(!stream.mesh.mesh_jobs.pending.contains_key(&center));
 }
 
 #[test]
@@ -244,7 +254,7 @@ fn dispatch_snapshot_defers_palette_light_resolution_to_the_worker() {
         .authority
         .commit_sub_chunk(key, super::uniform_sub_chunk(1))
         .unwrap();
-    stream.resident.insert(key);
+    stream.residency.resident.insert(key);
     stream.mark_changed(key, Instant::now());
 
     let snapshot = stream.light_block_snapshot(key);

@@ -575,7 +575,10 @@ acceptance remain incomplete; see the [backend contract](crates/render/src/frame
   Recovery can retire blockers at the raw byte frontier or a session boundary.
   Retained updates also preserve ordering with later cached terrain on the same column.
   Terrain requests use a packet origin that fits their absolute positions and leave distant
-  columns queued for later packets.
+  columns queued for later packets. A packet carries at most 1,024 positions, because common
+  server software disconnects above that, and later columns wait for the next one. Refused or
+  unanswered heights share one retry per column. No retail side-by-side run has covered request
+  splitting or retry timing, so both remain unverified.
   Failed sends restore demand, and view retirement still cancels stale columns.
   Cached and inline SubChunk replies wait per column, so a missing body holds only its own
   column. Newer terrain for a height replaces an older reply still waiting there and publishes
@@ -1645,6 +1648,8 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   pack layer. A retail comparison of the same multi-pack stack remains unverified.
   Child control keys expand every `$var` from the enclosing scope before the name and `@base`
   split; a retail comparison of such keys remains unverified.
+  Factories, templated grids and slider step marks create every item up to the shared
+  bind node budget; retail behavior at extreme counts remains unverified.
   Rounded JSON-UI chrome supports bounded analytic box shadows with cached geometry;
   full menu visual and hardware frame-work acceptance remains open.
   Aseprite flip-books rescale `uv_size` by the sheet's real size over its `meta.size`;
@@ -2553,6 +2558,14 @@ Flathub submission remain incomplete.
   their later v0.1.31 recording shows direct terrain drawing on that adapter with occlusion culling
   on. No log confirms the compiler of that run, automatic FXC selection has not run on that
   hardware, and its terrain stays far over the frame budget.
+  Auto now avoids DX12 on every Intel driver below `31.0.101.3430`, the bound the 1.26.71.1 Windows
+  client applies. Unlike that client, Auto ignores versions it cannot read and ranks a flagged driver
+  behind other hardware but ahead of WARP instead of rejecting it. Drivers from `31.0.101.2115` move
+  to Vulkan, or stay on DX12 when Vulkan is missing or excluded after a crash; older integrated ones
+  also match the Intel Vulkan rule and stay on DX12. Auto also avoids Vulkan on NVIDIA drivers below
+  430, a provisional bound with no vanilla counterpart identified, but still uses it when DX12 is
+  excluded. The startup log and performance report name each adapter skipped or used as a last
+  resort. Neither rule has run on affected hardware.
   Devices on WARP, the DX12 software adapter, also compile with FXC: two Windows 10 players
   (WARP `10.0.19041.5794`, DXC) crashed in `d3d10warp.dll` on the pipeline compile workers
   after a few seconds in the menus, while Windows CI runs its GPU tests on WARP with FXC. The FXC
@@ -3184,7 +3197,9 @@ The scripted resident-render benchmark copies a frozen fixture and isolated user
 flies real-time camera paths and exports exact interval statistics with native stage spans.
 It rejects lost frame evidence and incompatible report conditions. An optional matrix crosses
 graphics backends, culling modes and DX12 shader compilers and fails cells whose client reports
-a different backend or compiler. No matrix has run on Windows hardware yet. Visible-cohort readiness,
+a different backend or compiler. No matrix has run on Windows hardware yet. The `ffa_crowd` scene
+films 48 fighting players under a changing HUD, but has no hardware run or nightly job yet, and
+`scripts/perf_paired.py` compares paired CPU runs by hand. Visible-cohort readiness,
 authoritative streaming routes, GPU source-frame coverage, repeated-run confidence intervals,
 shipping-artifact equivalence and hardware release qualification remain incomplete.
 

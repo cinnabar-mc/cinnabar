@@ -20,30 +20,30 @@ fn stacked(owner: MenuInputOwner) -> MenuRuntime {
         MenuInputOwner::ServerTrust => 6,
     };
     if rank >= 1 {
-        menu.realm_membership.state = Some(State {
+        menu.catalog.realm_membership.state = Some(State {
             code: "fixture-code".into(),
             ..Default::default()
         });
     }
     // A failure screen keeps the sign-in prompt closed, so those two never stack.
     if rank >= 2 && owner != MenuInputOwner::SignIn {
-        menu.disconnect_message = Some("network session failed: closed".into());
+        menu.play.disconnect_message = Some("network session failed: closed".into());
     }
     if rank >= 3 {
         menu.push_join_request(1, "Alex".into(), std::time::Duration::ZERO);
     }
     if rank >= 4 {
-        menu.control_auth = Some(AuthState::AwaitingCode {
+        menu.account.control_auth = Some(AuthState::AwaitingCode {
             uri: "https://example.invalid".into(),
             code: "TEST-CODE".into(),
         });
     }
     if rank >= 5 {
-        menu.dialog = Some(MenuDialog::Exit);
+        menu.nav.dialog = Some(MenuDialog::Exit);
     }
     if rank >= 6 {
-        menu.session.connecting = true;
-        menu.feeds.server_trust = Some(ServerTrustPrompt {
+        menu.play.session.connecting = true;
+        menu.catalog.feeds.server_trust = Some(ServerTrustPrompt {
             id: 1,
             url: "https://example.invalid".into(),
             from_session_core: false,
@@ -108,13 +108,13 @@ fn back_declines_the_trust_question_before_a_dialog_beneath_it() {
         } else {
             menu.go_back();
         }
-        assert!(menu.feeds.server_trust.is_none());
+        assert!(menu.catalog.feeds.server_trust.is_none());
         assert!(matches!(
-            menu.feeds.server_trust_answer,
+            menu.catalog.feeds.server_trust_answer,
             Some((_, trusted)) if !trusted
         ));
         assert!(menu.take_disconnect_request());
-        assert_eq!(menu.dialog, Some(MenuDialog::Exit));
+        assert_eq!(menu.nav.dialog, Some(MenuDialog::Exit));
     }
 }
 
@@ -122,11 +122,11 @@ fn back_declines_the_trust_question_before_a_dialog_beneath_it() {
 #[test]
 fn back_declines_the_trust_question_before_a_focused_field_beneath_it() {
     let mut menu = stacked(MenuInputOwner::ServerTrust);
-    menu.dialog = None;
-    menu.screen = MenuScreen::AddServer;
+    menu.nav.dialog = None;
+    menu.nav.screen = MenuScreen::AddServer;
     menu.focus_field(launcher::menu::MenuField::Name);
     menu.go_back_from_input();
-    assert!(menu.feeds.server_trust.is_none());
+    assert!(menu.catalog.feeds.server_trust.is_none());
     assert!(menu.take_disconnect_request());
 }
 
@@ -167,10 +167,10 @@ fn focus_back_and_paint_agree_on_every_layer() {
 #[test]
 fn join_progress_outranks_the_pages_it_covers() {
     let mut menu = stacked(MenuInputOwner::Disconnect);
-    menu.session.connecting = true;
+    menu.play.session.connecting = true;
     assert_eq!(menu.input_owner(), MenuInputOwner::Screen);
     assert_eq!(menu.view().input_owner(), MenuInputOwner::Screen);
     menu.go_back();
-    assert!(menu.disconnect_message.is_some());
-    assert!(menu.realm_membership.state.is_some());
+    assert!(menu.play.disconnect_message.is_some());
+    assert!(menu.catalog.realm_membership.state.is_some());
 }

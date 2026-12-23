@@ -87,8 +87,8 @@ fn bds_saved_terrain_drains_without_camera_motion() {
         "saved terrain {:?}: {report:?}; pending light={} mesh={} loaded={}/{}",
         started.elapsed(),
         harness.stream.lighting.jobs.pending.len(),
-        harness.stream.mesh_jobs.pending.len(),
-        harness.stream.loaded_columns.len(),
+        harness.stream.mesh.mesh_jobs.pending.len(),
+        harness.stream.residency.loaded_columns.len(),
         harness.stream.publisher.required_columns.len()
     );
     assert!(harness.idle(), "saved-world load stranded work");
@@ -109,11 +109,11 @@ fn bds_join_dense_columns_drain_with_a_stationary_camera() {
         "bds join {:?}: {report:?}; pending light={} mesh={} light heaps={}/{} waiters={} loaded={}/{}",
         started.elapsed(),
         harness.stream.lighting.jobs.pending.len(),
-        harness.stream.mesh_jobs.pending.len(),
+        harness.stream.mesh.mesh_jobs.pending.len(),
         harness.stream.lighting.jobs.lanes[0].ready.len(),
         harness.stream.lighting.jobs.lanes[0].deferred.len(),
         harness.stream.lighting.waiters.len(),
-        harness.stream.loaded_columns.len(),
+        harness.stream.residency.loaded_columns.len(),
         harness.stream.publisher.required_columns.len()
     );
     for key in harness.stream.lighting.jobs.pending.keys().take(8) {

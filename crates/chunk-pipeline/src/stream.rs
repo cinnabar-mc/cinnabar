@@ -26,7 +26,7 @@ use client_world::ingestion::{
 };
 use crossbeam_channel::{Receiver, Sender, bounded};
 use render_api::sub_chunk_requests::{
-    MAX_SUB_CHUNK_COLUMN_HEIGHT, MAX_SUB_CHUNK_REQUESTS, SubChunkRequestMember,
+    MAX_SUB_CHUNK_COLUMN_HEIGHT, SUB_CHUNK_REQUEST_DISPATCH_LIMIT, SubChunkRequestMember,
     SubChunkRequestReceipt, sub_chunk_request_offset,
 };
 use thiserror::Error;
@@ -360,50 +360,41 @@ pub use model::{
     WorldStreamNormalizationStats, WorldStreamPoll, WorldStreamStats,
 };
 
-/// Ordered Bedrock world ingestion and bounded background meshing.
-pub struct WorldStream {
-    authority: client_world::WorldAuthority,
-    light_diagnostics: light_diagnostics::LightingDiagnostics,
-    order: client_world::ingestion::OrderedCommitState,
-    block_cracks: block_cracks::BlockCracks,
-    block_entity_visuals: BlockEntityVisualDiagnostics,
+/// Settings and tables every mesh job captures.
+struct MeshInputs {
     classifier: BlockClassifier,
     mesh_render_settings: ::meshing::MeshRenderSettings,
     surface_rules: Arc<[::meshing::surface::SurfaceRule]>,
     mesh_render_revision: u64,
-    /// Whether the server sent terrain before spawn; when it did not, startup
-    /// has no view to wait for until the server publishes one.
-    startup_terrain_announced: bool,
     /// Java meshing for shader packs, with the sorted network values of the blocks Java fills
     /// with water; see [`WorldStream::set_java_meshing`].
     java_meshing: Option<Arc<[u32]>>,
     seasonal_foliage: seasonal_foliage::SeasonalFoliage,
+    biome_records: Option<Arc<meshing::biome_records::BiomeRecordCache>>,
+}
+
+/// Admitted terrain waiting on or running in decode workers.
+struct DecodeQueue {
     /// Dimension at the newest admitted wire position; commits may still lag behind it.
     ingress_dimension: i32,
     /// Terrain ordered behind full decode admission, prepared once capacity frees.
     deferred_ingress: VecDeque<(u64, WorldEvent, Option<Bytes>)>,
     pending_decode: VecDeque<QueuedDecodeJob>,
     in_flight_decode_jobs: usize,
-    predictions: prediction::DeferredPredictions,
     decode_tx: MailboxSender<DecodeCompletion>,
     decode_rx: Mailbox<DecodeCompletion>,
-    biome_records: Option<Arc<meshing::biome_records::BiomeRecordCache>>,
+}
+
+/// Mesh scheduling, worker results and publication, from dirty revisions to queued changes.
+struct MeshWork {
     mesh_tx: MailboxSender<MeshCompletion>,
     mesh_rx: Mailbox<MeshCompletion>,
-    lighting: lighting::Lighting,
-    fatal_error: Option<WorldStreamFatalError>,
     revisions: RevisionTracker,
     applied_mesh_generations: HashMap<SubChunkKey, u64>,
     /// Sections whose last acknowledged mesh withdrew them, as past full detail, so none is drawn.
     withdrawn_meshes: HashSet<SubChunkKey>,
-    actor_block_syncs: actor_block_sync::ActorBlockSyncs,
     mesh_dependency_masks: HashMap<SubChunkKey, dirty::RegisteredMeshDependencies>,
     mesh_jobs: scheduler::KeyedJobs<PendingMesh, u64, 2>,
-    /// Unit view direction the schedulers favour; `None` orders by distance alone.
-    view_forward: Option<[f32; 3]>,
-    /// Orders the spawn columns and their light halo first until local terrain is ready.
-    startup_priority: bool,
-    dimension_transfer_priority: Option<transfer_priority::DimensionTransferPriority>,
     admitted_mesh_jobs: Arc<AtomicUsize>,
     mesh_memory: meshing::memory::MeshMemoryBudget,
     mesh_cancellations: HashMap<SubChunkKey, Arc<AtomicBool>>,
@@ -418,20 +409,40 @@ pub struct WorldStream {
     urgent_mesh_in_flight: HashSet<SubChunkKey>,
     staged_mesh_completions: VecDeque<MeshCompletion>,
     staged_mesh_bytes: u64,
+    publication_allowance: Option<PublicationAllowance>,
+    mesh_changes: MeshChangeQueue,
+}
+
+/// Camera, startup and transfer facts that order light and mesh work.
+struct ViewPriority {
+    /// Whether the server sent terrain before spawn; when it did not, startup
+    /// has no view to wait for until the server publishes one.
+    startup_terrain_announced: bool,
+    /// Unit view direction the schedulers favour; `None` orders by distance alone.
+    view_forward: Option<[f32; 3]>,
+    /// Orders the spawn columns and their light halo first until local terrain is ready.
+    startup_priority: bool,
+    dimension_transfer_priority: Option<transfer_priority::DimensionTransferPriority>,
+    /// Camera the last poll ordered work by, reused by urgent passes between polls.
+    last_camera_position: [f32; 3],
+}
+
+/// Loaded columns, their resident and known-air sections, and cave connectivity.
+struct Residency {
     resident: ColumnSubChunkSet,
     known_air: ColumnSubChunkSet,
     loaded_columns: BTreeSet<ChunkKey>,
     connectivity: crate::culling::ConnectivityGrid,
     connectivity_generation: u64,
-    requests: requests::SubChunkRequests,
-    unsent_column_deadlines: BTreeMap<ChunkKey, Instant>,
+}
+
+/// Time allocations, yield requests and progress counters for polls and urgent passes.
+struct PollBudget {
     poll_deadline: Option<Instant>,
     /// Test allocation for exercising an expired urgent pass without timing assertions.
     #[cfg(test)]
     urgent_pass_budget: Duration,
     frame_deadline: Option<Instant>,
-    /// Camera the last poll ordered work by, reused by urgent passes between polls.
-    last_camera_position: [f32; 3],
     /// A live block change left urgent light or mesh work to dispatch.
     urgent_work_due: bool,
     /// Per-frame ingress, commit and scheduling allocation.
@@ -449,13 +460,6 @@ pub struct WorldStream {
     between_frames_service: bool,
     /// Polling time credited by a loan that advanced commits, excluding idle waits.
     service_poll_time: Duration,
-    /// A deferred retention re-evaluation awaits the next poll.
-    retention_due: bool,
-    /// Last column visited by the current retention change.
-    retention_cursor: Option<ChunkKey>,
-    /// Resident columns due to retire when unfinished retention retired one beside them, so left
-    /// unmarked. A restarted pass keeps them; any that outlive its scan are marked whole.
-    unmarked_neighbours: BTreeSet<ChunkKey>,
     /// Maintenance items completed since construction, including interior row skips.
     maintenance_items: u64,
     /// Maximum elapsed time of a maintenance item, commit or worker-result acceptance.
@@ -469,15 +473,47 @@ pub struct WorldStream {
     chunk_data_offloaded: bool,
     /// Ordered commit steps applied so far, so a poll can report commit progress.
     commit_steps: u64,
-    publication_allowance: Option<PublicationAllowance>,
-    mesh_changes: MeshChangeQueue,
-    publisher: cohort::PublisherScope,
+}
+
+/// View radii and the bounded pass that retires columns outside them.
+struct Retention {
+    unsent_column_deadlines: BTreeMap<ChunkKey, Instant>,
+    /// A deferred retention re-evaluation awaits the next poll.
+    retention_due: bool,
+    /// Last column visited by the current retention change.
+    retention_cursor: Option<ChunkKey>,
+    /// Resident columns due to retire when unfinished retention retired one beside them, so left
+    /// unmarked. A restarted pass keeps them; any that outlive its scan are marked whole.
+    unmarked_neighbours: BTreeSet<ChunkKey>,
     chunk_radius: Option<i32>,
     /// The view radius the player asked the server for; it sets the render distance.
     requested_radius: Option<i32>,
     last_retention_center: Option<ChunkKey>,
     last_retention_radius: Option<i32>,
     local_player_chunk: Option<ChunkKey>,
+}
+
+/// Ordered Bedrock world ingestion and bounded background meshing.
+pub struct WorldStream {
+    authority: client_world::WorldAuthority,
+    light_diagnostics: light_diagnostics::LightingDiagnostics,
+    order: client_world::ingestion::OrderedCommitState,
+    block_cracks: block_cracks::BlockCracks,
+    block_entity_visuals: BlockEntityVisualDiagnostics,
+    mesh_inputs: MeshInputs,
+    // Field order closes the decode, mesh and light result queues in turn on drop.
+    decode: DecodeQueue,
+    predictions: prediction::DeferredPredictions,
+    mesh: MeshWork,
+    lighting: lighting::Lighting,
+    fatal_error: Option<WorldStreamFatalError>,
+    actor_block_syncs: actor_block_sync::ActorBlockSyncs,
+    priority: ViewPriority,
+    residency: Residency,
+    requests: requests::SubChunkRequests,
+    budget: PollBudget,
+    retention: Retention,
+    publisher: cohort::PublisherScope,
     far_terrain: far_summaries::FarTerrainFeed,
     full_detail: full_detail::FullDetail,
     near_drawn: near_drawn::NearDrawn,

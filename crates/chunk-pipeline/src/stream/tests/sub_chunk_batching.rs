@@ -147,7 +147,10 @@ fn splitting_a_full_queue_leaves_capacity_for_the_unsent_packet() {
         stream.pending_request_work_count(),
         OUTBOUND_REQUEST_CAPACITY
     );
-    assert_eq!(stream.outstanding_sub_chunk_count(), MAX_SUB_CHUNK_REQUESTS);
+    assert_eq!(
+        stream.outstanding_sub_chunk_count(),
+        OUTBOUND_REQUEST_CAPACITY * MAX_SUB_CHUNK_COLUMN_HEIGHT
+    );
     assert!(stream.requests.deadlines.is_empty());
 }
 
@@ -213,22 +216,241 @@ fn work_budget_counts_intents_and_restoration_cannot_be_displaced_by_deferred_wo
     );
 }
 
+/// Expands columns into the ascending positions their first requests must encode.
+fn column_positions(xs: std::ops::Range<i32>, heights: std::ops::Range<i32>) -> Vec<[i32; 3]> {
+    xs.flat_map(|x| heights.clone().map(move |y| [x, y, 0]))
+        .collect()
+}
+
+/// Admits and confirms one packet, arming its members' deadlines.
+fn send(stream: &mut WorldStream, batch: &SubChunkRequestBatch, sent_at: Instant) {
+    stream.record_sub_chunk_request_transport_pending(batch);
+    stream.acknowledge_sub_chunk_request_sent(&batch.receipt, sent_at);
+}
+
+/// Applies a transient refusal to one position.
+fn refuse(stream: &mut WorldStream, key: SubChunkKey) {
+    apply_sub_chunk_result(
+        stream,
+        key,
+        PreparedSubChunkResult::Unavailable(SubChunkUnavailable::ChunkNotFound),
+    );
+}
+
 #[test]
-fn maximum_intent_budget_produces_one_bounded_packet() {
+fn maximum_intent_budget_drains_in_bounded_packets_without_loss() {
     let mut stream = request_stream();
-    for x in 0..OUTBOUND_REQUEST_CAPACITY as i32 {
+    let columns = OUTBOUND_REQUEST_CAPACITY as i32;
+    for x in 0..columns {
         stream.enqueue_request(ChunkKey::new(0, x, 0), 0, MAX_SUB_CHUNK_COLUMN_HEIGHT, None);
     }
-    let batch = stream
+    let mut sent = Vec::new();
+    while let Some(batch) = stream.prepare_sub_chunk_request([0; 3], usize::MAX) {
+        assert_eq!(
+            batch.receipt.members.len(),
+            SUB_CHUNK_REQUEST_DISPATCH_LIMIT
+        );
+        stream.record_sub_chunk_request_transport_pending(&batch);
+        sent.extend(positions(&batch));
+    }
+    assert_eq!(
+        sent,
+        column_positions(0..columns, 0..MAX_SUB_CHUNK_COLUMN_HEIGHT as i32)
+    );
+    assert_eq!(stream.pending_request_count(), 0);
+}
+
+/// Sixteen tall columns once shared a packet common servers disconnect for.
+#[test]
+fn tall_columns_split_at_the_dispatch_limit_and_keep_their_queue_place() {
+    let mut stream = request_stream();
+    let height = MAX_SUB_CHUNK_COLUMN_HEIGHT as i32;
+    for x in 0..16 {
+        stream.enqueue_request(ChunkKey::new(0, x, 0), 0, MAX_SUB_CHUNK_COLUMN_HEIGHT, None);
+    }
+
+    let first = stream.prepare_sub_chunk_request([0; 3], 16).unwrap();
+    assert_encoded_positions(&first, &column_positions(0..8, 0..height));
+    stream.record_sub_chunk_request_transport_pending(&first);
+    assert_eq!(stream.pending_request_count(), 8);
+    let waiting = stream.requests.queue.evidence(None, &BTreeSet::new());
+    assert!(
+        !waiting.next_is_transport_retry,
+        "columns past the limit were never handed to transport"
+    );
+
+    let second = stream.prepare_sub_chunk_request([0; 3], 16).unwrap();
+    assert_encoded_positions(&second, &column_positions(8..16, 0..height));
+    assert_eq!(stream.pending_request_count(), 0);
+}
+
+#[test]
+fn overworld_burst_fills_whole_columns_and_restores_a_rejected_packet() {
+    let mut stream = request_stream();
+    let columns = OUTBOUND_REQUEST_CAPACITY as i32;
+    for x in 0..columns {
+        stream.enqueue_request(ChunkKey::new(0, x, 0), -4, 24, None);
+    }
+    let fitting = (SUB_CHUNK_REQUEST_DISPATCH_LIMIT / 24) as i32;
+
+    let rejected = stream
         .prepare_sub_chunk_request([0; 3], usize::MAX)
         .unwrap();
-    assert_eq!(batch.receipt.members.len(), MAX_SUB_CHUNK_REQUESTS);
-    stream.record_sub_chunk_request_transport_pending(&batch);
-    assert_eq!(stream.requests.transport.len(), 1);
-    assert!(
-        stream
+    assert_eq!(positions(&rejected), column_positions(0..fitting, -4..20));
+    stream.retry_sub_chunk_request_front(rejected).unwrap();
+    assert_eq!(stream.pending_request_count(), OUTBOUND_REQUEST_CAPACITY);
+    assert!(stream.requests.deadlines.is_empty());
+
+    for expected in [0..fitting, fitting..columns] {
+        let batch = stream
             .prepare_sub_chunk_request([0; 3], usize::MAX)
-            .is_none()
+            .unwrap();
+        assert_eq!(positions(&batch), column_positions(expected, -4..20));
+        stream.record_sub_chunk_request_transport_pending(&batch);
+    }
+    assert_eq!(stream.pending_request_count(), 0);
+}
+
+/// Refused heights once took a queue slot each, so most of a grouped reply was abandoned.
+#[test]
+fn a_refused_grouped_reply_queues_one_retry_per_column() {
+    let mut stream = request_stream();
+    for x in 0..16 {
+        stream.enqueue_request(ChunkKey::new(0, x, 0), -4, 24, None);
+    }
+    let batch = stream.prepare_sub_chunk_request([0; 3], 16).unwrap();
+    send(&mut stream, &batch, Instant::now());
+    let requested = positions(&batch);
+    assert_eq!(requested.len(), 16 * 24);
+
+    for &[x, y, z] in &requested {
+        refuse(&mut stream, SubChunkKey::new(0, x, y, z));
+    }
+
+    assert_eq!(stream.pending_request_count(), 16);
+    assert_eq!(stream.stats().pending_retry_requests, 16);
+    assert!(stream.requests.deferred_retries.is_empty());
+    assert!(stream.requests.recoveries.is_empty());
+    assert!(stream.requests.collision_failures.is_empty());
+    assert!(stream.residency.known_air.is_empty());
+    assert_eq!(stream.outstanding_sub_chunk_count(), requested.len());
+    let stats = stream.stats();
+    assert_eq!(stats.sub_chunk_retries_scheduled, requested.len() as u64);
+    assert_eq!(stats.sub_chunk_retry_exhaustions, 0);
+    assert_eq!(
+        stats.normalization_reasons.deferred_retry_capacity_failures,
+        0
+    );
+    let retry = stream.prepare_sub_chunk_request([0; 3], 16).unwrap();
+    assert_encoded_positions(&retry, &requested);
+}
+
+/// A full outbound queue defers one entry per refused column, not one per height.
+#[test]
+fn deferred_retries_share_their_column_entry() {
+    let mut stream = request_stream();
+    let chunk = ChunkKey::new(0, 0, 0);
+    stream.enqueue_request(chunk, -4, 24, None);
+    let batch = stream.prepare_sub_chunk_request([0; 3], 1).unwrap();
+    send(&mut stream, &batch, Instant::now());
+    for sequence in 0..OUTBOUND_REQUEST_CAPACITY as u64 {
+        stream.requests.queue.reserve(sequence);
+    }
+    for y in (-4..20).rev() {
+        refuse(&mut stream, SubChunkKey::from_chunk(chunk, y));
+    }
+    assert_eq!(stream.requests.deferred_retries.len(), 1);
+    assert!(stream.requests.recoveries.is_empty());
+
+    for sequence in 0..OUTBOUND_REQUEST_CAPACITY as u64 {
+        stream.requests.queue.cancel_reservation(sequence);
+    }
+    stream.pump_deferred_retries();
+    let retry = stream.prepare_sub_chunk_request([0; 3], 1).unwrap();
+    assert_eq!(positions(&retry), positions(&batch));
+}
+
+#[test]
+fn sparse_refusals_retry_only_the_missing_heights_in_ascending_order() {
+    let mut stream = request_stream();
+    let chunk = ChunkKey::new(0, 0, 0);
+    stream.enqueue_request(chunk, -4, 24, None);
+    let batch = stream.prepare_sub_chunk_request([0; 3], 1).unwrap();
+    send(&mut stream, &batch, Instant::now());
+
+    let refused = [7, -4, 19, 3];
+    for y in refused {
+        refuse(&mut stream, SubChunkKey::from_chunk(chunk, y));
+    }
+    for y in (-4..20).filter(|y| !refused.contains(y)) {
+        apply_sub_chunk_result(
+            &mut stream,
+            SubChunkKey::from_chunk(chunk, y),
+            PreparedSubChunkResult::AllAir,
+        );
+    }
+
+    let retry = stream.prepare_sub_chunk_request([0; 3], 1).unwrap();
+    assert_encoded_positions(&retry, &[-4, 3, 7, 19].map(|y| [0, y, 0]));
+    assert_eq!(stream.pending_request_count(), 0);
+    assert_eq!(stream.outstanding_sub_chunk_count(), refused.len());
+}
+
+/// An intent handed to transport keeps its exact heights, so its rollback identity still matches.
+#[test]
+fn a_refusal_after_the_retry_was_popped_makes_a_new_entry_and_rollback_keeps_both() {
+    let mut stream = request_stream();
+    let chunk = ChunkKey::new(0, 0, 0);
+    stream.enqueue_request(chunk, -4, 3, None);
+    let initial = stream.prepare_sub_chunk_request([0; 3], 1).unwrap();
+    send(&mut stream, &initial, Instant::now());
+
+    refuse(&mut stream, SubChunkKey::from_chunk(chunk, -2));
+    let popped = stream.prepare_sub_chunk_request([0; 3], 1).unwrap();
+    refuse(&mut stream, SubChunkKey::from_chunk(chunk, -4));
+    assert_eq!(stream.pending_request_count(), 1);
+    assert_eq!(positions(&popped), [[0, -2, 0]]);
+
+    stream.retry_sub_chunk_request_front(popped).unwrap();
+    assert_eq!(stream.pending_request_count(), 2);
+    let restored = stream.prepare_sub_chunk_request([0; 3], 2).unwrap();
+    assert_eq!(positions(&restored), [[0, -2, 0], [0, -4, 0]]);
+    assert_eq!(stream.pending_request_count(), 0);
+}
+
+#[test]
+fn a_resent_column_neither_sends_nor_extends_its_old_retry() {
+    let mut stream = request_stream();
+    let chunk = ChunkKey::new(0, 0, 0);
+    let key = SubChunkKey::from_chunk(chunk, -4);
+    stream.enqueue_request(chunk, -4, 3, None);
+    let initial = stream.prepare_sub_chunk_request([0; 3], 1).unwrap();
+    send(&mut stream, &initial, Instant::now());
+    refuse(&mut stream, key);
+    refuse(&mut stream, SubChunkKey::from_chunk(chunk, -2));
+
+    stream.enqueue_request(chunk, -4, 2, None);
+    let current = stream.requests.demand(key).unwrap();
+    assert_ne!(current, initial.receipt.members[0].demand);
+    assert_eq!(stream.pending_request_count(), 2);
+    assert_eq!(
+        stream.try_schedule_exact_retry(key),
+        RetrySchedule::Scheduled
+    );
+    assert_eq!(
+        stream.pending_request_count(),
+        3,
+        "the new demand never joins the old retry"
+    );
+
+    let batch = stream.prepare_sub_chunk_request([0; 3], 3).unwrap();
+    assert_eq!(positions(&batch), [[0, -4, 0], [0, -3, 0]]);
+    assert!(
+        batch
+            .receipt
+            .members
+            .iter()
+            .all(|member| member.demand == current)
     );
 }
 
@@ -237,7 +459,11 @@ fn overlapping_range_and_exact_retry_encode_one_attempt_per_current_slot() {
     let mut stream = request_stream();
     let chunk = ChunkKey::new(0, 0, 0);
     stream.enqueue_request(chunk, -4, 2, None);
-    assert!(stream.enqueue_exact_retry(SubChunkKey::from_chunk(chunk, -4)));
+    assert_eq!(
+        stream.try_schedule_exact_retry(SubChunkKey::from_chunk(chunk, -4)),
+        RetrySchedule::Scheduled
+    );
+    assert_eq!(stream.pending_request_count(), 2);
     let batch = stream.prepare_sub_chunk_request([0; 3], 2).unwrap();
     assert_eq!(positions(&batch), [[0, -4, 0], [0, -3, 0]]);
     stream.record_sub_chunk_request_transport_pending(&batch);
@@ -289,9 +515,9 @@ fn packet_splits_preserve_distant_columns_and_retire_other_dimensions() {
     assert_eq!(stream.outstanding_sub_chunk_count(), 4);
     assert_eq!(stream.pending_request_count(), 0);
     assert!(!stream.requests.requested.contains_key(&other_dimension));
-    assert!(stream.loaded_columns.is_empty());
-    assert!(stream.known_air.is_empty());
-    assert!(stream.resident.is_empty());
+    assert!(stream.residency.loaded_columns.is_empty());
+    assert!(stream.residency.known_air.is_empty());
+    assert!(stream.residency.resident.is_empty());
     assert!(stream.requests.recoveries.is_empty());
     assert!(!stream.requests.unencodable.contains_key(&near));
     assert!(!stream.requests.unencodable.contains_key(&far));
@@ -313,11 +539,11 @@ fn recentered_partial_replies_leave_the_missing_height_pending() {
     apply_sub_chunk_result(&mut stream, answered, super::PreparedSubChunkResult::AllAir);
 
     assert_eq!(stream.outstanding_sub_chunk_count(), 1);
-    assert!(!stream.loaded_columns.contains(&chunk));
+    assert!(!stream.residency.loaded_columns.contains(&chunk));
     assert!(!stream.authority.terrain().is_chunk_loaded(chunk));
     assert!(!stream.authority.terrain().is_sub_chunk_loaded(missing));
     assert!(stream.authority.terrain().is_sub_chunk_loaded(answered));
-    assert!(!stream.known_air.contains(&missing));
+    assert!(!stream.residency.known_air.contains(&missing));
     assert!(stream.requests.recoveries.is_empty());
     assert_eq!(stream.requests.deadlines.len(), 1);
     assert_eq!(stream.requests.deadlines.first().unwrap().1, missing);
@@ -330,7 +556,7 @@ fn recentered_partial_replies_leave_the_missing_height_pending() {
         batch.receipt.members[0].demand
     );
     apply_sub_chunk_result(&mut stream, missing, super::PreparedSubChunkResult::AllAir);
-    assert!(stream.loaded_columns.contains(&chunk));
+    assert!(stream.residency.loaded_columns.contains(&chunk));
     assert!(stream.authority.terrain().is_chunk_loaded(chunk));
 }
 
@@ -353,13 +579,13 @@ fn recentered_recovery_does_not_complete_an_unanswered_height() {
 
     assert!(stream.requests.recoveries.is_empty());
     assert_eq!(stream.outstanding_sub_chunk_count(), 1);
-    assert!(!stream.loaded_columns.contains(&chunk));
+    assert!(!stream.residency.loaded_columns.contains(&chunk));
     assert!(!stream.authority.terrain().is_chunk_loaded(chunk));
     assert!(!stream.authority.terrain().is_sub_chunk_loaded(missing));
     assert!(stream.authority.terrain().is_sub_chunk_loaded(answered));
 
     apply_sub_chunk_result(&mut stream, missing, super::PreparedSubChunkResult::AllAir);
-    assert!(stream.loaded_columns.contains(&chunk));
+    assert!(stream.residency.loaded_columns.contains(&chunk));
     assert!(stream.authority.terrain().is_chunk_loaded(chunk));
 }
 
@@ -699,7 +925,7 @@ fn request_modes_use_vanilla_dimension_base_and_bounded_counts() {
     assert_eq!(overworld_requests[0].chunk.dimension, 0);
     assert_eq!(overworld_requests[0].chunk, ChunkKey::new(0, -2, 5));
     assert_eq!(overworld_requests[0].base_sub_chunk_y, -4);
-    assert_eq!(overworld_requests[0].count, 24);
+    assert_eq!(overworld_requests[0].position_count(), 24);
     stream
         .submit(
             2,
@@ -728,7 +954,7 @@ fn request_modes_use_vanilla_dimension_base_and_bounded_counts() {
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].chunk.dimension, 1);
     assert_eq!(requests[0].base_sub_chunk_y, 0);
-    assert_eq!(requests[0].count, 8);
+    assert_eq!(requests[0].position_count(), 8);
 }
 
 #[test]

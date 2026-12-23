@@ -3,8 +3,8 @@
 | Tier | Runs | Checks | Blocks |
 | --- | --- | --- | --- |
 | 1. Performance budgets | Pull requests that affect a budgeted crate, and full runs on `main` | Instructions and work counters of hot paths, under Callgrind | Report-only until the rollout below ends |
-| 2. Paired CPU benchmarks | Planned: nightly on a quiet host | Wall time of alternating base and head builds, for the cache, SIMD, lock and parallel costs that instruction counts miss | Never; it alerts |
-| 3. Hardware replays | By hand with the [headless benchmarks](#headless-chunk-benchmarks) and renderer runs below; a nightly GPU replay is planned | Frame time, p99 and hitches | Releases |
+| 2. Paired CPU benchmarks | By hand with the [paired runner](#paired-cpu-benchmarks); a nightly run on a quiet host is planned | Wall time of alternating base and head builds, for the cache, SIMD, lock and parallel costs that instruction counts miss | Never; it alerts |
+| 3. Hardware replays | By hand with the [headless benchmarks](#headless-chunk-benchmarks), renderer runs and [FFA scene](#ffa-crowd-scene) below; a nightly GPU replay is planned | Frame time, p99 and hitches | Releases |
 
 Wall-clock time never gates a pull request: shared runners vary too much.
 
@@ -83,6 +83,32 @@ file, so a reviewer sees it.
 
 The job is report-only. It joins `ci-ok` once CI has recorded every budget in the `perf` profile and
 two weeks of runs show fewer than 1% false failures.
+
+# Paired CPU benchmarks
+
+`scripts/perf_paired.py` runs a base and a head command back to back in pairs on one host, so
+thermal and clock drift reach both sides. By default half the pairs, chosen at random, run head
+first. It prints a Markdown table and can write JSON.
+
+```sh
+python3 scripts/perf_paired.py --base-dir ../base --head-dir . --metrics criterion \
+  --base "cargo bench --locked -p meshing --bench chunk_costs" \
+  --head "cargo bench --locked -p meshing --bench chunk_costs" \
+  --json-out paired.json --markdown-out paired.md
+```
+
+`--metrics` selects what each run reports: `wall` for its elapsed time, `json` for an object of
+numbers on its last stdout line, or `criterion` for the medians it wrote. Lower is better unless
+`--higher-is-better <glob>` matches the metric. The discarded warm-up pair also absorbs builds.
+
+A metric regresses only when all three hold: its median is more than `--max-regression-pct` (5)
+worse, the paired Wilcoxon signed-rank p-value is below `--alpha` (0.05), and Cliff's delta is at
+least `--min-effect` (0.474). The exit code is 1 for a regression, 2 for a failed or incomparable
+run, and 0 otherwise. p-values are per metric, so a large suite can still flag one by chance.
+
+`--dry-run` prints the run order. `--from-json paired.json` judges saved pairs again, for example
+with other limits. To use a remote host, run the whole script there; separate jobs for each side
+could land on different machines.
 
 # Headless chunk benchmarks
 
@@ -192,6 +218,25 @@ or missing phases. Its ratios are first/second and describe diagnostic interval
 statistics only. One process run has no confidence interval. Full stage tracing
 changes the workload; neither this report nor a matching comparison closes a
 shipping-artifact, displayed-pacing, streaming, stability or hardware release gate.
+
+## FFA crowd scene
+
+A plan can name a staged scene instead of `routes`:
+
+```json
+"scene": "ffa_crowd"
+```
+
+`ffa_crowd` stands 48 sword players in an arena, strafing and swinging out of step, and films them
+for 12 seconds. The local player waits nearby in adventure mode with armor and a filled inventory,
+so the status rows draw. The server updates a sidebar and action bar every second and a kill feed
+every two. The run waits for the last player to spawn before its route starts.
+
+The arena suits only the [terrain fixture](../tools/localserver/terrain-fixture.md), and
+`server_binary` must support `/actorburst N ffa`. The scene's positions and route live in
+`tools/cinnabar-mcp/src/benchmark/ffa_crowd.json`; reports record them, and runs compare only when
+they match. It works with a `matrix`. The camera hides the first-person hand, so the scene does not
+measure it.
 
 ## Renderer matrix
 

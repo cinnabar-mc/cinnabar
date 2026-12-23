@@ -130,14 +130,16 @@ impl LauncherCoreSlot {
             }
             self.retire(commands, menu, worlds.as_deref_mut());
         }
-        if self.core.is_none() && std::mem::take(&mut menu.feeds.profile_refresh_requested) {
+        if self.core.is_none() && std::mem::take(&mut menu.catalog.feeds.profile_refresh_requested)
+        {
             self.failed = None;
             self.restart_at = None;
         }
         if idle
-            && menu.accounts.operation.is_some()
-            && menu.accounts.remember.is_none()
+            && menu.account.accounts.operation.is_some()
+            && menu.account.accounts.remember.is_none()
             && menu
+                .account
                 .auth_process
                 .as_ref()
                 .is_none_or(|p| p.cleanup_complete())
@@ -149,8 +151,8 @@ impl LauncherCoreSlot {
                 if let Some(worlds) = worlds.as_deref_mut() {
                     worlds.detach();
                 }
-                menu.control_auth = None;
-                menu.accounts.skip_control = true;
+                menu.account.control_auth = None;
+                menu.account.accounts.skip_control = true;
                 let mut guard = std::mem::take(&mut old._guard);
                 guard.stop_detached(move || {
                     drop(old);
@@ -164,7 +166,7 @@ impl LauncherCoreSlot {
             self.failed = None;
             return;
         }
-        if menu.accounts.work.is_some() {
+        if menu.account.accounts.work.is_some() {
             return;
         }
         if idle && !menu.sign_in_in_flight() {
@@ -175,16 +177,16 @@ impl LauncherCoreSlot {
                 .core
                 .as_ref()
                 .is_some_and(|core| core.auth_cache != auth_cache);
-            if path_changed && self.core.is_some() && menu.accounts.pending_ready {
+            if path_changed && self.core.is_some() && menu.account.accounts.pending_ready {
                 let mut old = self.core.take().expect("account core");
                 commands.remove_resource::<LauncherAccount>();
                 menu.close_realm_membership();
                 if let Some(worlds) = worlds.as_deref_mut() {
                     worlds.detach();
                 }
-                menu.control_auth = None;
-                menu.accounts.skip_control = true;
-                menu.feeds.profile = Default::default();
+                menu.account.control_auth = None;
+                menu.account.accounts.skip_control = true;
+                menu.catalog.feeds.profile = Default::default();
                 let (done, retired) = crossbeam_channel::bounded(1);
                 self.retiring = Some(retired);
                 let mut guard = std::mem::take(&mut old._guard);
@@ -254,9 +256,9 @@ impl LauncherCoreSlot {
             if let Some(worlds) = worlds {
                 worlds.detach();
             }
-            menu.control_auth = None;
-            menu.accounts.skip_control = true;
-            menu.feeds.profile = Default::default();
+            menu.account.control_auth = None;
+            menu.account.accounts.skip_control = true;
+            menu.catalog.feeds.profile = Default::default();
         }
     }
 
@@ -310,9 +312,10 @@ impl MenuRuntime {
     /// advance the dialog.
     pub(super) fn core_decision_pending(&self) -> bool {
         use launcher::menu::realm_membership::Stage;
-        self.intents.join_sign_in_deadline.is_some()
-            || self.feeds.profile_refresh_requested
+        self.play.intents.join_sign_in_deadline.is_some()
+            || self.catalog.feeds.profile_refresh_requested
             || self
+                .catalog
                 .realm_membership
                 .state
                 .as_ref()
@@ -324,20 +327,26 @@ impl MenuRuntime {
         if self.external.is_some() {
             return None;
         }
-        if self.feeds.account_adding && self.accounts.pending_ready {
+        if self.catalog.feeds.account_adding && self.account.accounts.pending_ready {
             return Some(
                 launcher::accounts::AccountStore::new(self.layout.auth_cache()).pending_cache(),
             );
         }
         account::validated_auth_cache(
             &self.layout,
-            self.auth_process.as_ref().map(AuthSupervisor::state),
+            self.account
+                .auth_process
+                .as_ref()
+                .map(AuthSupervisor::state),
         )
     }
 
     pub(super) fn sign_in_in_flight(&self) -> bool {
         matches!(
-            self.auth_process.as_ref().map(AuthSupervisor::state),
+            self.account
+                .auth_process
+                .as_ref()
+                .map(AuthSupervisor::state),
             Some(
                 AuthState::Checking
                     | AuthState::AwaitingCode { .. }

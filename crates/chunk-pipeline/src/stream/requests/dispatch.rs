@@ -1,12 +1,9 @@
 use super::*;
 
-// The intent budget also bounds flattening work before transport encoding.
-const _: () =
-    assert!(OUTBOUND_REQUEST_CAPACITY * MAX_SUB_CHUNK_COLUMN_HEIGHT <= MAX_SUB_CHUNK_REQUESTS);
-
 impl WorldStream {
     /// Prepares the oldest admitted column intents without crossing a reservation.
     /// Uses the preferred center when it fits, otherwise a live column's packet origin.
+    /// An intent past [`SUB_CHUNK_REQUEST_DISPATCH_LIMIT`] stays queued for the next packet.
     pub fn prepare_sub_chunk_request(
         &mut self,
         center: [i32; 3],
@@ -17,7 +14,15 @@ impl WorldStream {
         }
         self.pump_deferred_recovery_requests();
         let mut intents = Vec::new();
+        let mut positions = 0;
         for _ in 0..intent_budget.min(OUTBOUND_REQUEST_CAPACITY) {
+            let Some(count) = self.requests.queue.next_position_count() else {
+                break;
+            };
+            if positions != 0 && positions + count > SUB_CHUNK_REQUEST_DISPATCH_LIMIT {
+                break;
+            }
+            positions += count;
             let Some(request) = self.requests.queue.pop_next(
                 self.requests.last_player_chunk,
                 &self.publisher.required_columns,
@@ -101,21 +106,16 @@ impl WorldStream {
         if batch.receipt.owner != self.terrain_generation() {
             return Ok(());
         }
-        let live = |intent: &PendingSubChunkRequest| {
-            intent
-                .keys()
-                .any(|key| self.requests.matches_demand(key, intent.demand))
-        };
-        if self.requests.queue.len() + batch.intents.iter().filter(|intent| live(intent)).count()
-            > OUTBOUND_REQUEST_CAPACITY
-        {
+        let live = batch
+            .intents
+            .iter()
+            .filter(|intent| self.requests.is_live(intent))
+            .count();
+        if self.requests.queue.len() + live > OUTBOUND_REQUEST_CAPACITY {
             return Err(batch);
         }
         for intent in batch.intents.into_iter().rev() {
-            if intent
-                .keys()
-                .any(|key| self.requests.matches_demand(key, intent.demand))
-            {
+            if self.requests.is_live(&intent) {
                 self.requests.queue.retry_front(intent);
             } else {
                 let _ = self.requests.queue.confirm_popped(&intent);
@@ -276,15 +276,5 @@ impl WorldStream {
                 self.requests.recoveries.remove(&key.chunk());
             }
         }
-    }
-}
-
-impl SubChunkRequests {
-    /// Tests the demand generation as well as its coordinates after retirement or reuse.
-    fn matches_demand(&self, key: SubChunkKey, demand: u64) -> bool {
-        self.requested
-            .get(&key.chunk())
-            .and_then(|column| column.get(&key.y))
-            .is_some_and(|pending| pending.demand == demand)
     }
 }

@@ -8,7 +8,7 @@ impl WorldStream {
         view: SchedulerView,
     ) -> Option<PendingSchedulerCandidate> {
         let (highest, pending) = self.highest_pending_light_in_column(key)?;
-        if !self.resident.contains(&highest)
+        if !self.residency.resident.contains(&highest)
             || !self
                 .lighting
                 .revisions
@@ -63,7 +63,7 @@ impl WorldStream {
         )
         .entered();
         let light_job_cap = if self.lighting.jobs.pending.len() > INITIAL_LIGHT_BACKLOG_THRESHOLD
-            || self.mesh_jobs.pending.len() > INITIAL_LIGHT_BACKLOG_THRESHOLD
+            || self.mesh.mesh_jobs.pending.len() > INITIAL_LIGHT_BACKLOG_THRESHOLD
         {
             initial_light_job_cap()
         } else {
@@ -85,13 +85,14 @@ impl WorldStream {
         let view = self.scheduler_view(camera_position);
         let wakeups = &self.lighting.priority_wakeups;
         let mut local_ingress = false;
-        let probe_near =
-            self.lighting
-                .jobs
-                .ingress(view, self.poll_deadline, |key, revision, pending| {
-                    local_ingress |= scheduler::light_column_is_near(view, key);
-                    (0, pending.urgent || wakeups.get(&key) == Some(&revision))
-                });
+        let probe_near = self.lighting.jobs.ingress(
+            view,
+            self.budget.poll_deadline,
+            |key, revision, pending| {
+                local_ingress |= scheduler::light_column_is_near(view, key);
+                (0, pending.urgent || wakeups.get(&key) == Some(&revision))
+            },
+        );
 
         let mut near = self.transfer_light_candidates();
         if probe_near || local_ingress {
@@ -177,7 +178,7 @@ impl WorldStream {
                 }
                 continue;
             }
-            if !self.resident.contains(&key) {
+            if !self.residency.resident.contains(&key) {
                 if queued {
                     self.lighting.jobs.lanes[0].deferred.push(candidate);
                 }
@@ -244,7 +245,7 @@ impl WorldStream {
                     .revisions
                     .is_current(next, next_pending.revision)
                     || self.lighting.jobs.in_flight.contains_key(&next)
-                    || !self.resident.contains(&next)
+                    || !self.residency.resident.contains(&next)
                 {
                     break;
                 }
@@ -455,7 +456,7 @@ impl WorldStream {
                 .get(&completion.key)
                 .copied()
                 == Some(completion.identity.block_generation)
-            && self.resident.contains(&completion.key)
+            && self.residency.resident.contains(&completion.key)
             && self
                 .lighting
                 .store
@@ -703,7 +704,7 @@ impl WorldStream {
                     continue;
                 }
                 if completed_uniform_direct_sky
-                    && self.known_air.contains(&neighbour)
+                    && self.residency.known_air.contains(&neighbour)
                     && self.light_is_current(neighbour)
                     && self.lighting.store.light(neighbour).is_some_and(|light| {
                         self.lighting
@@ -752,10 +753,11 @@ impl WorldStream {
         }
         // Geometry dispatch checks each notified key after all accepted light invalidations.
         for dependent in key.mesh_neighbourhood_dependents() {
-            if self.mesh_jobs.pending.contains_key(&dependent) {
-                self.mesh_jobs
+            if self.mesh.mesh_jobs.pending.contains_key(&dependent) {
+                self.mesh
+                    .mesh_jobs
                     .notify_deferred(RESIDENT_MESH_LANE, dependent);
-                self.mesh_jobs.refresh.wake_near(dependent);
+                self.mesh.mesh_jobs.refresh.wake_near(dependent);
             }
         }
     }
@@ -765,7 +767,7 @@ impl WorldStream {
         key: SubChunkKey,
         top_sub_chunk_y: Option<i32>,
     ) -> bool {
-        if key.dimension != 0 || !self.known_air.contains(&key) {
+        if key.dimension != 0 || !self.residency.known_air.contains(&key) {
             return false;
         }
         if Some(key.y) == top_sub_chunk_y {

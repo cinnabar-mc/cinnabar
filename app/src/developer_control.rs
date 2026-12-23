@@ -269,13 +269,13 @@ fn global_packs(
         .get_resource_mut::<client_shell::menu::MenuRuntime>()
         .ok_or("the launcher menu is unavailable")?;
     if let Some(action) = action {
-        menu.global_resource_actions.push(match action {
+        menu.content.global_resource_actions.push(match action {
             GlobalPackAction::Activate { index } => Action::Activate(index),
             GlobalPackAction::Deactivate { index } => Action::Deactivate(index),
             GlobalPackAction::Apply => Action::Apply,
         });
     }
-    let snapshot = &menu.global_resources;
+    let snapshot = &menu.content.global_resources;
     let names = |packs: &[resource_pack::InstalledPack]| {
         packs
             .iter()

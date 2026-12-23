@@ -47,9 +47,9 @@ fn block_entity_visual_diagnostics_preserve_zero_remesh_live_updates() {
     assert_eq!(stats.deferred_block_entities, 0);
     assert_eq!(stats.unknown_block_entities, 0);
 
-    let revision_before = stream.revisions.next_revision;
-    let pending_before = stream.mesh_jobs.pending.len();
-    let changes_before = stream.mesh_changes.len();
+    let revision_before = stream.mesh.revisions.next_revision;
+    let pending_before = stream.mesh.mesh_jobs.pending.len();
+    let changes_before = stream.mesh.mesh_changes.len();
     for (chunk_x, (id, _)) in routes.into_iter().enumerate() {
         let position = [chunk_x as i32 * 16 + 1, -63, 2];
         stream
@@ -76,9 +76,9 @@ fn block_entity_visual_diagnostics_preserve_zero_remesh_live_updates() {
         .unwrap();
     sequence += 1;
     complete_pending_decode_jobs(&mut stream);
-    assert_eq!(stream.revisions.next_revision, revision_before);
-    assert_eq!(stream.mesh_jobs.pending.len(), pending_before);
-    assert_eq!(stream.mesh_changes.len(), changes_before);
+    assert_eq!(stream.mesh.revisions.next_revision, revision_before);
+    assert_eq!(stream.mesh.mesh_jobs.pending.len(), pending_before);
+    assert_eq!(stream.mesh.mesh_changes.len(), changes_before);
     assert_eq!(stream.stats().adjudicated_static_block_entities, 4);
     assert_eq!(stream.stats().adjudicated_logical_block_entities, 2);
 
@@ -113,7 +113,7 @@ fn block_entity_visual_diagnostics_preserve_zero_remesh_live_updates() {
             .unwrap()
     ));
     assert_eq!(stream.stats().adjudicated_logical_block_entities, 2);
-    assert_eq!(stream.revisions.next_revision, revision_before);
+    assert_eq!(stream.mesh.revisions.next_revision, revision_before);
 }
 
 #[test]
@@ -153,15 +153,15 @@ fn block_entity_visual_diagnostics_preserve_zero_churn_inline_nbt_replacements()
     assert_eq!(stream.stats().adjudicated_static_block_entities, 4);
     assert_eq!(stream.stats().adjudicated_logical_block_entities, 2);
 
-    let mesh_revision_before = stream.revisions.next_revision;
+    let mesh_revision_before = stream.mesh.revisions.next_revision;
     let block_generation_before = stream.lighting.next_block_generation;
     let light_revision_before = stream.lighting.revisions.next_revision;
-    let render_generation_before = stream.connectivity_generation;
+    let render_generation_before = stream.residency.connectivity_generation;
     let block_generations_before = stream.lighting.block_generations.clone();
-    let applied_mesh_generations_before = stream.applied_mesh_generations.clone();
-    let pending_mesh_before = stream.mesh_jobs.pending.len();
+    let applied_mesh_generations_before = stream.mesh.applied_mesh_generations.clone();
+    let pending_mesh_before = stream.mesh.mesh_jobs.pending.len();
     let pending_light_before = stream.lighting.jobs.pending.len();
-    let mesh_changes_before = stream.mesh_changes.len();
+    let mesh_changes_before = stream.mesh.mesh_changes.len();
 
     for (chunk_x, (_, runtime_id, _, replacement)) in cases.iter().enumerate() {
         stream
@@ -174,7 +174,7 @@ fn block_entity_visual_diagnostics_preserve_zero_churn_inline_nbt_replacements()
         complete_pending_decode_jobs(&mut stream);
     }
 
-    assert_eq!(stream.revisions.next_revision, mesh_revision_before);
+    assert_eq!(stream.mesh.revisions.next_revision, mesh_revision_before);
     assert_eq!(
         stream.lighting.next_block_generation,
         block_generation_before
@@ -183,15 +183,18 @@ fn block_entity_visual_diagnostics_preserve_zero_churn_inline_nbt_replacements()
         stream.lighting.revisions.next_revision,
         light_revision_before
     );
-    assert_eq!(stream.connectivity_generation, render_generation_before);
+    assert_eq!(
+        stream.residency.connectivity_generation,
+        render_generation_before
+    );
     assert_eq!(stream.lighting.block_generations, block_generations_before);
     assert_eq!(
-        stream.applied_mesh_generations,
+        stream.mesh.applied_mesh_generations,
         applied_mesh_generations_before
     );
-    assert_eq!(stream.mesh_jobs.pending.len(), pending_mesh_before);
+    assert_eq!(stream.mesh.mesh_jobs.pending.len(), pending_mesh_before);
     assert_eq!(stream.lighting.jobs.pending.len(), pending_light_before);
-    assert_eq!(stream.mesh_changes.len(), mesh_changes_before);
+    assert_eq!(stream.mesh.mesh_changes.len(), mesh_changes_before);
     assert_eq!(stream.stats().adjudicated_static_block_entities, 4);
     assert_eq!(stream.stats().adjudicated_logical_block_entities, 2);
     for (chunk_x, (_, _, _, replacement)) in cases.iter().enumerate() {
@@ -260,9 +263,9 @@ fn block_entity_visual_diagnostics_preserve_zero_remesh_request_mode_nbt_replace
     assert_eq!(stream.stats().adjudicated_static_block_entities, 4);
     assert_eq!(stream.stats().adjudicated_logical_block_entities, 2);
 
-    let revision_before = stream.revisions.next_revision;
-    let pending_before = stream.mesh_jobs.pending.len();
-    let changes_before = stream.mesh_changes.len();
+    let revision_before = stream.mesh.revisions.next_revision;
+    let pending_before = stream.mesh.mesh_jobs.pending.len();
+    let changes_before = stream.mesh.mesh_changes.len();
     for (chunk_x, (_, runtime_id, _, replacement)) in cases.iter().enumerate() {
         stream
             .submit(
@@ -287,9 +290,9 @@ fn block_entity_visual_diagnostics_preserve_zero_remesh_request_mode_nbt_replace
         complete_pending_decode_jobs(&mut stream);
     }
 
-    assert_eq!(stream.revisions.next_revision, revision_before);
-    assert_eq!(stream.mesh_jobs.pending.len(), pending_before);
-    assert_eq!(stream.mesh_changes.len(), changes_before);
+    assert_eq!(stream.mesh.revisions.next_revision, revision_before);
+    assert_eq!(stream.mesh.mesh_jobs.pending.len(), pending_before);
+    assert_eq!(stream.mesh.mesh_changes.len(), changes_before);
     assert_eq!(stream.stats().adjudicated_static_block_entities, 4);
     assert_eq!(stream.stats().adjudicated_logical_block_entities, 2);
     for (chunk_x, (_, _, _, replacement)) in cases.iter().enumerate() {
@@ -332,8 +335,8 @@ fn block_entity_request_mode_changed_biome_keeps_destructive_column_replacement(
         .unwrap();
     complete_pending_decode_jobs(&mut stream);
     assert!(stream.authority.terrain().sub_chunk(key).is_some());
-    assert!(stream.resident.contains(&key));
-    let revision_before = stream.revisions.next_revision;
+    assert!(stream.residency.resident.contains(&key));
+    let revision_before = stream.mesh.revisions.next_revision;
 
     stream
         .submit(
@@ -348,9 +351,9 @@ fn block_entity_request_mode_changed_biome_keeps_destructive_column_replacement(
     complete_pending_decode_jobs(&mut stream);
 
     assert!(stream.authority.terrain().sub_chunk(key).is_none());
-    assert!(!stream.resident.contains(&key));
-    assert!(stream.revisions.next_revision > revision_before);
-    assert!(stream.mesh_jobs.pending.contains_key(&key));
+    assert!(!stream.residency.resident.contains(&key));
+    assert!(stream.mesh.revisions.next_revision > revision_before);
+    assert!(stream.mesh.mesh_jobs.pending.contains_key(&key));
     assert_eq!(stream.take_requests().len(), 1);
 }
 
@@ -381,7 +384,7 @@ fn block_entity_request_mode_changed_backing_dirties_and_replaces_preserved_colu
         .unwrap();
     complete_pending_decode_jobs(&mut stream);
     assert_eq!(stream.stats().adjudicated_static_block_entities, 1);
-    let revision_before = stream.revisions.next_revision;
+    let revision_before = stream.mesh.revisions.next_revision;
     let block_generation_before = stream.lighting.next_block_generation;
 
     let replacement = block_entity_nbt_with_marker("Barrel", position, 1);
@@ -389,7 +392,7 @@ fn block_entity_request_mode_changed_backing_dirties_and_replaces_preserved_colu
         .submit(3, request_block_entity_event(0, replacement.clone()))
         .unwrap();
     complete_pending_decode_jobs(&mut stream);
-    assert_eq!(stream.revisions.next_revision, revision_before);
+    assert_eq!(stream.mesh.revisions.next_revision, revision_before);
     assert_eq!(stream.take_requests().len(), 1);
     stream
         .submit(
@@ -399,9 +402,9 @@ fn block_entity_request_mode_changed_backing_dirties_and_replaces_preserved_colu
         .unwrap();
     complete_pending_decode_jobs(&mut stream);
 
-    assert_eq!(stream.revisions.next_revision, revision_before);
+    assert_eq!(stream.mesh.revisions.next_revision, revision_before);
     assert!(stream.lighting.next_block_generation > block_generation_before);
-    assert!(stream.mesh_jobs.pending.contains_key(&key));
+    assert!(stream.mesh.mesh_jobs.pending.contains_key(&key));
     assert_eq!(
         stream
             .authority
@@ -788,11 +791,13 @@ fn overlay_block_entity_updates_remesh_their_sub_chunk() {
         sequence += 1;
         complete_pending_decode_jobs(stream);
         stream
+            .mesh
             .revisions
             .dirty(sub_chunk)
             .map(|dirty| dirty.revision)
     };
     let before = stream
+        .mesh
         .revisions
         .dirty(sub_chunk)
         .map(|dirty| dirty.revision);
@@ -806,7 +811,7 @@ fn overlay_block_entity_updates_remesh_their_sub_chunk() {
         added.is_some() && added != barrel,
         "overlays remesh their cell"
     );
-    assert!(stream.mesh_jobs.pending.contains_key(&sub_chunk));
+    assert!(stream.mesh.mesh_jobs.pending.contains_key(&sub_chunk));
     let removed = update(&mut stream, block_entity_nbt("Barrel", position));
     assert!(
         removed.is_some() && removed != added,

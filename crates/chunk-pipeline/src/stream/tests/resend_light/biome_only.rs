@@ -43,11 +43,17 @@ fn settled_biome_column(block: Option<u32>) -> (WorldStream, SubChunkKey) {
     );
     stream.submit(1, inline_biome_event(block, 7)).unwrap();
     complete_pending_decode_jobs(&mut stream);
-    for key in stream.resident.iter().copied().collect::<Vec<_>>() {
+    for key in stream
+        .residency
+        .resident
+        .iter()
+        .copied()
+        .collect::<Vec<_>>()
+    {
         install_current_light(&mut stream, key, 0, 15, true);
     }
-    stream.mesh_jobs.pending.clear();
-    stream.mesh_jobs.clear_queued();
+    stream.mesh.mesh_jobs.pending.clear();
+    stream.mesh.mesh_jobs.clear_queued();
     let key = SubChunkKey::new(
         0,
         0,
@@ -88,7 +94,7 @@ fn prepare_biome_column(
 
 /// Builds and publishes one pending geometry mesh through the ordinary completion path.
 fn publish_biome_mesh(stream: &mut WorldStream, key: SubChunkKey) -> PackedBiomeRecord {
-    let pending = stream.mesh_jobs.pending.remove(&key).unwrap();
+    let pending = stream.mesh.mesh_jobs.pending.remove(&key).unwrap();
     let snapshot = stream.mesh_snapshot(
         key,
         stream.authority.terrain().sub_chunk(key).unwrap(),
@@ -100,14 +106,14 @@ fn publish_biome_mesh(stream: &mut WorldStream, key: SubChunkKey) -> PackedBiome
     let mode = stream.authority.network_id_mode();
     let biome = pack_biome_record(&snapshot.biomes, &stream.resolved_biome_tints_snapshot());
     let mesh = snapshot.mesh(
-        stream.classifier,
+        stream.mesh_inputs.classifier,
         assets,
         mode,
         &biome,
         &mut ::meshing::MeshScratch::default(),
     );
     assert!(!mesh.is_empty());
-    let dependency_mask = snapshot.dependency_mask(stream.classifier, assets, mode);
+    let dependency_mask = snapshot.dependency_mask(stream.mesh_inputs.classifier, assets, mode);
     stream.accept_mesh_completion(MeshCompletion {
         output_permit: None,
         _job_permit: None,
@@ -174,6 +180,7 @@ fn biome_only_resends_preserve_solved_light() {
         assert!(Arc::ptr_eq(&stream.lighting.direct_sky[&key].mask, &direct));
         assert!(
             stream
+                .residency
                 .resident
                 .iter()
                 .all(|key| stream.light_is_current(*key))
@@ -185,7 +192,7 @@ fn biome_only_resends_preserve_solved_light() {
             dispatched
         );
         if block.is_some() {
-            assert!(stream.mesh_jobs.pending.contains_key(&key));
+            assert!(stream.mesh.mesh_jobs.pending.contains_key(&key));
         }
     }
 }
@@ -235,24 +242,25 @@ fn new_residency_initializes_light_even_when_only_biomes_changed_in_the_store() 
             .authority
             .commit_level_chunk(key.chunk(), decoded)
             .unwrap();
-        assert!(stream.resident.is_empty());
+        assert!(stream.residency.resident.is_empty());
 
         let prepared = prepare_biome_column(&stream, block, 9);
         stream.apply_prepared(prepared);
 
         assert_eq!(
-            stream.resident.len(),
+            stream.residency.resident.len(),
             vanilla_dimension_range(0).unwrap().sub_chunk_count
         );
         assert!(
             stream
+                .residency
                 .resident
                 .iter()
                 .all(|key| stream.lighting.block_generations.contains_key(key))
         );
         assert!(stream.lighting.jobs.pending.contains_key(&key));
         assert!(!stream.light_is_current(key));
-        assert_eq!(stream.known_air.contains(&key), block.is_none());
+        assert_eq!(stream.residency.known_air.contains(&key), block.is_none());
     }
 }
 
@@ -260,7 +268,7 @@ fn new_residency_initializes_light_even_when_only_biomes_changed_in_the_store() 
 fn new_residency_overrides_a_worker_light_neutral_summary() {
     let (mut stream, key) = settled_biome_column(Some(2));
     stream.set_custom_block_ids(4..5);
-    stream.resident.remove(&key);
+    stream.residency.resident.remove(&key);
     let generation = stream.lighting.block_generations[&key];
     let prepared = prepare_biome_column(&stream, Some(4), 9);
     let PreparedWorldEvent::InlineLevelChunk { light_neutral, .. } = &prepared else {
@@ -270,7 +278,7 @@ fn new_residency_overrides_a_worker_light_neutral_summary() {
 
     stream.apply_prepared(prepared);
 
-    assert!(stream.resident.contains(&key));
+    assert!(stream.residency.resident.contains(&key));
     assert!(stream.lighting.block_generations[&key] > generation);
     assert!(stream.lighting.jobs.pending.contains_key(&key));
     assert!(!stream.light_is_current(key));
@@ -331,7 +339,7 @@ fn removing_stored_blocks_in_a_biome_resend_still_relights_air() {
     complete_pending_decode_jobs(&mut stream);
 
     assert!(stream.authority.terrain().sub_chunk(key).is_none());
-    assert!(stream.known_air.contains(&key));
+    assert!(stream.residency.known_air.contains(&key));
     assert!(stream.lighting.block_generations[&key] > generation);
     assert!(stream.lighting.jobs.pending.contains_key(&key));
 }

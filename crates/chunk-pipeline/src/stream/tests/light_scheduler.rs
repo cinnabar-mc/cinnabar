@@ -190,8 +190,8 @@ pub(super) fn install_current_light(
 ) {
     let resident_blocks = stream.authority.terrain().sub_chunk(key).is_some();
     if resident_blocks {
-        stream.resident.insert(key);
-        stream.known_air.remove(&key);
+        stream.residency.resident.insert(key);
+        stream.residency.known_air.remove(&key);
     } else {
         stream.record_known_air(key);
     }

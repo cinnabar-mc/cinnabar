@@ -20,6 +20,9 @@ use crate::tree::{ControlRef, ResolvedControl};
 #[cfg(test)]
 mod tests;
 
+/// Most cells a grid reserves space for up front; a larger one grows as cells are built.
+const RESERVED_CELLS: usize = 256;
+
 impl Binder<'_> {
     /// One `grid_item_template` instance per cell the grid holds (columns × rows,
     /// or `maximum_grid_items` when rescaling), then the template itself, kept
@@ -34,8 +37,7 @@ impl Binder<'_> {
         let collection = collection_name(control);
         let key = collection.map(|name| self.collection_key(name, scope));
         let count = grid_capacity(src)
-            .unwrap_or_else(|| key.as_ref().map_or(0, |key| self.data.collection_len(key)))
-            .min(super::feed::MAX_FACTORY_ITEMS);
+            .unwrap_or_else(|| key.as_ref().map_or(0, |key| self.data.collection_len(key)));
         let Some(inner) = self.expansion_scope(scope, template) else {
             return Vec::new();
         };
@@ -52,7 +54,7 @@ impl Binder<'_> {
         let window = (self.state.virtualizes(collection) && count >= initial)
             .then(|| self.grid_window(scope.parent_key, &resolved, initial, clipped, margin_cells))
             .flatten();
-        let mut cells = Vec::with_capacity(count.min(self.remaining_nodes()));
+        let mut cells = Vec::with_capacity(count.min(self.remaining_nodes()).min(RESERVED_CELLS));
         for index in 0..count {
             if !self.can_create() {
                 break;

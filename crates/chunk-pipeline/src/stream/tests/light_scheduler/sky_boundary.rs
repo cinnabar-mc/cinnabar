@@ -119,7 +119,7 @@ fn transparent_occupied_top_cell_receives_sky_and_opaque_top_cell_filters_it() {
             .authority
             .commit_sub_chunk(top, super::uniform_sub_chunk(runtime_id))
             .unwrap();
-        stream.resident.insert(top);
+        stream.residency.resident.insert(top);
         stream.mark_changed(top, Instant::now());
         complete_one_light(&mut stream, [8.0, 312.0, 8.0]);
         assert_eq!(
@@ -178,7 +178,7 @@ fn overworld_seeds_direct_sky_from_known_cells_at_dimension_top() {
             stream.lighting.ownership[&top].light_revision,
             SchedulerView {
                 position: [8.0, 296.0, 8.0],
-                forward: stream.view_forward,
+                forward: stream.priority.view_forward,
                 startup_center: None,
             },
             false,
@@ -235,7 +235,7 @@ fn taller_columns_dispatch_the_highest_pending_source_before_its_dependency() {
             .authority
             .commit_sub_chunk(key, super::uniform_sub_chunk(3))
             .unwrap();
-        stream.resident.insert(key);
+        stream.residency.resident.insert(key);
         stream.mark_changed(key, Instant::now());
     }
     assert_eq!(
