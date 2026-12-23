@@ -440,7 +440,7 @@ impl WorldStream {
         };
         if committed {
             self.diagnose_sub_chunk_commit(key, arrival_source);
-            self.record_sub_chunk_arrival(key, Instant::now());
+            self.record_column_arrival(key.chunk(), Instant::now());
             self.stats.publication_stages.subchunks_committed = self
                 .stats
                 .publication_stages
