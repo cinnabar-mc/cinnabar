@@ -75,6 +75,7 @@ impl EquipmentRuntime {
             return;
         }
         self.block_entities.held = prepared.clone();
+        self.worn.frame_reaches.clear();
         self.pending.extend(prepared.geometries.iter().cloned());
     }
 }

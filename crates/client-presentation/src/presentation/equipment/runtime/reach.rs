@@ -19,6 +19,62 @@ const BLOCK_BOUNDS: [[f32; 3]; 2] = [[-0.5; 3], [0.5; 3]];
 /// when terrain cannot hide the item, whatever its size.
 pub(super) type BoneReaches = Option<Arc<[(Box<str>, f32)]>>;
 
+/// Reaches measured this frame, so a crowd in one kit measures each item once. A frame draws few
+/// distinct items, and scanning them keeps the storage between frames.
+#[derive(Default)]
+pub(super) struct FrameReaches {
+    held: Vec<(Arc<str>, HeldFacts, f32)>,
+    worn: Vec<(Arc<str>, (ArmorSlot, HeldKind), WornReach)>,
+    #[cfg(test)]
+    measured: usize,
+}
+
+impl FrameReaches {
+    /// Forgets every measurement, as its frame or the artwork it read is over.
+    pub(super) fn clear(&mut self) {
+        self.held.clear();
+        self.worn.clear();
+    }
+}
+
+/// Everything about a stack besides its identifier that its held reach reads.
+#[derive(Clone, Copy, PartialEq)]
+struct HeldFacts {
+    metadata: u32,
+    kind: HeldKind,
+    grip: assets::item::grip::ItemGrip,
+    placement: render_api::HeldItemPlacement,
+    off_hand: bool,
+    java_hand: bool,
+}
+
+/// One worn item's reach before the wearer's skeleton is known.
+#[derive(Clone, PartialEq)]
+struct WornReach {
+    /// Reach that does not depend on the wearer's bones.
+    fixed: f32,
+    /// Its armor models' reach from each bone they follow.
+    armor: BoneReaches,
+}
+
+impl WornReach {
+    /// Armor follows the wearer's bones by name; one the wearer lacks is posed by the
+    /// attachable's own controller, so its place is unknown here.
+    fn on(&self, bones: &[Box<str>]) -> f32 {
+        self.armor
+            .iter()
+            .flat_map(|armor| armor.iter())
+            .map(|(name, reach)| {
+                if bones.iter().any(|bone| bone.eq_ignore_ascii_case(name)) {
+                    *reach
+                } else {
+                    f32::INFINITY
+                }
+            })
+            .fold(self.fixed, f32::max)
+    }
+}
+
 /// How far any vertex sits from the bone that carries it.
 pub(super) fn mesh_reach(geometry: &ActorRigGeometry) -> f32 {
     geometry.bone_reaches().into_iter().fold(0.0, f32::max)
@@ -78,8 +134,51 @@ impl EquipmentRuntime {
         reach
     }
 
+    /// Held and worn items measured since the runtime was built; clearing a frame keeps the count.
+    #[cfg(test)]
+    pub(in crate::presentation::equipment) fn measured_reaches(&self) -> usize {
+        self.worn.frame_reaches.measured
+    }
+
+    /// This frame's held reach of `item`, measured for the first player holding it.
+    fn held_reach(&mut self, item: &WornItem, off_hand: bool, java_hand: bool) -> f32 {
+        let facts = HeldFacts {
+            metadata: item.metadata,
+            kind: item.kind,
+            grip: item.grip,
+            placement: item.use_facts.held_placement,
+            off_hand,
+            java_hand,
+        };
+        let known = self
+            .worn
+            .frame_reaches
+            .held
+            .iter()
+            .find(|(identifier, known, _)| *known == facts && *identifier == item.identifier)
+            .map(|(_, _, reach)| *reach);
+        if let Some(reach) = known {
+            debug_assert_eq!(
+                reach,
+                self.measure_held(item, off_hand, java_hand),
+                "held reach reads a fact its memo does not compare"
+            );
+            return reach;
+        }
+        let reach = self.measure_held(item, off_hand, java_hand);
+        let reaches = &mut self.worn.frame_reaches;
+        reaches
+            .held
+            .push((Arc::clone(&item.identifier), facts, reach));
+        #[cfg(test)]
+        {
+            reaches.measured += 1;
+        }
+        reach
+    }
+
     /// Covers every route a held stack can take, since the route is chosen after admission.
-    fn held_reach(&self, item: &WornItem, off_hand: bool, java_hand: bool) -> f32 {
+    fn measure_held(&self, item: &WornItem, off_hand: bool, java_hand: bool) -> f32 {
         let identifier = item.identifier.as_ref();
         if self.pack.as_ref().is_some_and(|pack| {
             pack.native_items.contains_key(identifier)
@@ -120,13 +219,44 @@ impl EquipmentRuntime {
         }
     }
 
-    /// Covers every definition of a worn item, since its owner condition is tested after admission.
+    /// This frame's reach of worn `item` on a wearer with `bones`, measured for its first wearer.
     fn worn_reach(&mut self, item: &WornItem, slot: ArmorSlot, bones: &[Box<str>]) -> f32 {
+        let facts = (slot, item.kind);
+        let known = self
+            .worn
+            .frame_reaches
+            .worn
+            .iter()
+            .find(|(identifier, known, _)| *known == facts && *identifier == item.identifier)
+            .map(|(_, _, reach)| reach.clone());
+        if let Some(reach) = known {
+            debug_assert!(
+                reach == self.measure_worn(item, slot),
+                "worn reach reads a fact its memo does not compare"
+            );
+            return reach.on(bones);
+        }
+        let measured = self.measure_worn(item, slot);
+        let reach = measured.on(bones);
+        let reaches = &mut self.worn.frame_reaches;
+        reaches
+            .worn
+            .push((Arc::clone(&item.identifier), facts, measured));
+        #[cfg(test)]
+        {
+            reaches.measured += 1;
+        }
+        reach
+    }
+
+    /// Covers every definition of a worn item, since its owner condition is tested after admission.
+    fn measure_worn(&mut self, item: &WornItem, slot: ArmorSlot) -> WornReach {
+        let fixed = |fixed| WornReach { fixed, armor: None };
         let identifier = item.identifier.as_ref();
         let mut reach = 0.0_f32;
         if slot == ArmorSlot::Helmet {
             if skull_kind(identifier).is_some() {
-                return self.worn.skull_reach;
+                return fixed(self.worn.skull_reach);
             }
             if matches!(
                 item.kind,
@@ -151,43 +281,32 @@ impl EquipmentRuntime {
                         armor = true;
                     }
                     EquipmentCategory::Elytra if built_in => reach = reach.max(BUILT_IN_WING_REACH),
-                    _ => return f32::INFINITY,
+                    _ => return fixed(f32::INFINITY),
                 }
             }
         }
-        if armor {
-            reach.max(self.armor_reach(identifier, bones))
-        } else {
-            reach
+        if !armor {
+            return fixed(reach);
+        }
+        match self.armor_reaches(identifier) {
+            None => fixed(f32::INFINITY),
+            armor => WornReach {
+                fixed: reach,
+                armor,
+            },
         }
     }
 
-    /// Armor follows the wearer's bones by name; one the wearer lacks is posed by the attachable's
-    /// own controller, so its place is unknown here.
-    fn armor_reach(&mut self, identifier: &str, bones: &[Box<str>]) -> f32 {
-        let measured = match self.worn.reaches.get(identifier) {
-            Some(measured) => measured.clone(),
-            None => {
-                let measured = self.measure_armor(identifier);
-                self.worn
-                    .reaches
-                    .insert(identifier.into(), measured.clone());
-                measured
-            }
-        };
-        let Some(measured) = measured else {
-            return f32::INFINITY;
-        };
+    /// The item's armor models, measured once per installed pack.
+    fn armor_reaches(&mut self, identifier: &str) -> BoneReaches {
+        if let Some(measured) = self.worn.reaches.get(identifier) {
+            return measured.clone();
+        }
+        let measured = self.measure_armor(identifier);
+        self.worn
+            .reaches
+            .insert(identifier.into(), measured.clone());
         measured
-            .iter()
-            .map(|(name, reach)| {
-                if bones.iter().any(|bone| bone.eq_ignore_ascii_case(name)) {
-                    *reach
-                } else {
-                    f32::INFINITY
-                }
-            })
-            .fold(0.0, f32::max)
     }
 
     /// Measures every model the item's armor definitions can draw, resolving names as drawing does.

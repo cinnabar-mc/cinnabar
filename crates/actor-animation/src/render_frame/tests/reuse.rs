@@ -56,6 +56,26 @@ fn unchanged_frame_inputs_run_no_layer_bytecode() {
     assert_eq!(evaluation::take_expression_work().iter().sum::<usize>(), 0);
 }
 
+/// The body, its equipment and its layers read one sample; none of them copies its poses.
+#[test]
+fn every_consumer_of_a_frame_shares_one_sample() {
+    let (store, actor) = fixture();
+    let actors = HashMap::from([(actor.runtime_id, actor)]);
+    let frame = |alpha| ActorRenderFrame::new(&store, &actors, [0.0; 2], [0.0; 3], alpha);
+    let mut first = frame(0.25);
+    let body = first.layers_with_skin(1).unwrap();
+    assert!(matches!(body.render, Cow::Owned(_)), "sampled this frame");
+    let remaining = first.remaining_ops();
+    for _ in 0..3 {
+        assert!(Arc::ptr_eq(&body, &first.layers_with_skin(1).unwrap()));
+    }
+    assert_eq!(first.remaining_ops(), remaining);
+    let mut later = frame(0.75);
+    let later = later.layers_with_skin(1).unwrap();
+    assert!(!Arc::ptr_eq(&body, &later));
+    assert_ne!(later.render[1].color, body.render[1].color);
+}
+
 #[test]
 fn changed_fraction_evaluates_only_its_dependent_layer() {
     let (store, actor) = fixture();

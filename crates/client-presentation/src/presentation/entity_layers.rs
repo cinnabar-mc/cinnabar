@@ -434,12 +434,15 @@ pub fn apply_render_layers<'a>(
 }
 
 /// Applies sampled controllers to placed bodies, retaining runtime player skins and their poses.
-pub fn apply_render_layers_cached<'a>(
+/// `layers_of` may share a frame's sample instead of copying it.
+pub fn apply_render_layers_cached<'a, L>(
     batch: &mut ActorPresentationBatch,
-    mut layers_of: impl FnMut(u64) -> Option<actor_animation::ActorRenderLayers<'a>>,
+    mut layers_of: impl FnMut(u64) -> Option<L>,
     artwork: &ActorArtworkPages,
     cache: &mut LayerPoseCache,
-) {
+) where
+    L: std::borrow::Borrow<actor_animation::ActorRenderLayers<'a>>,
+{
     let mut resolved = std::mem::take(&mut cache.resolved);
     let mut extras = std::mem::take(&mut cache.extras);
     for index in 0..batch.submissions.len() {
@@ -448,9 +451,10 @@ pub fn apply_render_layers_cached<'a>(
         if identity.layer != render_model::ACTOR_LAYER_BODY {
             continue;
         }
-        let Some(layers) = layers_of(identity.runtime_id) else {
+        let Some(sampled) = layers_of(identity.runtime_id) else {
             continue;
         };
+        let layers: &actor_animation::ActorRenderLayers<'a> = std::borrow::Borrow::borrow(&sampled);
         if layers.visibility.hides_body() {
             batch.submissions[index].route = render_model::ActorRigRoute::NoDraw;
             continue;

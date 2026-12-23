@@ -277,6 +277,7 @@ impl EquipmentRuntime {
         self.pending
             .retain(|geometry| !self.mesh_slots.free.contains(&geometry.id));
         self.artwork.blocks = blocks.clone();
+        self.worn.frame_reaches.clear();
     }
 
     /// The prepared carried visual a held stack draws. A retained stack draws the state it names,

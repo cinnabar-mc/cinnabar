@@ -55,10 +55,9 @@ impl AttachablesRuntime {
         operations_left: &mut usize,
         drawable: impl Fn(&assets::EquipmentBinding) -> bool,
     ) -> Option<usize> {
-        let start = catalog
-            .bindings()
-            .partition_point(|binding| binding.identifier.as_ref() < identifier);
-        let candidates = catalog.bindings_for(identifier).iter().enumerate().rev();
+        let range = catalog.binding_range(identifier);
+        let start = range.start;
+        let candidates = catalog.bindings()[range].iter().enumerate().rev();
         let mut prepared = None;
         candidates
             .clone()

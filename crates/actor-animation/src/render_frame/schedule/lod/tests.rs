@@ -318,8 +318,12 @@ fn a_hundred_actor_lobby_samples_under_half_its_poses_every_frame() {
 #[test]
 fn held_frames_reuse_the_ticks_sample_then_the_next_ticks_completed_pose() {
     let mut lobby = Lobby::new(1, |_| 60.0);
-    let sampled = lobby.paced(3, 0.1).layers_with_skin(1).unwrap().render;
-    let sampled = sampled.into_owned();
+    let sampled = lobby
+        .paced(3, 0.1)
+        .layers_with_skin(1)
+        .unwrap()
+        .render
+        .to_vec();
     let mut frame = lobby.paced(4, 0.6);
     assert_eq!((frame.animation_work().held, spent(&frame)), (1, 0));
     let held = frame.layers_with_skin(1).unwrap();

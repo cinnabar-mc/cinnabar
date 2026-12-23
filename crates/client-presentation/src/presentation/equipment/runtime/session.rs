@@ -173,6 +173,7 @@ impl EquipmentRuntime {
         self.item_facts.item_use = Arc::new(item_use);
         self.item_facts.item_attack = Arc::new(item_attack);
         self.session = layer;
+        self.worn.frame_reaches.clear();
     }
 
     /// Returns authored session geometry only while its matching sheet is installed.

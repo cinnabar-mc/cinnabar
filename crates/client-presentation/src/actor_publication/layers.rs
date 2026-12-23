@@ -92,20 +92,22 @@ pub(super) fn attach(
             |body, runtime_skin, render_frame| {
                 let runtime_id = body.input.identity.runtime_id;
                 let render_frame = render_frame?;
-                let layers = if let Some(pose) = poses.emote(runtime_id) {
-                    std::borrow::Cow::Borrowed(pose.render.as_slice())
-                } else if local_coverage && runtime_id == local_runtime_id {
-                    stream.authority().actor_ui_layers(runtime_id)?.render
-                } else {
-                    render_frame.layers_with_skin(runtime_id)?.render
+                let mut style = |layers: &[actor_animation::RenderTextureLayer]| {
+                    crate::presentation::entity_layers::controller_style(
+                        body,
+                        layers,
+                        artwork,
+                        layer_poses,
+                        runtime_skin,
+                    )
                 };
-                Some(crate::presentation::entity_layers::controller_style(
-                    body,
-                    &layers,
-                    artwork,
-                    layer_poses,
-                    runtime_skin,
-                ))
+                Some(if let Some(pose) = poses.emote(runtime_id) {
+                    style(&pose.render)
+                } else if local_coverage && runtime_id == local_runtime_id {
+                    style(&stream.authority().actor_ui_layers(runtime_id)?.render)
+                } else {
+                    style(&render_frame.layers_with_skin(runtime_id)?.render)
+                })
             },
         )
     } else {
@@ -113,15 +115,22 @@ pub(super) fn attach(
     };
     let mut layers_of = |runtime_id| {
         let render_frame = render_frame.as_mut()?;
-        let mut layers = if local_coverage && runtime_id == local_runtime_id {
-            stream?.authority().actor_ui_layers(runtime_id)?
+        let layers = if local_coverage && runtime_id == local_runtime_id {
+            Arc::new(stream?.authority().actor_ui_layers(runtime_id)?)
         } else {
             render_frame.layers_with_skin(runtime_id)?
         };
-        if let Some(pose) = poses.emote(runtime_id) {
-            layers.render = std::borrow::Cow::Borrowed(pose.render.as_slice());
-        }
-        Some(layers)
+        let Some(pose) = poses.emote(runtime_id) else {
+            return Some(layers);
+        };
+        Some(Arc::new(actor_animation::ActorRenderLayers {
+            render: std::borrow::Cow::Borrowed(pose.render.as_slice()),
+            // Composing controller layers reads no persona layers.
+            skin: std::borrow::Cow::Borrowed(&[]),
+            visibility: layers.visibility,
+            held_item_scale: layers.held_item_scale,
+            head_rotation: layers.head_rotation,
+        }))
     };
     // Equipment inherits animation poses before body-only visibility masks are applied.
     crate::presentation::entity_layers::apply_render_layers_cached(
