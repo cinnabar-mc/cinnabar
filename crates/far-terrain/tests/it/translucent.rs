@@ -126,11 +126,9 @@ fn water_hides_more_of_a_deeper_bed() {
 /// Water stored without a bed hides everything, so the sky never shows through the sea.
 #[test]
 fn water_without_a_known_bed_is_opaque() {
-    let ocean = resolve(&ColumnSummary::from_fn(|_, _| {
-        let [mut water, _] = water(LEVEL, FLOOR);
-        water.min_y = 16;
-        [water]
-    }));
+    let [mut bedless, _] = water(LEVEL, FLOOR);
+    bedless.min_y = 16;
+    let ocean = resolve(&ColumnSummary::from_fn(|_, _| [bedless]));
     assert!(ocean.cell(4, 4).is_empty());
     let [run] = ocean.translucent(4, 4) else {
         panic!("one body of water");
@@ -140,6 +138,24 @@ fn water_without_a_known_bed_is_opaque() {
     let [solid, translucent] = layers(&mesh);
     assert!(solid.is_empty());
     assert!(translucent.iter().all(|quad| quad.face == FACE_UP));
+
+    // A quarter of each coarse cell is shallow water over its bed.
+    let drop_off = resolve(&ColumnSummary::from_fn(|x, _| {
+        if x % 4 == 0 {
+            water(LEVEL, FLOOR).to_vec()
+        } else {
+            vec![bedless]
+        }
+    }));
+    assert!(drop_off.translucent(0, 0)[0].opacity < u8::MAX);
+    for level in 2..LEVEL_COUNT {
+        let grid = grid(level, |_| Some(drop_off.clone()));
+        assert!(grid.cell(0, 0).is_empty(), "level {level}");
+        let [run] = grid.translucent(0, 0) else {
+            panic!("one body of water at level {level}");
+        };
+        assert_eq!((run.rooted, run.opacity), (true, u8::MAX), "level {level}");
+    }
 }
 
 /// Mostly wet coarse cells keep the sea at its level over the bed, whatever stands in it, and
@@ -268,11 +284,9 @@ fn ice_blends_over_the_water_below_it() {
     let through = opacity(3) * (1.0 - alpha);
     let expected = alpha + through;
     assert!((f32::from(ice.opacity) - expected * 255.0).abs() <= 1.0);
-    for channel in 0..3 {
-        let blended = (f32::from(ICE_RGBA[channel]) * alpha
-            + f32::from(open.rgb[channel]) * through)
-            / expected;
-        assert!((f32::from(ice.rgb[channel]) - blended).abs() <= 1.5);
+    for ((&ice_c, &ice_rgba), &open_c) in ice.rgb.iter().zip(&ICE_RGBA[..3]).zip(&open.rgb) {
+        let blended = (f32::from(ice_rgba) * alpha + f32::from(open_c) * through) / expected;
+        assert!((f32::from(ice_c) - blended).abs() <= 1.5);
     }
 }
 

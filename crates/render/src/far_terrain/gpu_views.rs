@@ -69,9 +69,9 @@ type FarViews<'w, 's> = Query<
     With<Camera3d>,
 >;
 
-/// Culls tiles to each view's frustum and keeps its pipelines and bind group current. Shader
-/// pack cameras whose pack draws terrain get no tiles: the pack shows its own sky and fog
-/// beyond its terrain.
+/// Culls tiles to each view's frustum and keeps its pipelines and bind group current. Cameras
+/// of a shader pack that did not opt in get no tiles: the pack shows its own sky and fog beyond
+/// its terrain.
 pub(crate) fn prepare_far_terrain_views(
     mut commands: Commands,
     device: Res<RenderDevice>,
@@ -136,7 +136,7 @@ pub(crate) fn prepare_far_terrain_views(
             &clip_from_world,
         ));
         state.clear_draws();
-        if pack.replaces(entity, |drawn| drawn.terrain) {
+        if pack.replaces(entity, |drawn| drawn.far_terrain) {
             continue;
         }
         // An uncompiled transition variant must never drop a tile: steady still covers.

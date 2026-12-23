@@ -56,6 +56,7 @@ fn context(assets: &Arc<RuntimeAssets>) -> PendingContext {
         assets: Arc::clone(assets),
         mode: NetworkIdMode::Sequential,
         default_biome: 0,
+        form: TerrainForm::default(),
     }
 }
 
@@ -356,6 +357,7 @@ fn interleaved_contexts_match_their_synchronous_builder() {
             mode: captured.mode,
             colours: Arc::new(SurfaceColours::new(&assets)),
             default_biome: captured.default_biome,
+            form: captured.form,
         };
         let column = ChunkKey::new(dimension as i32, 0, 0);
         expected.insert(

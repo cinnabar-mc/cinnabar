@@ -14,7 +14,7 @@ pub(super) const MAX_RANK: u32 = TILE_RANK + NEAR_RANK;
 
 // `far_terrain.wesl` ranks samples in a four-by-four ordered pattern.
 const _: () = assert!(HANDOFF_STEPS == 16);
-const _: () = assert!(MAX_RANK << HANDOFF_DEPTH_SHIFT | HANDOFF_STEPS < HANDOFF_YIELDS);
+const _: () = assert!((MAX_RANK << HANDOFF_DEPTH_SHIFT) + HANDOFF_STEPS < HANDOFF_YIELDS);
 const _: () = assert!(HANDOFF_YIELDS << 1 == 1 << u8::BITS);
 // The shader tells near columns by one bit of their rank.
 const _: () = assert!(TILE_RANK < NEAR_RANK && NEAR_RANK.is_power_of_two());

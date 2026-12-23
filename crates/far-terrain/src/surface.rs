@@ -6,7 +6,7 @@ use assets::ResolvedBiomeTints;
 
 use crate::{
     COLUMN_CELLS, COLUMN_SIDE, ColumnSpan, ColumnSummary, MAX_COLUMN_SPANS, MaterialId, SpanKind,
-    SpanLight, SurfaceColours,
+    SpanLight, SurfaceColours, TerrainForm,
     config::{
         MAX_WATER_SCAN_DEPTH, UNKNOWN_SURFACE_RGB, WATER_DEPTH_TRANSMITTANCE, WATER_SURFACE_OPACITY,
     },
@@ -88,7 +88,7 @@ impl<'a> CellRuns<'a> {
                 (Some(_), _) => &mut solid,
                 (None, _) => &mut translucent,
             };
-            let runs: &'a [SurfaceRun] = *next;
+            let runs: &'a [SurfaceRun] = next;
             let (first, rest) = runs.split_first()?;
             *next = rest;
             Some(first)
@@ -285,6 +285,7 @@ struct Look {
 /// Resolves columns through one palette, looking each material and biome up once.
 pub struct SurfaceResolver<'a> {
     palette: &'a SurfacePalette,
+    form: TerrainForm,
     known: HashMap<(MaterialId, u16), Option<Look>>,
 }
 
@@ -293,14 +294,22 @@ impl<'a> SurfaceResolver<'a> {
     pub fn new(palette: &'a SurfacePalette) -> Self {
         Self {
             palette,
+            form: TerrainForm::default(),
             known: HashMap::new(),
         }
+    }
+
+    /// Reads columns as terrain of `form`, which must be the one they were summarised as.
+    #[must_use]
+    pub const fn with_form(mut self, form: TerrainForm) -> Self {
+        self.form = form;
+        self
     }
 
     /// The column's solid runs, and its bodies of water, ice and glass.
     #[must_use]
     pub fn column(&mut self, summary: &ColumnSummary) -> SurfaceColumn {
-        let stopped_short = stopped_short(summary);
+        let stopped_short = stopped_short(summary, self.form);
         let is_rooted = |spans: &[ColumnSpan]| spans.last().is_some_and(&stopped_short);
         // One depth for all ground cut short, so no step shows where scans ended apart.
         let root = summary

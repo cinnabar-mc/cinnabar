@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use std::sync::Arc;
 
-use super::{Axis, LayoutEnv, Rect, ResolvedControl, axis_index, grid, measure, stack};
+use super::{Axis, LayoutEnv, Rect, ResolvedControl, axis_index, geometry, grid, measure, stack};
 use crate::anim::{AnimGraph, AnimKind, ControlAnims, GRAPH_KEY, Inherited, NodeAnim};
 use crate::expr::{self, AxisContext, Length};
 
@@ -63,7 +63,7 @@ pub(super) fn place_by_anchor(
     Rect::new(x, y, size[0], size[1])
 }
 
-/// The static `offset` in pixels. An anchored offset replaces an edge-anchored
+/// The `offset` in pixels, sampled or authored. An anchored offset replaces an edge-anchored
 /// axis with that fraction of the parent, measured in from the anchored edge.
 fn offset(
     control: &ResolvedControl,
@@ -72,9 +72,14 @@ fn offset(
     siblings: [f64; 2],
     env: &LayoutEnv,
 ) -> [f64; 2] {
-    let mut offset = control.properties.get("offset").map_or([0.0; 2], |pair| {
-        offset_pixels(control, pair, parent_rect, size, siblings, env)
-    });
+    let mut offset = if let Some(sampled) = geometry::offset(control) {
+        let contexts = offset_contexts(control, parent_rect, size, siblings, env);
+        std::array::from_fn(|axis| sampled[axis].eval_pixels(&contexts[axis]))
+    } else {
+        control.properties.get("offset").map_or([0.0; 2], |pair| {
+            offset_pixels(control, pair, parent_rect, size, siblings, env)
+        })
+    };
     if let Some(value) = anchored_offset(control) {
         let from = anchor_from(control);
         let parent = [parent_rect.w, parent_rect.h];

@@ -21,6 +21,7 @@ use crate::tree::ResolvedControl;
 use crate::widgets;
 
 mod bounds;
+mod geometry;
 mod grid;
 mod measure;
 mod place;
@@ -31,6 +32,7 @@ mod size;
 mod stack;
 mod style;
 
+pub(crate) use geometry::{Lengths, drives};
 pub use grid::grid_template_columns;
 pub(crate) use grid::{
     CLIPPED_CELL_KEY as GRID_CLIPPED_CELL_KEY, MARGIN_CELLS_KEY as GRID_MARGIN_CELLS_KEY,

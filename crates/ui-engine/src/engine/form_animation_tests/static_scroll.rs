@@ -5,6 +5,11 @@ const TABS: usize = 20;
 
 /// A column of tabs beside a scroll view of 60 buttons, each as wide as its label.
 fn long_form() -> Catalog {
+    long_form_with(json!({}), json!({}))
+}
+
+/// [`long_form`] whose root also has `properties`, naming `animations`.
+fn long_form_with(properties: Value, animations: Value) -> Catalog {
     let at = |mut control: Value| {
         control["anchor_from"] = json!("top_left");
         control["anchor_to"] = json!("top_left");
@@ -40,10 +45,12 @@ fn long_form() -> Catalog {
     let column = at(json!({
         "type":"stack_panel","orientation":"vertical","size":[4,"100%c"],"controls":tabs
     }));
-    catalog(
-        json!({"type":"panel","size":["100%","100%"],"controls":[{"tabs":column},{"view":view}]}),
-        json!({}),
-    )
+    let mut root =
+        json!({"type":"panel","size":["100%","100%"],"controls":[{"tabs":column},{"view":view}]});
+    root.as_object_mut()
+        .unwrap()
+        .extend(properties.as_object().unwrap().clone());
+    catalog(root, animations)
 }
 
 fn root_key() -> String {
@@ -164,4 +171,36 @@ fn an_animated_form_continues_across_view_changes() {
         assert!(matches!(tree, FormTree::Geometry(_)));
     }
     assert_eq!(form.passes, [1, 3]);
+}
+
+// Once an entrance ends, scrolling reuses the form's layout and draws as a fresh form would.
+#[test]
+fn scrolling_a_settled_animated_form_reuses_its_layout() {
+    fn controls(control: &json_ui::ResolvedControl) -> usize {
+        1 + control.children.iter().map(controls).sum::<usize>()
+    }
+    let catalog = long_form_with(
+        json!({"offset":"@fixture.enter"}),
+        json!({"enter":{"anim_type":"offset","from":[0,10],"to":[0,0],"duration":1}}),
+    );
+    let paint_at = |form: &mut FormEngine, now, offset| {
+        paint(form, now, |engine, frame| {
+            engine.render(&model(), &scrolled(offset), frame)
+        })
+    };
+    let mut form = engine(catalog.clone());
+    paint_at(&mut form, 0.0, 0.0);
+    paint_at(&mut form, 2.0, 0.0);
+    for (step, offset) in [35.0, 300.0, 0.0].into_iter().enumerate() {
+        let reused = paint_at(&mut form, 2.0, offset);
+        let mut cold = engine(catalog.clone());
+        paint_at(&mut cold, 0.0, offset);
+        assert_same_frame(&reused, &paint_at(&mut cold, 2.0, offset));
+        let Some(FormTree::Geometry(animated)) = &form.cache.as_ref().unwrap().tree else {
+            panic!("the form animates its layout");
+        };
+        let all = controls(&animated.layout.current().bound);
+        assert!(animated.layout.placed() + TABS <= all, "offset {offset}");
+        assert_eq!(form.passes, [1, step + 2]);
+    }
 }
