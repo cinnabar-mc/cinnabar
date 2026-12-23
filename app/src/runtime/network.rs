@@ -82,6 +82,7 @@ pub(crate) fn receive_network_events(
     }
     // Controls establish or retire the session before world ingress. Bootstrap publishes
     // the stream before releasing equipment; each world event then sees the preceding commit.
+    let mut terminal = None;
     for control in drain_network_controls(
         network.control_events_mut(),
         NETWORK_CONTROL_BUDGET_PER_FRAME,
@@ -106,27 +107,46 @@ pub(crate) fn receive_network_events(
                     acceptance: acceptance.reborrow(),
                 },
             );
-        } else if let Some((end, decode_error_count)) = controls::apply(
-            control,
-            &mut state.client_world,
-            &mut state.ui_runtime,
-            &mut state.movement,
-        ) {
-            controls::Retirement {
-                player_runtime: &mut player_runtime,
-                client_world: &mut state.client_world,
-                fatal_error: &mut state.fatal_error.0,
-                ui_runtime: &mut state.ui_runtime,
-                resource_pack_admission: &mut resource_pack_admission,
-                pack_reload: pack_reload.as_deref_mut(),
-                movement: &mut state.movement,
-                local_physics: &mut state.local_physics,
-                frame: &mut local_player.frame,
-                interaction: &mut local_player.interaction,
-                avatar: &mut local_player.avatar,
+        } else {
+            terminal = controls::apply(
+                control,
+                &mut state.client_world,
+                &mut state.ui_runtime,
+                &mut state.movement,
+            );
+            if terminal.is_some() {
+                break;
             }
-            .apply(end, decode_error_count);
         }
+    }
+    // A worker that panicked closes its channel without a terminal control.
+    if terminal.is_none()
+        && state.fatal_error.0.is_none()
+        && state.client_world.transfer_notice.is_none()
+        && network.worker_ended()
+    {
+        terminal = Some((
+            controls::SessionEnd::stopped(),
+            state.client_world.network_decode_errors,
+        ));
+    }
+    if let Some((end, decode_error_count)) = terminal {
+        controls::Retirement {
+            player_runtime: &mut player_runtime,
+            client_world: &mut state.client_world,
+            fatal_error: &mut state.fatal_error.0,
+            ui_runtime: &mut state.ui_runtime,
+            resource_pack_admission: &mut resource_pack_admission,
+            pack_reload: pack_reload.as_deref_mut(),
+            movement: &mut state.movement,
+            local_physics: &mut state.local_physics,
+            frame: &mut local_player.frame,
+            interaction: &mut local_player.interaction,
+            avatar: &mut local_player.avatar,
+        }
+        .apply(end, decode_error_count);
+        // World data queued behind the end belongs to a session that is already over.
+        return;
     }
     world_ingress::drain(
         &mut network,
@@ -180,6 +200,8 @@ mod pack_reload_diff_tests;
 mod pack_reload_tests;
 #[cfg(test)]
 mod pack_reload_world_witness;
+#[cfg(test)]
+mod terminal_tests;
 pub(crate) use entity_texture_reload::{set_base_actor_artwork, startup_actor_artwork};
 pub(crate) mod block_entity_art;
 pub(crate) mod reload_environment;

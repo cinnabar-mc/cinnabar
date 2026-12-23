@@ -9,6 +9,7 @@ pub(crate) struct ActorPipeline {
     pub(super) motion_supported: bool,
     pub(super) variants: Variants<RenderPipeline, ActorPipelineSpecializer>,
     pub(super) bind_group_layout: BindGroupLayoutDescriptor,
+    pub(super) artwork_layout: BindGroupLayoutDescriptor,
     draw_variants: std::collections::HashMap<
         ActorPipelineContract,
         bevy::render::render_resource::CachedRenderPipelineId,
@@ -69,6 +70,7 @@ impl FromWorld for ActorPipeline {
             frame_requests: Default::default(),
             variants: Variants::new(ActorPipelineSpecializer, descriptor),
             bind_group_layout,
+            artwork_layout: actor_artwork_layout(),
             draw_variants: Default::default(),
         }
     }
@@ -415,6 +417,7 @@ impl crate::pipeline_warmup::PendingPipelines for render_scene::ActorPipelineRea
     }
 }
 
+/// The buffers every actor draw of a frame shares.
 pub(super) fn actor_bind_group_layout() -> BindGroupLayoutDescriptor {
     BindGroupLayoutDescriptor::new(
         "instanced actor bind group layout",
@@ -480,6 +483,15 @@ pub(super) fn actor_bind_group_layout() -> BindGroupLayoutDescriptor {
                 },
                 count: None,
             },
+        ],
+    )
+}
+
+/// One artwork page's textures and material, bound apart from the buffers new meshes replace.
+pub(super) fn actor_artwork_layout() -> BindGroupLayoutDescriptor {
+    BindGroupLayoutDescriptor::new(
+        "actor artwork bind group layout",
+        &[
             BindGroupLayoutEntry {
                 binding: 6,
                 visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
@@ -576,7 +588,11 @@ pub(super) fn actor_pipeline_descriptor(
         .any(|entry| entry.binding == 5);
     let mut descriptor = RenderPipelineDescriptor {
         label: Some("bounded shared actor pipeline".into()),
-        layout: vec![bind_group_layout, crate::lighting::layout()],
+        layout: vec![
+            bind_group_layout,
+            crate::lighting::layout(),
+            actor_artwork_layout(),
+        ],
         vertex: VertexState {
             shader: ACTOR_SHADER_HANDLE,
             entry_point: Some("actor_vertex".into()),

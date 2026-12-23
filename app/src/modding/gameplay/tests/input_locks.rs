@@ -190,3 +190,55 @@ fn native_camera_rotation_and_movement_share_the_final_body_yaw() {
         "relative look changed the requested walking heading: {direction:?}"
     );
 }
+
+/// Sprint follows a mod's direction only when the mod chose the forward axis; replacing strafe
+/// alone keeps ordinary sprint admission.
+#[test]
+fn only_a_supplied_forward_axis_redirects_sprint() {
+    use super::super::super::{ModMovementInputActive, native_input::NativeInput};
+    use bevy::ecs::system::RunSystemOnce;
+    use client_interaction::movement::{LocalPhysicsController, MovementTicker};
+    use gameplay::movement::MovementSource;
+    let mut physics = LocalPhysicsController::default();
+    let position = [0.0, 1.0 + protocol::PLAYER_NETWORK_OFFSET, 0.0];
+    physics.reanchor_network_position(position, 100, true);
+    let mut movement = MovementTicker::default();
+    movement.reset(7, 100, position);
+    movement.set_source(MovementSource::Physics);
+    let mut world = World::new();
+    world.insert_resource(physics);
+    world.insert_resource(movement);
+    world.insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
+        7,
+    )));
+    world.insert_resource(finalized_input(false));
+    world.insert_resource(ClientWorld {
+        stream: Some(stream()),
+        ..Default::default()
+    });
+    world.init_resource::<NativeInput>();
+    world.init_resource::<ModMovementInputActive>();
+    for (forward, redirected) in [(Some(0.0), true), (None, false)] {
+        world
+            .run_system_once(move |mut context: GameplayContext| {
+                let ui = client_ui::ui_runtime::UiRuntime::new(7);
+                context.apply_movement_input(
+                    Some(mod_host::GameplayMovementOverride {
+                        right: Some(1.0),
+                        forward,
+                        jump: false,
+                        sneak: false,
+                        sprint: false,
+                    }),
+                    true,
+                    &ui,
+                );
+            })
+            .unwrap();
+        assert_eq!(
+            world.resource::<SemanticInputSnapshot>().movement(),
+            [1.0, 0.0]
+        );
+        assert_eq!(world.resource::<ModMovementInputActive>().0, redirected);
+    }
+}

@@ -7,8 +7,7 @@ use client_world::{ActorSnapshot, PlayerProfile};
 use protocol::{ActorKind, PlayerSkin};
 use render_api::SkinRgba8;
 use render_model::{
-    ACTOR_LAYER_BODY, ActorSkinPixels, EntityRigId, MAX_RENDERED_PLAYERS, RenderBoneTransform,
-    default_actor_skin_rgba8,
+    ACTOR_LAYER_BODY, ActorSkinPixels, EntityRigId, RenderBoneTransform, default_actor_skin_rgba8,
 };
 use {
     render_model::{
@@ -27,11 +26,15 @@ mod model_frame;
 mod thrown_trident;
 pub use admission::within_actor_candidate_cube;
 pub(crate) use admission::{
-    actor_is_render_candidate, admit_frame_bounds, rig_may_replace_geometry, sample_candidate_scale,
+    actor_is_render_candidate, admission_order, admit_frame_bounds, rig_may_replace_geometry,
+    sample_candidate_scale,
 };
 use boat::boat_hurt_tilted;
 pub use model_frame::ModelFrame;
 pub(crate) use model_frame::RigPlacement;
+mod residency;
+use residency::SkinAdmission;
+pub(crate) use residency::SkinReservations;
 use thrown_trident::present_thrown_trident;
 mod tick_cache;
 pub use tick_cache::PoseConversions;
@@ -561,7 +564,8 @@ pub fn local_actor_presentation_for_visibility(
     }
 }
 
-/// Selects already-admitted bodies, reserving the local skin before bounded remote skins.
+/// Selects already-admitted bodies in the caller's priority order, nearest first, reserving the
+/// local skin before bounded remote skins.
 pub fn select_actor_presentations(
     local_runtime_id: u64,
     local_visible: bool,
@@ -579,18 +583,20 @@ pub fn select_actor_presentations_for_view(
     view: Option<ActorCullView>,
 ) -> ActorPresentationBatch {
     // The newest identity of each remote actor wins; equal identities keep the first.
-    let mut latest: Vec<ActorRigPresentation> = remotes
-        .into_iter()
-        .filter(|remote| {
-            let runtime_id = remote.submission.input.identity.runtime_id;
-            runtime_id != 0 && runtime_id != local_runtime_id
-        })
-        .collect();
-    latest.sort_by(|a, b| {
-        let (a, b) = (a.submission.input.identity, b.submission.input.identity);
-        a.runtime_id.cmp(&b.runtime_id).then(b.cmp(&a))
-    });
-    latest.dedup_by_key(|remote| remote.submission.input.identity.runtime_id);
+    let mut latest = Vec::<ActorRigPresentation>::new();
+    let mut index_of = bevy::platform::collections::HashMap::<u64, usize>::default();
+    for remote in remotes {
+        let identity = remote.submission.input.identity;
+        if identity.runtime_id == 0 || identity.runtime_id == local_runtime_id {
+            continue;
+        }
+        let index = *index_of.entry(identity.runtime_id).or_insert(latest.len());
+        match latest.get_mut(index) {
+            Some(known) if identity > known.submission.input.identity => *known = remote,
+            Some(_) => {}
+            None => latest.push(remote),
+        }
+    }
 
     let local = local_visible
         .then_some(local)
@@ -612,8 +618,7 @@ pub fn select_actor_presentations_for_view(
     }
 
     let mut artwork = HashMap::with_capacity(selected.len());
-    let mut skin_families = Vec::<SkinRgba8>::new();
-    let mut skin_layer_of = bevy::platform::collections::HashMap::<SkinRgba8, usize>::default();
+    let mut skins = SkinAdmission::default();
     let mut submissions = Vec::with_capacity(selected.len());
     for mut presentation in selected {
         if presentation.submission.route == ActorRigRoute::NoDraw {
@@ -632,29 +637,18 @@ pub fn select_actor_presentations_for_view(
             submissions.push(presentation.submission);
             continue;
         };
-        let layer = match skin_layer_of.entry(skin) {
-            bevy::platform::collections::hash_map::Entry::Occupied(layer) => *layer.get(),
-            bevy::platform::collections::hash_map::Entry::Vacant(layer)
-                if skin_families.len() < MAX_RENDERED_PLAYERS =>
-            {
-                let index = skin_families.len();
-                skin_families.push(layer.key().clone());
-                *layer.insert(index)
-            }
-            bevy::platform::collections::hash_map::Entry::Vacant(_) => {
-                presentation.submission.route = ActorRigRoute::NoDraw;
-                presentation.submission.texture_layer = u32::MAX;
-                submissions.push(presentation.submission);
-                continue;
-            }
+        let Some(layer) = skins.admit(&skin) else {
+            presentation.submission.route = ActorRigRoute::NoDraw;
+            presentation.submission.texture_layer = u32::MAX;
+            submissions.push(presentation.submission);
+            continue;
         };
-        presentation.submission.texture_layer =
-            u32::try_from(layer).expect("actor skin family count is bounded");
+        presentation.submission.texture_layer = layer;
         submissions.push(presentation.submission);
     }
     ActorPresentationBatch {
         submissions,
-        skin_layers: skin_families,
+        skin_layers: skins.layers,
         artwork,
     }
 }
@@ -869,7 +863,12 @@ fn player_route_and_skin(
         EntityRigFallback::GeometryOnly => ActorRigRoute::StaticFallback,
         EntityRigFallback::Diagnostic => ActorRigRoute::Diagnostic,
     };
-    let skin = profile
+    (route, Some(player_skin(actor, profile)))
+}
+
+/// The native-sized skin a player's body draws with.
+pub(crate) fn player_skin(actor: &ActorSnapshot, profile: Option<&PlayerProfile>) -> SkinRgba8 {
+    profile
         .filter(|profile| profile.unique_id == actor.unique_id)
         .and_then(|profile| match &profile.skin {
             PlayerSkin::Standard(skin) => {
@@ -881,8 +880,7 @@ fn player_route_and_skin(
             }
             PlayerSkin::Unavailable(_) => None,
         })
-        .unwrap_or_else(default_actor_skin_rgba8);
-    (route, Some(skin))
+        .unwrap_or_else(default_actor_skin_rgba8)
 }
 
 #[cfg(test)]

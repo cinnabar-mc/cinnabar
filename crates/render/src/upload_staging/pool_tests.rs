@@ -120,7 +120,9 @@ fn oversized_batches_stage_what_fits() {
 
 #[test]
 fn copy_metadata_exhaustion_stages_nothing_more_without_growing() {
-    let (_, _, mut pool, target) = setup(4096);
+    // Slots with bytes to spare, so only the copy records can run out.
+    let slot_bytes = (MAX_COPIES.div_ceil(SLOTS) as u64 + 1) * wgpu::MAP_ALIGNMENT;
+    let (_, _, mut pool, target) = setup(slot_bytes);
     let bytes = [1; 4];
     let writes = vec![(&target, 0, bytes.as_slice()); MAX_COPIES];
     assert_eq!(pool.stage_prefix(&writes), None);

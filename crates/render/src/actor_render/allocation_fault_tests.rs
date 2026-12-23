@@ -516,6 +516,50 @@ fn one_cold_artwork_page_retains_existing_page_bindings() {
     );
 }
 
+/// A new mesh rebinds only the buffers it replaced and leaves resident bones in place.
+#[test]
+fn appended_meshes_retain_page_bindings_and_bone_slots() {
+    let mut app = fixture();
+    let first = publication(1, &[20, 40], 1);
+    assert_eq!(draw_frame(&mut app, &first).len(), 2);
+    let bindings = |app: &App| {
+        let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
+        let pages = [1, 2].map(|page| gpu.bind_groups(page).unwrap().1.id());
+        let player = gpu.bind_groups(0).unwrap().1.id();
+        (gpu.bind_group.as_ref().unwrap().id(), pages, player)
+    };
+    let (frame_group, pages, player) = bindings(&app);
+
+    // Only the second actor stays, so refilling the bone arena would move it to the front.
+    let mut next = first.clone();
+    next.rig.frame_generation = 2;
+    next.rig.geometry_revision = 2;
+    next.rig.instances = Arc::from([first.rig.instances[1]]);
+    let mut entry = first.rig.manifest[1].clone();
+    entry.instance_index = 0;
+    next.rig.manifest = Arc::from([entry]);
+    next.instance_pages = Arc::from([2]);
+    let mesh = |count| -> Arc<[render_model::ActorRigVertex]> {
+        vec![render_model::ActorRigVertex::default(); count].into()
+    };
+    next.rig.geometry_vertices = first.rig.geometry_vertices.with_segment(mesh(60));
+    next.rig.geometry_spans = vec![first.rig.geometry_spans[0]; 8].into();
+    assert_eq!(draw_frame(&mut app, &next).len(), 1);
+    let (grown, grown_pages, grown_player) = bindings(&app);
+    assert_ne!(grown, frame_group, "replaced buffers must be rebound");
+    assert_eq!((grown_pages, grown_player), (pages, player));
+    let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
+    assert_eq!(gpu.manifest[0].current_bone_base, 1);
+
+    // Within the buffers' headroom an append rebinds nothing.
+    next.rig.frame_generation = 3;
+    next.rig.geometry_revision = 3;
+    next.rig.geometry_vertices = next.rig.geometry_vertices.with_segment(mesh(3));
+    next.rig.geometry_spans = vec![first.rig.geometry_spans[0]; 9].into();
+    assert_eq!(draw_frame(&mut app, &next).len(), 1);
+    assert_eq!(bindings(&app), (grown, pages, player));
+}
+
 #[test]
 fn gpu_fault_matrix_buffers_skip_partial_publications_and_recover_draws() {
     for label in [
@@ -550,6 +594,7 @@ fn gpu_fault_matrix_buffers_skip_partial_publications_and_recover_draws() {
             next.rig.geometry_vertices = render_model::ActorRigVertexSegments::from_vertices(
                 vec![render_model::ActorRigVertex::default(); 64],
             );
+            next.rig.geometry_spans = vec![next.rig.geometry_spans[0]; 2].into();
             let (fault, calls) = fail_at(label, 1);
             assert!(draw_frame(&mut app, &next).is_empty(), "{label}");
             assert!(calls.borrow().iter().any(|owner| owner == label), "{label}");

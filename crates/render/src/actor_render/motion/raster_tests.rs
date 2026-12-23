@@ -19,8 +19,9 @@ fn velocity_shader() -> String {
         shader_source(&["ACTOR_MOTION"])
             .replace("@group(1) @binding(0)", "@group(0) @binding(20)")
             .replace("@group(1) @binding(1)", "@group(0) @binding(21)")
-            .replace("@group(2) @binding(0)", "@group(0) @binding(22)")
-            .replace("@group(2) @binding(1)", "@group(0) @binding(23)")
+            .replace("@group(2) @binding(", "@group(0) @binding(")
+            .replace("@group(3) @binding(0)", "@group(0) @binding(22)")
+            .replace("@group(3) @binding(1)", "@group(0) @binding(23)")
     )
 }
 

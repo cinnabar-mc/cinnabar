@@ -5,6 +5,8 @@ use assets::RuntimeEntityAssets;
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec3, Vec4};
 
+#[path = "frame/admission.rs"]
+mod admission;
 #[path = "frame/bone_arena.rs"]
 mod bone_arena;
 #[path = "frame/eligibility.rs"]
@@ -16,7 +18,7 @@ mod catalog;
 mod pack;
 use crate::{
     ActorRigGeometry, ActorRigGeometryError, ActorRigVertex, DIAGNOSTIC_RIG_ID, EntityRigId,
-    MAX_RENDER_BONES_PER_ACTOR, MAX_RENDERED_PLAYERS, RenderBoneTransform, diagnostic_geometry,
+    MAX_PLAYER_SKIN_SLOTS, MAX_RENDER_BONES_PER_ACTOR, RenderBoneTransform, diagnostic_geometry,
     equipment_rig_id, geometry_from_geometry_index, geometry_from_runtime_assets,
     is_pack_equipment_rig_id, is_pack_rig_id, layer_geometries,
 };
@@ -26,9 +28,12 @@ pub use catalog::{ActorRigVertexSegments, share_identical_vertices};
 use super::{ActorArtworkLocation, ActorArtworkPageId, ActorCullView};
 
 pub const ACTOR_BONE_MATRIX_BYTES: usize = 48;
-/// Body/equipment allowance, world flames and every animated skin layer per selected player.
-pub const MAX_ACTOR_RENDER_INSTANCES: usize =
-    MAX_RENDERED_PLAYERS * (5 + render_api::MAX_SKIN_ANIMATION_LAYERS);
+/// One fully dressed player: body, two held items, four armour pieces, a cape, flames, every
+/// animated skin layer and every cosmetic slot.
+const INSTANCES_PER_PLAYER: usize =
+    9 + render_api::MAX_SKIN_ANIMATION_LAYERS + cosmetics::SLOT_COUNT;
+/// Every distinct-skin player fully dressed; other actors share the same arena.
+pub const MAX_ACTOR_RENDER_INSTANCES: usize = MAX_PLAYER_SKIN_SLOTS * INSTANCES_PER_PLAYER;
 /// Shared previous/current pose storage, independent of one model's bone limit.
 pub const MAX_ACTOR_BONE_ARENA_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_ACTOR_POSE_BONES: usize = MAX_ACTOR_BONE_ARENA_BYTES / (2 * ACTOR_BONE_MATRIX_BYTES);
@@ -556,7 +561,8 @@ impl ActorRigFrameBuilder {
         )
     }
 
-    /// Builds paged draws with carried artwork and multitexture locations.
+    /// Builds paged draws with carried artwork and multitexture locations. Actors must arrive in
+    /// draw priority order: past either arena's capacity the later ones are dropped whole.
     /// Calls page_of once per deduplicated submission and publishes per-instance locations.
     #[must_use]
     pub fn build_located(
@@ -616,6 +622,8 @@ impl ActorRigFrameBuilder {
                 .then(a.cmp(&b))
         });
         order.dedup_by_key(|index| key(&ordered[*index as usize]));
+        let mut rejects = ActorRigRejects::default();
+        admission::admit_whole_actors(&mut order, &ordered, view, &mut rejects);
         self.admit_staged(
             order
                 .iter()
@@ -638,10 +646,8 @@ impl ActorRigFrameBuilder {
         manifest.clear();
         rasters.clear();
         let mut maximum_vertex_count = 0;
-        let mut rejects = ActorRigRejects::default();
 
-        // Bodies first so equipment can never crowd a body out of the instance arena; layers in
-        // ascending order so a coplanar overlay draws after the layers beneath it.
+        // Layers in ascending order so a coplanar overlay draws after the layers beneath it.
         let mut draw_order = std::mem::take(&mut scratch.draw_order);
         draw_order.clear();
         draw_order.extend(order.iter().enumerate().map(|(rank, &index)| {
@@ -666,10 +672,6 @@ impl ActorRigFrameBuilder {
             if !actor_rig_submission_is_visible(submission, view) {
                 continue;
             }
-            if instances.len() == MAX_ACTOR_RENDER_INSTANCES {
-                rejects.actor_capacity = rejects.actor_capacity.saturating_add(1);
-                continue;
-            }
             let previous = &submission.input.previous_bones;
             let current = &submission.input.current_bones;
             let (geometry_id, geometry) =
@@ -680,14 +682,6 @@ impl ActorRigFrameBuilder {
                         continue;
                     }
                 };
-            let Some(next_bone_count) = previous_bones.len().checked_add(previous.len()) else {
-                rejects.bone_capacity = rejects.bone_capacity.saturating_add(1);
-                continue;
-            };
-            if next_bone_count > MAX_ACTOR_POSE_BONES {
-                rejects.bone_capacity = rejects.bone_capacity.saturating_add(1);
-                continue;
-            }
             let previous_bone_base = previous_bones.len() as u32;
             let current_bone_base = current_bones.len() as u32;
             let previous_valid = self.matrices.append(
@@ -792,6 +786,7 @@ impl ActorRigFrameBuilder {
         ordered.clear();
         locations.clear();
 
+        debug_assert!(instances.len() <= MAX_ACTOR_RENDER_INSTANCES);
         debug_assert!(
             previous_bones.len() * ACTOR_BONE_MATRIX_BYTES * 2 <= MAX_ACTOR_BONE_ARENA_BYTES
         );

@@ -1,6 +1,6 @@
 //! Shared-shape summaries and conservative comparison of local diagnostic reports.
 
-use super::{Plan, files, trace::Reduced};
+use super::{Plan, files, matrix::Renderer, trace::Reduced};
 use diagnostics::benchmark::Summary;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path};
@@ -8,6 +8,17 @@ use std::{collections::BTreeMap, path::Path};
 const FORMAT: &str = "horizon-benchmark-report";
 const MANIFEST_FORMAT: &str = "cinnabar-benchmark-manifest";
 const VERSION: u32 = 1;
+/// Comparison-key fields that follow from the renderer choice: parent object and field.
+const RENDERER_FIELDS: [(&str, &str); 8] = [
+    ("", "renderer"),
+    ("/conditions", "backend"),
+    ("/settings/window", "present_mode"),
+    ("/hardware/gpu", "backend"),
+    ("/hardware/gpu", "driver"),
+    ("/hardware/gpu", "driver_info"),
+    ("/hardware/gpu", "effective_present_mode"),
+    ("/hardware/gpu", "present_mode_proven"),
+];
 
 /// Writes one summary and a linked companion with explicit measurement gaps.
 #[expect(
@@ -17,6 +28,7 @@ const VERSION: u32 = 1;
 pub(super) fn write(
     output: &Path,
     plan: &Plan,
+    renderer: Option<(Renderer, bool)>, // requested overrides, whether GPU culling was timed
     initial: &Value,
     effective: &[Value],
     mut hardware: Value,
@@ -55,7 +67,7 @@ pub(super) fn write(
         "offscreen": true, "repeats": 1, "warmup_s": plan.warmup_s, "power": plan.power,
         "backend": initial["gpu"]["backend"],
     });
-    let comparison_key = json!({
+    let mut comparison_key = json!({
         "machine_id": plan.machine_id, "hardware": hardware, "settings": settings,
         "scene": hashes["scene"], "server": hashes["server"], "cache": hashes["cache"],
         "routes": routes, "conditions": conditions,
@@ -65,6 +77,10 @@ pub(super) fn write(
         "semantics": "resident-camera-real-frame-start-v1-stage-trace",
         "instrumentation": "developer-control-and-full-stage-trace", "server_placement": "same_machine",
     });
+    // Plain runs omit the field, keeping them comparable with older reports.
+    if let Some((renderer, _)) = renderer {
+        comparison_key["renderer"] = json!(renderer);
+    }
     let created = time::OffsetDateTime::now_utc();
     let created = format!(
         "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
@@ -89,7 +105,7 @@ pub(super) fn write(
         "build": {"app": initial["app"], "profile": initial["build_profile"], "game": initial["game_version"], "protocol": initial["protocol_version"]},
         "report_sha256": files::hash_file(&output.join("report.json"))?,
         "trace_sha256": files::hash_file(&output.join("stages.json"))?,
-        "phases": reduced.phases, "sample_loss": 0, "qualification": "incomplete",
+        "phases": reduced.phases, "gpu_cull_passes_timed": renderer.map(|(_, timed)| timed), "sample_loss": 0, "qualification": "incomplete",
         "measurement_semantics": {
             "frames": "main frame-start intervals; not displayed FPS",
             "cpu": "native elapsed stage spans overlap; no common CPU aggregate",
@@ -131,6 +147,26 @@ fn load(path: &Path) -> Result<(Value, Value), String> {
         return Err("report format, completion, loss metadata or checksum is invalid".into());
     }
     Ok((report, companion))
+}
+
+/// Whether both runs came from a matrix and requested different renderer overrides.
+fn renderer_ab(am: &Value, bm: &Value) -> bool {
+    let (a, b) = (
+        &am["comparison_key"]["renderer"],
+        &bm["comparison_key"]["renderer"],
+    );
+    a.is_object() && b.is_object() && a != b
+}
+
+/// Drops the fields a renderer override changes, keeping the GPU name and everything else.
+fn without_renderer(key: &Value) -> Value {
+    let mut key = key.clone();
+    for (parent, field) in RENDERER_FIELDS {
+        if let Some(object) = key.pointer_mut(parent).and_then(Value::as_object_mut) {
+            object.remove(field);
+        }
+    }
+    key
 }
 
 /// Rejects unknown identity/conditions, unequal phase sets and any changed effective condition.
@@ -196,10 +232,17 @@ pub(super) fn compatible(a: &Value, am: &Value, b: &Value, bm: &Value) -> Result
     {
         return Err("report conditions do not match their companion".into());
     }
-    if a["conditions"] != b["conditions"]
-        || a["hardware"] != b["hardware"]
-        || am["comparison_key"] != bm["comparison_key"]
-    {
+    let matched = if renderer_ab(am, bm) {
+        if am["hashes"]["binary"].is_null() || am["hashes"]["binary"] != bm["hashes"]["binary"] {
+            return Err("renderer comparisons need the same client binary".into());
+        }
+        without_renderer(&am["comparison_key"]) == without_renderer(&bm["comparison_key"])
+    } else {
+        a["conditions"] == b["conditions"]
+            && a["hardware"] == b["hardware"]
+            && am["comparison_key"] == bm["comparison_key"]
+    };
+    if !matched {
         return Err("reports have different hardware, scene, route, cache, settings or measurement conditions".into());
     }
     let phases = |report: &Value| -> Result<BTreeMap<String, u64>, String> {
@@ -279,7 +322,9 @@ pub(super) fn compare(first: &Path, second: &Path) -> Result<(), String> {
     }
     println!(
         "{}",
-        json!({"comparison": "matched_diagnostic_conditions", "first_over_second": ratios,
+        json!({"comparison": if renderer_ab(&am, &bm) { "renderer_ab" } else { "matched_diagnostic_conditions" },
+        "first_over_second": ratios,
+        "renderers": [am["comparison_key"]["renderer"], bm["comparison_key"]["renderer"]],
         "qualification": "incomplete", "gpu_comparison": "unsupported_without_origin_ids"})
     );
     Ok(())

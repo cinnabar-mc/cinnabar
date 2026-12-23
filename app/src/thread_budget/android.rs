@@ -49,12 +49,6 @@ fn start_children_at_normal_priority() -> std::io::Result<()> {
     }
 }
 
-/// Exclusive execution keeps this one-time policy on the schedule's own thread.
-#[cfg(target_os = "android")]
-pub(super) fn prepare_schedule_thread(_world: &mut bevy::prelude::World) {
-    prepare_frame_thread();
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

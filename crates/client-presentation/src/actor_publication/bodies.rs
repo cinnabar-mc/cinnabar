@@ -2,7 +2,8 @@
 use super::*;
 use crate::local_player::FrozenLocalAvatarVisibility;
 use crate::presentation::actors::{
-    ActorRigPresentation, local_actor_presentation_for_visibility, local_diagnostic_presentation,
+    ActorRigPresentation, SkinReservations, admission_order,
+    local_actor_presentation_for_visibility, local_diagnostic_presentation, player_skin,
 };
 use crate::presentation::{actors::PoseConversions, skin_rig::SkinRigCache};
 use bevy::math::Vec3;
@@ -79,7 +80,7 @@ pub(super) struct SampledBodies<'a> {
     pub render_frame: Option<actor_animation::ActorRenderFrame<'a>>,
 }
 
-/// Samples visible bodies in authority order, sharing one controller budget for the frame.
+/// Samples visible bodies nearest first, sharing one controller budget for the frame.
 pub(super) fn sample<'a>(
     stream: Option<&'a WorldStream>,
     input: &ActorFrameInput,
@@ -135,14 +136,33 @@ pub(super) fn sample<'a>(
                 let local_runtime_id = stream.local_player_runtime_id();
                 let mut remotes = Vec::with_capacity(stream.authority().actor_count());
                 let mut canonical_local = None;
-                let mut rigged = 0;
                 let mut pending = Vec::new();
-                for rig in stream.authority().actor_rigs() {
-                    rigged += 1;
-                    let Some(actor) = stream.authority().actor(rig.actor.runtime_id) else {
-                        continue;
-                    };
+                let mut rigs: Vec<_> = stream
+                    .authority()
+                    .actor_rigs()
+                    .filter_map(|rig| Some((stream.authority().actor(rig.actor.runtime_id)?, rig)))
+                    .collect();
+                let rigged = rigs.len();
+                rigs.sort_by_cached_key(|(actor, _)| {
+                    admission_order(actor, local_runtime_id, partial_tick, cull_view)
+                });
+                let mut skins = SkinReservations::default();
+                let crowded = SkinReservations::needed(rigged);
+                for (actor, rig) in rigs {
                     if actor.painting.is_some() || camera_subject == Some(rig.actor) {
+                        continue;
+                    }
+                    let skin = (crowded
+                        && matches!(actor.kind, protocol::ActorKind::Player { .. }))
+                    .then(|| {
+                        player_skin(
+                            actor,
+                            stream
+                                .authority()
+                                .actor_player_profile(rig.actor.runtime_id),
+                        )
+                    });
+                    if skin.as_ref().is_some_and(|skin| skins.exhausted(skin)) {
                         continue;
                     }
                     let coverage = coverage.contains(&rig.actor.runtime_id);
@@ -218,6 +238,26 @@ pub(super) fn sample<'a>(
                     if !visible && !coverage {
                         occlusion_work.hidden_by_occlusion += u32::from(occluded.get());
                         continue;
+                    }
+                    if let Some(skin) = &skin
+                        && !skins.reserve(skin)
+                    {
+                        // Queued bodies that fail their sampled bounds return their skins.
+                        parallel::publish(
+                            &mut pending,
+                            render_frame.as_mut(),
+                            cull_view,
+                            combat_visuals,
+                            skin_rigs,
+                            equipment.as_deref_mut(),
+                            new_geometries,
+                            &mut remote_skin_layers,
+                            &mut remotes,
+                        );
+                        skins.confirm(canonical_local.iter().chain(&remotes));
+                        if !skins.reserve(skin) {
+                            continue;
+                        }
                     }
                     let remote_emote_pose = (rig.actor.runtime_id != local_runtime_id)
                         .then(|| {

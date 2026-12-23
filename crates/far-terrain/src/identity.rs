@@ -128,7 +128,11 @@ fn parse_hex<const N: usize>(text: &str) -> Option<[u8; N]> {
     Some(key)
 }
 
-/// Share of cells whose surfaces agree within a block, empty cells agreeing only with empty.
+/// Largest per-channel sRGB gap between equal surfaces: one step of rounding.
+const COLOUR_TOLERANCE: u8 = 1;
+
+/// Share of cells whose surfaces agree in colour and within a block in height, empty cells
+/// agreeing only with empty.
 #[must_use]
 pub fn surface_similarity(a: &ColumnSummary, b: &ColumnSummary) -> f32 {
     let agreeing = a
@@ -137,7 +141,13 @@ pub fn surface_similarity(a: &ColumnSummary, b: &ColumnSummary) -> f32 {
         .zip(b.cells())
         .filter(|(a, b)| match (a.is_empty(), b.is_empty()) {
             (true, true) => true,
-            (false, false) => (i32::from(a.height) - i32::from(b.height)).abs() <= 1,
+            (false, false) => {
+                a.height.abs_diff(b.height) <= 1
+                    && a.rgb
+                        .into_iter()
+                        .zip(b.rgb)
+                        .all(|(a, b)| a.abs_diff(b) <= COLOUR_TOLERANCE)
+            }
             _ => false,
         })
         .count();

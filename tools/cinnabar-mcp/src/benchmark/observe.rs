@@ -26,15 +26,51 @@ fn probe(program: &str, args: &[&str]) -> Result<String, String> {
         .map_err(|e| e.to_string())
 }
 
+/// Prints CPU, RAM and OS build identity as one JSON object.
+const WINDOWS_HOST_QUERY: &str = r"$ErrorActionPreference = 'Stop'
+$cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+$system = Get-CimInstance Win32_ComputerSystem
+$os = Get-CimInstance Win32_OperatingSystem
+$build = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+@{ cpu = $cpu.Name; ram_bytes = $system.TotalPhysicalMemory; version = $os.Version; revision = $build.UBR } | ConvertTo-Json -Compress";
+
+/// CPU name, RAM bytes and OS version.
+type Host = (String, u64, String);
+
+/// Decodes [`WINDOWS_HOST_QUERY`]'s output, rejecting missing or empty identities.
+pub(super) fn windows_host(text: &str) -> Result<Host, String> {
+    let host: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let field = |name: &str| {
+        host[name]
+            .as_str()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| format!("Windows host {name} unavailable"))
+    };
+    let ram = host["ram_bytes"]
+        .as_u64()
+        .filter(|bytes| *bytes > 0)
+        .ok_or("Windows host RAM unavailable")?;
+    let revision = host["revision"]
+        .as_u64()
+        .ok_or("Windows build revision unavailable")?;
+    Ok((
+        field("cpu")?.to_owned(),
+        ram,
+        format!("Windows {}.{revision}", field("version")?),
+    ))
+}
+
 /// Reads OS, CPU and RAM identity; the client supplies the selected adapter and driver separately.
 pub(super) fn hardware() -> Result<Value, String> {
     let os = std::env::consts::OS;
-    let (cpu, ram_bytes) = match os {
+    let (cpu, ram_bytes, os_version) = match os {
         "macos" => (
             probe("sysctl", &["-n", "machdep.cpu.brand_string"])?,
             probe("sysctl", &["-n", "hw.memsize"])?
                 .parse::<u64>()
                 .map_err(|e| e.to_string())?,
+            probe("uname", &["-srv"])?,
         ),
         "linux" => {
             let cpu = std::fs::read_to_string("/proc/cpuinfo").map_err(|e| e.to_string())?;
@@ -54,12 +90,21 @@ pub(super) fn hardware() -> Result<Value, String> {
                 .ok_or("RAM identity unavailable")?
                 .parse::<u64>()
                 .map_err(|e| e.to_string())?;
-            (name, kib * 1024)
+            (name, kib * 1024, probe("uname", &["-srv"])?)
         }
-        _ => return Err("benchmark host probes currently require Linux or macOS".into()),
+        "windows" => windows_host(&probe(
+            "powershell",
+            &[
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                WINDOWS_HOST_QUERY,
+            ],
+        )?)?,
+        _ => return Err("benchmark host probes require Linux, macOS or Windows".into()),
     };
     Ok(
-        json!({"os": os, "os_version": probe("uname", &["-srv"])? , "arch": std::env::consts::ARCH,
+        json!({"os": os, "os_version": os_version, "arch": std::env::consts::ARCH,
         "cpu": {"name": cpu, "logical_cores": thread::available_parallelism().map_err(|e| e.to_string())?.get()}, "ram_mb": ram_bytes as f64 / 1048576.}),
     )
 }
@@ -80,9 +125,7 @@ impl Sampler {
             let mut samples = 0_u64;
             let mut failed = 0_u64;
             while !stopping.load(Ordering::Acquire) {
-                match probe("ps", &["-axo", "pid=,ppid=,rss="])
-                    .and_then(|text| family_rss(&text, pid))
-                {
+                match sample_family(pid) {
                     Ok(bytes) => {
                         peak = peak.max(bytes);
                         samples += 1;
@@ -121,38 +164,111 @@ impl Drop for Sampler {
     }
 }
 
-/// Sums only the selected process tree, using numeric identities rather than process-name patterns.
-pub(super) fn family_rss(text: &str, root: u32) -> Result<u64, String> {
-    let mut rows = Vec::new();
-    for line in text.lines() {
-        let values = line
-            .split_whitespace()
-            .map(str::parse::<u64>)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| e.to_string())?;
-        if values.len() != 3 {
-            return Err("invalid process memory row".into());
+/// Reads the resident bytes of `root` and its current descendants.
+#[cfg(not(windows))]
+pub(super) fn sample_family(root: u32) -> Result<u64, String> {
+    probe("ps", &["-axo", "pid=,ppid=,rss="]).and_then(|text| family_rss(&text, root))
+}
+
+/// Reads the working-set bytes of `root` and its current descendants. Native calls keep the
+/// sampler from starting a process during measured frames.
+#[cfg(windows)]
+pub(super) fn sample_family(root: u32) -> Result<u64, String> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::{
+        Foundation::INVALID_HANDLE_VALUE,
+        System::{
+            Diagnostics::ToolHelp::{
+                CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+                TH32CS_SNAPPROCESS,
+            },
+            ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS},
+            Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+        },
+    };
+    let mut parents = Vec::new();
+    // SAFETY: the snapshot handle is checked and owned, and the entry declares its own size.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == INVALID_HANDLE_VALUE {
+            return Err(std::io::Error::last_os_error().to_string());
         }
-        rows.push((values[0], values[1], values[2]));
+        let _snapshot = OwnedHandle::from_raw_handle(snapshot);
+        let mut entry = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut found = Process32FirstW(snapshot, &mut entry);
+        while found != 0 {
+            parents.push((entry.th32ProcessID, entry.th32ParentProcessID));
+            found = Process32NextW(snapshot, &mut entry);
+        }
     }
-    if !rows.iter().any(|row| row.0 == u64::from(root)) {
+    let mut bytes = 0;
+    for pid in family(&parents, root)? {
+        let size = size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+        let mut counters = PROCESS_MEMORY_COUNTERS {
+            cb: size,
+            ..Default::default()
+        };
+        // SAFETY: the process handle is checked and owned, and `counters` holds `size` bytes.
+        let read = unsafe {
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            // A helper can exit between the snapshot and this query.
+            if process.is_null() {
+                continue;
+            }
+            let process = OwnedHandle::from_raw_handle(process);
+            K32GetProcessMemoryInfo(process.as_raw_handle(), &mut counters, size)
+        };
+        if read != 0 {
+            bytes += counters.WorkingSetSize as u64;
+        }
+    }
+    if bytes == 0 {
+        return Err("owned client memory is unreadable".into());
+    }
+    Ok(bytes)
+}
+
+/// Selects `root` and its descendants from `(pid, parent)` rows, never by process name.
+fn family(parents: &[(u32, u32)], root: u32) -> Result<BTreeSet<u32>, String> {
+    if !parents.iter().any(|row| row.0 == root) {
         return Err("owned client has exited".into());
     }
-    let mut selected = BTreeSet::from([u64::from(root)]);
+    let mut selected = BTreeSet::from([root]);
     loop {
         let before = selected.len();
-        for &(pid, parent, _) in &rows {
+        for &(pid, parent) in parents {
             if selected.contains(&parent) {
                 selected.insert(pid);
             }
         }
         if before == selected.len() {
-            break;
+            return Ok(selected);
         }
     }
-    Ok(rows
+}
+
+/// Sums only the selected process tree from `ps` rows of PID, parent PID and resident KiB.
+#[cfg(any(not(windows), test))]
+pub(super) fn family_rss(text: &str, root: u32) -> Result<u64, String> {
+    let mut parents = Vec::new();
+    let mut resident = Vec::new();
+    for line in text.lines() {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        let [pid, parent, kib] = fields[..] else {
+            return Err("invalid process memory row".into());
+        };
+        let id = |field: &str| field.parse::<u32>().map_err(|e| e.to_string());
+        let pid = id(pid)?;
+        parents.push((pid, id(parent)?));
+        resident.push((pid, kib.parse::<u64>().map_err(|e| e.to_string())?));
+    }
+    let selected = family(&parents, root)?;
+    Ok(resident
         .iter()
-        .filter(|row| selected.contains(&row.0))
-        .map(|row| row.2 * 1024)
+        .filter(|(pid, _)| selected.contains(pid))
+        .map(|(_, kib)| kib * 1024)
         .sum())
 }

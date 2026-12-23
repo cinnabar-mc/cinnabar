@@ -579,8 +579,9 @@ acceptance remain incomplete; see the [backend contract](crates/render/src/frame
   Matched-output hardware preparation and streaming qualification remain open.
   Far terrain remains disabled in Video settings. Coarsening retains overlapping
   fallback tiles until their replacement covers every known column, and its near
-  mask follows changes to the outer view distance. Restoration, smooth transitions,
-  owner-approved captures and on/off hardware profiling at 32+ chunks remain incomplete.
+  mask follows changes to the outer view distance. Tile-level and near/far handovers
+  keep both drawers through a 300 ms ordered, depth-ranked fade. Restoration,
+  owner-approved transition captures and on/off hardware profiling at 32+ chunks remain incomplete.
 - [ ] Close mesh-neighbour readiness acceptance with slow-delivery and seam coverage.
   Distinguish eligible horizontal columns from the provisional full-neighbour/quiet-time
   fallback; its timeout is not established native behavior.
@@ -854,7 +855,9 @@ Frame sampling retains matching expression, layer and composition results and ev
 remote body batches on the caller and available shared workers with ordered budget
 reservations. Equipment placement reuses unchanged owner and attachment inputs. Rig plans
 retain clip masks and name indices sized to each skeleton. Rig plans and prepared skins
-share cape and cosmetic attachment bindings. Hardware crowd captures and full temporal/visual
+share cape and cosmetic attachment bindings. Bodies are admitted nearest first: up to 256
+distinct skin, cape and cosmetic textures within 128 MiB, with later bodies skipped before
+sampling, and an instance overflow drops whole actors from the far end. Hardware crowd captures and full temporal/visual
 qualification remain open.
 Remote players remain eligible while their collision box contains the camera. Render and
 animation bounds containing the eye survive frustum rejection after distance admission;
@@ -2971,7 +2974,9 @@ full APK and physical-device profiler acceptance remain incomplete.
 
 The scripted resident-render benchmark copies a frozen fixture and isolated user template,
 flies real-time camera paths and exports exact interval statistics with native stage spans.
-It rejects lost frame evidence and incompatible report conditions. Visible-cohort readiness,
+It rejects lost frame evidence and incompatible report conditions. An optional matrix crosses
+graphics backends, culling modes and DX12 shader compilers and fails cells whose client reports
+a different backend or compiler. No matrix has run on Windows hardware yet. Visible-cohort readiness,
 authoritative streaming routes, GPU source-frame coverage, repeated-run confidence intervals,
 shipping-artifact equivalence and hardware release qualification remain incomplete.
 
@@ -2996,6 +3001,8 @@ demand and finishes pending uploads before prewarming more pages. Complete pages
 atomically; compatible old pages stay visible during replacement. Artwork arrays
 allocate exactly their source layer count. Skin slots
 keep geometric capacity. Each artwork slot retains its own unchanged texture and bindings.
+A new skin model or item mesh uploads only its own vertices and spans, keeps resident bone
+slots, and rebinds only a buffer that outgrew its headroom.
 Worker rig-plan preparation and measured cold arrival latency remain open acceptance work.
 Hardware join and frame acceptance still needs the full capture matrix below.
 Camera fire binding and diagnostic block names share the borrowed pinned identity

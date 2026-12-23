@@ -23,9 +23,19 @@ pub(in crate::stream) use mailbox::{Mailbox, MailboxSender, result_mailbox};
 #[cfg(not(feature = "tracy"))]
 type QueueGuard<'a> = MutexGuard<'a, Queues>;
 
-/// Cores left to the frame (main and render threads).
-const FRAME_CORES: usize = 2;
+/// Decode, mesh and light each need a thread to progress, even where that leaves no headroom.
 const MIN_WORLD_THREADS: usize = 3;
+
+/// Logical processors left to the main and render threads, then to frame workers, the network
+/// core, audio and the OS where the machine has room. Efficiency cores count like any other.
+const fn reserved_cores(cores: usize) -> usize {
+    match cores {
+        0..=4 => 2,
+        5..=8 => 4,
+        _ => 5,
+    }
+}
+
 /// A lower lane's oldest job jumps the priority order after waiting this long, so
 /// sustained mesh load cannot starve the decode and light work that mesh depends on.
 const DECODE_MAX_WAIT: Duration = Duration::from_millis(4);
@@ -56,10 +66,15 @@ pub(super) struct PoolSize {
 }
 
 impl PoolSize {
-    /// Splits the native pool while reserving frame cores and the minimum light width.
+    /// Splits the native pool while keeping the reserved cores free and the minimum light width.
     pub(super) fn for_cores(cores: usize) -> Self {
-        let threads = cores.saturating_sub(FRAME_CORES).max(MIN_WORLD_THREADS);
-        let background = (threads * 2 / 3).max(super::MIN_EFFECTIVE_LIGHT_JOB_CAP);
+        let threads = cores
+            .saturating_sub(reserved_cores(cores))
+            .max(MIN_WORLD_THREADS);
+        // Rounded up: initial light gates meshes, and background threads mesh and decode too.
+        let background = (threads * 2)
+            .div_ceil(3)
+            .max(super::MIN_EFFECTIVE_LIGHT_JOB_CAP);
         Self {
             foreground: threads - background,
             background,
