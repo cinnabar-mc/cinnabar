@@ -22,6 +22,7 @@ mod reexports;
 mod rust_scope;
 mod sources;
 mod timing;
+mod versioned_data;
 mod workspace_docs;
 
 use dependencies::check_dependencies;
@@ -99,6 +100,7 @@ pub fn check_repository_since(
     identifiers::check_identifiers(root, &policy, &files, &mut diagnostics)?;
     completion_plan::check_completion_plan(root, &policy, &mut diagnostics)?;
     material_evidence::check_material_evidence(root, &policy, &mut diagnostics)?;
+    versioned_data::check_versioned_data(root, &policy, &files, &mut diagnostics)?;
     debt::check_debt(root, &policy, &files, base, &mut diagnostics)?;
     diagnostics.sort();
     diagnostics.dedup();
